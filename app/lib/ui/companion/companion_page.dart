@@ -10,16 +10,18 @@ import 'dart:math';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../companion/companion_residency.dart';
 import '../../companion/companion_adapt.dart';
 import '../../companion/companion_agent.dart';
 import '../../companion/companion_agent_task_ui.dart';
+import '../../companion/companion_always_on.dart' show companionAlwaysOnOwnerProvider;
 import '../../state/companion_agent_state.dart';
-import '../../companion/companion_bond.dart';
 import '../../companion/companion_initiative.dart';
 import '../../companion/companion_initiative_owner.dart';
 import '../../companion/companion_memory.dart';
@@ -69,6 +71,7 @@ import 'companion_draft_inputs.dart';
 import 'companion_receipt_inputs.dart';
 import 'companion_log.dart';
 import 'companion_memory_page.dart';
+import 'companion_memory_model_dialog.dart';
 import 'companion_persona_page.dart';
 import 'companion_voice_page.dart';
 import 'companion_stage.dart';
@@ -114,6 +117,10 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   late final VoiceInputController _voice;
 
   CompanionPackStore? _store;
+  String? _characterSourceKey;
+  String? _affinityCharacter;
+  int _bondTier = 0;
+  Object? _affinitySettledDay;
   CompanionCharacter _character = const CompanionCharacter();
   _Phase _phase = _Phase.checking;
 
@@ -153,6 +160,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
 
   /// The backlog is over her (companion_log.dart).
   bool _logOpen = false;
+  ({(CompanionMemoryStore, int, int, String?, String) key, List<CompanionLogEntry> entries})? _savedLightLog;
 
   /// What she's doing in her corner (the stage's word for it).
   String _home = 'idle';
@@ -162,6 +170,10 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   int _wordsSpoken = 0;
   String _replyWords = '';
 
+  /// The reply [_onReply] last read, for the frames that show it.
+  ({String text, bool streaming, CompanionReply reply})? _lastReply;
+  ({String? user, CompanionMoves moves, CompanionReplyStream reader})? _replyStream;
+
   // The log can still display the phone's pre-Agent history. New messages in
   // both modes use the original SQLite phone conversation.
   CompanionLightHistory? _lightHistory;
@@ -170,6 +182,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
 
   // What's on screen.
   String? _bubble;
+  String? _bubbleReplyId;
+  var _bubbleTextKey = GlobalKey();
   List<({String taskId, String placeName})> _lookupResults = const [];
   List<String> _notesResults = const [];
   List<String> _mapResults = const [];
@@ -282,6 +296,10 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
         if (state != AppLifecycleState.resumed) {
           _notesForegroundEpoch++;
           _mapHandoff.close();
+        } else if (mounted) {
+          // A reply can finish while this window is paused. Its next actual
+          // frame, even without another Agent notification, may present it.
+          setState(() {});
         }
         _observeInitiative();
         _observeLateUse();
@@ -340,17 +358,17 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   Future<void> _prepare() async {
     final store = widget.storeOverride ?? CompanionPackStore(await _packRoot);
     final installed = await store.installed();
-    final character = installed ? await store.character() : const CompanionCharacter();
+    final identity = await store.characterIdentity();
     final bundled = await _hasBundled();
     final removed = (await SharedPreferences.getInstance()).getBool(_packRemovedKey) ?? false;
     if (!mounted || !_attachment.isAttached) return;
     setState(() {
       _store = store;
-      _character = character;
+      _setCharacter(identity.character, identity.key);
       _bundledHere = bundled;
       _phase = installed ? _Phase.stage : _Phase.setup;
     });
-    _attachment.updateCharacter(_character, _moves);
+    _attachment.updateCharacter(_character, _moves, sourceKey: _characterSourceKey);
     unawaited(_prepareMemory());
     // The first time, the pack inside the app is unpacked while she swims over.
     // After the person removed it, it waits on the setup screen to be asked for.
@@ -398,7 +416,12 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     try {
       final memory = await _openMemory();
       if (!mounted || !_attachment.isAttached) return;
-      await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => CompanionMemoryPage(memory: memory)));
+      final characterId = _attachment.characterId;
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => CompanionMemoryPage(memory: memory, characterId: characterId),
+        ),
+      );
     } on Object {
       if (mounted && _attachment.isAttached) _notice(context.l10n.companionMemoryLoadFailed);
     }
@@ -410,6 +433,16 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       if (!mounted || !_attachment.isAttached) return;
       await Navigator.of(context)
           .push(MaterialPageRoute<void>(builder: (_) => CompanionTasksPage(memory: memory, allSessions: true)));
+    } on Object {
+      if (mounted && _attachment.isAttached) _notice(context.l10n.companionMemoryLoadFailed);
+    }
+  }
+
+  Future<void> _openMemorySearch() async {
+    try {
+      final memory = await _openMemory();
+      if (!mounted || !_attachment.isAttached) return;
+      await showCompanionMemoryModelDialog(context, memory.embeddings);
     } on Object {
       if (mounted && _attachment.isAttached) _notice(context.l10n.companionMemoryLoadFailed);
     }
@@ -428,6 +461,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   void _onAgentChanged() {
     if (!mounted || !_attachment.isAttached) return;
     _sending = _attachment.preparing;
+    _syncAffinity();
     final id = _attachment.replyId;
     if (id == null) {
       setState(() {});
@@ -556,30 +590,56 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   Future<void> _arrive({bool greet = true}) => _attachment.arrive(greet: greet);
 
   void _applyVitals(CompanionSnapshot snapshot) {
-    final before = _vitals;
     _vitals = snapshot;
     final v = snapshot.vitals;
-    _stage.command('vitals', {'valence': v.valence, 'energy': v.energy, 'closeness': v.closeness});
+    _stage.command('vitals', {'valence': v.valence, 'energy': v.energy, 'closeness': _stageCloseness});
     _stage.command('activity', {'name': v.activity, 'remainingMs': snapshot.activityLeft.inMilliseconds});
     _widgetUpdate();
-    // A step closer while the person is here: a small moment, once, as it
-    // happens. Arriving with it already reached is not news.
-    if (before != null && before.storeId == snapshot.storeId) {
-      final step = companionBond(v.closeness);
-      if (step > companionBond(before.vitals.closeness)) _closer(step);
+  }
+
+  // These are display-only projections for the existing stage (0..1) and
+  // widget (four dots), never another score or source of relationship growth.
+  double get _stageCloseness => const [0.0, 0.03, 0.03, 0.10, 0.10, 0.30][_bondTier];
+  int get _widgetBond => const [0, 1, 1, 2, 2, 3][_bondTier];
+
+  void _syncAffinity() {
+    final role = _attachment.characterId;
+    final affinity = _attachment.affinity;
+    final tier = affinity?['tier'] as int? ?? 0;
+    final settledDay = affinity?['settled_through_day'];
+    final previousRole = _affinityCharacter;
+    final previousTier = _bondTier;
+    final previousDay = _affinitySettledDay;
+    if (role == previousRole && tier == previousTier && settledDay == previousDay) return;
+    _affinityCharacter = role;
+    _bondTier = tier;
+    _affinitySettledDay = settledDay;
+    if (role != null &&
+        role == previousRole &&
+        tier > previousTier &&
+        settledDay != null &&
+        settledDay != previousDay) {
+      _closer(tier);
     }
+    if (_vitals case final snapshot?) {
+      final vitals = snapshot.vitals;
+      _stage.command('vitals', {'valence': vitals.valence, 'energy': vitals.energy, 'closeness': _stageCloseness});
+    }
+    _widgetUpdate();
   }
 
   void _closer(int step) {
     _stage.command('emotion', {'name': 'happy', 'hold': 3200});
     _stage.command('action', {'name': 'hop'});
     _remember('pet', '你觉得和对方又亲近了一些');
-    if (!mounted || _running || _sending || _ttsPending.isNotEmpty) return;
+    if (!mounted || _attachment.running || _attachment.preparing || _ttsPending.isNotEmpty) return;
     final l10n = context.l10n;
     _say(switch (step) {
       1 => l10n.companionCloser1,
       2 => l10n.companionCloser2,
-      _ => l10n.companionCloser3,
+      3 => l10n.companionCloser3,
+      4 => l10n.companionCloser4,
+      _ => l10n.companionCloser5,
     });
   }
 
@@ -628,8 +688,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       unawaited(SharedPreferences.getInstance().then((p) => p.setBool(_hintDoneKey, true)));
     }
     final l10n = context.l10n;
-    // Once they're close she has a fonder word too.
-    final close = companionBond(_vitals?.vitals.closeness ?? 0) >= 2;
+    // At the v2 Close tier she has a fonder word too.
+    final close = _bondTier >= 3;
     final lines = switch ((zone, kind)) {
       (_, 'hug') => [l10n.companionHug1, l10n.companionHug2, l10n.companionHug3, if (close) l10n.companionHugClose],
       (_, 'tease') => [l10n.companionTease1, l10n.companionTease2, l10n.companionTease3],
@@ -973,7 +1033,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
             : DateTime.now().millisecondsSinceEpoch + snapshot.activityLeft.inMilliseconds,
         'statusAsleep': l10n.companionStatusSleeping,
         'statusWaiting': l10n.companionWidgetWaiting,
-        'bond': snapshot == null ? null : companionBond(snapshot.vitals.closeness),
+        'bond': _affinityCharacter == null ? null : _widgetBond,
         if (line != null) ...{'line': line, 'saidAt': DateTime.now().millisecondsSinceEpoch},
       }),
     );
@@ -1152,7 +1212,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       _moves = CompanionMoves.from(info, saved);
       _rebaseMarks();
     });
-    _attachment.updateCharacter(_character, _moves);
+    _attachment.updateCharacter(_character, _moves, sourceKey: _characterSourceKey);
   }
 
   /// Her own moves just became known: marks already in the reply on screen
@@ -1171,7 +1231,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
 
   void _changeMove(CompanionMove next) {
     setState(() => _moves = _moves.replaced(next));
-    _attachment.updateCharacter(_character, _moves);
+    _attachment.updateCharacter(_character, _moves, sourceKey: _characterSourceKey);
     unawaited(companionMovesSave(_movesKey, _moves));
   }
 
@@ -1340,12 +1400,16 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     }
   }
 
-  void _showBubble(String text, {Duration? hold, bool error = false, bool clearTasks = true}) {
+  void _showBubble(String text, {Duration? hold, bool error = false, bool clearTasks = true, String? replyId}) {
     _retireGreeting();
     _bubbleTimer?.cancel();
     _memoryFollowupTicket = null;
     setState(() {
+      // AnimatedSwitcher can still retain the outgoing words while a new
+      // bubble arrives. Never give those two Text elements the same GlobalKey.
+      if (_bubble == null) _bubbleTextKey = GlobalKey();
       _bubble = text;
+      _bubbleReplyId = replyId;
       _bubbleIsError = error;
       if (clearTasks) {
         _lookupResults = const [];
@@ -1521,6 +1585,17 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   /// Work belongs to this visit to this host and client, even after A→B→A.
   bool Function() _currentRoom() => _attachment.captureCurrent();
 
+  void _setCharacter(CompanionCharacter character, String? sourceKey) {
+    if (_characterSourceKey != sourceKey) {
+      _affinityCharacter = null;
+      _affinitySettledDay = null;
+      _bondTier = 0;
+      _resetConversation();
+    }
+    _character = character;
+    _characterSourceKey = sourceKey;
+  }
+
   void _resetConversation() {
     _mapHandoff.close();
     _bindingEpoch++;
@@ -1535,6 +1610,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     _running = false;
     _needsAttention = false;
     _baselineSet = false;
+    _replyStream = null;
     _marksHandled = 0;
     _wordsSpoken = 0;
     _replyWords = '';
@@ -1545,7 +1621,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     _asleep = false;
     _stage.command('quiet');
     _stage.command('activity', {'name': 'idle', 'remainingMs': 0});
-    _stage.command('vitals', {'valence': 0.25, 'energy': 0.75, 'closeness': 0});
+    _stage.command('vitals', {'valence': 0.25, 'energy': 0.75, 'closeness': _stageCloseness});
     _refreshMood();
     // A new room for the gate: what the old one let in goes with it.
     _syncSignals();
@@ -1562,7 +1638,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       _bubbleIsError = false;
     } else {
       _myLine = null;
-      _showBubble(words, clearTasks: false);
+      _showBubble(words, clearTasks: false, replyId: _baselineUser);
     }
   }
 
@@ -1601,12 +1677,21 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       _spokenTo = 0;
     }
 
-    final reply = parseCompanionReply(
-      text,
-      streaming: running,
-      emotions: _moves.emotionLabels,
-      actions: _moves.actionLabels,
-    );
+    var stream = _replyStream;
+    // A run only appends (including tool-round separators), or discards its
+    // text on stop. A retry gets a new replyId, even for the same user line.
+    if (stream == null ||
+        stream.user != user ||
+        !identical(stream.moves, _moves) ||
+        text.length < (_lastReply?.text.length ?? 0)) {
+      stream = _replyStream = (
+        user: user,
+        moves: _moves,
+        reader: CompanionReplyStream(emotions: _moves.emotionLabels, actions: _moves.actionLabels),
+      );
+    }
+    final reply = stream.reader.read(text, streaming: running);
+    _lastReply = (text: text, streaming: running, reply: reply);
     for (final mark in reply.marks.skip(_marksHandled)) {
       _retireGreeting();
       switch (mark.kind) {
@@ -1662,6 +1747,104 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       _running = running;
       _needsAttention = attention;
     });
+  }
+
+  /// Capture the reply rendered by this frame. Returning to this room can
+  /// show words whose Agent notifications all finished while it was hidden.
+  void _queueReplyPresentation() {
+    final attachment = _attachment;
+    final user = attachment.replyId;
+    final text = attachment.text;
+    if (!attachment.isAttached || user == null || _baselineUser != user || attachment.error != null) return;
+    final running = attachment.running;
+    final last = _lastReply;
+    // Every build and every frame of the bubble's rise lands here; the words
+    // and their offsets do not depend on the mark labels.
+    final reply = last != null && last.streaming == running && last.text == text
+        ? last.reply
+        : parseCompanionReply(text, streaming: running);
+    if (reply.words.isEmpty || _bubbleReplyId != user || _bubbleIsError || _bubble != reply.words) return;
+    final current = attachment.captureCurrent();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          current() &&
+          identical(_attachment, attachment) &&
+          _notesForegroundHere &&
+          _phase == _Phase.stage &&
+          _stageReady &&
+          _baselineUser == user &&
+          _bubbleReplyId == user &&
+          attachment.error == null &&
+          !_bubbleIsError &&
+          _bubble == reply.words) {
+        final sources = _visibleReplySources(attachment, reply);
+        if (sources.isNotEmpty) attachment.presentedReply(user, text, sourceIds: sources);
+      }
+    });
+    // Scroll metrics may arrive after a frame, without an Agent notification.
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  Set<String> _visibleReplySources(CompanionAgentAttachment attachment, CompanionReply reply) {
+    final pending = attachment.pendingReplyRanges;
+    if (pending.isEmpty) return const {};
+    final textObject = _bubbleTextKey.currentContext?.findRenderObject();
+    if (textObject == null || !textObject.attached) return const {};
+    RenderParagraph? findParagraph(RenderObject object) {
+      if (object is RenderParagraph) return object;
+      RenderParagraph? found;
+      object.visitChildren((child) {
+        found ??= findParagraph(child);
+      });
+      return found;
+    }
+
+    // Text may have a selection/semantics wrapper. Search only that Text's
+    // render subtree, never another bubble or another page's paragraph.
+    final paragraph = findParagraph(textObject);
+    if (paragraph == null ||
+        !paragraph.attached ||
+        !paragraph.hasSize ||
+        paragraph.size.isEmpty ||
+        paragraph.text.toPlainText() != reply.words) {
+      return const {};
+    }
+    final RenderBox viewport;
+    switch (RenderAbstractViewport.maybeOf(paragraph)) {
+      case final RenderBox box when box.attached && box.hasSize && !box.size.isEmpty:
+        viewport = box;
+      default:
+        return const {};
+    }
+    var visible = MatrixUtils.transformRect(
+      viewport.getTransformTo(null),
+      Offset.zero & viewport.size,
+    ).intersect(Offset.zero & MediaQuery.sizeOf(context));
+    RenderObject child = paragraph;
+    for (var parent = child.parent; parent != null; parent = child.parent) {
+      // A nonzero transform does not prove that an offstage/zero-opacity child
+      // was painted. Respect the actual render parents before reading boxes.
+      if (!parent.paintsChild(child)) return const {};
+      if (parent is RenderAnimatedOpacity && Color.getAlphaFromOpacity(parent.opacity.value) == 0) return const {};
+      final clip = parent.describeApproximatePaintClip(child);
+      if (clip != null) {
+        visible = visible.intersect(MatrixUtils.transformRect(parent.getTransformTo(null), clip));
+      }
+      child = parent;
+    }
+    if (!visible.isFinite || visible.isEmpty) return const {};
+    final transform = paragraph.getTransformTo(null);
+    final sources = <String>{};
+    for (final entry in pending.entries) {
+      for (final range in reply.wordRangesFrom(entry.value.start, entry.value.end)) {
+        final boxes = paragraph.getBoxesForSelection(TextSelection(baseOffset: range.start, extentOffset: range.end));
+        if (boxes.any((box) => !MatrixUtils.transformRect(transform, box.toRect()).intersect(visible).isEmpty)) {
+          sources.add(entry.key);
+          break;
+        }
+      }
+    }
+    return sources;
   }
 
   Future<void> _send() async {
@@ -1763,25 +1946,68 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
 
   void _closeLog() {
     if (!mounted || !_logOpen) return;
-    setState(() => _logOpen = false);
+    setState(() {
+      _logOpen = false;
+      _savedLightLog = null;
+    });
     _stage.command('covered', {'on': false});
   }
 
-  List<CompanionLine> get _visibleLightLines => [
-    ...?_lightHistory?.lines,
-    for (final row in _memoryOwner?.store.messages() ?? const <MemoryRow>[])
-      if ((row['session_id']! as String).startsWith('light:'))
-        row['role'] == 'user' ? CompanionLine.user(row['text']! as String) : CompanionLine.her(row['text']! as String),
-  ];
+  List<CompanionLogEntry> get _visibleLightEntries {
+    List<CompanionLogEntry> read(List<CompanionLine> lines, {bool legacy = false, String? speaking}) => [
+      for (final entry in companionLogFromLight(
+        lines,
+        emotions: _moves.emotionLabels,
+        actions: _moves.actionLabels,
+        speaking: speaking,
+      ))
+        if (legacy && entry.speaker == CompanionLogSpeaker.her)
+          CompanionLogEntry.her(entry.text, who: context.l10n.companionLegacyConversation)
+        else
+          entry,
+    ];
+    List<CompanionLogEntry> saved() {
+      final store = _memoryOwner?.store;
+      if (store == null) return const [];
+      final role = _attachment.characterId;
+      List<CompanionLogEntry> project() => [
+        for (final row in store.messages())
+          if ((row['session_id']! as String).startsWith('light:') &&
+              (row['character_id'] == null || row['character_id'] == role))
+            ...read([
+              row['role'] == 'user'
+                  ? CompanionLine.user(row['text']! as String)
+                  : CompanionLine.her(row['text']! as String),
+            ], legacy: row['character_id'] == null),
+      ];
+      if (!_logOpen) return project();
+      // New/edited messages advance next_seq. Forget can remove older messages
+      // under an existing sequence and advances control_revision instead.
+      final archive = store.archive;
+      final key = (
+        store,
+        archive['next_seq']! as int,
+        archive['control_revision']! as int,
+        role,
+        context.l10n.companionLegacyConversation,
+      );
+      final previous = _savedLightLog;
+      if (previous != null && previous.key == key) return previous.entries;
+      final entries = project();
+      _savedLightLog = (key: key, entries: entries);
+      return entries;
+    }
+
+    return [
+      ...read(_lightHistory?.lines ?? const [], legacy: true),
+      ...saved(),
+      ...read(const [], speaking: _attachment.pendingText),
+    ];
+  }
 
   Widget _log(String name) => CompanionLog(
     key: const ValueKey('log-phone'),
-    entries: companionLogFromLight(
-      _visibleLightLines,
-      emotions: _moves.emotionLabels,
-      actions: _moves.actionLabels,
-      speaking: _attachment.pendingText,
-    ),
+    entries: _visibleLightEntries,
     name: name,
     onClose: _closeLog,
     // An explicit action still reaches the saved Host conversation. It is not
@@ -1817,13 +2043,17 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
 
   /// The pack inside the app, through the same checks as any other.
   /// [arriving]: the first time, she swims over while it unpacks.
-  Future<void> _installBundled({bool arriving = false}) => _installFrom((claim) async {
-    final bytes = await _bundled();
-    if (bytes == null) throw const CompanionPackException(CompanionPackProblem.notAPack);
-    final zip = claim('${_store!.root.parent.path}/companion-bundled-${DateTime.now().microsecondsSinceEpoch}.zip');
-    await zip.writeAsBytes(bytes, flush: true);
-    return zip;
-  }, arriving: arriving);
+  Future<void> _installBundled({bool arriving = false}) => _installFrom(
+    (claim) async {
+      final bytes = await _bundled();
+      if (bytes == null) throw const CompanionPackException(CompanionPackProblem.notAPack);
+      final zip = claim('${_store!.root.parent.path}/companion-bundled-${DateTime.now().microsecondsSinceEpoch}.zip');
+      await zip.writeAsBytes(bytes, flush: true);
+      return zip;
+    },
+    arriving: arriving,
+    builtIn: true,
+  );
 
   /// [bring] makes the zip to install, through `claim` for its temporary
   /// file: claimed before anything is written, so a write that fails halfway
@@ -1831,6 +2061,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   Future<void> _installFrom(
     Future<File?> Function(File Function(String path) claim) bring, {
     bool arriving = false,
+    bool builtIn = false,
   }) async {
     final store = _store;
     if (store == null || _installing) return;
@@ -1844,7 +2075,11 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       final zip = await bring((path) => temp = File(path));
       if (zip == null) return;
       try {
-        await store.install(zip.path);
+        if (builtIn) {
+          await store.installBundled(zip.path);
+        } else {
+          await store.install(zip.path);
+        }
       } on CompanionPackException catch (error) {
         // A model on its own needs the runtime, which the pack inside the app
         // brings: unpack that first, then the model over it.
@@ -1855,24 +2090,28 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
         );
         try {
           await runtime.writeAsBytes(bundled, flush: true);
-          await store.install(runtime.path);
+          await store.installBundled(runtime.path);
         } finally {
           if (await runtime.exists()) await runtime.delete();
         }
-        await store.install(zip.path);
+        if (builtIn) {
+          await store.installBundled(zip.path);
+        } else {
+          await store.install(zip.path);
+        }
       }
-      final character = await store.character();
+      final identity = await store.characterIdentity();
       // She's back: the pack inside the app may come by itself again.
       unawaited(SharedPreferences.getInstance().then((p) => p.remove(_packRemovedKey)));
       if (!mounted) return;
       setState(() {
-        _character = character;
+        _setCharacter(identity.character, identity.key);
         _failure = null;
         _stageReady = false;
         _stageRun++;
         _phase = _Phase.stage;
       });
-      _attachment.updateCharacter(_character, _moves);
+      _attachment.updateCharacter(_character, _moves, sourceKey: _characterSourceKey);
     } on CompanionPackException catch (error) {
       if (mounted) setState(() => _installError = _problemText(error.problem));
     } on Object {
@@ -1903,16 +2142,16 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   Future<void> _retryStage() async {
     final store = _store;
     if (store == null) return;
-    final character = await store.character();
+    final identity = await store.characterIdentity();
     if (!mounted || _phase != _Phase.failed) return;
     setState(() {
-      _character = character;
+      _setCharacter(identity.character, identity.key);
       _failure = null;
       _stageReady = false;
       _stageRun++;
       _phase = _Phase.stage;
     });
-    _attachment.updateCharacter(_character, _moves);
+    _attachment.updateCharacter(_character, _moves, sourceKey: _characterSourceKey);
   }
 
   /// Back from the workshop. A companion installed or uninstalled there
@@ -1930,7 +2169,9 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       _phase = _Phase.setup;
       _failure = null;
       _stageReady = false;
+      _setCharacter(const CompanionCharacter(), null);
     });
+    _attachment.updateCharacter(_character, _moves, sourceKey: _characterSourceKey);
     _syncSignals();
   }
 
@@ -2142,6 +2383,94 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     );
   }
 
+  /// 陪你看屏幕: the resident observer's settings. Native state is the authority;
+  /// the sheet only mirrors it and sends changes back.
+  void _openScreen() {
+    final screen = ref.read(companionAlwaysOnOwnerProvider).screen;
+    unawaited(screen.refresh());
+    unawaited(
+      showAppSheet<void>(
+        context,
+        builder: (sheet) => ValueListenableBuilder<Map<String, Object?>>(
+          valueListenable: screen.state,
+          builder: (sheet, state, _) {
+            final l10n = sheet.l10n;
+            final enabled = state['enabled'] == true;
+            final canSee = state['accessibility'] == true || state['projection_active'] == true;
+            final frequency = state['frequency'] as String? ?? 'normal';
+            final cost = (state['today_estimated_cny'] as num?)?.toDouble() ?? 0;
+            final caption = Theme.of(sheet).textTheme.bodySmall;
+            // A channel failure leaves the mirrored state as it was.
+            void send(Future<void> change) => unawaited(change.catchError((Object _) {}));
+            return SafeArea(
+              top: false,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SheetTitleBar(l10n.companionScreen),
+                    SheetGroup(
+                      margin: const EdgeInsets.fromLTRB(SheetTitleBar.inset, 0, SheetTitleBar.inset, 12),
+                      children: [
+                        SettingsSwitchTile(
+                          tinted: false,
+                          title: l10n.companionScreen,
+                          subtitle: enabled && !canSee ? l10n.companionScreenNeedsAccess : l10n.companionScreenHint,
+                          value: enabled,
+                          onChanged: (on) => send(screen.configure(enabled: on)),
+                        ),
+                        if (enabled && !canSee)
+                          SettingsTile(
+                            tinted: false,
+                            title: l10n.companionScreenAllowProjection,
+                            onTap: () => send(screen.requestProjection()),
+                          ),
+                        if (state['usage_access'] == false)
+                          SettingsTile(
+                            tinted: false,
+                            title: l10n.companionScreenUsageAccess,
+                            onTap: () => send(screen.requestUsageAccess()),
+                          ),
+                      ],
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(SheetTitleBar.inset + 8, 0, SheetTitleBar.inset + 8, 8),
+                      child: Text(l10n.companionScreenFrequency, style: caption),
+                    ),
+                    SheetGroup(
+                      margin: const EdgeInsets.fromLTRB(SheetTitleBar.inset, 0, SheetTitleBar.inset, 12),
+                      children: [
+                        for (final (value, title, hint) in [
+                          ('quiet', l10n.companionScreenQuiet, l10n.companionScreenQuietHint),
+                          ('normal', l10n.companionScreenNormal, l10n.companionScreenNormalHint),
+                          ('chatty', l10n.companionScreenChatty, l10n.companionScreenChattyHint),
+                        ])
+                          SettingsTile(
+                            tinted: false,
+                            title: title,
+                            subtitle: hint,
+                            chevron: false,
+                            trailing: value == frequency ? const Icon(AppIcons.selected, size: 20) : null,
+                            onTap: value == frequency ? null : () => send(screen.configure(frequency: value)),
+                          ),
+                      ],
+                    ),
+                    if (cost > 0)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(SheetTitleBar.inset + 8, 0, SheetTitleBar.inset + 8, 16),
+                        child: Text(l10n.companionScreenCost(cost.toStringAsFixed(2)), style: caption),
+                      ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
   void _openMenu() {
     _acted();
     final l10n = context.l10n;
@@ -2202,21 +2531,19 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
                         _openMoves();
                       },
                     ),
-                    // Only where her state is kept: otherwise there is nothing to show.
-                    if (_vitals case final vitals?)
+                    if (_affinityCharacter != null)
                       SettingsTile(
                         icon: AppIcons.postLike,
                         tinted: false,
                         title: l10n.companionBondTitle,
-                        value: CompanionBondMeter(
-                          step: companionBond(vitals.vitals.closeness),
-                          label: switch (companionBond(vitals.vitals.closeness)) {
-                            0 => l10n.companionBond0,
-                            1 => l10n.companionBond1,
-                            2 => l10n.companionBond2,
-                            _ => l10n.companionBond3,
-                          },
-                        ),
+                        value: Text(switch (_bondTier) {
+                          0 => l10n.companionBond0,
+                          1 => l10n.companionBond1,
+                          2 => l10n.companionBond2,
+                          3 => l10n.companionBond3,
+                          4 => l10n.companionBond4,
+                          _ => l10n.companionBond5,
+                        }),
                       ),
                     SettingsTile(
                       icon: light ? AppIcons.engineStarting : AppIcons.engine,
@@ -2235,6 +2562,15 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
                       onTap: () {
                         Navigator.of(sheet).pop();
                         unawaited(_openMemories());
+                      },
+                    ),
+                    SettingsTile(
+                      icon: AppIcons.search,
+                      tinted: false,
+                      title: l10n.companionMemorySearchTitle,
+                      onTap: () {
+                        Navigator.of(sheet).pop();
+                        unawaited(_openMemorySearch());
                       },
                     ),
                     SettingsTile(
@@ -2290,6 +2626,41 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
                         },
                       ),
                     ),
+                    Consumer(
+                      builder: (context, ref, _) {
+                        final status = ref.watch(companionResidencyProvider);
+                        if (!status.available) return const SizedBox.shrink();
+                        return SettingsSwitchTile(
+                          icon: AppIcons.pet,
+                          tinted: false,
+                          title: l10n.companionAlwaysOn,
+                          subtitle: switch (status) {
+                            CompanionAlwaysOnStatus(failure: _?) => l10n.companionAlwaysOnFailed,
+                            CompanionAlwaysOnStatus(enabled: true, notificationAvailable: false) =>
+                              l10n.companionAlwaysOnNoNotify,
+                            CompanionAlwaysOnStatus(enabled: true, running: true) => l10n.companionAlwaysOnRunning,
+                            _ => l10n.companionAlwaysOnHint,
+                          },
+                          value: status.enabled,
+                          onChanged: (on) => unawaited(ref.read(companionResidencyProvider.notifier).setEnabled(on)),
+                        );
+                      },
+                    ),
+                    Consumer(
+                      builder: (context, ref, _) {
+                        final status = ref.watch(companionResidencyProvider);
+                        if (!status.available || !status.enabled || !status.running) return const SizedBox.shrink();
+                        return SettingsTile(
+                          icon: AppIcons.preview,
+                          tinted: false,
+                          title: l10n.companionScreen,
+                          onTap: () {
+                            Navigator.of(sheet).pop();
+                            _openScreen();
+                          },
+                        );
+                      },
+                    ),
                     SettingsTile(
                       icon: AppIcons.notifications,
                       tinted: false,
@@ -2299,7 +2670,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
                         _openSignals();
                       },
                     ),
-                    if (_visibleLightLines.isNotEmpty)
+                    if (_visibleLightEntries.isNotEmpty)
                       SettingsTile(
                         icon: AppIcons.newChat,
                         tinted: false,
@@ -2310,7 +2681,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
                           unawaited(_restart());
                         },
                       ),
-                    if (_sessionId != null || _visibleLightLines.isNotEmpty)
+                    if (_sessionId != null || _visibleLightEntries.isNotEmpty)
                       SettingsTile(
                         icon: AppIcons.history,
                         tinted: false,
@@ -2426,6 +2797,9 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     _syncSignals();
     try {
       await _store?.remove();
+      if (!mounted || !_attachment.isAttached) return;
+      setState(() => _setCharacter(const CompanionCharacter(), null));
+      _attachment.updateCharacter(_character, _moves, sourceKey: _characterSourceKey);
     } on CompanionPackException catch (error) {
       // Something still reads her files (a floating window that wouldn't let
       // go): they stay, and the setup screen says so.
@@ -2496,6 +2870,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     final padding = MediaQuery.paddingOf(context);
     final store = _store;
     final showStage = _phase == _Phase.stage && store != null;
+    if (showStage && _stageReady) _queueReplyPresentation();
     final name = _name(l10n);
     // Shown only while it still belongs here and nothing else has the floor,
     // in this very frame (the owner hears about it right after).
@@ -2634,6 +3009,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
                   CompanionMyLine(text: _myLine),
                   CompanionSpeech(
                     text: _bubble,
+                    textKey: _bubbleTextKey,
+                    onFrame: _queueReplyPresentation,
                     error: _bubbleIsError,
                     thinking: _sending || (_running && _bubble == null),
                     onPullBack: _openLog,
