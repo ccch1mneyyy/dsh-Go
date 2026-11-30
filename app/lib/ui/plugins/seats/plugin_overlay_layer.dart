@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../plugins/seams/seams.dart';
 import '../../../state/chat_state.dart';
+import 'seat_probe.dart';
 
 /// Only explicitly enabled, budgeted entries get a platform view. Web-link
 /// fallbacks stay in plugin details; never paint a full-screen error card here.
@@ -21,7 +22,8 @@ class PluginOverlayLayer extends ConsumerWidget {
       return const SizedBox.shrink();
     }
     final inventory = ref.watch(seatInventoryProvider);
-    if (inventory == null || inventory.occupancyStale) return const SizedBox.shrink();
+    // 聊天页自己探一次：inventory 为空/过期时挂 1×1 探针岛，刷新后浮层会重建。
+    if (inventory == null || inventory.occupancyStale) return SeatProbe();
     final plan = ref.watch(seatPlanProvider(request));
     final render = ref.watch(seatRenderersProvider).island;
     if (render == null) return const SizedBox.shrink();
