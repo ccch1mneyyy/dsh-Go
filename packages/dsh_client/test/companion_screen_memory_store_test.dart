@@ -655,6 +655,245 @@ void main() {
     expect(store.cards(), hasLength(1));
   });
 
+  for (final carried in [false, true]) {
+    test(
+      'off then on never restores an extracted screen from an unsent ${carried ? 'carried' : 'original'} organize scope',
+      () {
+        const screenId = 'screen:host:already-extracted';
+        const userId = 'already-extracted-user';
+        say(screenId, '我们一起看完了这一集。', offset: 0);
+        say(userId, '我们一起看完了这一集。', role: 'user', offset: 0);
+        void finish(MemoryRow turn) {
+          final request = store.reserveAgentMaintenanceRequest(
+            turnId: turn['id']! as String,
+            provider: 'deepseek',
+            model: 'deepseek-flash',
+            inputTokens: 100,
+            outputTokens: 100,
+          )!;
+          store.markRequestSent(request);
+          store.finishRequest(request, terminal: 'complete');
+          store.finishAgentMaintenance(turnId: turn['id']! as String, complete: true);
+        }
+
+        finish(begin(claim(), role: character));
+        expect(store.messages().map((row) => row['extraction_state']), ['done', 'done']);
+        now += const Duration(hours: 25).inMilliseconds;
+        var parent = claim(kind: 'organize');
+        finish(begin(parent));
+        if (carried) {
+          // A previous process finished shared work but never reached the private
+          // scope. The following parent legitimately captures that same revision.
+          store.close();
+          open();
+          now += const Duration(hours: 25).inMilliseconds;
+          parent = claim(kind: 'organize');
+          if ((parent['scope_characters'] as List).contains(null)) finish(begin(parent));
+        }
+        final unsent = begin(parent, role: character);
+        expect((unsent['sources'] as List).map((row) => (row as MemoryRow)['id']), [screenId, userId]);
+        store.setScreenMemoryEnabled(false);
+        expect(store.isAgentTurnCurrent(unsent['id']! as String), isFalse);
+        expect(store.messages().map((row) => row['extraction_state']), ['done', 'done']);
+        store.setScreenMemoryEnabled(true);
+        // The exclusion belongs to the captured work, so it must survive a real
+        // file reopen without deleting either source or changing its done state.
+        store.close();
+        open();
+        now += const Duration(hours: 25).inMilliseconds;
+        final later = begin(claim(kind: 'organize'), role: character);
+        expect((later['sources'] as List).map((row) => (row as MemoryRow)['id']), [userId]);
+        expect(
+          write(later, 'retired-screen', 'remember', {
+            'source': screenId,
+            'collection': 'our_story',
+            'text': '我们一起看完了这一集。',
+          }).code,
+          'source_not_in_turn',
+        );
+        expect(
+          write(later, 'ordinary-source', 'remember', {
+            'source': userId,
+            'collection': 'our_story',
+            'text': '我们一起看完了这一集。',
+          }).applied,
+          isTrue,
+        );
+      },
+    );
+  }
+
+  group('cold organize screen retirement', () {
+    void finish(MemoryRow turn) {
+      final request = store.reserveAgentMaintenanceRequest(
+        turnId: turn['id']! as String,
+        provider: 'deepseek',
+        model: 'deepseek-flash',
+        inputTokens: 100,
+        outputTokens: 100,
+      )!;
+      store.markRequestSent(request);
+      store.finishRequest(request, terminal: 'complete');
+      store.finishAgentMaintenance(turnId: turn['id']! as String, complete: true);
+    }
+
+    for (final off in [false, true]) {
+      test(
+        'cold not_sent ${off ? 'off/on excludes the captured screen' : 'normally restores both sources'} on the same day',
+        () {
+          const screen = 'screen:host:cold-unserved';
+          const user = 'user:host:cold-user';
+          say(screen, '我们一起看完了这一集。', offset: 0);
+          say(user, '我打算明天继续看。', role: 'user', offset: 0);
+          finish(begin(claim(), role: character));
+          now += const Duration(hours: 25).inMilliseconds;
+          final parent = claim(kind: 'organize');
+          final waiting = begin(parent);
+          store.close();
+          open();
+          expect(store.isAgentTurnCurrent(waiting['id']! as String), isFalse);
+          if (off) {
+            store.setScreenMemoryEnabled(false);
+            store.setScreenMemoryEnabled(true);
+          }
+          // No day or rolling permit was spent by that unsent organize.
+          final restored = claim(kind: 'organize');
+          expect(restored['id'], isNot(parent['id']));
+          expect(restored['local_day'], parent['local_day']);
+          finish(begin(restored));
+          final private = begin(restored, role: character);
+          expect((private['sources'] as List).map((row) => (row as MemoryRow)['id']), [if (!off) screen, user]);
+          final attempted = write(private, 'old-screen', 'remember', {
+            'source': screen,
+            'collection': 'our_story',
+            'text': '我们一起看完了这一集。',
+          });
+          expect(attempted.applied, !off);
+          if (off) expect(attempted.code, 'source_not_in_turn');
+          expect(
+            write(private, 'ordinary-user', 'remember', {
+              'source': user,
+              'collection': 'our_story',
+              'text': '他打算明天继续看。',
+            }).applied,
+            isTrue,
+          );
+          expect(store.messages().map((row) => row['extraction_state']), ['done', 'done']);
+        },
+      );
+    }
+
+    test('retirement does not mark a newer extracted revision captured only as its old revision', () {
+      const screen = 'screen:host:corrected';
+      say(screen, '我们一起看完了第一集。', offset: 0);
+      finish(begin(claim(), role: character));
+      now += const Duration(hours: 25).inMilliseconds;
+      final old = claim(kind: 'organize');
+      begin(old);
+      store.close();
+      open();
+      store.editMessage(id: screen, expectedSourceRev: 1, text: '我们一起看完的是第二集。');
+      finish(begin(claim(), role: character));
+      store.setScreenMemoryEnabled(false);
+      store.setScreenMemoryEnabled(true);
+      final current = store.messages().single;
+      expect(current['source_rev'], 2);
+      expect(current['extraction_state'], 'done');
+      expect(current['extraction_reason'], isNull);
+      final restored = claim(kind: 'organize');
+      finish(begin(restored));
+      final private = begin(restored, role: character);
+      expect((private['sources'] as List).single, containsPair('source_rev', 2));
+      expect(
+        write(private, 'new-version', 'remember', {
+          'source': screen,
+          'collection': 'our_story',
+          'text': '我们一起看完的是第二集。',
+        }).applied,
+        isTrue,
+      );
+    });
+
+    test('retirement leaves an extracted screen without any captured organize work available', () {
+      const screen = 'screen:host:never-captured';
+      say(screen, '我们今天一起看到了彩虹。', offset: 0);
+      finish(begin(claim(), role: character));
+      store.setScreenMemoryEnabled(false);
+      store.setScreenMemoryEnabled(true);
+      expect(store.messages().single['extraction_state'], 'done');
+      expect(store.messages().single['extraction_reason'], isNull);
+      now += const Duration(hours: 25).inMilliseconds;
+      final parent = claim(kind: 'organize');
+      finish(begin(parent));
+      final private = begin(parent, role: character);
+      expect((private['sources'] as List).single, containsPair('id', screen));
+      expect(
+        write(private, 'uncaptured-source', 'remember', {
+          'source': screen,
+          'collection': 'our_story',
+          'text': '我们今天一起看到了彩虹。',
+        }).applied,
+        isTrue,
+      );
+    });
+
+    test('cold disabled opening retires old unserved capture and keeps completed roles', () {
+      final completedRole = character;
+      const completedScreen = 'screen:host:cold-completed';
+      const waitingScreen = 'screen:host:cold-waiting';
+      const user = 'user:host:cold-ordinary';
+      say(completedScreen, '我们一起看完了那场流星雨。', offset: 0);
+      now++;
+      character = store.ensureCompanionCharacter(sourceKey: 'local:cold-waiting')['id']! as String;
+      say(waitingScreen, '我们今天一起看到了彩虹。', offset: 0);
+      say(user, '我喜欢绿茶。', role: 'user', offset: 0);
+      final extraction = claim();
+      for (final role in (extraction['scope_characters'] as List).cast<String?>()) {
+        finish(begin(extraction, role: role));
+      }
+      now += const Duration(hours: 25).inMilliseconds;
+      final parent = claim(kind: 'organize');
+      finish(begin(parent));
+      final completed = begin(parent, role: completedRole);
+      final saved = write(completed, 'completed-story', 'remember', {
+        'source': completedScreen,
+        'collection': 'our_story',
+        'text': '我们一起看完了那场流星雨。',
+      });
+      expect(saved.applied, isTrue);
+      finish(completed);
+      final waiting = begin(parent, role: character);
+      // Older releases can persist an off preference while these done source
+      // captures remain. Reopen with that preference, without calling off again.
+      store.close();
+      open(screenMemoryEnabled: false);
+      expect(store.screenMemoryEnabled, isFalse);
+      expect(store.isAgentTurnCurrent(waiting['id']! as String), isFalse);
+      expect(store.messages().firstWhere((row) => row['id'] == completedScreen)['extraction_reason'], isNull);
+      expect(
+        store.messages().firstWhere((row) => row['id'] == waitingScreen)['extraction_reason'],
+        'screen_memory_disabled',
+      );
+      store.setScreenMemoryEnabled(true);
+      now += const Duration(hours: 25).inMilliseconds;
+      final restored = claim(kind: 'organize');
+      expect(restored['scope_characters'], [character]);
+      final private = begin(restored, role: character);
+      expect((private['sources'] as List).map((row) => (row as MemoryRow)['id']), [user]);
+      expect(
+        write(private, 'retired-screen', 'remember', {
+          'source': waitingScreen,
+          'collection': 'our_story',
+          'text': '我们今天一起看到了彩虹。',
+        }).code,
+        'source_not_in_turn',
+      );
+      expect(write(private, 'ordinary-user', 'remember', {'source': user, 'text': '喜欢绿茶。'}).applied, isTrue);
+      expect(store.cards().where((row) => row['collection'] == 'our_story').single['id'], saved.targetId);
+      expect(store.messages().map((row) => row['extraction_state']), ['done', 'done', 'done']);
+    });
+  });
+
   for (final mixedWaiting in [false, true]) {
     test(
       'off then on retains completed screen history while an unserved ${mixedWaiting ? 'mixed' : 'screen-only'} role stays trimmed',
@@ -741,8 +980,8 @@ void main() {
         expect(retained['id'], parent['id']);
         expect(retained['completed_scopes'], ['', completedRole]);
         expect(retained['scope_characters'], [null, completedRole, activeRole, if (mixedWaiting) waitingRole]);
-        // Both screen events were already done. Their disabled reason cannot
-        // accidentally hide a wrongly retained unserved source after re-enable.
+        // Both screen events were already done. Re-enable while A is active
+        // to check retired C stays out without losing completed B's identity.
         store.setScreenMemoryEnabled(true);
         store.finishRequest(activeRequest, terminal: 'complete');
         expect(
