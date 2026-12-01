@@ -73,7 +73,6 @@ import '../chat/render/markdown_image.dart' show MarkdownImageScope;
 import '../chat/voice/voice_controller.dart';
 import '../common/app_dialog.dart';
 import '../common/app_sheet.dart';
-import '../common/brief_notice.dart';
 import '../common/discard_guard.dart';
 import '../common/empty_view.dart';
 import '../common/sheet_title_bar.dart';
@@ -3243,6 +3242,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     final screen = ref.read(companionAlwaysOnOwnerProvider).screen;
     unawaited(screen.refresh());
     final memory = _openMemory();
+    // Said in the sheet itself: a page snackbar would sit under it.
+    final memoryNotSaved = ValueNotifier(false);
     unawaited(
       showAppSheet<void>(
         context,
@@ -3334,18 +3335,23 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
                           future: memory,
                           builder: (sheet, snapshot) => switch (snapshot.data) {
                             final owner? => ListenableBuilder(
-                              listenable: owner,
+                              listenable: Listenable.merge([owner, memoryNotSaved]),
                               builder: (sheet, _) => SettingsSwitchTile(
                                 tinted: false,
                                 title: l10n.companionScreenMemory,
-                                subtitle: l10n.companionScreenMemoryHint,
+                                subtitle: memoryNotSaved.value
+                                    ? l10n.companionScreenMemoryNotSaved
+                                    : l10n.companionScreenMemoryHint,
                                 value: owner.screenMemoryEnabled,
                                 // It already holds for this run; a failed save may revert after a restart.
-                                onChanged: (on) => unawaited(
-                                  owner.setScreenMemoryEnabled(on).catchError((Object _) {
-                                    if (mounted) showBriefNotice(context, l10n.companionScreenMemoryNotSaved);
-                                  }),
-                                ),
+                                onChanged: (on) {
+                                  memoryNotSaved.value = false;
+                                  unawaited(
+                                    owner.setScreenMemoryEnabled(on).catchError((Object _) {
+                                      if (sheet.mounted) memoryNotSaved.value = true;
+                                    }),
+                                  );
+                                },
                               ),
                             ),
                             _ => const SizedBox.shrink(),
@@ -3405,7 +3411,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
             );
           },
         ),
-      ),
+      ).whenComplete(memoryNotSaved.dispose),
     );
   }
 
