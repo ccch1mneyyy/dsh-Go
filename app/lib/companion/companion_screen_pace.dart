@@ -77,7 +77,7 @@ class CompanionScreenPace {
   static String _normalize(String text) =>
       text.toLowerCase().replaceAll(RegExp(r'[\s，。！？、；：,.!?;:“”「」『』（）()【】\[\]—…]+'), '');
 
-  static final _number = RegExp(r'[0-9]+(?:[.,:][0-9]+)*');
+  static final _number = RegExp(r'[-−]?[0-9]+(?:[.,:][0-9]+)*');
 
   /// The words of [text] with every number as one mark, so 18 and 1.8 read alike here.
   static String _words(String text) => _normalize(text.replaceAll(_number, '#'));

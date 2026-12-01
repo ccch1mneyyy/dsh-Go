@@ -122,6 +122,8 @@ void main() {
     expect(companionScreenLineRepeats('这一轮测试，还剩1个失败！', back), isTrue);
     expect(companionScreenLineRepeats('CPU 占用 18%', [(text: 'CPU 占用 1.8%', at: 0)]), isFalse);
     expect(companionScreenLineRepeats('CPU占用1.8%！', [(text: 'CPU 占用 1.8%', at: 0)]), isTrue);
+    expect(companionScreenLineRepeats('室外 18°C', [(text: '室外 -18°C', at: 0)]), isFalse);
+    expect(companionScreenLineRepeats('室外-18°C！', [(text: '室外 -18°C', at: 0)]), isTrue);
     // The same thing in other words is left to her model, which is shown these.
     expect(companionScreenLineRepeats('Star 又涨了呀', earlier), isFalse);
     expect(companionScreenLineRepeats('这关的 Boss 好难打', earlier), isFalse);
