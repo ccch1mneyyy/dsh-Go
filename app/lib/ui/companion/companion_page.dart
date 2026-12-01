@@ -73,6 +73,7 @@ import '../chat/render/markdown_image.dart' show MarkdownImageScope;
 import '../chat/voice/voice_controller.dart';
 import '../common/app_dialog.dart';
 import '../common/app_sheet.dart';
+import '../common/brief_notice.dart';
 import '../common/discard_guard.dart';
 import '../common/empty_view.dart';
 import '../common/sheet_title_bar.dart';
@@ -3339,7 +3340,12 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
                                 title: l10n.companionScreenMemory,
                                 subtitle: l10n.companionScreenMemoryHint,
                                 value: owner.screenMemoryEnabled,
-                                onChanged: (on) => unawaited(owner.setScreenMemoryEnabled(on)),
+                                // It already holds for this run; a failed save may revert after a restart.
+                                onChanged: (on) => unawaited(
+                                  owner.setScreenMemoryEnabled(on).catchError((Object _) {
+                                    if (mounted) showBriefNotice(context, l10n.companionScreenMemoryNotSaved);
+                                  }),
+                                ),
                               ),
                             ),
                             _ => const SizedBox.shrink(),
