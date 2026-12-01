@@ -213,7 +213,9 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
         state = {...state, key: binding};
         final saved = await _save(current);
         checkCurrent();
-        if (!saved) throw StateError('companion session binding was not saved');
+        // Starting over must not claim a room the next cold start will not
+        // find. An ordinary send keeps working through the live binding.
+        if (!saved && startNew) throw StateError('companion session binding was not saved');
         return binding;
       }
       Future<void> restoreModel(String id, ModelSelection? model) async {

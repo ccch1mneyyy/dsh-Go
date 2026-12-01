@@ -331,6 +331,17 @@ void main() {
     expect(CompanionBinding.fromJson(const {'id': 'legacy', 'full': true}).phoneScreenAfterSeq, 0);
   });
 
+  test('a refused save of an ordinary binding still serves this visit', () async {
+    final platform = _bindingPreferences();
+    final room = _Room();
+    await room.sessions.ready;
+    const role = 'import:ordinary-save';
+    platform.refuseNextBinding = true;
+    final binding = await room.sessions.ensureForCharacter(role, memoryArchiveId: 'phone-archive', memoryControlRevision: 4);
+    expect(room.sessions.ofCharacter(HostRef.local, role), same(binding));
+    expect(platform.bindingWrites, 1);
+  });
+
   test('a refused binding save reports failure without a second write or a false cold restart', () async {
     final platform = _bindingPreferences();
     final room = _Room();
