@@ -117,11 +117,11 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
     }
   }
 
-  Future<void> _save([bool Function()? current]) async {
+  Future<bool> _save([bool Function()? current]) async {
     final owner = ref;
     final prefs = await SharedPreferences.getInstance();
     if (!owner.mounted || (current != null && !current())) throw const DshClosedException('host changed');
-    await prefs.setString(_sessionsKey, jsonEncode({for (final e in state.entries) e.key: e.value.toJson()}));
+    return prefs.setString(_sessionsKey, jsonEncode({for (final e in state.entries) e.key: e.value.toJson()}));
   }
 
   /// Completes once the saved bindings have been read.
@@ -211,8 +211,9 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
       Future<CompanionBinding> save(CompanionBinding binding) async {
         checkCurrent();
         state = {...state, key: binding};
-        await _save(current);
+        final saved = await _save(current);
         checkCurrent();
+        if (!saved) throw StateError('companion session binding was not saved');
         return binding;
       }
       Future<void> restoreModel(String id, ModelSelection? model) async {
