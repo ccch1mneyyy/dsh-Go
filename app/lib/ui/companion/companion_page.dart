@@ -245,7 +245,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   double _bottomHeight = _composerRoom;
   ({(CompanionMemoryStore, int, int, String?, String) key, List<CompanionLogEntry> entries})? _savedLightLog;
   ({
-    (CompanionMemoryStore, int, int, String?, String, String) key,
+    (CompanionMemoryStore, int, int, String?, String, String, int) key,
     List<({String id, DateTime at, String text})> lines,
   })? _savedScreenLines;
 
@@ -2728,19 +2728,23 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     final role = _attachment.characterId;
     final archive = store.archive;
     final phone = store.lightSessionId;
-    final key = (store, archive['next_seq']! as int, archive['control_revision']! as int, role, session, phone);
+    final binding = ref.read(companionSessionsProvider.notifier)
+        .ofCharacter(ref.read(activeHostProvider), _characterSourceKey);
+    final afterSeq = binding != null && binding.sessionId == session && binding.memoryArchiveId == archive['id']
+        ? binding.phoneScreenAfterSeq
+        : 0;
+    final key = (store, archive['next_seq']! as int, archive['control_revision']! as int, role, session, phone, afterSeq);
     final previous = _savedScreenLines;
     if (previous != null && previous.key == key) return previous.lines;
     final lines = [
-      for (final row in store.messages())
-        if (row['role'] == 'assistant' && row['character_id'] == role &&
-            ((row['id']! as String).startsWith('screen:$session:') ||
-                (row['session_id'] == phone && (row['id']! as String).startsWith('screen::'))))
-          (
-            id: row['id']! as String,
-            at: DateTime.fromMillisecondsSinceEpoch(row['said_at_utc']! as int, isUtc: true),
-            text: row['text']! as String,
-          ),
+      for (final row in store.screenMessagesForLog(
+        hostSessionId: session, phoneSessionId: phone, characterId: role, phoneAfterSeq: afterSeq,
+      ))
+        (
+          id: row['id']! as String,
+          at: DateTime.fromMillisecondsSinceEpoch(row['said_at_utc']! as int, isUtc: true),
+          text: row['text']! as String,
+        ),
     ];
     _savedScreenLines = (key: key, lines: lines);
     return lines;
@@ -3780,7 +3784,12 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     if (!ok || !mounted || !_attachment.isAttached) return;
     _hush();
     _settleTimer?.cancel();
-    await _attachment.restart();
+    try {
+      await _attachment.restart();
+    } on DshException catch (error) {
+      if (mounted && _attachment.isAttached) failed(error);
+      return;
+    }
     if (!mounted || !_attachment.isAttached) return;
     setState(() {
       _running = false;

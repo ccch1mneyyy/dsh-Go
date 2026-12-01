@@ -45,17 +45,20 @@ extension on _CompanionAgentVisit {
       if (!current()) return;
       if (retry != null && retry.sessionId != binding.sessionId) throw _agentRetryClosed;
       if (binding.inlinePersona) throw const CompanionHostError(CompanionHostFailure.unavailable);
-      if (replaceId == null && firstScreenLines.isNotEmpty) {
-        await _appendFirstScreenLines(firstScreenLines, connection.client, host, binding.sessionId, current);
-        if (!current()) return;
-      }
       var session = fullSession;
       if (session == null || session.id != binding.sessionId || !identical(session.client, connection.client)) {
         session?.close();
         session = fullSession = _CompanionFullSession(this, connection.client, binding.sessionId);
       }
       try {
-        await session.send(run, current, retryId: retry?.requestId);
+        await session.send(
+          run,
+          current,
+          retryId: retry?.requestId,
+          // They are appended only after preparation succeeds, so a session
+          // replaced for a stale preparation never received them.
+          firstScreenLines: firstScreenLines,
+        );
         return;
       } on DshRemoteException catch (error) {
         if (error.code != 'companion/memory-context-stale' ||
@@ -170,7 +173,12 @@ class _CompanionFullSession {
   ChatController get chat => visit.ref.read(chatProvider(id).notifier);
   void close() => follow.close();
 
-  Future<void> send(_CompanionAgentRun run, bool Function() current, {String? retryId}) async {
+  Future<void> send(
+    _CompanionAgentRun run,
+    bool Function() current, {
+    String? retryId,
+    List<MemoryRow> firstScreenLines = const [],
+  }) async {
     final controller = chat;
     final provider = chatProvider(id);
     if (!await controller.waitForSync(isCurrent: current) || !current()) {
@@ -354,6 +362,12 @@ class _CompanionFullSession {
             return false;
           }
           if (!current()) return false;
+          // Bind phone memory while the session is still clean, then keep her
+          // earlier lines before this same prepared request enters the inbox.
+          if (firstScreenLines.isNotEmpty) {
+            await visit._appendFirstScreenLines(firstScreenLines, client, visit.boundHost, id, current);
+            if (!current()) return false;
+          }
           devices = await CompanionSessionTools.open(
             client,
             sessionId: id,

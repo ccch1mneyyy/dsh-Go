@@ -206,7 +206,8 @@ List<CompanionLogEntry> companionLogFromChat(
       : null;
   final asides = [
     for (final line in phoneScreenLines)
-      if (!hostScreenLineIds.contains(line.id) && (start == null || !line.at.isBefore(start))) line,
+      if (!hostScreenLineIds.contains(line.id) &&
+          (!olderToCome || (start != null && !line.at.isBefore(start)))) line,
   ]
     ..sort((a, b) => a.at.compareTo(b.at));
   var aside = 0;

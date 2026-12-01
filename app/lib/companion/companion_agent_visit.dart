@@ -1063,11 +1063,14 @@ class _CompanionAgentVisit {
           key,
           memoryArchiveId: owner.store.archive['id']! as String,
           memoryControlRevision: owner.store.archive['control_revision']! as int,
+          phoneScreenAfterSeq: (owner.store.archive['next_seq']! as int) - 1,
         );
         fresh = true;
       } on DshException {
-        // A new session may already be bound; only an untouched old binding is let go.
+        // A new session may already be bound. Otherwise keep the old room and
+        // report the failed restart without claiming a new conversation.
         fresh = sessions.ofCharacter(host, key)?.sessionId != old;
+        if (!fresh) rethrow;
       }
       if (!still()) return;
     }

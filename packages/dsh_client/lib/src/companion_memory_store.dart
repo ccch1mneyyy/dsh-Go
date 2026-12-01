@@ -801,6 +801,33 @@ class CompanionMemoryStore {
   List<MemoryRow> messages({String? sessionId, bool forModel = false, int? limit}) =>
       _readMemoryMessages(sessionId: sessionId, forModel: forModel, limit: limit);
 
+  /// Saved screen speech for the room log, including old phone conversations
+  /// bound to this host session. Only unbound speech uses the current phone and
+  /// room cutoff; display history is independent of the model-history cutoff.
+  List<MemoryRow> screenMessagesForLog({
+    required String hostSessionId,
+    required String phoneSessionId,
+    required String? characterId,
+    int phoneAfterSeq = 0,
+  }) {
+    final prefix = 'screen:$hostSessionId:';
+    final length = prefix.runes.length;
+    // The final colon separates the host session from the canonical line id.
+    // A prefix alone would also admit host:part into host. These comparisons
+    // are literal, including session names containing SQL wildcard characters.
+    final rows = _db.select('''
+      SELECT m.* FROM memory_messages m
+      WHERE m.role='assistant' AND m.character_id IS ? AND (
+        (?<>'' AND substr(m.id,1,?)=? AND length(m.id)>?
+          AND instr(substr(m.id,?),':')=0)
+        OR (m.session_id=? AND m.first_seq>? AND substr(m.id,1,8)='screen::'
+          AND length(m.id)>8 AND instr(substr(m.id,9),':')=0)
+      )
+      ORDER BY m.first_seq ASC
+    ''', [characterId, hostSessionId, length, prefix, length, length + 1, phoneSessionId, phoneAfterSeq]);
+    return [for (final row in rows) Map<String, Object?>.from(row)];
+  }
+
   /// Model history is scoped before LIMIT. A missing installed character does
   /// not turn legacy assistant speech into the new character's own history.
   /// [idPrefix]: only messages whose id starts with it, also before LIMIT.

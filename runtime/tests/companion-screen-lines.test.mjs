@@ -124,6 +124,71 @@ test('first-bound phone lines keep their unbound id and precede the real user pr
   assert.deepEqual(f.prompts, [], 'screen admission never dispatches the ordinary prompt command');
 });
 
+for (const selected of [false, true]) {
+  test(`phone memory is prepared before first-bound screen history (${selected ? 'selected' : 'empty'} cards)`, options, async t => {
+    const httpFetch = globalThis.fetch;
+    const f = await fixture(t);
+    f.ctx.provide('connection', { admit: () => ({ peer: { principal: { kind: 'owner' } } }) });
+    const routes = createCompanionRoutes({ ctx: f.ctx, promptContext: f.promptContext, store: f.store,
+      send: (res, status, body) => {
+        res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body));
+      } });
+    const server = createServer((req, res) => routes.handle(req, res, new URL(req.url, 'http://local').pathname));
+    server.listen(0, '127.0.0.1'); await once(server, 'listening');
+    t.after(async () => {
+      await routes.dispose(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
+    });
+    const post = async (endpoint, body) => {
+      const response = await httpFetch(`http://127.0.0.1:${server.address().port}/dsh-go/v1/companion/${endpoint}`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+      });
+      return { status: response.status, body: await response.json() };
+    };
+    const block = JSON.stringify({ type: 'companion_memory', version: 3, scope: 'real',
+      items: selected ? [{ id: 'phone-card', kind: 'episode', layer: 'card', collection: 'our_story',
+        text: 'PHONE_PREPARED_BEFORE_SCREEN' }] : [] });
+    const prepare = (agent, requestId) => post('prompt-context', {
+      v: 1, instanceId: f.promptContext.info(agent).instanceId, sessionId: agent.id, requestId, events: [],
+      phoneMemory: { archiveId: 'first-screen-phone', controlRevision: 0, historyAfterSeq: 0, block },
+    });
+    const aside = agent => ({ ...line(agent.id, '刚才一起看到的结尾真意外。'), id: `screen::${randomUUID()}` });
+    const dirty = aside(f.agent);
+    assert.equal((await post('screen-lines', dirty)).status, 200);
+    const refused = await prepare(f.agent, 'too-late');
+    assert.equal(refused.status, 409, 'the old append-before-prepare order dirties the actual Session');
+    assert.equal(refused.body.error.code, 'companion/memory-context-stale');
+    assert.equal(f.requests.length, 0);
+
+    const { agent } = await f.createAgent('PHONE_FIRST_SCREEN');
+    const session = agent.session, requestId = 'first-real-user', item = aside(agent);
+    const ready = await prepare(agent, requestId);
+    assert.equal(ready.status, 200);
+    assert.equal(ready.body.memoryMode, 'phone');
+    assert.equal((await post('screen-lines', item)).body.status, 'appended');
+    assert.equal((await post('screen-lines', item)).body.status, 'duplicate');
+    const human = '  我也没想到会是那个结局。\n';
+    agent.followup(f.engine.llm.createUserMessage({ source: { kind: 'user', rpcId: requestId },
+      content: [{ type: 'text', text: human }] }));
+    await agent.whenIdle();
+    assert.equal(f.ctx.agents.get(agent.id), agent);
+    assert.equal(agent.session, session, 'preparation, aside and user retain the same actual Session');
+    assert.equal(f.requests.length, 1);
+    assert.equal(f.requests[0].sessionId, agent.id);
+    const outgoing = f.requests[0].body.messages;
+    assert(JSON.stringify(outgoing).includes(item.text));
+    assert(outgoing.some(message => message.role === 'user' && message.content.some(part => part.text === human)));
+    const memoryBlocks = outgoing.flatMap(message => message.content).filter(part => part.type === 'text' && part.text === block);
+    assert.equal(memoryBlocks.length, selected ? 1 : 0, 'screen turn/end must not consume the user phone lease');
+    const [screen] = screenEvents(session);
+    const user = session.snapshotEvents().find(event => event.type === 'user/message');
+    assert.equal(screen.data.message.id, item.id);
+    assert.equal(screen.data.saidAtUtc, item.saidAtUtc);
+    assert(screen.seq < user.seq);
+    assert.equal(user.data.source.rpcId, requestId);
+    assert.deepEqual(user.data.content, [{ type: 'text', text: human }]);
+  });
+}
+
 test('screen RPC requires the actual invocation owner, not wire provenance or absent context', options, async t => {
   const f = await rpcFixture(t), request = { kind: 'companion-screen-line', ...line(f.agent.id) };
   await assert.rejects(f.call({ ...request, principal: { kind: 'owner' } }, f.guest),

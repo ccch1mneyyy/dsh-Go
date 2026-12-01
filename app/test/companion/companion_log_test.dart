@@ -130,6 +130,25 @@ void main() {
     expect(log.last.messageId, 'a25', reason: 'host items retain their original event sequence');
   });
 
+  test('phone asides wait when older history has no loaded timestamp yet', () {
+    final at = DateTime.utc(2026, 12, 1, 12);
+    const untimed = AssistantChatItem(id: 'stream', text: '还在生成。', reasoning: '');
+    final phone = [
+      (id: 'screen:host:before', at: at.subtract(const Duration(minutes: 1)), text: '更早说的。'),
+      (id: 'screen:host:after', at: at.add(const Duration(minutes: 1)), text: '稍后说的。'),
+    ];
+    for (final items in [<ChatItem>[], <ChatItem>[untimed]]) {
+      expect(companionLogFromChat(items, phoneScreenLines: phone, olderToCome: true).where((entry) => entry.screen), isEmpty);
+      expect(companionLogFromChat(items, phoneScreenLines: phone).where((entry) => entry.screen).map((entry) => entry.text),
+          ['更早说的。', '稍后说的。']);
+    }
+    final dated = UserChatItem(seq: 20, time: at, text: '加载到这里了。', images: const [], files: const []);
+    expect(companionLogFromChat([dated, untimed], phoneScreenLines: phone, olderToCome: true)
+        .where((entry) => entry.screen).map((entry) => entry.text), ['稍后说的。']);
+    expect(companionLogFromChat([dated, untimed], phoneScreenLines: phone)
+        .where((entry) => entry.screen).map((entry) => entry.text), ['更早说的。', '稍后说的。']);
+  });
+
   test('an empty host log still shows unbound phone screen lines in original time order', () {
     final at = DateTime.utc(2026, 12, 1, 12);
     final log = companionLogFromChat(

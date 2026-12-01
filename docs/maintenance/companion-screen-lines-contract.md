@@ -69,9 +69,17 @@
 
 首次完整模式绑定前，App 以这一条真实用户来源的手机会话、角色、序号和说话时间取快照，只选它前面连续的 `screen::UUID` assistant 段；普通用户/assistant 或已绑定台词都会结束这个段。取原说话时间不晚于用户、相距至多 30 分钟的最近 8 句，按原时间和序号排列。已有绑定、重试及删除后替换主机会话不导入；此前一次真实输入已形成边界，后续输入不会补发那次旧段。
 
-绑定完成后，这一批台词保留原 id 和时间逐句追加，再提交第一条真实用户消息。桥接受属于目标 Session 的 `screen:<Session>:UUID` 或尚未绑定的 `screen::UUID`，仍沿用同一权限、preset、幂等与 Agent 回合边界。批次挂在当前绑定的发送尾部，每次发送前检查原运行和绑定；取消或换绑定停止剩余批次，追加抛错则静默结束批次，不重试。只等待这一份首次绑定快照，不让普通用户回合等待一般看屏发送链。
+绑定完成后，先由第一条真实请求自己的 `beforeDeliver` 准备手机记忆；空卡片选择同样需要在干净 Session 上绑定。准备成功后，这一批台词保留原 id 和时间逐句追加，再放行同一个 requestId 的用户消息。若先追加屏幕回合，真实 `preparePhone` 会以 `memory-context-stale` 拒绝，导致用户请求被移到没有这些台词的新会话。旧 Host 不提供 prompt-context 时仍走原来的兼容路径，不另设能力门槛。
 
-完整模式小屋记录从主机读消息，并以手机旧行补齐主机已取回事件里没有的台词。主机侧去重键来自 `AssistantMessageEvent.message.id`，不是 `AssistantChatItem` 的 `a<seq>` 展示键；相同文本、不同台词 id 仍是不同记录。手机已绑定行按原主机会话筛选，未绑定行只取当前手机会话；尚未取回的旧页等待其周围历史，再按原说话时间展示。此补齐只影响显示，不把旧手机行批量补写到任意新主机会话。
+桥接受属于目标 Session 的 `screen:<Session>:UUID` 或尚未绑定的 `screen::UUID`，仍沿用同一权限、preset、幂等与 Agent 回合边界。批次挂在当前绑定的发送尾部，每次发送前检查原运行和绑定；取消或换绑定停止剩余批次，追加抛错则静默结束批次，不重试。只等待这一份首次绑定快照，不让普通用户回合等待一般看屏发送链。
+
+完整模式小屋记录从主机读消息，并以手机旧行补齐主机已取回事件里没有的台词。主机侧去重键来自 `AssistantMessageEvent.message.id`，不是 `AssistantChatItem` 的 `a<seq>` 展示键；相同文本、不同台词 id 仍是不同记录。手机已绑定行按原主机会话精确筛选（以 id 最后一个冒号分开会话与唯一值），未绑定行只取当前手机会话。SQLite 仅查询这些需要显示的看屏行，不读取整个档案再在 Dart 过滤，也不套用模型历史的截止点。
+
+尚未取回的旧页等待其周围历史，再按原说话时间展示；若仍有旧页但已加载内容没有任何 user/assistant 时间，先不补显手机行。全部历史已取回时，即使 Host 为空也照常显示。这些补齐只影响显示，不把旧手机行批量补写到任意新主机会话。
+
+「重新开始」保留手机档案和台词的规范 id，同时在新房间绑定中保存当前档案的手机来源截止序号。新房间的未绑定补显只读该界限之后的 `screen::` 行；首次绑定默认没有界限，明确带主机会话 id 的台词继续按自己的 Session 匹配。截止点随绑定持久保存、更新模型时保留，更换手机档案时不继承旧档案的序号。
+
+若重开在新绑定产生前失败，保留原绑定并显示既有错误提示，不先遗忘绑定再把界面当作新房间；已经创建并保存新绑定的部分成功路径仍使用该绑定及其截止点。
 
 记忆抽取的可选前句补充也保留来源边界。新用户来源 id 为 `user:<当时主机会话或空>:<唯一值>`，重试保持原 id。只有同一手机会话、同一角色的紧邻前句，且双方 id 中的主机会话相同、原说话时间差在 0 至 30 分钟内，才补作回复背景；旧未标记用户 id 不猜测所属主机会话。已在待抽取队列里的台词仍是独立来源，不能仅因同批就当成用户正在回复它。
 
@@ -92,6 +100,8 @@ python3 -I runtime/lib/rtbuild.py patch-dsh --prefix <ohos-prefix> --dsh-version
 ```
 
 用例应通过真实 Session、AgentLoop 与发布版 JSONL 检查首次空 head、原 id/时间/source、连续两轮时第二个真实请求包含台词、维护期间 followup、冷读与新 Agent 去重、disposed 丢 pending、输入准备和恢复失败后仍能冷恢复真实 claim。独立实证还覆盖普通回合最终微任务窗口、固定 task 的最终 flush 窗口，以及实际 BasicCompactionEngine 读取这些普通消息。
+
+首次绑定的集成另走真实 HTTP prompt-context 路由与 `preparePhone`：旧的先追加顺序得到 409，正确顺序准备后追加，再以原 rpcId 提交实际 user。空卡与非空卡都断言同一 Session 的首次 provider 请求包含台词和原用户内容；屏幕回合的 `turn/end` 不得提前消耗该用户的手机记忆 lease。
 
 RPC 用例还运行真实 Host/remote-client codecs、Gateway、SessionController 与 Peer，覆盖 owner/非 owner/缺 invocation、完整 preset、普通 queue/steer 来源不变、同一 Agent 幂等/排队和 resolve 期间 Peer 结束。普通 command admission 是显式 spy，屏幕写入仍由真实 Agent/JSONL 完成。`packages/dsh_remote/test/remote_client_test.dart` 的 screen 用例验证实际 Dart tunnel carrier 发出的精确信封与旧 codec 错误不 fallback；该测试中的远端是 fake Host，不是外部插件实测。
 

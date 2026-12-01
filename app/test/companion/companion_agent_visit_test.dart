@@ -191,12 +191,43 @@ class _ScreenSession extends CompanionSessions {
   CompanionBinding? ofCharacter(HostRef host, String? sourceKey) => const CompanionBinding('bound-screen-session');
 }
 
+// Only Host allocation is staged; the public attachment runs the real clear.
+class _RestartScreenBinding extends CompanionSessions {
+  _RestartScreenBinding({required this.publishBeforeFailure});
+  final bool publishBeforeFailure;
+  CompanionBinding? binding = const CompanionBinding('old-screen-room');
+  int forgets = 0;
+  @override
+  Map<String, CompanionBinding> build() => const {};
+  @override
+  CompanionBinding? ofCharacter(HostRef host, String? sourceKey) => binding;
+  @override
+  Future<CompanionBinding> startNewForCharacter(String? sourceKey, {
+    required String memoryArchiveId,
+    required int memoryControlRevision,
+    int phoneScreenAfterSeq = 0,
+  }) async {
+    if (publishBeforeFailure) {
+      binding = CompanionBinding('new-screen-room',
+          memoryArchiveId: memoryArchiveId, memoryControlRevision: memoryControlRevision,
+          phoneScreenAfterSeq: phoneScreenAfterSeq);
+    }
+    throw const DshClosedException('controlled restart allocation failure');
+  }
+  @override
+  Future<void> forgetCharacter(String? sourceKey) async {
+    forgets++;
+    binding = null;
+  }
+}
+
 // Binding creation/deletion and Host turns are controlled ports. The public
 // Agent, ChatController, source SQLite queries and screen-line HTTP are real.
 class _FirstScreenBinding extends CompanionSessions {
   CompanionBinding? binding;
   String? replacement;
   Future<void> Function()? beforeEnsure;
+  int ensures = 0;
   @override
   Map<String, CompanionBinding> build() => const {};
   @override
@@ -205,27 +236,71 @@ class _FirstScreenBinding extends CompanionSessions {
   Future<CompanionBinding> ensureForCharacter(String? sourceKey, {
     String? memoryArchiveId, int? memoryControlRevision, String? replaceSessionId, String? requireSessionId,
   }) async {
+    ensures++;
     await beforeEnsure?.call();
-    return binding = CompanionBinding(replacement ?? binding?.sessionId ?? 'first-screen-session');
+    return binding = CompanionBinding(replacement ??
+        (replaceSessionId == null ? binding?.sessionId ?? 'first-screen-session' : 'replacement-screen-session'));
   }
 }
 
 class _FirstScreenVisit {
-  _FirstScreenVisit(this.visit, this.peer, this.bindings, this.writes);
+  _FirstScreenVisit(this.visit, this.peer, this.bindings, this.writes, this.preparations, this.order);
   final _Visit visit;
   final CompanionSessionPeer peer;
   final _FirstScreenBinding bindings;
   final List<Map<String, Object?>> writes;
+  final List<Map<String, Object?>> preparations;
+  final List<String> order;
 
-  static Future<_FirstScreenVisit> open({Future<int> Function()? receipt}) async {
+  static Future<_FirstScreenVisit> open({
+    Future<int> Function()? receipt,
+    Future<int> Function()? prepareReceipt,
+    bool contextSupported = true,
+  }) async {
     final writes = <Map<String, Object?>>[];
+    final preparations = <Map<String, Object?>>[];
+    final order = <String>[];
+    final preparedSessions = <String>{};
+    final dirtySessions = <String>{};
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
     server.listen((request) async {
       request.response.headers.contentType = ContentType.json;
-      if (request.method == 'POST' && request.uri.path == '$dshGoCompanionPath/screen-lines') {
-        writes.add(Map<String, Object?>.from(jsonDecode(await utf8.decoder.bind(request).join()) as Map));
+      if (contextSupported && request.uri.path == '$dshGoCompanionPath/prompt-context') {
+        final body = request.method == 'POST'
+            ? Map<String, Object?>.from(jsonDecode(await utf8.decoder.bind(request).join()) as Map)
+            : null;
+        final session = body?['sessionId'] as String? ?? request.uri.queryParameters['sessionId']!;
+        if (body != null) {
+          preparations.add(body);
+          order.add('prepare:${body['requestId']}');
+          var status = await (prepareReceipt?.call() ?? Future.value(200));
+          // This port models the bridge's clean-session refusal. The runtime
+          // integration test separately exercises the actual preparePhone.
+          if (status == 200 && !preparedSessions.contains(session) && dirtySessions.contains(session)) status = 409;
+          if (status != 200) {
+            request.response
+              ..statusCode = status
+              ..write(jsonEncode({'error': {'code': status == 409
+                  ? 'companion/memory-context-stale' : 'companion/unavailable'}}));
+            await request.response.close();
+            return;
+          }
+          preparedSessions.add(session);
+          order.add('prepared:${body['requestId']}');
+        }
+        request.response.write(jsonEncode({
+          'v': 1, 'supported': true, 'instanceId': 'first-screen-bridge', 'sessionId': session,
+          'profileRevision': preparedSessions.contains(session) ? 1 : 0, 'profileAccepted': true,
+          'phoneMemory': true, 'phoneMemoryVersion': 3,
+          'memoryMode': preparedSessions.contains(session) ? 'phone' : 'query',
+        }));
+      } else if (request.method == 'POST' && request.uri.path == '$dshGoCompanionPath/screen-lines') {
+        final body = Map<String, Object?>.from(jsonDecode(await utf8.decoder.bind(request).join()) as Map);
+        writes.add(body);
+        order.add('screen:${body['id']}');
         request.response.statusCode = await (receipt?.call() ?? Future.value(200));
+        if (request.response.statusCode == 200) dirtySessions.add(body['sessionId']! as String);
         request.response.write(jsonEncode({'ok': true}));
       } else {
         request.response
@@ -244,7 +319,7 @@ class _FirstScreenVisit {
       sourceKey: companionBundledCharacterKey,
     );
     await visit.container.read(companionModeProvider.notifier).choose(CompanionMode.full);
-    return _FirstScreenVisit(visit, peer, bindings, writes);
+    return _FirstScreenVisit(visit, peer, bindings, writes, preparations, order);
   }
 
   MemoryRow screen(int serial, int at, {String? phone, String? role}) => visit.memory.store.submitMessage(
@@ -3804,6 +3879,140 @@ void main() {
         resident.close();
         await visit.close();
       }
+    }, _Loopback()),
+  );
+
+  for (final published in [false, true]) {
+    test('full restart preserves ${published ? 'an already published new' : 'the old'} binding on allocation error', () async {
+      final bindings = _RestartScreenBinding(publishBeforeFailure: published);
+      final visit = await _Visit.open([], sessions: bindings);
+      visit.attachment.updateCharacter(const CompanionCharacter(name: '伙伴'), const CompanionMoves(),
+          sourceKey: companionBundledCharacterKey);
+      await visit.container.read(companionModeProvider.notifier).choose(CompanionMode.full);
+      final store = visit.memory.store;
+      final phone = store.lightSessionId;
+      final source = store.submitMessage(id: 'screen::before-restart', sessionId: phone,
+          role: 'assistant', text: '原房间说过的。', saidAtUtc: _now, offsetMinutes: 480,
+          characterId: visit.attachment.characterId);
+      final old = bindings.binding;
+      if (published) {
+        await visit.attachment.restart();
+        expect(bindings.binding!.sessionId, 'new-screen-room');
+        expect(bindings.binding!.phoneScreenAfterSeq, source['first_seq']);
+        expect(bindings.binding!.memoryArchiveId, store.archive['id']);
+      } else {
+        await expectLater(visit.attachment.restart(), throwsA(isA<DshClosedException>()));
+        expect(bindings.binding, same(old));
+      }
+      expect(bindings.forgets, 0);
+      expect(store.lightSessionId, phone);
+      expect(store.messages().single['id'], source['id']);
+      expect(store.messages().single['text'], source['text']);
+      expect(visit.attachment.preparing, isFalse);
+    });
+  }
+
+  for (final selectedCard in [false, true]) {
+    test(
+      'first binding prepares phone memory before screen history, selected card: $selectedCard',
+      () => HttpOverrides.runWithHttpOverrides(() async {
+        final prepared = Completer<int>();
+        final fixture = await _FirstScreenVisit.open(prepareReceipt: () => prepared.future);
+        const memoryText = '我喜欢先聊剧情，再聊别的。';
+        if (selectedCard) {
+          fixture.visit.memory.store.saveManual(
+            const CompanionMemory(id: '11111111-1111-4111-8111-111111111111', text: memoryText, pinned: true),
+            expectedRowRev: null, currentValueChange: true, realityKnown: true,
+          );
+          fixture.visit.memory.changed();
+        }
+        final lines = [fixture.screen(1, _now - 2000), fixture.screen(2, _now - 1000)];
+        Future<void>? pending;
+        try {
+          pending = fixture.visit.attachment.submit('就是刚才那个结尾。');
+          await _until(() => fixture.preparations.isNotEmpty);
+          final update = fixture.preparations.single;
+          final phone = update['phoneMemory']! as Map;
+          final block = jsonDecode(phone['block']! as String) as Map;
+          expect((block['items']! as List).map((item) => (item as Map)['text']),
+              selectedCard ? [memoryText] : isEmpty);
+          expect(phone['archiveId'], fixture.visit.memory.store.archive['id']);
+          expect(fixture.writes, isEmpty, reason: 'even an empty selection must bind while the session is clean');
+          expect(fixture.peer.prompts, isEmpty);
+          prepared.complete(200);
+          await pending;
+          expect(fixture.bindings.ensures, 1, reason: 'screen history must not force a replacement session');
+          expect(fixture.preparations, hasLength(1));
+          expect(fixture.writes.map((line) => line['id']), lines.map((line) => line['id']));
+          expect(fixture.writes.map((line) => line['saidAtUtc']), lines.map((line) => line['said_at_utc']));
+          final prompt = fixture.peer.prompts.single;
+          expect(prompt.session, update['sessionId']);
+          expect(prompt.requestId, update['requestId']);
+          expect(fixture.writes.map((line) => line['sessionId']), everyElement(prompt.session));
+          expect(fixture.order, [
+            'prepare:${prompt.requestId}', 'prepared:${prompt.requestId}',
+            for (final line in lines) 'screen:${line['id']}',
+          ]);
+          expect(fixture.visit.ui.failures, isEmpty);
+        } finally {
+          if (!prepared.isCompleted) prepared.complete(503);
+          await pending;
+        }
+      }, _Loopback()),
+    );
+  }
+
+  test(
+    'a stale first preparation replaces the session and still brings the first-binding screen history',
+    () => HttpOverrides.runWithHttpOverrides(() async {
+      var preparations = 0;
+      final fixture = await _FirstScreenVisit.open(prepareReceipt: () async => ++preparations == 1 ? 409 : 200);
+      final lines = [fixture.screen(1, _now - 2000), fixture.screen(2, _now - 1000)];
+      await fixture.visit.attachment.submit('就是刚才那个结尾。');
+      expect(fixture.bindings.ensures, 2);
+      expect(fixture.preparations.map((update) => update['sessionId']),
+          ['first-screen-session', 'replacement-screen-session']);
+      final prompt = fixture.peer.prompts.single;
+      expect(prompt.session, 'replacement-screen-session');
+      expect(prompt.requestId, fixture.preparations.last['requestId']);
+      expect(fixture.writes.map((line) => line['id']), lines.map((line) => line['id']));
+      expect(fixture.writes.map((line) => line['sessionId']), everyElement(prompt.session));
+      expect(fixture.visit.ui.failures, isEmpty);
+    }, _Loopback()),
+  );
+
+  test(
+    'failed phone preparation leaves first-binding screen history unsent and is not replayed on retry',
+    () => HttpOverrides.runWithHttpOverrides(() async {
+      var preparations = 0;
+      final fixture = await _FirstScreenVisit.open(prepareReceipt: () async => ++preparations == 1 ? 503 : 200);
+      fixture.screen(1, _now - 1000);
+      await fixture.visit.attachment.submit('刚才那个结尾。');
+      final source = fixture.visit.userSource;
+      expect(fixture.writes, isEmpty);
+      expect(fixture.peer.prompts, isEmpty);
+      expect(fixture.visit.ui.failures.single.retry, '刚才那个结尾。');
+      await fixture.visit.attachment.submit('刚才那个结尾。');
+      expect(fixture.visit.userSource['id'], source['id']);
+      expect(fixture.writes, isEmpty, reason: 'a later retry does not replay an abandoned first-binding batch');
+      final prompt = fixture.peer.prompts.single;
+      expect(prompt.session, 'first-screen-session');
+      expect(prompt.requestId, fixture.preparations.last['requestId']);
+      expect(fixture.visit.attachment.error, isNull);
+    }, _Loopback()),
+  );
+
+  test(
+    'an older host without prompt-context keeps the first-binding append compatibility path',
+    () => HttpOverrides.runWithHttpOverrides(() async {
+      final fixture = await _FirstScreenVisit.open(contextSupported: false);
+      final line = fixture.screen(1, _now - 1000);
+      await fixture.visit.attachment.submit('刚才那个结尾。');
+      expect(fixture.preparations, isEmpty);
+      expect(fixture.writes.single['id'], line['id']);
+      expect(fixture.peer.prompts.single.session, 'first-screen-session');
+      expect(fixture.bindings.ensures, 1);
+      expect(fixture.visit.ui.failures, isEmpty);
     }, _Loopback()),
   );
 
