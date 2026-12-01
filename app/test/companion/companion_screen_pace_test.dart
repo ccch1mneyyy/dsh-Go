@@ -130,4 +130,15 @@ void main() {
     expect(companionScreenLineRepeats('！！', earlier), isFalse);
     expect(companionScreenLineRepeats('Star 又涨了，好厉害！', const []), isFalse);
   });
+
+  test('her screen lines go to her model with how many minutes ago', () {
+    const now = 10 * 60 * 60 * 1000;
+    final lines = [(text: '第一句。', at: now - 25 * 60 * 1000 - 5), (text: '第二句。', at: now + 3000)];
+    expect(companionScreenLinesInput(lines, now: now), [
+      {'text': '第一句。', 'minutes_ago': 25},
+      {'text': '第二句。', 'minutes_ago': 0},
+    ]);
+    expect(companionScreenLinesSaid(lines, now: now), '「第一句。」（25 分钟前）「第二句。」（0 分钟前）');
+    expect(companionScreenLinesSaid(const [], now: now), isEmpty);
+  });
 }

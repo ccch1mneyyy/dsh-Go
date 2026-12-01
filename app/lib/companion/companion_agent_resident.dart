@@ -33,11 +33,6 @@ List<CompanionScreenLine> companionScreenLinesLately(CompanionMemoryOwner owner,
   ];
 }
 
-/// [lines] for her model: what she said and how many minutes ago.
-List<Map<String, Object?>> companionScreenLinesInput(List<CompanionScreenLine> lines, {required int now}) => [
-  for (final line in lines) {'text': line.text, 'minutes_ago': math.max(0, (now - line.at) ~/ 60000)},
-];
-
 /// Told to her with what she said lately, in both of her screen requests.
 const companionScreenRepeatRule = '同一件事说过就别再提，除非屏幕上有了新进展。';
 
@@ -145,10 +140,7 @@ extension CompanionAgentAmbient on CompanionAgent {
     if (!baseCurrent()) return false;
     final persona = visit.ref.read(companionPersonaProvider);
     final lately = companionScreenLinesLately(owner, role);
-    final saidLately = [
-      for (final line in companionScreenLinesInput(lately, now: visit.clock().wallMs))
-        '「${line['text']}」（${line['minutes_ago']} 分钟前）',
-    ].join();
+    final saidLately = companionScreenLinesSaid(lately, now: visit.clock().wallMs);
     final system =
         '${companionLightSystem(
           persona: companionPersona(custom: persona.custom, name: visit.ref.read(companionNameProvider) ?? visit.character.name, callMe: persona.callMe, moves: visit.moves.rules(), tools: false, whale: companionIsWhale(visit.characterSourceKey, visit.character.name)),

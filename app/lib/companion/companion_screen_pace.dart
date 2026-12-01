@@ -119,6 +119,16 @@ typedef CompanionScreenLine = ({String text, int at});
 bool companionScreenLineRepeats(String line, Iterable<CompanionScreenLine> earlier) =>
     CompanionScreenPace._repeats(line, earlier.map((old) => old.text));
 
+/// [lines] for her model: what she said and how many minutes ago.
+List<Map<String, Object?>> companionScreenLinesInput(List<CompanionScreenLine> lines, {required int now}) => [
+  for (final line in lines) {'text': line.text, 'minutes_ago': now > line.at ? (now - line.at) ~/ 60000 : 0},
+];
+
+/// [lines] as her aside is told them: 「…」（N 分钟前） each.
+String companionScreenLinesSaid(List<CompanionScreenLine> lines, {required int now}) =>
+    [for (final line in companionScreenLinesInput(lines, now: now)) '「${line['text']}」（${line['minutes_ago']} 分钟前）']
+        .join();
+
 class CompanionScreenReading {
   const CompanionScreenReading({
     required this.scene,

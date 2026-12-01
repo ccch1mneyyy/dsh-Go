@@ -3530,9 +3530,11 @@ void main() {
         expect(observationIds, isNot(contains(coffeeImpression.targetId)));
         expect(ambient.presented, hasLength(2));
         expect(ambient.presented.last.text, '书里的想法可以慢慢看。');
-        // What she said about the screen before is in front of her, so she
-        // doesn't say it again.
-        expect(jsonEncode(observationBody['system']), matches(RegExp('你最近看屏已经说过：「第二句观察。」（[0-9]+ 分钟前）。')));
+        // Her earlier line is older than the history cutoff seeded above: it
+        // is not hers to bring back here.
+        expect(store.archive['history_after_seq'], greaterThan(screenLine['first_seq']! as int));
+        expect(jsonEncode(observationBody['system']), isNot(contains('第二句观察')));
+        expect(jsonEncode(observationBody['system']), contains(companionScreenStaticRule));
         expect(visit.agent.running, isFalse);
         final afterLine = store.messages();
         expect(afterLine.take(screenMessages.length), screenMessages);
@@ -3619,7 +3621,7 @@ void main() {
           ))
             if ((row['id']! as String).startsWith(companionScreenLinePrefix)) row['text'],
         ];
-        expect(screenLines, ['第二句观察。', '书里的想法可以慢慢看。']);
+        expect(screenLines, ['书里的想法可以慢慢看。']);
         List<Object?> linesIn(Map input) => [
           for (final line in (input['your_recent_screen_lines']! as List).cast<Map>()) line['text'],
         ];
