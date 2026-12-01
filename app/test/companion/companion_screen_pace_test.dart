@@ -115,8 +115,13 @@ void main() {
     final earlier = [(text: 'Star 又涨了，好厉害！', at: 0), (text: '这一轮测试还剩 18 个失败。', at: 0)];
     expect(companionScreenLineRepeats('star又涨了 好厉害', earlier), isTrue);
     expect(companionScreenLineRepeats('这一轮测试，还剩18个失败！', earlier), isTrue);
-    // Progress is news, however alike the words.
+    // Progress is news, however alike the words; the newest such line decides.
     expect(companionScreenLineRepeats('这一轮测试还剩 1 个失败。', earlier), isFalse);
+    final back = [...earlier, (text: '这一轮测试还剩 1 个失败。', at: 0)];
+    expect(companionScreenLineRepeats('这一轮测试还剩 18 个失败。', back), isFalse);
+    expect(companionScreenLineRepeats('这一轮测试，还剩1个失败！', back), isTrue);
+    expect(companionScreenLineRepeats('CPU 占用 18%', [(text: 'CPU 占用 1.8%', at: 0)]), isFalse);
+    expect(companionScreenLineRepeats('CPU占用1.8%！', [(text: 'CPU 占用 1.8%', at: 0)]), isTrue);
     // The same thing in other words is left to her model, which is shown these.
     expect(companionScreenLineRepeats('Star 又涨了呀', earlier), isFalse);
     expect(companionScreenLineRepeats('这关的 Boss 好难打', earlier), isFalse);
