@@ -18,16 +18,19 @@ bool companionScreenLineIn(String messageId, String hostSession) =>
     messageId.startsWith('$companionScreenLinePrefix$hostSession:');
 
 /// What she said about the screen lately, oldest first: her lines kept in the
-/// conversation on this phone, quips and asides alike, so neither a restart
-/// nor the other kind of line makes one new again.
+/// conversation on this phone, quips and asides alike, so neither a restart,
+/// nor the other kind of line, nor a long chat since makes one new again.
 List<CompanionScreenLine> companionScreenLinesLately(CompanionMemoryOwner owner, String? role, {int limit = 8}) {
   if (role == null) return const [];
-  final lines = [
-    for (final row in owner.store.modelMessages(sessionId: owner.store.lightSessionId, characterId: role, limit: 40))
-      if (row['role'] == 'assistant' && (row['id'] as String? ?? '').startsWith(companionScreenLinePrefix))
-        (text: row['text']! as String, at: row['said_at_utc']! as int),
+  return [
+    for (final row in owner.store.modelMessages(
+      sessionId: owner.store.lightSessionId,
+      characterId: role,
+      limit: limit,
+      idPrefix: companionScreenLinePrefix,
+    ))
+      (text: row['text']! as String, at: row['said_at_utc']! as int),
   ];
-  return lines.length <= limit ? lines : lines.sublist(lines.length - limit);
 }
 
 /// [lines] for her model: what she said and how many minutes ago.
@@ -57,11 +60,7 @@ extension CompanionAgentAmbient on CompanionAgent {
     final visit = _visit;
     final owner = visit?.memory;
     if (visit == null || owner == null) return false;
-    return companionScreenLineRepeats(
-      text,
-      companionScreenLinesLately(owner, visit.characterId),
-      now: visit.clock().wallMs,
-    );
+    return companionScreenLineRepeats(text, companionScreenLinesLately(owner, visit.characterId));
   }
 
   /// Said aloud when her voice is on. What she said is a recent event, so the
@@ -246,7 +245,7 @@ extension CompanionAgentAmbient on CompanionAgent {
       );
       final said = companionWithoutMarks(request.text);
       if (!current() || message == null || message.calls.isNotEmpty || said.isEmpty) return false;
-      if (companionScreenLineRepeats(said, lately, now: visit.clock().wallMs)) return false;
+      if (companionScreenLineRepeats(said, lately)) return false;
       if (!await isCurrentObservation() || !current()) return false;
       final place = visit.screenLinePlace;
       final shown = await ui.presentLine(
