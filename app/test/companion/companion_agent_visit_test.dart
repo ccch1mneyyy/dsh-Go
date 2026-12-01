@@ -3528,7 +3528,7 @@ void main() {
         expect(ambient.presented.last.text, '书里的想法可以慢慢看。');
         // What she said about the screen before is in front of her, so she
         // doesn't say it again.
-        expect(jsonEncode(observationBody['system']), contains('你最近看屏已经说过：「第二句观察。」'));
+        expect(jsonEncode(observationBody['system']), matches(RegExp('你最近看屏已经说过：「第二句观察。」（[0-9]+ 分钟前）。')));
         expect(visit.agent.running, isFalse);
         final afterLine = store.messages();
         expect(afterLine.take(screenMessages.length), screenMessages);
