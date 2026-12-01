@@ -66,7 +66,7 @@ class CompanionScreenPace {
   bool quipIsNew(String text) {
     final value = _normalize(text);
     if (value.isEmpty) return false;
-    return !_recentQuips.any((old) => _similar(old, value));
+    return !_recentQuips.any((old) => _similar(old, value, .8));
   }
 
   /// Only an actual visible presentation creates an unanswered opportunity.
@@ -81,7 +81,7 @@ class CompanionScreenPace {
   static String _normalize(String text) =>
       text.toLowerCase().replaceAll(RegExp(r'[\s，。！？、；：,.!?;:“”「」『』（）()【】\[\]—…]+'), '');
 
-  static bool _similar(String left, String right) {
+  static bool _similar(String left, String right, double enough) {
     if (left == right) return true;
     Set<String> pairs(String text) {
       final chars = text.runes.toList();
@@ -91,8 +91,27 @@ class CompanionScreenPace {
     }
 
     final a = pairs(left), b = pairs(right);
-    return a.isNotEmpty && b.isNotEmpty && 2 * a.intersection(b).length / (a.length + b.length) >= .8;
+    return a.isNotEmpty && b.isNotEmpty && 2 * a.intersection(b).length / (a.length + b.length) >= enough;
   }
+}
+
+/// A line she said about the screen, kept in the conversation on this phone,
+/// and when she said it (UTC ms).
+typedef CompanionScreenLine = ({String text, int at});
+
+/// Whether [line] says again what she said lately: nearly the same words as any
+/// of [earlier], or, within the last ten minutes, most of the same words. What
+/// is the same thing in other words is the model's call: it is shown these.
+bool companionScreenLineRepeats(String line, Iterable<CompanionScreenLine> earlier, {required int now}) {
+  final value = CompanionScreenPace._normalize(line);
+  if (value.isEmpty) return false;
+  return earlier.any(
+    (old) => CompanionScreenPace._similar(
+      CompanionScreenPace._normalize(old.text),
+      value,
+      now - old.at <= const Duration(minutes: 10).inMilliseconds ? .6 : .8,
+    ),
+  );
 }
 
 class CompanionScreenReading {

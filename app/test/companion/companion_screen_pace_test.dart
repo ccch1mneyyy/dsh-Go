@@ -110,4 +110,20 @@ void main() {
     expect(pace.quipIsNew('这一步很稳呀'), isFalse);
     expect(pace.quipIsNew('等这一局结束再聊'), isTrue);
   });
+
+  test('a line she said lately, kept on the phone, is not said again', () {
+    const now = 10 * 60 * 60 * 1000;
+    const minute = 60 * 1000;
+    final earlier = [(text: 'Star 又涨了，好厉害！', at: now - 3 * minute)];
+    expect(companionScreenLineRepeats('star又涨了 好厉害', earlier, now: now), isTrue);
+    // Most of the same words: a repeat only while it is fresh.
+    expect(companionScreenLineRepeats('Star 又涨了呀', earlier, now: now), isTrue);
+    expect(
+      companionScreenLineRepeats('Star 又涨了呀', [(text: earlier.single.text, at: now - 30 * minute)], now: now),
+      isFalse,
+    );
+    expect(companionScreenLineRepeats('这关的 Boss 好难打', earlier, now: now), isFalse);
+    expect(companionScreenLineRepeats('！！', earlier, now: now), isFalse);
+    expect(companionScreenLineRepeats('Star 又涨了，好厉害！', const [], now: now), isFalse);
+  });
 }
