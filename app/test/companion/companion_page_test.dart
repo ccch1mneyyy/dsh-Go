@@ -1498,10 +1498,13 @@ void main() {
             await tester.runAsync(peer.close);
           });
           peer.respond = (request, body) async {
+            // RPC envelope: {rpcId, payload: {args: {request: {...}}}}.
+            final args = (body?['payload'] as Map?)?['args'] as Map?;
+            final sessionId = (args?['request'] as Map?)?['sessionId'];
             final value = switch (request.uri.path) {
-              '/api/session/projections' => {'sessionId': (body!['request']! as Map)['sessionId']},
+              '/api/session/projections' => {'sessionId': sessionId},
               '/api/workspace/archiveSession' => {
-                'archivedSessionIds': [(body!['request']! as Map)['sessionId']],
+                'archivedSessionIds': [sessionId],
               },
               '/api/agentPresets/list' => {
                 'presets': [
@@ -1609,6 +1612,9 @@ void main() {
           expect(log.sessionId, fresh.sessionId);
           expect(log.entries.map((entry) => entry.text), failedCreate ? contains(original) : isNot(contains(original)));
           expect(tester.takeException(), isNull);
+          await tester.pumpWidget(const SizedBox());
+          // The real HttpClient keeps its idle connection on a 15-second fake-clock timer.
+          await tester.pump(const Duration(seconds: 16));
         },
       );
     }

@@ -3921,7 +3921,10 @@ void main() {
         const memoryText = '我喜欢先聊剧情，再聊别的。';
         if (selectedCard) {
           fixture.visit.memory.store.saveManual(
-            const CompanionMemory(id: '11111111-1111-4111-8111-111111111111', text: memoryText, pinned: true),
+            // Ordinary lexical retrieval: the prompt names her card's keyword.
+            const CompanionMemory(
+              id: '11111111-1111-4111-8111-111111111111', text: memoryText, keywords: ['结尾'], pinned: true,
+            ),
             expectedRowRev: null, currentValueChange: true, realityKnown: true,
           );
           fixture.visit.memory.changed();
