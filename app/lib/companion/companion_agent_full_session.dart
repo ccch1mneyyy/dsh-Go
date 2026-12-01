@@ -28,6 +28,11 @@ extension on _CompanionAgentVisit {
     if (retry != null && retry.host != host) {
       throw _agentRetryClosed;
     }
+    await bindings.ready;
+    if (!current()) return;
+    final firstScreenLines = retry == null && bindings.ofCharacter(host, role) == null
+        ? _unboundScreenLinesBefore(run)
+        : const <MemoryRow>[];
     String? replaceId;
     while (true) {
       final binding = await bindings.ensureForCharacter(
@@ -40,6 +45,10 @@ extension on _CompanionAgentVisit {
       if (!current()) return;
       if (retry != null && retry.sessionId != binding.sessionId) throw _agentRetryClosed;
       if (binding.inlinePersona) throw const CompanionHostError(CompanionHostFailure.unavailable);
+      if (replaceId == null && firstScreenLines.isNotEmpty) {
+        await _appendFirstScreenLines(firstScreenLines, connection.client, host, binding.sessionId, current);
+        if (!current()) return;
+      }
       var session = fullSession;
       if (session == null || session.id != binding.sessionId || !identical(session.client, connection.client)) {
         session?.close();
@@ -62,6 +71,58 @@ extension on _CompanionAgentVisit {
         run.modelCurrent = routeCurrent;
       }
     }
+  }
+
+  // Only the unbound segment she has just said belongs before this first
+  // input. An earlier conversation/attempt is a boundary, even on this phone.
+  List<MemoryRow> _unboundScreenLinesBefore(_CompanionAgentRun run) {
+    final source = run.source;
+    final lines = <MemoryRow>[];
+    for (final row in run.memory.store.modelMessages(
+      sessionId: source['session_id']! as String,
+      characterId: source['character_id'] as String?,
+    ).reversed) {
+      if ((row['first_seq']! as int) >= (source['first_seq']! as int)) continue;
+      if (row['role'] != 'assistant' || !(row['id']! as String).startsWith('screen::')) break;
+      final age = (source['said_at_utc']! as int) - (row['said_at_utc']! as int);
+      if (age >= 0 && age <= const Duration(minutes: 30).inMilliseconds) lines.add(row);
+    }
+    lines.sort((a, b) {
+      final time = (a['said_at_utc']! as int).compareTo(b['said_at_utc']! as int);
+      return time != 0 ? time : (a['first_seq']! as int).compareTo(b['first_seq']! as int);
+    });
+    return lines.length <= 8 ? lines : lines.sublist(lines.length - 8);
+  }
+
+  Future<void> _appendFirstScreenLines(
+    List<MemoryRow> lines,
+    DshClient client,
+    HostRef host,
+    String session,
+    bool Function() current,
+  ) async {
+    final scope = (epoch: epoch, host: host, client: client, session: session);
+    if (screenLineScope != scope) {
+      screenLineScope = scope;
+      screenLineTail = Future.value();
+    }
+    final delivery = screenLineTail.then((_) async {
+      for (final row in lines) {
+        if (!current() || screenLinePlace.host != session) return;
+        await client.appendCompanionScreenLine(
+          sessionId: session,
+          id: row['id']! as String,
+          text: row['text']! as String,
+          saidAtUtc: row['said_at_utc']! as int,
+          // Phone history has no original route; do not attribute it to today's model.
+          source: const ModelSelection(provider: 'unknown', model: 'unknown'),
+        );
+      }
+    }).catchError((Object _) {});
+    screenLineTail = delivery;
+    // Only this first binding waits for its captured batch. A later send or a
+    // new connection may already have its own tail by the time it completes.
+    await delivery;
   }
 }
 

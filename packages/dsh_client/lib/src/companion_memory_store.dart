@@ -373,28 +373,47 @@ class CompanionMemoryStore {
     if (screenMemoryEnabled == enabled) return;
     if (!enabled) {
       _transaction(() {
+        final claims = _db.select('''
+          SELECT p.* FROM memory_agent_maintenance_claims p
+          WHERE p.state='claimed' AND EXISTS(
+            SELECT 1 FROM json_each(p.source_revisions) s JOIN memory_messages m ON m.id=s.key
+            WHERE m.role='assistant' AND substr(m.id,1,7)='screen:'
+          )
+        ''');
+        final continuing = <String, String?>{};
+        for (final claim in claims) {
+          // One open role at a time. Inspect its actual context before pending
+          // screen rows are marked disabled, including organize's shared scope.
+          for (final turn in _db.select('SELECT * FROM memory_agent_turns WHERE claim_id=? AND closed=0', [
+            claim['id'],
+          ])) {
+            final role = turn['character_id'] as String?;
+            if (!_agentMaintenanceSources(claim, role).any(isCompanionScreenMemorySource)) {
+              continuing[claim['id'] as String] = role;
+            }
+          }
+        }
         _db.execute('''
           UPDATE memory_events SET state='skipped',reason='screen_memory_disabled',batch_id=NULL
           WHERE state='pending' AND message_id IN (
             SELECT id FROM memory_messages WHERE role='assistant' AND substr(id,1,7)='screen:'
           )
         ''');
-        for (final claim in _db.select('''
-          SELECT p.* FROM memory_agent_maintenance_claims p
-          WHERE p.state='claimed' AND EXISTS(
-            SELECT 1 FROM json_each(p.source_revisions) s JOIN memory_messages m ON m.id=s.key
-            WHERE m.role='assistant' AND substr(m.id,1,7)='screen:'
-          )
-        ''')) {
-          if (claim['kind'] == 'extract') {
-            // A mixed scope may already have remembered its user source.
-            // Keep ordinary cancellation's consumption before closing the turn;
-            // a scope never sent or changed must still be available to extract.
-            for (final turn in _db.select('SELECT * FROM memory_agent_turns WHERE claim_id=? AND closed=0', [
-              claim['id'],
-            ])) {
-              if (_agentMaintenanceEffectPossible(turn)) {
+        for (final claim in claims) {
+          if (continuing.containsKey(claim['id'])) {
+            _removeAgentScreenSources(claim, continuing[claim['id']]);
+            continue;
+          }
+          // Keep ordinary cancellation's consumption for the served scope.
+          // An unsent, unchanged role must remain available for later work.
+          for (final turn in _db.select('SELECT * FROM memory_agent_turns WHERE claim_id=? AND closed=0', [
+            claim['id'],
+          ])) {
+            if (_agentMaintenanceEffectPossible(turn)) {
+              if (claim['kind'] == 'extract') {
                 _skipIncompleteAgentSources(claim, turn['character_id'] as String?);
+              } else {
+                _markAgentOrganizeExamined(turn);
               }
             }
           }

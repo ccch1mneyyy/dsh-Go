@@ -97,6 +97,33 @@ test('Gateway writes a full-companion line without dispatching a user prompt', o
   assert.equal(screenEvents(f.agent.session).length, 1);
 });
 
+test('first-bound phone lines keep their unbound id and precede the real user prompt', options, async t => {
+  const f = await rpcFixture(t);
+  const item = { ...line(f.agent.id, '刚才一起看到的结尾真意外。'),
+    id: `screen::${randomUUID()}`, source: { provider: 'unknown', model: 'unknown' } };
+  assert.equal((await f.screen.append(item)).status, 'appended');
+  assert.deepEqual(await f.call({ kind: 'companion-screen-line', ...item }), { accepted: true });
+  assert.equal(screenEvents(f.agent.session).length, 1, 'the phone id deduplicates across HTTP and RPC entry points');
+  const [screen] = screenEvents(f.agent.session);
+  assert.equal(screen.data.message.id, item.id);
+  assert.equal(screen.data.saidAtUtc, item.saidAtUtc);
+  assert.deepEqual(screen.data.message.source, { kind: 'model', provider: 'unknown', model: 'unknown' });
+  assert.equal(f.requests.length, 0);
+  const reader = await f.ctx.sessionPersistence.open(f.agent.id, 'read');
+  try {
+    const read = await reader.read();
+    const restored = f.engine.session.Session.fromRestore(f.agent.id, read.events, reader.header,
+      reader.inheritedEventCount, read.eventState);
+    assert.equal(screenEvents(restored)[0].data.message.id, item.id);
+  } finally { await reader.close(); }
+  await f.send(f.agent, '我也没想到会是那个结局。');
+  assert.equal(f.requests.length, 1);
+  assert(JSON.stringify(f.requests[0].body.messages).includes(item.text));
+  const user = f.agent.session.snapshotEvents().find(event => event.type === 'user/message');
+  assert(screen.seq < user.seq);
+  assert.deepEqual(f.prompts, [], 'screen admission never dispatches the ordinary prompt command');
+});
+
 test('screen RPC requires the actual invocation owner, not wire provenance or absent context', options, async t => {
   const f = await rpcFixture(t), request = { kind: 'companion-screen-line', ...line(f.agent.id) };
   await assert.rejects(f.call({ ...request, principal: { kind: 'owner' } }, f.guest),
@@ -326,6 +353,8 @@ test('HTTP screen route uses owner admission and validates target before append'
   const item = line(f.agent.id);
   assert.equal((await post(item, 'guest')).status, 403);
   assert.equal((await post({ ...item, id: 'foreign-message' })).status, 400);
+  assert.equal((await post({ ...item, id: `screen:another-session:${randomUUID()}` })).status, 400);
+  assert.equal((await post({ ...item, id: 'screen::not-a-uuid' })).status, 400);
   assert.equal(screenEvents(f.agent.session).length, 0);
   const response = await post(item);
   assert.equal(response.status, 200);
