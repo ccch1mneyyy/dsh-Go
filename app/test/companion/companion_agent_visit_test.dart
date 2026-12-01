@@ -3381,6 +3381,10 @@ void main() {
           [visit.memory.store.lightSessionId, 'assistant', '第二句观察。', resident.characterId],
         );
         expect(screenLine['extraction_reason'], 'not_real_user');
+        // Her first aside: nothing said yet, and still told what isn't news.
+        final firstAside = jsonEncode(visit.requests.last['system']);
+        expect(firstAside, contains(companionScreenStaticRule));
+        expect(firstAside, isNot(contains('你最近看屏已经说过')));
         expect(visit.memory.store.tasks(), isEmpty);
         for (final body in visit.requests) {
           expect(body.containsKey('tools'), isFalse);
