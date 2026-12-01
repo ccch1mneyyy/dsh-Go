@@ -769,6 +769,12 @@ void main() {
     const earlier = '我刚选了青色封面，下一步请沿用它。';
     const reply = '好，我会沿用青色封面。';
     final visit = await _Visit.open([_message(words: reply), _message(words: '继续青色封面。')]);
+    // With no installed character her lines are not history at all; these need one.
+    visit.attachment.updateCharacter(
+      const CompanionCharacter(name: '伙伴'),
+      const CompanionMoves(),
+      sourceKey: 'builtin:companion/whale-girl',
+    );
     await visit.attachment.submit(earlier);
     final store = visit.memory.store;
     for (var i = 0; i < 22; i++) {
@@ -799,6 +805,12 @@ void main() {
 
   test('a first light request does not invent a user before leading screen speech', () async {
     final visit = await _Visit.open([_message(words: '在这里。')]);
+    // With no installed character her lines are not history at all; these need one.
+    visit.attachment.updateCharacter(
+      const CompanionCharacter(name: '伙伴'),
+      const CompanionMoves(),
+      sourceKey: 'builtin:companion/whale-girl',
+    );
     final store = visit.memory.store;
     store.submitMessage(
       id: 'screen:light:before-first-user',
@@ -819,6 +831,12 @@ void main() {
 
   test('a light request does not cut the merged conversation and screen allowances back to twenty-four', () async {
     final visit = await _Visit.open([_message(words: '继续。')]);
+    // With no installed character her lines are not history at all; these need one.
+    visit.attachment.updateCharacter(
+      const CompanionCharacter(name: '伙伴'),
+      const CompanionMoves(),
+      sourceKey: 'builtin:companion/whale-girl',
+    );
     final store = visit.memory.store;
     for (var i = 0; i < 23; i++) {
       store.submitMessage(
