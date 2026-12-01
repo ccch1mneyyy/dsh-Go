@@ -4,7 +4,7 @@
 #include <string.h>
 #include <network/netmanager/net_connection.h>
 
-extern unsigned int curtime;
+extern uint64_t udp_curtime_ms;
 int get_dns_addr(struct in_addr *address);
 
 static int active_network = 1;
@@ -43,25 +43,31 @@ static void expect_server(const char *server)
 int main(void)
 {
     struct in_addr unused;
-    curtime = 100;
+    udp_curtime_ms = 100;
     expect_server("192.0.2.53");
     assert(lookups == 1);
     active_network = 2;
-    curtime += 999;
+    udp_curtime_ms += 999;
     expect_server("192.0.2.53");
     assert(lookups == 1);
-    curtime++;
+    udp_curtime_ms++;
     expect_server("198.51.100.53");
     assert(lookups == 2);
     for (int i = 0; i < 3; i++) {
         const int unavailable[] = {0, 3, 4};
         active_network = unavailable[i];
-        curtime += 1000;
+        udp_curtime_ms += 1000;
         assert(get_dns_addr(&unused) < 0);
+        int previous_lookups = lookups;
+        assert(get_dns_addr(&unused) < 0);
+        assert(lookups == previous_lookups);
     }
     active_network = 1;
-    curtime += 1000;
+    udp_curtime_ms += 1000;
     expect_server("192.0.2.53");
+    active_network = 2;
+    udp_curtime_ms += UINT64_C(1) << 32;
+    expect_server("198.51.100.53");
     puts("slirp resolver used the current default network, honored its cache, and recovered");
     return 0;
 }
