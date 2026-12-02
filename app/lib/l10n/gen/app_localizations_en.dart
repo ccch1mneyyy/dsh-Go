@@ -15233,6 +15233,13 @@ class L10nEn extends L10n {
   String get phoneSelfCheckTitle => 'Check phone control';
 
   @override
+  String get phoneOperatorModelTitle => 'Model for phone steps';
+
+  @override
+  String get phoneOperatorModelHint =>
+      'This model decides each step on the phone, with thinking at its lowest. A fast model makes phone tasks faster.';
+
+  @override
   String get phoneSelfCheckTechnicalDetails => 'Technical details';
 
   @override
@@ -15244,6 +15251,14 @@ class L10nEn extends L10n {
 
   @override
   String get phoneSelfCheckPartial => 'Partial check — only observed items have results';
+
+  @override
+  String get phoneTraceSelfCheckScope =>
+      'Read the current screen locally three times and verify each call\'s saved timing record by reading it back. No model is called. This check is separate from the background self-check report above.';
+
+  @override
+  String get phoneTraceSelfCheckTiming =>
+      'T runs from starting this batch until its actual work finishes. It excludes subsequent saving and readback. Σ is the sum of the three read-call intervals, and R = T − Σ. The addition check passes only for complete, ordered intervals with nonnegative R. Measured 0 ms stays zero; the nonzero condition is checked separately.';
 
   @override
   String get phoneSelfCheckScope =>
