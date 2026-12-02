@@ -22,6 +22,8 @@ import '../../runtime/runtime_state.dart' show localRuntimeProvider;
 import '../../speech/read_aloud.dart';
 import '../../speech/voice_cloud.dart';
 import '../../state/android_features.dart';
+import '../../ui_config/ui_config_model.dart';
+import '../../ui_config/ui_config_state.dart';
 import '../../state/account_state.dart';
 import '../speech/voice_call_page.dart';
 import '../../state/streaming_asr_state.dart';
@@ -2463,7 +2465,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       pill = AutoApprovePill(onDisable: () => ref.read(chatProvider(sessionId).notifier).setAutoApprove(false));
     } else if (sessionId != null) {
       final risky = ref.watch(sessionModesProvider(sessionId).select((m) => m.risky ? m.preset : null));
-      if (risky != null) {
+      if (risky != null && !ref.watch(uiHiddenProvider(UiHideItem.permissionPill))) {
         // Beside the mode capsule it shrinks to its ⚠ (§4.2).
         pill = PermissionPill(
           preset: risky,
@@ -2493,7 +2495,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       );
     }
     final risky = ref.watch(sessionModesProvider(sessionId).select((m) => m.risky ? m.preset : null));
-    if (risky == null) return null;
+    if (risky == null || ref.watch(uiHiddenProvider(UiHideItem.permissionPill))) return null;
     return StripRiskChip.permission(
       context,
       preset: risky,
