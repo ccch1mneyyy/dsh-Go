@@ -19,6 +19,7 @@ import 'package:dsh_app/ui/common/tool_glyph.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
@@ -469,6 +470,64 @@ void main() {
       expect(strip.right, lessThan(chevron.left));
       expect(tester.getSize(find.byType(ToolGroup)).height, moreOrLessEquals(32, epsilon: 0.01));
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('oversized image placeholder stays tappable and strip exposes independent semantics actions', (
+      tester,
+    ) async {
+      usePhoneView(tester);
+      final handle = tester.ensureSemantics();
+      try {
+        var lazyLoads = 0;
+        final large = ImageAttachment(
+          attachmentId: 'large-1',
+          mediaType: 'image/png',
+          bytes: maxThumbnailBytes + 1024,
+          name: 'huge-shot.png',
+        );
+        final tools = [
+          tool('b1', 'bash', {'command': 'echo 1'}),
+          tool('b2', 'bash', {'command': 'echo 2'}),
+          _imageTool('p1', name: 'mcp__phone__screenshot', attachments: [large]),
+        ];
+
+        await tester.pumpWidget(
+          testApp(
+            Scaffold(
+              body: MarkdownImageScope(
+                sessionId: 's1',
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: ToolGroup(tools: tools, onRespond: (_, _) async {}),
+                ),
+              ),
+            ),
+            overrides: [
+              sessionImageProvider(('s1', large)).overrideWith((ref) async {
+                lazyLoads++;
+                return png;
+              }),
+            ],
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Thumbnail skipped due to > maxThumbnailBytes, yet exposed as a labeled semantics button.
+        expect(lazyLoads, 0);
+        final thumbNode = tester.getSemantics(find.bySemanticsLabel('huge-shot.png'));
+        expect(thumbNode.flagsCollection.isImage, isTrue);
+        expect(thumbNode.flagsCollection.isButton, isTrue);
+        expect(thumbNode.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+
+        // Tapping the placeholder still opens the viewer and loads the full image on demand.
+        await tester.tap(find.bySemanticsLabel('huge-shot.png'));
+        await tester.pumpAndSettle();
+        expect(find.byType(ImageViewerPage), findsOneWidget);
+        expect(lazyLoads, 1);
+        expect(tester.takeException(), isNull);
+      } finally {
+        handle.dispose();
+      }
     });
   });
 }

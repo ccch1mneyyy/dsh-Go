@@ -732,34 +732,45 @@ class _ToolGroupState extends State<ToolGroup> {
     final stripImages = _expanded ? const <ToolImageRef>[] : collectToolImageRefs(tools);
 
     void toggle() => setState(() => _expanded = !_expanded);
-    final header = Semantics(
-      button: true,
-      expanded: _expanded,
-      label: failed > 0 ? l10n.chatToolFailures(summary.label, failed) : summary.label,
-      excludeSemantics: true,
+    final header = StreamRowFrame(
       onTap: toggle,
-      child: StreamRowFrame(
-        onTap: toggle,
-        child: Row(
-          children: [
-            ToolGlyph(name: _leadingTool(tools), size: StreamRow.lead),
-            const SizedBox(width: StreamRow.gap),
-            Expanded(
-              child: Text(summary.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: StreamRow.label(context)),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              button: true,
+              expanded: _expanded,
+              label: failed > 0 ? l10n.chatToolFailures(summary.label, failed) : summary.label,
+              excludeSemantics: true,
+              onTap: toggle,
+              child: Row(
+                children: [
+                  ToolGlyph(name: _leadingTool(tools), size: StreamRow.lead),
+                  const SizedBox(width: StreamRow.gap),
+                  Expanded(
+                    child: Text(
+                      summary.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: StreamRow.label(context),
+                    ),
+                  ),
+                  if (failed > 0) ...[
+                    const SizedBox(width: 8),
+                    Icon(AppIcons.failed, size: 14, color: dsh.danger),
+                    Text('$failed', style: AppType.tabular(AppType.monoLabel(color: dsh.danger))),
+                  ],
+                ],
+              ),
             ),
-            if (failed > 0) ...[
-              const SizedBox(width: 8),
-              Icon(AppIcons.failed, size: 14, color: dsh.danger),
-              Text('$failed', style: AppType.tabular(AppType.monoLabel(color: dsh.danger))),
-            ],
-            if (stripImages.isNotEmpty) ...[
-              const SizedBox(width: 8),
-              ToolImageStrip(images: stripImages),
-            ],
-            const SizedBox(width: 4),
-            StreamChevron(open: _expanded),
+          ),
+          if (stripImages.isNotEmpty) ...[
+            const SizedBox(width: 8),
+            ToolImageStrip(images: stripImages),
           ],
-        ),
+          const SizedBox(width: 4),
+          ExcludeSemantics(child: StreamChevron(open: _expanded)),
+        ],
       ),
     );
 

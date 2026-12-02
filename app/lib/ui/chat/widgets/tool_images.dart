@@ -328,6 +328,8 @@ class ToolImageStrip extends ConsumerWidget {
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final decodePx = (_tileSize * dpr).ceil().clamp(1, 128);
 
+    final canOpen = sessionId != null;
+
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -337,28 +339,35 @@ class ToolImageStrip extends ConsumerWidget {
             size: _tileSize,
             radius: _tileRadius,
             decodePx: decodePx,
+            label: images[i].attachment?.name ?? images[i].path?.split('/').last ?? fallbackName,
             image: visibleProviders[i],
-            onTap: visibleProviders[i] != null ? () => openAt(i) : null,
+            onTap: canOpen ? () => openAt(i) : null,
           ),
         ],
         if (overflow > 0) ...[
           const SizedBox(width: _tileGap),
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => openAt(visibleCount),
-            child: DecoratedBox(
-              decoration: ShapeDecoration(
-                color: dsh.codeWellHeader,
-                shape: AppShape.outlined(dsh.codeWellBorder, radius: _tileRadius, width: 0.5),
-              ),
-              child: SizedBox(
-                height: _tileSize,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 5),
-                  child: Center(
-                    child: Text(
-                      '+$overflow',
-                      style: AppType.tabular(AppType.monoLabel(color: dsh.textTertiary).copyWith(fontSize: 11)),
+          Semantics(
+            button: true,
+            label: '+$overflow $fallbackName',
+            excludeSemantics: true,
+            onTap: canOpen ? () => openAt(visibleCount) : null,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: canOpen ? () => openAt(visibleCount) : null,
+              child: DecoratedBox(
+                decoration: ShapeDecoration(
+                  color: dsh.codeWellHeader,
+                  shape: AppShape.outlined(dsh.codeWellBorder, radius: _tileRadius, width: 0.5),
+                ),
+                child: SizedBox(
+                  height: _tileSize,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 5),
+                    child: Center(
+                      child: Text(
+                        '+$overflow',
+                        style: AppType.tabular(AppType.monoLabel(color: dsh.textTertiary).copyWith(fontSize: 11)),
+                      ),
                     ),
                   ),
                 ),
@@ -376,6 +385,7 @@ class _MiniTile extends StatelessWidget {
     required this.size,
     required this.radius,
     required this.decodePx,
+    required this.label,
     required this.image,
     required this.onTap,
   });
@@ -383,6 +393,7 @@ class _MiniTile extends StatelessWidget {
   final double size;
   final double radius;
   final int decodePx;
+  final String label;
   final ImageProvider? image;
   final VoidCallback? onTap;
 
@@ -391,33 +402,44 @@ class _MiniTile extends StatelessWidget {
     final dsh = DshColors.of(context);
     Widget placeholder() => Center(child: Icon(AppIcons.image, size: 12, color: dsh.textTertiary));
     final provider = image;
-    return SizedBox.square(
-      dimension: size,
-      child: DecoratedBox(
-        decoration: ShapeDecoration(color: dsh.codeWellHeader, shape: Squircle.border(radius)),
-        position: DecorationPosition.background,
-        child: DecoratedBox(
-          decoration: ShapeDecoration(shape: AppShape.outlined(dsh.codeWellBorder, radius: radius, width: 0.5)),
-          position: DecorationPosition.foreground,
-          child: Squircle.clip(
-            radius: radius,
-            child: provider == null
-                ? placeholder()
-                : Image(
-                    image: ResizeImage(
-                      provider,
-                      width: decodePx,
-                      height: decodePx,
-                      policy: ResizeImagePolicy.fit,
-                      allowUpscaling: false,
-                    ),
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => placeholder(),
-                    frameBuilder: (context, child, frame, synchronous) {
-                      if (frame == null && !synchronous) return placeholder();
-                      return GestureDetector(behavior: HitTestBehavior.opaque, onTap: onTap, child: child);
-                    },
-                  ),
+    return Semantics(
+      image: true,
+      button: onTap != null,
+      label: label,
+      excludeSemantics: true,
+      onTap: onTap,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: SizedBox.square(
+          dimension: size,
+          child: DecoratedBox(
+            decoration: ShapeDecoration(color: dsh.codeWellHeader, shape: Squircle.border(radius)),
+            position: DecorationPosition.background,
+            child: DecoratedBox(
+              decoration: ShapeDecoration(shape: AppShape.outlined(dsh.codeWellBorder, radius: radius, width: 0.5)),
+              position: DecorationPosition.foreground,
+              child: Squircle.clip(
+                radius: radius,
+                child: provider == null
+                    ? placeholder()
+                    : Image(
+                        image: ResizeImage(
+                          provider,
+                          width: decodePx,
+                          height: decodePx,
+                          policy: ResizeImagePolicy.fit,
+                          allowUpscaling: false,
+                        ),
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => placeholder(),
+                        frameBuilder: (context, child, frame, synchronous) {
+                          if (frame == null && !synchronous) return placeholder();
+                          return child;
+                        },
+                      ),
+              ),
+            ),
           ),
         ),
       ),

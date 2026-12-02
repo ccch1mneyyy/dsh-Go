@@ -172,29 +172,35 @@ class _TurnProcessState extends State<TurnProcess> with SingleTickerProviderStat
     final open = _open;
     final stripImages = open ? const <ToolImageRef>[] : collectToolImageRefs(_toolsInRows(rows));
 
-    final header = Semantics(
-      button: true,
-      expanded: open,
-      label: label,
-      excludeSemantics: true,
+    final header = StreamRowFrame(
       onTap: _toggle,
-      child: StreamRowFrame(
-        onTap: _toggle,
-        child: Row(
-          children: [
-            StreamLead(child: Icon(AppIcons.completed, size: 18, color: DshColors.of(context).textTertiary)),
-            const SizedBox(width: StreamRow.gap),
-            Expanded(
-              child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: StreamRow.label(context)),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              button: true,
+              expanded: open,
+              label: label,
+              excludeSemantics: true,
+              onTap: _toggle,
+              child: Row(
+                children: [
+                  StreamLead(child: Icon(AppIcons.completed, size: 18, color: DshColors.of(context).textTertiary)),
+                  const SizedBox(width: StreamRow.gap),
+                  Expanded(
+                    child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: StreamRow.label(context)),
+                  ),
+                ],
+              ),
             ),
-            if (stripImages.isNotEmpty) ...[
-              const SizedBox(width: 8),
-              ToolImageStrip(images: stripImages),
-            ],
-            const SizedBox(width: 4),
-            StreamChevron(open: open),
+          ),
+          if (stripImages.isNotEmpty) ...[
+            const SizedBox(width: 8),
+            ToolImageStrip(images: stripImages),
           ],
-        ),
+          const SizedBox(width: 4),
+          ExcludeSemantics(child: StreamChevron(open: open)),
+        ],
       ),
     );
 
