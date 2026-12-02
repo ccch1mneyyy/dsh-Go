@@ -126,7 +126,10 @@ class UserBubble extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // The quote is display too: credentials in it stay masked.
-          BubbleQuote(maskSecrets(quote, mark: '•')),
+          BubbleQuote(
+            maskSecrets(quote, mark: '•'),
+            color: bubbleVariant == ThemeUserBubbleStyle.gradient ? textColor : null,
+          ),
           if (body.isNotEmpty) ...[const SizedBox(height: 6), content],
         ],
       );

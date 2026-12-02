@@ -21,6 +21,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../chat/support/harness.dart' show tinyPng;
+import '../wallpaper/support.dart' show pngFixture;
 
 Widget _app(Widget body) => MaterialApp(
   theme: buildLightTheme(),
@@ -419,5 +420,27 @@ void main() {
     expect(c.pack.id, originalId);
     expect(studioProblemText('shapes.bubbleMaxWidth must be between 0.65 and 0.92'), '「气泡最大宽度」要在 0.65 到 0.92 之间。');
     expect(studioProblemText('surfaces.backdropGradient is invalid'), '「背景渐变方向」填得不对。');
+
+    // Rename is undoable, clearing one gradient end preserves the other, and same-format image replacement undoes.
+    final beforeName = c.pack.name;
+    c.setName('新名字');
+    expect(c.pack.name, '新名字');
+    c.undo();
+    expect(c.pack.name, beforeName);
+
+    c.setBackdropColor(0xFF111111, dark: false);
+    c.setBackdropBottom(0xFF222222, dark: false);
+    c.setBackdropColor(null, dark: false);
+    expect(c.pack.palette.light.backdropTop, isNull);
+    expect(c.pack.palette.light.backdropBottom, 0xFF222222);
+
+    final secondPng = File(pngFixture).readAsBytesSync();
+    c.useImage(ThemeImageSlot.backdrop, tinyPng);
+    c.useImage(ThemeImageSlot.backdrop, secondPng);
+    expect(c.assets['backdrop.png'], secondPng);
+    c.undo();
+    expect(c.assets['backdrop.png'], tinyPng);
+    c.undo();
+    expect(c.assets.containsKey('backdrop.png'), isFalse);
   });
 }

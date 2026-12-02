@@ -13,6 +13,7 @@ import 'package:dsh_app/ui/chat/render/markdown_blocks.dart';
 import 'package:dsh_app/ui/chat/render/markdown_body.dart';
 import 'package:dsh_app/ui/chat/widgets/assistant_message.dart';
 import 'package:dsh_app/ui/chat/widgets/attachments.dart';
+import 'package:dsh_app/ui/chat/widgets/quote_chip.dart';
 import 'package:dsh_app/ui/chat/widgets/user_bubble.dart';
 import 'package:dsh_app/ui/chat/widgets/whale_tail.dart';
 import 'package:dsh_app/ui/common/status_dot.dart';
@@ -480,6 +481,7 @@ void main() {
     const modern = ThemePack(
       id: 'modern-test',
       name: 'Modern',
+      palette: ThemePaletteSpec(light: ThemeColorOverrides(assistantBubble: 0xFF111111, onAssistantBubble: 0xFFFFFFFF)),
       surfaces: ThemeSurfaceSpec(
         preset: ThemeSurfacePreset.elevated,
         backdropGradient: ThemeBackdropGradient.diagonal,
@@ -492,12 +494,17 @@ void main() {
         turnDivider: ThemeTurnDivider.fade,
       ),
     );
-    await _pump(tester, modern, const UserBubble(text: '渐变气泡测试'));
+    await _pump(tester, modern, const UserBubble(text: '> 引用前文\n\n渐变气泡测试'));
     final bubbleDeco = _decorationOf<ShapeDecoration>(tester, find.byType(UserBubble));
     expect(bubbleDeco.gradient, isA<LinearGradient>());
+    final quote = tester.widget<BubbleQuote>(find.byType(BubbleQuote));
+    expect(quote.color, isNotNull);
 
     await _pump(tester, modern, AssistantMessage(item: assistant(2, '毛玻璃回复测试')));
-    expect(find.descendant(of: find.byType(AssistantMessage), matching: find.byType(GlassSurface)), findsOneWidget);
+    final glass = tester.widget<GlassSurface>(
+      find.descendant(of: find.byType(AssistantMessage), matching: find.byType(GlassSurface)),
+    );
+    expect(glass.style?.fallbackFill, const Color(0xFF111111));
     expect(tester.takeException(), isNull);
   });
 }

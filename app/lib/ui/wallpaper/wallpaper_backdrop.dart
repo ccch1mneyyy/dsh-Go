@@ -214,8 +214,10 @@ class _WallpaperBackdropState extends ConsumerState<WallpaperBackdrop> with Sing
             video: video,
           );
     final theme = Theme.of(context);
-    final hasBackdrop = _image != null || (video != null && video.clip.texture != null);
-    final guard = hasBackdrop && ((shown ?? activeWallpaper)?.guard ?? true);
+    final videoShowing = video != null && video.clip.texture != null;
+    final hasBackdrop = _image != null || videoShowing;
+    final guardSource = videoShowing ? (activeWallpaper ?? shown) : (shown ?? activeWallpaper);
+    final guard = hasBackdrop && (guardSource?.guard ?? true);
     if (guard && !identical(theme, _theme)) {
       _theme = theme;
       _guarded = frame.look.guardTheme(theme);

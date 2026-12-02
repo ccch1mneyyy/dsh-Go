@@ -77,7 +77,7 @@ class ThemeStudioController extends ChangeNotifier {
 
   late ThemePack _pack;
   late final ThemePack _opened;
-  final List<ThemePack> _history = [];
+  final List<({ThemePack pack, bool titlesEdited, Map<String, Uint8List> assets})> _history = [];
   static const _maxUndo = 30;
   Set<String> _onDisk = const {};
   bool _titlesEdited = false;
@@ -171,20 +171,54 @@ class ThemeStudioController extends ChangeNotifier {
     );
   }
 
-  void update(ThemePack next, {bool record = true}) {
-    if (record && next != _pack) {
-      _history.add(_pack);
-      if (_history.length > _maxUndo) _history.removeAt(0);
+  void _pushUndo() {
+    _history.add((pack: _pack, titlesEdited: _titlesEdited, assets: Map<String, Uint8List>.of(assets)));
+    if (_history.length > _maxUndo) _history.removeAt(0);
+  }
+
+  void _syncStagedAssets(Map<String, Uint8List> previous) {
+    final folder = _staging;
+    if (folder == null) return;
+    final keys = {...previous.keys, ...assets.keys};
+    for (final name in keys) {
+      final before = previous[name];
+      final after = assets[name];
+      if (identical(before, after)) continue;
+      final file = File('${folder.path}/$name');
+      try {
+        if (after != null) {
+          file.writeAsBytesSync(after);
+        } else if (_onDisk.contains(name) && _pack.folderPath != null) {
+          File('${_pack.folderPath}/$name').copySync(file.path);
+        } else if (file.existsSync()) {
+          file.deleteSync();
+        }
+        evictThemeImage(file);
+        _staged++;
+      } on FileSystemException {
+        // Preview keeps going if temp staging cannot update this file.
+      }
     }
+  }
+
+  void update(ThemePack next, {bool record = true}) {
+    if (record && next != _pack) _pushUndo();
     _pack = next;
     error = null;
     notifyListeners();
   }
 
-  /// Steps back one edit in this session.
+  /// Steps back one edit in this session, restoring draft fields, title-edit state, and staged assets.
   void undo() {
     if (_history.isEmpty) return;
-    _pack = _history.removeLast();
+    final prevAssets = Map<String, Uint8List>.of(assets);
+    final entry = _history.removeLast();
+    _pack = entry.pack;
+    _titlesEdited = entry.titlesEdited;
+    assets
+      ..clear()
+      ..addAll(entry.assets);
+    _syncStagedAssets(prevAssets);
     error = null;
     notifyListeners();
   }
@@ -344,13 +378,27 @@ class ThemeStudioController extends ChangeNotifier {
   /// Titles win over the name wherever a theme is listed, so a rename drops the ones it inherited; titles typed
   /// in this session are the user's and stay.
   void setName(String name) {
-    _pack = _pack.copyWith(name: name);
-    if (_titlesEdited) {
-      update(_pack);
-    } else {
-      setMeta(titleZh: () => null, titleEn: () => null);
-      _titlesEdited = false;
-    }
+    final p = _pack;
+    final next = _titlesEdited
+        ? p.copyWith(name: name)
+        : ThemePack(
+            id: p.id,
+            name: name,
+            description: p.description,
+            tags: p.tags,
+            author: p.author,
+            license: p.license,
+            source: p.source,
+            palette: p.palette,
+            surfaces: p.surfaces,
+            typography: p.typography,
+            shapes: p.shapes,
+            components: p.components,
+            emptyState: p.emptyState,
+            folderPath: p.folderPath,
+            assetRevision: p.assetRevision,
+          );
+    update(next);
   }
 
   void setColor(String key, int? argb, {required bool dark}) => palette(
@@ -386,7 +434,7 @@ class ThemeStudioController extends ChangeNotifier {
     final current = dark ? p.dark : p.light;
     final flat = current.backdropTop == current.backdropBottom;
     var next = current.withToken('backdropTop', argb);
-    if (flat || argb == null) next = next.withToken('backdropBottom', argb);
+    if (flat) next = next.withToken('backdropBottom', argb);
     return dark ? p.copyWith(dark: next) : p.copyWith(light: next);
   });
 
@@ -460,19 +508,23 @@ class ThemeStudioController extends ChangeNotifier {
     ThemeImageSlot.userAvatar => _pack.components.userAvatar,
   };
 
-  void setImage(ThemeImageSlot slot, String? name) => switch (slot) {
-    ThemeImageSlot.backdrop => surfaces((s) => s.copyWith(backdropImage: () => name)),
-    ThemeImageSlot.hero => emptyState(
-      (e) => e.copyWith(
+  ThemePack _withImage(ThemeImageSlot slot, String? name) => switch (slot) {
+    ThemeImageSlot.backdrop => _pack.copyWith(surfaces: _pack.surfaces.copyWith(backdropImage: () => name)),
+    ThemeImageSlot.hero => _pack.copyWith(
+      emptyState: _pack.emptyState.copyWith(
         heroImage: () => name,
         heroStyle: name != null
             ? ThemeHeroStyle.customImage
-            : (e.heroStyle == ThemeHeroStyle.customImage ? ThemeHeroStyle.badge : null),
+            : (_pack.emptyState.heroStyle == ThemeHeroStyle.customImage ? ThemeHeroStyle.badge : null),
       ),
     ),
-    ThemeImageSlot.assistantAvatar => components((c) => c.copyWith(assistantAvatar: () => name)),
-    ThemeImageSlot.userAvatar => components((c) => c.copyWith(userAvatar: () => name)),
+    ThemeImageSlot.assistantAvatar => _pack.copyWith(
+      components: _pack.components.copyWith(assistantAvatar: () => name),
+    ),
+    ThemeImageSlot.userAvatar => _pack.copyWith(components: _pack.components.copyWith(userAvatar: () => name)),
   };
+
+  void setImage(ThemeImageSlot slot, String? name) => update(_withImage(slot, name));
 
   Future<void> pickImage(ThemeImageSlot slot) async {
     try {
@@ -503,9 +555,10 @@ class ThemeStudioController extends ChangeNotifier {
     } on ThemeValidationException catch (e) {
       return fail(_t('这张图片没通过检查（${e.code}）。', 'This image did not pass the check (${e.code}).'));
     }
+    _pushUndo();
     assets[name] = bytes;
     _stage(name, bytes);
-    setImage(slot, name);
+    update(_withImage(slot, name), record: false);
   }
 
   /// The file name [bytes] go under, starting from [base]: the name they already have when this
