@@ -549,6 +549,7 @@ class SearchResultTile extends StatelessWidget {
             splashFactory: rowSplash(context),
             customBorder: shape,
             child: TweenAnimationBuilder<double>(
+              key: ValueKey(session.sessionId),
               tween: Tween(end: current ? 1 : 0),
               duration: AppMotion.of(context, AppMotion.quick),
               curve: AppMotion.std,

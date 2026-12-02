@@ -11,7 +11,6 @@ import 'package:flutter/material.dart';
 import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../common/app_sheet.dart' show SheetDragHandle, SheetDismissal, SheetDismissScope;
-import '../../theme/sheet_recede.dart';
 import '../../theme/theme.dart';
 import 'adaptive_layout.dart';
 
@@ -267,36 +266,34 @@ class _DetailSheetState extends State<_DetailSheet> with SingleTickerProviderSta
           ),
         );
       },
-      child: SheetRecedeSheet(
-        child: Semantics(
-          scopesRoute: true,
-          namesRoute: true,
-          explicitChildNodes: true,
-          label: widget.route.label,
-          child: GlassSurface(
-            tier: GlassTier.sheet,
-            // Opaque: the bands behind the pinned rows take its colour.
-            blur: false,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(AppShape.xl)),
-            child: Material(
-              type: MaterialType.transparency,
-              child: ListenableBuilder(
-                listenable: _snap,
-                builder: (context, content) =>
-                    DetailSheetScope(dragArea: _dragArea, full: _snap.value >= 0.5, toggle: _toggle, child: content!),
-                child: Column(
-                  children: [
-                    _dragArea(_Handle(snap: _snap, onTap: _toggle)),
-                    // The status bar is above the sheet even at full height.
-                    Expanded(
-                      child: MediaQuery.removePadding(
-                        context: context,
-                        removeTop: true,
-                        child: Builder(builder: widget.route.builder),
-                      ),
+      child: Semantics(
+        scopesRoute: true,
+        namesRoute: true,
+        explicitChildNodes: true,
+        label: widget.route.label,
+        child: GlassSurface(
+          tier: GlassTier.sheet,
+          // Opaque: the bands behind the pinned rows take its colour.
+          blur: false,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(AppShape.xl)),
+          child: Material(
+            type: MaterialType.transparency,
+            child: ListenableBuilder(
+              listenable: _snap,
+              builder: (context, content) =>
+                  DetailSheetScope(dragArea: _dragArea, full: _snap.value >= 0.5, toggle: _toggle, child: content!),
+              child: Column(
+                children: [
+                  _dragArea(_Handle(snap: _snap, onTap: _toggle)),
+                  // The status bar is above the sheet even at full height.
+                  Expanded(
+                    child: MediaQuery.removePadding(
+                      context: context,
+                      removeTop: true,
+                      child: Builder(builder: widget.route.builder),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ),

@@ -14,6 +14,7 @@ import '../../../state/session_created_state.dart';
 import '../../../state/sessions_state.dart';
 import '../../../state/workspaces_state.dart';
 import '../../common/empty_view.dart';
+import '../../common/fluid_bits.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/motion.dart';
 import '../sessions_drawer.dart' show sessionTitle;
@@ -163,12 +164,9 @@ class DrawerConversationList extends ConsumerWidget {
     // Preserve keyed row/folder state when pinning, sorting or hiding the
     // leading row changes indices. A new filter still starts at the top.
     final indices = {for (var i = 0; i < rows.length; i++) rows[i].key: i};
-    return AnimatedSwitcher(
-      duration: AppMotion.of(context, AppMotion.quick),
-      switchInCurve: AppMotion.std,
-      switchOutCurve: AppMotion.std,
+    return FluidFadeIn(
+      key: ValueKey(filter),
       child: ListView.builder(
-        key: ValueKey(filter),
         physics: AppMotion.scrollPhysics(context),
         padding: padding,
         itemCount: rows.length,

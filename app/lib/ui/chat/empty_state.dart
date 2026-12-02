@@ -535,23 +535,39 @@ class _CollapsibleSuggestionsState extends State<_CollapsibleSuggestions> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final muted = DshColors.of(context).textTertiary;
+    void toggle() => setState(() => _open = !_open);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Pressable(
-          onTap: () => setState(() => _open = !_open),
-          child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: widget.editorial ? 16 : 8, vertical: 10),
-            child: Row(
-              children: [
-                Icon(AppIcons.tip, size: 17, color: muted),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(widget.label, style: theme.textTheme.titleSmall?.copyWith(color: muted)),
+        Semantics(
+          button: true,
+          expanded: _open,
+          label: widget.label,
+          excludeSemantics: true,
+          onTap: toggle,
+          child: Pressable(
+            behavior: HitTestBehavior.translucent,
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                onTap: toggle,
+                splashFactory: rowSplash(context),
+                customBorder: Squircle.border(AppShape.md),
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: widget.editorial ? 16 : 8, vertical: 10),
+                  child: Row(
+                    children: [
+                      Icon(AppIcons.tip, size: 17, color: muted),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(widget.label, style: theme.textTheme.titleSmall?.copyWith(color: muted)),
+                      ),
+                      StreamChevron(open: _open),
+                    ],
+                  ),
                 ),
-                StreamChevron(open: _open),
-              ],
+              ),
             ),
           ),
         ),
