@@ -137,11 +137,22 @@ test('bridge phone ownership follows the actual projection service lifecycle', {
     await mounted.dispose();
     mounted = startBridge();
     await mounted;
-    assert.equal((await info()).memoryMode, 'query');
+    const beforeRestore = await info();
+    assert.equal(beforeRestore.memoryMode, 'query');
+    const context = ctx.get('dshGoCompanionContext');
+    const oldQuery = context.captureMemory(agent);
+    assert.equal(oldQuery.allowed, true);
     const restoredReady = ownershipReady();
     projections = ctx.plugin((await engine.load('dsh-session-projection')).SessionProjectionRegistry);
     await projections;
     assert.equal((await restoredReady).supported, true);
+    // A query captured before the projection appeared must discover the
+    // same Session's ownership before it can accept recalled query text.
+    assert.throws(() => context.prepare(agent, {
+      v: 1, instanceId: beforeRestore.instanceId, sessionId: agent.id,
+      requestId: 'query-before-phone-restoration', events: [], query: 'old host query',
+    }, [{ text: 'MUST_NOT_ENTER_PHONE_LEASE' }], undefined, oldQuery),
+    error => error.code === 'companion/memory-mode-conflict');
     const restored = await info();
     assert.equal(restored.phoneMemory, true);
     assert.equal(restored.memoryMode, 'phone');

@@ -18,6 +18,27 @@ function bindingOf(data) {
   try { return validatePhoneBinding(binding); } catch { return; }
 }
 
+// Model restoration may follow partial creation and its successful phone bind.
+// Keep the route's existing event scan separate from first-binding cleanliness,
+// and reuse the validated events for its intervening-model-selection check.
+export function modelRestorationEvents(session) {
+  if (session.header?.isSeeded !== false || session.header.parentSession !== undefined ||
+      session.inheritedEventCount !== 0 || !Number.isSafeInteger(session.seq) || session.seq < 0 ||
+      typeof session.eventAt !== 'function') return;
+  const events = [];
+  let ownership = false;
+  for (let seq = 0; seq < session.seq; seq++) {
+    const event = session.eventAt(seq);
+    if (!phoneConfigEvents.has(event?.type)) {
+      if (ownership || event?.type !== RECORD || event.ignorable !== true ||
+          bindingOf(event.data)?.sessionId !== session.id) return;
+      ownership = true;
+    }
+    events.push(event);
+  }
+  return events;
+}
+
 /** Optional persistence: phone memory continues in RAM while this is absent. */
 export function mountCompanionPhoneOwnership(ctx) {
   const current = () => ctx.get('dshGoCompanionPhoneOwnership') ?? unsupported;

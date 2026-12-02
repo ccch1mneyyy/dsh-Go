@@ -1,6 +1,7 @@
 import { CompanionError, MAX_BODY_BYTES, invalid, ioError } from "./schema.js";
 import { createCompanionStore } from "./store.js";
-import { cleanPhoneSession, contextId, FULL_PRESET, validatePhoneBinding, validatePromptContext } from './prompt-context.js';
+import { contextId, FULL_PRESET, validatePhoneBinding, validatePromptContext } from './prompt-context.js';
+import { modelRestorationEvents } from './phone-ownership.js';
 import { createRecallCoordinator } from "./recall.js";
 import { recallError } from "./recall-schema.js";
 import { createCompanionAuxiliaryRoutes } from './auxiliary.js';
@@ -149,14 +150,15 @@ export function createCompanionRoutes({ send, store = createCompanionStore(), si
       const llm = (agent.loopCtx ?? agent.ctx)?.get('llm');
       const selected = agent.model?.current();
       const { provider, model, reasoningEffort } = body.model;
-      if (!cleanPhoneSession(session) || typeof llm?.resolveCallConfig !== 'function' ||
+      const events = modelRestorationEvents(session);
+      if (!events || typeof llm?.resolveCallConfig !== 'function' ||
           typeof agent.model?.select !== 'function') {
         throw new CompanionError(409, 'model-restore-unavailable', 'Restore requires a clean companion session');
       }
       if (selected?.provider !== provider || selected?.model !== model || selected?.reasoningEffort !== reasoningEffort) {
         // Preserve an intervening explicit selection, even in a blank session.
         const seq = session.seq;
-        if (Array.from({length: seq}, (_, i) => session.eventAt(i)).some(e => e?.type === 'model/selection')) {
+        if (events.some(e => e?.type === 'model/selection')) {
           throw new CompanionError(409, 'selection-changed', 'The session already has a different model selection');
         }
         const restore = { provider, model, ...(reasoningEffort === undefined ? {} : { reasoningEffort }) };

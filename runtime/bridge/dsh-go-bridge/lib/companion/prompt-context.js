@@ -271,7 +271,7 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
       }
     }
   }
-  function preparePhone(current, phone) {
+  function preparePhone(current, phone, { strictPersistence = false } = {}) {
     if (!phoneSupported(current.agent)) {
       throw new CompanionError(409, 'phone-memory-unsupported', 'This engine does not support request-only phone memory');
     }
@@ -302,7 +302,11 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
     if (phoneOwnership?.supported === true) {
       try {
         if (!phoneOwnership.read(current.session)) phoneOwnership.bind(current.session, current.phone);
-      } catch { /* A failed/unsafe proof write leaves the accepted RAM owner intact. */ }
+      } catch (error) {
+        // The RAM owner remains accepted. Explicit bind reports a failed or
+        // unsafe proof write; an ordinary preparation still proceeds.
+        if (strictPersistence) throw error;
+      }
     }
   }
   return {
@@ -316,7 +320,7 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
       at();
       if (value.sessionId !== agent.id) throw changed();
       const current = open(agent);
-      preparePhone(current, value);
+      preparePhone(current, value, { strictPersistence: true });
       return { sessionId: agent.id, ...current.phone };
     },
     async flushPhone(agent, { bestEffort = false } = {}) {
@@ -357,7 +361,9 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
       const ticket = tickets.get(memoryTicket ?? capture(agent));
       const current = lookup(agent);
       if (!ticket || ticket.value !== current || value.sessionId !== agent.id) throw changed();
-      refreshMemory(current);
+      // Validate the captured slot before open can recover its late-mounted
+      // phone proof. A retired ticket must never open or replace a slot.
+      open(agent);
       prune(current);
       const digest = createHash('sha256').update(JSON.stringify(value)).digest('hex');
       const receipt = current.receipts.get(value.requestId);

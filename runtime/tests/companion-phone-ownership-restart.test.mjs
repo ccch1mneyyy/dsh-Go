@@ -154,12 +154,15 @@ test('a phone-bound room keeps pre-user screen history after a complete engine c
     evidence.providerRequest = { sessionId: second.requests[0].sessionId, body: second.requests[0].body };
     assertNoRealNetwork(second);
   } finally {
-    if (process.env.S24_EVIDENCE) await writeFile(process.env.S24_EVIDENCE, `${JSON.stringify(evidence, null, 2)}\n`);
-    await secondHttp?.close();
-    await second?.dispose();
-    await firstHttp?.close();
-    await first?.dispose();
-    if (home && !process.env.S24_HOME) await rm(home, { recursive: true, force: true });
+    try {
+      if (process.env.S24_EVIDENCE) await writeFile(process.env.S24_EVIDENCE, `${JSON.stringify(evidence, null, 2)}\n`);
+    } finally {
+      await secondHttp?.close();
+      await second?.dispose();
+      await firstHttp?.close();
+      await first?.dispose();
+      if (home && !process.env.S24_HOME) await rm(home, { recursive: true, force: true });
+    }
   }
 });
 
@@ -214,7 +217,11 @@ test('ordinary phone prepare tolerates persistence failure but still rejects a r
       throw new Error('S24B_HELD_FLUSH_REJECTED');
     };
     held = prepare(agent, 'phone-retired-during-flush');
-    await entered.promise;
+    const boundary = await Promise.race([
+      entered.promise.then(() => ({ entered: true })),
+      held.then(response => ({ entered: false, response })),
+    ]);
+    assert.equal(boundary.entered, true, `prepare ended before the held flush: ${JSON.stringify(boundary.response)}`);
     const advanced = await http.post('phone-memory/bind', { sessionId: newer.id, ...phone, controlRevision: 5 });
     assert.equal(advanced.status, 200);
     release.resolve();
@@ -230,6 +237,106 @@ test('ordinary phone prepare tolerates persistence failure but still rejects a r
     f.ctx.sessions.flush = flush;
     await held;
     stopLogs();
+    await http?.close();
+    await f.dispose();
+  }
+});
+
+test('model restoration retries on the same empty phone-bound Session after its provider becomes available', {
+  skip: !process.env.DSH_PREFIX && 'DSH_PREFIX must name the patched runtime', timeout: 15000,
+}, async t => {
+  const httpFetch = globalThis.fetch;
+  const f = await createFixture({ withRecall: false });
+  t.after(() => f.dispose());
+  await persistence(f);
+  const { agent } = await f.createAgent('S24C_PARTIAL_CREATE');
+  const session = agent.session;
+  const http = await phoneHttp(f, httpFetch);
+  t.after(() => http.close());
+  const model = { provider: 's24c-later-provider', model: f.route.model, reasoningEffort: 'off' };
+  const restore = selection => http.post('restore-model', { sessionId: agent.id, model: selection });
+  const unavailable = await restore(model);
+  assert.equal(unavailable.status, 409);
+  assert.equal(unavailable.body.error.code, 'companion/model-unavailable');
+
+  // App partial-create keeps this empty room, then binds it before retrying
+  // its original model. The provider really is absent until registered here.
+  const binding = { sessionId: agent.id, archiveId: 'S24C_PHONE', controlRevision: 0, historyAfterSeq: 0 };
+  assert.deepEqual(await http.post('phone-memory/bind', binding), { status: 200, body: binding });
+  const ownership = session.snapshotEvents().filter(event => event.type === 'plugin:dsh-go/companion-phone-ownership');
+  assert.equal(ownership.length, 1);
+  assert.deepEqual(f.engine.session.pluginRecordOf(ownership[0]).data, { v: 1, ...binding });
+  assert.equal(f.requests.length, 0);
+  f.ctx.llm.registerAdapter([model.provider], f.provider);
+  assert.deepEqual(await restore(model), { status: 200, body: { sessionId: agent.id, model } });
+  assert.equal(f.ctx.agents.get(agent.id), agent);
+  assert.equal(agent.session, session);
+  assert.deepEqual(agent.model.current(), model);
+  assert.equal(f.requests.length, 0, 'restoring configuration does not send a model request');
+
+  // The ownership exception grants no right to overwrite another selection
+  // or to restore into a room after ordinary conversation has begun.
+  const changed = { provider: f.route.provider, model: f.route.model, reasoningEffort: 'off' };
+  agent.model.select(changed);
+  assert.equal((await restore(model)).body.error.code, 'companion/selection-changed');
+  agent.followup(f.input('S24C_REAL_HISTORY'));
+  await agent.whenIdle();
+  assert.equal(f.requests.length, 1);
+  assert.equal((await restore(changed)).body.error.code, 'companion/model-restore-unavailable');
+  assertNoRealNetwork(f);
+});
+
+test('explicit phone bind reports an append failure while ordinary preparation keeps its RAM owner', {
+  skip: !process.env.DSH_PREFIX && 'DSH_PREFIX must name the patched runtime', timeout: 15000,
+}, async () => {
+  const httpFetch = globalThis.fetch;
+  const f = await createFixture({ withRecall: false });
+  const append = f.phoneOwnership.bind;
+  let http;
+  try {
+    await persistence(f);
+    assert.equal(f.phoneOwnership.supported, true);
+    const { agent } = await f.createAgent('S24C_BIND_APPEND_FAILURE');
+    http = await phoneHttp(f, httpFetch);
+    const phone = { archiveId: 'S24C_APPEND_FAILURE', controlRevision: 0, historyAfterSeq: 0 };
+    const binding = target => ({ sessionId: target.id, ...phone });
+    const prepare = (target, requestId) => http.post('prompt-context', {
+      v: 1, instanceId: f.promptContext.info(target).instanceId, sessionId: target.id, requestId, events: [],
+      phoneMemory: { ...phone, block: '{"type":"companion_memory","version":3,"scope":"real","items":[]}' },
+    });
+    const proofs = target => target.session.snapshotEvents().filter(event => event.type === 'plugin:dsh-go/companion-phone-ownership');
+    // Only the adapter append boundary fails, before writing a record; the
+    // actual Session, projection, HTTP route and successful flush stay real.
+    f.phoneOwnership.bind = () => { throw new Error('S24C_APPEND_REJECTED'); };
+    assert.equal((await http.post('phone-memory/bind', binding(agent))).status, 500);
+    assert.equal((await http.info(agent.id)).body.memoryMode, 'phone');
+    assert.equal(proofs(agent).length, 0);
+    assert.equal(await f.ctx.sessions.flush(agent.session), true);
+    assert.equal((await prepare(agent, 'ordinary-after-append-failure')).status, 200);
+    assert.equal(proofs(agent).length, 0);
+    f.phoneOwnership.bind = append;
+    assert.equal((await http.post('phone-memory/bind', binding(agent))).status, 200);
+    assert.equal(proofs(agent).length, 1);
+    f.phoneOwnership.bind = () => { throw new Error('an existing proof must not be appended again'); };
+    assert.equal((await http.post('phone-memory/bind', binding(agent))).status, 200);
+    assert.equal(proofs(agent).length, 1);
+
+    const { agent: dirty } = await f.createAgent('S24C_DIRTY_RAM_OWNER');
+    assert.equal((await prepare(dirty, 'ordinary-ram-only')).status, 200);
+    dirty.followup(f.engine.llm.createUserMessage({ source: { kind: 'user', rpcId: 'ordinary-ram-only' },
+      content: [{ type: 'text', text: 'S24C_DIRTY_WITHOUT_PROOF' }] }));
+    await dirty.whenIdle();
+    assert.equal(f.requests.length, 1);
+    assert.equal(proofs(dirty).length, 0);
+    f.phoneOwnership.bind = append;
+    const unsafe = await http.post('phone-memory/bind', binding(dirty));
+    assert.equal(unsafe.status, 409);
+    assert.equal(unsafe.body.error.code, 'companion/memory-context-stale');
+    assert.equal((await prepare(dirty, 'ordinary-dirty-ram-owner')).status, 200);
+    assert.equal(proofs(dirty).length, 0);
+    assertNoRealNetwork(f);
+  } finally {
+    f.phoneOwnership.bind = append;
     await http?.close();
     await f.dispose();
   }

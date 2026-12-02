@@ -143,8 +143,9 @@ export async function createFixture({ prefix, home: existingHome, keepHome = fal
     const store = createCompanionStore({ filePath: join(home, 'companion', 'state.json'), now });
     const markers = createRecallMarkers({ directory: join(home, 'companion', 'recall-sessions') });
     const ready = Promise.withResolvers();
+    const phoneOwnership = await createCompanionPhoneOwnership(ctx);
     const promptContext = createCompanionPromptContext({ now,
-      phoneOwnership: await createCompanionPhoneOwnership(ctx),
+      phoneOwnership,
       isCurrent: agent => ctx.agents.get(agent.id) === agent && ctx.agentPresets.presetForSession(agent.session) === FULL_PRESET,
       allowMemory: agent => coordinator?.allowsQueryContext(agent) === true,
     });
@@ -199,7 +200,7 @@ export async function createFixture({ prefix, home: existingHome, keepHome = fal
     };
     const input = (text) => engine.llm.createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] });
     return {
-      home, endpoint, ctx, pctx, engine, store, markers, coordinator, adapter, contexts, provider, route, promptContext,
+      home, endpoint, ctx, pctx, engine, store, markers, coordinator, adapter, contexts, provider, route, promptContext, phoneOwnership,
       requests, resolutions, controller, permissionState, providerOptions, personaText, personaRules, fullPlugins, input, createAgent,
       bindInput, bind: async (sessionId, overrides) => coordinator.bind(await bindInput(sessionId, overrides)),
       async saveMemory(text, overrides = {}) {
