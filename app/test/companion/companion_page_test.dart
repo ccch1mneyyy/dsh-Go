@@ -1280,9 +1280,9 @@ void main() {
           ),
         );
         final stage = await _stageUp(tester, () => stageEvents);
-        // Real initial resolution: no Host and no phone key, with settings
-        // already settled before this room was attached.
-        expect(await settleMixed(tester, resolutions.single), isNull);
+        // Real resolutions before the Host: no Host and no phone key, with
+        // settings already settled before this room was attached.
+        expect(await settleMixed(tester, Future.wait(resolutions.toList())), everyElement(isNull));
         await tester.pump();
         stage.onReady();
         await _until2(tester, () => find.text('你好呀，我是鲸鱼娘。以后就住在这里了，请多指教。').evaluate().length == 1);
@@ -1317,6 +1317,107 @@ void main() {
           invalidateDeepSeekSpeech();
           HttpOverrides.global = oldHttp;
         }
+      }
+    });
+
+    testWidgets('her voice still being checked when she is first bound is prepared again', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'companion_touch_hint_done': true,
+        'companion_home_hint_done': true,
+        'companion_mode': 'light',
+        'companion_voice_enabled': true,
+        'companion_voice_v1': '{"source":"deepseek"}',
+      });
+      invalidateDeepSeekSpeech();
+      final previousHttp = HttpOverrides.current;
+      HttpOverrides.global = CompanionOfflineHttpOverrides();
+      final peer = (await tester.runAsync(NotesPeer.open))!;
+      final firstCheck = Completer<void>();
+      final releaseFirst = Completer<void>();
+      final otherwise = peer.respond;
+      peer.respond = (request, body) async {
+        if (request.method == 'GET' && request.uri.path == '/dsh-go/v1/speech') {
+          // The check started with the room is held until she is bound.
+          if (!firstCheck.isCompleted) {
+            firstCheck.complete();
+            await releaseFirst.future;
+          }
+          return NotesPeer.json(request, {'v': 1, 'credential': 'api-key'});
+        }
+        if (request.method == 'POST' && request.uri.path == '/dsh-go/v1/speech/tts') {
+          return NotesPeer.json(request, {
+            'error': {'code': 'speech/upstream-unreachable'},
+          }, status: 503);
+        }
+        return otherwise(request, body);
+      };
+      const channel = MethodChannel('dsh/companion_voice');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        (call) async => switch (call.method) {
+          'ready' || 'speak' => true,
+          _ => null,
+        },
+      );
+      try {
+        final started = <Future<DeepSeekSpeech?>>[];
+        CompanionStageEvents? stageEvents;
+        await tester.pumpWidget(
+          _app(
+            CompanionPage(
+              storeOverride: installedStore(),
+              stageBuilder: (_, events) {
+                stageEvents = events;
+                return const SizedBox.expand();
+              },
+            ),
+            connection: HostConnection(client: peer.client, isLocal: true),
+            extra: [
+              settingsProvider.overrideWith(() => _Settings('')),
+              companionSpeakerProvider.overrideWith((ref) {
+                final resolve = ref.watch(deepSeekSpeechProvider);
+                final speaker = CompanionSpeaker(
+                  ref.watch(companionVoiceProvider),
+                  ref.watch(companionVoiceClientProvider),
+                  ref.watch(companionVoiceFolderProvider),
+                  () {
+                    final work = resolve();
+                    started.add(work);
+                    return work;
+                  },
+                );
+                ref.onDispose(speaker.dispose);
+                return speaker;
+              }),
+            ],
+          ),
+        );
+        final stage = await _stageUp(tester, () => stageEvents);
+        await settleMixed(tester, firstCheck.future);
+        releaseFirst.complete();
+        await settleMixed(tester, Future.wait(started.toList()));
+        await tester.pump();
+        stage.onReady();
+        await _until2(tester, () => find.text('你好呀，我是鲸鱼娘。以后就住在这里了，请多指教。').evaluate().length == 1);
+        stage.onTouch('tail', 'tap');
+        await tester.pump();
+        final line = tester.widget<CompanionSpeech>(find.byType(CompanionSpeech)).text!;
+        final synthesized = peer.calls
+            .where((call) => call.method == 'POST' && call.uri.path == '/dsh-go/v1/speech/tts')
+            .map((call) => call.body?['text']);
+        for (var i = 0; i < 400 && !synthesized.contains(line); i++) {
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        expect(synthesized, contains(line));
+      } finally {
+        if (!releaseFirst.isCompleted) releaseFirst.complete();
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 16));
+        await tester.runAsync(peer.close);
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+        invalidateDeepSeekSpeech();
+        HttpOverrides.global = previousHttp;
       }
     });
 

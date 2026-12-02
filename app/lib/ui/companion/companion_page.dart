@@ -591,6 +591,11 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       _phase = installed ? _Phase.stage : _Phase.setup;
     });
     _attachment.updateCharacter(_character, _moves, sourceKey: _characterSourceKey);
+    // Binding her starts a new room: a voice still being prepared for the
+    // old one no longer counts, so prepare it again for this one.
+    if (ref.read(companionEffectiveVoiceProvider) case final voice? when voice.on && !_ttsReady) {
+      unawaited(_prepareVoice(voice));
+    }
     unawaited(_prepareMemory());
     // The first time, the pack inside the app is unpacked while she swims over.
     // After the person removed it, it waits on the setup screen to be asked for.
