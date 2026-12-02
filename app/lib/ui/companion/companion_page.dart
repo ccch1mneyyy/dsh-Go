@@ -225,6 +225,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   int _bindingEpoch = 0;
   late bool _boundLight;
   String? get _sessionId => ref.read(companionSessionsProvider.notifier).ofCharacter(ref.read(activeHostProvider), _characterSourceKey)?.sessionId;
+  String? get _localFullSessionId =>
+      !_light && ref.read(activeConnectionProvider).value?.isLocal == true ? _sessionId : null;
   bool _sending = false;
   bool _running = false;
   bool _needsAttention = false;
@@ -1651,7 +1653,10 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   /// pill (the room is often behind another app then) stops her voice too.
   void _watchPhoneStops(bool onPhone) {
     if (onPhone) {
-      _phoneStops ??= companionPhoneUserStops(ref.read(phoneChannelProvider).statusChanges).listen((_) => _hush());
+      _phoneStops ??= companionPhoneUserStops(
+        ref.read(phoneChannelProvider).statusChanges,
+        fullSessionId: () => _localFullSessionId,
+      ).listen((_) => _hush());
     } else if (_phoneStops != null) {
       unawaited(_phoneStops!.cancel());
       _phoneStops = null;
@@ -2270,7 +2275,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     // She starts a phone step: what she said before it is a whole line.
     final stepped = steps > _phoneSteps;
     _phoneSteps = steps;
-    _watchPhoneStops(running && steps > 0);
+    _watchPhoneStops(running && (steps > 0 || _localFullSessionId != null));
 
     var stream = _replyStream;
     // A retry gets a new replyId, even for the same user line.
