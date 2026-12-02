@@ -64,7 +64,9 @@ abstract final class UiSchema {
   /// token figures in it and in the activity strip; reasoningDetails: the
   /// thinking row (thinking_pill.dart); activityStrip, whaleTail; todoPill
   /// and goalBar: the dock bars (chat/dock/); pluginCapsule: the app-owned
-  /// Plugins entry, not the plugins' individual composer actions.
+  /// Plugins entry, not the plugins' individual composer actions; permissionPill:
+  /// the 「⚠ 完全权限」 pill, which a host without a sandbox backend can never
+  /// drop by loosening the preset back to 工作区内修改.
   static const hideItems = [
     'turnFooter',
     'tokenCount',
@@ -74,6 +76,7 @@ abstract final class UiSchema {
     'todoPill',
     'goalBar',
     'pluginCapsule',
+    'permissionPill',
   ];
   static const themeModes = ['system', 'light', 'dark'];
 
