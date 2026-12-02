@@ -140,6 +140,13 @@ class _MapsFullMode extends CompanionModeSetting {
   CompanionMode? build() => CompanionMode.full;
 }
 
+class _ChosenMode extends CompanionModeSetting {
+  _ChosenMode(this.mode);
+  final CompanionMode mode;
+  @override
+  CompanionMode? build() => mode;
+}
+
 /// Only the Host's allocation decision is staged. Binding, restart, preference
 /// persistence and the Page's full-mode log still use their real owners.
 class _RestartLogSessions extends SessionsController {
@@ -1198,127 +1205,129 @@ void main() {
       await tester.pump(const Duration(seconds: 10));
     });
 
-    testWidgets('a full room uses host speech when its connection arrives', (tester) async {
-      final oldHttp = HttpOverrides.current;
-      HttpOverrides.global = CompanionOfflineHttpOverrides();
-      invalidateDeepSeekSpeech();
-      const voiceChannel = MethodChannel('dsh/companion_voice');
-      NotesPeer? peer;
-      try {
-        final host = (await tester.runAsync(NotesPeer.open))!;
-        peer = host;
-        final otherwise = host.respond;
-        host.respond = (request, body) async {
-          if (request.method == 'GET' && request.uri.path == '/dsh-go/v1/speech') {
-            return NotesPeer.json(request, {'v': 1, 'credential': 'api-key'});
-          }
-          if (request.method == 'POST' && request.uri.path == '/dsh-go/v1/speech/tts') {
-            // The target is dispatch of her visible line, not audio playback.
-            return NotesPeer.json(request, {
-              'error': {'code': 'speech/upstream-unreachable'},
-            }, status: 503);
-          }
-          return otherwise(request, body);
-        };
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
-          voiceChannel,
-          (call) async => switch (call.method) {
-            'ready' || 'speak' => true,
-            _ => null,
-          },
-        );
-        final resolutions = <Future<DeepSeekSpeech?>>[];
-        await tester.pumpWidget(
-          _app(
-            const Scaffold(body: Text('首页')),
-            connectionOverride: activeConnectionProvider.overrideWith(
-              (ref) => AsyncData(ref.watch(_findConnectionProvider)),
-            ),
-            extra: [
-              companionModeProvider.overrideWith(_MapsFullMode.new),
-              settingsProvider.overrideWith(() => _Settings('')),
-              companionSpeakerProvider.overrideWith((ref) {
-                final resolve = ref.watch(deepSeekSpeechProvider);
-                final speaker = CompanionSpeaker(
-                  ref.watch(companionVoiceProvider),
-                  ref.watch(companionVoiceClientProvider),
-                  ref.watch(companionVoiceFolderProvider),
-                  () {
-                    final work = resolve();
-                    resolutions.add(work);
-                    return work;
-                  },
-                );
-                ref.onDispose(speaker.dispose);
-                return speaker;
-              }),
-            ],
-          ),
-        );
-        final home = tester.element(find.text('首页'));
-        final container = ProviderScope.containerOf(home);
-        final voice = container.read(companionVoiceSettingsProvider.notifier);
-        final saved = await settleMixed(tester, voice.ready());
-        await settleMixed(
-          tester,
-          voice.update(saved.copyWith(on: true, source: CompanionVoiceSource.deepseek, follow: false)),
-        );
-        expect(container.read(activeHostProvider), HostRef.local);
-
-        CompanionStageEvents? stageEvents;
-        unawaited(
-          Navigator.of(home).push(
-            MaterialPageRoute<void>(
-              builder: (_) => CompanionPage(
-                storeOverride: installedStore(),
-                stageBuilder: (_, events) {
-                  stageEvents = events;
-                  return const SizedBox.expand();
-                },
-              ),
-            ),
-          ),
-        );
-        final stage = await _stageUp(tester, () => stageEvents);
-        // Real resolutions before the Host: no Host and no phone key, with
-        // settings already settled before this room was attached.
-        expect(await settleMixed(tester, Future.wait(resolutions.toList())), everyElement(isNull));
-        await tester.pump();
-        stage.onReady();
-        await _until2(tester, () => find.text('你好呀，我是鲸鱼娘。以后就住在这里了，请多指教。').evaluate().length == 1);
-
-        container.read(_findConnectionProvider.notifier).connect(HostConnection(client: host.client, isLocal: true));
-        await tester.pump();
-        // Wait only for actual started work. The old Page starts no new
-        // resolution here, so it still reaches the final dispatch assertion.
-        await settleMixed(tester, Future.wait(resolutions.toList()));
-        await tester.pump();
-        stage.onTouch('tail', 'tap');
-        await tester.pump();
-        final line = tester.widget<CompanionSpeech>(find.byType(CompanionSpeech)).text!;
-        final synthesized = host.calls
-            .where((call) => call.method == 'POST' && call.uri.path == '/dsh-go/v1/speech/tts')
-            .map((call) => call.body?['text']);
-        for (var i = 0; i < 400 && !synthesized.contains(line); i++) {
-          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
-          await tester.pump(const Duration(milliseconds: 16));
-        }
-        expect(synthesized, contains(line));
-      } finally {
+    for (final mode in [CompanionMode.full, CompanionMode.light]) {
+      testWidgets('a ${mode.name} room uses host speech when its connection arrives', (tester) async {
+        final oldHttp = HttpOverrides.current;
+        HttpOverrides.global = CompanionOfflineHttpOverrides();
+        invalidateDeepSeekSpeech();
+        const voiceChannel = MethodChannel('dsh/companion_voice');
+        NotesPeer? peer;
         try {
-          await tester.pumpWidget(const SizedBox());
-          await tester.pump(const Duration(seconds: 16));
-          if (peer case final opened?) await tester.runAsync(opened.close);
-        } finally {
+          final host = (await tester.runAsync(NotesPeer.open))!;
+          peer = host;
+          final otherwise = host.respond;
+          host.respond = (request, body) async {
+            if (request.method == 'GET' && request.uri.path == '/dsh-go/v1/speech') {
+              return NotesPeer.json(request, {'v': 1, 'credential': 'api-key'});
+            }
+            if (request.method == 'POST' && request.uri.path == '/dsh-go/v1/speech/tts') {
+              // The target is dispatch of her visible line, not audio playback.
+              return NotesPeer.json(request, {
+                'error': {'code': 'speech/upstream-unreachable'},
+              }, status: 503);
+            }
+            return otherwise(request, body);
+          };
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
             voiceChannel,
-            null,
+            (call) async => switch (call.method) {
+              'ready' || 'speak' => true,
+              _ => null,
+            },
           );
-          invalidateDeepSeekSpeech();
-          HttpOverrides.global = oldHttp;
+          final resolutions = <Future<DeepSeekSpeech?>>[];
+          await tester.pumpWidget(
+            _app(
+              const Scaffold(body: Text('首页')),
+              connectionOverride: activeConnectionProvider.overrideWith(
+                (ref) => AsyncData(ref.watch(_findConnectionProvider)),
+              ),
+              extra: [
+                companionModeProvider.overrideWith(() => _ChosenMode(mode)),
+                settingsProvider.overrideWith(() => _Settings('')),
+                companionSpeakerProvider.overrideWith((ref) {
+                  final resolve = ref.watch(deepSeekSpeechProvider);
+                  final speaker = CompanionSpeaker(
+                    ref.watch(companionVoiceProvider),
+                    ref.watch(companionVoiceClientProvider),
+                    ref.watch(companionVoiceFolderProvider),
+                    () {
+                      final work = resolve();
+                      resolutions.add(work);
+                      return work;
+                    },
+                  );
+                  ref.onDispose(speaker.dispose);
+                  return speaker;
+                }),
+              ],
+            ),
+          );
+          final home = tester.element(find.text('首页'));
+          final container = ProviderScope.containerOf(home);
+          final voice = container.read(companionVoiceSettingsProvider.notifier);
+          final saved = await settleMixed(tester, voice.ready());
+          await settleMixed(
+            tester,
+            voice.update(saved.copyWith(on: true, source: CompanionVoiceSource.deepseek, follow: false)),
+          );
+          expect(container.read(activeHostProvider), HostRef.local);
+
+          CompanionStageEvents? stageEvents;
+          unawaited(
+            Navigator.of(home).push(
+              MaterialPageRoute<void>(
+                builder: (_) => CompanionPage(
+                  storeOverride: installedStore(),
+                  stageBuilder: (_, events) {
+                    stageEvents = events;
+                    return const SizedBox.expand();
+                  },
+                ),
+              ),
+            ),
+          );
+          final stage = await _stageUp(tester, () => stageEvents);
+          // Real resolutions before the Host: no Host and no phone key, with
+          // settings already settled before this room was attached.
+          expect(await settleMixed(tester, Future.wait(resolutions.toList())), everyElement(isNull));
+          await tester.pump();
+          stage.onReady();
+          await _until2(tester, () => find.text('你好呀，我是鲸鱼娘。以后就住在这里了，请多指教。').evaluate().length == 1);
+
+          container.read(_findConnectionProvider.notifier).connect(HostConnection(client: host.client, isLocal: true));
+          await tester.pump();
+          // Wait only for actual started work. The old Page starts no new
+          // resolution here, so it still reaches the final dispatch assertion.
+          await settleMixed(tester, Future.wait(resolutions.toList()));
+          await tester.pump();
+          stage.onTouch('tail', 'tap');
+          await tester.pump();
+          final line = tester.widget<CompanionSpeech>(find.byType(CompanionSpeech)).text!;
+          final synthesized = host.calls
+              .where((call) => call.method == 'POST' && call.uri.path == '/dsh-go/v1/speech/tts')
+              .map((call) => call.body?['text']);
+          for (var i = 0; i < 400 && !synthesized.contains(line); i++) {
+            await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+          expect(synthesized, contains(line));
+        } finally {
+          try {
+            await tester.pumpWidget(const SizedBox());
+            await tester.pump(const Duration(seconds: 16));
+            if (peer case final opened?) await tester.runAsync(opened.close);
+          } finally {
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+              voiceChannel,
+              null,
+            );
+            invalidateDeepSeekSpeech();
+            HttpOverrides.global = oldHttp;
+          }
         }
-      }
-    });
+      });
+    }
 
     testWidgets('a voice check that returns after she is first bound still counts', (tester) async {
       SharedPreferences.setMockInitialValues({

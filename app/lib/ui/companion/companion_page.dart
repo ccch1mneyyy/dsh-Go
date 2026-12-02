@@ -530,6 +530,14 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     ref.listenManual(companionEffectiveVoiceProvider, (_, settings) {
       if (settings != null) unawaited(_prepareVoice(settings));
     }, fireImmediately: true);
+    // Her DeepSeek voice with no phone key cannot get ready before a Host is
+    // here, in either mode; try again when one arrives. A voice already ready
+    // keeps its per-line fallback.
+    ref.listenManual(activeConnectionProvider, (_, connection) {
+      if (_ttsReady || connection.value == null) return;
+      final voice = ref.read(companionEffectiveVoiceProvider);
+      if (voice != null && voice.on && voice.source == CompanionVoiceSource.deepseek) unawaited(_prepareVoice(voice));
+    });
     _focus.addListener(_refreshMood);
     _input.addListener(_inputChanged);
     _rooms = ref.read(_openRooms)..add(this);
@@ -756,13 +764,6 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     _notesForegroundEpoch++;
     _boundLight = _light;
     setState(_resetConversation);
-    // Her DeepSeek voice with no phone key could not get ready before a Host
-    // was here; try again now. A voice already ready keeps its per-line fallback.
-    if (_ttsReady || ref.read(activeConnectionProvider).value == null) return;
-    final voice = ref.read(companionEffectiveVoiceProvider);
-    if (voice != null && voice.on && voice.source == CompanionVoiceSource.deepseek) {
-      unawaited(_prepareVoice(voice));
-    }
   }
 
   @override
