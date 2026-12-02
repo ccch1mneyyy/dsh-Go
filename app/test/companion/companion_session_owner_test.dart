@@ -453,6 +453,7 @@ void main() {
     expect(live.phoneScreenAfterSeq, 23, reason: 'publication stays before the persistence acknowledgement');
     expect(platform.bindingWrites, 2, reason: 'a local save failure must not enter the Dsh partial-create save');
     expect((await platform.getAll())['flutter.companion_sessions'], storedBefore);
+    expect(room.a.argsOf('workspace/archiveSession'), isEmpty, reason: 'the cold original remains usable after a refused save');
     expect(
       await room.sessions.ensureForCharacter(role, memoryArchiveId: archive, memoryControlRevision: 4)
           .timeout(const Duration(seconds: 5)),
@@ -472,7 +473,39 @@ void main() {
     expect(room.a.argsOf('session/create'), hasLength(2));
   });
 
-  test('a saved partial creation keeps its new room and cutoff after a cold preference read', () async {
+  test('an archive refusal keeps the saved new room without repeating its publication', () async {
+    final platform = _bindingPreferences();
+    final room = _Room();
+    await room.sessions.ready;
+    const role = 'import:archive-refusal';
+    const archive = 'phone-archive';
+    final first = await room.sessions.ensureForCharacter(role, memoryArchiveId: archive, memoryControlRevision: 4);
+    room.a.held['session/create'] = (_) async => const RpcOk({'sessionId': 'saved-before-archive'});
+    room.a.held['workspace/archiveSession'] = (args) async {
+      expect((args['request']! as Map)['sessionId'], first.sessionId);
+      final live = room.sessions.ofCharacter(HostRef.local, role)!;
+      expect(live.sessionId, 'saved-before-archive');
+      expect(live.inlinePersona, isFalse);
+      final stored = jsonDecode((await platform.getAll())['flutter.companion_sessions']! as String) as Map;
+      expect((stored['character:"local:local":"import:archive-refusal"'] as Map)['id'], live.sessionId);
+      return const RpcError(DshRemoteException('archive/denied', 'archive refused'));
+    };
+    expect(
+      await _outcome(room.sessions.startNewForCharacter(
+        role, memoryArchiveId: archive, memoryControlRevision: 4, memoryHistoryAfterSeq: 0, phoneScreenAfterSeq: 23,
+      )),
+      isA<DshRemoteException>().having((error) => error.code, 'code', 'archive/denied'),
+    );
+    final live = room.sessions.ofCharacter(HostRef.local, role)!;
+    expect(live.sessionId, 'saved-before-archive');
+    expect(live.inlinePersona, isFalse, reason: 'archive failure must not enter the partial-preset fallback');
+    expect(live.phoneScreenAfterSeq, 23);
+    expect(platform.bindingWrites, 2, reason: 'the successfully saved binding is not saved a second time');
+    expect(room.a.argsOf('workspace/archiveSession'), hasLength(1));
+    expect(await room.sessions.ensureForCharacter(role, memoryArchiveId: archive, memoryControlRevision: 4), same(live));
+  });
+
+  test('a saved partial creation keeps its setup error and cold binding when archive also fails', () async {
     final platform = _bindingPreferences();
     final room = _Room();
     await room.sessions.ready;
@@ -482,6 +515,8 @@ void main() {
     room.a.held['session/create'] = (_) async => const RpcOk({'sessionId': 'partially-configured-room'});
     room.a.held['agentPresets/select'] = (_) async =>
         const RpcError(DshRemoteException('preset/denied', 'preset selection failed'));
+    room.a.held['workspace/archiveSession'] = (_) async =>
+        const RpcError(DshRemoteException('archive/denied', 'archive refused'));
 
     expect(
       await _outcome(room.sessions.startNewForCharacter(
@@ -490,6 +525,7 @@ void main() {
       isA<DshRemoteException>().having((error) => error.code, 'code', 'preset/denied'),
     );
     expect(platform.bindingWrites, 2);
+    expect(room.a.argsOf('workspace/archiveSession'), hasLength(1), reason: 'a saved partial replacement still attempts to retire its old room');
     final stored = jsonDecode((await platform.getAll())['flutter.companion_sessions']! as String) as Map;
     expect(stored['character:"local:local":"import:partial-create"'], containsPair('id', 'partially-configured-room'));
     SharedPreferences.resetStatic();
@@ -577,7 +613,8 @@ void main() {
     archive.complete(const RpcOk({'archivedSessionIds': ['a-existing']}));
     expect(await result, isA<DshClosedException>());
     expect(room.b.calls, isEmpty);
-    expect(room.a.argsOf('session/create'), isEmpty);
+    expect(room.a.argsOf('session/create'), hasLength(1), reason: 'the old host saved its replacement before archiving');
+    expect(room.sessions.of(HostRef.local)?.sessionId, 'a-created');
     expect(room.sessions.of(_Room.bHost), isNull);
   });
 

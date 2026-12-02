@@ -245,6 +245,15 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
         await conn.client.restoreCompanionSessionModel(id, model);
         checkCurrent();
       }
+      Future<void> archiveExisting() async {
+        if (existing == null || gone) return;
+        try {
+          await conn.client.archiveSession(existing.sessionId, stopActivity: false);
+        } on DshRemoteException catch (error) {
+          if (error.code != 'session/not-found') rethrow;
+        }
+        checkCurrent();
+      }
       if (existing != null) {
         try {
           projections = await conn.client.projections(existing.sessionId);
@@ -278,14 +287,7 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
           return await save(binding);
         }
         if (requireSessionId != null) throw retired;
-        if (!gone) {
-          try {
-            await conn.client.archiveSession(existing.sessionId, stopActivity: false);
-          } on DshRemoteException catch (error) {
-            if (error.code != 'session/not-found') rethrow;
-          }
-          checkCurrent();
-        }
+        if (!startNew) await archiveExisting();
       }
 
       final sessions = owner.read(sessionsProvider.notifier);
@@ -300,17 +302,31 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
         memoryControlRevision: memoryControlRevision,
         phoneScreenAfterSeq: screenAfterSeq,
       );
+      final CompanionBinding savedBinding;
       try {
         final selected = await _selectPreset(conn.client, id, checkCurrent);
         checkCurrent();
         if (selected) await restoreModel(id, model);
-        return await save(binding(selected), created: true);
+        savedBinding = await save(binding(selected), created: true);
       } on DshException {
         // Creation succeeded. A transient selection failure may already have
         // applied; next visit negotiates this id, including its original model.
-        if (current()) await save(binding(false), created: true);
+        if (current()) {
+          await save(binding(false), created: true);
+          if (startNew) {
+            try {
+              await archiveExisting();
+            } on DshException {
+              // Keep the original setup failure after saving the partial room.
+            }
+          }
+        }
         rethrow;
       }
+      // A retired creation leaves the original room usable. Archive only after
+      // saving; an archive failure must not retry or downgrade this binding.
+      if (startNew) await archiveExisting();
+      return savedBinding;
     } finally {
       if (identical(_pending[slot], release.future)) _pending.remove(slot);
       release.complete();
