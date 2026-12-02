@@ -344,7 +344,8 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
     await _loaded;
     if (!ref.mounted) return;
     state = {...state}..remove(key);
-    await _save();
+    final saved = await _save();
+    if (!saved) throw StateError('companion session binding was not saved');
   }
 
   /// Phone memory controls cover every host, not only the one now connected.

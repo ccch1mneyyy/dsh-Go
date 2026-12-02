@@ -56,7 +56,7 @@
     },
     {
       "path": "app/test/companion/companion_page_test.dart",
-      "sha256": "3f23d168933346be3a01d48f41c7f5fa44b50850057a8988cf3617fc6d164e79"
+      "sha256": "e9bbd2a16024f974c460b4b14d464878f6e4f3c681e2e63baf864b27208c390a"
     },
     {
       "path": "app/test/companion/companion_recall_room_test.dart",

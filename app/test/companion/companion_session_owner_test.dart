@@ -417,6 +417,36 @@ void main() {
     expect(room.a.argsOf('session/create'), hasLength(2), reason: 'preset recovery reuses the saved partial creation');
   });
 
+  test('a refused character forget reports failure while its live removal differs from a cold reload', () async {
+    final platform = _bindingPreferences();
+    final room = _Room();
+    await room.sessions.ready;
+    const role = 'import:forget-result';
+    const archive = 'phone-archive';
+    final first = await room.sessions.ensureForCharacter(role, memoryArchiveId: archive, memoryControlRevision: 4);
+    final storedBefore = (await platform.getAll())['flutter.companion_sessions'];
+    final callsBefore = room.a.calls.length;
+    platform.refuseNextBinding = true;
+
+    await expectLater(
+      room.sessions.forgetCharacter(role).timeout(const Duration(seconds: 5)),
+      throwsA(isA<StateError>()),
+    );
+    expect(room.sessions.ofCharacter(HostRef.local, role), isNull, reason: 'live publication is not rolled back');
+    expect(platform.bindingWrites, 2, reason: 'forget reports the refused write without retrying it');
+    expect((await platform.getAll())['flutter.companion_sessions'], storedBefore);
+    expect(room.a.calls, hasLength(callsBefore), reason: 'forget has no Host archive or allocation step');
+
+    // A provider reload alone would still read the plugin's warm cache.
+    SharedPreferences.resetStatic();
+    room.container.invalidate(companionSessionsProvider);
+    await room.sessions.ready.timeout(const Duration(seconds: 5));
+    final reopened = room.sessions.ofCharacter(HostRef.local, role)!;
+    expect(reopened.toJson(), first.toJson(), reason: 'the failed write leaves the old platform binding intact');
+    expect(platform.bindingWrites, 2);
+    expect(room.a.calls, hasLength(callsBefore));
+  });
+
   test('a queued new conversation never continues on a replacement host', () async {
     _savedA();
     final room = _Room();
