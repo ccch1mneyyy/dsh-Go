@@ -3974,7 +3974,7 @@ void main() {
     Future<Object?>? clearing;
     addTearDown(() async {
       if (!created.isCompleted) created.complete(const RpcOk({'sessionId': 'unused-A-room'}));
-      if (clearing != null) await clearing!.timeout(const Duration(seconds: 5));
+      if (clearing != null) await clearing.timeout(const Duration(seconds: 5));
     });
     rpc.held['session/create'] = (_) {
       entered.complete();
