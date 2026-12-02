@@ -13,6 +13,7 @@ import { createRecallCoordinator } from '../../bridge/dsh-go-bridge/lib/companio
 import { createRecallMarkers } from '../../bridge/dsh-go-bridge/lib/companion/recall-markers.js';
 import { createRecallContexts } from '../../bridge/dsh-go-bridge/lib/companion/recall-context.js';
 import { createCompanionPromptContext } from '../../bridge/dsh-go-bridge/lib/companion/prompt-context.js';
+import { createCompanionPhoneOwnership } from '../../bridge/dsh-go-bridge/lib/companion/phone-ownership.js';
 import { companionFullDefault, companionFullRules } from '../../bridge/dsh-go-bridge/lib/companion/full-persona.js';
 
 const FULL_PRESET = 'dsh-go-companion-full';
@@ -143,6 +144,7 @@ export async function createFixture({ prefix, home: existingHome, keepHome = fal
     const markers = createRecallMarkers({ directory: join(home, 'companion', 'recall-sessions') });
     const ready = Promise.withResolvers();
     const promptContext = createCompanionPromptContext({ now,
+      phoneOwnership: await createCompanionPhoneOwnership(ctx),
       isCurrent: agent => ctx.agents.get(agent.id) === agent && ctx.agentPresets.presetForSession(agent.session) === FULL_PRESET,
       allowMemory: agent => coordinator?.allowsQueryContext(agent) === true,
     });

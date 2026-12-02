@@ -167,7 +167,12 @@ export function createCompanionRoutes({ send, store = createCompanionStore(), si
       }
       return { sessionId, model: agent.model.current() };
     }
-    if (bindingPhone) return promptContext.bindPhone(found.agent, body);
+    if (bindingPhone) {
+      const bound = promptContext.bindPhone(found.agent, body);
+      await promptContext.flushPhone(found.agent);
+      if (!current()) throw new CompanionError(409, 'session-unavailable', 'Companion session changed; retry after synchronization');
+      return bound;
+    }
     if (!body) return promptContext.info(found.agent);
     const memoryTicket = promptContext.captureMemory(found.agent);
     const recalled = body.query === undefined || !memoryTicket.allowed
@@ -184,7 +189,12 @@ export function createCompanionRoutes({ send, store = createCompanionStore(), si
       if (event?.type === 'user/message' && event.data?.source?.kind === 'user' &&
           event.data.source.principal === undefined) { lastHumanAt = event.time; break; }
     }
-    return promptContext.prepare(found.agent, body, recalled, lastHumanAt, memoryTicket);
+    const prepared = promptContext.prepare(found.agent, body, recalled, lastHumanAt, memoryTicket);
+    if (body.phoneMemory) {
+      await promptContext.flushPhone(found.agent, { bestEffort: true });
+      if (!current()) throw new CompanionError(409, 'session-unavailable', 'Companion session changed; retry after synchronization');
+    }
+    return prepared;
   }
   const routes = new Map([
     [ROOT, { method: "GET", run: () => store.getSnapshot() }],

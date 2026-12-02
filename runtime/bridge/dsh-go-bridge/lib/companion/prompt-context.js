@@ -1,5 +1,5 @@
-// Volatile bridge state. The phone owns settings and resynchronizes after the
-// advertised instanceId changes; runtime snapshots themselves are engine-owned.
+// Request state is volatile. Phone ownership can be recovered from the Session;
+// settings and request snapshots still resynchronize after instanceId changes.
 import { createHash, randomUUID } from 'node:crypto';
 import { CompanionError, invalid } from './schema.js';
 import { validRecallSessionId } from './recall-schema.js';
@@ -18,7 +18,7 @@ const time = v => Number.isSafeInteger(v) && v >= 0 && v <= 8640000000000000;
 export const contextJson = v => JSON.stringify(v).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e').replaceAll('&', '\\u0026');
 const sequence = v => Number.isSafeInteger(v) && v >= 0;
 const memoryKinds = new Set(['fact', 'preference', 'episode']);
-const phoneConfigEvents = new Set(['agent-preset/selected', 'model/selection',
+export const phoneConfigEvents = new Set(['agent-preset/selected', 'model/selection',
   'subagent/model-selection-policy', 'permission/preset', 'approval/policy', 'sandbox/mode', 'plan/mode']);
 
 const phoneCollections = new Set(['about_you', 'our_story', 'person', 'recent', 'impression', 'diary']);
@@ -134,7 +134,7 @@ export function validatePromptContext(value) {
 // Internal callers pass the actual Agent/Session objects, never just a reused
 // sessionId. A ticket fences a query that was already awaiting storage at bind.
 export function createCompanionPromptContext({ now = Date.now, instanceId = randomUUID(),
-  isCurrent = () => true, allowMemory = () => true, usageLimits } = {}) {
+  isCurrent = () => true, allowMemory = () => true, usageLimits, phoneOwnership } = {}) {
   const sessions = new Map(), tickets = new WeakMap(), disabledSessions = new WeakSet();
   const phoneArchives = new Map(), phoneRequests = new WeakMap(), retiredPhoneAgents = new WeakSet();
   const usage = createCompanionUsage({ now, instanceId, limits: usageLimits });
@@ -158,6 +158,12 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
     if (closed || !live(agent)) return undefined;
     const value = sessions.get(agent.id);
     return value?.agent === agent && value.session === agent.session ? value : undefined;
+  };
+  // Ordinary full-mode requests still need no sidecar slot. Only a recorded
+  // phone owner is opened by a render/request that precedes HTTP resync.
+  const lookupPhone = agent => {
+    const value = lookup(agent);
+    return !value?.phone && !closed && live(agent) && phoneOwnership?.read(agent.session) ? open(agent) : value;
   };
   function invalidate(value, disable = false) {
     if (value.memoryEpoch === Number.MAX_SAFE_INTEGER) {
@@ -204,6 +210,18 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
       }
       sessions.set(agent.id, value);
     }
+    // Projection services can mount after this bridge. Revisit a previously
+    // opened query slot once the actual Session proof becomes available.
+    const restoredPhone = !value.phone && phoneOwnership?.read(agent.session);
+    if (restoredPhone) {
+      const known = phoneArchives.get(restoredPhone.archiveId);
+      const stale = olderPhone(restoredPhone, known);
+      if (!stale) advancePhone(restoredPhone, known);
+      value.phone = restoredPhone;
+      value.phoneAbort = new AbortController();
+      if (stale) { value.phoneStale = true; value.phoneAbort.abort(stalePhone()); }
+      invalidate(value);
+    }
     refreshMemory(value);
     return value;
   }
@@ -227,13 +245,31 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
     profileRevision: value.revision, persistence: 'connection', requestBinding: 'rpcId',
     maxEvents: 8,
     memoryMode: value.phone ? 'phone' : value.memoryDisabled ? 'automatic' : 'query', memoryEpoch: value.memoryEpoch,
-    ...(phoneSupported(value.agent) ? { phoneMemory: true, phoneMemoryVersion: 3, selectedPage: true } : {}),
+    ...(phoneSupported(value.agent)
+      ? { phoneMemory: true, phoneMemoryVersion: 3, selectedPage: true } : {}),
     ...(usageSupported(value.agent) ? { chatUsage: true } : {}) });
   function capture(agent) {
     const value = open(agent);
     const token = Object.freeze({ allowed: !value.memoryDisabled && !value.phone });
     tickets.set(token, { value, epoch: value.memoryEpoch });
     return token;
+  }
+  const olderPhone = (phone, known) => known && (phone.controlRevision < known.controlRevision ||
+    phone.historyAfterSeq < known.historyAfterSeq ||
+    phone.controlRevision === known.controlRevision && phone.historyAfterSeq !== known.historyAfterSeq);
+  function advancePhone(phone, known) {
+    if (!known && phoneArchives.size >= MAX_SESSIONS) {
+      throw new CompanionError(409, 'limit-reached', 'Companion phone archive limit reached');
+    }
+    if (!known || phone.controlRevision > known.controlRevision) {
+      phoneArchives.set(phone.archiveId, { controlRevision: phone.controlRevision, historyAfterSeq: phone.historyAfterSeq });
+      for (const value of sessions.values()) {
+        if (value.phone?.archiveId !== phone.archiveId) continue;
+        value.phoneStale = true; value.activeInput = undefined;
+        value.phoneAbort.abort(stalePhone());
+        for (const lease of [...value.pending.values(), ...value.parked.values()]) lease.phoneMemory = undefined;
+      }
+    }
   }
   function preparePhone(current, phone) {
     if (!phoneSupported(current.agent)) {
@@ -247,27 +283,26 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
     // retire the rooms that hold it.
     if (!current.phone && !cleanPhoneSession(current.session)) throw stalePhone();
     const known = phoneArchives.get(phone.archiveId);
-    if (known && (phone.controlRevision < known.controlRevision || phone.historyAfterSeq < known.historyAfterSeq ||
-      phone.controlRevision === known.controlRevision && phone.historyAfterSeq !== known.historyAfterSeq)) throw stalePhone();
+    if (olderPhone(phone, known)) throw stalePhone();
     if (!known && phoneArchives.size >= MAX_SESSIONS) {
       throw new CompanionError(409, 'limit-reached', 'Companion phone archive limit reached');
     }
-    if (!known || phone.controlRevision > known.controlRevision) {
-      phoneArchives.set(phone.archiveId, { controlRevision: phone.controlRevision, historyAfterSeq: phone.historyAfterSeq });
-      for (const value of sessions.values()) {
-        if (value.phone?.archiveId !== phone.archiveId) continue;
-        value.phoneStale = true; value.activeInput = undefined;
-        value.phoneAbort.abort(stalePhone());
-        for (const lease of [...value.pending.values(), ...value.parked.values()]) lease.phoneMemory = undefined;
-      }
-    }
+    const ownership = { archiveId: phone.archiveId, controlRevision: phone.controlRevision, historyAfterSeq: phone.historyAfterSeq };
+    advancePhone(phone, known);
     if (current.phoneStale || current.phone && (current.phone.archiveId !== phone.archiveId ||
       current.phone.controlRevision !== phone.controlRevision || current.phone.historyAfterSeq !== phone.historyAfterSeq)) throw stalePhone();
     if (!current.phone) {
-      current.phone = { archiveId: phone.archiveId, controlRevision: phone.controlRevision, historyAfterSeq: phone.historyAfterSeq };
+      current.phone = ownership;
       current.phoneAbort = new AbortController();
       // Fences old queries that were awaiting storage before phone ownership.
       invalidate(current);
+    }
+    // Persistence is optional. A room bound before the service appeared can
+    // still acquire proof while clean; later speech must never be backdated.
+    if (phoneOwnership?.supported === true) {
+      try {
+        if (!phoneOwnership.read(current.session)) phoneOwnership.bind(current.session, current.phone);
+      } catch { /* A failed/unsafe proof write leaves the accepted RAM owner intact. */ }
     }
   }
   return {
@@ -284,12 +319,21 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
       preparePhone(current, value);
       return { sessionId: agent.id, ...current.phone };
     },
+    async flushPhone(agent, { bestEffort = false } = {}) {
+      const current = lookup(agent);
+      if (!current?.phone || phoneOwnership?.supported !== true) return;
+      try {
+        await phoneOwnership.flush(current.session, { bestEffort });
+      } finally {
+        if (lookup(agent) !== current || current.phoneStale) throw stalePhone();
+      }
+    },
     // Called synchronously inside recall's serial bind, before publishing a
     // marker/ready. Even a later failed bind cannot restore an old query result.
     disableMemory(agent) {
       available();
       if (!live(agent)) throw changed();
-      if (lookup(agent)?.phone) {
+      if (lookup(agent)?.phone || phoneOwnership?.read(agent.session)) {
         throw new CompanionError(409, 'memory-mode-conflict', 'Phone memory and automatic recall cannot share a session');
       }
       // A recall-only session must not consume a profile/sidecar slot, nor
@@ -468,7 +512,7 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
     // adapter boundary. No text is added to Session, projections or snapshots.
     forRequest(agent, options) {
       if (retiredPhoneAgents.has(agent)) throw stalePhone();
-      const current = lookup(agent);
+      const current = lookupPhone(agent);
       if (!current || !current.phone && !current.activeInput) return options;
       at();
       if (options.sessionId !== agent.id || current.phoneStale) throw stalePhone();
@@ -526,7 +570,7 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
       options.signal?.throwIfAborted();
     },
     render(agent) {
-      const current = lookup(agent);
+      const current = lookupPhone(agent);
       if (!current) return '';
       const clock = at();
       refreshMemory(current); prune(current);
