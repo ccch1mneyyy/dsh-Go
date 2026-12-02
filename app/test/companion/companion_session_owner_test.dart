@@ -1,5 +1,5 @@
 // Real CompanionSessions, real SessionsController creation and real DshClient
-// RPC decoding. Only carrier replies and background list loading are staged.
+// RPC decoding. Only carrier/HTTP replies and background list loading are staged.
 import 'dart:async';
 import 'dart:convert';
 
@@ -17,6 +17,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
+import 'package:sqlite3/sqlite3.dart';
+
+import '../support/companion_notes_peer.dart' show NotesPeer;
 
 class _RpcHost extends DshCarrier {
   _RpcHost(this.name);
@@ -135,8 +138,8 @@ class _Phone extends PhoneChannel {
 }
 
 class _Room {
-  _Room() {
-    add(HostRef.local, a);
+  _Room({DshClient? localClient}) {
+    add(HostRef.local, a, client: localClient);
     add(bHost, b);
     container = ProviderContainer(
       overrides: [
@@ -168,11 +171,11 @@ class _Room {
   late final ProviderContainer container;
   CompanionSessions get sessions => container.read(companionSessionsProvider.notifier);
 
-  void add(HostRef host, _RpcHost rpc) {
-    final client = DshClient.withCarrier(rpc);
-    clients.add(client);
+  void add(HostRef host, _RpcHost rpc, {DshClient? client}) {
+    final connectionClient = client ?? DshClient.withCarrier(rpc);
+    if (client == null) clients.add(connectionClient);
     connections[host] = HostConnection(
-      client: client,
+      client: connectionClient,
       isLocal: host.isLocal,
       kind: host.kind,
       hostId: host.id,
@@ -341,6 +344,92 @@ void main() {
     expect(room.sessions.ofCharacter(HostRef.local, role), same(binding));
     expect(platform.bindingWrites, 1);
   });
+
+  for (final bindFails in [false, true]) {
+    test('an ordinary new binding continues after ${bindFails ? 'phone binding fails' : 'its preference save is refused'}', () async {
+      final platform = _bindingPreferences();
+      final database = sqlite3.openInMemory();
+      addTearDown(database.close);
+      final now = DateTime.utc(2026, 12, 2, 8).millisecondsSinceEpoch;
+      final store = CompanionMemoryStore(database, nowMilliseconds: () => now);
+      final old = store.submitMessage(
+        id: 'before-phone-binding', sessionId: store.lightSessionId, text: '这段旧记录已经删除。',
+        saidAtUtc: now, offsetMinutes: 0,
+      );
+      store.deleteMessage(id: old['id']! as String, expectedSourceRev: old['source_rev']! as int);
+      final archive = store.archive;
+      expect(archive['history_after_seq'], greaterThan(0));
+      final peer = await NotesPeer.open();
+      addTearDown(peer.close);
+      final entered = Completer<void>();
+      final release = Completer<void>();
+      var binds = 0;
+      peer.respond = (request, body) async {
+        if (request.uri.path == '/dsh-go/v1/companion/phone-memory/bind') {
+          binds++;
+          expect(body, {
+            'sessionId': 'ordinary-http-room',
+            'archiveId': archive['id'],
+            'controlRevision': archive['control_revision'],
+            'historyAfterSeq': archive['history_after_seq'],
+          });
+          if (!entered.isCompleted) entered.complete();
+          await release.future;
+          if (bindFails) {
+            await NotesPeer.json(request, {
+              'error': {'code': 'companion/memory-context-stale'},
+            }, status: 409);
+          } else {
+            await NotesPeer.json(request, body!);
+          }
+          return;
+        }
+        final value = switch (request.uri.path) {
+          '/api/session/create' => {'sessionId': 'ordinary-http-room'},
+          '/api/agentPresets/list' => {'presets': [{'id': companionPresetId}]},
+          '/api/agentPresets/select' => companionPresetId,
+          _ => null,
+        };
+        expect(value, isNotNull, reason: 'unexpected HTTP path ${request.uri.path}');
+        await NotesPeer.json(request, {
+          'type': 'server-response',
+          'rpcId': body!['rpcId'],
+          'result': {'ok': true, 'value': value},
+        });
+      };
+      // Actual HTTP is necessary here: _Room's default carrier is unsupported
+      // by bindCompanionPhoneMemory and would never exercise this boundary.
+      final room = _Room(localClient: peer.client);
+      await room.sessions.ready;
+      platform.refuseNextBinding = !bindFails;
+      final work = _outcome(room.sessions.ensureForCharacter(
+        companionBundledCharacterKey,
+        memoryArchiveId: archive['id']! as String,
+        memoryControlRevision: archive['control_revision']! as int,
+        memoryHistoryAfterSeq: archive['history_after_seq']! as int,
+      ));
+      addTearDown(() async {
+        if (!release.isCompleted) release.complete();
+        await work.timeout(const Duration(seconds: 5));
+      });
+      await entered.future.timeout(const Duration(seconds: 5));
+      expect(room.sessions.ofCharacter(HostRef.local, companionBundledCharacterKey), isNull);
+      expect(platform.bindingWrites, 0);
+      expect(peer.calls.where((call) => call.uri.path == '/dsh-go/v1/companion/prompt-context'), isEmpty);
+      release.complete();
+      final result = await work.timeout(const Duration(seconds: 5));
+      expect(result, isA<CompanionBinding>());
+      final binding = result as CompanionBinding;
+      expect(binding.sessionId, 'ordinary-http-room');
+      expect(room.sessions.ofCharacter(HostRef.local, companionBundledCharacterKey), same(binding));
+      expect(binds, 1);
+      expect(platform.bindingWrites, 1);
+      expect((await platform.getAll()).containsKey('flutter.companion_sessions'), bindFails);
+      final cached = jsonDecode((await SharedPreferences.getInstance()).getString('companion_sessions')!) as Map;
+      expect((cached['local:local'] as Map)['id'], binding.sessionId);
+      expect(peer.calls.where((call) => call.uri.path == '/dsh-go/v1/companion/prompt-context'), isEmpty);
+    });
+  }
 
   test('a refused binding save reports failure without a second write or a false cold restart', () async {
     final platform = _bindingPreferences();

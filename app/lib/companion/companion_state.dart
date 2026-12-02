@@ -141,21 +141,25 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
     return owner.mounted ? ofCharacter(host, sourceKey) : null;
   }
 
-  Future<CompanionBinding> ensure({String? memoryArchiveId, int? memoryControlRevision}) =>
-      _ensure(companionBundledCharacterKey, memoryArchiveId, memoryControlRevision);
+  Future<CompanionBinding> ensure({String? memoryArchiveId, int? memoryControlRevision, int? memoryHistoryAfterSeq}) =>
+      _ensure(companionBundledCharacterKey, memoryArchiveId, memoryControlRevision,
+          memoryHistoryAfterSeq: memoryHistoryAfterSeq);
 
   Future<CompanionBinding> ensureForCharacter(
     String? sourceKey, {
     String? memoryArchiveId,
     int? memoryControlRevision,
+    int? memoryHistoryAfterSeq,
     String? replaceSessionId,
     String? requireSessionId,
   }) {
     if (sourceKey == companionBundledCharacterKey && replaceSessionId == null && requireSessionId == null) {
-      return ensure(memoryArchiveId: memoryArchiveId, memoryControlRevision: memoryControlRevision);
+      return ensure(memoryArchiveId: memoryArchiveId, memoryControlRevision: memoryControlRevision,
+          memoryHistoryAfterSeq: memoryHistoryAfterSeq);
     }
     return _ensure(sourceKey, memoryArchiveId, memoryControlRevision,
-        replaceSessionId: replaceSessionId, requireSessionId: requireSessionId);
+        replaceSessionId: replaceSessionId, requireSessionId: requireSessionId,
+        memoryHistoryAfterSeq: memoryHistoryAfterSeq);
   }
 
   /// Start a clean full-mode conversation for this host and character now.
@@ -210,20 +214,20 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
       if (requireSessionId != null && existing?.sessionId != requireSessionId) throw retired;
       var gone = false;
       SessionProjections? projections;
-      Future<CompanionBinding> save(CompanionBinding binding) async {
+      Future<CompanionBinding> save(CompanionBinding binding, {bool created = false}) async {
         checkCurrent();
-        if (startNew) {
+        if (created && memoryArchiveId != null && memoryControlRevision != null && memoryHistoryAfterSeq != null) {
           try {
             // A new room may speak before its first user prompt. Bind the
             // phone generation while it is clean, without preparing a request.
             await conn.client.bindCompanionPhoneMemory(
               sessionId: binding.sessionId,
-              archiveId: memoryArchiveId!,
-              controlRevision: memoryControlRevision!,
-              historyAfterSeq: memoryHistoryAfterSeq!,
+              archiveId: memoryArchiveId,
+              controlRevision: memoryControlRevision,
+              historyAfterSeq: memoryHistoryAfterSeq,
             );
           } on DshException {
-            // The restart still stands: its first real prompt prepares the
+            // The new room still stands: its first real prompt prepares the
             // phone memory, as on a host without this route.
           }
           checkCurrent();
@@ -300,11 +304,11 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
         final selected = await _selectPreset(conn.client, id, checkCurrent);
         checkCurrent();
         if (selected) await restoreModel(id, model);
-        return await save(binding(selected));
+        return await save(binding(selected), created: true);
       } on DshException {
         // Creation succeeded. A transient selection failure may already have
         // applied; next visit negotiates this id, including its original model.
-        if (current()) await save(binding(false));
+        if (current()) await save(binding(false), created: true);
         rethrow;
       }
     } finally {

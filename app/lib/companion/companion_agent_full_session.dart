@@ -39,6 +39,7 @@ extension on _CompanionAgentVisit {
         role,
         memoryArchiveId: run.memory.store.archive['id']! as String,
         memoryControlRevision: run.controlRevision,
+        memoryHistoryAfterSeq: run.memory.store.archive['history_after_seq']! as int,
         replaceSessionId: replaceId,
         requireSessionId: retry?.sessionId,
       );

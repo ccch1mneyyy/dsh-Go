@@ -184,7 +184,7 @@ class _UnrestoredModel extends CompanionSessions {
   Map<String, CompanionBinding> build() => const {};
   @override
   Future<CompanionBinding> ensureForCharacter(String? sourceKey, {
-    String? memoryArchiveId, int? memoryControlRevision, String? replaceSessionId, String? requireSessionId,
+    String? memoryArchiveId, int? memoryControlRevision, int? memoryHistoryAfterSeq, String? replaceSessionId, String? requireSessionId,
   }) async => throw DshRemoteException(code, 'Original model could not be restored');
 }
 
@@ -290,7 +290,7 @@ class _FirstScreenBinding extends CompanionSessions {
   CompanionBinding? ofCharacter(HostRef host, String? sourceKey) => binding;
   @override
   Future<CompanionBinding> ensureForCharacter(String? sourceKey, {
-    String? memoryArchiveId, int? memoryControlRevision, String? replaceSessionId, String? requireSessionId,
+    String? memoryArchiveId, int? memoryControlRevision, int? memoryHistoryAfterSeq, String? replaceSessionId, String? requireSessionId,
   }) async {
     ensures++;
     await beforeEnsure?.call();
