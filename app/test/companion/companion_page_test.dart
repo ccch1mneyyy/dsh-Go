@@ -1366,6 +1366,11 @@ void main() {
           _app(
             CompanionPage(
               storeOverride: installedStore(),
+              // She is bound only after the room's first Host check has started.
+              bundledPack: () async {
+                await firstCheck.future;
+                return null;
+              },
               stageBuilder: (_, events) {
                 stageEvents = events;
                 return const SizedBox.expand();
