@@ -1320,7 +1320,7 @@ void main() {
       }
     });
 
-    testWidgets('her voice still being checked when she is first bound is prepared again', (tester) async {
+    testWidgets('a voice check that returns after she is first bound still counts', (tester) async {
       SharedPreferences.setMockInitialValues({
         'companion_touch_hint_done': true,
         'companion_home_hint_done': true,

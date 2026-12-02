@@ -593,11 +593,6 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       _phase = installed ? _Phase.stage : _Phase.setup;
     });
     _attachment.updateCharacter(_character, _moves, sourceKey: _characterSourceKey);
-    // Binding her starts a new room: a voice still being prepared for the
-    // old one no longer counts, so prepare it again for this one.
-    if (ref.read(companionEffectiveVoiceProvider) case final voice? when voice.on && !_ttsReady) {
-      unawaited(_prepareVoice(voice));
-    }
     unawaited(_prepareMemory());
     // The first time, the pack inside the app is unpacked while she swims over.
     // After the person removed it, it waits on the setup screen to be asked for.
@@ -1604,9 +1599,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
 
   /// Ready to speak with [settings] (or silent when they are off).
   Future<void> _prepareVoice(CompanionVoiceSettings settings) async {
-    // The phone's ready reply remains valid when this Page first binds its role.
-    final current = settings.source == CompanionVoiceSource.system ? () => _attachment.isAttached : _currentRoom();
-    if (!current()) return;
+    if (!_attachment.isAttached) return;
     final attempt = ++_ttsAttempt;
     if (!settings.on) {
       _ttsReady = false;
@@ -1623,8 +1616,9 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       _stage.command('quiet');
     }
     final ready = await preparing;
-    // A slow Host probe must not replace a newer preparation's readiness.
-    if (current() && attempt == _ttsAttempt) _ttsReady = ready;
+    // Only the latest preparation decides. Binding her or another role starts
+    // a new room but changes nothing about whether her voice can speak.
+    if (_attachment.isAttached && attempt == _ttsAttempt) _ttsReady = ready;
   }
 
   /// Reads [text] aloud when her voice is on; false when it isn't (then her
