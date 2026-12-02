@@ -272,6 +272,83 @@ void main() {
       expect(tester.getSize(find.byType(Composer)).height, resting);
     });
 
+    testWidgets('opening the model sheet while keyboard is down does not resurrect the keyboard on close', (
+      tester,
+    ) async {
+      await screen(tester, const Size(390, 844));
+      final controller = tester.widget<TextField>(find.byType(TextField)).controller!;
+      final focus = tester.widget<TextField>(find.byType(TextField)).focusNode!;
+
+      // Branch 1: while typing (keyboard up), dismissing the model sheet restores editor focus.
+      await tester.tap(find.byType(TextField));
+      await tester.pumpAndSettle();
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await tester.pumpAndSettle();
+      controller.text = '《DSH Go 的 SSH 手册》放进猫窝自己的知识库，归在 05-渠道与运维。总索引和现况总览都已指向新手册。手册写了连接命令、手机换网后怎么更新 IPv6，以及';
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('composer-model')));
+      await tester.pumpAndSettle();
+      expect(find.text('思考深度'), findsOneWidget);
+      final whileTypingLogStart = tester.testTextInput.log.length;
+      await tester.tapAt(const Offset(195, 60));
+      await tester.pumpAndSettle();
+      expect(focus.hasFocus, isTrue);
+      expect(
+        tester.testTextInput.log.skip(whileTypingLogStart).map((c) => c.method),
+        contains('TextInput.show'),
+        reason: 'closing the sheet while typing restores the keyboard',
+      );
+
+      // Branch 2: Android hides the keyboard without blurring the field; opening & closing the
+      // model sheet must NOT restore focus or send TextInput.show.
+      tester.view.viewInsets = FakeViewPadding.zero;
+      await tester.pumpAndSettle();
+      expect(focus.hasFocus, isTrue);
+      final openWidth = tester.getSize(find.byType(TextField)).width;
+
+      await tester.tap(find.byKey(const ValueKey('composer-model')));
+      await tester.pumpAndSettle();
+      expect(find.text('思考深度'), findsOneWidget);
+      final afterDismissLogStart = tester.testTextInput.log.length;
+      await tester.tapAt(const Offset(195, 60));
+      await tester.pumpAndSettle();
+      expect(focus.hasFocus, isFalse);
+      expect(
+        tester.testTextInput.log.skip(afterDismissLogStart).map((c) => c.method),
+        isNot(contains('TextInput.show')),
+        reason: 'dismissed keyboard must stay hidden after closing the model sheet',
+      );
+      expect(tester.getSize(find.byType(TextField)).width, moreOrLessEquals(openWidth, epsilon: 0.5));
+      expect(
+        tester.getRect(find.byType(TextField)).bottom,
+        lessThanOrEqualTo(tester.getRect(find.byType(AttachButton)).top),
+      );
+    });
+
+    testWidgets('a long draft written during a pending post-frame measurement still opens the composer', (
+      tester,
+    ) async {
+      await screen(tester, const Size(390, 844));
+      final controller = tester.widget<TextField>(find.byType(TextField)).controller!;
+      final restingWidth = tester.getSize(find.byType(TextField)).width;
+
+      // Queue an earlier post-frame callback that writes a wrapping draft after the short-draft
+      // measurement has already been scheduled for the same frame.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        controller.text = '这是一段在已有待执行测量回调的同一帧 post-frame 里写入的长草稿，必须安排下一帧复测并保持上方整宽展开';
+      });
+      controller.text = '短草稿';
+      await tester.pumpAndSettle();
+
+      expect(tester.getSize(find.byType(TextField)).width, greaterThan(restingWidth + 40));
+      expect(
+        tester.getRect(find.byType(TextField)).bottom,
+        lessThanOrEqualTo(tester.getRect(find.byType(AttachButton)).top),
+      );
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('the keys slide down evenly as it opens, no jump', (tester) async {
       await screen(tester, const Size(390, 844));
       final key = find.byKey(const ValueKey('composer-model'));

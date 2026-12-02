@@ -11,6 +11,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../../feel/feel.dart';
@@ -175,6 +176,12 @@ class Composer extends StatefulWidget {
     return (available * 0.4 / line).floor().clamp(2, 6);
   }
 
+  /// Clears remembered editor focus before a [footer] sheet opens while the
+  /// keyboard is already down, so closing the sheet does not pop the keyboard
+  /// back up.
+  static void prepareFooterAction(BuildContext context) =>
+      context.findAncestorStateOfType<_ComposerState>()?._clearHiddenKeyboardFocus();
+
   @override
   State<Composer> createState() => _ComposerState();
 }
@@ -193,7 +200,7 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
 
   void _draftChanged() {
     _draftEmpty.value = widget.controller.text.trimLeft().isEmpty;
-    if (widget.footer != null && !_typing) _syncOpen();
+    if (widget.footer != null && !_typing) _syncOpen(fromDraft: true);
   }
 
   // One value for everything that moves when the composer opens: the corners, the text's
@@ -212,7 +219,17 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
   /// Guards against queueing duplicate post-frame draft-wrap checks in one frame.
   bool _measureScheduled = false;
 
+  /// Set when a draft or width update arrives mid-frame while a post-frame check
+  /// is already queued, so we re-measure once the new text has actually rendered.
+  bool _recheckAfterMeasure = false;
+
   bool get _typing => (widget.focusNode?.hasFocus ?? false) && !_keyboardDown;
+
+  void _clearHiddenKeyboardFocus() {
+    if (_keyboardDown && (widget.focusNode?.hasFocus ?? false)) {
+      widget.focusNode!.unfocus();
+    }
+  }
 
   void _applyOpen(bool open) {
     _openController.duration = AppMotion.of(context, AppMotion.collapse);
@@ -237,12 +254,23 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
     return height > singleLine + line * 0.5;
   }
 
-  void _scheduleMeasure() {
-    if (_measureScheduled) return;
+  void _scheduleMeasure({bool fromDraft = false}) {
+    if (_measureScheduled) {
+      final phase = WidgetsBinding.instance.schedulerPhase;
+      if (phase == SchedulerPhase.postFrameCallbacks || (fromDraft && phase == SchedulerPhase.persistentCallbacks)) {
+        _recheckAfterMeasure = true;
+      }
+      return;
+    }
     _measureScheduled = true;
     WidgetsBinding.instance
       ..addPostFrameCallback((_) {
         _measureScheduled = false;
+        if (_recheckAfterMeasure) {
+          _recheckAfterMeasure = false;
+          _scheduleMeasure();
+          return;
+        }
         _syncOpen(canMeasure: true);
       })
       ..ensureVisualUpdate();
@@ -255,7 +283,7 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
     if (!_typing && widget.controller.text.isNotEmpty) _scheduleMeasure();
   }
 
-  void _syncOpen({bool canMeasure = false}) {
+  void _syncOpen({bool canMeasure = false, bool fromDraft = false}) {
     if (!mounted || widget.footer == null) return;
     // A page or sheet over it (the model sheet) takes the focus and the keyboard for a
     // moment: they come back with it, and the composer waits as it is.
@@ -274,7 +302,7 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
       return;
     }
     if (!canMeasure) {
-      _scheduleMeasure();
+      _scheduleMeasure(fromDraft: fromDraft);
       return;
     }
     _applyOpen(_draftWrapsOnOneRow());
@@ -625,7 +653,16 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
                       child: field,
                     ),
                     leading: leadingKey ?? const SizedBox.shrink(),
-                    footer: dictating ? const SizedBox.shrink() : FadeTransition(opacity: _open, child: footer),
+                    footer: dictating
+                        ? const SizedBox.shrink()
+                        : FadeTransition(
+                            opacity: _open,
+                            child: Listener(
+                              behavior: HitTestBehavior.translucent,
+                              onPointerDown: (_) => _clearHiddenKeyboardFocus(),
+                              child: footer,
+                            ),
+                          ),
                     // Exactly a key tall, whatever sits beside the key: the row's height is
                     // what keeps the gaps around it even.
                     trailing: SizedBox(
