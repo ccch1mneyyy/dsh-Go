@@ -3788,10 +3788,10 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     try {
       await _attachment.restart();
     } on Object catch (error) {
-      if (mounted && _attachment.isAttached) failed(error);
+      if (mounted && current()) failed(error);
       return;
     }
-    if (!mounted || !_attachment.isAttached) return;
+    if (!mounted || !current()) return;
     setState(() {
       _running = false;
       _myLine = null;
