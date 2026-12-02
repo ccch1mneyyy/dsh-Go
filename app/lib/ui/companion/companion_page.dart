@@ -754,6 +754,13 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     _notesForegroundEpoch++;
     _boundLight = _light;
     setState(_resetConversation);
+    // Her DeepSeek voice with no phone key could not get ready before a Host
+    // was here; try again now. A voice already ready keeps its per-line fallback.
+    if (_ttsReady || ref.read(activeConnectionProvider).value == null) return;
+    final voice = ref.read(companionEffectiveVoiceProvider);
+    if (voice != null && voice.on && voice.source == CompanionVoiceSource.deepseek) {
+      unawaited(_prepareVoice(voice));
+    }
   }
 
   @override
