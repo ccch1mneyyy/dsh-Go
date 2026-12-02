@@ -117,7 +117,9 @@ class _SegmentedPillState<T> extends State<SegmentedPill<T>> {
     final n = widget.segments.length;
     final track = dark ? Colors.white.withValues(alpha: 0.07) : colors.onSurface.withValues(alpha: 0.06);
     // Dark: a lifted grey like iOS's control, clearly apart from the track.
-    final thumb = dark ? Colors.white.withValues(alpha: 0.2) : Colors.white;
+    final thumb = dark ? Colors.white.withValues(alpha: 0.22) : Colors.white;
+    final surfaces = Theme.of(context).extension<DshSurfaces>();
+    final shadowInk = surfaces == null ? Colors.black : NeutralTones.forAccent(surfaces.accent).shadowInk;
     final style = SegmentedPill.labelStyle(context);
     // Grows with large system text instead of squeezing the labels.
     final height = math.max(
@@ -204,12 +206,16 @@ class _SegmentedPillState<T> extends State<SegmentedPill<T>> {
                     child: DecoratedBox(
                       decoration: ShapeDecoration(
                         color: thumb,
-                        shape: const StadiumBorder(),
+                        shape: StadiumBorder(
+                          side: dark
+                              ? BorderSide(color: Colors.white.withValues(alpha: 0.12), width: 0.5)
+                              : BorderSide.none,
+                        ),
                         shadows: dark
                             ? null
                             : [
                                 BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.08),
+                                  color: shadowInk.withValues(alpha: 0.09),
                                   blurRadius: 6,
                                   offset: const Offset(0, 1),
                                 ),

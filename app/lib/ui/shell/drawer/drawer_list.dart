@@ -163,13 +163,18 @@ class DrawerConversationList extends ConsumerWidget {
     // Preserve keyed row/folder state when pinning, sorting or hiding the
     // leading row changes indices. A new filter still starts at the top.
     final indices = {for (var i = 0; i < rows.length; i++) rows[i].key: i};
-    return ListView.builder(
-      key: ValueKey(filter),
-      physics: AppMotion.scrollPhysics(context),
-      padding: padding,
-      itemCount: rows.length,
-      itemBuilder: (context, index) => rows[index].builder(context),
-      findChildIndexCallback: (key) => indices[key],
+    return AnimatedSwitcher(
+      duration: AppMotion.of(context, AppMotion.quick),
+      switchInCurve: AppMotion.std,
+      switchOutCurve: AppMotion.std,
+      child: ListView.builder(
+        key: ValueKey(filter),
+        physics: AppMotion.scrollPhysics(context),
+        padding: padding,
+        itemCount: rows.length,
+        itemBuilder: (context, index) => rows[index].builder(context),
+        findChildIndexCallback: (key) => indices[key],
+      ),
     );
   }
 }
