@@ -34587,7 +34587,7 @@ abstract class L10n {
   /// No description provided for @remoteHostedExpiresOn.
   ///
   /// In zh, this message translates to:
-  /// **'{date} 到期'**
+  /// **'{date}到期'**
   String remoteHostedExpiresOn(String date);
 
   /// No description provided for @remoteHostedDeleteTitle.
@@ -41877,7 +41877,7 @@ abstract class L10n {
   /// No description provided for @statePluginRegistryProgress.
   ///
   /// In zh, this message translates to:
-  /// **'改用 {registry} 下载（第 {attempt}/{attempts} 个源）'**
+  /// **'改用「{registry}」下载（第 {attempt}/{attempts} 个源）'**
   String statePluginRegistryProgress(String registry, int attempt, int attempts);
 
   /// No description provided for @stateProviderServiceUnavailable.
@@ -41973,7 +41973,7 @@ abstract class L10n {
   /// No description provided for @statePluginRegistryProgressUnknown.
   ///
   /// In zh, this message translates to:
-  /// **'改用 {registry} 下载（第 {attempt} 个源）'**
+  /// **'改用「{registry}」下载（第 {attempt} 个源）'**
   String statePluginRegistryProgressUnknown(String registry, int attempt);
 
   /// No description provided for @stateProviderTokenCountInvalid.

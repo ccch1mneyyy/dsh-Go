@@ -731,7 +731,7 @@
   "remoteHostedExpired": "已过期",
   "remoteHostedExpiresToday": "今天到期",
   "remoteHostedExpiresTomorrow": "明天到期",
-  "remoteHostedExpiresOn": "{date} 到期",
+  "remoteHostedExpiresOn": "{date}到期",
   "@remoteHostedExpiresOn": {
     "placeholders": {
       "date": {

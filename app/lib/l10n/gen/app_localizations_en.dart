@@ -28858,7 +28858,7 @@ class L10nEn extends L10n {
   String viewUiBytesLimit(int first, int second) {
     String _temp0 = intl.Intl.pluralLogic(first, locale: localeName, other: '$first bytes', one: '1 byte');
     String _temp1 = intl.Intl.pluralLogic(second, locale: localeName, other: '$second bytes', one: '1 byte');
-    return 'View is $_temp0, over the limit of $_temp1';
+    return 'View is $_temp0, exceeding the limit of $_temp1';
   }
 
   @override
@@ -28912,15 +28912,25 @@ class L10nEn extends L10n {
   @override
   String viewUiNodeLimit(int first, int second) {
     String _temp0 = intl.Intl.pluralLogic(first, locale: localeName, other: '$first components', one: '1 component');
-    String _temp1 = intl.Intl.pluralLogic(second, locale: localeName, other: '$second items', one: '1 item');
-    return 'Over $_temp0; last $_temp1 truncated';
+    String _temp1 = intl.Intl.pluralLogic(
+      second,
+      locale: localeName,
+      other: '$second items truncated',
+      one: '1 item truncated',
+    );
+    return 'Exceeded $_temp0; last $_temp1';
   }
 
   @override
   String viewUiChildLimit(int first, int second) {
     String _temp0 = intl.Intl.pluralLogic(first, locale: localeName, other: '$first items', one: '1 item');
-    String _temp1 = intl.Intl.pluralLogic(second, locale: localeName, other: '$second items', one: '1 item');
-    return 'Over $_temp0; last $_temp1 truncated';
+    String _temp1 = intl.Intl.pluralLogic(
+      second,
+      locale: localeName,
+      other: '$second items truncated',
+      one: '1 item truncated',
+    );
+    return 'Exceeded $_temp0; last $_temp1';
   }
 
   @override
@@ -28929,7 +28939,7 @@ class L10nEn extends L10n {
   @override
   String viewUiTextLimit(int first, int second) {
     String _temp0 = intl.Intl.pluralLogic(first, locale: localeName, other: '$first characters', one: '1 character');
-    return '$_temp0 (limit $second)';
+    return '$_temp0, exceeding the limit of $second';
   }
 
   @override
@@ -28963,7 +28973,7 @@ class L10nEn extends L10n {
   @override
   String viewUiCategoryLimit(int first, int second) {
     String _temp0 = intl.Intl.pluralLogic(first, locale: localeName, other: '$first categories', one: '1 category');
-    return '$_temp0 (limit $second)';
+    return '$_temp0, exceeding the limit of $second';
   }
 
   @override
@@ -28984,7 +28994,7 @@ class L10nEn extends L10n {
   String viewUiValuesCategories(int first, int second) {
     String _temp0 = intl.Intl.pluralLogic(first, locale: localeName, other: '$first values', one: '1 value');
     String _temp1 = intl.Intl.pluralLogic(second, locale: localeName, other: '$second categories', one: '1 category');
-    return '$_temp0 for $_temp1; extras dropped, gaps left blank';
+    return '$_temp0 for $_temp1; extra values dropped, missing values left blank';
   }
 
   @override
@@ -29018,7 +29028,7 @@ class L10nEn extends L10n {
   @override
   String viewUiSeriesLimit(int first, int second) {
     String _temp0 = intl.Intl.pluralLogic(first, locale: localeName, other: '$first series', one: '1 series');
-    return '$_temp0 (limit $second)';
+    return '$_temp0, exceeding the limit of $second';
   }
 
   @override
@@ -29043,7 +29053,7 @@ class L10nEn extends L10n {
   @override
   String viewUiItemLimit(int first, int second) {
     String _temp0 = intl.Intl.pluralLogic(first, locale: localeName, other: '$first items', one: '1 item');
-    return '$_temp0 (limit $second)';
+    return '$_temp0, exceeding the limit of $second';
   }
 
   @override
@@ -29063,7 +29073,7 @@ class L10nEn extends L10n {
   @override
   String viewUiRowLimit(int first, int second) {
     String _temp0 = intl.Intl.pluralLogic(first, locale: localeName, other: '$first rows', one: '1 row');
-    return '$_temp0 (limit $second)';
+    return '$_temp0, exceeding the limit of $second';
   }
 
   @override
@@ -29086,7 +29096,7 @@ class L10nEn extends L10n {
   @override
   String viewUiStepLimit(int first, int second) {
     String _temp0 = intl.Intl.pluralLogic(first, locale: localeName, other: '$first steps', one: '1 step');
-    return '$_temp0 (limit $second)';
+    return '$_temp0, exceeding the limit of $second';
   }
 
   @override
@@ -29121,7 +29131,7 @@ class L10nEn extends L10n {
   @override
   String viewUiOptionLimit(int first, int second) {
     String _temp0 = intl.Intl.pluralLogic(first, locale: localeName, other: '$first options', one: '1 option');
-    return '$_temp0 (limit $second)';
+    return '$_temp0, exceeding the limit of $second';
   }
 
   @override

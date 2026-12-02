@@ -18832,7 +18832,7 @@ class L10nZh extends L10n {
 
   @override
   String remoteHostedExpiresOn(String date) {
-    return '$date 到期';
+    return '$date到期';
   }
 
   @override
@@ -22772,7 +22772,7 @@ class L10nZh extends L10n {
 
   @override
   String statePluginRegistryProgress(String registry, int attempt, int attempts) {
-    return '改用 $registry 下载（第 $attempt/$attempts 个源）';
+    return '改用「$registry」下载（第 $attempt/$attempts 个源）';
   }
 
   @override
@@ -22848,7 +22848,7 @@ class L10nZh extends L10n {
 
   @override
   String statePluginRegistryProgressUnknown(String registry, int attempt) {
-    return '改用 $registry 下载（第 $attempt 个源）';
+    return '改用「$registry」下载（第 $attempt 个源）';
   }
 
   @override

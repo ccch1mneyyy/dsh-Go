@@ -638,7 +638,7 @@
       }
     }
   },
-  "statePluginRegistryProgress": "改用 {registry} 下载（第 {attempt}/{attempts} 个源）",
+  "statePluginRegistryProgress": "改用「{registry}」下载（第 {attempt}/{attempts} 个源）",
   "@statePluginRegistryProgress": {
     "placeholders": {
       "registry": {
@@ -773,7 +773,7 @@
     }
   },
   "stateUiWeb": "网页",
-  "statePluginRegistryProgressUnknown": "改用 {registry} 下载（第 {attempt} 个源）",
+  "statePluginRegistryProgressUnknown": "改用「{registry}」下载（第 {attempt} 个源）",
   "@statePluginRegistryProgressUnknown": {
     "placeholders": {
       "registry": {
