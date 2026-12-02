@@ -166,9 +166,10 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
     String? sourceKey, {
     required String memoryArchiveId,
     required int memoryControlRevision,
+    required int memoryHistoryAfterSeq,
     int phoneScreenAfterSeq = 0,
   }) => _ensure(sourceKey, memoryArchiveId, memoryControlRevision,
-      startNew: true, phoneScreenAfterSeq: phoneScreenAfterSeq);
+      startNew: true, memoryHistoryAfterSeq: memoryHistoryAfterSeq, phoneScreenAfterSeq: phoneScreenAfterSeq);
 
   Future<CompanionBinding> _ensure(
     String? sourceKey,
@@ -177,6 +178,7 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
     bool startNew = false,
     String? replaceSessionId,
     String? requireSessionId,
+    int? memoryHistoryAfterSeq,
     int? phoneScreenAfterSeq,
   }) async {
     final owner = ref;
@@ -210,6 +212,22 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
       SessionProjections? projections;
       Future<CompanionBinding> save(CompanionBinding binding) async {
         checkCurrent();
+        if (startNew) {
+          try {
+            // A new room may speak before its first user prompt. Bind the
+            // phone generation while it is clean, without preparing a request.
+            await conn.client.bindCompanionPhoneMemory(
+              sessionId: binding.sessionId,
+              archiveId: memoryArchiveId!,
+              controlRevision: memoryControlRevision!,
+              historyAfterSeq: memoryHistoryAfterSeq!,
+            );
+          } on DshException {
+            // The restart still stands: its first real prompt prepares the
+            // phone memory, as on a host without this route.
+          }
+          checkCurrent();
+        }
         state = {...state, key: binding};
         final saved = await _save(current);
         checkCurrent();

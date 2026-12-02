@@ -1840,6 +1840,16 @@ void main() {
             await tester.runAsync(peer.close);
           });
           peer.respond = (request, body) async {
+            if (request.uri.path == '/dsh-go/v1/companion/phone-memory/bind') {
+              expect(body, {
+                'sessionId': 'screen-room-2',
+                'archiveId': memory.store.archive['id'],
+                'controlRevision': memory.store.archive['control_revision'],
+                'historyAfterSeq': memory.store.archive['history_after_seq'],
+              });
+              await NotesPeer.json(request, body!);
+              return;
+            }
             // RPC envelope: {rpcId, payload: {args: {request: {...}}}}.
             final args = (body?['payload'] as Map?)?['args'] as Map?;
             final sessionId = (args?['request'] as Map?)?['sessionId'];
@@ -1961,125 +1971,154 @@ void main() {
       );
     }
 
-    testWidgets('full restart reports a refused binding save without a success greeting', (tester) async {
-      final previousPreferences = SharedPreferencesStorePlatform.instance;
-      final preferences = _RestartPreferences();
-      SharedPreferences.resetStatic();
-      SharedPreferencesStorePlatform.instance = preferences;
-      addTearDown(() {
+    for (final refusedPhoneBinding in [false, true]) {
+      testWidgets(refusedPhoneBinding
+          ? 'full restart still completes when the host refuses the early phone binding'
+          : 'full restart reports a refused binding save without a success greeting', (tester) async {
+        final previousPreferences = SharedPreferencesStorePlatform.instance;
+        final preferences = _RestartPreferences();
         SharedPreferences.resetStatic();
-        SharedPreferencesStorePlatform.instance = previousPreferences;
-      });
-      final pack = installedStore();
-      final now = DateTime.utc(2026, 11, 21, 10).millisecondsSinceEpoch;
-      final memory = _RoomMemory2(
-        CompanionMemoryStore(sqlite3.open('${root.path}/memory.sqlite'), nowMilliseconds: () => now),
-        CompanionLocal.at(root),
-      );
-      final peer = (await tester.runAsync(NotesPeer.open))!;
-      final host = CompanionSessionPeer(peer.connection);
-      addTearDown(() async {
-        await tester.pumpWidget(const SizedBox());
-        await tester.pump(const Duration(seconds: 20));
-        await _drained(tester, memory);
-        memory.dispose();
-        await tester.runAsync(host.closeAll);
-        await tester.runAsync(peer.close);
-      });
-      peer.respond = (request, body) async {
-        final args = (body?['payload'] as Map?)?['args'] as Map?;
-        final sessionId = (args?['request'] as Map?)?['sessionId'];
-        final value = switch (request.uri.path) {
-          '/api/session/projections' => {'sessionId': sessionId},
-          '/api/workspace/archiveSession' => {'archivedSessionIds': [sessionId]},
-          '/api/agentPresets/list' => {'presets': [{'id': companionPresetId}]},
-          '/api/agentPresets/select' => companionPresetId,
-          _ => null,
+        SharedPreferencesStorePlatform.instance = preferences;
+        addTearDown(() {
+          SharedPreferences.resetStatic();
+          SharedPreferencesStorePlatform.instance = previousPreferences;
+        });
+        final pack = installedStore();
+        final now = DateTime.utc(2026, 11, 21, 10).millisecondsSinceEpoch;
+        final memory = _RoomMemory2(
+          CompanionMemoryStore(sqlite3.open('${root.path}/memory.sqlite'), nowMilliseconds: () => now),
+          CompanionLocal.at(root),
+        );
+        final peer = (await tester.runAsync(NotesPeer.open))!;
+        final host = CompanionSessionPeer(peer.connection);
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox());
+          await tester.pump(const Duration(seconds: 20));
+          await _drained(tester, memory);
+          memory.dispose();
+          await tester.runAsync(host.closeAll);
+          await tester.runAsync(peer.close);
+        });
+        var phoneBindings = 0;
+        peer.respond = (request, body) async {
+          if (request.uri.path == '/dsh-go/v1/companion/phone-memory/bind') {
+            phoneBindings++;
+            expect(body, {
+              'sessionId': 'screen-room-2',
+              'archiveId': memory.store.archive['id'],
+              'controlRevision': memory.store.archive['control_revision'],
+              'historyAfterSeq': memory.store.archive['history_after_seq'],
+            });
+            await NotesPeer.json(request, refusedPhoneBinding
+                ? {'error': {'code': 'companion/memory-context-stale'}}
+                : body!, status: refusedPhoneBinding ? 409 : 200);
+            return;
+          }
+          final args = (body?['payload'] as Map?)?['args'] as Map?;
+          final sessionId = (args?['request'] as Map?)?['sessionId'];
+          final value = switch (request.uri.path) {
+            '/api/session/projections' => {'sessionId': sessionId},
+            '/api/workspace/archiveSession' => {'archivedSessionIds': [sessionId]},
+            '/api/agentPresets/list' => {'presets': [{'id': companionPresetId}]},
+            '/api/agentPresets/select' => companionPresetId,
+            _ => null,
+          };
+          if (value == null) {
+            await NotesPeer.json(request, {'error': {'code': 'gateway/not-found'}}, status: 404);
+          } else {
+            await NotesPeer.json(request, {
+              'type': 'server-response',
+              'rpcId': body!['rpcId'],
+              'result': {'ok': true, 'value': value},
+            });
+          }
         };
-        if (value == null) {
-          await NotesPeer.json(request, {'error': {'code': 'gateway/not-found'}}, status: 404);
-        } else {
-          await NotesPeer.json(request, {
-            'type': 'server-response',
-            'rpcId': body!['rpcId'],
-            'result': {'ok': true, 'value': value},
-          });
-        }
-      };
-      await settleMixed(tester, memory.migrateLocal());
-      final key = (await settleMixed(tester, pack.characterKey()))!;
-      final character = memory.store.ensureCompanionCharacter(sourceKey: key)['id']! as String;
-      final phone = memory.store.lightSessionId;
-      final archive = memory.store.archive['id']! as String;
-      const sourceId = 'screen::00000000-0000-0000-0000-000000000001';
-      const original = '保存失败时，这句原来的看屏台词仍然在。';
-      memory.store.submitMessage(
-        id: sourceId,
-        sessionId: phone,
-        role: 'assistant',
-        text: original,
-        saidAtUtc: now,
-        offsetMinutes: 0,
-        characterId: character,
-      );
-      final commands = <(String, Map<String, Object?>)>[];
-      CompanionStageEvents? stageEvents;
-      await tester.pumpWidget(_app(
-        CompanionPage(
-          storeOverride: pack,
-          stageBuilder: (_, events) {
-            stageEvents = events;
-            return const SizedBox.expand();
-          },
-          stageController: CompanionStageController(sink: (type, args) => commands.add((type, args))),
-        ),
-        connection: HostConnection(client: host, isLocal: true),
-        extra: [
-          companionModeProvider.overrideWith(_MapsFullMode.new),
-          sessionsProvider.overrideWith(_RestartLogSessions.new),
-          companionMemoryOwnerProvider(root.absolute.path).overrideWith((ref) => memory),
-        ],
-      ));
-      (await _stageUp(tester, () => stageEvents)).onReady();
-      await _until2(tester, () => memory.room != null && commands.any((command) => command.$1 == 'say'));
-      final container = ProviderScope.containerOf(tester.element(find.byType(CompanionPage)));
-      final sessions = container.read(companionSessionsProvider.notifier);
-      final allocation = container.read(sessionsProvider.notifier) as _RestartLogSessions;
-      final first = await settleMixed(tester, sessions.ensureForCharacter(
-        key,
-        memoryArchiveId: archive,
-        memoryControlRevision: memory.store.archive['control_revision']! as int,
-      ));
-      final storedBefore = (await preferences.getAll())['flutter.companion_sessions'];
-      commands.clear();
-      preferences.refuseNextBinding = true;
-      await tester.tap(find.byIcon(AppIcons.more));
-      await _settle(tester);
-      await tester.ensureVisible(find.text('清空对话'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('清空对话'));
-      await _settle(tester);
-      await tester.tap(find.widgetWithText(FilledButton, '清空对话'));
-      final error = L10n.of(tester.element(find.byType(CompanionPage))).companionSendFailed;
-      await _until2(tester, () => find.text(error).evaluate().isNotEmpty);
-      await _settle(tester);
+        await settleMixed(tester, memory.migrateLocal());
+        final key = (await settleMixed(tester, pack.characterKey()))!;
+        final character = memory.store.ensureCompanionCharacter(sourceKey: key)['id']! as String;
+        final phone = memory.store.lightSessionId;
+        final archive = memory.store.archive['id']! as String;
+        const sourceId = 'screen::00000000-0000-0000-0000-000000000001';
+        const original = '保存失败时，这句原来的看屏台词仍然在。';
+        memory.store.submitMessage(
+          id: sourceId,
+          sessionId: phone,
+          role: 'assistant',
+          text: original,
+          saidAtUtc: now,
+          offsetMinutes: 0,
+          characterId: character,
+        );
+        final commands = <(String, Map<String, Object?>)>[];
+        CompanionStageEvents? stageEvents;
+        await tester.pumpWidget(_app(
+          CompanionPage(
+            storeOverride: pack,
+            stageBuilder: (_, events) {
+              stageEvents = events;
+              return const SizedBox.expand();
+            },
+            stageController: CompanionStageController(sink: (type, args) => commands.add((type, args))),
+          ),
+          connection: HostConnection(client: host, isLocal: true),
+          extra: [
+            companionModeProvider.overrideWith(_MapsFullMode.new),
+            sessionsProvider.overrideWith(_RestartLogSessions.new),
+            companionMemoryOwnerProvider(root.absolute.path).overrideWith((ref) => memory),
+          ],
+        ));
+        (await _stageUp(tester, () => stageEvents)).onReady();
+        await _until2(tester, () => memory.room != null && commands.any((command) => command.$1 == 'say'));
+        final container = ProviderScope.containerOf(tester.element(find.byType(CompanionPage)));
+        final sessions = container.read(companionSessionsProvider.notifier);
+        final allocation = container.read(sessionsProvider.notifier) as _RestartLogSessions;
+        final first = await settleMixed(tester, sessions.ensureForCharacter(
+          key,
+          memoryArchiveId: archive,
+          memoryControlRevision: memory.store.archive['control_revision']! as int,
+        ));
+        final storedBefore = (await preferences.getAll())['flutter.companion_sessions'];
+        commands.clear();
+        preferences.refuseNextBinding = !refusedPhoneBinding;
+        await tester.tap(find.byIcon(AppIcons.more));
+        await _settle(tester);
+        await tester.ensureVisible(find.text('清空对话'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('清空对话'));
+        await _settle(tester);
+        await tester.tap(find.widgetWithText(FilledButton, '清空对话'));
+        final error = L10n.of(tester.element(find.byType(CompanionPage))).companionSendFailed;
+        await _until2(tester, () => refusedPhoneBinding
+            ? commands.any((command) => command.$1 == 'say')
+            : find.text(error).evaluate().isNotEmpty);
+        await _settle(tester);
 
-      final live = sessions.ofCharacter(HostRef.local, key)!;
-      expect(live.sessionId, 'screen-room-2');
-      expect(live.sessionId, isNot(first.sessionId));
-      expect(live.phoneScreenAfterSeq, greaterThanOrEqualTo(1));
-      expect(allocation.created, 2);
-      expect(preferences.bindingWrites, 2, reason: 'the rejected write is not saved again through Dsh recovery');
-      expect((await preferences.getAll())['flutter.companion_sessions'], storedBefore);
-      expect(commands.where((command) => command.$1 == 'say'), isEmpty, reason: 'a failed restart must not greet success');
-      expect(find.text(error), findsOneWidget);
-      expect(memory.store.lightSessionId, phone);
-      expect(memory.store.archive['id'], archive);
-      expect(memory.store.messages().singleWhere((row) => row['id'] == sourceId)['text'], original);
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox());
-      await tester.pump(const Duration(seconds: 16));
-    });
+        final live = sessions.ofCharacter(HostRef.local, key)!;
+        expect(live.sessionId, 'screen-room-2');
+        expect(live.sessionId, isNot(first.sessionId));
+        expect(live.phoneScreenAfterSeq, greaterThanOrEqualTo(1));
+        expect(allocation.created, 2);
+        expect(phoneBindings, 1, reason: 'binding is attempted once, without a Dsh fallback retry');
+        expect(preferences.bindingWrites, 2, reason: 'neither failure is saved again through Dsh recovery');
+        final saved = (await preferences.getAll())['flutter.companion_sessions'];
+        if (refusedPhoneBinding) {
+          final persisted = (jsonDecode(saved! as String) as Map).values.cast<Map>().single;
+          expect(persisted['id'], live.sessionId, reason: 'a created identity survives phone binding refusal');
+          expect(persisted['phoneScreenAfterSeq'], live.phoneScreenAfterSeq);
+          expect(find.text(error), findsNothing, reason: 'the first real prompt prepares the phone memory instead');
+        } else {
+          expect(saved, storedBefore, reason: 'the refused preference write keeps its original backing');
+          expect(commands.where((command) => command.$1 == 'say'), isEmpty, reason: 'a failed restart must not greet success');
+          expect(find.text(error), findsOneWidget);
+        }
+        expect(memory.store.lightSessionId, phone);
+        expect(memory.store.archive['id'], archive);
+        expect(memory.store.messages().singleWhere((row) => row['id'] == sourceId)['text'], original);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 16));
+      });
+    }
 
     testWidgets('light restart reports a refused binding forget without moving the phone room or greeting success', (tester) async {
       final previousPreferences = SharedPreferencesStorePlatform.instance;

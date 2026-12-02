@@ -260,6 +260,7 @@ class _RestartScreenBinding extends CompanionSessions {
   Future<CompanionBinding> startNewForCharacter(String? sourceKey, {
     required String memoryArchiveId,
     required int memoryControlRevision,
+    required int memoryHistoryAfterSeq,
     int phoneScreenAfterSeq = 0,
   }) async {
     if (publishBeforeFailure) {

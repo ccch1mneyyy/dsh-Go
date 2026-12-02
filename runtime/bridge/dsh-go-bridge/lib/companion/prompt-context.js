@@ -84,6 +84,14 @@ export function cleanPhoneSession(session) {
   return true;
 }
 
+export function validatePhoneBinding(value) {
+  if (!fields(value, ['sessionId', 'archiveId', 'controlRevision', 'historyAfterSeq']) ||
+    !contextId(value.sessionId) || !contextId(value.archiveId) ||
+    !sequence(value.controlRevision) || !sequence(value.historyAfterSeq)) throw invalid();
+  return { sessionId: value.sessionId, archiveId: value.archiveId,
+    controlRevision: value.controlRevision, historyAfterSeq: value.historyAfterSeq };
+}
+
 // The person's persona and names, at whatever length they wrote them.
 function profileOf(value) {
   const keys = ['persona', 'name', 'callMe', 'moves'];
@@ -264,6 +272,16 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
     info(agent) { at(); return describe(open(agent)); },
     profile(agent) { return lookup(agent)?.profile; },
     captureMemory: capture,
+    // A newly opened room can speak before its first user request. Establish
+    // only phone ownership; no profile, pending lease, receipt or usage entry.
+    bindPhone(agent, input) {
+      const value = validatePhoneBinding(input);
+      at();
+      if (value.sessionId !== agent.id) throw changed();
+      const current = open(agent);
+      preparePhone(current, value);
+      return { sessionId: agent.id, ...current.phone };
+    },
     // Called synchronously inside recall's serial bind, before publishing a
     // marker/ready. Even a later failed bind cannot restore an old query result.
     disableMemory(agent) {

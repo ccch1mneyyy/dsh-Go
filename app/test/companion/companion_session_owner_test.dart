@@ -251,7 +251,7 @@ void main() {
     };
     final first = room.sessions.ensureForCharacter(role, memoryArchiveId: archive, memoryControlRevision: 4);
     await started.future.timeout(const Duration(seconds: 5));
-    final fresh = room.sessions.startNewForCharacter(role, memoryArchiveId: archive, memoryControlRevision: 4);
+    final fresh = room.sessions.startNewForCharacter(role, memoryArchiveId: archive, memoryControlRevision: 4, memoryHistoryAfterSeq: 0);
     room.a.held['session/create'] = (_) async => const RpcOk({'sessionId': 'other-still-live'});
     expect((await room.sessions.ensureForCharacter(other)).sessionId, 'other-still-live');
     expect(room.a.argsOf('workspace/archiveSession'), isEmpty);
@@ -288,7 +288,7 @@ void main() {
     final fresh = await room.sessions.startNewForCharacter(
       role,
       memoryArchiveId: archive,
-      memoryControlRevision: 4,
+      memoryControlRevision: 4, memoryHistoryAfterSeq: 0,
       phoneScreenAfterSeq: 23,
     );
     expect(fresh.phoneScreenAfterSeq, 23);
@@ -355,7 +355,7 @@ void main() {
 
     expect(
       await _outcome(room.sessions.startNewForCharacter(
-        role, memoryArchiveId: archive, memoryControlRevision: 4, phoneScreenAfterSeq: 23,
+        role, memoryArchiveId: archive, memoryControlRevision: 4, memoryHistoryAfterSeq: 0, phoneScreenAfterSeq: 23,
       )),
       isA<StateError>(),
     );
@@ -396,7 +396,7 @@ void main() {
 
     expect(
       await _outcome(room.sessions.startNewForCharacter(
-        role, memoryArchiveId: archive, memoryControlRevision: 4, phoneScreenAfterSeq: 23,
+        role, memoryArchiveId: archive, memoryControlRevision: 4, memoryHistoryAfterSeq: 0, phoneScreenAfterSeq: 23,
       )),
       isA<DshRemoteException>().having((error) => error.code, 'code', 'preset/denied'),
     );
@@ -458,7 +458,7 @@ void main() {
       return archive.future;
     };
     final result = _outcome(room.sessions.startNewForCharacter(
-      companionBundledCharacterKey, memoryArchiveId: 'phone', memoryControlRevision: 0,
+      companionBundledCharacterKey, memoryArchiveId: 'phone', memoryControlRevision: 0, memoryHistoryAfterSeq: 0,
     ));
     await entered.future.timeout(const Duration(seconds: 5));
     room.host.change(_Room.bHost);
@@ -480,13 +480,13 @@ void main() {
       return created.future;
     };
     final retiring = _outcome(room.sessions.startNewForCharacter(
-      'pack:first', memoryArchiveId: 'phone', memoryControlRevision: 0,
+      'pack:first', memoryArchiveId: 'phone', memoryControlRevision: 0, memoryHistoryAfterSeq: 0,
     ));
     await entered.future.timeout(const Duration(seconds: 5));
     // The actual visit calls retirePending synchronously in updateCharacter.
     room.sessions.retirePending();
     final next = await room.sessions.startNewForCharacter(
-      'pack:next', memoryArchiveId: 'phone', memoryControlRevision: 0,
+      'pack:next', memoryArchiveId: 'phone', memoryControlRevision: 0, memoryHistoryAfterSeq: 0,
     );
     created.complete(const RpcOk({'sessionId': 'late-first'}));
     expect(await retiring, isA<DshClosedException>());
