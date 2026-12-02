@@ -225,8 +225,14 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   int _bindingEpoch = 0;
   late bool _boundLight;
   String? get _sessionId => ref.read(companionSessionsProvider.notifier).ofCharacter(ref.read(activeHostProvider), _characterSourceKey)?.sessionId;
+  /// The Full room's own session when its phone tools run on this phone
+  /// (Android with the local engine); their stops are hers too.
   String? get _localFullSessionId =>
-      !_light && ref.read(activeConnectionProvider).value?.isLocal == true ? _sessionId : null;
+      !_light &&
+          ref.read(operatingSystemProvider) == 'android' &&
+          ref.read(activeConnectionProvider).value?.isLocal == true
+      ? _sessionId
+      : null;
   bool _sending = false;
   bool _running = false;
   bool _needsAttention = false;
