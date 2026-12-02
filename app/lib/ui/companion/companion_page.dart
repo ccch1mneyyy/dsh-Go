@@ -1663,7 +1663,9 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
         ref.read(phoneChannelProvider).statusChanges,
         fullSessionId: () => _localFullSessionId,
       ).listen((_) => _hush());
-    } else if (_phoneStops != null) {
+    } else if (_phoneStops != null && _ttsPending.isEmpty) {
+      // While her lines are still queued, a stop that lands after the reply
+      // ended still silences them.
       unawaited(_phoneStops!.cancel());
       _phoneStops = null;
     }
