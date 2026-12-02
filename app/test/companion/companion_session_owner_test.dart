@@ -417,7 +417,7 @@ void main() {
     expect(room.a.argsOf('session/create'), hasLength(2), reason: 'preset recovery reuses the saved partial creation');
   });
 
-  test('a refused character forget reports failure while its live removal differs from a cold reload', () async {
+  test('a refused character forget reports failure and keeps the binding a cold reload finds', () async {
     final platform = _bindingPreferences();
     final room = _Room();
     await room.sessions.ready;
@@ -432,7 +432,8 @@ void main() {
       room.sessions.forgetCharacter(role).timeout(const Duration(seconds: 5)),
       throwsA(isA<StateError>()),
     );
-    expect(room.sessions.ofCharacter(HostRef.local, role), isNull, reason: 'live publication is not rolled back');
+    expect(room.sessions.ofCharacter(HostRef.local, role)?.toJson(), first.toJson(),
+        reason: 'full mode keeps the saved host conversation before the app reopens');
     expect(platform.bindingWrites, 2, reason: 'forget reports the refused write without retrying it');
     expect((await platform.getAll())['flutter.companion_sessions'], storedBefore);
     expect(room.a.calls, hasLength(callsBefore), reason: 'forget has no Host archive or allocation step');

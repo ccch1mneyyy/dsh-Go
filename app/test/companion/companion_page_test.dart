@@ -2228,7 +2228,7 @@ void main() {
       await _until2(tester, () => find.text(error).evaluate().isNotEmpty);
       await _settle(tester);
 
-      expect(sessions.ofCharacter(HostRef.local, key), isNull, reason: 'the failed forget still published its live removal');
+      expect(sessions.ofCharacter(HostRef.local, key), same(first), reason: 'the failed forget keeps the saved room');
       expect(allocation.created, 1, reason: 'light clearing does not allocate another Host room');
       expect(preferences.bindingWrites, 2, reason: 'the refused forget is not retried');
       expect((await preferences.getAll())['flutter.companion_sessions'], storedBefore);
