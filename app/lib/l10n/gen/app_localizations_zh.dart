@@ -14637,6 +14637,12 @@ class L10nZh extends L10n {
   String get phoneInterruptionStorageError => '无法保存或读取任务结束记录。请重试；这不表示后台资源已清理。';
 
   @override
+  String get phoneInterruptionCorrupt => '旧操作可能已经生效。重建只处理这份损坏的任务记录，不会重放操作。';
+
+  @override
+  String get phoneInterruptionRebuild => '重建记录';
+
+  @override
   String phoneInterruptionHint(int count) {
     return '有 $count 个任务中断或未能保存结束状态，操作结果可能已发生。请先核对；确认仅表示看过提示，不会恢复操作或证明后台资源已清理。';
   }
@@ -28930,6 +28936,15 @@ class L10nZh extends L10n {
 
   @override
   String get wallpaperPreview => '预览';
+
+  @override
+  String get wallpaperPreviewPaused => '预览 · 已暂停动态播放';
+
+  @override
+  String get wallpaperPreviewReducedMotion => '预览 · 减少动效仅显示首帧';
+
+  @override
+  String get wallpaperPreviewLightweight => '预览 · 轻量模式仅显示首帧';
 
   @override
   String get wallpaperFooter => '用于首页、对话和抽屉。提亮在浅色模式、压暗在深色模式下各自生效。PNG、JPEG、WebP、GIF，15 MB 以内';
