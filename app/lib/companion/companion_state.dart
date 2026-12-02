@@ -358,15 +358,27 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
 
   Future<void> _forget(String? sourceKey) async {
     final key = _bindingKey(ref.read(activeHostProvider), sourceKey);
-    _ownershipEpoch++;
+    final epoch = ++_ownershipEpoch;
     await _loaded;
     if (!ref.mounted) return;
     final old = state[key];
     state = {...state}..remove(key);
-    final saved = await _save();
+    // Nothing moved: this visit keeps the room a cold start would find. A
+    // later clear or selection has written the map since, so it stands.
+    void restore() {
+      if (old != null && ref.mounted && epoch == _ownershipEpoch && !state.containsKey(key)) {
+        state = {...state, key: old};
+      }
+    }
+    final bool saved;
+    try {
+      saved = await _save();
+    } on Object {
+      restore();
+      rethrow;
+    }
     if (saved) return;
-    // Nothing moved: this visit keeps the room a cold start would find.
-    if (old != null && ref.mounted && !state.containsKey(key)) state = {...state, key: old};
+    restore();
     throw StateError('companion session binding was not saved');
   }
 

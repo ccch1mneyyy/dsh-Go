@@ -203,6 +203,8 @@ void main() {
     );
     handler = (req) => reply(req, 404, {'error': {'code': 'companion/not-found'}});
     expect(await bind(), isFalse);
+    handler = (req) => reply(req, 404, {'error': {'code': 'route-not-found'}});
+    expect(await bind(), isFalse);
     handler = (req) => reply(req, 409, {'error': {'code': 'companion/phone-memory-unsupported'}});
     expect(await bind(), isFalse);
     handler = (req) => reply(req, 409, {'error': {'code': 'companion/memory-context-stale'}});
@@ -213,7 +215,7 @@ void main() {
       'sessionId': session, 'archiveId': 'phone', 'controlRevision': 4, 'historyAfterSeq': 6,
     });
     await expectLater(bind(), throwsA(isA<DshProtocolException>()));
-    expect(requests, ['POST', 'POST', 'POST', 'POST']);
+    expect(requests, ['POST', 'POST', 'POST', 'POST', 'POST']);
   });
   test('a failed screen-line write never retries', () async {
     handler = (req) => reply(req, 503, {'error': {'code': 'companion/session-unavailable'}});

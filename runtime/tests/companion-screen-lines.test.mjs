@@ -153,6 +153,7 @@ test('a phone-bound clean room keeps screen speech before its first real user pr
   assert.deepEqual(await post('phone-memory/bind', binding), { status: 200, body: binding });
   assert.equal(preparations, 0); assert.equal(queries, 0);
   assert.equal(session.seq, before); assert.equal(f.requests.length, 0);
+  assert.equal(f.promptContext.captureMemory(agent).allowed, false, 'a bound room never queries Host memory');
   const capability = f.promptContext.info(agent);
   assert.equal(capability.memoryMode, 'phone'); assert.equal(capability.profileRevision, 0);
   assert.equal(f.promptContext.profile(agent), undefined);
@@ -178,6 +179,18 @@ test('a phone-bound clean room keeps screen speech before its first real user pr
   const user = session.snapshotEvents().find(event => event.type === 'user/message');
   assert.equal(screen.data.message.id, item.id); assert.equal(screen.data.saidAtUtc, item.saidAtUtc);
   assert(screen.seq < user.seq); assert.equal(user.data.source.rpcId, requestId);
+});
+
+test('a room that cannot take phone ownership leaves the bound generation alone', options, async t => {
+  const f = await fixture(t);
+  const phone = { archiveId: 'shared-phone', controlRevision: 4, historyAfterSeq: 7 };
+  const bound = { sessionId: f.agent.id, ...phone };
+  assert.deepEqual(f.promptContext.bindPhone(f.agent, bound), bound);
+  const { agent: spoken } = await f.createAgent('SPOKEN_BEFORE_BINDING');
+  assert.equal((await f.screen.append(line(spoken.id))).status, 'appended');
+  assert.throws(() => f.promptContext.bindPhone(spoken, { sessionId: spoken.id, ...phone, controlRevision: 5 }),
+    error => error.code === 'companion/memory-context-stale');
+  assert.deepEqual(f.promptContext.bindPhone(f.agent, bound), bound, 'the refused room did not retire the bound one');
 });
 
 for (const selected of [false, true]) {

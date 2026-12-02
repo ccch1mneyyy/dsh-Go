@@ -448,6 +448,27 @@ void main() {
     expect(room.a.calls, hasLength(callsBefore));
   });
 
+  test('a refused clear does not bring back a room a later clear removed', () async {
+    final platform = _bindingPreferences();
+    final room = _Room();
+    await room.sessions.ready;
+    const role = 'import:forget-twice';
+    await room.sessions.ensureForCharacter(role, memoryArchiveId: 'phone-archive', memoryControlRevision: 4);
+    platform.refuseNextBinding = true;
+
+    final refused = room.sessions.forgetCharacter(role);
+    final later = room.sessions.forgetCharacter(role);
+    await expectLater(refused.timeout(const Duration(seconds: 5)), throwsA(isA<StateError>()));
+    await later.timeout(const Duration(seconds: 5));
+    expect(platform.bindingWrites, 3);
+    expect(room.sessions.ofCharacter(HostRef.local, role), isNull);
+
+    SharedPreferences.resetStatic();
+    room.container.invalidate(companionSessionsProvider);
+    await room.sessions.ready.timeout(const Duration(seconds: 5));
+    expect(room.sessions.ofCharacter(HostRef.local, role), isNull, reason: 'live state and a cold start agree');
+  });
+
   test('a queued new conversation never continues on a replacement host', () async {
     _savedA();
     final room = _Room();

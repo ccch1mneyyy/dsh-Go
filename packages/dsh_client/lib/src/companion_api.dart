@@ -613,7 +613,7 @@ extension CompanionApi on DshClient {
     };
     final response = await _bridge.postJson(path, binding, timeout: const Duration(seconds: 8));
     final code = _codeOf(response);
-    if (response.statusCode == 404 && (code == null || code == 'companion/not-found') ||
+    if (response.statusCode == 404 && (code == null || code == 'route-not-found' || code == 'companion/not-found') ||
         response.statusCode == 409 && code == 'companion/phone-memory-unsupported') {
       return false;
     }

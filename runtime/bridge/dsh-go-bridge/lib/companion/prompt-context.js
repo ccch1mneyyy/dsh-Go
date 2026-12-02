@@ -243,6 +243,9 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
       throw new CompanionError(409, 'memory-mode-conflict', 'Automatic recall requires a separate clean companion session');
     }
     if (current.phone && current.phone.archiveId !== phone.archiveId) throw stalePhone();
+    // A room that cannot take ownership must not advance the generation and
+    // retire the rooms that hold it.
+    if (!current.phone && !cleanPhoneSession(current.session)) throw stalePhone();
     const known = phoneArchives.get(phone.archiveId);
     if (known && (phone.controlRevision < known.controlRevision || phone.historyAfterSeq < known.historyAfterSeq ||
       phone.controlRevision === known.controlRevision && phone.historyAfterSeq !== known.historyAfterSeq)) throw stalePhone();
@@ -261,7 +264,6 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
     if (current.phoneStale || current.phone && (current.phone.archiveId !== phone.archiveId ||
       current.phone.controlRevision !== phone.controlRevision || current.phone.historyAfterSeq !== phone.historyAfterSeq)) throw stalePhone();
     if (!current.phone) {
-      if (!cleanPhoneSession(current.session)) throw stalePhone();
       current.phone = { archiveId: phone.archiveId, controlRevision: phone.controlRevision, historyAfterSeq: phone.historyAfterSeq };
       current.phoneAbort = new AbortController();
       // Fences old queries that were awaiting storage before phone ownership.
