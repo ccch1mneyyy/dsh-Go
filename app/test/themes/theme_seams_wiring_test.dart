@@ -473,4 +473,31 @@ void main() {
     }
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('gradient bubble, custom max width, glass reply card and fade divider wire through cleanly', (
+    tester,
+  ) async {
+    const modern = ThemePack(
+      id: 'modern-test',
+      name: 'Modern',
+      surfaces: ThemeSurfaceSpec(
+        preset: ThemeSurfacePreset.elevated,
+        backdropGradient: ThemeBackdropGradient.diagonal,
+        pattern: ThemeBackdropPattern.cross,
+      ),
+      shapes: ThemeShapeSpec(bubbleMaxWidth: 0.7),
+      components: ThemeComponentSpec(
+        userBubbleStyle: ThemeUserBubbleStyle.gradient,
+        assistantStyle: ThemeAssistantStyle.glass,
+        turnDivider: ThemeTurnDivider.fade,
+      ),
+    );
+    await _pump(tester, modern, const UserBubble(text: '渐变气泡测试'));
+    final bubbleDeco = _decorationOf<ShapeDecoration>(tester, find.byType(UserBubble));
+    expect(bubbleDeco.gradient, isA<LinearGradient>());
+
+    await _pump(tester, modern, AssistantMessage(item: assistant(2, '毛玻璃回复测试')));
+    expect(find.descendant(of: find.byType(AssistantMessage), matching: find.byType(GlassSurface)), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

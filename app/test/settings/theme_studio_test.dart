@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:dsh_app/themes/theme_library.dart';
@@ -373,5 +374,50 @@ void main() {
       tester.widget<EditableText>(find.descendant(of: link, matching: find.byType(EditableText))).controller.text,
       '',
     );
+  });
+
+  test('controller supports undo, template switching, harmonization, dark bubble, gradient ends and randomize', () {
+    final c = ThemeStudioController(initial: ThemePack.paper);
+    addTearDown(c.dispose);
+    expect(c.canUndo, isFalse);
+    final originalSeed = c.pack.palette.seed;
+    final originalId = c.pack.id;
+    final originalName = c.pack.name;
+
+    c.setSeed(0xFF2B6A58);
+    expect(c.canUndo, isTrue);
+    expect(c.pack.palette.seed, 0xFF2B6A58);
+
+    c.setUserBubble(0xFF223344, dark: true);
+    expect(c.pack.palette.dark.userBubble, 0xFF223344);
+    expect(c.pack.palette.dark.onUserBubble, 0xFFF7F7F7);
+
+    c.setBackdropBottom(0xFFE0E8F0, dark: false);
+    expect(c.pack.palette.light.backdropBottom, 0xFFE0E8F0);
+    expect(c.pack.palette.light.backdropTop, isNot(0xFFE0E8F0));
+
+    c.harmonizeFromSeed();
+    expect(c.pack.palette.light, const ThemeColorOverrides());
+    expect(c.pack.palette.dark, const ThemeColorOverrides());
+
+    c.undo();
+    expect(c.pack.palette.light.backdropBottom, 0xFFE0E8F0);
+    c.undo();
+    c.undo();
+    c.undo();
+    expect(c.pack.palette.seed, originalSeed);
+    expect(c.canUndo, isFalse);
+
+    c.applyTemplate(ThemeStudioController.blankTemplate);
+    expect(c.pack.id, originalId);
+    expect(c.pack.name, originalName);
+    expect(c.pack.surfaces.preset, ThemeSurfacePreset.glass);
+    expect(c.pack.palette.light, const ThemeColorOverrides());
+
+    c.randomizeLook(math.Random(42));
+    expect(c.canUndo, isTrue);
+    expect(c.pack.id, originalId);
+    expect(studioProblemText('shapes.bubbleMaxWidth must be between 0.65 and 0.92'), '「气泡最大宽度」要在 0.65 到 0.92 之间。');
+    expect(studioProblemText('surfaces.backdropGradient is invalid'), '「背景渐变方向」填得不对。');
   });
 }
