@@ -250,7 +250,7 @@ class _GlassEdgePainter extends CustomPainter {
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: [rim, rim.withValues(alpha: 0)],
-          stops: const [0, 0.30],
+          stops: const [0, 0.45],
         ).createShader(rect);
       canvas.drawPath(path, highlight);
     }
