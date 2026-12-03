@@ -177,12 +177,15 @@ void main() {
     });
   }
 
-  for (final action in ['delete_card', 'forget', 'agent_forget']) {
-    test('$action retires a pending literal duplicate that never proved the forgotten card', () {
+  for (final (action, ending) in [
+    for (final action in ['delete_card', 'forget', 'agent_forget'])
+      for (final ending in ['', '。']) (action, ending),
+  ]) {
+    test('$action retires a pending literal duplicate with ending "$ending" that never proved the forgotten card', () {
       final original = say('original', '我喝咖啡不加糖。');
       final creating = begin(original);
       final remembered = call(creating, 'remember-original', 'remember', {
-        'text': '我喝咖啡不加糖', 'keywords': ['咖啡'],
+        'text': '我喝咖啡不加糖$ending', 'keywords': ['咖啡'],
       });
       expect(remembered.applied, isTrue, reason: remembered.code);
       store.closeAgentTurn(creating);
@@ -248,6 +251,22 @@ void main() {
       expect(store.nextBatch(forceTail: true, estimateTokens: (text) => text.length), isNull);
     });
   }
+
+  test('terminal punctuation does not make a longer pending clause a literal duplicate', () {
+    final target = seed('我喝咖啡不加糖。');
+    final waiting = say('longer-clause', '我喝咖啡不加糖的时候会配饼干。');
+    store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
+    expect(store.messages().single, allOf(
+      containsPair('text', waiting['text']),
+      containsPair('extraction_state', 'pending'),
+    ));
+    reopen();
+    final claim = store.nextAgentMaintenance(
+      kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+    );
+    expect(claim, isNotNull);
+    expect(claim!['source_revisions'], {waiting['id']: 1});
+  });
 
   test('forgetting a private fact keeps another character literal duplicate pending', () {
     final firstRole = character('first-role');
