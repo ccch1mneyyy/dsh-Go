@@ -154,6 +154,13 @@ class CompanionScreenObserver {
     }
   }
 
+  /// Ends a 先别吵 early; on the recording route the system asks again.
+  Future<void> unmute() async {
+    if (!_disposed) {
+      _acceptState(await _channel.invokeMethod<Object?>('companionScreenState', const {'op': 'unmute'}));
+    }
+  }
+
   Future<void> requestUsageAccess() async {
     if (!_disposed) {
       _acceptState(await _channel.invokeMethod<Object?>('companionScreenState', const {'op': 'request_usage_access'}));
