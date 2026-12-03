@@ -268,6 +268,16 @@ void main() {
     expect(claim!['source_revisions'], {waiting['id']: 1});
   });
 
+  test('a decimal point does not split a pending number into a literal duplicate', () {
+    final target = seed('药量是 1。');
+    final waiting = say('decimal-update', '药量是 1.5，从明天开始。');
+    store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
+    expect(store.messages().single, allOf(
+      containsPair('text', waiting['text']),
+      containsPair('extraction_state', 'pending'),
+    ));
+  });
+
   test('forgetting a private fact keeps another character literal duplicate pending', () {
     final firstRole = character('first-role');
     final otherRole = character('other-role');

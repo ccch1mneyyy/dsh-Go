@@ -1701,7 +1701,8 @@ class CompanionMemoryStore {
     final clause = normalizeMemoryText(original.replaceFirst(RegExp(r'[。.!！?？]+$'), ''));
     return clause != original &&
         clause.isNotEmpty &&
-        text.split(RegExp(r'[，,。.;；\r\n]+')).any((part) => normalizeMemoryText(part) == clause);
+        // A period before a digit is a decimal point (1.5), not a clause boundary.
+        text.split(RegExp(r'(?:[，,。;；\r\n]|\.(?!\d))+')).any((part) => normalizeMemoryText(part) == clause);
   }
 
   Set<String> _removeFactRelations(
