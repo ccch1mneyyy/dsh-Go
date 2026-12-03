@@ -2748,6 +2748,8 @@ class CompanionMemoryStore {
     final at = _checkedNow();
     final knownPrice = provider == 'deepseek' && model == 'deepseek-flash';
     final reservedCost = knownPrice ? _costUnits(inputTokens, 0, outputTokens) : null;
+    // Every auxiliary allowance has a finite monthly cap that needs a known price.
+    if (category != 'chat' && !knownPrice) return null;
     if (category != 'chat') {
       // Only rows one of the two windows below can count. Settled rows are
       // kept forever, so reading them all grew with every request ever made.

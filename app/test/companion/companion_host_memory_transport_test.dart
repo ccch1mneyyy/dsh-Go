@@ -275,7 +275,7 @@ const _hostWireJson = r'''
 Map<String, Object?> _wire(String name) => Map<String, Object?>.from((jsonDecode(_hostWireJson) as Map)[name] as Map);
 
 class _Host {
-  _Host._(this.server, {required this.generic}) {
+  _Host._(this.server, {required this.generic, required this.priced}) {
     client = DshClient(DshConnection(Uri.parse('http://127.0.0.1:${server.port}')));
     server.listen((request) async {
       final body = await utf8.decoder.bind(request).join();
@@ -338,18 +338,19 @@ class _Host {
     });
   }
 
-  static Future<_Host> start({bool generic = false}) async =>
-      _Host._(await HttpServer.bind(InternetAddress.loopbackIPv4, 0), generic: generic);
+  static Future<_Host> start({bool generic = false, bool priced = false}) async =>
+      _Host._(await HttpServer.bind(InternetAddress.loopbackIPv4, 0), generic: generic, priced: priced);
 
   final HttpServer server;
   final bool generic;
+  final bool priced;
   late final DshClient client;
   final posts = <Map<String, Object?>>[];
   List<Map<String, Object?>> frames = [];
   Map<String, Object?>? wireReply;
   void Function()? onPost;
-  String get provider => generic ? 'selected-other-provider' : 'deepseek';
-  String get model => generic ? 'selected-other-model' : 'deepseek-flash';
+  String get provider => generic && !priced ? 'selected-other-provider' : 'deepseek';
+  String get model => generic && !priced ? 'selected-other-model' : 'deepseek-flash';
 
   Map<String, Object?> get accepted => {
     'type': 'accepted',
@@ -485,6 +486,36 @@ void main() {
     expect(owner.lastMaintenanceWork, CompanionMemoryWork.configuration);
     expect(host.posts, isEmpty);
     expect(store.requests(), isEmpty);
+  });
+
+  test('an unpriced full followup stays pending without posting to the Host', () async {
+    final host = await _Host.start(generic: true);
+    addTearDown(host.close);
+    final store = CompanionMemoryStore(sqlite3.openInMemory(), nowMilliseconds: () => _time);
+    final route = await host.transport();
+    expect(route.configured, isTrue);
+    int? estimatedInput;
+    final worker = CompanionMemoryWorker(
+      store: store, transport: () => route, nowMilliseconds: () => _time,
+      estimateTokens: (text) => estimatedInput = estimateCompanionMemoryTokens(text),
+    );
+    addTearDown(() async {
+      await worker.stop();
+      store.close();
+    });
+    final captured = _pendingFollowup(store);
+    expect(store.isFollowupCurrent(captured, nowMs: _time), isTrue);
+    final cards = store.cards(), sources = store.messages();
+    expect(
+      await worker.followup(captured, persona: '说话自然简短。', offsetMinutes: 0, isCurrent: () => true),
+      isNull,
+    );
+    expect(estimatedInput, inInclusiveRange(1, 2000), reason: 'the real prompt reaches the reservation budget gate');
+    expect(host.posts, isEmpty, reason: 'an unknown price cannot dispatch an auxiliary model request');
+    expect(store.requests(), isEmpty);
+    expect(store.followups().single['state'], 'pending');
+    expect(store.cards(), cards);
+    expect(store.messages(), sources);
   });
 
   for (final rejected in [false, true]) {
@@ -741,7 +772,9 @@ void main() {
     final uncertain = const {'instanceChanged', 'requestUsed', 'requestConflict', 'requestUnknown'}.contains(name);
     for (final forceFalse in uncertain ? [false, true] : [false]) {
       test('$name${forceFalse ? " with adversarial false" : ""} crosses SDK/App/worker into the real ledger', () async {
-        final host = await _Host.start(generic: true);
+        // Generic dispatch/usage guarantees are independent of model pricing.
+        // Keep these receipt tests reachable under the auxiliary price limit.
+        final host = await _Host.start(generic: true, priced: true);
         addTearDown(host.close);
         final wire = _wire(name == 'busy429' ? 'busy' : name);
         // A02h emits busy=409. 429 is a deliberately labeled status variant.
