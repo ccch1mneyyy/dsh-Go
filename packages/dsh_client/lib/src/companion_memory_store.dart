@@ -1630,12 +1630,6 @@ class CompanionMemoryStore {
     bool includeUnlinkedPending = false,
   }) {
     if (removed.isEmpty) return;
-    _skipFactSources(
-      _removedFactSources(roots, removed, includeUnlinkedPending: includeUnlinkedPending).difference(retainedSources),
-    );
-  }
-
-  Set<String> _removedFactSources(Set<String> roots, Set<String> removed, {bool includeUnlinkedPending = false}) {
     final selected = _db.select(
       'SELECT * FROM memory_cards WHERE id IN (SELECT value FROM json_each(?))',
       [jsonEncode(removed.toList())],
@@ -1685,10 +1679,7 @@ class CompanionMemoryStore {
         }
       }
     }
-    return sources;
-  }
-
-  void _skipFactSources(Set<String> sources) {
+    sources.removeAll(retainedSources);
     _db.execute('''
       UPDATE memory_events SET state='skipped',reason='history_cutoff',batch_id=NULL
       WHERE state='pending' AND seq IN (
