@@ -1292,6 +1292,9 @@ void main() {
       expect(visit.attachment.error, isNull);
       expect(visit.requests.last['system'], contains('先办本轮明确请求'),
           reason: 'an actual user turn keeps its ordinary request guidance');
+    });
+  }
+
   for (final classify in [true, false]) {
     for (final related in [true, false]) {
       test('${classify ? 'a glance' : 'an aside'} selects at most two related stories despite unrelated vector candidates: $related', () async {
