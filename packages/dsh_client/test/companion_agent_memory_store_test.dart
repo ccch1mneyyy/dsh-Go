@@ -3149,9 +3149,10 @@ void main() {
       expect(call(turnId, 'retry-denied-proposal', 'forget',
           {'rawEraseRetry': 'opaque', 'deleteChat': true}).code, 'not_a_chat_turn');
       expect(store.pendingRawErase(characterId: null), isNull);
+      // The correction retired the old original, so it never reaches this turn.
       expect(
         call(turnId, 'old-again', 'revise', {'card': interview, 'source': old['id'], 'text': '面试安排在周四。'}).code,
-        'older_than_current',
+        'source_not_in_turn',
       );
       expect(actualCard(interview), corrected);
       expect(
