@@ -62,7 +62,7 @@ class CompanionScreenBridge(context: Context, private val control: PhoneControl,
             "resident" -> {
                 shared.resident(owner, args?.get("active") == true)
                 // Turned on together with 她一直在: the recording consent waited for her to be around.
-                if (shared.takeCaptureWanted() && shared.active(owner, shared.generation) &&
+                if (shared.active(owner, shared.generation) && shared.takeCaptureWanted() &&
                     !PhoneA11yService.isConnected()) shared.requestCapture()
             }
             "configure" -> {
