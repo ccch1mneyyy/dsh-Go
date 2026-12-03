@@ -1663,9 +1663,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
         ref.read(phoneChannelProvider).statusChanges,
         fullSessionId: () => _localFullSessionId,
       ).listen((_) => _hush());
-    } else if (_phoneStops != null && _ttsPending.isEmpty) {
-      // While her lines are still queued, a stop that lands after the reply
-      // ended still silences them.
+    } else if (_phoneStops != null) {
       unawaited(_phoneStops!.cancel());
       _phoneStops = null;
     }
@@ -2283,7 +2281,9 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     // She starts a phone step: what she said before it is a whole line.
     final stepped = steps > _phoneSteps;
     _phoneSteps = steps;
-    _watchPhoneStops(running && (steps > 0 || _localFullSessionId != null));
+    // Once her phone work starts this room keeps watching it: the person's stop
+    // and the end of her reply arrive in either order.
+    if (running && (steps > 0 || _localFullSessionId != null)) _watchPhoneStops(true);
 
     var stream = _replyStream;
     // A retry gets a new replyId, even for the same user line.
