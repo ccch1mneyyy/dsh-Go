@@ -1578,7 +1578,7 @@ void main() {
         'type': 'screen_observation', 'observed_at_ms': _now,
         'package_name': 'example.reader', 'capture_method': 'tree', 'text': '当前这一页的正文。',
       };
-      const instruction = '请对这次临时屏幕观察作一句简短的陪伴回应。';
+      const instruction = '（你瞄了一眼对方的屏幕，画面在 companion_context 里；像朋友那样随口说一两句。）';
       Future<Map<String, Object?>> request() async {
         if (classification) {
           expect(await visit.agent.classifyScreen(context: context), isNotNull);
