@@ -1317,8 +1317,9 @@ void main() {
           ? 'classified screen quips remove NUL before presentation, recording and repeat checks'
           : 'screen observations remove NUL before presentation, recording and repeat checks',
       () async {
-        const raw = '前\u0000后';
-        const said = '前后';
+        // A NUL inside, as a whole mark label, and splitting a mark that forms once it goes.
+        const raw = '这句[动[动\u0000作:笑]作:笑]前\u0000后[动作:\u0000]';
+        const said = '这句前后';
         final visit = await _Visit.open([
           _message(
             words: quip

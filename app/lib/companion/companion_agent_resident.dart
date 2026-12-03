@@ -3,8 +3,16 @@ part of 'companion_agent.dart';
 /// The id prefix of her screen lines, shared by the phone and host copies.
 const companionScreenLinePrefix = 'screen:';
 
-// Repeat checks, presentation and storage use the same screen line.
-String _screenLineWords(String text) => companionWithoutMarks(text.replaceAll('\u0000', ''));
+// Repeat checks, presentation, storage and her history use the same screen
+// line: marks and NUL go, again until nothing changes, so a mark that only
+// forms once an inner one is gone goes too, and a second pass changes nothing.
+String _screenLineWords(String text) {
+  for (var words = text;;) {
+    final next = companionWithoutMarks(words).replaceAll('\u0000', '');
+    if (next == words) return next;
+    words = next;
+  }
+}
 
 /// The conversations a screen line of hers belongs to (see `screenLinePlace`).
 typedef CompanionScreenLinePlace = ({String? phone, String? host});
@@ -27,7 +35,7 @@ List<CompanionScreenLine> companionScreenLinesLately(CompanionMemoryOwner owner,
       limit: limit,
       idPrefix: companionScreenLinePrefix,
     ))
-      (text: row['text']! as String, at: row['said_at_utc']! as int),
+      (text: _screenLineWords(row['text']! as String), at: row['said_at_utc']! as int),
   ];
 }
 
