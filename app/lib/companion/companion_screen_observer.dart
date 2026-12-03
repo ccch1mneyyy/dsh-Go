@@ -210,7 +210,10 @@ class CompanionScreenObserver {
     final quietMs = (state.value['muted_until_ms'] as num? ?? 0) - DateTime.now().millisecondsSinceEpoch;
     if (quietMs > 0) {
       _muteEnd = Timer(Duration(milliseconds: quietMs.ceil()), () {
-        if (!_disposed) state.value = Map<String, Object?>.unmodifiable({...state.value});
+        if (_disposed) return;
+        state.value = Map<String, Object?>.unmodifiable({...state.value});
+        // Early after the wall clock went back: wait for the deadline again.
+        _scheduleMuteEnd();
       });
     }
   }
