@@ -1047,7 +1047,7 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
         // An independent or reference-only rewrite keeps its own pending source.
         for (final write in ordinary.writes)
           if (literal.contains(write.id)) write.id,
-      });
+      }, includeUnlinkedPending: true);
     }
     _deleteCards(
       ordinary.deleted,

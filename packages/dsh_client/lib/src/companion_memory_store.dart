@@ -1282,7 +1282,7 @@ class CompanionMemoryStore {
           _removeFactRelations(
             roots,
             deleteChat: deleteChat,
-            beforeWrite: (removed) => _skipRemovedFactSources(roots, removed),
+            beforeWrite: (removed) => _skipRemovedFactSources(roots, removed, includeUnlinkedPending: true),
           );
         }
       } else if (kind == 'cancel' || kind == 'postpone') {
@@ -1368,7 +1368,7 @@ class CompanionMemoryStore {
     _removeFactRelations(
       {id},
       retainTopics: {for (final topic in topicControls()) topic['topic_id'] as String},
-      beforeWrite: (removed) => _skipRemovedFactSources({id}, removed),
+      beforeWrite: (removed) => _skipRemovedFactSources({id}, removed, includeUnlinkedPending: true),
       domainSnapshot: _memoryDomainCards(rows.single['character_id'] as String?)
           .where((card) => card['character_id'] == rows.single['character_id'])
           .toList(),
@@ -1611,14 +1611,19 @@ class CompanionMemoryStore {
     _removeFactRelations(
       roots,
       deleteChat: deleteChat,
-      beforeWrite: (removed) => _skipRemovedFactSources(roots, removed),
+      beforeWrite: (removed) => _skipRemovedFactSources(roots, removed, includeUnlinkedPending: true),
     );
   }
 
   /// A local removal retires its own pending originals, not the whole archive.
   /// A derived AND card does not authorize retiring an independent member;
   /// use the same single-source/literal dependence as raw-source cleanup.
-  void _skipRemovedFactSources(Set<String> roots, Set<String> removed, {Set<String> retainedSources = const {}}) {
+  void _skipRemovedFactSources(
+    Set<String> roots,
+    Set<String> removed, {
+    Set<String> retainedSources = const {},
+    bool includeUnlinkedPending = false,
+  }) {
     if (removed.isEmpty) return;
     final selected = _db.select(
       'SELECT * FROM memory_cards WHERE id IN (SELECT value FROM json_each(?))',
@@ -1626,6 +1631,23 @@ class CompanionMemoryStore {
     ).map(_card).toList();
     final rootCards = selected.where((card) => roots.contains(card['id'])).toList();
     final sources = <String>{};
+    if (includeUnlinkedPending) {
+      // Explicit forgetting also retires unserved literal copies. Ordinary
+      // proof refreshes keep those originals available for independent facts.
+      for (final source in _db.select('''
+        SELECT m.* FROM memory_messages m JOIN memory_events e
+          ON e.seq=m.event_seq AND e.message_id=m.id AND e.source_rev=m.source_rev
+        WHERE e.state='pending' AND m.scope='real'
+          AND (m.role='user' OR (m.role='assistant' AND substr(m.id,1,7)='screen:'))
+      ''')) {
+        if (rootCards.any((card) =>
+            card['collection'] != 'recent' &&
+            _agentSourceFitsCollection(source, card['collection'] as String, card['character_id'] as String?) &&
+            _containsCardText(source['text'] as String, card))) {
+          sources.add(source['id'] as String);
+        }
+      }
+    }
     for (final card in selected) {
       final root = roots.contains(card['id']);
       // A reference remains a reference after its parent disappears. It cannot
