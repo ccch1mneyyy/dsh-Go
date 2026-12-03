@@ -7701,7 +7701,7 @@ class L10nZh extends L10n {
   String get companionMemoryPausedTools => '这个模型用不了记忆工具，换一个试试';
 
   @override
-  String get companionMemoryPausedHost => '连不上主机，连上后她会接着记';
+  String get companionMemoryPausedHost => '连不上主机；连上以后，下次聊天时她会接着记';
 
   @override
   String get companionFloatSetup => '去小屋把她安顿好';

@@ -44,6 +44,10 @@ class _CompanionMemoryPageState extends ConsumerState<CompanionMemoryPage> {
   /// Why she can't save new memories on her own right now; null while she can.
   String? _paused;
 
+  /// While she can't, the probe runs again now and then: a key or model fixed
+  /// elsewhere (settings, the host) has no signal here. It reads live state only.
+  Timer? _recheck;
+
   @override
   void initState() {
     super.initState();
@@ -60,6 +64,12 @@ class _CompanionMemoryPageState extends ConsumerState<CompanionMemoryPage> {
     final readiness = await widget.memory.maintenanceReadiness();
     if (!mounted) return;
     setState(() => _paused = readiness.available ? null : readiness.reason);
+    if (_paused == null) {
+      _recheck?.cancel();
+      _recheck = null;
+    } else {
+      _recheck ??= Timer.periodic(const Duration(seconds: 3), (_) => _checkAgain());
+    }
   }
 
   @override
@@ -77,6 +87,7 @@ class _CompanionMemoryPageState extends ConsumerState<CompanionMemoryPage> {
   void dispose() {
     widget.memory.removeListener(_changed);
     widget.memory.maintenanceWork.removeListener(_checkAgain);
+    _recheck?.cancel();
     super.dispose();
   }
 

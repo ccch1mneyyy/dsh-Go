@@ -14325,7 +14325,7 @@ abstract class L10n {
   /// No description provided for @companionMemoryPausedHost.
   ///
   /// In zh, this message translates to:
-  /// **'连不上主机，连上后她会接着记'**
+  /// **'连不上主机；连上以后，下次聊天时她会接着记'**
   String get companionMemoryPausedHost;
 
   /// No description provided for @companionFloatSetup.

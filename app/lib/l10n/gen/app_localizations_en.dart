@@ -8160,7 +8160,8 @@ class L10nEn extends L10n {
   String get companionMemoryPausedTools => 'This model can’t use memory tools—try another';
 
   @override
-  String get companionMemoryPausedHost => 'Can’t reach the host; she’ll catch up once connected';
+  String get companionMemoryPausedHost =>
+      'Can’t reach the host; once it’s back, she’ll catch up the next time you talk';
 
   @override
   String get companionFloatSetup => 'Open her room to finish setting her up.';
