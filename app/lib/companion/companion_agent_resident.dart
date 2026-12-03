@@ -3,6 +3,9 @@ part of 'companion_agent.dart';
 /// The id prefix of her screen lines, shared by the phone and host copies.
 const companionScreenLinePrefix = 'screen:';
 
+// Repeat checks, presentation and storage use the same screen line.
+String _screenLineWords(String text) => companionWithoutMarks(text.replaceAll('\u0000', ''));
+
 /// The conversations a screen line of hers belongs to (see `screenLinePlace`).
 typedef CompanionScreenLinePlace = ({String? phone, String? host});
 
@@ -53,7 +56,7 @@ extension CompanionAgentAmbient on CompanionAgent {
     final visit = _visit;
     final owner = visit?.memory;
     if (visit == null || owner == null) return false;
-    return companionScreenLineRepeats(text, companionScreenLinesLately(owner, visit.characterId));
+    return companionScreenLineRepeats(_screenLineWords(text), companionScreenLinesLately(owner, visit.characterId));
   }
 
   /// Said aloud when her voice is on, then kept in her conversation.
@@ -65,12 +68,13 @@ extension CompanionAgentAmbient on CompanionAgent {
     String? app,
     String? scene,
   }) async {
+    text = _screenLineWords(text);
     final visit = _visit;
     final ui = switch (visit?.residentUi) {
       final CompanionAgentAmbientUi ambient => ambient,
       _ => null,
     };
-    if (visit == null || !visit.active || running || ui == null || !ui.presentationAvailable || text.trim().isEmpty) {
+    if (visit == null || !visit.active || running || ui == null || !ui.presentationAvailable || text.isEmpty) {
       return false;
     }
     final visitCurrent = visit.captureCurrent();
@@ -238,7 +242,7 @@ extension CompanionAgentAmbient on CompanionAgent {
           return message == null ? null : (message: message, requestId: id);
         },
       );
-      final said = companionWithoutMarks(request.text);
+      final said = _screenLineWords(request.text);
       if (!current() || message == null || message.calls.isNotEmpty || said.isEmpty) return false;
       if (companionScreenLineRepeats(said, lately)) return false;
       if (!await isCurrentObservation() || !current()) return false;
