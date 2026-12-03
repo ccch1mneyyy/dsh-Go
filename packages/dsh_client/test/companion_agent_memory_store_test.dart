@@ -1529,6 +1529,90 @@ void main() {
     });
   }
 
+  for (final kind in ['extract', 'organize']) {
+    for (final retired in [false, true]) {
+      test('$kind context ${retired ? 'excludes retired' : 'retains live'} screen revisions after off/on edits', () {
+        now = DateTime.utc(2026, 12, 1, 15, 30).millisecondsSinceEpoch;
+        final role = character('local:cutoff-context');
+        final screen = sayAs('screen:host:before', '屏幕上有 IPAD 阅读页。', role, role: 'assistant');
+        final initial = store.nextAgentMaintenance(
+          kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+        );
+        expect(initial, isNotNull);
+        final creating = store.beginAgentMaintenance(
+          kind: 'extract', claimId: initial!['id']! as String, characterId: role,
+        );
+        final turnId = creating['id']! as String;
+        if (retired) {
+          final saved = call(turnId, 'remember-screen', 'remember', {
+            'source': screen['id'], 'text': screen['text'], 'collection': 'our_story', 'kind': 'episode',
+          });
+          expect(saved.applied, isTrue, reason: saved.code);
+          final before = actualCard(saved.targetId!);
+          store.saveManual(
+            CompanionMemory(id: saved.targetId!, text: '我们改为聊纸质书。', kind: 'episode'),
+            expectedRowRev: before['row_rev']! as int, currentValueChange: true, realityKnown: true,
+          );
+          expect(actualCard(saved.targetId!)['evidence'], isEmpty);
+          expect(store.messages().single['extraction_reason'], 'history_cutoff');
+        }
+        store.finishAgentMaintenance(turnId: turnId, complete: !retired);
+
+        store.setScreenMemoryEnabled(false);
+        const firstEdit = '屏幕上有 ipad 阅读页。';
+        const secondEdit = '屏幕上有  ipad 阅读页。';
+        expect(normalizeMemoryText(firstEdit), normalizeMemoryText(screen['text']! as String));
+        expect(normalizeMemoryText(secondEdit), normalizeMemoryText(firstEdit));
+        store.editMessage(id: screen['id']! as String, expectedSourceRev: 1, text: firstEdit);
+        store.setScreenMemoryEnabled(true);
+        final edited = store.editMessage(id: screen['id']! as String, expectedSourceRev: 2, text: secondEdit);
+        expect(edited['source_rev'], 3);
+        expect(edited['first_seq'], screen['first_seq']);
+        expect(edited['said_at_utc'], screen['said_at_utc']);
+        expect(store.archive['history_after_seq']! as int, lessThan(screen['first_seq']! as int));
+        expect(store.messages().single['extraction_state'], retired ? 'skipped' : 'pending');
+        expect(store.messages().single['extraction_reason'], retired ? 'history_cutoff' : isNull);
+        if (!retired) {
+          // Finish the live revision so extraction must add it as optional
+          // reply context, rather than merely include it as pending input.
+          final pending = store.nextAgentMaintenance(
+            kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+          );
+          expect(pending, isNotNull);
+          final extracting = store.beginAgentMaintenance(
+            kind: 'extract', claimId: pending!['id']! as String, characterId: role,
+          );
+          store.finishAgentMaintenance(turnId: extracting['id']! as String, complete: true);
+        }
+
+        now += 3000;
+        final user = sayAs('user:host:reply', '我现在开始学长笛。', role);
+        if (kind == 'organize') now += const Duration(hours: 25).inMilliseconds;
+        final claim = store.nextAgentMaintenance(
+          kind: kind, offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+        );
+        expect(claim, isNotNull);
+        if (kind == 'extract') {
+          expect(claim!['source_revisions'], {if (!retired) screen['id']: 3, user['id']: 1});
+        }
+        for (final scope in <String?>[if (kind == 'organize') null, role]) {
+          final current = store.beginAgentMaintenance(
+            kind: kind, claimId: claim!['id']! as String, characterId: scope,
+          );
+          final sources = current['sources'] as List<MemoryRow>;
+          expect(sources.map((row) => row['id']), [if (!retired) screen['id'], user['id']]);
+          expect(sources.singleWhere((row) => row['id'] == user['id'])['text'], user['text']);
+          if (!retired) {
+            expect(sources.first['source_rev'], 3);
+            expect(sources.first['text'], secondEdit);
+          }
+          store.finishAgentMaintenance(turnId: current['id']! as String, complete: true);
+        }
+        expect(store.messages().first['extraction_reason'], retired ? 'history_cutoff' : isNull);
+      });
+    }
+  }
+
   test('a new fact revision cannot inherit an older cleanup origin through a later formatting edit', () {
     final original = say('edited-proof', '红茶是我最喜欢的茶。');
     final creating = begin(original);
