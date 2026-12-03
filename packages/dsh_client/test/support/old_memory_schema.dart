@@ -22,7 +22,8 @@ CREATE INDEX memory_cleanup_message ON memory_card_cleanup_sources(message_id);
       ''');
       database.execute('COMMIT');
     } catch (_) {
-      database.execute('ROLLBACK');
+      // SQLite may already have rolled back (a full disk): keep the original error.
+      if (!database.autocommit) database.execute('ROLLBACK');
       rethrow;
     }
   }
