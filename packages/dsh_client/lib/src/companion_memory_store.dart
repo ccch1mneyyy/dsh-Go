@@ -121,7 +121,7 @@ class CompanionMemoryStore {
       _db.execute('PRAGMA foreign_keys = ON');
       _db.execute('PRAGMA busy_timeout = 1000');
       final version = _db.select('PRAGMA user_version').single['user_version'] as int;
-      if (version > 17) {
+      if (version > 18) {
         throw const DshRemoteException('companion/newer-store', 'This memory store needs a newer app', {'status': 409});
       }
       if (version == 0) {
@@ -346,6 +346,23 @@ class CompanionMemoryStore {
         });
       }
       if (version < 17) _migrateNotices();
+      if (version < 18) {
+        _transaction(() {
+          // Retirement metadata never makes a withdrawn proof valid again.
+          _db.execute('ALTER TABLE memory_card_cleanup_sources ADD COLUMN direct_source_rev INTEGER');
+          // Only a current direct proof can recover this origin's version.
+          // Withdrawn or inherited identities alone cannot reconstruct it.
+          _db.execute('''
+            UPDATE memory_card_cleanup_sources SET direct_source_rev=(
+              SELECT MAX(s.source_rev) FROM memory_card_sources s
+              JOIN memory_messages m ON m.id=s.message_id AND m.source_rev=s.source_rev
+              WHERE s.card_id=memory_card_cleanup_sources.card_id
+                AND s.message_id=memory_card_cleanup_sources.message_id
+            )
+          ''');
+          _db.execute('PRAGMA user_version = 18');
+        });
+      }
       _transaction(() {
         // Retire old turns while keeping unfinished sources pending. Original
         // request receipts and committed cards survive the next extraction.
@@ -491,7 +508,7 @@ class CompanionMemoryStore {
         _db.execute(
           '''
           UPDATE memory_events SET reason='screen_memory_disabled'
-          WHERE seq IN (
+          WHERE (reason IS NULL OR reason!='history_cutoff') AND seq IN (
             SELECT e.seq FROM json_each(?) captured
             JOIN memory_messages m ON m.id=captured.key AND m.source_rev=captured.value
             JOIN memory_events e ON e.seq=m.event_seq AND e.message_id=m.id AND e.source_rev=m.source_rev
@@ -856,9 +873,10 @@ class CompanionMemoryStore {
       ''', [id]);
       if (rows.isEmpty || rows.single['source_rev'] != expectedSourceRev) throw _conflict;
       final pendingRevision = rows.single['extraction_state'] == 'pending';
+      final equivalentText = normalizeMemoryText(rows.single['text'] as String) == normalizeMemoryText(text);
       final retiredRevision = rows.single['extraction_state'] == 'skipped' &&
           rows.single['extraction_reason'] == 'history_cutoff' &&
-          normalizeMemoryText(rows.single['text'] as String) == normalizeMemoryText(text);
+          equivalentText;
       final previous = Map<String, Object?>.from(rows.single)
         ..remove('extraction_state')
         ..remove('extraction_reason');
@@ -866,6 +884,14 @@ class CompanionMemoryStore {
       final at = _checkedNow();
       final sequence = _sequence();
       _removeSourceGroups(id, expectedSourceRev);
+      if (equivalentText) {
+        // Carry only the immediately preceding direct origin through an
+        // equivalent edit. A different intervening fact breaks this chain.
+        _db.execute('''
+          UPDATE memory_card_cleanup_sources SET direct_source_rev=?
+          WHERE message_id=? AND direct_source_rev=?
+        ''', [expectedSourceRev + 1, id, expectedSourceRev]);
+      }
       _db.execute("UPDATE memory_events SET state='superseded', reason='edited' WHERE message_id=? AND source_rev=?", [
         id,
         expectedSourceRev,
@@ -1052,9 +1078,11 @@ class CompanionMemoryStore {
     // global history boundary. A changed fact still uses the ordinary queue.
     final reason = (role != 'user' && !screen) || scope != 'real'
         ? 'not_real_user'
+        : retiredRevision
+        ? 'history_cutoff'
         : screen && !screenMemoryEnabled
         ? 'screen_memory_disabled'
-        : retiredRevision || (!pendingRevision && firstSeq <= (archive['history_after_seq'] as int))
+        : !pendingRevision && firstSeq <= (archive['history_after_seq'] as int)
         ? 'history_cutoff'
         : null;
     _db.execute(
@@ -1092,9 +1120,11 @@ class CompanionMemoryStore {
     // proof role, even when this message's own revision remains unchanged.
     _db.execute(
       '''
-      INSERT INTO memory_card_cleanup_sources(card_id,message_id,proof_withdrawn)
-        SELECT card_id,message_id,1 FROM memory_card_sources WHERE card_id=? AND support_group=?
-        ON CONFLICT(card_id,message_id) DO UPDATE SET proof_withdrawn=1
+      INSERT INTO memory_card_cleanup_sources(card_id,message_id,proof_withdrawn,direct_source_rev)
+        SELECT card_id,message_id,1,source_rev FROM memory_card_sources WHERE card_id=? AND support_group=?
+        ON CONFLICT(card_id,message_id) DO UPDATE SET proof_withdrawn=1,
+          direct_source_rev=COALESCE(MAX(memory_card_cleanup_sources.direct_source_rev,excluded.direct_source_rev),
+            memory_card_cleanup_sources.direct_source_rev,excluded.direct_source_rev)
     ''',
       [cardId, groupId],
     );
@@ -1488,9 +1518,15 @@ class CompanionMemoryStore {
         'INSERT INTO memory_card_sources(card_id,support_group,message_id,source_rev,quote) VALUES(?,?,?,?,?)',
         [cardId, _createId(), messageId, expectedSourceRev, message['text']],
       );
-      _db.execute('INSERT OR IGNORE INTO memory_card_cleanup_sources(card_id,message_id) VALUES(?,?)', [
+      _db.execute('''
+        INSERT INTO memory_card_cleanup_sources(card_id,message_id,direct_source_rev) VALUES(?,?,?)
+        ON CONFLICT(card_id,message_id) DO UPDATE SET
+          direct_source_rev=COALESCE(MAX(memory_card_cleanup_sources.direct_source_rev,excluded.direct_source_rev),
+            memory_card_cleanup_sources.direct_source_rev,excluded.direct_source_rev)
+      ''', [
         cardId,
         messageId,
+        expectedSourceRev,
       ]);
       _db.execute("UPDATE memory_migrations SET result='imported' WHERE local_card_id=? AND result='display_only'", [
         cardId,
@@ -1592,26 +1628,23 @@ class CompanionMemoryStore {
     final sources = <String>{};
     for (final card in selected) {
       final root = roots.contains(card['id']);
-      // A reference carries its parent's cleanup identity, not proof that the
-      // parent's original states this child's entire fact. Keep a reference
-      // visible here even when its parent has no cleanup sources.
-      final inherited = _db.select('''
-        SELECT s.message_id FROM memory_card_references r
-        LEFT JOIN memory_card_cleanup_sources s ON s.card_id=r.parent_card_id
-        WHERE r.card_id=?
-      ''', [card['id']]);
-      final inheritedIds = {for (final row in inherited) row['message_id']};
+      // A reference remains a reference after its parent disappears. It cannot
+      // establish which part of a combined fact came from a direct source.
+      final hasReferences = _db.select(
+        'SELECT 1 FROM memory_card_references WHERE card_id=? LIMIT 1', [card['id']],
+      ).isNotEmpty;
       for (final origin in _db.select('''
-        SELECT m.id,m.text FROM memory_card_cleanup_sources s JOIN memory_messages m ON m.id=s.message_id
+        SELECT m.id,m.text,m.source_rev,s.direct_source_rev
+        FROM memory_card_cleanup_sources s JOIN memory_messages m ON m.id=s.message_id
         WHERE s.card_id=?
       ''', [card['id']])) {
-        if ((root && !inheritedIds.contains(origin['id'])) ||
+        if ((root && origin['direct_source_rev'] == origin['source_rev']) ||
             rootCards.any((old) => _containsCardText(origin['text'] as String, old))) {
           sources.add(origin['id'] as String);
         }
       }
       for (final group in _supportGroups(card).values) {
-        final sameMessage = inherited.isEmpty && group.every((proof) => proof['message_id'] == group.first['message_id']);
+        final sameMessage = !hasReferences && group.every((proof) => proof['message_id'] == group.first['message_id']);
         for (final proof in group) {
           if (root || sameMessage || rootCards.any((old) => _containsCardText(proof['quote'] as String, old))) {
             sources.add(proof['message_id'] as String);
@@ -2053,6 +2086,14 @@ class CompanionMemoryStore {
       final topic = target?['topic_id'] ?? (controlledTopics.isEmpty ? _createId() : controlledTopics.single);
       if (target == null && controlledTopics.isEmpty) _db.execute('INSERT INTO memory_topics(id) VALUES(?)', [topic]);
       final mode = _db.select('SELECT mode FROM memory_topics WHERE id=?', [topic]).single['mode'];
+      if (target != null && target['text'] != operation['text']) {
+        // Settle the old origins before replacing their card body and links.
+        // This operation's actual new evidence remains available to complete.
+        final targetId = target['id'] as String;
+        _skipRemovedFactSources({targetId}, {targetId}, retainedSources: {
+          for (final source in referenced) source['id'] as String,
+        });
+      }
       _db.execute(
         '''
         INSERT INTO memory_cards(id,row_rev,kind,text,keywords,pinned,scope,eligible,status,manual,
@@ -2104,9 +2145,15 @@ class CompanionMemoryStore {
         ''',
           [id, group, source['id'], source['source_rev'], reference['quote']],
         );
-        _db.execute('INSERT OR IGNORE INTO memory_card_cleanup_sources(card_id,message_id) VALUES(?,?)', [
+        _db.execute('''
+          INSERT INTO memory_card_cleanup_sources(card_id,message_id,direct_source_rev) VALUES(?,?,?)
+          ON CONFLICT(card_id,message_id) DO UPDATE SET
+            direct_source_rev=COALESCE(MAX(memory_card_cleanup_sources.direct_source_rev,excluded.direct_source_rev),
+              memory_card_cleanup_sources.direct_source_rev,excluded.direct_source_rev)
+        ''', [
           id,
           source['id'],
+          source['source_rev'],
         ]);
       }
       changed = true;
@@ -2617,10 +2664,12 @@ class CompanionMemoryStore {
     ]);
     _db.execute(
       '''
-      INSERT INTO memory_card_cleanup_sources(card_id,message_id,proof_withdrawn)
-        SELECT ?,message_id,proof_withdrawn FROM memory_card_cleanup_sources WHERE card_id=?
+      INSERT INTO memory_card_cleanup_sources(card_id,message_id,proof_withdrawn,direct_source_rev)
+        SELECT ?,message_id,proof_withdrawn,direct_source_rev FROM memory_card_cleanup_sources WHERE card_id=?
         ON CONFLICT(card_id,message_id) DO UPDATE SET
-          proof_withdrawn=MAX(memory_card_cleanup_sources.proof_withdrawn,excluded.proof_withdrawn)
+          proof_withdrawn=MAX(memory_card_cleanup_sources.proof_withdrawn,excluded.proof_withdrawn),
+          direct_source_rev=COALESCE(MAX(memory_card_cleanup_sources.direct_source_rev,excluded.direct_source_rev),
+            memory_card_cleanup_sources.direct_source_rev,excluded.direct_source_rev)
     ''',
       [targetId, fromId],
     );
