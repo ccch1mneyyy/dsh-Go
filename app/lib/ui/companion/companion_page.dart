@@ -3833,7 +3833,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
               value: Text(
                 light
                     ? _lightModelName(l10n, ref.read(settingsProvider).companionLightModel)
-                    : modelShortName(ref.read(chatProvider(_sessionId!)).model, ref.read(currentModelCatalogProvider)),
+                    : modelShortName(ref.read(chatProvider(_sessionId!)).model, null),
               ),
               onTap: () => run(_chooseModel),
             ),
