@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'app.dart';
 import 'dev/frame_probe.dart';
 import 'diagnostics/app_error_log.dart';
+import 'feel/feel.dart';
 import 'launch/car_mode.dart';
 import 'launch/launch_state.dart';
 import 'links/page_links.dart' show registerPageLink, tavernPageLink;
@@ -36,6 +37,8 @@ Future<void> _startApp() async {
     LocalPaths.load(),
   ]);
   // MIT / OFL notices must ship with the APK, not just the sources.
+  // 声音与触感: the stored choices and the sounds, off the first frame's path.
+  unawaited(Feel.load());
   registerThirdPartyLicenses();
   registerFontLicenses();
   // dshgo://open/tavern: the page lives in ui/, which links/ does not import.

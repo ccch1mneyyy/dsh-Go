@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../phone/phone_channel.dart';
 import '../../state/phone_skills_state.dart';
+import '../common/app_dialog.dart';
 import '../common/brief_notice.dart';
 import '../common/list_page_row.dart';
 import '../common/segmented_pill.dart';
@@ -156,7 +158,7 @@ class _PhoneSkillsPageState extends ConsumerState<PhoneSkillsPage> {
   }
 
   Future<void> _setLearn(bool on) async {
-    unawaited(HapticFeedback.selectionClick());
+    Feel.toggle(on);
     try {
       await ref.read(phoneSkillsProvider.notifier).setLearn(on);
     } on PhoneSkillException catch (e) {
@@ -185,14 +187,13 @@ class _SkillRow extends ConsumerWidget {
       trailingSemanticLabel: l10n.phoneSkillUse,
       trailing: Switch(
         value: on,
-        onChanged: (value) async {
-          unawaited(HapticFeedback.selectionClick());
+        onChanged: feelToggle((value) async {
           try {
             await ref.read(phoneSkillsProvider.notifier).setEnabled(skill.name, value);
           } on PhoneSkillException catch (e) {
             if (context.mounted) showBriefNotice(context, skillErrorText(context, e));
           }
-        },
+        }),
       ),
     );
   }
@@ -225,7 +226,7 @@ String skillErrorText(BuildContext context, PhoneSkillException e) {
 
 Future<void> confirmDeleteSkill(BuildContext context, WidgetRef ref, String name, String display) async {
   final l10n = context.l10n;
-  final yes = await showDialog<bool>(
+  final yes = await showAppDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
       title: Text(l10n.phoneSkillDeleteTitle(display)),
@@ -241,6 +242,7 @@ Future<void> confirmDeleteSkill(BuildContext context, WidgetRef ref, String name
     ),
   );
   if (yes != true) return;
+  Feel.thud();
   try {
     await ref.read(phoneSkillsProvider.notifier).delete(name);
   } on PhoneSkillException catch (e) {
