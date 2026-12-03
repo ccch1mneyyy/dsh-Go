@@ -189,6 +189,37 @@ void main() {
       expect(container.read(currentSessionProvider), parentId);
     });
 
+    testWidgets('a chat opened over another page goes back to it from 「‹」', (tester) async {
+      usePhoneView(tester);
+      await tester.pumpWidget(
+        testApp(
+          Builder(
+            builder: (context) => Center(
+              child: TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (context) => ChatScreen(back: (label: '伙伴小屋', onTap: Navigator.of(context).maybePop)),
+                  ),
+                ),
+                child: const Text('room'),
+              ),
+            ),
+          ),
+          overrides: [..._harness(parentId).overrides, hostSessionsProvider.overrideWithValue(const {})],
+        ),
+      );
+      await pumpFrames(tester, 4);
+      await tester.tap(find.text('room'));
+      await pumpFrames(tester, 8);
+      // 「‹ 伙伴小屋」 takes the menu key's place.
+      expect(find.widgetWithText(HeaderBackPill, '伙伴小屋'), findsOneWidget);
+      expect(find.byIcon(AppIcons.menu), findsNothing);
+      await tester.tap(find.byType(HeaderBackPill));
+      await pumpFrames(tester, 8);
+      expect(find.byType(ChatScreen), findsNothing);
+      expect(find.text('room'), findsOneWidget);
+    });
+
     testWidgets('nothing changes without subagents', (tester) async {
       usePhoneView(tester);
       await tester.pumpWidget(
@@ -236,11 +267,11 @@ void main() {
       final arrow = tester.getRect(find.byIcon(AppIcons.back));
       final label = tester.getRect(find.text('修复登录重复提交'));
       expect(key.height, closeTo(44, 0.01));
-      expect(arrow.left - key.left, closeTo(HeaderBackKey.padding, 0.01));
-      expect(key.right - label.right, closeTo(HeaderBackKey.padding, 0.01));
+      expect(arrow.left - key.left, closeTo(HeaderBackPill.padding, 0.01));
+      expect(key.right - label.right, closeTo(HeaderBackPill.padding, 0.01));
       expect(arrow.center.dy, closeTo(key.center.dy, 0.5));
       expect(label.center.dy, closeTo(key.center.dy, 0.5));
-      expect(key.width, lessThanOrEqualTo(HeaderBackKey.maxWidth + 0.01));
+      expect(key.width, lessThanOrEqualTo(HeaderBackPill.maxWidth + 0.01));
       // 12 from the screen edge, like the drawer key it replaces.
       expect(key.left, closeTo(12, 0.01));
     });
