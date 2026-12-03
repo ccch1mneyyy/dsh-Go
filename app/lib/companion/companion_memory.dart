@@ -29,8 +29,6 @@ final companionMemoryOwnerProvider = FutureProvider.family<CompanionMemoryOwner,
   final root = Directory(rootPath);
   await root.create(recursive: true);
   final preferences = await SharedPreferences.getInstance();
-  // A pending save may have changed the prefs cache before its disk result.
-  await CompanionMemoryOwner._budgetWrites;
   if (!ref.mounted) throw const DshClosedException('Memory owner closed');
   final savedBudget = preferences.getString(_memoryBudgetKey);
   final requestBudget = savedBudget == null
@@ -50,8 +48,6 @@ final companionMemoryOwnerProvider = FutureProvider.family<CompanionMemoryOwner,
 });
 
 class CompanionMemoryOwner extends ChangeNotifier {
-  static Future<void> _budgetWrites = Future<void>.value();
-
   CompanionMemoryOwner(
     this.store,
     this.legacy, {
@@ -114,33 +110,28 @@ class CompanionMemoryOwner extends ChangeNotifier {
   /// After saving, applies to the next reservation without clearing usage.
   Future<void> setRequestBudget(CompanionMemoryBudget budget) async {
     budget.validate();
-    // All Owners share this preference key. A failed save must finish its
-    // cache restoration before a later successful choice can be written.
-    final saving = _budgetWrites.then((_) async {
-      final preferences = await SharedPreferences.getInstance();
-      final previous = preferences.getString(_memoryBudgetKey);
+    final preferences = await SharedPreferences.getInstance();
+    final previous = preferences.getString(_memoryBudgetKey);
+    try {
+      if (!await preferences.setString(_memoryBudgetKey, jsonEncode(budget.toJson()))) {
+        throw StateError('memory allowance not saved');
+      }
+    } on Object {
+      // The prefs cache takes the new value before the platform answers; a
+      // reopened owner must read the allowance actually kept.
       try {
-        if (!await preferences.setString(_memoryBudgetKey, jsonEncode(budget.toJson()))) {
-          throw StateError('memory allowance not saved');
+        if (previous == null) {
+          await preferences.remove(_memoryBudgetKey);
+        } else {
+          await preferences.setString(_memoryBudgetKey, previous);
         }
       } on Object {
-        try {
-          if (previous == null) {
-            await preferences.remove(_memoryBudgetKey);
-          } else {
-            await preferences.setString(_memoryBudgetKey, previous);
-          }
-        } on Object {
-          // Legacy set/remove restore the cache before the platform result.
-          // Keep the original save error if storage is still unavailable.
-        }
-        rethrow;
+        // Storage still unavailable: the original save error is the one to report.
       }
-      store.setRequestBudget(budget);
-      changed();
-    });
-    _budgetWrites = saving.then<void>((_) {}, onError: (Object _) {});
-    await saving;
+      rethrow;
+    }
+    store.setRequestBudget(budget);
+    changed();
   }
 
   /// Applies at once; throws when the choice could not be kept for the next

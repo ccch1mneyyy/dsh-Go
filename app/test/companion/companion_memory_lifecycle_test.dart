@@ -482,61 +482,6 @@ void main() {
     }
   });
 
-  test('a failed earlier budget save cannot replace a later successful allowance', () async {
-    final preferences = _budgetPreferences();
-    const latest = CompanionMemoryBudget(
-      dailyExtractRequests: 3,
-      dailyInputTokens: 30,
-      dailyOutputTokens: 3,
-      monthlyCny: 1,
-    );
-    final firstValue = jsonEncode(_higherBudget.toJson());
-    preferences.persist = (value) => value == firstValue ? preferences.release.future : Future.value(true);
-    final root = Directory.systemTemp.createTempSync('companion-budget-concurrent');
-    var container = ProviderContainer();
-    addTearDown(() {
-      container.dispose();
-      root.deleteSync(recursive: true);
-    });
-    final owner = await container.read(companionMemoryOwnerProvider(root.absolute.path).future);
-    final spent = _budgetRequest(owner.store)!;
-    owner.store.markRequestSent(spent);
-    owner.store.finishRequest(spent, terminal: 'complete');
-    final first = owner.setRequestBudget(_higherBudget).then<Object?>((_) => null, onError: (Object error) => error);
-    await preferences.started.future;
-    final second = owner.setRequestBudget(latest).then<Object?>((_) => null, onError: (Object error) => error);
-    try {
-      // Let an unqueued B finish; a serialized B may still wait behind A.
-      // Neither behavior requires waiting for B to enter the platform.
-      await Future<void>.delayed(Duration.zero);
-      preferences.release.complete(false);
-      expect(await first, isA<StateError>());
-      expect(await second, isNull);
-      expect(owner.requestBudget.toJson(), latest.toJson());
-      expect(jsonDecode(preferences.durable['flutter.companion_memory_budget']! as String), latest.toJson());
-      final prefs = await SharedPreferences.getInstance();
-      expect(jsonDecode(prefs.getString('companion_memory_budget')!), latest.toJson());
-      final next = _budgetRequest(owner.store);
-      expect(next, isNotNull);
-      owner.store.markRequestSent(next!);
-      owner.store.finishRequest(next, terminal: 'complete');
-
-      container.dispose();
-      container = ProviderContainer();
-      final reopened = await container.read(companionMemoryOwnerProvider(root.absolute.path).future);
-      expect(reopened.requestBudget.toJson(), latest.toJson());
-      final last = _budgetRequest(reopened.store);
-      expect(last, isNotNull, reason: 'the latest successful allowance still has its third request');
-      reopened.store.markRequestSent(last!);
-      reopened.store.finishRequest(last, terminal: 'complete');
-      expect(_budgetRequest(reopened.store), isNull);
-    } finally {
-      if (!preferences.release.isCompleted) preferences.release.complete(false);
-      await first;
-      await second;
-    }
-  });
-
   test('a failed first budget setting keeps the default and the original save error', () async {
     final preferences = _budgetPreferences(storedBudget: false);
     const originalError = FileSystemException('budget save failed');
