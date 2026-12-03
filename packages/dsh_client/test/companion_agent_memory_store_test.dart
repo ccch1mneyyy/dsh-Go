@@ -3162,7 +3162,7 @@ void main() {
             {'card': interview, 'source': old['id'], 'text': '面试安排在周四。'},
           ],
         }).code,
-        'older_than_current',
+        'source_not_in_turn',
       );
       expect(actualCard(violin), independent, reason: 'an earlier valid member cannot survive a rejected group');
       expect(actualCard(interview), corrected);
