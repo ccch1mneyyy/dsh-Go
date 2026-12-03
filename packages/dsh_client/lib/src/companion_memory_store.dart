@@ -86,6 +86,18 @@ class CompanionMemoryBudget {
 
   final int dailyExtractRequests, dailyInputTokens, dailyOutputTokens, monthlyCny;
 
+  /// Checks an allowance before it is persisted or applied to a Store.
+  void validate() {
+    if ([dailyExtractRequests, dailyInputTokens, dailyOutputTokens].any(
+          (value) => value < 0 || value > 9007199254740991,
+        ) ||
+        monthlyCny < 0 ||
+        monthlyCny > 90071992) {
+      // The monetary allowance must also fit exact integer 1e-8 CNY units.
+      throw ArgumentError.value(this, 'budget', 'Invalid companion memory allowance');
+    }
+  }
+
   factory CompanionMemoryBudget.fromJson(Map<String, Object?> json) {
     const defaults = CompanionMemoryBudget();
     return CompanionMemoryBudget(
@@ -423,14 +435,7 @@ class CompanionMemoryStore {
   /// A zero allowance permits no spend in that dimension. Existing
   /// receipts keep their original costs when the person's limit changes.
   void setRequestBudget(CompanionMemoryBudget budget) {
-    if ([budget.dailyExtractRequests, budget.dailyInputTokens, budget.dailyOutputTokens].any(
-          (value) => _usageCount(value) == null,
-        ) ||
-        budget.monthlyCny < 0 ||
-        budget.monthlyCny > 90071992) {
-      // The monetary allowance must also fit exact integer 1e-8 CNY units.
-      throw ArgumentError.value(budget, 'budget', 'Invalid companion memory allowance');
-    }
+    budget.validate();
     _requestBudget = budget;
   }
 
