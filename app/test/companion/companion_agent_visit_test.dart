@@ -1178,6 +1178,70 @@ void main() {
     () => SharedPreferences.setMockInitialValues({'companion_mode': 'light', 'companion_initiative_enabled': false}),
   );
 
+  for (final scenario in [
+    (custom: false, thought: '这个结尾又开始吊胃口了。'),
+    (custom: true, thought: '这个结尾又开始吊胃口了。'),
+    (custom: false, thought: ''),
+    (custom: true, thought: ''),
+  ]) {
+    final custom = scenario.custom, thought = scenario.thought;
+    test('screen aside uses her own passing thought without a service request: custom=$custom, draft=$thought', () async {
+      const spoken = '才看到关键处就没了，这集真会卡。';
+      final visit = await _Visit.open([_message(words: spoken), _message(words: '好，接着聊。')]);
+      const character = CompanionCharacter(name: '伙伴');
+      final moves = custom ? const CompanionMoves(motions: [
+        CompanionMove(kind: CompanionMoveKind.motion, raw: 'lean', label: '探头', ai: true),
+      ]) : const CompanionMoves();
+      visit.attachment.updateCharacter(character, moves, sourceKey: companionBundledCharacterKey);
+      await visit.container.read(companionPersonaProvider.notifier).ready;
+      if (custom) {
+        await visit.container.read(companionPersonaProvider.notifier).set(
+          const CompanionPersonaSettings(custom: '你喜欢慢慢看纪录片。', callMe: '阿岚'),
+        );
+      }
+      final ambient = _AmbientUi();
+      final resident = visit.agent.retainAlwaysOn(
+        root: Future.value(visit.root), character: character, moves: moves,
+        sourceKey: companionBundledCharacterKey, ui: ambient,
+        mapHandoff: CompanionMapHandoff(visit.container.read(companionMapsProvider)),
+      );
+      addTearDown(resident.close);
+      final context = <String, Object?>{
+        'type': 'screen_observation', 'observed_at_ms': _now, 'capture_method': 'tree',
+        'text': '第八集，未完待续。', 'quip': thought, 'emotion': 'neutral',
+      };
+      expect(await visit.agent.observeScreen(context: context, isCurrentObservation: () async => true), isTrue);
+      final request = visit.requests.single;
+      final system = request['system']! as String;
+      expect(system, isNot(contains('对方想让你看手机、看相册或办事，请对方直接跟你说一声')));
+      expect(system, isNot(contains('先办本轮明确请求')));
+      expect(system, contains('表情和动作'));
+      expect(system, contains('companion_memory'));
+      expect(system.split('\n').map((line) => line.trim()), isNot(contains('null')));
+      if (custom) {
+        expect(system, contains('你喜欢慢慢看纪录片。'));
+        expect(system, contains('称呼对方为「阿岚」'));
+        expect(system, contains('[动作:探头]'));
+      }
+      final messages = (request['messages']! as List).cast<Map>();
+      final last = (messages.last['content']! as List).cast<Map>();
+      expect(last.where((block) => block['type'] == 'text').map((block) => block['text']), contains(
+        thought.isEmpty
+            ? '（你瞄了一眼对方的屏幕，画面在 companion_context 里；像朋友那样随口说一两句。）'
+            : '（你瞄了一眼对方的屏幕，画面在 companion_context 里；你刚冒出的念头是「$thought」，可用可改。像朋友那样随口说一两句。）',
+      ));
+      expect(request.containsKey('tools'), isFalse);
+      expect(_context(request)['screenObservation'], context);
+      expect(ambient.presented.single.text, spoken);
+      expect(visit.memory.store.messages().single['text'], spoken,
+          reason: 'the synthetic aside direction is not saved as a real user message');
+      await visit.attachment.submit('你说的那个结尾，我们接着聊。');
+      expect(visit.attachment.error, isNull);
+      expect(visit.requests.last['system'], contains('先办本轮明确请求'),
+          reason: 'an actual user turn keeps its ordinary request guidance');
+    });
+  }
+
   test('a light request keeps real conversation and eight screen lines after a screen backlog', () async {
     const earlier = '我刚选了青色封面，下一步请沿用它。';
     const reply = '好，我会沿用青色封面。';
