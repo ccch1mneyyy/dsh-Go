@@ -202,8 +202,12 @@ class CompanionScreenObserver {
         : 'unchecked';
     _pace.frequency = next['frequency'] as String? ?? 'normal';
     state.value = Map<String, Object?>.unmodifiable(next);
+    _scheduleMuteEnd();
+  }
+
+  void _scheduleMuteEnd() {
     _muteEnd?.cancel();
-    final quietMs = (next['muted_until_ms'] as num? ?? 0) - DateTime.now().millisecondsSinceEpoch;
+    final quietMs = (state.value['muted_until_ms'] as num? ?? 0) - DateTime.now().millisecondsSinceEpoch;
     if (quietMs > 0) {
       _muteEnd = Timer(Duration(milliseconds: quietMs.ceil()), () {
         if (!_disposed) state.value = Map<String, Object?>.unmodifiable({...state.value});
@@ -284,6 +288,8 @@ class CompanionScreenObserver {
         if (op == 'pause') 'enabled': false,
         if (op == 'mute') 'muted_until_ms': DateTime.now().millisecondsSinceEpoch + 3600000,
       });
+      // The local quiet also ends on time when the native call never answers.
+      _scheduleMuteEnd();
       unawaited(
         _channel
             .invokeMethod<Object?>('companionScreenState', {'op': op})
