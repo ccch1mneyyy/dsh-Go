@@ -1702,7 +1702,7 @@ class CompanionMemoryStore {
     return clause != original &&
         clause.isNotEmpty &&
         // A period before a digit is a decimal point (1.5), not a clause boundary.
-        text.split(RegExp(r'(?:[，,。;；\r\n]|\.(?!\d))+')).any((part) => normalizeMemoryText(part) == clause);
+        text.split(RegExp(r'(?:[，,。;；!！?？\r\n]|\.(?!\d))+')).any((part) => normalizeMemoryText(part) == clause);
   }
 
   Set<String> _removeFactRelations(
