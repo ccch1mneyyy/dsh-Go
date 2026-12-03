@@ -59,7 +59,12 @@ class CompanionScreenBridge(context: Context, private val control: PhoneControl,
         if (closed) return mapOf("enabled" to false, "status" to "detached")
         when (args?.get("op") ?: "get") {
             "get" -> {}
-            "resident" -> shared.resident(owner, args?.get("active") == true)
+            "resident" -> {
+                shared.resident(owner, args?.get("active") == true)
+                // Turned on together with 她一直在: the recording consent waited for her to be around.
+                if (shared.takeCaptureWanted() && shared.active(owner, shared.generation) &&
+                    !PhoneA11yService.isConnected()) shared.requestCapture()
+            }
             "configure" -> {
                 val was = shared.enabled
                 if (!shared.configure(args!!)) return snapshot() + mapOf("error" to "invalid_or_unsaved_settings")
@@ -145,7 +150,7 @@ class CompanionScreenBridge(context: Context, private val control: PhoneControl,
     }
 
     private fun requestProjection() {
-        if (shared.active(owner, shared.generation)) shared.requestCapture()
+        if (shared.active(owner, shared.generation)) shared.requestCapture() else shared.wantCapture()
     }
 
     private fun snapshot(): Map<String, Any?> = shared.snapshot() + mapOf(
@@ -180,7 +185,8 @@ class CompanionScreenBridge(context: Context, private val control: PhoneControl,
             val shared = settings(context)
             if (!shared.configure(mapOf("enabled" to true))) return
             shared.unmute()
-            if (!PhoneA11yService.isConnected() && shared.active(shared.generation)) shared.requestCapture()
+            if (PhoneA11yService.isConnected()) return
+            if (shared.active(shared.generation)) shared.requestCapture() else shared.wantCapture()
         }
         internal fun generation(context: Context): Long = settings(context).captureGeneration
         internal fun captureAllowed(context: Context, generation: Long): Boolean = settings(context).captureActive(generation)
@@ -240,6 +246,13 @@ private class ScreenSettings(private val app: Context) {
 
     /** Each explicit enable/retry asks the system for a new session. No cached consent Intent or
      * automatic restart is reused. */
+    /** Watching was turned on before she was around: ask for the recording once she is. */
+    @Volatile private var captureWanted = false
+
+    fun wantCapture() { captureWanted = enabled }
+
+    fun takeCaptureWanted(): Boolean = captureWanted.also { captureWanted = false }
+
     fun requestCapture() {
         CompanionScreenProjectionService.stop(app)
         beginCapture()

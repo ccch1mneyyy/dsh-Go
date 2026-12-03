@@ -394,8 +394,11 @@ internal object PetOverlay {
 
     private val companionExpiry = Runnable {
         val view = bubbleView
-        if (view != null && bubbleId == companionBubble?.id && animationsOn()) {
+        val bubble = companionBubble
+        if (view != null && bubble != null && bubbleId == bubble.id && animationsOn()) {
             companionFading = true
+            // Still hers while it fades: an evaluation meanwhile neither drops nor dims it.
+            companionBubble = bubble.copy(untilMs = now() + BUBBLE_FADE_MS + 1_000L)
             view.animate().cancel()
             view.animate().alpha(0f).setDuration(BUBBLE_FADE_MS).setInterpolator(easing).start()
             main.postDelayed(companionGone, BUBBLE_FADE_MS)

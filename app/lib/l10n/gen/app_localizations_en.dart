@@ -7880,7 +7880,7 @@ class L10nEn extends L10n {
   String get companionScreenStatusBlind => 'Can’t see the screen — tap to allow';
 
   @override
-  String get companionScreenStatusAway => 'Turn on “Always here” first';
+  String get companionScreenStatusAway => 'Turn on “Stay with me” first';
 
   @override
   String get companionScreenVision => 'Look at pictures too';

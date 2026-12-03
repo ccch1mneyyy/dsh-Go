@@ -2287,7 +2287,7 @@
   "companionScreenStatusOff": "Off",
   "companionScreenStatusWatching": "Watching · {frequency}",
   "companionScreenStatusBlind": "Can’t see the screen — tap to allow",
-  "companionScreenStatusAway": "Turn on “Always here” first",
+  "companionScreenStatusAway": "Turn on “Stay with me” first",
   "companionScreenVision": "Look at pictures too",
   "companionScreenVisionHint": "Sends the picture, not just the text, to a model that can see images. Checked for private content on the phone first; never saved.",
   "companionScreenVisionTextOnly": "Text-only with this capture mode; images need accessibility capture plus on-device OCR.",
