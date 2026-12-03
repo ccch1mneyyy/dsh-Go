@@ -5,6 +5,8 @@
 //
 //   flutter test --update-goldens test/agents/lineage_test.dart
 
+import 'dart:async';
+
 import 'package:dsh_app/state/agents_state.dart';
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
@@ -218,6 +220,34 @@ void main() {
       await pumpFrames(tester, 8);
       expect(find.byType(ChatScreen), findsNothing);
       expect(find.text('room'), findsOneWidget);
+    });
+
+    testWidgets('a draft typed in the same chat on top is there when the one below comes back', (tester) async {
+      usePhoneView(tester);
+      await tester.pumpWidget(
+        testApp(
+          const ChatScreen(),
+          overrides: [..._harness(parentId).overrides, hostSessionsProvider.overrideWithValue(const {})],
+        ),
+      );
+      await pumpFrames(tester, 6);
+      final below = tester.element(find.byType(ChatScreen));
+      unawaited(
+        Navigator.of(below).push(
+          MaterialPageRoute<void>(
+            builder: (context) => ChatScreen(back: (label: '伙伴小屋', onTap: Navigator.of(context).maybePop)),
+          ),
+        ),
+      );
+      await pumpFrames(tester, 8);
+      // The chat on top only goes back; it starts no new chat of its own.
+      expect(find.byKey(const ValueKey('chat-new-chat')), findsNothing);
+      await tester.enterText(find.byType(TextField).last, '回来还在');
+      await pumpFrames(tester, 2);
+      await tester.tap(find.byType(HeaderBackPill));
+      await pumpFrames(tester, 8);
+      expect(find.byType(ChatScreen), findsOneWidget);
+      expect(find.text('回来还在'), findsOneWidget);
     });
 
     testWidgets('nothing changes without subagents', (tester) async {

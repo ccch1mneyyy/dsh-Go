@@ -195,6 +195,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     if (current == _routeCurrent) return;
     _routeCurrent = current;
     if (current) {
+      // A chat opened over this one (伙伴小屋's) may have changed the same draft.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_routeCurrent) return;
+        final stored = ref.read(draftStoreProvider).drafts[_draftKey];
+        if ((stored?.text ?? '') != _input.text || (stored?.attachments.length ?? 0) != _drafts.length) {
+          _showDraft(stored);
+        }
+      });
       _scheduleInteraction();
     } else {
       _endInteraction?.call();
@@ -2093,7 +2101,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                         detail: headerDetails.isEmpty ? null : headerDetails.join(' · '),
                         onOpenDrawer: widget.onOpenDrawer,
                         back: widget.back,
-                        onNewChat: sessionId == null || isChild
+                        onNewChat: sessionId == null || isChild || widget.back != null
                             ? null
                             : () {
                                 Feel.tick();

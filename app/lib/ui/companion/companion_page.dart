@@ -2925,10 +2925,13 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   }
 
   /// The chat opens over the room and 「‹ 伙伴小屋」 comes back to her as she
-  /// was; the conversation the app had open before is open again after.
+  /// was. The app's own selection (and a new chat's folder) is put back after,
+  /// whatever was opened from there, unless the host changed meanwhile.
   Future<void> _openChat(String id) async {
     final sessions = ref.read(currentSessionProvider.notifier);
+    final host = ref.read(activeHostProvider);
     final previous = ref.read(currentSessionProvider);
+    final folder = ref.read(pendingSessionFolderProvider);
     sessions.select(id);
     final navigator = Navigator.of(context);
     await navigator.push(
@@ -2936,8 +2939,9 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
         builder: (context) => ChatScreen(back: (label: context.l10n.companionTitle, onTap: navigator.maybePop)),
       ),
     );
-    if (!mounted || ref.read(currentSessionProvider) != id) return;
+    if (!mounted || ref.read(activeHostProvider) != host) return;
     sessions.select(previous);
+    ref.read(pendingSessionFolderProvider.notifier).select(folder);
   }
 
   // ── Setup ────────────────────────────────────────────────────────────────
@@ -3145,11 +3149,16 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     if (_light) return _chooseLightModel();
     final id = _sessionId;
     if (id == null) return;
+    final scope = ref.read(modelSelectionScopeProvider);
     unawaited(
       showModelSheet(
         context,
         current: ref.read(chatProvider(id)).model,
-        onSelected: (selection) => unawaited(ref.read(chatProvider(id).notifier).setModel(selection)),
+        onSelected: (selection) {
+          // Picked on the host the sheet opened for, or not at all.
+          if (!mounted || !identical(scope, ref.read(modelSelectionScopeProvider))) return;
+          unawaited(ref.read(chatProvider(id).notifier).setModel(selection));
+        },
       ),
     );
   }
