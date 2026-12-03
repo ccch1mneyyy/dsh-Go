@@ -938,6 +938,155 @@ void main() {
     expect(store.messages(forModel: true), isEmpty);
   });
 
+  for (final direct in [false, true]) {
+    for (final reverse in [false, true]) {
+      test('grouped revisions preserve old inherited sources (direct: $direct, reverse: $reverse)', () {
+        final role = character('local:grouped-provenance');
+        final original = sayAs('ancestor-original', '我住杭州。', role);
+        final creating = begin(original);
+        final parent = call(creating, 'remember-ancestor', 'remember', {'text': '我住杭州'});
+        expect(parent.applied, isTrue, reason: parent.code);
+        final middle = call(creating, 'remember-middle', 'remember', {
+          'collection': 'our_story', 'kind': 'episode', 'text': '我们聊过落脚的城市',
+          'sources': <String>[], 'references': [parent.targetId],
+        });
+        expect(middle.applied, isTrue, reason: middle.code);
+        MemoryRow? directSource;
+        var childTurn = creating;
+        if (direct) {
+          store.closeAgentTurn(creating);
+          now += 60000;
+          directSource = sayAs('child-original', '我每晚练小提琴。', role);
+          childTurn = begin(directSource, [actualCard(middle.targetId!)]);
+        }
+        final own = directSource;
+        final child = call(childTurn, 'remember-child', 'remember', {
+          'collection': 'our_story', 'kind': 'episode',
+          'text': direct ? '我们聊过城市生活和每晚练琴的安排' : '我们顺着城市话题聊过日常安排',
+          'sources': [if (own != null) own['id']], 'references': [middle.targetId],
+        });
+        expect(child.applied, isTrue, reason: child.code);
+        store.closeAgentTurn(childTurn);
+        final parentBefore = actualCard(parent.targetId!);
+        final middleBefore = actualCard(middle.targetId!);
+        final childBefore = actualCard(child.targetId!);
+        expect(parentBefore['character_id'], isNull);
+        expect(middleBefore['character_id'], role);
+        expect(childBefore['character_id'], role);
+        expect((parentBefore['evidence'] as List).cast<MemoryRow>().single['message_id'], original['id']);
+        expect(middleBefore['evidence'], isEmpty);
+        expect((childBefore['evidence'] as List).cast<MemoryRow>().map((row) => row['message_id']), [
+          if (own != null) own['id'],
+        ]);
+        expect(database.select('SELECT parent_card_id FROM memory_card_references WHERE card_id=?', [middle.targetId])
+            .map((row) => row['parent_card_id']), [parent.targetId]);
+        expect(database.select('SELECT parent_card_id FROM memory_card_references WHERE card_id=?', [child.targetId])
+            .map((row) => row['parent_card_id']), [middle.targetId]);
+        for (final card in [middleBefore, childBefore]) {
+          expect(database.select('SELECT message_id FROM memory_card_cleanup_sources WHERE card_id=?', [card['id']])
+              .map((row) => row['message_id']), unorderedEquals([
+            original['id'], if (card['id'] == child.targetId && own != null) own['id'],
+          ]));
+        }
+        now += 60000;
+        final waiting = sayAs('waiting-original', '我开始学长笛。', role);
+        final fresh = sayAs('replacement-original', '我们改聊音乐，练琴前先把乐谱摆好。', role);
+        expect(fresh['first_seq'], greaterThan(childBefore['current_basis_seq']! as int));
+        final revising = begin(fresh, [middleBefore, childBefore]);
+        final changes = <MemoryRow>[
+          {
+            'card': middle.targetId, 'text': '我们聊过新的音乐安排',
+            'source': fresh['id'], 'references': <String>[],
+          },
+          {
+            'card': child.targetId, 'text': '我们约好练琴前先备好乐谱',
+            'sources': <String>[], 'references': [middle.targetId],
+          },
+        ];
+        // Both input orders write the new parent first. The child's old
+        // inherited origin must still be classified using the pre-write chain.
+        final revised = call(revising, 'revise-chain', 'revise', {
+          'changes': reverse ? changes.reversed.toList() : changes,
+        });
+        expect(revised.applied, isTrue, reason: revised.code);
+        expect(revised.changedCardIds, unorderedEquals([middle.targetId, child.targetId]));
+        expect(store.isAgentTurnCurrent(revising), isTrue);
+        expect(actualCard(parent.targetId!), parentBefore);
+        final middleAfter = actualCard(middle.targetId!);
+        final childAfter = actualCard(child.targetId!);
+        expect(middleAfter['text'], '我们聊过新的音乐安排');
+        expect(childAfter['text'], '我们约好练琴前先备好乐谱');
+        expect(middleAfter['row_rev'], (middleBefore['row_rev']! as int) + 1);
+        expect(childAfter['row_rev'], (childBefore['row_rev']! as int) + 1);
+        for (final card in [middleAfter, childAfter]) {
+          expect(card['current_basis_seq'], fresh['first_seq']);
+          expect(card['source_at_ms'], fresh['said_at_utc']);
+          expect(database.select('SELECT message_id FROM memory_card_cleanup_sources WHERE card_id=?', [card['id']])
+              .map((row) => row['message_id']), [fresh['id']]);
+        }
+        expect((middleAfter['evidence'] as List).cast<MemoryRow>().single['message_id'], fresh['id']);
+        expect(childAfter['evidence'], isEmpty);
+        expect(database.select('SELECT parent_card_id FROM memory_card_references WHERE card_id=?', [middle.targetId]),
+            isEmpty);
+        expect(database.select('SELECT parent_card_id,parent_row_rev FROM memory_card_references WHERE card_id=?', [
+          child.targetId,
+        ]), [
+          {'parent_card_id': middle.targetId, 'parent_row_rev': middleAfter['row_rev']},
+        ]);
+        expect(store.memoryRetrievalCandidates(characterId: role).map((row) => row['id']),
+            containsAll([parent.targetId, middle.targetId, child.targetId]));
+        for (final source in [original, waiting, fresh]) {
+          final row = store.messages().singleWhere((row) => row['id'] == source['id']);
+          expect(row['text'], source['text']);
+          expect(row['source_rev'], 1);
+          expect(row['extraction_state'], 'pending', reason: '${source['id']} was not replaced by the group');
+          expect(row['extraction_reason'], isNull);
+        }
+        if (own != null) {
+          expect(store.messages().singleWhere((row) => row['id'] == own['id']), allOf(
+            containsPair('text', own['text']), containsPair('source_rev', 1),
+            containsPair('extraction_state', 'skipped'), containsPair('extraction_reason', 'history_cutoff'),
+          ));
+        }
+        store.closeAgentTurn(revising);
+        reopen();
+        expect(actualCard(parent.targetId!), parentBefore);
+        expect(actualCard(middle.targetId!), middleAfter);
+        expect(actualCard(child.targetId!), childAfter);
+        final claim = store.nextAgentMaintenance(
+          kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+        );
+        expect(claim, isNotNull);
+        expect(claim!['source_revisions'], {original['id']: 1, waiting['id']: 1, fresh['id']: 1});
+        final extracting = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String, characterId: role);
+        expect((extracting['sources'] as List<MemoryRow>).map((row) => row['id']), [
+          original['id'], waiting['id'], fresh['id'],
+        ]);
+        grantMaintenance(extracting);
+        final turn = extracting['id']! as String;
+        final retained = call(turn, 'retain-ancestor', 'remember', {
+          'card': parent.targetId, 'text': parentBefore['text'], 'source': original['id'],
+        });
+        expect(retained.applied, isTrue, reason: retained.code);
+        final remembered = call(turn, 'remember-waiting', 'remember', {'text': waiting['text'], 'source': waiting['id']});
+        expect(remembered.applied, isTrue, reason: remembered.code);
+        store.finishAgentMaintenance(turnId: turn, complete: true);
+        expect(store.cards().map((row) => row['id']), unorderedEquals([
+          parent.targetId, middle.targetId, child.targetId, remembered.targetId,
+        ]));
+        expect(actualCard(middle.targetId!), middleAfter);
+        expect(actualCard(child.targetId!), childAfter);
+        for (final source in [original, waiting, fresh]) {
+          expect(store.messages().singleWhere((row) => row['id'] == source['id'])['extraction_state'], 'done');
+        }
+        if (own != null) {
+          expect(store.messages().singleWhere((row) => row['id'] == own['id'])['extraction_reason'], 'history_cutoff');
+        }
+        expect(store.nextBatch(forceTail: true, estimateTokens: (text) => text.length), isNull);
+      });
+    }
+  }
+
   for (final containsRoot in [false, true]) {
     test('grouped deletion checks a referenced composite direct source (contains root: $containsRoot)', () {
       final original = say('root-original', '我住杭州。');

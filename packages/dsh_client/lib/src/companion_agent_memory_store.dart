@@ -291,6 +291,7 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
       } on _AgentMemoryRejected {
         return CompanionRawEraseResult(id: id, state: 'invalidated');
       }
+      final sourceRetirements = _agentSourceRetirements(writes);
       // The first forget has already written ordinary clauses. Only frozen
       // raw-dependent changes run now, using actual post-forget revisions.
       for (final entry in plan.raw.refreshValues.entries) {
@@ -303,7 +304,7 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
         );
         _applySourceRefresh(entry.key, entry.value);
       }
-      _agentApplyEntries(writes);
+      _agentApplyEntries(writes, sourceRetirements: sourceRetirements);
       for (final write in writes) {
         _closeAgentFollowups(write.id, 'revised');
       }
@@ -1011,7 +1012,7 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
     final write = _agentPrepareEntry(turn, id, null, {...input, 'collection': collection}, const {}, const {});
     _agentBudget(turn, {id}, creating: {id});
     _agentValidateReferencePlan({id: write.references}, const {});
-    _agentApplyEntries([write]);
+    _agentApplyEntries([write], sourceRetirements: const {});
     _bumpMemory();
     _bumpControl();
     return (changed: {id}, target: id);
@@ -1035,6 +1036,7 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
         : null;
     final ordinary = _agentPlanControlGroup(turn, input, forgetting: forgetting, deleteChat: false);
     final pending = raw == null || raw.rawMessages.isEmpty ? null : _RawErasePlan(raw, ordinary);
+    final sourceRetirements = _agentSourceRetirements(ordinary.writes);
     if (ordinary.deleted.isNotEmpty) {
       final roots = _agentForgottenRoots(turn, ordinary);
       final current = _memoryDomainCards(turn['character_id'] as String?)
@@ -1053,7 +1055,7 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
       ordinary.deleted,
       retainTopics: ordinary.writes.map((write) => write.controlledTopic).whereType<String>().toSet(),
     );
-    _agentApplyEntries(ordinary.writes);
+    _agentApplyEntries(ordinary.writes, sourceRetirements: sourceRetirements);
     for (final write in ordinary.writes) {
       _closeAgentFollowups(write.id, 'revised');
     }
@@ -1614,7 +1616,14 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
     }
   }
 
-  void _agentApplyEntries(List<_AgentEntryWrite> writes) {
+  // Read all old source ownership before a sibling write, parent deletion or
+  // source refresh changes the reference chain used to classify an original.
+  Map<String, Set<String>> _agentSourceRetirements(Iterable<_AgentEntryWrite> writes) => {
+    for (final write in writes)
+      if (write.previous != null) write.id: _removedFactSources({write.id}, {write.id}),
+  };
+
+  void _agentApplyEntries(List<_AgentEntryWrite> writes, {required Map<String, Set<String>> sourceRetirements}) {
     final remaining = {for (final write in writes) write.id: write};
     final at = _checkedNow();
     while (remaining.isNotEmpty) {
@@ -1664,9 +1673,9 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
             ))
               origin['message_id'] as String,
         };
-        // Referenced writes have already applied their planned relations in
-        // this transaction. Keep those sources, but retire the links we replace.
-        _skipRemovedFactSources({ready.id}, {ready.id}, retainedSources: retainedSources);
+        // Keep the actual new parents' sources, while classifying replaced
+        // originals from the whole group's pre-write reference chain.
+        _skipFactSources(sourceRetirements[ready.id]!.difference(retainedSources));
         _db.execute(
           '''
           UPDATE memory_cards SET row_rev=row_rev+1,topic_id=?,kind=?,text=?,keywords=?,scope='real',eligible=1,status='current',
@@ -1844,6 +1853,7 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
         if (proofKeys.add(_mergeProofKey(group))) proofs.add(group);
       }
     }
+    final sourceRetirements = _agentSourceRetirements(writes.values);
     final at = _checkedNow();
     void mergeBody() {
       // The original AND groups remain AND groups; distinct support groups
@@ -1934,7 +1944,7 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
       if (id == targetId) {
         mergeBody();
       } else {
-        _agentApplyEntries([writes[id]!]);
+        _agentApplyEntries([writes[id]!], sourceRetirements: sourceRetirements);
         _closeAgentFollowups(id, 'revised');
       }
       pending.remove(id);
