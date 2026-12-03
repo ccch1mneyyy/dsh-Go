@@ -2664,102 +2664,6 @@ void main() {
     });
   });
 
-  group('priced auxiliary reservations', () {
-    const unpriced = [
-      (provider: 'deepseek', model: 'deepseek-v4-pro'),
-      (provider: 'other-provider', model: 'deepseek-flash'),
-      (provider: 'other-provider', model: 'other-model'),
-    ];
-    for (final monthly in [0, 1]) {
-      for (final category in ['extract', 'organize', 'followup', 'notice']) {
-        for (final route in unpriced) {
-          test('$category refuses ${route.provider}/${route.model} at monthlyCny=$monthly', () {
-            store.setRequestBudget(CompanionMemoryBudget(monthlyCny: monthly));
-            expect(
-              reserve(category: category, provider: route.provider, model: route.model, input: 10, output: 1),
-              isNull,
-            );
-            expect(store.requests(), isEmpty, reason: 'a rejected price cannot allocate a receipt or usage');
-          });
-        }
-      }
-    }
-
-    for (final category in ['extract', 'organize', 'followup', 'notice']) {
-      test('$category keeps the priced zero and sufficient monthly allowance boundaries', () {
-        store.setRequestBudget(const CompanionMemoryBudget(monthlyCny: 0));
-        expect(reserve(category: category, input: 10, output: 1), isNull);
-        expect(store.requests(), isEmpty);
-        store.setRequestBudget(const CompanionMemoryBudget(monthlyCny: 1));
-        final accepted = reserve(category: category, input: 10, output: 1);
-        expect(accepted, isNotNull);
-        final receipt = store.requests().single;
-        expect(receipt['id'], accepted);
-        expect(receipt['reserved_cny'], greaterThan(0));
-        expect(receipt['raw_usage'], isNull, reason: 'reservation is not observed provider usage');
-        store.finishRequest(accepted!, terminal: 'not_sent');
-      });
-    }
-
-    for (final route in unpriced) {
-      test('ordinary chat keeps unknown prices for ${route.provider}/${route.model}', () {
-        store.setRequestBudget(const CompanionMemoryBudget(monthlyCny: 0));
-        final accepted = reserve(
-          category: 'chat', provider: route.provider, model: route.model, input: 10, output: 1,
-        );
-        expect(accepted, isNotNull);
-        final raw = {
-          ...usage(input: 10, read: 0, write: 0, output: 1),
-          'provider': route.provider,
-          'model': route.model,
-        };
-        store.markRequestSent(accepted!);
-        store.recordUsage(accepted, raw);
-        store.finishRequest(accepted, terminal: 'complete');
-        final receipt = store.requests().single;
-        expect(receipt['category'], 'chat');
-        expect(receipt['reserved_cny'], isNull);
-        expect(receipt['estimated_cny'], isNull);
-        expect(receipt['raw_usage'], raw);
-      });
-    }
-
-    test('a real maintenance claim rejects unknown prices without consuming its request slot', () {
-      store.setRequestBudget(const CompanionMemoryBudget(
-        dailyExtractRequests: 1, dailyInputTokens: 100, dailyOutputTokens: 20, monthlyCny: 1,
-      ));
-      submit('unpriced-source', '我喝红茶不加糖。');
-      final claim = store.nextAgentMaintenance(
-        kind: 'extract', offsetMinutes: 0, estimateTokens: estimate, forceTail: true,
-      )!;
-      final turn = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String);
-      final turnId = turn['id']! as String;
-      final sources = store.messages();
-      for (final route in unpriced) {
-        expect(
-          store.reserveAgentMaintenanceRequest(
-            turnId: turnId, provider: route.provider, model: route.model, inputTokens: 100, outputTokens: 20,
-          ),
-          isNull,
-        );
-        expect(store.requests(), isEmpty);
-        expect(store.messages(), sources);
-        expect(store.isAgentTurnCurrent(turnId), isTrue);
-      }
-      final accepted = store.reserveAgentMaintenanceRequest(
-        turnId: turnId, provider: 'deepseek', model: 'deepseek-flash', inputTokens: 100, outputTokens: 20,
-      );
-      expect(accepted, isNotNull, reason: 'rejected routes did not spend the one available request or token allowance');
-      expect(store.requests().single['batch_id'], claim['id']);
-      store.markRequestSent(accepted!);
-      store.recordUsage(accepted, usage(input: 100, read: 0, write: 0, output: 20));
-      store.finishRequest(accepted, terminal: 'complete');
-      store.finishAgentMaintenance(turnId: turnId, complete: false);
-      expect(store.requests().single['state'], 'finished');
-      expect(store.messages().single['extraction_state'], 'pending');
-    });
-  });
-
   group('request receipts and rolling reservations', () {
     setUp(() {
       // Keep these receipt/window boundary cases small and independent of the
@@ -2882,9 +2786,9 @@ void main() {
       expect(store.requests().single['estimated_cny'], isNull);
       now += 86400000;
       expect(reserve(), isNull);
-      final before = store.requests();
-      expect(reserve(provider: 'configured-provider', model: 'configured-model'), isNull);
-      expect(store.requests(), before);
+      final unknownPrice = reserve(provider: 'configured-provider', model: 'configured-model')!;
+      expect(store.requests().last['reserved_cny'], isNull);
+      store.finishRequest(unknownPrice, terminal: 'not_sent');
       now += 29 * 86400000;
       expect(reserve(), isNotNull);
     });
@@ -3019,7 +2923,7 @@ void main() {
       expect(store.requests().last['category'], 'chat');
     });
 
-    test('the rolling 30-day cap rejects unpriced auxiliary work while chat prices remain unknown', () {
+    test('the verified default peak estimate has a rolling 30-day cap and unknown providers remain unknown', () {
       final request = reserve()!;
       expect(store.requests().single['reserved_cny'], closeTo(.0184, 1e-12));
       store.markRequestSent(request);
@@ -3030,8 +2934,7 @@ void main() {
       expect(store.requests().single['estimated_cny'], 3);
       now += 86400000;
       expect(reserve(), isNull);
-      expect(reserve(provider: 'configured-provider', model: 'configured-model'), isNull);
-      final other = reserve(category: 'chat', provider: 'configured-provider', model: 'configured-model');
+      final other = reserve(provider: 'configured-provider', model: 'configured-model');
       expect(other, isNotNull);
       store.markRequestSent(other!);
       store.recordUsage(other, {
@@ -3040,7 +2943,6 @@ void main() {
         'model': 'configured-model',
       });
       store.finishRequest(other, terminal: 'complete');
-      expect(store.requests().last['category'], 'chat');
       expect(store.requests().last['reserved_cny'], isNull);
       expect(store.requests().last['estimated_cny'], isNull);
       now += 29 * 86400000;

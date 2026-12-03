@@ -559,8 +559,8 @@ void main() {
     expect(
       owner.store.reserveRequest(
         category: 'extract',
-        provider: 'deepseek',
-        model: 'deepseek-flash',
+        provider: 'configured',
+        model: 'configured',
         inputTokens: 12346,
         outputTokens: 0,
       ),
@@ -574,8 +574,8 @@ void main() {
       expect(
         reopened.store.reserveRequest(
           category: 'extract',
-          provider: 'deepseek',
-          model: 'deepseek-flash',
+          provider: 'configured',
+          model: 'configured',
           inputTokens: 12345,
           outputTokens: 1234,
         ),
