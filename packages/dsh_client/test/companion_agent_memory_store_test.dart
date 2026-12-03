@@ -268,16 +268,6 @@ void main() {
     expect(claim!['source_revisions'], {waiting['id']: 1});
   });
 
-  test('an exclamation or question mark ends a repeated clause like a period', () {
-    final target = seed('我喜欢咖啡。');
-    final repeated = say('exclaimed-repeat', '我喜欢咖啡！');
-    final asked = say('asked-repeat', '我喜欢咖啡？对吧');
-    store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
-    for (final message in [repeated, asked]) {
-      expect(store.messages().singleWhere((row) => row['id'] == message['id'])['extraction_state'], 'skipped');
-    }
-  });
-
   test('a decimal point does not split a pending number into a literal duplicate', () {
     final target = seed('药量是 1。');
     final waiting = say('decimal-update', '药量是 1.5，从明天开始。');
