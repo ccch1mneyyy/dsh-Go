@@ -1238,6 +1238,8 @@ class _CompanionAgentVisit {
                 debugPrint('Companion screen line $id deferred: session changed');
                 return;
               }
+              // Maintenance can forget this history while the visit stays current.
+              if ((saved['first_seq'] as int) <= (owner.store.archive['history_after_seq'] as int)) return;
               await client.appendCompanionScreenLine(
                 sessionId: hostSession,
                 id: id,

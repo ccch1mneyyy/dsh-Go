@@ -8441,6 +8441,58 @@ void main() {
     }, _Loopback()),
   );
 
+  for (final forget in [true, false]) {
+    test('a queued screen delivery honors the current history cutoff (forget: $forget)',
+        () => HttpOverrides.runWithHttpOverrides(() async {
+      const card = '65878ac3-81ce-4964-b5fe-75cf9e21e2a7';
+      const saw = '企鹅的黄色雨衣';
+      final firstReceipt = Completer<int>();
+      final fixture = await _ScreenSendVisit.open((text) => text == '开场了。' ? firstReceipt.future : Future.value(200));
+      final visit = fixture.visit;
+      final store = visit.memory.store;
+      try {
+        store.saveManual(const CompanionMemory(id: card, text: saw, keywords: [saw]),
+            expectedRowRev: null, currentValueChange: true, realityKnown: true);
+        visit.memory.changed();
+        expect(await fixture.say('开场了。'), isTrue);
+        await _until(() => fixture.writes.length == 1);
+        if (forget) {
+          visit.replies.addAll([
+            _message(calls: [('find-coat', 'recall', {'query': saw})]),
+            _message(calls: [('forget-coat', 'forget', {'card': card})]),
+            _message(words: '整理完成。'),
+          ]);
+          // Six pending user originals plus the two screen lines trigger the
+          // ordinary eight-source extraction while the first receipt is held.
+          for (var i = 0; i < 6; i++) {
+            store.submitMessage(id: 'user:old-screen-session:queue-$i', sessionId: store.lightSessionId,
+                text: '第 $i 次开场。', saidAtUtc: _now, offsetMinutes: 480, characterId: visit.attachment.characterId);
+          }
+        }
+        expect(await visit.agent.presentScreenQuip(text: '它穿着雨衣。', emotion: 'neutral', observedAtMs: _now + 1,
+            source: const ModelSelection(provider: 'screen-provider', model: 'screen-model'), saw: saw), isTrue);
+        final second = store.messages().singleWhere((row) => row['text'] == '它穿着雨衣。');
+        expect(second['screen_saw'], saw);
+        if (forget) {
+          await _until(() => store.cards().every((row) => row['id'] != card));
+          expect(store.archive['history_after_seq'] as int, greaterThanOrEqualTo(second['first_seq'] as int));
+        } else {
+          store.setPinned(id: card, expectedRowRev: store.cards().single['row_rev'] as int, pinned: true);
+          visit.memory.changed();
+          expect(store.archive['history_after_seq'] as int, lessThan(second['first_seq'] as int));
+        }
+        expect(await fixture.say('下一幕换到了码头。'), isTrue);
+        firstReceipt.complete(200);
+        await _until(() => fixture.writes.any((row) => row['text'] == '下一幕换到了码头。'));
+        expect(fixture.writes.map((row) => row['text']), ['开场了。', if (!forget) '它穿着雨衣。', '下一幕换到了码头。']);
+        expect(fixture.writes.any((row) => row['saw'] == saw), !forget);
+      } finally {
+        if (!firstReceipt.isCompleted) firstReceipt.complete(200);
+        await visit.close();
+      }
+    }, _Loopback()));
+  }
+
   test(
     'a different saved host with the same session has its own screen conversation',
     () => HttpOverrides.runWithHttpOverrides(() async {
