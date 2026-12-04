@@ -6569,6 +6569,7 @@ void main() {
             {'type': 'dispatch', 'requestId': id, 'atMs': _now, 'boundary': 'fetch-invoked'},
             {'type': 'text', 'requestId': id, 'text': switch (behavior) {
               'invalid-json' => '这一眼没有返回分类 JSON',
+              'unrelated-json' => jsonEncode({'error': 'could not read the image'}),
               'bad-fields' => jsonEncode({'scene': 'reading'}),
               _ => jsonEncode(classification),
             }},
@@ -7151,7 +7152,7 @@ void main() {
         try {
           await observer.refresh();
           expect(observer.state.value['vision_status'], 'available');
-          for (final behavior in ['http-error', 'incomplete', 'invalid-json']) {
+          for (final behavior in ['http-error', 'incomplete', 'invalid-json', 'unrelated-json']) {
             await expectTextFallback(behavior);
             final status = behavior == 'http-error' ? 'available' : 'failed';
             expect(observer.state.value['vision_status'], status);

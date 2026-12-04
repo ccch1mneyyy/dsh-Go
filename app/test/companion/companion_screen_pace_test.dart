@@ -184,10 +184,13 @@ void main() {
       if (key != 'quip') expect(parsed.quip, value['quip']);
     }
     expect(CompanionScreenReading.parse(null), isNull);
-    final empty = CompanionScreenReading.parse(const {});
-    expect(empty, isNotNull, reason: 'missing optional model fields become a quiet reading');
-    expect((empty!.scene, empty.mood, empty.salience, empty.busy, empty.quip, empty.emotion),
-      ('other', 'calm', 0.0, false, '', 'calm'));
+    expect(CompanionScreenReading.parse(const {}), isNull);
+    expect(CompanionScreenReading.parse(const {'error': 'could not read the image'}), isNull,
+      reason: 'an object with no reading field is not a quiet reading');
+    final sceneOnly = CompanionScreenReading.parse(const {'scene': 'video'});
+    expect(sceneOnly, isNotNull, reason: 'missing optional model fields become a quiet reading');
+    expect((sceneOnly!.scene, sceneOnly.mood, sceneOnly.salience, sceneOnly.busy, sceneOnly.quip, sceneOnly.emotion),
+      ('video', 'calm', 0.0, false, '', 'calm'));
   });
 
   test('screen emotions use the same Chinese names and legal faces as her replies', () {
@@ -265,6 +268,9 @@ void main() {
       ('时间已经23:59了，该休息了。', '时间已经00:01了，该休息了。'),
       ('现在9点半，窗外真亮。', '现在10点一刻，窗外真亮。'),
       ('时钟显示12：01：04，服务器还剩18个失败。', '时钟显示12:02:05，服务器还剩18个失败。'),
+      ('已经凌晨1:10了，还在刷。', '已经凌晨1:12了，还在刷。'),
+      ('都到了深夜23:58了，还在刷。', '都到了深夜23:59了，还在刷。'),
+      ('已经凌晨1点10分了，还在刷。', '已经凌晨1点12分了，还在刷。'),
     ]) {
       expect(companionScreenLineRepeats(line, [(text: earlier, at: 0)]), isTrue, reason: '$earlier → $line');
     }

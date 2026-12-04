@@ -94,15 +94,16 @@ class CompanionScreenPace {
       text.toLowerCase().replaceAll(RegExp(r'[\s，。！？、；：,.!?;:“”「」『』（）()【】\[\]—…]+'), '');
 
   static final _number = RegExp(r'[-−]?[0-9]+(?:[.,:][0-9]+)*');
-  // Colon numbers need a clock cue; generic prefixes can also introduce scores.
+  // Colon numbers need a time-of-day cue; generic prefixes alone can also
+  // introduce scores, but may lead into one (已经凌晨1:10).
   // Point-form hours keep their existing bounded wording and sentence ending.
   static final _clockTime = RegExp(
     r'(^|[，。！？；,.!?;\n])(?:'
-    r'(\s*(?:现在|已经|都|到了|凌晨|早上|上午|中午|下午|傍晚|晚上|夜里|深夜)\s*)'
+    r'(\s*(?:(?:现在|已经|都|到了)\s*)*(?:现在|已经|都|到了|凌晨|早上|上午|中午|下午|傍晚|晚上|夜里|深夜)\s*)'
     r'(?:[01]?[0-9]|2[0-3]|[零〇一二两三四五六七八九]|十[一二三四五六七八九]?|二十[一二三]?)点'
     r'(?:[0-5]?[0-9]分|[0-5][0-9]|(?:[零〇]|[零〇]?[一二两三四五六七八九]|十[一二三四五六七八九]?'
     r'|[二三四五]十[一二三四五六七八九]?)分|钟|半|一刻|三刻)?'
-    r'|(\s*(?:凌晨|早上|上午|中午|下午|傍晚|晚上|夜里|深夜|时间(?:已经|是)|时钟显示)\s*)'
+    r'|(\s*(?:(?:现在|已经|都|到了)\s*)*(?:凌晨|早上|上午|中午|下午|傍晚|晚上|夜里|深夜|时间(?:已经|是)|时钟显示)\s*)'
     r'(?:[01]?[0-9]|2[0-3])[:：][0-5][0-9](?:[:：][0-5][0-9])?)'
     r'(?=\s*(?:$|[，。！？；!?;”」』）)\]]|[.,](?![0-9])|了|还|该|就|才|也|呢))',
   );
@@ -189,8 +190,11 @@ class CompanionScreenReading {
   final String quip;
   final String emotion;
 
+  static const _fields = {'scene', 'mood', 'salience', 'busy', 'quip', 'emotion'};
+
+  /// A wrong field keeps the rest; an object with none of them is no reading.
   static CompanionScreenReading? parse(Map<String, Object?>? value) {
-    if (value == null) return null;
+    if (value == null || !value.keys.any(_fields.contains)) return null;
     String text(String key, [String fallback = '']) => switch (value[key]) {
       final String word => word.trim(),
       _ => fallback,
