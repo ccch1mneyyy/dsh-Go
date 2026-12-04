@@ -545,7 +545,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
       'zone_id': zoneId,
       'processed_at_utc': DateTime.fromMillisecondsSinceEpoch(_checkedNow(), isUtc: true).toIso8601String(),
       'source_coverage': 'selected_original_messages',
-      'sources': sources,
+      'sources': [for (final source in sources) Map<String, Object?>.from(source)..remove('quote_parts')],
       'cards': [
         for (final card in cards)
           {
@@ -956,7 +956,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
                 ? (source['role'] == 'user' || isCompanionScreenMemorySource(source)) &&
                       (kind == 'organize' ? _agentSourceOnDay(source, localDay!) : source['character_id'] == null)
                 : source['character_id'] == characterId))
-          source,
+          _memorySourceView(source),
     ];
   }
 
