@@ -618,6 +618,142 @@ void main() {
     }
   }
 
+  for (final (words, command) in [('别看了', 'pause'), ('先别吵', 'mute')]) {
+    for (final outcome in ['quiet', 'new quiet', 'retry', 'superseded']) {
+      testWidgets('settings recovery after $command follows the latest native state ($outcome)', (tester) async {
+        const phone = MethodChannel('dsh/phone');
+        const events = MethodChannel('dsh/companion_screen/state');
+        final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        final writes = <Completer<Map<String, Object?>>>[];
+        final reads = <Completer<Map<String, Object?>>>[];
+        var settings = 0;
+        var samples = 0;
+        final deadline = DateTime.now().millisecondsSinceEpoch + 3600000;
+        Map<String, Object?> snapshot(int generation, {bool quiet = false}) => {
+          'enabled': !(quiet && command == 'pause'),
+          'muted_until_ms': quiet && command == 'mute' ? deadline : 0,
+          'resident_active': true, 'generation': generation, 'frequency': 'live',
+          'vision_enabled': false, 'today_estimated_cny': generation.toDouble(),
+        };
+        messenger.setMockMethodCallHandler(events, (_) async => null);
+        messenger.setMockMethodCallHandler(phone, (call) async {
+          if (call.method == 'companionScreenSample') {
+            samples++;
+            return {'status': 'unknown_application'};
+          }
+          if (call.method != 'companionScreenState') return null;
+          final op = (call.arguments as Map?)?['op'];
+          if (op == command || op == null) {
+            final reply = Completer<Map<String, Object?>>();
+            (op == null ? reads : writes).add(reply);
+            return reply.future;
+          }
+          if (op == 'configure' || op == 'unmute') {
+            if (++settings > 1) return snapshot(5);
+            if (op == 'unmute') throw PlatformException(code: 'unsaved');
+            return {...snapshot(2), 'error': 'invalid_or_unsaved_settings'};
+          }
+          return snapshot(1);
+        });
+        final agent = CompanionAgent(client: http.Client.new, apiKey: () => '');
+        final observer = CompanionScreenObserver(agent: agent);
+        final retire = agent.onScreenCancelled!;
+        var cancellations = 0;
+        agent.onScreenCancelled = () { cancellations++; retire(); };
+        bool quiet() => command == 'pause' ? observer.state.value['enabled'] == false :
+            (observer.state.value['muted_until_ms']! as num) > DateTime.now().millisecondsSinceEpoch;
+        Future<void> event(int generation) async {
+          await messenger.handlePlatformMessage(events.name,
+              const StandardMethodCodec().encodeSuccessEnvelope(snapshot(generation)), (_) {});
+          await tester.pump();
+        }
+        try {
+          observer.start();
+          await tester.pump();
+          agent.onScreenUserText!(words);
+          await tester.pump();
+          final setting = command == 'pause' ? observer.configure(enabled: true) :
+              expectLater(observer.unmute(), throwsA(isA<PlatformException>().having((e) => e.code, 'code', 'unsaved')));
+          await tester.pump(const Duration(seconds: 2));
+          expect(quiet(), isTrue);
+          expect(samples, 0);
+          if (command == 'pause') expect(observer.state.value['today_estimated_cny'], 2);
+          if (outcome == 'quiet') {
+            // The failed setting left native quiet. A later float action really did resume it.
+            if (reads.isNotEmpty) reads.single.complete(snapshot(2, quiet: true));
+            await setting;
+            expect(quiet(), isTrue);
+            await event(4);
+            writes.first.complete(snapshot(2, quiet: true));
+            await tester.pump(const Duration(seconds: 2));
+            expect(quiet(), isFalse);
+            expect(observer.state.value['today_estimated_cny'], 4);
+            expect(samples, 1);
+            expect(reads, hasLength(1));
+          } else {
+            expect(reads, hasLength(1));
+            final refresh = Future.wait([observer.refresh(), if (outcome == 'superseded') observer.refresh()]);
+            await tester.pump();
+            expect(reads, hasLength(1), reason: 'settings joins the outstanding state read');
+            if (outcome == 'new quiet') {
+              agent.onScreenUserText!(words);
+              await tester.pump();
+              reads.first.complete(snapshot(3));
+              await refresh;
+              await setting;
+              await event(4);
+              await tester.pump(const Duration(seconds: 2));
+              expect(quiet(), isTrue);
+              expect(samples, 0);
+              writes.last.complete(snapshot(5, quiet: true));
+              await tester.pump();
+              await event(6);
+              expect(quiet(), isFalse);
+            } else if (outcome == 'retry') {
+              reads.first.completeError(PlatformException(code: 'read_failed'));
+              await tester.pump();
+              expect(reads, hasLength(2));
+              reads.last.completeError(PlatformException(code: 'still_unavailable'));
+              await refresh;
+              await setting;
+              await tester.pump(const Duration(seconds: 2));
+              expect(reads, hasLength(2));
+              expect(quiet(), isTrue);
+              expect(samples, 0);
+              await event(4);
+              expect(reads, hasLength(3));
+              reads.last.complete(snapshot(4));
+              await tester.pump();
+              expect(quiet(), isFalse);
+            } else {
+              await observer.configure(enabled: true);
+              expect(quiet(), isFalse);
+              final before = cancellations;
+              reads.first.completeError(PlatformException(code: 'late_failure'));
+              await tester.pump();
+              expect(reads, hasLength(1), reason: 'both refreshes already have the newer settings acknowledgement');
+              await refresh;
+              await setting;
+              expect(cancellations, before, reason: 'an obsolete failure cannot retire current observation');
+              expect(quiet(), isFalse);
+            }
+          }
+          expect(settings, outcome == 'superseded' ? 2 : 1);
+        } finally {
+          agent.onScreenCancelled = retire;
+          observer.dispose();
+          for (final reply in [...writes, ...reads]) {
+            if (!reply.isCompleted) reply.complete(snapshot(7));
+          }
+          await tester.pump();
+          agent.dispose();
+          messenger.setMockMethodCallHandler(phone, null);
+          messenger.setMockMethodCallHandler(events, null);
+        }
+      });
+    }
+  }
+
   testWidgets('inactive screen polling backs off, skips vision checks and resumes after wake or restart', (tester) async {
     const phone = MethodChannel('dsh/phone');
     const states = MethodChannel('dsh/companion_screen/state');

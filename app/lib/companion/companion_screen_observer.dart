@@ -61,13 +61,19 @@ class CompanionScreenObserver {
   int? _pendingMuteUntil;
   bool? _nativeEnabled;
   num? _nativeMuteUntil;
+  int? _failedPause;
+  int? _failedMute;
+  ({int? pause, int? mute, Future<void> result})? _quietRead;
 
   void start() {
     if (_disposed || _active) return;
     _inactive = false;
     _active = true;
     _subscription ??= _events.receiveBroadcastStream().listen(
-      _acceptState,
+      (raw) {
+        _acceptState(raw);
+        if (_failedPause != null || _failedMute != null) unawaited(_readState(recovering: true));
+      },
       onError: (Object error) {
         _cancel();
       },
@@ -140,7 +146,7 @@ class CompanionScreenObserver {
   Future<void> refresh() async {
     if (_disposed) return;
     try {
-      _acceptState(await _channel.invokeMethod<Object?>('companionScreenState'));
+      await _readState();
       await _refreshVision();
     } on Object {
       if (!_disposed) _cancel();
@@ -163,19 +169,16 @@ class CompanionScreenObserver {
     final enabledCommand = enabled == null ? null : ++_enabledCommand;
     // Turning watching back on after a pause also ends native quiet.
     final muteCommand = enabled == true ? ++_muteCommand : null;
-    _acceptState(
-      await _channel.invokeMethod<Object?>('companionScreenState', {
-        'op': 'configure',
-        'enabled': ?enabled,
-        'frequency': ?frequency,
-        'excluded_packages': ?excludedPackages,
-        'serious_per_hour': ?seriousPerHour,
-        'vision_enabled': ?visionEnabled,
-        'vision_selection': ?visionSelection,
-        'vision_host': ?visionHost,
-      }),
-      enabledCommand: enabledCommand, muteCommand: muteCommand, resume: enabled == true,
-    );
+    await _sendSetting({
+      'op': 'configure',
+      'enabled': ?enabled,
+      'frequency': ?frequency,
+      'excluded_packages': ?excludedPackages,
+      'serious_per_hour': ?seriousPerHour,
+      'vision_enabled': ?visionEnabled,
+      'vision_selection': ?visionSelection,
+      'vision_host': ?visionHost,
+    }, enabledCommand: enabledCommand, muteCommand: muteCommand, resume: enabled == true);
     await _refreshVision();
   }
 
@@ -189,8 +192,7 @@ class CompanionScreenObserver {
   Future<void> unmute() async {
     if (!_disposed) {
       final command = ++_muteCommand;
-      _acceptState(await _channel.invokeMethod<Object?>('companionScreenState', const {'op': 'unmute'}),
-          muteCommand: command, resume: true);
+      await _sendSetting(const {'op': 'unmute'}, muteCommand: command, resume: true);
     }
   }
 
@@ -200,17 +202,17 @@ class CompanionScreenObserver {
     }
   }
 
-  void _acceptState(Object? raw, {int? enabledCommand, int? muteCommand, bool resume = false}) {
+  void _acceptState(Object? raw, {int? enabledCommand, int? muteCommand, bool resume = false, bool orderedRead = false}) {
     if (_disposed || raw is! Map) return;
     final next = Map<String, Object?>.from(raw);
     final generation = next['generation'];
     final previous = state.value['generation'];
     final now = DateTime.now().millisecondsSinceEpoch;
     final muted = next['muted_until_ms'] as num? ?? 0;
-    // Only an explicit enable answers a pause with "on"; an unmute reply never does.
+    // A post-failure read can settle only the quiet fields it was issued to check.
     final confirmsEnabled = next['error'] == null &&
-        (next['enabled'] == false || (resume && enabledCommand != null && next['enabled'] == true));
-    final confirmsMute = next['error'] == null && (resume ? muted <= now : muted > now);
+        (next['enabled'] == false || ((resume || orderedRead) && enabledCommand != null && next['enabled'] == true));
+    final confirmsMute = next['error'] == null && ((orderedRead && muteCommand != null) || (resume ? muted <= now : muted > now));
     if (generation is num && previous is num && generation < previous) {
       // Native may coalesce the quiet and a later float resume into one event.
       // The older RPC still proves the owner's command ran before that event.
@@ -234,7 +236,7 @@ class CompanionScreenObserver {
     if (enabledCommand != null && enabledCommand != _enabledCommand) {
       next['enabled'] = state.value['enabled'];
     } else if (_pendingPause) {
-      if (confirmsEnabled && (enabledCommand != null || newer)) {
+      if (confirmsEnabled && (enabledCommand != null || (newer && !orderedRead))) {
         _pendingPause = false;
       } else {
         next['enabled'] = false;
@@ -244,7 +246,7 @@ class CompanionScreenObserver {
       next['muted_until_ms'] = state.value['muted_until_ms'];
     } else if (_pendingMuteUntil case final until?) {
       if (now >= until || (muteCommand != null && confirmsMute) ||
-          (newer && next['error'] == null && muted >= until)) {
+          (!orderedRead && newer && next['error'] == null && muted >= until)) {
         _pendingMuteUntil = null;
       } else if (muted < until) {
         next['muted_until_ms'] = until;
@@ -390,13 +392,64 @@ class CompanionScreenObserver {
       });
       // The local quiet also ends on time when the native call never answers.
       _scheduleMuteEnd();
-      unawaited(
-        _channel
-            .invokeMethod<Object?>('companionScreenState', {'op': op})
-            .then((raw) => _acceptState(raw, enabledCommand: enabledCommand, muteCommand: muteCommand))
-            .catchError((Object error) {}),
-      );
+      unawaited(_sendSetting({'op': op}, enabledCommand: enabledCommand, muteCommand: muteCommand)
+          .catchError((Object _) {}));
     }
+  }
+
+  Future<void> _sendSetting(Map<String, Object?> args, {int? enabledCommand, int? muteCommand, bool resume = false}) async {
+    Object? raw;
+    try {
+      raw = await _channel.invokeMethod<Object?>('companionScreenState', args);
+      _acceptState(raw, enabledCommand: enabledCommand, muteCommand: muteCommand, resume: resume);
+    } finally {
+      if (!_disposed && (raw is! Map || raw['error'] != null)) {
+        final pause = _pendingPause && enabledCommand == _enabledCommand;
+        final mute = _pendingMuteUntil != null && muteCommand == _muteCommand;
+        if (pause) _failedPause = enabledCommand;
+        if (mute) _failedMute = muteCommand;
+        if (pause || mute) unawaited(_readState(recovering: true));
+      }
+    }
+  }
+
+  Future<void> _readState({bool recovering = false}) async {
+    for (var attempt = 0; attempt < 2 && !_disposed; attempt++) {
+      final pause = _pendingPause && _failedPause == _enabledCommand ? _failedPause : null;
+      final mute = _pendingMuteUntil != null && _failedMute == _muteCommand ? _failedMute : null;
+      if (pause == null && mute == null) {
+        if (!recovering) _acceptState(await _channel.invokeMethod<Object?>('companionScreenState'));
+        return;
+      }
+
+      final pending = _quietRead;
+      final shared = pending != null && pending.pause == pause && pending.mute == mute ? pending.result : null;
+      final read = shared ?? _readQuiet(pause, mute);
+      _quietRead = (pause: pause, mute: mute, result: read);
+      try {
+        await read;
+        return;
+      } on Object {
+        // Only a later caller that joined the failed read gets one fresh attempt.
+        final stillPending = (pause != null && pause == _enabledCommand && _pendingPause) ||
+            (mute != null && mute == _muteCommand && _pendingMuteUntil != null);
+        if (!stillPending) return;
+        if (shared == null || attempt == 1) {
+          if (!recovering) rethrow;
+          return;
+        }
+      } finally {
+        if (identical(_quietRead?.result, read)) _quietRead = null;
+      }
+    }
+  }
+
+  Future<void> _readQuiet(int? pause, int? mute) async {
+    final raw = await _channel.invokeMethod<Object?>('companionScreenState');
+    if (raw is! Map || raw['error'] != null || raw['enabled'] is! bool || raw['muted_until_ms'] is! num) return;
+    _acceptState(raw, enabledCommand: pause, muteCommand: mute, orderedRead: true);
+    if (_failedPause == pause) _failedPause = null;
+    if (_failedMute == mute) _failedMute = null;
   }
 
   bool get _enabled =>
