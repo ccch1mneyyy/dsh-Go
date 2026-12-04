@@ -6727,7 +6727,7 @@ void main() {
       if (correction == 'years') {
         restoreOldMemorySchema(database, 20);
         reopen();
-        expect(database.select('PRAGMA user_version').single['user_version'], 21);
+        expect(database.select('PRAGMA user_version').single['user_version'], 22);
       }
       now = corrected - day;
       say('corrected-yesterday', '昨天一起练了吉他。');
