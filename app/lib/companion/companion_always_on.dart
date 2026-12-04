@@ -502,7 +502,8 @@ class CompanionAlwaysOnOwner {
     _voicePreparations.add(preparation);
     final bool ready;
     try {
-      ready = await _speaker.ready(settings!);
+      // A voice that never answers must not hold the screen capture gate.
+      ready = await _speaker.ready(settings!).timeout(const Duration(seconds: 10), onTimeout: () => false);
     } finally {
       _voicePreparations.remove(preparation);
     }

@@ -622,8 +622,9 @@ class CompanionScreenObserver {
           if (await _valid(token, generation)) outcome = 'skipped';
           return;
         }
-        if (!await _valid(token, generation, requireIdle: _pace.waitsForIdle(reading))) return;
+        // The sample check comes last, so a switch during the occupancy query still counts.
         if (await isPresenting?.call() ?? false) return;
+        if (!await _valid(token, generation, requireIdle: _pace.waitsForIdle(reading))) return;
         if (!_enabled || generation != _generation || agent.running) return;
         attemptedQuip = true;
         await agent.presentScreenQuip(
@@ -658,8 +659,8 @@ class CompanionScreenObserver {
             if (reading.saw.isNotEmpty) 'saw': reading.saw,
           },
           isCurrentObservation: () async =>
-              await _valid(token, generation, requireIdle: _pace.waitsForIdle(reading)) &&
               !(await isPresenting?.call() ?? false) &&
+              await _valid(token, generation, requireIdle: _pace.waitsForIdle(reading)) &&
               _enabled &&
               generation == _generation,
           lineRepeats: (text) => repeatedAside = !isNewLine(text),

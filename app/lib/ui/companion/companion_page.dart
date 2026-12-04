@@ -1825,6 +1825,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   void _hideMemoryFollowup(String ticketId) {
     if (_memoryFollowupTicket != ticketId) return;
     _memoryFollowupTicket = null;
+    // A withdrawn followup is no longer the line she showed.
+    lastShownFollowupId = null;
     _bubbleTimer?.cancel();
     _hush();
     _stage.command('quiet');
@@ -2227,6 +2229,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     _replyWords = '';
     _bubble = null;
     _memoryFollowupTicket = null;
+    lastShownFollowupId = null;
     _myLine = null;
     _home = 'idle';
     _asleep = false;
