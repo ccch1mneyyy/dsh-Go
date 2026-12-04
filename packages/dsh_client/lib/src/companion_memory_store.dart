@@ -1743,7 +1743,9 @@ class CompanionMemoryStore {
   bool _containsCardText(String text, MemoryRow card) {
     final original = normalizeMemoryText(card['text'] as String);
     if (_anchorWord(original) &&
-        _containsAnchor(normalizeMemoryText(text), original, terminalPunctuation: true)) return true;
+        _containsAnchor(normalizeMemoryText(text), original, terminalPunctuation: true)) {
+      return true;
+    }
     final clause = normalizeMemoryText(original.replaceFirst(RegExp(r'[。.!！?？]+$'), ''));
     return clause != original &&
         clause.isNotEmpty &&
@@ -1768,7 +1770,8 @@ class CompanionMemoryStore {
       // Lookahead also visits overlaps after an earlier word boundary failed.
       for (final match in RegExp('(?=($literal))').allMatches(folded.substring(start, end))) {
         final from = start + match.start, to = from + match.group(1)!.length;
-        final decimal = word.endsWith('.') && to < folded.length && RegExp(r'\d').hasMatch(folded[to]);
+        final decimal = (word.endsWith('.') && to < folded.length && RegExp(r'\d').hasMatch(folded[to])) ||
+            _continuesNumber(word, folded, to);
         if (!decimal &&
             (!_asciiWord.hasMatch(word[0]) || from == 0 || !_asciiWord.hasMatch(folded[from - 1])) &&
             (!_asciiWord.hasMatch(word[word.length - 1]) || to == folded.length ||
@@ -1819,12 +1822,13 @@ class CompanionMemoryStore {
     for (final fact in excluded) {
       if (!_containsCardText(text, fact)) continue;
       // A later independent original may explicitly supply the fact again.
-      if (!current.any((source) {
+      final restated = current.any((source) {
         if ((source['event_seq'] as int) <= (fact['after_seq'] as int)) return false;
         final view = _memorySourceView(source);
         final quotes = view['quote_parts'] as List<String>? ?? [view['text'] as String];
         return quotes.any((quote) => _containsCardText(quote, fact));
-      })) return true;
+      });
+      if (!restated) return true;
     }
     return false;
   }
@@ -4111,14 +4115,22 @@ final _asciiWord = RegExp(r'[a-z0-9_]');
 bool _anchorWord(String word) =>
     _wordCharacter.hasMatch(word) && (!_hanCharacter.hasMatch(word) || word.runes.length >= 2);
 
+/// A word ending in a digit is not the number 1 inside 1.5.
+bool _continuesNumber(String word, String text, int end) =>
+    RegExp(r'\d$').hasMatch(word) &&
+    end + 1 < text.length &&
+    text[end] == '.' &&
+    RegExp(r'\d').hasMatch(text[end + 1]);
+
 bool _containsAnchor(String text, String word, {bool terminalPunctuation = false}) {
   var start = 0;
   while (start <= text.length - word.length) {
     final at = text.indexOf(word, start);
     if (at < 0) return false;
     final end = at + word.length;
-    final decimal = terminalPunctuation && word.endsWith('.') &&
-        end < text.length && RegExp(r'\d').hasMatch(text[end]);
+    final decimal = (terminalPunctuation && word.endsWith('.') &&
+            end < text.length && RegExp(r'\d').hasMatch(text[end])) ||
+        _continuesNumber(word, text, end);
     if (!decimal &&
         (!_asciiWord.hasMatch(word[0]) || at == 0 || !_asciiWord.hasMatch(text[at - 1])) &&
         (!_asciiWord.hasMatch(word[word.length - 1]) || end == text.length || !_asciiWord.hasMatch(text[end]))) {
