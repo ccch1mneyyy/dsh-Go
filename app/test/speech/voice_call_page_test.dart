@@ -523,12 +523,15 @@ void main() {
     await tester.tapAt(const Offset(20, 20));
     await tester.pump(const Duration(milliseconds: 600));
 
+    addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('切到后台时通话会结束'), findsOneWidget);
-    // Advance past the 2.6 s leave delay and the Navigator pop transition.
-    for (var i = 0; i < 8; i++) {
-      await tester.pump(const Duration(milliseconds: 500));
+    // Advance past the 2.6 s leave delay, then resume so Flutter ticks the pop transition.
+    await tester.pump(const Duration(seconds: 3));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
     }
     expect(find.byType(VoiceCallPage), findsNothing);
   });

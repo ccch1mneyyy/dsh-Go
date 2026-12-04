@@ -322,7 +322,10 @@ class _VoiceCallPageState extends ConsumerState<VoiceCallPage> with WidgetsBindi
         ref.read(callChatProvider.notifier).set((host: ref.read(activeHostProvider), sessionId: id));
       }
     }
-    final found = liveWordsModel(ref);
+    final found = liveWordsModel(ref).then<({StreamingAsrModel model, NativeTrial? trial})?>(
+      (v) => v,
+      onError: (Object _) => null,
+    );
     _callConnect = ref.read(usageStatsProvider.notifier).beginOperation(UsageOperation.callConnect);
     await _call.start();
     await _startLiveWords(pending: found);
