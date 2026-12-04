@@ -306,7 +306,7 @@ class CompanionScreenObserver {
 
   void _userSaid(String words) {
     _cancel();
-    _pace.userSpoke(agent.lastUserInteractionElapsedMs);
+    _pace.userSpoke(agent.lastUserReplyElapsedMs);
     // Match a whole request: quoted or discussed wording is not an order.
     final command = words.trim()
         .replaceAll(RegExp(r'\s+'), '')
@@ -409,7 +409,7 @@ class CompanionScreenObserver {
   }
 
   Future<void> _tick() async {
-    _pace.userSpoke(agent.lastUserInteractionElapsedMs);
+    _pace.userSpoke(agent.lastUserReplyElapsedMs);
     if (!_enabled) return;
     if (_sampling) {
       await _checkInFlight();

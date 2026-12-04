@@ -2802,6 +2802,70 @@ void main() {
     });
   }
 
+  for (final interaction in ['none', 'pet', 'snack', 'play', 'failed words', 'reply']) {
+    test('screen asides require actual words rather than a nonverbal interaction: $interaction', () async {
+      var elapsed = 100000;
+      final replied = interaction == 'reply';
+      const aside = '你刚才说的那个转折，这里又接上了。';
+      final visit = await _Visit.open([
+        if (replied) _message(words: '我们接着看。'),
+        _message(words: jsonEncode({
+          'scene': 'video', 'mood': 'calm', 'salience': .8,
+          'busy': false, 'quip': '', 'emotion': 'neutral',
+        })),
+        _message(words: aside),
+      ], screenElapsedMilliseconds: () => elapsed);
+      final ambient = _AmbientUi();
+      final resident = _screenStoryResident(visit, ambient);
+      await resident.openMemory();
+      if (replied) {
+        await visit.attachment.submit('刚才那个转折真有意思。');
+        expect(visit.attachment.error, isNull);
+      } else if (interaction == 'failed words') {
+        visit.database.execute(
+          "CREATE TRIGGER reject_user_words BEFORE INSERT ON memory_messages "
+          "WHEN NEW.role='user' BEGIN SELECT RAISE(ABORT,'fixture user save'); END",
+        );
+        try {
+          await visit.attachment.submit('还没有成功交给她的话。');
+        } finally {
+          visit.database.execute('DROP TRIGGER reject_user_words');
+        }
+        expect(visit.memory.store.messages().where((row) => row['role'] == 'user'), isEmpty);
+        expect(visit.requests, isEmpty);
+      } else if (interaction != 'none') {
+        visit.attachment.event(interaction);
+      }
+      expect(visit.agent.lastUserInteractionAt, interaction == 'none' ? isNull : isNotNull,
+        reason: 'touches and failed submissions still count as interaction');
+      expect(visit.agent.lastUserInteractionElapsedMs, interaction == 'none' ? isNull : elapsed);
+      elapsed += 4000;
+      // Start after the interaction: the current visit must retain actual words
+      // even when the Observer was not around for its user-text callback.
+      final native = _ScreenSamplePort(frequency: 'normal')..install();
+      final observer = CompanionScreenObserver(agent: visit.agent);
+      try {
+        observer.start();
+        await native.noted.future.timeout(const Duration(seconds: 5));
+        native.releaseNote.complete();
+        if (replied) await _until(() => ambient.presented.isNotEmpty);
+        await pumpEventQueue(times: 100);
+        expect(visit.requests, hasLength(replied ? 3 : 1));
+        expect(native.seriousPermitCalls, replied ? 1 : 0);
+        expect(ambient.presented.map((line) => line.text), replied ? [aside] : isEmpty);
+        expect(visit.memory.store.messages().where((row) =>
+          (row['id']! as String).startsWith('screen:')).map((row) => row['text']), replied ? [aside] : isEmpty);
+      } finally {
+        if (!native.releaseNote.isCompleted) native.releaseNote.complete();
+        observer.dispose();
+        await pumpEventQueue();
+        native.close();
+        resident.close();
+        await visit.close();
+      }
+    });
+  }
+
   test('screen observer passes an empty quip and the seen detail to an eligible aside', () async {
     const saw = '第八集雨中重逢';
     const aside = '雨里重逢的这一幕终于等到了。';
