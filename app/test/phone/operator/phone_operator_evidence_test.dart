@@ -32,6 +32,9 @@ void main() {
     ('《不确定性》未保存', '保存', false),
     ('保存《星空》失败', '保存', false),
     ('《不确定性 已保存', '已保存', false),
+    ('书签《不确定性与《星空》》已保存', '已保存', true),
+    ('《保存失败》', '保存', false),
+    ('《成功之路》保存失败', '成功', false),
   ]) {
     test('completion evidence respects the status in "$status"', () {
       final row = '[1] 文本 $status';
