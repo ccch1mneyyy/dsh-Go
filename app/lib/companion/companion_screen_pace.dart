@@ -129,7 +129,8 @@ class CompanionScreenPace {
   /// The words of [text] with every number as one mark, so 18 and 1.8 read alike here.
   static String _words(String text) => _normalize(_withoutClockTimes(text).replaceAll(_number, '#'));
 
-  static String _numbers(String text) => _number.allMatches(_withoutClockTimes(text)).map((match) => match[0]).join(' ');
+  static String _numbers(String text) =>
+      _number.allMatches(_withoutClockTimes(text)).map((match) => match[0]).join(' ').replaceAll('−', '-');
 
   static bool _alike(String left, String right) {
     if (left == right) return true;
