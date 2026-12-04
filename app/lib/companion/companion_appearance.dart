@@ -5,13 +5,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-
-import '../ui/theme/accent.dart';
 
 const _prefsKey = 'companion_room_appearance_v1';
 
@@ -89,26 +88,14 @@ class CompanionAppearance {
   /// True when the custom image mode has a usable file path configured.
   bool get hasImage => imagePath != null && imagePath!.isNotEmpty;
 
-  /// Resolves the effective [AppAccent] given the app's own active accent.
-  AppAccent resolveAccent(AppAccent appAccent) => switch (accent) {
-    CompanionAccentChoice.follow => appAccent,
-    CompanionAccentChoice.mist => AppAccent.mist,
-    CompanionAccentChoice.daiqing => AppAccent.daiqing,
-    CompanionAccentChoice.dusk => AppAccent.dusk,
-    CompanionAccentChoice.turquoise => AppAccent.turquoise,
-    CompanionAccentChoice.amber => AppAccent.amber,
-    CompanionAccentChoice.graphite => AppAccent.graphite,
-    CompanionAccentChoice.custom => AppAccent.derive(AppAccent.hueColor(customHue % 360)),
-  };
-
-  /// Resolves the effective [Brightness] given the host app's current brightness.
+  /// Resolves the effective [Brightness] given the device's [platformBrightness].
   /// The classic underwater scene stays dark so the water and sunlight stay legible.
-  Brightness resolveBrightness(Brightness appBrightness) {
+  Brightness resolveBrightness(Brightness platformBrightness) {
     if (backdrop == CompanionBackdropKind.water) return Brightness.dark;
     return switch (brightness) {
       CompanionBrightness.dark => Brightness.dark,
       CompanionBrightness.light => Brightness.light,
-      CompanionBrightness.system => appBrightness,
+      CompanionBrightness.system => platformBrightness,
     };
   }
 
@@ -161,6 +148,7 @@ class CompanionAppearance {
 }
 
 class CompanionAppearanceController extends Notifier<CompanionAppearance> {
+  static int _importSeq = 0;
   bool _mutated = false;
 
   @override
@@ -189,14 +177,15 @@ class CompanionAppearanceController extends Notifier<CompanionAppearance> {
     }
   }
 
-  Future<void> _apply(CompanionAppearance next) async {
+  Future<bool> _apply(CompanionAppearance next) async {
     _mutated = true;
     state = next;
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_prefsKey, jsonEncode(next.toJson()));
+      return await prefs.setString(_prefsKey, jsonEncode(next.toJson()));
     } on Object {
       // Keep the in-memory selection even if storage is unavailable.
+      return false;
     }
   }
 
@@ -216,25 +205,37 @@ class CompanionAppearanceController extends Notifier<CompanionAppearance> {
 
   Future<void> setImageDim(double dim) => _apply(state.copyWith(imageDim: dim.clamp(0.0, 0.68)));
 
+  static const _maxImageBytes = 32 * 1024 * 1024;
+
   /// Copies [source] into the app's support directory so the backdrop survives
-  /// gallery/picker cleanup, and activates [CompanionBackdropKind.image].
-  Future<bool> importImage(File source) async {
+  /// gallery/picker cleanup, verifies it can be decoded, and activates
+  /// [CompanionBackdropKind.image]. Leaves the previous wallpaper untouched if
+  /// the candidate is unreadable or corrupt.
+  Future<bool> importImage(File source, {@visibleForTesting Directory? supportDir}) async {
+    File? target;
     try {
       if (!await source.exists()) return false;
+      final length = await source.length();
+      if (length <= 0 || length > _maxImageBytes) return false;
       final ext = _safeImageExtension(source.path);
-      final support = await getApplicationSupportDirectory();
+      final support = supportDir ?? await getApplicationSupportDirectory();
       final dir = Directory('${support.path}/companion');
       if (!await dir.exists()) await dir.create(recursive: true);
       final stamp = DateTime.now().millisecondsSinceEpoch;
-      final target = File('${dir.path}/backdrop_$stamp$ext');
+      target = File('${dir.path}/backdrop_${stamp}_${++_importSeq}$ext');
       await source.copy(target.path);
+      if (!await _canDecodeImage(target)) {
+        await _deleteQuietly(target);
+        return false;
+      }
       final previous = state.imagePath;
-      await _apply(state.copyWith(backdrop: CompanionBackdropKind.image, imagePath: target.path));
-      if (previous != null && previous != target.path) {
+      final persisted = await _apply(state.copyWith(backdrop: CompanionBackdropKind.image, imagePath: target.path));
+      if (persisted && previous != null && previous != target.path) {
         unawaited(_deleteIfOwned(previous, dir.path));
       }
       return true;
     } on Object {
+      if (target != null) unawaited(_deleteQuietly(target));
       return false;
     }
   }
@@ -270,6 +271,30 @@ class CompanionAppearanceController extends Notifier<CompanionAppearance> {
     }
   }
 
+  static Future<bool> _canDecodeImage(File file) async {
+    ui.Codec? codec;
+    ui.FrameInfo? frame;
+    try {
+      final bytes = await file.readAsBytes();
+      codec = await ui.instantiateImageCodec(bytes, targetWidth: 64);
+      frame = await codec.getNextFrame();
+      return frame.image.width > 0 && frame.image.height > 0;
+    } on Object {
+      return false;
+    } finally {
+      frame?.image.dispose();
+      codec?.dispose();
+    }
+  }
+
+  static Future<void> _deleteQuietly(File file) async {
+    try {
+      if (await file.exists()) await file.delete();
+    } on Object {
+      // Best-effort cleanup.
+    }
+  }
+
   static Future<void> _deleteIfOwned(String path, String ownerDir) async {
     try {
       final normalizedPath = path.replaceAll('\\', '/');
@@ -292,7 +317,3 @@ class CompanionAppearanceController extends Notifier<CompanionAppearance> {
     };
   }
 }
-
-final companionAppearanceProvider = NotifierProvider<CompanionAppearanceController, CompanionAppearance>(
-  CompanionAppearanceController.new,
-);

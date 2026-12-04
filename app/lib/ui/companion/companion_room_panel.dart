@@ -177,18 +177,25 @@ class CompanionPanelHeader extends StatelessWidget {
                       children: [
                         Icon(AppIcons.postLikeActive, size: 14, color: _pearl),
                         const SizedBox(width: 7),
-                        if (bondTitle case final title?) ...[
-                          Text(title, style: theme.textTheme.labelSmall?.copyWith(color: colors.textTertiary)),
-                          const SizedBox(width: 6),
-                        ],
-                        Text(
-                          label,
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            fontWeight: FontWeight.w600,
-                            color: scheme.onSurface,
+                        Expanded(
+                          child: Wrap(
+                            spacing: 6,
+                            runSpacing: 2,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              if (bondTitle case final title?)
+                                Text(title, style: theme.textTheme.labelSmall?.copyWith(color: colors.textTertiary)),
+                              Text(
+                                label,
+                                style: theme.textTheme.labelMedium?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                  color: scheme.onSurface,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        const Spacer(),
+                        const SizedBox(width: 8),
                         Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [

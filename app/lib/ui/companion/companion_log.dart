@@ -1462,12 +1462,16 @@ class _LogLine extends StatelessWidget {
                         ),
                         const SizedBox(width: 6),
                       ],
-                      Text(
-                        who,
-                        style: theme.textTheme.labelMedium?.copyWith(
-                          color: her ? tone : colors.textTertiary,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 0.3,
+                      Flexible(
+                        child: Text(
+                          who,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: her ? tone : colors.textTertiary,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 0.3,
+                          ),
                         ),
                       ),
                     ],

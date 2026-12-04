@@ -16,7 +16,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../companion/companion_appearance.dart';
 import '../../companion/companion_residency.dart';
 import '../../companion/companion_adapt.dart';
 import '../../companion/companion_agent.dart';
@@ -25,6 +24,7 @@ import '../../companion/companion_always_on.dart' show companionAlwaysOnOwnerPro
 import '../../companion/companion_float.dart' show companionPackNameProvider;
 import '../../feel/feel.dart';
 import '../../state/companion_agent_state.dart';
+import '../../state/companion_appearance_state.dart';
 import '../../companion/companion_initiative.dart';
 import '../../companion/companion_initiative_owner.dart';
 import '../../companion/companion_memory.dart';
@@ -2403,6 +2403,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
           current() &&
           identical(_attachment, attachment) &&
           _notesForegroundHere &&
+          _tab == _CompanionTab.room &&
           _phase == _Phase.stage &&
           _stageReady &&
           _baselineUser == user &&
@@ -3786,13 +3787,22 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
                 icon: AppIcons.theme,
                 tint: 3,
                 title: l10n.companionAppearanceTitle,
-                value: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    AccentDot(color: dot, size: 10),
-                    const SizedBox(width: 6),
-                    Text(companionAppearanceSummary(context, appearance)),
-                  ],
+                value: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 168),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      AccentDot(color: dot, size: 10),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          companionAppearanceSummary(context, appearance),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
                 onTap: () => run(() => unawaited(_openAppearance())),
               );
@@ -4110,7 +4120,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     final roomTheme = companionRoomTheme(
       appearance: appearance,
       appAccent: surfaces.accent,
-      appBrightness: Theme.of(context).brightness,
+      platformBrightness: MediaQuery.platformBrightnessOf(context),
       blur: surfaces.blurEnabled,
       fluid: AppMotion.fluid(context),
     );
@@ -4381,7 +4391,6 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
                           builder: (_, words, _) => CompanionSpeech(
                             text: words,
                             textKey: _bubbleTextKey,
-                            speakerName: name,
                             activity: _activity,
                             onFrame: _queueReplyPresentation,
                             error: _bubbleIsError,
@@ -4551,7 +4560,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
         children: [
           for (final tab in _CompanionTab.values)
             if (tab == _CompanionTab.room || _visited.contains(tab))
-              _CompanionTabLayer(
+              CompanionTabLayer(
                 key: ValueKey('companion-tab-${tab.name}'),
                 active: _tab == tab,
                 duration: tabDuration,
@@ -4567,12 +4576,21 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
                                 .copyWith(padding: padding.copyWith(bottom: padding.bottom + navSpace)),
                             child: room,
                           ))
-                    // Its own page keeps clear of the bar along the bottom.
-                    : MediaQuery(
-                        data: MediaQuery.of(context).copyWith(
-                          padding: padding.copyWith(bottom: padding.bottom + CompanionSectionNav.height + 10),
+                    // Its own page keeps clear of the bar along the bottom and
+                    // carries the room's softened scene/image backdrop behind it.
+                    : AppPageBackdrop(
+                        token: appearance,
+                        builder: (_, child) => CompanionRoomBackdrop(
+                          appearance: appearance,
+                          forSubpage: true,
+                          child: child,
                         ),
-                        child: pages[tab] ?? _sectionPage(context, tab),
+                        child: MediaQuery(
+                          data: MediaQuery.of(context).copyWith(
+                            padding: padding.copyWith(bottom: padding.bottom + CompanionSectionNav.height + 10),
+                          ),
+                          child: pages[tab] ?? _sectionPage(context, tab),
+                        ),
                       ),
               ),
           Positioned(
@@ -4910,22 +4928,23 @@ class _CompanionPageTaskUi implements CompanionAgentTaskUi {
 /// keeps visited tab trees mounted, pauses tickers when inactive, and moves
 /// settled inactive tabs offstage so widget queries and paint costs match an
 /// [IndexedStack].
-class _CompanionTabLayer extends StatefulWidget {
-  const _CompanionTabLayer({super.key, required this.active, required this.duration, required this.child});
+@visibleForTesting
+class CompanionTabLayer extends StatefulWidget {
+  const CompanionTabLayer({super.key, required this.active, required this.duration, required this.child});
 
   final bool active;
   final Duration duration;
   final Widget child;
 
   @override
-  State<_CompanionTabLayer> createState() => _CompanionTabLayerState();
+  State<CompanionTabLayer> createState() => _CompanionTabLayerState();
 }
 
-class _CompanionTabLayerState extends State<_CompanionTabLayer> {
+class _CompanionTabLayerState extends State<CompanionTabLayer> {
   late bool _offstage = !widget.active;
 
   @override
-  void didUpdateWidget(_CompanionTabLayer oldWidget) {
+  void didUpdateWidget(CompanionTabLayer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.active) {
       _offstage = false;
@@ -4938,10 +4957,10 @@ class _CompanionTabLayerState extends State<_CompanionTabLayer> {
   Widget build(BuildContext context) => Positioned.fill(
     child: Offstage(
       offstage: _offstage,
-      child: IgnorePointer(
-        ignoring: !widget.active,
-        child: TickerMode(
-          enabled: widget.active,
+      child: ExcludeFocus(
+        excluding: !widget.active,
+        child: IgnorePointer(
+          ignoring: !widget.active,
           child: AnimatedSlide(
             offset: widget.active ? Offset.zero : const Offset(0, 0.015),
             duration: widget.duration,
@@ -4955,7 +4974,9 @@ class _CompanionTabLayerState extends State<_CompanionTabLayer> {
                   setState(() => _offstage = true);
                 }
               },
-              child: widget.child,
+              // Keep the exit slide/fade ticking while muting the inactive tab's
+              // own child tickers (stage, timers, subpage animations) immediately.
+              child: TickerMode(enabled: widget.active, child: widget.child),
             ),
           ),
         ),

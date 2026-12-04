@@ -10,10 +10,10 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../companion/companion_appearance.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/appearance_state.dart';
+import '../../state/companion_appearance_state.dart';
 import '../common/app_sheet.dart';
 import '../common/brief_notice.dart';
 import '../common/expand_reveal.dart';
@@ -103,7 +103,7 @@ class _CompanionAppearanceSheetState extends ConsumerState<_CompanionAppearanceS
     final previewTheme = companionRoomTheme(
       appearance: appearance,
       appAccent: appAccent,
-      appBrightness: Theme.of(context).brightness,
+      platformBrightness: MediaQuery.platformBrightnessOf(context),
       blur: surfaces.blurEnabled,
       fluid: AppMotion.fluid(context),
     );
@@ -122,10 +122,12 @@ class _CompanionAppearanceSheetState extends ConsumerState<_CompanionAppearanceS
               actions: [
                 if (!isDefault)
                   TextButton(
-                    onPressed: () {
-                      Feel.tick();
-                      unawaited(controller.reset());
-                    },
+                    onPressed: _pickingImage
+                        ? null
+                        : () {
+                            Feel.tick();
+                            unawaited(controller.reset());
+                          },
                     style: TextButton.styleFrom(
                       foregroundColor: Theme.of(context).colorScheme.onSurfaceVariant,
                       padding: const EdgeInsets.symmetric(horizontal: 10),

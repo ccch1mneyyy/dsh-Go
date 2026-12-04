@@ -18,12 +18,10 @@ import '../common/app_sheet.dart';
 import '../common/brief_notice.dart';
 import '../common/empty_view.dart';
 import '../common/fade_in.dart';
-import '../common/pressable.dart';
 import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/glass.dart';
-import '../theme/motion.dart';
 import '../theme/semantic_colors.dart';
 import '../theme/shapes.dart';
 import '../theme/surfaces.dart';
@@ -253,45 +251,6 @@ class _CompanionMemoryPageState extends ConsumerState<CompanionMemoryPage> {
     return null;
   }
 
-  Future<void> _openRowActions(MemoryRow row, {required bool editable}) async {
-    if (_busy) return;
-    final l10n = context.l10n;
-    final action = await showAppSheet<String>(
-      context,
-      builder: (sheet) => SafeArea(
-        top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SheetHeader(l10n.companionMemoryActions),
-            SheetGroup(
-              children: [
-                if (editable)
-                  SettingsTile(
-                    icon: AppIcons.edit,
-                    tint: 0,
-                    title: l10n.companionMemoryEdit,
-                    onTap: () => Navigator.pop(sheet, 'edit'),
-                  ),
-                SettingsTile(
-                  icon: AppIcons.delete,
-                  danger: true,
-                  title: l10n.companionMemoryForget,
-                  onTap: () => Navigator.pop(sheet, 'forget'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-          ],
-        ),
-      ),
-    );
-    if (!mounted || action == null) return;
-    if (action == 'edit') return _edit(row);
-    if (action == 'forget') return _delete(row);
-  }
-
   ({IconData icon, int tint, String tag}) _metaOf(L10n l10n, MemoryRow row, String? noticeSource) {
     if (noticeSource != null) return (icon: AppIcons.mail, tint: 2, tag: noticeSource);
     return switch (row['layer']) {
@@ -339,8 +298,13 @@ class _CompanionMemoryPageState extends ConsumerState<CompanionMemoryPage> {
                           icon: meta.icon,
                           tint: meta.tint,
                           actionsTooltip: l10n.companionMemoryActions,
+                          editLabel: l10n.companionMemoryEdit,
+                          forgetLabel: l10n.companionMemoryForget,
+                          editable: editable,
+                          enabled: !_busy,
                           onTap: _busy || !editable ? null : () => _edit(row),
-                          onActions: _busy ? null : () => unawaited(_openRowActions(row, editable: editable)),
+                          onEdit: () => unawaited(_edit(row)),
+                          onForget: () => unawaited(_delete(row)),
                         ),
                       );
                     },
@@ -372,16 +336,10 @@ class _CompanionMemoryPageState extends ConsumerState<CompanionMemoryPage> {
             ),
           )
         : null;
-    final Widget animatedList = AnimatedSwitcher(
-      duration: AppMotion.of(context, AppMotion.standard),
-      switchInCurve: AppMotion.enter,
-      switchOutCurve: AppMotion.exit,
-      child: list,
-    );
     final Widget body = notices.isEmpty && banner == null
-        ? animatedList
+        ? list
         : notices.isEmpty
-        ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [banner!, animatedList])
+        ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [banner!, list])
         : Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -399,7 +357,7 @@ class _CompanionMemoryPageState extends ConsumerState<CompanionMemoryPage> {
                   expand: true,
                 ),
               ),
-              animatedList,
+              list,
               if (fromNotices)
                 SheetGroup(
                   margin: const EdgeInsets.fromLTRB(16, 0, 16, 24),
@@ -435,8 +393,13 @@ class _MemoryCard extends StatelessWidget {
     required this.icon,
     required this.tint,
     required this.actionsTooltip,
+    required this.editLabel,
+    required this.forgetLabel,
+    required this.editable,
+    required this.enabled,
     this.onTap,
-    this.onActions,
+    required this.onEdit,
+    required this.onForget,
   });
 
   final String text;
@@ -444,8 +407,13 @@ class _MemoryCard extends StatelessWidget {
   final IconData icon;
   final int tint;
   final String actionsTooltip;
+  final String editLabel;
+  final String forgetLabel;
+  final bool editable;
+  final bool enabled;
   final VoidCallback? onTap;
-  final VoidCallback? onActions;
+  final VoidCallback onEdit;
+  final VoidCallback onForget;
 
   @override
   Widget build(BuildContext context) {
@@ -459,8 +427,7 @@ class _MemoryCard extends StatelessWidget {
       tier: GlassTier.card,
       borderRadius: AppShape.radiusLg,
       onTap: onTap,
-      onLongPress: onActions,
-      padding: const EdgeInsets.fromLTRB(14, 13, 10, 13),
+      padding: const EdgeInsets.fromLTRB(14, 13, 6, 13),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -508,16 +475,43 @@ class _MemoryCard extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(width: 4),
-          Pressable(
-            onTap: onActions,
-            enabled: onActions != null,
-            semanticLabel: actionsTooltip,
-            child: SizedBox(
-              width: 34,
-              height: 34,
-              child: Icon(AppIcons.more, size: 18, color: colors.textTertiary),
-            ),
+          PopupMenuButton<String>(
+            enabled: enabled,
+            tooltip: actionsTooltip,
+            shape: RoundedRectangleBorder(borderRadius: AppShape.radiusMd),
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 132),
+            icon: Icon(AppIcons.more, size: 18, color: colors.textTertiary),
+            onSelected: (action) => switch (action) {
+              'edit' => onEdit(),
+              'forget' => onForget(),
+              _ => null,
+            },
+            itemBuilder: (context) => [
+              if (editable)
+                PopupMenuItem<String>(
+                  value: 'edit',
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(AppIcons.edit, size: 16, color: scheme.onSurfaceVariant),
+                      const SizedBox(width: 10),
+                      Text(editLabel),
+                    ],
+                  ),
+                ),
+              PopupMenuItem<String>(
+                value: 'forget',
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(AppIcons.delete, size: 16, color: colors.danger),
+                    const SizedBox(width: 10),
+                    Text(forgetLabel, style: TextStyle(color: colors.danger)),
+                  ],
+                ),
+              ),
+            ],
           ),
         ],
       ),

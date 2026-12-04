@@ -15,21 +15,36 @@ import '../theme/motion.dart';
 import '../theme/palette.dart';
 import '../theme/surfaces.dart';
 
+/// Resolves [CompanionAppearance.accent] into a concrete [AppAccent] in the UI
+/// layer so `lib/companion/` stays decoupled from `lib/ui/`.
+extension CompanionAppearanceAccentX on CompanionAppearance {
+  AppAccent resolveAccent(AppAccent appAccent) => switch (accent) {
+    CompanionAccentChoice.follow => appAccent,
+    CompanionAccentChoice.mist => AppAccent.mist,
+    CompanionAccentChoice.daiqing => AppAccent.daiqing,
+    CompanionAccentChoice.dusk => AppAccent.dusk,
+    CompanionAccentChoice.turquoise => AppAccent.turquoise,
+    CompanionAccentChoice.amber => AppAccent.amber,
+    CompanionAccentChoice.graphite => AppAccent.graphite,
+    CompanionAccentChoice.custom => AppAccent.derive(AppAccent.hueColor(customHue % 360)),
+  };
+}
+
 /// Cached companion themes keyed by visual parameters so 30fps reply streaming
 /// never forces ThemeData churn down the subtree.
 final _roomThemes = <(AppAccent, Brightness, bool, bool, CompanionBackdropKind, CompanionScenePreset), ThemeData>{};
 
-/// Builds the [ThemeData] for 伙伴小屋 according to [appearance] and the host
-/// app's [appAccent], [appBrightness], [blur], and [fluid] settings.
+/// Builds the [ThemeData] for 伙伴小屋 according to [appearance], the host app's
+/// [appAccent], [blur], and [fluid] settings, and the device's [platformBrightness].
 ThemeData companionRoomTheme({
   required CompanionAppearance appearance,
   required AppAccent appAccent,
-  required Brightness appBrightness,
+  required Brightness platformBrightness,
   required bool blur,
   required bool fluid,
 }) {
   final accent = appearance.resolveAccent(appAccent);
-  final brightness = appearance.resolveBrightness(appBrightness);
+  final brightness = appearance.resolveBrightness(platformBrightness);
   final key = (accent, brightness, blur, fluid, appearance.backdrop, appearance.scene);
   if (_roomThemes.length > 16) _roomThemes.clear();
   return _roomThemes.putIfAbsent(key, () {

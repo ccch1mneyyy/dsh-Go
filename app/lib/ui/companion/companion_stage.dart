@@ -404,6 +404,9 @@ class _CompanionStageState extends State<CompanionStage> with WidgetsBindingObse
         widget.controller._ready = true;
         _appliedPause = null;
         _syncVisibility();
+        if (!widget.bare && !_cover) {
+          widget.controller.command('backdrop', {'mode': widget.customBackdrop ? 'custom' : 'water'});
+        }
         // What the model is first: its moves are kept by its fingerprint.
         if (CompanionProbe.fromJson(message['probe']) case final probe?) events.onProbe?.call(probe);
         events.onModel?.call(CompanionModelInfo.fromMessage(message));

@@ -8,10 +8,10 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../companion/companion_appearance.dart';
 import '../../l10n/l10n.dart';
 import '../../pets/pet_signals.dart';
 import '../../pets/pet_state.dart';
+import '../../state/companion_appearance_state.dart';
 import '../common/fade_in.dart';
 import '../common/pressable.dart';
 import '../common/typing_indicator.dart';
@@ -223,11 +223,13 @@ class CompanionNamePlate extends StatelessWidget {
       ),
     );
 
-    final content = onTap == null ? plate : Pressable(onTap: onTap, child: plate);
+    final label = '$name，$status';
+    if (onTap != null) {
+      return Pressable(onTap: onTap, semanticLabel: label, child: plate);
+    }
     return Semantics(
-      label: '$name，$status',
-      button: onTap != null,
-      child: ExcludeSemantics(child: content),
+      label: label,
+      child: ExcludeSemantics(child: plate),
     );
   }
 }
@@ -362,11 +364,15 @@ class CompanionSpeech extends StatelessWidget {
               ),
               if (speakerName case final name? when name.isNotEmpty) ...[
                 const SizedBox(width: 8),
-                Text(
-                  name,
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                    fontWeight: FontWeight.w600,
+                Flexible(
+                  child: Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               ],
