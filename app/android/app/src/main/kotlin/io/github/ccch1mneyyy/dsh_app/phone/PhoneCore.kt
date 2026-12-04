@@ -794,6 +794,7 @@ class PhoneCore(
         }
         val collectedSources = mutableSetOf<String>()
         val inputSources = mutableSetOf<String>()
+        val inputLabelReadSources = mutableSetOf<String>()
         val dispatchReadSources = mutableSetOf<String>()
         val postconditionSources = mutableSetOf<String>()
         val localSources = mutableSetOf<String>()
@@ -908,7 +909,8 @@ class PhoneCore(
             override fun reference(screenId: String): RuntimeFrame? = references[screenId]
             override fun observe(): RuntimeDispatch {
                 val driver = env.driver(plan.screen, owner)
-                fun read() = screen(Args(mapOf("background" to (plan.screen == PhoneScreen.BACKGROUND), "image" to false)), owner)
+                fun read() = screen(Args(mapOf("background" to (plan.screen == PhoneScreen.BACKGROUND),
+                    "detail" to (plan.screen == PhoneScreen.BACKGROUND), "image" to false)), owner)
                 val observation = if (driver == null) RuntimeDriverResult(read())
                     else driver.withRuntimeWait(RuntimeWait(::remaining), ::read)
                 val out = observation.value
@@ -959,7 +961,7 @@ class PhoneCore(
                     observed?.snapshot?.let {
                         val sources = it.readPackages + listOfNotNull(it.packageName)
                         postconditionSources += sources
-                        if (inputLabelSource) dispatchReadSources += sources
+                        if (inputLabelSource) inputLabelReadSources += sources
                     }
                     accept(observed)
                 } },
@@ -1345,6 +1347,7 @@ class PhoneCore(
             val screenReadable = latestShown?.hidden != true && readRefusal(latestShown, policy) == null
             val candidatesReadable = candidateReadSources?.let { safety.checkReadSources(policy, it) == null } ?: screenReadable
             val inputReadable = screenReadable && safety.checkReadSources(policy, inputSources) == null
+            val inputLabelsReadable = inputReadable && safety.checkReadSources(policy, inputLabelReadSources) == null
             val dispatchReadable = screenReadable && safety.checkReadSources(policy, dispatchReadSources) == null
             val postconditionsReadable = dispatchReadable && safety.checkReadSources(policy, postconditionSources) == null
             val localReadable = current(owner) && latestShown?.hidden != true && readRefusal(latestShown, policy) == null &&
@@ -1361,7 +1364,7 @@ class PhoneCore(
             lastOut = lastOut?.let { it.copy(text = filteredReceipt(it.text, policy, screenReadable).orEmpty()) }
             val readable = traced.copy(message = filteredReceipt(traced.message, policy, screenReadable),
                 candidates = if (candidatesReadable) traced.candidates else emptyList(),
-                steps = if (inputReadable && dispatchReadable && postconditionsReadable) traced.steps else traced.steps.map {
+                steps = if (inputLabelsReadable && dispatchReadable && postconditionsReadable) traced.steps else traced.steps.map {
                     it.copy(inputLabel = it.inputLabel.takeIf { inputReadable },
                         expectMetAtDispatch = it.expectMetAtDispatch.takeIf { dispatchReadable },
                         observedPostconditions = it.observedPostconditions.takeIf { postconditionsReadable }.orEmpty(),
@@ -1369,7 +1372,7 @@ class PhoneCore(
                         projectionConflicts = it.projectionConflicts.takeIf { dispatchReadable }.orEmpty(),
                         clippedSources = it.clippedSources.takeIf { dispatchReadable }.orEmpty(),
                         repairRegionAtDispatch = it.repairRegionAtDispatch.takeIf { dispatchReadable },
-                        inputLabelSources = it.inputLabelSources.takeIf { inputReadable && dispatchReadable }.orEmpty())
+                        inputLabelSources = it.inputLabelSources.takeIf { inputLabelsReadable && dispatchReadable }.orEmpty())
                 })
             val it = if (finalSourceRefusal == null) readable else readable.copy(
                 outcome = if (raw.outcome == PlanOutcome.DONE) PlanOutcome.DENIED else raw.outcome,
@@ -2410,8 +2413,11 @@ class PhoneCore(
             if (policyFailure.get() != null) return false
             val packages = buildSet { pkg?.let(::add); addAll(sources) }
             val refusal = safety.checkReadSources(env.policies(), packages)
-            if (refusal != null) policyFailure.compareAndSet(null,
-                SafetyGate.Result.No(refusal.message, "refused:${refusal.rule}"))
+            if (refusal != null) {
+                // Main coordinates check these sources before their single dispatch.
+                if (driver.screen == PhoneScreen.MAIN && action is PhoneAction.TapXY) targetRefusedBeforeDispatch = true
+                policyFailure.compareAndSet(null, SafetyGate.Result.No(refusal.message, "refused:${refusal.rule}"))
+            }
             if (policyFailure.get() == null) acknowledgementSources.updateAndGet { it + packages }
             return policyFailure.get() == null
         }

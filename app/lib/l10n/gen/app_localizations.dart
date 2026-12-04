@@ -14352,6 +14352,12 @@ abstract class L10n {
   /// **'这一轮没说完，去小屋看看到哪了'**
   String get companionFloatFailed;
 
+  /// No description provided for @companionScreenVisionFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'最近几次看图没成功：没成功的那次先改看文字，之后还会再试图片'**
+  String get companionScreenVisionFailed;
+
   /// No description provided for @companionAppearanceTitle.
   ///
   /// In zh, this message translates to:
@@ -39491,6 +39497,18 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'回答一时没出声时，轻响一声表示还在想'**
   String get speechCallCueHint;
+
+  /// No description provided for @speechCallBackground.
+  ///
+  /// In zh, this message translates to:
+  /// **'后台保持通话'**
+  String get speechCallBackground;
+
+  /// No description provided for @speechCallBackgroundHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'切到其他应用或锁屏时继续通话；关闭后或系统收回后台权限时会结束'**
+  String get speechCallBackgroundHint;
 
   /// No description provided for @speechLiveSection.
   ///

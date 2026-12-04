@@ -7716,6 +7716,9 @@ class L10nZh extends L10n {
   String get companionFloatFailed => '这一轮没说完，去小屋看看到哪了';
 
   @override
+  String get companionScreenVisionFailed => '最近几次看图没成功：没成功的那次先改看文字，之后还会再试图片';
+
+  @override
   String get companionAppearanceTitle => '小屋外观';
 
   @override
@@ -21492,6 +21495,12 @@ class L10nZh extends L10n {
 
   @override
   String get speechCallCueHint => '回答一时没出声时，轻响一声表示还在想';
+
+  @override
+  String get speechCallBackground => '后台保持通话';
+
+  @override
+  String get speechCallBackgroundHint => '切到其他应用或锁屏时继续通话；关闭后或系统收回后台权限时会结束';
 
   @override
   String get speechLiveSection => '实时字幕';

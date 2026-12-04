@@ -70,6 +70,7 @@ class PhoneRuntimeCoreTest {
             var available = true
             var reads = 0
             var observeCalls = 0
+            val observeDetails = mutableListOf<Boolean>()
             var completeRead = true
             var settleTimedOut = false
             var baselineCalls = 0
@@ -140,6 +141,7 @@ class PhoneRuntimeCoreTest {
             }
             override fun observe(detail: Boolean, image: Boolean): ScreenSnapshot {
                 observeCalls++
+                observeDetails += detail
                 beforeObserve()
                 return if (available) publish() else ScreenSnapshot("${screen.prefix}0", "screen unavailable", null, null)
             }
@@ -1440,6 +1442,63 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    @Test fun aPlanReadRequestsBackgroundMetadataInItsOnlyObservation() {
+        for (screen in PhoneScreen.entries) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            // The background wire requires detailed bounds for a complete runtime frame.
+            // This fixture checks the Core request boundary, not Android serialization.
+            if (screen == PhoneScreen.BACKGROUND) {
+                f.beforeObserve = { driver.completeRead = driver.observeDetails.last() }
+            }
+            val result = f.runOn(screen, mapOf("do" to "read"))
+            println("INITIAL_READ_DETAIL " + Json.write(linkedMapOf(
+                "scenario" to "read", "screen" to screen.name, "outcome" to result["outcome"],
+                "detail_args" to driver.observeDetails, "fixture_reads" to driver.reads,
+                "observe_calls" to driver.observeCalls, "fixture_actions" to f.actions.size,
+                "fake_elapsed_ms" to f.time.get() - 1000, "model_requests" to null,
+                "device_elapsed_ms" to null)))
+            assertEquals("done", result["outcome"])
+            assertEquals(listOf(screen == PhoneScreen.BACKGROUND), driver.observeDetails)
+            assertEquals(1, driver.observeCalls)
+            assertEquals(1, driver.reads)
+            assertTrue(f.actions.isEmpty())
+            assertEquals(2L, f.time.get() - 1000)
+        }
+    }
+
+    @Test fun anInitialBackgroundOrdinalUsesTheDetailedReadWithoutAnExtraCapture() {
+        Fixture().use { f ->
+            val driver = f.background
+            driver.nodes = listOf(button("继续", 10, "sample.app:id/first"),
+                button("继续", 80, "sample.app:id/second"))
+            f.beforeObserve = { driver.completeRead = driver.observeDetails.last() }
+            val result = f.runOn(PhoneScreen.BACKGROUND,
+                mapOf("do" to "tap", "on" to mapOf("text" to "继续", "index" to 1)))
+            println("INITIAL_READ_DETAIL " + Json.write(linkedMapOf(
+                "scenario" to "ordinal", "screen" to PhoneScreen.BACKGROUND.name,
+                "outcome" to result["outcome"], "detail_args" to driver.observeDetails,
+                "fixture_reads" to driver.reads, "observe_calls" to driver.observeCalls,
+                "fixture_actions" to f.actions.size, "fake_elapsed_ms" to f.time.get() - 1000,
+                "model_requests" to null, "device_elapsed_ms" to null)))
+            assertEquals("done", result["outcome"])
+            assertEquals(2, (f.actions.single() as PhoneAction.Tap).elementId)
+            assertEquals(listOf(true), driver.observeDetails)
+            assertEquals(1, driver.observeCalls)
+            assertEquals(2, driver.reads)
+        }
+    }
+
+    @Test fun aStandaloneBackgroundScreenKeepsItsCompactDefault() {
+        Fixture().use { f ->
+            val result = f.core.call(PhoneToolCatalog.SCREEN, mapOf("background" to true, "image" to false))
+            assertFalse(result.text, result.isError)
+            assertEquals(listOf(false), f.background.observeDetails)
+            assertEquals(1, f.background.observeCalls)
+            assertEquals(1, f.background.reads)
+            assertTrue(f.actions.isEmpty())
+        }
+    }
+
     @Test fun ordinaryReadKeepsKnownZeroEventsAndActualVisitedNodes() {
         Fixture().use { f ->
             f.main.nodes = listOf(input()) + List(28) { UiNode(text = "row $it", bounds = bounds) }
@@ -1784,6 +1843,44 @@ class PhoneRuntimeCoreTest {
             assertFalse(Json.write(result.toJson()).contains("inputLabelSources"))
             assertEquals(1, f.actions.size)
             assertEquals(3, f.main.reads)
+        }
+    }
+
+    @Test fun revokingOnlyAnInputNameCaptureKeepsIndependentSelectorDigests() {
+        val name = "Query: " + "x".repeat(400)
+        val next = "Continue: " + "y".repeat(400)
+        for (revoke in listOf(false, true)) Fixture().use { f ->
+            f.main.nodes = listOf(input(focused = false, hint = name))
+            // Model submit's existing target capture and the later tap's passive observation.
+            f.main.reportDispatchObservation = false
+            f.main.dispatchCapture = {
+                f.main.additionalReadPackages = if (f.actions.isEmpty()) setOf("capture.app") else emptySet()
+                try { f.main.runtimeBaseline() } finally { f.main.additionalReadPackages = emptySet() }
+            }
+            f.afterAction = {
+                f.main.reportDispatchObservation = true
+                f.main.nodes = if (f.actions.size == 1)
+                    listOf(button(next, viewId = "sample.app:id/continue")) else listOf(button("Done"))
+                if (revoke && f.actions.size == 2)
+                    f.policies = f.policies.copy(denyPackages = listOf("capture.app"))
+            }
+            f.run(mapOf("do" to "type", "on" to mapOf("view_id" to "sample.app:id/query"),
+                "text" to "private input", "submit" to true, "expect" to mapOf("app" to "sample.app")),
+                mapOf("do" to "tap", "on" to mapOf("view_id" to "sample.app:id/continue",
+                    "text" to ScreenFormat.clip(next, ScreenFormat.LABEL_CAP)),
+                    "expect" to mapOf("exists" to mapOf("text" to "Done"))))
+            val result = checkNotNull(f.lastOutput!!.nativePlanResult)
+            assertEquals(PlanOutcome.DONE, result.outcome)
+            assertEquals(2, result.steps.size)
+            assertEquals(2, f.actions.size)
+            assertEquals(5, f.main.reads)
+            assertEquals(0, f.background.reads)
+            assertEquals(1034L, f.time.get())
+            println("labelSourceCleanup revoke=$revoke actions=${f.actions.size} reads=${f.main.reads} elapsedMs=${f.time.get() - 1000}")
+            assertEquals(revoke, result.steps.first().inputLabelSources.isEmpty())
+            assertTrue(result.steps.first().clippedSources.isEmpty())
+            assertTrue("the tap only observed sample.app; label source revoked=$revoke", result.steps.last().clippedSources.isNotEmpty())
+            assertFalse(Json.write(result.toJson()).contains("clippedSources"))
         }
     }
 
@@ -2461,6 +2558,64 @@ class PhoneRuntimeCoreTest {
             }
             assertEquals(counts[0], counts[1])
         }
+    }
+
+    @Test fun recoveredPlanWarningsDoNotConsumeTheLearningScriptAllowance() {
+        val viewId = "sample.app:id/" + "a".repeat(230)
+        val ignored = (0 until 6).associate { "ignored_${it}_" + "x".repeat(54) to true }
+        val scripts = mutableListOf<Map<String, Any?>>()
+        val counts = mutableListOf<List<Long>>()
+        for (recover in listOf(false, true)) Fixture().use { f ->
+            val runs = PhoneSkillRuns(f.core.skillTrace)
+            val key = PhoneSkillRuns.Key("chat", "warning-allowance")
+            val owner = (f.tasks.begin() as PhoneTasks.Begin.Go).owner
+            val epoch = checkNotNull(runs.start(owner, key.session, key.run))
+            val recordedPlans = mutableListOf<PhonePlan>()
+            f.recordPlan = { actualOwner, plan, result, start, end ->
+                recordedPlans += plan
+                runs.recordPlan(actualOwner, plan, result, start, end)
+            }
+            f.main.nodes = listOf(button("继续", viewId = viewId))
+            val explicit = mapOf("all" to List(4) { group -> mapOf("all" to List(25) { index ->
+                mapOf("exists" to (mapOf("view_id" to viewId, "role" to "button") +
+                    if (recover && group == 0 && index < 12) ignored else emptyMap()))
+            }) })
+            val startedAt = f.time.get()
+            f.run(tap("继续"), tap("继续"), tap("继续", "expect" to explicit))
+            val out = checkNotNull(f.lastOutput)
+            assertFalse(out.text, out.isError)
+            val result = checkNotNull(out.nativePlanResult)
+            assertEquals(PlanOutcome.DONE, result.outcome)
+            assertEquals(if (recover) 12 else 0, result.warnings.size)
+            assertEquals(result.toJson(), f.recordedRuns.single().toJson())
+            for (warning in result.warnings) assertTrue(out.text.contains(warning))
+            val prepared = PhoneSkillScriptCompiler.prepareRun(recordedPlans.single(), result)
+            val appended = PhoneSkillScriptCompiler.appendPrepared(emptyList(), prepared).single()
+            assertTrue(runs.complete(owner, epoch, "completed"))
+            f.tasks.finish(owner.taskId)
+            val drained = checkNotNull(runs.awaitFinish(key, epoch))
+            assertTrue(drained.planCoverageComplete)
+            val records = listOf(prepared.record, appended.record, drained.plans.single())
+            val scriptBytes = prepared.record.script?.let { Json.write(it.toMap()).toByteArray(Charsets.UTF_8).size }
+            counts += listOf(f.actions.size.toLong(), f.main.reads.toLong(), f.prompts.size.toLong(), f.time.get() - startedAt)
+            println("receiptWarnings recover=$recover warnings=${result.warnings.size} " +
+                "warningBytes=${Json.write(result.warnings).toByteArray(Charsets.UTF_8).size} " +
+                "scriptBytes=$scriptBytes rejection=${prepared.record.rejection} counts=${counts.last()}")
+            assertEquals(3, f.actions.size)
+            assertEquals(0, f.background.reads)
+            for (record in records) {
+                assertNull(record.rejection)
+                assertNotNull(record.script)
+                assertTrue(record.result.warnings.isEmpty())
+            }
+            val compiled = PhoneSkillScriptCompiler.compilePrepared(drained.trace, drained.plans)
+            assertTrue(compiled.toString(), compiled is PhoneSkillScriptCompiler.Result.Ready)
+            val script = (compiled as PhoneSkillScriptCompiler.Result.Ready).script
+            assertEquals(recordedPlans.single().steps.last().expect, script.bind(emptyMap()).steps.last().expect)
+            scripts += script.toMap()
+        }
+        assertEquals(scripts[0], scripts[1])
+        assertEquals(counts[0], counts[1])
     }
 
     @Test fun recoveredPlanWarningsSurviveDispatchRefusalAndAnAdmissionDeadline() {

@@ -8176,6 +8176,10 @@ class L10nEn extends L10n {
   String get companionFloatFailed => 'This turn didn’t finish. Open her room to see where it stopped.';
 
   @override
+  String get companionScreenVisionFailed =>
+      'Pictures failed a few times: a failed glance falls back to text, and pictures are tried again next time';
+
+  @override
   String get companionAppearanceTitle => 'Room appearance';
 
   @override
@@ -22666,6 +22670,13 @@ class L10nEn extends L10n {
 
   @override
   String get speechCallCueHint => 'A soft chime when an answer is slow to start';
+
+  @override
+  String get speechCallBackground => 'Keep call in background';
+
+  @override
+  String get speechCallBackgroundHint =>
+      'Keep talking when switching apps or locking the screen; ends if turned off or restricted by the system';
 
   @override
   String get speechLiveSection => 'Live captions';
