@@ -415,6 +415,9 @@ class CompanionMemoryStore {
         });
       }
       _transaction(() {
+        // Existing v21 files also need the lookup for sent, unfinished requests.
+        _db.execute('''CREATE INDEX IF NOT EXISTS memory_organize_inflight_clock ON memory_requests(sent_at_ms)
+          WHERE category='organize' AND terminal IS NULL''');
         // Retire old turns while keeping unfinished sources pending. Original
         // request receipts and committed cards survive the next extraction.
         _retireAgentMaintenanceOnOpen();
@@ -3027,6 +3030,9 @@ class CompanionMemoryStore {
         SELECT 'request:'||id,COALESCE(sent_at_ms,uncertain_at_ms) FROM memory_requests
         WHERE category='organize' AND terminal IS NOT NULL AND state!='released'
           AND COALESCE(sent_at_ms,uncertain_at_ms)>?1
+        UNION ALL
+        SELECT 'request:'||id,sent_at_ms FROM memory_requests
+        WHERE category='organize' AND terminal IS NULL AND sent_at_ms>?1
       ) f LEFT JOIN memory_organize_clock c USING(receipt,recorded_ms)
     ''', [at])) {
       final receipt = row['receipt'] as String;
@@ -3079,7 +3085,7 @@ class CompanionMemoryStore {
       final expired = category == 'organize' ? _expiredFutureOrganizeReceipts(at) : const <String>{};
       final sameKind = daily.where((row) {
         if (row['category'] != category) return false;
-        if (expired.isNotEmpty && expired.contains('request:${row['id']}')) return false;
+        if (row['terminal'] != null && expired.contains('request:${row['id']}')) return false;
         // Only a Store-validated live organize parent may make another
         // physical HTTP call in the same logical daily opportunity. Its
         // tokens and cost remain in every aggregate below.

@@ -6854,6 +6854,36 @@ void main() {
     expect(store.requests().singleWhere((row) => row['id'] == first), receipt);
   });
 
+  for (final completionHours in [1, 25]) {
+    test('a sent organization request observes a rollback before completing after ${completionHours}h', () {
+      const hour = Duration.millisecondsPerHour;
+      final corrected = DateTime.utc(2026, 12, 1).millisecondsSinceEpoch;
+      String? reserve() => store.reserveRequest(
+        category: 'organize', provider: 'deepseek', model: 'deepseek-flash', inputTokens: 100, outputTokens: 20,
+      );
+      now = corrected + 60 * hour;
+      final original = reserve()!;
+      store.markRequestSent(original);
+      now = corrected;
+      expect(reserve(), isNull);
+      if (completionHours > 24) {
+        now = corrected + 24 * hour;
+        expect(reserve(), isNull, reason: 'an observed rollback does not release a request still in flight');
+      }
+      now = corrected + completionHours * hour;
+      store.finishRequest(original, terminal: 'complete');
+      if (completionHours < 24) {
+        expect(reserve(), isNull);
+        now = corrected + 24 * hour - 1;
+        reopen();
+        expect(reserve(), isNull);
+        now++;
+      }
+      reopen();
+      expect(reserve(), isNotNull, reason: 'the cooldown started when the dispatched request first saw the rollback');
+    });
+  }
+
   test('a genuinely unsent maintenance claim closes without consuming a daily permit or reopening its turn', () {
     now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
     say('unsent-day-source', '今天读完了一章书。');
