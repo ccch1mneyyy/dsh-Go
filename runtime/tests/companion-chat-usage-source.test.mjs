@@ -141,12 +141,14 @@ sourceTest('the selected real PiAiAdapter retains normalized data separately and
   assert.equal(chunks.at(-1).reason.kind, 'stop'); assert.equal(f.requests.length, 0);
   assert.equal(pi.calls.length, 1); assert.equal(pi.calls[0].options.maxRetries, 0);
   assert.equal(pi.calls[0].options.sessionId, 'chat-session');
+  assert.equal(pi.requests.length, 1, 'the real provider sends this ordinary chat once');
   const result = finish(f), receipt = result.receipts[0];
   assert.equal(result.state, 'settled'); assert.equal(result.complete, false); assert.equal(result.physicalRequests, null);
   assert.deepEqual(result.gaps, ['physical-count-unknown']); assert.equal(receipt.dispatched, null);
   assert.equal(receipt.observation, 'adapter-invoked'); assert.equal(receipt.usage.final_usage, null);
   assert.equal(receipt.usage.input_uncached, null); assert.equal(receipt.usage.output_tokens, null);
-  assert.deepEqual(receipt.usage.runtime_normalized_usage, [{ inputTokens: 4, outputTokens: 2, totalTokens: 6 }]);
+  assert.deepEqual(receipt.usage.runtime_normalized_usage, [{ inputTokens: 4, outputTokens: 2, totalTokens: 6,
+    reported: { inputTokens: 4, outputTokens: 2, cacheReadTokens: 0, cacheWriteTokens: 0 } }]);
   assert.equal(receipt.usage.runtime_normalized_usage_semantics, 'runtime-normalized-events');
 });
 
