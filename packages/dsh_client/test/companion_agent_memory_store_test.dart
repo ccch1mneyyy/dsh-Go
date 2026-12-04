@@ -341,16 +341,16 @@ void main() {
     final target = seed('药量是 1.');
     final waiting = say('later-exact', '药量是 1.5；旧记录药量是 1. 今天确认过。');
     store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
+    // The rest of the message stays for extraction; only the exact forgotten sentence is excluded.
     expect(store.messages().single, allOf(
       containsPair('text', waiting['text']),
       containsPair('source_rev', 1),
-      containsPair('extraction_state', 'skipped'),
-      containsPair('extraction_reason', 'history_cutoff'),
+      containsPair('extraction_state', 'pending'),
     ));
     reopen();
-    expect(store.nextAgentMaintenance(
-      kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
-    ), isNull);
+    final batch = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length)!;
+    final remaining = batch.sources.single['text'] as String;
+    expect(remaining, allOf(contains('药量是 1.5'), contains('今天确认过'), isNot(contains('药量是 1. '))));
   });
 
   for (final action in ['delete_card', 'forget', 'agent_forget']) {
