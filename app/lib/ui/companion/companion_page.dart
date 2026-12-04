@@ -4537,6 +4537,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
                               lines: 4,
                             ),
                     ),
+                  // A short notice (an interrupted reply, a voice fallback) shows over the log too.
+                  if (_logOpen && _voiceNotice != null) CompanionPill(icon: AppIcons.tip, label: _voiceNotice!),
                   if (_assistantPage != null)
                     InputChip(
                       label: Text(l10n.companionAssistantPageAttached),
