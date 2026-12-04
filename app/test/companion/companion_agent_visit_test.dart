@@ -713,6 +713,7 @@ class _ScreenSamplePort {
   static const phone = MethodChannel('dsh/phone');
   static const states = MethodChannel('dsh/companion_screen/state');
   final noted = Completer<void>();
+  final secondNoted = Completer<void>();
   final releaseNote = Completer<void>();
   final String frequency;
   final int seriousPerHour;
@@ -761,6 +762,8 @@ class _ScreenSamplePort {
             if (!noted.isCompleted) {
               noted.complete();
               await releaseNote.future;
+            } else if (!secondNoted.isCompleted) {
+              secondNoted.complete();
             }
           }
         }
@@ -2372,6 +2375,174 @@ void main() {
       expect(visit.requests, hasLength(1));
     } finally {
       if (!release.isCompleted) release.complete();
+      observer.dispose();
+      await pumpEventQueue();
+      native.close();
+      resident.close();
+      await visit.close();
+    }
+  });
+
+  for (final boundary in ['same history', 'role', 'deleted source', 'light restart']) {
+    test('screen quip cache follows the actual history after $boundary', () async {
+      const quip = '第八集这句还挺好笑。';
+      final visit = await _Visit.open([
+        for (var i = 0; i < 2; i++) _message(words: jsonEncode({
+          'scene': 'video', 'mood': 'calm', 'salience': .9,
+          'busy': false, 'quip': quip, 'emotion': 'neutral',
+        })),
+      ]);
+      final ambient = _AmbientUi()..entered = Completer<void>();
+      final resident = _screenStoryResident(visit, ambient);
+      final native = _ScreenSamplePort()..install();
+      final observer = CompanionScreenObserver(agent: visit.agent);
+      try {
+        observer.start();
+        await native.noted.future.timeout(const Duration(seconds: 5));
+        native.releaseNote.complete();
+        await ambient.entered!.future.timeout(const Duration(seconds: 5));
+        await pumpEventQueue();
+        expect(ambient.presented.map((line) => line.text), [quip]);
+        final store = visit.memory.store;
+        final first = store.messages().single;
+        final oldRole = visit.attachment.characterId;
+        final oldSession = store.lightSessionId;
+        final oldRevision = store.archive['control_revision']! as int;
+        expect(oldRole, isNotNull);
+        expect(visit.agent.screenLineRepeats(quip), isTrue);
+        switch (boundary) {
+          case 'same history':
+            break;
+          case 'role':
+            visit.attachment.updateCharacter(const CompanionCharacter(name: '新伙伴'), const CompanionMoves(),
+              sourceKey: 'local:screen-cache-replacement');
+            expect(visit.attachment.characterId, isNot(oldRole));
+          case 'deleted source':
+            store.deleteMessage(id: first['id']! as String, expectedSourceRev: first['source_rev']! as int);
+            visit.memory.changed();
+            expect(store.archive['control_revision'], greaterThan(oldRevision));
+          case 'light restart':
+            await visit.attachment.restart();
+            expect(store.lightSessionId, isNot(oldSession));
+            expect(store.archive['control_revision'], oldRevision,
+              reason: 'a light conversation can change without a memory control revision');
+        }
+        expect(visit.agent.screenLineRepeats(quip), boundary == 'same history');
+        // Both implementations complete this second real classification. A
+        // missing presentation must fail below, not time out waiting for UI.
+        await native.secondNoted.future.timeout(const Duration(seconds: 8));
+        await pumpEventQueue();
+        expect(visit.requests, hasLength(2));
+        expect(store.requests().map((row) => row['terminal']), ['complete', 'complete']);
+        expect(ambient.presented.map((line) => line.text), boundary == 'same history' ? [quip] : [quip, quip]);
+        final current = store.modelMessages(sessionId: store.lightSessionId,
+          characterId: visit.attachment.characterId, limit: 8, idPrefix: companionScreenLinePrefix);
+        expect(current.map((row) => row['text']), [quip]);
+        expect(current.single['character_id'], visit.attachment.characterId);
+        expect(current.single['id'], boundary == 'same history' ? first['id'] : isNot(first['id']));
+      } finally {
+        if (!native.releaseNote.isCompleted) native.releaseNote.complete();
+        observer.dispose();
+        await pumpEventQueue();
+        native.close();
+        resident.close();
+        await visit.close();
+      }
+    });
+  }
+
+  test('an old role display acknowledgement does not populate the replacement quip cache', () async {
+    const quip = '第八集这句还挺好笑。';
+    final visit = await _Visit.open([
+      for (var i = 0; i < 2; i++) _message(words: jsonEncode({
+        'scene': 'video', 'mood': 'calm', 'salience': .9,
+        'busy': false, 'quip': quip, 'emotion': 'neutral',
+      })),
+    ]);
+    final acknowledged = Completer<bool>();
+    final ambient = _AmbientUi()
+      ..entered = Completer<void>()
+      ..acknowledgement = acknowledged;
+    final resident = _screenStoryResident(visit, ambient);
+    final native = _ScreenSamplePort()..install();
+    final observer = CompanionScreenObserver(agent: visit.agent);
+    try {
+      observer.start();
+      await native.noted.future.timeout(const Duration(seconds: 5));
+      native.releaseNote.complete();
+      await ambient.entered!.future.timeout(const Duration(seconds: 5));
+      final oldRole = visit.attachment.characterId;
+      expect(visit.memory.store.messages(), isEmpty);
+      visit.attachment.updateCharacter(const CompanionCharacter(name: '新伙伴'), const CompanionMoves(),
+        sourceKey: 'local:screen-cache-late-replacement');
+      expect(visit.attachment.characterId, isNot(oldRole));
+      acknowledged.complete(true);
+      ambient.acknowledgement = null;
+      await pumpEventQueue();
+      expect(ambient.presented.map((line) => line.text), [quip]);
+      expect(visit.memory.store.messages(), isEmpty, reason: 'the old role cannot save into the replacement role');
+      expect(visit.agent.screenLineRepeats(quip), isFalse);
+      await native.secondNoted.future.timeout(const Duration(seconds: 8));
+      await pumpEventQueue();
+      expect(visit.requests, hasLength(2));
+      expect(visit.memory.store.requests().map((row) => row['terminal']), ['complete', 'complete']);
+      expect(ambient.presented.map((line) => line.text), [quip, quip]);
+      expect(visit.memory.store.messages().single['text'], quip);
+      expect(visit.memory.store.messages().single['character_id'], visit.attachment.characterId);
+    } finally {
+      if (!native.releaseNote.isCompleted) native.releaseNote.complete();
+      if (!acknowledged.isCompleted) acknowledged.complete(false);
+      observer.dispose();
+      await pumpEventQueue();
+      native.close();
+      resident.close();
+      await visit.close();
+    }
+  });
+
+  test('an ordinary route cancellation keeps a quip outside the saved eight-line window', () async {
+    const quip = '第八集这句还挺好笑。';
+    final visit = await _Visit.open([
+      for (var i = 0; i < 2; i++) _message(words: jsonEncode({
+        'scene': 'video', 'mood': 'calm', 'salience': .9,
+        'busy': false, 'quip': quip, 'emotion': 'neutral',
+      })),
+    ]);
+    final ambient = _AmbientUi()..entered = Completer<void>();
+    final resident = _screenStoryResident(visit, ambient);
+    final native = _ScreenSamplePort()..install();
+    final observer = CompanionScreenObserver(agent: visit.agent);
+    try {
+      observer.start();
+      await native.noted.future.timeout(const Duration(seconds: 5));
+      native.releaseNote.complete();
+      await ambient.entered!.future.timeout(const Duration(seconds: 5));
+      await pumpEventQueue();
+      expect(ambient.presented.map((line) => line.text), [quip]);
+      final revision = visit.memory.store.archive['control_revision'];
+      final session = visit.memory.store.lightSessionId;
+      // These are actual later displays and SQLite writes. Only the first
+      // line came through this Observer and filled its local short cache.
+      for (var i = 0; i < 8; i++) {
+        expect(await visit.agent.presentScreenQuip(
+          text: '这一页的补充画面$i。', emotion: 'neutral', observedAtMs: _now + i,
+          source: const ModelSelection(provider: 'deepseek', model: 'deepseek-chat'),
+        ), isTrue);
+      }
+      expect(visit.agent.screenLineRepeats(quip), isFalse);
+      visit.agent.screenRouteChanged();
+      expect(visit.memory.store.archive['control_revision'], revision);
+      expect(visit.memory.store.lightSessionId, session);
+      await native.secondNoted.future.timeout(const Duration(seconds: 8));
+      await pumpEventQueue();
+      expect(visit.requests, hasLength(2));
+      expect(visit.memory.store.requests().map((row) => row['terminal']), ['complete', 'complete']);
+      expect(ambient.presented, hasLength(9));
+      expect(ambient.presented.where((line) => line.text == quip), hasLength(1));
+      expect(native.seriousPermitCalls, 1, reason: 'ordinary cancellation did not make the cached quip new');
+      expect(visit.memory.store.messages(), hasLength(9));
+    } finally {
+      if (!native.releaseNote.isCompleted) native.releaseNote.complete();
       observer.dispose();
       await pumpEventQueue();
       native.close();
