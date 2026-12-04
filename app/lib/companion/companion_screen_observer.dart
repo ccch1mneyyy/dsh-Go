@@ -511,7 +511,9 @@ class CompanionScreenObserver {
     final accept = _stateReply(enabledCommand: pause, muteCommand: mute, orderedRead: true);
     final raw = await _channel.invokeMethod<Object?>('companionScreenState');
     if (raw is! Map || raw['error'] != null || raw['generation'] is! num ||
-        raw['enabled'] is! bool || raw['muted_until_ms'] is! num || raw['resident_active'] is! bool) return;
+        raw['enabled'] is! bool || raw['muted_until_ms'] is! num || raw['resident_active'] is! bool) {
+      return;
+    }
     accept(raw);
   }
 
