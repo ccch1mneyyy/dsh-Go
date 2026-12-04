@@ -121,8 +121,8 @@ void main() {
     };
     final decoded = CompanionScreenReading.parse(value)!;
     expect(decoded.scene, 'coding');
-    expect(CompanionScreenReading.parse({...value, 'salience': double.nan}), isNull);
-    expect(CompanionScreenReading.parse({...value, 'busy': 'false'}), isNull);
+    expect(CompanionScreenReading.parse({...value, 'salience': double.nan})?.salience, 0);
+    expect(CompanionScreenReading.parse({...value, 'busy': 'false'})?.busy, isFalse);
     final long = CompanionScreenReading.parse({...value, 'quip': List.filled(31, '字').join()})!;
     expect(long.quip, isEmpty, reason: 'only the quip too long for her bubble is dropped');
     expect(long.scene, 'coding');
@@ -146,7 +146,7 @@ void main() {
     };
     final decoded = CompanionScreenReading.parse(value)!;
     expect(decoded.quip, '这一步很稳');
-    expect(decoded.emotion, 'neutral');
+    expect(decoded.emotion, 'calm');
     final pace = CompanionScreenPace()..shown(1000, reading(), quip: true);
     expect(pace.quipIsNew(decoded.quip), isFalse);
 
@@ -158,6 +158,55 @@ void main() {
     final rawLong = '[表情:开心]${List.filled(24, '字').join()}';
     expect(rawLong.runes, hasLength(31));
     expect(CompanionScreenReading.parse({...value, 'quip': rawLong})!.quip, isEmpty);
+  });
+
+  test('one malformed screen field does not discard her usable words', () {
+    const value = <String, Object?>{
+      'scene': 'coding', 'mood': 'calm', 'salience': .9, 'busy': false,
+      'quip': '这次的报错终于定位到了。', 'emotion': 'happy',
+    };
+    for (final (key, input, expected) in <(String, Object?, Object)>[
+      ('scene', 42, 'other'), ('scene', ' Coding ', 'coding'), ('scene', 'unknown', 'other'),
+      ('mood', false, 'calm'), ('mood', List.filled(41, '🌙').join(), List.filled(40, '🌙').join()),
+      ('salience', '0.8', .8), ('salience', 'bad', 0.0), ('salience', null, 0.0),
+      ('salience', double.nan, 0.0), ('salience', double.infinity, 0.0),
+      ('salience', -0.5, 0.0), ('salience', 1.5, 1.0),
+      ('busy', ' true ', true), ('busy', 'FALSE', false), ('busy', null, false),
+      ('quip', <String>['not a string'], ''), ('emotion', 42, 'calm'),
+    ]) {
+      final parsed = CompanionScreenReading.parse({...value, key: input});
+      expect(parsed, isNotNull, reason: '$key: $input');
+      final fields = <String, Object>{
+        'scene': parsed!.scene, 'mood': parsed.mood, 'salience': parsed.salience,
+        'busy': parsed.busy, 'quip': parsed.quip, 'emotion': parsed.emotion,
+      };
+      expect(fields[key], expected, reason: '$key: $input');
+      if (key != 'quip') expect(parsed.quip, value['quip']);
+    }
+    expect(CompanionScreenReading.parse(null), isNull);
+    final empty = CompanionScreenReading.parse(const {});
+    expect(empty, isNotNull, reason: 'missing optional model fields become a quiet reading');
+    expect((empty!.scene, empty.mood, empty.salience, empty.busy, empty.quip, empty.emotion),
+      ('other', 'calm', 0.0, false, '', 'calm'));
+  });
+
+  test('screen emotions use the same Chinese names and legal faces as her replies', () {
+    const names = {
+      'happy': 'happy', 'shy': 'shy', 'sad': 'sad', 'angry': 'angry', 'surprised': 'surprised',
+      'confused': 'confused', 'smug': 'smug', 'sleepy': 'sleepy', 'worried': 'worried', 'calm': 'calm',
+      '开心': 'happy', '高兴': 'happy', '害羞': 'shy', '脸红': 'shy', '难过': 'sad', '伤心': 'sad',
+      '生气': 'angry', '黑脸': 'angry', '惊讶': 'surprised', '疑惑': 'confused', '困惑': 'confused',
+      '得意': 'smug', '困': 'sleepy', '犯困': 'sleepy', '担心': 'worried', '平静': 'calm',
+      ' HAPPY ': 'happy', 'neutral': 'calm', 'unrecognized': 'calm', '': 'calm',
+    };
+    for (final entry in names.entries) {
+      final parsed = CompanionScreenReading.parse({
+        'scene': 'reading', 'mood': 'calm', 'salience': .9, 'busy': false,
+        'quip': '这一段有个有趣的转折。', 'emotion': entry.key,
+      });
+      expect(parsed?.emotion, entry.value, reason: entry.key);
+      expect(parsed?.quip, '这一段有个有趣的转折。');
+    }
   });
 
   test('a line she said lately, kept on the phone, is not said again', () {

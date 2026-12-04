@@ -305,10 +305,11 @@ extension CompanionAgentAmbient on CompanionAgent {
       if (lineRepeats?.call(said) ?? screenLineRepeats(said)) return false;
       if (!await isCurrentObservation() || !current()) return false;
       final place = visit.screenLinePlace;
+      final reply = parseCompanionReply(request.text, emotions: visit.moves.emotionLabels);
       final shown = await ui.presentLine(
         id: 'screen-aside:$id',
         text: said,
-        emotion: context['emotion'] as String? ?? 'neutral',
+        emotion: reply.marks.where((mark) => mark.kind == CompanionMarkKind.emotion).lastOrNull?.name ?? 'calm',
         speak: true,
       );
       if (shown) onShown?.call(said);

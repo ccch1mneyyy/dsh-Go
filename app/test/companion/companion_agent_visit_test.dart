@@ -1423,6 +1423,57 @@ void main() {
     expect(visit.requests, isEmpty, reason: 'local repetition checks do not call a model');
   });
 
+  test('a usable screen thought survives malformed model fields with a legal emotion', () async {
+    const words = '报错的行号终于找到了。';
+    final visit = await _Visit.open([_message(words: jsonEncode({
+      'scene': 42, 'mood': false, 'salience': '0.9', 'busy': 'false',
+      'quip': words, 'emotion': '开心',
+    }))]);
+    final ambient = _AmbientUi();
+    final resident = _screenStoryResident(visit, ambient);
+    final classified = await visit.agent.classifyScreen(context: {
+      'type': 'screen_observation', 'observed_at_ms': _now,
+      'package_name': 'test.editor', 'capture_method': 'tree', 'text': '第18行报错。',
+    });
+    expect(classified, isNotNull);
+    final reading = CompanionScreenReading.parse(classified!.reading);
+    expect(reading, isNotNull, reason: 'a wrong auxiliary field must not discard the actual quip');
+    expect((reading!.scene, reading.mood, reading.salience, reading.busy, reading.quip, reading.emotion),
+      ('other', 'calm', .9, false, words, 'happy'));
+    expect(visit.requests.single['system'],
+      contains('emotion只取happy/shy/sad/angry/surprised/confused/smug/sleepy/worried/calm'));
+    expect(await visit.agent.presentScreenQuip(text: reading.quip, emotion: reading.emotion,
+      observedAtMs: _now, source: classified.source), isTrue);
+    expect(ambient.presented.single.text, words);
+    expect(ambient.presented.single.emotion, 'happy');
+    expect(visit.memory.store.messages().single['text'], words);
+    expect(visit.requests, hasLength(1));
+    expect(resident.characterId, isNotNull);
+  });
+
+  for (final (reply, expectedWords, emotion) in [
+    ('[表情:开心]这个转折真妙。', '这个转折真妙。', 'happy'),
+    ('[表情:难过]这段告别真长。[表情:犯困]', '这段告别真长。', 'sleepy'),
+    ('[动作:点头]这一步很稳。', '这一步很稳。', 'calm'),
+    ('[表情:不认识的表情]这里有个细节。', '这里有个细节。', 'calm'),
+    ('这一页可以慢慢看。', '这一页可以慢慢看。', 'calm'),
+  ]) {
+    test('an aside presents the emotion in its own reply: $reply', () async {
+      final visit = await _Visit.open([_message(words: reply)]);
+      final ambient = _AmbientUi();
+      _screenStoryResident(visit, ambient);
+      expect(await visit.agent.observeScreen(context: {
+        'type': 'screen_observation', 'observed_at_ms': _now,
+        'package_name': 'test.reader', 'capture_method': 'tree', 'text': '一段屏幕文字。',
+        'quip': '原来的草稿。', 'emotion': 'angry',
+      }, isCurrentObservation: () async => true), isTrue);
+      expect(ambient.presented.single.text, expectedWords);
+      expect(ambient.presented.single.emotion, emotion, reason: 'the old draft emotion is not the new reply');
+      expect(visit.memory.store.messages().single['text'], expectedWords);
+      expect(visit.requests, hasLength(1));
+    });
+  }
+
   for (final classify in [true, false]) {
     for (final related in [true, false]) {
       test('${classify ? 'a glance' : 'an aside'} selects at most two related stories despite unrelated vector candidates: $related', () async {
@@ -6382,7 +6433,7 @@ void main() {
         expect(validationTerminals, ['complete', 'complete']);
         expect(ambient.presented, hasLength(1));
         expect(ambient.presented.single.text, '第二句观察。');
-        expect(ambient.presented.single.emotion, 'neutral');
+        expect(ambient.presented.single.emotion, 'calm');
         expect(ambient.presented.single.speak, isTrue);
         expect(visit.agent.running, isTrue);
         final receipts = visit.memory.store.requests();
@@ -6638,6 +6689,8 @@ void main() {
         );
         expect(visionRequests, hasLength(1));
         final imageBody = visionRequests.single;
+        expect(imageBody['system'],
+          contains('emotion只取happy/shy/sad/angry/surprised/confused/smug/sleepy/worried/calm'));
         // The image route receives the same bounded conversation as text.
         final screenLines = [
           for (final row in store.modelMessages(
@@ -6859,7 +6912,7 @@ void main() {
         try {
           await observer.refresh();
           expect(observer.state.value['vision_status'], 'available');
-          for (final behavior in ['http-error', 'incomplete', 'invalid-json', 'bad-fields']) {
+          for (final behavior in ['http-error', 'incomplete', 'invalid-json']) {
             await expectTextFallback(behavior);
             final status = behavior == 'http-error' ? 'available' : 'failed';
             expect(observer.state.value['vision_status'], status);
@@ -6867,6 +6920,25 @@ void main() {
             expect(observer.state.value['vision_status'], status,
                 reason: 'a successful capability GET does not erase consecutive image failures');
           }
+          // A partial JSON reading can now keep its known field without a
+          // second physical text request; malformed JSON above still falls back.
+          visionBehavior = 'bad-fields';
+          final beforePartial = store.requests().map((row) => row['id']).toSet();
+          final textCountBeforePartial = visit.requests.length;
+          final partialImage = await readImage();
+          expect(partialImage?.reading, {'scene': 'reading'});
+          expect(partialImage?.source.toJson(), selection.toJson());
+          final partialReading = CompanionScreenReading.parse(partialImage?.reading);
+          expect(partialReading, isNotNull);
+          expect((partialReading!.scene, partialReading.salience, partialReading.quip, partialReading.emotion),
+            ('reading', 0.0, '', 'calm'));
+          expect(visit.requests, hasLength(textCountBeforePartial));
+          final partialReceipts = store.requests().where((row) => !beforePartial.contains(row['id'])).toList();
+          expect(partialReceipts, hasLength(1));
+          expect(partialReceipts.single['provider'], selection.provider);
+          expect(partialReceipts.single['terminal'], 'complete');
+          expect(observer.state.value['vision_status'], 'available');
+
           // Only an actual usable image response clears the failure state.
           visionBehavior = 'ok';
           final textsBeforeRecovery = visit.requests.length;

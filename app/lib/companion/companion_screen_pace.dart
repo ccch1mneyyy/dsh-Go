@@ -1,4 +1,4 @@
-import 'companion_reply.dart' show companionWithoutMarks;
+import 'companion_reply.dart' show companionEmotionName, companionWithoutMarks;
 
 /// What each frequency the person picks means, in one place. [glance]: how
 /// often she looks (ms); [aside]: how often she may speak up properly (ms);
@@ -190,31 +190,27 @@ class CompanionScreenReading {
   final String emotion;
 
   static CompanionScreenReading? parse(Map<String, Object?>? value) {
-    if (value == null ||
-        value['scene'] is! String ||
-        value['mood'] is! String ||
-        value['salience'] is! num ||
-        value['busy'] is! bool ||
-        value['quip'] is! String ||
-        value['emotion'] is! String) {
-      return null;
-    }
-    final salience = (value['salience']! as num).toDouble();
-    final quip = (value['quip']! as String).trim();
-    final mood = (value['mood']! as String).trim();
-    final emotion = (value['emotion']! as String).trim();
-    if (!salience.isFinite || salience < 0 || salience > 1 || mood.runes.length > 40 || emotion.runes.length > 24) {
-      return null;
-    }
+    if (value == null) return null;
+    String text(String key, [String fallback = '']) => switch (value[key]) {
+      final String word => word.trim(),
+      _ => fallback,
+    };
+    final scene = text('scene').toLowerCase();
+    final salience = switch (value['salience']) {
+      final num number => number.toDouble(),
+      final String number => double.tryParse(number.trim()) ?? 0.0,
+      _ => 0.0,
+    };
+    final quip = text('quip');
     const scenes = {'gaming', 'coding', 'video', 'reading', 'chatting', 'idle', 'other'};
     return CompanionScreenReading(
-      scene: scenes.contains(value['scene']) ? value['scene']! as String : 'other',
-      mood: mood,
-      salience: salience,
-      busy: value['busy']! as bool,
+      scene: scenes.contains(scene) ? scene : 'other',
+      mood: String.fromCharCodes(text('mood', 'calm').runes.take(40)),
+      salience: salience.isFinite ? salience.clamp(0.0, 1.0).toDouble() : 0.0,
+      busy: value['busy'] == true || text('busy').toLowerCase() == 'true',
       // Too long for her bubble: only the quip is dropped, the reading stays.
       quip: quip.runes.length > 30 ? '' : companionWithoutMarks(quip),
-      emotion: emotion.isEmpty ? 'neutral' : emotion,
+      emotion: companionEmotionName(text('emotion')) ?? 'calm',
     );
   }
 }
