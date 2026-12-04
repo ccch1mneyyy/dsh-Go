@@ -206,10 +206,11 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
         }
       } else {
         // A changed timezone cannot buy a second daily model opportunity.
+        final expired = _expiredFutureOrganizeReceipts(at);
         if (_db.select(
-          "SELECT 1 FROM memory_agent_maintenance_claims WHERE kind='organize' AND state!='not_sent' AND created_at_ms>? LIMIT 1",
-          [at - 86400000],
-        ).isNotEmpty) {
+          "SELECT id FROM memory_agent_maintenance_claims WHERE kind='organize' AND state!='not_sent' AND created_at_ms>?",
+          [at - Duration.millisecondsPerDay],
+        ).any((row) => expired.isEmpty || !expired.contains('claim:${row['id']}'))) {
           return null;
         }
         final local = DateTime.fromMillisecondsSinceEpoch(at + offsetMinutes * 60000, isUtc: true);
