@@ -124,7 +124,7 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
     await visit.ref.read(companionPersonaProvider.notifier).ready;
     if (!current()) return null;
     final persona = visit.ref.read(companionPersonaProvider);
-    final stamp = visit.clock();
+    final stamp = visit.screenClock;
     final selected = await owner.selectForAgent(
       _screenMemoryQuery(context),
       characterId: role, offsetMinutes: stamp.offsetMinutes, isCurrent: current, screenObservation: true,
