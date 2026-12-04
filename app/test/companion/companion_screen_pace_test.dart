@@ -982,6 +982,80 @@ void main() {
     });
   }
 
+  for (final throws in [false, true]) {
+    testWidgets('a retired validation cannot discard the next queued capture (error: $throws)', (tester) async {
+      const channel = MethodChannel('dsh/phone');
+      const events = MethodChannel('dsh/companion_screen/state');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final finishFirst = Completer<void>(), releasePhoneIo = Completer<void>(), finishNext = Completer<void>();
+      var io = Future<void>.value();
+      var requested = 0, checked = 0;
+      var resident = false;
+      final permits = <Object?>[];
+      final replied = <String>[];
+      messenger.setMockMethodCallHandler(events, (_) async => null);
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        final args = call.arguments as Map?;
+        if (call.method == 'companionScreenState') {
+          if (args?['op'] == 'resident') resident = args?['active'] == true;
+          if (args?['op'] == 'permit') permits.add(args?['sample_id']);
+          return {'enabled': true, 'resident_active': resident, 'generation': 1,
+            'frequency': 'live', if (args?['op'] == 'permit') 'allowed': true};
+        }
+        if (call.method != 'companionScreenSample') return null;
+        final validate = args?['validate'];
+        final id = validate == null ? 'sample-${++requested}' : validate as String;
+        // Android runs validate and capture on the same serial phone executor.
+        final firstCheck = validate != null && id == 'sample-1' && ++checked == 1;
+        final reply = io.then((_) async {
+          if (validate != null) {
+            if (id == 'sample-1') {
+              if (firstCheck) await finishFirst.future;
+              if (!firstCheck && throws) throw PlatformException(code: 'phone_failed');
+              return {'status': 'stale'};
+            }
+            return {'status': 'valid'};
+          }
+          if (id == 'sample-2') await finishNext.future;
+          return {'status': 'observed', 'sample_id': id, 'text': id, 'package_name': 'test.reader',
+            'observed_at_ms': 1, 'capture_method': 'tree', 'busy': false};
+        });
+        io = reply.then<void>((_) {}, onError: (Object _) {});
+        // A phone self-check may occupy this same lane between the two validations.
+        if (firstCheck) io = io.then((_) => releasePhoneIo.future);
+        return reply.whenComplete(() => replied.add(validate == null ? 'read $id' : 'check $id'));
+      });
+      final agent = _StillClockAgent();
+      final observer = CompanionScreenObserver(agent: agent);
+      try {
+        observer.start();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2)); // A is awaiting its own validation.
+        await tester.pump(const Duration(seconds: 2)); // A's occupancy check queues behind it.
+        finishFirst.complete();
+        await tester.pump(); // A no longer owns an in-flight sample.
+        await tester.pump(const Duration(seconds: 2)); // B queues behind the old check.
+        expect(requested, 2);
+        expect(checked, 2);
+        releasePhoneIo.complete();
+        await tester.pump();
+        finishNext.complete();
+        await tester.pump();
+        expect(replied.take(4), ['read sample-1', 'check sample-1', 'check sample-1', 'read sample-2']);
+        expect(permits, ['sample-1', 'sample-2']);
+      } finally {
+        if (!finishFirst.isCompleted) finishFirst.complete();
+        if (!releasePhoneIo.isCompleted) releasePhoneIo.complete();
+        if (!finishNext.isCompleted) finishNext.complete();
+        observer.dispose();
+        await tester.pump();
+        agent.dispose();
+        messenger.setMockMethodCallHandler(channel, null);
+        messenger.setMockMethodCallHandler(events, null);
+      }
+    });
+  }
+
   testWidgets('a missing reading leaves a same-app change eligible on the next tick', (tester) async {
     const phone = MethodChannel('dsh/phone');
     const states = MethodChannel('dsh/companion_screen/state');

@@ -473,13 +473,15 @@ class CompanionScreenObserver {
     if (sample == null || _validating) return;
     _validating = true;
     final generation = _generation;
+    bool valid;
     try {
-      if (!await _valid(sample, generation) && generation == _generation) _cancel();
+      valid = await _valid(sample, generation);
     } on Object {
-      if (generation == _generation) _cancel();
+      valid = false;
     } finally {
       _validating = false;
     }
+    if (!valid && generation == _generation && _inFlightSample == sample) _cancel();
   }
 
   Future<bool> _permit(String tier, String sample) async {
