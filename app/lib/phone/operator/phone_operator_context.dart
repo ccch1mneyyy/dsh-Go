@@ -63,7 +63,11 @@ class PhoneOperatorScreen {
     caseSensitive: false,
   );
 
-  static bool _hasNegative(String field) => _statusWords.allMatches(field).any((match) => match[1] != null);
+  // A title in 《》 names a work (《不确定性》); its words are not the row's status.
+  static final _bookTitle = RegExp(r'《[^《》\n]*》');
+
+  static bool _hasNegative(String field) =>
+      _statusWords.allMatches(field.replaceAll(_bookTitle, '《》')).any((match) => match[1] != null);
 
   bool get canVerifyEvidence => true;
 
