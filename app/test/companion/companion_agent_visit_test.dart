@@ -2977,6 +2977,26 @@ void main() {
     });
   }
 
+  test('retrying a saved message keeps the time of the actual reply', () async {
+    var elapsed = 100000;
+    final visit = await _Visit.open([
+      http.Response('Temporary model failure', 503),
+      _message(words: '好，我们接着看。'),
+    ], screenElapsedMilliseconds: () => elapsed);
+    try {
+      await visit.attachment.submit(_raw);
+      expect(visit.attachment.error, isNotNull);
+      final source = visit.userSource;
+      expect(visit.agent.lastUserReplyElapsedMs, 100000);
+      elapsed += 120000;
+      await visit.attachment.submit(_raw);
+      expect(visit.userSource, source, reason: 'the retry reuses the saved words');
+      expect(visit.agent.lastUserReplyElapsedMs, 100000);
+    } finally {
+      await visit.close();
+    }
+  });
+
   for (final interaction in ['none', 'pet', 'snack', 'play', 'failed words', 'reply']) {
     test('screen asides require actual words rather than a nonverbal interaction: $interaction', () async {
       var elapsed = 100000;

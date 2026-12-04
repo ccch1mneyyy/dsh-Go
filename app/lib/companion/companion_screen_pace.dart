@@ -97,8 +97,9 @@ class CompanionScreenPace {
   // Colon numbers need a time-of-day cue; generic prefixes alone can also
   // introduce scores, but may lead into one (已经凌晨1:10).
   // Point-form hours keep their existing bounded wording and sentence ending.
+  // Only 时钟显示 also counts mid-clause; 剩余时间是1:10 is a countdown.
   static final _clockTime = RegExp(
-    r'(^|[，。！？；,.!?;\n])(?:'
+    r'(^|[，。！？；,.!?;\n]|(?=\s*时钟显示))(?:'
     r'(\s*(?:(?:现在|已经|都|到了)\s*)*(?:现在|已经|都|到了|凌晨|早上|上午|中午|下午|傍晚|晚上|夜里|深夜)\s*)'
     r'(?:[01]?[0-9]|2[0-3]|[零〇一二两三四五六七八九]|十[一二三四五六七八九]?|二十[一二三]?)点'
     r'(?:[0-5]?[0-9]分|[0-5][0-9]|(?:[零〇]|[零〇]?[一二两三四五六七八九]|十[一二三四五六七八九]?'
