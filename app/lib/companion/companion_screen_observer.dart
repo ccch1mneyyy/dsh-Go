@@ -36,6 +36,8 @@ class CompanionScreenObserver {
   late final void Function() _cancelCallback;
   StreamSubscription<dynamic>? _subscription;
   Timer? _timer;
+  Timer? _captureRetry;
+  int _captureRetrySeconds = 0;
 
   /// Publishes the state again when a 先别吵 runs out, for what shows "quiet until".
   Timer? _muteEnd;
@@ -254,7 +256,7 @@ class CompanionScreenObserver {
   }
 
   Future<CompanionScreenVisionRoute?> _refreshVision() async {
-    if (_disposed || _inactive) return null;
+    if (_disposed || _inactive || _captureRetry != null) return null;
     final settings = state.value;
     final generation = _generation;
     if (settings['vision_enabled'] != true) {
@@ -277,6 +279,9 @@ class CompanionScreenObserver {
   void _retireSample() {
     _generation++;
     _inFlightSample = null;
+    _captureRetry?.cancel();
+    _captureRetry = null;
+    _captureRetrySeconds = 0;
   }
 
   void _cancel() {
@@ -372,6 +377,20 @@ class CompanionScreenObserver {
     _schedule();
   }
 
+  void _retryCaptureAfter(String status) {
+    _captureRetry?.cancel();
+    _captureRetry = null;
+    if (!const {'unchanged', 'protected', 'phone_busy'}.contains(status)) {
+      _captureRetrySeconds = 0;
+      return;
+    }
+    // Full capture and capability discovery can wait while the lit screen
+    // stays unavailable. Keep the existing slow-probe ceiling, without
+    // treating a failed capture as a completed glance or a spoken line.
+    _captureRetrySeconds = (_captureRetrySeconds * 2).clamp(4, 30).toInt();
+    _captureRetry = Timer(Duration(seconds: _captureRetrySeconds), () => _captureRetry = null);
+  }
+
   Future<void> _tick() async {
     _pace.userSpoke(agent.lastUserInteractionElapsedMs);
     if (!_enabled) return;
@@ -379,7 +398,7 @@ class CompanionScreenObserver {
       await _checkInFlight();
       return;
     }
-    if (agent.running) return;
+    if (agent.running || _captureRetry != null) return;
     if (!_pace.cheapDue(agent.screenElapsedMs)) return;
     _sampling = true;
     final generation = _generation;
@@ -398,7 +417,10 @@ class CompanionScreenObserver {
       // A known-inactive probe asks for text only. Native checks its live gate
       // before and after capture; a non-inactive reply restores normal ticks.
       // A missing reply is not evidence of recovery.
-      if (status is String) _setInactive(status == 'inactive');
+      if (status is String) {
+        _setInactive(status == 'inactive');
+        _retryCaptureAfter(status);
+      }
       if (status != 'observed') return;
       final token = sample!['sample_id'];
       final now = agent.screenElapsedMs;

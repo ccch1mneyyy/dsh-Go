@@ -251,7 +251,7 @@ void main() {
       expect(observer.state.value['vision_status'], 'unchecked');
       expect(visionChecks, 1, reason: 'route changes and explicit refresh also respect known inactivity');
 
-      sampleStatus = 'unchanged';
+      sampleStatus = 'unknown_application';
       await tester.pump(const Duration(seconds: 20));
       expect(samples, 2, reason: 'the next 30-second text probe detects waking');
       expect(visionChecks, 1);
@@ -266,7 +266,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(seconds: 30));
       expect(samples, 4);
-      sampleStatus = 'unchanged';
+      sampleStatus = 'unknown_application';
       observer.start();
       await tester.pump();
       await tester.pump(const Duration(seconds: 2));
@@ -278,7 +278,7 @@ void main() {
       await observer.configure(enabled: false);
       await tester.pump(const Duration(seconds: 30));
       expect(samples, 6);
-      sampleStatus = 'unchanged';
+      sampleStatus = 'unknown_application';
       await observer.configure(enabled: true);
       await tester.pump(const Duration(seconds: 2));
       expect(samples, 7, reason: 'switching watching back on starts with the normal cadence');
@@ -289,7 +289,7 @@ void main() {
       expect(samples, 8);
       await tester.pump(const Duration(seconds: 10));
       expect(samples, 8, reason: 'reduced power also uses the inactive backoff');
-      sampleStatus = 'unchanged';
+      sampleStatus = 'unknown_application';
       await tester.pump(const Duration(seconds: 20));
       expect(samples, 9);
       await tester.pump(const Duration(seconds: 3));
@@ -309,6 +309,93 @@ void main() {
       messenger.setMockMethodCallHandler(states, null);
     }
   });
+
+  for (final blocked in ['unchanged', 'protected', 'phone_busy']) {
+    testWidgets('active $blocked capture backs off, then recovers and cancels its retry', (tester) async {
+      const phone = MethodChannel('dsh/phone');
+      const states = MethodChannel('dsh/companion_screen/state');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var resident = false;
+      var generation = 0;
+      var status = blocked;
+      var captures = 0;
+      var visionAttempts = 0;
+      messenger.setMockMethodCallHandler(states, (_) async => null);
+      messenger.setMockMethodCallHandler(phone, (call) async {
+        final args = call.arguments as Map?;
+        if (call.method == 'companionScreenState') {
+          if (args?['op'] == 'resident') {
+            resident = args?['active'] == true;
+            generation++;
+          }
+          return {'enabled': true, 'resident_active': resident, 'generation': generation,
+            'frequency': 'live', 'vision_enabled': true, 'image_capture_supported': true};
+        }
+        if (call.method == 'companionScreenSample') {
+          captures++;
+          return {'status': status};
+        }
+        return null;
+      });
+      final agent = CompanionAgent(client: http.Client.new, apiKey: () => '');
+      final observer = CompanionScreenObserver(agent: agent);
+      // The bare Agent has no live image route. This counts the observable
+      // capability preflight, not an HTTP GET or a device capture.
+      observer.state.addListener(() {
+        if (observer.state.value['vision_status'] == 'unavailable') visionAttempts++;
+      });
+      Future<void> advance(int seconds) async {
+        for (var second = 0; second < seconds; second++) {
+          await tester.pump(const Duration(seconds: 1));
+        }
+      }
+      try {
+        observer.start();
+        await tester.pump();
+        await advance(2);
+        expect(captures, 1);
+        expect(visionAttempts, 1);
+        await advance(2);
+        expect(captures, 1, reason: 'a known blocked capture is not retried at the next two-second tick');
+        expect(visionAttempts, 1, reason: 'backoff precedes capability discovery as well as capture');
+        await advance(60);
+        expect(captures, inInclusiveRange(3, 7), reason: 'retry is bounded but still discovers recovery');
+        expect(visionAttempts, captures);
+
+        // A real native generation change retires the old retry. An active
+        // non-backoff response then retains the ordinary polling cadence.
+        final before = captures;
+        generation++;
+        status = 'unknown_application';
+        await observer.refresh();
+        await advance(2);
+        expect(captures, before + 1);
+        await advance(2);
+        expect(captures, before + 2);
+        status = blocked;
+        await advance(2);
+        final stopped = captures;
+        observer.stop();
+        await tester.pump();
+        await advance(60);
+        expect(captures, stopped, reason: 'a pending retry cannot capture after stop');
+        observer.start();
+        await tester.pump();
+        await advance(2);
+        expect(captures, stopped + 1, reason: 'a new resident does not inherit the previous backoff');
+        observer.dispose();
+        await tester.pump();
+        await advance(60);
+        expect(captures, stopped + 1);
+      } finally {
+        observer.dispose();
+        await tester.pump();
+        agent.dispose();
+        messenger.setMockMethodCallHandler(phone, null);
+        messenger.setMockMethodCallHandler(states, null);
+      }
+    });
+  }
 
   test('observer leaves a changed native sample until the next glance', () async {
     TestWidgetsFlutterBinding.ensureInitialized();
