@@ -684,6 +684,7 @@ class CompanionScreenObserver {
           text: reading.quip,
           emotion: reading.emotion,
           observedAtMs: sample['observed_at_ms']! as int,
+          sampleId: token,
           source: classification.source,
           app: context['app_label'] as String?,
           saw: reading.saw,
