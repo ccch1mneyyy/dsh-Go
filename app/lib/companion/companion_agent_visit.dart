@@ -66,10 +66,19 @@ class CompanionAgentAttachment {
     final run = _visit.run;
     // Only a turn that already ran a tool is closed: retrying it could repeat
     // the tool's effect. A dropped stream with words only is an ordinary failure.
+    if (run?.error case final CompanionHostError error when error.hostFailure == CompanionHostFailure.interrupted) {
+      return error;
+    }
     if (run != null && run.error != null && run.toolDispatchStarted) {
       return run.onlyPhoneSteps ? _phoneRunStopped : _agentRetryClosed;
     }
     return run?.error;
+  }
+
+  // A confirmed Host interruption is reported beside the words that reached the room.
+  Object? get replyBubbleError {
+    final failure = error;
+    return failure is CompanionHostError && failure.hostFailure == CompanionHostFailure.interrupted ? null : failure;
   }
 
   CompanionMemoryOwner? get memory => _visit.memory;
@@ -998,7 +1007,12 @@ class _CompanionAgentVisit {
         // say has returned after its physical request's first cancel drain.
         // No tool callback has entered, so the original clock and budget can
         // survive until a later explicit click in this same live visit.
-        if (submittedRun.onlyPhoneSteps) {
+        if (error is CompanionHostError && error.hostFailure == CompanionHostFailure.interrupted) {
+          // The Host closed this admitted request. A general tool may already
+          // have acted, so its original source keeps the existing retry guard.
+          if (!submittedRun.toolDispatchStarted || submittedRun.onlyPhoneSteps) retrySource = null;
+          failed(error);
+        } else if (submittedRun.onlyPhoneSteps) {
           // The person's new message is the go-ahead, the same words included.
           // A turn that also saved a reminder or memory keeps the closed path
           // below: a fresh source would commit that a second time.

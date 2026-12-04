@@ -7081,6 +7081,91 @@ void main() {
     }, _Loopback()));
   }
 
+  for (final terminal in ['interrupted', 'interrupted-after-tool', 'user-abort', 'completed']) {
+    for (final partial in [false, true]) {
+      test('full room reconciles $terminal with prior words: $partial',
+          () => HttpOverrides.runWithHttpOverrides(() async {
+        const room = 'first-screen-session';
+        const words = '先说完这一句。';
+        final fixture = await _FirstScreenVisit.open();
+        fixture.bindings.binding = const CompanionBinding(room);
+        final peer = fixture.peer;
+        final gate = Completer<void>();
+        peer.holdBeforeResponse = gate.future;
+        peer.dropNext = true; // The original response is lost. The journal survives.
+        final submitted = fixture.visit.attachment.submit('接着说。');
+        try {
+          await peer.firstPrompt.future.timeout(const Duration(seconds: 5));
+          final req = peer.prompts.single.requestId;
+          peer.journal(room, 'turn/start', {'turn': 1});
+          peer.journal(room, 'user/message', {
+            'id': 'host-source', 'role': 'user', 'source': {'kind': 'user', 'rpcId': req},
+            'content': [{'type': 'text', 'text': '接着说。'}],
+          });
+          final visit = fixture.visit;
+          await _until(() => visit.agent.hasSessionReply);
+          final log = peer.records[room]!;
+          // Persist the ending while the old follow cannot see it. A replacement
+          // follow snapshot contains the original request and its terminal outcome.
+          void saved(String type, Map<String, Object?> data) => log.add({
+            'seq': log.length, 'time': _now + log.length, 'type': type, 'data': data,
+          });
+          final usedTool = terminal == 'interrupted-after-tool';
+          if (partial || usedTool) saved('step/start', {'turn': 1, 'step': 1});
+          if (usedTool) {
+            saved('tool/call', {'turn': 1, 'step': 1, 'callId': 'known-call', 'name': 'read_file', 'arguments': '{}'});
+          }
+          if (partial) {
+            saved('assistant/message', {
+              'turn': 1, 'step': 1,
+              'message': {'id': 'heard-before-end', 'role': 'assistant', 'source': {'kind': 'model'},
+                'content': [{'type': 'text', 'text': words}]},
+            });
+          }
+          if (partial || usedTool) saved('step/end', {'turn': 1, 'step': 1});
+          saved('turn/end', {
+            'turn': 1, 'reason': terminal == 'user-abort'
+                ? {'kind': 'aborted', 'reason': {'kind': 'user'}}
+                : {'kind': usedTool ? 'interrupted' : terminal},
+          });
+          expect(await visit.container.read(chatProvider(room).notifier).resync(), isTrue);
+          gate.complete();
+          await submitted;
+          final rows = visit.memory.store.messages();
+          final source = rows.singleWhere((row) => row['role'] == 'user');
+          final replies = rows.where((row) => row['role'] == 'assistant');
+          expect(source['text'], '接着说。');
+          expect(visit.attachment.text, partial ? words : '');
+          expect(replies.map((row) => [row['id'], row['text']]),
+              [if (partial) ['reply:${source['id']}:$req', words]]);
+          if (terminal == 'interrupted' || usedTool) {
+            final failure = visit.ui.failures.single;
+            expect(failure.error, isA<CompanionHostError>()
+                .having((e) => e.hostFailure.name, 'host outcome', 'interrupted'));
+            expect(failure.retry, isNull);
+          } else {
+            expect(visit.ui.failures, isEmpty);
+          }
+          expect(peer.prompts.map((p) => p.requestId), [req]);
+          peer.holdBeforeResponse = null;
+          peer.serial = 1;
+          if (usedTool) {
+            await visit.attachment.submit('接着说。');
+            expect(peer.prompts.map((p) => p.requestId), [req], reason: 'the original tool may already have acted');
+            expect(visit.ui.failures.last.error, isA<DshRemoteException>()
+                .having((e) => e.code, 'closed', 'companion/agent-retry-closed'));
+          }
+          await visit.attachment.submit('这是下一句话。');
+          expect(peer.prompts.map((p) => p.text), ['接着说。', '这是下一句话。']);
+          expect(peer.prompts.last.requestId, isNot(req));
+        } finally {
+          if (!gate.isCompleted) gate.complete();
+          await submitted;
+        }
+      }, _Loopback()));
+    }
+  }
+
   test(
     'each full send restores missing bound screen lines before prompting and skips host receipts',
     () => HttpOverrides.runWithHttpOverrides(() async {
