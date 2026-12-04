@@ -18,7 +18,10 @@ sourceTest('locked runtime and actual adapter serialize exactly one text-only mo
   assert.deepEqual(f.events.map(e => e.type), ['dispatch', 'http', 'usage', 'stop', 'usage', 'complete']);
   assert.equal(f.events[0].boundary, 'fetch-invoked'); assert(Number.isSafeInteger(f.events[0].atMs));
   assert.equal(f.events.find(e => e.event === 'message_delta').raw.extra.original, true);
-  assert.equal(chunks.find(e => e.type === 'usage').usage.inputTokens, 11);
+  assert.deepEqual(f.events.filter(e => e.type === 'usage').map(e => [e.event, e.raw.input_tokens]),
+    [['message_start', 3], ['message_delta', 11]]);
+  const lastUsage = chunks.findLast(e => e.type === 'usage').usage;
+  assert.deepEqual([lastUsage.inputTokens, lastUsage.outputTokens, lastUsage.totalTokens], [11, 7, 31]);
   assert.equal(chunks.at(-1).reason.kind, 'stop');
   assert.throws(() => call.stream({ system: 'again', input: 'again' }), { code: 'INVALID_PREPARED_CALL' });
   const g = await sourceFixture(root, { image: true });
