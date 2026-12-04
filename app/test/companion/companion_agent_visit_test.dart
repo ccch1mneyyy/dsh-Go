@@ -2500,14 +2500,15 @@ void main() {
     }
   });
 
-  test('an ordinary route cancellation keeps a quip outside the saved eight-line window', () async {
+  test('an ordinary route cancellation keeps a quip that saved history no longer covers', () async {
     const quip = '第八集这句还挺好笑。';
+    var wall = _now;
     final visit = await _Visit.open([
       for (var i = 0; i < 2; i++) _message(words: jsonEncode({
         'scene': 'video', 'mood': 'calm', 'salience': .9,
         'busy': false, 'quip': quip, 'emotion': 'neutral',
       })),
-    ]);
+    ], clock: () => CompanionInitiativeClock(wallMs: wall, monoMs: 0, offsetMinutes: 480));
     final ambient = _AmbientUi()..entered = Completer<void>();
     final resident = _screenStoryResident(visit, ambient);
     final native = _ScreenSamplePort()..install();
@@ -2529,6 +2530,9 @@ void main() {
           source: const ModelSelection(provider: 'deepseek', model: 'deepseek-chat'),
         ), isTrue);
       }
+      // Saved history looks back 30 minutes of wall time; a clock moved
+      // forward leaves only the Observer's elapsed-time cache to catch it.
+      wall += 31 * 60 * 1000;
       expect(visit.agent.screenLineRepeats(quip), isFalse);
       visit.agent.screenRouteChanged();
       expect(visit.memory.store.archive['control_revision'], revision);
