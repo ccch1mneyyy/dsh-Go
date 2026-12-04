@@ -2799,13 +2799,12 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
         afterSeq, host, ref.read(companionSessionsProvider), routes.loaded);
     final previous = _savedScreenLines;
     if (previous != null && previous.key == key) return previous.lines;
-    final archiveId = archive['id'] as String;
     final rows = store.screenMessagesForLog(
       hostSessionId: session, phoneSessionId: phone, characterId: role, phoneAfterSeq: afterSeq,
     );
     final lines = [
       for (final row in bindings.screenSourcesForRoom(
-        host: host, sourceKey: _characterSourceKey, archive: archiveId, role: role, session: session, rows: rows,
+        host: host, sourceKey: _characterSourceKey, store: store, role: role, session: session, rows: rows,
       ))
         (
           id: row['id']! as String,

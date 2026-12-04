@@ -454,10 +454,9 @@ class _CompanionFullSession {
           if (snapshot == null) return false;
           bool historyCurrent() => current() && identical(snapshot, controller.followSnapshot);
           final bindings = visit.ref.read(companionSessionsProvider.notifier);
-          final archive = run.memory.store.archive['id'] as String;
           bindings.screenOrigins.prune(run.memory.store);
           final allowed = bindings.screenSourcesForRoom(
-            host: visit.boundHost, sourceKey: visit.characterSourceKey, archive: archive,
+            host: visit.boundHost, sourceKey: visit.characterSourceKey, store: run.memory.store,
             role: run.source['character_id'] as String?, session: id, rows: lines,
           );
           await visit._appendScreenLines(
