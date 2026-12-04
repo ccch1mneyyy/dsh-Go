@@ -419,6 +419,7 @@ class CompanionScreenObserver {
         'window_title': sample['window_title'],
         'capture_method': sample['capture_method'],
         'text': sample['text'],
+        'element_texts': sample['element_texts'],
       };
       if (!await _permit('cheap', token) || !_enabled || generation != _generation) return;
       _pace.cheapStarted(now);
