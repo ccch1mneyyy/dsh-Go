@@ -24,11 +24,18 @@ const _memoryBudgetKey = 'companion_memory_budget';
 
 // All phone folders share this preference. Its cache changes before a platform
 // write settles, so another owner must wait for the save or its rollback.
-Future<void> _budgetPreferencesTail = Future<void>.value();
+// Cleared once idle, so a later caller starts in its own zone instead of
+// chaining onto a future from one that has already ended.
+Future<void>? _budgetPreferencesTail;
 
 Future<T> _withBudgetPreferences<T>(FutureOr<T> Function() operation) {
-  final next = _budgetPreferencesTail.then<T>((_) => operation());
-  _budgetPreferencesTail = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+  final previous = _budgetPreferencesTail;
+  final next = previous == null ? Future<T>.sync(operation) : previous.then<T>((_) => operation());
+  final tail = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+  _budgetPreferencesTail = tail;
+  tail.whenComplete(() {
+    if (identical(_budgetPreferencesTail, tail)) _budgetPreferencesTail = null;
+  });
   return next;
 }
 
