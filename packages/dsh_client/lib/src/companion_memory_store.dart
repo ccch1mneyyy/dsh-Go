@@ -1858,8 +1858,12 @@ class CompanionMemoryStore {
   bool _screenDetailContainsFact(MemoryRow source, MemoryRow fact) =>
       [source['screen_saw'], source['screen_app_label']].whereType<String>().any((detail) => _screenDetailHas(detail, fact));
 
+  static const _screenSentenceEnd = r'[。.!！?？][\t\p{Zs}]*';
   static final _quotedScreenSentence = RegExp(
-    r'(?=(“[^“”\r\n]*[。.!！?？]”|「[^「」\r\n]*[。.!！?？]」|"[^"\r\n]*[。.!！?？]"))',
+    '(?=(“[^“”\\r\\n]*$_screenSentenceEnd”|'
+    '「[^「」\\r\\n]*$_screenSentenceEnd」|'
+    '"[^"\\r\\n]*$_screenSentenceEnd"))',
+    unicode: true,
   );
 
   // A straight quote after a display size can close an open quote, but
