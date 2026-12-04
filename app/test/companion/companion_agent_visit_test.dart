@@ -1318,7 +1318,11 @@ class _ScreenSendVisit {
         final status = await receipt(body['text']! as String);
         request.response
           ..statusCode = status
-          ..write(jsonEncode(status == 200 ? {'ok': true} : {}));
+          ..write(jsonEncode(switch (status) {
+            200 => {'ok': true},
+            400 => {'error': {'code': 'companion/invalid-request'}},
+            _ => {},
+          }));
       } else {
         request.response
           ..statusCode = 404
@@ -1361,8 +1365,9 @@ class _ScreenSendVisit {
     return _ScreenSendVisit(visit, ambient, writes, cookies);
   }
 
-  Future<bool> say(String text) => visit.agent.presentScreenQuip(
+  Future<bool> say(String text, {String? saw}) => visit.agent.presentScreenQuip(
     text: text,
+    saw: saw,
     emotion: 'neutral',
     observedAtMs: _now + ambient.presented.length,
     source: const ModelSelection(provider: 'screen-provider', model: 'screen-model'),
@@ -8699,6 +8704,73 @@ void main() {
       }
     }, _Loopback()),
   );
+
+  for (final change in ['stay', 'stop', 'light', 'other host', 'remove binding', 'forget']) {
+    test('old screen schema rechecks the delivery after $change', () => HttpOverrides.runWithHttpOverrides(() async {
+      final first = Completer<int>();
+      var attempts = 0;
+      // Both responses reject the fixture. Its existing completion log is a
+      // barrier for the whole delivery, including a possible second request.
+      final fixture = await _ScreenSendVisit.open(
+        (_) => ++attempts == 1 ? first.future : Future.value(503), otherSession: 'old-screen-session',
+      );
+      final owner = fixture.visit.memory;
+      const card = '11111111-1111-4111-8111-111111111111';
+      if (change == 'forget') {
+        owner.store.saveManual(const CompanionMemory(id: card, text: '蓝灯', keywords: ['灯']),
+            expectedRowRev: null, currentValueChange: true, realityKnown: true);
+        owner.changed();
+      }
+      const spoken = '灯亮了。';
+      try {
+        expect(await fixture.say(spoken, saw: '蓝灯'), isTrue);
+        await _until(() => fixture.writes.length == 1);
+        final original = fixture.writes.single;
+        final saved = owner.store.messages().single;
+        expect(original, containsPair('saw', '蓝灯'));
+        expect(original['id'], saved['id']);
+        final prior = debugPrint;
+        final finished = Completer<void>();
+        debugPrint = (message, {wrapWidth}) {
+          if (!finished.isCompleted && (message?.contains('screen line ${saved['id']} was not delivered') ?? false)) {
+            finished.complete();
+          }
+          prior(message, wrapWidth: wrapWidth);
+        };
+        addTearDown(() => debugPrint = prior);
+        final room = fixture.visit.container;
+        final sessions = room.read(companionSessionsProvider.notifier);
+        switch (change) {
+          case 'stop':
+            fixture.visit.attachment.stop();
+          case 'light':
+            await room.read(companionModeProvider.notifier).choose(CompanionMode.light);
+          case 'other host':
+            const other = HostRef.ssh('other-host');
+            room.read(activeHostProvider.notifier).select(other);
+            await pumpEventQueue();
+            expect(sessions.ofCharacter(other, companionBundledCharacterKey)?.sessionId, original['sessionId']);
+          case 'remove binding':
+            await sessions.forgetCharacter(companionBundledCharacterKey);
+          case 'forget':
+            owner.store.deleteCard(id: card, expectedRowRev: 1);
+            // The durable cutoff is already authoritative before observers run.
+            expect(owner.store.archive['history_after_seq'] as int, greaterThanOrEqualTo(saved['first_seq'] as int));
+        }
+        first.complete(400);
+        await finished.future.timeout(const Duration(seconds: 5));
+        final repeats = change == 'stay' || change == 'stop';
+        expect(fixture.writes, [
+          original,
+          if (repeats) Map.of(original)..remove('saw'),
+        ]);
+        expect(fixture.cookies, everyElement('dsh-auth-screen=old-client'));
+        expect(fixture.ambient.presented.map((entry) => entry.text), [spoken]);
+      } finally {
+        if (!first.isCompleted) first.complete(503);
+      }
+    }, _Loopback()));
+  }
 
   test(
     'a new screen binding sends before an old receipt and old completion cannot release its tail',
