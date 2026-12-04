@@ -29,6 +29,7 @@ class CompanionScreenObserver {
   static const _events = EventChannel('dsh/companion_screen/state');
   final state = ValueNotifier<Map<String, Object?>>(const {'enabled': false});
   final _pace = CompanionScreenPace();
+  Record? _quipHistoryScope;
   late final void Function(String) _userCallback;
   late final void Function(String, int, double?) _costCallback;
   late final void Function(bool) _visionCallback;
@@ -464,24 +465,44 @@ class CompanionScreenObserver {
       // This is only a local same-day activity label; no screenshot or source text.
       await _channel.invokeMethod<Object?>('companionScreenState', {'op': 'note', 'scene': reading.scene});
       if (!_enabled || generation != _generation) return;
+      final historyScope = agent.screenHistoryScope;
+      if (_quipHistoryScope != historyScope) {
+        _pace.clearQuips();
+        _quipHistoryScope = historyScope;
+      }
+      bool isNewLine(String text) {
+        final words = companionScreenLineWords(text);
+        return _pace.quipIsNew(
+          words,
+          now: agent.screenElapsedMs,
+          earlierRepeats: () => agent.screenLineRepeats(words),
+        );
+      }
+      var lineShown = false;
+      void presented(String text) {
+        lineShown = true;
+        _pace.shown(agent.screenElapsedMs, reading, quip: false, text: text);
+        final currentScope = agent.screenHistoryScope;
+        if (historyScope != currentScope) {
+          // The display happened, but its old words do not belong here.
+          _pace.clearQuips();
+          _quipHistoryScope = currentScope;
+        }
+      }
       var linePermitted = false;
-      if (_pace.quipIsNew(reading.quip) &&
-          // Kept phone history includes asides and survives a restart.
-          !agent.screenLineRepeats(reading.quip)) {
+      if (isNewLine(reading.quip)) {
         if (!await _permit('serious', token) || !await _valid(token, generation)) return;
         linePermitted = true;
-        final shown = await agent.presentScreenQuip(
+        await agent.presentScreenQuip(
           text: reading.quip,
           emotion: reading.emotion,
           observedAtMs: sample['observed_at_ms']! as int,
           source: classification.source,
           app: sample['package_name']! as String,
           scene: reading.scene,
+          onShown: presented,
         );
-        if (shown) {
-          _pace.shown(agent.screenElapsedMs, reading, quip: true);
-          return;
-        }
+        if (lineShown) return;
       }
       final spokeAt = agent.screenElapsedMs;
       if (_pace.seriousDue(spokeAt, reading, userBusy: sample['busy'] != false) &&
@@ -490,7 +511,7 @@ class CompanionScreenObserver {
           _enabled &&
           generation == _generation) {
         _pace.seriousStarted(spokeAt);
-        final shown = await agent.observeScreen(
+        await agent.observeScreen(
           context: {
             ...context,
             'scene': reading.scene,
@@ -501,12 +522,13 @@ class CompanionScreenObserver {
             if (classification.reading['saw'] case final String saw) 'saw': saw,
           },
           isCurrentObservation: () => _valid(token, generation, requireIdle: _pace.waitsForIdle(reading)),
+          lineRepeats: (text) => !isNewLine(text),
+          onShown: presented,
         );
-        if (shown) _pace.shown(spokeAt, reading, quip: false);
       }
     } on Object {
-      // Physical receipts stay with the Agent. A failed/absent result is not a
-      // displayed line and therefore never increments unanswered backoff.
+      // Physical receipts stay with the Agent. Its presentation callback
+      // already counted any visible line before a later storage failure.
     } finally {
       if (generation == _generation) _inFlightSample = null;
       _sampling = false;

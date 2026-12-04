@@ -180,6 +180,75 @@ void main() {
     expect(companionScreenLineRepeats('Star 又涨了，好厉害！', const []), isFalse);
   });
 
+  test('recent quips last thirty minutes instead of twelve presentations', () {
+    const line = '紫藤绕过石桥了。';
+    final pace = CompanionScreenPace()..shown(0, reading(quip: line), quip: true);
+    for (var i = 1; i <= 13; i++) {
+      pace.shown(i * 1000, reading(quip: '画面中第$i处新变化。'), quip: true);
+    }
+    expect(pace.quipIsNew(line), isFalse, reason: 'thirteen newer lines cannot erase a recent observation');
+    pace.shown(30 * 60000, reading(quip: ''), quip: false);
+    expect(pace.quipIsNew(line), isFalse, reason: 'the thirty-minute boundary is inclusive');
+    pace.shown(30 * 60000 + 1, reading(quip: ''), quip: false);
+    expect(pace.quipIsNew(line), isTrue, reason: 'elapsed time, not a presentation count, ends the window');
+  });
+
+  test('generic prefixes do not turn scores or ratios into clock times', () {
+    for (final (earlier, line) in [
+      ('现在1:10，落后不少。', '现在2:10，落后不少。'),
+      ('已经1:10，比分还没追上。', '已经2:10，比分还没追上。'),
+      ('都1:10了，分差拉大了。', '都2:10了，分差拉大了。'),
+      ('现在1:10，比例差距太大。', '现在2:10，比例差距太大。'),
+    ]) {
+      expect(companionScreenLineRepeats(line, [(text: earlier, at: 0)]), isFalse, reason: '$earlier → $line');
+      final pace = CompanionScreenPace()..shown(0, reading(quip: earlier), quip: true);
+      expect(pace.quipIsNew(line, now: 1000), isTrue, reason: '$earlier → $line');
+    }
+  });
+
+  test('clock changes are the same observation while other numbers remain news', () {
+    for (final (earlier, line) in [
+      ('都1点了还不睡。', '都1点05了还不睡。'),
+      ('都1点钟了还不睡。', '都1点05了还不睡。'),
+      ('凌晨1点了还不睡。', '凌晨01:05了还不睡。'),
+      ('都一点了还不睡。', '都一点零五分了还不睡。'),
+      ('都二十三点了还不睡。', '都零点零五分了还不睡。'),
+      ('时间已经23:59了，该休息了。', '时间已经00:01了，该休息了。'),
+      ('现在9点半，窗外真亮。', '现在10点一刻，窗外真亮。'),
+      ('时钟显示12：01：04，服务器还剩18个失败。', '时钟显示12:02:05，服务器还剩18个失败。'),
+    ]) {
+      expect(companionScreenLineRepeats(line, [(text: earlier, at: 0)]), isTrue, reason: '$earlier → $line');
+    }
+    for (final (earlier, line) in [
+      ('时钟显示12:01，服务器还剩18个失败。', '时钟显示12:02，服务器还剩1个失败。'),
+      ('CPU占用1.8%。', 'CPU占用18%。'),
+      ('还剩1分钟就结束。', '还剩5分钟就结束。'),
+      ('第1点建议很实用。', '第2点建议很实用。'),
+      ('比分1:10，落后不少。', '比分2:10，落后不少。'),
+      ('税率1点5%，还不算高。', '税率2点5%，还不算高。'),
+      ('还剩1点5分钟就结束。', '还剩2点5分钟就结束。'),
+      ('这12点建议很实用。', '这13点建议很实用。'),
+      ('已经1点5小时了。', '已经2点5小时了。'),
+      ('已经1点5分钟了。', '已经2点5分钟了。'),
+      ('已经1点五分钟了。', '已经2点五分钟了。'),
+      ('已经01:10:05分钟了。', '已经02:10:05分钟了。'),
+      ('已经1点5 分钟了。', '已经2点5 分钟了。'),
+      ('已经1点5 小时了。', '已经2点5 小时了。'),
+      ('已经1点5 %了。', '已经2点5 %了。'),
+      ('已经1点5分 钟了。', '已经2点5分 钟了。'),
+      ('已经1点5 小 时了。', '已经2点5 小 时了。'),
+      ('已经01:10:05　分钟了。', '已经02:10:05　分钟了。'),
+      ('现在还剩1 5项。', '现在还剩15项。'),
+      ('已经1点5元了。', '已经2点5元了。'),
+      ('现在1点5公斤了。', '现在2点5公斤了。'),
+      ('都1点伤害了。', '都2点伤害了。'),
+      ('都二十九点了。', '都三十九点了。'),
+      ('价格已经1点05了。', '价格已经2点05了。'),
+    ]) {
+      expect(companionScreenLineRepeats(line, [(text: earlier, at: 0)]), isFalse, reason: '$earlier → $line');
+    }
+  });
+
   test('her screen lines go to her model with how many minutes ago', () {
     const now = 10 * 60 * 60 * 1000;
     final lines = [(text: '第一句。', at: now - 25 * 60 * 1000 - 5), (text: '第二句。', at: now + 3000)];
