@@ -177,11 +177,12 @@ void main() {
     });
   }
 
-  for (final (action, ending) in [
+  for (final (action, ending, separator) in [
     for (final action in ['delete_card', 'forget', 'agent_forget'])
-      for (final ending in ['', '。']) (action, ending),
+      for (final ending in ['', '。'])
+        for (final separator in ['，', '!', '！', '?', '？']) (action, ending, separator),
   ]) {
-    test('$action retires a pending literal duplicate with ending "$ending" that never proved the forgotten card', () {
+    test('$action retires a pending literal duplicate with ending "$ending" before "$separator" that never proved the forgotten card', () {
       final original = say('original', '我喝咖啡不加糖。');
       final creating = begin(original);
       final remembered = call(creating, 'remember-original', 'remember', {
@@ -190,7 +191,8 @@ void main() {
       expect(remembered.applied, isTrue, reason: remembered.code);
       store.closeAgentTurn(creating);
       final target = actualCard(remembered.targetId!);
-      final repeated = say('unserved-repeat', '我喝咖啡不加糖。');
+      // A pure repeat ending in this mark; a repeat with more words keeps them (mixed facts).
+      final repeated = say('unserved-repeat', '我喝咖啡不加糖$separator');
       final waiting = say('independent-waiting', '我开始学长笛。');
       final keywordOnly = say('keyword-only', '我想去咖啡馆听音乐。');
       expect(target['evidence'], everyElement(containsPair('message_id', original['id'])));
@@ -252,6 +254,54 @@ void main() {
     });
   }
 
+  for (final (action, punctuation) in [
+    for (final action in ['delete_card', 'forget', 'agent_forget'])
+      for (final punctuation in ['!', '！', '?', '？']) (action, punctuation),
+  ]) {
+    test('$action keeps internal "$punctuation" when matching a complete pending fact', () {
+      final body = '作品叫 Hello$punctuation 世界';
+      final target = seed('$body。');
+      expect(target['text'], '$body。');
+      final repeated = say('title-copy', body);
+      final longer = say('longer-title', body + '的续集明年发布。');
+      expect(database.select(
+        'SELECT 1 FROM memory_card_cleanup_sources WHERE message_id=?', [repeated['id']],
+      ), isEmpty);
+      if (action == 'delete_card') {
+        store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
+      } else if (action == 'forget') {
+        store.applyControl(topicIds: [target['topic_id']! as String], kind: 'forget');
+      } else {
+        final controlling = begin(say('forget-command', '这条作品信息不用记了，原话保留。'), [target]);
+        final forgotten = call(controlling, 'forget-title', 'forget', {'card': target['id']});
+        expect(forgotten.applied, isTrue, reason: forgotten.code);
+        store.closeAgentTurn(controlling);
+      }
+      expect(store.cards(), isEmpty);
+      expect(store.messages().singleWhere((row) => row['id'] == repeated['id']), allOf(
+        containsPair('text', body), containsPair('source_rev', 1),
+        containsPair('extraction_state', 'skipped'), containsPair('extraction_reason', 'history_cutoff'),
+      ));
+      expect(store.messages().singleWhere((row) => row['id'] == longer['id']), allOf(
+        containsPair('text', longer['text']), containsPair('source_rev', 1),
+        containsPair('extraction_state', 'pending'),
+      ));
+      reopen();
+      final claim = store.nextAgentMaintenance(
+        kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+      );
+      expect(claim, isNotNull);
+      expect(claim!['source_revisions'], {
+        longer['id']: 1,
+        if (action == 'agent_forget') 'forget-command': 1,
+      });
+      final extracting = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String);
+      expect((extracting['sources'] as List<MemoryRow>).map((row) => row['id']), isNot(contains(repeated['id'])));
+      store.finishAgentMaintenance(turnId: extracting['id']! as String, complete: true);
+      expect(store.messages().singleWhere((row) => row['id'] == repeated['id'])['extraction_reason'], 'history_cutoff');
+    });
+  }
+
   test('terminal punctuation does not make a longer pending clause a literal duplicate', () {
     final target = seed('我喝咖啡不加糖。');
     final waiting = say('longer-clause', '我喝咖啡不加糖的时候会配饼干。');
@@ -268,14 +318,39 @@ void main() {
     expect(claim!['source_revisions'], {waiting['id']: 1});
   });
 
-  test('a decimal point does not split a pending number into a literal duplicate', () {
-    final target = seed('药量是 1。');
-    final waiting = say('decimal-update', '药量是 1.5，从明天开始。');
+  for (final ending in ['。', '.']) {
+    test('a decimal point is not the end of a pending fact with "$ending"', () {
+      final target = seed('药量是 1$ending');
+      final waiting = say('decimal-update', '药量是 1.5，从明天开始。');
+      store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
+      expect(store.messages().single, allOf(
+        containsPair('text', waiting['text']),
+        containsPair('source_rev', 1),
+        containsPair('extraction_state', 'pending'),
+      ));
+      reopen();
+      final claim = store.nextAgentMaintenance(
+        kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+      );
+      expect(claim, isNotNull);
+      expect(claim!['source_revisions'], {waiting['id']: 1});
+    });
+  }
+
+  test('a decimal prefix does not hide a later exact sentence occurrence', () {
+    final target = seed('药量是 1.');
+    final waiting = say('later-exact', '药量是 1.5；旧记录药量是 1. 今天确认过。');
     store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
     expect(store.messages().single, allOf(
       containsPair('text', waiting['text']),
-      containsPair('extraction_state', 'pending'),
+      containsPair('source_rev', 1),
+      containsPair('extraction_state', 'skipped'),
+      containsPair('extraction_reason', 'history_cutoff'),
     ));
+    reopen();
+    expect(store.nextAgentMaintenance(
+      kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+    ), isNull);
   });
 
   for (final action in ['delete_card', 'forget', 'agent_forget']) {

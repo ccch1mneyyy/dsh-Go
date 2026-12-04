@@ -1660,7 +1660,7 @@ class CompanionMemoryStore {
         if (rootCards.any((card) =>
             card['collection'] != 'recent' &&
             _agentSourceFitsCollection(source, card['collection'] as String, card['character_id'] as String?) &&
-            _containsCardText(source['text'] as String, card))) {
+            _containsCardText(source['text'] as String, card, pendingPunctuation: true))) {
           sources.add(source['id'] as String);
         }
       }
@@ -1740,15 +1740,18 @@ class CompanionMemoryStore {
     return groups;
   }
 
-  bool _containsCardText(String text, MemoryRow card) {
+  bool _containsCardText(String text, MemoryRow card, {bool pendingPunctuation = false}) {
     final original = normalizeMemoryText(card['text'] as String);
     if (_anchorWord(original) &&
         _containsAnchor(normalizeMemoryText(text), original, terminalPunctuation: true)) return true;
     final clause = normalizeMemoryText(original.replaceFirst(RegExp(r'[。.!！?？]+$'), ''));
-    return clause != original &&
-        clause.isNotEmpty &&
-        // A period before a digit is a decimal point (1.5), not a clause boundary.
-        text.split(RegExp(r'(?:[，,。;；\r\n]|\.(?!\d))+')).any((part) => normalizeMemoryText(part) == clause);
+    if (clause == original || clause.isEmpty) return false;
+    bool matches(RegExp boundary) =>
+        text.split(boundary).any((part) => normalizeMemoryText(part) == clause);
+    // Pending text can end with a question or exclamation. These new boundaries
+    // do not expand card dependencies or permission to delete another original.
+    return matches(RegExp(r'(?:[，,。;；\r\n]|\.(?!\d))+')) ||
+        (pendingPunctuation && matches(RegExp(r'(?:[，,。;；!！?？\r\n]|\.(?!\d))+')));
   }
 
   List<MemoryRow> _sourceExcludedFacts(MemoryRow source) => (jsonDecode(
