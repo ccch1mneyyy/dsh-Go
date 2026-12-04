@@ -888,6 +888,8 @@ void main() {
       var status = blocked;
       var captures = 0;
       var app = 'test.first';
+      String? nextApp;
+      var packageKnown = true;
       var visionAttempts = 0;
       final permits = <String>[];
       messenger.setMockMethodCallHandler(states, (_) async => null);
@@ -903,10 +905,18 @@ void main() {
             'frequency': 'live', 'vision_enabled': true, 'image_capture_supported': true};
         }
         if (call.method == 'companionScreenSample') {
-          if (args?['probe'] == true) return {'status': 'active', 'package_name': app};
+          if (args?['probe'] == true) {
+            return status == 'phone_busy' ? {'status': 'phone_busy'} : {'status': 'active', 'package_name': app};
+          }
           captures++;
+          final capturedApp = app;
+          if (nextApp != null) {
+            app = nextApp!;
+            nextApp = null;
+          }
           return {
             'status': status,
+            if (packageKnown && status != 'observed' && status != 'phone_busy') 'package_name': capturedApp,
             if (status == 'observed') ...{
               'sample_id': 'readable', 'text': '阅读页', 'package_name': 'reader',
               'capture_method': 'tree', 'observed_at_ms': 1000,
@@ -941,7 +951,8 @@ void main() {
         expect(visionAttempts, captures);
         expect(permits, isEmpty, reason: 'an unreadable sample has no model or presentation permit');
 
-        // The old package is still blocked. A different package gets one fresh capture.
+        // A foreground app is available again once the phone controls have closed.
+        if (blocked == 'phone_busy') status = 'unchanged';
         final beforeSwitch = captures;
         app = 'test.second';
         await advance(2);
@@ -969,14 +980,36 @@ void main() {
         await tester.pump();
         await advance(60);
         expect(captures, stopped, reason: 'a pending retry cannot capture after stop');
+        status = 'ocr_unavailable';
+        nextApp = 'test.third';
         observer.start();
         await tester.pump();
         await advance(2);
         expect(captures, stopped + 1, reason: 'a new resident does not inherit the previous backoff');
+        await advance(2);
+        expect(captures, stopped + 2, reason: 'a switch during the failed capture leaves the new app eligible');
+        await advance(2);
+        expect(captures, stopped + 2, reason: 'the new app backs off only after its own failed capture');
+        if (blocked == 'protected') {
+          // The unreadable front window has no package. A probe sees a window behind it.
+          status = 'protected';
+          packageKnown = false;
+          generation++;
+          await observer.refresh();
+          final beforeUnknown = captures;
+          await advance(2);
+          expect(captures, beforeUnknown + 1);
+          await advance(2);
+          expect(captures, beforeUnknown + 1, reason: 'the probed window cannot identify the blocked capture');
+          // When both timers are due together, the poll may run before the retry expires.
+          await advance(4);
+          expect(captures, beforeUnknown + 2, reason: 'an unidentified window still gets its timed retry');
+        }
+        final beforeDispose = captures;
         observer.dispose();
         await tester.pump();
         await advance(60);
-        expect(captures, stopped + 1);
+        expect(captures, beforeDispose);
       } finally {
         observer.dispose();
         await tester.pump();
