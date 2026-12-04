@@ -1777,7 +1777,8 @@ class CompanionMemoryStore {
       // clause body without widening the deletion to neighboring words.
       final body = word.replaceFirst(RegExp(r'[。.!！?？]+$'), '');
       if (body == word || body.isEmpty) continue;
-      for (final clause in RegExp(r'[^，,。.;；\r\n]+').allMatches(text)) {
+      // A period before a digit stays inside the clause (1.5), as in the matcher.
+      for (final clause in RegExp(r'(?:[^，,。.;；\r\n]|\.(?=\d))+').allMatches(text)) {
         if (_containsCardText(clause.group(0)!, {'text': fact})) locate(body, clause.start, clause.end);
       }
     }

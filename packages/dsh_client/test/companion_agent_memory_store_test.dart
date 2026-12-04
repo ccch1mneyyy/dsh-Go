@@ -268,6 +268,16 @@ void main() {
     expect(claim!['source_revisions'], {waiting['id']: 1});
   });
 
+  test('a forgotten decimal fact stays out of the rest of a pending message', () {
+    final target = seed('药量是 1.5。');
+    final mixed = say('decimal-mixed', '药量是 1.5，我开始学长笛。');
+    store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
+    reopen();
+    final batch = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length)!;
+    final remaining = batch.sources.singleWhere((row) => row['id'] == mixed['id'])['text'] as String;
+    expect(remaining, allOf(contains('我开始学长笛'), isNot(contains('1.5'))));
+  });
+
   test('a decimal point does not split a pending number into a literal duplicate', () {
     final target = seed('药量是 1。');
     final waiting = say('decimal-update', '药量是 1.5，从明天开始。');
