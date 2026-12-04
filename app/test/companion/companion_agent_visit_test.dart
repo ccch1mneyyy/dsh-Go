@@ -3002,7 +3002,7 @@ void main() {
     final resident = _screenStoryResident(visit, ambient);
     await resident.openMemory();
     final native = _ScreenSamplePort(observedAt: _now)
-      ..sampleId = (number) => number == 1 ? null : 'live-sample'
+      ..sampleId = ((number) => number == 1 ? null : 'live-sample')
       ..install();
     final observer = CompanionScreenObserver(agent: visit.agent);
     try {
