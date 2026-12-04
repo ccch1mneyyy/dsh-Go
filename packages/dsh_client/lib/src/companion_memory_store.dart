@@ -1700,7 +1700,8 @@ class CompanionMemoryStore {
       ''', [jsonEncode(sources.toList())])) {
         final matched = rootCards.where((card) =>
             _agentSourceFitsCollection(source, card['collection'] as String, card['character_id'] as String?) &&
-            _containsCardText(source['text'] as String, card)).toList();
+            // The same boundaries the pending scan used to find this source.
+            _containsCardText(source['text'] as String, card, pendingPunctuation: true)).toList();
         if (matched.isEmpty) continue;
         final excluded = {
           for (final fact in (jsonDecode(source['excluded_facts'] as String) as List).cast<MemoryRow>())
@@ -1773,7 +1774,8 @@ class CompanionMemoryStore {
       // Lookahead also visits overlaps after an earlier word boundary failed.
       for (final match in RegExp('(?=($literal))').allMatches(folded.substring(start, end))) {
         final from = start + match.start, to = from + match.group(1)!.length;
-        final decimal = word.endsWith('.') && to < folded.length && RegExp(r'\d').hasMatch(folded[to]);
+        final decimal = (word.endsWith('.') && to < folded.length && RegExp(r'\d').hasMatch(folded[to])) ||
+            _continuesNumber(word, folded, to);
         if (!decimal &&
             (!_asciiWord.hasMatch(word[0]) || from == 0 || !_asciiWord.hasMatch(folded[from - 1])) &&
             (!_asciiWord.hasMatch(word[word.length - 1]) || to == folded.length ||
@@ -1784,6 +1786,7 @@ class CompanionMemoryStore {
     }
     for (final fact in facts) {
       final word = normalizeMemoryText(fact);
+      final found = spans.length;
       locate(word, 0, text.length);
       // The shared matcher owns punctuation equivalence. Locate its admitted
       // clause body without widening the deletion to neighboring words.
@@ -1791,6 +1794,15 @@ class CompanionMemoryStore {
       if (body == word || body.isEmpty) continue;
       for (final clause in RegExp(r'(?:[^，,。.;；\r\n]|\.(?=\d))+').allMatches(text)) {
         if (_containsCardText(clause.group(0)!, {'text': fact})) locate(body, clause.start, clause.end);
+      }
+      // Discovery also accepts a repeat ending in ！?？; find that span too, but only when
+      // the plain clause found none, so a fact with its own inner ！ stays whole.
+      if (spans.length == found) {
+        for (final clause in RegExp(r'(?:[^，,。.;；!！?？\r\n]|\.(?=\d))+').allMatches(text)) {
+          if (_containsCardText(clause.group(0)!, {'text': fact}, pendingPunctuation: true)) {
+            locate(body, clause.start, clause.end);
+          }
+        }
       }
     }
     spans.sort((a, b) => a.start.compareTo(b.start));
@@ -4117,14 +4129,22 @@ final _asciiWord = RegExp(r'[a-z0-9_]');
 bool _anchorWord(String word) =>
     _wordCharacter.hasMatch(word) && (!_hanCharacter.hasMatch(word) || word.runes.length >= 2);
 
+/// A word ending in a digit is not the number 1 inside 1.5.
+bool _continuesNumber(String word, String text, int end) =>
+    RegExp(r'\d$').hasMatch(word) &&
+    end + 1 < text.length &&
+    text[end] == '.' &&
+    RegExp(r'\d').hasMatch(text[end + 1]);
+
 bool _containsAnchor(String text, String word, {bool terminalPunctuation = false}) {
   var start = 0;
   while (start <= text.length - word.length) {
     final at = text.indexOf(word, start);
     if (at < 0) return false;
     final end = at + word.length;
-    final decimal = terminalPunctuation && word.endsWith('.') &&
-        end < text.length && RegExp(r'\d').hasMatch(text[end]);
+    final decimal = (terminalPunctuation && word.endsWith('.') &&
+            end < text.length && RegExp(r'\d').hasMatch(text[end])) ||
+        _continuesNumber(word, text, end);
     if (!decimal &&
         (!_asciiWord.hasMatch(word[0]) || at == 0 || !_asciiWord.hasMatch(text[at - 1])) &&
         (!_asciiWord.hasMatch(word[word.length - 1]) || end == text.length || !_asciiWord.hasMatch(text[end]))) {

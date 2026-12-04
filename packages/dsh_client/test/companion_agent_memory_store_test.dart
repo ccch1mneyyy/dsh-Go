@@ -337,6 +337,27 @@ void main() {
     });
   }
 
+  test('a repeat ending in ！ leaves the rest of a mixed message for extraction', () {
+    final target = seed('我喝咖啡不加糖。');
+    final mixed = say('exclaimed-mixed', '我喝咖啡不加糖！我开始学长笛。');
+    store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
+    expect(store.messages().single['extraction_state'], 'pending');
+    reopen();
+    final batch = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length)!;
+    final remaining = batch.sources.singleWhere((row) => row['id'] == mixed['id'])['text'] as String;
+    expect(remaining, allOf(contains('我开始学长笛'), isNot(contains('咖啡'))));
+  });
+
+  test('forgetting a bare integer keeps a pending decimal value whole', () {
+    final target = seed('药量是 1');
+    final mixed = say('integer-decimal', '药量是 1.5，从明天开始。');
+    store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
+    reopen();
+    final batch = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length)!;
+    final remaining = batch.sources.singleWhere((row) => row['id'] == mixed['id'])['text'] as String;
+    expect(remaining, contains('药量是 1.5'));
+  });
+
   test('a decimal prefix does not hide a later exact sentence occurrence', () {
     final target = seed('药量是 1.');
     final waiting = say('later-exact', '药量是 1.5；旧记录药量是 1. 今天确认过。');
