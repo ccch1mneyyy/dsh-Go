@@ -286,6 +286,23 @@ class _ScenePalette {
     centerB: Alignment.lerp(a.centerB, b.centerB, t)!,
     centerC: Alignment.lerp(a.centerC, b.centerC, t)!,
   );
+
+  @override
+  bool operator ==(Object other) =>
+      other is _ScenePalette &&
+      other.top == top &&
+      other.mid == mid &&
+      other.bottom == bottom &&
+      other.glowA == glowA &&
+      other.glowB == glowB &&
+      other.glowC == glowC &&
+      other.mote == mote &&
+      other.centerA == centerA &&
+      other.centerB == centerB &&
+      other.centerC == centerC;
+
+  @override
+  int get hashCode => Object.hash(top, mid, bottom, glowA, glowB, glowC, mote, centerA, centerB, centerC);
 }
 
 _ScenePalette _paletteFor({
@@ -515,9 +532,13 @@ class _BackdropImageLayer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final decodeWidth = (MediaQuery.sizeOf(context).width * MediaQuery.devicePixelRatioOf(context))
+        .round()
+        .clamp(360, 1600);
     Widget photo = Image.file(
       file,
       fit: BoxFit.cover,
+      cacheWidth: decodeWidth,
       gaplessPlayback: true,
       filterQuality: FilterQuality.medium,
       errorBuilder: (_, _, _) => const SizedBox.shrink(),

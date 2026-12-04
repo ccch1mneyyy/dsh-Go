@@ -179,6 +179,7 @@ class _CompanionStageState extends State<CompanionStage> with WidgetsBindingObse
   AppLifecycleState? _lifecycle;
   bool _routeVisible = true;
   bool? _appliedPause;
+  bool? _loadedCustomBackdrop;
 
   bool get _cover => widget.events.onCover != null;
 
@@ -199,7 +200,8 @@ class _CompanionStageState extends State<CompanionStage> with WidgetsBindingObse
   @override
   void didUpdateWidget(CompanionStage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.customBackdrop != widget.customBackdrop && !widget.bare && !_cover) {
+    if (oldWidget.customBackdrop != widget.customBackdrop && !widget.bare && !_cover && widget.controller._ready) {
+      _loadedCustomBackdrop = widget.customBackdrop;
       widget.controller.command('backdrop', {'mode': widget.customBackdrop ? 'custom' : 'water'});
     }
   }
@@ -251,13 +253,15 @@ class _CompanionStageState extends State<CompanionStage> with WidgetsBindingObse
       if (stale()) return;
       final view = cover || widget.viewKey == null ? null : await _rememberedView(widget.viewKey!);
       if (stale()) return;
+      final loadedCustomBackdrop = widget.customBackdrop && !cover;
+      _loadedCustomBackdrop = loadedCustomBackdrop;
       final query = companionStageQuery(
         ios: defaultTargetPlatform == TargetPlatform.iOS,
         totalMem: device.totalMem,
         quality: quality,
         reduceMotion: reduceMotion || cover,
         bare: widget.bare || cover,
-        customBackdrop: widget.customBackdrop && !cover,
+        customBackdrop: loadedCustomBackdrop,
       );
       if (view != null) {
         query['viewZoom'] = '${view.zoom}';
@@ -404,7 +408,11 @@ class _CompanionStageState extends State<CompanionStage> with WidgetsBindingObse
         widget.controller._ready = true;
         _appliedPause = null;
         _syncVisibility();
-        if (!widget.bare && !_cover) {
+        if (!widget.bare &&
+            !_cover &&
+            _loadedCustomBackdrop != null &&
+            widget.customBackdrop != _loadedCustomBackdrop) {
+          _loadedCustomBackdrop = widget.customBackdrop;
           widget.controller.command('backdrop', {'mode': widget.customBackdrop ? 'custom' : 'water'});
         }
         // What the model is first: its moves are kept by its fingerprint.

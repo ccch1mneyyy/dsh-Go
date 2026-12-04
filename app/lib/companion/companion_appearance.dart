@@ -242,13 +242,13 @@ class CompanionAppearanceController extends Notifier<CompanionAppearance> {
 
   Future<void> clearImage() async {
     final previous = state.imagePath;
-    await _apply(
+    final persisted = await _apply(
       state.copyWith(
         clearImage: true,
         backdrop: state.backdrop == CompanionBackdropKind.image ? CompanionBackdropKind.theme : null,
       ),
     );
-    if (previous != null) {
+    if (persisted && previous != null) {
       try {
         final support = await getApplicationSupportDirectory();
         await _deleteIfOwned(previous, '${support.path}/companion');
@@ -260,8 +260,8 @@ class CompanionAppearanceController extends Notifier<CompanionAppearance> {
 
   Future<void> reset() async {
     final previous = state.imagePath;
-    await _apply(const CompanionAppearance());
-    if (previous != null) {
+    final persisted = await _apply(const CompanionAppearance());
+    if (persisted && previous != null) {
       try {
         final support = await getApplicationSupportDirectory();
         await _deleteIfOwned(previous, '${support.path}/companion');

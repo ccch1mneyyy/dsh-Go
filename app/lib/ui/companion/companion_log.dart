@@ -1394,13 +1394,15 @@ class _LogLine extends StatelessWidget {
               children: [
                 Icon(AppIcons.readScreen, size: 12, color: colors.textTertiary),
                 const SizedBox(width: 4),
-                Text(
-                  [
-                    l10n.companionLogScreenTag,
-                    if (entry.at case final at?)
-                      MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(at.toLocal())),
-                  ].join(' · '),
-                  style: theme.textTheme.labelSmall?.copyWith(color: colors.textTertiary),
+                Flexible(
+                  child: Text(
+                    [
+                      l10n.companionLogScreenTag,
+                      if (entry.at case final at?)
+                        MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(at.toLocal())),
+                    ].join(' · '),
+                    style: theme.textTheme.labelSmall?.copyWith(color: colors.textTertiary),
+                  ),
                 ),
               ],
             ),
@@ -1468,7 +1470,9 @@ class _LogLine extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.labelMedium?.copyWith(
-                            color: her ? tone : colors.textTertiary,
+                            color: her
+                                ? (theme.brightness == Brightness.dark ? tone : theme.colorScheme.onSurfaceVariant)
+                                : colors.textTertiary,
                             fontWeight: FontWeight.w600,
                             letterSpacing: 0.3,
                           ),
