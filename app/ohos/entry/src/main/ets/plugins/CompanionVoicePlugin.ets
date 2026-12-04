@@ -165,8 +165,11 @@ export default class CompanionVoicePlugin implements FlutterPlugin, AbilityAware
         this.opening = this.create(generation, backStage);
       }
       const work: Promise<boolean> = this.opening;
-      try { return await work && this.onScreen() && generation === this.generation; }
+      let ok: boolean = false;
+      try { ok = await work && this.onScreen() && generation === this.generation; }
       finally { if (this.opening === work) { this.opening = null; this.openingBackStage = false; } }
+      if (ok && this.wantsBackStage() && !this.backStage) return this.ready();
+      return ok;
     } catch (_) { return false; }
   }
 

@@ -271,3 +271,22 @@ test('background call upgrades a foreground-prepared TTS engine to isBackStage: 
   f.destroy();
   await until(() => f.engines[1].closed);
 });
+
+test('background call turning on during pending TTS creation upgrades before speaking', async () => {
+  const gate = deferred(), f = systemTtsFixture({ create: () => gate.promise });
+  const priming = ready(f);
+  await until(() => f.trace.includes('tts.create'));
+  // Call background mode activates before the foreground engine finishes creating.
+  f.playback.setBackgroundCall(f.ui, true);
+  f.change({ create: null });
+  gate.resolve();
+  assert.deepEqual(await priming, { value: true });
+  assert.equal(f.engines.length, 2);
+  assert.equal(f.engines[0].params.extraParams.isBackStage, false);
+  assert.equal(f.engines[0].closed, true);
+  assert.equal(f.engines[1].params.extraParams.isBackStage, true);
+
+  f.playback.setBackgroundCall(f.ui, false);
+  f.destroy();
+  await until(() => f.engines[1].closed);
+});
