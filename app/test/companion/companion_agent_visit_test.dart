@@ -707,7 +707,7 @@ class _AmbientUi extends _RoomUi implements CompanionAgentAmbientUi {
 class _ScreenSamplePort {
   _ScreenSamplePort({
     this.frequency = 'live', this.seriousPerHour = 0, this.seriousUsed = 0,
-    this.text = '正在看第八集。', this.elementTexts,
+    this.text = '正在看第八集。', this.elementTexts, this.appLabel, this.windowTitle,
   });
 
   static const phone = MethodChannel('dsh/phone');
@@ -718,6 +718,8 @@ class _ScreenSamplePort {
   final int seriousPerHour;
   final String text;
   final List<String>? elementTexts;
+  final String? appLabel;
+  final String? windowTitle;
   int seriousUsed;
   int seriousPermitCalls = 0;
   bool valid = true;
@@ -760,6 +762,8 @@ class _ScreenSamplePort {
           'text': text,
           'element_texts': ?elementTexts,
           'package_name': 'test.video',
+          'app_label': appLabel,
+          'window_title': windowTitle,
           'observed_at_ms': DateTime.now().millisecondsSinceEpoch,
           'capture_method': 'tree',
           'busy': false,
@@ -2140,6 +2144,95 @@ void main() {
         }
       },
     );
+  }
+
+  for (final visible in [
+    'app', 'title', 'matching_app_with_other_title', 'other_app_with_matching_title', 'unrelated', 'unknown',
+  ]) {
+    test('native screen $visible reaches both memory selections and model requests', () async {
+      final matchesApp = visible == 'app' || visible == 'matching_app_with_other_title';
+      final matchesTitle = visible == 'title' || visible == 'other_app_with_matching_title';
+      const ranking = MethodChannel('test/screen_observation_labels');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final queries = <String>[];
+      messenger.setMockMethodCallHandler(ranking, (call) async {
+        if (call.method == 'load') return {'modelKey': 'screen-label-test', 'dimensions': 512};
+        if (call.method == 'unload') return null;
+        final args = Map<String, Object?>.from(call.arguments as Map);
+        final texts = (args['texts']! as List).cast<String>();
+        if (args['query'] == true) queries.addAll(texts);
+        return [for (final _ in texts) List<double>.filled(512, 0)..[0] = 1];
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(ranking, null));
+      const aside = '那个转折确实有意思。';
+      final native = _ScreenSamplePort(
+        frequency: 'normal',
+        appLabel: matchesApp ? '星河视频'
+            : visible == 'unrelated' || visible == 'other_app_with_matching_title' ? '晴天预报' : null,
+        windowTitle: matchesTitle ? '灯塔谜题'
+            : visible == 'unrelated' || visible == 'matching_app_with_other_title' ? '气象雷达' : null,
+      );
+      final visit = await _Visit.open([
+        _message(words: jsonEncode({
+          'scene': 'video', 'mood': 'calm', 'salience': 0.9,
+          'busy': false, 'quip': '', 'emotion': 'neutral',
+        })),
+        _message(words: aside),
+      ], memoryEmbeddings: CompanionMemoryEmbeddings(channel: ranking, supported: true));
+      final ambient = _AmbientUi();
+      final resident = _screenStoryResident(visit, ambient);
+      await resident.openMemory();
+      final story = _rememberScreenStory(visit, resident.characterId!, 1,
+          '一起在星河视频看灯塔谜题，你说那个转折很妙。', const []);
+      final unrelated = _rememberScreenStory(visit, resident.characterId!, 2,
+          '一起在纸舟阅读看登山小说，我们聊过山谷。', const []);
+      expect(story['keywords'], isEmpty);
+      visit.memory.changed();
+      await pumpEventQueue();
+      native.install();
+      final observer = CompanionScreenObserver(agent: visit.agent);
+      try {
+        observer.start();
+        await native.noted.future.timeout(const Duration(seconds: 5));
+        expect(visit.requests, hasLength(1));
+        final input = jsonDecode(
+          ((visit.requests.single['messages']! as List).single as Map)['content']! as String,
+        ) as Map;
+        final observed = input['screen_observation']! as Map;
+        expect(observed['app_label'], native.appLabel);
+        expect(observed['window_title'], native.windowTitle);
+        expect(observed['package_name'], 'test.video');
+        expect(observed['text'], '正在看第八集。');
+        final expected = matchesApp || matchesTitle ? [story['id']] : <Object?>[];
+        List<Object?> stories(Map<String, Object?> request) => _screenStoryRequestItems(request)
+            .where((row) => row['collection'] == 'our_story').map((row) => row['id']).toList();
+        expect(stories(visit.requests.single), expected);
+        expect(stories(visit.requests.single), isNot(contains(unrelated['id'])));
+        native.releaseNote.complete();
+        await _until(() => visit.requests.length >= 2 && !visit.agent.running);
+        expect(visit.requests, hasLength(2));
+        expect((_context(visit.requests.last)['screenObservation']! as Map)['app_label'], native.appLabel);
+        expect((_context(visit.requests.last)['screenObservation']! as Map)['window_title'], native.windowTitle);
+        expect(stories(visit.requests.last), expected);
+        final query = [
+          if (native.appLabel != null) native.appLabel!,
+          if (native.windowTitle != null) native.windowTitle!,
+          '正在看第八集。',
+        ].join('\n');
+        expect(queries, isNotEmpty);
+        expect(queries, everyElement(query));
+        expect(ambient.presented.map((line) => line.text), [aside]);
+        expect(visit.memory.store.messages().last['text'], aside);
+        expect(visit.memory.store.cards().map((row) => row['id']), containsAll([story['id'], unrelated['id']]));
+      } finally {
+        if (!native.releaseNote.isCompleted) native.releaseNote.complete();
+        observer.dispose();
+        await pumpEventQueue();
+        native.close();
+        resident.close();
+        await visit.close();
+      }
+    });
   }
 
   test('screen observer passes an empty quip and the seen detail to an eligible aside', () async {
