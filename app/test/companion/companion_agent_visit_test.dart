@@ -51,6 +51,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+import '../support/companion_notes_peer.dart';
 import 'companion_notice_triage_test.dart' show FakeCompanionNotices;
 import '../support/companion_session_peer.dart';
 import '../../../packages/dsh_client/test/support/companion_signal_host.dart';
@@ -2770,6 +2771,91 @@ void main() {
         await visit.close();
       }
       expect(visit.agent.onScreenCancelled, isNull);
+    });
+  }
+
+  for (final code in ['completed empty', 'no response body', 'interrupted stream']) {
+    test('a Full-mode screen classification uses the Host outcome before pacing ($code)', () async {
+      final peer = await NotesPeer.open();
+      addTearDown(peer.close);
+      final texts = <String>[];
+      peer.respond = (request, body) async {
+        if (request.uri.path != hostAgentPath || request.uri.queryParameters['kind'] == 'screen') {
+          await NotesPeer.json(request, {}, status: 404);
+          return;
+        }
+        if (request.method == 'GET') {
+          await NotesPeer.json(request, peer.hostModel.capability);
+          return;
+        }
+        final id = body!['requestId'];
+        texts.add(jsonEncode(body['messages']));
+        final noBody = code == 'no response body';
+        final terminal = code == 'interrupted stream' ? 'incomplete' : 'provider_error';
+        final usage = {
+          'provider': HostModelRoute.provider, 'model': companionLightModel,
+          'start_usage': noBody ? null : {'input_tokens': 7}, 'final_usage': noBody ? null : {'input_tokens': 7, 'output_tokens': 5},
+          'start_event': noBody ? null : 'message_start', 'final_event': noBody ? null : 'message_delta',
+          'usage_semantics': noBody ? 'unknown' : 'cumulative', 'input_uncached': noBody ? null : 7,
+          'input_cache_read': null, 'input_cache_write': null, 'output_tokens': noBody ? null : 5,
+          'stop_reason': noBody ? null : 'end_turn', 'terminal': terminal, 'complete': false, 'http_status': noBody ? 204 : 200,
+        };
+        final frames = [
+          {'type': 'accepted', 'instanceId': HostModelRoute.instanceId, 'provider': HostModelRoute.provider,
+            'model': companionLightModel},
+          {'type': 'dispatch', 'atMs': _now, 'boundary': 'fetch-invoked'},
+          {'type': 'finish', 'dispatched': true, 'dispatchAtMs': _now, 'terminal': terminal,
+            'complete': false, 'stopReason': usage['stop_reason'], 'httpStatus': noBody ? 204 : 200,
+            'usage': usage, 'error': {'code': code == 'interrupted stream' ? 'STREAM_CLOSED' : 'EMPTY_RESPONSE'}},
+        ];
+        request.response.headers.contentType = ContentType.parse('application/x-ndjson');
+        for (final frame in frames) {
+          request.response.writeln(jsonEncode({'requestId': id, ...frame}));
+        }
+        await request.response.close();
+      };
+      SharedPreferences.setMockInitialValues({
+        'companion_mode': 'full', 'companion_initiative_enabled': false,
+        'companion_sessions': jsonEncode({'local:local': {'id': 'screen-room', 'full': true}}),
+      });
+      var elapsed = 1;
+      final visit = await _Visit.open([], apiKey: '', screenElapsedMilliseconds: () => elapsed,
+          connection: HostConnection(client: peer.client, isLocal: true));
+      final ambient = _AmbientUi();
+      final resident = _screenStoryResident(visit, ambient);
+      final native = _ScreenSamplePort(frequency: 'normal')..releaseNote.complete();
+      native.install();
+      final observer = CompanionScreenObserver(agent: visit.agent);
+      try {
+        await resident.openMemory();
+        await visit.container.read(companionSessionsProvider.notifier).ready;
+        await visit.container.read(companionPersonaProvider.notifier).ready;
+        await visit.container.read(companionModeProvider.notifier).choose(CompanionMode.full);
+        observer.start();
+        await _until(() => native.reportedReasons.isNotEmpty);
+        elapsed += 19999;
+        await _until(() => native.samples >= 2);
+        native.text = '换到了下一集。';
+        await _until(() => texts.any((text) => text.contains(native.text)) &&
+            native.reportedReasons.length == texts.length);
+        expect(texts, hasLength(code == 'completed empty' ? 2 : 3));
+        if (code == 'completed empty') {
+          elapsed += 20000;
+          await _until(() => native.reportedReasons.length == 3);
+          expect(texts, hasLength(3), reason: 'a completed empty result expires after the normal glance interval');
+        }
+        final rows = visit.memory.store.requests();
+        expect(rows, hasLength(texts.length));
+        expect(rows.every((row) => row['sent_at_ms'] != null &&
+            row['terminal'] == (code == 'interrupted stream' ? 'incomplete' : 'provider_error')), isTrue);
+        expect(ambient.presented, isEmpty);
+      } finally {
+        observer.dispose();
+        await pumpEventQueue();
+        native.close();
+        resident.close();
+        await visit.close();
+      }
     });
   }
 
