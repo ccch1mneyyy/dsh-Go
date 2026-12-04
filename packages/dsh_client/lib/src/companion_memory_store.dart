@@ -121,11 +121,13 @@ class CompanionMemoryStore {
   CompanionMemoryStore(Database database, {
     required int Function() nowMilliseconds,
     String Function()? createId,
+    String? Function(String archive, String? character, String session, String id)? legacyScreenHost,
     bool screenMemoryEnabled = true,
     CompanionMemoryBudget requestBudget = const CompanionMemoryBudget(),
   })
     : _db = database,
       _now = nowMilliseconds,
+      _legacyScreenHost = legacyScreenHost,
       _screenMemoryEnabled = screenMemoryEnabled,
       _createId = createId ?? uuidV4 {
     try {
@@ -448,6 +450,7 @@ class CompanionMemoryStore {
   }
 
   final Database _db;
+  final String? Function(String archive, String? character, String session, String id)? _legacyScreenHost;
   final int Function() _now;
   final String Function() _createId;
   bool _screenMemoryEnabled;
