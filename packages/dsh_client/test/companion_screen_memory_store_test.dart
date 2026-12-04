@@ -27,9 +27,11 @@ void main() {
     String role = 'assistant',
     String session = 'light:screen',
     int offset = 480,
+    String? sourceHostKey,
   }) => store.submitMessage(
     id: id,
     sessionId: session,
+    sourceHostKey: sourceHostKey,
     role: role,
     text: text,
     saidAtUtc: now,
@@ -78,6 +80,50 @@ void main() {
   tearDown(() async {
     store.close();
     await directory.delete(recursive: true);
+  });
+
+  for (final (label, first, second, pairs) in [
+    ('same saved host', 'local:one', 'local:one', true),
+    ('different saved hosts', 'local:one', 'ssh:two', false),
+    ('legacy screen', null, 'ssh:two', true),
+    ('legacy user', 'local:one', null, true),
+  ]) {
+    test('screen reply and extract after restart respect $label', () {
+      const screen = 'screen:duplicate:original';
+      const user = 'user:duplicate:later';
+      say(screen, '刚放到了片尾。', sourceHostKey: first);
+      final original = begin(claim(), role: character);
+      store.finishAgentMaintenance(turnId: original['id']! as String, complete: true);
+      now += 3000;
+      say(user, '这里刚跑完了。', role: 'user', sourceHostKey: second);
+      store.close();
+      open();
+      expect(store.screenMessageAnswered(screen), pairs);
+      final turn = begin(claim(), role: character);
+      final sources = (turn['sources']! as List).cast<MemoryRow>();
+      expect(sources.map((row) => row['id']), [if (pairs) screen, user]);
+      expect(sources.any((row) => row.containsKey('host_key')), isFalse);
+    });
+  }
+
+  test('an untagged middle message cannot link two distinct known hosts', () {
+    const screen = 'screen:duplicate:original';
+    void complete() {
+      final turn = begin(claim(), role: character);
+      store.finishAgentMaintenance(turnId: turn['id']! as String, complete: true);
+    }
+    say(screen, '刚放到了片尾。', sourceHostKey: 'local:one');
+    complete();
+    now += 3000;
+    say('user:duplicate:older', '第一句。', role: 'user');
+    complete();
+    now += 3000;
+    say('user:duplicate:latest', '第二句。', role: 'user', sourceHostKey: 'ssh:two');
+    store.close();
+    open();
+    expect(store.screenMessageAnswered(screen), isTrue);
+    final sources = (begin(claim(), role: character)['sources']! as List).cast<MemoryRow>();
+    expect(sources.map((row) => row['id']), ['user:duplicate:latest']);
   });
 
   test('screen speech queues once by its existing ID; ordinary assistant speech stays out', () {

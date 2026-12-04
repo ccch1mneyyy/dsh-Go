@@ -3,6 +3,7 @@ import 'package:sqlite3/sqlite3.dart';
 /// Reconstruct a real previous schema before exercising the production upgrade.
 /// Changing only user_version would leave new columns and hide migration bugs.
 void restoreOldMemorySchema(Database database, int version) {
+  if (version < 22) database.execute('DROP TABLE IF EXISTS memory_message_hosts');
   if (version < 21) {
     database.execute('DROP TABLE IF EXISTS memory_organize_clock');
     database.execute('DROP INDEX IF EXISTS memory_organize_claim_clock');

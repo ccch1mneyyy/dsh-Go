@@ -1287,13 +1287,16 @@ class _ScreenSendVisit {
   final List<Map<String, Object?>> writes;
   final List<String?> cookies;
 
-  static Future<_ScreenSendVisit> open(Future<int> Function(String text) receipt) async {
+  static Future<_ScreenSendVisit> open(
+    Future<int> Function(String text) receipt, {
+    String otherSession = 'new-screen-session',
+  }) async {
     SharedPreferences.setMockInitialValues({
       'companion_mode': 'light',
       'companion_initiative_enabled': false,
       'companion_sessions': jsonEncode({
         'local:local': {'id': 'old-screen-session', 'full': true},
-        'ssh:other-host': {'id': 'new-screen-session', 'full': true},
+        'ssh:other-host': {'id': otherSession, 'full': true},
       }),
     });
     final writes = <Map<String, Object?>>[];
@@ -8433,6 +8436,31 @@ void main() {
         if (acknowledgement != null && !acknowledgement.isCompleted) acknowledgement.complete(true);
         await pending;
         resident.close();
+        await visit.close();
+      }
+    }, _Loopback()),
+  );
+
+  test(
+    'a different saved host with the same session has its own screen conversation',
+    () => HttpOverrides.runWithHttpOverrides(() async {
+      final fixture = await _ScreenSendVisit.open((_) async => 200, otherSession: 'old-screen-session');
+      final visit = fixture.visit;
+      try {
+        expect(await fixture.say('屏幕上刚放完片尾。'), isTrue);
+        await _until(() => fixture.writes.length == 1);
+        final store = visit.memory.store;
+        final screen = store.messages().single;
+        visit.container.read(activeHostProvider.notifier).select(const HostRef.ssh('other-host'));
+        await Future<void>.delayed(Duration.zero);
+        await visit.attachment.submit('我这边的新编译跑完了。');
+        final user = store.messages().singleWhere((row) => row['role'] == 'user');
+        expect(user['id'], startsWith('user:old-screen-session:'));
+        expect(screen['id'], startsWith('screen:old-screen-session:'));
+        expect(user['session_id'], screen['session_id']);
+        expect(user['character_id'], screen['character_id']);
+        expect(store.screenMessageAnswered(screen['id']! as String), isFalse);
+      } finally {
         await visit.close();
       }
     }, _Loopback()),

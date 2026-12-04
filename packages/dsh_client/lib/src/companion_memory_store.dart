@@ -133,7 +133,7 @@ class CompanionMemoryStore {
       _db.execute('PRAGMA foreign_keys = ON');
       _db.execute('PRAGMA busy_timeout = 1000');
       final version = _db.select('PRAGMA user_version').single['user_version'] as int;
-      if (version > 21) {
+      if (version > 22) {
         throw const DshRemoteException('companion/newer-store', 'This memory store needs a newer app', {'status': 409});
       }
       if (version == 0) {
@@ -401,6 +401,17 @@ class CompanionMemoryStore {
               WHERE category='organize' AND terminal IS NOT NULL AND state!='released';
           ''');
           _db.execute('PRAGMA user_version = 21');
+        });
+      }
+      if (version < 22) {
+        _transaction(() {
+          _db.execute('''
+            CREATE TABLE IF NOT EXISTS memory_message_hosts (
+              message_id TEXT PRIMARY KEY NOT NULL REFERENCES memory_messages(id) ON DELETE CASCADE,
+              host_key TEXT NOT NULL
+            )
+          ''');
+          _db.execute('PRAGMA user_version = 22');
         });
       }
       _transaction(() {
@@ -835,11 +846,13 @@ class CompanionMemoryStore {
     String? characterId,
     String? screenSaw,
     String? screenAppLabel,
+    String? sourceHostKey,
   }) {
     _messageText(text);
     if (screenSaw != null) _messageText(screenSaw);
     if (screenAppLabel != null) _messageText(screenAppLabel);
     if (id.trim().isEmpty ||
+        (sourceHostKey != null && (sourceHostKey.isEmpty || sourceHostKey.trim() != sourceHostKey)) ||
         sessionId.trim().isEmpty ||
         !const ['user', 'assistant'].contains(role) ||
         !const ['real', 'story'].contains(scope) ||
@@ -876,6 +889,11 @@ class CompanionMemoryStore {
             row['screen_app_label'] != screenAppLabel) {
           throw _conflict;
         }
+        if (sourceHostKey != null &&
+            _db.select('SELECT 1 FROM memory_message_hosts WHERE message_id=? AND host_key!=?',
+              [id, sourceHostKey]).isNotEmpty) {
+          throw _conflict;
+        }
         return Map<String, Object?>.from(row);
       }
       final at = _checkedNow();
@@ -903,6 +921,9 @@ class CompanionMemoryStore {
           screenAppLabel,
         ],
       );
+      if (sourceHostKey != null) {
+        _db.execute('INSERT INTO memory_message_hosts(message_id,host_key) VALUES(?,?)', [id, sourceHostKey]);
+      }
       _queueMessage(id, sequence, 1, role: role, scope: scope, firstSeq: sequence, at: at);
       _advanceCursor();
       return Map<String, Object?>.from(_db.select('SELECT * FROM memory_messages WHERE id=?', [id]).single);
