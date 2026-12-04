@@ -5546,6 +5546,44 @@ void main() {
     expect(checks, 1);
   });
 
+  for (final edit in ['pin', 'editor pin']) {
+    test('a parent $edit keeps current stories visible without restoring stale references', () {
+      final role = character('local:pin');
+      const text = '我在练长笛。';
+      final parent = seed(text)['id'] as String;
+      String reference(String key, String parentId) {
+        final turn = begin(sayAs(key, '我们聊过长笛。', role), [actualCard(parentId)]);
+        final result = call(turn, key, 'remember', {
+          'collection': 'our_story', 'text': '我们聊过$key。', 'sources': <String>[], 'references': [parentId],
+        });
+        expect(result.applied, isTrue, reason: result.code);
+        store.closeAgentTurn(turn);
+        return result.targetId!;
+      }
+
+      final stale = reference('第一次练习', parent);
+      int save(bool pinned) => store.saveManual(
+        CompanionMemory(id: parent, text: text, keywords: ['长笛'], pinned: pinned),
+        expectedRowRev: actualCard(parent)['row_rev'] as int, currentValueChange: false, realityKnown: true,
+      );
+      save(false); // Changing the keywords invalidates the original reference.
+      final child = reference('第二次练习', parent);
+      final grandchild = reference('合奏', child);
+      final visible = unorderedEquals([parent, child, grandchild]);
+      expect(store.memoryPageCards(characterId: role).map((row) => row['id']), visible);
+
+      if (edit == 'pin') {
+        store.setPinned(id: parent, expectedRowRev: actualCard(parent)['row_rev'] as int, pinned: true);
+      } else {
+        save(true);
+      }
+      reopen();
+      expect(store.memoryPageCards(characterId: role).map((row) => row['id']), visible);
+      expect(store.memoryRetrievalCandidates(characterId: role).map((row) => row['id']), visible);
+      expect(store.staleMemoryTargets(characterId: role).map((row) => row['id']), [stale]);
+    });
+  }
+
   test('planned reference revisions stay current while another character becomes read-stale without a write', () {
     final firstRole = character('local:first');
     final secondRole = character('local:second');

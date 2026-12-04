@@ -1491,8 +1491,15 @@ class CompanionMemoryStore {
     final value = pinned ? 1 : 0;
     if (rows.single['pinned'] == value) return;
     _db.execute('UPDATE memory_cards SET pinned=?,row_rev=row_rev+1 WHERE id=?', [value, id]);
+    _advanceUnchangedMemoryReferences(id, expectedRowRev);
     _bumpMemory();
   });
+
+  // A metadata-only revision preserves exactly the references that were current.
+  void _advanceUnchangedMemoryReferences(String id, int previousRevision) => _db.execute(
+    'UPDATE memory_card_references SET parent_row_rev=parent_row_rev+1 WHERE parent_card_id=? AND parent_row_rev=?',
+    [id, previousRevision],
+  );
 
   /// A stale native callback must not acknowledge a newer pending clear.
   void acknowledgeWidgetClear({required int controlRevision}) => _transaction(() {
@@ -4198,7 +4205,11 @@ class CompanionMemoryStore {
         );
       }
       _bumpMemory();
-      if (changedContext) _bumpControl();
+      if (changedContext) {
+        _bumpControl();
+      } else {
+        _advanceUnchangedMemoryReferences(id, revision - 1);
+      }
       return revision;
     });
   }
