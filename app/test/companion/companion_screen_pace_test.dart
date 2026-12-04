@@ -390,6 +390,33 @@ void main() {
     }
   });
 
+  test('screen repeats compare Arabic-Indic scores, progress and clocks', () {
+    for (final (earlier, line, repeats) in [
+      ('这一轮构建跑完后还剩١٢个失败用例。', '这一轮构建跑完后还剩١٣个失败用例。', false),
+      ('这一轮构建跑完后还剩۱۲个失败用例。', '这一轮构建跑完后还剩۱۳个失败用例。', false),
+      ('比分١٢:١١。', '比分１２：１１。', true),
+      ('比分۱۲:۱۱。', '比分12:11。', true),
+      ('这一轮比赛现在的比分١٢:١١。', '这一轮比赛现在的比分١٢:١٢。', false),
+      ('这一轮倒计时的剩余时间是۱:۱۰。', '这一轮倒计时的剩余时间是۱:۰۹。', false),
+      ('当前的完成进度是١٫٢%。', '当前的完成进度是１．２%。', true),
+      ('当前的完成进度是۱٫۲%。', '当前的完成进度是۱۲%。', false),
+      ('当前的完成进度是－٫٥%。', '当前的完成进度是-.5%。', true),
+      ('累计完成١٬٢٣٤项。', '累计完成1,234项。', true),
+      ('进度表显示۹٬۸۷۶٬۵۴۳。', '进度表显示9,876,543。', true),
+      ('累计里程١٬٢٣٤٫٥公里。', '累计里程1,234.5公里。', true),
+      ('两组分别完成١،٢٣٤项。', '两组分别完成1,234项。', false),
+      ('两组分别完成۱，۲۳۴项。', '两组分别完成1,234项。', false),
+      ('刻度٬١٢', '刻度,12', false),
+      ('时钟显示：۱۲:۰۱。', '时钟显示：١٢:٠٢。', true),
+      ('时钟显示١٢:٠١，队伍比分۱۲:۱۱。', '时钟显示12:02，队伍比分12:12。', false),
+      ('这张地图终于完整地显示出来了！', '这张地图终于完整地显示出来了。', true),
+    ]) {
+      expect(companionScreenLineRepeats(line, [(text: earlier, at: 0)]), repeats, reason: '$earlier → $line');
+      final pace = CompanionScreenPace()..shown(0, reading(quip: earlier), quip: true);
+      expect(pace.quipIsNew(line, now: 1000), !repeats, reason: '$earlier → $line');
+    }
+  });
+
   test('clock changes are the same observation while other numbers remain news', () {
     for (final (earlier, line) in [
       ('都1点了还不睡。', '都1点05了还不睡。'),
