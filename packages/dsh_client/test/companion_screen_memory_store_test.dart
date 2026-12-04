@@ -174,6 +174,48 @@ void main() {
     expect(store.messages().single['extraction_state'], 'done');
   });
 
+  const timing = '这段用时1.5秒。';
+  for (final (fact, detail, retained) in [
+    (timing, '字幕「这段用时1.5秒！」', false),
+    (timing, '对白“这段用时1.5秒？”', false),
+    (timing, '对白"这段用时1.5秒!"', false),
+    (timing, '片名《「这段用时1.5秒！」》', true),
+    (timing, '对白“这段用时1.50秒！”', true),
+    (timing, '对白“这段用时1.5秒以上！”', true),
+    ('字幕。', '字幕「欢迎！」', true),
+    ('对白。', '“欢迎！”对白', true),
+    ('事实。', '"欢迎！"事实！"再见！"', true),
+    ('事实。', '字幕“她说「事实！」。”', false),
+    ('新品上市。', '15"新品上市！"有赠品！"', true),
+    ('有赠品。', '15"新品上市！"有赠品！"', false),
+    ('事实。', '６"屏幕字幕"事实！"', false),
+    ('事实。', '"型号22"的屏幕上写着"事实！"', false),
+  ]) {
+    test('forgetting a quoted screen sentence after reopening the archive: $fact in $detail', () {
+      final original = say('user:host:timing', fact, role: 'user');
+      final turn = store.beginAgentTurn(
+        messageId: original['id']! as String, expectedSourceRev: 1, shownCardRevisions: const {},
+      );
+      final card = write(turn, 'save-timing', 'remember', {'collection': 'our_story', 'text': fact});
+      expect(card.applied, isTrue);
+      store.closeAgentTurn(turn['id']! as String);
+      const spoken = '这场比赛真好看。';
+      final screen = store.submitMessage(
+        id: 'screen:host:race', sessionId: 'light:screen', role: 'assistant', text: spoken,
+        characterId: character, saidAtUtc: ++now, offsetMinutes: 480, screenSaw: detail, screenAppLabel: '比赛直播',
+      );
+      store.deleteCard(id: card.targetId!, expectedRowRev: 1);
+      store.close();
+      open();
+      final sources = (begin(claim(), role: character)['sources']! as List).cast<MemoryRow>();
+      expect(sources.single['id'], screen['id']);
+      expect(sources.single['text'], spoken);
+      expect(sources.single['screen_app_label'], '比赛直播');
+      expect(sources.single['screen_saw'], retained ? detail : null);
+      expect(store.messages().singleWhere((row) => row['id'] == screen['id'])['screen_saw'], detail);
+    });
+  }
+
   test('an immediate real reply retains the prior screen line after its own extraction finished', () {
     say('screen:host:before', '这一集到这里就结束啦。');
     final earlier = begin(claim(), role: character);
