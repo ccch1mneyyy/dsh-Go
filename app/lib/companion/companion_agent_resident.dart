@@ -119,6 +119,7 @@ extension CompanionAgentAmbient on CompanionAgent {
     required Future<bool> Function() isCurrentObservation,
     bool Function(String)? lineRepeats,
     void Function(String)? onShown,
+    void Function(String reason)? onFailure,
   }) async {
     final visit = _visit;
     final ui = switch (visit?.residentUi) {
@@ -214,14 +215,23 @@ extension CompanionAgentAmbient on CompanionAgent {
     final CompanionMemoryTransport? route;
     try {
       route = await _modelTransport(isCurrent: baseCurrent);
-    } on Object {
+    } on Object catch (error) {
+      final reason = _screenFailureReason(error);
+      if (baseCurrent() && reason != null) onFailure?.call(reason);
       return false;
     }
-    if (route is! CompanionAgentModelTransport || !route.agentConfigured) return false;
+    if (route is! CompanionAgentModelTransport) {
+      if (baseCurrent()) onFailure?.call('no_model');
+      return false;
+    }
     // Closures below keep this promoted type; the try-assigned local does not.
     final agentRoute = route;
     bool current() => baseCurrent() && agentRoute.current;
     if (!current()) return false;
+    if (!agentRoute.agentConfigured) {
+      onFailure?.call('no_model');
+      return false;
+    }
     final id = owner.store.reserveRequest(
       category: 'chat',
       provider: route.provider,
@@ -245,35 +255,45 @@ extension CompanionAgentAmbient on CompanionAgent {
           if (requested || !current()) return null;
           requested = true;
           if (!await isCurrentObservation() || !current()) return null;
-          final message = await agentRoute.readAgent(
-            request: request,
-            system: system,
-            messages: messages,
-            tools: const [],
-            isCurrent: current,
-            onText: (text) => request.text += text,
-            onDispatchUncertain: () {
-              owner.store.markRequestUncertain(id);
-              request.uncertain = true;
-              recordScreenObservationCost(owner.store, id);
-            },
-            onSent: () {
-              // Keep a late Host dispatch on its original physical receipt.
-              owner.store.markRequestSent(id);
-              request.sent = true;
-              recordScreenObservationCost(owner.store, id);
-            },
-            onUsage: (usage) {
-              owner.store.recordUsage(id, usage);
-              owner.store.finishRequest(id, terminal: usage['terminal']! as String);
-              request.finalized = true;
-              owner.changed();
-              if (!_disposed) _onUsage?.call(CompanionUsage.fromReceipt(usage));
-            },
-            onUsageSettled: (usage, {required partial}) {
-              if (!_disposed) _onUsageSettled?.call(usage, partial: partial);
-            },
-          );
+          final CompanionAgentMessage? message;
+          try {
+            message = await agentRoute.readAgent(
+              request: request,
+              system: system,
+              messages: messages,
+              tools: const [],
+              isCurrent: current,
+              onText: (text) => request.text += text,
+              onDispatchUncertain: () {
+                owner.store.markRequestUncertain(id);
+                request.uncertain = true;
+                recordScreenObservationCost(owner.store, id);
+              },
+              onSent: () {
+                // Keep a late Host dispatch on its original physical receipt.
+                owner.store.markRequestSent(id);
+                request.sent = true;
+                recordScreenObservationCost(owner.store, id);
+              },
+              onUsage: (usage) {
+                owner.store.recordUsage(id, usage);
+                owner.store.finishRequest(id, terminal: usage['terminal']! as String);
+                request.finalized = true;
+                owner.changed();
+                if (!_disposed) _onUsage?.call(CompanionUsage.fromReceipt(usage));
+              },
+              onUsageSettled: (usage, {required partial}) {
+                if (!_disposed) _onUsageSettled?.call(usage, partial: partial);
+              },
+            );
+          } on Object catch (error) {
+            final reason = _screenFailureReason(error);
+            if (current() && reason != null) onFailure?.call(reason);
+            rethrow;
+          }
+          if (current() && (message == null || message.calls.isNotEmpty || companionScreenLineWords(message.text).isEmpty)) {
+            onFailure?.call('request_failed');
+          }
           if (message != null && route is CompanionHostMemoryTransport && current()) {
             request.text = message.text;
           }
