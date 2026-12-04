@@ -1829,6 +1829,8 @@ class _VersionNavigation extends ConsumerWidget {
       onPressed: target < 0 || target >= versions.length
           ? null
           : () {
+              // The list is from this build; a host switch since then makes its ids another host's.
+              if (ref.read(activeHostProvider) != family.host) return;
               final version = versions[target];
               ref
                   .read(chatRevealProvider.notifier)
