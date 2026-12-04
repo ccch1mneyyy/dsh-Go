@@ -50,8 +50,9 @@ class CompanionScreenPace {
     return backoff * replied;
   }
 
-  bool cheapDue(int now) =>
-      _cheapAt == null || now >= _cheapAt! && now - _cheapAt! >= (_tempo.glance * _factor(now)).ceil();
+  bool cheapDue(int now) => _cheapAt == null || glanceDueSince(now, _cheapAt!);
+
+  bool glanceDueSince(int now, int since) => now >= since && now - since >= (_tempo.glance * _factor(now)).ceil();
 
   /// A displayed or deliberately skipped reading starts the next glance wait.
   void cheapStarted(int now) {
