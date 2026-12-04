@@ -7586,6 +7586,47 @@ void main() {
     expect(database.select('SELECT * FROM memory_initiative_spends'), isEmpty);
   });
 
+  for (final rollback in [Duration.zero, const Duration(hours: 1)]) {
+    test('an earlier utterance cannot answer a later question after a clock change of $rollback', () {
+      final role = character('local:dialogue');
+      final earlier = sayAs('user::opening', '这场比赛刚开局。', role);
+      now -= rollback.inMilliseconds;
+      final question = sayAs('reply:user::opening:question', '接下来看哪一队？', role, role: 'assistant');
+      store.recordCompanionPresentation(
+        characterId: role,
+        presentationId: 'display-question',
+        kind: 'assistant',
+        presentedAtMs: now,
+        assistantSourceId: question['id']! as String,
+      );
+      now += 1000;
+      final answer = sayAs('user::answer', '接下来看客队。', role);
+      reopen();
+      final claim = store.nextAgentMaintenance(
+        kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+      )!;
+      final turn = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String, characterId: role);
+      CompanionAgentMemoryResult classify(MemoryRow source) => call(
+        turn['id']! as String, source['id']! as String, 'relationship',
+        {'kind': 'answered_question', 'source': source['id'], 'presentation': 'display-question'},
+      );
+
+      expect(classify(earlier).code, 'presentation_not_current');
+      expect(database.select('SELECT kind FROM memory_affinity_presentations').single['kind'], 'assistant');
+      expect(classify(answer).applied, isTrue);
+      expect(
+        () => store.recordCompanionInteraction(
+          characterId: role, eventId: 'early', kind: 'answered_question',
+          atMs: earlier['said_at_utc']! as int, offsetMinutes: 0,
+          sourceId: earlier['id']! as String, presentationId: 'display-question',
+        ),
+        throwsA(isA<DshRemoteException>().having((error) => error.code, 'code', 'companion/conflict')),
+      );
+      final events = database.select("SELECT source_id FROM memory_affinity_events WHERE kind='answered_question'");
+      expect(events.map((row) => row['source_id']), [answer['id']]);
+    });
+  }
+
   test('semantic relationship facts require an actual shown ticket and never reopen a settled day', () {
     now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
     final role = character('local:dialogue');
