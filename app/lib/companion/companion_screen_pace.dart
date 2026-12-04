@@ -120,6 +120,12 @@ class CompanionScreenPace {
     r'圈速|单圈|本圈|[这那上下]一?圈|一圈)(?:[^，。！？；,.!?;\n]|(?<=[0-9])[.,](?=[0-9]))*[，,]$',
   );
 
+  // A standalone label can also identify the immediately preceding time.
+  static final _lapResultLabel = RegExp(
+    r'[\p{Zs}\t]*[，,][\p{Zs}\t]*(?:这是)?本圈的?成绩[\p{Zs}\t]*(?:$|[。.!！])',
+    unicode: true,
+  );
+
   // Fold fullwidth digits and their numeric separators only for comparison.
   // A Chinese comma still separates observations, including adjacent counts.
   static final _fullwidthNumberChar = RegExp(r'[０-９]|[＋－](?=[.．]?[0-9０-９])|[．：](?=[0-9０-９])');
@@ -130,9 +136,11 @@ class CompanionScreenPace {
       (match) => String.fromCharCode(match[0]!.codeUnitAt(0) - 0xfee0),
     );
     return narrow.replaceAllMapped(_clockTime, (match) {
-      if (match[3]?.trim() == '时间是' &&
-          _durationContext.hasMatch(narrow.substring(0, match.start + match[1]!.length))) {
-        return match[0]!;
+      if (match[3]?.trim() == '时间是') {
+        final before = narrow.substring(0, match.start + match[1]!.length);
+        if (_durationContext.hasMatch(before) || _lapResultLabel.matchAsPrefix(narrow, match.end) != null) {
+          return match[0]!;
+        }
       }
       return '${match[1]}${match[2] ?? match[3]}时刻';
     });
