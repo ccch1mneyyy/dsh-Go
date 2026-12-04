@@ -45,10 +45,12 @@ export default class CompanionVoicePlugin implements FlutterPlugin, AbilityAware
   private methods: MethodChannel | null = null;
   private tts: textToSpeech.TextToSpeechEngine | null = null;
   private opening: Promise<boolean> | null = null;
+  private openingBackStage: boolean = false;
   private closing: Promise<void> | null = null;
   private generation: number = 0;
   private speechGeneration: number = 0;
   private initialized: boolean = false;
+  private backStage: boolean = false;
   private prepared: boolean = false;
   private requests: Map<string, TtsRequest> = new Map<string, TtsRequest>();
 
@@ -126,40 +128,64 @@ export default class CompanionVoicePlugin implements FlutterPlugin, AbilityAware
     this.requests.clear();
   }
 
+  private wantsBackStage(): boolean {
+    const ability: UIAbility | undefined = this.ability?.getAbility();
+    return ability !== undefined && OhosSpeechPlayback.hasBackgroundCall(ability);
+  }
+
   private async ready(): Promise<boolean> {
     if (!this.onScreen()) return false;
     const generation: number = this.generation;
+    const backStage: boolean = this.wantsBackStage();
     try {
       if (this.closing !== null) await this.closing;
       const previous: CompanionVoicePlugin | null = CompanionVoicePlugin.physical;
       if (previous !== null && previous !== this) await previous.stopPlayback();
       if (!this.onScreen() || this.generation !== generation) return false;
-      if (this.tts !== null) return this.initialized;
+      if (this.opening !== null && backStage && !this.openingBackStage) {
+        try { await this.opening; } catch (_) {}
+        if (!this.onScreen() || this.generation !== generation) return false;
+      }
+      if (this.tts !== null) {
+        if (!backStage || this.backStage) return this.initialized;
+        const old: textToSpeech.TextToSpeechEngine = this.tts;
+        this.initialized = false;
+        this.backStage = false;
+        try { old.stop(); } catch (_) {}
+        try { old.shutdown(); } catch (_) {
+          this.finishRequests('error');
+          return false;
+        }
+        this.tts = null;
+        this.finishRequests('stopped');
+      }
       if (this.opening === null) {
         CompanionVoicePlugin.physical = this;
-        this.opening = this.create(generation);
+        this.openingBackStage = backStage;
+        this.opening = this.create(generation, backStage);
       }
       const work: Promise<boolean> = this.opening;
       try { return await work && this.onScreen() && generation === this.generation; }
-      finally { if (this.opening === work) this.opening = null; }
+      finally { if (this.opening === work) { this.opening = null; this.openingBackStage = false; } }
     } catch (_) { return false; }
   }
 
-  private async create(generation: number): Promise<boolean> {
+  private async create(generation: number, backStage: boolean): Promise<boolean> {
     try {
       const module: ESObject = await import('./HmsTextToSpeechKit');
       const params: textToSpeech.CreateEngineParams = {
         language: 'zh-CN', person: 0, online: 1,
-        extraParams: { name: 'dshGoSystemVoice', isBackStage: false }
+        extraParams: { name: 'dshGoSystemVoice', isBackStage: backStage }
       };
       const tts: textToSpeech.TextToSpeechEngine = await module.textToSpeech.createEngine(params);
-      this.tts = tts; this.initialized = false;
+      this.tts = tts; this.initialized = false; this.backStage = backStage;
       tts.setListener(new TtsListener(this));
       this.initialized = true;
       if (generation !== this.generation || !this.onScreen()) return false;
       this.prepared = true;
       return true;
     } catch (_) {
+      this.backStage = false;
       // Preserve a failed-to-release engine; the next explicit stop retries it.
       if (this.tts !== null) {
         try { this.tts.shutdown(); this.tts = null; } catch (_) {}
@@ -221,12 +247,13 @@ export default class CompanionVoicePlugin implements FlutterPlugin, AbilityAware
   private async close(): Promise<void> {
     try { await this.opening; } catch (_) {}
     this.initialized = false;
+    this.backStage = false;
     const tts: textToSpeech.TextToSpeechEngine | null = this.tts;
     if (tts !== null) {
       try { tts.stop(); } catch (_) { /* shutdown is the resource-retirement operation */ }
       try { tts.shutdown(); }
       catch (_) { this.finishRequests('error'); throw new Error('TTS shutdown failed'); }
-      this.tts = null; this.initialized = false;
+      this.tts = null; this.initialized = false; this.backStage = false;
     }
     this.finishRequests('stopped');
     if (CompanionVoicePlugin.physical === this) CompanionVoicePlugin.physical = null;

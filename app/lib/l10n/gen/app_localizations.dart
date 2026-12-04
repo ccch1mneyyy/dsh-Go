@@ -39369,7 +39369,7 @@ abstract class L10n {
   /// No description provided for @speechCallBackgroundHint.
   ///
   /// In zh, this message translates to:
-  /// **'切到其他应用或锁屏时继续通话；关闭后切到后台即结束'**
+  /// **'切到其他应用或锁屏时继续通话；关闭后或系统收回后台权限时会结束'**
   String get speechCallBackgroundHint;
 
   /// No description provided for @speechLiveSection.

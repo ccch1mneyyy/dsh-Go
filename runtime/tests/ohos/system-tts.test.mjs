@@ -249,3 +249,25 @@ test('retired reply/event transports never produce a second method reply', async
   await speak(f, 'x'); const engine = f.engines[0], id = engine.calls[0].params.requestId;
   engine.start(id); engine.complete(id); assert.deepEqual(await call(f, 'stop'), { value: null });
 });
+
+test('background call upgrades a foreground-prepared TTS engine to isBackStage: true and keeps speaking in background', async () => {
+  const f = systemTtsFixture();
+  assert.deepEqual(await ready(f), { value: true });
+  assert.equal(f.engines[0].params.extraParams.isBackStage, false);
+
+  // Voice call gains background keepalive and app moves to background.
+  f.playback.setBackgroundCall(f.ui, true);
+  f.background();
+  assert.notEqual(f.engines[0].closed, true);
+
+  // Next speak during the background call replaces the foreground-only engine with isBackStage: true.
+  assert.deepEqual(await speak(f, 'bg-1', '后台通话回复。', { call: true }), { value: true });
+  assert.equal(f.engines[0].closed, true);
+  assert.equal(f.engines.length, 2);
+  assert.equal(f.engines[1].params.extraParams.isBackStage, true);
+  assert.equal(f.engines[1].calls.length, 1);
+
+  f.playback.setBackgroundCall(f.ui, false);
+  f.destroy();
+  await until(() => f.engines[1].closed);
+});

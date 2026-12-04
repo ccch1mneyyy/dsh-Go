@@ -163,6 +163,7 @@ class VoiceCallController extends ChangeNotifier {
   bool? _nativeBackground;
   bool _inBackground = false;
   int _backgroundRequest = 0;
+  int _syncedBackgroundRequest = -1;
   bool? _speakerPreference;
   int _speakerRequest = 0;
   Object? _speakerError;
@@ -302,6 +303,7 @@ class VoiceCallController extends ChangeNotifier {
     }
     unawaited(const DiagnosticsChannel().recordVoiceStage('preparing'));
     _nativeBackground = null;
+    final startBgRequest = _backgroundRequest;
     final startedBackground = _backgroundWanted;
     final started = audio.requiresSpeakerAck
         ? await audio.startCallMuted(
@@ -320,19 +322,9 @@ class VoiceCallController extends ChangeNotifier {
     }
     switch (started) {
       case CallStart.ok:
+        _syncedBackgroundRequest = startBgRequest;
         _backgroundActive = startedBackground && (_nativeBackground ?? true);
-        if (_backgroundWanted != startedBackground) {
-          final desired = _backgroundWanted;
-          final request = _backgroundRequest;
-          unawaited(
-            audio.callBackground(desired, title: callTitle).then((accepted) {
-              if (_disposed || _phase == CallPhase.ended || request != _backgroundRequest) return;
-              _backgroundActive = desired && (_nativeBackground ?? accepted);
-              if (_inBackground && !_backgroundActive && !_asking) _end(CallEnd.background);
-              notifyListeners();
-            }),
-          );
-        }
+        _reconcileBackground();
         unawaited(const DiagnosticsChannel().recordVoiceStage('capture_started'));
         if (audio.requiresSpeakerAck) {
           // A newer control can supersede this request while the call starts.
@@ -345,6 +337,7 @@ class VoiceCallController extends ChangeNotifier {
           _speaker = await audio.speaker(_speaker);
           if (_disposed || _phase == CallPhase.ended) return;
         }
+        _reconcileBackground();
         _set(CallPhase.listening);
       case CallStart.permission:
         _end(CallEnd.permission);
@@ -647,6 +640,23 @@ class VoiceCallController extends ChangeNotifier {
     unawaited(audio.callPause(pause));
   }
 
+  void _reconcileBackground() {
+    if (_backgroundRequest == _syncedBackgroundRequest) return;
+    final desired = _backgroundWanted;
+    final request = _syncedBackgroundRequest = _backgroundRequest;
+    unawaited(
+      audio.callBackground(desired, title: callTitle).then((accepted) {
+        if (_disposed || _phase == CallPhase.ended || request != _backgroundRequest) return;
+        _backgroundActive = desired && (_nativeBackground ?? accepted);
+        if (_inBackground && !_backgroundActive && !_asking) {
+          _end(CallEnd.background);
+          return;
+        }
+        notifyListeners();
+      }),
+    );
+  }
+
   /// Changed in 通话设置: keeps the call alive in background (or drops its
   /// native background lease when switched off).
   Future<void> setBackground(bool on) async {
@@ -655,6 +665,7 @@ class VoiceCallController extends ChangeNotifier {
     _backgroundWanted = on;
     _nativeBackground = null;
     if (_phase == CallPhase.starting) return;
+    _syncedBackgroundRequest = request;
     final accepted = await audio.callBackground(on, title: callTitle);
     if (_disposed || _phase == CallPhase.ended || request != _backgroundRequest) return;
     _backgroundActive = on && (_nativeBackground ?? accepted);
@@ -686,6 +697,7 @@ class VoiceCallController extends ChangeNotifier {
       final ready = _initialSpeaker;
       if (ready != null) {
         _initialSpeaker = null;
+        _reconcileBackground();
         _set(CallPhase.listening);
         ready.complete();
         return;

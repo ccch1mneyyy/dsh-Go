@@ -86,6 +86,10 @@ export default class SpeechPlugin implements FlutterPlugin, AbilityAware {
     if (plugin?.ability?.getAbility() === ability) plugin.retire();
   }
 
+  static observeBackgroundCall(listener: (ability: object, active: boolean) => void): void {
+    OhosSpeechPlayback.observeBackgroundCall(listener);
+  }
+
   onAttachedToEngine(binding: FlutterPluginBinding): void {
     SpeechPlugin.currentPlugin?.retire();
     this.methods?.setMethodCallHandler(null);

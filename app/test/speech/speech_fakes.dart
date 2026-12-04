@@ -48,6 +48,7 @@ class FakeAudio extends SpeechAudio {
   Future<void> duck(String id, bool on) async => calls.add('duck:$id:$on');
 
   bool backgroundAccept = true;
+  Future<void>? speakerWait;
 
   @override
   Future<CallStart> startCall({
@@ -81,6 +82,7 @@ class FakeAudio extends SpeechAudio {
   @override
   Future<bool> speaker(bool on) async {
     calls.add('speaker:$on');
+    if (speakerWait case final wait?) await wait;
     return on;
   }
 

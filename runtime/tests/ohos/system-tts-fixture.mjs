@@ -117,6 +117,7 @@ export function systemTtsFixture(options = {}) {
     return module.exports;
   }
   const EntryAbility = load(resolve(ets, 'entryability/EntryAbility.ets')).default;
+  const { OhosSpeechPlayback } = load(resolve(ets, 'plugins/OhosSpeechPlayback.ets'));
   function attach(existing = null) {
     const ui = new EntryAbility(), messenger = { serial: ++serial };
     const engine = { getBinaryMessenger: () => messenger, getApplicationContext: () => ui.context };
@@ -144,6 +145,6 @@ export function systemTtsFixture(options = {}) {
     });
     return { done: reply.promise, replies };
   }
-  return { ...attach(), attach, call, channels, engines, streams, events, trace,
+  return { ...attach(), attach, call, channels, engines, streams, events, trace, playback: OhosSpeechPlayback,
     change(next) { settings = { ...settings, ...next }; } };
 }

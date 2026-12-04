@@ -661,4 +661,23 @@ void main() {
     expect(rig.call.phase, CallPhase.ended);
     expect(rig.call.ended, CallEnd.background);
   });
+
+  test('turning off background while start waits for speaker still drops native keepalive', () async {
+    final gate = Completer<void>();
+    final rig = _Rig(background: true);
+    rig.audio.speakerWait = gate.future;
+    final starting = rig.call.start();
+    await pumpEventQueue();
+    expect(rig.call.phase, CallPhase.starting);
+    expect(rig.audio.calls, contains('speaker:true'));
+
+    await rig.call.setBackground(false);
+    gate.complete();
+    await starting;
+    await pumpEventQueue();
+    expect(rig.call.phase, CallPhase.listening);
+    expect(rig.audio.calls, contains('callBackground:false'));
+    expect(rig.call.backgroundActive, isFalse);
+    rig.call.hangUp();
+  });
 }

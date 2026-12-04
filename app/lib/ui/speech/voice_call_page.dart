@@ -35,6 +35,7 @@ import '../../speech/speech_settings.dart';
 import '../../speech/voice_cloud.dart';
 import '../../state/account_state.dart';
 import '../../state/app_notes.dart';
+import '../../state/hosts_state.dart' show activeHostProvider;
 import '../../state/notify_state.dart';
 import '../../state/voice_settings.dart';
 import '../../state/voice_state.dart';
@@ -49,6 +50,8 @@ import '../../state/streaming_pcm_state.dart';
 import '../../usage/usage_stats.dart';
 import '../../voice/live_words.dart';
 import '../../voice/live_words_model.dart';
+import '../../voice/native_trial.dart';
+import '../../voice/streaming_asr.dart';
 import '../../voice/streaming_pcm.dart';
 import 'call/call_backdrop.dart';
 import 'call/call_parts.dart';
@@ -260,17 +263,33 @@ class _VoiceCallPageState extends ConsumerState<VoiceCallPage> with WidgetsBindi
   }
 
   int _settling = 0;
+  bool _startingLive = false;
 
-  Future<void> _start() async {
-    final pcm = ref.read(streamingPcmCaptureProvider);
-    final asr = ref.read(streamingAsrProvider);
-    final found = liveWordsModel(ref);
-    _callConnect = ref.read(usageStatsProvider.notifier).beginOperation(UsageOperation.callConnect);
-    await _call.start();
+  String? get _conversationSessionId => switch (widget.conversation) {
+    final ChatCallConversation chat => chat.sessionId,
+    final CompanionCallConversation room => room.sessionId,
+    _ => null,
+  };
+
+  void _clearCallChatIfMine() {
+    final id = _conversationSessionId;
+    if (id == null) return;
+    final active = ref.read(callChatProvider);
+    if (active != null && active.sessionId == id) {
+      ref.read(callChatProvider.notifier).set(null);
+    }
+  }
+
+  Future<void> _startLiveWords({Future<({StreamingAsrModel model, NativeTrial? trial})?>? pending}) async {
+    if (_startingLive || _live != null || !mounted || _call.phase == CallPhase.ended) return;
+    _startingLive = true;
+    LiveWords? live;
     try {
-      final chosen = await found;
-      if (chosen == null || !mounted || _call.phase == CallPhase.ended) return;
-      final live = _live = LiveWords(
+      final chosen = await (pending ?? liveWordsModel(ref));
+      if (chosen == null || !mounted || _call.phase == CallPhase.ended || _live != null) return;
+      final pcm = ref.read(streamingPcmCaptureProvider);
+      final asr = ref.read(streamingAsrProvider);
+      final created = LiveWords(
         pcm,
         asr,
         chosen.model,
@@ -278,13 +297,35 @@ class _VoiceCallPageState extends ConsumerState<VoiceCallPage> with WidgetsBindi
         _call.live,
         trial: chosen.trial,
         // Captions that stop mid-call leave the call itself going.
-        onFailure: (_) => _live = null,
+        onFailure: (_) {
+          if (identical(_live, live)) _live = null;
+        },
       );
-      await live.start();
+      live = created;
+      _live = created;
+      await created.start();
+      if (!mounted || _call.phase == CallPhase.ended) {
+        if (identical(_live, created)) _live = null;
+        unawaited(created.stop());
+      }
     } on Object {
       // Without live captions the call goes on as before.
-      _live = null;
+      if (live == null || identical(_live, live)) _live = null;
+    } finally {
+      _startingLive = false;
     }
+  }
+
+  Future<void> _start() async {
+    if (widget.conversation case final CompanionCallConversation room) {
+      if (room.sessionId case final id?) {
+        ref.read(callChatProvider.notifier).set((host: ref.read(activeHostProvider), sessionId: id));
+      }
+    }
+    final found = liveWordsModel(ref);
+    _callConnect = ref.read(usageStatsProvider.notifier).beginOperation(UsageOperation.callConnect);
+    await _call.start();
+    await _startLiveWords(pending: found);
   }
 
   void _changed() {
@@ -311,6 +352,7 @@ class _VoiceCallPageState extends ConsumerState<VoiceCallPage> with WidgetsBindi
       final live = _live;
       _live = null;
       unawaited(live?.stop());
+      _clearCallChatIfMine();
     }
     if (phase != _shown) {
       _arrived(phase);
@@ -392,6 +434,9 @@ class _VoiceCallPageState extends ConsumerState<VoiceCallPage> with WidgetsBindi
       _call.backgrounded();
     } else if (state == AppLifecycleState.resumed) {
       _call.resumed();
+      if (_live == null && _call.phase != CallPhase.ended) {
+        unawaited(_startLiveWords());
+      }
     }
   }
 
