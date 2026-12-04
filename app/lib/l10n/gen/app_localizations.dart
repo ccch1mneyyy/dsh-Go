@@ -14352,6 +14352,12 @@ abstract class L10n {
   /// **'这一轮没说完，去小屋看看到哪了'**
   String get companionFloatFailed;
 
+  /// No description provided for @companionScreenVisionFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'最近几次看图都没成功，先只看文字'**
+  String get companionScreenVisionFailed;
+
   /// No description provided for @automaticDiagnosticsRecover.
   ///
   /// In zh, this message translates to:

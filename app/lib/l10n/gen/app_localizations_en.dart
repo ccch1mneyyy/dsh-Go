@@ -8176,6 +8176,9 @@ class L10nEn extends L10n {
   String get companionFloatFailed => 'This turn didn’t finish. Open her room to see where it stopped.';
 
   @override
+  String get companionScreenVisionFailed => 'Pictures failed a few times; using text for now';
+
+  @override
   String get automaticDiagnosticsRecover => 'Recover local records';
 
   @override
