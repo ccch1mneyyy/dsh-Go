@@ -1743,7 +1743,9 @@ class CompanionMemoryStore {
   bool _containsCardText(String text, MemoryRow card, {bool pendingPunctuation = false}) {
     final original = normalizeMemoryText(card['text'] as String);
     if (_anchorWord(original) &&
-        _containsAnchor(normalizeMemoryText(text), original, terminalPunctuation: true)) return true;
+        _containsAnchor(normalizeMemoryText(text), original, terminalPunctuation: true)) {
+      return true;
+    }
     final clause = normalizeMemoryText(original.replaceFirst(RegExp(r'[。.!！?？]+$'), ''));
     if (clause == original || clause.isEmpty) return false;
     bool matches(RegExp boundary) =>
@@ -1822,12 +1824,13 @@ class CompanionMemoryStore {
     for (final fact in excluded) {
       if (!_containsCardText(text, fact)) continue;
       // A later independent original may explicitly supply the fact again.
-      if (!current.any((source) {
+      final restated = current.any((source) {
         if ((source['event_seq'] as int) <= (fact['after_seq'] as int)) return false;
         final view = _memorySourceView(source);
         final quotes = view['quote_parts'] as List<String>? ?? [view['text'] as String];
         return quotes.any((quote) => _containsCardText(quote, fact));
-      })) return true;
+      });
+      if (!restated) return true;
     }
     return false;
   }

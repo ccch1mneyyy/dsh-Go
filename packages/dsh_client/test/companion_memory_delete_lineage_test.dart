@@ -810,7 +810,7 @@ void main() {
 
   for (final punctuation in ['。', '!', '！', '?', '？']) {
     test('new pending sentence boundary "$punctuation" does not enlarge raw deletion through a single-source card', () {
-      final independent = remember('independent', '我咖啡只喝无糖${punctuation}晚饭六点吃。', words: ['晚饭']);
+      final independent = remember('independent', '我咖啡只喝无糖$punctuation晚饭六点吃。', words: ['晚饭']);
       final root = remember('root', '我咖啡只喝无糖。');
       expect(store.cards(), hasLength(2));
       expect(origins(independent['id'] as String), ['independent']);

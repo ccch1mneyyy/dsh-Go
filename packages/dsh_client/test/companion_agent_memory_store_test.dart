@@ -263,7 +263,7 @@ void main() {
       final target = seed('$body。');
       expect(target['text'], '$body。');
       final repeated = say('title-copy', body);
-      final longer = say('longer-title', body + '的续集明年发布。');
+      final longer = say('longer-title', '$body的续集明年发布。');
       expect(database.select(
         'SELECT 1 FROM memory_card_cleanup_sources WHERE message_id=?', [repeated['id']],
       ), isEmpty);
