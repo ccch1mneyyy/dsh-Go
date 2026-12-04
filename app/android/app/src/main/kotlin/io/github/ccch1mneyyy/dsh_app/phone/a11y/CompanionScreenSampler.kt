@@ -32,9 +32,10 @@ internal class CompanionScreenSampler(private val service: PhoneA11yService, ove
         try {
             if (!live() || !permitted(cap, control, excluded)) { changes.clear(); return skipped("protected") }
             val pkg = cap.packageName!!
+            val appLabel = control.label(pkg)?.let(ScreenMask::mask)
             val title = cap.windows.mapNotNull { it.title }.joinToString(" · ")
             val id = "companion-screen"
-            val formatted = ScreenFormat.formatCompanion(ScreenInput(id, null, pkg, cap.screen.width,
+            val formatted = ScreenFormat.formatCompanion(ScreenInput(id, appLabel, pkg, cap.screen.width,
                 cap.screen.height, cap.keyboardShown, cap.windows))
             val textChanged = previousPackage != pkg || previousText != formatted.text
             var due = false
@@ -103,7 +104,7 @@ internal class CompanionScreenSampler(private val service: PhoneA11yService, ove
                 mapOf("mime_type" to "image/jpeg", "width" to geometry.width, "height" to geometry.height,
                     "bytes" to imageBytes) else null
             return mapOf("status" to "observed", "observed_at_ms" to System.currentTimeMillis(),
-                "package_name" to pkg, "window_title" to ScreenMask.mask(title),
+                "package_name" to pkg, "app_label" to appLabel, "window_title" to ScreenMask.mask(title),
                 "capture_method" to method, "text" to text, "element_texts" to elementTexts,
                 "busy" to busy(cap)) + if (image) mapOf("image" to picture,
                     "image_status" to if (picture != null) "available" else if (!imageQualified)
