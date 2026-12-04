@@ -1,6 +1,14 @@
 {
   "chatBackgroundTaskNotice": "后台任务通知",
   "chatBackgroundTaskMessage": "后台任务消息",
+  "chatHeaderJobs": "{count} 个后台任务",
+  "@chatHeaderJobs": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "chatDeclineQuestion": "不回答",
   "chatChats": "对话列表",
   "chatViewChatDetails": "查看对话详情",
@@ -70,7 +78,7 @@
       }
     }
   },
-  "chatAttachmentPermission": "没有权限，可在系统设置中开启",
+  "chatAttachmentPermission": "缺少权限，去系统设置里开启",
   "chatOpenAttachmentFailed": "没能打开附件",
   "chatReadFailed": "读取失败",
   "chatReadImageFailed": "没能读取图片",
@@ -123,7 +131,7 @@
   "chatResumeGoal": "恢复",
   "chatResumeGoalHint": "继续自动推进",
   "chatClearGoal": "清除目标",
-  "chatGoalHint": "要完成什么",
+  "chatGoalHint": "想完成什么目标？",
   "chatClearGoalTitle": "清除目标？",
   "chatTodoCurrent": "正在：{content}",
   "@chatTodoCurrent": {
@@ -560,7 +568,7 @@
       }
     }
   },
-  "chatProviderKeyMissing": "这个模型渠道还没有密钥",
+  "chatProviderKeyMissing": "该渠道还没填 API Key",
   "chatDeepSeekKeyMissing": "还没有 DeepSeek API Key",
   "chatOutputLimitReached": "已达单次输出上限",
   "chatTurnBlocked": "本轮已被拦截",
@@ -595,7 +603,7 @@
   "chatViewOriginal": "查看原文",
   "chatViewTranslation": "查看译文",
   "chatTranslating": "正在翻译",
-  "chatToolFailures": "{label},{count} 个失败",
+  "chatToolFailures": "{label}，{count} 个失败",
   "@chatToolFailures": {
     "placeholders": {
       "label": {
