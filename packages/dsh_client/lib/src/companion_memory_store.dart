@@ -440,6 +440,11 @@ class CompanionMemoryStore {
         // request receipts and committed cards survive the next extraction.
         _retireAgentMaintenanceOnOpen();
         _db.execute('UPDATE memory_agent_turns SET closed=1 WHERE closed=0');
+        // Screen replay compares a character's recent speech by wall time.
+        _db.execute('''CREATE INDEX IF NOT EXISTS memory_messages_recent_screen
+          ON memory_messages(character_id,session_id,said_at_utc)
+          WHERE scope='real' AND substr(id,1,7)='screen:'
+        ''');
         // A response captured by the previous process cannot own a new batch.
         // Its sent/uncertain request receipt keeps the existing budget hold.
         _db.execute('DELETE FROM memory_merge_batches');
@@ -1159,7 +1164,11 @@ class CompanionMemoryStore {
       where.add('m.session_id=?');
       values.add(sessionId);
     }
-    if (idPrefix != null) {
+    final recentScreen =
+        sessionId != null && idPrefix == 'screen:' && sinceUtcMs != null && limit == null && screenLimit == null;
+    if (recentScreen) {
+      where.add("substr(m.id,1,7)='screen:'");
+    } else if (idPrefix != null) {
       where.add('substr(m.id,1,?)=?');
       values.addAll([idPrefix.runes.length, idPrefix]);
     }
@@ -1180,12 +1189,14 @@ class CompanionMemoryStore {
       where.add("m.scope='real' AND m.first_seq>?");
       values.add(archive['history_after_seq']);
     }
+    // The chronological index would scan old chat just to avoid sorting this short time window.
+    final messages = recentScreen ? 'memory_messages m INDEXED BY memory_messages_recent_screen' : 'memory_messages m';
     List<MemoryRow> read(int? count, {String? kind}) {
       final selected = [...where, ?kind];
       final rows = _db.select(
         '''
       SELECT m.*, e.state AS extraction_state, e.reason AS extraction_reason, e.format_failures
-      FROM memory_messages m JOIN memory_events e ON e.seq=m.event_seq
+      FROM $messages JOIN memory_events e ON e.seq=m.event_seq
       ${selected.isEmpty ? '' : 'WHERE ${selected.join(' AND ')}'}
       ORDER BY m.first_seq ${count == null ? 'ASC' : 'DESC LIMIT ?'}
     ''',

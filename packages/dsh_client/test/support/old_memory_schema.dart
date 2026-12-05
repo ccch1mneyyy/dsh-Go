@@ -137,6 +137,7 @@ CREATE TABLE memory_agent_calls (
       database.execute('ALTER TABLE memory_cards DROP COLUMN $column');
     }
     database.execute('ALTER TABLE memory_topics DROP COLUMN character_id');
+    database.execute('DROP INDEX IF EXISTS memory_messages_recent_screen');
     database.execute('ALTER TABLE memory_messages DROP COLUMN character_id');
     database.execute('DROP TABLE memory_characters');
   }

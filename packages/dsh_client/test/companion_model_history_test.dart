@@ -144,6 +144,56 @@ void main() {
     expect(ids(store.modelMessages(sessionId: session, characterId: null, limit: 24, screenLimit: 8)), ['legacy-user']);
   });
 
+  test('the recent screen window skips old speech and other characters before reading', () {
+    const after = 1796140800000;
+    final other = store.ensureCompanionCharacter(sourceKey: 'other')['id']! as String;
+    void add(String id, int at, String owner, {String role = 'assistant'}) {
+      store.submitMessage(
+        id: id,
+        sessionId: session,
+        characterId: owner,
+        role: role,
+        text: id,
+        saidAtUtc: at,
+        offsetMinutes: 0,
+      );
+    }
+
+    add('screen::newer', after + 1000, character);
+    add('screen::boundary', after, character);
+    // The generic prefix reader also serves matching user rows.
+    add('screen::user', after, character, role: 'user');
+    int pages() =>
+        database.status(StatusParameter.cacheHit).current + database.status(StatusParameter.cacheMiss).current;
+    int measure() {
+      final before = pages();
+      final rows = store.modelMessages(
+        sessionId: session,
+        characterId: character,
+        idPrefix: 'screen:',
+        sinceUtcMs: after,
+      );
+      final reads = pages() - before;
+      expect(ids(rows), ['screen::newer', 'screen::boundary', 'screen::user']);
+      return reads;
+    }
+
+    var count = 0;
+    void grow(int n) {
+      while (count < n) {
+        final i = count++;
+        add('screen::stale-$i', after - 1, character);
+        add('screen::other-$i', after + 1, other);
+        add('chat-$i', after + 1, character);
+      }
+    }
+
+    grow(32);
+    final short = measure();
+    grow(512);
+    expect(measure(), lessThanOrEqualTo(short * 2));
+  });
+
   test('model history applies the explicit forgetting cutoff to both allowances', () {
     final old = say('old-user', role: 'user');
     say('screen:old');
