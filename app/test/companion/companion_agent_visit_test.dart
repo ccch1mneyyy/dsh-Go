@@ -2953,6 +2953,65 @@ void main() {
     });
   }
 
+  for (final (description, raw, expected) in <(String, String, String?)>[
+    ('joined emoji crosses the limit', '${'景' * 18}👩‍🚒', '景' * 18),
+    ('accent crosses the limit', '${'景' * 19}e\u0301', '景' * 19),
+    ('joined emoji ends at the limit', '${'景' * 17}👩‍🚒尾', '${'景' * 17}👩‍🚒'),
+    ('two separate non-BMP characters fit', '${'景' * 18}🐳🌛🌞', '${'景' * 18}🐳🌛'),
+    ('the first grapheme exceeds the limit', 'e${'\u0301' * 20}尾', null),
+  ]) {
+    test('reopened screen detail keeps complete graphemes when $description', () async {
+      const said = '这里的景色很特别。';
+      final archive = await Directory.systemTemp.createTemp('screen-detail-grapheme-');
+      addTearDown(() => archive.delete(recursive: true));
+      final path = '${archive.path}/memory.sqlite';
+      final visit = await _Visit.open([
+        _message(words: jsonEncode({'scene': 'video', 'mood': 'calm', 'salience': .4, 'busy': false,
+          'quip': said, 'saw': raw, 'emotion': 'neutral'})),
+      ], memoryPath: path, clock: () => CompanionInitiativeClock(
+          wallMs: DateTime.now().millisecondsSinceEpoch, monoMs: 0, offsetMinutes: 480));
+      final ambient = _AmbientUi();
+      final resident = _screenStoryResident(visit, ambient);
+      await resident.openMemory();
+      visit.memory.changed();
+      await pumpEventQueue();
+      final native = _ScreenSamplePort(appLabel: '星河视频')..install();
+      final observer = CompanionScreenObserver(agent: visit.agent);
+      try {
+        observer.start();
+        await native.noted.future.timeout(const Duration(seconds: 5));
+        native.releaseNote.complete();
+        await _until(() => visit.memory.store.messages().any((row) => (row['id']! as String).startsWith('screen:')));
+        expect(ambient.presented.map((line) => line.text), [said]);
+      } finally {
+        observer.stop();
+        native.close();
+        resident.close();
+        await visit.close();
+      }
+
+      final reopened = await _Visit.open([_message(words: '记得。')], memoryPath: path,
+        clock: () => CompanionInitiativeClock(wallMs: DateTime.now().millisecondsSinceEpoch, monoMs: 0, offsetMinutes: 480));
+      final restoredResident = _screenStoryResident(reopened, _AmbientUi());
+      try {
+        await restoredResident.openMemory();
+        reopened.memory.changed();
+        await pumpEventQueue();
+        final row = reopened.memory.store.messages().single;
+        reopened.clockAt = DateTime.now().millisecondsSinceEpoch;
+        await reopened.attachment.submit('刚才你说的是哪一段？');
+        expect(reopened.attachment.error, isNull);
+        final selected = (_context(reopened.requests.single)['screenLines']! as List).single as Map;
+        expect([row['text'], selected['text']], [said, said]);
+        expect([row['screen_saw'], selected['saw']], [expected, expected]);
+        expect(selected.containsKey('saw'), expected != null);
+      } finally {
+        restoredResident.close();
+        await reopened.close();
+      }
+    });
+  }
+
   test('a displayed quip keeps detail in selected request context after reopening without decorating original words', () async {
     const said = '第八集的灯塔又亮了。';
     final rawSaw = '第八集<灯塔>${List.filled(16, '🐳').join()}';
