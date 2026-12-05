@@ -48,7 +48,7 @@
 #   DL_BASE_URL                default: wrangler.jsonc's; its public URL. Either empty: dl is off
 #   GH_TOKEN_FILE              optional; otherwise gh's own login
 #   CHANGELOG                  default ../../docs/changelog.md
-#   BETA_ORIGIN                default https://go.dshtui.com
+#   BETA_ORIGIN                default https://go.chimneys.ai
 #   R2_LOCAL_PERSIST           local testing: write R2 into this `wrangler dev --persist-to` dir
 #   DL_LOCAL_ROOT              local testing: the dl bucket is this directory (served at DL_BASE_URL)
 #   GITHUB_DOWNLOAD_BASE       local testing: where the release's public files are
@@ -105,7 +105,7 @@ source scripts/cloudflare.sh
 # The Worker's own settings, so the script and the page agree on the routes.
 wrangler_var() { wrangler_json | jq -r --arg k "$1" '.vars[$k] // ""'; }
 
-ORIGIN=${BETA_ORIGIN:-https://go.dshtui.com}
+ORIGIN=${BETA_ORIGIN:-https://go.chimneys.ai}
 BUCKET=dshgo-share
 REPO=ccch1mneyyy/dsh-go
 GITHUB_DOWNLOAD_BASE=${GITHUB_DOWNLOAD_BASE:-https://github.com/$REPO/releases/download}
