@@ -560,6 +560,9 @@ class CompanionMemoryWorker {
         },
       );
       if (!current()) return CompanionMemoryWork.stale;
+      if (message?.stopReason == 'end_turn' && adapter.storageFull && !store.extractionAlreadyChangedMemory(turnId)) {
+        return CompanionMemoryWork.waiting;
+      }
       complete = message?.stopReason == 'end_turn';
       return complete ? CompanionMemoryWork.committed : CompanionMemoryWork.invalid;
     } on _MemoryRequestBudget {

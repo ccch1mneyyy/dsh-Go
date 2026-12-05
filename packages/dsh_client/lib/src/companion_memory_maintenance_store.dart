@@ -701,6 +701,23 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     return id;
   });
 
+  /// A failed local write may be retried only when replaying its pending
+  /// sources cannot repeat an earlier committed change, even after reopening.
+  bool extractionAlreadyChangedMemory(String turnId) => _db.select('''
+    SELECT 1 FROM memory_agent_turns current
+    JOIN memory_agent_maintenance_claims active ON active.id=current.claim_id
+    JOIN json_each(active.event_sequences) event
+    JOIN memory_messages source ON source.id=event.key AND source.character_id IS current.character_id
+    JOIN memory_agent_turns prior ON prior.origin_kind='extract' AND prior.archive_id=current.archive_id
+      AND prior.character_id IS current.character_id
+    JOIN memory_agent_maintenance_claims previous ON previous.id=prior.claim_id
+    JOIN json_each(previous.event_sequences) old ON old.key=event.key AND old.value=event.value
+    JOIN memory_agent_calls call ON call.turn_id=prior.id
+    WHERE current.id=? AND call.state='applied'
+      AND (call.before_control_revision!=call.after_control_revision OR call.changed_cards!='[]')
+    LIMIT 1
+  ''', [turnId]).isNotEmpty;
+
   void finishAgentMaintenance({required String turnId, required bool complete}) => _transaction(() {
     final turn = _agentTurn(turnId);
     if (turn['origin_kind'] == 'chat') throw _conflict;
