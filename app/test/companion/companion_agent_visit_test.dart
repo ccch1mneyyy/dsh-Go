@@ -2723,6 +2723,40 @@ void main() {
     expect(visit.requests, isEmpty);
   });
 
+  for (final (lock, held) in [('IMMEDIATE', false), ('EXCLUSIVE', false), ('IMMEDIATE', true)]) {
+    test('a shown quip survives a $lock lock (held through return: $held)', () async {
+      final directory = await Directory.systemTemp.createTemp('shown-screen-lock-');
+      addTearDown(() => directory.delete(recursive: true));
+      final path = '${directory.path}/memory.sqlite';
+      final visit = await _Visit.open([], memoryPath: path);
+      final ambient = _AmbientUi();
+      final resident = _screenStoryResident(visit, ambient);
+      await resident.openMemory();
+      final writer = sqlite3.open(path);
+      addTearDown(writer.close);
+      visit.database.execute('PRAGMA busy_timeout=0');
+      const line = '河边栈桥的灯刚刚同时亮了。';
+      final shown = await visit.agent.presentScreenQuip(
+        text: line, emotion: 'calm', observedAtMs: _now,
+        source: const ModelSelection(provider: 'screen-provider', model: 'screen-model'),
+        onShown: (_) {
+          writer.execute('BEGIN $lock');
+          if (!held) scheduleMicrotask(() => writer.execute('COMMIT'));
+        },
+      );
+      expect(shown, isTrue);
+      expect(ambient.presented.map((entry) => entry.text), [line]);
+      expect(visit.requests, isEmpty);
+      if (held) writer.execute('COMMIT');
+      expect(visit.agent.screenLineRepeats(line), isTrue);
+      resident.close();
+      await visit.close();
+      final reopened = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _now);
+      addTearDown(reopened.close);
+      expect(reopened.messages().map((row) => row['text']), [line]);
+    });
+  }
+
   test('an invalid optional observation still keeps the line that was shown', () async {
     final visit = await _Visit.open(const []);
     final ambient = _AmbientUi();
