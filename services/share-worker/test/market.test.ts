@@ -148,7 +148,8 @@ describe('market routes', () => {
     expect(html).toContain('&lt;script&gt;');
     expect(html).not.toContain('<script>');
     expect(html).toContain('执行命令');
-    expect(html).toContain('dshgo://go.chimneys.ai/p/%40scope%2Fplugin');
+    // Preserves deep-link compatibility with shipped v1.6.1 clients while v1.6.2+ accepts both hosts.
+    expect(html).toContain('dshgo://go.dshtui.com/p/%40scope%2Fplugin');
     expect(html).toContain('href="/download"');
     expect(r.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
     const en = await worker.fetch(request('/p/@scope/plugin', 'GET', { 'Accept-Language': 'en-US' }), c.env, c.ctx);

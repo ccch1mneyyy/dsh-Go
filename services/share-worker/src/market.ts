@@ -327,7 +327,9 @@ export async function market(request: Request, env: Env, ctx: Ctx): Promise<Resp
     zh = lang === 'zh',
     title = p.title[lang] || p.title.en,
     summary = p.summary[lang] || p.summary.en;
-  const deep = 'dshgo://go.chimneys.ai/p/' + encodeURIComponent(name!);
+  // Custom-scheme link never resolves DNS; keep legacy host so shipped v1.6.1 clients
+  // (which only match go.dshtui.com) and v1.6.2+ clients (which accept both) all open it.
+  const deep = 'dshgo://go.dshtui.com/p/' + encodeURIComponent(name!);
   const labels: Record<string, string> = zh
     ? {
         'install-scripts': '安装脚本',

@@ -33,6 +33,7 @@ from release_assets import (
     published_apk,
     release_build,
     remember_run_apk,
+    unique_delta_labels,
 )
 
 # Stands in for gh: `release list` prints $FAKE_RELEASES, `release download`
@@ -206,6 +207,35 @@ class ReleaseBuildTest(unittest.TestCase):
                 patch = patch_from(old, "1.6.2-run.1+12052100", new, "1.6.2-run.2", out, prefix="dsh-run")
             self.assertIsNotNone(patch)
             self.assertEqual(patch["name"], "dsh-run-1.6.2-run.2-from-1.6.2-run.1-arm64.dshdelta")
+
+    def test_same_version_name_delta_bases_get_distinct_filenames(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            out = root / "out"
+            out.mkdir()
+            old_a = apk(root / "a.apk", 1, libapp_seed=1)
+            old_b = apk(root / "b.apk", 2, libapp_seed=1)
+            new = apk(root / "new.apk", 3, libapp_seed=1)
+            bases = [
+                (old_a, "1.6.2-run.1", 12052101, sha(old_a)),
+                (old_b, "1.6.2-run.1", 12052102, sha(old_b)),
+            ]
+            labeled = unique_delta_labels(bases)
+            patches = []
+            with contextlib.redirect_stdout(io.StringIO()):
+                for old, old_name, old_code, _, label in labeled:
+                    p = patch_from(old, f"{old_name}+{old_code}", new, "1.6.2-run.2", out, prefix="dsh-run", from_label=label)
+                    self.assertIsNotNone(p)
+                    patches.append(p)
+            names = [p["name"] for p in patches]
+            self.assertEqual(names, [
+                "dsh-run-1.6.2-run.2-from-1.6.2-run.1-12052101-arm64.dshdelta",
+                "dsh-run-1.6.2-run.2-from-1.6.2-run.1-12052102-arm64.dshdelta",
+            ])
+            for p in patches:
+                disk = out / p["name"]
+                self.assertTrue(disk.is_file())
+                self.assertEqual(sha(disk), p["sha256"])
 
 
 class DeltaTest(unittest.TestCase):

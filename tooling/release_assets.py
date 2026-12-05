@@ -22,6 +22,7 @@ it the app derives GitHub download URLs from the tag and asset names.
 """
 
 import argparse
+from collections import Counter
 import datetime
 import hashlib
 import json
@@ -207,6 +208,7 @@ def patch_from(
     out: pathlib.Path,
     *,
     prefix: str = "dsh-go",
+    from_label: str | None = None,
 ) -> dict | None:
     """The patch from [old] (version X.Y.Z+N) to the arm64 APK [new] of
     version [name], written to [out]; None, and nothing written, unless it's
@@ -216,7 +218,8 @@ def patch_from(
         new_base = base_layer_sha256(new)
         if new_base is not None and old_base != new_base:
             print(f"WARNING: base layer SHA-256 changed from {old_version}: {old_base} -> {new_base}; delta savings may be reduced")
-    patch = out / f"{prefix}-{name}-from-{old_version.partition('+')[0]}-arm64.dshdelta"
+    label = from_label or old_version.partition("+")[0]
+    patch = out / f"{prefix}-{name}-from-{label}-arm64.dshdelta"
     apk_delta.make(old, new, patch)
     size = patch.stat().st_size
     share = size / new.stat().st_size
@@ -225,6 +228,22 @@ def patch_from(
         patch.unlink()
         return None
     return {"from": sha256(old), "fromVersion": old_version, "name": patch.name, "size": size, "sha256": sha256(patch)}
+
+
+def unique_delta_labels(bases: list[tuple[pathlib.Path, str, int, str]]) -> list[tuple[pathlib.Path, str, int, str, str]]:
+    """Disambiguate delta filenames when multiple bases share one versionName."""
+    name_counts = Counter(old_name for _, old_name, _, _ in bases)
+    code_counts = Counter((old_name, old_code) for _, old_name, old_code, _ in bases)
+    out = []
+    for old, old_name, old_code, old_sha in bases:
+        if name_counts[old_name] == 1:
+            label = old_name
+        elif code_counts[(old_name, old_code)] == 1:
+            label = f"{old_name}-{old_code}"
+        else:
+            label = f"{old_name}-{old_code}-{old_sha[:8]}"
+        out.append((old, old_name, old_code, old_sha, label))
+    return out
 
 
 def cached_run_apks(cache: pathlib.Path, current_sha: str, count: int) -> list[pathlib.Path]:
@@ -365,6 +384,7 @@ def main() -> None:
                 delta_bases = [published_apk(old_tag, CACHE) for old_tag in previous_releases(tag, args.delta_from)]
 
             seen_from = {assets["arm64"]["sha256"]}
+            resolved_bases: list[tuple[pathlib.Path, str, int, str]] = []
             for old in delta_bases:
                 old_pkg, old_name, old_code = apk_badging(aapt2, old)
                 check_package(channel, "arm64", old_pkg)
@@ -372,7 +392,11 @@ def main() -> None:
                 if old_sha in seen_from:
                     continue
                 seen_from.add(old_sha)
-                patch = patch_from(old, f"{old_name}+{old_code}", new_arm64, name, args.out, prefix=prefix)
+                resolved_bases.append((old, old_name, old_code, old_sha))
+            for old, old_name, old_code, _, label in unique_delta_labels(resolved_bases):
+                patch = patch_from(
+                    old, f"{old_name}+{old_code}", new_arm64, name, args.out, prefix=prefix, from_label=label,
+                )
                 if patch:
                     patches.append(patch)
         except (ReleaseError, apk_delta.DeltaError) as e:
