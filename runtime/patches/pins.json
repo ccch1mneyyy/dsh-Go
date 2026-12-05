@@ -191,7 +191,7 @@
     "companion-screen-empty-piai.diff": {
       "0.2.2-rc.1": {
         "node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js": {
-          "after": "cd7c04f21be012e49bcb4de2e1c4e169f2f39c94128e7f9c7eefe76dc739d79f",
+          "after": "cae715b6c32d7eb07b1ff9b3a0159330534169911a1c7e7494794b2b5ec30b82",
           "before": "b7e849023dcc8a6c278e5de11fcc18cdfc570d4d1f0585eb3aa4c25c27772fd9"
         },
         "node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.js": {
@@ -611,8 +611,8 @@
     "ohos-attachment-diagnostic.diff": {
       "0.2.2-rc.1": {
         "node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js": {
-          "after": "cc070e73e49546a52561e442d96b8d195ccb3aa6c93cb22a396c2b4f40543290",
-          "before": "cd7c04f21be012e49bcb4de2e1c4e169f2f39c94128e7f9c7eefe76dc739d79f"
+          "after": "f39a7682fd602b951c8dce67745ca267df17f7e842da1d437743bf22972e8a5a",
+          "before": "cae715b6c32d7eb07b1ff9b3a0159330534169911a1c7e7494794b2b5ec30b82"
         }
       }
     },
@@ -759,8 +759,8 @@
     "ohos-piai-text-preabort.diff": {
       "0.2.2-rc.1": {
         "node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js": {
-          "after": "936f91a5a1281531030d0e35d961c480326c0b85adaee8eb6e0a3eaf48f9a126",
-          "before": "cc070e73e49546a52561e442d96b8d195ccb3aa6c93cb22a396c2b4f40543290"
+          "after": "9e723d3b379f9c870633e00d76bebe0e72370f79915483848f6328357c62f9b0",
+          "before": "f39a7682fd602b951c8dce67745ca267df17f7e842da1d437743bf22972e8a5a"
         }
       }
     },

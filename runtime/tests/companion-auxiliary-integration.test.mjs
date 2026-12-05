@@ -416,3 +416,77 @@ integration('full engine marks only a completed, content-free Anthropic Messages
   }
   assert.deepEqual(marked, ['empty', 'nonzero usage', 'no final usage']);
 });
+
+integration('a single empty Gemini candidate paces the next screen observation', async t => {
+  const provider = 'google', model = 'gemini-2.5-flash';
+  const packet = (candidates, extra = {}) => ({ candidates, ...extra });
+  const candidate = (parts, finishReason = 'STOP') => ({ index: 0, content: { role: 'model', parts }, finishReason });
+  const empty = packet([candidate([])]);
+  const usage = { promptTokenCount: 9, candidatesTokenCount: 3, totalTokenCount: 12 };
+  let chunks;
+  const posts = [];
+  const upstream = createServer(async (req, res) => {
+    const bytes = [];
+    for await (const part of req) bytes.push(part);
+    posts.push({ path: new URL(req.url, 'http://localhost').pathname, body: JSON.parse(Buffer.concat(bytes)) });
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    for (const chunk of chunks) res.write('data: ' + JSON.stringify(chunk) + '\n\n');
+    res.end();
+  });
+  upstream.listen(0, '127.0.0.1'); await once(upstream, 'listening');
+  t.after(async () => { upstream.closeAllConnections(); await new Promise(done => upstream.close(done)); });
+  const origin = `http://127.0.0.1:${upstream.address().port}`;
+  const network = globalThis.fetch;
+  const f = await fixture(t, { async configureLlm({ ctx, engine }) {
+    const plugin = await engine.load('dsh-llm-pi-ai');
+    ctx.provide('credentials', { resolve: async () => ({ value: 'local-test-credential' }) });
+    plugin.apply(ctx, plugin.Config({ providers: { [provider]: { baseURL: origin + '/v1', apiKeyEnv: 'FIXTURE_GEMINI',
+      models: [{ id: model, input: ['text'], contextWindow: 8192, maxTokens: 256 }] } } }));
+  } });
+  const fixtureFetch = globalThis.fetch;
+  globalThis.fetch = (input, init) => {
+    const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url);
+    return (url.origin === origin ? network : fixtureFetch)(input, init);
+  };
+  f.agent.model.select({ provider, model });
+  const { input, ...base } = f.body;
+  const request = { ...base, provider, model, kind: 'agent', messages: [{ role: 'user', content: input }], tools: [] };
+  const marked = [];
+  for (const [name, stream, terminal, code] of [
+    ['empty', [empty], 'provider_error', 'EMPTY_RESPONSE'],
+    ['reported usage', [packet([candidate([])], { usageMetadata: usage })], 'provider_error', 'EMPTY_RESPONSE'],
+    ['open then stop', [packet([candidate([], null)]), empty], 'provider_error', 'EMPTY_RESPONSE'],
+    ['final usage only', [empty, packet([], { usageMetadata: usage })], 'provider_error', 'EMPTY_RESPONSE'],
+    ['switched response', [packet([candidate([], null)], { responseId: 'original' }),
+      packet([candidate([])], { responseId: 'different' })], 'provider_error', 'EMPTY_RESPONSE'],
+    ['blocked prompt', [packet([candidate([])], { promptFeedback: { blockReason: 'SAFETY' } })], 'provider_error', 'EMPTY_RESPONSE'],
+    ['candidate blocked', [packet([{ ...candidate([]), safetyRatings: [{ category: 'HARM_CATEGORY_HARASSMENT', blocked: true }] }])], 'provider_error', 'EMPTY_RESPONSE'],
+    ['chosen token', [packet([{ ...candidate([]), logprobsResult: { chosenCandidates: [
+      { token: 'Book', tokenId: 100, logProbability: -0.1 }] } }])], 'provider_error', 'EMPTY_RESPONSE'],
+    ['zero decoding steps', [packet([{ ...candidate([]), logprobsResult: { chosenCandidates: [], topCandidates: [] } }])], 'provider_error', 'EMPTY_RESPONSE'],
+    ['prior media', [packet([candidate([{ inlineData: { mimeType: 'audio/wav', data: 'AA==' } }], null)]), empty], 'provider_error', 'EMPTY_RESPONSE'],
+    ['binary', [packet([candidate([{ inlineData: { mimeType: 'audio/wav', data: 'AA==' } }])])], 'provider_error', 'EMPTY_RESPONSE'],
+    ['second candidate', [packet([candidate([]), { ...candidate([{ text: 'The page turned.' }]), index: 1 }])], 'provider_error', 'EMPTY_RESPONSE'],
+    ['no content', [packet([{ index: 0, finishReason: 'STOP' }])], 'provider_error', 'EMPTY_RESPONSE'],
+    ['duplicate stop', [empty, empty], 'provider_error', 'EMPTY_RESPONSE'],
+    ['incomplete', [packet([candidate([], null)])], 'provider_error', 'TRANSPORT'],
+    ['safety', [packet([candidate([], 'SAFETY')])], 'provider_error', 'PI_AI_ERROR'],
+    ['output limit', [packet([candidate([], 'MAX_TOKENS')])], 'max_tokens', undefined],
+    ['empty text part', [packet([candidate([{ text: '' }])])], 'complete', undefined],
+    ['normal text', [packet([candidate([{ text: 'The page turned.' }])])], 'complete', undefined],
+  ]) {
+    chunks = stream;
+    const count = posts.length;
+    const result = await f.http('POST', { ...request, requestId: name.replaceAll(' ', '-') });
+    assert.equal(result.status, 200, name);
+    assert.equal(posts.length, count + 1, name);
+    assert.match(posts.at(-1).path, /\/models\/gemini-2\.5-flash:streamGenerateContent$/, name);
+    assert.ok(posts.at(-1).body.contents.length, name);
+    const finish = result.body.at(-1);
+    assert.equal(finish.type, 'finish', name);
+    assert.equal(finish.terminal, terminal, name);
+    assert.equal(finish.error?.code, code, name);
+    if (finish.emptyResponseCompleted === true) marked.push(name);
+  }
+  assert.deepEqual(marked, ['empty', 'reported usage', 'open then stop', 'final usage only', 'zero decoding steps']);
+});

@@ -1,6 +1,6 @@
 --- a/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
-@@ -1488,6 +1488,72 @@
+@@ -1488,6 +1488,99 @@
  		}
  	}
  }
@@ -41,6 +41,33 @@
 +				return;
 +		}
 +	}
++	if (api === "google-generative-ai") {
++		// STOP describes a candidate, including candidates carrying media. Check
++		// the parts from every chunk before treating the entire reply as empty.
++		const id = event?.responseId;
++		if (!event || event.promptFeedback != null || id != null && (typeof id !== "string" || id.trim() === "" ||
++			evidence.id !== undefined && evidence.id !== id)) {
++			evidence.clean = false;
++			return;
++		}
++		if (id != null) evidence.id = id;
++		const candidates = event.candidates;
++		if ((candidates == null || Array.isArray(candidates) && candidates.length === 0) && event.usageMetadata != null) return;
++		const candidate = Array.isArray(candidates) && candidates.length === 1 ? candidates[0] : undefined;
++		const content = candidate?.content;
++		const probabilities = candidate?.logprobsResult;
++		evidence.clean = !evidence.stop && (candidate?.index == null || candidate.index === 0)
++			&& (content?.role == null || content.role === "model") && Array.isArray(content?.parts) && content.parts.length === 0
++			&& Object.keys(content).every(key => key === "role" || key === "parts")
++			&& (candidate.finishReason == null || candidate.finishReason === "STOP")
++			&& (candidate.safetyRatings == null || Array.isArray(candidate.safetyRatings) && candidate.safetyRatings.every(rating => rating?.blocked !== true))
++			&& candidate.groundingMetadata == null && candidate.citationMetadata == null
++			&& (probabilities == null || typeof probabilities === "object" && !Array.isArray(probabilities)
++				&& Object.entries(probabilities).every(([field, values]) => (field === "chosenCandidates" || field === "topCandidates")
++					&& Array.isArray(values) && values.length === 0));
++		if (evidence.clean && candidate.finishReason === "STOP") evidence.stop = "STOP";
++		return;
++	}
 +	if (api === "openai-responses") {
 +		// A completed snapshot carries all output, even when no text delta arrived.
 +		const response = event?.response;
@@ -73,7 +100,7 @@
  function mapUsage(usage, evidence) {
  	const { hasNormalizedInput, ...reported } = evidence;
  	if (hasNormalizedInput) {
-@@ -1598,7 +1664,7 @@
+@@ -1598,7 +1691,7 @@
  *   `MALFORMED_RESPONSE` when completed tool arguments are invalid. Length-limited
  *   output retains its terminal reason so the assembler can discard incomplete calls.
  */
@@ -82,7 +109,7 @@
  	const toolIds = /* @__PURE__ */ new Map();
  	let argumentsError;
  	for await (const event of events) switch (event.type) {
-@@ -1699,9 +1765,13 @@
+@@ -1699,9 +1792,13 @@
  				usage: mapUsage(event.message.usage, usageEvidence)
  			};
  			if (argumentsError !== void 0 && event.message.stopReason !== "length") throw new LlmError(argumentsError, "MALFORMED_RESPONSE");
@@ -97,11 +124,11 @@
  				replayState: toPiReplayState(event.message, requestedModel)
  			};
  			return;
-@@ -2172,8 +2242,23 @@
+@@ -2172,8 +2269,23 @@
  					} else if (message.role === "toolResult" && message.toolName === "") message.toolName = "unknown";
  				}
  				const usageEvidence = {};
-+				const empty = { clean: model.api === "openai-completions" || model.api === "openai-responses" || model.api === "anthropic-messages", stop: null };
++				const empty = { clean: model.api === "openai-completions" || model.api === "openai-responses" || model.api === "anthropic-messages" || model.api === "google-generative-ai", stop: null };
 +				const observe = event => {
 +					observedPiUsage(event, usageEvidence);
 +					observeEmptyStop(event, empty, model.api);
@@ -122,7 +149,7 @@
  					...auxiliary === void 0 ? {} : { fetch: (input, init) => companionScreenFetch(auxiliary, input, init) },
  					...profileOptions(profile, reasoning, apiKey),
  					...options.temperature === void 0 ? {} : { temperature: options.temperature },
-@@ -2181,7 +2266,7 @@
+@@ -2181,7 +2293,7 @@
  					...options.sessionId === void 0 ? {} : { sessionId: String(options.sessionId) },
  					signal: watchdog.signal,
  					headers: requestHeaders(profile.headers, options, model.baseUrl, this.config.prepareHeaders)
