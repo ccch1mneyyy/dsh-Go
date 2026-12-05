@@ -452,10 +452,17 @@ class CompanionMemoryStore {
           "UPDATE memory_requests SET state='released', terminal='not_sent' "
           "WHERE sent_at_ms IS NULL AND state='reserved'",
         );
-        _db.execute(
-          "UPDATE memory_requests SET state='interrupted', terminal='interrupted' "
-          "WHERE sent_at_ms IS NOT NULL AND terminal IS NULL",
-        );
+        for (final row in _db.select(
+          'SELECT id,provider,model,raw_usage FROM memory_requests '
+          'WHERE sent_at_ms IS NOT NULL AND terminal IS NULL',
+        )) {
+          final terminal = _completedRequestTerminal(row);
+          _db.execute('UPDATE memory_requests SET state=?,terminal=? WHERE id=?', [
+            terminal == null ? 'interrupted' : 'finished',
+            terminal ?? 'interrupted',
+            row['id'],
+          ]);
+        }
         _db.execute(
           "UPDATE memory_followups SET state='maybe_shown',reason='presentation_unknown',row_rev=row_rev+1 "
           "WHERE state='reserved' AND id IN (SELECT opportunity_id FROM memory_initiative_spends WHERE state='reserved')",
@@ -3405,6 +3412,29 @@ class CompanionMemoryStore {
       [raw, usage['usage_semantics'], input, read, write, output, cost == null ? null : cost / 100000000, id],
     );
   });
+
+  // Usage and the final state are committed separately. A completed stream can
+  // survive a process exit between those commits, even without token counts.
+  String? _completedRequestTerminal(Row row) {
+    final raw = row['raw_usage'];
+    if (raw is! String) return null;
+    try {
+      final usage = jsonDecode(raw);
+      if (usage is Map &&
+          usage['complete'] == true &&
+          usage['provider'] == row['provider'] &&
+          usage['model'] == row['model']) {
+        return switch (usage['terminal']) {
+          final String terminal && ('complete' || 'max_tokens' || 'refusal' ||
+              'tool_calls' || 'empty_response' || 'provider_error') => terminal,
+          _ => null,
+        };
+      }
+    } on FormatException {
+      // Older unreadable usage cannot establish how the stream ended.
+    }
+    return null;
+  }
 
   void finishRequest(String id, {required String terminal}) => _transaction(() {
     final row = _request(id);
