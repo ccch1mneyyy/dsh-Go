@@ -1337,8 +1337,8 @@ void main() {
       );
       final target = await opened.future.timeout(const Duration(seconds: 5));
       expect(
-        [for (final row in (target! as Map)['recent']! as List) (row as Map)['text']],
-        ['你在吗', answer, _line],
+        [for (final row in (target! as Map)['recent']! as List) ((row as Map)['role'], row['text'])],
+        [('user', '你在吗'), ('assistant', answer), ('assistant', _line)],
       );
     } finally {
       agent.removeListener(onFinished);
