@@ -770,7 +770,37 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     }
   }
 
-  void finishAgentMaintenance({required String turnId, required bool complete}) => _transaction(() {
+  // An unidentified proof can involve any pending source in this scope. A
+  // confirmed retry of that exact call no longer has an outstanding failure.
+  Set<String> _fullWriteSources(String turnId, List<({String tool, MemoryRow input})> failures, List<MemoryRow> sources) {
+    if (failures.isEmpty) return const {};
+    final scope = {for (final source in sources) source['id']! as String};
+    final failed = <String>{};
+    for (final call in failures) {
+      final digest = sha256.convert(utf8.encode(_canonicalJson(call.input))).toString();
+      if (_db.select("SELECT 1 FROM memory_agent_calls WHERE turn_id=? AND tool_name=? AND input_sha256=? "
+          "AND state='applied' LIMIT 1", [turnId, call.tool, digest]).isNotEmpty) continue;
+      if (!const ['remember', 'person', 'impression', 'revise', 'ask_later'].contains(call.tool)) return scope;
+      final changes = call.input['changes'];
+      final writes = changes is List && (call.tool == 'revise' || call.input['card'] != null) ? changes : [call.input];
+      if (writes.isEmpty) return scope;
+      for (final write in writes) {
+        if (write is! Map || write['forget'] == true) return scope;
+        final refs = write['references'];
+        if (refs != null && (refs is! List || refs.isNotEmpty)) return scope;
+        final ids = write['sources'] ?? [write['source']];
+        if (ids is! List || ids.isEmpty || !ids.every(scope.contains)) return scope;
+        failed.addAll(ids.cast<String>());
+      }
+    }
+    return failed;
+  }
+
+  void finishAgentMaintenance({
+    required String turnId,
+    required bool complete,
+    List<({String tool, MemoryRow input})> storageFullWrites = const [],
+  }) => _transaction(() {
     final turn = _agentTurn(turnId);
     if (turn['origin_kind'] == 'chat') throw _conflict;
     if (turn['closed'] != 0) return;
@@ -793,13 +823,16 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
         _db.select("SELECT 1 FROM memory_agent_calls WHERE turn_id=? AND state='pending' LIMIT 1", [turnId]).isEmpty;
     if (successful && claim['kind'] == 'extract') {
       final events = _agentRevisions(claim['event_sequences'] as String);
-      for (final source in _agentMaintenanceSources(claim, turn['character_id'] as String?)) {
+      final sources = _agentMaintenanceSources(claim, turn['character_id'] as String?);
+      final failed = _fullWriteSources(turnId, storageFullWrites, sources);
+      for (final source in sources) {
         final seq = events[source['id']];
         if (seq == null) continue;
         _db.execute(
           "UPDATE memory_events SET state='done',reason=NULL,batch_id=NULL "
-          "WHERE seq=? AND message_id=? AND source_rev=? AND state='pending'",
-          [seq, source['id'], source['source_rev']],
+          "WHERE seq=? AND message_id=? AND source_rev=? AND state='pending' "
+          "AND (?=0 OR applied_extraction_turn IS NOT NULL)",
+          [seq, source['id'], source['source_rev'], failed.contains(source['id']) ? 1 : 0],
         );
       }
       _advanceCursor();

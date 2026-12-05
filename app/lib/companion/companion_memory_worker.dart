@@ -605,10 +605,10 @@ class CompanionMemoryWorker {
         },
       );
       if (!current()) return CompanionMemoryWork.stale;
-      if (message?.stopReason == 'end_turn' && adapter.storageFull && !store.extractionAlreadyChangedMemory(turnId)) {
+      complete = message?.stopReason == 'end_turn';
+      if (complete && adapter.storageFullWrites.isNotEmpty && !store.extractionAlreadyChangedMemory(turnId)) {
         return CompanionMemoryWork.waiting;
       }
-      complete = message?.stopReason == 'end_turn';
       return complete ? CompanionMemoryWork.committed : CompanionMemoryWork.invalid;
     } on _MemoryRequestBudget {
       return CompanionMemoryWork.waiting;
@@ -629,7 +629,11 @@ class CompanionMemoryWorker {
       try {
         // Each physical request has drained and settled before the claim can
         // close. The adapter's later close(false) cannot reopen or undo it.
-        if (ownedTurnId != null) store.finishAgentMaintenance(turnId: ownedTurnId, complete: complete);
+        if (ownedTurnId != null) {
+          store.finishAgentMaintenance(
+            turnId: ownedTurnId, complete: complete, storageFullWrites: tools?.storageFullWrites ?? const [],
+          );
+        }
       } finally {
         try {
           tools?.close();
