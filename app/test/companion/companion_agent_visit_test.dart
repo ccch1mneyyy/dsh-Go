@@ -1935,7 +1935,9 @@ void main() {
             }
             return 0;
           }, row: false, profile: false);
-          for (final frame in frames) response.add(frame);
+          for (final frame in frames) {
+            response.add(frame);
+          }
         } else {
           response.writeln(jsonEncode({'requestId': body!['requestId'], 'type': 'accepted',
             'instanceId': HostModelRoute.instanceId, 'provider': HostModelRoute.provider, 'model': companionLightModel}));
