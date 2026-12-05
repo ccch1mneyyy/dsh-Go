@@ -137,6 +137,42 @@ void main() {
       return store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String)['id']! as String;
     }
 
+    for (final (accepted, oldReceipt) in [(true, false), (false, false), (true, true), (false, true)]) {
+      test('an extraction invitation retains only its own pending source after reopen '
+          '(accepted: $accepted, old receipt: $oldReceipt)', () {
+        final fact = say('book', '我们一起装订了那本画册。');
+        final first = extract();
+        final card = call(first, 'save-book', 'remember', {'source': fact['id'], 'text': fact['text']}).targetId!;
+        store.finishAgentMaintenance(turnId: first, complete: true);
+
+        final invitation = say('ask', '下次问我画册装订好了没有。');
+        final other = say('weather', '看完视频以后外面下雨了。');
+        final old = extract();
+        store.grantAgentCards(turnId: old, cardRevisions: {card: actualCard(card)['row_rev'] as int});
+        final result = call(old, 'schedule', 'ask_later', {
+          'source': invitation['id'], 'card': card, 'whenMs': accepted ? now : now - 1,
+        });
+        expect(result.applied, accepted);
+        if (!accepted) expect(result.code, 'invalid_time');
+        if (oldReceipt) {
+          // Earlier v23 builds stored the opportunity and call receipt but missed the invitation event.
+          database.execute('UPDATE memory_events SET applied_extraction_turn=NULL WHERE message_id=?', [invitation['id']]);
+        }
+
+        reopen();
+        final retry = extract();
+        expect(store.extractionAlreadyChangedMemory(retry), accepted);
+        store.finishAgentMaintenance(turnId: retry, complete: true, storageFullWrites: [
+          for (final row in [invitation, other])
+            (tool: 'remember', input: {'source': row['id'], 'text': row['text']}),
+        ]);
+        reopen();
+        final states = {for (final row in store.messages()) row['id']: row['extraction_state']};
+        expect(states, {'book': 'done', 'ask': accepted ? 'done' : 'pending', 'weather': 'pending'});
+        expect(store.nextFollowup(nowMs: now)?['id'], accepted ? result.targetId : isNull);
+      });
+    }
+
     for (final legacy in [false, true]) {
       for (final savedSecond in [false, true]) {
         test('only the surviving pending source counts (saved second: $savedSecond, v22: $legacy)', () {

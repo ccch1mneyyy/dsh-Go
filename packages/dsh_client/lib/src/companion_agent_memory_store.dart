@@ -640,6 +640,7 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
       _RawEraseAnchor? retry;
       try {
         final source = _agentCheckCurrent(turn);
+        MemoryRow? invitationSource;
         final ({Set<String> changed, String? target}) effect;
         switch (toolName) {
           case 'remember':
@@ -690,7 +691,8 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
             _bumpControl();
             effect = (changed: {id}, target: id);
           case 'ask_later':
-            effect = _agentAskLater(turn, _agentToolSource(turn, input), callId, input);
+            invitationSource = _agentToolSource(turn, input);
+            effect = _agentAskLater(turn, invitationSource, callId, input);
           case 'recall':
             recallSelection = _agentRecallSelection(turn, input, rankedRecallIds, source?['text'] as String?);
             recalledControl = _agentRecallControl(turn, input);
@@ -715,7 +717,7 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
           }
         }
         final after = archive['control_revision']! as int;
-        _advanceAgentMaintenanceCommit(turn, effect.changed);
+        _advanceAgentMaintenanceCommit(turn, effect.changed, invitationSource);
         _db.execute(
           'UPDATE memory_agent_turns SET control_revision=?,memory_revision=?,shown_cards=?,changed_cards=? WHERE id=?',
           [after, archive['memory_revision'], _canonicalJson(shown), jsonEncode(changed.toList()..sort()), turnId],
