@@ -140,7 +140,7 @@
     },
     {
       "path": "packages/dsh_client/test/companion_memory_delete_lineage_test.dart",
-      "sha256": "33e7398a9e22a41c23bdfe80a86eebb420f8745fa46829f105b40b68c44d0128"
+      "sha256": "341f40c37c6ece7cb6d1712863c61132ba33d26c5b19fe7609ab5b2b6c60d304"
     },
     {
       "path": "packages/dsh_client/test/companion_memory_flow_test.dart",
@@ -156,7 +156,7 @@
     },
     {
       "path": "packages/dsh_client/test/companion_memory_rules_test.dart",
-      "sha256": "3870de055e3b4308ebf94816b5b958e14e9e6679125ba9dedf6d1f8d3a73f232"
+      "sha256": "df030f8dac054adb5a16f68c1d401dd2c4d90b144455b5bfbefa0f2e053baa30"
     },
     {
       "path": "packages/dsh_client/test/companion_memory_store_test.dart",
