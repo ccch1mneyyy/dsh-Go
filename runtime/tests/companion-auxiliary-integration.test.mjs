@@ -4,6 +4,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, request } from 'node:http';
 import { once } from 'node:events';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createFixture, requestSystemText, textResponse } from './fixtures/companion-recall-engine.mjs';
 import { createCompanionRoutes } from '../bridge/dsh-go-bridge/lib/companion/routes.js';
 
@@ -107,6 +109,61 @@ integration('full engine HTTP 401 is one sent request, preserves unknown usage, 
   assert.equal(finish.usage.final_usage, null); assert.equal((await f.http('POST', f.body)).status, 409);
   assert.equal(f.requests.length, 1);
 });
+
+for (const shape of ['delta', 'terminal', 'refusal', 'partial']) {
+  integration(`OpenAI Responses screen wording across ${shape} delivery`, async t => {
+    const provider = 'COMPANION_RESPONSES', id = 'screen-model';
+    const wording = JSON.stringify({ scene: 'reading', salience: 0.9, quip: '灯塔旁那艘小船，我也看见了。' });
+    const part = { type: 'output_text', text: wording, annotations: [] };
+    const item = { id: 'msg-screen', type: 'message', role: 'assistant', status: 'completed',
+      content: shape === 'refusal' ? [{ type: 'refusal', refusal: 'No reading.' }] : [part] };
+    const response = { id: 'resp-screen', object: 'response', model: id, status: 'completed', output: [item],
+      usage: { input_tokens: 12, output_tokens: 8, total_tokens: 20 } };
+    const events = [];
+    if (shape === 'delta') {
+      events.push({ type: 'response.output_item.added', output_index: 0, item: { ...item, status: 'in_progress', content: [] } },
+        { type: 'response.output_text.delta', output_index: 0, item_id: item.id, content_index: 0, delta: wording },
+        { type: 'response.output_item.done', output_index: 0, item });
+    }
+    if (shape === 'partial') events.push({ type: 'response.output_text.delta', output_index: 0, item_id: item.id,
+      content_index: 0, delta: 'unmatched prefix' });
+    events.push({ type: 'response.completed', response });
+
+    const f = await fixture(t, {
+      transport(req) {
+        assert.match(req.url.pathname, /\/responses$/);
+        return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''),
+          { headers: { 'content-type': 'text/event-stream' } });
+      },
+      async configureLlm({ ctx, engine, providerOptions }) {
+        const { PiAiAdapter } = await engine.load('dsh-llm-pi-ai');
+        const { streamSimple } = await import(pathToFileURL(join(process.env.DSH_PREFIX, 'node_modules',
+          '@earendil-works/pi-ai/dist/api/openai-responses.js')).href);
+        const model = { id, name: id, provider, api: 'openai-responses', baseUrl: providerOptions.baseURL,
+          contextWindow: 8192, maxTokens: 128, input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
+        const profiles = new Map([[provider, { modelErrors: new Map(), configuredMaxTokens: new Map(), streamIdleTimeoutMs: 5000 }]]);
+        const adapter = new PiAiAdapter({ profiles: () => profiles, resolveApiKey: async () => 'fixture' });
+        adapter.snapshot = { profiles, models: { getModel: () => model, streamSimple } };
+        ctx.llm.registerAdapter([provider], adapter);
+      },
+    });
+    f.agent.model.select({ provider, model: id });
+    const { input, ...common } = f.body;
+    const r = await f.http('POST', { ...common, provider, model: id, kind: 'agent',
+      messages: [{ role: 'user', content: '读到哪儿了？' }], tools: [] });
+    assert.equal(f.requests.length, 1);
+    const finish = r.body.at(-1);
+    const messages = r.body.filter(event => event.type === 'message');
+    if (shape === 'refusal' || shape === 'partial') {
+      assert.equal(finish.error?.code, 'EMPTY_RESPONSE');
+      assert.equal(messages.length, 0);
+    } else {
+      assert.equal(finish.terminal, 'complete');
+      assert.deepEqual(messages.map(event => event.message.content), [[{ type: 'text', text: wording }]]);
+      assert.equal(finish.usage.runtime_normalized_usage[0].outputTokens, 8);
+    }
+  });
+}
 
 integration('full engine permits a selected pi-ai route and returns unknown physical dispatch without raw-usage fabrication', async t => {
   const calls = [];
