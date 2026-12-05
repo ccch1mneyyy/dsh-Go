@@ -2650,6 +2650,56 @@ void main() {
       expect(reserve(category: 'chat'), isNotNull);
     });
 
+    for (final (limit, dispatch, days) in [
+      ('calls', 'sent', 1), ('tokens', 'uncertain', 1), ('cost', 'confirmed by host', 30),
+    ]) {
+      test('a clock correction keeps the physical request allowance for $limit', () {
+        const day = Duration.millisecondsPerDay;
+        final observed = DateTime.utc(2026, 12, 4, 14).millisecondsSinceEpoch;
+        final window = days * day;
+        final early = observed - window - 2 * day;
+        requestBudget = switch (limit) {
+          'calls' => const CompanionMemoryBudget(dailyExtractRequests: 1),
+          'tokens' => const CompanionMemoryBudget(dailyOutputTokens: 12),
+          _ => const CompanionMemoryBudget(monthlyCny: 1),
+        };
+        store.setRequestBudget(requestBudget);
+        String? request() => reserve(
+          category: limit == 'calls' ? 'extract' : 'notice',
+          input: 10,
+          output: limit == 'cost' ? 65000 : 10,
+        );
+
+        now = observed - 2000;
+        final original = request()!;
+        if (dispatch == 'confirmed by host') {
+          now = observed;
+          store.markRequestUncertain(original);
+        }
+        now = early;
+        if (dispatch == 'uncertain') {
+          store.markRequestUncertain(original);
+        } else {
+          store.markRequestSent(original);
+          store.finishRequest(original, terminal: 'complete');
+        }
+        final first = store.requests().single;
+        reopen();
+        // If the correction lasts, the earlier clock can serve a fresh request after its window.
+        now = early + window;
+        store.finishRequest(request()!, terminal: 'not_sent');
+        // When the clock returns, the original reservation or later Host handoff is recent again.
+        now = observed + 1000;
+        expect(request(), isNull);
+        final last = dispatch == 'confirmed by host' ? observed : observed - 2000;
+        now = last + window - 1;
+        expect(request(), isNull);
+        now++;
+        expect(request(), isNotNull);
+        expect(store.requests().singleWhere((row) => row['id'] == original), first);
+      });
+    }
+
     test('an invalid settings value leaves the current allowance in place', () {
       final before = store.requestBudget;
       for (final invalid in [

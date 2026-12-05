@@ -3259,17 +3259,21 @@ class CompanionMemoryStore {
     if (category != 'chat') {
       // Only rows one of the two windows below can count. Settled rows are
       // kept forever, so reading them all grew with every request ever made.
+      // A dispatch can follow a backward clock change. Its earlier reservation or
+      // Host handoff becomes recent again only when the clock reaches that time.
       final rows = _db.select(
         '''
-        SELECT * FROM memory_requests WHERE category!='chat' AND state!='released'
-          AND (COALESCE(sent_at_ms,uncertain_at_ms,reserved_at_ms)>?
-            OR (sent_at_ms IS NULL AND uncertain_at_ms IS NULL AND state='reserved'))
+        SELECT *, MAX(COALESCE(sent_at_ms,uncertain_at_ms,reserved_at_ms),
+                      CASE WHEN reserved_at_ms<=?2 THEN reserved_at_ms ELSE 0 END,
+                      CASE WHEN uncertain_at_ms<=?2 THEN uncertain_at_ms ELSE 0 END) AS budget_at_ms
+        FROM memory_requests WHERE category!='chat' AND state!='released'
+          AND (budget_at_ms>?1 OR (sent_at_ms IS NULL AND uncertain_at_ms IS NULL AND state='reserved'))
       ''',
-        [at - 30 * 86400000],
+        [at - 30 * 86400000, at],
       );
       final daily = rows.where((row) {
-        final attemptedAt = row['sent_at_ms'] ?? row['uncertain_at_ms'];
-        return attemptedAt == null ? row['state'] == 'reserved' : (attemptedAt as int) > at - 86400000;
+        if (row['sent_at_ms'] == null && row['uncertain_at_ms'] == null) return row['state'] == 'reserved';
+        return (row['budget_at_ms'] as int) > at - 86400000;
       }).toList();
       final expired = category == 'organize' ? _expiredFutureOrganizeReceipts(at) : const <String>{};
       final sameKind = daily.where((row) {
@@ -3300,8 +3304,7 @@ class CompanionMemoryStore {
         var monthly = reservedCost;
         if (monthly > monthlyLimit) return null;
         for (final row in rows) {
-          final time = row['sent_at_ms'] ?? row['uncertain_at_ms'] ?? row['reserved_at_ms'];
-          if ((time as int) <= at - 30 * 86400000 ||
+          if ((row['budget_at_ms'] as int) <= at - 30 * 86400000 ||
               row['provider'] != 'deepseek' ||
               row['model'] != 'deepseek-flash') {
             continue;
