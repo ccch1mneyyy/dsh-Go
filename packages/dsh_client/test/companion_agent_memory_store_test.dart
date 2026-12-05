@@ -218,6 +218,59 @@ void main() {
         expect(store.extractionAlreadyChangedMemory(retry), isFalse);
       });
     }
+
+    for (final retry in ['same invitation', 'new utterance', 'new time']) {
+      test('a shown extraction invitation survives a cold retry with $retry', () {
+        const day = Duration.millisecondsPerDay;
+        store.initializeInitiative({
+          'v': 2, 'lastGreetingAtMs': null, 'inviteAtMs': <int>[], 'signalAtMs': <int>[],
+          'declinedUntilMs': 0, 'night': null,
+        });
+        final card = seed('那只陶杯正在上釉。')['id'] as String;
+        final source = say('invite', '下次问我陶杯上釉好了没有。');
+        final due = now + Duration.millisecondsPerHour;
+        CompanionAgentMemoryResult schedule(String callId, String sourceId, int when) {
+          final turn = extract();
+          store.grantAgentCards(turnId: turn, cardRevisions: {card: actualCard(card)['row_rev'] as int});
+          return call(turn, callId, 'ask_later', {'source': sourceId, 'card': card, 'whenMs': when});
+        }
+
+        String? show() {
+          final ticket = store.nextAgentFollowup(nowMs: now, characterId: null);
+          if (ticket == null) return null;
+          final spend = store.reserveInitiative(
+            kind: 'followup', nowMs: now, maxPerDay: 2, gapMs: 6 * Duration.millisecondsPerHour,
+            followupId: ticket['id'] as String,
+          );
+          if (spend == null) return null;
+          store.settleInitiative(spend, outcome: 'shown');
+          return ticket['id'] as String;
+        }
+
+        final first = schedule('ask', source['id'] as String, due);
+        expect(first.applied, isTrue);
+        now = due - 1;
+        expect(show(), isNull);
+        now = due;
+        expect(show(), first.targetId!);
+        now -= Duration.millisecondsPerMinute;
+        reopen();
+        final nextSource = retry == 'new utterance' ? say('fresh', '我还想让你再问一次。') : source;
+        final next = schedule('ask-again', nextSource['id'] as String, retry == 'new time' ? due + day : due);
+        now = due + day - 1;
+        expect(show(), isNull);
+        now++;
+        if (retry == 'same invitation') {
+          expect(show(), isNull);
+          expect(next.targetId, first.targetId);
+          expect(store.followups().map((row) => row['id']), [first.targetId]);
+        } else {
+          expect(next.applied, isTrue);
+          expect(next.targetId, isNot(first.targetId));
+          expect(show(), next.targetId);
+        }
+      });
+    }
   });
 
   for (final action in ['delete_source', 'delete_card', 'forget', 'never', 'agent_forget', 'agent_never']) {

@@ -2315,6 +2315,19 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
     _agentBudget(turn, {id});
     final topic = _db.select('SELECT mode FROM memory_topics WHERE id=?', [card['topic_id']]).single;
     if (topic['mode'] != 'normal') throw const _AgentMemoryRejected('topic_quiet');
+    if (turn['origin_kind'] == 'extract') {
+      // An interrupted extraction can request the same appointment with a new call ID.
+      final shown = _db.select('''
+        SELECT f.id FROM memory_followups f
+        JOIN memory_agent_calls c ON c.target_id=f.id AND c.tool_name='ask_later' AND c.state='applied'
+        JOIN memory_agent_turns t ON t.id=c.turn_id AND t.origin_kind='extract'
+          AND t.archive_id=? AND t.character_id IS ? AND t.id!=?
+        WHERE f.agent_origin=1 AND f.message_id=? AND f.source_rev=? AND f.card_id=?
+          AND f.opens_at_ms=? AND f.presented_at_ms IS NOT NULL
+        ORDER BY f.presented_at_ms,f.id LIMIT 1
+      ''', [turn['archive_id'], turn['character_id'], turn['id'], source['id'], source['source_rev'], id, when]);
+      if (shown.isNotEmpty) return (changed: <String>{}, target: shown.single['id'] as String);
+    }
     _db.execute('UPDATE memory_cards SET followup=NULL,plan_state=NULL,row_rev=row_rev+1,updated_at_ms=? WHERE id=?', [
       at,
       id,
