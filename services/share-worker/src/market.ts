@@ -180,7 +180,7 @@ async function fetchCatalog(base: string): Promise<Snapshot> {
   const [index, sidecar] = await Promise.all(
     ['index.json', 'dsh-go.json'].map(async (file) =>
       body(await fetch(base + file, {
-        headers: { Accept: 'application/json', 'User-Agent': 'dshgo-share (+https://go.dshtui.com)' },
+        headers: { Accept: 'application/json', 'User-Agent': 'dshgo-share (+https://go.chimneys.ai)' },
         // workerd rejects 'error'; manual + body() rejects every 3xx without following it.
         redirect: 'manual',
         signal: AbortSignal.timeout(10_000),
@@ -327,7 +327,7 @@ export async function market(request: Request, env: Env, ctx: Ctx): Promise<Resp
     zh = lang === 'zh',
     title = p.title[lang] || p.title.en,
     summary = p.summary[lang] || p.summary.en;
-  const deep = 'dshgo://go.dshtui.com/p/' + encodeURIComponent(name!);
+  const deep = 'dshgo://go.chimneys.ai/p/' + encodeURIComponent(name!);
   const labels: Record<string, string> = zh
     ? {
         'install-scripts': '安装脚本',
