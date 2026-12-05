@@ -261,7 +261,7 @@ void main() {
 
   test('a long phone progress line ends on a complete character', () async {
     final prefix = '字' * 159;
-    final line = '${prefix}𠮷看到了';
+    final line = '$prefix𠮷看到了';
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(_channel, (call) async => switch (call.method) {
       'companionPhoneTools' => _catalog,
