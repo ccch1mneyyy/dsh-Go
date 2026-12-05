@@ -123,7 +123,7 @@ class _ReadCountingStore extends CompanionMemoryStore {
 }
 
 class _Phone {
-  _Phone() {
+  _Phone([Database? database]) : db = database ?? sqlite3.openInMemory() {
     store = _ReadCountingStore(db, nowMilliseconds: () => now);
     memory = CompanionMemoryOwner(
       store,
@@ -136,7 +136,7 @@ class _Phone {
     });
   }
 
-  final db = sqlite3.openInMemory();
+  final Database db;
   int now = DateTime.utc(2026, 11, 21, 1).millisecondsSinceEpoch;
   late final _ReadCountingStore store;
   late final CompanionMemoryOwner memory;
@@ -1536,6 +1536,41 @@ void main() {
     expect(phone.db.select("SELECT state FROM memory_events WHERE message_id='s3'").single['state'], 'done');
     expect(phone.store.requests(), hasLength(2));
     expect(phone.store.messages(forModel: true), isEmpty);
+  });
+
+  test('a recovered extraction keeps one card when the model repeats its write with a new call id', () async {
+    final directory = Directory.systemTemp.createTempSync('companion-extract-retry-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final path = '${directory.path}/memory.sqlite';
+    final phone = _Phone(sqlite3.open(path));
+    phone.db.execute('PRAGMA busy_timeout=0');
+    final writer = sqlite3.open(path);
+    addTearDown(writer.close);
+    const text = '读书时先手写章节提纲。';
+    phone.say('reading', text);
+    var calls = 0;
+    final worker = phone.withHttp((_) async {
+      calls++;
+      if (calls == 1 || calls == 3) {
+        return _tool('remember', jsonEncode({'text': text, 'source': 'reading'}), id: 'remember-$calls');
+      }
+      if (calls == 2) writer.execute('BEGIN IMMEDIATE');
+      return _reply('整理好了。');
+    });
+
+    try {
+      await expectLater(worker.extract(forceTail: true), throwsA(isA<SqliteException>()));
+      expect(phone.store.cards().map((row) => row['text']), [text]);
+      expect(phone.store.messages().single['extraction_state'], 'pending');
+      await expectLater(worker.extract(forceTail: true), throwsA(isA<SqliteException>()));
+      expect(calls, 2);
+    } finally {
+      writer.execute('ROLLBACK');
+    }
+    expect(await worker.extract(forceTail: true), CompanionMemoryWork.committed);
+    expect(calls, 4);
+    expect(phone.store.cards().map((row) => row['text']), [text]);
+    expect(phone.store.messages().single['extraction_state'], 'done');
   });
 
   for (final outcome in ['full', 'partly saved', 'recovered', 'nothing to save', 'rejected']) {

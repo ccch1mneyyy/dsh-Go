@@ -745,9 +745,12 @@ class CompanionMemoryWorker {
             try {
               settle();
             } on SqliteException {
-              // The stream has drained. A later opportunity can settle this exact
-              // receipt without interrupting a different worker on the same file.
-              _retryDrainedReceipt = settle;
+              // The failed request stopped this turn before the loop could finish.
+              // Settle its receipt before releasing its sources for another turn.
+              _retryDrainedReceipt = () {
+                settle();
+                store.finishAgentMaintenance(turnId: turnId, complete: false);
+              };
               rethrow;
             }
           }
