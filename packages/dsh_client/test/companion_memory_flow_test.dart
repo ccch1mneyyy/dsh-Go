@@ -2470,6 +2470,48 @@ void main() {
       );
     });
 
+    test('a late unknown response cannot requeue a settled Host delivery', () {
+      final owner = delivery();
+      final id = owner['id'] as String;
+      final settled = hostSnapshot(owner, [hostReceipt()], revision: 5);
+      expect(store.importHostChatUsage(deliveryId: id, snapshot: settled), isTrue);
+      final coverage = store.hostChatDeliveries().single;
+      final receipts = store.requests();
+      for (final late in [
+        unknownHostSnapshot(owner),
+        unknownHostSnapshot(owner, instanceId: 'next-instance', gap: 'instance-changed'),
+      ]) {
+        expect(store.importHostChatUsage(deliveryId: id, snapshot: late), isFalse);
+        reopen();
+        expect(store.hostChatDeliveries().single, coverage);
+        expect(store.pendingHostChatDeliveries('host-a'), isEmpty);
+        expect(store.requests(), receipts);
+      }
+    });
+
+    test('a repeated settled snapshot restores a previously requeued delivery', () {
+      final owner = delivery();
+      final id = owner['id'] as String;
+      final settled = hostSnapshot(owner, [hostReceipt()], revision: 5);
+      store.importHostChatUsage(deliveryId: id, snapshot: settled);
+      final receipts = store.requests();
+      // Older versions kept the positive snapshot but requeued it on a late read.
+      database.execute(
+        "UPDATE memory_host_chat_deliveries SET state='unknown',unknown_gaps=?,unknown_instance_id=? WHERE id=?",
+        ['["instance-changed"]', 'next-instance', id],
+      );
+      reopen();
+      expect(store.importHostChatUsage(deliveryId: id, snapshot: settled), isTrue);
+      expect(store.importHostChatUsage(deliveryId: id, snapshot: settled), isFalse);
+      reopen();
+      final coverage = store.hostChatDeliveries().single;
+      expect(coverage['state'], 'settled');
+      expect(coverage['unknown_gaps'], isNull);
+      expect(coverage['unknown_instance_id'], isNull);
+      expect(store.pendingHostChatDeliveries('host-a'), isEmpty);
+      expect(store.requests(), receipts);
+    });
+
     test('generic normalized observations keep physical count and raw charge components unknown', () {
       final owner = delivery();
       final generic = hostReceipt(

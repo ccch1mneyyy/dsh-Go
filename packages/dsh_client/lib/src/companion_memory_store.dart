@@ -3551,6 +3551,8 @@ class CompanionMemoryStore {
         throw _conflict;
       }
       if (incoming.state == 'unknown') {
+        // An outstanding read can outlive the owner that issued it.
+        if (delivery['state'] == 'settled') return false;
         final gaps = _canonicalJson(incoming.gaps);
         if (delivery['state'] == 'unknown' &&
             delivery['unknown_gaps'] == gaps &&
@@ -3681,7 +3683,10 @@ class CompanionMemoryStore {
           changed = true;
         }
       }
-      if (incoming.revision > oldRevision) {
+      // Older stores could requeue a settled snapshot on a late unknown reply.
+      final confirmsSettlement =
+          delivery['state'] == 'unknown' && incoming.state == 'settled' && incoming.revision == oldRevision;
+      if (incoming.revision > oldRevision || confirmsSettlement) {
         _db.execute(
           '''
           UPDATE memory_host_chat_deliveries SET state=?,snapshot_revision=?,snapshot_metadata=?,
