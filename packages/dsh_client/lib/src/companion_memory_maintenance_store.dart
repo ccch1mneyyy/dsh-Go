@@ -484,7 +484,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
       SELECT m.id,m.first_seq,m.said_at_utc,e.reason AS extraction_reason FROM memory_messages m
       JOIN memory_events e ON e.seq=m.event_seq
       WHERE m.session_id=? AND m.character_id=? AND m.scope='real' AND m.role='assistant'
-        AND m.first_seq>? AND m.first_seq<? AND m.id GLOB 'screen:*'
+        AND m.first_seq>? AND m.first_seq<? AND substr(m.id,1,7)='screen:'
       ORDER BY m.first_seq DESC LIMIT 1
     ''', [user['session_id'], user['character_id'], cutoff, user['first_seq']]).firstOrNull;
     if (screen == null || !available(screen) || _screenSourceHost(screen['id']! as String, 'screen:') != host) {
