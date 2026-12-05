@@ -2,6 +2,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:io' show File;
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -24,6 +25,7 @@ part 'companion_memory_maintenance_store.dart';
 part 'companion_affinity_store.dart';
 part 'companion_memory_embedding_store.dart';
 part 'companion_notice_store.dart';
+part 'companion_screen_usage_store.dart';
 
 const _memoryEvidenceSelect = '''
   SELECT s.*, m.role, m.scope, m.first_seq, m.said_at_utc, m.offset_minutes, m.edited_at_utc
@@ -485,6 +487,7 @@ class CompanionMemoryStore {
           ON memory_requests($_latestRequestClock) WHERE $_sharedBudgetRows''');
       });
       if (!screenMemoryEnabled) _retireDisabledScreenMemory();
+      retryDeferredScreenUsage();
     } catch (_) {
       _db.close();
       rethrow;
@@ -498,6 +501,8 @@ class CompanionMemoryStore {
   static const _sharedBudgetRows = "category!='chat' AND state!='released'";
 
   final Database _db;
+  late final String _mainFile =
+      _db.select('PRAGMA database_list').firstWhere((row) => row['name'] == 'main')['file'] as String;
   final String? Function(String archive, String? character, String session, String id)? _legacyScreenHost;
   final int Function() _now;
   final String Function() _createId;
@@ -3399,8 +3404,9 @@ class CompanionMemoryStore {
     );
   });
 
-  void recordUsage(String id, Map<String, Object?> usage) => _transaction(() {
-    final row = _request(id);
+  void recordUsage(String id, Map<String, Object?> usage) => _transaction(() => _recordUsage(_request(id), usage));
+
+  void _recordUsage(Row row, Map<String, Object?> usage) {
     if (row['state'] == 'released' || (row['sent_at_ms'] == null && row['uncertain_at_ms'] == null)) throw _conflict;
     final raw = jsonEncode(usage);
     if (row['raw_usage'] != null) {
@@ -3429,9 +3435,9 @@ class CompanionMemoryStore {
       UPDATE memory_requests SET raw_usage=?,usage_semantics=?,input_uncached=?,input_cache_read=?,
         input_cache_write=?,output_tokens=?,estimated_cny=? WHERE id=?
     ''',
-      [raw, usage['usage_semantics'], input, read, write, output, cost == null ? null : cost / 100000000, id],
+      [raw, usage['usage_semantics'], input, read, write, output, cost == null ? null : cost / 100000000, row['id']],
     );
-  });
+  }
 
   // Usage and the final state are committed separately. A completed stream can
   // survive a process exit between those commits, even without token counts.

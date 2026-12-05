@@ -1419,6 +1419,47 @@ void main() {
     expect(result?.reading['scene'], 'reading');
   });
 
+  test('a completed screen receipt survives a write lock held until after closing its archive', () async {
+    final directory = Directory.systemTemp.createTempSync('screen-receipt-reopen-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final path = '${directory.path}/memory.sqlite';
+    final writer = sqlite3.open(path);
+    addTearDown(writer.close);
+    var locked = false;
+    void unlock() {
+      if (locked) writer.execute('ROLLBACK');
+      locked = false;
+    }
+    addTearDown(unlock);
+    final first = await _Visit.open(
+      [_message(words: '{"scene":"reading"}')],
+      memoryPath: path,
+      beforeReply: (_) async {
+        writer.execute('BEGIN IMMEDIATE');
+        locked = true;
+      },
+    );
+    first.database.execute('PRAGMA busy_timeout=0');
+    _screenStoryResident(first, _AmbientUi());
+    final result = await first.agent.classifyScreen(context: {'type': 'screen_observation', 'text': '正在读第八章。'});
+    expect(result?.reading['scene'], 'reading');
+    final original = first.memory.store.requests().single;
+    expect(original['raw_usage'], isNull);
+    expect(first.requests, hasLength(1));
+    await first.close();
+    unlock();
+    for (var i = 0; i < 2; i++) {
+      final reopened = await _Visit.open([], memoryPath: path);
+      final receipt = reopened.memory.store.requests().single;
+      expect([receipt['id'], receipt['state'], receipt['terminal'], receipt['input_uncached'], receipt['output_tokens']],
+          [original['id'], 'finished', 'complete', 12, 8]);
+      expect(receipt['sent_at_ms'], original['sent_at_ms']);
+      expect((receipt['raw_usage'] as Map)['terminal'], 'complete');
+      expect(reopened.requests, isEmpty);
+      await reopened.close();
+    }
+  });
+
   for (final close in [false, true]) {
     test('a completed screen classification outlives a write lock held through drain (close: $close)', () async {
       final directory = Directory.systemTemp.createTempSync('screen-receipt-drain-');
