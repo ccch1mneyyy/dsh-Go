@@ -975,6 +975,7 @@ class _Visit {
     _RoomUi? roomUi,
     CompanionNotices? notices,
     CompanionInitiativeClock Function()? clock,
+    int Function()? memoryWallMilliseconds,
     int Function()? screenElapsedMilliseconds,
     CompanionMemoryTransport Function()? memoryTransport,
     CompanionMemoryEmbeddings? memoryEmbeddings,
@@ -986,7 +987,7 @@ class _Visit {
     ModelCatalog? catalog,
     List<Override> extra = const [],
   }) async {
-    int now() => clock?.call().wallMs ?? _now;
+    int now() => memoryWallMilliseconds?.call() ?? clock?.call().wallMs ?? _now;
     final root = await Directory.systemTemp.createTemp('agent-public-visit-');
     final database = memoryPath == null ? sqlite3.openInMemory() : sqlite3.open(memoryPath);
     final memory = CompanionMemoryOwner(
@@ -1533,6 +1534,61 @@ void main() {
     expect(store.messages(), before, reason: 'a suppressed duplicate creates no new saved speech');
   });
 
+
+  for (final (scenario, hour) in [('offset transition', 3), ('unavailable elapsed clock', 10), ('zone change', 11)]) {
+    test('periodic organization uses the local day at claim after $scenario', () async {
+      // At 03:00 UTC Santiago repeats 23:00. At 10:00 UTC Kiritimati begins April 6.
+      final claimed = DateTime.utc(2026, 4, 5, hour, 0, 0, 100).toLocal();
+      var wall = claimed.subtract(const Duration(milliseconds: 200));
+      // At 11:00 UTC either UTC+14 or UTC has a different date from this runner.
+      final beforeOffset = scenario == 'zone change'
+          ? (claimed.day == 5 ? 840 : 0)
+          : wall.timeZoneOffset.inMinutes;
+      var armed = false;
+      final inputs = <Map>[];
+      final route = CompanionLightMemoryTransport(apiKey: () => armed ? 'test' : '', client: () => MockClient((r) async {
+        final body = jsonDecode(r.body) as Map;
+        inputs.add(jsonDecode(((body['messages'] as List).first as Map)['content'] as String) as Map);
+        return _message(words: 'Done.');
+      }));
+      late void Function() tick;
+      final visit = await runZoned(() => _Visit.open([], roomUi: _FollowupUi()..visible = true,
+        memoryWallMilliseconds: () => wall.millisecondsSinceEpoch,
+        clock: () => scenario != 'unavailable elapsed clock'
+            ? CompanionInitiativeClock(wallMs: wall.millisecondsSinceEpoch, monoMs: 100,
+                offsetMinutes: wall == claimed ? wall.timeZoneOffset.inMinutes : beforeOffset)
+            : const CompanionInitiativeClock(wallMs: 0, monoMs: -1),
+        memoryTransport: () {
+          if (armed) wall = claimed;
+          return route;
+        },
+      ), zoneSpecification: ZoneSpecification(createPeriodicTimer: (self, parent, zone, duration, callback) {
+        final timer = parent.createPeriodicTimer(zone, duration, callback);
+        if (duration == const Duration(minutes: 1)) tick = () => callback(timer);
+        return timer;
+      }));
+      await pumpEventQueue();
+      final store = visit.memory.store;
+      for (final age in [2, 1, 0]) {
+        final when = DateTime(claimed.year, claimed.month, claimed.day - age);
+        store.submitMessage(id: 'day-$age', sessionId: store.lightSessionId, text: 'day $age',
+            saidAtUtc: when.millisecondsSinceEpoch, offsetMinutes: when.timeZoneOffset.inMinutes);
+      }
+      final done = Completer<void>();
+      visit.memory.maintenanceWork.addListener(() {
+        if (!done.isCompleted) done.complete();
+      });
+      armed = true;
+      tick();
+      await done.future;
+      final yesterday = DateTime.utc(claimed.year, claimed.month, claimed.day - 1);
+      expect(inputs, hasLength(1));
+      expect(inputs.single['local_day'], yesterday.toIso8601String().substring(0, 10));
+      expect(inputs.single['zone_id'], 'offset:${claimed.timeZoneOffset.inMinutes}');
+      expect((inputs.single['sources'] as List).map((s) => (s as Map)['id']), ['day-1']);
+      expect(store.requests().single['sent_at_ms'], claimed.millisecondsSinceEpoch);
+    });
+  }
 
   group('screen wall time', () {
     final east = tz.Location('ACST', const [], const [], const [

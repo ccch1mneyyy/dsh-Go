@@ -444,13 +444,13 @@ class CompanionMemoryWorker {
   );
 
   Future<CompanionMemoryWork> consolidate({int? offsetMinutes}) =>
-      _maintain(kind: 'organize', offsetMinutes: offsetMinutes ?? DateTime.now().timeZoneOffset.inMinutes);
+      _maintain(kind: 'organize', offsetMinutes: offsetMinutes);
 
   /// One fixed scope of the real parent claim per opportunity. Later scopes
   /// use the same parent budget, but never inherit another role's transcript.
   Future<CompanionMemoryWork> _maintain({
     required String kind,
-    required int offsetMinutes,
+    required int? offsetMinutes,
     bool forceTail = false,
   }) async {
     if (busy) return CompanionMemoryWork.idle;
