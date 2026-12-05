@@ -287,7 +287,8 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
       }
       final decoded = _screenJson(message.text, ModelSelection(provider: route.provider, model: route.model));
       if (decoded == null) {
-        if (image == null && request.sent && completeReceipt && message.stopReason == 'end_turn' &&
+        // A complete, empty message can pace this screen even when its adapter has no dispatch receipt.
+        if (image == null && completeReceipt && message.stopReason == 'end_turn' &&
             message.text.trim().isEmpty) {
           onEmptyText?.call();
         }

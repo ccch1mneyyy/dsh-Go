@@ -2848,11 +2848,16 @@ void main() {
   for (final (openAi, code) in [
     for (final openAi in [false, true])
       for (final code in ['completed empty', 'no response body', 'interrupted stream']) (openAi, code),
+    (true, 'blank message'),
+    (true, 'thinking only'),
   ]) {
     test('a Full-mode screen classification uses the Host outcome before pacing (${openAi ? 'OpenAI ' : ''}$code)', () async {
       final peer = await NotesPeer.open();
       addTearDown(peer.close);
       final texts = <String>[];
+      final completeMessage = code == 'blank message' || code == 'thinking only';
+      final terminal = completeMessage ? 'complete' : code == 'interrupted stream' ? 'incomplete' : 'provider_error';
+      final cooldown = completeMessage || code == 'completed empty';
       final provider = openAi ? 'openai-siwc' : HostModelRoute.provider;
       final model = openAi ? 'siwc-test' : companionLightModel;
       peer.respond = (request, body) async {
@@ -2871,7 +2876,6 @@ void main() {
         final id = body!['requestId'];
         texts.add(jsonEncode(body['messages']));
         final noBody = code == 'no response body';
-        final terminal = code == 'interrupted stream' ? 'incomplete' : 'provider_error';
         final raw = !openAi && !noBody;
         final status = openAi ? null : noBody ? 204 : 200;
         final usage = {
@@ -2880,17 +2884,21 @@ void main() {
           'start_event': raw ? 'message_start' : null, 'final_event': raw ? 'message_delta' : null,
           'usage_semantics': raw ? 'cumulative' : 'unknown', 'input_uncached': raw ? 7 : null,
           'input_cache_read': null, 'input_cache_write': null, 'output_tokens': raw ? 5 : null,
-          'stop_reason': raw ? 'end_turn' : null, 'terminal': terminal, 'complete': false, 'http_status': status,
+          'stop_reason': raw ? 'end_turn' : null, 'terminal': terminal, 'complete': completeMessage, 'http_status': status,
           if (openAi) ...{'runtime_normalized_usage': [], 'runtime_normalized_usage_semantics': 'runtime-normalized-events',
-            'host_adapter_handoff_at_ms': _now, 'runtime_finish_kind': null},
+            'host_adapter_handoff_at_ms': _now, 'runtime_finish_kind': completeMessage ? 'stop' : null},
         };
         final frames = [
           {'type': 'accepted', 'instanceId': HostModelRoute.instanceId, 'provider': provider, 'model': model},
           if (!openAi) {'type': 'dispatch', 'atMs': _now, 'boundary': 'fetch-invoked'},
+          if (completeMessage) {'type': 'message', 'message': {
+            'content': [if (code == 'thinking only') {'type': 'thinking', 'thinking': 'thinking'} else {'type': 'text', 'text': '  '}],
+            'stopReason': 'end_turn', 'source': {'kind': 'model', 'provider': provider, 'model': model},
+          }},
           {'type': 'finish', 'dispatched': openAi ? null : true, 'dispatchAtMs': openAi ? null : _now, 'terminal': terminal,
-            'complete': false, 'stopReason': usage['stop_reason'], 'httpStatus': status,
+            'complete': completeMessage, 'stopReason': usage['stop_reason'], 'httpStatus': status,
             if (openAi && code == 'completed empty') 'emptyResponseCompleted': true,
-            'usage': usage, 'error': {'code': code == 'interrupted stream' ? 'STREAM_CLOSED' : openAi && noBody ? 'MALFORMED_RESPONSE' : 'EMPTY_RESPONSE'}},
+            'usage': usage, if (!completeMessage) 'error': {'code': code == 'interrupted stream' ? 'STREAM_CLOSED' : openAi && noBody ? 'MALFORMED_RESPONSE' : 'EMPTY_RESPONSE'}},
         ];
         request.response.headers.contentType = ContentType.parse('application/x-ndjson');
         for (final frame in frames) {
@@ -2922,8 +2930,8 @@ void main() {
         native.text = '换到了下一集。';
         await _until(() => texts.any((text) => text.contains(native.text)) &&
             native.reportedReasons.length == texts.length);
-        expect(texts, hasLength(code == 'completed empty' ? 2 : 3));
-        if (code == 'completed empty') {
+        expect(texts, hasLength(cooldown ? 2 : 3));
+        if (cooldown) {
           elapsed += 20000;
           await _until(() => native.reportedReasons.length == 3);
           expect(texts, hasLength(3), reason: 'a completed empty result expires after the normal glance interval');
@@ -2931,7 +2939,6 @@ void main() {
         final rows = visit.memory.store.requests();
         expect(rows, hasLength(texts.length));
         for (final row in rows) {
-          final terminal = code == 'interrupted stream' ? 'incomplete' : 'provider_error';
           expect((row['raw_usage'] as Map)['terminal'], terminal);
           if (openAi) {
             expect(row['sent_at_ms'], isNull);
