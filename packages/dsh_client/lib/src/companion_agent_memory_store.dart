@@ -1032,27 +1032,24 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
         !write.proofSources.any(isCompanionScreenMemorySource)) {
       return false;
     }
-    // Compare the old creation before any owner edits. A single-source input
-    // has two source spellings and may omit the default kind for a new fact.
+    // Compare the original creation, even after an owner edit. A single source
+    // has two spellings, and every new fact may omit its default kind.
     final alternate = switch ((input['source'], input['sources'])) {
       (final String id, null) => {...input, 'sources': [id]}..remove('source'),
       (null, [final String id]) => {...input, 'source': id}..remove('sources'),
       _ => null,
     };
-    final digests = {inputDigest};
-    if (alternate != null) {
-      String digest(MemoryRow value) => sha256.convert(utf8.encode(_canonicalJson(value))).toString();
-      digests.add(digest(alternate));
-      if (!input.containsKey('kind') || input['kind'] == 'fact') {
-        for (final spelling in [input, alternate]) {
-          final other = Map<String, Object?>.from(spelling);
-          if (other.containsKey('kind')) {
-            other.remove('kind');
-          } else {
-            other['kind'] = 'fact';
-          }
-          digests.add(digest(other));
+    String digest(MemoryRow value) => sha256.convert(utf8.encode(_canonicalJson(value))).toString();
+    final digests = {inputDigest, if (alternate != null) digest(alternate)};
+    if (!input.containsKey('kind') || input['kind'] == 'fact') {
+      for (final spelling in [input, ?alternate]) {
+        final other = Map<String, Object?>.from(spelling);
+        if (other.containsKey('kind')) {
+          other.remove('kind');
+        } else {
+          other['kind'] = 'fact';
         }
+        digests.add(digest(other));
       }
     }
     final claim = _agentClaim(turn['claim_id'] as String);

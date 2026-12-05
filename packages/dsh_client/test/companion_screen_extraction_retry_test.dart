@@ -207,14 +207,28 @@ void main() {
   }
 
   for (final explicitFirst in [false, true]) {
-    for (final switchSource in [false, true]) {
-      test('pinned screen creation replays default kind (explicit first: $explicitFirst, switch source: $switchSource)', () {
-        final source = show('screen::default-kind', character);
-        final base = {'collection': 'our_story', 'text': firstFact};
-        final original = {...base, 'source': source, if (explicitFirst) 'kind': 'fact'};
+    for (final evidence in ['single', 'alternate spelling', 'screen and reply']) {
+      test('pinned screen creation replays default kind (explicit first: $explicitFirst, $evidence)', () {
+        final paired = evidence == 'screen and reply';
+        final source = show(paired ? 'screen:host:default-kind' : 'screen::default-kind', character);
+        final reply = companionUserMessageId('host', 'raincoat');
+        if (paired) {
+          store.submitMessage(
+            id: reply, sessionId: store.lightSessionId, role: 'user', text: '我也喜欢它那件黄色雨衣。',
+            saidAtUtc: now + 1, offsetMinutes: 480, characterId: character,
+          );
+        }
+        final base = {'collection': 'our_story', 'text': paired ? '我们都注意到了企鹅的黄色雨衣。' : firstFact};
+        final original = {
+          ...base,
+          if (paired) 'sources': [source, reply] else 'source': source,
+          if (explicitFirst) 'kind': 'fact',
+        };
         final replay = {
           ...base,
-          if (switchSource) 'sources': [source] else 'source': source,
+          if (paired) 'sources': [source, reply]
+          else if (evidence == 'alternate spelling') 'sources': [source]
+          else 'source': source,
           if (!explicitFirst) 'kind': 'fact',
         };
         CompanionAgentMemoryResult apply(String turn, String call, MemoryRow input) =>
@@ -238,7 +252,7 @@ void main() {
         expect(store.cards().single['pinned'], isTrue);
         expect(store.archive['memory_revision'], before['memory_revision']);
         expect(store.archive['control_revision'], before['control_revision']);
-        expect(store.messages().single['extraction_state'], 'pending');
+        expect(store.messages().map((row) => row['extraction_state']), ['pending', if (paired) 'pending']);
 
         final changedKind = apply(retry, 'changed-kind', {...replay, 'kind': 'preference'});
         final changedKeywords = apply(retry, 'changed-keywords', {...replay, 'keywords': ['雨衣']});
