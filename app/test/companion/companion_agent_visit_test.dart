@@ -6920,6 +6920,65 @@ void main() {
     }
   });
 
+  for (final keepRoom in [true, false]) {
+    test('only a still-open replacement room extracts after the old stream drains ($keepRoom)', () async {
+      final directory = await Directory.systemTemp.createTemp('room-handoff-');
+      addTearDown(() => directory.delete(recursive: true));
+      final path = '${directory.path}/memory.sqlite';
+      final seed = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _now);
+      seed.submitMessage(id: 'u1', sessionId: 'light', text: '昨天下午排练合唱。', saidAtUtc: _now, offsetMinutes: 0);
+      seed.close();
+
+      final listening = Completer<void>(), cancelling = Completer<void>(), release = Completer<void>();
+      late final StreamController<List<int>> wire;
+      wire = StreamController<List<int>>(
+        onListen: () {
+          wire.add(utf8.encode('data: ${jsonEncode({
+            'type': 'content_block_delta', 'index': 0, 'delta': {'type': 'text_delta', 'text': 'Listening.'},
+          })}\n\n'));
+          listening.complete();
+        },
+        onCancel: () { cancelling.complete(); return release.future; },
+      );
+      final inputs = <Map>[];
+      final route = CompanionLightMemoryTransport(apiKey: () => 'test', client: () => MockClient.streaming((_, body) async {
+        inputs.add(jsonDecode(await utf8.decoder.bind(body).join()) as Map);
+        if (inputs.length == 1) return http.StreamedResponse(wire.stream, 200);
+        final response = _message(words: '已核过。');
+        return http.StreamedResponse(Stream.value(response.bodyBytes), 200, headers: response.headers);
+      }));
+      final visit = await _Visit.open([], memoryPath: path, memoryTransport: () => route);
+      addTearDown(() async {
+        if (!release.isCompleted) release.complete();
+        await wire.close();
+      });
+      await listening.future.timeout(const Duration(seconds: 5));
+      visit.attachment.detach();
+      await cancelling.future.timeout(const Duration(seconds: 5));
+      const corrected = '本周五排练合唱。';
+      visit.memory.store.editMessage(id: 'u1', expectedSourceRev: 1, text: corrected);
+      final next = visit.agent.attach(
+        root: Future.value(visit.root), character: const CompanionCharacter(name: '伙伴'),
+        moves: const CompanionMoves(), ui: _RoomUi(),
+        mapHandoff: CompanionMapHandoff(visit.container.read(companionMapsProvider)),
+      );
+      addTearDown(next.detach);
+      await next.openMemory();
+      await pumpEventQueue();
+      expect(inputs, hasLength(1));
+      if (!keepRoom) next.detach();
+      release.complete();
+      await _until(() => visit.memory.store.requests().first['state'] == 'finished');
+      if (keepRoom) await _until(() => visit.memory.store.messages().single['extraction_state'] == 'done');
+      await pumpEventQueue();
+      expect(inputs, hasLength(keepRoom ? 2 : 1));
+      if (keepRoom) expect(jsonEncode(inputs.last), contains(corrected));
+      final row = visit.memory.store.messages().single;
+      expect([row['text'], row['source_rev'], row['extraction_state']], [corrected, 2, keepRoom ? 'done' : 'pending']);
+      expect(visit.memory.store.cards(), isEmpty);
+    });
+  }
+
   test('a resident adopts its replacement role after the old window leaves', () async {
     final visit = await _Visit.open([]);
     const nextSourceKey = 'workshop:resident-replacement';

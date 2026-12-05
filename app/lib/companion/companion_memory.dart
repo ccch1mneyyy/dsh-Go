@@ -348,6 +348,8 @@ class CompanionMemoryOwner extends ChangeNotifier {
     if (invalidated) changed();
   }
 
+  Future<void>? get cancelledWorkDrain => _worker?.cancellationDrain;
+
   void cancelWork() => _worker?.cancel();
 
   /// A physical screen request can finish while another connection holds the archive.
