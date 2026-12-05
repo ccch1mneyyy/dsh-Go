@@ -134,6 +134,11 @@ class CompanionScreenPace {
     r'[０-９]|[＋－](?=[.．٫]?[0-9０-９])|[．：٫](?=[0-9０-９])|(?<=[0-9０-９])٬(?=[0-9０-９])',
   );
 
+  // Punctuation after a time label leaves the existing clock and lap cues intact.
+  static final _clockLabelSeparator = RegExp(
+    r'(?<=时间是|时间已经)[\p{Zs}\t]*[:：][\p{Zs}\t]*(?=[0-9])', unicode: true,
+  );
+
   static String _withoutClockTimes(String text) {
     final digits = text.replaceAllMapped(_arabicIndicDigit, (match) {
       final code = match[0]!.codeUnitAt(0);
@@ -146,7 +151,7 @@ class CompanionScreenPace {
         '٬' => ',',
         final fullwidth => String.fromCharCode(fullwidth.codeUnitAt(0) - 0xfee0),
       },
-    );
+    ).replaceAll(_clockLabelSeparator, '');
     return narrow.replaceAllMapped(_clockTime, (match) {
       if (match[3]?.trim() == '时间是') {
         final before = narrow.substring(0, match.start + match[1]!.length);
