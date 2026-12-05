@@ -20,7 +20,20 @@ from unittest import mock
 
 import apk_delta
 from build_number import MAX_VERSION_CODE
-from release_assets import BADGING_RE, ReleaseError, check_abis, find_aapt2, patch_from, previous_releases, published_apk, release_build
+from release_assets import (
+    BADGING_RE,
+    PACKAGE_RE,
+    ReleaseError,
+    cached_run_apks,
+    check_abis,
+    check_package,
+    find_aapt2,
+    patch_from,
+    previous_releases,
+    published_apk,
+    release_build,
+    remember_run_apk,
+)
 
 # Stands in for gh: `release list` prints $FAKE_RELEASES, `release download`
 # copies the asset files from $FAKE_ASSETS/<tag>/; every call goes to $FAKE_LOG.
@@ -168,6 +181,31 @@ class ReleaseBuildTest(unittest.TestCase):
                 "platformBuildVersionName='16'\nminSdkVersion:'26'\n")
         m = BADGING_RE.search(line)
         self.assertEqual((m.group(1), m.group(2)), ("10251234", "1.2.0-beta.1"))
+        self.assertEqual(PACKAGE_RE.search(line).group(1), "io.github.ccch1mneyyy.dsh_app")
+
+    def test_package_matches_channel(self):
+        check_package("release", "arm64", "io.github.ccch1mneyyy.dsh_app")
+        check_package("run", "arm64", "io.github.ccch1mneyyy.dsh_app.run")
+        with self.assertRaisesRegex(ReleaseError, "expected 'io.github.ccch1mneyyy.dsh_app.run'"):
+            check_package("run", "arm64", "io.github.ccch1mneyyy.dsh_app")
+        with self.assertRaisesRegex(ReleaseError, "expected 'io.github.ccch1mneyyy.dsh_app'"):
+            check_package("release", "arm64", "io.github.ccch1mneyyy.dsh_app.run")
+
+    def test_run_patch_prefix_and_local_cache(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            out = root / "out"
+            cache = root / "run-cache"
+            out.mkdir()
+            old = apk(root / "dsh-run-1.6.2-run.1-arm64.apk", 1)
+            new = apk(root / "dsh-run-1.6.2-run.2-arm64.apk", 2, libapp_seed=1)
+            remember_run_apk(cache, old, keep=2)
+            found = cached_run_apks(cache, sha(new), 3)
+            self.assertEqual([p.name for p in found], [old.name])
+            with contextlib.redirect_stdout(io.StringIO()):
+                patch = patch_from(old, "1.6.2-run.1+12052100", new, "1.6.2-run.2", out, prefix="dsh-run")
+            self.assertIsNotNone(patch)
+            self.assertEqual(patch["name"], "dsh-run-1.6.2-run.2-from-1.6.2-run.1-arm64.dshdelta")
 
 
 class DeltaTest(unittest.TestCase):
