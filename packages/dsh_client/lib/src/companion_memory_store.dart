@@ -4058,6 +4058,7 @@ class CompanionMemoryStore {
     String? noticeEventId,
     String? noticePersonId,
     MemoryRow? memoryCandidate,
+    int? offsetMinutes,
   }) {
     if (memoryCandidate != null && (kind != 'signal' || followupId != null || noticeEventId != null)) {
       throw ArgumentError('A memory topic must be its own signal');
@@ -4094,6 +4095,7 @@ class CompanionMemoryStore {
                 memoryCandidate,
                 nowMs: nowMs,
                 characterId: memoryCandidate['character_id'] as String?,
+                offsetMinutes: offsetMinutes,
               ) ||
               _memoryInitiativeSpent(memoryCandidate['key']! as String))) {
         return null;

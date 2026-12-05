@@ -6748,6 +6748,54 @@ void main() {
     }
   });
 
+  for (final change in [
+    (name: 'yesterday becomes today', sourceDay: 8, before: 480, after: -420, shown: false),
+    (name: 'two days ago becomes three', sourceDay: 6, before: -420, after: 480, shown: false),
+    (name: 'the local date remains eligible', sourceDay: 8, before: 480, after: 540, shown: true),
+  ]) {
+    test('a pending memory topic follows its current local date when ${change.name}', () async {
+      SharedPreferences.setMockInitialValues({'companion_mode': 'light', 'companion_initiative_enabled': true});
+      var wall = DateTime.utc(2026, 3, 9, 0, 30).millisecondsSinceEpoch, mono = 0;
+      var offset = change.before;
+      var configured = false, requests = 0;
+      final room = _FollowupUi();
+      final started = Completer<void>();
+      final reply = Completer<http.Response>();
+      final transport = CompanionLightMemoryTransport(
+        apiKey: () => configured ? 'controlled-test-key' : '',
+        client: () => MockClient((request) {
+          requests++;
+          started.complete();
+          return reply.future;
+        }),
+      );
+      final visit = await _Visit.open(const [], roomUi: room, memoryTransport: () => transport,
+        clock: () => CompanionInitiativeClock(wallMs: wall, monoMs: mono, offsetMinutes: offset));
+      // This fixture records its source one day before the supplied instant.
+      _sharedMemoryTopic(visit, DateTime.utc(2026, 3, change.sourceDay + 1, 12).millisecondsSinceEpoch);
+      visit.memory.changed();
+      await pumpEventQueue();
+      configured = true;
+      room.visible = true;
+      visit.attachment.observe(room.initiativeView);
+      wall += 46000;
+      mono += 46000;
+      visit.attachment.observe(room.initiativeView);
+      await started.future.timeout(const Duration(seconds: 5));
+      offset = change.after;
+      final fresh = visit.memory.store.nextMemoryInitiative(
+        nowMs: wall, offsetMinutes: offset, characterId: visit.attachment.characterId);
+      expect(fresh != null, change.shown);
+      reply.complete(_message(words: '{"action":"line","text":"那集的灯塔后来怎么样了？"}'));
+      await _until(() => !visit.memory.working);
+      await pumpEventQueue();
+      expect(room.lines, change.shown ? ['那集的灯塔后来怎么样了？'] : isEmpty);
+      final shown = visit.database.select("SELECT id FROM memory_initiative_spends WHERE state='shown'");
+      expect(shown.length, change.shown ? 1 : 0);
+      expect(requests, 1);
+    });
+  }
+
   test('public shared memory initiative does not present an old sentence after a correction during wording', () async {
     SharedPreferences.setMockInitialValues({'companion_mode': 'light', 'companion_initiative_enabled': true});
     var wall = _now, mono = 0;
