@@ -367,6 +367,7 @@ class CompanionMemoryWorker {
     required bool Function() current,
   }) async {
     if (busy || !current()) return null;
+    _settleDrainedReceipt();
     // A small complete input or silence; do not cut an original qualification
     // or persona to make it fit. These are implementation caps, not billing.
     const inputLimit = 2000;
@@ -379,6 +380,8 @@ class CompanionMemoryWorker {
     final cancelled = _cancelled = Completer<void>();
     final finished = _finished = Completer<void>();
     String? reserved;
+    Map<String, Object?>? pendingUsage;
+    int? pendingHostSentAt;
     var terminal = 'local_error';
     var dispatched = false;
     var uncertain = false;
@@ -415,10 +418,26 @@ class CompanionMemoryWorker {
           if (!uncertain && (cancelled.isCompleted || !current())) {
             throw const _MemoryRequestStale();
           }
-          store.markRequestSent(requestId);
+          final at = uncertain ? nowMilliseconds() : null;
+          try {
+            store.markRequestSent(requestId, observedAtMs: at);
+          } on SqliteException {
+            if (at == null) {
+              terminal = 'not_sent';
+              rethrow;
+            }
+            pendingHostSentAt = at;
+          }
           dispatched = true;
         },
-        onUsage: (usage) => store.recordUsage(requestId, usage),
+        onUsage: (usage) {
+          try {
+            store.recordUsage(requestId, usage);
+          } on SqliteException {
+            // Preserve the response and let the transport finish reading it.
+            pendingUsage = usage;
+          }
+        },
       );
       terminal = reply.terminal;
       if (cancelled.isCompleted || !current() || !reply.complete || reply.terminal != 'complete') {
@@ -437,7 +456,20 @@ class CompanionMemoryWorker {
       return null;
     } finally {
       try {
-        if (reserved != null) store.finishRequest(reserved, terminal: terminal);
+        if (reserved case final id?) {
+          void settle() {
+            if (pendingHostSentAt case final at?) store.markRequestSent(id, observedAtMs: at);
+            if (pendingUsage case final usage?) store.recordUsage(id, usage);
+            store.finishRequest(id, terminal: terminal);
+          }
+
+          try {
+            settle();
+          } on SqliteException {
+            _retryDrainedReceipt = settle;
+            rethrow;
+          }
+        }
       } finally {
         if (!cancelled.isCompleted) {
           cancelled.complete();
