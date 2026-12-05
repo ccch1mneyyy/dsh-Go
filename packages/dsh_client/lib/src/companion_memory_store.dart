@@ -450,6 +450,10 @@ class CompanionMemoryStore {
         // A response captured by the previous process cannot own a new batch.
         // Its sent/uncertain request receipt keeps the existing budget hold.
         _db.execute('DELETE FROM memory_merge_batches');
+        // Reconnect visits the outstanding deliveries for one Host in observation order.
+        _db.execute('''CREATE INDEX IF NOT EXISTS memory_host_chat_pending
+          ON memory_host_chat_deliveries(host_key,observed_at_ms,id) WHERE state!='settled'
+        ''');
         _db.execute(
           "UPDATE memory_requests SET state='released', terminal='not_sent' "
           "WHERE sent_at_ms IS NULL AND state='reserved'",
