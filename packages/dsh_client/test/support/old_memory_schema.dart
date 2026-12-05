@@ -119,6 +119,7 @@ CREATE TABLE memory_agent_calls (
     ]) {
       database.execute('DROP TABLE $table');
     }
+    database.execute('DROP INDEX IF EXISTS memory_messages_screen_history');
     for (final index in [
       'memory_cards_domain',
       'memory_messages_character',

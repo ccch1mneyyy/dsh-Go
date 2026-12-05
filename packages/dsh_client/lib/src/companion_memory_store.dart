@@ -418,6 +418,10 @@ class CompanionMemoryStore {
         });
       }
       _transaction(() {
+        // Chat reads a separate window of screen speech, even when the room has none.
+        _db.execute('''CREATE INDEX IF NOT EXISTS memory_messages_screen_history
+          ON memory_messages(character_id,session_id,first_seq)
+          WHERE scope='real' AND role='assistant' AND substr(id,1,7)='screen:' ''');
         // Existing v21 files also need the lookup for sent, unfinished requests.
         _db.execute('''CREATE INDEX IF NOT EXISTS memory_organize_inflight_clock ON memory_requests(sent_at_ms)
           WHERE category='organize' AND terminal IS NULL''');

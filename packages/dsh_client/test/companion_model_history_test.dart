@@ -3,6 +3,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 void main() {
+  late Database database;
   late CompanionMemoryStore store;
   late String character;
   var serial = 0;
@@ -33,8 +34,9 @@ void main() {
 
   setUp(() {
     serial = 0;
+    database = sqlite3.openInMemory();
     store = CompanionMemoryStore(
-      sqlite3.openInMemory(),
+      database,
       nowMilliseconds: () => 1796140800000,
       createId: () => 'history-${++serial}',
     );
@@ -64,6 +66,33 @@ void main() {
     ]);
     expect(store.messages(sessionId: session), hasLength(25));
   });
+
+  for (final oldScreen in [false, true]) {
+    test('chat history skips unrelated rows when reading screen speech (old screen: $oldScreen)', () {
+      if (oldScreen) say('screen::first');
+      var count = 0;
+      void addChat(int lines) {
+        for (var i = 0; i < lines; i++) {
+          say('ordinary-${count++}', role: i.isEven ? 'user' : 'assistant');
+        }
+      }
+
+      int pageReads() =>
+          database.status(StatusParameter.cacheHit).current + database.status(StatusParameter.cacheMiss).current;
+      int measure() {
+        final before = pageReads();
+        final rows = history(limit: 4);
+        final reads = pageReads() - before;
+        expect(ids(rows), [if (oldScreen) 'screen::first', for (var i = count - 4; i < count; i++) 'ordinary-$i']);
+        return reads;
+      }
+
+      addChat(32);
+      final short = measure();
+      addChat(512);
+      expect(measure(), lessThanOrEqualTo(short * 2));
+    });
+  }
 
   test('bound screen replay finds the same Unicode host line as the room log', () {
     const host = '屋🚀_%';
