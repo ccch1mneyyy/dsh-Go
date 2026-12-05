@@ -7022,9 +7022,10 @@ void main() {
         return http.StreamedResponse(Stream.value(response.bodyBytes), 200, headers: response.headers);
       }));
       final visit = await _Visit.open([], memoryPath: path, memoryTransport: () => route);
-      addTearDown(() async {
+      addTearDown(() {
         if (!release.isCompleted) release.complete();
-        await wire.close();
+        // Without a listener this future never completes; cleanup must not wait on it.
+        unawaited(wire.close());
       });
       await listening.future.timeout(const Duration(seconds: 5));
       visit.attachment.detach();
