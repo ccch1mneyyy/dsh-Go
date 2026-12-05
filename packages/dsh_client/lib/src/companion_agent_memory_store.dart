@@ -1103,7 +1103,7 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
   }
 
   bool _appliedOrdinaryExtraction(Row turn, _AgentEntryWrite write, MemoryRow input) {
-    if (turn['character_id'] != null || write.collection != 'about_you' || write.references.isNotEmpty ||
+    if (write.collection != 'about_you' || write.references.isNotEmpty ||
         write.proofSources.length != 1 ||
         input.keys.any((key) => !const {'collection', 'kind', 'source', 'sources', 'text'}.contains(key))) {
       return false;
@@ -1114,7 +1114,7 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
       (final String one, null) || (null, [final String one]) => one,
       _ => null,
     };
-    if (source['role'] != 'user' || source['character_id'] != null || named != id) return false;
+    if (source['role'] != 'user' || source['character_id'] != turn['character_id'] || named != id) return false;
     final claim = _agentClaim(turn['claim_id'] as String);
     final event = _agentRevisions(claim['event_sequences'] as String)[id];
     if (event == null || event != source['event_seq']) return false;
@@ -1138,11 +1138,11 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
       JOIN memory_agent_maintenance_claims p ON p.id=t.claim_id
       JOIN json_each(p.event_sequences) old ON old.key=? AND old.value=?
       JOIN memory_events e ON e.seq=old.value AND e.message_id=old.key
-      WHERE t.origin_kind='extract' AND t.closed=1 AND t.character_id IS NULL
+      WHERE t.origin_kind='extract' AND t.closed=1 AND t.character_id IS ?
         AND t.archive_id=? AND p.state IN ('interrupted','finished') AND e.state='pending' AND e.source_rev=?
         AND c.tool_name='remember' AND c.state='applied' AND c.changed_cards!='[]' AND c.target_id IS NOT NULL
         AND c.input_sha256 IN (SELECT value FROM json_each(?)) LIMIT 1
-    ''', [id, event, turn['archive_id'], source['source_rev'], jsonEncode(digests)]).isNotEmpty;
+    ''', [id, event, turn['character_id'], turn['archive_id'], source['source_rev'], jsonEncode(digests)]).isNotEmpty;
   }
 
   // Alternate source spellings, argument defaults and evidence ordering can

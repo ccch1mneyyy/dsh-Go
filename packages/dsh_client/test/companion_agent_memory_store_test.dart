@@ -7978,11 +7978,13 @@ void main() {
     const message = '我把读书笔记写在右侧，也会标上日期。';
     const fact = '我把读书笔记写在右侧。';
 
-    String extract() {
+    String extract([String? characterId]) {
       final claim = store.nextAgentMaintenance(
         kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
       )!;
-      return store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String)['id']! as String;
+      return store.beginAgentMaintenance(
+        kind: 'extract', claimId: claim['id']! as String, characterId: characterId,
+      )['id']! as String;
     }
 
     for (final pinned in [false, true]) {
@@ -8148,6 +8150,33 @@ void main() {
       expect(store.cards(), hasLength(3));
       expect((actualCard(other.targetId!)['evidence'] as List).single['message_id'], 'independent');
       expect(actualCard(otherKind.targetId!)['kind'], 'preference');
+    });
+
+    test('a character resumes its pending creation while another character keeps its own evidence', () {
+      final reader = character('local:reader');
+      final friend = character('local:friend');
+      sayAs('reading', message, reader);
+      final first = extract(reader);
+      final original = call(first, 'first-response', 'remember', {'source': 'reading', 'text': fact});
+      expect(original.targetId, isNotNull);
+      reopen();
+
+      final retry = extract(reader);
+      final repeated = call(retry, 'new-response', 'remember', {'sources': ['reading'], 'text': fact});
+      expect(repeated.applied, isTrue, reason: repeated.code);
+      expect(repeated.changedCardIds, isEmpty);
+      expect(repeated.targetId, isNull);
+      expect(store.cards().single['id'], original.targetId);
+      store.finishAgentMaintenance(turnId: retry, complete: true);
+
+      sayAs('friends-note', message, friend);
+      final independent = extract(friend);
+      expect(call(independent, 'wrong-source', 'remember', {'source': 'reading', 'text': fact}).code,
+          'source_not_in_turn');
+      final own = call(independent, 'same-fact', 'remember', {'source': 'friends-note', 'text': fact});
+      expect(own.changedCardIds, hasLength(1));
+      expect((actualCard(own.targetId!)['evidence'] as List).single['message_id'], 'friends-note');
+      expect(store.cards(), hasLength(2));
     });
 
     test('a new source revision can substantiate the same wording after a cold restart', () {
