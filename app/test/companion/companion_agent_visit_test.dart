@@ -8126,9 +8126,7 @@ void main() {
     }, _Loopback()),
   );
 
-  test(
-    'screen observation revalidates after the model and awaits the actual presentation acknowledgement',
-    () => HttpOverrides.runWithHttpOverrides(() async {
+  Future<void> screenVisit({bool? holdPictureLock}) => HttpOverrides.runWithHttpOverrides(() async {
       const selection = ModelSelection(provider: 'screen-provider', model: 'screen-model');
       const catalog = ModelCatalog(
         defaultSelection: selection,
@@ -8290,9 +8288,13 @@ void main() {
         muxOptions: const MuxOptions(autoReconnect: false),
       );
       addTearDown(client.close);
+      final directory = holdPictureLock == null ? null : Directory.systemTemp.createTempSync('screen-picture-lock-');
+      if (directory != null) addTearDown(() => directory.deleteSync(recursive: true));
+      final memoryPath = directory == null ? null : '${directory.path}/memory.sqlite';
       final elapsed = Stopwatch()..start();
       final visit = await _Visit.open(
         [_message(words: '第一句观察。'), _message(words: '第二句观察。')],
+        memoryPath: memoryPath,
         screenElapsedMilliseconds: () => elapsed.elapsedMilliseconds,
         connection: HostConnection(client: client, isLocal: true),
         catalog: catalog,
@@ -8327,6 +8329,72 @@ void main() {
       try {
         expect(await resident.openMemory(), same(visit.memory));
         expect(resident.characterId, isNotNull);
+        if (holdPictureLock != null) {
+          final store = visit.memory.store;
+          final writer = sqlite3.open(memoryPath!);
+          addTearDown(writer.close);
+          visit.database.execute('PRAGMA busy_timeout=0');
+          final route = await visit.agent.prepareScreenVision({
+            'vision_enabled': true,
+            'vision_host': companionHostKey(visit.container.read(activeHostProvider)),
+            'vision_selection': selection.toJson(),
+          });
+          expect(route?.available, isTrue);
+          final image = CompanionScreenImage.fromNative({
+            'mime_type': 'image/jpeg',
+            'width': 1,
+            'height': 1,
+            'bytes': base64Decode('/9j/wAALCAABAAEBAREA/9k='),
+          })!;
+          String? pictureId;
+          var locked = false, attempts = 0;
+          void unlock() {
+            if (locked) writer.execute('ROLLBACK');
+            locked = false;
+          }
+          visit.agent.onScreenCost = (id, atMs, estimatedCny) {
+            if (pictureId != null || store.localRequestCost(id)?['sent_at_ms'] == null) return;
+            pictureId = id;
+            writer.execute('BEGIN IMMEDIATE');
+            locked = true;
+            visit.database.trace = SqliteTraceCallback((event) {
+              if (locked && event is SqliteTraceStatement && event.sql?.trim().startsWith('BEGIN') == true) {
+                attempts++;
+                if (!holdPictureLock) scheduleMicrotask(unlock);
+              }
+              return 0;
+            }, row: false, profile: false);
+          };
+          Future<CompanionScreenClassification?> read(bool current) => visit.agent.classifyScreen(
+            context: context, image: image, vision: route, isCurrentObservation: () async => current,
+          );
+          try {
+            final result = await read(true);
+            expect(attempts, greaterThan(0));
+            expect(visionRequests, hasLength(1));
+            expect(visit.requests, isEmpty, reason: 'the picture model returned a complete, usable classification');
+            expect(result?.reading, classification);
+            expect(pictureId, visionRequests.single['requestId']);
+            unlock();
+            // A new observation that is no longer current can settle the old
+            // physical receipt without permission to send either model again.
+            expect(await read(false), isNull);
+            expect(visionRequests, hasLength(1));
+            expect(visit.requests, isEmpty);
+            final row = store.requests().single;
+            expect([row['id'], row['provider'], row['state'], row['terminal'], row['input_uncached'], row['output_tokens']],
+                [pictureId, selection.provider, 'finished', 'complete', 7, 5]);
+            final raw = row['raw_usage']! as Map;
+            expect(raw['start_usage'], {'input_tokens': 7});
+            expect(raw['final_usage'], {'input_tokens': 7, 'output_tokens': 5});
+            expect(store.messages(), isEmpty);
+          } finally {
+            unlock();
+            visit.database.trace = null;
+            visit.agent.onScreenCost = null;
+          }
+          return;
+        }
         final rejected = await visit.agent.observeScreen(
           context: context,
           isCurrentObservation: () async {
@@ -8973,8 +9041,12 @@ void main() {
         resident.close();
         await visit.close();
       }
-    }, _Loopback()),
-  );
+    }, _Loopback());
+  test('screen observation revalidates after the model and awaits the actual presentation acknowledgement', screenVisit);
+  for (final hold in [false, true]) {
+    test('a completed image classification survives a local receipt lock (through return: $hold)',
+        () => screenVisit(holdPictureLock: hold));
+  }
 
   for (final forget in [true, false]) {
     test('a queued screen delivery honors the current history cutoff (forget: $forget)',
