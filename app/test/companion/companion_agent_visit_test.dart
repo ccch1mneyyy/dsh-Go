@@ -2754,6 +2754,53 @@ void main() {
     expect(visit.requests.single.containsKey('tools'), isFalse);
   });
 
+  for (final (first, next, expected) in [
+    ('Café ☕', 'Cafe\u0301 ☕', false),
+    ('Cafe\u0301 ☕', 'Café ☕', false),
+    ('Café ☕', 'Café ☕', false),
+    ('Café ☕', 'Cafe ☕', true),
+  ]) {
+    test('a reopened screen presents only different words ($first → $next)', () async {
+      final directory = await Directory.systemTemp.createTemp('screen-unicode-repeat-');
+      addTearDown(() => directory.delete(recursive: true));
+      final path = '${directory.path}/memory.sqlite';
+      final presented = <String>[];
+      for (final words in [first, next]) {
+        final visit = await _Visit.open([
+          _message(words: jsonEncode({'scene': 'reading', 'mood': 'calm', 'salience': .4, 'busy': false,
+            'quip': words, 'saw': 'Cafe\u0301 menu', 'emotion': 'neutral'})),
+        ], memoryPath: path, clock: () => CompanionInitiativeClock(
+            wallMs: DateTime.now().millisecondsSinceEpoch, monoMs: 0, offsetMinutes: 480));
+        final ambient = _AmbientUi();
+        final resident = _screenStoryResident(visit, ambient);
+        await resident.openMemory();
+        visit.memory.changed();
+        await pumpEventQueue();
+        final native = _ScreenSamplePort()..install();
+        final observer = CompanionScreenObserver(agent: visit.agent);
+        try {
+          observer.start();
+          await native.noted.future.timeout(const Duration(seconds: 5));
+          native.releaseNote.complete();
+          await _until(() => native.finished.isNotEmpty);
+          presented.addAll(ambient.presented.map((line) => line.text));
+          expect(visit.requests, hasLength(1));
+        } finally {
+          observer.stop();
+          native.close();
+          resident.close();
+          await visit.close();
+        }
+      }
+      final cold = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _now);
+      addTearDown(cold.close);
+      final originals = [first, if (expected) next];
+      expect(cold.messages().map((row) => row['screen_saw']), everyElement('Cafe\u0301 menu'));
+      expect(cold.messages().map((row) => row['text']), presented);
+      expect(presented, originals);
+    });
+  }
+
   test('recent screen lines mark only an adjacent reply from the same captured conversation as answered', () async {
     final visit = await _Visit.open([_message(words: jsonEncode({
       'scene': 'reading', 'mood': 'calm', 'salience': .2, 'busy': false, 'quip': '', 'emotion': 'neutral',
