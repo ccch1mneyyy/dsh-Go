@@ -433,6 +433,8 @@ class CompanionMemoryStore {
         // Existing v21 files also need the lookup for sent, unfinished requests.
         _db.execute('''CREATE INDEX IF NOT EXISTS memory_organize_inflight_clock ON memory_requests(sent_at_ms)
           WHERE category='organize' AND terminal IS NULL''');
+        _db.execute('''CREATE INDEX IF NOT EXISTS memory_messages_screen_replay
+          ON memory_messages(character_id,id) WHERE scope='real' AND substr(id,1,7)='screen:' ''');
         // Old v22 files already contain the creation receipts used on cold retry.
         _db.execute('''CREATE INDEX IF NOT EXISTS memory_agent_applied_remember_digest ON memory_agent_calls(input_sha256)
           WHERE tool_name='remember' AND state='applied' AND changed_cards!='[]' AND target_id IS NOT NULL''');
@@ -1190,6 +1192,13 @@ class CompanionMemoryStore {
     if (sinceUtcMs != null) {
       where.add('m.said_at_utc>=?');
       values.add(sinceUtcMs);
+    }
+    if (sessionId == null && idPrefix != null && idPrefix.startsWith('screen:') &&
+        idPrefix != 'screen:' && idPrefix.endsWith(':')) {
+      // Bound replay spans phone conversations. ':' and ';' delimit the exact
+      // host prefix within the character's index, even for wildcard characters.
+      where.add("substr(m.id,1,7)='screen:' AND m.id>=? AND m.id<?");
+      values.addAll([idPrefix, '${idPrefix.substring(0, idPrefix.length - 1)};']);
     }
     if (filterCharacter) {
       _checkMemoryCharacter(characterId);
