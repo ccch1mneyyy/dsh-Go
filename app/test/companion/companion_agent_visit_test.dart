@@ -1712,6 +1712,21 @@ void main() {
     expect(visit.requests, isEmpty, reason: 'local repetition checks do not call a model');
   });
 
+  for (final valid in <bool?>[false, true, null]) {
+    test('a text-only screen sample is checked before the model request (valid=$valid)', () async {
+      final visit = await _Visit.open([_message(words: '{"scene":"reading"}')]);
+      _screenStoryResident(visit, _AmbientUi());
+      final reading = await visit.agent.classifyScreen(
+        context: {'type': 'screen_observation', 'text': '正在读第八章。'},
+        isCurrentObservation: valid == null ? null : () async => valid,
+      );
+      final sent = valid != false;
+      expect(reading?.reading['scene'], sent ? 'reading' : null);
+      expect(visit.requests.length, sent ? 1 : 0);
+      expect(visit.memory.store.requests().where((row) => row['sent_at_ms'] != null), hasLength(sent ? 1 : 0));
+    });
+  }
+
   test('a usable screen thought survives malformed model fields with a legal emotion', () async {
     const words = '报错的行号终于找到了。';
     final visit = await _Visit.open([_message(words: jsonEncode({

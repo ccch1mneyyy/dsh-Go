@@ -246,9 +246,8 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
     var completeReceipt = false;
     var hostTurnEnded = false;
     try {
-      // The image receipt has settled before reserving this text request. A
-      // native change during route lookup must still prevent its dispatch.
-      if (image != null && (!await isCurrentObservation!() || !live())) return null;
+      // The screen may have changed while the text route was being resolved.
+      if (isCurrentObservation != null && (!await isCurrentObservation() || !live())) return null;
       modelAttempted = true;
       final message = await route.readAgent(
         request: request,
