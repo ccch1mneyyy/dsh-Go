@@ -1915,7 +1915,7 @@ class CompanionMemoryStore {
     return clause != original &&
         clause.isNotEmpty &&
         // A period before a digit is a decimal point (1.5), not a clause boundary.
-        text.split(RegExp(r'(?:[，,。;；\r\n]|\.(?!\d))+')).any((part) => normalizeMemoryText(part) == clause);
+        text.split(RegExp(r'(?:[，,。;；\r\n]|\.(?!\p{Nd}))+', unicode: true)).any((part) => normalizeMemoryText(part) == clause);
   }
 
   List<MemoryRow> _sourceExcludedFacts(MemoryRow source) => (jsonDecode(
@@ -1945,13 +1945,13 @@ class CompanionMemoryStore {
     }
 
     final body = normalizeMemoryText(word.replaceFirst(RegExp(r'[。.!！?？]+$'), ''));
-    if (body == word || body.isEmpty || RegExp(r'[。;；]|\.(?!\d)').hasMatch(body)) return;
+    if (body == word || body.isEmpty || RegExp(r'[。;；]|\.(?!\p{Nd})', unicode: true).hasMatch(body)) return;
     // Match both *outside* edges of each candidate. An internal ! in a title
     // belongs to the literal. Newlines delimit clauses even beside whitespace.
-    const boundary = r'(?:[，,。;；!！?？\r\n]|\.(?!\d))';
+    const boundary = r'(?:[，,。;；!！?？\r\n]|\.(?!\p{Nd}))';
     const space = r'[^\S\r\n]';
     final literal = body.split(' ').map(RegExp.escape).join('$space+');
-    final clause = RegExp('(?:^|$boundary)$space*(?=($literal)$space*(?:$boundary|\$))');
+    final clause = RegExp('(?:^|$boundary)$space*(?=($literal)$space*(?:$boundary|\$))', unicode: true);
     final titleStarts = <int>[];
     Int32List? titleDepth;
     for (final bracket in RegExp('[《》]').allMatches(folded)) {
@@ -1994,7 +1994,7 @@ class CompanionMemoryStore {
     final candidates = <({int start, int end})>{
       if (!_anchorWord(word)) ..._literalFactSpans(folded, word, 0, folded.length),
       if (body.isNotEmpty && body != word)
-        for (final clause in RegExp(r'(?:[^，,。.;；\r\n]|\.(?=\d))+').allMatches(text))
+        for (final clause in RegExp(r'(?:[^，,。.;；\r\n]|\.(?=\p{Nd}))+', unicode: true).allMatches(text))
           if (_containsCardText(clause[0]!, {'text': fact}))
             ..._literalFactSpans(folded, body, clause.start, clause.end),
     };
@@ -4476,21 +4476,17 @@ void _messageText(String text) {
 final _wordCharacter = RegExp(r'[\p{L}\p{N}]', unicode: true);
 final _hanCharacter = RegExp(r'\p{Script=Han}', unicode: true);
 final _asciiWord = RegExp(r'[a-z0-9_]');
+final _decimalDigit = RegExp(r'\p{Nd}', unicode: true);
+// Never cut a run of decimal digits, including either edge of a decimal separator.
+final _insideNumber = RegExp(r'(?<=\p{Nd})(?=[.．٫]?\p{Nd})|(?<=\p{Nd}[.．٫])(?=\p{Nd})', unicode: true);
 
 bool _anchorWord(String word) =>
     _wordCharacter.hasMatch(word) && (!_hanCharacter.hasMatch(word) || word.runes.length >= 2);
 
-/// A word ending in a digit is not the number 1 inside 1.5.
-bool _continuesNumber(String word, String text, int end) =>
-    RegExp(r'\d$').hasMatch(word) &&
-    end + 1 < text.length &&
-    text[end] == '.' &&
-    RegExp(r'\d').hasMatch(text[end + 1]);
-
 bool _atAnchorBoundary(String text, String word, int start, int end, {required bool terminalPunctuation}) {
-  final decimal = (terminalPunctuation && word.endsWith('.') && end < text.length && RegExp(r'\d').hasMatch(text[end])) ||
-      _continuesNumber(word, text, end);
-  return !decimal &&
+  return !(terminalPunctuation && word.endsWith('.') && _decimalDigit.matchAsPrefix(text, end) != null) &&
+      _insideNumber.matchAsPrefix(text, start) == null &&
+      _insideNumber.matchAsPrefix(text, end) == null &&
       (!_asciiWord.hasMatch(word[0]) || start == 0 || !_asciiWord.hasMatch(text[start - 1])) &&
       (!_asciiWord.hasMatch(word[word.length - 1]) || end == text.length || !_asciiWord.hasMatch(text[end]));
 }

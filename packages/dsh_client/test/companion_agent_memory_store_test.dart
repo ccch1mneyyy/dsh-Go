@@ -814,30 +814,57 @@ void main() {
     expect(store.messages().single['text'], text);
   });
 
-  for (final hasLiteral in [false, true]) {
-    test('terminal-dot withdrawal preserves a decimal before a later literal (literal: $hasLiteral)', () {
-      final target = seed('费率是 1.');
-      final text = hasLiteral ? '费率是 1.5；费率是 1. 我开始学长笛。' : '费率是 1.5，我开始学长笛。';
+  for (final (integer, fraction, hasLiteral) in [
+    ('1', '5', false), ('1', '5', true), ('１', '５', false), ('١', '٥', true), ('𝟙', '𝟝', true),
+  ]) {
+    final number = '$integer.$fraction';
+    test('terminal-dot withdrawal preserves a decimal before a later literal (literal: $hasLiteral, $number)', () {
+      final target = seed('费率是 $integer.');
+      final text = hasLiteral ? '费率是 $number；费率是 $integer. 我开始学长笛。' : '费率是 $number，我开始学长笛。';
       final mixed = say('decimal-original', text);
       store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
       expect(store.messages().single['extraction_state'], 'pending');
       reopen();
       final batch = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length)!;
       final source = batch.sources.singleWhere((row) => row['id'] == mixed['id']);
-      expect(source['text'], hasLiteral ? '费率是 1.5；\n我开始学长笛。' : text);
-      if (hasLiteral) expect(source['quote_parts'], ['费率是 1.5；', '我开始学长笛。']);
+      expect(source['text'], hasLiteral ? '费率是 $number；\n我开始学长笛。' : text);
+      if (hasLiteral) expect(source['quote_parts'], ['费率是 $number；', '我开始学长笛。']);
       final claim = store.nextAgentMaintenance(
         kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
       )!;
       final extracting = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String);
       final turn = extracting['id']! as String;
-      final kept = call(turn, 'remember-decimal', 'remember', {'text': '费率是 1.5', 'source': mixed['id']});
+      final kept = call(turn, 'remember-decimal', 'remember', {'text': '费率是 $number', 'source': mixed['id']});
       expect(kept.applied, isTrue, reason: kept.code);
       expect(actualCard(kept.targetId!)['evidence'], isNotEmpty);
       for (final proof in (actualCard(kept.targetId!)['evidence'] as List).cast<MemoryRow>()) {
         expect(text.contains(proof['quote']! as String), isTrue);
       }
       store.finishAgentMaintenance(turnId: turn, complete: true);
+      expect(store.messages().single['text'], text);
+    });
+  }
+
+  for (final (shorter, longer) in [
+    for (final (integer, separator, fraction) in [('１', '．', '５'), ('١', '٫', '٥')])
+      for (final suffix in ['', separator]) ('版本是 $integer$suffix', '版本是 $integer$separator$fraction'),
+    ('车次是 １８', '车次是 １８７'),
+    ('１７路车站', '１１７路车站'),
+    ('费率是 1.5', '费率是 1.5７'),
+    ('𝟙𝟠路车站', '𝟟𝟙𝟠路车站'),
+    ('车次是 18', '车次是 187'),
+    ('5元', '1.5元'),
+    ('．５元', '１．５元'),
+    ('٥元', '١٫٥元'),
+  ]) {
+    test('withdrawing "$shorter" preserves the distinct number in "$longer"', () {
+      final target = seed(shorter);
+      final text = '$longer；$shorter，周末去爬山。';
+      say('mixed-version', text);
+      store.deleteCard(id: target['id']! as String, expectedRowRev: target['row_rev']! as int);
+      reopen();
+      final source = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length)!.sources.single;
+      expect(source['quote_parts'], ['$longer；', '，周末去爬山。']);
       expect(store.messages().single['text'], text);
     });
   }
@@ -934,13 +961,15 @@ void main() {
     expect(store.messages().singleWhere((row) => row['id'] == mixed['id'])['extraction_state'], 'done');
   });
 
-  for (final cardText in ['版本是 1.5。', '版本是 1.5 。']) {
+  for (final (forgottenBody, gap) in [
+    ('版本是 1.5', ''), ('版本是 1.5', ' '), ('版本是 ١.٥', ''), ('版本是 𝟙.𝟝', ' '),
+  ]) {
+    final cardText = '$forgottenBody$gap。';
     test('punctuation-equivalent decimal facts stay excluded from maintenance sources across reopen ($cardText)', () {
-      const forgottenBody = '版本是 1.5';
       const firstFact = '我开始学长笛';
       const secondFact = '周末我会去爬山';
       // The mixed clause omits the card's terminal punctuation. Keep the decimal intact.
-      const mixedText = '$firstFact，$forgottenBody，$secondFact。';
+      final mixedText = '$firstFact，$forgottenBody，$secondFact。';
       final original = say('decimal-original', cardText);
       final creating = begin(original);
       final remembered = call(creating, 'remember-decimal', 'remember', {'text': cardText});
@@ -1017,10 +1046,9 @@ void main() {
     });
 
     test('legacy extraction removes a punctuation-equivalent decimal fact without bridging retained quotes ($cardText)', () {
-      const forgottenBody = '版本是 1.5';
       const firstFact = '我开始学长笛';
       const secondFact = '周末我会去爬山';
-      const mixedText = '$firstFact，$forgottenBody，$secondFact。';
+      final mixedText = '$firstFact，$forgottenBody，$secondFact。';
       final original = say('decimal-original', cardText);
       final creating = begin(original);
       final remembered = call(creating, 'remember-decimal', 'remember', {'text': cardText});
