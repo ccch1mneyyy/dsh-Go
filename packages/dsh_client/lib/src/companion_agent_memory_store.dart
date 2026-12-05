@@ -1054,6 +1054,25 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
     }
     final claim = _agentClaim(turn['claim_id'] as String);
     final sources = {for (final row in write.proofSources) row['id'] as String: row['source_rev'] as int};
+    // Creating a proof group keeps each source once. For a pair, both possible
+    // orders give the same group unless event_time binds it to the first source.
+    final listed = input['sources'];
+    if (listed is List && sources.length == 2) {
+      final pair = sources.keys.toList();
+      for (final order in [
+        if (listed.length > 2) pair,
+        if (!input.containsKey('event_time')) [pair.last, pair.first],
+      ]) {
+        final spelling = {...input, 'sources': order};
+        for (final candidate in [
+          spelling,
+          if (!input.containsKey('kind')) {...spelling, 'kind': 'fact'}
+          else if (input['kind'] == 'fact') Map.of(spelling)..remove('kind'),
+        ]) {
+          digests.add(sha256.convert(utf8.encode(_canonicalJson(candidate))).toString());
+        }
+      }
+    }
     // A new extraction can legitimately receive an old, already completed
     // screen line as context. Only an actual queued event still pending for
     // this role in BOTH claims proves that its unfinished work was resumed.
