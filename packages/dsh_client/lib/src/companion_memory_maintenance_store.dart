@@ -798,7 +798,9 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     for (final call in failures) {
       final digest = sha256.convert(utf8.encode(_canonicalJson(call.input))).toString();
       if (_db.select("SELECT 1 FROM memory_agent_calls WHERE turn_id=? AND tool_name=? AND input_sha256=? "
-          "AND state='applied' LIMIT 1", [turnId, call.tool, digest]).isNotEmpty) continue;
+          "AND state='applied' LIMIT 1", [turnId, call.tool, digest]).isNotEmpty) {
+        continue;
+      }
       if (!const ['remember', 'person', 'impression', 'revise', 'ask_later'].contains(call.tool)) return scope;
       final changes = call.input['changes'];
       final writes = changes is List && (call.tool == 'revise' || call.input['card'] != null) ? changes : [call.input];

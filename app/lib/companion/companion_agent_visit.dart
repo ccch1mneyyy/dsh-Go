@@ -1583,7 +1583,9 @@ class _CompanionAgentVisit {
     );
     bool sourceCurrent({bool beforePresentation = false}) {
       if (!visitCurrent() || !identical(owner, memory) || characterId != role ||
-          candidate.contextKey != target.initiativeView.contextKey) return false;
+          candidate.contextKey != target.initiativeView.contextKey) {
+        return false;
+      }
       final stamp = clock();
       return fromMemory
           ? owner.store.isMemoryInitiativeCurrent(captured, nowMs: stamp.wallMs, characterId: role,
