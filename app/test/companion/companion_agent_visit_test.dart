@@ -1890,6 +1890,93 @@ void main() {
     });
   }
 
+  for (final (confirmed, throughDrain) in [(false, false), (true, false), (true, true)]) {
+    test('Full screen keeps the Host dispatch boundary during a phone write lock (confirmed=$confirmed, through drain=$throughDrain)', () async {
+      final directory = await Directory.systemTemp.createTemp('screen-host-dispatch-');
+      addTearDown(() => directory.delete(recursive: true));
+      final path = '${directory.path}/memory.sqlite';
+      final writer = sqlite3.open(path);
+      addTearDown(writer.close);
+      final peer = await NotesPeer.open();
+      addTearDown(peer.close);
+      late _Visit visit;
+      var posts = 0, modelPosts = 0, busyWrites = 0;
+      var locked = false, finishedOnHost = false;
+      void unlock() {
+        if (locked) writer.execute('ROLLBACK');
+        locked = false;
+      }
+      final scripted = HostModelRoute()..model = () => MockClient((_) async {
+        modelPosts++;
+        return _message(words: '{"scene":"reading"}');
+      });
+      peer.respond = (request, body) async {
+        if (request.uri.path != hostAgentPath || request.uri.queryParameters['kind'] == 'screen') {
+          await NotesPeer.json(request, {}, status: 404);
+          return;
+        }
+        if (request.method == 'GET') {
+          await NotesPeer.json(request, peer.hostModel.capability);
+          return;
+        }
+        posts++;
+        final response = request.response..bufferOutput = false;
+        response.headers.contentType = ContentType.parse('application/x-ndjson');
+        if (confirmed) {
+          final frames = await scripted.answer(request.method, body).body.toList();
+          finishedOnHost = frames.any((frame) => (jsonDecode(utf8.decode(frame)) as Map)['type'] == 'finish');
+          expect(visit.memory.store.requests().single['uncertain_at_ms'], isNotNull);
+          writer.execute('BEGIN IMMEDIATE');
+          locked = true;
+          visit.database.trace = SqliteTraceCallback((event) {
+            if (locked && event is SqliteTraceStatement && event.sql?.trim().startsWith('BEGIN') == true) {
+              busyWrites++;
+              if (!throughDrain) scheduleMicrotask(unlock);
+            }
+            return 0;
+          }, row: false, profile: false);
+          for (final frame in frames) response.add(frame);
+        } else {
+          response.writeln(jsonEncode({'requestId': body!['requestId'], 'type': 'accepted',
+            'instanceId': HostModelRoute.instanceId, 'provider': HostModelRoute.provider, 'model': companionLightModel}));
+        }
+        await response.close();
+      };
+      SharedPreferences.setMockInitialValues({
+        'companion_mode': 'full', 'companion_initiative_enabled': false,
+        'companion_sessions': jsonEncode({'local:local': {'id': 'dispatch-room', 'full': true}}),
+      });
+      visit = await _Visit.open([], apiKey: '', memoryPath: path, connection: HostConnection(client: peer.client, isLocal: true));
+      addTearDown(unlock);
+      visit.database.execute('PRAGMA busy_timeout=0');
+      final resident = _screenStoryResident(visit, _AmbientUi());
+      await resident.openMemory();
+      await visit.container.read(companionSessionsProvider.notifier).ready;
+      await visit.container.read(companionPersonaProvider.notifier).ready;
+      await visit.container.read(companionModeProvider.notifier).choose(CompanionMode.full);
+      final result = await visit.agent.classifyScreen(context: {'type': 'screen_observation', 'text': '在读第八章。'});
+      expect(posts, 1);
+      expect(modelPosts, confirmed ? 1 : 0);
+      expect(finishedOnHost, confirmed);
+      final id = visit.memory.store.requests().single['id'];
+      unlock();
+      await visit.close();
+      final row = writer.select('SELECT * FROM memory_requests WHERE id=?', [id]).single;
+      expect(row['uncertain_at_ms'], isNotNull);
+      if (confirmed) {
+        expect(busyWrites, greaterThanOrEqualTo(1));
+        expect(result?.reading['scene'], 'reading');
+        expect(row['sent_at_ms'], isNotNull);
+        expect([row['state'], row['terminal'], row['input_uncached'], row['output_tokens']], ['finished', 'complete', 12, 8]);
+      } else {
+        expect(result, isNull);
+        expect(row['sent_at_ms'], isNull);
+        expect(row['terminal'], 'dispatch_unknown');
+        expect([row['input_uncached'], row['output_tokens']], [null, null]);
+      }
+    });
+  }
+
   test('a usable screen thought survives malformed model fields with a legal emotion', () async {
     const words = '报错的行号终于找到了。';
     final visit = await _Visit.open([_message(words: jsonEncode({
