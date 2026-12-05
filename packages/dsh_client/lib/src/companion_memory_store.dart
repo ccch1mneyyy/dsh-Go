@@ -461,6 +461,8 @@ class CompanionMemoryStore {
           "WHERE state='reserved' AND id IN (SELECT opportunity_id FROM memory_initiative_spends WHERE state='reserved')",
         );
         _db.execute("UPDATE memory_initiative_spends SET state='unknown' WHERE state='reserved'");
+        _db.execute('''CREATE INDEX IF NOT EXISTS memory_request_budget_clock
+          ON memory_requests($_latestRequestClock) WHERE $_sharedBudgetRows''');
       });
       if (!screenMemoryEnabled) _retireDisabledScreenMemory();
     } catch (_) {
@@ -468,6 +470,12 @@ class CompanionMemoryStore {
       rethrow;
     }
   }
+
+  // NULL identifies requests with no dispatch observation. For every other
+  // row this clock bounds the effective budget time, even after a clock jump.
+  static const _latestRequestClock =
+      'MAX(reserved_at_ms,COALESCE(sent_at_ms,uncertain_at_ms),COALESCE(uncertain_at_ms,sent_at_ms))';
+  static const _sharedBudgetRows = "category!='chat' AND state!='released'";
 
   final Database _db;
   final String? Function(String archive, String? character, String session, String id)? _legacyScreenHost;
@@ -3263,11 +3271,15 @@ class CompanionMemoryStore {
       // Host handoff becomes recent again only when the clock reaches that time.
       final rows = _db.select(
         '''
+        WITH candidates AS (
+          SELECT * FROM memory_requests WHERE $_sharedBudgetRows AND $_latestRequestClock IS NULL
+          UNION ALL
+          SELECT * FROM memory_requests WHERE $_sharedBudgetRows AND $_latestRequestClock>?1
+        )
         SELECT *, MAX(COALESCE(sent_at_ms,uncertain_at_ms,reserved_at_ms),
                       CASE WHEN reserved_at_ms<=?2 THEN reserved_at_ms ELSE 0 END,
                       CASE WHEN uncertain_at_ms<=?2 THEN uncertain_at_ms ELSE 0 END) AS budget_at_ms
-        FROM memory_requests WHERE category!='chat' AND state!='released'
-          AND (budget_at_ms>?1 OR (sent_at_ms IS NULL AND uncertain_at_ms IS NULL AND state='reserved'))
+        FROM candidates WHERE budget_at_ms>?1 OR (sent_at_ms IS NULL AND uncertain_at_ms IS NULL AND state='reserved')
       ''',
         [at - 30 * 86400000, at],
       );
