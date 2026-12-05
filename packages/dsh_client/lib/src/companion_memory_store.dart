@@ -3308,11 +3308,14 @@ class CompanionMemoryStore {
     return id;
   }
 
-  void markRequestSent(String id) => _transaction(() {
+  /// A deferred Host receipt uses the phone's original observation time.
+  void markRequestSent(String id, {int? observedAtMs}) => _transaction(() {
     final row = _request(id);
     if (row['sent_at_ms'] != null) return;
     if (row['state'] != 'reserved' && row['terminal'] != 'dispatch_unknown') throw _conflict;
-    _db.execute("UPDATE memory_requests SET sent_at_ms=?,state='sent',terminal=NULL WHERE id=?", [_checkedNow(), id]);
+    _db.execute("UPDATE memory_requests SET sent_at_ms=?,state='sent',terminal=NULL WHERE id=?", [
+      _checkedNow(observedAtMs), id,
+    ]);
   });
 
   /// Before the full-mode owner HTTP call: acceptance/dispatch can become
@@ -3864,8 +3867,8 @@ class CompanionMemoryStore {
     );
   }
 
-  int _checkedNow() {
-    final at = _now();
+  int _checkedNow([int? observedAtMs]) {
+    final at = observedAtMs ?? _now();
     if (at < 0 || at > 8640000000000000) {
       throw const DshRemoteException('companion/unavailable', 'Companion clock is unavailable', {'status': 503});
     }
