@@ -8191,6 +8191,31 @@ void main() {
       expect((actualCard(changed.targetId!)['evidence'] as List).single['source_rev'], 2);
       store.finishAgentMaintenance(turnId: retry, complete: true);
     });
+
+    for (final (label, original, resumed) in <(String, MemoryRow, MemoryRow)>[
+      ('explicit null kind', {'kind': null}, {'kind': null}),
+      ('null kind to default', {'kind': null}, {'kind': 'fact'}),
+      ('explicit keywords', {'keywords': ['笔记']}, {'keywords': ['笔记']}),
+      ('original default keyword list', {'keywords': [fact]}, {}),
+      ('resumed default keyword list', {}, {'keywords': [fact]}),
+      ('original null keywords', {'keywords': null}, {}),
+    ]) {
+      test('a resumed creation keeps its original card with $label', () {
+        say('reading', message);
+        final input = {'source': 'reading', 'text': fact};
+        final saved = call(extract(), 'first-save', 'remember', {...input, ...original});
+        expect(saved.changedCardIds, hasLength(1));
+        reopen();
+        final retry = extract();
+        final repeated = call(retry, 'second-save', 'remember', {...input, ...resumed});
+        expect(repeated.applied, isTrue, reason: repeated.code);
+        expect(repeated.changedCardIds, isEmpty);
+        expect(store.cards().single['id'], saved.targetId);
+        final different = call(retry, 'different-keywords', 'remember', {...input, 'keywords': ['日期']});
+        expect(different.changedCardIds, hasLength(1));
+        expect(store.cards(), hasLength(2));
+      });
+    }
   });
 
   test(

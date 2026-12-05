@@ -1105,7 +1105,7 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
   bool _appliedOrdinaryExtraction(Row turn, _AgentEntryWrite write, MemoryRow input) {
     if (write.collection != 'about_you' || write.references.isNotEmpty ||
         write.proofSources.length != 1 ||
-        input.keys.any((key) => !const {'collection', 'kind', 'source', 'sources', 'text'}.contains(key))) {
+        input.keys.any((key) => !const {'collection', 'kind', 'keywords', 'source', 'sources', 'text'}.contains(key))) {
       return false;
     }
     final source = write.proofSources.single;
@@ -1119,15 +1119,26 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
     final event = _agentRevisions(claim['event_sequences'] as String)[id];
     if (event == null || event != source['event_seq']) return false;
     // Compare what was created even if the owner has since pinned or edited it.
-    final digests = <String>[];
-    for (final proof in [{'source': id}, {'sources': [id]}]) {
-      for (final collection in [null, 'about_you']) {
-        for (final kind in [if (write.kind == 'fact') null, write.kind]) {
-          final spelling = {...proof, 'text': write.text, 'collection': ?collection, 'kind': ?kind};
-          digests.add(sha256.convert(utf8.encode(_canonicalJson(spelling))).toString());
-        }
-      }
+    String digest(MemoryRow value) => sha256.convert(utf8.encode(_canonicalJson(value))).toString();
+    var spellings = <MemoryRow>[
+      {'source': id, 'text': write.text},
+      {'sources': [id], 'text': write.text},
+    ];
+    // An omitted or null field takes its creation default. An explicit keyword
+    // list only shares that default when it contains exactly the original text.
+    for (final (key, value, isDefault) in [
+      ('collection', write.collection, true),
+      ('kind', write.kind, write.kind == 'fact'),
+      ('keywords', write.keywords, write.keywords.length == 1 && write.keywords.single == write.text),
+    ]) {
+      spellings = [
+        for (final spelling in spellings) ...[
+          if (isDefault) ...[spelling, {...spelling, key: null}],
+          {...spelling, key: value},
+        ],
+      ];
     }
+    final digests = [digest(input), ...spellings.map(digest)];
     // Both claims must own this exact queued revision. Another pending member
     // of either claim cannot make completed context an interrupted creation.
     // A failed continuation can close the parent as finished with this event
