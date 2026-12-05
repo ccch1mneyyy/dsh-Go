@@ -1197,6 +1197,10 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
     final ordinary = _agentPlanControlGroup(turn, input, forgetting: forgetting, deleteChat: false);
     final pending = raw == null || raw.rawMessages.isEmpty ? null : _RawErasePlan(raw, ordinary);
     if (ordinary.deleted.isNotEmpty) {
+      if (turn['origin_kind'] == 'extract') {
+        final claim = _agentClaim(turn['claim_id'] as String);
+        _recordExtractionWrites(turn, claim['event_sequences'] as String, ordinary.deleted);
+      }
       final roots = _agentForgottenRoots(turn, ordinary);
       final current = _memoryDomainCards(turn['character_id'] as String?)
           .where((card) => _memoryReferencesCurrent(card['id'] as String))

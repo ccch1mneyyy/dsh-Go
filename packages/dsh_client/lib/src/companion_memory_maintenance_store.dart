@@ -721,19 +721,54 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
   /// A failed local write may be retried only when replaying its pending
   /// sources cannot repeat an earlier committed change, even after reopening.
   bool extractionAlreadyChangedMemory(String turnId) => _db.select('''
+    SELECT 1 FROM memory_agent_turns current JOIN memory_agent_calls call ON call.turn_id=current.id
+    WHERE current.id=? AND current.origin_kind='extract' AND call.state='applied'
+      AND (call.before_control_revision!=call.after_control_revision OR call.changed_cards!='[]')
+    UNION ALL
     SELECT 1 FROM memory_agent_turns current
     JOIN memory_agent_maintenance_claims active ON active.id=current.claim_id
     JOIN json_each(active.event_sequences) event
-    JOIN memory_messages source ON source.id=event.key AND source.character_id IS current.character_id
-    JOIN memory_agent_turns prior ON prior.origin_kind='extract' AND prior.archive_id=current.archive_id
-      AND prior.character_id IS current.character_id
-    JOIN memory_agent_maintenance_claims previous ON previous.id=prior.claim_id
-    JOIN json_each(previous.event_sequences) old ON old.key=event.key AND old.value=event.value
-    JOIN memory_agent_calls call ON call.turn_id=prior.id
-    WHERE current.id=? AND call.state='applied'
-      AND (call.before_control_revision!=call.after_control_revision OR call.changed_cards!='[]')
+    JOIN memory_events e ON e.seq=event.value AND e.message_id=event.key AND e.state='pending'
+    JOIN memory_agent_turns prior ON prior.id=e.applied_extraction_turn
+      AND prior.archive_id=current.archive_id AND prior.character_id IS current.character_id
+    WHERE current.id=? AND current.origin_kind='extract'
     LIMIT 1
-  ''', [turnId]).isNotEmpty;
+  ''', [turnId, turnId]).isNotEmpty;
+
+  void _recordExtractionWrites(Row turn, String eventSequences, Set<String> cards) {
+    final events = _agentRevisions(eventSequences);
+    for (final source in _agentProofSources(cards)) {
+      if (source['character_id'] == turn['character_id'] && events[source['id']] == source['event_seq']) {
+        _db.execute("UPDATE memory_events SET applied_extraction_turn=? WHERE seq=? AND state='pending'", [
+          turn['id'], source['event_seq'],
+        ]);
+      }
+    }
+  }
+
+  // A v22 receipt names changed cards but does not preserve their old proof.
+  // Recover only revisions still present, including the referenced parents.
+  void _backfillExtractionWrites() {
+    for (final turn in _db.select('''
+      SELECT t.*,p.event_sequences FROM memory_agent_turns t
+      JOIN memory_agent_maintenance_claims p ON p.id=t.claim_id
+      WHERE t.origin_kind='extract' AND t.changed_cards!='[]'
+        AND t.archive_id=(SELECT id FROM memory_archive WHERE singleton=1)
+        AND EXISTS (
+          SELECT 1 FROM json_each(p.event_sequences) old
+          JOIN memory_events e ON e.seq=old.value AND e.message_id=old.key WHERE e.state='pending'
+        )
+    ''')) {
+      final shown = _agentRevisions(turn['shown_cards'] as String);
+      final unchanged = <String>{
+        for (final card in _db.select('SELECT id,row_rev FROM memory_cards WHERE id IN (SELECT value FROM json_each(?))',
+            [turn['changed_cards']]))
+          if (shown[card['id']] == card['row_rev'] && _memoryReferencesCurrent(card['id'] as String))
+            card['id'] as String,
+      };
+      _recordExtractionWrites(turn, turn['event_sequences'] as String, unchanged);
+    }
+  }
 
   void finishAgentMaintenance({required String turnId, required bool complete}) => _transaction(() {
     final turn = _agentTurn(turnId);
@@ -1052,6 +1087,9 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
   void _advanceAgentMaintenanceCommit(Row turn, Set<String> changed) {
     if (turn['origin_kind'] == 'chat') return;
     final claim = _agentClaim(turn['claim_id'] as String);
+    if (turn['origin_kind'] == 'extract' && changed.isNotEmpty) {
+      _recordExtractionWrites(turn, claim['event_sequences'] as String, changed);
+    }
     final ids = {..._agentIds(claim['changed_cards'] as String), ...changed};
     final revisions = _agentRevisions(claim['card_revisions'] as String);
     final scopes = (jsonDecode(claim['scope_card_revisions'] as String) as Map<String, dynamic>).map(

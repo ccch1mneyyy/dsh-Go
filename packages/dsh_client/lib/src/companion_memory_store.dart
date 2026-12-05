@@ -135,7 +135,7 @@ class CompanionMemoryStore {
       _db.execute('PRAGMA foreign_keys = ON');
       _db.execute('PRAGMA busy_timeout = 1000');
       final version = _db.select('PRAGMA user_version').single['user_version'] as int;
-      if (version > 22) {
+      if (version > 23) {
         throw const DshRemoteException('companion/newer-store', 'This memory store needs a newer app', {'status': 409});
       }
       if (version == 0) {
@@ -415,6 +415,14 @@ class CompanionMemoryStore {
             )
           ''');
           _db.execute('PRAGMA user_version = 22');
+        });
+      }
+      if (version < 23) {
+        _transaction(() {
+          _db.execute('ALTER TABLE memory_events ADD COLUMN applied_extraction_turn TEXT '
+              'REFERENCES memory_agent_turns(id) ON DELETE SET NULL');
+          _backfillExtractionWrites();
+          _db.execute('PRAGMA user_version = 23');
         });
       }
       _transaction(() {
