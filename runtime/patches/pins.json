@@ -1099,7 +1099,7 @@
     "piai-responses-final-text.diff": {
       "0.2.2-rc.1": {
         "node_modules/@earendil-works/pi-ai/dist/api/openai-responses-shared.js": {
-          "after": "1007e605b754769ee3e0ec9660198aee162d52a4a59c7f40a84c3107018da83c",
+          "after": "e331c9b4af384fe790e3637e0d5c9d1cbddb593781d07905925f6477cce8ac11",
           "before": "00796997da00cd4cb77ae8c1c4bb92a3d4a4a4dd5bea18524de7173e4f877e4c"
         }
       }
