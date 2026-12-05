@@ -276,9 +276,9 @@ Most phones should use \`$ARM64\` from the Assets below. The x86_64 build is onl
 NOTES
 fi
 
-# R2's manifest: downloads through /beta/<version>/ (the app's channel), the
-# routes the files are on. GitHub's: the app derives GitHub URLs itself.
-jq --arg base "$ORIGIN/beta/$VERSION/" --arg page "$ORIGIN/beta" --slurpfile n "$TMP/notes.json" \
+# Beta APK paths resolve against the manifest's host, so the app can keep
+# its channel token on that host. GitHub's manifest derives its own URLs.
+jq --arg base "/beta/$VERSION/" --arg page "$ORIGIN/beta" --slurpfile n "$TMP/notes.json" \
   --argjson routes "$(printf '%s\n' "${ROUTES[@]}" | jq -R . | jq -sc .)" '
   .assets |= with_entries(.value.url = $base + .value.name)
   | .page = $page

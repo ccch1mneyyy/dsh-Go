@@ -41,7 +41,7 @@ String _manifest({List<int>? apk}) => jsonEncode({
       'name': _apk,
       'size': (apk ?? _bytes).length,
       'sha256': sha256.convert(apk ?? _bytes).toString(),
-      'url': _betaApk,
+      'url': '/beta/1.2.0/$_apk',
     },
   },
 });
@@ -64,6 +64,16 @@ void main() {
   final sources = buildUpdateSources(channelToken: _token);
 
   group('channel', () {
+    test('the same manifest uses each official channel host and its token', () {
+      for (final origin in ['https://go.dshtui.com', 'https://go.chimneys.ai']) {
+        final sources = buildUpdateSources(channelToken: _token, channelOrigin: origin);
+        final release = parseUpdateManifest(jsonDecode(_manifest()), base: sources.channel!.manifest);
+        final download = sources.downloadUrls([release.apks[ApkFlavor.arm64]!.url]).single;
+        expect(download.url.toString(), '$origin/beta/1.2.0/$_apk');
+        expect(download.headers, {'authorization': 'Bearer $_token'});
+      }
+    });
+
     test('needs a token and an HTTPS origin', () {
       expect(UpdateChannel.tryCreate(token: ''), isNull);
       expect(UpdateChannel.tryCreate(token: '  '), isNull);

@@ -45,7 +45,7 @@ App 以 APK 分发、不上商店，更新靠 App 自己查 GitHub Releases、�
 }
 ```
 
-`assets.*.url` 可省：省略时 App 用 tag 和文件名拼 GitHub 下载地址；自托管时写绝对地址或相对 `update.json` 的地址（脚本的 `--base-url`）。公开下载桶的清单写绝对地址（`https://dl.chimneys.ai/download/<版本>/<文件>`）。`patches` 没有补丁时不出现，条目不带 `url`：补丁在每条线路上都和 APK 在同一目录。旧版 App 不认识它，照常下整包。
+`assets.*.url` 可省：省略时 App 用 tag 和文件名拼 GitHub 下载地址；自托管时写绝对地址或相对 `update.json` 的地址（脚本的 `--base-url`）。公开下载桶的清单写绝对地址（`https://dl.chimneys.ai/download/<版本>/<文件>`）。Beta 清单用 `/beta/<版本>/<文件>`，App 沿用读取清单的域名下载。`patches` 没有补丁时不出现，条目不带 `url`：补丁在每条线路上都和 APK 在同一目录。旧版 App 不认识它，照常下整包。
 
 版本比较按 semver：预发布版低于正式版（`1.3.0-beta.1 < 1.3.0`），`+N` 只在两边都有时才参与比较（GitHub API 只给 tag，不带 `+N`）。所以 **同一个版本名重新打包不会被当成新版本**，要发就升版本名。
 
@@ -159,7 +159,9 @@ CF_TOKEN_FILE=<token 文件> scripts/beta-keys.sh add beta-1 --out <文件>   # 
 
 ```sh
 npx wrangler r2 object get dshgo-share/beta/<上一版>/update.json --file prev.json --remote
-npx wrangler r2 object put dshgo-share/beta/update.json --file prev.json --content-type 'application/json; charset=utf-8' --remote
+# 将早期清单里的官方通道绝对地址改成同源路径。
+jq '.assets |= with_entries(if (.value.url | type) == "string" then .value.url |= sub("^https://go\\.(dshtui\\.com|chimneys\\.ai)/beta/"; "/beta/") else . end)' prev.json > prev-channel.json
+npx wrangler r2 object put dshgo-share/beta/update.json --file prev-channel.json --content-type 'application/json; charset=utf-8' --remote
 ```
 
 **限制**：令牌编在 APK 里，拿到 APK 的人能取出来，所以它挡的是「没有安装包的人」，不是装过的人；泄露了就按上表换令牌。没有令牌的旧包（包括 0.9.1）不会走内测通道，要用户在页面上手动下载一次带令牌的新包。
