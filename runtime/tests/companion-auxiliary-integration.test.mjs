@@ -344,3 +344,75 @@ integration('full engine distinguishes a completed empty SIWC Agent response fro
   const stale = await f.http('POST', { ...agent, requestId: 'owner-retired' });
   assert.equal(stale.body.at(-1).emptyResponseCompleted, undefined);
 });
+
+integration('full engine marks only a completed, content-free Anthropic Messages stream', async t => {
+  const provider = 'auxiliary-anthropic', model = 'synthetic-messages';
+  const frame = (type, body = {}, title = type) => `event: ${title}\ndata: ${JSON.stringify({ type, ...body })}\n\n`;
+  const start = (content = []) => frame('message_start', { message: { type: 'message', id: 'msg_fixture',
+    role: 'assistant', model, content, stop_reason: null, stop_sequence: null, usage: { input_tokens: 9, output_tokens: 0 } } });
+  const delta = (stop_reason, usage) => frame('message_delta', { delta: { stop_reason, stop_sequence: null }, usage });
+  const stop = frame('message_stop');
+  const end = delta('end_turn', { output_tokens: 0 });
+  const unknown = frame('content_block_start', { index: 0, content_block: { type: 'future_output', value: 'other' } })
+    + frame('content_block_stop', { index: 0 });
+  let wire;
+  const posts = [];
+  const peer = createServer(async (req, res) => {
+    const bytes = [];
+    for await (const part of req) bytes.push(part);
+    posts.push({ path: new URL(req.url, 'http://localhost').pathname, body: JSON.parse(Buffer.concat(bytes)) });
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(wire);
+  });
+  peer.listen(0, '127.0.0.1'); await once(peer, 'listening');
+  t.after(async () => { peer.closeAllConnections(); await new Promise(done => peer.close(done)); });
+  const origin = `http://127.0.0.1:${peer.address().port}`;
+  const network = globalThis.fetch;
+  const f = await fixture(t, { async configureLlm({ ctx, engine }) {
+    const plugin = await engine.load('dsh-llm-pi-ai');
+    ctx.provide('credentials', { resolve: async () => ({ value: 'local-test-credential' }) });
+    plugin.apply(ctx, plugin.Config({ providers: { [provider]: { api: 'anthropic-messages', baseURL: origin,
+      apiKeyEnv: 'FIXTURE_ANTHROPIC', models: [{ id: model, input: ['text'], contextWindow: 8192, maxTokens: 256 }] } } }));
+  } });
+  const fixtureFetch = globalThis.fetch;
+  globalThis.fetch = (input, init) => {
+    const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url);
+    return (url.origin === origin ? network : fixtureFetch)(input, init);
+  };
+  f.agent.model.select({ provider, model });
+  const { input, ...base } = f.body;
+  const agent = { ...base, provider, model, kind: 'agent', messages: [{ role: 'user', content: input }], tools: [] };
+  const marked = [];
+  for (const [name, events, code] of [
+    ['empty', start() + end + stop, 'EMPTY_RESPONSE'],
+    ['nonzero usage', start() + frame('ping') + delta('end_turn', { output_tokens: 3 }) + stop, 'EMPTY_RESPONSE'],
+    ['no final usage', start() + delta('end_turn') + stop, 'EMPTY_RESPONSE'],
+    ['second message', start() + end + stop + start() + end + stop, 'EMPTY_RESPONSE'],
+    ['content after stop', start() + end + stop + unknown, 'EMPTY_RESPONSE'],
+    ['orphan delta', start() + frame('content_block_delta', { index: 0, delta: { type: 'text_delta', text: 'Book' } }) + end + stop, 'EMPTY_RESPONSE'],
+    ['new SSE event with content', start() + frame('future_content', { text: 'Book' }) + end + stop, 'EMPTY_RESPONSE'],
+    ['misnamed start', start().replace('event: message_start', 'event: content_block_stop') + end + stop, 'EMPTY_RESPONSE'],
+    ['content labeled ping', start() + frame('content_block_start', { index: 0, content_block: { type: 'text', text: 'Book' } }, 'ping') + end + stop, 'EMPTY_RESPONSE'],
+    ['hidden content after stop', start() + end + stop + frame('content_block_start', { index: 0, content_block: { type: 'text', text: 'Book' } }, 'ping'), 'EMPTY_RESPONSE'],
+    ['initial text', start([{ type: 'text', text: 'The book is open.' }]) + end + stop, 'EMPTY_RESPONSE'],
+    ['unknown block', start() + unknown + end + stop, 'EMPTY_RESPONSE'],
+    ['missing message stop', start() + end, 'TRANSPORT'],
+    ['missing end turn', start() + stop, 'TRANSPORT'],
+    ['refusal', start() + delta('refusal') + stop, 'PI_AI_ERROR'],
+  ]) {
+    wire = events;
+    const count = posts.length;
+    const result = await f.http('POST', { ...agent, requestId: name.replaceAll(' ', '-') });
+    assert.equal(result.status, 200, name);
+    assert.equal(posts.length, count + 1, name);
+    assert.equal(posts.at(-1).path, '/v1/messages', name);
+    assert.equal(posts.at(-1).body.stream, true, name);
+    const finish = result.body.at(-1);
+    assert.equal(finish.type, 'finish', name);
+    assert.equal(finish.terminal, 'provider_error', name);
+    assert.equal(finish.error.code, code, name);
+    assert.equal(finish.dispatched, null, name);
+    if (finish.emptyResponseCompleted === true) marked.push(name);
+  }
+  assert.deepEqual(marked, ['empty', 'nonzero usage', 'no final usage']);
+});

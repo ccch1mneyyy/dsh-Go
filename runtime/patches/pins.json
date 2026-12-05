@@ -191,8 +191,12 @@
     "companion-screen-empty-piai.diff": {
       "0.2.2-rc.1": {
         "node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js": {
-          "after": "f6ad481009eea5a11e905ada04d7ba21054a9259539db1dfcd90d53b42ca6c73",
+          "after": "cd7c04f21be012e49bcb4de2e1c4e169f2f39c94128e7f9c7eefe76dc739d79f",
           "before": "b7e849023dcc8a6c278e5de11fcc18cdfc570d4d1f0585eb3aa4c25c27772fd9"
+        },
+        "node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.js": {
+          "after": "7d4529944f162f9b827a816f0a998f2a2df04158c98e6f0f98628b54fdc57c48",
+          "before": "ace2054cd46ed48685302943df1296fe7aa495762d6c4c050cf7ec0311c7ada8"
         }
       }
     },
@@ -607,8 +611,8 @@
     "ohos-attachment-diagnostic.diff": {
       "0.2.2-rc.1": {
         "node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js": {
-          "after": "f3cd96066dbbefd9462c5f04689aebd7502950f597e03c529e25329552109dd1",
-          "before": "f6ad481009eea5a11e905ada04d7ba21054a9259539db1dfcd90d53b42ca6c73"
+          "after": "cc070e73e49546a52561e442d96b8d195ccb3aa6c93cb22a396c2b4f40543290",
+          "before": "cd7c04f21be012e49bcb4de2e1c4e169f2f39c94128e7f9c7eefe76dc739d79f"
         }
       }
     },
@@ -755,8 +759,8 @@
     "ohos-piai-text-preabort.diff": {
       "0.2.2-rc.1": {
         "node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js": {
-          "after": "d6bc05e8b4af632a2ebcd4f1401ddc17b71bad73ae78ea4b830fc505d2a244ef",
-          "before": "f3cd96066dbbefd9462c5f04689aebd7502950f597e03c529e25329552109dd1"
+          "after": "936f91a5a1281531030d0e35d961c480326c0b85adaee8eb6e0a3eaf48f9a126",
+          "before": "cc070e73e49546a52561e442d96b8d195ccb3aa6c93cb22a396c2b4f40543290"
         }
       }
     },
@@ -819,8 +823,8 @@
     "ohos-provider-stream-body-timeout.diff": {
       "0.2.2-rc.1": {
         "node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.js": {
-          "after": "35b5b4ca8a844ff7534ea733a9e105f257548403d3efe26557f2f0da568c4698",
-          "before": "ace2054cd46ed48685302943df1296fe7aa495762d6c4c050cf7ec0311c7ada8"
+          "after": "49b7b31ff128077c04e3ac532e108e0571146816820b956d2c6494f22f57128c",
+          "before": "7d4529944f162f9b827a816f0a998f2a2df04158c98e6f0f98628b54fdc57c48"
         },
         "node_modules/@earendil-works/pi-ai/dist/api/openai-responses.js": {
           "after": "d169e03e6f98dbb461d029ec4dd92e18e4e8306a0856e84733559bd61fbf180b",
