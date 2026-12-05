@@ -115,10 +115,10 @@ class CompanionScreenPace {
     r'(?=\s*(?:$|[，。！？；!?;”」』）)\]]|[.,](?![0-9])|了|还|该|就|才|也|呢))',
   );
 
-  // A bare 时间是 after a lap or result can introduce its duration.
+  // A bare 时间是 after a lap, result or countdown can introduce its duration.
   static final _durationContext = RegExp(
     r'(?:(?:^|[，。！？；,.!?;\n])\s*用时|(?:的|总|净|实际|累计|预计|本次|这次)用时|耗时|成绩(?!单)|'
-    r'圈速|单圈|本圈|[这那上下]一?圈|一圈)(?:[^，。！？；,.!?;\n]|(?<=[0-9])[.,](?=[0-9]))*[，,]$',
+    r'圈速|单圈|本圈|[这那上下]一?圈|一圈|倒计时|计时器)(?:[^，。！？；,.!?;\n]|(?<=[0-9])[.,](?=[0-9]))*[，,]$',
   );
 
   // A standalone label can also identify the immediately preceding time.
