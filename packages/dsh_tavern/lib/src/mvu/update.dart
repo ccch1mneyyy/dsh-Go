@@ -63,8 +63,14 @@ Future<MvuResult> updateMvu(
   final strictSet = _mvuTruthy(options['strictSet']);
   final strictTemplate = _mvuTruthy(options['strictTemplate']);
   final concatArrays = options['concatTemplateArray'] == null || _mvuTruthy(options['concatTemplateArray']);
+  Set<String>? commentedCalls;
   for (final command in commands) {
     command.type = _mvuCommandType(command.type);
+    // A legacy reason can also be named json_patch. Keep its original spelling
+    // across parsed feedback, which may rebuild or reorder command records.
+    if (command.reason == 'json_patch' && command.fullMatch.startsWith('_.')) {
+      (commentedCalls ??= <String>{}).add(command.fullMatch);
+    }
   }
   if (onPhase != null) {
     final currentState = data['stat_data'];
@@ -97,7 +103,8 @@ Future<MvuResult> updateMvu(
     }
     try {
       final rawPath = command.args.first as String;
-      final path = command.reason == 'json_patch' ? rawPath : _mvuFixPath(_mvuTrimQuoted(rawPath));
+      final patchPath = command.reason == 'json_patch' && !(commentedCalls?.contains(command.fullMatch) ?? false);
+      final path = patchPath ? rawPath : _mvuFixPath(_mvuTrimQuoted(rawPath));
       final tokens = _mvuPath(path);
       final result = _mvuExecuteCommand(
         data,
@@ -105,14 +112,15 @@ Future<MvuResult> updateMvu(
         path,
         tokens,
         issues,
+        patchPath: patchPath,
         schema: schema,
         strictSet: strictSet,
         strictTemplate: strictTemplate,
         concatArrays: concatArrays,
       );
       if (result != null && result.isNotEmpty) {
-        _mvuSetAt(display, command.reason == 'json_patch' ? tokens : _mvuDataPath(display, path, tokens), result);
-        _mvuSetAt(delta, command.reason == 'json_patch' ? tokens : _mvuDataPath(delta, path, tokens), result);
+        _mvuSetAt(display, patchPath ? tokens : _mvuDataPath(display, path, tokens), result);
+        _mvuSetAt(delta, patchPath ? tokens : _mvuDataPath(delta, path, tokens), result);
       }
     } on FormatException catch (error) {
       // Input/protocol failures are per-command; unexpected failures propagate.
@@ -343,16 +351,16 @@ String? _mvuExecuteCommand(
   String path,
   List<String> tokens,
   List<MvuIssue> issues, {
+  required bool patchPath,
   required Object? schema,
   required bool strictSet,
   required bool strictTemplate,
   required bool concatArrays,
 }) {
   final state = data['stat_data'];
-  final dataPath = command.reason == 'json_patch' ? tokens : _mvuDataPath(state, path, tokens);
-  // The parser serializes patch operations as objects. A legacy call can
-  // carry the same reason in a line comment; it still uses legacy keys.
-  final patchKeys = command.reason == 'json_patch' && command.fullMatch.startsWith('{');
+  final dataPath = patchPath ? tokens : _mvuDataPath(state, path, tokens);
+  // The parser serializes structured operations as objects.
+  final patchKeys = patchPath && command.fullMatch.startsWith('{');
   final found = _mvuAt(state, dataPath);
   final reason = command.reason.isEmpty ? '' : '(${command.reason})';
   String? reject(String code, String message) {
