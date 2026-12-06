@@ -8,6 +8,46 @@ import 'package:test/test.dart';
 import 'p2_script_test_support.dart';
 
 void main() {
+  test('a batch only needs an explicit swipe when its shrink would drop the target or selection', () async {
+    final h = await ScriptFixture.open();
+    final branch = await _branches(h, withFirstChild: true);
+    final context = branch.context.id;
+    await h.bridge.setChatMessages(context, [
+      TavernScriptMessagePatch(
+        ref: branch.t,
+        fields: {
+          'swipes': ['S', 'T', 'U'],
+        },
+      ),
+    ]);
+    await expectLater(
+      () => h.bridge.setChatMessages(context, [
+        TavernScriptMessagePatch(ref: branch.p, fields: {'message': 'must not commit'}),
+        TavernScriptMessagePatch(
+          ref: branch.s,
+          fields: {
+            'swipes': ['S'],
+          },
+        ),
+      ]),
+      throwsA(scriptError(TavernScriptErrorCode.invalidArgument)),
+    );
+    final shrunk = await h.bridge.setChatMessages(context, [
+      TavernScriptMessagePatch(
+        ref: branch.t,
+        fields: {
+          'swipes': ['S', 'T'],
+        },
+      ),
+    ]);
+    expect(shrunk.removedRefs, hasLength(1));
+    final rows = (await h.bridge.getChatMessages(context, const TavernMessageRange(), includeSwipes: true)).messages;
+    expect(rows.map((row) => row.message), ['P', 'T', 'Y']);
+    expect(rows[1].swipes.map((swipe) => swipe.ref), [branch.s, branch.t]);
+    expect(await _data(h, context, branch.x!), {'owner': 'X'});
+    h.expectNoGeneration();
+  });
+
   test('message-only cache updates retain detached snapshots and send only changed rows', () async {
     final h = await ScriptFixture.open();
     final character = await h.card('Cached rows', description: 'Unchanged authority');
