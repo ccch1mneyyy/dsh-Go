@@ -234,3 +234,71 @@ test("dshScope: a page's html, body and :root styles stay in its message", () =>
   vm.runInContext('dshScope', w)(box);
   assert.equal(rules[1].selectorText, at);
 });
+
+test('twenty two-block floors retain measured height and bound active frame owners', () => {
+  const { observers, IntersectionObserver } = observed();
+  const ticks = [], events = new Set();
+  let timers = 0, listeners = 0, built = 0, peak = 0;
+  const w = page({
+    IntersectionObserver, innerHeight: 640,
+    requestAnimationFrame: (f) => ticks.push(f),
+    addEventListener: (name, fn) => events.add(fn),
+    removeEventListener: (name, fn) => events.delete(fn),
+    document: { createElement: () => ({
+      style: {}, isConnected: true,
+      getBoundingClientRect() {
+        const height = this.firstElementChild ? this.firstElementChild.height : parseFloat(this.style.height);
+        return { top: this.top, bottom: this.top + height, height };
+      },
+      appendChild(frame) { this.firstElementChild = frame; frame.parent = this; },
+    }) },
+  });
+  const sight = vm.runInContext('dshOffscreen()', w);
+  const slots = [];
+  const floors = Array.from({ length: 20 }, () => element());
+  for (const floor of floors) {
+    sight.watch(floor, false);
+    for (let k = 0; k < 2; k++) {
+      sight.front(floor, { after(slot) { slot.top = slots.length * 160; slots.push(slot); } }, () => {
+        built++; timers++; listeners++; peak = Math.max(peak, timers);
+        return {
+          height: k === 0 ? 278 : 199, style: {},
+          _dshRelease() { listeners--; },
+          remove() { timers--; this.parent.firstElementChild = null; },
+        };
+      });
+    }
+  }
+  const update = (group) => {
+    observers[1].callback(slots.map((target, i) => ({ target, isIntersecting: group.includes(i) })));
+    while (ticks.length) ticks.shift()();
+  };
+  assert.equal(built, 0);
+  update([0, 1, 2, 3]);
+  assert.equal(timers, 4);
+  update([34, 35, 36, 37, 38, 39]);
+  assert.equal(listeners, 6);
+  assert.equal(slots[0].style.height, '278px');
+  assert.equal(slots[1].style.height, '199px');
+  update([0, 1]);
+  assert.equal(slots[0].firstElementChild.style.height, '278px');
+  assert.equal(timers, 2);
+  update(slots.map((_, i) => i));
+  assert.equal(timers, 8);
+  assert.equal(events.size, 1);
+  // Rankings can change while every short placeholder is still intersecting.
+  slots.forEach((slot) => { slot.top -= 5000; });
+  for (const scroll of events) scroll();
+  while (ticks.length) ticks.shift()();
+  assert.equal(slots[0].firstElementChild, null);
+  assert.equal(peak, 8);
+  for (const floor of floors) sight.unwatch(floor);
+  while (ticks.length) ticks.shift()();
+  assert.equal(timers, 0);
+  assert.equal(listeners, 0);
+  assert.equal(events.size, 0);
+  assert.equal(observers[1].targets.size, 0);
+  // An intersection queued before a removal cannot resurrect its frame.
+  update([0]);
+  assert.equal(timers, 0);
+});
