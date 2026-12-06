@@ -609,6 +609,79 @@ void main() {
     });
   }
 
+  for (final sameArchive in [true, false]) {
+    test('a replacement usage owner respects the first observation for its archive: $sameArchive', () async {
+      final dir = Directory.systemTemp.createTempSync('host-usage-owner-handoff-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = '${dir.path}/archive.sqlite';
+      final first = _Fixture(path: path);
+      final a = first.delivery('a');
+      first.now++;
+      final b = first.delivery('b');
+      final mainLock = sqlite3.open(path), sideLock = sqlite3.open('$path.host-usage.sqlite');
+      addTearDown(mainLock.close);
+      addTearDown(sideLock.close);
+      first.database.execute('PRAGMA busy_timeout=0');
+      Map<String, Object?> shared(MemoryRow row) {
+        final response = _snapshot(row);
+        final receipt = (response['receipts'] as List).single as Map;
+        receipt['receiptId'] = 'shared';
+        receipt['callId'] = 'one-call';
+        receipt['requestIds'] = ['a', 'b'];
+        return response;
+      }
+      void unlock() {
+        if (!sideLock.autocommit) sideLock.execute('COMMIT');
+        if (!mainLock.autocommit) mainLock.execute('COMMIT');
+      }
+      first.answer = (query) async {
+        if (query['requestId'] == 'a') {
+          mainLock.execute('BEGIN IMMEDIATE');
+          sideLock.execute('BEGIN EXCLUSIVE');
+          return shared(a);
+        }
+        first.status = 404;
+        return {};
+      };
+      await first.open();
+      try {
+        await first.pull();
+        first.disposeOwner();
+        expect(first.store.closed.isCompleted, isFalse);
+        final nextPath = sameArchive ? path : '${dir.path}/other.sqlite';
+        // A new owner of this archive can open and write before the old owner's next local retry.
+        if (sameArchive) unlock();
+        final next = _Fixture(path: nextPath)..now = _at - 86400000;
+        final target = sameArchive ? b : next.delivery('b');
+        next.answer = (query) async {
+          if (query['requestId'] == 'b') {
+            next.status = 200;
+            return shared(target);
+          }
+          next.status = 404;
+          return {};
+        };
+        await next.open();
+        await next.pull();
+        expect(next.queries.map((q) => q['requestId']), contains('b'));
+        next.disposeOwner();
+        if (!sameArchive) {
+          // An unrelated archive must already be able to close while both original files remain locked.
+          await next.store.closed.future.timeout(const Duration(seconds: 2));
+        }
+        unlock();
+        await Future.wait([first.store.closed.future, next.store.closed.future]);
+        final cold = CompanionMemoryStore(sqlite3.open(nextPath), nowMilliseconds: () => _at);
+        addTearDown(cold.close);
+        final saved = cold.requests().single;
+        expect(saved['delivery_ids'], unorderedEquals(sameArchive ? [a['id'], b['id']] : [target['id']]));
+        expect(saved['observed_at_ms'], sameArchive ? _at + 1 : _at - 86400000);
+      } finally {
+        unlock();
+      }
+    });
+  }
+
   test('two hosts can return the same usage IDs out of order while the phone archive is locked', () async {
     final dir = Directory.systemTemp.createTempSync('matching-host-receipts-');
     addTearDown(() => dir.deleteSync(recursive: true));

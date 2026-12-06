@@ -101,7 +101,8 @@ class CompanionMemoryOwner extends ChangeNotifier {
   Future<bool>? _widgetClear;
   final Map<DshClient, Future<bool>> _hostMigrations = {};
   final Set<Future<void>> _receipts = {};
-  Future<void>? _pendingHostUsageSave;
+  // Another owner can reopen this archive before an observed receipt has reached either file.
+  static final _pendingHostUsageSaves = <Object, Future<void>>{};
   final Map<String, void Function()> _drainedScreenReceipts = {};
   final Map<String, DshClient> _queuedUsageReads = {};
   final Map<String, Future<void>> _usageReads = {};
@@ -615,7 +616,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
       return saved != null;
     }
 
-    final previous = _pendingHostUsageSave;
+    final previous = _pendingHostUsageSaves[_chatArchive];
     if (previous == null && save()) return;
     Future<void> persist() async {
       if (previous != null) {
@@ -634,9 +635,9 @@ class CompanionMemoryOwner extends ChangeNotifier {
       debugPrint('Companion Host usage could not be saved while both files remained busy.');
     }
 
-    final pending = _pendingHostUsageSave = persist();
+    final pending = _pendingHostUsageSaves[_chatArchive] = persist();
     retainReceipt(pending.whenComplete(() {
-      if (identical(_pendingHostUsageSave, pending)) _pendingHostUsageSave = null;
+      if (identical(_pendingHostUsageSaves[_chatArchive], pending)) _pendingHostUsageSaves.remove(_chatArchive);
     }));
   }
 
