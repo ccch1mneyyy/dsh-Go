@@ -2005,6 +2005,65 @@ void main() {
     }
   }
 
+  for (final nextKey in ['local:next', null]) {
+    for (final publication in ['original', 'higher revision', 'later words']) {
+      test('leaving during a role switch clears only the previous widget line ($nextKey, widget: $publication)', () async {
+        final dir = Directory.systemTemp.createTempSync('role-widget-exit-');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final path = '${dir.path}/memory.sqlite';
+        final visit = await _Visit.open([], memoryPath: path);
+        final attachment = visit.attachment;
+        attachment.updateCharacter(const CompanionCharacter(name: '甲'), const CompanionMoves(), sourceKey: 'local:old');
+        await attachment.openMemory();
+        await pumpEventQueue();
+        final archive = visit.memory.store.archive;
+        final revision = archive['control_revision']! as int;
+        final widget = visit.container.read(companionWidgetProvider);
+        final lines = <Object?>[];
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(_widget, (call) async {
+          final value = call.arguments as Map<Object?, Object?>;
+          if (value.containsKey('line')) lines.add(value['line']);
+          return true;
+        });
+        expect(await widget.update({
+          'memoryArchiveId': archive['id'],
+          'memoryControlRevision': publication == 'higher revision' ? revision + 1 : revision,
+          'line': publication == 'higher revision' ? '新一句' : '先前一句',
+          'saidAt': _now,
+        }), isTrue);
+        expect(visit.database.select('PRAGMA journal_mode=DELETE').single.values.single, 'delete');
+        visit.database.execute('PRAGMA busy_timeout=0');
+        final writer = sqlite3.open(path);
+        addTearDown(writer.close);
+        writer.execute('BEGIN EXCLUSIVE');
+        try {
+          attachment.updateCharacter(const CompanionCharacter(name: '乙'), const CompanionMoves(), sourceKey: nextKey);
+          if (publication == 'later words') {
+            expect(await widget.update({
+              'memoryArchiveId': archive['id'],
+              'memoryControlRevision': revision,
+              'line': '之后才说的',
+              'saidAt': _now,
+            }), isTrue);
+          }
+          attachment.detach();
+          await pumpEventQueue();
+          switch (publication) {
+            case 'later words':
+              expect(lines.last, '之后才说的');
+            case 'higher revision':
+              expect(lines, ['新一句']);
+            default:
+              expect(lines, ['先前一句', null]);
+          }
+        } finally {
+          writer.execute('ROLLBACK');
+        }
+        expect(visit.database.select("SELECT id FROM memory_characters WHERE source_key='local:next'"), isEmpty);
+      });
+    }
+  }
+
   test('a character binding retry reports a full store to the room', () async {
     final directory = Directory.systemTemp.createTempSync('room-bind-full-');
     addTearDown(() => directory.deleteSync(recursive: true));
