@@ -504,10 +504,15 @@ class CompanionMemoryStore {
           "WHERE sent_at_ms IS NULL AND state='reserved'",
         );
         for (final row in _db.select(
-          'SELECT id,provider,model,raw_usage FROM memory_requests '
-          'WHERE sent_at_ms IS NOT NULL AND terminal IS NULL',
+          '''SELECT id,provider,model,raw_usage,terminal FROM memory_requests
+            WHERE sent_at_ms IS NOT NULL AND (terminal IS NULL OR
+              (state='interrupted' AND terminal='interrupted' AND instr(raw_usage,'"tool-calls"')>0))''',
         )) {
           final terminal = _completedRequestTerminal(row);
+          // Earlier readers classified a completed Host tool round as interrupted.
+          if (row['terminal'] != null && terminal != 'tool-calls') {
+            continue;
+          }
           _db.execute('UPDATE memory_requests SET state=?,terminal=? WHERE id=?', [
             terminal == null ? 'interrupted' : 'finished',
             terminal ?? 'interrupted',
@@ -3556,7 +3561,7 @@ class CompanionMemoryStore {
           usage['model'] == row['model']) {
         return switch (usage['terminal']) {
           final String terminal && ('complete' || 'max_tokens' || 'refusal' ||
-              'tool_calls' || 'empty_response' || 'provider_error') => terminal,
+              'tool_calls' || 'tool-calls' || 'empty_response' || 'provider_error') => terminal,
           _ => null,
         };
       }
