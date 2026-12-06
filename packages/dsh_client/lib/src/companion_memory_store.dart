@@ -27,6 +27,7 @@ part 'companion_affinity_settlement.dart';
 part 'companion_memory_embedding_store.dart';
 part 'companion_notice_store.dart';
 part 'companion_screen_usage_store.dart';
+part 'companion_chat_reply_store.dart';
 
 const _memoryEvidenceSelect = '''
   SELECT s.*, m.role, m.scope, m.first_seq, m.said_at_utc, m.offset_minutes, m.edited_at_utc
@@ -531,6 +532,7 @@ class CompanionMemoryStore {
       _retryWordingUsage();
       if (!screenMemoryEnabled) _retireDisabledScreenMemory();
       retryDeferredScreenUsage();
+      _retryCompletedChatReplies();
       _retryMaintenanceUsage();
     } catch (_) {
       _db.close();

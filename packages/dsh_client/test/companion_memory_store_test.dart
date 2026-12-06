@@ -52,6 +52,29 @@ void main() {
     await directory.delete(recursive: true);
   });
 
+  test('a blank completed answer retains usage without staging a chat source', () {
+    final path = '${directory.path}/chat.sqlite';
+    final disk = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => now);
+    final source = disk.submitMessage(id: 'user:1', sessionId: disk.lightSessionId, text: '接着聊吧。',
+      saidAtUtc: now, offsetMinutes: 0);
+    final request = disk.reserveRequest(category: 'chat', provider: 'test', model: 'm', inputTokens: 2, outputTokens: 1)!;
+    disk.markRequestSent(request);
+    expect(disk.deferCompletedChatReply(
+      source: source, requestId: request, controlRevision: disk.archive['control_revision']! as int,
+      text: '  ', saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true), provider: 'test', model: 'm',
+      usage: {'terminal': 'complete', 'input_uncached': 2, 'output_tokens': 1},
+    ), isTrue);
+    disk.close();
+    final journal = sqlite3.open('$path.screen-usage.sqlite');
+    try {
+      final hasWords = journal.select("SELECT 1 FROM sqlite_master WHERE type='table' AND name='completed_chat_replies'").isNotEmpty;
+      expect(hasWords ? journal.select('SELECT request_id FROM completed_chat_replies') : [], isEmpty);
+      expect(journal.select('SELECT request_id FROM receipts').single['request_id'], request);
+    } finally {
+      journal.close();
+    }
+  });
+
   test('missing v1 probe does not create a file or directory', () async {
     final absent = Directory('${directory.path}/absent');
     final local = CompanionLocalStore(appDirectory: absent, nowMilliseconds: () => now);
