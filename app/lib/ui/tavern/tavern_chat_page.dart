@@ -202,7 +202,8 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
   String _shownOf(TavernMessage m) {
     final shown = tavernShownTextProvider((widget.chatId, m.nodeId, m.text));
     ref.listen(shown, (_, _) => unawaited(_takeShown()));
-    return ref.read(shown).value ?? m.text;
+    final display = ref.read(shown);
+    return display.isLoading ? m.text : display.value ?? m.text;
   }
 
   bool _takingShown = false;
@@ -491,6 +492,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
     // to draw again.
     final hasOlder = messages.length >= window;
     if (_running && _sameBesides(_messages, messages, _streamNode) && hasOlder == _hasOlder) return;
+    ref.read(tavernDisplayDepthsProvider(widget.chatId).notifier).update(messages);
     setState(() {
       _messages = messages;
       _hasOlder = hasOlder;
@@ -1669,6 +1671,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
         characterId != null &&
         ref.watch(tavernSettingsProvider.select((s) => s.cardTheme)) &&
         !ref.watch(tavernCharacterDetailProvider(characterId).select((d) => d.hasValue || d.hasError));
+    ref.watch(tavernDisplayDepthsProvider(widget.chatId).notifier);
     final messages = themePending ? null : _messages;
     final (String status, StatusTone tone) = switch (()) {
       // A group: who speaks now, and who follows.
@@ -2816,6 +2819,25 @@ Widget _beside(Widget? stage, Widget story) => stage == null
         ],
       );
 
+/// Depth is relative to the newest visible non-system floor; older pages
+/// prepended above the window do not shift any floor already shown.
+final tavernDisplayDepthsProvider = NotifierProvider.autoDispose.family<TavernDisplayDepths, Map<String, int>, String>(
+  (chatId) => TavernDisplayDepths(),
+);
+
+class TavernDisplayDepths extends Notifier<Map<String, int>> {
+  @override
+  Map<String, int> build() => const {};
+
+  void update(List<TavernMessage> messages) {
+    final depths = <String, int>{};
+    for (final m in messages.reversed) {
+      if (!m.hidden && m.role != TavernRole.system) depths[m.nodeId] = depths.length;
+    }
+    state = depths;
+  }
+}
+
 /// A message as shown (docs/design/roleplay-roadmap.md P0, engine T21): its
 /// text through the display regex of the card, the preset and the library,
 /// never stored. The text as written until that comes, or if it cannot.
@@ -2825,8 +2847,19 @@ final tavernShownTextProvider = FutureProvider.autoDispose.family<String, (Strin
   // Its row gone before its turn came: nothing to show it in, so no pass and
   // no frame waited for.
   return ref.watch(_displayQueueProvider).run(alive: () => ref.mounted, orElse: text, () async {
-    final shown = await tavern.displayText(chatId, nodeId: nodeId, text: text);
-    return shown.superseded ? text : shown.text;
+    final positions = tavernDisplayDepthsProvider(chatId);
+    while (ref.mounted) {
+      final depth = ref.read(positions)[nodeId];
+      final shown = await tavern.displayText(chatId, nodeId: nodeId, text: text, depth: depth);
+      if (!ref.mounted || shown.superseded) return text;
+      if (shown.depthLimits.isEmpty) return shown.text;
+      // The path can move while the worker is formatting this floor. Publish
+      // only a result whose rules still apply to the floor at its new depth.
+      if (!shown.sameDepth(depth, ref.read(positions)[nodeId])) continue;
+      ref.watch(positions.select((depths) => shown.sameDepth(depth, depths[nodeId])));
+      return shown.text;
+    }
+    return text;
   });
 });
 
@@ -2917,7 +2950,9 @@ class _Shown extends ConsumerWidget {
     // Expression markers ([表情:x]) pick her picture; they are not words.
     // Only the text: a pass that changed nothing builds nothing again.
     final display = tavernShownTextProvider((chatId, message.nodeId, message.text));
-    final shown = tavernStripMarkers(ref.watch(display.select((d) => d.value ?? message.text)));
+    final shown = tavernStripMarkers(
+      ref.watch(display.select((d) => d.isLoading ? message.text : d.value ?? message.text)),
+    );
     Widget text(String markdown) =>
         MarkdownBody(text: indent ? tavernIndentParagraphs(markdown) : markdown, selectable: false);
     // HTML in it: those parts in islands of their own (酒馆设置 › 显示);
@@ -2929,7 +2964,7 @@ class _Shown extends ConsumerWidget {
     if (parts case [TavernTextPart()]) return text(shown);
     // Islands wait for the display pass: one built from the raw text would
     // be thrown away (a web page loaded twice) when it comes.
-    final settled = ref.watch(display.select((d) => d.hasValue || d.hasError));
+    final settled = ref.watch(display.select((d) => !d.isLoading && (d.hasValue || d.hasError)));
     final island = ref.watch(tavernIslandBuilderProvider);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
