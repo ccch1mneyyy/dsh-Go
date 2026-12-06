@@ -66,10 +66,10 @@ void main() {
     test('imported card text keeps whole surrogate pairs at title offset $offset', () async {
       final namePrefix = '鲸' * offset;
       final bodyPrefix = '鲸' * (3960 + offset);
-      final body = '${bodyPrefix}🌊尾';
+      final body = '$bodyPrefix🌊尾';
       File(zip).writeAsBytesSync(
         _export({
-          'one': _session('${namePrefix}🌊尾', current: 3, [
+          'one': _session('$namePrefix🌊尾', current: 3, [
             _message(1, null, 'USER', [_text('REQUEST', body)]),
             _message(2, 1, 'ASSISTANT', [_text('RESPONSE', body)]),
             _message(3, 2, 'USER', [_text('REQUEST', '远' * 65536)]),
