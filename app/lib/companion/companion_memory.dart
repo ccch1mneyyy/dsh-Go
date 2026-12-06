@@ -89,6 +89,12 @@ class CompanionMemoryOwner extends ChangeNotifier {
     retainReceipt: retainReceipt,
   );
   late final hostTasks = CompanionHostTasks(store: store, changed: changed, retainReceipt: retainReceipt);
+  // A newly opened owner can share this exact archive with an older draining one.
+  static final _pendingChatOwners = <Object, CompanionMemoryOwner>{};
+  late final Object _chatArchive = store.databasePath.isEmpty ? this : (store.databasePath, store.archive['id']);
+  final _chatWrites = <void Function()>[];
+  Future<void>? _chatWriteRetry;
+  bool _flushingChatWrites = false;
   Future<bool>? _localMigration;
   Future<bool>? _widgetClear;
   final Map<DshClient, Future<bool>> _hostMigrations = {};
@@ -381,6 +387,70 @@ class CompanionMemoryOwner extends ChangeNotifier {
     }
     store.retryDeferredScreenUsage();
   }
+
+  /// A completed chat still owns its local writes after the window leaves.
+  void finishChatWrite(void Function() write) {
+    final writer = _pendingChatOwners[_chatArchive] ?? this;
+    writer._chatWrites.add(write);
+    writer._attemptChatWrites();
+    final retry = writer._chatWriteRetry;
+    if (!identical(writer, this) && retry != null) retainReceipt(retry);
+  }
+
+  void retryChatWrites() => (_pendingChatOwners[_chatArchive] ?? this)._attemptChatWrites();
+
+  void _attemptChatWrites() {
+    try {
+      _flushChatWrites();
+    } on SqliteException catch (error) {
+      if (!_chatWriteBusy(error)) rethrow;
+      _pendingChatOwners[_chatArchive] = this;
+      if (_chatWriteRetry == null) retainReceipt(_chatWriteRetry = _retryChatWrites());
+    }
+  }
+
+  void flushChatWrites() => (_pendingChatOwners[_chatArchive] ?? this)._flushChatWrites();
+
+  void _flushChatWrites() {
+    if (_flushingChatWrites) return;
+    _flushingChatWrites = true;
+    try {
+      while (_chatWrites.isNotEmpty) {
+        final write = _chatWrites.removeAt(0);
+        try {
+          write();
+        } on SqliteException catch (error) {
+          if (_chatWriteBusy(error)) _chatWrites.insert(0, write);
+          rethrow;
+        }
+      }
+    } finally {
+      _flushingChatWrites = false;
+      if (_chatWrites.isEmpty && identical(_pendingChatOwners[_chatArchive], this)) {
+        _pendingChatOwners.remove(_chatArchive);
+      }
+    }
+  }
+
+  Future<void> _retryChatWrites() async {
+    var delay = Duration.zero;
+    try {
+      while (_chatWrites.isNotEmpty) {
+        await Future<void>.delayed(delay);
+        try {
+          _flushChatWrites();
+        } on SqliteException catch (error) {
+          if (!_chatWriteBusy(error)) rethrow;
+          delay = Duration(seconds: (delay.inSeconds * 2).clamp(1, 60));
+        }
+      }
+    } finally {
+      _chatWriteRetry = null;
+    }
+  }
+
+  bool _chatWriteBusy(SqliteException error) =>
+      error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED;
 
   /// Chat usage and explicit task commands can finish after leaving the
   /// room. Register their drain before dispatch so disposal cannot close

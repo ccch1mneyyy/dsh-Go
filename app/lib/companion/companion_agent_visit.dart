@@ -573,6 +573,7 @@ class _CompanionAgentVisit {
   Future<CompanionMemoryOwner> openMemory() {
     memory?.flushShownScreenLines();
     final current = opening;
+    memory?.retryChatWrites();
     if (current != null) return current;
     late final Future<CompanionMemoryOwner> next;
     next = readMemory().catchError((Object error) {
@@ -807,6 +808,7 @@ class _CompanionAgentVisit {
           // Never guess an IANA zone from the local numeric offset.
         }
       }
+      owner.flushChatWrites();
       if (!current()) return;
       // Nothing may insert a newer source before an earlier confirmed screen line.
       if (!reuse) owner.flushShownScreenLines(beforeUserMessage: true);

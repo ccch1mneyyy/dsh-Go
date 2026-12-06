@@ -666,6 +666,13 @@ class CompanionAgent extends ChangeNotifier {
       run.memory.retainReceipt(request.settled.future);
       final priorText = run.text;
       var answered = false;
+      Map<String, Object?>? pendingUsage;
+      void recordUsage(Map<String, Object?> usage) {
+        run.memory.store.recordUsage(requestId, usage);
+        run.memory.store.finishRequest(requestId, terminal: usage['terminal']! as String);
+        request.finalized = true;
+        run.memory.changed();
+      }
       CompanionLightMemoryTransport? fallback;
       try {
         if (route is CompanionHostMemoryTransport) {
@@ -706,10 +713,20 @@ class CompanionAgent extends ChangeNotifier {
           },
           onUsage: (usage) {
             // These identities never come from current UI/turn fields.
-            run.memory.store.recordUsage(requestId, usage);
-            run.memory.store.finishRequest(requestId, terminal: usage['terminal']! as String);
-            request.finalized = true;
-            run.memory.changed();
+            try {
+              recordUsage(usage);
+            } on SqliteException catch (error) {
+              if (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED) rethrow;
+              // The provider already answered. Let its stream and the reply finish.
+              pendingUsage = usage;
+              run.memory.store.deferScreenUsage(
+                archiveId: run.memory.store.archive['id']! as String,
+                requestId: requestId,
+                provider: route.provider,
+                model: route.model,
+                usage: usage,
+              );
+            }
             if (!_disposed) _onUsage?.call(CompanionUsage.fromReceipt(usage));
           },
           onUsageSettled: (usage, {required partial}) {
@@ -742,7 +759,9 @@ class CompanionAgent extends ChangeNotifier {
           await request.drain();
         } finally {
           try {
-            if (request.notSentProven && !request.sent) {
+            if (pendingUsage case final usage?) {
+              run.memory.finishChatWrite(() => recordUsage(usage));
+            } else if (request.notSentProven && !request.sent) {
               run.memory.store.finishRequest(requestId, terminal: 'not_sent');
             } else if (!request.finalized) {
               run.memory.store.finishRequest(
@@ -780,18 +799,30 @@ class CompanionAgent extends ChangeNotifier {
       return;
     }
     final id = 'reply:${run.source['id']}:${request.id}';
-    _save(run, id, request.text);
+    final words = request.text;
+    final range = (start: run.text.length - words.length, end: run.text.length);
+    final revision = run.controlRevision;
+    final now = DateTime.now();
+    run.memory.finishChatWrite(() {
+      try {
+        _save(run, id, words, saidAt: now, expectedControlRevision: revision);
+      } on DshRemoteException catch (error) {
+        if (error.code == 'companion/conflict' && !run.memory.store.hasControlRevision(revision)) return;
+        rethrow;
+      }
+      run.unpresentedReplies[id] = range;
+    });
     request.saved = true;
-    run.unpresentedReplies[id] = (start: run.text.length - request.text.length, end: run.text.length);
   }
 
-  void _save(_CompanionAgentRun run, String id, String words) {
-    final now = DateTime.now();
+  void _save(_CompanionAgentRun run, String id, String words, {DateTime? saidAt, int? expectedControlRevision}) {
+    final now = saidAt ?? DateTime.now();
     run.memory.store.submitMessage(
       id: id,
       sessionId: run.source['session_id'] as String,
       role: 'assistant',
       text: words,
+      expectedControlRevision: expectedControlRevision,
       saidAtUtc: now.toUtc().millisecondsSinceEpoch,
       offsetMinutes: now.timeZoneOffset.inMinutes,
       characterId: run.source['character_id'] as String?,

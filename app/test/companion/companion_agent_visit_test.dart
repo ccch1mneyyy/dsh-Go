@@ -1384,6 +1384,72 @@ void main() {
     () => SharedPreferences.setMockInitialValues({'companion_mode': 'light', 'companion_initiative_enabled': false}),
   );
 
+  for (final lock in ['none', 'receipt', 'through drain', 'new owner', 'new owner with both locks']) {
+    test('a reply to a shown screen line keeps the completed chat receipt (lock: $lock)', () async {
+      final directory = Directory.systemTemp.createTempSync('screen-follow-up-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final path = '${directory.path}/memory.sqlite';
+      final writer = sqlite3.open(path);
+      addTearDown(writer.close);
+      final side = lock == 'new owner with both locks' ? sqlite3.open('$path.screen-usage.sqlite') : null;
+      if (side != null) addTearDown(side.close);
+      var locked = false;
+      void unlock() {
+        if (locked) {
+          writer.execute('ROLLBACK');
+          side?.execute('ROLLBACK');
+        }
+        locked = false;
+      }
+      late _Visit visit;
+      visit = await _Visit.open([_message(words: '我也看见船头那只鲸了。')], memoryPath: path,
+        beforeReply: (_) async {
+          if (lock == 'none') return;
+          writer.execute('BEGIN IMMEDIATE');
+          side?.execute('BEGIN IMMEDIATE');
+          locked = true;
+          visit.database.trace = SqliteTraceCallback((event) {
+            if (lock == 'receipt' && event is SqliteTraceStatement && event.sql?.trim().startsWith('BEGIN') == true) {
+              scheduleMicrotask(unlock);
+            }
+            return 0;
+          }, row: false, profile: false);
+        });
+      addTearDown(unlock);
+      visit.database.execute('PRAGMA busy_timeout=0');
+      _screenStoryResident(visit, _AmbientUi());
+      expect(await visit.agent.presentScreenQuip(text: '船头那团蓝色在动。', emotion: 'calm', observedAtMs: _now,
+        source: const ModelSelection(provider: 'screen-provider', model: 'screen-model')), isTrue);
+      await visit.attachment.submit('是鲸，接着说吧。');
+      expect(visit.requests, hasLength(1));
+      expect(visit.attachment.error, isNull);
+      expect(visit.attachment.text, '我也看见船头那只鲸了。');
+      if (lock.startsWith('new owner')) {
+        await pumpEventQueue();
+        await visit.close();
+        unlock();
+        final next = await _Visit.open([_message(words: '它已经游远了。')], memoryPath: path);
+        _screenStoryResident(next, _AmbientUi());
+        await next.attachment.submit('刚才你说的是什么？');
+        expect(next.requests, hasLength(1));
+        expect(jsonEncode(next.requests.single['messages']), contains('我也看见船头那只鲸了。'));
+        expect(next.memory.store.messages().map((row) => row['text']), [
+          '船头那团蓝色在动。', '是鲸，接着说吧。', '我也看见船头那只鲸了。', '刚才你说的是什么？', '它已经游远了。',
+        ]);
+        expect(next.memory.store.requests().map((row) => row['terminal']), ['complete', 'complete']);
+        return;
+      }
+      if (lock == 'through drain') {
+        expect(locked, isTrue);
+        unlock();
+        await _until(() => visit.memory.store.messages().length == 3);
+      }
+      final receipt = visit.memory.store.requests().single;
+      expect([receipt['terminal'], receipt['input_uncached'], receipt['output_tokens']], ['complete', 12, 8]);
+      expect(visit.memory.store.messages().map((x) => x['text']), ['船头那团蓝色在动。', '是鲸，接着说吧。', '我也看见船头那只鲸了。']);
+    });
+  }
+
   test('a completed screen classification keeps its receipt across a short SQLite write lock', () async {
     final directory = Directory.systemTemp.createTempSync('screen-usage-');
     addTearDown(() => directory.deleteSync(recursive: true));
