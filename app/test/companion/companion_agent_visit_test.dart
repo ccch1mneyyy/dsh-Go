@@ -9094,6 +9094,73 @@ void main() {
     }, _Loopback()));
   }
 
+  for (final change in ['keep', 'correct', 'delete']) {
+    test('a cold phone recovers the confirmed host reply only for its original question ($change)',
+        () => HttpOverrides.runWithHttpOverrides(() async {
+      const room = 'first-screen-session', question = '刚才船边的是鲸吗？', words = '对，刚才是鲸。';
+      final dir = Directory.systemTemp.createTempSync('host-reply-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final cold = Directory('${dir.path}/cold')..createSync();
+      final fixture = await _FirstScreenVisit.open(memoryPath: '${dir.path}/memory.sqlite');
+      final visit = fixture.visit, peer = fixture.peer;
+      fixture.bindings.binding = const CompanionBinding(room);
+      fixture.screen(1, _now - 1000, host: room);
+      final writer = sqlite3.open('${dir.path}/memory.sqlite');
+      addTearDown(writer.close);
+      visit.database.execute('PRAGMA busy_timeout=0');
+      final commit = peer.releaseCommit = Completer<void>();
+      peer.scriptedWords[question] = words;
+      final sent = visit.attachment.submit(question);
+      await peer.firstPrompt.future.timeout(const Duration(seconds: 5));
+      await _until(() => visit.attachment.text == words);
+      final source = visit.userSource, req = peer.prompts.single.requestId;
+      final id = source['id']! as String, revision = source['source_rev']! as int;
+      var locked = true, captured = false;
+      writer.execute('BEGIN IMMEDIATE');
+      visit.database.trace = SqliteTraceCallback((event) {
+        if (!captured && event is SqliteTraceStatement && event.sql?.trim().startsWith('BEGIN') == true) {
+          captured = true;
+          scheduleMicrotask(() {
+            writer.execute('ROLLBACK');
+            locked = false;
+            if (change == 'correct') visit.memory.store.editMessage(id: id, expectedSourceRev: revision, text: '更正，是海鸥。');
+            if (change == 'delete') visit.memory.store.deleteMessage(id: id, expectedSourceRev: revision);
+            // Only committed files enter the cold phone. No live callback crosses this boundary.
+            for (final file in dir.listSync().whereType<File>()) {
+              file.copySync('${cold.path}/${file.uri.pathSegments.last}');
+            }
+          });
+        }
+        return 0;
+      }, row: false, profile: false);
+      try {
+        commit.complete();
+        await sent;
+        expect(captured, isTrue);
+        expect(peer.prompts, hasLength(1));
+        for (var i = 0; i < 2; i++) {
+          final store = CompanionMemoryStore(sqlite3.open('${cold.path}/memory.sqlite'), nowMilliseconds: () => _now);
+          try {
+            final history = store.messages();
+            expect(history.map((row) => row['text']), [
+              '屏幕里的第 1 句。', if (change == 'correct') '更正，是海鸥。', if (change == 'keep') ...[question, '$words\n里面有三行。'],
+            ]);
+            if (change == 'keep') {
+              expect(history.last['id'], 'reply:$id:$req');
+              expect(history.last['character_id'], source['character_id']);
+              expect(history.last['session_id'], source['session_id']);
+            }
+          } finally {
+            store.close();
+          }
+        }
+      } finally {
+        if (locked) writer.execute('ROLLBACK');
+        visit.database.trace = null;
+      }
+    }, _Loopback()));
+  }
+
   for (final terminal in ['interrupted', 'interrupted-after-tool', 'user-abort', 'completed']) {
     for (final partial in [false, true]) {
       test('full room reconciles $terminal with prior words: $partial',
