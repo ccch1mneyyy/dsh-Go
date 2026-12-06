@@ -2054,9 +2054,16 @@ void main() {
       }
       if (replacement == 'window during read') {
         holdRead = true;
-        await Future.any<Object?>([read.future, arrival]);
-        if (read.isCompleted) replaceWindow();
-        release.complete();
+        try {
+          final readFirst = await Future.any([
+            read.future.then((_) => true),
+            arrival.then((_) => false),
+          ]);
+          expect(readFirst, isTrue, reason: 'arrival must still be waiting for the keeper read');
+          replaceWindow();
+        } finally {
+          release.complete();
+        }
       }
       if (replacement == 'same selection') {
         active.updateCharacter(second, moves, sourceKey: 'local:second');
