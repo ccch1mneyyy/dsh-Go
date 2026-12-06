@@ -39,17 +39,21 @@ class Element {
 
 function canvas() {
   const chat = new Element();
+  const observed = new Set();
   const document = { body: {}, createElement: () => new Element(), getElementById: () => chat };
   const w = {
     document, setTimeout, clearTimeout, scrollTo() {},
     customElements: { get: () => true },
-    IntersectionObserver: class { observe() {} unobserve() {} },
+    IntersectionObserver: class {
+      observe(row) { observed.add(row); }
+      unobserve(row) { observed.delete(row); }
+    },
     DshTavern: { postMessage() {} },
   };
   w.window = w;
   const script = fixture.page.match(/<script nonce="test">([\s\S]*)<\/script><\/body>/)[1];
   vm.runInNewContext(script, w);
-  return { chat, render: w.dsh.render };
+  return { chat, observed, render: w.dsh.render };
 }
 
 test('full draw, append, reorder, edit, remove, empty and new path', () => {
@@ -67,7 +71,7 @@ test('full draw, append, reorder, edit, remove, empty and new path', () => {
 });
 
 test('removing or replacing an earlier row never detaches its surviving neighbours', () => {
-  const { chat, render } = canvas();
+  const { chat, observed, render } = canvas();
   const initial = fixture.expected[0];
   render(initial);
   const [, second, third] = chat.children;
@@ -80,4 +84,5 @@ test('removing or replacing an earlier row never detaches its surviving neighbou
   assert.notEqual(chat.children[0], second);
   assert.equal(chat.children[1], third);
   assert.equal(third.moves, 0);
+  assert.deepEqual(observed, new Set(chat.children));
 });
