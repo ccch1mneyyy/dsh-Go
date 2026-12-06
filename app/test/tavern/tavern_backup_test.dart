@@ -58,7 +58,7 @@ class _Backed extends PreviewTavern {
   @override
   Future<TavernBackupInfo> backup(String destinationPath) async {
     paths.add(destinationPath);
-    File(destinationPath).writeAsBytesSync([0x50, 0x4b, 5, 6]);
+    File(destinationPath).writeAsBytesSync([0x50, 0x4b, 5, paths.length]);
     return TavernBackupInfo(
       createdAt: DateTime(2026, 11, 11),
       sqliteUserVersion: 6,
@@ -154,6 +154,66 @@ void main() {
     expect(name, matches(RegExp(r'^dshgo-tavern-\d{8}-\d{4}\.zip$')));
     expect(File(path).existsSync(), isTrue);
     expect(find.text('备份好了：12 个文件，3.5 MB'), findsOneWidget);
+  });
+
+  testWidgets('later exports keep the ZIP already handed to a share recipient', (tester) async {
+    final tavern = _Backed();
+    final firstShared = Completer<void>();
+    final releaseFirst = Completer<void>();
+    final shares = <(String, String)>[];
+    late BuildContext owner;
+    late WidgetRef providers;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          tavernProvider.overrideWith((ref) => tavern),
+          tavernBackupDirProvider.overrideWithValue(() async => _temp),
+          tavernBackupShareProvider.overrideWithValue((path, name) async {
+            shares.add((path, name));
+            if (shares.length == 1) {
+              firstShared.complete();
+              await releaseFirst.future;
+            }
+          }),
+        ],
+        child: MaterialApp(
+          home: Consumer(
+            builder: (context, ref, _) {
+              owner = context;
+              providers = ref;
+              return const SizedBox();
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.runAsync(() async {
+      // Occupy the minute names on either side of a clock rollover too.
+      final now = DateTime.now();
+      final oldFiles = [
+        for (final offset in [-1, 0, 1])
+          (File('${_temp.path}/${tavernBackupName(now.add(Duration(minutes: offset)))}')..writeAsBytesSync([42])),
+      ];
+      final first = backupTavern(owner, providers);
+      try {
+        await firstShared.future;
+        await backupTavern(owner, providers);
+      } finally {
+        releaseFirst.complete();
+        await first;
+      }
+      expect(shares, hasLength(2));
+      expect(shares.first.$1, isNot(shares.last.$1));
+      expect(shares.first.$2, isNot(shares.last.$2));
+      for (var i = 0; i < shares.length; i++) {
+        final (path, name) = shares[i];
+        expect(File(path).uri.pathSegments.last, name);
+        expect(File(path).readAsBytesSync(), [0x50, 0x4b, 5, i + 1]);
+      }
+      for (final existing in oldFiles) {
+        expect(existing.readAsBytesSync(), [42]);
+      }
+    });
   });
 
   testWidgets('a backup that fails says so and hands nothing on', (tester) async {
