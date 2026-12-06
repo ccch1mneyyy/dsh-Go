@@ -1388,10 +1388,13 @@ class _ScriptMessagePlan {
     ];
     final inserted = <String>{};
     while (pending.isNotEmpty) {
-      var progress = false;
-      for (final value in List<_ScriptWorkingPage>.of(pending)) {
+      // Compact the deferred pages into the part of the list already read.
+      // Insertions keep their order within this pass and across retries.
+      var deferred = 0;
+      for (final value in pending) {
         final parent = links[value.id]!.parentId;
         if (parent != null && !originalLinks.containsKey(parent) && !inserted.contains(parent)) {
+          pending[deferred++] = value;
           continue;
         }
         final initial = initialized[value.id];
@@ -1413,12 +1416,11 @@ class _ScriptMessagePlan {
           makeCurrent: false,
         );
         inserted.add(value.id);
-        pending.remove(value);
-        progress = true;
       }
-      if (!progress) {
+      if (deferred == pending.length) {
         fail(TavernScriptErrorCode.invalidArgument, 'New pages contain an invalid parent cycle.');
       }
+      pending.length = deferred;
     }
     for (final value in pages.values) {
       if (value.created || removed.contains(value.id) || value.dirty.isEmpty) {
