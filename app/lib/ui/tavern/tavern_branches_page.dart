@@ -94,7 +94,7 @@ List<TavernBranch> tavernBranches(List<TavernTreeNode> tree) {
 /// Makes [node] current, with every message above it and the path it last
 /// took below it.
 Future<void> switchTavernBranch(Tavern tavern, String chatId, TavernTreeNode node) =>
-    tavern.selectSibling(chatId, node.nodeId, node.siblingIndex);
+    tavern.selectSibling(chatId, node.nodeId);
 
 class TavernBranchesPage extends ConsumerStatefulWidget {
   const TavernBranchesPage({super.key, required this.chatId});
