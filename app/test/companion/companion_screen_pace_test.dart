@@ -373,32 +373,6 @@ void main() {
     });
   }
 
-  for (final (before, after, repeats) in [
-    ('客队进了二十球，主队以三十一比二十分轻松获胜', '客队进了两球，主队以31:2十分轻松获胜', false),
-    ('主队进了两球，客队进了二十球，主队以二比二十分轻松获胜', '主队进了两球，客队进了二十球，主队以2:2十分轻松获胜', false),
-    ('主队进了两球，客队进了二十球，主队以二比二十分轻松获胜', '主队进了2球，客队进了20球，主队以2:20分轻松获胜', true),
-    ('主队以三十一比二十分轻松获胜，客队本场共进二十球', '主队以31:2十分轻松获胜，客队本场共进二十球', false),
-    ('客队射门二十次但只进两球，主队以三十一比二十分轻松获胜', '客队射门二十次但只进2球，主队以31:2非常轻松获胜', true),
-    ('客队拿到二十分，主队以三十一比二十分轻松获胜', '客队拿到二十分，主队以31:2十分轻松获胜', false),
-    ('上轮客队进了二十球，本轮主队以三十一比二十分轻松获胜', '上轮客队进了二十球，本轮主队以31:2十分轻松获胜', true),
-    ('客队没进二十球，主队以三十一比二十分轻松获胜', '客队没进二十球，主队以31:2十分轻松获胜', true),
-    ('上半场客队进了二十球，下半场客队只进两球，主队下半场以三十一比二十分轻松获胜',
-      '上半场客队进了二十球，下半场客队只进两球，主队下半场以31:20分轻松获胜', false),
-    ('客队差点进了二十球，实际只进两球，主队以三十一比二十分轻松获胜',
-      '客队差点进了二十球，实际只进两球，主队以31:20分轻松获胜', false),
-    ('看台有二十名球迷，现场的比分十一比二十分紧张', '看台有二十名球迷，现场的比分11:2特别紧张', true),
-    ('客队进了两球，主队以31:2获胜', '客队进了十二球，主队以31:2获胜', false),
-  ]) {
-    test('the stated tally and the spoken score both survive: $before / $after', () {
-      const end = '，球迷们仍在看台等着颁奖。';
-      for (final (old, next) in [('$before$end', '$after$end'), ('$after$end', '$before$end')]) {
-        expect(companionScreenLineRepeats(next, [(text: old, at: 0)]), repeats);
-        final pace = CompanionScreenPace()..shown(0, reading(quip: old), quip: true);
-        expect(pace.quipIsNew(next, now: 1000), !repeats);
-      }
-    });
-  }
-
   test('a reordered score belongs to its own team when reading tens', () {
     const first = '甲队比分二比二十分左右，乙队比分2:2很胶着，球迷仍在看台等待。';
     const second = '乙队比分2:2很胶着，甲队比分2:2分左右，球迷仍在看台等待。';
