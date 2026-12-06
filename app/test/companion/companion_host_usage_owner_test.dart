@@ -546,6 +546,69 @@ void main() {
     });
   }
 
+  for (final shared in [false, true]) {
+    test('a snapshot waiting for two files does not delay the next Host GET: shared $shared', () async {
+      final dir = Directory.systemTemp.createTempSync('host-usage-independent-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = '${dir.path}/archive.sqlite';
+      final f = _Fixture(path: path);
+      final a = f.delivery('a');
+      f.now++;
+      final b = f.delivery('b');
+      final mainLock = sqlite3.open(path);
+      final sideLock = sqlite3.open('$path.host-usage.sqlite');
+      addTearDown(mainLock.close);
+      addTearDown(sideLock.close);
+      f.database.execute('PRAGMA busy_timeout=0');
+      final bRead = Completer<void>();
+      f.answer = (query) async {
+        final second = query['requestId'] == 'b';
+        if (second) {
+          f.now = _at - 86400000;
+          bRead.complete();
+        } else {
+          mainLock.execute('BEGIN IMMEDIATE');
+          sideLock.execute('BEGIN EXCLUSIVE');
+        }
+        final data = _snapshot(second ? b : a);
+        if (shared) {
+          final receipt = (data['receipts'] as List).single as Map;
+          receipt['receiptId'] = 'shared';
+          receipt['callId'] = 'shared';
+          receipt['requestIds'] = ['a', 'b'];
+        }
+        return data;
+      };
+      await f.open();
+      final pull = f.pull();
+      try {
+        // Both requests must complete this opportunity, even if the bridge retires while SQLite is held.
+        await bRead.future.timeout(const Duration(seconds: 3));
+        await pull.timeout(const Duration(seconds: 3));
+        expect(f.queries.map((q) => q['requestId']), ['a', 'b']);
+        await f.server.close(force: true);
+        f.disposeOwner();
+        expect(f.store.closed.isCompleted, isFalse);
+      } finally {
+        sideLock.execute('COMMIT');
+        mainLock.execute('COMMIT');
+      }
+      await f.store.closed.future.timeout(const Duration(seconds: 5));
+      final cold = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _at);
+      addTearDown(cold.close);
+      final rows = cold.requests();
+      expect(cold.hostChatDeliveries().map((d) => d['state']), everyElement('settled'));
+      if (shared) {
+        expect(rows.single['delivery_ids'], unorderedEquals([a['id'], b['id']]));
+        expect(rows.single['observed_at_ms'], _at + 1);
+      } else {
+        expect(rows, hasLength(2));
+        expect(rows.singleWhere((r) => (r['delivery_ids'] as List).contains(a['id']))['observed_at_ms'], _at + 1);
+        expect(rows.singleWhere((r) => (r['delivery_ids'] as List).contains(b['id']))['observed_at_ms'], _at - 86400000);
+      }
+    });
+  }
+
   test('two hosts can return the same usage IDs out of order while the phone archive is locked', () async {
     final dir = Directory.systemTemp.createTempSync('matching-host-receipts-');
     addTearDown(() => dir.deleteSync(recursive: true));

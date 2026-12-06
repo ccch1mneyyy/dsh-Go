@@ -100,6 +100,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
   Future<bool>? _widgetClear;
   final Map<DshClient, Future<bool>> _hostMigrations = {};
   final Set<Future<void>> _receipts = {};
+  Future<void>? _pendingHostUsageSave;
   final Map<String, void Function()> _drainedScreenReceipts = {};
   final Map<String, DshClient> _queuedUsageReads = {};
   final Map<String, Future<void>> _usageReads = {};
@@ -575,7 +576,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
           requestId: delivery['request_id']! as String,
         );
         if (snapshot == null) continue;
-        await _saveObservedHostChatUsage(delivery, snapshot.toJson());
+        _saveObservedHostChatUsage(delivery, snapshot.toJson());
         _usageAttempts[id] = (
           host: hostKey,
           at: attempted,
@@ -597,18 +598,37 @@ class CompanionMemoryOwner extends ChangeNotifier {
     }
   }
 
-  Future<void> _saveObservedHostChatUsage(MemoryRow delivery, Map<String, Object?> snapshot) async {
+  void _saveObservedHostChatUsage(MemoryRow delivery, Map<String, Object?> snapshot) {
     final observedAt = _now();
-    // Try both files once per second for one regular refresh interval.
-    for (var attempt = 0; attempt < _hostUsageRefresh.inSeconds; attempt++) {
-      if (attempt != 0) await Future<void>.delayed(const Duration(seconds: 1));
+    bool save() {
       final saved = store.retainObservedHostChatUsage(delivery, snapshot, observedAt);
-      if (saved != null) {
-        if (saved) changed();
-        return;
-      }
+      if (saved == true) changed();
+      return saved != null;
     }
-    debugPrint('Companion Host usage could not be saved while both files remained busy.');
+
+    final previous = _pendingHostUsageSave;
+    if (previous == null && save()) return;
+    Future<void> persist() async {
+      if (previous != null) {
+        // The same physical receipt can arrive under two deliveries, even across a clock change.
+        try {
+          await previous;
+        } on Object {
+          // A rejected observation has finished and cannot hold up the next receipt.
+        }
+      }
+      // An immediate attempt above counts toward the same finite budget as queued observations.
+      for (var attempt = previous == null ? 1 : 0; attempt < _hostUsageRefresh.inSeconds; attempt++) {
+        if (attempt != 0) await Future<void>.delayed(const Duration(seconds: 1));
+        if (save()) return;
+      }
+      debugPrint('Companion Host usage could not be saved while both files remained busy.');
+    }
+
+    final pending = _pendingHostUsageSave = persist();
+    retainReceipt(pending.whenComplete(() {
+      if (identical(_pendingHostUsageSave, pending)) _pendingHostUsageSave = null;
+    }));
   }
 
   final _pendingFinalPresence = <String, void Function()>{};
