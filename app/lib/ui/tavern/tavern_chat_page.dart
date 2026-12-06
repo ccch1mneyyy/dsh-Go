@@ -2821,18 +2821,19 @@ Widget _beside(Widget? stage, Widget story) => stage == null
 
 /// Depth is relative to the newest visible non-system floor; older pages
 /// prepended above the window do not shift any floor already shown.
-final tavernDisplayDepthsProvider = NotifierProvider.autoDispose.family<TavernDisplayDepths, Map<String, int>, String>(
+final tavernDisplayDepthsProvider = NotifierProvider.autoDispose.family<TavernDisplayDepths, Map<String, int?>, String>(
   (chatId) => TavernDisplayDepths(),
 );
 
-class TavernDisplayDepths extends Notifier<Map<String, int>> {
+class TavernDisplayDepths extends Notifier<Map<String, int?>> {
   @override
-  Map<String, int> build() => const {};
+  Map<String, int?> build() => const {};
 
   void update(List<TavernMessage> messages) {
-    final depths = <String, int>{};
+    final depths = <String, int?>{};
+    var depth = 0;
     for (final m in messages.reversed) {
-      if (!m.hidden && m.role != TavernRole.system) depths[m.nodeId] = depths.length;
+      depths[m.nodeId] = m.hidden || m.role == TavernRole.system ? null : depth++;
     }
     state = depths;
   }
@@ -2855,8 +2856,9 @@ final tavernShownTextProvider = FutureProvider.autoDispose.family<String, (Strin
       if (shown.depthLimits.isEmpty) return shown.text;
       // The path can move while the worker is formatting this floor. Publish
       // only a result whose rules still apply to the floor at its new depth.
-      if (!shown.sameDepth(depth, ref.read(positions)[nodeId])) continue;
-      ref.watch(positions.select((depths) => shown.sameDepth(depth, depths[nodeId])));
+      bool reusable(Map<String, int?> depths) => !depths.containsKey(nodeId) || shown.sameDepth(depth, depths[nodeId]);
+      if (!reusable(ref.read(positions))) continue;
+      ref.watch(positions.select(reusable));
       return shown.text;
     }
     return text;

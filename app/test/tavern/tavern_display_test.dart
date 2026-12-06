@@ -155,10 +155,10 @@ void main() {
     expect(tavern.calls, ['n13']);
     expect(heavy(), 7);
     tavern.calls.clear();
-    positions.update([...rows.take(19), _floor(99)]); // alternate leaf at the same depth
+    positions.update([...rows.take(19).where((m) => m.nodeId != 'n2'), _floor(99)]);
     await drain();
-    // The old leaf has left the path. Its stale listener still sees an
-    // unnumbered floor; every surviving floor stays in its old band.
+    // A deep floor and the alternate leaf left the path; its surviving
+    // floors keep the same rules, even before old row listeners dispose.
     expect(tavern.calls, isEmpty);
   });
 
