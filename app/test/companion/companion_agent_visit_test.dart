@@ -4965,6 +4965,54 @@ void main() {
     }
   });
 
+  for (final (journal, shown) in [('DELETE', true), ('WAL', true), ('DELETE', false)]) {
+    test('the observer saves a screen line acknowledged during an exclusive write ($journal, shown: $shown)', () async {
+      const words = '浮标上停着一只雨燕。';
+      final directory = await Directory.systemTemp.createTemp('screen-acknowledgement-');
+      addTearDown(() => directory.delete(recursive: true));
+      final path = '${directory.path}/memory.sqlite';
+      final visit = await _Visit.open([_message(words: jsonEncode({
+        'scene': 'video', 'mood': 'calm', 'salience': .9, 'busy': false, 'quip': words, 'emotion': 'neutral',
+      }))], memoryPath: path);
+      final ambient = _AmbientUi()..entered = Completer<void>()..acknowledgement = Completer<bool>();
+      final resident = _screenStoryResident(visit, ambient);
+      final native = _ScreenSamplePort()..install();
+      final observer = CompanionScreenObserver(agent: visit.agent);
+      final writer = sqlite3.open(path);
+      var locked = false;
+      try {
+        visit.database.execute('PRAGMA busy_timeout=0');
+        expect(visit.database.select('PRAGMA journal_mode=$journal').single.values.single, journal.toLowerCase());
+        observer.start();
+        await native.noted.future.timeout(const Duration(seconds: 5));
+        native.releaseNote.complete();
+        await ambient.entered!.future.timeout(const Duration(seconds: 5));
+        writer.execute('BEGIN EXCLUSIVE');
+        locked = true;
+        ambient.acknowledgement!.complete(shown);
+        if (shown) {
+          await _until(() => native.finished.isNotEmpty);
+        } else {
+          await _until(() => visit.memory.pendingPhoneScreenIds.isEmpty);
+        }
+        writer.execute('ROLLBACK');
+        locked = false;
+        visit.memory.flushShownScreenLines();
+        expect(visit.memory.store.messages().where((row) => row['role'] == 'assistant').map((row) => row['text']),
+            shown ? [words] : isEmpty);
+        expect(native.finished.where((receipt) => receipt['outcome'] == 'shown'), hasLength(shown ? 1 : 0));
+      } finally {
+        if (locked) writer.execute('ROLLBACK');
+        writer.close();
+        if (!ambient.acknowledgement!.isCompleted) ambient.acknowledgement!.complete(false);
+        observer.dispose();
+        native.close();
+        resident.close();
+        await visit.close();
+      }
+    });
+  }
+
   for (final boundary in ['same history', 'role', 'deleted source', 'light restart']) {
     test('screen quip cache follows the actual history after $boundary', () async {
       const quip = '第八集这句还挺好笑。';
