@@ -23,9 +23,9 @@ function engine() {
 }
 
 async function exercise(cards) {
-  const escape = (s) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-  const rendered = cards.map((card) => '<template data-dsh-front>' + escape(card) + '</template>').join('');
-  const list = rows.map(({ ref }, i) => ({ mesid: i, node: ref.nodeId, name: '角色', html: rendered }));
+  const escape = (s) => s.split('&').join('&amp;').split('<').join('&lt;').split('>').join('&gt;');
+  const list = rows.map(({ ref }, i) => ({ mesid: i, node: ref.nodeId, name: '角色',
+    html: '<template data-dsh-front>' + escape(cards[i % cards.length]) + '</template>' }));
   const wait = () => new Promise((resolve) => setTimeout(resolve, 10));
   async function until(fn) {
     for (let i = 0; i < 200; i++) { if (fn()) return; await wait(); }
@@ -34,10 +34,10 @@ async function exercise(cards) {
   function check(value, message) { if (!value) throw Error(message); }
   try {
     dsh.render(list);
-    await until(() => mounts.length === 10);
+    await until(() => mounts.length === 5);
     const frames = [...document.querySelectorAll('iframe[data-dsh-message]')];
     for (const [i, f] of frames.entries()) {
-      const w = f.contentWindow, id = i >> 1, part = i % 2;
+      const w = f.contentWindow, id = i, part = i % 2;
       check(w.$('#mt-content')[0].ownerDocument === f.contentDocument, 'selector leaked ' + i);
       check(w.$('#mt-content').text() === '正文' + id + '/' + id, 'spinner ' + i);
       check(w.$('#id-' + (part ? 22 : 9)).length === 1, 'missing local id ' + i);
@@ -45,12 +45,12 @@ async function exercise(cards) {
       check(w.taps === 1, 'listener leaked ' + i);
     }
     check(!document.getElementById('mt-content'), 'parent contains card ids');
-    const retained = frames.slice(2);
+    const retained = frames.slice(1);
     dsh.render([{ ...list[0], name: '编辑' }, ...list.slice(1)]);
-    await until(() => mounts.length === 12);
+    await until(() => mounts.length === 6);
     dsh.render(list.slice(1));
     await wait();
-    check(mounts.length === 12, 'unaffected frame restarted');
+    check(mounts.length === 6, 'unaffected frame restarted');
     check(retained.every((f) => f.isConnected && f.contentWindow.taps === 1), 'unaffected frame lost state');
     document.documentElement.setAttribute('data-dsh-result', 'pass');
   } catch (error) {

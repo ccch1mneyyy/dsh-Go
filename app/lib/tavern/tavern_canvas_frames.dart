@@ -137,7 +137,7 @@ const tavernCanvasFramesJs = r'''
         frame.srcdoc=frontDocument(source.content.textContent,enabled);
         return frame;
       }
-      if(!root&&sight.front)sight.front(m,source,create);else source.after(create());
+      if(sight.front&&(!root||m.contains(source)))sight.front(m,source,create);else source.after(create());
     });
   }
   function activateMessages(fresh){

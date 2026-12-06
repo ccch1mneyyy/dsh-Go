@@ -495,7 +495,7 @@ ${lowPower ? tavernCalmJs : ''}
       }
       for(var i=0;i<list.length;i++){
         var e=list[i],key=sig(e),m=kept.get(e.node);
-        if(m&&m._dsh===key){m.setAttribute('mesid',String(e.mesid));}
+        if(m&&m._dsh===key){number(m,e.mesid);}
         else{
           var old=m;m=mes(e);m._dsh=key;fresh.push(m);
           if(old){sight.unwatch(old);releaseFronts(old);chat.replaceChild(m,old);}
@@ -773,16 +773,18 @@ ${lowPower ? tavernCalmJs : ''}
   // ST numbers .mes[mesid] by floor, and cards find a floor so: once this
   // page has the path, its messages carry their true floors (a long chat is
   // drawn from partway along).
+  function number(m,id){
+    if(m.getAttribute('mesid')===String(id))return;
+    m.setAttribute('mesid',String(id));
+    m.querySelectorAll('iframe[data-dsh-message]').forEach(function(frame){
+      frame.name='TH-message--'+id+'--'+frame.dataset.dshMessage;
+    });
+  }
   function renumber(){
     for(var c=chat.firstElementChild;c;c=c.nextElementSibling){
       if(!c.dataset.node)continue;
       var f=floorOf(c.dataset.node);
-      if(f<0)continue;
-      c.setAttribute('mesid',String(f));
-      c.querySelectorAll('iframe[data-dsh-message]').forEach(function(frame){
-        var name='TH-message--'+f+'--'+frame.dataset.dshMessage;
-        if(frame.name!==name)frame.name=name;
-      });
+      if(f>=0)number(c,f);
     }
   }
   // Displayed messages (酒馆助手's 渲染楼层 page).
@@ -813,10 +815,13 @@ ${lowPower ? tavernCalmJs : ''}
       if(target&&target!==m){
         var t=target.classList&&target.classList.contains('mes_text')?target:target.querySelector&&target.querySelector('.mes_text');
         if(t){
+          var shown=chat.contains(t)?owner(t):null;
+          if(shown){sight.unwatch(shown);releaseFronts(shown);}
           t.innerHTML=fresh.querySelector('.mes_text').innerHTML;
           [].forEach.call(t.querySelectorAll('script'),function(x){if(!inert(x))x.remove();});
           dshScope(t);
-          mountFronts(m,t,false);
+          if(shown)sight.watch(shown,shown._dshTail);
+          mountFronts(shown||m,t,false);
         }
         return Promise.resolve();
       }
