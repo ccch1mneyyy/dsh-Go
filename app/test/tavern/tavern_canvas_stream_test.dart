@@ -1,0 +1,60 @@
+// A draft may contain a growing front-end page. Only its stored message
+// owns that page; prose around fenced cards stays readable while it grows.
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui';
+
+import 'package:dsh_app/tavern/tavern_canvas.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  String draft(String source) => tavernStoryHtml(source, streaming: true);
+
+  test('forty partial card updates keep one preview, then the stored reply shows the complete card', () {
+    const before = '她*笑*了。';
+    const open = '$before\n\n```html\n<html><style>.card{}';
+    final previews = {for (var i = 1; i <= 40; i++) draft('$open${' ' * i}')};
+    expect(previews, {'<p>她<em>笑</em>了。</p>'});
+    const card = '$open</style><body>状态</body></html>\n```';
+    expect(draft('$card\n\n再见。'), '<p>她<em>笑</em>了。</p>\n<p>再见。</p>');
+    expect(tavernStoryHtml(card), contains('状态'));
+  });
+
+  test('the stream row only follows a growing, visible draft and is released on cancel (under Node)', () async {
+    const c = Color(0xff445566);
+    final page = tavernCanvasDocument(
+      text: c,
+      accent: c,
+      muted: c,
+      quote: c,
+      emphasis: c,
+      userTint: c,
+      fontSize: 16,
+      lineHeight: 1.6,
+      nonce: 'test',
+    );
+    const open = '```html\n<html><style>.status{color:red}</style><body>';
+    final drafts = [for (var i = 1; i <= 40; i++) draft('$open${'字' * i}')];
+    final dir = Directory.systemTemp.createTempSync('dsh-canvas-stream-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/fixture.json')..writeAsStringSync(jsonEncode({'page': page, 'drafts': drafts}));
+    final result = await Process.run(
+      'node',
+      ['--test', 'test/tavern/support/canvas_stream_test.mjs'],
+      environment: {'DSH_CANVAS_STREAM': file.path},
+    );
+    expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+  });
+
+  test('an unfenced page waits too, while ordinary and unfinished code fences stay escaped', () {
+    expect(draft('云散了。\n\n<!DOCTYPE html><html><style>.x{'), '<p>云散了。</p>');
+    expect(draft('<div id="card"><style>.x{'), isEmpty);
+    expect(draft('~~~HtMl'), isEmpty);
+    expect(draft(' ````Text\r\n<html><head>\n```\n'), isEmpty);
+    expect(
+      draft('```js\nvar tag = "<style>";'),
+      '<pre><code class="language-js">var tag = &quot;&lt;style&gt;&quot;;</code></pre>',
+    );
+    expect(draft('第一行\n**第二行**'), tavernStoryHtml('第一行\n**第二行**'));
+  });
+}

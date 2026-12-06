@@ -507,6 +507,9 @@ class _TavernCanvasViewState extends ConsumerState<TavernCanvasView> {
     _rendered = json;
     _streamSent = null;
     unawaited(controller.runJavaScript('window.dsh&&dsh.render($json)').catchError((_) {}));
+    // Rendering reconciles the stored rows and clears the draft. Its preview
+    // can stay identical for the rest of a growing front-end block.
+    if (widget.streaming.value != null) _onStream();
   }
 
   /// The reply being written, at most every 50 ms (as ST reflows it).

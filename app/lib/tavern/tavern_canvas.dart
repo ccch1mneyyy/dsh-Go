@@ -17,7 +17,7 @@ import 'package:dsh_tavern/dsh_tavern.dart' show PersonaSelection, TavernPersona
 import 'tavern_canvas_helpers.dart';
 import 'tavern_canvas_host.dart';
 import 'tavern_card_scripts.dart' show tavernUsesMvu;
-import 'tavern_islands.dart' show tavernFence, tavernFenceIsHtml, tavernHtmlBlocks, tavernPageColors;
+import 'tavern_islands.dart' show tavernFence, tavernFenceIsHtml, tavernHtmlBlocks, tavernPageColors, tavernStreamFence;
 import 'tavern_page_perf.dart';
 
 /// One message on the canvas.
@@ -143,14 +143,24 @@ final _blockTag = RegExp(
 final _heading = RegExp(r'^(#{1,6})\s+(.*)$');
 final _lang = RegExp(r'^[\w-]*');
 
+// Raw document or rich card markup can already start fetching or installing
+// styles before the closing tag arrives. Keep the prose before it live.
+final _streamCard = RegExp(
+  r'<(?:!doctype|html|head|body|link|meta|style|script|div|section|article|table|iframe|object|embed|svg|canvas|img|video|audio)\b',
+  caseSensitive: false,
+);
+
 /// A message's text as the canvas shows it: paragraphs with their line
 /// breaks, Markdown's emphasis, what is said in <q>, ```html blocks (and code
 /// blocks holding a whole page, [tavernFenceIsHtml]) and block HTML as
-/// written, other code blocks escaped.
-String tavernStoryHtml(String text) {
+/// written, other code blocks escaped. While [streaming], a front-end block
+/// waits for the stored reply. Ordinary Markdown keeps updating.
+String tavernStoryHtml(String text, {bool streaming = false}) {
   final source = text.replaceAll('\r\n', '\n');
   final out = <String>[];
-  void prose(String segment) {
+  bool prose(String segment) {
+    final card = streaming ? _streamCard.firstMatch(segment) : null;
+    if (card != null) segment = segment.substring(0, card.start);
     for (final block in tavernHtmlBlocks(segment)) {
       final trimmed = block.trim();
       if (trimmed.isEmpty) continue;
@@ -166,18 +176,19 @@ String tavernStoryHtml(String text) {
         out.add('<p>${_inline(trimmed).replaceAll('\n', '<br>')}</p>');
       }
     }
+    return card == null;
   }
 
   var at = 0;
-  for (final f in tavernFence.allMatches(source)) {
-    prose(source.substring(at, f.start));
+  for (final f in (streaming ? tavernStreamFence : tavernFence).allMatches(source)) {
+    if (!prose(source.substring(at, f.start))) return out.join('\n');
     final lang = _lang.stringMatch(f[2]!.trim())!.toLowerCase();
     final body = f[3]!;
-    out.add(
-      tavernFenceIsHtml(f[2]!, body)
-          ? body
-          : '<pre><code${lang.isEmpty ? '' : ' class="language-$lang"'}>${_escape(body)}</code></pre>',
-    );
+    if (tavernFenceIsHtml(f[2]!, body)) {
+      if (!streaming) out.add(body);
+    } else {
+      out.add('<pre><code${lang.isEmpty ? '' : ' class="language-$lang"'}>${_escape(body)}</code></pre>');
+    }
     at = f.end;
   }
   prose(source.substring(at));
@@ -398,7 +409,17 @@ ${lowPower ? tavernCalmJs : ''}
     block.appendChild(name);block.appendChild(text);m.appendChild(block);
     return m;
   }
-  var stream=null,writing=false;
+  var stream=null,writing=false,followStream=false,streamSize=null;
+  function streamScrolled(){followStream=nearBottom();}
+  // Resize notifications run after layout. Only a growing row that the
+  // reader is following moves the viewport; a stable preview does no work.
+  function followReply(){if(stream&&followStream)toBottom();}
+  function clearStream(){
+    if(!stream)return;
+    if(streamSize)streamSize.disconnect();
+    window.removeEventListener('scroll',streamScrolled);
+    stream.remove();stream=null;
+  }
   // What a screen reader is told without moving there (#dsh-live): emptied
   // first, so the same words twice are said twice.
   function say(text){
@@ -436,7 +457,7 @@ ${lowPower ? tavernCalmJs : ''}
     },
     render:function(list){
       var stay=nearBottom()||!chat.firstChild;
-      if(stream){stream.remove();stream=null;}
+      clearStream();
       var replied=writing;writing=false;
       // A message drawn as it was is kept, not drawn again: its HTML (and
       // anything a card put in it) stays as it is.
@@ -474,15 +495,22 @@ ${lowPower ? tavernCalmJs : ''}
       if(stay)toBottom();
     },
     stream:function(name,html){
-      var stay=nearBottom();
-      if(html===null){if(stream){stream.remove();stream=null;}return;}
+      if(html===null){clearStream();return;}
       writing=true;
-      if(!stream){stream=mes({mesid:chat.children.length,node:'',name:name,html:'',user:false,system:false});stream.dataset.streaming='1';stream.setAttribute('aria-busy','true');chat.appendChild(stream);}
+      if(!stream){
+        followStream=nearBottom();
+        stream=mes({mesid:chat.children.length,node:'',name:name,html:'',user:false,system:false});
+        stream._preview='';stream.dataset.streaming='1';stream.setAttribute('aria-busy','true');chat.appendChild(stream);
+        window.addEventListener('scroll',streamScrolled,{passive:true});
+        if(window.ResizeObserver){if(!streamSize)streamSize=new ResizeObserver(followReply);streamSize.observe(stream);}
+      }
       else if(stream.getAttribute('ch_name')!==(name||'')){stream.setAttribute('ch_name',name||'');stream.setAttribute('aria-label',name||'');stream.querySelector('.name_text').textContent=name||'';}
-      stream.querySelector('.mes_text').innerHTML=html;
-      dshScope(stream);
-      if(lowPower)dshCalm(stream);
-      if(stay)toBottom();
+      if(stream._preview!==html){
+        stream._preview=html;
+        stream.querySelector('.mes_text').innerHTML=html;
+        if(lowPower)dshCalm(stream);
+      }
+      if(!streamSize&&followStream)requestAnimationFrame(followReply);
     }
   };
   // Card scripts' synchronous getters (酒馆助手's shape, P2 §4.3): a copy of
