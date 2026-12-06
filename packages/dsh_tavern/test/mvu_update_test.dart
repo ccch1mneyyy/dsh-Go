@@ -315,6 +315,59 @@ _.remove(scores['']); //json_patch
     }
   });
 
+  test('a json_patch comment preserves quoted paths and literal dotted keys', () async {
+    const message = '''<update>
+_.add('hp', 1); //json_patch
+_.add(a.b, 2); //json_patch
+<JSONPatch>[{"op":"delta","path":"/a/b","value":4}]</JSONPatch>
+</update>''';
+    for (final feedback in [false, true]) {
+      final result = await updateMvu(
+        message,
+        {
+          'stat_data': {
+            'hp': 3,
+            'a.b': 10,
+            'a': {'b': 20},
+          },
+        },
+        blocksOnly: true,
+        onPhase: feedback ? (phase) async {} : null,
+      );
+      expect(result.issues, isEmpty);
+      expect(_state(result), {
+        'hp': 4,
+        'a.b': 12,
+        'a': {'b': 24},
+      });
+      expect((result.data['display_data'] as MvuJson)['a.b'], '10->12 (json_patch)');
+    }
+  });
+
+  test('feedback labels without a legacy call and its reason retain patch paths', () async {
+    final result = await updateMvu(
+      'plain',
+      {
+        'stat_data': {
+          'a.b': 3,
+          'a': {'b': 20},
+        },
+      },
+      onPhase: (phase) async {
+        if (phase.kind != MvuPhaseKind.parsed) return;
+        phase.commands = [
+          for (final label in ['_.not-a-call //json_patch', '_.add(listener label)', "_.add('hp', 1); //json_patch"])
+            MvuCommand(type: 'add', fullMatch: label, args: ['a.b', 1], reason: 'json_patch'),
+        ];
+      },
+    );
+    expect(result.issues, isEmpty);
+    expect(_state(result), {
+      'a.b': 3,
+      'a': {'b': 23},
+    });
+  });
+
   test('numeric object keys retain the required schema of their children', () async {
     final result = await updateMvu("_.remove('stats.2026.hp');", <String, Object?>{
       'stat_data': <String, Object?>{
