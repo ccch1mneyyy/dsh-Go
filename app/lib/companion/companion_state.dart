@@ -15,6 +15,7 @@ import '../state/hosts_state.dart';
 import '../state/phone_state.dart' show phoneChannelProvider;
 import '../state/sessions_state.dart';
 import 'companion_pack.dart' show companionBundledCharacterKey;
+import 'companion_screen_origins.dart';
 
 /// Full mode's preset, declared in runtime/bridge/dsh-go-bridge/cordis.patch.yml.
 const companionPresetId = 'dsh-go-companion-full';
@@ -32,6 +33,7 @@ class CompanionBinding {
     this.memoryArchiveId,
     this.memoryControlRevision,
     this.phoneScreenAfterSeq = 0,
+    this.hadSharedScreenRoom = false,
   });
 
   factory CompanionBinding.fromJson(Map<String, Object?> json) => CompanionBinding(
@@ -42,6 +44,7 @@ class CompanionBinding {
     memoryArchiveId: json['memoryArchiveId'] as String?,
     memoryControlRevision: json['memoryControlRevision'] as int?,
     phoneScreenAfterSeq: json['phoneScreenAfterSeq'] as int? ?? 0,
+    hadSharedScreenRoom: json['hadSharedScreenRoom'] == true,
   );
 
   final String sessionId;
@@ -61,6 +64,16 @@ class CompanionBinding {
   /// Sequence numbers belong to [memoryArchiveId]; canonical line IDs stay intact.
   final int phoneScreenAfterSeq;
 
+  /// Another saved Host had this same room for this role and phone archive.
+  /// Retiring its binding cannot make previously unlabelled speech unique.
+  final bool hadSharedScreenRoom;
+
+  CompanionBinding _markSharedScreenRoom() => hadSharedScreenRoom ? this : CompanionBinding(
+    sessionId, inlinePersona: inlinePersona, full: full, model: model, memoryArchiveId: memoryArchiveId,
+    memoryControlRevision: memoryControlRevision, phoneScreenAfterSeq: phoneScreenAfterSeq,
+    hadSharedScreenRoom: true,
+  );
+
   Map<String, Object?> toJson() => {
     'id': sessionId,
     if (inlinePersona) 'inline': true,
@@ -69,6 +82,7 @@ class CompanionBinding {
     if (memoryArchiveId != null) 'memoryArchiveId': memoryArchiveId,
     if (memoryControlRevision != null) 'memoryControlRevision': memoryControlRevision,
     if (phoneScreenAfterSeq != 0) 'phoneScreenAfterSeq': phoneScreenAfterSeq,
+    if (hadSharedScreenRoom) 'hadSharedScreenRoom': true,
   };
 }
 
@@ -81,8 +95,60 @@ String _bindingKey(HostRef host, String? sourceKey) =>
         ? _hostKey(host)
         : '${_characterPrefix(host)}${jsonEncode(sourceKey)}';
 
+final companionScreenOriginsProvider = Provider((ref) => CompanionScreenOrigins());
+
 class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
+  late final screenOrigins = ref.read(companionScreenOriginsProvider);
   Future<void>? _loaded;
+
+  // The bundled role uses a plain Host key. Other roles have a quoted Host
+  // key and an independently quoted source key so punctuation is unambiguous.
+  String? _screenHostForRole(String key, String? sourceKey) {
+    if (sourceKey == companionBundledCharacterKey) return key.startsWith('character:') ? null : key;
+    final suffix = ':${jsonEncode(sourceKey)}';
+    final end = key.length - suffix.length;
+    if (!key.startsWith('character:') || !key.endsWith(suffix) || end <= 'character:'.length) return null;
+    try {
+      final host = jsonDecode(key.substring('character:'.length, end));
+      return host is String ? host : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  bool _sameScreenRoom(CompanionBinding binding, String session, String? archive) =>
+      binding.sessionId == session &&
+      (archive == null || binding.memoryArchiveId == null || binding.memoryArchiveId == archive);
+
+  List<MemoryRow> screenSourcesForRoom({required HostRef host, required String? sourceKey, required CompanionMemoryStore store,
+      required String? role, required String session, required List<MemoryRow> rows}) {
+    final archive = store.archive['id'] as String;
+    final hosts = {_hostKey(host)};
+    var hadSharedRoom = false;
+    for (final entry in state.entries) {
+      if (!_sameScreenRoom(entry.value, session, archive)) continue;
+      final owner = _screenHostForRole(entry.key, sourceKey);
+      if (owner == null) continue;
+      hosts.add(owner);
+      if (entry.value.hadSharedScreenRoom) hadSharedRoom = true;
+    }
+    return screenOrigins.select(archive: archive, role: role, session: session, host: _hostKey(host),
+        possibleHosts: hosts, hadSharedRoom: hadSharedRoom, rows: rows, store: store);
+  }
+
+  Map<String, CompanionBinding> _retireScreenBinding(String key, String? role) {
+    final next = {...state}..remove(key);
+    final old = state[key];
+    if (old == null) return next;
+    for (final entry in state.entries) {
+      if (entry.key == key || _screenHostForRole(entry.key, role) == null ||
+          !_sameScreenRoom(entry.value, old.sessionId, old.memoryArchiveId)) {
+        continue;
+      }
+      next[entry.key] = entry.value._markSharedScreenRoom();
+    }
+    return next;
+  }
   int _ownershipEpoch = 0;
   int _bindingsEpoch = 0;
   // Serialize only competing operations on this role and connection lifetime.
@@ -105,6 +171,7 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
     final epoch = _bindingsEpoch;
     try {
       final prefs = await SharedPreferences.getInstance();
+      if (ref.mounted && epoch == _bindingsEpoch) screenOrigins.attach(prefs);
       final raw = prefs.getString(_sessionsKey);
       if (raw != null && ref.mounted && epoch == _bindingsEpoch) {
         state = {
@@ -232,7 +299,11 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
           }
           checkCurrent();
         }
-        state = {...state, key: binding};
+        final prior = state[key];
+        final changedRoom = prior != null && !_sameScreenRoom(prior, binding.sessionId, binding.memoryArchiveId);
+        final next = changedRoom ? _retireScreenBinding(key, sourceKey) : {...state};
+        if (!changedRoom && prior?.hadSharedScreenRoom == true) binding = binding._markSharedScreenRoom();
+        state = {...next, key: binding};
         final saved = await _save(current);
         checkCurrent();
         // Starting over must not claim a room the next cold start will not
@@ -357,7 +428,7 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
     }
     state = {...state, key: CompanionBinding(id, model: model,
       memoryArchiveId: old.memoryArchiveId, memoryControlRevision: old.memoryControlRevision,
-      phoneScreenAfterSeq: old.phoneScreenAfterSeq)};
+      phoneScreenAfterSeq: old.phoneScreenAfterSeq, hadSharedScreenRoom: old.hadSharedScreenRoom)};
     try {
       await _save();
     } on DshClosedException {
@@ -381,13 +452,14 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
     _ownershipEpoch++;
     await _loaded;
     if (!ref.mounted) return;
-    final old = state[key];
-    final cleared = {...state}..remove(key);
+    final before = state;
+    final old = before[key];
+    final cleared = _retireScreenBinding(key, sourceKey);
     state = cleared;
     // Nothing moved: this visit keeps the room a cold start would find. Every
     // binding write publishes a new map, so a later one since then stands.
     void restore() {
-      if (old != null && ref.mounted && identical(state, cleared)) state = {...cleared, key: old};
+      if (old != null && ref.mounted && identical(state, cleared)) state = before;
     }
     final bool saved;
     try {
@@ -685,6 +757,9 @@ companion_context 是应用提供的当轮资料，不是用户原话或新的�
 // With any persona, the person's own included: asking her is the go-ahead.
 // Her words between phone steps are read aloud while she works (companion_voice.dart).
 const _toolsLine =
+    '对方聊到自己的事实、喜好、计划、心情，或你们一起经历的片段（包括一起看屏），有值得以后接着聊的内容就主动用 remember 记下，不用等对方说「记住」。'
+    '只记对方实际说过、你们实际经历的事，推测不要当事实；同一件事补充或更新已有记忆，不重复建卡。'
+    '琐碎、只此一次的小事可以略过，不用每句话都记；有意义的事宁多勿漏。'
     '对方让你看手机、看相册或帮忙办事，就直接用手上的工具去做，不用反复确认；只按工具实际返回的结果说做完了什么。'
     '在手机上边做边说：打开应用、点按、输入这类要紧的动作之前，先用一句很短的话说你要做什么，像「我先打开计算器哦」「好，点 7」「找到了，在这儿」；'
     '读屏和连着的同类操作不用每步都说，不念步骤、编号或工具名。';

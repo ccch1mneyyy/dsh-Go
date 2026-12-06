@@ -3936,13 +3936,13 @@ class L10nZh extends L10n {
   String get chatRegenerateFailed => '重新回答失败';
 
   @override
-  String get chatRegeneratedInNewChat => '已在新对话中重新回答';
+  String get chatRegeneratedInNewChat => '正在重新回答';
 
   @override
-  String get chatOpenedInNewChatReattach => '已开新对话，附件需重新添加';
+  String get chatOpenedInNewChatReattach => '发送后保留为新版本，附件需重新添加';
 
   @override
-  String get chatOpenedInNewChat => '已在新对话中打开';
+  String get chatOpenedInNewChat => '正在编辑，发送后保留为新版本';
 
   @override
   String chatForkQueuedLeft(String message, int left) {
@@ -4653,19 +4653,25 @@ class L10nZh extends L10n {
   String get chatRegenerate => '重新回答';
 
   @override
+  String get chatPreviousReplyVersion => '上一版回答';
+
+  @override
+  String get chatNextReplyVersion => '下一版回答';
+
+  @override
   String get chatBranchFromHere => '从这里分叉';
 
   @override
   String get chatEditAndResend => '编辑后重发';
 
   @override
-  String get chatRegenerateHint => '在新对话中重新生成，原对话不变';
+  String get chatRegenerateHint => '保留原回答，在同一对话里切换版本';
 
   @override
   String get chatBranchHint => '在新对话中继续，原对话不变';
 
   @override
-  String get chatEditResendHint => '在新对话中改写，原对话不变（附件需重选）';
+  String get chatEditResendHint => '在输入框修改，重发后可切换版本；附件需重新添加';
 
   @override
   String get chatSaveToPhotos => '保存到相册';
@@ -5644,6 +5650,24 @@ class L10nZh extends L10n {
 
   @override
   String get companionModeFullHint => '主机上的 DSH 引擎，带工具和手机操控';
+
+  @override
+  String get companionModelTitle => '她的模型';
+
+  @override
+  String get companionModelFullHint => '她这个会话的模型，看屏吐槽和整理记忆也跟着用';
+
+  @override
+  String get companionModelFlash => 'DeepSeek Flash';
+
+  @override
+  String get companionModelFlashHint => '快，也省';
+
+  @override
+  String get companionModelPro => 'DeepSeek V4 Pro';
+
+  @override
+  String get companionModelProHint => '更聪明，慢一些、贵一些';
 
   @override
   String get companionLightNoKey => '轻量模式要用 DeepSeek API Key，在设置里填上就能和我聊啦。';
@@ -7381,7 +7405,10 @@ class L10nZh extends L10n {
   String get companionScreen => '陪你看屏幕';
 
   @override
-  String get companionScreenHint => '陪你一起看屏幕，瞅见有意思的就搭句话；截图和文字都不会存。';
+  String get companionScreenHint => '她跟着你看屏幕，看到有意思的就搭句话。截图和屏幕原文不保存。';
+
+  @override
+  String get companionScreenSwitch => '让她陪你看';
 
   @override
   String get companionScreenNeedsAccess => '要先打开手机操控的无障碍，或者允许她录屏';
@@ -7390,10 +7417,38 @@ class L10nZh extends L10n {
   String get companionScreenAllowProjection => '允许录屏';
 
   @override
-  String get companionScreenVision => '允许发送屏幕图片';
+  String get companionScreenOpenAccessibility => '打开无障碍（推荐）';
 
   @override
-  String get companionScreenVisionHint => '发图前先用本机 OCR 做隐私检查，所以得开着它。图片最长边 512 px，不保存。';
+  String get companionScreenOpenAccessibilityHint => '读得更准，也能看画面';
+
+  @override
+  String companionScreenMuted(String time) {
+    return '她先安静到 $time';
+  }
+
+  @override
+  String get companionScreenUnmute => '现在恢复';
+
+  @override
+  String get companionScreenStatusOff => '关着';
+
+  @override
+  String companionScreenStatusWatching(String frequency) {
+    return '在看 · $frequency';
+  }
+
+  @override
+  String get companionScreenStatusBlind => '看不到屏幕，点开授权';
+
+  @override
+  String get companionScreenStatusAway => '要先打开「她一直在」';
+
+  @override
+  String get companionScreenVision => '也看画面';
+
+  @override
+  String get companionScreenVisionHint => '不只读文字，也把画面连同最近几句聊天发给能看图的模型，好让她接得上话。发出前先在本机做隐私检查，图片不保存。';
 
   @override
   String get companionScreenVisionTextOnly => '当前方式只能读文字；要看图得开无障碍截图和本机 OCR。';
@@ -7447,20 +7502,33 @@ class L10nZh extends L10n {
   String get companionScreenLive => '实时';
 
   @override
-  String get companionScreenLiveHint => '一直跟着看，一分钟里能说上好几句';
+  String get companionScreenLiveHint => '一直跟着看，一分钟能说好几句，花费也最多';
 
   @override
-  String get companionScreenPerHour => '每小时最多搭话';
+  String get companionScreenPerHour => '每小时最多说几句';
 
   @override
   String get companionScreenPerHourNone => '不限';
 
   @override
+  String companionScreenPerHourCount(int count) {
+    return '$count 句';
+  }
+
+  @override
   String get companionScreenUsageAccess => '让她知道你在用哪个 App';
+
+  @override
+  String get companionScreenUsageAccessHint => '录屏方式要靠它知道你在用哪个 App';
 
   @override
   String companionScreenCost(String amount) {
     return '今天大概花了 ¥$amount';
+  }
+
+  @override
+  String companionScreenCostAtLeast(String amount) {
+    return '今天至少花了 ¥$amount';
   }
 
   @override
@@ -7625,6 +7693,102 @@ class L10nZh extends L10n {
   String companionRosterRemoveConfirm(String name) {
     return '把「$name」从这台手机上移除？她的文件会删掉，记忆和提醒还在。';
   }
+
+  @override
+  String get companionMemoryPaused => '她现在没法自己记下新的事';
+
+  @override
+  String get companionMemoryPausedKey => '轻量模式要先在手机上填好模型的 key';
+
+  @override
+  String get companionMemoryPausedModel => '她的会话还没选好模型';
+
+  @override
+  String get companionMemoryPausedTools => '这个模型用不了记忆工具，换一个试试';
+
+  @override
+  String get companionMemoryPausedHost => '连不上主机；连上以后，下次聊天时她会接着记';
+
+  @override
+  String get companionFloatSetup => '去小屋把她安顿好';
+
+  @override
+  String get companionFloatNotReady => '她还没准备好，去小屋看看';
+
+  @override
+  String get companionFloatCheckTurn => '没接上，去小屋看看这一轮';
+
+  @override
+  String get companionFloatFailed => '这一轮没说完，去小屋看看到哪了';
+
+  @override
+  String get companionScreenVisionFailed => '最近几次看图没成功：没成功的那次先改看文字，之后还会再试图片';
+
+  @override
+  String get companionAppearanceTitle => '小屋外观';
+
+  @override
+  String get companionAppearanceSubtitle => '主题色、明暗与房间背景';
+
+  @override
+  String get companionAppearanceTheme => '主题配色';
+
+  @override
+  String get companionAppearanceFollowApp => '跟随应用';
+
+  @override
+  String get companionAppearanceBrightness => '界面明暗';
+
+  @override
+  String get companionAppearanceBackdrop => '房间背景';
+
+  @override
+  String get companionBackdropTheme => '氛围渐变';
+
+  @override
+  String get companionBackdropWater => '海底水景';
+
+  @override
+  String get companionBackdropScene => '精选景致';
+
+  @override
+  String get companionBackdropImage => '自定义图片';
+
+  @override
+  String get companionSceneAurora => '极夜微光';
+
+  @override
+  String get companionSceneSunset => '暖屿暮霞';
+
+  @override
+  String get companionSceneForest => '松间雾岚';
+
+  @override
+  String get companionSceneSakura => '樱雪月夜';
+
+  @override
+  String get companionBackdropPickImage => '选择图片';
+
+  @override
+  String get companionBackdropChangeImage => '更换图片';
+
+  @override
+  String get companionBackdropClearImage => '移除图片';
+
+  @override
+  String get companionBackdropBlur => '背景模糊';
+
+  @override
+  String get companionBackdropDim => '背景遮罩';
+
+  @override
+  String get companionBackdropImageFailed => '这张图片暂时无法读取，换一张试试';
+
+  @override
+  String get companionAppearanceReset => '恢复默认';
+
+  @override
+  String get companionSpeechPullHint => '下拉看对话记录';
 
   @override
   String get automaticDiagnosticsRecover => '恢复本地记录';
@@ -10245,7 +10409,10 @@ class L10nZh extends L10n {
   String get feelSounds => '界面音效';
 
   @override
-  String get feelSoundsHint => '发送、回复完成或停下、等你确认、提问、出错、拨开关、长按、语音开关和切换模式时的提示音；手机静音时不响';
+  String get feelSoundsHint => '发送、回复完成或停下、等你确认、提问、出错、拨开关、长按、语音开关和切换模式时的提示音；跟随媒体音量，在 App 里按音量键就能调，手机静音或振动时不响';
+
+  @override
+  String get feelSoundsHintIos => '发送、回复完成或停下、等你确认、提问、出错、拨开关、长按、语音开关和切换模式时的提示音；跟随铃声音量，静音模式下不响';
 
   @override
   String get feelLaunchSound => '启动音';
@@ -10257,7 +10424,7 @@ class L10nZh extends L10n {
   String get searchKwFeelHaptics => '震动,振动,触感,触觉,马达,线性马达,haptic';
 
   @override
-  String get searchKwFeelSounds => '声音,音效,提示音,完成提示,静音,sound';
+  String get searchKwFeelSounds => '声音,音效,提示音,完成提示,静音,音量,媒体音量,铃声,sound';
 
   @override
   String get searchKwFeelLaunchSound => '启动音,开机音,启动音效,启动动画,开屏,launch sound';
@@ -15480,7 +15647,7 @@ class L10nZh extends L10n {
   String get phoneUnlockOwnApp => 'DSH Go 自身';
 
   @override
-  String get phoneUnlockOwnAppHint => '在 DSH Go 里点按和输入';
+  String get phoneUnlockOwnAppHint => '读取和打开 DSH Go 的界面';
 
   @override
   String get phoneUnlockBusy => '任务进行中，结束后才能开启';
@@ -15513,7 +15680,7 @@ class L10nZh extends L10n {
   String get phoneUnlockConfirmSecretsTitle => '允许 AI 填写密码和验证码？';
 
   @override
-  String get phoneUnlockConfirmOwnAppTitle => '允许 AI 操作 DSH Go 自身？';
+  String get phoneUnlockConfirmOwnAppTitle => '允许 AI 读取 DSH Go 自身？';
 
   @override
   String get phoneUnlockCanTitle => '开启后，AI 可以';
@@ -15555,13 +15722,13 @@ class L10nZh extends L10n {
   String get phoneUnlockSecretsRisk2 => '可能完成你并不想要的付款或转账';
 
   @override
-  String get phoneUnlockOwnAppCan1 => '在 DSH Go 里点按和输入，包括修改设置';
+  String get phoneUnlockOwnAppCan1 => '打开 DSH Go 的页面；点按和输入仍然不允许';
 
   @override
   String get phoneUnlockOwnAppCan2 => '读取 DSH Go 界面上的对话和设置';
 
   @override
-  String get phoneUnlockOwnAppRisk1 => '恶意指令可能诱导 AI 批准它自己发起的操作，或关掉确认';
+  String get phoneUnlockOwnAppRisk1 => '这些界面里的文字可能夹带误导 AI 的指令';
 
   @override
   String get phoneUnlockOwnAppRisk2 => '这些界面上的内容会发给模型';
@@ -16075,6 +16242,9 @@ class L10nZh extends L10n {
 
   @override
   String get pluginsAfterRestart => '重启后生效';
+
+  @override
+  String get pluginsPhoneSkillNotCarried => '已导入文件；手机技能不会随分享生效，要在这台手机上重新学';
 
   @override
   String get pluginsSettingsChanged => '设置刚被改过';
@@ -21336,6 +21506,12 @@ class L10nZh extends L10n {
   String get speechCallCueHint => '回答一时没出声时，轻响一声表示还在想';
 
   @override
+  String get speechCallBackground => '后台保持通话';
+
+  @override
+  String get speechCallBackgroundHint => '切到其他应用或锁屏时继续通话；关闭后或系统收回后台权限时会结束';
+
+  @override
   String get speechLiveSection => '实时字幕';
 
   @override
@@ -22014,7 +22190,7 @@ class L10nZh extends L10n {
   String get stateChatEarlierHistoryFailed => '读取更早的记录失败';
 
   @override
-  String get stateChatNoEarlierHistory => '这条消息前没有可保留的记录，直接新建对话即可';
+  String get stateChatNoEarlierHistory => '缺少这条消息之前的记录，无法继续此操作';
 
   @override
   String get stateCommandNewDescription => '开始一个新对话';

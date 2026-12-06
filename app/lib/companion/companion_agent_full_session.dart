@@ -30,6 +30,9 @@ extension on _CompanionAgentVisit {
     }
     await bindings.ready;
     if (!current()) return;
+    // The user turn and the live Host transcript can continue when local
+    // routing preferences are unavailable. Only proven bound rows may replay.
+    unawaited(bindings.screenOrigins.ready);
     final firstScreenLines = retry == null && bindings.ofCharacter(host, role) == null
         ? _unboundScreenLinesBefore(run)
         : const <MemoryRow>[];
@@ -89,34 +92,52 @@ extension on _CompanionAgentVisit {
     );
   }
 
-  Future<void> _appendFirstScreenLines(
+  Future<void> _appendScreenLines(
     List<MemoryRow> lines,
     DshClient client,
     HostRef host,
     String session,
     bool Function() current,
+    Future<Set<String>?> Function() received,
   ) async {
     final scope = (epoch: epoch, host: host, client: client, session: session);
     if (screenLineScope != scope) {
       screenLineScope = scope;
       screenLineTail = Future.value();
     }
+    bool bound() => current() && screenLinePlace.host == session;
     final delivery = screenLineTail.then((_) async {
+      if (!current()) return;
+      final present = await received();
+      if (present == null) return;
       for (final row in lines) {
-        if (!current() || screenLinePlace.host != session) return;
-        await client.appendCompanionScreenLine(
-          sessionId: session,
-          id: row['id']! as String,
-          text: row['text']! as String,
-          saidAtUtc: row['said_at_utc']! as int,
-          // Phone history has no original route; do not attribute it to today's model.
-          source: const ModelSelection(provider: 'unknown', model: 'unknown'),
-        );
+        final id = row['id']! as String;
+        if (present.contains(id)) continue;
+        if (!bound()) {
+          debugPrint('Companion screen line $id deferred: session changed');
+          return;
+        }
+        try {
+          await client.appendCompanionScreenLine(
+            sessionId: session,
+            id: id,
+            text: row['text']! as String,
+            saw: row['screen_saw'] as String?,
+            canRetry: bound,
+            saidAtUtc: row['said_at_utc']! as int,
+            // Phone history has no original route; do not attribute it to today's model.
+            source: const ModelSelection(provider: 'unknown', model: 'unknown'),
+          );
+          present.add(id);
+        } on Object catch (error) {
+          debugPrint('Companion screen line $id was not delivered to $session: $error');
+          return;
+        }
       }
-    }).catchError((Object _) {});
+    });
     screenLineTail = delivery;
-    // Only this first binding waits for its captured batch. A later send or a
-    // new connection may already have its own tail by the time it completes.
+    // Wait for this captured batch before its user prompt. A new connection
+    // may already have its own tail by the time this delivery completes.
     await delivery;
   }
 }
@@ -161,9 +182,68 @@ class _CompanionFullSession {
   int? profileRevision;
   CompanionFullContextPlan? prepared;
   MemorySelection? selectedCards;
+  final _screenReceipts = <String>{};
+  final _previousScreenReceipts = <String>{};
+  SessionSnapshotEvent? _screenSnapshot;
+  late int _screenHistoryBefore;
+  bool _screenHistoryComplete = false;
 
   ChatController get chat => visit.ref.read(chatProvider(id).notifier);
   void close() => follow.close();
+
+  void _rememberScreenReceipts(Iterable<SessionLogEvent> events) {
+    for (final event in events.whereType<AssistantMessageEvent>()) {
+      if (event.message.id.startsWith('screen:')) _screenReceipts.add(event.message.id);
+    }
+  }
+
+  Future<Set<String>?> _receivedScreenLines(
+    ChatController controller,
+    List<MemoryRow> lines,
+    bool Function() current,
+  ) async {
+    final snapshot = controller.followSnapshot;
+    if (snapshot == null) return null;
+    if (!identical(snapshot, _screenSnapshot)) {
+      _screenSnapshot = snapshot;
+      _previousScreenReceipts.addAll(_screenReceipts);
+      _screenReceipts.clear();
+      _rememberScreenReceipts(snapshot.events);
+      _screenHistoryBefore = snapshot.events.firstOrNull?.seq ?? snapshot.cursor + 1;
+      _screenHistoryComplete = !snapshot.hasMore;
+    }
+    _rememberScreenReceipts(controller.eventsAfterFollowSnapshot);
+    final wanted = {for (final row in lines) row['id']! as String};
+    // The follow snapshot is a tail window. Read receipts without expanding
+    // the UI transcript, and keep every screen id from each visited page.
+    while (current() && !_screenHistoryComplete && !wanted.every(_screenReceipts.contains)) {
+      final before = _screenHistoryBefore;
+      try {
+        final page = await client.history(id, throughSeq: snapshot.cursor, beforeSeq: before, maxMessages: 500);
+        if (!current()) return null;
+        _rememberScreenReceipts(page.events);
+        if (!page.hasMore) {
+          _screenHistoryComplete = true;
+          break;
+        }
+        final oldest = page.events.firstOrNull?.seq;
+        if (oldest == null || oldest >= before) {
+          debugPrint('Companion screen line history for $id did not advance before $before');
+          break;
+        }
+        _screenHistoryBefore = oldest;
+      } on Object catch (error) {
+        debugPrint('Companion screen line history for $id could not be read: $error');
+        break;
+      }
+    }
+    if (!current()) return null;
+    _rememberScreenReceipts(controller.eventsAfterFollowSnapshot);
+    // Defer a previously observed id until the replacement log proves it
+    // missing. A first delivery can still proceed when an old page is offline.
+    if (_screenHistoryComplete) _previousScreenReceipts.clear();
+    return {..._screenReceipts, ..._previousScreenReceipts};
+  }
 
   Future<void> send(
     _CompanionAgentRun run,
@@ -192,6 +272,7 @@ class _CompanionFullSession {
       if (instance != cap?.instanceId) {
         prepared = null;
         selectedCards = null;
+        _screenSnapshot = null;
       }
     }
     instance = cap?.instanceId;
@@ -292,7 +373,11 @@ class _CompanionFullSession {
           selectedCards = null;
         }
         final failure = trace.endReason?.error;
-        if (failure != null) run.error = CompanionHostError(companionHostFailure(failure.code), failure.message);
+        if (failure != null) {
+          run.error = CompanionHostError(companionHostFailure(failure.code), failure.message);
+        } else if (trace.endReason?.kind == 'interrupted') {
+          run.error = const CompanionHostError(CompanionHostFailure.interrupted);
+        }
         finish();
         if (text.trim().isNotEmpty &&
             !run.externalNoticeContent &&
@@ -354,12 +439,31 @@ class _CompanionFullSession {
             return false;
           }
           if (!current()) return false;
-          // Bind phone memory while the session is still clean, then keep her
-          // earlier lines before this same prepared request enters the inbox.
-          if (firstScreenLines.isNotEmpty) {
-            await visit._appendFirstScreenLines(firstScreenLines, client, visit.boundHost, id, current);
-            if (!current()) return false;
-          }
+          // Prepare phone memory first, then recover this session's missing
+          // spoken lines before the user's turn. Existing ids stay idempotent.
+          final prefix = 'screen:$id:';
+          final lines = [
+            ...firstScreenLines,
+            for (final row in run.memory.store.modelMessages(
+              characterId: run.source['character_id'] as String?,
+              idPrefix: prefix,
+            ))
+              if (row['role'] == 'assistant' && !(row['id']! as String).substring(prefix.length).contains(':')) row,
+          ];
+          final snapshot = controller.followSnapshot;
+          if (snapshot == null) return false;
+          bool historyCurrent() => current() && identical(snapshot, controller.followSnapshot);
+          final bindings = visit.ref.read(companionSessionsProvider.notifier);
+          bindings.screenOrigins.prune(run.memory.store);
+          final allowed = bindings.screenSourcesForRoom(
+            host: visit.boundHost, sourceKey: visit.characterSourceKey, store: run.memory.store,
+            role: run.source['character_id'] as String?, session: id, rows: lines,
+          );
+          await visit._appendScreenLines(
+            allowed, client, visit.boundHost, id, historyCurrent,
+            () => _receivedScreenLines(controller, allowed, historyCurrent),
+          );
+          if (!current()) return false;
           devices = await CompanionSessionTools.open(
             client,
             sessionId: id,

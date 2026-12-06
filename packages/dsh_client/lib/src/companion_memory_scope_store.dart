@@ -169,8 +169,9 @@ extension CompanionMemoryScopeStore on CompanionMemoryStore {
               "((c.collection='our_story' AND c.source_at_ms>=? AND c.source_at_ms<?) OR "
               "(c.collection='diary' AND c.local_day>=? AND c.local_day<?))",
           args: [
-            first.millisecondsSinceEpoch - offsetMinutes * 60000,
-            today.millisecondsSinceEpoch - offsetMinutes * 60000,
+            // Any recorded offset fits within a day. Check the exact source date below.
+            first.millisecondsSinceEpoch - const Duration(days: 1).inMilliseconds,
+            today.millisecondsSinceEpoch + const Duration(days: 1).inMilliseconds,
             first.toIso8601String().substring(0, 10),
             today.toIso8601String().substring(0, 10),
           ],
@@ -183,32 +184,58 @@ extension CompanionMemoryScopeStore on CompanionMemoryStore {
       if (!_memoryInitiativeEligible(card, nowMs)) continue;
       final key = _memoryInitiativeKey(card, characterId);
       if (excludedKeys.contains(key) || _memoryInitiativeSpent(key)) continue;
-      final sourceDay = card['collection'] == 'diary'
-          ? DateTime.parse('${card['local_day']}T00:00:00Z')
-          : DateTime.fromMillisecondsSinceEpoch((card['source_at_ms']! as int) + offsetMinutes * 60000, isUtc: true);
-      final day = DateTime.utc(sourceDay.year, sourceDay.month, sourceDay.day).millisecondsSinceEpoch;
+      final window = _memoryInitiativeWindow(card, offsetMinutes);
+      if (nowMs < window.opens || nowMs >= window.expires) continue;
       return {
         'key': key,
         'card_id': card['id'],
         'card_rev': card['row_rev'],
         'character_id': characterId,
         'control_revision': archive['control_revision'],
-        'opens_at_ms': day + 86400000 - offsetMinutes * 60000,
-        'expires_at_ms': day + 3 * 86400000 - offsetMinutes * 60000,
+        'offset_minutes': offsetMinutes,
+        'opens_at_ms': window.opens,
+        'expires_at_ms': window.expires,
       };
     }
     return null;
   }
 
+  ({int opens, int expires}) _memoryInitiativeWindow(MemoryRow card, int offsetMinutes) {
+    final day = card['collection'] == 'diary'
+        ? DateTime.parse('${card['local_day']}T00:00:00Z').millisecondsSinceEpoch
+        : _memoryStoryLocalDay(card, offsetMinutes);
+    final midnight = day - offsetMinutes * 60000;
+    return (opens: midnight + 86400000, expires: midnight + 3 * 86400000);
+  }
+
+  int _memoryStoryLocalDay(MemoryRow card, int fallbackOffset) {
+    final at = card['source_at_ms']! as int;
+    // Only the source timestamp used by the stored card can supply its offset.
+    // An edit records its instant, but no new offset. Old cards without matching
+    // evidence and simultaneous sources with different offsets keep the caller's clock.
+    // Keep each lookup indexed by the preceding card or source, even after ANALYZE.
+    final matches = _db.select('''
+      WITH RECURSIVE proofs(id) AS (
+        VALUES(?) UNION SELECT r.parent_card_id FROM proofs p CROSS JOIN memory_card_references r ON r.card_id=p.id
+      )
+      SELECT DISTINCT CASE WHEN m.said_at_utc=? THEN m.offset_minutes END AS source_offset
+      FROM proofs p CROSS JOIN memory_card_sources s ON s.card_id=p.id
+      CROSS JOIN memory_messages m ON m.id=s.message_id AND m.source_rev=s.source_rev
+      WHERE COALESCE(m.edited_at_utc,m.said_at_utc)=?
+    ''', [card['id'], at, at]);
+    final offset = matches.length == 1 ? matches.single['source_offset'] as int? : null;
+    final local = DateTime.fromMillisecondsSinceEpoch(at + (offset ?? fallbackOffset) * 60000, isUtc: true);
+    return DateTime.utc(local.year, local.month, local.day).millisecondsSinceEpoch;
+  }
+
   /// Read current wording for a captured topic. A shown receipt does not
   /// invalidate its existing eight-second display; only selection/reservation
   /// checks consumption. Correction, forgetting and role changes do fence it.
-  MemoryRow? memoryInitiativeCard(MemoryRow captured, {required int nowMs, required String? characterId}) {
+  MemoryRow? memoryInitiativeCard(MemoryRow captured, {required int nowMs, required String? characterId, int? offsetMinutes}) {
     _checkMemoryCharacter(characterId);
-    if (captured['character_id'] != characterId ||
-        captured['control_revision'] != archive['control_revision'] ||
-        nowMs < (captured['opens_at_ms']! as int) ||
-        nowMs >= (captured['expires_at_ms']! as int)) {
+    if (captured['character_id'] != characterId || captured['control_revision'] != archive['control_revision']) return null;
+    final changedOffset = offsetMinutes != null && offsetMinutes != captured['offset_minutes'];
+    if (!changedOffset && (nowMs < (captured['opens_at_ms']! as int) || nowMs >= (captured['expires_at_ms']! as int))) {
       return null;
     }
     final cards = _memoryDomainCards(
@@ -219,13 +246,17 @@ extension CompanionMemoryScopeStore on CompanionMemoryStore {
     );
     if (cards.isEmpty) return null;
     final card = cards.single;
+    if (changedOffset) {
+      final window = _memoryInitiativeWindow(card, offsetMinutes);
+      if (nowMs < window.opens || nowMs >= window.expires) return null;
+    }
     return _memoryInitiativeEligible(card, nowMs) && _memoryInitiativeKey(card, characterId) == captured['key']
         ? card
         : null;
   }
 
-  bool isMemoryInitiativeCurrent(MemoryRow captured, {required int nowMs, required String? characterId}) =>
-      memoryInitiativeCard(captured, nowMs: nowMs, characterId: characterId) != null;
+  bool isMemoryInitiativeCurrent(MemoryRow captured, {required int nowMs, required String? characterId, int? offsetMinutes}) =>
+      memoryInitiativeCard(captured, nowMs: nowMs, characterId: characterId, offsetMinutes: offsetMinutes) != null;
 
   bool _memoryInitiativeEligible(MemoryRow card, int at) =>
       card['status'] == 'current' &&

@@ -17,9 +17,28 @@ import 'companion_host_tasks.dart';
 import 'companion_memory_embeddings.dart';
 import 'companion_memory_worker.dart';
 import 'companion_public_lookup.dart';
+import 'companion_state.dart' show companionScreenOriginsProvider;
 import 'companion_widget.dart';
 
 const _screenMemoryKey = 'companion_screen_memory';
+const _memoryBudgetKey = 'companion_memory_budget';
+
+// All phone folders share this preference. Its cache changes before a platform
+// write settles, so another owner must wait for the save or its rollback.
+// Cleared once idle, so a later caller starts in its own zone instead of
+// chaining onto a future from one that has already ended.
+Future<void>? _budgetPreferencesTail;
+
+Future<T> _withBudgetPreferences<T>(FutureOr<T> Function() operation) {
+  final previous = _budgetPreferencesTail;
+  final next = previous == null ? Future<T>.sync(operation) : previous.then<T>((_) => operation());
+  final tail = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+  _budgetPreferencesTail = tail;
+  tail.whenComplete(() {
+    if (identical(_budgetPreferencesTail, tail)) _budgetPreferencesTail = null;
+  });
+  return next;
+}
 
 /// Key by the absolute folder path, not Directory object identity. This
 /// provider stays alive across room visits; it owns the Dart connection. The
@@ -28,12 +47,21 @@ final companionMemoryOwnerProvider = FutureProvider.family<CompanionMemoryOwner,
   final root = Directory(rootPath);
   await root.create(recursive: true);
   final preferences = await SharedPreferences.getInstance();
+  final requestBudget = await _withBudgetPreferences(() {
+    final savedBudget = preferences.getString(_memoryBudgetKey);
+    return savedBudget == null
+        ? const CompanionMemoryBudget()
+        : CompanionMemoryBudget.fromJson(jsonDecode(savedBudget) as Map<String, Object?>);
+  });
   if (!ref.mounted) throw const DshClosedException('Memory owner closed');
+  final origins = ref.read(companionScreenOriginsProvider)..attach(preferences);
   final memory = CompanionMemoryOwner(
     CompanionMemoryStore(
       sqlite3.open('${root.path}/memory.sqlite'),
       nowMilliseconds: () => DateTime.now().millisecondsSinceEpoch,
       screenMemoryEnabled: preferences.getBool(_screenMemoryKey) ?? true,
+      requestBudget: requestBudget,
+      legacyScreenHost: origins.recordedHost,
     ),
     CompanionLocal.at(root),
   );
@@ -65,21 +93,79 @@ class CompanionMemoryOwner extends ChangeNotifier {
   Future<bool>? _widgetClear;
   final Map<DshClient, Future<bool>> _hostMigrations = {};
   final Set<Future<void>> _receipts = {};
+  final Map<String, void Function()> _drainedScreenReceipts = {};
+  final Map<String, DshClient> _queuedUsageReads = {};
   final Map<String, Future<void>> _usageReads = {};
-  final Map<String, ({int at, int delay})> _usageAttempts = {};
+  final Map<String, ({String host, int at, int delay})> _usageAttempts = {};
   CompanionMemoryWorker? _worker;
   FutureOr<CompanionMemoryTransport?> Function()? _route;
   Object? _room;
   bool _roomReady = false;
   bool _disposed = false;
+  /// The latest maintenance attempt in this room, its own notifier: a status
+  /// alone is not a memory change for the visit listening to this owner.
+  final maintenanceWork = ValueNotifier<CompanionMemoryWork?>(null);
   Timer? _rawEraseExpiryTimer;
   String? _rawEraseTimerId;
   int? _rawEraseTimerDeadline;
   int? _rawEraseTimerControlRevision;
 
+  final _shownScreenLines = <void Function()>[];
+  Completer<void>? _shownLinesDrained;
+  Timer? _shownLineRetry;
+  int _shownRetrySeconds = 1;
+  bool _savingShownLines = false;
+
   bool get working => _worker?.busy == true;
 
+  /// The latest attempt in this room, including configuration and transient
+  /// failures. A readiness probe below can recheck after settings change.
+  CompanionMemoryWork? get lastMaintenanceWork => maintenanceWork.value;
+
+  Future<CompanionMemoryReadiness> maintenanceReadiness() async {
+    final room = _room;
+    if (_disposed || room == null) return (available: false, reason: 'inactive');
+    if (!_roomReady) return (available: false, reason: 'opening');
+    final result = await _worker!.readiness();
+    if (_disposed || !identical(_room, room) || !_roomReady) {
+      return (available: false, reason: 'room_changed');
+    }
+    return result;
+  }
+
   bool get screenMemoryEnabled => store.screenMemoryEnabled;
+
+  CompanionMemoryBudget get requestBudget => store.requestBudget;
+
+  /// After saving, applies to the next reservation without clearing usage.
+  Future<void> setRequestBudget(CompanionMemoryBudget budget) async {
+    budget.validate();
+    await _withBudgetPreferences(() async {
+      final preferences = await SharedPreferences.getInstance();
+      final previous = preferences.getString(_memoryBudgetKey);
+      final saved = jsonEncode(budget.toJson());
+      try {
+        if (!await preferences.setString(_memoryBudgetKey, saved)) {
+          throw StateError('memory allowance not saved');
+        }
+      } on Object {
+        // Roll back this attempt before another owner reads the preference.
+        if (preferences.getString(_memoryBudgetKey) != saved) rethrow;
+        try {
+          if (previous == null) {
+            await preferences.remove(_memoryBudgetKey);
+          } else {
+            await preferences.setString(_memoryBudgetKey, previous);
+          }
+        } on Object {
+          // Storage still unavailable: the original save error is the one to report.
+        }
+        rethrow;
+      }
+      store.setRequestBudget(budget);
+      changed();
+    });
+  }
 
   /// Applies at once; throws when the choice could not be kept for the next
   /// launch (Android's commit() can report false instead of throwing).
@@ -171,7 +257,10 @@ class CompanionMemoryOwner extends ChangeNotifier {
     String? characterId,
     bool ready = true,
   }) {
-    if (!identical(_room, room)) _worker?.cancel();
+    if (!identical(_room, room)) {
+      _worker?.cancel();
+      maintenanceWork.value = null;
+    }
     _room = room;
     _roomReady = ready;
     _route = transport;
@@ -183,6 +272,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
       transport: () => _route!(),
       nowMilliseconds: _now,
       estimateTokens: estimateTokens,
+      onLocalMerge: changed,
       maintenanceTools: (turn, current, onCommitted) => CompanionAgentMemoryTools.maintenance(
         memory: this,
         turn: turn,
@@ -208,7 +298,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
   Future<CompanionMemoryWork> extract(Object room, {bool forceTail = false, int? offsetMinutes}) async {
     if (!identical(_room, room) || !_roomReady) return CompanionMemoryWork.idle;
     final result = await _worker!.extract(forceTail: forceTail, offsetMinutes: offsetMinutes);
-    if (result == CompanionMemoryWork.committed) changed();
+    _recordMaintenanceWork(room, result, memoryChanged: result == CompanionMemoryWork.committed);
     return result;
   }
 
@@ -234,13 +324,16 @@ class CompanionMemoryOwner extends ChangeNotifier {
 
   Future<CompanionMemoryWork> consolidate(Object room, {int? offsetMinutes}) async {
     if (!identical(_room, room) || !_roomReady) return CompanionMemoryWork.idle;
-    final before = store.archive['memory_revision'];
-    try {
-      return await _worker!.consolidate(offsetMinutes: offsetMinutes);
-    } finally {
-      // A confirmed tool write survives a later network or budget stop.
-      if (!_disposed && store.archive['memory_revision'] != before) changed();
-    }
+    // The Agent adapter and local merge callback notify at actual commits.
+    final result = await _worker!.consolidate(offsetMinutes: offsetMinutes);
+    _recordMaintenanceWork(room, result, memoryChanged: false);
+    return result;
+  }
+
+  void _recordMaintenanceWork(Object room, CompanionMemoryWork? result, {required bool memoryChanged}) {
+    if (_disposed) return;
+    if (result != null && identical(_room, room)) maintenanceWork.value = result;
+    if (memoryChanged) changed();
   }
 
   void leave(Object room, {String? characterId, bool actualRoomLeave = false}) {
@@ -255,13 +348,38 @@ class CompanionMemoryOwner extends ChangeNotifier {
     _roomReady = false;
     _worker?.cancel();
     _room = null;
+    maintenanceWork.value = null;
     // A Visit leaves from inside its Page's dispose, while other pages over it
     // may be coming down in the same frame. Only a plan actually revoked here
     // is news to the listeners that remain; an ordinary leave stays quiet.
     if (invalidated) changed();
   }
 
+  Future<void>? get cancelledWorkDrain => _worker?.cancellationDrain;
+
   void cancelWork() => _worker?.cancel();
+
+  /// A physical screen request can finish while another connection holds the archive.
+  /// Replaying the receipt updates local accounting without sending another request.
+  void settleScreenReceipt(String id, void Function() settle) {
+    _drainedScreenReceipts[id] = settle;
+    retryScreenReceipts();
+  }
+
+  void retryScreenReceipts() {
+    for (final id in _drainedScreenReceipts.keys.toList()) {
+      final settle = _drainedScreenReceipts.remove(id);
+      if (settle == null) continue;
+      try {
+        settle();
+      } on SqliteException catch (error) {
+        if (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED) rethrow;
+        _drainedScreenReceipts[id] = settle;
+        return;
+      }
+    }
+    store.retryDeferredScreenUsage();
+  }
 
   /// Chat usage and explicit task commands can finish after leaving the
   /// room. Register their drain before dispatch so disposal cannot close
@@ -284,19 +402,33 @@ class CompanionMemoryOwner extends ChangeNotifier {
   /// instance. Never rediscover its identity or resend its model prompt.
   Future<void> refreshHostChatUsage(DshClient client, String hostKey) {
     if (_disposed) return Future.value();
+    _queuedUsageReads[hostKey] = client;
     return _usageReads.putIfAbsent(hostKey, () {
-      final read = _readHostChatUsage(client, hostKey);
+      final read = _drainHostChatUsage(hostKey);
       retainReceipt(read);
-      return read.whenComplete(() {
-        _usageReads.remove(hostKey);
-      });
+      return read;
     });
+  }
+
+  // A Full prompt can finish after a previous read captured its pending rows.
+  Future<void> _drainHostChatUsage(String hostKey) async {
+    try {
+      while (!_disposed) {
+        final client = _queuedUsageReads.remove(hostKey);
+        if (client == null) break;
+        await _readHostChatUsage(client, hostKey);
+      }
+    } finally {
+      _queuedUsageReads.remove(hostKey);
+      _usageReads.remove(hostKey);
+    }
   }
 
   Future<void> _readHostChatUsage(DshClient client, String hostKey) async {
     final now = _now();
+    final deliveries = store.pendingHostChatDeliveries(hostKey);
     final pending =
-        store.pendingHostChatDeliveries(hostKey).where((row) {
+        deliveries.where((row) {
           final attempt = _usageAttempts[row['id']];
           return attempt == null || now < attempt.at || now - attempt.at >= attempt.delay;
         }).toList()..sort((a, b) {
@@ -306,14 +438,12 @@ class CompanionMemoryOwner extends ChangeNotifier {
               ? first.compareTo(second)
               : (a['observed_at_ms'] as int).compareTo(b['observed_at_ms'] as int);
         });
-    // Read opportunities only come on opening and connection changes now, so
-    // one visits every root. Completed immutable receipts leave the queue even
-    // when fees are unknown.
+    // Visit every eligible delivery on this opportunity, including earlier sessions.
     for (final delivery in pending) {
       if (_disposed) break;
       final id = delivery['id']! as String;
       final attempted = _now();
-      _usageAttempts[id] = (at: attempted, delay: 5 * 60000);
+      _usageAttempts[id] = (host: hostKey, at: attempted, delay: 5 * 60000);
       try {
         final snapshot = await client.readCompanionChatUsage(
           instanceId: delivery['instance_id']! as String,
@@ -322,11 +452,46 @@ class CompanionMemoryOwner extends ChangeNotifier {
         );
         if (snapshot == null) continue;
         if (store.importHostChatUsage(deliveryId: id, snapshot: snapshot.toJson())) changed();
-        _usageAttempts[id] = (at: attempted, delay: snapshot.state == 'unknown' ? 5 * 60000 : 15000);
+        _usageAttempts[id] = (host: hostKey, at: attempted, delay: snapshot.state == 'unknown' ? 5 * 60000 : 15000);
       } on Object {
         // A failed read proves neither a free request nor a new bridge identity.
         // Known receipts remain; a later read opportunity may obtain more.
       }
+    }
+    // A settled reply can be older than a running receipt already in SQLite.
+    // Keep the backoff only for deliveries the store can still poll on this host.
+    try {
+      final remaining = pending.isEmpty ? deliveries : store.pendingHostChatDeliveries(hostKey);
+      final active = remaining.map((row) => row['id']).toSet();
+      _usageAttempts.removeWhere((id, attempt) => attempt.host == hostKey && !active.contains(id));
+    } on SqliteException {
+      // The next refresh can prune after a concurrent writer releases SQLite.
+    }
+  }
+
+  final _pendingFinalPresence = <String, void Function()>{};
+  bool get hasPendingFinalPresence => _pendingFinalPresence.isNotEmpty;
+
+  /// The room measured this final interval before leaving or changing role.
+  void saveFinalPresence(String segmentId, void Function() save) {
+    try {
+      save();
+    } on SqliteException catch (error) {
+      if (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED) {
+        _pendingFinalPresence[segmentId] = save;
+        return;
+      }
+    } on Object {
+      // Optional presence cannot be reapplied to a different or missing character.
+    }
+    _pendingFinalPresence.remove(segmentId);
+  }
+
+  void retryFinalPresence() {
+    while (_pendingFinalPresence.isNotEmpty) {
+      final checkpoint = _pendingFinalPresence.entries.first;
+      saveFinalPresence(checkpoint.key, checkpoint.value);
+      if (_pendingFinalPresence.containsKey(checkpoint.key)) return;
     }
   }
 
@@ -413,6 +578,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
     required int offsetMinutes,
     required bool Function() isCurrent,
     String? explicitUserInput,
+    bool screenObservation = false,
   }) async {
     final revision = store.archive['control_revision']! as int;
     bool current() => !_disposed && isCurrent() && store.archive['control_revision'] == revision;
@@ -435,7 +601,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
       for (final card in cards)
         if (card['topic_mode'] == 'never') card['topic_id']! as String,
     };
-    final selection = ranked == null
+    var selection = ranked == null
         ? selectMemoryContext(cards, input: input, nowMs: _now(), controlRevision: revision, explicitTopicIds: explicit)
         : selectRankedMemoryContext(
             cards,
@@ -444,11 +610,26 @@ class CompanionMemoryOwner extends ChangeNotifier {
             controlRevision: revision,
             explicitTopicIds: explicit,
           );
+    if (screenObservation) {
+      // A ranking always returns its nearest candidates, even for an unrelated
+      // screen. Match stored keywords or a visible app/title/name line in the
+      // story itself; older cards may have no separate keywords.
+      final stories = selectMemoryContext(
+        cards.where((card) => card['collection'] == 'our_story').toList(),
+        input: input, nowMs: _now(), controlRevision: revision, explicitTopicIds: explicit,
+        limit: 2, includePinnedPreferences: false, literalTerms: input.split('\n'),
+      );
+      final ordinary = {for (final card in cards) if (card['collection'] != 'our_story') card['id']};
+      selection = selectRankedMemoryContext(
+        cards, rankedIds: [...stories.ids, ...selection.ids.where(ordinary.contains)],
+        nowMs: _now(), controlRevision: revision, explicitTopicIds: explicit, limit: 3,
+      );
+    }
     final local = DateTime.fromMillisecondsSinceEpoch(_now() + offsetMinutes * 60000, isUtc: true);
     final today = DateTime.utc(local.year, local.month, local.day);
     final firstDay = today.subtract(const Duration(days: 2)).toIso8601String().substring(0, 10);
     final todayKey = today.toIso8601String().substring(0, 10);
-    final fixed = store.memoryFixedLayerCards(
+    final fixed = screenObservation ? const <MemoryRow>[] : store.memoryFixedLayerCards(
       characterId: characterId,
       fromDay: firstDay,
       beforeDay: todayKey,
@@ -535,6 +716,59 @@ class CompanionMemoryOwner extends ChangeNotifier {
     };
   }
 
+  /// Once shown, the phone copy belongs to this archive even after the room closes.
+  Future<void> saveShownScreenLine(void Function() save) async {
+    if (_shownScreenLines.isEmpty) {
+      try {
+        save();
+        return;
+      } on SqliteException catch (error) {
+        if (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED) rethrow;
+      }
+      _shownLinesDrained = Completer<void>();
+      retainReceipt(_shownLinesDrained!.future);
+    }
+    _shownScreenLines.add(save);
+    await Future<void>.delayed(Duration.zero);
+    flushShownScreenLines();
+  }
+
+  void flushShownScreenLines({bool beforeUserMessage = false}) {
+    if (_savingShownLines || _shownScreenLines.isEmpty) return;
+    _savingShownLines = true;
+    try {
+      while (_shownScreenLines.isNotEmpty) {
+        try {
+          _shownScreenLines.first();
+        } on Object catch (error) {
+          if (error is SqliteException &&
+              (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED)) {
+            rethrow;
+          }
+          // Only a lock is worth waiting for. A line the archive rejects must
+          // not hold back the lines after it or the next user message.
+          debugPrint('Companion could not finish saving its shown line (${error.runtimeType})');
+        }
+        _shownScreenLines.removeAt(0);
+      }
+      _shownLineRetry?.cancel();
+      _shownLineRetry = null;
+      _shownRetrySeconds = 1;
+      _shownLinesDrained!.complete();
+      _shownLinesDrained = null;
+    } on SqliteException {
+      // The owner outlives the visit. Keep the locked write and its order.
+      _shownLineRetry ??= Timer(Duration(seconds: _shownRetrySeconds), () {
+        _shownLineRetry = null;
+        _shownRetrySeconds = (_shownRetrySeconds * 2).clamp(1, 60);
+        flushShownScreenLines();
+      });
+      if (beforeUserMessage) rethrow;
+    } finally {
+      _savingShownLines = false;
+    }
+  }
+
   void clearNoticeMemories() {
     store.clearNoticeMemories();
     changed();
@@ -552,6 +786,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    maintenanceWork.dispose();
     store.invalidateRawErase();
     _cancelRawEraseExpiry();
     _room = null;
@@ -565,11 +800,22 @@ class CompanionMemoryOwner extends ChangeNotifier {
       for (final task in _hostMigrations.values) task.then<void>((_) {}),
       if (_worker != null) _worker!.stop(),
     ];
+    void closeStore() {
+      try {
+        retryFinalPresence();
+        retryScreenReceipts();
+      } finally {
+        _pendingFinalPresence.clear();
+        _drainedScreenReceipts.clear();
+        store.close();
+      }
+    }
+
     if (pending.isEmpty) {
-      store.close();
+      closeStore();
     } else {
       // Receipts from a cancelled request finish before its connection closes.
-      unawaited(Future.wait([for (final task in pending) task.catchError((Object _) {})]).then((_) => store.close()));
+      unawaited(Future.wait([for (final task in pending) task.catchError((Object _) {})]).then((_) => closeStore()));
     }
     super.dispose();
   }
