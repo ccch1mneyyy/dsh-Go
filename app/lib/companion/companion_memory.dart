@@ -894,6 +894,9 @@ class CompanionMemoryOwner extends ChangeNotifier {
       } finally {
         _pendingFinalPresence.clear();
         _drainedScreenReceipts.clear();
+        // A later owner of this archive must not hand its writes to a closed store.
+        _chatWrites.clear();
+        _pendingChatOwners.removeWhere((_, owner) => identical(owner, this));
         store.close();
       }
     }

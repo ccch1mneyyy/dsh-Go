@@ -1457,6 +1457,30 @@ void main() {
     });
   }
 
+  test('a chat write still locked when its owner closes is not handed to the next owner of the archive', () async {
+    final directory = Directory.systemTemp.createTempSync('chat-write-close-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final path = '${directory.path}/memory.sqlite';
+    final first = await _Visit.open([], memoryPath: path);
+    final owner = first.memory;
+    final store = owner.store;
+    final hold = Completer<void>();
+    owner.retainReceipt(hold.future);
+    await first.close();
+    var locked = true;
+    // Registered after disposal took its receipts, as a reply finishing during the exit would be.
+    owner.finishChatWrite(() {
+      if (locked) throw SqliteException(extendedResultCode: SqlError.SQLITE_BUSY, message: 'database is locked');
+      store.messages();
+    });
+    hold.complete();
+    await pumpEventQueue();
+    locked = false;
+    final next = await _Visit.open([], memoryPath: path);
+    expect(next.memory.retryChatWrites, returnsNormally);
+    await next.close();
+  });
+
   for (final locked in [false, true]) {
     for (final existing in [false, true]) {
       test('switching characters keeps the next conversation in its selected role (locked: $locked, existing: $existing)', () async {
