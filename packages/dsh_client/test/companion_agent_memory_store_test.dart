@@ -851,6 +851,78 @@ void main() {
     expect(store.messages().single['text'], raw);
   });
 
+  for (final edited in [false, true]) {
+    test('a new exclusion keeps the current clause rule on the same source (edited: $edited)', () {
+      final saved = seed('蓝色 信封。');
+      const current = '旁注。蓝色 信封！另一个蓝字。蓝色\u2028信封！最后一句。';
+      say('mixed', current);
+      store.deleteCard(id: saved['id'] as String, expectedRowRev: 1);
+      if (edited) {
+        store.editMessage(id: 'mixed', expectedSourceRev: 1, text: current.replaceFirst('旁注', '本页旁注'));
+      }
+      reopen();
+      final view = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length)!.sources;
+      final parts = view.singleWhere((row) => row['id'] == 'mixed')['quote_parts'] as List<String>;
+      expect(parts, [edited ? '本页旁注。' : '旁注。', '！另一个蓝字。蓝色\u2028信封！最后一句。']);
+    });
+  }
+
+  group('clause exclusions saved before Unicode line breaks became boundaries', () {
+    setUp(() {
+      // The released matcher produced all the rows in this export by deleting a real card.
+      final fixture = File('test/fixtures/companion_legacy_clause_exclusions.sql');
+      database.execute(fixture.readAsStringSync());
+      reopen();
+    });
+
+    for (final (source, space, stop) in [('ls', '\u2028', '！'), ('ps', '\u2029', '？'), ('vt', '\v', '!'), ('ff', '\f', '?')]) {
+      for (final edited in [false, true]) {
+        test('$source keeps the deleted clause after cold open (unrelated edit: $edited)', () {
+          final old = database.select('SELECT excluded_facts FROM memory_events WHERE message_id=? AND source_rev=1', [source]).single;
+          expect(jsonDecode(old['excluded_facts'] as String), [{'text': '蓝色 信封。', 'after_seq': 7}]);
+          final pencil = edited ? '底层放橙色铅笔。' : '底层放黑色铅笔。';
+          final original = '地图上有艘船。蓝色$space信封$stop$pencil';
+          if (edited) {
+            store.editMessage(id: source, expectedSourceRev: 1, text: original);
+          }
+          reopen();
+          expect(store.messages().singleWhere((row) => row['id'] == source)['text'], original);
+          final batch = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length)!;
+          final rendered = batch.sources.singleWhere((row) => row['id'] == source);
+          final claim = store.nextAgentMaintenance(kind: 'extract', offsetMinutes: 0, forceTail: true, estimateTokens: (text) => text.length)!;
+          final t = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id'] as String);
+          final agent = (t['sources'] as List).cast<MemoryRow>().singleWhere((row) => row['id'] == source);
+          expect(agent['text'], rendered['text']);
+          expect(agent['text'], contains('地图上有艘船'));
+          expect(agent['text'], contains(pencil));
+          expect(agent['text'], isNot(contains('蓝色')));
+          final turn = t['id'] as String;
+          expect(call(turn, 'repeat', 'remember', {'text': '蓝色 信封。', 'source': source}).code, 'source_fact_forgotten');
+          expect(call(turn, 'pencil', 'remember', {'text': pencil, 'source': source}).applied, isTrue);
+          store.finishAgentMaintenance(turnId: turn, complete: true);
+          reopen();
+          expect(store.cards().map((row) => row['text']), [pencil]);
+        });
+      }
+    }
+
+    test('an intervening break cannot use two different clause rules at once', () {
+      const changed = '地图上有艘船\u2028蓝色\u2029信封！底层放黑色铅笔。';
+      store.editMessage(id: 'ls', expectedSourceRev: 1, text: changed);
+      reopen();
+      final visible = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length)!.sources;
+      expect(visible.singleWhere((row) => row['id'] == 'ls')['text'], changed);
+    });
+
+    test('a newly quoted title does not inherit the removed occurrence', () {
+      const changed = '地图上有艘船。书名是《序。蓝色\u2028信封！后记》。底层放黑色铅笔。';
+      store.editMessage(id: 'ls', expectedSourceRev: 1, text: changed);
+      reopen();
+      final visible = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length)!.sources;
+      expect(visible.singleWhere((row) => row['id'] == 'ls')['text'], changed);
+    });
+  });
+
   group('pending withdrawals recorded by v19', () {
     const title = '《前句。 I like tea。 后句》';
     const original = '$title 开场。 I like tea。 I swim.';
