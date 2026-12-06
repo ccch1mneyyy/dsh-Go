@@ -395,6 +395,47 @@ Map<String, Object?> companionAgentRequestBody({
   if (tools.isNotEmpty) 'tools': [for (final tool in tools) tool.toJson()],
 };
 
+// Match the phone Host auxiliary frame budget. Count UTF-8 wire bytes before
+// the decoder or LineSplitter can retain an unterminated line.
+const _maxMessageEventBytes = 192 * 1024;
+
+Stream<List<int>> _boundedMessageBytes(Stream<List<int>> source, Never Function() tooLarge) async* {
+  var eventBytes = 0, commentBytes = 0;
+  var atLineStart = true, comment = false, afterCR = false;
+  await for (final chunk in source) {
+    var start = 0;
+    for (var i = 0; i < chunk.length; i++) {
+      final byte = chunk[i];
+      if (afterCR && byte == 10) {
+        afterCR = false;
+        continue;
+      }
+      afterCR = byte == 13;
+      if (afterCR || byte == 10) {
+        if (atLineStart || comment) {
+          if (atLineStart) eventBytes = 0;
+          // Deliver a complete frame before inspecting later bytes in the
+          // same HTTP chunk. Comment heartbeats never accumulate.
+          yield chunk.sublist(start, i + 1);
+          start = i + 1;
+        } else {
+          // Count one separator between field lines for LF, CR or CRLF.
+          eventBytes++;
+        }
+        atLineStart = true;
+        continue;
+      }
+      if (atLineStart) {
+        comment = byte == 0x3a; // SSE comment prefix ':'
+        commentBytes = 0;
+        atLineStart = false;
+      }
+      if ((comment ? ++commentBytes : ++eventBytes) > _maxMessageEventBytes) tooLarge();
+    }
+    if (start < chunk.length) yield start == 0 ? chunk : chunk.sublist(start);
+  }
+}
+
 Stream<String> _streamCompanionMessage({
   required http.Client client,
   required String apiKey,
@@ -440,7 +481,10 @@ Stream<String> _streamCompanionMessage({
       };
       throw CompanionLightError(failure, '${response.statusCode} ${await _note(response.stream)}');
     }
-    final events = response.stream
+    final events = _boundedMessageBytes(response.stream, () {
+      terminal = 'provider_error';
+      throw const CompanionLightError(CompanionLightFailure.server, 'Messages event exceeds 192 KiB');
+    })
         .transform(utf8.decoder)
         .transform(const LineSplitter())
         // A reply that stops arriving is a failed one, not a slow one.
