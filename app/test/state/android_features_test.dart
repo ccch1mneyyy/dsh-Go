@@ -66,6 +66,7 @@ const _pages = {
   'page:phoneAlwaysAllow',
   'page:phoneAndroidShell',
   'page:phoneDnd',
+  'page:phoneSkills',
   'page:phoneUnlocks',
 };
 const _rows = {
@@ -83,6 +84,8 @@ const _rows = {
   'pet-overlay-shows',
   'pet-overlay-framing',
   'auto-safe',
+  'feel-sounds',
+  'feel-launch-sound',
 };
 
 final _zh = lookupL10n(AppLocale.zhCN);

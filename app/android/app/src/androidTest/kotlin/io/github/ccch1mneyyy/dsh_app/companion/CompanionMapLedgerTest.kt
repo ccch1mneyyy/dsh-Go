@@ -273,6 +273,31 @@ class CompanionMapLedgerTest : AndroidTestCase() {
         assertEquals(0L, f.count("1=1"))
     }
 
+    fun testVersion24OpensTheExistingMapWithoutChangingItsState() {
+        f.revision(1)
+        f.sql.version = 24
+        val opened = checkNotNull(f.probe())
+        assertEquals("queued", opened.state)
+        assertEquals(ADDRESS, opened.argument.address)
+        assertEquals(24, f.sql.version)
+        assertEquals(1L, f.currentRevision())
+        assertEquals(0L, f.count("1=1"))
+    }
+
+    fun testSchemaGateRejectsUnmigratedAndUnknownFutureStoresWithoutChangingTheTask() {
+        f.revision(1)
+        try {
+            for (version in listOf(13, 25)) {
+                f.sql.version = version
+                try { f.probe(); fail("Unsupported version $version was opened") }
+                catch (_: IllegalStateException) { }
+            }
+        } finally { f.sql.version = 14 }
+        assertEquals("queued", f.ledger.revision(KEY)!!.state)
+        assertEquals(1L, f.currentRevision())
+        assertEquals(0L, f.count("1=1"))
+    }
+
     private fun expectSqlFailure(block: () -> Unit) {
         try { block(); fail("Expected an actual SQLite transaction failure") }
         catch (_: SQLiteException) { }
@@ -302,7 +327,7 @@ class CompanionMapLedgerTest : AndroidTestCase() {
             sql.rawQuery("PRAGMA busy_timeout=5000", null).use { check(it.moveToFirst()) }
             sql.execSQL("""INSERT INTO companion_tasks(task_id,archive_id,source_message_id,source_session_id,
                 item_no,kind,room_mode,current_rev,created_at_ms,updated_at_ms)
-                VALUES('t','archive','original',?,0,'phone.map_open','light',1,?,?)""", arrayOf(ROOM, NOW, NOW))
+                VALUES('t','archive','original',?,0,'phone.map_open','light',1,?,?)""", arrayOf<Any?>(ROOM, NOW, NOW))
             ledger = CompanionMapLedger.open(isolated)
         }
 
@@ -313,14 +338,14 @@ class CompanionMapLedgerTest : AndroidTestCase() {
                     command_source_rev,command_item_no,request_fingerprint,source_said_at_utc,source_zone_id,
                     source_offset_minutes,source_offset_seconds,executor_id,state,wait_reason,cancel_requested,
                     created_at_ms,updated_at_ms)
-                    VALUES('t',?,?,?,1,0,?,?,'Asia/Shanghai',480,28800,?,?,?,?,?,?)""", arrayOf(revision,
+                    VALUES('t',?,?,?,1,0,?,?,'Asia/Shanghai',480,28800,?,?,?,?,?,?)""", arrayOf<Any?>(revision,
                     if (cancelled) "cancel" else if (revision == 1L) "create" else "amend",
                     "command-$revision", "fingerprint-$revision", NOW, EXECUTOR,
                     if (cancelled) "cancelled" else if (choice) "waiting" else "queued",
                     if (choice && !cancelled) "map_target_choice" else null, if (cancelled) 1 else 0, NOW, NOW))
                 sql.execSQL("""INSERT INTO companion_map_revisions(task_id,task_rev,address,place_name,target_kind,
                     package_name,component_name,package_uid,target_label,reopens_task_id)
-                    VALUES('t',?,?,?, ?,?,?,?, ?,NULL)""", arrayOf(revision, ADDRESS, "东门",
+                    VALUES('t',?,?,?, ?,?,?,?, ?,NULL)""", arrayOf<Any?>(revision, ADDRESS, "东门",
                     if (choice) "choice" else "selected", if (choice) null else "example.maps",
                     if (choice) null else "example.maps.GeoActivity", if (choice) null else 10234,
                     if (choice) null else "测试地图"))
@@ -337,6 +362,7 @@ class CompanionMapLedgerTest : AndroidTestCase() {
         fun lastDetail(): JSONObject = sql.rawQuery("SELECT detail_json FROM companion_task_receipts " +
             "WHERE task_id='t' ORDER BY runner_receipt_seq DESC LIMIT 1", null)
             .use { check(it.moveToFirst()); JSONObject(it.getString(0)) }
+        fun probe() = CompanionMapLedger.open(isolated).use { it.revision(KEY) }
         fun reopen() { ledger.close(); ledger = CompanionMapLedger.open(isolated) }
         override fun close() { ledger.close(); sql.close(); check(directory.deleteRecursively()) }
     }

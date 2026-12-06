@@ -183,12 +183,13 @@ await fs.writeFile(path.join(temp, 'EntryAbility.mts'),
   `import { RuntimeController } from './RuntimeController.mts';\nimport { FlutterAbility } from '${hostFixtureUrl}';\n` +
   `const OhosKeyboardLog = class { attach() {} detach() {} setForeground() {} };\n` +
   `const VoicePlugin = { onForeground() {}, onBackground() {} };\n` +
-  `const SpeechPlugin = { onForeground() {}, onBackground() {} };\n` +
-  `const CompanionVoicePlugin = { onForeground() {}, onBackground() {} };\n` +
+  `const SpeechPlugin = { onForeground() {}, onBackground() {}, onDestroy() {} };\n` +
+  `const CompanionVoicePlugin = { onForeground() {}, onBackground() {}, onDestroy() {} };\n` +
   `const StreamingAsrPlugin = { onForeground() {}, onBackground() {} };\n` +
   `const MediaVideoPlugin = { onForeground() {}, onBackground() {}, onDestroy() {} };\n` +
   `const PictureShortcutPlugin = { onForeground() {}, onBackground() {} };\n` +
   `const AppLinksPlugin = { onForeground() {}, onBackground() {} };\n` +
+  `const RemoteBackgroundPlugin = class { onForeground() {} onBackground() {} stop() {} };\n` +
   `const PastePlugin = { onForeground() {}, onBackground() {} };\n` +
   `const NativeFilesPlugin = { onForeground() {}, onBackground() {} };\n` +
   `const NativeMediaPlugin = { onForeground() {}, onBackground() {} };\n` +

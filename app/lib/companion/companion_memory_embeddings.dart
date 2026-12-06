@@ -65,8 +65,9 @@ class CompanionMemoryEmbeddings extends ChangeNotifier {
     if (_disposed || !_supported || _downloading) return false;
     if (_modelKey != null) return true;
     if (_loading != null) return _loading!;
-    if (_checked) return false;
-    final loading = _load();
+    // Opening the model dialog can retry a failed inspection of the local files.
+    if (_checked && !_failed) return false;
+    final loading = _load(rechecking: _checked);
     _loading = loading;
     try {
       return await loading;
@@ -75,7 +76,7 @@ class CompanionMemoryEmbeddings extends ChangeNotifier {
     }
   }
 
-  Future<bool> _load() async {
+  Future<bool> _load({bool rechecking = false}) async {
     final generation = _generation;
     try {
       final raw = await _channel.invokeMapMethod<String, Object?>('load');
@@ -83,6 +84,7 @@ class CompanionMemoryEmbeddings extends ChangeNotifier {
       _checked = true;
       if (raw == null) {
         _modelKey = null;
+        if (rechecking) _failed = false;
         _changed();
         return false;
       }
@@ -170,11 +172,14 @@ class CompanionMemoryEmbeddings extends ChangeNotifier {
 
   /// Null means the optional encoder is unavailable. An empty list is a real
   /// empty candidate/result set. Neither result is a model reference grant.
+  /// Query text controls relevance. Only [explicitInput] may supply the existing
+  /// one-selection topic exception; observations leave it null.
   Future<List<MemoryRow>?> rank({
     required CompanionMemoryStore store,
     required String? characterId,
     required String query,
     required bool Function() isCurrent,
+    String? explicitInput,
     int limit = 6,
   }) async {
     if (limit < 1 || limit > 20) throw ArgumentError.value(limit, 'limit');
@@ -186,9 +191,9 @@ class CompanionMemoryEmbeddings extends ChangeNotifier {
     }
 
     current();
-    final candidates = store.memoryRetrievalCandidates(characterId: characterId, input: query);
+    final candidates = store.memoryRetrievalCandidates(characterId: characterId, input: explicitInput);
     if (candidates.isEmpty) return const [];
-    if (!await ensureReady()) {
+    if (knownUnavailable || !await ensureReady()) {
       current();
       return null;
     }
@@ -243,7 +248,7 @@ class CompanionMemoryEmbeddings extends ChangeNotifier {
       // the same float32 cache representation for old and newly encoded rows.
       final revisions = {for (final card in candidates) card['id']: card['row_rev']};
       final fresh = [
-        for (final card in store.memoryRetrievalCandidates(characterId: characterId, input: query))
+        for (final card in store.memoryRetrievalCandidates(characterId: characterId, input: explicitInput))
           if (revisions[card['id']] == card['row_rev']) card,
       ];
       final vectors = store.memoryEmbeddings(

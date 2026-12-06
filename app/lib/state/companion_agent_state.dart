@@ -1,10 +1,11 @@
-// Every companion window shares the phone model loop. Host availability only
-// determines which real computer tools a new turn can offer.
+// Every companion window shares the phone model/tool loop. Full mode resolves
+// each model round through its Host; Light retains the direct phone route.
 
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../companion/companion_agent.dart';
+import '../companion/companion_light.dart' show companionLightModel;
 import '../companion/companion_memory_worker.dart';
 import '../companion/companion_state.dart';
 import '../usage/usage_stats.dart';
@@ -15,6 +16,11 @@ import 'settings_state.dart';
 /// A mode or connection change does not create a second chat runtime. Windows
 /// attach to this owner; disposing a window does not dispose the provider.
 final companionAgentProvider = Provider<CompanionAgent>((ref) {
+  ref.listen(
+    settingsProvider.select((settings) => settings.companionLightModel),
+    (_, model) => companionLightModel = model,
+    fireImmediately: true,
+  );
   final agent = CompanionAgent(
     ref: ref,
     memoryTransport: () => ref.read(companionAgentMemoryTransportProvider),
@@ -43,8 +49,8 @@ final companionAgentProvider = Provider<CompanionAgent>((ref) {
   return agent;
 });
 
-/// Until the background manager uses the tool loop too, both modes keep the
-/// existing worker on the same phone transport, without a stale host Session.
+/// Light mode keeps its existing phone transport, including the unset offline default.
+/// Full-mode chat and maintenance resolve their captured Host asynchronously.
 final companionAgentMemoryTransportProvider = Provider<CompanionMemoryTransport>((ref) {
   return CompanionLightMemoryTransport(
     apiKey: () => ref.read(settingsProvider).apiKey,

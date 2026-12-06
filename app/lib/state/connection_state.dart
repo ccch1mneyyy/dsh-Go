@@ -73,7 +73,16 @@ class LocalConnectionController extends AsyncNotifier<HostConnection?> {
     // Riverpod's own retries give up after a while; resume and network
     // changes try a failed connect again.
     final kicks = r.read(networkKicksProvider).listen((_) {
-      if (r.mounted && state.hasError && !state.isLoading) r.invalidateSelf();
+      if (!r.mounted) return;
+      final mux = state.value?.client.mux;
+      if (state.hasError && !state.isLoading) {
+        r.invalidateSelf();
+      } else if (mux?.state == DshConnectionState.reconnecting) {
+        // Back on screen (after a phone task, say) while the link waits out a
+        // backoff of up to 10 s: try now, on the same client, so the chat and
+        // her room just catch up instead of sitting on 「重新连接中」.
+        mux!.reconnect();
+      }
     });
     r.onDispose(() => unawaited(kicks.cancel()));
     final endpoint = r.watch(
@@ -295,9 +304,10 @@ final hostLinkStatusProvider = StreamProvider.autoDispose.family<HostLinkStatus,
     ref.onDispose(timer.cancel);
   }
   return Stream<HostLinkStatus>.multi((out) {
-    // Queue the snapshot and subscribe before a listener can act on it.
-    out.add(link.status);
+    // Subscribe before sampling so a broadcast cannot slip between them.
+    // Deliver asynchronously: opening a link can emit during another provider's build.
     final sub = link.statuses.listen(out.add, onError: out.addError, onDone: out.close);
+    out.add(link.status);
     out.onPause = sub.pause;
     out.onResume = sub.resume;
     out.onCancel = sub.cancel;
@@ -372,6 +382,11 @@ class RemoteConnectionController extends AsyncNotifier<HostConnection?> {
 
   /// Gives up any backoff and connects again now.
   void retry() {
+    if (host.kind == HostKind.ssh && !ref.read(hostsProvider).loaded) {
+      // Loading the config makes the current observer build the matching link.
+      unawaited(ref.read(hostsProvider.notifier).ready);
+      return;
+    }
     final link = ref.read(hostLinkProvider(host));
     if (link == null) return;
     final phase = link.status.phase;
@@ -608,7 +623,7 @@ AsyncValue<HostConnection?> _connectionForHost(Ref ref, HostRef host) {
       final known = ref.watch(hostsProvider.select((s) => !s.loaded || s.sshById(host.id) != null));
       if (!known) return ref.watch(localConnectionProvider);
       final loaded = ref.watch(hostsProvider.select((s) => s.loaded));
-      if (!loaded) return const AsyncLoading();
+      if (!loaded) return ref.watch(hostsProvider.select((s) => s.readError)) ?? const AsyncLoading();
       return ref.watch(remoteConnectionProvider(host));
     case HostKind.relay:
       // Replacing a configured route retires its client. Never expose its

@@ -53,9 +53,11 @@ class ChatHeader extends ConsumerStatefulWidget {
     super.key,
     required this.title,
     required this.status,
+    this.sessionStatus,
     this.detail,
     this.trailing,
     this.onOpenDrawer,
+    this.back,
     this.onTitleTap,
     this.onNewChat,
     this.onCall,
@@ -65,7 +67,10 @@ class ChatHeader extends ConsumerStatefulWidget {
   final String title;
   final HeaderStatus status;
 
-  /// What follows the status under the title (a phone: the workspace). Shortens first.
+  /// Session activity or sync state, separate from the remote link status.
+  final HeaderStatus? sessionStatus;
+
+  /// What follows the status under the title when no session status is shown. Shortens first.
   final String? detail;
 
   /// 右侧件(模型胶囊 [ModelChip])。需要传 `grouped: true` 与顶栏共享一次
@@ -73,6 +78,9 @@ class ChatHeader extends ConsumerStatefulWidget {
   /// Null: the title has the room.
   final Widget? trailing;
   final VoidCallback? onOpenDrawer;
+
+  /// Set when the chat was opened over another page: 「‹」 back to it.
+  final HeaderBack? back;
   final VoidCallback? onTitleTap;
   final VoidCallback? onNewChat;
 
@@ -174,6 +182,7 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
                 children: [
                   // A subagent conversation shows 「‹ 上级对话」 here.
                   HeaderLeadSlot(
+                    back: widget.back,
                     menu: !(chrome?.showsMenuKey ?? true)
                         ? const SizedBox.shrink()
                         : SizedBox.square(
@@ -244,8 +253,15 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
                                           ),
                                         ],
                                       ),
-                                      detail: switch (widget.detail) {
-                                        final detail? => FluidTextSwap(
+                                      detail: switch ((widget.sessionStatus, widget.detail)) {
+                                        (final session?, _) => _StatusLabel(
+                                          status: session,
+                                          prefix: ' · ',
+                                          style: statusStyle?.copyWith(
+                                            color: session.tone == StatusTone.warn ? dsh.warning : dsh.textTertiary,
+                                          ),
+                                        ),
+                                        (_, final detail?) => FluidTextSwap(
                                           value: detail,
                                           child: Text(
                                             ' · $detail',
@@ -254,7 +270,7 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
                                             style: statusStyle?.copyWith(color: dsh.textTertiary),
                                           ),
                                         ),
-                                        null => const SizedBox.shrink(),
+                                        _ => const SizedBox.shrink(),
                                       },
                                     ),
                                   ],
@@ -282,25 +298,29 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (widget.onCall case final onCall?)
-                        Padding(
-                          padding: const EdgeInsets.only(left: HeaderTrailingSlot.gap),
-                          child: SizedBox.square(
-                            key: const ValueKey('chat-call'),
-                            dimension: 44,
-                            child: GlassSurface(
-                              tier: GlassTier.chrome,
-                              style: headerButtonStyle,
-                              circle: true,
-                              grouped: true,
-                              onTap: onCall,
-                              child: Tooltip(
-                                message: l10n.speechCallTile,
-                                child: Center(child: Icon(AppIcons.call, size: 21, color: colors.onSurface)),
+                      SmoothSize(
+                        duration: AppMotion.of(context, AppMotion.quick),
+                        child: widget.onCall == null
+                            ? const SizedBox.shrink()
+                            : Padding(
+                                padding: const EdgeInsets.only(left: HeaderTrailingSlot.gap),
+                                child: SizedBox.square(
+                                  key: const ValueKey('chat-call'),
+                                  dimension: 44,
+                                  child: GlassSurface(
+                                    tier: GlassTier.chrome,
+                                    style: headerButtonStyle,
+                                    circle: true,
+                                    grouped: true,
+                                    onTap: widget.onCall,
+                                    child: Tooltip(
+                                      message: l10n.speechCallTile,
+                                      child: Center(child: Icon(AppIcons.call, size: 21, color: colors.onSurface)),
+                                    ),
+                                  ),
+                                ),
                               ),
-                            ),
-                          ),
-                        ),
+                      ),
                       SmoothSize(
                         duration: AppMotion.of(context, AppMotion.quick),
                         child: widget.onNewChat == null
@@ -722,10 +742,11 @@ class _RenderStatusLine extends RenderBox
 }
 
 class _StatusLabel extends StatelessWidget {
-  const _StatusLabel({required this.status, required this.style});
+  const _StatusLabel({required this.status, required this.style, this.prefix = ''});
 
   final HeaderStatus status;
   final TextStyle? style;
+  final String prefix;
 
   @override
   Widget build(BuildContext context) => Semantics(
@@ -735,7 +756,7 @@ class _StatusLabel extends StatelessWidget {
     excludeSemantics: true,
     child: FluidTextSwap(
       value: status.label,
-      child: Text(status.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
+      child: Text('$prefix${status.label}', maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
     ),
   );
 }

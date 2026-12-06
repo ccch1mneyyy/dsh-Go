@@ -32,11 +32,18 @@ export async function loadChatSource(root, fetch, lookupWindow = false) {
     import(pathToFileURL(join(root, 'dsh-timeout/lib/index.js')).href),
     import(pathToFileURL(join(root, 'eventsource-parser/dist/stream.js')).href),
   ]);
+  // The lookup-window copy is the file at the end of the Android chain (later
+  // patches, such as the screen-image ones, keep changing it); the chat-usage
+  // copy is the file right after its own patch.
+  const chainEnd = (file) => {
+    let after;
+    for (const patch of pins.targetSets.android) after = pins.patches[patch]?.['0.2.2-rc.1']?.[file]?.after ?? after;
+    return after;
+  };
   for (const [name, value] of [['dsh-llm', llm], ['dsh-llm-deepseek', deepseek]]) {
-    const patch = lookupWindow ? (name === 'dsh-llm' && pins.patches['companion-compare-output-window.diff']
-      ? 'companion-compare-output-window.diff' : 'companion-lookup-answer-window.diff') : 'companion-chat-usage-receipts.diff';
+    const file = `node_modules/@deepseek-ai/${name}/lib/index.js`;
     assert.equal(createHash('sha256').update(value).digest('hex'),
-      pins.patches[patch]['0.2.2-rc.1'][`node_modules/@deepseek-ai/${name}/lib/index.js`].after);
+      lookupWindow ? chainEnd(file) : pins.patches['companion-chat-usage-receipts.diff']['0.2.2-rc.1'][file].after);
   }
   // The original lock package provenance is recorded in A03-upstream-provenance.
   assert.equal(createHash('sha256').update(agent).digest('hex'), '8673b5cfadfbb6e6ce0bcb341d0ea2877adc2986eab1c2b6c8baf32726534c92');
@@ -54,12 +61,14 @@ export async function loadChatSource(root, fetch, lookupWindow = false) {
   const source = [
     between(llm, '//#region dsh-go companion recall admission', '//#endregion'),
     ...['message', 'error', 'content', 'attribution', 'call-config', 'adapter-failure'].map(name => region(llm, name)),
+    between(llm, 'const DEFAULT_MAX_RETRIES =', 'const backoffSchema ='),
+    between(llm, 'const NORMAL_POLICY_KEYS =', '//#endregion'),
     between(llm, 'var LlmError = class', '/**\n* Accept one supplied credential'),
     between(llm, 'let LlmRuntime = (() =>', '/** Copy a directory entry'),
     ...['image-tokens', 'request-pricing', 'model-info', 'messages-api', 'request-files', 'request-extensions', 'images', 'replay',
       'serialize', 'transport', 'sse', 'translate', 'adapter'].map(name => region(deepseek, name)),
     region(agent, 'archive-admission'), region(agent, 'index'),
-    'export { LlmRuntime, DeepSeekAdapter, LlmError, AgentRegistry, dshGoRecall, markAgentLoopRequest, createUserMessage, attributionHeaders, contentHasImage, projectOffloadedImages, isQuotaExceededError, isContextWindowExceededError, CONTEXT_WINDOW_EXCEEDED_CODE, EMPTY_RESPONSE_CODE, QUOTA_EXCEEDED_CODE };',
+    'export { LlmRuntime, DeepSeekAdapter, LlmError, AgentRegistry, dshGoRecall, markAgentLoopRequest, createUserMessage, resolveRetryPolicy, attributionHeaders, contentHasImage, projectOffloadedImages, isQuotaExceededError, isContextWindowExceededError, CONTEXT_WINDOW_EXCEEDED_CODE, EMPTY_RESPONSE_CODE, QUOTA_EXCEEDED_CODE };',
   ].join('\n');
   const slot = `companion-chat-source-${randomUUID()}`;
   globalThis[Symbol.for(slot)] = globals;

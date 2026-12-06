@@ -328,6 +328,16 @@ class ToolView {
 
   bool get hasImages => images.isNotEmpty || imagePath != null;
 
+  /// Explicit image reads (`read_image`, or `read` that returned an image block)
+  /// preview directly beneath the standalone row without opening raw details.
+  /// High-frequency capture tools stay collapsed on standalone rows and surface
+  /// through group / turn thumbnail strips instead.
+  bool get hasInlineImagePreview =>
+      hasImages &&
+      media == null &&
+      pluginView is! DshUiParsed &&
+      (name == 'read_image' || (name == 'read' && images.isNotEmpty));
+
   /// 结果文本(原样,含 ANSI)。
   String get resultText => item.resultText;
 
@@ -445,9 +455,11 @@ class ToolView {
   }
 
   /// read 的行号窗口:优先 meta,退回解析结果文本里的 `N: text` 行。
-  late final ({String code, int firstLine, String? language})? readWindow = _read();
+  late final ({String code, int firstLine, String? language})? readWindow = readFresh();
 
-  ({String code, int firstLine, String? language})? _read() {
+  /// 同 [readWindow],但每次现拼、不留在视图上:改动摘要只借用一次,
+  /// 别让全局缓存里的视图常驻整窗正文。
+  ({String code, int firstLine, String? language})? readFresh() {
     if (name != 'read' || item.status != ToolStatus.succeeded) return null;
     final meta = item.meta;
     final p = path;

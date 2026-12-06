@@ -1,7 +1,7 @@
 // 伙伴小屋: a whole page for the companion (docs/design/companion.md). She fills
 // the screen in a WebView; on top of it, in Flutter, her words and a small input.
-// Touches are answered on the spot. Both modes subscribe to the process phone
-// Agent; full mode adds the real captured Host tools to that same loop.
+// Both modes share the room's presentation. In full mode the Host session
+// supplies live assistant words, tools, questions and approvals.
 
 import 'dart:async';
 import 'dart:io';
@@ -21,7 +21,10 @@ import '../../companion/companion_adapt.dart';
 import '../../companion/companion_agent.dart';
 import '../../companion/companion_agent_task_ui.dart';
 import '../../companion/companion_always_on.dart' show companionAlwaysOnOwnerProvider;
+import '../../companion/companion_float.dart' show companionPackNameProvider;
+import '../../feel/feel.dart';
 import '../../state/companion_agent_state.dart';
+import '../../state/companion_appearance_state.dart';
 import '../../companion/companion_initiative.dart';
 import '../../companion/companion_initiative_owner.dart';
 import '../../companion/companion_memory.dart';
@@ -32,6 +35,7 @@ import '../../companion/companion_moves.dart';
 import '../../companion/companion_light.dart';
 import '../../companion/companion_pack.dart';
 import '../../companion/companion_reply.dart';
+import '../../companion/companion_screen_observer.dart' show CompanionScreenObserver;
 import '../../companion/companion_signal_consent.dart';
 import '../../companion/companion_signals.dart';
 import '../../companion/companion_state.dart';
@@ -39,40 +43,71 @@ import '../../companion/companion_voice.dart';
 import '../../companion/companion_voice_source.dart';
 import '../../companion/companion_widget.dart';
 import '../../l10n/l10n.dart';
+import '../../links/launcher_entries.dart';
 import '../../notify/chat_alerts.dart' show CompanionAlertDelivery, companionHostKey;
 import '../../pets/pet_mood.dart' show PetEvent, PetEventKind;
 import '../../pets/pet_signals.dart' show petEventBusProvider;
 import '../../pets/pet_state.dart';
 import '../../speech/speech_settings.dart';
 import '../../speech/voice_cloud.dart';
+import '../../state/android_features.dart' show operatingSystemProvider;
 import '../../state/app_mode_state.dart';
+import '../../state/android_features.dart';
+import '../../state/chat_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/hosts_state.dart';
+import '../../state/models_state.dart';
+import '../../state/phone_state.dart' show phoneChannelProvider, phoneProvider;
 import '../../state/sessions_state.dart';
 import '../../state/settings_state.dart';
 import '../../state/voice_model_state.dart';
 import '../../state/voice_settings.dart';
 import '../../state/voice_state.dart';
+import '../../state/workshop_catalog_state.dart' show WorkshopKindFilter, workshopCatalogProvider;
 import '../../usage/usage_stats.dart';
+import '../../state/artifacts.dart' show sessionArtifactsProvider;
+import '../chat/chat_screen.dart';
+import '../chat/artifact_preview.dart' show PreviewHost;
+import '../chat/dsh_ui/dsh_ui_block.dart' show dshUiReplyChip;
+import '../chat/dsh_ui/dsh_ui_reply.dart' show dshUiStateFor;
+import '../chat/dsh_ui/dsh_ui_scope.dart';
+import '../chat/model_sheet.dart';
+import '../chat/render/markdown_image.dart' show MarkdownImageScope;
 import '../chat/voice/voice_controller.dart';
 import '../common/app_dialog.dart';
 import '../common/app_sheet.dart';
+import '../common/discard_guard.dart';
+import '../common/empty_view.dart';
+import '../common/fade_in.dart';
 import '../common/sheet_title_bar.dart';
 import '../modes/mode_switch.dart';
+import '../settings/appearance/appearance_page.dart' show AccentDot;
 import '../settings/settings_widgets.dart';
-import '../theme/accent.dart';
 import '../theme/app_icons.dart';
 import '../theme/app_theme.dart';
+import '../theme/semantic_colors.dart';
+import '../theme/motion.dart';
 import '../theme/surfaces.dart';
+import '../shell/page_frame.dart';
 import '../workshop/workshop_screen.dart';
 import '../workspace/directory_picker.dart';
+import 'companion_appearance_sheet.dart';
+import 'companion_ask.dart';
+import 'companion_backdrop.dart';
 import 'companion_chrome.dart';
+import 'companion_assistant_settings.dart';
 import 'companion_draft_inputs.dart';
 import 'companion_receipt_inputs.dart';
 import 'companion_log.dart';
 import 'companion_memory_page.dart';
 import 'companion_memory_model_dialog.dart';
+import 'companion_notices_page.dart';
 import 'companion_persona_page.dart';
+import 'companion_room_panel.dart';
+import '../../companion/companion_lines.dart';
+import '../../companion/companion_call.dart';
+import '../../companion/companion_roster.dart';
+import '../speech/voice_call_page.dart' show openVoiceCall;
 import 'companion_voice_page.dart';
 import 'companion_stage.dart';
 import 'companion_tasks_page.dart';
@@ -82,14 +117,53 @@ const _packRemovedKey = 'companion_pack_removed';
 const _hintDoneKey = 'companion_touch_hint_done';
 const _homeHintDoneKey = 'companion_home_hint_done';
 
-final _sentenceEnd = RegExp(r'[。！？!?…~～]');
+/// Her input's height before it is measured: what the open log keeps clear.
+const _composerRoom = 64.0;
 
 enum _Phase { checking, setup, stage, failed }
 
 typedef CompanionStageBuilder = Widget Function(CompanionStageController controller, CompanionStageEvents events);
 
+/// The rooms open now, oldest first.
+final _openRooms = Provider((_) => <_CompanionPageState>[]);
+
+Future<void> openCompanionAssistant(BuildContext context, WidgetRef ref, CompanionAssistantEntry entry) async {
+  if (ref.read(_openRooms).reversed.any((room) => room._receiveAssistant(entry))) return;
+  await Navigator.of(
+    context,
+    rootNavigator: true,
+  ).push(MaterialPageRoute<void>(builder: (_) => CompanionPage(assistantEntry: entry)));
+}
+
+/// Back after a phone task asked for in her room: the room still open, as
+/// the person left it and her reply in it, comes out from under anything
+/// opened over it. Only when none is open (closed meanwhile) does a new one
+/// come up.
+Future<void> showCompanionRoom(BuildContext context, WidgetRef ref) async {
+  final rooms = ref.read(_openRooms);
+  if (rooms.isNotEmpty) return rooms.last._comeForward();
+  await Navigator.of(
+    context,
+    rootNavigator: true,
+  ).push(MaterialPageRoute<void>(builder: (_) => const CompanionPage(sections: true)));
+}
+
 class CompanionPage extends ConsumerStatefulWidget {
-  const CompanionPage({super.key, this.storeOverride, this.stageBuilder, this.stageController, this.bundledPack});
+  const CompanionPage({
+    super.key,
+    this.storeOverride,
+    this.stageBuilder,
+    this.stageController,
+    this.bundledPack,
+    this.sections = false,
+    this.assistantEntry,
+  });
+
+  /// The whole 伙伴小屋 section: her room, what she remembers, what you asked
+  /// her to do and her own page, under one bar along the bottom. Without it,
+  /// just the room with its ⋯ panel.
+  final bool sections;
+  final CompanionAssistantEntry? assistantEntry;
 
   /// Tests point this at a temporary folder.
   final CompanionPackStore? storeOverride;
@@ -107,7 +181,7 @@ class CompanionPage extends ConsumerStatefulWidget {
 }
 
 class _CompanionPageState extends ConsumerState<CompanionPage>
-    implements CompanionInitiativeRoom, CompanionAgentRoomUi {
+    implements CompanionInitiativeRoom, CompanionAgentRoomUi, CompanionFallbackUi {
   void _update(VoidCallback change) => setState(change);
 
   late final _stage = widget.stageController ?? CompanionStageController();
@@ -115,6 +189,10 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   final _focus = FocusNode();
   final _random = Random();
   late final VoiceInputController _voice;
+  late final List<_CompanionPageState> _rooms;
+  bool _assistantVoicePending = false;
+  bool _assistantReturnToApp = false;
+  String? _assistantPage;
 
   CompanionPackStore? _store;
   String? _characterSourceKey;
@@ -152,15 +230,38 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   late final CompanionAgentAttachment _attachment;
   int _bindingEpoch = 0;
   late bool _boundLight;
-  String? get _sessionId => ref.read(companionSessionsProvider.notifier).of(ref.read(activeHostProvider))?.sessionId;
+  String? get _sessionId => ref.read(companionSessionsProvider.notifier).ofCharacter(ref.read(activeHostProvider), _characterSourceKey)?.sessionId;
+  /// The Full room's own session when its phone tools run on this phone
+  /// (Android with the local engine); their stops are hers too.
+  String? get _localFullSessionId =>
+      !_light &&
+          ref.read(operatingSystemProvider) == 'android' &&
+          ref.read(activeConnectionProvider).value?.isLocal == true
+      ? _sessionId
+      : null;
   bool _sending = false;
   bool _running = false;
   bool _needsAttention = false;
   bool _asleep = false;
 
-  /// The backlog is over her (companion_log.dart).
+  /// The backlog is over her (companion_log.dart): a drawer with her above it,
+  /// or, [_logFull], the whole screen with her in its window ([_portrait]).
   bool _logOpen = false;
+  bool _logFull = false;
+  ({Offset center, double radius})? _portrait;
+  bool _phoneLog = false;
+
+  /// A picture or file she sent, open over her room (a page of the chat's in
+  /// a card of its own), so she stays in sight.
+  Widget? _preview;
+
+  /// What is under the open log (her input, a question of her host's), as laid out.
+  double _bottomHeight = _composerRoom;
   ({(CompanionMemoryStore, int, int, String?, String) key, List<CompanionLogEntry> entries})? _savedLightLog;
+  ({
+    (CompanionMemoryStore, int, int, String?, String, String, int, HostRef, Object, bool) key,
+    List<({String id, DateTime at, String text})> lines,
+  })? _savedScreenLines;
 
   /// What she's doing in her corner (the stage's word for it).
   String _home = 'idle';
@@ -181,7 +282,15 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   CompanionSnapshot? _vitals;
 
   // What's on screen.
-  String? _bubble;
+  final _bubbleWords = ValueNotifier<String?>(null);
+  String? get _bubble => _bubbleWords.value;
+  set _bubble(String? text) {
+    if (text != null && text.isNotEmpty) lastShownFollowupId = null;
+    _bubbleWords.value = text;
+  }
+
+  @override
+  String? lastShownFollowupId;
   String? _bubbleReplyId;
   var _bubbleTextKey = GlobalKey();
   List<({String taskId, String placeName})> _lookupResults = const [];
@@ -190,6 +299,11 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   late final CompanionMapHandoff _mapHandoff;
   bool _mapChoosing = false;
   bool _bubbleIsError = false;
+
+  /// Lines that became her conversation ([committed]) and lines turned back
+  /// before that ([failed]), counted: whether a line sent from her log got there.
+  int _submitCommits = 0;
+  int _submitFailures = 0;
   String? _myLine;
   String? _lastLine;
   Timer? _bubbleTimer;
@@ -254,8 +368,14 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   CompanionVoiceSource? _ttsSource;
   bool _ttsRanges = false;
   int _ttsSerial = 0;
-  int _spokenTo = 0;
+  /// The latest voice preparation; only it may set [_ttsReady].
+  int _ttsAttempt = 0;
+  String _spokenPrefix = '';
   final Map<String, int> _ttsPending = {};
+  // Phone steps of the current reply seen so far, and, while she is on the
+  // phone, a stop from the island or pill that also stops her voice.
+  int _phoneSteps = 0;
+  StreamSubscription<void>? _phoneStops;
   bool _replyClearedWidget = false;
 
   // Her invitation to rest (Pro C451/C452): the installation's owner decides,
@@ -271,6 +391,77 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   /// The invitation shown, until it is answered or the page moves on.
   String? _inviteOpen;
   bool _routeShown = true;
+
+  /// The erase question last actually put in front of the person.
+  String? _rawEraseOffered;
+
+  /// Marks [id] offered once its card has been drawn: only then does its
+  /// five minutes start, and only a card on screen counts.
+  void _offerRawErase(String id) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _rawEraseOffered == id || !_attachment.isAttached) return;
+      if (_attachment.pendingRawErase?.id != id) return;
+      _rawEraseOffered = id;
+      try {
+        _attachment.markRawEraseOffered(id);
+      } on Object {
+        return;
+      }
+      setState(() {});
+    });
+  }
+
+  String _rawEraseQuestion(L10n l10n, CompanionPendingRawErase erase) {
+    final preview = erase.previewText.trim();
+    final quote = preview.runes.length > 18 ? '${String.fromCharCodes(preview.runes.take(18))}…' : preview;
+    return erase.rawMessageCount > 1
+        ? l10n.companionRawEraseAskMany(quote, erase.rawMessageCount)
+        : l10n.companionRawEraseAsk(quote);
+  }
+
+  /// The person's own answer: only a tap on 删掉 erases, and she says what happened.
+  void _answerRawErase(CompanionPendingRawErase? pending, {required bool erase}) {
+    if (pending == null || !_attachment.isAttached) return;
+    _acted();
+    final l10n = context.l10n;
+    final CompanionRawEraseResult result;
+    try {
+      result = erase ? _attachment.confirmRawErase(pending.id) : _attachment.declineRawErase(pending.id);
+    } on Object {
+      _say(l10n.companionRawEraseGone);
+      return;
+    }
+    // Her 删掉 confirmed it (a 保留 tapped after that is told it already went, without a thud).
+    if (erase && result.state == 'confirmed') Feel.thud();
+    setState(() {});
+    _say(switch (result.state) {
+      'confirmed' => l10n.companionRawErased,
+      'declined' => l10n.companionRawKept,
+      _ => l10n.companionRawEraseGone,
+    });
+  }
+
+  /// Which of the section's pages shows ([CompanionPage.sections]).
+  _CompanionTab _tab = _CompanionTab.room;
+
+  /// What she remembers, opened once for the section's pages.
+  Future<CompanionMemoryOwner>? _sectionMemory;
+
+  /// A context under the room's own theme, for the sheets that belong to her room.
+  BuildContext? _themedContext;
+
+  void _selectTab(_CompanionTab tab) {
+    if (_tab == tab || !mounted) return;
+    _acted();
+    if (tab != _CompanionTab.room) {
+      _hush();
+      _focus.unfocus();
+      // Dictation belongs to the room's composer, which is hidden now.
+      if (_voice.active) _voice.stop();
+    }
+    setState(() => _tab = tab);
+  }
+
   int _notesForegroundEpoch = 0;
   final _notesSelectionRoutes = <ModalRoute<Object?>>{};
   bool _accessible = false;
@@ -296,10 +487,18 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
         if (state != AppLifecycleState.resumed) {
           _notesForegroundEpoch++;
           _mapHandoff.close();
+          if (state == AppLifecycleState.paused && (_assistantPage != null || _assistantReturnToApp)) {
+            setState(() {
+              _assistantPage = null;
+              _assistantReturnToApp = false;
+              _assistantVoicePending = false;
+            });
+          }
         } else if (mounted) {
           // A reply can finish while this window is paused. Its next actual
           // frame, even without another Agent notification, may present it.
           setState(() {});
+          scheduleMicrotask(_startAssistantVoice);
         }
         _observeInitiative();
         _observeLateUse();
@@ -347,12 +546,64 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       mapHandoff: _mapHandoff,
     );
     _agent.addListener(_onAgentChanged);
+    if (_attachment.replyId != null) _onAgentChanged();
     ref.listenManual(companionEffectiveVoiceProvider, (_, settings) {
       if (settings != null) unawaited(_prepareVoice(settings));
     }, fireImmediately: true);
+    // Her DeepSeek voice needs a Host or a phone key; try again when either arrives.
+    ref.listenManual(activeConnectionProvider, (_, connection) {
+      if (connection.value != null) _retryDeepSeekVoice();
+    });
+    ref.listenManual(settingsProvider.select((s) => s.apiKey), (_, key) {
+      if (key.trim().isNotEmpty) _retryDeepSeekVoice();
+    });
     _focus.addListener(_refreshMood);
     _input.addListener(_inputChanged);
+    _rooms = ref.read(_openRooms)..add(this);
+    if (widget.assistantEntry case final entry?) {
+      _assistantVoicePending = true;
+      _assistantPage = entry.page;
+      _assistantReturnToApp = entry.returnToApp;
+    }
     unawaited(_prepare());
+  }
+
+  bool _receiveAssistant(CompanionAssistantEntry entry) {
+    if (_leaving || !_attachment.isAttached || ModalRoute.of(context)?.isCurrent != true) return false;
+    _selectTab(_CompanionTab.room);
+    _closeLog();
+    setState(() {
+      _assistantPage = entry.page;
+      _assistantReturnToApp = entry.returnToApp;
+      _assistantVoicePending = true;
+    });
+    _startAssistantVoice();
+    return true;
+  }
+
+  /// Closes what was opened over this room (her tasks, her page, the
+  /// workshop…) so the room itself shows, kept as it was. Unsaved edits up
+  /// there are asked about first, as on any way back to the chat.
+  Future<void> _comeForward() async {
+    final route = ModalRoute.of(context);
+    if (_leaving || route == null || route.isCurrent) return;
+    if (!await DiscardGuard.confirmLeave(context) || !mounted) return;
+    Navigator.of(context).popUntil((other) => other == route);
+  }
+
+  void _startAssistantVoice() {
+    if (!mounted ||
+        !_assistantVoicePending ||
+        _phase != _Phase.stage ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    _assistantVoicePending = false;
+    if (_input.text.isNotEmpty || _attachment.preparing) return;
+    _acted();
+    _retireGreeting();
+    _hush();
+    unawaited(_voice.start());
   }
 
   Future<void> _prepare() async {
@@ -373,6 +624,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     // The first time, the pack inside the app is unpacked while she swims over.
     // After the person removed it, it waits on the setup screen to be asked for.
     if (!installed && bundled && !removed) await _installBundled(arriving: true);
+    _startAssistantVoice();
   }
 
   Future<bool> _hasBundled() async {
@@ -387,6 +639,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
 
   @override
   void dispose() {
+    _rooms.remove(this);
     _mapHandoff.close();
     // Leaving her: no invitation follows, and nothing comes back to this page.
     _leaving = true;
@@ -399,16 +652,19 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     unawaited(_agentEvents?.cancel());
     _lateUseTimer?.cancel();
     unawaited(_taskSignals?.cancel());
+    _rosterLoads.dispose();
     unawaited(_muxGenerations?.cancel());
     unawaited(_muxStates?.cancel());
     _signals.leave();
     unawaited(_ttsEvents?.cancel());
+    unawaited(_phoneStops?.cancel());
     _voiceNoticeTimer?.cancel();
     _agentPillTimer?.cancel();
     _voice.removeListener(_voiceChanged);
     _voice.dispose();
     _focus.dispose();
     _input.dispose();
+    _bubbleWords.dispose();
     super.dispose();
   }
 
@@ -467,12 +723,13 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       setState(() {});
       return;
     }
-    _baselineSet = true;
+    final error = _attachment.replyBubbleError;
     _onReply(
       id,
       _attachment.text,
       running: _attachment.running,
-      error: _attachment.error == null ? null : _failureText(_attachment.error!),
+      attention: _attachment.waitingForOwner,
+      error: error == null ? null : _failureText(error),
     );
     _queueObserve();
   }
@@ -491,6 +748,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   CompanionAgentTaskUi tasks({required bool Function() isCurrent}) => _CompanionPageTaskUi(this, isCurrent);
   @override
   void committed(String raw) {
+    _submitCommits++;
     if (!mounted || !_attachment.isAttached) return;
     _replyClearedWidget = false;
     if (_input.text == raw) _input.clear();
@@ -498,8 +756,17 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   }
 
   @override
+  void continuedOnPhone(String sourceId) => _notice(context.l10n.companionContinuedOnPhone);
+
+  @override
   void failed(Object error, {String? retry}) {
+    _call?.done();
+    _submitFailures++;
     if (!mounted || !_attachment.isAttached) return;
+    if (error is CompanionHostError && error.hostFailure == CompanionHostFailure.interrupted) {
+      _notice(context.l10n.activityTraceEngineRestarted);
+      return;
+    }
     if (retry != null && _input.text.isEmpty) _input.text = retry;
     _stage.command('emotion', {'name': 'worried', 'hold': 3000});
     // The line did not become her conversation: it must not stay above her.
@@ -546,6 +813,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     if (!mounted || !_attachment.isAttached) return false;
     _say(line, widgetLine: false);
     _memoryFollowupTicket = display.ticket.id;
+    lastShownFollowupId = display.ticket.id;
     return true;
   }
 
@@ -560,8 +828,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       // A new view of her: nothing shown on the last one carries over.
       _stageEpoch++;
     });
-    // A stage started again under the open log is under its blur too.
-    if (_logOpen) _stage.command('covered', {'on': true});
+    // A stage started again under the open log: she goes where it leaves room.
+    if (_logOpen) _placeForLog();
     unawaited(_arrive());
     unawaited(_loadHint());
     _syncSignals();
@@ -605,8 +873,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   void _syncAffinity() {
     final role = _attachment.characterId;
     final affinity = _attachment.affinity;
-    final tier = affinity?['tier'] as int? ?? 0;
-    final settledDay = affinity?['settled_through_day'];
+    final tier = affinity?.tier ?? 0;
+    final settledDay = affinity?.settledDay;
     final previousRole = _affinityCharacter;
     final previousTier = _bondTier;
     final previousDay = _affinitySettledDay;
@@ -691,15 +959,32 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     // At the v2 Close tier she has a fonder word too.
     final close = _bondTier >= 3;
     final lines = switch ((zone, kind)) {
-      (_, 'hug') => [l10n.companionHug1, l10n.companionHug2, l10n.companionHug3, if (close) l10n.companionHugClose],
-      (_, 'tease') => [l10n.companionTease1, l10n.companionTease2, l10n.companionTease3],
-      (_, 'shake') => [l10n.companionShake1, l10n.companionShake2, l10n.companionShake3],
-      (_, 'pat') => [l10n.companionPat1, l10n.companionPat2, l10n.companionPat3, if (close) l10n.companionPatClose],
-      ('head', _) => [l10n.companionTapHead1, l10n.companionTapHead2],
-      ('face', _) => [l10n.companionTapFace1, l10n.companionTapFace2, l10n.companionTapFace3],
-      ('tail', _) => [l10n.companionTapTail1, l10n.companionTapTail2, l10n.companionTapTail3],
-      ('legs', _) => [l10n.companionTapLegs1, l10n.companionTapLegs2],
-      _ => [l10n.companionTapBody1, l10n.companionTapBody2, l10n.companionTapBody3],
+      (_, 'hug') => [
+        ..._linesFor('hug', [l10n.companionHug1, l10n.companionHug2, l10n.companionHug3]),
+        if (close) ..._linesFor('hugClose', [l10n.companionHugClose]),
+      ],
+      (_, 'tease') => _linesFor('tease', [l10n.companionTease1, l10n.companionTease2, l10n.companionTease3]),
+      (_, 'shake') => _linesFor('shake', [
+        l10n.companionShake1,
+        if (_ownWhale) ...[l10n.companionShake2, l10n.companionShake3] else l10n.companionShakeDizzy,
+      ]),
+      (_, 'pat') => [
+        ..._linesFor('pat', [l10n.companionPat1, l10n.companionPat2, l10n.companionPat3]),
+        if (close) ..._linesFor('patClose', [l10n.companionPatClose]),
+      ],
+      ('head', _) => _linesFor('tapHead', [l10n.companionTapHead1, l10n.companionTapHead2]),
+      ('face', _) => _linesFor('tapFace', [l10n.companionTapFace1, l10n.companionTapFace2, l10n.companionTapFace3]),
+      ('tail', _) => _linesFor('tapTail', [
+        if (_ownWhale) l10n.companionTapTail1,
+        l10n.companionTapTail2,
+        if (_ownWhale) l10n.companionTapTail3,
+      ]),
+      ('legs', _) => _linesFor('tapLegs', [l10n.companionTapLegs1, l10n.companionTapLegs2]),
+      _ => _linesFor('tapBody', [
+        l10n.companionTapBody1,
+        l10n.companionTapBody2,
+        if (_ownWhale) l10n.companionTapBody3,
+      ]),
     };
     // A hug is affection the way a pat is: the same event for her state.
     if (kind == 'pat' || kind == 'hug') _event('pet');
@@ -713,9 +998,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       _ => null,
     });
     if (_running || _sending) return; // Her words first.
-    final choices = lines.where((l) => l != _lastLine).toList();
-    final line = choices[_random.nextInt(choices.length)];
-    _lastLine = line;
+    final line = _pick(lines);
     _say(line);
   }
 
@@ -742,10 +1025,10 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       setState(() => _showHomeHint = false);
       unawaited(SharedPreferences.getInstance().then((p) => p.setBool(_homeHintDoneKey, true)));
     }
-    if (_vitals != null) {
-      _event(id);
-    } else {
-      // No host to keep it: the page's own guess, so her corner still answers.
+    // The interaction belongs to her memory even while activity state is unavailable.
+    _event(id);
+    if (_vitals == null) {
+      // Keep the same visible activity fallback when no snapshot is available.
       _stage.command('activity', {'name': id, 'remainingMs': _localActivity[id]!.inMilliseconds});
     }
     _remember(id == 'snack' ? 'feed' : 'pet', switch (id) {
@@ -758,13 +1041,11 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     final l10n = context.l10n;
     final lines = switch (id) {
       _ when invited => [l10n.companionInviteYes1, l10n.companionInviteYes2],
-      'snack' => [l10n.companionSnack1, l10n.companionSnack2, l10n.companionSnack3],
-      'play' => [l10n.companionPlay1, l10n.companionPlay2, l10n.companionPlay3],
-      _ => [l10n.companionRest1, l10n.companionRest2],
+      'snack' => _linesFor('snack', [l10n.companionSnack1, if (_ownWhale) l10n.companionSnack2, l10n.companionSnack3]),
+      'play' => _linesFor('play', [l10n.companionPlay1, l10n.companionPlay2, l10n.companionPlay3]),
+      _ => _linesFor('rest', [l10n.companionRest1, l10n.companionRest2]),
     };
-    final choices = lines.where((l) => l != _lastLine).toList();
-    final line = choices[_random.nextInt(choices.length)];
-    _lastLine = line;
+    final line = _pick(lines);
     // After the snack has reached her, not before.
     _objectTimer?.cancel();
     _objectTimer = Timer(Duration(milliseconds: id == 'snack' ? 1700 : 900), () {
@@ -774,9 +1055,9 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
 
   /// A conversation of the person's (not hers) ended its turn, failed, or waits
   /// on them: when it is on the host in front, a pill offers the way there.
-  /// Nothing more from here. Whether she mentions it is the signal gate's
-  /// call (_onTaskSignal), and no note of it goes to the model: sharing one
-  /// would take the person's yes for that item (C902), not built yet.
+  /// Nothing more from here. Separately admitted task metadata reaches her
+  /// Agent through _onTaskSignal; sharing task details still needs the person's
+  /// consent for that item through the original signal gate.
   void _onAgentEvent(PetEvent event) {
     if (!mounted || _leaving || !_stageReady || event.sessionId == _sessionId) return;
     // Stopped is the person's own doing.
@@ -862,6 +1143,9 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
           .listen((delivery) => _onTaskSignal(delivery, ingress));
     }
     _lateUseIngress = _signals.openIngress(_roomSignals);
+    // Retire a held preparation after a consent/source change through the
+    // existing post-frame observer, never by presenting synchronously here.
+    _queueObserve();
   }
 
   /// One of the active host's metadata signals (a turn ended, a request
@@ -916,15 +1200,24 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   void _speakSignal(CompanionSignalV1 signal) {
     final slot = _signals.slots.where((s) => identical(s.signal, signal)).firstOrNull;
     if (slot == null || !mounted) return;
-    final speech = _signals.speechCandidate(
-      slot,
-      language: Localizations.localeOf(context).languageCode == 'zh' ? 'zh' : 'en',
-    );
+    final language = Localizations.localeOf(context).languageCode == 'zh' ? 'zh' : 'en';
+    final speech = _signals.speechCandidate(slot, language: language);
     final line = speech == null ? null : _signalLine(signal);
     if (speech == null || line == null) return;
+    final contextKey = _initiativeContext;
+    if (signal.kind == 'task.terminal') {
+      _attachment.offerTaskSignal(
+        speech,
+        language: language,
+        isCurrent: () => mounted && !_leaving && contextKey == _initiativeContext && _signals.speechCurrent(speech),
+        present: (display, text) =>
+            _presentSignal(display, speech, (line: text, emotion: line.emotion, action: line.action)),
+      );
+      return;
+    }
     final candidate = CompanionInitiativeSignal(
       id: speech.id,
-      contextKey: _initiativeContext,
+      contextKey: contextKey,
       expiresAtMonoMs: speech.expiresAtMonoMs,
       nightKey: speech.nightKey,
     );
@@ -941,7 +1234,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     );
   }
 
-  /// Her words for a signal, in the app's language. Metadata only: no titles.
+  /// Task and night-care words stay local. Task phases supply the original
+  /// visual style; the admitted signal supplies its local speech text.
   ({String line, String emotion, String action})? _signalLine(CompanionSignalV1 signal) {
     final l10n = context.l10n;
     return switch (signal.kind) {
@@ -981,8 +1275,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   void _openAgent(String sessionId) {
     _agentPillTimer?.cancel();
     setState(() => _agentPill = null);
-    ref.read(currentSessionProvider.notifier).select(sessionId);
-    Navigator.of(context).popUntil((route) => route.isFirst);
+    unawaited(_openChat(sessionId));
   }
 
   void _onActivity(String name) {
@@ -1283,7 +1576,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
                   ),
                   Switch(
                     value: move.ai,
-                    onChanged: (ai) => change(move.copyWith(ai: ai)),
+                    onChanged: feelToggle((ai) => change(move.copyWith(ai: ai))),
                   ),
                 ],
               ),
@@ -1326,12 +1619,21 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
 
   // ── Voice ────────────────────────────────────────────────────────────────
 
-  bool get _voiceOn => _ttsReady && (ref.read(companionEffectiveVoiceProvider)?.on ?? false);
+  /// On a call the call reads her words; the room itself stays quiet.
+  bool get _voiceOn => _call == null && _ttsReady && (ref.read(companionEffectiveVoiceProvider)?.on ?? false);
+
+  /// Prepares her DeepSeek voice again if it is on but not ready. A voice
+  /// already ready keeps its per-line fallback.
+  void _retryDeepSeekVoice() {
+    if (_ttsReady) return;
+    final voice = ref.read(companionEffectiveVoiceProvider);
+    if (voice != null && voice.on && voice.source == CompanionVoiceSource.deepseek) unawaited(_prepareVoice(voice));
+  }
 
   /// Ready to speak with [settings] (or silent when they are off).
   Future<void> _prepareVoice(CompanionVoiceSettings settings) async {
-    final current = _currentRoom();
-    if (!current()) return;
+    if (!_attachment.isAttached) return;
+    final attempt = ++_ttsAttempt;
     if (!settings.on) {
       _ttsReady = false;
       _hush();
@@ -1347,7 +1649,9 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       _stage.command('quiet');
     }
     final ready = await preparing;
-    if (current()) _ttsReady = ready;
+    // Only the latest preparation decides. Binding her or another role starts
+    // a new room but changes nothing about whether her voice can speak.
+    if (_attachment.isAttached && attempt == _ttsAttempt) _ttsReady = ready;
   }
 
   /// Reads [text] aloud when her voice is on; false when it isn't (then her
@@ -1357,10 +1661,29 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     if (flush) _ttsPending.clear();
     // Native completion can follow the old window's stop after a new window
     // speaks. Reuse the room identity so its receipt cannot consume our ID.
-    final id = 'v$_page-${++_ttsSerial}';
-    _ttsPending[id] = text.length;
-    _speaker.speak(id, text, flush: flush);
+    final parts = _ttsSource == CompanionVoiceSource.system ? companionSystemSpeechParts(text) : [text];
+    var replace = flush;
+    for (final part in parts) {
+      final id = 'v$_page-${++_ttsSerial}';
+      _ttsPending[id] = part.length;
+      _speaker.speak(id, part, flush: replace);
+      replace = false;
+    }
     return true;
+  }
+
+  /// While she works on the phone, the person stopping it from the island or
+  /// pill (the room is often behind another app then) stops her voice too.
+  void _watchPhoneStops(bool onPhone) {
+    if (onPhone) {
+      _phoneStops ??= companionPhoneUserStops(
+        ref.read(phoneChannelProvider).statusChanges,
+        fullSessionId: () => _localFullSessionId,
+      ).listen((_) => _hush());
+    } else if (_phoneStops != null) {
+      unawaited(_phoneStops!.cancel());
+      _phoneStops = null;
+    }
   }
 
   /// She stops talking at once: the person is typing, talking, stopping her or leaving.
@@ -1468,8 +1791,10 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     routeVisible: _routeShown,
     stageReady: _stageReady && _phase == _Phase.stage,
     resumed: WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
-    inputBusy: _focus.hasFocus || _input.text.trim().isNotEmpty,
-    generating: _sending || _running,
+    // While she voices a memory follow-up, the keyboard coming up must not
+    // withdraw it; nothing new is offered while it is shown anyway.
+    inputBusy: _memoryFollowupTicket == null && (_focus.hasFocus || _input.text.trim().isNotEmpty),
+    generating: _sending || _running || (_agent.running && _attachment.preparingSignalId == null),
     // Her mouth still settling counts: the words may still be on their way out.
     audioBusy:
         _voice.active || (_settleTimer?.isActive ?? false) || (_ttsPending.isNotEmpty && _memoryFollowupTicket == null),
@@ -1505,6 +1830,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   void _hideMemoryFollowup(String ticketId) {
     if (_memoryFollowupTicket != ticketId) return;
     _memoryFollowupTicket = null;
+    // A withdrawn followup is no longer the line she showed.
+    lastShownFollowupId = null;
     _bubbleTimer?.cancel();
     _hush();
     _stage.command('quiet');
@@ -1520,16 +1847,21 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   }
 
   @override
-  bool canPresent(CompanionInitiativeTicket ticket) =>
-      mounted &&
-      !_leaving &&
-      // She greets in her own words when the person arrives; only invitations
-      // and signal lines come here.
-      ticket.kind != CompanionPromptKind.greeting &&
-      // No invitation while the pill to another conversation is up.
-      (ticket.kind != CompanionPromptKind.invite || _agentPill == null) &&
-      ticket.contextKey == _initiativeContext &&
-      _presentable(_initiativeView());
+  bool canPresent(CompanionInitiativeTicket ticket) {
+    final preparing = _attachment.preparingSignalId;
+    final ownPreparation =
+        preparing != null && ticket.kind == CompanionPromptKind.signal && ticket.signalId == preparing;
+    return mounted &&
+        !_leaving &&
+        // She greets in her own words when the person arrives; only invitations
+        // and signal lines come here.
+        ticket.kind != CompanionPromptKind.greeting &&
+        // No invitation while the pill to another conversation is up.
+        (ticket.kind != CompanionPromptKind.invite || _agentPill == null) &&
+        ticket.contextKey == _initiativeContext &&
+        (!_agent.running || ownPreparation) &&
+        _presentable(_initiativeView());
+  }
 
   @override
   void show(CompanionInitiativeDisplay display) {
@@ -1585,15 +1917,299 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   /// Work belongs to this visit to this host and client, even after A→B→A.
   bool Function() _currentRoom() => _attachment.captureCurrent();
 
+  /// Her lines written in her own voice, for this character and persona.
+  CompanionLines? _ownLines;
+  String? _ownLinesFor;
+
+  /// Whether she is the app's own whale girl as written, whose built-in lines
+  /// (her apron, her tail, seaweed) are hers.
+  bool get _ownWhale =>
+      _characterSourceKey != null &&
+      companionIsWhale(_characterSourceKey, _character.name) &&
+      ref.read(companionPersonaProvider).custom.trim().isEmpty;
+
+  /// What she says for [moment]: her pack's words, else her own written set,
+  /// else the app's [fallback]. Asking also starts finding her own set.
+  List<String> _linesFor(String moment, List<String> fallback) {
+    final own = _character.lines?[moment];
+    if (own != null) return own;
+    if (_ownWhale) return fallback;
+    unawaited(_refreshLines());
+    return _ownLines?[moment] ?? fallback;
+  }
+
+  /// One of [lines], not the one she just said unless it is all she has.
+  String _pick(List<String> lines) {
+    final fresh = lines.where((l) => l != _lastLine).toList();
+    final choices = fresh.isEmpty ? lines : fresh;
+    return _lastLine = choices[_random.nextInt(choices.length)];
+  }
+
+  /// Her own lines kept for the current character and persona, if written.
+  /// A pack that brings lines needs none.
+  Future<void> _refreshLines() async {
+    if (_character.lines != null) return;
+    final (:character, :fingerprint, :key) = _linesKey();
+    if (_ownLinesFor == key) return;
+    _ownLinesFor = key;
+    _ownLines = null;
+    final cached = await companionLinesCached(character, fingerprint);
+    if (mounted && _ownLinesFor == key) _ownLines = cached;
+  }
+
+  ({String character, String fingerprint, String key}) _linesKey() {
+    final persona = ref.read(companionPersonaProvider);
+    final name = ref.read(companionNameProvider) ?? _character.name;
+    final character = _characterSourceKey ?? name ?? '';
+    final fingerprint = '${persona.fingerprint}:${name ?? ''}:${context.l10n.localeName}';
+    return (character: character, fingerprint: fingerprint, key: '$character|$fingerprint');
+  }
+
+  /// Once she is someone new (another character moved in, her persona or name
+  /// changed): her own set, written with the person's key unless one is kept.
+  Future<void> _writeLines() async {
+    if (!mounted || _character.lines != null || _ownWhale) return;
+    final (:character, :fingerprint, :key) = _linesKey();
+    final cached = await companionLinesCached(character, fingerprint);
+    if (!mounted) return;
+    if (cached != null) {
+      _ownLinesFor = key;
+      _ownLines = cached;
+      return;
+    }
+    final persona = ref.read(companionPersonaProvider);
+    final name = ref.read(companionNameProvider) ?? _character.name;
+    final locale = context.l10n.localeName;
+    final apiKey = ref.read(settingsProvider).apiKey.trim();
+    if (apiKey.isEmpty) return;
+    final client = ref.read(companionLightClientProvider)();
+    try {
+      final written = await companionLinesWrite(
+        client: client,
+        apiKey: apiKey,
+        character: character,
+        fingerprint: fingerprint,
+        persona: companionPersonaPart(
+          custom: persona.custom,
+          name: name,
+          callMe: persona.callMe,
+          whale: companionIsWhale(_characterSourceKey, _character.name),
+        ),
+        language: locale.startsWith('zh') ? 'zh' : 'en',
+      );
+      if (mounted && written != null && _linesKey().key == key) {
+        _ownLinesFor = key;
+        _ownLines = written;
+      }
+    } on Object {
+      // The app's lines stand in; the next change tries again.
+    } finally {
+      client.close();
+    }
+  }
+
   void _setCharacter(CompanionCharacter character, String? sourceKey) {
+    // Another character moved in: her name and persona come with her, the
+    // last one's are kept for when she's back.
+    if (sourceKey != null && sourceKey != _characterSourceKey) {
+      unawaited(
+        companionAdoptIdentity(ref, sourceKey).then((swapped) {
+          if (swapped) unawaited(_writeLines());
+        }),
+      );
+    }
     if (_characterSourceKey != sourceKey) {
       _affinityCharacter = null;
       _affinitySettledDay = null;
       _bondTier = 0;
       _resetConversation();
     }
+    if (_character.name != character.name) ref.invalidate(companionPackNameProvider);
+    final changed = _characterSourceKey != sourceKey;
+    if (changed || _character.name != character.name) {
+      _ownLines = null;
+      _ownLinesFor = null;
+    }
     _character = character;
     _characterSourceKey = sourceKey;
+    if (changed && _rosterWanted) scheduleMicrotask(() => unawaited(_loadRoster()));
+  }
+
+  /// Everyone on this phone: her in the room first, then the others. Read
+  /// once her page or panel is open, not before: reading holds the pack store.
+  List<CompanionRosterEntry> _roster = const [];
+  bool _rosterWanted = false;
+  // An open menu sheet is its own route: it rebuilds when the roster arrives.
+  final _rosterLoads = ValueNotifier<int>(0);
+
+  Future<void> _loadRoster() async {
+    final store = _store;
+    if (store == null) return;
+    try {
+      final roster = await store.roster();
+      // A cover's path stays the same when another moves in or she's updated,
+      // so each roster decodes its covers afresh, in rows made anew.
+      for (final CompanionRosterEntry(:cover) in roster) {
+        if (cover != null) unawaited(companionRosterCover(cover).evict());
+      }
+      if (mounted) {
+        setState(() {
+          _roster = roster;
+          _rosterLoads.value++;
+        });
+      }
+    } on Object {
+      // Shown again on the next change.
+    }
+  }
+
+  /// Brings [entry] into the room; whoever was here goes on the shelf.
+  Future<void> _switchTo(CompanionRosterEntry entry) async {
+    final store = _store;
+    if (store == null || _installing || entry.active) return;
+    _hush();
+    if (_voice.active || _voice.cancelling) await _voice.cancel();
+    if (!mounted) return;
+    setState(() {
+      _installing = true;
+      _installError = null;
+      _stageReady = false;
+    });
+    try {
+      await store.activate(entry.key);
+      final identity = await store.characterIdentity();
+      if (!mounted) return;
+      setState(() {
+        _setCharacter(identity.character, identity.key);
+        _failure = null;
+        _stageRun++;
+        _phase = _Phase.stage;
+      });
+      _attachment.updateCharacter(_character, _moves, sourceKey: _characterSourceKey);
+      if (widget.sections) _selectTab(_CompanionTab.room);
+    } on CompanionPackException catch (error) {
+      if (mounted) _notice(_problemText(error.problem));
+    } on Object {
+      if (mounted) _notice(context.l10n.companionPackStorage);
+    } finally {
+      if (mounted) setState(() => _installing = false);
+    }
+  }
+
+  /// One of the others, off the phone (asked first: her files go with her).
+  Future<void> _removeShelved(CompanionRosterEntry entry) async {
+    final l10n = context.l10n;
+    final name = entry.character.name ?? l10n.companionDefaultName;
+    final ok = await _confirm(l10n.companionRosterRemove, l10n.companionRosterRemoveConfirm(name));
+    if (!ok || !mounted) return;
+    Feel.thud();
+    try {
+      await _store?.removeShelved(entry.key);
+      unawaited(companionForgetIdentity(ref, entry.key));
+    } on Object {
+      if (mounted) _notice(l10n.companionPackStorage);
+    }
+    await _loadRoster();
+  }
+
+  /// What can be done with [entry] from her row.
+  Future<void> _rosterMore(CompanionRosterEntry entry) async {
+    final l10n = context.l10n;
+    final choice = await showAppSheet<String>(
+      context,
+      builder: (sheet) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (!entry.active)
+              SettingsTile(
+                icon: AppIcons.home,
+                tinted: false,
+                title: l10n.companionRosterBring,
+                onTap: () => Navigator.pop(sheet, 'bring'),
+              ),
+            SettingsTile(
+              icon: AppIcons.delete,
+              tinted: false,
+              danger: true,
+              title: entry.active ? l10n.companionMenuRemovePack : l10n.companionRosterRemove,
+              onTap: () => Navigator.pop(sheet, 'remove'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    switch (choice) {
+      case 'bring':
+        await _switchTo(entry);
+      case 'remove' when entry.active:
+        await _removePack();
+      case 'remove':
+        await _removeShelved(entry);
+    }
+  }
+
+  /// Another companion: from a file, or from 创意工坊.
+  Future<void> _addCompanion() async {
+    final l10n = context.l10n;
+    final workshop = ref.read(workshopAvailableProvider);
+    final choice = await showAppSheet<String>(
+      context,
+      builder: (sheet) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SettingsTile(
+              icon: AppIcons.folder,
+              tinted: false,
+              title: l10n.companionSetupImport,
+              onTap: () => Navigator.pop(sheet, 'file'),
+            ),
+            if (workshop)
+              SettingsTile(
+                icon: AppIcons.workshop,
+                tinted: false,
+                title: l10n.companionSetupWorkshop,
+                onTap: () => Navigator.pop(sheet, 'workshop'),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    switch (choice) {
+      case 'file':
+        await _import();
+        if (mounted && widget.sections) _selectTab(_CompanionTab.room);
+      case 'workshop':
+        ref.read(workshopCatalogProvider.notifier).setKind(WorkshopKindFilter.companion);
+        await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const WorkshopScreen()));
+        await _afterRosterWorkshop();
+    }
+  }
+
+  /// Back from 创意工坊: whoever it put in the room moves in.
+  Future<void> _afterRosterWorkshop() async {
+    final store = _store;
+    if (store == null || !mounted) return;
+    final identity = await store.characterIdentity();
+    if (!mounted) return;
+    if (identity.key != _characterSourceKey) {
+      setState(() {
+        _setCharacter(identity.character, identity.key);
+        _failure = null;
+        _stageReady = false;
+        _stageRun++;
+        _phase = _Phase.stage;
+      });
+      _attachment.updateCharacter(_character, _moves, sourceKey: _characterSourceKey);
+      if (widget.sections) _selectTab(_CompanionTab.room);
+    } else {
+      await _loadRoster();
+      // The same character updated: her stage was stopped for it.
+      await _afterWorkshop();
+    }
   }
 
   void _resetConversation() {
@@ -1601,6 +2217,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     _bindingEpoch++;
     _greetingPending = true;
     _hush();
+    // A stop of the old room's phone work must not silence the new one.
+    _watchPhoneStops(false);
     if (_voice.active) unawaited(_voice.cancel());
     _bubbleTimer?.cancel();
     _settleTimer?.cancel();
@@ -1616,6 +2234,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     _replyWords = '';
     _bubble = null;
     _memoryFollowupTicket = null;
+    lastShownFollowupId = null;
     _myLine = null;
     _home = 'idle';
     _asleep = false;
@@ -1653,6 +2272,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     String? error,
     bool loading = false,
   }) {
+    final steps = _attachment.phoneSteps;
     if (!_baselineSet) {
       // What's already in the conversation has been said; only news moves her.
       if (loading) return;
@@ -1661,7 +2281,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       final old = parseCompanionReply(text, emotions: _moves.emotionLabels, actions: _moves.actionLabels);
       _marksHandled = old.marks.length;
       _wordsSpoken = old.words.length;
-      _spokenTo = old.words.length;
+      _spokenPrefix = old.words;
+      _phoneSteps = steps;
       _replyWords = old.words;
       if (!running) {
         setState(() => _needsAttention = attention);
@@ -1674,16 +2295,19 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       _baselineUser = user;
       _marksHandled = 0;
       _wordsSpoken = 0;
-      _spokenTo = 0;
+      _spokenPrefix = '';
+      _phoneSteps = 0;
     }
+    // She starts a phone step: what she said before it is a whole line.
+    final stepped = steps > _phoneSteps;
+    _phoneSteps = steps;
+    // Once her phone work starts this room keeps watching it: the person's stop
+    // and the end of her reply arrive in either order.
+    if (running && (steps > 0 || _localFullSessionId != null)) _watchPhoneStops(true);
 
     var stream = _replyStream;
-    // A run only appends (including tool-round separators), or discards its
-    // text on stop. A retry gets a new replyId, even for the same user line.
-    if (stream == null ||
-        stream.user != user ||
-        !identical(stream.moves, _moves) ||
-        text.length < (_lastReply?.text.length ?? 0)) {
+    // A retry gets a new replyId, even for the same user line.
+    if (stream == null || stream.user != user || !identical(stream.moves, _moves)) {
       stream = _replyStream = (
         user: user,
         moves: _moves,
@@ -1691,6 +2315,16 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       );
     }
     final reply = stream.reader.read(text, streaming: running);
+    // Behind her panel only the subtitle changes while this same request
+    // extends already visible words. Phone words keep both history actions
+    // available, and a phone tool round with a prefix takes the normal path.
+    // The Host joins its tool steps into one growing reply; behind it the
+    // panel catches up when the turn ends.
+    final subtitleOnly = _tab == _CompanionTab.her &&
+        running && _running && attention == _needsAttention && _bubble != null && _bubbleReplyId == user &&
+        (identical(text, _attachment.pendingText) || _agent.hasSessionReply) &&
+        text.length > (_lastReply?.text.length ?? 0) &&
+        reply.words.isNotEmpty && reply.words != _bubble;
     _lastReply = (text: text, streaming: running, reply: reply);
     for (final mark in reply.marks.skip(_marksHandled)) {
       _retireGreeting();
@@ -1702,24 +2336,36 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       }
     }
     _marksHandled = reply.marks.length;
+    if (_call case final call? when user != _callBaseline) call.reply(reply.words, running: running);
 
     final fresh = reply.words.length - _wordsSpoken;
     final aloud = _voiceOn && error == null;
     if (fresh > 0) {
       // Read aloud, her mouth follows the voice instead of the text.
       if (!aloud) _stage.command('say', {'chars': fresh});
-      if (_sentenceEnd.hasMatch(reply.words.substring(_wordsSpoken))) _stage.command('beat');
+      if (companionSentenceEnd.hasMatch(reply.words.substring(_wordsSpoken))) _stage.command('beat');
     }
     _wordsSpoken = reply.words.length;
     if (aloud) {
-      // Whole sentences as they complete, the rest once the reply is in. A
-      // retry can take words back; what was said stays said.
-      if (_spokenTo > reply.words.length) _spokenTo = reply.words.length;
-      final (sentences, to) = companionSpeakable(reply.words, _spokenTo, final_: !running);
-      _spokenTo = to;
-      if (sentences.isNotEmpty) _speakAloud(sentences);
+      // A durable Session message can correct a sentence already queued for
+      // speech. Retire that voice and its callbacks before reading the correction.
+      if (!reply.words.startsWith(_spokenPrefix)) {
+        _hush();
+        _spokenPrefix = '';
+      }
+      // Whole sentences as they complete, the rest once she acts on the phone
+      // or the reply is in.
+      final (sentences, to) = companionSpeakable(reply.words, _spokenPrefix.length, final_: !running || stepped);
+      if (to != _spokenPrefix.length) _spokenPrefix = reply.words.substring(0, to);
+      // On the phone her next line can come before the last is out: rather
+      // than fall behind what she is doing, she goes on with the newest.
+      if (sentences.isNotEmpty) _speakAloud(sentences, flush: steps > 0 && _ttsPending.length > 1);
     }
-    _showReplyWords(reply.words, fresh);
+    if (subtitleOnly) {
+      _bubble = _replyWords = reply.words;
+    } else {
+      _showReplyWords(reply.words, fresh);
+    }
 
     if (running) {
       _retireGreeting();
@@ -1743,10 +2389,12 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       }
     }
 
-    setState(() {
-      _running = running;
-      _needsAttention = attention;
-    });
+    if (!subtitleOnly) {
+      setState(() {
+        _running = running;
+        _needsAttention = attention;
+      });
+    }
   }
 
   /// Capture the reply rendered by this frame. Returning to this room can
@@ -1755,7 +2403,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     final attachment = _attachment;
     final user = attachment.replyId;
     final text = attachment.text;
-    if (!attachment.isAttached || user == null || _baselineUser != user || attachment.error != null) return;
+    if (!attachment.isAttached || user == null || _baselineUser != user || attachment.replyBubbleError != null) return;
     final running = attachment.running;
     final last = _lastReply;
     // Every build and every frame of the bubble's rise lands here; the words
@@ -1770,11 +2418,12 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
           current() &&
           identical(_attachment, attachment) &&
           _notesForegroundHere &&
+          _tab == _CompanionTab.room &&
           _phase == _Phase.stage &&
           _stageReady &&
           _baselineUser == user &&
           _bubbleReplyId == user &&
-          attachment.error == null &&
+          attachment.replyBubbleError == null &&
           !_bubbleIsError &&
           _bubble == reply.words) {
         final sources = _visibleReplySources(attachment, reply);
@@ -1847,25 +2496,75 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     return sources;
   }
 
-  Future<void> _send() async {
-    final raw = _input.text;
-    if (raw.trim().isEmpty || _attachment.preparing || !_attachment.isAttached) return;
+  Future<void> _send() => _submitLine(_input.text);
+
+  /// [raw] said in her room: typed, or a view of hers answered in her log.
+  Future<bool> _submitLine(String raw) async {
+    if (raw.trim().isEmpty || _attachment.preparing || !_attachment.isAttached) return false;
+    final page = _assistantPage;
+    final returnToApp = _assistantReturnToApp;
     _acted();
     _hush();
     _retireGreeting();
-    if (_voice.active) unawaited(_voice.cancel());
+    if (_voice.active || _voice.cancelling) {
+      final current = _currentRoom();
+      await _voice.cancel();
+      if (!mounted || !current() || _attachment.preparing) return false;
+    }
     _notesSelectionRoutes.clear();
     _bubbleTimer?.cancel();
     _objectTimer?.cancel();
     setState(() {
+      _assistantPage = null;
+      _assistantReturnToApp = false;
       _bubble = null;
-      _myLine = raw.trim();
+      _myLine = dshUiReplyChip(raw) ?? raw.trim();
       _lookupResults = const [];
       _notesResults = const [];
       _mapResults = const [];
     });
     _stage.command('mood', {'mood': 'thinking'});
-    await _attachment.submit(raw);
+    final failures = _submitFailures;
+    final commits = _submitCommits;
+    await _attachment.submit(raw, assistantPage: page, returnToApp: returnToApp);
+    // A line that became her conversation was sent, though her run failed after;
+    // one turned back before that was not, and a view asking to resend keeps its
+    // button.
+    return _submitCommits != commits || _submitFailures == failures;
+  }
+
+  /// 语音通话 with her: the call page over the room, her as its backdrop,
+  /// each thing said sent the way a typed line is.
+  CompanionCallConversation? _call;
+  String? _callBaseline;
+
+  Future<void> _openCall() async {
+    _acted();
+    _hush();
+    _objectTimer?.cancel();
+    _focus.unfocus();
+    if (_voice.active || _voice.cancelling) await _voice.cancel();
+    if (!mounted) return;
+    final call = _call = CompanionCallConversation(
+      (text) async {
+        if (!mounted || _attachment.preparing || !_attachment.isAttached) return false;
+        _callBaseline = _baselineUser;
+        _retireGreeting();
+        setState(() {
+          _bubble = null;
+          _myLine = text.trim();
+        });
+        _stage.command('mood', {'mood': 'thinking'});
+        await _attachment.submit(text, voiceCall: true);
+        return true;
+      },
+      _stop,
+      fullMode: () => mounted && !_light,
+      session: () => mounted && !_light ? _sessionId : null,
+      waitingForOwner: () => _attachment.waitingForOwner,
+    );
+    await openVoiceCall(context, title: _name(context.l10n), conversation: call, backdrop: CallBackdrop.companion);
+    if (identical(_call, call)) _call = null;
   }
 
   void _checkNotesSelectionRoute() {
@@ -1884,7 +2583,6 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   bool get _notesForegroundHere =>
       mounted &&
       !_leaving &&
-      !_logOpen &&
       WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
       TickerMode.valuesOf(context).enabled &&
       (ModalRoute.of(context)?.isCurrent ?? false);
@@ -1893,7 +2591,6 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       mounted &&
       !_leaving &&
       _routeShown &&
-      !_logOpen &&
       WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
       (ModalRoute.of(context)?.isCurrent ?? true);
 
@@ -1909,11 +2606,26 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
 
   String _failureText(Object error) {
     final l10n = context.l10n;
+    final local = ref.read(activeHostProvider).isLocal;
     return switch (error) {
+      CompanionHostError(hostFailure: CompanionHostFailure.deviceConflict, detail: 'companion/device-connection-replaced') =>
+        l10n.companionPhoneConnectionReplaced,
+      CompanionHostError(hostFailure: CompanionHostFailure.deviceConflict, detail: 'companion/device-session-unavailable') =>
+        l10n.companionPhoneSessionUnavailable,
+      CompanionHostError(hostFailure: CompanionHostFailure.deviceConflict) => l10n.companionPhoneToolsConflict,
+      CompanionHostError(hostFailure: CompanionHostFailure.retryClosed) => l10n.companionAgentRetryClosed,
+      CompanionHostError(hostFailure: CompanionHostFailure.selectionChanged) => l10n.companionHostSelectionChanged,
+      CompanionHostError(hostFailure: CompanionHostFailure.disconnected) when local => l10n.companionLocalDisconnected,
+      CompanionHostError(hostFailure: CompanionHostFailure.unavailable) when local => l10n.companionLocalUnavailable,
+      CompanionHostError(hostFailure: CompanionHostFailure.modelUnavailable) when local => l10n.companionLocalModelUnavailable,
+      CompanionHostError(hostFailure: CompanionHostFailure.disconnected) => l10n.companionNotConnectedTryLight,
+      CompanionHostError(hostFailure: CompanionHostFailure.modelUnavailable) => l10n.companionHostModelUnavailable,
+      CompanionHostError(hostFailure: CompanionHostFailure.unavailable) => l10n.companionHostUnavailable,
       CompanionLightError(failure: CompanionLightFailure.noKey) => l10n.companionLightNoKey,
       CompanionLightError(failure: CompanionLightFailure.badKey) => l10n.companionLightBadKey,
       CompanionLightError(failure: CompanionLightFailure.busy) => l10n.companionLightBusy,
       DshRemoteException(code: 'companion/agent-retry-closed') => l10n.companionAgentRetryClosed,
+      DshRemoteException(code: 'companion/phone-run-stopped') => l10n.companionPhoneRunStopped,
       DshRemoteException(code: 'companion/cleanup-source-unknown') => l10n.companionMemoryCleanupUnknown,
       // Full mode only because nobody picked a mode yet: light would work without a host.
       DshClosedException() when ref.read(companionModeProvider) == null => l10n.companionNotConnectedTryLight,
@@ -1929,7 +2641,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   }
 
   /// The backlog over her: this room's whole conversation, in either mode.
-  Future<void> _openLog() async {
+  Future<void> _openLog({bool phone = false}) async {
     _notesForegroundEpoch++;
     _mapHandoff.close();
     _acted();
@@ -1939,28 +2651,75 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     }
     if (!mounted) return;
     _focus.unfocus();
-    setState(() => _logOpen = true);
-    // Under the log's blur she's barely seen: her stage draws slowly meanwhile.
-    _stage.command('covered', {'on': true});
+    setState(() {
+      _phoneLog = phone;
+      _logOpen = true;
+      _logFull = false;
+    });
+    _placeForLog();
+  }
+
+  /// Half to full: she moves into the window at its top.
+  void _expandLog() {
+    if (!mounted || !_logOpen || _logFull) return;
+    _acted();
+    setState(() => _logFull = true);
+    _placeForLog();
   }
 
   void _closeLog() {
     if (!mounted || !_logOpen) return;
     setState(() {
       _logOpen = false;
+      _logFull = false;
       _savedLightLog = null;
+      _savedScreenLines = null;
     });
-    _stage.command('covered', {'on': false});
+    _placeForLog();
+  }
+
+  /// Her stage leaves room for the log: above the drawer, in the full log's
+  /// window once it has reported where that is, or the whole room again.
+  void _placeForLog() {
+    final portrait = _portrait;
+    if (!_logOpen) {
+      _stage.command('place', {'mode': 'room'});
+    } else if (!_logFull) {
+      _stage.command('place', {'mode': 'top', 'share': companionLogHalfTop + 0.04});
+    } else if (portrait != null) {
+      _stage.command('place', {
+        'mode': 'portrait',
+        'cx': portrait.center.dx,
+        'cy': portrait.center.dy,
+        'r': portrait.radius,
+      });
+    }
+  }
+
+  void _onPortrait(Offset center, double radius) {
+    _portrait = (center: center, radius: radius);
+    if (_logOpen && _logFull) _placeForLog();
+  }
+
+  void _showPreview(Widget page) {
+    _acted();
+    setState(() => _preview = page);
+  }
+
+  void _closePreview() {
+    if (!mounted || _preview == null) return;
+    setState(() => _preview = null);
+  }
+
+  /// Only while the log is open: closed, her streaming words change it all the time.
+  void _onBottomHeight(double height) {
+    if (!mounted || !_logOpen || height == _bottomHeight) return;
+    setState(() => _bottomHeight = height);
   }
 
   List<CompanionLogEntry> get _visibleLightEntries {
     List<CompanionLogEntry> read(List<CompanionLine> lines, {bool legacy = false, String? speaking}) => [
-      for (final entry in companionLogFromLight(
-        lines,
-        emotions: _moves.emotionLabels,
-        actions: _moves.actionLabels,
-        speaking: speaking,
-      ))
+      for (final entry in companionLogFromLight(lines, speaking: speaking))
         if (legacy && entry.speaker == CompanionLogSpeaker.her)
           CompanionLogEntry.her(entry.text, who: context.l10n.companionLegacyConversation)
         else
@@ -1970,15 +2729,28 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       final store = _memoryOwner?.store;
       if (store == null) return const [];
       final role = _attachment.characterId;
+      // When it was said, and whether about the screen, for the full log.
+      CompanionLogEntry timed(CompanionLogEntry entry, Map<String, Object?> row) {
+        final ms = row['said_at_utc'];
+        final at = ms is int ? DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true) : null;
+        final screen = (row['id']! as String).startsWith(companionScreenLinePrefix);
+        return switch (entry.speaker) {
+          CompanionLogSpeaker.you => CompanionLogEntry.you(entry.text, at: at),
+          CompanionLogSpeaker.her => CompanionLogEntry.her(entry.text, who: entry.who, at: at, screen: screen),
+          _ => entry,
+        };
+      }
+
       List<CompanionLogEntry> project() => [
         for (final row in store.messages())
           if ((row['session_id']! as String).startsWith('light:') &&
               (row['character_id'] == null || row['character_id'] == role))
-            ...read([
+            for (final entry in read([
               row['role'] == 'user'
                   ? CompanionLine.user(row['text']! as String)
                   : CompanionLine.her(row['text']! as String),
-            ], legacy: row['character_id'] == null),
+            ], legacy: row['character_id'] == null))
+              timed(entry, row),
       ];
       if (!_logOpen) return project();
       // New/edited messages advance next_seq. Forget can remove older messages
@@ -2005,21 +2777,203 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     ];
   }
 
-  Widget _log(String name) => CompanionLog(
-    key: const ValueKey('log-phone'),
-    entries: _visibleLightEntries,
-    name: name,
-    onClose: _closeLog,
-    // An explicit action still reaches the saved Host conversation. It is not
-    // subscribed as the ordinary phone Agent's live reply source.
-    onOpenChat: _sessionId == null ? null : _openFullChat,
-  );
+  List<({String id, DateTime at, String text})> _screenLines(String session) {
+    final store = _memoryOwner?.store;
+    if (store == null) return const [];
+    final role = _attachment.characterId;
+    final archive = store.archive;
+    final phone = store.lightSessionId;
+    final host = ref.read(activeHostProvider);
+    final bindings = ref.read(companionSessionsProvider.notifier);
+    final binding = bindings.ofCharacter(host, _characterSourceKey);
+    final afterSeq = binding != null && binding.sessionId == session && binding.memoryArchiveId == archive['id']
+        ? binding.phoneScreenAfterSeq
+        : 0;
+    final routes = bindings.screenOrigins;
+    if (!routes.loaded) {
+      unawaited(routes.ready.then((_) {
+        if (mounted && routes.loaded) setState(() {});
+      }));
+    }
+    final key = (store, archive['next_seq']! as int, archive['control_revision']! as int, role, session, phone,
+        afterSeq, host, ref.read(companionSessionsProvider), routes.loaded);
+    final previous = _savedScreenLines;
+    if (previous != null && previous.key == key) return previous.lines;
+    final rows = store.screenMessagesForLog(
+      hostSessionId: session, phoneSessionId: phone, characterId: role, phoneAfterSeq: afterSeq,
+    );
+    final lines = [
+      for (final row in bindings.screenSourcesForRoom(
+        host: host, sourceKey: _characterSourceKey, store: store, role: role, session: session, rows: rows,
+      ))
+        (
+          id: row['id']! as String,
+          at: DateTime.fromMillisecondsSinceEpoch(row['said_at_utc']! as int, isUtc: true),
+          text: row['text']! as String,
+        ),
+    ];
+    _savedScreenLines = (key: key, lines: lines);
+    return lines;
+  }
+
+  Widget _log(String name, {required double bottomInset}) {
+    final id = _sessionId;
+    final layout = _logFull ? CompanionLogLayout.full : CompanionLogLayout.half;
+    if (!_phoneLog && !_light && id != null) {
+      final chat = ref.watch(chatProvider(id));
+      final controller = ref.read(chatProvider(id).notifier);
+      late final replies = {
+        for (final item in chat.items)
+          if (item is AssistantChatItem) item.id: item,
+      };
+      // What she sent there opens over her room, and a view in it answers there.
+      return MarkdownImageScope(
+        sessionId: id,
+        child: PreviewHost(
+          show: _showPreview,
+          child: CompanionLog(
+            key: ValueKey('log-host:$id'),
+            entries: companionLogFromChat(
+              chat.items,
+              emotions: _moves.emotionLabels,
+              actions: _moves.actionLabels,
+              phoneScreenLines: _screenLines(id),
+              hostScreenLineIds: {
+                for (final event in controller.events.whereType<AssistantMessageEvent>())
+                  if (event.message.id.startsWith(companionScreenLinePrefix)) event.message.id,
+              },
+              artifacts: ref.watch(sessionArtifactsProvider(id)),
+              olderToCome: chat.hasMoreHistory,
+            ),
+            name: name,
+            onClose: _closeLog,
+            onOpenChat: _openFullChat,
+            onLoadOlder: chat.hasMoreHistory ? controller.loadOlder : null,
+            loadingOlder: chat.loadingOlder,
+            history: chat.items.length,
+            layout: layout,
+            onExpand: _expandLog,
+            activity: _activity,
+            sessionId: id,
+            bottomInset: bottomInset,
+            onPortrait: _onPortrait,
+            richScope: (entry, child) {
+              final reply = entry.messageId == null ? null : replies[entry.messageId];
+              final seq = entry.tool?.item.seq ?? reply?.seq;
+              // Its turn: images as they were then, though a later turn
+              // wrote the same path again.
+              final turn = companionLogTurnOf(chat.turns, seq: seq, rowKey: reply?.rowKey);
+              var body = child;
+              if (reply != null && entry.tool == null) {
+                // A view of hers answered here is a line said in her room.
+                body = DshUiScope(
+                  sessionId: id,
+                  messageId: reply.id,
+                  state: dshUiStateFor(
+                    items: chat.items,
+                    messageId: reply.id,
+                    running: chat.running,
+                    pending: [for (final p in chat.pending) p.text],
+                  ),
+                  onReply: _submitLine,
+                  onAskResend: _submitLine,
+                  child: body,
+                );
+              }
+              if (turn == null) return body;
+              final known = ref.exists(sessionsProvider) ? ref.read(sessionsProvider).value : null;
+              final cwd = controller.header?.cwd ?? known?.where((session) => session.sessionId == id).firstOrNull?.cwd;
+              return MarkdownImageScope(sessionId: id, baseDir: cwd, turn: turn, child: body);
+            },
+          ),
+        ),
+      );
+    }
+    return CompanionLog(
+      key: const ValueKey('log-phone'),
+      entries: _visibleLightEntries,
+      name: name,
+      onClose: _closeLog,
+      onOpenChat: id == null ? null : _openFullChat,
+      layout: layout,
+      onExpand: _expandLog,
+      activity: _activity,
+      bottomInset: bottomInset,
+      onPortrait: _onPortrait,
+    );
+  }
+
+  /// A picture or file of hers over the room: the chat's own page for it in a
+  /// card, its closing closes the card, and she stays in sight around it.
+  Widget _previewCard(Widget page) {
+    final padding = MediaQuery.paddingOf(context);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _closePreview,
+          child: const ColoredBox(color: Color(0x73040C16)),
+        ),
+        Positioned(
+          left: companionEdge + 4,
+          right: companionEdge + 4,
+          top: padding.top + 56,
+          bottom: padding.bottom + 96,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: const Color(0x1FFFFFFF)),
+              boxShadow: const [BoxShadow(color: Color(0x80000000), blurRadius: 48, offset: Offset(0, 20))],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(24),
+              child: MediaQuery.removePadding(
+                context: context,
+                removeTop: true,
+                removeBottom: true,
+                child: HeroControllerScope.none(
+                  child: Navigator(
+                    // Not the first page, so its own back or close pops it
+                    // (a first page's would bubble up and do nothing)…
+                    pages: [
+                      const MaterialPage<void>(key: ValueKey('under'), child: SizedBox.shrink()),
+                      MaterialPage<void>(key: ObjectKey(page), child: page),
+                    ],
+                    // …and then the card goes.
+                    onDidRemovePage: (_) => _closePreview(),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 
   void _openFullChat() {
-    final id = _sessionId;
-    if (id == null) return;
-    ref.read(currentSessionProvider.notifier).select(id);
-    Navigator.of(context).popUntil((route) => route.isFirst);
+    if (_sessionId case final id?) unawaited(_openChat(id));
+  }
+
+  /// The chat opens over the room and 「‹ 伙伴小屋」 comes back to her as she
+  /// was. The app's own selection (and a new chat's folder) is put back after,
+  /// whatever was opened from there, unless the host changed meanwhile.
+  Future<void> _openChat(String id) async {
+    final sessions = ref.read(currentSessionProvider.notifier);
+    final host = ref.read(activeHostProvider);
+    final previous = ref.read(currentSessionProvider);
+    final folder = ref.read(pendingSessionFolderProvider);
+    sessions.select(id);
+    final navigator = Navigator.of(context);
+    await navigator.push(
+      MaterialPageRoute<void>(
+        builder: (context) => ChatScreen(back: (label: context.l10n.companionTitle, onTap: navigator.maybePop)),
+      ),
+    );
+    if (!mounted || ref.read(activeHostProvider) != host) return;
+    sessions.select(previous);
+    ref.read(pendingSessionFolderProvider.notifier).select(folder);
   }
 
   // ── Setup ────────────────────────────────────────────────────────────────
@@ -2154,6 +3108,26 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     _attachment.updateCharacter(_character, _moves, sourceKey: _characterSourceKey);
   }
 
+  /// No companion yet: one from 创意工坊, opened on its companions. Whoever
+  /// comes back installed moves straight in.
+  Future<void> _workshopFromSetup() async {
+    ref.read(workshopCatalogProvider.notifier).setKind(WorkshopKindFilter.companion);
+    await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const WorkshopScreen()));
+    final store = _store;
+    if (!mounted || _phase != _Phase.setup || store == null || !await store.installed()) return;
+    final identity = await store.characterIdentity();
+    if (!mounted || _phase != _Phase.setup) return;
+    setState(() {
+      _setCharacter(identity.character, identity.key);
+      _failure = null;
+      _installError = null;
+      _stageReady = false;
+      _stageRun++;
+      _phase = _Phase.stage;
+    });
+    _attachment.updateCharacter(_character, _moves, sourceKey: _characterSourceKey);
+  }
+
   /// Back from the workshop. A companion installed or uninstalled there
   /// changed the pack under her and the stage left: show whoever is in the
   /// pack now, or the setup screen when nobody is.
@@ -2200,6 +3174,69 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   }
 
   // ── Menu ─────────────────────────────────────────────────────────────────
+
+  /// 她的模型: in full mode her own conversation's, which her screen remarks
+  /// and memory follow too; in light mode the DeepSeek model the phone uses.
+  void _chooseModel() {
+    if (_light) return _chooseLightModel();
+    final id = _sessionId;
+    if (id == null) return;
+    final scope = ref.read(modelSelectionScopeProvider);
+    unawaited(
+      showModelSheet(
+        context,
+        current: ref.read(chatProvider(id)).model,
+        onSelected: (selection) {
+          // Picked on the host the sheet opened for, or not at all.
+          if (!mounted || !identical(scope, ref.read(modelSelectionScopeProvider))) return;
+          unawaited(ref.read(chatProvider(id).notifier).setModel(selection));
+        },
+      ),
+    );
+  }
+
+  static String _lightModelName(L10n l10n, String model) =>
+      model == companionLightModels.last ? l10n.companionModelPro : l10n.companionModelFlash;
+
+  void _chooseLightModel() {
+    final l10n = context.l10n;
+    final current = ref.read(settingsProvider).companionLightModel;
+    unawaited(
+      showAppSheet<void>(
+        context,
+        builder: (sheet) => SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SheetTitleBar(l10n.companionModelTitle),
+              SheetGroup(
+                margin: const EdgeInsets.fromLTRB(SheetTitleBar.inset, 0, SheetTitleBar.inset, 12),
+                children: [
+                  for (final (model, hint) in [
+                    (companionLightModels.first, l10n.companionModelFlashHint),
+                    (companionLightModels.last, l10n.companionModelProHint),
+                  ])
+                    SettingsTile(
+                      tinted: false,
+                      title: _lightModelName(l10n, model),
+                      subtitle: hint,
+                      chevron: false,
+                      trailing: model == current ? const Icon(AppIcons.selected, size: 20) : null,
+                      onTap: () {
+                        Navigator.of(sheet).pop();
+                        unawaited(ref.read(settingsProvider.notifier).setCompanionLightModel(model));
+                      },
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   void _chooseMode() {
     final l10n = context.l10n;
@@ -2260,6 +3297,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       (ref.watch(companionInitiativeEnabledProvider) ?? false) ? ref.watch(companionInitiativePaceProvider) : null;
 
   void _choosePace() {
+    ref.read(companionInitiativeEnabledProvider.notifier).retryMenuRead();
     unawaited(
       showAppSheet<void>(
         context,
@@ -2294,10 +3332,9 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
                                 ? null
                                 : () {
                                     Navigator.of(sheet).pop();
-                                    unawaited(ref.read(companionInitiativeEnabledProvider.notifier).set(pace != null));
-                                    if (pace != null) {
-                                      unawaited(ref.read(companionInitiativePaceProvider.notifier).set(pace));
-                                    }
+                                    unawaited(
+                                      ref.read(companionInitiativeEnabledProvider.notifier).set(pace != null, pace: pace),
+                                    );
                                   },
                           ),
                       ],
@@ -2388,18 +3425,46 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   void _openScreen() {
     final screen = ref.read(companionAlwaysOnOwnerProvider).screen;
     unawaited(screen.refresh());
+    var observingAccess = false;
+    // Read only while watching is on; a failure then shows as no memory switch.
+    final memory = _openMemory()..ignore();
     unawaited(
       showAppSheet<void>(
         context,
+        onRouteChanged: (route, _) {
+          if (observingAccess) return;
+          observingAccess = true;
+          void refreshAccess() {
+            if (route.isCurrent && WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+              unawaited(screen.refresh());
+            }
+          }
+          final lifecycle = AppLifecycleListener(onResume: refreshAccess);
+          final service = ref.listenManual(
+            phoneProvider.select((value) => value.status.a11y.serviceConnected),
+            (_, _) => refreshAccess(),
+          );
+          // A navigator can dispose the route without popping it.
+          unawaited(route.completed.then((_) {
+            lifecycle.dispose();
+            service.close();
+          }));
+        },
         builder: (sheet) => ValueListenableBuilder<Map<String, Object?>>(
           valueListenable: screen.state,
           builder: (sheet, state, _) {
             final l10n = sheet.l10n;
             final enabled = state['enabled'] == true;
-            final canSee = state['accessibility'] == true || state['projection_active'] == true;
+            final accessibility = state['accessibility'] == true;
+            final canSee = accessibility || state['projection_active'] == true;
+            final mutedUntil = _screenMutedUntil(state);
+            final visionEnabled = state['vision_enabled'] == true;
+            final visionSelection = ModelSelection.fromJson(state['vision_selection']);
             final frequency = state['frequency'] as String? ?? 'normal';
-            final cost = (state['today_estimated_cny'] as num?)?.toDouble() ?? 0;
+            final perHour = state['serious_per_hour'] as int? ?? 0;
+            final cost = ((state['today_estimated_cny'] as num?)?.toDouble() ?? 0).toStringAsFixed(2);
             final caption = Theme.of(sheet).textTheme.bodySmall;
+            const margin = EdgeInsets.fromLTRB(SheetTitleBar.inset, 0, SheetTitleBar.inset, 12);
             // A channel failure leaves the mirrored state as it was.
             void send(Future<void> change) => unawaited(change.catchError((Object _) {}));
             return SafeArea(
@@ -2411,55 +3476,160 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
                   children: [
                     SheetTitleBar(l10n.companionScreen),
                     SheetGroup(
-                      margin: const EdgeInsets.fromLTRB(SheetTitleBar.inset, 0, SheetTitleBar.inset, 12),
+                      margin: margin,
                       children: [
                         SettingsSwitchTile(
                           tinted: false,
-                          title: l10n.companionScreen,
-                          subtitle: enabled && !canSee ? l10n.companionScreenNeedsAccess : l10n.companionScreenHint,
+                          title: l10n.companionScreenSwitch,
+                          subtitle: l10n.companionScreenHint,
                           value: enabled,
-                          onChanged: (on) => send(screen.configure(enabled: on)),
+                          onChanged: (on) {
+                            // She watches only while she's around: turning this on brings her.
+                            final residency = ref.read(companionResidencyProvider);
+                            if (on && residency.available && !residency.enabled) {
+                              unawaited(ref.read(companionResidencyProvider.notifier).setEnabled(true));
+                            }
+                            send(screen.configure(enabled: on));
+                          },
                         ),
-                        if (enabled && !canSee)
+                        if (enabled && mutedUntil != null)
+                          SettingsTile(
+                            tinted: false,
+                            title: l10n.companionScreenMuted(_clockText(mutedUntil)),
+                            chevron: false,
+                            trailing: TextButton(
+                              onPressed: () => send(screen.unmute()),
+                              child: Text(l10n.companionScreenUnmute),
+                            ),
+                          ),
+                        if (enabled && !canSee) ...[
+                          SettingsTile(
+                            tinted: false,
+                            title: l10n.companionScreenOpenAccessibility,
+                            subtitle: l10n.companionScreenOpenAccessibilityHint,
+                            onTap: () => unawaited(ref.read(phoneProvider.notifier).openAccessibilitySettings()),
+                          ),
                           SettingsTile(
                             tinted: false,
                             title: l10n.companionScreenAllowProjection,
                             onTap: () => send(screen.requestProjection()),
                           ),
-                        if (state['usage_access'] == false)
+                        ],
+                        // Only the recording route tells apps apart through usage access.
+                        if (enabled && !accessibility && state['usage_access'] == false)
                           SettingsTile(
                             tinted: false,
                             title: l10n.companionScreenUsageAccess,
+                            subtitle: l10n.companionScreenUsageAccessHint,
                             onTap: () => send(screen.requestUsageAccess()),
                           ),
                       ],
                     ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(SheetTitleBar.inset + 8, 0, SheetTitleBar.inset + 8, 8),
-                      child: Text(l10n.companionScreenFrequency, style: caption),
-                    ),
-                    SheetGroup(
-                      margin: const EdgeInsets.fromLTRB(SheetTitleBar.inset, 0, SheetTitleBar.inset, 12),
-                      children: [
-                        for (final (value, title, hint) in [
-                          ('quiet', l10n.companionScreenQuiet, l10n.companionScreenQuietHint),
-                          ('normal', l10n.companionScreenNormal, l10n.companionScreenNormalHint),
-                          ('chatty', l10n.companionScreenChatty, l10n.companionScreenChattyHint),
-                        ])
-                          SettingsTile(
+                    if (enabled)
+                      SheetGroup(
+                        margin: margin,
+                        children: [
+                          SettingsSegmentTile<String>(
                             tinted: false,
-                            title: title,
-                            subtitle: hint,
-                            chevron: false,
-                            trailing: value == frequency ? const Icon(AppIcons.selected, size: 20) : null,
-                            onTap: value == frequency ? null : () => send(screen.configure(frequency: value)),
+                            title: l10n.companionScreenFrequency,
+                            subtitle: switch (frequency) {
+                              'quiet' => l10n.companionScreenQuietHint,
+                              'chatty' => l10n.companionScreenChattyHint,
+                              'live' => l10n.companionScreenLiveHint,
+                              _ => l10n.companionScreenNormalHint,
+                            },
+                            segments: [
+                              PillSegment('quiet', l10n.companionScreenQuiet),
+                              PillSegment('normal', l10n.companionScreenNormal),
+                              PillSegment('chatty', l10n.companionScreenChatty),
+                              PillSegment('live', l10n.companionScreenLive),
+                            ],
+                            selected: frequency,
+                            onChanged: (value) => send(screen.configure(frequency: value)),
+                          ),
+                          SettingsSegmentTile<int>(
+                            tinted: false,
+                            title: l10n.companionScreenPerHour,
+                            segments: [
+                              // 0 is no limit, the default.
+                              for (final value in const [0, 10, 30, 60])
+                                PillSegment(
+                                  value,
+                                  value == 0
+                                      ? l10n.companionScreenPerHourNone
+                                      : l10n.companionScreenPerHourCount(value),
+                                ),
+                            ],
+                            selected: perHour,
+                            onChanged: (value) => send(screen.configure(seriousPerHour: value)),
+                          ),
+                        ],
+                      ),
+                    SheetGroup(
+                      margin: margin,
+                      children: [
+                        // Pictures come only through accessibility screenshots, which need Android 14+.
+                        if (enabled && state['image_capture_os'] == true)
+                          SettingsSwitchTile(
+                            tinted: false,
+                            title: l10n.companionScreenVision,
+                            subtitle: !visionEnabled
+                                ? l10n.companionScreenVisionHint
+                                : state['image_capture_supported'] != true
+                                ? l10n.companionScreenVisionTextOnly
+                                : switch (state['vision_status']) {
+                                    'available' => l10n.companionScreenVisionAvailable,
+                                    'failed' => l10n.companionScreenVisionFailed,
+                                    'checking' || 'unchecked' => l10n.companionScreenVisionChecking,
+                                    _ => l10n.companionScreenVisionUnavailable,
+                                  },
+                            value: visionEnabled,
+                            onChanged: (on) => send(screen.configure(visionEnabled: on)),
+                          ),
+                        // Also what she looks at album photos with, screen pictures on or off.
+                        SettingsTile(
+                          tinted: false,
+                          title: l10n.companionScreenVisionModel,
+                          subtitle: visionSelection == null
+                              ? l10n.companionScreenVisionChoose
+                              : modelShortName(visionSelection, null),
+                          onTap: () {
+                            final scope = ref.read(modelSelectionScopeProvider);
+                            final host = companionHostKey(ref.read(activeHostProvider));
+                            unawaited(
+                              showModelSheet(
+                                sheet,
+                                current: state['vision_host'] == host ? visionSelection : null,
+                                onSelected: (selection) {
+                                  if (!mounted || !identical(scope, ref.read(modelSelectionScopeProvider))) {
+                                    return;
+                                  }
+                                  send(screen.configure(visionSelection: selection.toJson(), visionHost: host));
+                                },
+                              ),
+                            );
+                          },
+                        ),
+                        // What they watched together becomes her shared memories and diary; off keeps only her lines.
+                        if (enabled)
+                          FutureBuilder<CompanionMemoryOwner>(
+                            future: memory,
+                            builder: (sheet, snapshot) => switch (snapshot.data) {
+                              final owner? => _ScreenMemorySwitch(owner),
+                              _ => const SizedBox.shrink(),
+                            },
                           ),
                       ],
                     ),
-                    if (cost > 0)
+                    if (enabled)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(SheetTitleBar.inset + 8, 0, SheetTitleBar.inset + 8, 16),
-                        child: Text(l10n.companionScreenCost(cost.toStringAsFixed(2)), style: caption),
+                        child: Text(
+                          state['today_cost_partial'] == true
+                              ? l10n.companionScreenCostAtLeast(cost)
+                              : l10n.companionScreenCost(cost),
+                          style: caption,
+                        ),
                       ),
                   ],
                 ),
@@ -2473,279 +3643,419 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
 
   void _openMenu() {
     _acted();
-    final l10n = context.l10n;
-    final light = _light;
-    final credit = [
-      if (_character.author case final author?) l10n.companionCreditAuthor(author),
-      ?_character.license,
-      ?_character.source,
-    ].join(' · ');
+    // Inside the room's sections her own page has all of this.
+    if (widget.sections) {
+      _selectTab(_CompanionTab.her);
+      return;
+    }
     unawaited(
       showAppSheet<void>(
-        context,
+        // The room's water theme, not the app's: the sheet is part of her room.
+        _themedContext ?? context,
+        isScrollControlled: true,
         // Scrolls on a short screen instead of overflowing.
         builder: (sheet) => SafeArea(
           top: false,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SheetTitleBar(ref.read(companionNameProvider) ?? _character.name ?? l10n.companionTitle),
-                SheetGroup(
-                  margin: const EdgeInsets.fromLTRB(SheetTitleBar.inset, 0, SheetTitleBar.inset, 12),
-                  children: [
-                    SettingsTile(
-                      icon: AppIcons.edit,
-                      tinted: false,
-                      title: l10n.companionMenuPersona,
-                      value: Text(_name(l10n)),
-                      onTap: () {
-                        Navigator.of(sheet).pop();
-                        unawaited(
-                          Navigator.of(context).push(
-                            MaterialPageRoute<void>(builder: (_) => CompanionPersonaPage(packName: _character.name)),
-                          ),
-                        );
-                      },
-                    ),
-                    SettingsTile(
-                      icon: AppIcons.configure,
-                      tinted: false,
-                      title: l10n.companionMenuAdapt,
-                      value: _adapting
-                          ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                          : null,
-                      onTap: () {
-                        Navigator.of(sheet).pop();
-                        _openAdapt();
-                      },
-                    ),
-                    SettingsTile(
-                      icon: AppIcons.generating,
-                      tinted: false,
-                      title: l10n.companionMenuMoves,
-                      value: Text('${_moves.expressions.length + _moves.motions.length}'),
-                      onTap: () {
-                        Navigator.of(sheet).pop();
-                        _openMoves();
-                      },
-                    ),
-                    if (_affinityCharacter != null)
-                      SettingsTile(
-                        icon: AppIcons.postLike,
-                        tinted: false,
-                        title: l10n.companionBondTitle,
-                        value: Text(switch (_bondTier) {
-                          0 => l10n.companionBond0,
-                          1 => l10n.companionBond1,
-                          2 => l10n.companionBond2,
-                          3 => l10n.companionBond3,
-                          4 => l10n.companionBond4,
-                          _ => l10n.companionBond5,
-                        }),
-                      ),
-                    SettingsTile(
-                      icon: light ? AppIcons.engineStarting : AppIcons.engine,
-                      tinted: false,
-                      title: l10n.companionMenuMode,
-                      value: Text(light ? l10n.companionModeLight : l10n.companionModeFull),
-                      onTap: () {
-                        Navigator.of(sheet).pop();
-                        _chooseMode();
-                      },
-                    ),
-                    SettingsTile(
-                      icon: AppIcons.bookmark,
-                      tinted: false,
-                      title: l10n.companionMemoryTitle,
-                      onTap: () {
-                        Navigator.of(sheet).pop();
-                        unawaited(_openMemories());
-                      },
-                    ),
-                    SettingsTile(
-                      icon: AppIcons.search,
-                      tinted: false,
-                      title: l10n.companionMemorySearchTitle,
-                      onTap: () {
-                        Navigator.of(sheet).pop();
-                        unawaited(_openMemorySearch());
-                      },
-                    ),
-                    SettingsTile(
-                      icon: AppIcons.reminder,
-                      tinted: false,
-                      title: l10n.companionTasksTitle,
-                      onTap: () {
-                        Navigator.of(sheet).pop();
-                        unawaited(_openTasks());
-                      },
-                    ),
-                    Consumer(
-                      // The page's own context pushes the voice page, not the sheet's.
-                      builder: (_, ref, _) {
-                        final voice = ref.watch(companionVoiceSettingsProvider);
-                        return SettingsTile(
-                          icon: AppIcons.companionVoice,
-                          tinted: false,
-                          title: l10n.companionMenuVoice,
-                          value: Text(switch (voice) {
-                            CompanionVoiceSettings(on: true, follow: true) => l10n.speechVoiceFollow,
-                            CompanionVoiceSettings(on: true, source: CompanionVoiceSource.deepseek) =>
-                              l10n.speechVoiceDeepseek,
-                            CompanionVoiceSettings(on: true, source: CompanionVoiceSource.system) =>
-                              l10n.companionVoiceSystem,
-                            CompanionVoiceSettings(on: true, source: CompanionVoiceSource.preset) =>
-                              voice.presetInfo.name,
-                            CompanionVoiceSettings(on: true, source: CompanionVoiceSource.openai) =>
-                              l10n.companionVoiceOpenai,
-                            CompanionVoiceSettings(on: true, source: CompanionVoiceSource.custom) =>
-                              l10n.companionVoiceCustom,
-                            _ => l10n.companionVoiceOff,
-                          }),
-                          onTap: () {
-                            Navigator.of(sheet).pop();
-                            unawaited(
-                              Navigator.of(context)
-                                  .push(MaterialPageRoute<void>(builder: (_) => const CompanionVoicePage())),
-                            );
-                          },
-                        );
-                      },
-                    ),
-                    Consumer(
-                      builder: (context, ref, _) => SettingsTile(
-                        icon: AppIcons.companionInvite,
-                        tinted: false,
-                        title: l10n.companionMenuPace,
-                        value: Text(_paceChoices(l10n).firstWhere((c) => c.$1 == _paceChoice(ref)).$2),
-                        onTap: () {
-                          Navigator.of(sheet).pop();
-                          _choosePace();
-                        },
-                      ),
-                    ),
-                    Consumer(
-                      builder: (context, ref, _) {
-                        final status = ref.watch(companionResidencyProvider);
-                        if (!status.available) return const SizedBox.shrink();
-                        return SettingsSwitchTile(
-                          icon: AppIcons.pet,
-                          tinted: false,
-                          title: l10n.companionAlwaysOn,
-                          subtitle: switch (status) {
-                            CompanionAlwaysOnStatus(failure: _?) => l10n.companionAlwaysOnFailed,
-                            CompanionAlwaysOnStatus(enabled: true, notificationAvailable: false) =>
-                              l10n.companionAlwaysOnNoNotify,
-                            CompanionAlwaysOnStatus(enabled: true, running: true) => l10n.companionAlwaysOnRunning,
-                            _ => l10n.companionAlwaysOnHint,
-                          },
-                          value: status.enabled,
-                          onChanged: (on) => unawaited(ref.read(companionResidencyProvider.notifier).setEnabled(on)),
-                        );
-                      },
-                    ),
-                    Consumer(
-                      builder: (context, ref, _) {
-                        final status = ref.watch(companionResidencyProvider);
-                        if (!status.available || !status.enabled || !status.running) return const SizedBox.shrink();
-                        return SettingsTile(
-                          icon: AppIcons.preview,
-                          tinted: false,
-                          title: l10n.companionScreen,
-                          onTap: () {
-                            Navigator.of(sheet).pop();
-                            _openScreen();
-                          },
-                        );
-                      },
-                    ),
-                    SettingsTile(
-                      icon: AppIcons.notifications,
-                      tinted: false,
-                      title: l10n.companionMenuSignals,
-                      onTap: () {
-                        Navigator.of(sheet).pop();
-                        _openSignals();
-                      },
-                    ),
-                    if (_visibleLightEntries.isNotEmpty)
-                      SettingsTile(
-                        icon: AppIcons.newChat,
-                        tinted: false,
-                        title: l10n.companionMenuRestart,
-                        subtitle: l10n.companionMenuRestartLightHint,
-                        onTap: () {
-                          Navigator.of(sheet).pop();
-                          unawaited(_restart());
-                        },
-                      ),
-                    if (_sessionId != null || _visibleLightEntries.isNotEmpty)
-                      SettingsTile(
-                        icon: AppIcons.history,
-                        tinted: false,
-                        title: l10n.companionMenuHistory,
-                        onTap: () {
-                          Navigator.of(sheet).pop();
-                          unawaited(_openLog());
-                        },
-                      ),
-                    // 创意工坊: companions other people made. Only where this build has one to open.
-                    if (ref.read(workshopAvailableProvider))
-                      SettingsTile(
-                        icon: AppIcons.workshop,
-                        tinted: false,
-                        title: l10n.workshopTitle,
-                        subtitle: l10n.workshopEntrySubtitle,
-                        onTap: () {
-                          Navigator.of(sheet).pop();
-                          unawaited(
-                            Navigator.of(context)
-                                .push(MaterialPageRoute<void>(builder: (_) => const WorkshopScreen()))
-                                .then((_) => _afterWorkshop()),
-                          );
-                        },
-                      ),
-                    SettingsTile(
-                      icon: AppIcons.delete,
-                      tinted: false,
-                      title: l10n.companionMenuRemovePack,
-                      onTap: () {
-                        Navigator.of(sheet).pop();
-                        unawaited(_removePack());
-                      },
-                    ),
-                  ],
-                ),
-                // 模式: 工作 or 酒馆 from here, and which one a launch opens.
-                SheetGroup(
-                  margin: const EdgeInsets.fromLTRB(SheetTitleBar.inset, 0, SheetTitleBar.inset, 12),
-                  children: [
-                    SettingsTile(
-                      key: const ValueKey('companion-mode'),
-                      icon: AppIcons.modes,
-                      tinted: false,
-                      title: l10n.modeSheetTitle,
-                      value: Text(l10n.modeCompanionShort),
-                      onTap: () {
-                        Navigator.of(sheet).pop();
-                        unawaited(showModeSheet(context, current: AppMode.companion));
-                      },
-                    ),
-                  ],
-                ),
-                if (credit.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(SheetTitleBar.inset + 8, 0, SheetTitleBar.inset + 8, 12),
-                    child: Text(credit, style: Theme.of(sheet).textTheme.bodySmall),
-                  ),
-              ],
+          child: ValueListenableBuilder<int>(
+            valueListenable: _rosterLoads,
+            builder: (_, _, _) => SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _panelHeader(context.l10n),
+                  ..._panel(context.l10n, (action, {stage = false}) {
+                    Navigator.of(sheet).pop();
+                    action();
+                  }, tiles: true),
+                ],
+              ),
             ),
           ),
         ),
       ),
     );
+  }
+
+  Future<void> _openAppearance() {
+    _acted();
+    return showCompanionAppearanceSheet(
+      _themedContext ?? context,
+      companionName: _name(context.l10n),
+    );
+  }
+
+  /// Her name, how she talks and how close you are: the top of her panel and of her page.
+  Widget _panelHeader(L10n l10n) {
+    File? activeCover;
+    for (final entry in _roster) {
+      if (entry.active) {
+        activeCover = entry.cover;
+        break;
+      }
+    }
+    return CompanionPanelHeader(
+      name: ref.read(companionNameProvider) ?? _character.name ?? l10n.companionTitle,
+      mode: '${l10n.companionMenuMode} · ${_light ? l10n.companionModeLight : l10n.companionModeFull}',
+      cover: activeCover,
+      bondTitle: _affinityCharacter == null ? null : l10n.companionBondTitle,
+      bondLabel: _affinityCharacter == null
+          ? null
+          : switch (_bondTier) {
+              0 => l10n.companionBond0,
+              1 => l10n.companionBond1,
+              2 => l10n.companionBond2,
+              3 => l10n.companionBond3,
+              4 => l10n.companionBond4,
+              _ => l10n.companionBond5,
+            },
+      bondStep: _bondTier,
+      onAppearance: () => unawaited(_openAppearance()),
+      appearanceLabel: l10n.companionAppearanceTitle,
+    );
+  }
+
+  /// Everything about her and the room, in named groups. [run] does one row's
+  /// action: the sheet closes first; her page goes back to the room first when
+  /// the action plays out on her stage ([stage]). [tiles]: the shortcut tiles
+  /// for 记忆 and 交代的事, which the sections already have as pages.
+  List<Widget> _panel(L10n l10n, void Function(VoidCallback action, {bool stage}) run, {required bool tiles}) {
+    final light = _light;
+    late final hasLightEntries = _visibleLightEntries.isNotEmpty;
+    final credit = [
+      if (_character.author case final author?) l10n.companionCreditAuthor(author),
+      ?_character.license,
+      ?_character.source,
+    ].join(' · ');
+    const groupMargin = EdgeInsets.fromLTRB(SheetTitleBar.inset, 0, SheetTitleBar.inset, 14);
+    if (!_rosterWanted) {
+      _rosterWanted = true;
+      scheduleMicrotask(() => unawaited(_loadRoster()));
+    }
+    return [
+      CompanionPanelTiles(
+        tiles: [
+          if (tiles) ...[
+            (
+              icon: AppIcons.bookmark,
+              label: l10n.companionMemoryTitle,
+              onTap: () => run(() => unawaited(_openMemories())),
+              tint: 0,
+            ),
+            (
+              icon: AppIcons.reminder,
+              label: l10n.companionTasksTitle,
+              onTap: () => run(() => unawaited(_openTasks())),
+              tint: 2,
+            ),
+          ],
+          if (_sessionId != null || hasLightEntries)
+            (
+              icon: AppIcons.history,
+              label: l10n.companionLogTitle,
+              onTap: () => run(_openLog, stage: true),
+              tint: 1,
+            ),
+          if (!_light && _sessionId != null && hasLightEntries)
+            (
+              icon: AppIcons.history,
+              label: l10n.companionLogOnDevice,
+              onTap: () => run(() => _openLog(phone: true), stage: true),
+              tint: 3,
+            ),
+          (
+            icon: AppIcons.companionVoice,
+            label: l10n.companionMenuVoice,
+            onTap: () => run(
+              () => unawaited(
+                Navigator.of(context)
+                    .push(MaterialPageRoute<void>(builder: (_) => CompanionVoicePage(beforePreview: _hush))),
+              ),
+            ),
+            tint: 4,
+          ),
+          if (!tiles)
+            (
+              icon: AppIcons.edit,
+              label: l10n.companionMenuPersona,
+              onTap: () => run(
+                () => unawaited(
+                  Navigator.of(context)
+                      .push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => CompanionPersonaPage(
+                            packName: _character.name,
+                            whale: companionIsWhale(_characterSourceKey, _character.name),
+                          ),
+                        ),
+                      )
+                      .then((_) => _writeLines()),
+                ),
+              ),
+              tint: 5,
+            ),
+        ],
+      ),
+      // 伙伴: everyone on this phone, and a way to bring in another.
+      SheetGroup(
+        title: l10n.companionRosterTitle,
+        margin: groupMargin,
+        children: [
+          for (final entry in _roster)
+            CompanionRosterRow(
+              key: ValueKey('roster-${entry.key}-${_rosterLoads.value}'),
+              name: entry.active ? _name(l10n) : entry.character.name ?? l10n.companionDefaultName,
+              active: entry.active,
+              cover: entry.cover,
+              subtitle: entry.active ? l10n.companionRosterHere : entry.character.author,
+              onTap: () => run(() => unawaited(_switchTo(entry))),
+              onMore: () => unawaited(_rosterMore(entry)),
+            ),
+          SettingsTile(
+            icon: AppIcons.add,
+            tint: 0,
+            title: l10n.companionRosterAdd,
+            onTap: () => run(() => unawaited(_addCompanion())),
+          ),
+        ],
+      ),
+      // 陪伴: how much she's around, in and out of the room.
+      SheetGroup(
+        title: l10n.companionPanelCompany,
+        margin: groupMargin,
+        children: [
+          Consumer(
+            builder: (context, ref, _) {
+              final appearance = ref.watch(companionAppearanceProvider);
+              final accent = appearance.resolveAccent(DshSurfaces.of(context).accent);
+              final dot = accent.seedFor(Theme.of(context).brightness);
+              return SettingsTile(
+                key: const ValueKey('companion-appearance'),
+                icon: AppIcons.theme,
+                tint: 3,
+                title: l10n.companionAppearanceTitle,
+                value: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 168),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      AccentDot(color: dot, size: 10),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          companionAppearanceSummary(context, appearance),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                onTap: () => run(() => unawaited(_openAppearance())),
+              );
+            },
+          ),
+          Consumer(
+            builder: (context, ref, _) {
+              final status = ref.watch(companionResidencyProvider);
+              if (!status.available) return const SizedBox.shrink();
+              return SettingsSwitchTile(
+                icon: AppIcons.pet,
+                tint: 3,
+                title: l10n.companionAlwaysOn,
+                subtitle: switch (status) {
+                  CompanionAlwaysOnStatus(failure: _?) => l10n.companionAlwaysOnFailed,
+                  CompanionAlwaysOnStatus(enabled: true, notificationAvailable: false) =>
+                    l10n.companionAlwaysOnNoNotify,
+                  CompanionAlwaysOnStatus(enabled: true, running: true) => l10n.companionAlwaysOnRunning,
+                  _ => l10n.companionAlwaysOnHint,
+                },
+                value: status.enabled,
+                onChanged: (on) => unawaited(ref.read(companionResidencyProvider.notifier).setEnabled(on)),
+              );
+            },
+          ),
+          // Shown with her away too: turning it on brings her.
+          Consumer(
+            builder: (context, ref, _) {
+              final status = ref.watch(companionResidencyProvider);
+              if (!status.available) return const SizedBox.shrink();
+              return _ScreenRow(
+                screen: ref.read(companionAlwaysOnOwnerProvider).screen,
+                around: status.enabled && status.running,
+                onTap: () => run(_openScreen),
+              );
+            },
+          ),
+          // 她会留意你的通知: only Android has a notification listener.
+          if (ref.read(operatingSystemProvider) == 'android')
+            SettingsTile(
+              key: const ValueKey('companion-notices'),
+              icon: AppIcons.mail,
+              tint: 3,
+              title: l10n.companionNotices,
+              onTap: () => run(
+                () => unawaited(
+                  Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const CompanionNoticesPage())),
+                ),
+              ),
+            ),
+          Consumer(
+            builder: (context, ref, _) => SettingsTile(
+              icon: AppIcons.companionInvite,
+              tint: 3,
+              title: l10n.companionMenuPace,
+              value: Text(_paceChoices(l10n).firstWhere((c) => c.$1 == _paceChoice(ref)).$2),
+              onTap: () => run(_choosePace),
+            ),
+          ),
+          SettingsTile(
+            icon: AppIcons.notifications,
+            tint: 3,
+            title: l10n.companionMenuSignals,
+            onTap: () => run(_openSignals),
+          ),
+        ],
+      ),
+      // 她: who she is and how she moves.
+      SheetGroup(
+        title: l10n.companionPanelHer,
+        margin: groupMargin,
+        children: [
+          if (tiles)
+            SettingsTile(
+              icon: AppIcons.edit,
+              tint: 5,
+              title: l10n.companionMenuPersona,
+              value: Text(_name(l10n)),
+              onTap: () => run(
+                () => unawaited(
+                  Navigator.of(context)
+                      .push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => CompanionPersonaPage(
+                            packName: _character.name,
+                            whale: companionIsWhale(_characterSourceKey, _character.name),
+                          ),
+                        ),
+                      )
+                      .then((_) => _writeLines()),
+                ),
+              ),
+            ),
+          SettingsTile(
+            icon: AppIcons.generating,
+            tint: 5,
+            title: l10n.companionMenuMoves,
+            value: Text('${_moves.expressions.length + _moves.motions.length}'),
+            onTap: () => run(_openMoves, stage: true),
+          ),
+          SettingsTile(
+            icon: AppIcons.configure,
+            tint: 5,
+            title: l10n.companionMenuAdapt,
+            value: _adapting
+                ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                : null,
+            onTap: () => run(_openAdapt, stage: true),
+          ),
+          // 创意工坊: companions other people made. Only where this build has one to open.
+          if (ref.read(workshopAvailableProvider))
+            SettingsTile(
+              icon: AppIcons.workshop,
+              tint: 5,
+              title: l10n.workshopTitle,
+              subtitle: l10n.workshopEntrySubtitle,
+              onTap: () => run(
+                () => unawaited(
+                  Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const WorkshopScreen())).then((_) {
+                    // She may have been updated there, her cover with her.
+                    if (_rosterWanted) unawaited(_loadRoster());
+                    return _afterWorkshop();
+                  }),
+                ),
+              ),
+            ),
+        ],
+      ),
+      // 对话: where her words go and what she can look back on.
+      SheetGroup(
+        title: l10n.companionPanelTalk,
+        margin: groupMargin,
+        children: [
+          if (ref.watch(operatingSystemProvider) == 'android')
+            SettingsTile(
+              icon: AppIcons.companionVoice,
+              tint: 1,
+              title: l10n.companionSystemAssistant,
+              onTap: () => run(() => unawaited(showCompanionAssistantSettings(context))),
+            ),
+          SettingsTile(
+            icon: light ? AppIcons.engineStarting : AppIcons.engine,
+            tint: 1,
+            title: l10n.companionMenuMode,
+            value: Text(light ? l10n.companionModeLight : l10n.companionModeFull),
+            onTap: () => run(_chooseMode),
+          ),
+          if (light || _sessionId != null)
+            SettingsTile(
+              icon: AppIcons.model,
+              tint: 1,
+              title: l10n.companionModelTitle,
+              subtitle: light ? null : l10n.companionModelFullHint,
+              value: Text(
+                light
+                    ? _lightModelName(l10n, ref.read(settingsProvider).companionLightModel)
+                    : modelShortName(ref.read(chatProvider(_sessionId!)).model, null),
+              ),
+              onTap: () => run(_chooseModel),
+            ),
+          SettingsTile(
+            icon: AppIcons.search,
+            tint: 1,
+            title: l10n.companionMemorySearchTitle,
+            onTap: () => run(() => unawaited(_openMemorySearch())),
+          ),
+          if (hasLightEntries || (!light && _sessionId != null))
+            SettingsTile(
+              icon: AppIcons.newChat,
+              tint: 1,
+              title: l10n.companionMenuRestart,
+              subtitle: l10n.companionMenuRestartLightHint,
+              onTap: () => run(() => unawaited(_restart()), stage: true),
+            ),
+        ],
+      ),
+      SheetGroup(
+        title: l10n.companionPanelMore,
+        margin: groupMargin,
+        children: [
+          // 模式: 工作 or 酒馆 from here, and which one a launch opens.
+          SettingsTile(
+            key: const ValueKey('companion-mode'),
+            icon: AppIcons.modes,
+            tint: 6,
+            title: l10n.modeSheetTitle,
+            value: Text(l10n.modeCompanionShort),
+            onTap: () => run(() => unawaited(showModeSheet(context, current: AppMode.companion))),
+          ),
+          SettingsTile(
+            icon: AppIcons.delete,
+            danger: true,
+            title: l10n.companionMenuRemovePack,
+            onTap: () => run(() => unawaited(_removePack()), stage: true),
+          ),
+        ],
+      ),
+      if (credit.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(SheetTitleBar.inset + 8, 0, SheetTitleBar.inset + 8, 12),
+          child: Text(
+            credit,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: DshColors.of(context).textTertiary),
+          ),
+        ),
+    ];
   }
 
   Future<bool> _confirm(String action, String message, {String? confirm}) async {
@@ -2765,12 +4075,18 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
 
   Future<void> _restart() async {
     final l10n = context.l10n;
+    final current = _currentRoom();
     final ok = await _confirm(l10n.companionMenuRestart, l10n.companionMenuRestartLightConfirm);
-    if (!ok || !mounted || !_attachment.isAttached) return;
+    if (!ok || !mounted || !current()) return;
     _hush();
     _settleTimer?.cancel();
-    await _attachment.restart();
-    if (!mounted || !_attachment.isAttached) return;
+    try {
+      await _attachment.restart();
+    } on Object catch (error) {
+      if (mounted && current()) failed(error);
+      return;
+    }
+    if (!mounted || !current()) return;
     setState(() {
       _running = false;
       _myLine = null;
@@ -2786,6 +4102,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       _bundledHere ? l10n.companionMenuRemoveConfirmBundled : l10n.companionMenuRemoveConfirm,
     );
     if (!ok || !mounted) return;
+    Feel.thud();
     // Removed on purpose: the pack inside the app doesn't come back by itself.
     unawaited(SharedPreferences.getInstance().then((p) => p.setBool(_packRemovedKey, true)));
     setState(() {
@@ -2798,6 +4115,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     try {
       await _store?.remove();
       if (!mounted || !_attachment.isAttached) return;
+      // What the person called her and wrote for her goes with her.
+      if (_characterSourceKey case final key?) unawaited(companionForgetIdentity(ref, key));
       setState(() => _setCharacter(const CompanionCharacter(), null));
       _attachment.updateCharacter(_character, _moves, sourceKey: _characterSourceKey);
     } on CompanionPackException catch (error) {
@@ -2821,7 +4140,11 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     ref.listen(activeConnectionProvider.select((value) => value.value), (_, _) => _syncSignals());
     // What her invitation depends on that only a build can see: this page in
     // front (a sheet or another page over her isn't), a screen reader, the switch.
-    final routeShown = TickerMode.valuesOf(context).enabled && (ModalRoute.isCurrentOf(context) ?? true);
+    // Another of the section's pages over her room hides it like a page on top.
+    final routeShown =
+        TickerMode.valuesOf(context).enabled &&
+        (ModalRoute.isCurrentOf(context) ?? true) &&
+        (!widget.sections || _tab == _CompanionTab.room);
     if (_routeShown && !routeShown) {
       _checkNotesSelectionRoute();
     }
@@ -2840,31 +4163,55 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     });
     _queueObserve();
     final surfaces = DshSurfaces.of(context);
+    final appearance = ref.watch(companionAppearanceProvider);
+    final roomTheme = companionRoomTheme(
+      appearance: appearance,
+      appAccent: surfaces.accent,
+      platformBrightness: MediaQuery.platformBrightnessOf(context),
+      blur: surfaces.blurEnabled,
+      fluid: AppMotion.fluid(context),
+    );
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: const SystemUiOverlayStyle(
-        statusBarColor: Colors.transparent,
-        statusBarIconBrightness: Brightness.light,
-        statusBarBrightness: Brightness.dark,
-        systemNavigationBarColor: Colors.transparent,
-        systemNavigationBarIconBrightness: Brightness.light,
-      ),
-      // The water is dark at every hour, whatever the app's own theme.
+      value: dshSystemOverlay(roomTheme.brightness),
       child: Theme(
-        data: _darkTheme(surfaces.accent, surfaces.blurEnabled),
+        data: roomTheme,
         child: PopScope(
-          canPop: !_logOpen,
+          canPop: !_logOpen && _preview == null,
           onPopInvokedWithResult: (didPop, _) {
-            if (!didPop) _closeLog();
+            if (didPop) return;
+            // What she sent closes first, then the log.
+            _preview != null ? _closePreview() : _closeLog();
           },
           // Her top bar, words and input blur what's behind them once between
           // them (they never overlap), not once each, each time her stage draws.
-          child: BackdropGroup(child: Builder(builder: _buildPage)),
+          child: BackdropGroup(child: Builder(builder: _buildSections)),
         ),
       ),
     );
   }
 
-  Widget _buildPage(BuildContext context) {
+  Widget _buildSections(BuildContext context) {
+    // The memory, task and her pages query the store as they build. This page
+    // builds for each of her streamed words and the room for each frame of the
+    // keyboard, so they are made again only for another tab, memory or
+    // character. The task and her pages in front still are: times move, and
+    // her settings change under her own page.
+    if (widget.sections) _visited.add(_tab);
+    if (_sectionPagesKey != _sectionPagesFor) _sectionPages.clear();
+    for (final tab in _visited) {
+      if (tab == _CompanionTab.memory || tab != _CompanionTab.room && _tab != tab) {
+        _sectionPages.putIfAbsent(tab, () => _sectionPage(context, tab));
+      }
+    }
+    _sectionPagesFor = _sectionPagesKey;
+    return Builder(builder: (context) => _buildPage(context, _sectionPages));
+  }
+
+  final _sectionPages = <_CompanionTab, Widget>{};
+  Object? _sectionPagesFor;
+  Object get _sectionPagesKey => (_tab, _sectionMemory, _attachment.characterId);
+
+  Widget _buildPage(BuildContext context, Map<_CompanionTab, Widget> pages) {
     final l10n = context.l10n;
     final insets = MediaQuery.viewInsetsOf(context).bottom;
     final padding = MediaQuery.paddingOf(context);
@@ -2872,6 +4219,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     final showStage = _phase == _Phase.stage && store != null;
     if (showStage && _stageReady) _queueReplyPresentation();
     final name = _name(l10n);
+    // Her conversation on the host, when there is one: a key to it on the bar.
+    final chatId = ref.watch(companionCharacterChatIdProvider(_characterSourceKey));
     // Shown only while it still belongs here and nothing else has the floor,
     // in this very frame (the owner hears about it right after).
     final invite = _invite;
@@ -2881,6 +4230,15 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       final ends? when inviting => Duration(
         milliseconds: max(0, ends - ref.read(companionInitiativeClockProvider)().monoMs),
       ),
+      _ => null,
+    };
+    // Her question about erasing original words, while her room is what's on screen.
+    final rawErase = showStage && _stageReady && _routeShown && !_logOpen && _attachment.isAttached
+        ? _attachment.pendingRawErase
+        : null;
+    if (rawErase != null && _rawEraseOffered != rawErase.id) _offerRawErase(rawErase.id);
+    final rawEraseLeft = switch (rawErase?.expiresAtUtcMs) {
+      final ends? => Duration(milliseconds: max(0, ends - DateTime.now().millisecondsSinceEpoch)),
       _ => null,
     };
     final events = CompanionStageEvents(
@@ -2904,201 +4262,315 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       onModel: (info) => unawaited(_onModel(info)),
       onProbe: _onProbe,
     );
-    return Scaffold(
-      backgroundColor: const Color(0xFF0D2F55),
-      resizeToAvoidBottomInset: false,
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          if (showStage)
-            // A finger landing on her already counts, before the stage knows
-            // whether it was a tap, a pat or nothing (C452 §5.1).
-            Listener(
-              onPointerDown: (_) => _acted(),
-              child: ExcludeSemantics(
-                child:
-                    widget.stageBuilder?.call(_stage, events) ??
-                    CompanionStage(key: ValueKey(_stageRun), store: store, controller: _stage, events: events),
-              ),
-            ),
-          if ((showStage && !_stageReady) || (_phase == _Phase.setup && _arriving))
-            const CompanionWater(child: CompanionArriving())
-          else if (_phase == _Phase.setup)
-            CompanionWelcome(
-              title: l10n.companionSetupTitle,
-              message: _bundledHere ? l10n.companionSetupBodyBundled : l10n.companionSetupBody,
-              action: _bundledHere ? l10n.companionSetupBundled : l10n.companionSetupImport,
-              busy: _installing,
-              error: _installError,
-              onAction: _bundledHere ? _installBundled : _import,
-              secondary: _bundledHere ? l10n.companionSetupImportOther : null,
-              onSecondary: _import,
-            ),
-          if (_phase == _Phase.failed)
-            CompanionWelcome(
-              title: l10n.companionFailedTitle,
-              message: _loadFailureText(l10n),
-              action: l10n.companionSetupImport,
-              state: PetStateName.error,
-              busy: _installing,
-              error: _installError,
-              onAction: _import,
-              secondary: _failedWithPack ? l10n.commonRetry : null,
-              onSecondary: () => unawaited(_retryStage()),
-            ),
-          Positioned(
-            top: padding.top + 8,
-            left: companionEdge,
-            right: companionEdge,
-            child: Row(
-              children: [
-                CompanionRoundButton(
-                  icon: AppIcons.back,
-                  label: MaterialLocalizations.of(context).backButtonTooltip,
-                  grouped: true,
-                  onTap: () {
-                    _acted();
-                    unawaited(Navigator.of(context).maybePop());
-                  },
-                ),
-                const SizedBox(width: 52),
-                Expanded(
-                  child: Center(
-                    child: _stageReady ? CompanionNamePlate(name: name, activity: _activity) : const SizedBox.shrink(),
+    _themedContext = context;
+    // The section's bar, over every page but a keyboard or her log.
+    final navShown =
+        widget.sections &&
+        insets == 0 &&
+        !(_logOpen && _tab == _CompanionTab.room) &&
+        // Her memories and errands stay reachable with no pack yet; only
+        // while she's arriving does the room keep the whole screen.
+        (_tab != _CompanionTab.room || (showStage ? _stageReady : _phase != _Phase.checking && !_arriving));
+    final navSpace = navShown ? CompanionSectionNav.height + 10 : 0.0;
+    final appearance = ref.watch(companionAppearanceProvider);
+    final roomSurfaces = DshSurfaces.of(context);
+    final room = Stack(
+      fit: StackFit.expand,
+      children: [
+        CompanionRoomBackdrop(appearance: appearance),
+        if (showStage)
+          // A finger landing on her already counts, before the stage knows
+          // whether it was a tap, a pat or nothing (C452 §5.1).
+          Listener(
+            onPointerDown: (_) => _acted(),
+            child: ExcludeSemantics(
+              child:
+                  widget.stageBuilder?.call(_stage, events) ??
+                  CompanionStage(
+                    key: ValueKey(_stageRun),
+                    store: store,
+                    controller: _stage,
+                    events: events,
+                    customBackdrop: appearance.usesCustomStageBackdrop,
+                    viewKey: _characterSourceKey ?? '',
                   ),
-                ),
-                if (_stageReady) ...[
-                  CompanionRoundButton(
-                    icon: AppIcons.history,
-                    label: l10n.companionLogTitle,
-                    grouped: true,
-                    onTap: _openLog,
-                  ),
-                  const SizedBox(width: 8),
-                  CompanionRoundButton(icon: AppIcons.more, label: l10n.companionMenu, grouped: true, onTap: _openMenu),
-                ] else
-                  const SizedBox(width: 96),
-              ],
             ),
           ),
-          if (showStage && _stageReady)
-            Positioned(
-              left: companionEdge,
-              right: companionEdge,
-              bottom: max(insets, padding.bottom) + companionEdge,
+        if ((showStage && !_stageReady) || (_phase == _Phase.setup && _arriving))
+          const CompanionWater(child: CompanionArriving())
+        else if (_phase == _Phase.setup)
+          CompanionWelcome(
+            title: l10n.companionSetupTitle,
+            message: _bundledHere ? l10n.companionSetupBodyBundled : l10n.companionSetupBody,
+            action: _bundledHere ? l10n.companionSetupBundled : l10n.companionSetupImport,
+            busy: _installing,
+            error: _installError,
+            onAction: _bundledHere ? _installBundled : _import,
+            secondary: _bundledHere ? l10n.companionSetupImportOther : null,
+            onSecondary: _import,
+            tertiary: ref.read(workshopAvailableProvider) ? l10n.companionSetupWorkshop : null,
+            onTertiary: () => unawaited(_workshopFromSetup()),
+          ),
+        if (_phase == _Phase.failed)
+          CompanionWelcome(
+            title: l10n.companionFailedTitle,
+            message: _loadFailureText(l10n),
+            action: l10n.companionSetupImport,
+            state: PetStateName.error,
+            busy: _installing,
+            error: _installError,
+            onAction: _import,
+            secondary: _failedWithPack ? l10n.commonRetry : null,
+            onSecondary: () => unawaited(_retryStage()),
+          ),
+        Positioned(
+          top: padding.top + 8,
+          left: companionEdge,
+          right: companionEdge,
+          child: Row(
+            children: [
+              CompanionRoundButton(
+                icon: AppIcons.back,
+                label: MaterialLocalizations.of(context).backButtonTooltip,
+                grouped: true,
+                onTap: () {
+                  _acted();
+                  unawaited(Navigator.of(context).maybePop());
+                },
+              ),
+              // In the section her page is on the bar, so no ⋯ here: one key each side.
+              if (!widget.sections) const SizedBox(width: 52),
+              // Her conversation's key on the right: the same room on the left keeps her name centred.
+              if (_stageReady && chatId != null) const SizedBox(width: 52),
+              Expanded(
+                child: Center(
+                  child: _stageReady
+                      ? CompanionNamePlate(
+                          name: name,
+                          activity: _activity,
+                          onTap: () => unawaited(_openAppearance()),
+                        )
+                      : const SizedBox.shrink(),
+                ),
+              ),
+              if (_stageReady) ...[
+                if (chatId != null) ...[
+                  CompanionRoundButton(
+                    icon: AppIcons.conversations,
+                    label: l10n.companionLogOpenChat,
+                    grouped: true,
+                    onTap: _openFullChat,
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                CompanionRoundButton(
+                  icon: AppIcons.history,
+                  label: l10n.companionLogTitle,
+                  grouped: true,
+                  active: _logOpen,
+                  // Over the half log too: the same key puts it away.
+                  onTap: _logOpen ? _closeLog : _openLog,
+                ),
+                if (!widget.sections) ...[
+                  const SizedBox(width: 8),
+                  CompanionRoundButton(icon: AppIcons.more, label: l10n.companionMenu, grouped: true, onTap: _openMenu),
+                ],
+              ] else
+                SizedBox(width: widget.sections ? 44 : 96),
+            ],
+          ),
+        ),
+        // Over her stage and top bar, under her input: she stays in sight
+        // above the half log, and in its window over the full one.
+        Positioned.fill(
+          child: CompanionLogTransition(
+            child: _logOpen && showStage
+                ? _log(name, bottomInset: max(insets, padding.bottom) + companionEdge + _bottomHeight + 8)
+                : null,
+          ),
+        ),
+        if (_preview case final page? when showStage)
+          Positioned.fill(
+            child: KeyedSubtree(key: ObjectKey(page), child: _previewCard(page)),
+          ),
+        if (showStage && _stageReady)
+          Positioned(
+            left: companionEdge,
+            right: companionEdge,
+            bottom: max(insets, padding.bottom + navSpace) + companionEdge,
+            child: _Measured(
+              onHeight: _onBottomHeight,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // Her invitation takes the hint's place while it's there.
-                  if (_showTouchHint && _bubble == null && !inviting)
-                    CompanionPill(icon: AppIcons.tip, label: l10n.companionTouchHint)
-                  else if (_showHomeHint && _bubble == null && !inviting)
-                    CompanionPill(icon: AppIcons.tip, label: l10n.companionTouchHintHome),
-                  if (_voiceNotice case final notice?) CompanionPill(icon: AppIcons.tip, label: notice),
-                  if (_agentPill case final pill?)
-                    CompanionPill(
-                      icon: AppIcons.conversations,
-                      label: pill.label,
-                      tone: const Color(0xFF9FD8F2),
-                      onTap: () {
-                        _acted();
-                        _openAgent(pill.sessionId);
-                      },
+                  // Under the open log only her input stays: her words are in the
+                  // log. Kept laid out, as her words still go on arriving there.
+                  Visibility(
+                    visible: !_logOpen,
+                    maintainState: true,
+                    maintainAnimation: true,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        // Her invitation takes the hint's place while it's there.
+                        if (_showTouchHint && _bubble == null && !inviting)
+                          CompanionPill(icon: AppIcons.tip, label: l10n.companionTouchHint)
+                        else if (_showHomeHint && _bubble == null && !inviting)
+                          CompanionPill(icon: AppIcons.tip, label: l10n.companionTouchHintHome),
+                        if (_voiceNotice case final notice?) CompanionPill(icon: AppIcons.tip, label: notice),
+                        if (_agentPill case final pill?)
+                          CompanionPill(
+                            icon: AppIcons.conversations,
+                            label: pill.label,
+                            tone: const Color(0xFF9FD8F2),
+                            onTap: () {
+                              _acted();
+                              _openAgent(pill.sessionId);
+                            },
+                          ),
+                        if (!_logOpen && !_light && chatId != null)
+                          CompanionAsk(key: ValueKey(chatId), sessionId: chatId),
+                        CompanionMyLine(text: _myLine),
+                        ValueListenableBuilder<String?>(
+                          valueListenable: _bubbleWords,
+                          builder: (_, words, _) => CompanionSpeech(
+                            text: words,
+                            textKey: _bubbleTextKey,
+                            activity: _activity,
+                            onFrame: _queueReplyPresentation,
+                            error: _bubbleIsError,
+                            thinking: _sending || (_running && words == null),
+                            onPullBack: _openLog,
+                          ),
+                        ),
+                        if (_bubble != null)
+                          for (final result in _lookupResults)
+                            CompanionPill(
+                              icon: AppIcons.search,
+                              label: l10n.companionLookupViewSources(result.placeName),
+                              onTap: () {
+                                if (_bubble == null || !_lookupResults.contains(result)) {
+                                  return;
+                                }
+                                _acted();
+                                unawaited(
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => CompanionTasksPage(memory: _memoryOwner!, taskId: result.taskId),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                        if (_bubble != null)
+                          for (final id in _notesResults)
+                            CompanionPill(
+                              icon: AppIcons.document,
+                              label: l10n.companionNotesView,
+                              onTap: () {
+                                if (_bubble == null || !_notesResults.contains(id)) {
+                                  return;
+                                }
+                                _acted();
+                                unawaited(
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => CompanionTasksPage(memory: _memoryOwner!, taskId: id),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                        if (_bubble != null)
+                          for (final id in _mapResults)
+                            CompanionPill(
+                              icon: AppIcons.plan,
+                              label: l10n.companionMapView,
+                              onTap: () {
+                                if (_bubble == null || !_mapResults.contains(id)) {
+                                  return;
+                                }
+                                _acted();
+                                unawaited(
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => CompanionTasksPage(memory: _memoryOwner!, taskId: id),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                        // Erasing original words waits for the person's own tap.
+                        CompanionInvite(
+                          ticket: rawErase == null ? null : 'raw-erase-${rawErase.id}',
+                          mark: const Icon(AppIcons.delete, size: 20, color: Color(0xFFFFB4A8)),
+                          text: rawErase == null ? '' : _rawEraseQuestion(l10n, rawErase),
+                          accept: l10n.companionRawEraseYes,
+                          decline: l10n.companionRawEraseNo,
+                          remaining: rawEraseLeft,
+                          total: const Duration(minutes: 5),
+                          onAccept: () => _answerRawErase(rawErase, erase: true),
+                          onDecline: () => _answerRawErase(rawErase, erase: false),
+                        ),
+                        CompanionInvite(
+                          ticket: _adaptOffer == null || inviting || rawErase != null
+                              ? null
+                              : 'adapt-${_adaptOffer!.moc}',
+                          mark: const Icon(AppIcons.configure, size: 20, color: Color(0xFFFFD27A)),
+                          text: l10n.companionAdaptOffer,
+                          accept: l10n.companionAdaptOfferYes,
+                          decline: l10n.companionAdaptOfferNo,
+                          onAccept: () => unawaited(_answerAdaptOffer(yes: true)),
+                          onDecline: () => unawaited(_answerAdaptOffer(yes: false)),
+                        ),
+                        CompanionInvite(
+                          ticket: inviting && rawErase == null ? invite.ticket.id : null,
+                          text: l10n.companionInviteRest,
+                          accept: l10n.companionInviteAccept,
+                          decline: l10n.companionInviteDecline,
+                          remaining: inviteLeft,
+                          total: const Duration(milliseconds: CompanionInitiativeRules.promptMs),
+                          onAccept: () => _answerInvite(yes: true),
+                          onDecline: () => _answerInvite(yes: false),
+                        ),
+                        const SizedBox(height: 10),
+                      ],
                     ),
-                  CompanionMyLine(text: _myLine),
-                  CompanionSpeech(
-                    text: _bubble,
-                    textKey: _bubbleTextKey,
-                    onFrame: _queueReplyPresentation,
-                    error: _bubbleIsError,
-                    thinking: _sending || (_running && _bubble == null),
-                    onPullBack: _openLog,
                   ),
-                  if (_bubble != null)
-                    for (final result in _lookupResults)
-                      CompanionPill(
-                        icon: AppIcons.search,
-                        label: l10n.companionLookupViewSources(result.placeName),
-                        onTap: () {
-                          if (_bubble == null || !_lookupResults.contains(result)) {
-                            return;
-                          }
-                          _acted();
-                          unawaited(
-                            Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => CompanionTasksPage(memory: _memoryOwner!, taskId: result.taskId),
-                              ),
+                  // Her host asking for a go-ahead or an answer stays in reach over the
+                  // open log: the turn waits on it.
+                  if (_logOpen && !_light && chatId != null) CompanionAsk(key: ValueKey(chatId), sessionId: chatId),
+                  // A line that did not get through says so over the open log too
+                  // (her own words stay in the log).
+                  if (_logOpen && _bubbleIsError)
+                    ValueListenableBuilder<String?>(
+                      valueListenable: _bubbleWords,
+                      builder: (_, words, _) => words == null
+                          ? const SizedBox.shrink()
+                          : CompanionPill(
+                              icon: AppIcons.warning,
+                              label: words,
+                              tone: const Color(0xFFFFB4A8),
+                              lines: 4,
                             ),
-                          );
-                        },
-                      ),
-                  if (_bubble != null)
-                    for (final id in _notesResults)
-                      CompanionPill(
-                        icon: AppIcons.document,
-                        label: l10n.companionNotesView,
-                        onTap: () {
-                          if (_bubble == null || !_notesResults.contains(id)) {
-                            return;
-                          }
-                          _acted();
-                          unawaited(
-                            Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => CompanionTasksPage(memory: _memoryOwner!, taskId: id),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                  if (_bubble != null)
-                    for (final id in _mapResults)
-                      CompanionPill(
-                        icon: AppIcons.plan,
-                        label: l10n.companionMapView,
-                        onTap: () {
-                          if (_bubble == null || !_mapResults.contains(id)) {
-                            return;
-                          }
-                          _acted();
-                          unawaited(
-                            Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => CompanionTasksPage(memory: _memoryOwner!, taskId: id),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                  CompanionInvite(
-                    ticket: _adaptOffer == null || inviting ? null : 'adapt-${_adaptOffer!.moc}',
-                    mark: const Icon(AppIcons.configure, size: 20, color: Color(0xFFFFD27A)),
-                    text: l10n.companionAdaptOffer,
-                    accept: l10n.companionAdaptOfferYes,
-                    decline: l10n.companionAdaptOfferNo,
-                    onAccept: () => unawaited(_answerAdaptOffer(yes: true)),
-                    onDecline: () => unawaited(_answerAdaptOffer(yes: false)),
-                  ),
-                  CompanionInvite(
-                    ticket: inviting ? invite.ticket.id : null,
-                    text: l10n.companionInviteRest,
-                    accept: l10n.companionInviteAccept,
-                    decline: l10n.companionInviteDecline,
-                    remaining: inviteLeft,
-                    total: const Duration(milliseconds: CompanionInitiativeRules.promptMs),
-                    onAccept: () => _answerInvite(yes: true),
-                    onDecline: () => _answerInvite(yes: false),
-                  ),
-                  const SizedBox(height: 10),
+                    ),
+                  // A short notice (an interrupted reply, a voice fallback) shows over the log too.
+                  if (_logOpen && _voiceNotice != null) CompanionPill(icon: AppIcons.tip, label: _voiceNotice!),
+                  if (_assistantPage != null)
+                    InputChip(
+                      label: Text(l10n.companionAssistantPageAttached),
+                      onDeleted: () => setState(() => _assistantPage = null),
+                    ),
                   ValueListenableBuilder<TextEditingValue>(
                     valueListenable: _input,
                     builder: (context, value, _) => CompanionComposer(
-                      onUserInput: () {
-                        _acted();
-                        _hush();
-                      },
+                      // Reaching for the keyboard is not talking over her: she finishes
+                      // her sentence; sending (or the microphone) is what stops her.
+                      // While she voices a memory follow-up, acting would withdraw it
+                      // and cut her off, so typing only marks that the person is here.
+                      onUserInput: () => _memoryFollowupTicket == null ? _acted() : _observeLateUse(interaction: true),
                       input: _input,
                       focus: _focus,
                       hint: l10n.companionInputHint(name),
@@ -3108,6 +4580,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
                       voiceAvailable: _voice.available,
                       onSend: _send,
                       onStop: _stop,
+                      onCall: _openCall,
                       onVoice: () {
                         // Reaching for the microphone is already doing something.
                         _acted();
@@ -3120,12 +4593,144 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
                 ],
               ),
             ),
-          Positioned.fill(child: CompanionLogTransition(child: _logOpen && showStage ? _log(name) : null)),
+          ),
+      ],
+    );
+    if (!widget.sections) {
+      return Scaffold(backgroundColor: roomSurfaces.backdropBottom, resizeToAvoidBottomInset: false, body: room);
+    }
+    final tabDuration = AppMotion.of(context, AppMotion.quick);
+    final navDuration = AppMotion.of(context, AppMotion.standard);
+    return Scaffold(
+      backgroundColor: roomSurfaces.backdropBottom,
+      resizeToAvoidBottomInset: false,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          for (final tab in _CompanionTab.values)
+            if (tab == _CompanionTab.room || _visited.contains(tab))
+              CompanionTabLayer(
+                key: ValueKey('companion-tab-${tab.name}'),
+                active: _tab == tab,
+                duration: tabDuration,
+                child: tab == _CompanionTab.room
+                    // Another page over her room covers it like a route: her
+                    // stage pauses there. Her stage's chrome keeps clear of the
+                    // bar itself; the first-run and failure screens get it as
+                    // bottom padding.
+                    ? (showStage
+                        ? room
+                        : MediaQuery(
+                            data: MediaQuery.of(context)
+                                .copyWith(padding: padding.copyWith(bottom: padding.bottom + navSpace)),
+                            child: room,
+                          ))
+                    // Its own page keeps clear of the bar along the bottom and
+                    // carries the room's softened scene/image backdrop behind it.
+                    : AppPageBackdrop(
+                        token: appearance,
+                        builder: (_, child) => CompanionRoomBackdrop(
+                          appearance: appearance,
+                          forSubpage: true,
+                          child: child,
+                        ),
+                        child: MediaQuery(
+                          data: MediaQuery.of(context).copyWith(
+                            padding: padding.copyWith(bottom: padding.bottom + CompanionSectionNav.height + 10),
+                          ),
+                          child: pages[tab] ?? _sectionPage(context, tab),
+                        ),
+                      ),
+              ),
+          Positioned(
+            left: companionEdge + 8,
+            right: companionEdge + 8,
+            bottom: padding.bottom + 10,
+            child: IgnorePointer(
+              ignoring: !navShown,
+              child: AnimatedSlide(
+                offset: navShown ? Offset.zero : const Offset(0, 0.35),
+                duration: navDuration,
+                curve: navShown ? AppMotion.enter : AppMotion.exit,
+                child: AnimatedOpacity(
+                  opacity: navShown ? 1 : 0,
+                  duration: tabDuration,
+                  child: CompanionSectionNav(
+                    selected: _tab.index,
+                    onSelect: (index) => _selectTab(_CompanionTab.values[index]),
+                    items: [
+                      (icon: AppIcons.home, activeIcon: null, label: l10n.companionTabRoom),
+                      (
+                        icon: AppIcons.bookmark,
+                        activeIcon: AppIcons.bookmarkActive,
+                        label: l10n.companionTabMemory,
+                      ),
+                      (icon: AppIcons.reminder, activeIcon: null, label: l10n.companionTabTasks),
+                      (
+                        icon: AppIcons.postLike,
+                        activeIcon: AppIcons.postLikeActive,
+                        label: l10n.companionTabHer,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
         ],
       ),
     );
   }
+
+  /// The pages of the section other than her room.
+  final _visited = <_CompanionTab>{};
+
+  Widget _sectionPage(BuildContext context, _CompanionTab tab) {
+    if (tab == _CompanionTab.her) {
+      final l10n = context.l10n;
+      final groups = _panel(l10n, (action, {stage = false}) {
+        if (stage) _selectTab(_CompanionTab.room);
+        action();
+      }, tiles: false);
+      return AppPage(
+        title: ref.read(companionNameProvider) ?? _character.name ?? l10n.companionTitle,
+        hero: _panelHeader(l10n),
+        slivers: [
+          SliverList.list(children: FadeInList.wrap(groups)),
+        ],
+      );
+    }
+    return FutureBuilder<CompanionMemoryOwner>(
+      future: _sectionMemory ??= _openMemory(),
+      builder: (context, snapshot) {
+        final l10n = context.l10n;
+        final title = tab == _CompanionTab.memory ? l10n.companionMemoryTitle : l10n.companionTasksTitle;
+        return switch (snapshot) {
+          AsyncSnapshot(hasData: true, :final data?) when tab == _CompanionTab.memory => CompanionMemoryPage(
+            memory: data,
+            characterId: _attachment.characterId,
+          ),
+          AsyncSnapshot(hasData: true, :final data?) => CompanionTasksPage(memory: data, allSessions: true),
+          AsyncSnapshot(hasError: true) => AppPage.list(
+            title: title,
+            children: [
+              EmptyView(
+                icon: tab == _CompanionTab.memory ? AppIcons.bookmark : AppIcons.reminder,
+                title: l10n.companionMemoryLoadFailed,
+                actionLabel: l10n.commonRetry,
+                onAction: () => setState(() => _sectionMemory = null),
+              ),
+            ],
+          ),
+          _ => AppPage.list(title: title, children: const []),
+        };
+      },
+    );
+  }
 }
+
+/// The pages of the 伙伴小屋 section, in the order of its bar.
+enum _CompanionTab { room, memory, tasks, her }
 
 /// The original Page's real pickers, captured for one submitted turn. An
 /// unrelated route or lifecycle exit retires it even if the room returns.
@@ -3160,8 +4765,10 @@ class _CompanionPageTaskUi implements CompanionAgentTaskUi {
       current() &&
       page.mounted &&
       !page._leaving &&
+      // Another page of the section over her room covers it like a route.
+      (!page.widget.sections || page._tab == _CompanionTab.room) &&
       epoch == page._notesForegroundEpoch &&
-      !page._logOpen &&
+      // Not the log: her input stays under it, and opening it retired older turns (the epoch).
       WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
       // The route, not the ticker: right after an owned picker pops, this
       // page's TickerMode still reads the covered value until the next build.
@@ -3366,14 +4973,65 @@ class _CompanionPageTaskUi implements CompanionAgentTaskUi {
   }
 }
 
-/// Her room's dark theme, one per palette and blur setting: a new one each build
-/// would tell every widget under it the theme changed whenever the page rebuilds
-/// (a streaming reply rebuilds it about thirty times a second).
-final _darkThemes = <(AppAccent, bool), ThemeData>{};
+/// Smooth fade + gentle vertical slide transition layer for companion tabs that
+/// keeps visited tab trees mounted, pauses tickers when inactive, and moves
+/// settled inactive tabs offstage so widget queries and paint costs match an
+/// [IndexedStack].
+@visibleForTesting
+class CompanionTabLayer extends StatefulWidget {
+  const CompanionTabLayer({super.key, required this.active, required this.duration, required this.child});
 
-ThemeData _darkTheme(AppAccent accent, bool blur) {
-  if (_darkThemes.length > 4) _darkThemes.clear();
-  return _darkThemes.putIfAbsent((accent, blur), () => buildDarkTheme(accent: accent, glassBlur: blur));
+  final bool active;
+  final Duration duration;
+  final Widget child;
+
+  @override
+  State<CompanionTabLayer> createState() => _CompanionTabLayerState();
+}
+
+class _CompanionTabLayerState extends State<CompanionTabLayer> {
+  late bool _offstage = !widget.active;
+
+  @override
+  void didUpdateWidget(CompanionTabLayer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active) {
+      _offstage = false;
+    } else if (widget.duration == Duration.zero) {
+      _offstage = true;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Positioned.fill(
+    child: Offstage(
+      offstage: _offstage,
+      child: ExcludeFocus(
+        excluding: !widget.active,
+        child: IgnorePointer(
+          ignoring: !widget.active,
+          child: AnimatedSlide(
+            offset: widget.active ? Offset.zero : const Offset(0, 0.015),
+            duration: widget.duration,
+            curve: widget.active ? AppMotion.enter : AppMotion.exit,
+            child: AnimatedOpacity(
+              opacity: widget.active ? 1 : 0,
+              duration: widget.duration,
+              curve: AppMotion.std,
+              onEnd: () {
+                if (!widget.active && mounted && !_offstage) {
+                  setState(() => _offstage = true);
+                }
+              },
+              // Keep the exit slide/fade ticking while muting the inactive tab's
+              // own child tickers (stage, timers, subpage animations) immediately.
+              child: TickerMode(enabled: widget.active, child: widget.child),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 /// A new name for one of her moves: the dialog owns its field.
@@ -3404,7 +5062,6 @@ class _LabelDialogState extends State<_LabelDialog> {
       content: TextField(
         controller: _field,
         autofocus: true,
-        maxLength: 16,
         decoration: InputDecoration(hintText: widget.hint),
         onSubmitted: (value) => Navigator.pop(context, value),
       ),
@@ -3473,7 +5130,6 @@ class _AdaptSheetState extends State<_AdaptSheet> {
                   controller: _note,
                   minLines: 1,
                   maxLines: 3,
-                  maxLength: 200,
                   decoration: InputDecoration(
                     labelText: l10n.companionAdaptNote,
                     hintText: l10n.companionAdaptNoteHint,
@@ -3489,12 +5145,12 @@ class _AdaptSheetState extends State<_AdaptSheet> {
                     chevron: false,
                     trailing: Switch(
                       value: _auto ?? true,
-                      onChanged: _auto == null
+                      onChanged: feelToggle(_auto == null
                           ? null
                           : (on) {
                               setState(() => _auto = on);
                               unawaited(companionAdaptSetAuto(on));
-                            },
+                            }),
                     ),
                   ),
                 ],
@@ -3515,4 +5171,138 @@ class _AdaptSheetState extends State<_AdaptSheet> {
       ),
     );
   }
+}
+
+/// Says its child's height after a layout that changed it.
+class _Measured extends SingleChildRenderObjectWidget {
+  const _Measured({required this.onHeight, required super.child});
+
+  final ValueChanged<double> onHeight;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderMeasured(onHeight);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderMeasured renderObject) => renderObject.onHeight = onHeight;
+}
+
+class _RenderMeasured extends RenderProxyBox {
+  _RenderMeasured(this.onHeight);
+
+  ValueChanged<double> onHeight;
+  double? _said;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final height = size.height;
+    if (height == _said) return;
+    _said = height;
+    WidgetsBinding.instance.addPostFrameCallback((_) => onHeight(height));
+  }
+}
+
+/// 看屏时的事也记住. A choice that could not be saved is said here, in the
+/// sheet (a page snackbar would sit under it), and only the latest change
+/// decides what it says. The choice itself already holds for this run.
+/// When a 先别吵 still running ends, from the native mirror.
+DateTime? _screenMutedUntil(Map<String, Object?> state) {
+  final until = (state['muted_until_ms'] as num? ?? 0).toInt();
+  return until > DateTime.now().millisecondsSinceEpoch ? DateTime.fromMillisecondsSinceEpoch(until) : null;
+}
+
+String _clockText(DateTime at) => '${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')}';
+
+/// The room's 陪你看屏幕 row: whether she's watching right now, and if not, why.
+class _ScreenRow extends StatefulWidget {
+  const _ScreenRow({required this.screen, required this.around, required this.onTap});
+
+  final CompanionScreenObserver screen;
+
+  /// 她一直在 is on and running; she watches only then.
+  final bool around;
+  final VoidCallback onTap;
+
+  @override
+  State<_ScreenRow> createState() => _ScreenRowState();
+}
+
+class _ScreenRowState extends State<_ScreenRow> {
+  @override
+  void initState() {
+    super.initState();
+    unawaited(widget.screen.refresh());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return ValueListenableBuilder<Map<String, Object?>>(
+      valueListenable: widget.screen.state,
+      builder: (context, state, _) {
+        final mutedUntil = _screenMutedUntil(state);
+        final String status;
+        if (state['enabled'] != true) {
+          status = l10n.companionScreenStatusOff;
+        } else if (!widget.around) {
+          status = l10n.companionScreenStatusAway;
+        } else if (mutedUntil != null) {
+          status = l10n.companionScreenMuted(_clockText(mutedUntil));
+        } else if (state['accessibility'] != true && state['projection_active'] != true) {
+          status = l10n.companionScreenStatusBlind;
+        } else {
+          status = l10n.companionScreenStatusWatching(switch (state['frequency']) {
+            'quiet' => l10n.companionScreenQuiet,
+            'chatty' => l10n.companionScreenChatty,
+            'live' => l10n.companionScreenLive,
+            _ => l10n.companionScreenNormal,
+          });
+        }
+        return SettingsTile(
+          icon: AppIcons.preview,
+          tint: 3,
+          title: l10n.companionScreen,
+          subtitle: status,
+          onTap: widget.onTap,
+        );
+      },
+    );
+  }
+}
+
+class _ScreenMemorySwitch extends StatefulWidget {
+  const _ScreenMemorySwitch(this.owner);
+
+  final CompanionMemoryOwner owner;
+
+  @override
+  State<_ScreenMemorySwitch> createState() => _ScreenMemorySwitchState();
+}
+
+class _ScreenMemorySwitchState extends State<_ScreenMemorySwitch> {
+  bool _notSaved = false;
+  int _attempt = 0;
+
+  Future<void> _change(bool on) async {
+    final attempt = ++_attempt;
+    var saved = true;
+    try {
+      await widget.owner.setScreenMemoryEnabled(on);
+    } on Object {
+      saved = false;
+    }
+    if (mounted && attempt == _attempt) setState(() => _notSaved = !saved);
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.owner,
+    builder: (context, _) => SettingsSwitchTile(
+      tinted: false,
+      title: context.l10n.companionScreenMemory,
+      subtitle: _notSaved ? context.l10n.companionScreenMemoryNotSaved : context.l10n.companionScreenMemoryHint,
+      value: widget.owner.screenMemoryEnabled,
+      onChanged: (on) => unawaited(_change(on)),
+    ),
+  );
 }

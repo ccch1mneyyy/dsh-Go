@@ -129,7 +129,14 @@ class _BotChatPageState extends ConsumerState<BotChatPage> {
     final l10n = context.l10n;
     final status = ref.watch(dsBotProvider);
     final chatProvider = botChatProvider(widget.botId);
-    final chat = ref.watch(chatProvider);
+    // The transcript owns the live row. Its words only rebuild that row.
+    ref.watch(
+      chatProvider.select(
+        (s) =>
+            (s.items, s.pending, s.loading, s.loadingEarlier, s.hasEarlier, s.error, s.staleTitle, s.streaming != null),
+      ),
+    );
+    final chat = ref.read(chatProvider);
     if (chat.staleTitle case final title?) {
       return BotReconnectTranscript(
         title: title,
@@ -217,10 +224,14 @@ class _BotChatPageState extends ConsumerState<BotChatPage> {
                     images: pending.images,
                     pending: true,
                   ),
-                  BotStreamingRow(:final text) =>
-                    text.isEmpty
-                        ? const Align(alignment: Alignment.centerLeft, child: _Thinking())
-                        : BotReplyText(text: text, streaming: true, sessionId: bot.sessionId),
+                  BotStreamingRow() => Consumer(
+                    builder: (context, ref, _) {
+                      final text = ref.watch(chatProvider.select((s) => s.streaming));
+                      return text == null || text.isEmpty
+                          ? const Align(alignment: Alignment.centerLeft, child: _Thinking())
+                          : BotReplyText(text: text, streaming: true, sessionId: bot.sessionId);
+                    },
+                  ),
                   BotTypingRow() => const SizedBox.shrink(),
                   BotItemRow(:final item) => switch (item.kind) {
                     DsBotItemKind.user => BotUserMessage(

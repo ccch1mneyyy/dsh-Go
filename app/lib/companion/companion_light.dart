@@ -18,7 +18,13 @@ const companionLightEndpoint = 'https://api.deepseek.com/anthropic/v1/messages';
 
 /// The fast model of the official route (text and images); thinking off, so a
 /// line comes back as quickly as she would say it.
-const companionLightModel = 'deepseek-flash';
+/// The DeepSeek models she can talk with in light mode, cheapest first.
+const companionLightModels = ['deepseek-flash', 'deepseek-v4-pro'];
+
+/// Her light-mode model for every phone request (chat, screen, memory,
+/// notices, lookup): the person's choice in 伙伴小屋, set by
+/// `companionAgentProvider` from the app's settings.
+String companionLightModel = companionLightModels.first;
 
 /// One verbatim transcript line. Request-only context is assembled separately.
 class CompanionLine {
@@ -73,6 +79,26 @@ List<CompanionLine> companionLightContext(Iterable<CompanionLine> lines, {int wi
 
 enum CompanionLightFailure { noKey, badKey, busy, network, server }
 
+enum CompanionHostFailure { disconnected, modelUnavailable, unavailable, busy, requestFailed, deviceConflict, retryClosed, selectionChanged, interrupted }
+
+// Host failures keep their route identity through the Agent's existing error
+// channel. In particular they never ask for a phone-only DeepSeek key.
+CompanionHostFailure companionHostFailure(String? code, {int? httpStatus}) => switch (code) {
+  _ when httpStatus == 429 => CompanionHostFailure.busy,
+  'RATE_LIMIT' || 'companion/auxiliary-busy' => CompanionHostFailure.busy,
+  'companion/auxiliary-model-unavailable' || 'UNKNOWN_MODEL' || 'MISSING_MODEL' =>
+    CompanionHostFailure.modelUnavailable,
+  'companion/auxiliary-selection-changed' => CompanionHostFailure.selectionChanged,
+  'transport-error' || 'cancelled' => CompanionHostFailure.disconnected,
+  'route-unavailable' ||
+  'companion/auxiliary-unavailable' ||
+  'companion/auxiliary-session-unavailable' ||
+  'companion/auxiliary-forbidden' ||
+  'COMPANION_AUXILIARY_UNAVAILABLE' ||
+  'CLIENT_UPGRADE_REQUIRED' => CompanionHostFailure.unavailable,
+  _ => CompanionHostFailure.requestFailed,
+};
+
 class CompanionLightError implements Exception {
   const CompanionLightError(this.failure, [this.detail]);
 
@@ -81,6 +107,18 @@ class CompanionLightError implements Exception {
 
   @override
   String toString() => 'CompanionLightError(${failure.name}${detail == null ? '' : ': $detail'})';
+}
+
+/// Fits the existing Agent error channel without widening Light's enum or
+/// losing the Host reason when the Agent retains a failed turn.
+class CompanionHostError extends CompanionLightError {
+  const CompanionHostError(this.hostFailure, [String? detail])
+    : super(
+        hostFailure == CompanionHostFailure.busy ? CompanionLightFailure.busy : CompanionLightFailure.server,
+        detail,
+      );
+
+  final CompanionHostFailure hostFailure;
 }
 
 /// One sent request's usage receipt. The raw objects retain the provider's
@@ -105,6 +143,31 @@ class CompanionUsage {
     required this.complete,
     required this.httpStatus,
   });
+
+  /// A view for the existing token UI. The caller records the original Host
+  /// map first, including runtime-normalized fields absent from this view.
+  factory CompanionUsage.fromReceipt(Map<String, Object?> receipt) {
+    int? count(String key) => receipt[key] is int && (receipt[key]! as int) >= 0 ? receipt[key] as int : null;
+    Map<String, Object?>? map(String key) =>
+        receipt[key] is Map<String, Object?> ? receipt[key] as Map<String, Object?> : null;
+    return CompanionUsage(
+      provider: receipt['provider']! as String,
+      model: receipt['model']! as String,
+      startUsage: map('start_usage'),
+      finalUsage: map('final_usage'),
+      startEvent: receipt['start_event'] as String?,
+      finalEvent: receipt['final_event'] as String?,
+      semantics: receipt['usage_semantics'] as String? ?? 'unknown',
+      inputUncached: count('input_uncached'),
+      inputCacheRead: count('input_cache_read'),
+      inputCacheWrite: count('input_cache_write'),
+      outputTokens: count('output_tokens'),
+      stopReason: receipt['stop_reason'] as String?,
+      terminal: receipt['terminal'] as String? ?? 'incomplete',
+      complete: receipt['complete'] == true,
+      httpStatus: count('http_status'),
+    );
+  }
 
   final String provider;
   final String model;
@@ -196,6 +259,7 @@ class CompanionAgentToolResult {
     this.isError = false,
     this.notice,
     this.externalWebContent = false,
+    this.externalNoticeContent = false,
   });
 
   /// Includes a truthful failure explanation: DeepSeek ignores is_error.
@@ -206,17 +270,34 @@ class CompanionAgentToolResult {
   /// This is application provenance, never a field trusted from model input.
   final bool externalWebContent;
 
+  /// The memory owner returned actual externally sourced notification material.
+  /// Never inferred from user wording or from any model-supplied argument.
+  final bool externalNoticeContent;
+
   /// A committed deletion's short natural acknowledgement, even if the next
   /// model request fails. This is spoken text, not a tool log.
   final String? notice;
 }
 
 class CompanionAgentMessage {
-  CompanionAgentMessage({required List<Map<String, Object?>> content, required this.stopReason})
-    : content = List.unmodifiable(content.map(Map<String, Object?>.unmodifiable));
+  CompanionAgentMessage({required List<Map<String, Object?>> content, required this.stopReason, Map<String, Object?>? source})
+    : content = List.unmodifiable(content.map(Map<String, Object?>.unmodifiable)),
+      source = source == null ? null : Map<String, Object?>.unmodifiable(source);
 
   final List<Map<String, Object?>> content;
   final String? stopReason;
+
+  /// Request-local Host provenance/replay, never persisted as phone memory.
+  /// Rebuilding a retired message deliberately does not inherit this field.
+  final Map<String, Object?>? source;
+
+  String get text => [for (final block in content) if (block['type'] == 'text') block['text']! as String].join();
+
+  Map<String, Object?> toRequest() => {
+    'role': 'assistant',
+    'content': content,
+    if (source != null) 'source': source,
+  };
 
   List<CompanionAgentToolCall> get calls => [
     for (final block in content)
@@ -364,10 +445,22 @@ Stream<String> _streamCompanionMessage({
         .transform(const LineSplitter())
         // A reply that stops arriving is a failed one, not a slow one.
         .timeout(const Duration(seconds: 45));
+    final dataLines = <String>[];
     await for (final line in events) {
-      if (!line.startsWith('data:')) continue;
-      final data = line.substring(5).trim();
-      if (data.isEmpty || data == '[DONE]') continue;
+      if (line.isNotEmpty) {
+        if (line == 'data') {
+          dataLines.add('');
+        } else if (line.startsWith('data:')) {
+          dataLines.add(line.substring(line.startsWith('data: ') ? 6 : 5));
+        }
+        continue;
+      }
+      // An SSE event ends at a blank line. EOF alone cannot confirm a
+      // trailing message_stop, and a JSON value may span several data fields.
+      if (dataLines.isEmpty) continue;
+      final data = dataLines.join('\n');
+      dataLines.clear();
+      if (data.trim() == '[DONE]') continue;
       final Object? event;
       try {
         event = jsonDecode(data);
@@ -391,8 +484,7 @@ Stream<String> _streamCompanionMessage({
       switch (event['type']) {
         case 'content_block_start':
           final block = event['content_block'];
-          if (collector != null &&
-              block is Map &&
+          if (block is Map &&
               block['type'] == 'text' &&
               block['text'] is String &&
               (block['text'] as String).isNotEmpty) {
@@ -501,7 +593,7 @@ class _CompanionAgentMessageBuilder {
         if (block is! Map || _blocks.containsKey(index)) throw const FormatException('Invalid content block start');
         switch (block['type']) {
           case 'text':
-            _blocks[index] = {'type': 'text', 'text': block['text'] as String? ?? ''};
+            _blocks[index] = {'type': 'text', 'text': StringBuffer(block['text'] as String? ?? '')};
           case 'tool_use':
             if (block['id'] is! String ||
                 (block['id'] as String).isEmpty ||
@@ -527,9 +619,9 @@ class _CompanionAgentMessageBuilder {
         if (delta['type'] == 'text_delta' && delta['text'] is String) {
           // Preserve the existing text-delta contract; tool blocks below still
           // require their actual start and stop before an argument is usable.
-          final block = _blocks.putIfAbsent(index, () => {'type': 'text', 'text': ''});
+          final block = _blocks.putIfAbsent(index, () => {'type': 'text', 'text': StringBuffer()});
           if (block['type'] != 'text') throw const FormatException('Text in a tool block');
-          block['text'] = '${block['text']}${delta['text']}';
+          (block['text']! as StringBuffer).write(delta['text']);
         } else if (delta['type'] == 'input_json_delta') {
           if (!_openTools.contains(index) || delta['partial_json'] is! String) {
             throw const FormatException('Arguments outside a tool block');
@@ -552,6 +644,7 @@ class _CompanionAgentMessageBuilder {
     final indices = _blocks.keys.toList()..sort();
     final ids = <String>{};
     for (final block in _blocks.values) {
+      if (block['type'] == 'text') block['text'] = block['text'].toString();
       if (block['type'] == 'tool_use' && !ids.add(block['id'] as String)) {
         throw const FormatException('Duplicate tool call ID');
       }

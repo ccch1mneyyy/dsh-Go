@@ -1,5 +1,7 @@
+import 'windows_markdown_paths.dart';
+
 /// Reuses preparation before a shared neutral boundary in an appended reply.
-/// The callback is the unchanged bare-view, maths and table preparation chain.
+/// Its callback prepares bare views, Markdown destinations, maths and tables.
 /// Its options must stay fixed for this instance; tail repair runs afterwards
 /// on the complete result, since it can trim whitespace before the tail.
 class StreamingMarkdownPreparation {
@@ -17,6 +19,9 @@ class StreamingMarkdownPreparation {
   bool _prefixSame = true;
 
   String prepare(String raw) {
+    // Definitions and opaque blocks can cross cached boundaries. Confirm all
+    // Windows destinations together in the original document context.
+    if (mayContainWindowsMarkdownTarget(raw)) return _prepare(raw);
     if (!raw.startsWith(_raw)) {
       _raw = _prepared = '';
       _rawCut = _outputCut = _lineStart = 0;
@@ -65,7 +70,7 @@ class StreamingMarkdownPreparation {
         // Every parser's closer contains this run. Other placements, such
         // as quoted or Unicode-padded closers, can close only some parsers.
         if (line.contains(fence)) {
-          if (line.codeUnits.every((c) => c == fence.codeUnitAt(0))) {
+          if (_ordinaryFence.matchAsPrefix(line)?.end == line.length) {
             _fence = null;
           } else {
             _pinned = true;
@@ -81,7 +86,8 @@ class StreamingMarkdownPreparation {
         if (marker != null) {
           // Without the preceding blank, an inline span can consume the
           // next line's opening fence before the maths scanner sees it.
-          if (_afterBlank && line.startsWith(marker) && line.indexOf('`', marker.length) < 0) {
+          final ordinary = _ordinaryFence.matchAsPrefix(line);
+          if (_afterBlank && ordinary != null && line.indexOf('`', ordinary.end) < 0) {
             _fence = marker;
           } else {
             _pinned = true;
@@ -97,6 +103,9 @@ class StreamingMarkdownPreparation {
       if (_pinned) return;
     }
   }
+
+  // The bare-view, maths and table parsers all accept up to three leading spaces.
+  static final _ordinaryFence = RegExp(r'^ {0,3}(`{3,}|~{3,})');
 
   // A superset of all three parsers' openers; Dart trim also accepts NEL.
   static final _possibleFence = RegExp(r'^[\s\u0085>]*(`{3,}|~{3,})');
