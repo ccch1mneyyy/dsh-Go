@@ -8724,7 +8724,7 @@ void main() {
     }, _Loopback()),
   );
 
-  Future<void> screenVisit({_PictureUnlock? pictureUnlock}) => HttpOverrides.runWithHttpOverrides(() async {
+  Future<void> screenVisit({_PictureUnlock? pictureUnlock, bool lockBeforeDispatch = false}) => HttpOverrides.runWithHttpOverrides(() async {
       const selection = ModelSelection(provider: 'screen-provider', model: 'screen-model');
       const catalog = ModelCatalog(
         defaultSelection: selection,
@@ -8961,31 +8961,44 @@ void main() {
             if (locked) writer.execute('ROLLBACK');
             locked = false;
           }
-          visit.agent.onScreenCost = (id, atMs, estimatedCny) {
-            if (pictureId != null) return;
-            if (store.localRequestCost(id)?['sent_at_ms'] == null) {
-              if (pictureUnlock == _PictureUnlock.afterClose) {
-                // The phone has already observed dispatch when its write transaction starts.
-                visit.database.trace = SqliteTraceCallback((event) {
-                  if (event is SqliteTraceStatement && event.sql?.trim().startsWith('BEGIN') == true) {
-                    wall = _now + const Duration(hours: 1).inMilliseconds;
-                  }
-                  return 0;
-                }, row: false, profile: false);
-              }
-              return;
-            }
+          void lockReceipt(String id) {
             pictureId = id;
             writer.execute('BEGIN IMMEDIATE');
             locked = true;
             visit.database.trace = SqliteTraceCallback((event) {
               if (locked && event is SqliteTraceStatement && event.sql?.trim().startsWith('BEGIN') == true) {
                 attempts++;
+                if (lockBeforeDispatch) wall = _now + Duration.millisecondsPerHour;
                 if (pictureUnlock == _PictureUnlock.onRetry) scheduleMicrotask(unlock);
               }
               return 0;
             }, row: false, profile: false);
-          };
+          }
+          if (lockBeforeDispatch) {
+            beforeVisionResponse = () async {
+              final reserved = store.requests().single;
+              expect(reserved['uncertain_at_ms'], isNotNull);
+              expect(reserved['sent_at_ms'], isNull);
+              lockReceipt(reserved['id'] as String);
+            };
+          } else {
+            visit.agent.onScreenCost = (id, atMs, estimatedCny) {
+              if (pictureId != null) return;
+              if (store.localRequestCost(id)?['sent_at_ms'] == null) {
+                if (pictureUnlock == _PictureUnlock.afterClose) {
+                  // The phone has already observed dispatch when its write transaction starts.
+                  visit.database.trace = SqliteTraceCallback((event) {
+                    if (event is SqliteTraceStatement && event.sql?.trim().startsWith('BEGIN') == true) {
+                      wall = _now + const Duration(hours: 1).inMilliseconds;
+                    }
+                    return 0;
+                  }, row: false, profile: false);
+                }
+                return;
+              }
+              lockReceipt(id);
+            };
+          }
           Future<CompanionScreenClassification?> read(bool current) => visit.agent.classifyScreen(
             context: context, image: image, vision: route, isCurrentObservation: () async => current,
           );
@@ -9035,6 +9048,7 @@ void main() {
             final row = store.requests().single;
             expect([row['id'], row['provider'], row['state'], row['terminal'], row['input_uncached'], row['output_tokens']],
                 [pictureId, selection.provider, 'finished', 'complete', 7, 5]);
+            if (lockBeforeDispatch) expect(row['sent_at_ms'], _now);
             final raw = row['raw_usage']! as Map;
             expect(raw['start_usage'], {'input_tokens': 7});
             expect(raw['final_usage'], {'input_tokens': 7, 'output_tokens': 5});
@@ -9697,6 +9711,11 @@ void main() {
   for (final timing in _PictureUnlock.values) {
     test('a completed image classification survives a local receipt lock (${timing.name})',
         () => screenVisit(pictureUnlock: timing));
+  }
+  for (final hold in [false, true]) {
+    test('a locked picture dispatch keeps reading the confirmed response (through return: $hold)',
+        () => screenVisit(
+            pictureUnlock: hold ? _PictureUnlock.afterReturn : _PictureUnlock.onRetry, lockBeforeDispatch: true));
   }
 
   for (final forget in [true, false]) {
