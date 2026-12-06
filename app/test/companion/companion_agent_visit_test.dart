@@ -435,7 +435,9 @@ class _FirstScreenVisit {
             });
           }
         }
-        request.response.write(jsonEncode({'ok': true, 'status': ?status}));
+        request.response.write(jsonEncode(request.response.statusCode == 400
+            ? {'error': {'code': 'companion/invalid-request'}}
+            : {'ok': true, 'status': ?status}));
       } else {
         request.response
           ..statusCode = 404
@@ -9896,6 +9898,29 @@ void main() {
       }
     }, _Loopback()),
   );
+
+  for (final status in [400, 503]) {
+    test('a rejected earlier screen line leaves later phone history deliverable (HTTP $status)',
+        () => HttpOverrides.runWithHttpOverrides(() async {
+      var posts = 0;
+      final fixture = await _FirstScreenVisit.open(receipt: () async => ++posts == 1 ? status : 200,
+          commitScreenLines: true);
+      final store = fixture.visit.memory.store;
+      const earlier = 'screen::earlier-line';
+      store.submitMessage(id: earlier, sessionId: store.lightSessionId, role: 'assistant',
+        text: '早先的屏幕台词。', saidAtUtc: _now - 2000, offsetMinutes: 480,
+        characterId: fixture.visit.attachment.characterId);
+      final next = fixture.screen(2, _now - 1000);
+      await fixture.visit.attachment.submit('刚才第二句说了什么？');
+      expect(fixture.writes.map((row) => row['id']), [earlier, if (status == 400) next['id']]);
+      expect(fixture.peer.prompts.map((p) => p.text), ['刚才第二句说了什么？']);
+      expect(store.messages().map((row) => row['id']), containsAllInOrder([earlier, next['id']]));
+      final records = fixture.peer.records['first-screen-session']!;
+      final committed = records.where((row) => row['type'] == 'assistant/message')
+          .map((row) => ((row['data']! as Map)['message']! as Map)['id']);
+      expect(committed.contains(next['id']), status == 400);
+    }, _Loopback()));
+  }
 
   test(
     'a prebinding failure is silent and its previous segment is not replayed on a later binding',
