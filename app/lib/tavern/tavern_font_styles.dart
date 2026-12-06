@@ -59,7 +59,7 @@ function dshFontLink(el){
 }
 function dshLoadFontStyles(doc,offline){
   doc.querySelectorAll('template[data-dsh-font]').forEach(function(hold){
-    var original=hold.content.firstElementChild;
+    var original=hold.content.firstChild;
     if(!dshFontLink(original))return;
     if(offline){hold.remove();return;}
     var link=original.cloneNode(false);

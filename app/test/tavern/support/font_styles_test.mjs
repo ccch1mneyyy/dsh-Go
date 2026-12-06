@@ -17,7 +17,7 @@ function card() {
       cloneNode() { return element(tag, { ...attrs }); },
       replaceWith(next) { links.splice(links.indexOf(this), 1, next); },
       remove() { links.splice(links.indexOf(this), 1); },
-      content: { appendChild(el) { this.firstElementChild = el; } },
+      content: { appendChild(el) { this.firstChild = el; } },
     };
   }
   const regular = element('link', { rel: 'stylesheet', href: 'https://cards.example/layout.css' });
