@@ -92,6 +92,26 @@ void main() {
     });
   }
 
+  for (final warm in [false, true]) {
+    test('dispose during ${warm ? 'warm' : 'cold'} edits leaves an owned result', () async {
+      final owner = ProviderContainer();
+      final marks = owner.read(tavernBookmarksProvider('a').notifier);
+      await store.read.future;
+      if (warm) {
+        store.release.complete();
+        await marks.remove('absent');
+      }
+      final added = marks.toggle(_message('new'));
+      final remove = marks.remove('one');
+      owner.dispose();
+      if (!warm) store.release.complete();
+
+      expect(await added, warm);
+      await remove;
+      expect(await store.persisted('a'), warm ? ['new', 'two', 'three'] : ['one', 'two', 'three']);
+    });
+  }
+
   test('overlapping cold operations preserve each chat and toggle in invocation order', () async {
     final a = container.read(tavernBookmarksProvider('a').notifier);
     final b = container.read(tavernBookmarksProvider('b').notifier);

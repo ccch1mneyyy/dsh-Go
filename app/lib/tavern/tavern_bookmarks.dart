@@ -66,30 +66,39 @@ class TavernBookmarks extends Notifier<List<TavernBookmark>> {
   TavernBookmarks(this.chatId);
 
   final String chatId;
-  late Future<void> _loaded;
+  Future<void>? _loading;
 
   String get _key => 'tavern.bookmarks.$chatId';
 
   @override
   List<TavernBookmark> build() {
-    _loaded = _load();
+    _loading = _load(ref);
     return const [];
   }
 
-  Future<void> _load() async {
+  Future<void> _load(Ref owner) async {
     try {
       final stored = (await SharedPreferences.getInstance()).getString(_key);
-      if (stored == null || !ref.mounted) return;
+      if (stored == null || !owner.mounted) return;
       final list = jsonDecode(stored);
       state = [for (final item in list is List ? list : const []) ?TavernBookmark.fromJson(item)];
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      if (owner.mounted) _loading = null;
+    }
   }
 
   bool has(String nodeId) => state.any((b) => b.nodeId == nodeId);
 
   /// Marks [m], or takes its mark off; true when it is now marked.
+  /// A cold edit whose provider was disposed before loading is dropped.
   Future<bool> toggle(TavernMessage m) async {
-    await _loaded;
+    final loading = _loading;
+    if (loading != null) {
+      final owner = ref;
+      await loading;
+      if (!owner.mounted) return false;
+    }
     final marked = !has(m.nodeId);
     await _set([
       if (marked) TavernBookmark.of(m),
@@ -100,7 +109,12 @@ class TavernBookmarks extends Notifier<List<TavernBookmark>> {
   }
 
   Future<void> remove(String nodeId) async {
-    await _loaded;
+    final loading = _loading;
+    if (loading != null) {
+      final owner = ref;
+      await loading;
+      if (!owner.mounted) return;
+    }
     await _set([
       for (final b in state)
         if (b.nodeId != nodeId) b,
