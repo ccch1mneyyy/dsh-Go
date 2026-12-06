@@ -573,7 +573,7 @@ ${lowPower ? tavernCalmJs : ''}
     // or not.
     adoptResources(x.resourceRefs);
     if(x.baseRevision!==pathRev||(x.removedRefs||[]).length){reload();return;}
-    var up=x.upsertMessages||[],index=x.indexChanges||{},end=msgs.length;
+    var up=x.upsertMessages||[],index=x.indexChanges||{},start=msgs.length,end=start;
     // The engine emits upserts in floor order and indexes each appended floor.
     // Existing floors may also change in this delivery (e.g. a swipe list).
     for(var u=0;u<up.length;u++){
@@ -595,6 +595,7 @@ ${lowPower ? tavernCalmJs : ''}
     });
     (x.variables||[]).forEach(setVar);
     pathRev=x.newRevision;
+    if(end>start)renumber(start);
   }
   dsh.scripts={
     ready:function(){
@@ -735,10 +736,17 @@ ${lowPower ? tavernCalmJs : ''}
   // ST numbers .mes[mesid] by floor, and cards find a floor so: once this
   // page has the path, its messages carry their true floors (a long chat is
   // drawn from partway along).
-  function renumber(){
-    for(var c=chat.firstElementChild;c;c=c.nextElementSibling){
-      if(!c.dataset.node)continue;
-      var f=floorOf(c.dataset.node);if(f>=0)c.setAttribute('mesid',String(f));
+  function renumber(start){
+    var visible=new Map();
+    for(var c=chat.firstElementChild;c;c=c.nextElementSibling)if(c.dataset.node)visible.set(c.dataset.node,c);
+    function number(ref,id){
+      var node=ref&&ref.nodeId,el=visible.get(node);
+      if(el){el.setAttribute('mesid',String(id));visible.delete(node);}
+    }
+    for(var i=start||0;i<msgs.length&&visible.size;i++){
+      var m=msgs[i],id=m.messageId===undefined?i:m.messageId;
+      number(m.ref,id);
+      (m.swipes||[]).forEach(function(s){number(s.ref,id);});
     }
   }
   // Displayed messages (酒馆助手's 渲染楼层 page).

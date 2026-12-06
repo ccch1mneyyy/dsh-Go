@@ -41,7 +41,7 @@ function page() {
   };
   const deliver = (seq, delta) => w.dsh.scripts.deliver({ kind: 'cache', seq, delta: structuredClone(delta) });
   const value = (message_id) => w.getVariables({ type: 'message', message_id }).stat_data?.value;
-  return { w, calls, messages, answer, snapshot, deliver, value };
+  return { w, calls, messages, answer, snapshot, deliver, value, chat };
 }
 
 test('five appends update numbered and latest getters without another snapshot', async () => {
@@ -54,12 +54,13 @@ test('five appends update numbered and latest getters without another snapshot',
     assert.equal(value(id), undefined);
     const row = message(id, 'node-' + id);
     messages.push(row);
+    const before = calls.length;
     deliver(id, {
       baseRevision: 'r' + (id - 1), newRevision: 'r' + id,
       upsertMessages: [row], indexChanges: { [id]: row.ref }, variables: [variable(row)],
     });
     // On the old implementation, finish each extra reload so its count can be measured.
-    if (calls.length > id) {
+    if (calls.length > before) {
       snapshot(id, 'r' + id);
       await w.dsh.scripts.ready();
     }
@@ -132,4 +133,23 @@ test('an append held behind a path change is replayed against the replacement sn
   assert.equal(value(0), 'branch');
   assert.equal(value('latest'), 'tail');
   assert.equal(calls.filter((c) => c.method === 'snapshot').length, 2);
+});
+
+test('a floor drawn with its window index before delivery receives its absolute number', async () => {
+  const { w, chat, snapshot, deliver } = page();
+  const ready = w.dsh.scripts.ready();
+  const history = Array.from({ length: 100 }, (_, i) => message(i, 'node-' + i));
+  snapshot(0, 'r0', history);
+  await ready;
+  // The chat draws only the end of this path: a floor new to its cache still
+  // has the local index from render until an engine row supplies its number.
+  let mesid = '19';
+  chat.firstElementChild = {
+    dataset: { node: 'new-swipe' },
+    setAttribute(name, value) { if (name === 'mesid') mesid = value; },
+  };
+  const row = { ...message(100, 'new'), swipes: [{ ref: ref('new-swipe') }] };
+  deliver(1, { baseRevision: 'r0', newRevision: 'r1', upsertMessages: [row],
+    indexChanges: { 100: row.ref }, variables: [variable(row)] });
+  assert.equal(mesid, '100');
 });
