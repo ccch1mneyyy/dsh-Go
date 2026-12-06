@@ -8419,6 +8419,157 @@ void main() {
     },
   );
 
+  for (final bindHost in [false, true]) {
+    test('late final measurements survive another segment or a subsequent host import (host: $bindHost)', () {
+      final start = DateTime.utc(2026, 12, 18, 7, 59, 10).millisecondsSinceEpoch;
+      const offset = -480;
+      MemoryRow run(bool delayed) {
+        final path = '${directory.path}/${delayed ? 'late' : 'direct'}.sqlite';
+        final db = sqlite3.open(path);
+        final owner = CompanionMemoryStore(db, nowMilliseconds: () => start);
+        final role = owner.ensureCompanionCharacter(sourceKey: 'local:companion')['id'] as String;
+        final peerDb = sqlite3.open(path);
+        final peer = CompanionMemoryStore(peerDb, nowMilliseconds: () => start);
+        peerDb.execute('PRAGMA busy_timeout=0');
+        void checkpoint(CompanionMemoryStore target, String segment, int anchor, int elapsed) {
+          target.recordCompanionPresence(characterId: role, segmentId: segment, startedAtMs: anchor,
+            elapsedMs: elapsed, offsetMinutes: offset, finalCheckpoint: true);
+        }
+        final through = start + Duration.millisecondsPerDay + 61000;
+        try {
+          expect(owner.importCompanionAffinity(characterId: role, sourceKind: 'phone', sourceId: 'phone',
+            closeness: .0287, observedAtMs: start, offsetMinutes: offset), isTrue);
+          checkpoint(owner, 'midnight', start, delayed ? 35000 : 155000);
+          final other = start + 4 * Duration.millisecondsPerHour;
+          if (!delayed && !bindHost) {
+            checkpoint(owner, 'evening', other, 71000);
+          }
+          final errors = <int>[];
+          var offered = false;
+          if (delayed) {
+            db.trace = SqliteTraceCallback((event) {
+              if (offered || event is! SqliteTraceStatement || event.sql?.trim() != 'COMMIT') return 0;
+              offered = true;
+              final finals = [
+                if (!bindHost) ('midnight', start, 95000),
+                if (!bindHost) ('evening', other, 71000),
+                ('midnight', start, 155000),
+              ];
+              for (final (segment, anchor, elapsed) in finals) {
+                try {
+                  checkpoint(peer, segment, anchor, elapsed);
+                } on SqliteException catch (error) {
+                  errors.add(error.resultCode);
+                }
+              }
+              return 0;
+            }, row: false, profile: false);
+          }
+          owner.settleCompanionAffinity(nowMs: through, offsetMinutes: offset);
+          db.trace = null;
+          if (delayed) {
+            expect(errors, List.filled(bindHost ? 1 : 3, SqlError.SQLITE_BUSY));
+          }
+          if (bindHost) {
+            expect(owner.importCompanionAffinity(characterId: role, sourceKind: 'host', sourceId: 'host',
+              closeness: .048, observedAtMs: through, offsetMinutes: offset), isTrue);
+          }
+        } finally {
+          peer.close();
+          owner.close();
+        }
+        final coldDb = sqlite3.open(path);
+        final cold = CompanionMemoryStore(coldDb, nowMilliseconds: () => start);
+        try {
+          cold.settleCompanionAffinity(nowMs: through, offsetMinutes: offset);
+          final score = cold.companionAffinity(characterId: role)!;
+          return {
+            for (final name in ['score_milli', 'peak_milli', 'tier', 'floor_milli', 'settled_through_day']) name: score[name],
+            'days': [for (final row in coldDb.select(
+              'SELECT companionship_ms FROM memory_affinity_days WHERE character_id=? ORDER BY local_day', [role]))
+              row['companionship_ms']],
+          };
+        } finally {
+          cold.close();
+        }
+      }
+      expect(run(true), run(false));
+    });
+  }
+
+  for (final suffix in ['presence.sqlite', 'presence-settle.sqlite']) {
+    test('daily affinity still settles with unavailable auxiliary file $suffix', () {
+      final role = character('local:available-main');
+      final start = DateTime.utc(2026, 11, 20, 12).millisecondsSinceEpoch;
+      store.recordCompanionPresence(
+        characterId: role,
+        segmentId: 'afternoon',
+        startedAtMs: start,
+        elapsedMs: 125000,
+        offsetMinutes: 0,
+      );
+      Directory('${directory.path}/memory.sqlite.$suffix').createSync();
+      final nextDay = start + Duration.millisecondsPerDay;
+      final settled = store.settleCompanionAffinity(nowMs: nextDay, offsetMinutes: 0).single;
+      expect(settled['settled_through_day'], '2026-11-20');
+      expect(settled['score_milli'] as int, greaterThan(0));
+      reopen();
+      expect(store.companionAffinity(characterId: role)!['score_milli'], settled['score_milli']);
+      expect(store.settleCompanionAffinity(nowMs: nextDay, offsetMinutes: 0), isEmpty);
+    });
+  }
+
+  for (final duringCommit in [false, true]) {
+    test('daily affinity includes a final checkpoint arriving during settlement (commit: $duringCommit)', () {
+      now = DateTime.utc(2026, 11, 20, 12).millisecondsSinceEpoch;
+      final start = now, baseline = character('local:ordinary'), delayed = character('local:delayed');
+      void checkpoint(CompanionMemoryStore target, String role, int elapsed) {
+        target.recordCompanionPresence(characterId: role, segmentId: 'afternoon', startedAtMs: start,
+          elapsedMs: elapsed, offsetMinutes: 0, finalCheckpoint: true);
+      }
+      checkpoint(store, baseline, 125000);
+      checkpoint(store, delayed, 65000);
+      final peerDb = sqlite3.open('${directory.path}/memory.sqlite');
+      final peer = CompanionMemoryStore(peerDb, nowMilliseconds: () => now);
+      peerDb.execute('PRAGMA busy_timeout=0');
+      now += Duration.millisecondsPerDay;
+      var offered = false;
+      int? errorCode;
+      database.trace = SqliteTraceCallback((event) {
+        if (offered || event is! SqliteTraceStatement) return 0;
+        final sql = event.sql?.trim() ?? '';
+        if (duringCommit ? sql == 'COMMIT' : sql.startsWith('UPDATE memory_affinity SET score_milli')) {
+          offered = true;
+          try {
+            checkpoint(peer, delayed, 125000);
+          } on SqliteException catch (error) {
+            errorCode = error.resultCode;
+          }
+        }
+        return 0;
+      }, row: false, profile: false);
+      try {
+        store.settleCompanionAffinity(nowMs: now, offsetMinutes: 0);
+      } finally {
+        database.trace = null;
+        peer.close();
+      }
+      expect(offered, isTrue);
+      expect(errorCode, SqlError.SQLITE_BUSY);
+      for (var read = 0; read < 2; read++) {
+        reopen();
+        store.settleCompanionAffinity(nowMs: now, offsetMinutes: 0);
+        expect(database.select('SELECT companionship_ms FROM memory_affinity_days ORDER BY character_id')
+          .map((row) => row['companionship_ms']), [125000, 125000]);
+        final ordinary = store.companionAffinity(characterId: baseline)!;
+        final restored = store.companionAffinity(characterId: delayed)!;
+        for (final field in ['score_milli', 'peak_milli', 'tier', 'floor_milli', 'settled_through_day']) {
+          expect(restored[field], ordinary[field], reason: field);
+        }
+      }
+    });
+  }
+
   test('actual presence and source facts settle once, keep today open and recover without bypassing the daily cap', () {
     now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
     final day = now;

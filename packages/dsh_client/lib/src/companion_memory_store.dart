@@ -23,6 +23,7 @@ part 'companion_agent_memory_store.dart';
 part 'companion_memory_scope_store.dart';
 part 'companion_memory_maintenance_store.dart';
 part 'companion_affinity_store.dart';
+part 'companion_affinity_settlement.dart';
 part 'companion_memory_embedding_store.dart';
 part 'companion_notice_store.dart';
 part 'companion_screen_usage_store.dart';
