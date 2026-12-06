@@ -33,10 +33,8 @@ extension CompanionShownScreenStore on CompanionMemoryStore {
     });
   }
 
-  void _recoverShownScreenLines() {
-    // Recovery itself submits sources through the same transaction entry.
-    _shownScreenRecoveryLocked = false;
-    _withScreenUsageJournal(create: false, onLocked: () => _shownScreenRecoveryLocked = true, (journal) {
+  void _recoverShownScreenLines(void Function() onLocked) {
+    _withScreenUsageJournal(create: false, onLocked: onLocked, (journal) {
       if (journal.select("SELECT 1 FROM sqlite_master WHERE type='table' AND name='shown_screen_lines'").isEmpty) return;
       journal.execute('PRAGMA secure_delete=ON');
       final archiveId = archive['id']! as String;

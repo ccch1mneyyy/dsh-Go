@@ -52,7 +52,6 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
   }
 
   void retryDeferredScreenUsage() {
-    if (_shownScreenRecoveryLocked) _recoverShownScreenLines();
     _withScreenUsageJournal(create: false, (journal) {
       final archiveId = archive['id']! as String;
       for (final table in ['receipts', 'confirmed_receipts', 'unsent_receipts']) {
@@ -61,6 +60,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
         }
       }
     });
+    if (_originalRecoveryLocked) _recoverDeferredOriginals();
   }
 
   void _replayScreenUsage(Database journal, String table, String archiveId) {

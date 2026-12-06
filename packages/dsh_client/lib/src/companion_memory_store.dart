@@ -537,13 +537,26 @@ class CompanionMemoryStore {
       _retryWordingUsage();
       if (!screenMemoryEnabled) _retireDisabledScreenMemory();
       retryDeferredScreenUsage();
-      _recoverShownScreenLines();
-      _retryCompletedChatReplies();
-      _recoverHostReplies();
+      _recoverDeferredOriginals();
       retryDeferredHostChatUsage();
     } catch (_) {
       _db.close();
       rethrow;
+    }
+  }
+
+  void _recoverDeferredOriginals() {
+    // All three readers commit through submitMessage. Publish their lock
+    // result only when the pass ends, so recovered rows cannot re-enter it.
+    _originalRecoveryLocked = false;
+    var locked = false;
+    void onLocked() => locked = true;
+    try {
+      _recoverShownScreenLines(onLocked);
+      _retryCompletedChatReplies(onLocked);
+      _recoverHostReplies(onLocked);
+    } finally {
+      _originalRecoveryLocked = locked;
     }
   }
 
@@ -561,7 +574,7 @@ class CompanionMemoryStore {
   final String Function() _createId;
   late final String _presenceArchiveId;
   bool _screenMemoryEnabled;
-  bool _shownScreenRecoveryLocked = false;
+  bool _originalRecoveryLocked = false;
   late CompanionMemoryBudget _requestBudget;
 
   _PendingRawErase? _pendingRawErase;
@@ -991,9 +1004,8 @@ class CompanionMemoryStore {
         saidAtUtc > 8640000000000000) {
       throw const DshRemoteException('companion/invalid-request', 'Invalid companion source', {'status': 400});
     }
-    // An earlier display acknowledged before this source may have been
-    // unreadable when this process opened its archive.
-    if (_shownScreenRecoveryLocked) _recoverShownScreenLines();
+    // Recover the earlier display or reply before allocating a newer sequence.
+    if (_originalRecoveryLocked) retryDeferredScreenUsage();
     return _transaction(() {
       if (expectedScreenHistory != null) {
         final scope = archive;

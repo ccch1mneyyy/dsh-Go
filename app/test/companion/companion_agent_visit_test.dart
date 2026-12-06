@@ -1572,6 +1572,96 @@ void main() {
     });
   }
 
+  for (final route in ['Light', 'Host']) {
+    for (final control in ['keep', 'edit', 'delete']) {
+      test('a cold visit restores a confirmed $route reply before asking again ($control)', () async {
+        const previous = '船泊在哪里？', reply = '蓝船在桥灯右侧。', nextWords = '那盏灯是什么颜色？';
+        final directory = Directory.systemTemp.createTempSync('cold-chat-reply-');
+        addTearDown(() => directory.deleteSync(recursive: true));
+        final path = '${directory.path}/memory.sqlite';
+        final store = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _now);
+        final role = store.ensureCompanionCharacter(sourceKey: companionBundledCharacterKey)['id']! as String;
+        final session = store.lightSessionId;
+        final src = store.submitMessage(id: route == 'Host' ? 'user:harbor:old' : 'user::old',
+          sessionId: session, characterId: role, text: previous, saidAtUtc: _now - 1000, offsetMinutes: 0);
+        final request = store.reserveRequest(category: 'chat', provider: 'test', model: 'm', inputTokens: 12, outputTokens: 8)!;
+        store.markRequestSent(request);
+        final revision = store.archive['control_revision']! as int;
+        final saidAt = DateTime.fromMillisecondsSinceEpoch(_now - 500, isUtc: true);
+        final primary = sqlite3.open(path);
+        primary.execute('BEGIN IMMEDIATE');
+        try {
+          final queued = route == 'Light'
+              ? store.deferCompletedChatReply(source: src, requestId: request, controlRevision: revision,
+                  text: reply, saidAt: saidAt, provider: 'test', model: 'm', usage: {
+                    'terminal': 'complete', 'input_uncached': 12, 'output_tokens': 8, 'usage_semantics': 'provider_raw',
+                  })
+              : store.deferConfirmedHostReply(source: src, requestId: request, controlRevision: revision,
+                  text: reply, saidAt: saidAt);
+          expect(queued, isTrue);
+        } finally {
+          primary.close();
+          store.close();
+        }
+        final side = sqlite3.open('$path.screen-usage.sqlite')..execute('BEGIN EXCLUSIVE');
+        late final _Visit visit;
+        try {
+          visit = await _Visit.open([_message(words: '没有看清灯的颜色。')], memoryPath: path);
+          await _screenStoryResident(visit, _AmbientUi()).openMemory();
+          expect(visit.memory.store.messages().map((r) => r['text']), [previous]);
+          if (control == 'edit') {
+            visit.memory.store.editMessage(id: src['id']! as String, expectedSourceRev: 1, text: '我问的是别的船。');
+          } else if (control == 'delete') {
+            visit.memory.store.deleteMessage(id: src['id']! as String, expectedSourceRev: 1);
+          }
+        } finally {
+          side.close();
+        }
+        // A live terminal write is already behind another genuine main-file writer.
+        // Whichever drains it must recover the older journal receipt first.
+        const queuedWords = '也看到岸边的锚了。';
+        if (control == 'keep') {
+          visit.database.execute('PRAGMA busy_timeout=0');
+          final block = sqlite3.open(path)..execute('BEGIN IMMEDIATE');
+          try {
+            visit.memory.finishChatWrite(() {
+              visit.memory.store.submitMessage(id: 'queued-local-reply', sessionId: session, characterId: role,
+                role: 'assistant', text: queuedWords, saidAtUtc: _now, offsetMinutes: 0);
+            });
+          } finally {
+            block.close();
+          }
+        }
+        await visit.attachment.submit(nextWords);
+        expect(visit.attachment.error, isNull);
+        expect(visit.requests, hasLength(1));
+        final keep = control == 'keep', id = 'reply:${src['id']}:$request';
+        final sent = jsonEncode(visit.requests.single['messages']);
+        expect(sent.contains(reply), keep);
+        final rows = visit.memory.store.messages();
+        expect(rows.map((r) => r['text']), [
+          if (keep) previous, if (control == 'edit') '我问的是别的船。', if (keep) reply, if (keep) queuedWords, nextWords, '没有看清灯的颜色。',
+        ]);
+        final cold = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _now);
+        try {
+          final matching = cold.messages().where((r) => r['id'] == id);
+          expect(matching.length, keep ? 1 : 0);
+          if (keep) {
+            final saved = matching.single;
+            expect([saved['said_at_utc'], saved['offset_minutes'], saved['character_id'], saved['session_id'], saved['source_rev']],
+              [saidAt.millisecondsSinceEpoch, 0, role, session, 1]);
+          }
+          if (route == 'Light') {
+            final usage = cold.requests().singleWhere((r) => r['id'] == request);
+            expect([usage['terminal'], usage['input_uncached'], usage['output_tokens']], ['complete', 12, 8]);
+          }
+        } finally {
+          cold.close();
+        }
+      });
+    }
+  }
+
   for (final lock in ['none', 'receipt', 'through drain', 'new owner', 'new owner with both locks']) {
     test('a reply to a shown screen line keeps the completed chat receipt (lock: $lock)', () async {
       final directory = Directory.systemTemp.createTempSync('screen-follow-up-');

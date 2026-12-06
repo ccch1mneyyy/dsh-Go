@@ -37,8 +37,8 @@ extension CompanionChatReplyStore on CompanionMemoryStore {
     });
   }
 
-  void _retryCompletedChatReplies() {
-    _withScreenUsageJournal(create: false, (journal) {
+  void _retryCompletedChatReplies(void Function() onLocked) {
+    _withScreenUsageJournal(create: false, onLocked: onLocked, (journal) {
       if (journal.select("SELECT 1 FROM sqlite_master WHERE type='table' AND name='completed_chat_replies'").isEmpty) return;
       final current = archive;
       for (final row in journal.select('SELECT * FROM completed_chat_replies WHERE archive_id=? ORDER BY rowid', [current['id']])) {
