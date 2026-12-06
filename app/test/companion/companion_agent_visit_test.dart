@@ -342,6 +342,7 @@ class _FirstScreenVisit {
   static Future<_FirstScreenVisit> open({
     Future<int> Function()? receipt,
     Future<int> Function()? prepareReceipt,
+    String? memoryPath,
     bool contextSupported = true,
     bool loadSavedBindings = false,
     bool commitScreenLines = false,
@@ -443,7 +444,12 @@ class _FirstScreenVisit {
     peer = CompanionSessionPeer(DshConnection(Uri.parse('http://127.0.0.1:${server.port}')), snapshotLimit: snapshotLimit);
     addTearDown(peer.closeAll);
     final bindings = _FirstScreenBinding()..loadSavedBindings = loadSavedBindings;
-    final visit = await _Visit.open([], connection: HostConnection(client: peer, isLocal: true), sessions: bindings);
+    final visit = await _Visit.open(
+      [],
+      memoryPath: memoryPath,
+      connection: HostConnection(client: peer, isLocal: true),
+      sessions: bindings,
+    );
     visit.attachment.updateCharacter(
       const CompanionCharacter(name: '伙伴'),
       const CompanionMoves(),
@@ -8439,6 +8445,68 @@ void main() {
       expect(fixture.peer.prompts.single.session, room);
       expect(fixture.writes.map((row) => row['id']), sharedRoom ? isEmpty : [earlier['id']]);
       expect(fixture.visit.memory.store.messages().any((row) => row['id'] == earlier['id']), isTrue);
+    }, _Loopback()));
+  }
+
+  for (final locked in [false, true]) {
+    test('a committed Full session reply reaches phone history after a brief write lock (locked: $locked)',
+        () => HttpOverrides.runWithHttpOverrides(() async {
+      const room = 'first-screen-session', user = '刚才船边的是鲸吗？', words = '那确实是一头鲸。';
+      final directory = Directory.systemTemp.createTempSync('full-reply-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final path = '${directory.path}/memory.sqlite';
+      final fixture = await _FirstScreenVisit.open(memoryPath: path);
+      final visit = fixture.visit, peer = fixture.peer;
+      fixture.bindings.binding = const CompanionBinding(room);
+      fixture.screen(1, _now - 1000, host: room);
+      final writer = sqlite3.open(path);
+      addTearDown(writer.close);
+      visit.database.execute('PRAGMA busy_timeout=0');
+      final commit = peer.releaseCommit = Completer<void>();
+      peer.scriptedWords[user] = words;
+      final pending = visit.attachment.submit(user);
+      var held = false, busy = false;
+      void release() {
+        if (held) writer.execute('ROLLBACK');
+        held = false;
+      }
+      try {
+        await peer.firstPrompt.future.timeout(const Duration(seconds: 5));
+        await _until(() => visit.attachment.text == words);
+        if (locked) {
+          writer.execute('BEGIN IMMEDIATE');
+          held = true;
+          visit.database.trace = SqliteTraceCallback((event) {
+            if (held && event is SqliteTraceStatement && event.sql?.trim().startsWith('BEGIN') == true) {
+              busy = true;
+              scheduleMicrotask(release);
+            }
+            return 0;
+          }, row: false, profile: false);
+        }
+        commit.complete();
+        await pending;
+        await pumpEventQueue();
+        final req = peer.prompts.single.requestId;
+        final source = visit.userSource;
+        final expected = '$words\n里面有三行。';
+        expect(busy, locked);
+        expect(visit.attachment.text, expected);
+        expect(visit.ui.failures, isEmpty);
+        visit.database.trace = null;
+        await visit.close();
+        final reopened = await _Visit.open([], memoryPath: path);
+        final history = reopened.memory.store.messages();
+        expect(history.map((row) => row['text']), ['屏幕里的第 1 句。', user, expected]);
+        expect(history.last['id'], 'reply:${source['id']}:$req');
+        expect(history.last['session_id'], source['session_id']);
+        expect(history.last['character_id'], source['character_id']);
+        expect(peer.prompts, hasLength(1));
+      } finally {
+        release();
+        if (!commit.isCompleted) commit.complete();
+        await pending;
+      }
     }, _Loopback()));
   }
 
