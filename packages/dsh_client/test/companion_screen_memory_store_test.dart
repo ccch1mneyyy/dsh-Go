@@ -585,6 +585,46 @@ void main() {
     }
   });
 
+  for (final host in [false, true]) {
+    for (final restart in [false, true]) {
+      test('a screen line kept during a live write lock follows the earlier completed reply (host: $host, restart: $restart)', () {
+        final question = say('user::original', '那盏灯在哪？', role: 'user');
+        final control = store.archive['control_revision']! as int;
+        final request = host ? 'host-request' : store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
+            inputTokens: 10, outputTokens: 10)!;
+        if (!host) store.markRequestSent(request);
+        final line = (history: (id: store.archiveId, cutoff: store.archive['history_after_seq']! as int),
+          id: 'screen::waiting', sessionId: 'light:screen', characterId: character as String?, hostKey: null as String?,
+          words: '蓝灯亮起来了。', saidAtUtc: now, offsetMinutes: 0, saw: null as String?, appLabel: null as String?);
+        final writer = sqlite3.open(store.databasePath)..execute('BEGIN IMMEDIATE');
+        try {
+          final time = DateTime.fromMillisecondsSinceEpoch(now, isUtc: true);
+          final kept = host
+              ? store.deferConfirmedHostReply(source: question, requestId: request, controlRevision: control,
+                  text: '就在港口。', saidAt: time)
+              : store.deferCompletedChatReply(source: question, requestId: request, controlRevision: control,
+                  text: '就在港口。', saidAt: time, provider: 'local', model: 'model', usage: {'terminal': 'complete'});
+          expect(kept, isTrue);
+          expect(() => store.saveShownScreenOriginal(line), throwsA(isA<SqliteException>()));
+          expect(store.deferShownScreenOriginal(line), isTrue);
+        } finally {
+          writer.close();
+        }
+        if (restart) {
+          store.close();
+          open();
+        }
+        store.saveShownScreenOriginal(line);
+        say('user::reply', '我也看见了。', role: 'user');
+        final ids = [question['id'], 'reply:user::original:$request', line.id, 'user::reply'];
+        expect(store.messages().map((r) => r['id']), ids);
+        store.close();
+        open();
+        expect(store.messages().map((r) => r['id']), ids);
+      });
+    }
+  }
+
   test('the first screen receipt written after downgrade follows the earlier confirmed reply', () {
     final question = say('user::original', '灯塔在什么地方？', role: 'user');
     final path = store.databasePath;
