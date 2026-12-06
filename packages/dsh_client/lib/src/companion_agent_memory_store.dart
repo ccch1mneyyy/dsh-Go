@@ -617,9 +617,7 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
   }) {
     _PendingRawErase? candidate;
     String? runtimeState;
-    // The intent commits separately, before the tool transaction can run out
-    // of disk. On failure even its rollback receipt may be unwritable.
-    final phase = toolName == 'recall' || toolName == 'related' ? null : _armOrganizeWrite(turnId, callId);
+    final organizeWrite = toolName != 'recall' && toolName != 'related' && _pendingOrganizeWrite(turnId, callId);
     Row? extraction;
     var ownerChanged = false;
     CompanionAgentMemoryResult apply() {
@@ -633,7 +631,7 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
       final revisiting = turn['origin_kind'] == 'organize' && turn['closed'] == 0 && _repairingOrganizeTurn == turnId &&
           turn['control_revision'] == archive['control_revision'] && _agentParentCurrent(_agentClaim(turn['claim_id'] as String));
       final retrying = call['code'] == 'storage_full' || call['code'] == 'storage_full_retry';
-      if (revisiting && (!repeated || retrying) && phase != null) {
+      if (revisiting && (!repeated || retrying) && organizeWrite) {
         final creating = input['card'] == null && const {'remember', 'person', 'diary', 'impression'}.contains(toolName);
         // Without a per-call snapshot, revision one proves that the parent
         // has never changed. The claim's card grants advance over time.
@@ -843,24 +841,20 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
     try {
       result = _transaction(() {
         final result = apply();
-        if (phase == 'full' && result.applied && _repairingOrganizeTurn == turnId && _unrecordedOrganizeWrites.isNotEmpty) {
+        if (organizeWrite && result.applied && _repairingOrganizeTurn == turnId && _unrecordedOrganizeWrites.isNotEmpty) {
           final key = (toolName, _agentStoredCall(turnId, callId)['input_sha256'] as String);
           if (_unrecordedOrganizeWrites.contains(key)) {
             repaired = key;
-            if (_unrecordedOrganizeWrites.length == 1) _restoreOrganizePhase(turnId, 'redo');
+            if (_unrecordedOrganizeWrites.length == 1) {
+              _db.execute("UPDATE memory_organize_write_outcomes SET phase='redo' WHERE turn_id=? AND phase='full'", [turnId]);
+            }
           }
-        } else if (phase != null) {
-          _restoreOrganizePhase(turnId, phase);
         }
         return result;
       });
     } catch (error) {
-      if (phase != null) {
-        if (error is SqliteException && error.resultCode == SqlError.SQLITE_FULL) {
-          _recordFullOrganizeWrite(turnId, callId, toolName, input, phase);
-        } else {
-          _restoreOrganizePhase(turnId, phase);
-        }
+      if (organizeWrite && error is SqliteException && error.resultCode == SqlError.SQLITE_FULL) {
+        _recordFullOrganizeWrite(turnId, callId, toolName, input);
       }
       final turn = extraction;
       if (turn != null && error is SqliteException && error.resultCode == SqlError.SQLITE_FULL && toolName != 'recall' && toolName != 'related') {
