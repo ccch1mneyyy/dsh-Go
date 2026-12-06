@@ -2,7 +2,6 @@
 // want to find again, kept on this phone per chat. Going to one switches to
 // its branch and scrolls there (tavern_jump.dart).
 
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:dsh_tavern/dsh_tavern.dart';
@@ -67,20 +66,20 @@ class TavernBookmarks extends Notifier<List<TavernBookmark>> {
   TavernBookmarks(this.chatId);
 
   final String chatId;
-  var _changed = false;
+  late Future<void> _loaded;
 
   String get _key => 'tavern.bookmarks.$chatId';
 
   @override
   List<TavernBookmark> build() {
-    unawaited(_load());
+    _loaded = _load();
     return const [];
   }
 
   Future<void> _load() async {
     try {
       final stored = (await SharedPreferences.getInstance()).getString(_key);
-      if (stored == null || _changed || !ref.mounted) return;
+      if (stored == null || !ref.mounted) return;
       final list = jsonDecode(stored);
       state = [for (final item in list is List ? list : const []) ?TavernBookmark.fromJson(item)];
     } catch (_) {}
@@ -90,6 +89,7 @@ class TavernBookmarks extends Notifier<List<TavernBookmark>> {
 
   /// Marks [m], or takes its mark off; true when it is now marked.
   Future<bool> toggle(TavernMessage m) async {
+    await _loaded;
     final marked = !has(m.nodeId);
     await _set([
       if (marked) TavernBookmark.of(m),
@@ -99,13 +99,15 @@ class TavernBookmarks extends Notifier<List<TavernBookmark>> {
     return marked;
   }
 
-  Future<void> remove(String nodeId) => _set([
-    for (final b in state)
-      if (b.nodeId != nodeId) b,
-  ]);
+  Future<void> remove(String nodeId) async {
+    await _loaded;
+    await _set([
+      for (final b in state)
+        if (b.nodeId != nodeId) b,
+    ]);
+  }
 
   Future<void> _set(List<TavernBookmark> marks) async {
-    _changed = true;
     state = marks;
     try {
       final prefs = await SharedPreferences.getInstance();
