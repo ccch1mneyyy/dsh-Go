@@ -382,6 +382,70 @@ void main() {
     });
   }
 
+  for (final start in ['empty', 'waiting', 'journal available']) {
+    test('shown words survive a full archive and keep their original order ($start)', () async {
+      final folder = await Directory.systemTemp.createTemp('shown-full-');
+      addTearDown(() => folder.delete(recursive: true));
+      final path = '${folder.path}/memory.sqlite';
+      final f = _Fixture(path: path);
+      final owner = f.owner, db = f.database, store = f.store;
+      final history = (id: store.archiveId, cutoff: store.archive['history_after_seq']! as int);
+      CompanionShownScreenLine line(String id, String words) => (
+        history: history, id: 'screen::$id', sessionId: store.lightSessionId, characterId: null,
+        hostKey: null, words: words, saidAtUtc: _at, offsetMinutes: 0, saw: null, appLabel: null,
+      );
+      final first = line('shoes', '蓝鞋停在钟楼下。'), second = line('bell', '钟响过两下。');
+      final journal = sqlite3.open('$path.screen-usage.sqlite');
+      final writer = sqlite3.open(path);
+      db.execute('PRAGMA busy_timeout=0');
+      db.execute('CREATE TABLE fixture_full(payload BLOB)');
+      db.execute('CREATE TRIGGER fill_original BEFORE INSERT ON memory_messages BEGIN '
+          'INSERT INTO fixture_full VALUES(zeroblob(262144)); END');
+      final pages = db.select('PRAGMA page_count').single.values.single;
+      db.execute('PRAGMA max_page_count=$pages');
+      Future<void> save(CompanionShownScreenLine shown) =>
+          owner.saveShownScreenLine(() => store.saveShownScreenOriginal(shown), phoneId: shown.id, original: shown);
+      final full = isA<SqliteException>().having((e) => e.resultCode, 'SQLite code', SqlError.SQLITE_FULL);
+      try {
+        if (start != 'journal available') journal.execute('BEGIN IMMEDIATE');
+        if (start == 'waiting') {
+          writer.execute('BEGIN IMMEDIATE');
+          await save(first);
+          writer.execute('ROLLBACK');
+          expect(() => owner.flushShownScreenLines(beforeUserMessage: true), throwsA(full));
+        } else {
+          // Preserve the write error delivered to the immediate caller.
+          await expectLater(save(first), throwsA(full));
+        }
+        if (start != 'journal available') expect(owner.pendingPhoneScreenIds, contains(first.id));
+        await save(second);
+        if (start != 'journal available') {
+          expect(owner.pendingPhoneScreenIds, containsAll([first.id, second.id]));
+        } else {
+          expect(journal.select('SELECT words FROM shown_screen_lines ORDER BY rowid').map((r) => r['words']),
+              [first.words, second.words]);
+        }
+        if (!journal.autocommit) journal.execute('ROLLBACK');
+        db.execute('DROP TRIGGER fill_original');
+        db.execute('PRAGMA max_page_count=2147483646');
+        owner.flushShownScreenLines(beforeUserMessage: true);
+        owner.flushShownScreenLines(beforeUserMessage: true);
+        expect(store.messages().map((r) => r['text']), [first.words, second.words]);
+        expect(owner.pendingPhoneScreenIds, isEmpty);
+      } finally {
+        if (!writer.autocommit) writer.execute('ROLLBACK');
+        if (!journal.autocommit) journal.execute('ROLLBACK');
+        db.execute('DROP TRIGGER IF EXISTS fill_original');
+        db.execute('PRAGMA max_page_count=2147483646');
+        owner.flushShownScreenLines();
+        f.disposeOwner();
+        await store.closed.future.timeout(const Duration(seconds: 5));
+        writer.close();
+        journal.close();
+      }
+    });
+  }
+
   for (final locked in [true, false]) {
     test('settled screen cleanup outlives a journal lock but finishes without a file (locked=$locked)', () async {
       final folder = await Directory.systemTemp.createTemp('shown-cleanup-');

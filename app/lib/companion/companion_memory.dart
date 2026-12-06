@@ -896,12 +896,17 @@ class CompanionMemoryOwner extends ChangeNotifier {
   Future<void> saveShownScreenLine(
     void Function() save, {String? phoneId, CompanionShownScreenLine? original, int? displayGrant}
   ) async {
+    (SqliteException, StackTrace)? full;
     if (_shownScreenLines.isEmpty) {
       try {
         save();
         return;
-      } on SqliteException catch (error) {
-        if (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED) rethrow;
+      } on SqliteException catch (error, stack) {
+        if (error.resultCode == SqlError.SQLITE_FULL) {
+          full = (error, stack);
+        } else if (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED) {
+          rethrow;
+        }
       }
       if (_shownLinesDrained == null) {
         _shownLinesDrained = Completer<void>();
@@ -912,6 +917,8 @@ class CompanionMemoryOwner extends ChangeNotifier {
     _journalShownScreenLines();
     await Future<void>.delayed(Duration.zero);
     flushShownScreenLines();
+    // Keep the observation, but preserve the failure of the caller's own write.
+    if (full case (final error, final stack)) Error.throwWithStackTrace(error, stack);
   }
 
   void _journalShownScreenLines() {
@@ -934,11 +941,13 @@ class CompanionMemoryOwner extends ChangeNotifier {
           queued.save();
         } on Object catch (error) {
           if (error is SqliteException &&
-              (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED)) {
+              (error.resultCode == SqlError.SQLITE_BUSY ||
+                  error.resultCode == SqlError.SQLITE_LOCKED ||
+                  error.resultCode == SqlError.SQLITE_FULL)) {
             rethrow;
           }
           settled = error is DshRemoteException;
-          // Only a lock is worth waiting for. A line the archive rejects must
+          // A line the archive permanently rejects must
           // not hold back the lines after it or the next user message.
           debugPrint('Companion could not finish saving its shown line (${error.runtimeType})');
         }
