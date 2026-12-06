@@ -73,8 +73,9 @@ function dshLoadFontStyles(doc,offline){
   }
   // A slow font must not delay the frame's load event either: with card
   // scripts off, that event lets the parent install the resize observer.
-  if(offline||doc.readyState==='complete')activate();
-  else doc.defaultView.addEventListener('load',activate,{once:true});
+  var view=doc.defaultView;
+  if(offline||doc.readyState==='complete'||!view)activate();
+  else view.addEventListener('load',activate,{once:true});
 }
 ''';
 
