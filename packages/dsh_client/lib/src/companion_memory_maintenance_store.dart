@@ -793,7 +793,9 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
         final sentAt = row['sent_at_ms'] ?? saved['observed_sent_at_ms'];
         final released = notSent && sentAt == null;
         final turn = row['category'] == 'organize' ? _agentTurn(saved['turn_id'] as String) : null;
-        final unexamined = released || (terminal == 'http_error' && usage['http_status'] == 429);
+        final unexamined = released || (terminal == 'http_error' && usage['http_status'] == 429) ||
+            (terminal == 'provider_error' && usage['http_status'] == 200 &&
+             const {'rate_limit_error', 'overloaded_error'}.contains(usage['initial_provider_rejection']));
         final mayReopen = !unexamined || turn == null || turn['closed'] == 0 ||
             !_capturedScreenScope(turn) || _ownsPendingScreenScope(turn['id'] as String);
         if (released) {
@@ -1315,8 +1317,8 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
 
   // A confirmed unsent Host preflight keeps its uncertainty timestamp for audit.
   // Its released reservation cannot establish that this scope was examined.
-  // A returned HTTP rate limit also leaves it unexamined, while the sent
-  // request still counts toward the original daily budget and cooldown.
+  // A returned HTTP 429 or an initial busy frame also leaves it unexamined.
+  // The sent request still counts toward its original daily budget and cooldown.
   // The same preflight payload may accompany either an unknown or a proven
   // negative dispatch verdict. Keep tentative ownership until that verdict arrives.
   static const _pendingHostPreflight = r'''r.sent_at_ms IS NULL AND CASE WHEN json_valid(r.raw_usage)
@@ -1332,7 +1334,9 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
           AND (?2 OR ((r.raw_usage IS NOT NULL OR r.terminal NOT IN ('interrupted','dispatch_unknown'))
             AND NOT ($_pendingHostPreflight)))
           AND CASE WHEN json_valid(r.raw_usage) THEN
-            json_extract(r.raw_usage,'\$.terminal') IS NOT 'http_error' OR json_extract(r.raw_usage,'\$.http_status') IS NOT 429
+            NOT ((json_extract(r.raw_usage,'\$.terminal') IS 'http_error' AND json_extract(r.raw_usage,'\$.http_status') IS 429)
+              OR (json_extract(r.raw_usage,'\$.terminal') IS 'provider_error' AND json_extract(r.raw_usage,'\$.http_status') IS 200
+                AND COALESCE(json_extract(r.raw_usage,'\$.initial_provider_rejection') IN ('rate_limit_error','overloaded_error'),0)))
             ELSE 1 END LIMIT 1
       ''',
             [turn['id'], includeMissingUsage ? 1 : 0],

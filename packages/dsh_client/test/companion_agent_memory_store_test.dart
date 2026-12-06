@@ -7862,10 +7862,13 @@ void main() {
     }
 
     for (final recovery in ['finish', 'reopen', 'queued receipt', 'busy journal on first open', 'disabled while queued', 'preflight disabled while queued',
-      'preflight old reader retired', 'preflight old reader disabled']) {
+      'preflight old reader retired', 'preflight old reader disabled', 'early busy journal on first open',
+      'early disabled while queued', 'early old reader retired', 'early old reader disabled']) {
+      final earlyRejection = recovery.startsWith('early');
       final legacy = recovery.contains('old reader');
       final disabled = recovery.endsWith('disabled while queued') || legacy;
       final preflight = recovery.startsWith('preflight');
+      final terminal = preflight ? 'preflight_error' : earlyRejection ? 'provider_error' : 'http_error';
       test('a rejected private screen scope remains available on a later day ($recovery)', () {
         now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
         final role = character('local:limited');
@@ -7887,8 +7890,9 @@ void main() {
         final turnId = store.beginAgentMaintenance(kind: 'organize', claimId: claimId, characterId: role)['id']! as String;
         final request = reserve(turnId);
         final usage = {
-          'provider': 'deepseek', 'model': 'deepseek-flash', if (!preflight) 'http_status': 429,
-          'terminal': preflight ? 'preflight_error' : 'http_error', 'complete': false, 'usage_semantics': 'unknown',
+          'provider': 'deepseek', 'model': 'deepseek-flash', if (!preflight) 'http_status': earlyRejection ? 200 : 429,
+          'terminal': terminal, 'complete': false, 'usage_semantics': 'unknown',
+          if (earlyRejection) 'initial_provider_rejection': 'rate_limit_error',
         };
         if (preflight) {
           store.markRequestUncertain(request);
@@ -7910,16 +7914,16 @@ void main() {
           }
         } else {
           store.recordUsage(request, usage);
-          store.finishRequest(request, terminal: 'http_error');
+          store.finishRequest(request, terminal: terminal);
         }
         if (recovery == 'finish') {
           store.finishAgentMaintenance(turnId: turnId, complete: false);
         } else {
-          if (recovery == 'busy journal on first open' || disabled) {
+          if (recovery.endsWith('busy journal on first open') || disabled) {
             final journal = sqlite3.open('${directory.path}/memory.sqlite.screen-usage.sqlite');
             journal.execute('BEGIN EXCLUSIVE');
             try {
-              if (recovery == 'preflight old reader retired') {
+              if (recovery.endsWith('old reader retired')) {
                 // An existing v24 file may have retired the role without any
                 // evidence that a later reader may reopen its screen capture.
                 database.execute('UPDATE memory_agent_maintenance_claims SET completed_scopes=?,state=? WHERE id=?',
@@ -7945,7 +7949,7 @@ void main() {
         }
         final receipt = store.requests().singleWhere((row) => row['id'] == request);
         expect(receipt['raw_usage'], usage);
-        expect(receipt['terminal'], preflight ? 'not_sent' : 'http_error');
+        expect(receipt['terminal'], preflight ? 'not_sent' : terminal);
         expect(next(), isNull, reason: 'the earlier shared request still consumes its daily opportunity');
         now += Duration.millisecondsPerDay;
         reopen();
@@ -7962,8 +7966,12 @@ void main() {
       });
     }
 
-    for (final (laterReview, preflight) in [(false, false), (true, false), (false, true), (true, true)]) {
-      final verdict = preflight ? 'confirmed preflight rejection' : '429';
+    for (final (laterReview, verdict) in [
+      (false, '429'), (true, '429'), (false, 'confirmed preflight rejection'), (true, 'confirmed preflight rejection'),
+      (false, 'initial busy frame'), (true, 'initial busy frame'),
+    ]) {
+      final preflight = verdict == 'confirmed preflight rejection';
+      final earlyRejection = verdict == 'initial busy frame';
       test('a late $verdict returns only the card revision the interrupted scope checked (later review: $laterReview)', () {
         now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
         final role = character('local:card-review');
@@ -7990,7 +7998,9 @@ void main() {
         final request = reserve(turnId);
         final usage = <String, Object?>{
           'provider': 'deepseek', 'model': 'deepseek-flash',
-          if (!preflight) 'http_status': 429, 'terminal': preflight ? 'preflight_error' : 'http_error',
+          if (!preflight) 'http_status': earlyRejection ? 200 : 429,
+          'terminal': preflight ? 'preflight_error' : earlyRejection ? 'provider_error' : 'http_error',
+          if (earlyRejection) 'initial_provider_rejection': 'overloaded_error',
         };
         if (preflight) {
           store.markRequestUncertain(request);
@@ -8030,7 +8040,7 @@ void main() {
           journal.close();
         }
         reopen();
-        expect(store.requests().singleWhere((row) => row['id'] == request)['terminal'], preflight ? 'not_sent' : 'http_error');
+        expect(store.requests().singleWhere((row) => row['id'] == request)['terminal'], preflight ? 'not_sent' : usage['terminal']);
         store.deleteMessage(id: screen['id']! as String, expectedSourceRev: 1);
         now += Duration.millisecondsPerDay;
         final fresh = next();
