@@ -168,9 +168,121 @@ void main() {
         ]);
         reopen();
         final states = {for (final row in store.messages()) row['id']: row['extraction_state']};
-        expect(states, {'book': 'done', 'ask': accepted ? 'done' : 'pending', 'weather': 'pending'});
+        expect(states, {'book': 'done', 'ask': 'pending', 'weather': 'pending'});
         expect(store.nextFollowup(nowMs: now)?['id'], accepted ? result.targetId : isNull);
       });
+    }
+
+    test('retrying an applied person card leaves one creation while another fact is pending', () {
+      say('ticket', '小周替我订了车票，我把票放在蓝信封里。');
+      final person = {'source': 'ticket', 'text': '小周替我订了车票。', 'aliases': ['小周']};
+      final first = extract();
+      final created = call(first, 'person', 'person', person);
+      expect(created.targetId, isNotNull);
+      store.finishAgentMaintenance(turnId: first, complete: false, storageFullWrites: [
+        (tool: 'remember', input: {'source': 'ticket', 'text': '我把票放在蓝信封里。'}),
+      ]);
+      reopen();
+      final retry = extract();
+      final repeated = call(retry, 'person-again', 'person', person);
+      expect(repeated.applied, isTrue);
+      expect(store.cards().map((row) => row['id']), [created.targetId]);
+      final fact = call(retry, 'fact', 'remember', {'source': 'ticket', 'text': '我把票放在蓝信封里。'});
+      expect(fact.targetId, isNotNull);
+      store.finishAgentMaintenance(turnId: retry, complete: true);
+      expect(store.messages().single['extraction_state'], 'done');
+    });
+
+    test('a continuation can replay both card writes when space returns before the turn closes', () {
+      say('ticket', '票在蓝信封里。明天还有课。');
+      final turn = extract();
+      final first = {'source': 'ticket', 'text': '票在蓝信封里。'};
+      final second = {'source': 'ticket', 'text': '明天还有课。'};
+      expect(call(turn, 'ticket', 'remember', first).targetId, isNotNull);
+      database.execute('CREATE TABLE storage_pressure(data BLOB)');
+      database.execute("CREATE TEMP TRIGGER full_card BEFORE INSERT ON memory_cards WHEN NEW.text='明天还有课。' "
+          'BEGIN INSERT INTO storage_pressure VALUES(zeroblob(1048576)); END');
+      final pages = database.select('PRAGMA page_count').single.values.single as int;
+      database.execute('PRAGMA max_page_count=${pages + 8}');
+      expect(() => call(turn, 'tomorrow', 'remember', second),
+          throwsA(isA<SqliteException>().having((error) => error.resultCode, 'code', SqlError.SQLITE_FULL)));
+      database.execute('DROP TRIGGER full_card');
+      expect(call(turn, 'again-ticket', 'remember', first).applied, isTrue);
+      expect(call(turn, 'again-tomorrow', 'remember', second).targetId, isNotNull);
+      store.finishAgentMaintenance(turnId: turn, complete: true, storageFullWrites: [(tool: 'remember', input: second)]);
+      expect(store.cards().map((row) => row['text']), unorderedEquals([first['text'], second['text']]));
+      expect(store.messages().single['extraction_state'], 'done');
+    });
+
+    for (final includeSource in [false, true]) {
+      for (final changed in [false, true]) {
+        for (final retryFull in [false, true]) {
+          test('a referenced extraction compares the original revision '
+              '(source: $includeSource, edited: $changed, retry full: $retryFull)', () {
+            final anchor = seed('周末画画。')['id'] as String;
+            say('ticket', '我把画笔放在蓝色袋子里。');
+            final input = {'text': '我把画笔放在蓝色袋子里。', if (includeSource) 'source': 'ticket', 'references': [anchor]};
+            void grant(String turn) =>
+                store.grantAgentCards(turnId: turn, cardRevisions: {anchor: actualCard(anchor)['row_rev'] as int});
+            final first = extract();
+            grant(first);
+            final original = call(first, 'first', 'remember', input);
+            expect(original.targetId, isNotNull);
+            store.finishAgentMaintenance(turnId: first, complete: false);
+            if (changed) {
+              store.setPinned(id: anchor, expectedRowRev: actualCard(anchor)['row_rev'] as int, pinned: true);
+            }
+            reopen();
+            final second = extract();
+            grant(second);
+            if (retryFull) {
+              store.finishAgentMaintenance(turnId: second, complete: true, storageFullWrites: [(tool: 'remember', input: input)]);
+              expect(store.messages().singleWhere((row) => row['id'] == 'ticket')['extraction_state'], changed ? 'pending' : 'done');
+            } else {
+              final replay = call(second, 'new-call', 'remember', input);
+              expect(replay.applied, isTrue, reason: replay.code);
+              expect(replay.changedCardIds.isEmpty, !changed);
+              expect(database.select('SELECT id FROM memory_cards WHERE text=?', [input['text']]), hasLength(changed ? 2 : 1));
+            }
+          });
+        }
+      }
+    }
+
+    for (final sameWrite in [true, false]) {
+      test('a full retry of a card compares its original tool input (same: $sameWrite)', () {
+        const fact = '车票装在蓝信封里。', other = '先把车票放在桌上。';
+        say('ticket', '$other$fact');
+        final first = extract();
+        final input = {'source': 'ticket', 'text': fact};
+        expect(call(first, 'save', 'remember', input).applied, isTrue);
+        reopen();
+        store.finishAgentMaintenance(turnId: extract(), complete: true, storageFullWrites: [
+          (tool: 'remember', input: sameWrite ? input : {...input, 'text': other}),
+        ]);
+        expect(store.messages().single['extraction_state'], sameWrite ? 'done' : 'pending');
+      });
+
+      for (final oldReceipt in [false, true]) {
+        test('a full invitation retry compares the appointment (same: $sameWrite, old receipt: $oldReceipt)', () {
+          final card = seed('周末去看画展。')['id'] as String;
+          final source = say('ask', '下次问我画展去了没有。');
+          final first = extract();
+          store.grantAgentCards(turnId: first, cardRevisions: {card: actualCard(card)['row_rev'] as int});
+          final ask = {'source': source['id'], 'card': card, 'whenMs': now};
+          final ticket = call(first, 'schedule', 'ask_later', ask);
+          expect(ticket.applied, isTrue);
+          if (oldReceipt) {
+            database.execute("UPDATE memory_events SET applied_extraction_turn=NULL WHERE message_id='ask'");
+          }
+          reopen();
+          store.finishAgentMaintenance(turnId: extract(), complete: true, storageFullWrites: [
+            (tool: 'ask_later', input: {...ask, 'cue': '聊聊画展', 'whenMs': sameWrite ? now : now + 60000}),
+          ]);
+          expect(store.messages().singleWhere((row) => row['id'] == 'ask')['extraction_state'], sameWrite ? 'done' : 'pending');
+          expect(store.followups().map((row) => row['id']), [ticket.targetId]);
+        });
+      }
     }
 
     for (final legacy in [false, true]) {
