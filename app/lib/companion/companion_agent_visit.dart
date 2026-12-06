@@ -582,7 +582,12 @@ class _CompanionAgentVisit {
       characterRetry ??= Timer(const Duration(seconds: 1), () {
         characterRetry = null;
         if (!active || characterSourceKey != key || characterId != null) return;
-        bindCharacter(retryOnLock: true);
+        try {
+          bindCharacter(retryOnLock: true);
+        } on SqliteException catch (error) {
+          ui.failed(error);
+          return;
+        }
         if (characterId != null) {
           changed();
           observe(ui.initiativeView);

@@ -1512,8 +1512,8 @@ void main() {
         } finally {
           if (locked) writer.execute('ROLLBACK');
         }
-        // The next Page rebuild can repeat its current selection.
-        attachment.updateCharacter(newRole, const CompanionMoves(), sourceKey: newKey);
+        // In the locked case submit itself must finish the binding, before the scheduled retry.
+        if (!locked) attachment.updateCharacter(newRole, const CompanionMoves(), sourceKey: newKey);
         await attachment.submit('我们在哪里见过雨燕？');
         final users = store.messages().where((row) => row['role'] == 'user').toList();
         expect(users.map((row) => row['text']), ['刚才灯塔边的是什么？', '我们在哪里见过雨燕？']);
@@ -1525,6 +1525,44 @@ void main() {
       });
     }
   }
+
+  test('a character binding retry reports a full store to the room', () async {
+    final directory = Directory.systemTemp.createTempSync('room-bind-full-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final path = '${directory.path}/memory.sqlite';
+    final visit = await _Visit.open([_message(words: '我们在这里。')], memoryPath: path);
+    final writer = sqlite3.open(path);
+    addTearDown(writer.close);
+    final db = visit.database;
+    db.execute('PRAGMA busy_timeout=0');
+    db.execute('CREATE TABLE pressure(data BLOB)');
+    db.execute('CREATE TEMP TRIGGER full_character BEFORE INSERT ON memory_characters '
+        'BEGIN INSERT INTO pressure VALUES(zeroblob(1048576)); END');
+    final pages = db.select('PRAGMA page_count').single.values.single as int;
+    db.execute('PRAGMA max_page_count=${pages + 8}');
+
+    final uncaught = <Object>[];
+    writer.execute('BEGIN IMMEDIATE');
+    try {
+      runZonedGuarded(() {
+        visit.attachment.updateCharacter(const CompanionCharacter(name: '乙'), const CompanionMoves(), sourceKey: 'local:full');
+      }, (error, _) => uncaught.add(error));
+      expect(visit.attachment.characterId, isNull);
+    } finally {
+      writer.execute('ROLLBACK');
+    }
+    await _until(() => uncaught.isNotEmpty || visit.ui.failures.isNotEmpty);
+    expect(uncaught, isEmpty);
+    expect(visit.ui.failures.single.error,
+        isA<SqliteException>().having((error) => error.resultCode, 'code', SqlError.SQLITE_FULL));
+    expect(visit.attachment.characterId, isNull);
+    db.execute('DROP TRIGGER full_character');
+    db.execute('PRAGMA max_page_count=2147483646');
+    await visit.attachment.submit('现在能保存了吗？');
+    final role = visit.attachment.characterId!;
+    expect(visit.memory.store.companionCharacter(role)?['source_key'], 'local:full');
+    expect(visit.userSource['character_id'], role);
+  });
 
   test('a completed screen classification keeps its receipt across a short SQLite write lock', () async {
     final directory = Directory.systemTemp.createTempSync('screen-usage-');
