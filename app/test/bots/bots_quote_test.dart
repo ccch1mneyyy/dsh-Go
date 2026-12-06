@@ -101,17 +101,20 @@ void main() {
     final pending = Completer<Object?>();
     final fake = FakeDsBotTransport(team: sampleTeam(working: false))..handlers['send'] = (_) => pending.future;
     await _open(tester, fake, room: true);
-    _draft(tester, _room).select('@所有人 原话');
+    // Exactly 1,200 visible characters; escaping @ must not cut off the tail.
+    final padding = '文' * 1192;
+    final passage = '@所有人 $padding 原话';
+    _draft(tester, _room).select(passage);
     final composer = _composer(tester);
     composer.controller.text = '@Writer 这是什么意思？';
     composer.onSend();
-    expect(_sends(fake).single['text'], '> @\u2060所有人 原话\n\n@Writer 这是什么意思？');
+    expect(_sends(fake).single['text'], '> @\u2060所有人 $padding 原话\n\n@Writer 这是什么意思？');
     await tester.pumpAndSettle();
     expect(find.byType(QuoteChip), findsNothing);
 
     pending.completeError(StateError('send rejected'));
     await tester.pumpAndSettle();
-    expect(tester.widget<QuoteChip>(find.byType(QuoteChip)).quote, '@所有人 原话');
+    expect(tester.widget<QuoteChip>(find.byType(QuoteChip)).quote, passage);
     expect(_composer(tester).controller.text, '@Writer 这是什么意思？');
   });
 

@@ -37,11 +37,12 @@ Future<void> sendBotDraft(
   try {
     final draft = ref.read(botDraftQuoteProvider((host: origin.host, botId: botId, roomId: roomId)).notifier);
     final sent = draft.take();
-    // The group router scans even blockquotes for @mentions. A word joiner
-    // makes quoted @ text look the same without inviting those people again.
-    final passage = roomId == null ? sent.quote : sent.quote?.replaceAll(RegExp(r'@(?!\u2060)'), '@\u2060');
+    var block = withQuote(sent.quote ?? '', '');
+    // The group router scans even blockquotes for @mentions. Escape them after
+    // formatting so invisible word joiners don't spend the quote's length budget.
+    if (roomId != null) block = block.replaceAll(RegExp(r'@(?!\u2060)'), '@\u2060');
     input.clear();
-    final ok = await send(passage == null ? text : withQuote(passage, text));
+    final ok = await send(block.isEmpty ? text : '$block\n\n$text');
     if (ok || !context.mounted || retired || !sameTarget(ref.read(dsBotProvider)) || input.text.isNotEmpty) return;
     if (draft.restore(sent)) input.text = text;
   } finally {
