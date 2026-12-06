@@ -1121,6 +1121,14 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
       final claim = _agentClaim(row['claim_id'] as String);
       final turn = _agentTurn(row['turn_id'] as String);
       final role = turn['character_id'] as String?;
+      // Only the scope the worker would start next. A scope pruned from the
+      // claim (screen memory turned off) or already finished stays closed.
+      final completed = _agentIds(claim['completed_scopes'] as String);
+      final unfinished = [
+        for (final scope in (jsonDecode(claim['scope_characters'] as String) as List).cast<String?>())
+          if (!completed.contains(scope ?? '')) scope,
+      ];
+      if (unfinished.isEmpty || unfinished.first != role) continue;
       final day = claim['local_day'] as String;
       final zone = claim['zone_id'] as String;
       final sources = _agentMaintenanceSources(claim, role);

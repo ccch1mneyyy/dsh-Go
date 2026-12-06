@@ -477,6 +477,58 @@ void main() {
     expect((resumed['sources'] as List<MemoryRow>).single['id'], 's');
     expect(store.cards().single['text'], '蓝信封里的船票。');
   });
+
+  test('a private scope removed with screen memory is not resumed over a finished claim', () {
+    final db = sqlite3.openInMemory();
+    var now = DateTime.utc(2026, 11, 21, 1).millisecondsSinceEpoch;
+    final store = CompanionMemoryStore(db, nowMilliseconds: () => now);
+    addTearDown(store.close);
+    final role = store.ensureCompanionCharacter(sourceKey: 'local:screen-diary')['id'] as String;
+    final yesterday = now - Duration.millisecondsPerDay;
+    store.submitMessage(id: 's', sessionId: 'light', text: '船票收在蓝信封。', saidAtUtc: yesterday, offsetMinutes: 0);
+    store.submitMessage(
+      id: 'screen:boat',
+      sessionId: 'light',
+      text: '屏幕上有一艘蓝色的船。',
+      role: 'assistant',
+      saidAtUtc: yesterday,
+      offsetMinutes: 0,
+      characterId: role,
+    );
+    MemoryRow? next() => store.nextAgentMaintenance(kind: 'organize', offsetMinutes: 0, estimateTokens: (_) => 1);
+    final claim = next()!;
+    expect(claim['scope_characters'], [null, role]);
+    MemoryRow begin([String? character]) =>
+        store.beginAgentMaintenance(kind: 'organize', claimId: claim['id'] as String, characterId: character);
+    final shared = begin()['id'] as String;
+    _charge(store, shared);
+    store.finishAgentMaintenance(turnId: shared, complete: true);
+    final private = begin(role)['id'] as String;
+    _charge(store, private);
+    _fillTool(db, "BEFORE INSERT ON memory_cards WHEN NEW.collection='diary'");
+    expect(
+      () => store.applyAgentMemoryTool(
+        turnId: private,
+        callId: 'daily',
+        toolName: 'diary',
+        input: {
+          'text': '今天一起看了蓝色的船。',
+          'sources': ['screen:boat'],
+        },
+      ),
+      throwsA(_full),
+    );
+    store.finishAgentMaintenance(turnId: private, complete: true);
+    store.setScreenMemoryEnabled(false);
+    expect(store.nextAgentMaintenance(kind: 'organize', offsetMinutes: 0, estimateTokens: (_) => 1), isNull);
+
+    now += Duration.millisecondsPerDay + 1;
+    store.submitMessage(id: 'later', sessionId: 'light', text: '后来把信封交给了船长。', saidAtUtc: now - 1, offsetMinutes: 0);
+    now += Duration.millisecondsPerDay;
+    final later = next();
+    expect(later?['id'], isNot(claim['id']));
+    expect(later?['scope_characters'], [null]);
+  });
 }
 
 Matcher get _full => isA<SqliteException>().having((error) => error.resultCode, 'resultCode', SqlError.SQLITE_FULL);
