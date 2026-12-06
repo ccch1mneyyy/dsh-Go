@@ -135,6 +135,18 @@ test('an append held behind a path change is replayed against the replacement sn
   assert.equal(calls.filter((c) => c.method === 'snapshot').length, 2);
 });
 
+function visibleRow(chat, node, windowIndex) {
+  const attrs = new Map([['mesid', String(windowIndex)]]);
+  const row = {
+    dataset: { node },
+    getAttribute: (name) => attrs.get(name),
+    setAttribute: (name, value) => attrs.set(name, value),
+    querySelectorAll: () => [],
+  };
+  chat.firstElementChild = row;
+  return row;
+}
+
 test('a floor drawn with its window index before delivery receives its absolute number', async () => {
   const { w, chat, snapshot, deliver } = page();
   const ready = w.dsh.scripts.ready();
@@ -143,15 +155,11 @@ test('a floor drawn with its window index before delivery receives its absolute 
   await ready;
   // The chat draws only the end of this path: a floor new to its cache still
   // has the local index from render until an engine row supplies its number.
-  let mesid = '19';
-  chat.firstElementChild = {
-    dataset: { node: 'new-swipe' },
-    setAttribute(name, value) { if (name === 'mesid') mesid = value; },
-  };
+  const visible = visibleRow(chat, 'new-swipe', 19);
   const row = { ...message(100, 'new'), swipes: [{ ref: ref('new-swipe') }] };
   deliver(1, { baseRevision: 'r0', newRevision: 'r1', upsertMessages: [row],
     indexChanges: { 100: row.ref }, variables: [variable(row)] });
-  assert.equal(mesid, '100');
+  assert.equal(visible.getAttribute('mesid'), '100');
 });
 
 test('a new swipe on an old floor receives its absolute number with or without an append', async () => {
@@ -164,17 +172,13 @@ test('a new swipe on an old floor receives its absolute number with or without a
 
     const updated = { ...history[85], swipes: [{ ref: ref('new-swipe') }] };
     const tail = message(100, 'new-tail');
-    let mesid = '5';
-    chat.firstElementChild = {
-      dataset: { node: 'new-swipe' },
-      setAttribute(name, value) { if (name === 'mesid') mesid = value; },
-    };
+    const visible = visibleRow(chat, 'new-swipe', 5);
     deliver(1, {
       baseRevision: 'r0', newRevision: 'r1',
       upsertMessages: append ? [updated, tail] : [updated],
       indexChanges: append ? { 100: tail.ref } : {},
     });
-    assert.equal(mesid, '85', 'append=' + append);
+    assert.equal(visible.getAttribute('mesid'), '85', 'append=' + append);
     assert.equal(calls.filter((c) => c.method === 'snapshot').length, 1);
   }
 });
