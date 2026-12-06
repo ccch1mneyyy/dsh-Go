@@ -1,5 +1,7 @@
 part of 'companion_memory_store.dart';
 
+typedef _ReplayedReceipt = ({String table, String id, String? hostRequest, String checksum});
+
 /// Preserve a returned classifier receipt while the archive is write-locked.
 /// The auxiliary database only holds accounting for the original request.
 extension CompanionScreenUsageStore on CompanionMemoryStore {
@@ -66,20 +68,44 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
   }
 
   void retryDeferredScreenUsage() {
-    _withScreenUsageJournal(create: false, (journal) {
+    _retrySettledReceiptCleanup();
+    _retryDeferredScreenUsage(recoverOriginals: _originalRecoveryFailure != null);
+  }
+
+  void _retryDeferredScreenUsage({required bool recoverOriginals, String? throughId}) {
+    final deferLockedCleanup = recoverOriginals && _pollingRecoveryJournal;
+    SqliteException? usageFailure;
+    _withScreenUsageJournal(create: false, onFailure: (error) => usageFailure = error, (journal) {
       final archiveId = archive['id']! as String;
       final tables = journal.select("SELECT name FROM sqlite_master WHERE type='table'").map((row) => row['name']).toSet();
       final disputed = <String>{};
       for (final table in ['receipts', 'confirmed_receipts', 'unsent_receipts']) {
         if (tables.contains(table)) {
-          _replayScreenUsage(journal, table, archiveId, disputed, hasUnsentProofs: tables.contains('unsent_receipts'));
+          _replayScreenUsage(journal, table, archiveId, disputed, hasUnsentProofs: tables.contains('unsent_receipts'),
+              deferLockedCleanup: deferLockedCleanup);
         }
       }
     });
-    if (_originalRecoveryFailure != null) _recoverDeferredOriginals();
+    if (recoverOriginals) {
+      // A completed reply can depend on the durable dispatch accounting above.
+      // Leave the original untouched while that evidence is unreadable.
+      if (usageFailure case final error?) {
+        if (const [SqlError.SQLITE_BUSY, SqlError.SQLITE_LOCKED, SqlError.SQLITE_FULL].contains(error.resultCode)) {
+          _originalRecoveryFailure = error;
+        } else {
+          _originalRecoveryFailure = null;
+          log('Companion could not replay usage before journaled originals (SQLite ${error.extendedResultCode})',
+              name: 'companion.memory');
+        }
+      } else {
+        _recoverDeferredOriginals(throughId: throughId, deferLockedCleanup: deferLockedCleanup);
+      }
+    }
   }
 
-  void _replayScreenUsage(Database journal, String table, String archiveId, Set<String> disputed, {required bool hasUnsentProofs}) {
+  void _replayScreenUsage(Database journal, String table, String archiveId, Set<String> disputed, {
+    required bool hasUnsentProofs, required bool deferLockedCleanup,
+  }) {
     for (final saved in journal.select('SELECT * FROM $table WHERE archive_id=?', [archiveId])) {
       final binding = [
         saved['archive_id'],
@@ -160,12 +186,44 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       });
       if (retain) continue;
       // A crash between these two commits can only replay the same receipt.
-      journal.execute('DELETE FROM $table WHERE archive_id=? AND request_id=? AND raw_usage=?', [
-        archiveId,
-        saved['request_id'],
-        saved['raw_usage'],
-      ]);
+      _deleteReplayedReceipt(journal, deferLockedCleanup,
+          (table: table, id: saved['request_id']! as String, hostRequest: null, checksum: saved['checksum']! as String));
     }
+  }
+
+  void _deleteReceiptCopy(Database journal, _ReplayedReceipt receipt) {
+    final sourceKey = receipt.table == 'shown_screen_lines' || receipt.hostRequest != null ? 'source_id' : 'request_id';
+    final hostKey = receipt.hostRequest == null ? '' : ' AND request_id=?';
+    journal.execute('DELETE FROM ${receipt.table} WHERE archive_id=? AND $sourceKey=?$hostKey AND checksum=?',
+        [archiveId, receipt.id, ?receipt.hostRequest, receipt.checksum]);
+  }
+
+  // Only this DELETE follows a completed or superseded primary write. Keep
+  // its key for later without treating a read-only journal as a failed chat.
+  void _deleteReplayedReceipt(Database journal, bool deferLockedCleanup, _ReplayedReceipt receipt) {
+    try {
+      _deleteReceiptCopy(journal, receipt);
+      _settledReceiptCleanup.remove(receipt);
+    } on SqliteException catch (error) {
+      if (!deferLockedCleanup ||
+          !const {SqlError.SQLITE_BUSY, SqlError.SQLITE_LOCKED, SqlError.SQLITE_READONLY}.contains(error.resultCode)) {
+        rethrow;
+      }
+      _settledReceiptCleanup.add(receipt);
+    }
+  }
+
+  void _retrySettledReceiptCleanup() {
+    if (_settledReceiptCleanup.isEmpty) return;
+    final done = _withScreenUsageJournal(create: false, ifMissing: true, waitForLock: false, (journal) {
+      journal.execute('PRAGMA secure_delete=ON');
+      final tables = journal.select("SELECT name FROM sqlite_master WHERE type='table'").map((entry) => entry['name']).toSet();
+      _settledReceiptCleanup.removeWhere((receipt) {
+        if (tables.contains(receipt.table)) _deleteReceiptCopy(journal, receipt);
+        return true;
+      });
+    });
+    if (done) _settledReceiptCleanup.clear(); // Includes a file removed in the meantime.
   }
 
   // Create all three legacy tables and their order triggers before the first

@@ -92,6 +92,261 @@ void main() {
     )), isTrue);
   }
 
+  test('a damaged usage table cannot keep a live reader from accepting chat', () {
+    deferScreen('screen::before');
+    final request = store.reserveRequest(category: 'chat', provider: 'local', model: 'model', inputTokens: 1, outputTokens: 1)!;
+    expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: request, provider: 'local', model: 'model',
+        usage: {'terminal': 'complete', 'input_tokens': 1}), isTrue);
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    final journal = sqlite3.open(path);
+    final root = journal.select("SELECT rootpage FROM sqlite_schema WHERE name='receipts'").single['rootpage'] as int;
+    final pageSize = journal.select('PRAGMA page_size').single.values.single as int;
+    journal.close();
+    // Leave the schema and the separate, acknowledged screen original readable.
+    final bytes = File(path).readAsBytesSync();
+    final pageStart = (root - 1) * pageSize;
+    final header = bytes[pageStart];
+    void writeHeader(int value) {
+      final file = File(path).openSync(mode: FileMode.writeOnlyAppend);
+      try {
+        file.setPositionSync(pageStart);
+        file.writeByteSync(value);
+      } finally {
+        file.closeSync();
+      }
+    }
+    writeHeader(0xa5);
+    final damaged = sqlite3.open(path);
+    try {
+      expect(() => damaged.select('SELECT * FROM receipts'),
+          throwsA(isA<SqliteException>().having((e) => e.resultCode, 'resultCode', SqlError.SQLITE_CORRUPT)));
+      expect(damaged.select('SELECT source_id FROM shown_screen_lines').single['source_id'], 'screen::before');
+    } finally {
+      damaged.close();
+    }
+    for (final id in ['user::first', 'user::second']) {
+      expect(say(id, '再聊。', role: 'user')['id'], id);
+    }
+    writeHeader(header);
+    say('user::after', '继续。', role: 'user');
+    expect(store.messages().where((m) => m['id'] == 'screen::before'), hasLength(1));
+    store.close();
+    open();
+    expect(store.messages().map((m) => m['id']), containsAll(['user::first', 'user::second', 'user::after', 'screen::before']));
+  });
+
+  for (final action in ['submit', 'extract', 'organize']) {
+    test('an already open reader restores another writer\'s screen original before $action', () {
+      final path = store.databasePath;
+      final peer = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => now);
+      final earlier = say('user::earlier', '一起看海吧。', role: 'user', offset: 0);
+      final line = (history: (id: store.archiveId, cutoff: store.archive['history_after_seq']! as int),
+        id: 'screen::from-peer', sessionId: 'light:screen', characterId: character as String?, hostKey: null as String?,
+        words: '远处的蓝灯亮了。', saidAtUtc: now, offsetMinutes: 0, saw: null as String?, appLabel: null as String?);
+      final lock = sqlite3.open(path)..execute('BEGIN IMMEDIATE');
+      try {
+        expect(() => peer.saveShownScreenOriginal(line), throwsA(isA<SqliteException>()));
+        expect(peer.deferShownScreenOriginal(line), isTrue);
+      } finally {
+        lock.close();
+        peer.close();
+      }
+      expect(store.messages().map((row) => row['id']), [earlier['id']]);
+      if (action == 'submit') {
+        say('user::next', '是蓝色的。', role: 'user', offset: 0);
+        expect(store.messages().map((row) => row['id']), [earlier['id'], line.id, 'user::next']);
+        expect(store.screenMessageAnswered(line.id), isTrue);
+      } else {
+        now += Duration.millisecondsPerDay;
+        final turn = begin(claim(kind: action), role: action == 'extract' ? character : null);
+        expect((turn['sources']! as List).cast<MemoryRow>().map((r) => r['id']), [earlier['id'], line.id]);
+      }
+    });
+  }
+
+  test('an already open reader preserves an earlier peer line before showing its own next line', () {
+    final peer = CompanionMemoryStore(sqlite3.open(store.databasePath), nowMilliseconds: () => now);
+    try {
+      expect(peer.deferShownScreenOriginal((
+        history: (id: peer.archiveId, cutoff: peer.archive['history_after_seq']! as int),
+        id: 'screen::first', sessionId: 'light:screen', characterId: character, hostKey: null,
+        words: '先是红灯。', saidAtUtc: now, offsetMinutes: 0, saw: null, appLabel: null,
+      )), isTrue);
+    } finally {
+      peer.close();
+    }
+    say('screen::second', '现在蓝灯亮了。', offset: 0);
+    say('user::reply', '我也看见蓝灯。', role: 'user', offset: 0);
+    expect(store.messages().map((row) => row['id']), ['screen::first', 'screen::second', 'user::reply']);
+    expect(store.screenMessageAnswered('screen::second'), isTrue);
+  });
+
+  test('an already open reader settles dispatch evidence before restoring a completed chat reply', () {
+    final question = say('user::earlier', '海边有什么？', role: 'user', offset: 0);
+    final peer = CompanionMemoryStore(sqlite3.open(store.databasePath), nowMilliseconds: () => now);
+    final req = peer.reserveRequest(category: 'chat', provider: 'local', model: 'whale',
+        inputTokens: 12, outputTokens: 12)!;
+    peer.markRequestUncertain(req);
+    final usage = {'terminal':'complete', 'input_tokens':3, 'output_tokens':2};
+    try {
+      expect(peer.deferCompletedChatReply(source: question, requestId: req,
+          controlRevision: store.archive['control_revision']! as int, text: '有灯塔。',
+          saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true),
+          provider:'local', model:'whale', usage:usage), isTrue);
+      expect(peer.deferScreenUsage(archiveId:peer.archiveId, requestId:req, provider:'local', model:'whale',
+          observedSentAtMs:now, usage:usage), isTrue);
+    } finally {
+      peer.close();
+    }
+    say('user::next', '灯是什么颜色？', role:'user');
+    expect(store.messages().map((row) => row['id']), [question['id'], 'reply:user::earlier:$req', 'user::next']);
+    expect(store.requests().single['sent_at_ms'], now);
+  });
+
+  test('an already open reader retries newly discovered originals after SQLITE_FULL', () {
+    final peer = CompanionMemoryStore(sqlite3.open(store.databasePath), nowMilliseconds: () => now);
+    for (final id in ['first', 'second']) {
+      expect(peer.deferShownScreenOriginal((
+        history: (id: peer.archiveId, cutoff: peer.archive['history_after_seq']! as int),
+        id: 'screen::$id', sessionId: 'light:screen', characterId: character, hostKey: null,
+        words: '蓝灯。', saidAtUtc: now, offsetMinutes: 0, saw: null, appLabel: null,
+      )), isTrue);
+    }
+    peer.close();
+    database.execute('CREATE TABLE extra_space(data BLOB)');
+    database.execute("CREATE TEMP TRIGGER full_second BEFORE INSERT ON memory_messages WHEN NEW.id='screen::second' "
+        'BEGIN INSERT INTO extra_space VALUES(zeroblob(1048576)); END');
+    final pages = database.select('PRAGMA page_count').single.values.single as int;
+    database.execute('PRAGMA max_page_count=${pages + 8}');
+    expect(() => say('user::new', '我也看到了。', role: 'user'),
+        throwsA(isA<SqliteException>().having((e) => e.resultCode, 'full', SqlError.SQLITE_FULL)));
+    expect(store.messages().map((r) => r['id']), ['screen::first']);
+    database.execute('DROP TRIGGER full_second');
+    say('user::new', '我也看到了。', role: 'user');
+    expect(store.messages().map((r) => r['id']), ['screen::first', 'screen::second', 'user::new']);
+  });
+
+  test('settling the first visible receipt leaves later display permissions subject to deletion', () {
+    final line = (history: (id: store.archiveId, cutoff: store.archive['history_after_seq']! as int),
+      id: 'screen::first', sessionId: 'light:screen', characterId: character as String?, hostKey: null as String?,
+      words: '先看到航标。', saidAtUtc: now, offsetMinutes: 0, saw: null as String?, appLabel: null as String?);
+    expect(store.deferShownScreenOriginal(line), isTrue);
+    deferScreen('screen::later');
+    store.saveShownScreenOriginal(line);
+    expect(store.messages().map((row) => row['id']), [line.id]);
+    store.deleteMessage(id: line.id, expectedSourceRev: 1);
+    store.close();
+    open();
+    expect(store.messages(), isEmpty);
+  });
+
+  test('a read-only receipt file keeps the hot original and is cleaned after write permission returns', () {
+    const id = 'screen::permission';
+    deferScreen(id);
+    final side = '${store.databasePath}.screen-usage.sqlite';
+    try {
+      expect(Process.runSync('chmod', ['0444', side]).exitCode, 0);
+      final probe = sqlite3.open(side);
+      try {
+        try {
+          probe.execute('BEGIN');
+          probe.execute('DELETE FROM shown_screen_lines WHERE source_id=?', [id]);
+          probe.execute('ROLLBACK');
+          markTestSkipped('This account can write a mode-0444 file.');
+          return;
+        } on SqliteException catch (error) {
+          expect(error.resultCode, SqlError.SQLITE_READONLY);
+        }
+      } finally {
+        probe.close();
+      }
+      say('user::a', '看到了。', role: 'user');
+      say('user::b', '是蓝光。', role: 'user');
+      expect(store.messages().map((r) => r['id']), [id, 'user::a', 'user::b']);
+      final readonly = sqlite3.open(side);
+      try {
+        expect(readonly.select('SELECT source_id FROM shown_screen_lines').single['source_id'], id);
+      } finally {
+        readonly.close();
+      }
+    } finally {
+      Process.runSync('chmod', ['0600', side]);
+    }
+    say('user::c', '继续。', role: 'user');
+    final writable = sqlite3.open(side);
+    try {
+      expect(writable.select('SELECT source_id FROM shown_screen_lines'), isEmpty);
+    } finally {
+      writable.close();
+    }
+  }, skip: Platform.isLinux || Platform.isMacOS ? false : 'POSIX file permissions');
+
+  test('a read-only primary archive keeps the original ahead of the next hot input', () {
+    deferScreen('screen::permission');
+    database.execute('PRAGMA query_only=ON');
+    try {
+      expect(() => say('user::first', '看到了。', role: 'user'),
+          throwsA(isA<SqliteException>().having((e) => e.resultCode, 'read-only primary', SqlError.SQLITE_READONLY)));
+      expect(store.messages(), isEmpty);
+    } finally {
+      database.execute('PRAGMA query_only=OFF');
+    }
+    say('user::first', '看到了。', role: 'user');
+    expect(store.messages().map((r) => r['id']), ['screen::permission', 'user::first']);
+  });
+
+  for (final withUsage in [false, true]) {
+    test('an already open owner can store its journaled original with cleanup locked (usage=$withUsage)', () {
+      const id = 'screen::first';
+      final line = (history: (id: store.archiveId, cutoff: store.archive['history_after_seq']! as int),
+        id: id, sessionId: 'light:screen', characterId: character as String?, hostKey: null as String?,
+        words: '蓝灯。', saidAtUtc: now, offsetMinutes: 0, saw: null as String?, appLabel: null as String?);
+      if (withUsage) {
+        final req = store.reserveRequest(category: 'chat', provider: 'local', model: 'm',
+            inputTokens: 3, outputTokens: 3)!;
+        store.markRequestSent(req);
+        expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: req, provider: 'local',
+            model: 'm', usage: {'terminal':'complete', 'input_tokens':2}), isTrue);
+      }
+      expect(store.deferShownScreenOriginal(line), isTrue);
+      final writer = sqlite3.open(store.databasePath)..execute('BEGIN IMMEDIATE');
+      try {
+        expect(() => store.saveShownScreenOriginal(line),
+            throwsA(isA<SqliteException>().having((e) => e.resultCode, 'primary busy', SqlError.SQLITE_BUSY)));
+      } finally {
+        writer.close();
+      }
+      final side = sqlite3.open('${store.databasePath}.screen-usage.sqlite')..execute('BEGIN IMMEDIATE');
+      try {
+        store.saveShownScreenOriginal(line);
+        say('user::reply', '看到了。', role: 'user');
+        expect(store.messages().map((row) => row['id']), [id, 'user::reply']);
+        expect(side.select('SELECT source_id FROM shown_screen_lines').single['source_id'], id);
+      } finally {
+        side.close();
+      }
+      expect(store.discardShownScreenReceipt(archiveId: store.archiveId, sourceId: id), isTrue);
+    });
+  }
+
+  for (final lock in ['IMMEDIATE', 'EXCLUSIVE']) {
+    test('an already open reader can accept input while only settled screen cleanup is locked ($lock)', () {
+      const id = 'screen::settled';
+      say(id, '灯是蓝色的。');
+      deferScreen(id);
+      final side = sqlite3.open('${store.databasePath}.screen-usage.sqlite')..execute('BEGIN $lock');
+      try {
+        final wait = Stopwatch()..start();
+        say('user::new', '我看到了。', role:'user');
+        wait.stop();
+        expect(wait.elapsed, lessThan(const Duration(seconds: 1)));
+        expect(store.messages().map((r) => r['id']), [id,'user::new']);
+      } finally {
+        side.close();
+      }
+    });
+  }
+
   for (final kind in ['extract', 'organize']) {
     test('a locked transcript defers the $kind claim even with another eligible source', () {
       say('user::earlier', '我们昨天一起散步。', role: 'user', offset: 0);
