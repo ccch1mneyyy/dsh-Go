@@ -4248,6 +4248,76 @@ void main() {
     });
   }
 
+  for (final (name, first, second, show) in [
+    ('away', '右上角的比分牌写着一比零，球迷们都盯着那块牌子。', '右上角的比分牌写着一比一，球迷们都盯着那块牌子。', true),
+    ('home', '右上角的比分牌写着一比零，球迷们都盯着那块牌子。', '右上角的比分牌写着二比零，球迷们都盯着那块牌子。', true),
+    ('correction', '右上角的比分牌写着一比一，球迷们都盯着那块牌子。', '右上角的比分牌写着一比零，球迷们都盯着那块牌子。', true),
+    ('unchanged', '右上角的比分牌写着一比零，球迷们都盯着那块牌子。', '右上角的比分牌写着一比零，球迷们都盯着那块牌子！', false),
+    ('ordinary comparison', '这两段花絮挺热闹，一场比一场好看。', '这两段花絮挺热闹，一场比一场更好看。', false),
+    ('clock', '时钟显示12:01，镜头里的观众还在看台等。', '时钟显示12:02，镜头里的观众还在看台等。', false),
+  ]) {
+    test('a screen score written with Chinese numerals reaches the room and history: $name', () async {
+      var elapsed = 100000;
+      http.Response classify(String words) => _message(
+        words: jsonEncode({
+          'scene': 'video',
+          'mood': 'calm',
+          'salience': .9,
+          'busy': false,
+          'quip': words,
+          'emotion': 'neutral',
+        }),
+      );
+      final visit = await _Visit.open(
+        [classify(first), classify(second)],
+        clock: () => CompanionInitiativeClock(wallMs: _now + elapsed, monoMs: elapsed, offsetMinutes: 480),
+        screenElapsedMilliseconds: () => elapsed,
+      );
+      final ambient = _AmbientUi();
+      final resident = _screenStoryResident(visit, ambient);
+      await resident.openMemory();
+      final native = _ScreenSamplePort(frequency: 'normal')..install();
+      final observer = CompanionScreenObserver(agent: visit.agent);
+      bool complete(int count) =>
+          visit.requests.length == count &&
+          !visit.agent.running &&
+          visit.memory.store.requests().length == count &&
+          visit.memory.store.requests().every((row) => row['state'] == 'finished' && row['terminal'] == 'complete');
+      List<String> saved() => [
+        for (final row in visit.memory.store.messages())
+          if ((row['id']! as String).startsWith('screen:')) row['text']! as String,
+      ];
+      try {
+        observer.start();
+        await native.noted.future.timeout(const Duration(seconds: 5));
+        native.releaseNote.complete();
+        await _until(() => complete(1) && saved().length == 1);
+        await pumpEventQueue();
+        final history = visit.agent.screenLineRepeats(second);
+        elapsed += companionScreenTempos['normal']!.aside;
+        await _until(() => native.notes == 2 && complete(2));
+        await pumpEventQueue(times: 80);
+        final shown = [for (final item in ambient.presented) item.text];
+        expect(
+          visit.requests,
+          hasLength(2),
+          reason: 'both classifications completed before checking the visible lines',
+        );
+        expect(native.samples, 2);
+        expect(shown, [first, if (show) second]);
+        expect(saved(), shown);
+        expect(history, !show);
+      } finally {
+        if (!native.releaseNote.isCompleted) native.releaseNote.complete();
+        observer.dispose();
+        await pumpEventQueue();
+        native.close();
+        resident.close();
+        await visit.close();
+      }
+    });
+  }
+
   for (final (name, first, aside, next, changed) in [
     ('18 remaining', '这一轮测试还剩18个失败。', '这一轮测试还剩1个失败。', '这一轮测试还剩18个失败。', true),
     ('1 remaining', '这一轮测试还剩18个失败。', '这一轮测试还剩1个失败。', '这一轮测试还剩1个失败。', false),
