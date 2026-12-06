@@ -60,6 +60,7 @@ const tavernCanvasFramesJs = r'''
     frontTheme(frame);
     function layout(){
       if(!frame.isConnected||!doc.body)return;
+      if(dsh.loadFrontFonts)dsh.loadFrontFonts(doc);
       var pending=false;
       function fit(){
         pending=false;
@@ -107,6 +108,7 @@ const tavernCanvasFramesJs = r'''
   }
   function frontDocument(html,enabled){
     var doc=new DOMParser().parseFromString(html,'text/html');
+    if(dsh.prepareFrontFonts)dsh.prepareFrontFonts(doc);
     doc.querySelectorAll('style').forEach(function(s){s.textContent=frontVh(s.textContent);});
     doc.querySelectorAll('[style]').forEach(function(el){el.setAttribute('style',frontVh(el.getAttribute('style')));});
     if(enabled){

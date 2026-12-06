@@ -6,7 +6,8 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const html = readFileSync(process.env.DSH_CANVAS_FRAMES_PAGE, 'utf8');
-const script = html.match(/<script nonce="n0nce">([\s\S]*)<\/script><\/body>/)[1];
+const tag = '<script nonce="n0nce">';
+const script = html.slice(html.lastIndexOf(tag) + tag.length, html.lastIndexOf('</script></body>'));
 const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function canvas() {
@@ -112,4 +113,9 @@ test('five independent front ends read and update their own floor after ready, a
   for (const [id, row] of rows.entries()) {
     assert.equal(row.app.textContent, expected(id, (id === 1 ? '楼' : '更新') + id));
   }
+});
+
+test('jQuery selectors and ready handlers stay in each real frame', { skip: !process.env.CHROME_BIN }, async () => {
+  const { checkBrowser } = await import('./canvas_frames_browser.mjs');
+  await checkBrowser(html, process.env.CHROME_BIN);
 });

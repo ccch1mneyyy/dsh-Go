@@ -485,18 +485,29 @@ ${lowPower ? tavernCalmJs : ''}
       var replied=writing;writing=false;
       // A message drawn as it was is kept, not drawn again: its HTML (and
       // anything a card put in it) stays as it is.
-      var kept={},fresh=[];
-      for(var c=chat.firstElementChild;c;c=c.nextElementSibling){if(c.dataset.node)kept[c.dataset.node]=c;}
+      var kept=new Map(),fresh=[],wanted=new Set(list.map(function(e){return e.node;}));
+      // Remove stale rows first. Moving a surviving iframe's ancestor with
+      // insertBefore destroys its browsing context, even in the same chat.
+      for(var c=chat.firstElementChild,next;c;c=next){
+        next=c.nextElementSibling;
+        if(wanted.has(c.dataset.node))kept.set(c.dataset.node,c);
+        else{sight.unwatch(c);releaseFronts(c);c.remove();}
+      }
       for(var i=0;i<list.length;i++){
-        var e=list[i],key=sig(e),m=kept[e.node||''];
-        if(m&&m._dsh===key){delete kept[e.node];m.setAttribute('mesid',String(e.mesid));}
-        else{m=mes(e);m._dsh=key;fresh.push(m);}
+        var e=list[i],key=sig(e),m=kept.get(e.node);
+        if(m&&m._dsh===key){m.setAttribute('mesid',String(e.mesid));}
+        else{
+          var old=m;m=mes(e);m._dsh=key;fresh.push(m);
+          if(old){sight.unwatch(old);releaseFronts(old);chat.replaceChild(m,old);}
+        }
         // Only the latest are always drawn; the rest while in sight.
         sight.watch(m,i>=list.length-$tavernCanvasTail);
         var at=chat.children[i];
-        if(at!==m)chat.insertBefore(m,at||null);
+        if(at!==m){
+          if(m.parentNode===chat&&chat.moveBefore)chat.moveBefore(m,at||null);
+          else chat.insertBefore(m,at||null);
+        }
       }
-      while(chat.children.length>list.length){var gone=chat.lastElementChild;sight.unwatch(gone);releaseFronts(gone);gone.remove();}
       fresh.forEach(dshScope);
       if(lowPower)dshCalm();
       lastList=list;
@@ -765,7 +776,13 @@ ${lowPower ? tavernCalmJs : ''}
   function renumber(){
     for(var c=chat.firstElementChild;c;c=c.nextElementSibling){
       if(!c.dataset.node)continue;
-      var f=floorOf(c.dataset.node);if(f>=0)c.setAttribute('mesid',String(f));
+      var f=floorOf(c.dataset.node);
+      if(f<0)continue;
+      c.setAttribute('mesid',String(f));
+      c.querySelectorAll('iframe[data-dsh-message]').forEach(function(frame){
+        var name='TH-message--'+f+'--'+frame.dataset.dshMessage;
+        if(frame.name!==name)frame.name=name;
+      });
     }
   }
   // Displayed messages (酒馆助手's 渲染楼层 page).
