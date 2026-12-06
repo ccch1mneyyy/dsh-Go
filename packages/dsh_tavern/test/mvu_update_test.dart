@@ -12,6 +12,51 @@ MvuJson _objectSchema(MvuJson properties, {bool extensible = true}) => <String, 
 };
 
 void main() {
+  test('schema sampling skips the first control entries and detaches retained metadata', () async {
+    const marker = r'$__META_EXTENSIBLE__$';
+    final meta = <String, Object?>{
+      r'$arrayMeta': true,
+      r'$meta': {
+        'extensible': {
+          'gate': [1],
+        },
+        'template': {
+          'seed': [2],
+        },
+      },
+    };
+    final previous = <String, Object?>{
+      'stat_data': {
+        'hp': 2,
+        'inventory': [
+          meta,
+          <String, Object?>{'slot': 4},
+        ],
+        'duplicate': [marker, meta, marker, 1],
+        'empty': [meta, marker],
+        'literal': {r'$meta': false},
+      },
+    };
+    final original = jsonEncode(previous);
+    final result = await updateMvu("_.add('hp', 1);", previous);
+    expect(result.issues, isEmpty);
+    final state = result.data['stat_data'] as MvuJson;
+    final properties = (result.data['schema'] as MvuJson)['properties'] as MvuJson;
+    final inventory = properties['inventory'] as MvuJson;
+    final element = inventory['elementType'] as MvuJson;
+    expect((element['properties'] as MvuJson).keys, ['slot']);
+    expect((properties['duplicate'] as MvuJson)['elementType'], {'type': 'string'});
+    expect((properties['empty'] as MvuJson)['elementType'], {'type': 'any'});
+    final literal = (properties['literal'] as MvuJson)['properties'] as MvuJson;
+    expect((literal[r'$meta'] as MvuJson)['type'], 'boolean');
+
+    ((inventory['extensible'] as MvuJson)['gate'] as List<Object?>).add(3);
+    ((inventory['template'] as MvuJson)['seed'] as List<Object?>).add(4);
+    expect((state['inventory'] as List<Object?>).first, meta);
+    expect(state['duplicate'], [marker, meta, marker, 1]);
+    expect(jsonEncode(previous), original);
+  });
+
   test('closed update and patch blocks preserve literal paths and partial success', () async {
     final previous = <String, Object?>{
       'stat_data': <String, Object?>{
@@ -76,6 +121,34 @@ _.add('counter', 1);
     expect(truncated.issues.single.code, 'unclosed_update');
   });
 
+  test('automatic updates accept whole commands in closed ranges of the expanded text', () async {
+    const expanded = """🧭 _.add('n', 100);
+<update>_.add('n', 1);<VariableUpdate>_.add('n', 2);</VariableUpdate></update><update></update>
+<update>_.add('n',</update>
+3);
+<update>_.add('n', 200);<UpdateVariable>_.add('n', 4);</UpdateVariable>""";
+    late List<MvuCommand> parsed;
+    final result = await updateMvu(
+      '{{body}}',
+      <String, Object?>{
+        'stat_data': <String, Object?>{'n': 0},
+      },
+      expand: (_) => expanded,
+      blocksOnly: true,
+      onPhase: (phase) async {
+        if (phase.kind == MvuPhaseKind.parsed) parsed = phase.commands;
+      },
+    );
+    expect(_state(result)['n'], 7);
+    expect(parsed.map((c) => c.offset), [
+      for (final n in [1, 2, 4]) expanded.indexOf("_.add('n', $n);"),
+    ]);
+    expect(result.issues.map((i) => (i.code, i.offset)), [
+      ('unclosed_update', expanded.indexOf("<update>_.add('n', 200)")),
+      ('invalid_command', expanded.indexOf("_.add('n',</update>")),
+    ]);
+  });
+
   test('patch structure errors discard one block while valid commands continue', () async {
     final data = <String, Object?>{
       'stat_data': <String, Object?>{'counter': 11, 'label': 'old'},
@@ -110,6 +183,28 @@ _.add('counter', 1);
     );
     final ignoredTail = await updateMvu("<think>_.add('counter', 500);", result.data);
     expect(_state(ignoredTail)['counter'], 13);
+  });
+
+  test('nested reasoning preserves offsets of the following update', () async {
+    final hidden = '思考🧭\r\n' * 256;
+    const command = "_.add('counter', 1);";
+    final message =
+        '<Thinking>$hidden<analysis><unknown>$command</thinking>\n</analysis>'
+        '$command</THINKING><UpdateVariable>$command</UpdateVariable>';
+    late List<MvuCommand> parsed;
+    final result = await updateMvu(
+      message,
+      <String, Object?>{
+        'stat_data': <String, Object?>{'counter': 3},
+      },
+      onPhase: (phase) async {
+        if (phase.kind == MvuPhaseKind.parsed) parsed = phase.commands;
+      },
+    );
+    expect(result.issues, isEmpty);
+    expect(_state(result)['counter'], 4);
+    expect(parsed.single.fullMatch, command);
+    expect(parsed.single.offset, message.lastIndexOf(command));
   });
 
   test('line and block comments cannot execute commands and preserve source offsets', () async {
@@ -409,6 +504,32 @@ _.insert('absent', 'x', 1);''';
       ),
       throwsFormatException,
     );
+  });
+
+  test('nested update descriptions retain JavaScript key order, numbers and JSON escaping', () async {
+    final leaf = <String, Object?>{
+      '10': <Object?>[],
+      '01': <String, Object?>{},
+      '2': <Object?>[-0.0, 1e-7, 1e20, 1e21],
+      'label': '雪"\n\\',
+    };
+    Object? tree = leaf;
+    var expected = r'{"2":[0,1e-7,100000000000000000000,1e+21],"10":[],"01":{},"label":"雪\"\n\\"}';
+    for (var level = 0; level < 120; level++) {
+      if (level.isEven) {
+        tree = <Object?>[tree];
+        expected = '[$expected]';
+      } else {
+        tree = <String, Object?>{'nested': tree};
+        expected = '{"nested":$expected}';
+      }
+    }
+    final result = await updateMvu("_.set('slot', 0);", {
+      'stat_data': {'slot': tree},
+    });
+    expect(result.issues, isEmpty);
+    expect((result.data['display_data']! as MvuJson)['slot'], '$expected->0 ');
+    expect((result.data['delta_data']! as MvuJson)['slot'], '$expected->0 ');
   });
 
   test('nonobject roots retain their values and old schema without hidden initialization', () async {
