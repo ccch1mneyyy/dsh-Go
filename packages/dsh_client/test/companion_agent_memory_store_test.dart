@@ -8746,6 +8746,64 @@ void main() {
     });
   }
 
+  test('a full scoring marker table still preserves the measured final checkpoint', () {
+    final start = now = DateTime.utc(2026, 11, 20, 12).millisecondsSinceEpoch;
+    final role = character('local:measured');
+    void checkpoint(CompanionMemoryStore target, String segment, int at, int elapsed) =>
+        target.recordCompanionPresence(
+          characterId: role, segmentId: segment, startedAtMs: at, elapsedMs: elapsed,
+          offsetMinutes: 0, finalCheckpoint: true,
+        );
+    checkpoint(store, 'yesterday', start - Duration.millisecondsPerDay, 65000);
+    store.settleCompanionAffinity(nowMs: start, offsetMinutes: 0);
+    checkpoint(store, 'afternoon', start, 65000);
+    final path = '${directory.path}/memory.sqlite';
+    final journal = sqlite3.open('$path.presence.sqlite');
+    journal.execute('''
+      CREATE TABLE pressure(id INTEGER PRIMARY KEY AUTOINCREMENT);
+      INSERT INTO pressure(id) VALUES(9223372036854775807);
+      CREATE TRIGGER full_marker BEFORE INSERT ON settling_finals
+      BEGIN INSERT INTO pressure(id) VALUES(NULL); END
+    ''');
+    try {
+      expect(() => journal.execute('INSERT INTO pressure(id) VALUES(NULL)'),
+          throwsA(isA<SqliteException>().having((e) => e.resultCode, 'sqlite code', SqlError.SQLITE_FULL)));
+    } finally {
+      journal.close();
+    }
+    final peerDb = sqlite3.open(path);
+    final peer = CompanionMemoryStore(peerDb, nowMilliseconds: () => now);
+    peerDb.execute('PRAGMA busy_timeout=0');
+    var offered = false;
+    int? code;
+    database.trace = SqliteTraceCallback((event) {
+      if (offered || event is! SqliteTraceStatement ||
+          !(event.sql ?? '').trimLeft().startsWith('UPDATE memory_affinity SET score_milli')) {
+        return 0;
+      }
+      offered = true;
+      try {
+        checkpoint(peer, 'afternoon', start, 125000);
+      } on SqliteException catch (error) {
+        code = error.resultCode;
+      }
+      return 0;
+    }, row: false, profile: false);
+    try {
+      store.settleCompanionAffinity(nowMs: start + Duration.millisecondsPerDay, offsetMinutes: 0);
+    } finally {
+      database.trace = null;
+      peer.close();
+    }
+    expect(offered, isTrue);
+    expect(code, SqlError.SQLITE_BUSY);
+    reopen();
+    expect(database.select("SELECT elapsed_ms FROM memory_affinity_presence WHERE segment_id='afternoon'")
+        .single['elapsed_ms'], 125000);
+    expect(database.select("SELECT companionship_ms FROM memory_affinity_days WHERE character_id=? AND local_day=?",
+        [role, '2026-11-20']).single['companionship_ms'], 125000);
+  });
+
   for (final duringCommit in [false, true]) {
     test('daily affinity includes a final checkpoint arriving during settlement (commit: $duringCommit)', () {
       now = DateTime.utc(2026, 11, 20, 12).millisecondsSinceEpoch;
