@@ -2418,6 +2418,9 @@ void main() {
       var observedAt = _now;
       var posts = 0, modelPosts = 0, busyWrites = 0;
       var locked = false, finishedOnHost = false;
+      bool? acceptedSentWithLock, acceptedClosedWithLock;
+      var responseFailed = false;
+      final settlementLocks = <({bool afterFailure, bool locked})>[];
       void unlock() {
         if (locked) writer.execute('ROLLBACK');
         locked = false;
@@ -2456,8 +2459,22 @@ void main() {
             response.add(frame);
           }
         } else {
+          if (throughClose) {
+            writer.execute('BEGIN IMMEDIATE');
+            locked = true;
+          }
+          // Trace only the classifier, from this frame until classifyScreen returns.
+          visit.database.trace = SqliteTraceCallback((event) {
+            if (event is SqliteTraceStatement && event.sql?.trim() == 'BEGIN IMMEDIATE') {
+              settlementLocks.add((afterFailure: responseFailed, locked: !writer.autocommit));
+            }
+            return 0;
+          }, row: false, profile: false);
+          acceptedSentWithLock = !writer.autocommit;
           response.writeln(jsonEncode({'requestId': body!['requestId'], 'type': 'accepted',
             'instanceId': HostModelRoute.instanceId, 'provider': HostModelRoute.provider, 'model': companionLightModel}));
+          await response.flush();
+          acceptedClosedWithLock = !writer.autocommit;
         }
         await response.close();
       };
@@ -2474,13 +2491,33 @@ void main() {
       await visit.container.read(companionSessionsProvider.notifier).ready;
       await visit.container.read(companionPersonaProvider.notifier).ready;
       await visit.container.read(companionModeProvider.notifier).choose(CompanionMode.full);
-      final result = await visit.agent.classifyScreen(context: {'type': 'screen_observation', 'text': '在读第八章。'});
+      final result = await visit.agent.classifyScreen(
+        context: {'type': 'screen_observation', 'text': '在读第八章。'},
+        onFailure: (_) => responseFailed = true,
+      );
+      if (!confirmed) {
+        visit.database.trace = null;
+        expect(settlementLocks, contains((afterFailure: false, locked: throughClose)),
+          reason: 'phone writer during accepted-only settlement');
+        if (throughClose) {
+          expect(settlementLocks, contains((afterFailure: true, locked: true)),
+            reason: 'accepted-only settlement is retried after the failed response drains');
+        }
+        expect(acceptedSentWithLock, throughClose, reason: 'phone writer when sending accepted');
+        expect(acceptedClosedWithLock, throughClose, reason: 'phone writer at accepted-only response close');
+      }
       expect(posts, 1);
       expect(modelPosts, confirmed ? 1 : 0);
       expect(finishedOnHost, confirmed);
       final id = visit.memory.store.requests().single['id'];
       if (!throughClose) unlock();
+      if (!confirmed && throughClose) {
+        expect(() => visit.database.execute('BEGIN IMMEDIATE'),
+          throwsA(isA<SqliteException>().having((error) => error.resultCode, 'resultCode', SqlError.SQLITE_BUSY)));
+      }
+      expect(writer.autocommit, !throughClose, reason: 'phone writer before owner close');
       await visit.close();
+      expect(writer.autocommit, !throughClose, reason: 'phone writer after owner close');
       unlock();
       final reopened = await _Visit.open([], memoryPath: path);
       final row = reopened.memory.store.requests().single;
