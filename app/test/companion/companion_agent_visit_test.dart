@@ -2085,6 +2085,7 @@ void main() {
       var observedAt = _now;
       var posts = 0, modelPosts = 0, busyWrites = 0;
       var locked = false, finishedOnHost = false;
+      bool? acceptedClosedWithLock;
       void unlock() {
         if (locked) writer.execute('ROLLBACK');
         locked = false;
@@ -2126,6 +2127,14 @@ void main() {
           response.writeln(jsonEncode({'requestId': body!['requestId'], 'type': 'accepted',
             'instanceId': HostModelRoute.instanceId, 'provider': HostModelRoute.provider, 'model': companionLightModel}));
         }
+        if (!confirmed) {
+          await response.flush();
+          if (throughClose) {
+            writer.execute('BEGIN IMMEDIATE');
+            locked = true;
+          }
+          acceptedClosedWithLock = !writer.autocommit;
+        }
         await response.close();
       };
       SharedPreferences.setMockInitialValues({
@@ -2146,8 +2155,17 @@ void main() {
       expect(modelPosts, confirmed ? 1 : 0);
       expect(finishedOnHost, confirmed);
       final id = visit.memory.store.requests().single['id'];
+      if (!confirmed) {
+        expect(acceptedClosedWithLock, throughClose, reason: 'phone writer at accepted-only response close');
+      }
       if (!throughClose) unlock();
+      if (!confirmed && throughClose) {
+        expect(() => visit.database.execute('BEGIN IMMEDIATE'),
+          throwsA(isA<SqliteException>().having((error) => error.resultCode, 'resultCode', SqlError.SQLITE_BUSY)));
+      }
+      expect(writer.autocommit, !throughClose, reason: 'phone writer before owner close');
       await visit.close();
+      expect(writer.autocommit, !throughClose, reason: 'phone writer after owner close');
       unlock();
       final reopened = await _Visit.open([], memoryPath: path);
       final row = reopened.memory.store.requests().single;
