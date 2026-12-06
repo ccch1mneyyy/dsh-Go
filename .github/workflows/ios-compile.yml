@@ -36,7 +36,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ios-compile-${{ github.ref }}
+  group: ios-compile-${{ inputs.archive_only && 'archive-' || '' }}${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -150,6 +150,12 @@ jobs:
       FLUTTER_VERSION: 3.47.7
       FLUTTER_SHA256: dd9da574c3168460550117eb0e8dd0313ae934fabf64a82a6d557fff5fd1422e
     steps:
+      - name: Reject conflicting dispatch modes
+        if: ${{ inputs.regression_only && inputs.archive_only }}
+        run: |
+          echo 'regression_only and archive_only cannot both be enabled' >&2
+          exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -442,6 +448,7 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-flutter-${{ env.FLUTTER_VERSION }}-${{ env.FLUTTER_SHA256 }}
 
       - name: Install Flutter
+        id: install-flutter
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' && steps.flutter-sdk.outputs.cache-hit != 'true' }}
         run: |
           archive="flutter_macos_arm64_${FLUTTER_VERSION}-stable.zip"
@@ -451,7 +458,7 @@ jobs:
           unzip -q "$RUNNER_TEMP/$archive" -x 'flutter/bin/cache/artifacts/engine/android-*/*' -d ~/flutter-ios-sdk
 
       - name: Save Flutter SDK
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && steps.flutter-sdk.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && steps.install-flutter.outcome == 'success' && steps.flutter-sdk.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/flutter-ios-sdk
