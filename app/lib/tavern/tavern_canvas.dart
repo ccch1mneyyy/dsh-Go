@@ -146,7 +146,14 @@ final _lang = RegExp(r'^[\w-]*');
 
 String _front(String html) => '<template data-dsh-front>${_escape(html)}</template>';
 
-final _documentStart = RegExp(r'^<(?:!doctype\s+html\b|(?:html|head|body)(?:\s|>))', caseSensitive: false);
+// A bare page can sit between two pieces of narration. Do not take an
+// apparent end tag in a script, style or comment for the end of that page.
+final _barePageToken = RegExp(
+  r'<!--[\s\S]*?-->|<(script|style|textarea|pre)\b[^>]*>[\s\S]*?</\1\s*>|'
+  r'^[ \t]{0,3}<(!doctype\s+html|html|head|body)\b|</(html|body)\s*>',
+  caseSensitive: false,
+  multiLine: true,
+);
 
 /// A message's text as the canvas shows it: paragraphs with their line
 /// breaks, Markdown's emphasis, what is said in <q>, ```html blocks (and code
@@ -155,11 +162,7 @@ final _documentStart = RegExp(r'^<(?:!doctype\s+html\b|(?:html|head|body)(?:\s|>
 String tavernStoryHtml(String text) {
   final source = text.replaceAll('\r\n', '\n');
   final out = <String>[];
-  void prose(String segment) {
-    if (_documentStart.hasMatch(segment.trimLeft())) {
-      out.add(_front(segment.trim()));
-      return;
-    }
+  void blocks(String segment) {
     for (final block in tavernHtmlBlocks(segment)) {
       final trimmed = block.trim();
       if (trimmed.isEmpty) continue;
@@ -174,6 +177,29 @@ String tavernStoryHtml(String text) {
       } else {
         out.add('<p>${_inline(trimmed).replaceAll('\n', '<br>')}</p>');
       }
+    }
+  }
+
+  void prose(String segment) {
+    var at = 0;
+    int? start;
+    var close = '';
+    for (final token in _barePageToken.allMatches(segment)) {
+      if (start == null && token[2] != null) {
+        blocks(segment.substring(at, token.start));
+        start = token.start;
+        final tag = token[2]!.toLowerCase();
+        close = tag == 'body' || tag == 'head' ? 'body' : 'html';
+      } else if (start != null && token[3]?.toLowerCase() == close) {
+        out.add(_front(segment.substring(start, token.end).trim()));
+        at = token.end;
+        start = null;
+      }
+    }
+    if (start == null) {
+      blocks(segment.substring(at));
+    } else {
+      out.add(_front(segment.substring(start).trim()));
     }
   }
 
@@ -1542,6 +1568,8 @@ ${lowPower ? tavernCalmJs : ''}
 ${tavernCanvasHelpersJs(mvu: mvu)}
 $tavernCanvasFramesJs
 $tavernCanvasHostJs
+  window.TavernHelper={};
+  shared.forEach(function(k){if(Object.prototype.hasOwnProperty.call(dsh.scripts,k))window.TavernHelper[k]=window[k];});
   // MVU (when the card uses it) is on for this chat and Mvu shared before
   // any of them runs.
   function startScripts(){
@@ -1577,6 +1605,7 @@ $tavernCanvasHostJs
     frame.onload=function(){
       var w=frame.contentWindow;if(!w||frames[s.key]!==f)return;
       shared.forEach(function(k){if(window[k]!==undefined)w[k]=window[k];});
+      w.TavernHelper=window.TavernHelper;
       own.then(function(){
         if(frames[s.key]!==f)return;
         var el=w.document.createElement('script');el.type='module';

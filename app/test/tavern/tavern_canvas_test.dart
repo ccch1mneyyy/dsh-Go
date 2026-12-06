@@ -192,6 +192,9 @@ void main() {
     expect(html.parseFragment(tavernStoryHtml('```\n$page\n```')).querySelector('template')?.text, page);
     expect(html.parseFragment(tavernStoryHtml('```text\n$page\n```')).querySelector('template')?.text, page);
     expect(tavernStoryHtml('```\n<div>x</div>\n```'), '<pre><code>&lt;div&gt;x&lt;/div&gt;</code></pre>');
+    final mixed = html.parseFragment(tavernStoryHtml('前文。\n\n$page\n\n中间。\n\n$page\n\n后文。'));
+    expect(mixed.querySelectorAll('template').map((el) => el.text), [page, page]);
+    expect(mixed.querySelectorAll('p').map((el) => el.text), ['前文。', '中间。', '后文。']);
     // Bare, its CSS and code across blank lines kept whole.
     expect(html.parseFragment(tavernStoryHtml(page)).querySelector('template')?.text, page);
     expect(
