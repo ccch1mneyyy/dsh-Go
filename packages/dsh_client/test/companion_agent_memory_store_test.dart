@@ -7861,6 +7861,86 @@ void main() {
       });
     }
 
+    for (final recovery in ['finish', 'reopen', 'queued receipt', 'busy journal on first open', 'disabled while queued']) {
+      test('a rate-limited private screen scope remains available on a later day ($recovery)', () {
+        now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
+        final role = character('local:limited');
+        store.setScreenMemoryEnabled(true);
+        final source = sayAs('screen:host:limited', '阅读页上有一本纸质书。', role, role: 'assistant');
+        if (recovery == 'disabled while queued') {
+          final extract = store.nextAgentMaintenance(kind: 'extract', forceTail: true, offsetMinutes: 0,
+              estimateTokens: (text) => text.length)!;
+          final id = store.beginAgentMaintenance(kind: 'extract', claimId: extract['id']! as String, characterId: role)['id']! as String;
+          observed(reserve(id));
+          store.finishAgentMaintenance(turnId: id, complete: true);
+          expect(store.messages().single['extraction_state'], 'done');
+        }
+        now += Duration.millisecondsPerDay;
+        final claimId = next()!['id']! as String;
+        final sharedId = store.beginAgentMaintenance(kind: 'organize', claimId: claimId)['id']! as String;
+        observed(reserve(sharedId));
+        store.finishAgentMaintenance(turnId: sharedId, complete: true);
+        final turnId = store.beginAgentMaintenance(kind: 'organize', claimId: claimId, characterId: role)['id']! as String;
+        final request = reserve(turnId);
+        store.markRequestSent(request);
+        final usage = {
+          'provider': 'deepseek', 'model': 'deepseek-flash', 'http_status': 429,
+          'terminal': 'http_error', 'complete': false, 'usage_semantics': 'unknown',
+        };
+        if (recovery != 'finish' && recovery != 'reopen') {
+          final writer = sqlite3.open('${directory.path}/memory.sqlite');
+          database.execute('PRAGMA busy_timeout=0');
+          writer.execute('BEGIN IMMEDIATE');
+          try {
+            expect(() => store.recordUsage(request, usage),
+                throwsA(isA<SqliteException>().having((e) => e.resultCode, 'code', SqlError.SQLITE_BUSY)));
+            store.deferAgentMaintenanceUsage(archiveId: store.archive['id']! as String, turnId: turnId,
+                requestId: request, provider: 'deepseek', model: 'deepseek-flash', usage: usage);
+          } finally {
+            writer.close();
+          }
+        } else {
+          store.recordUsage(request, usage);
+          store.finishRequest(request, terminal: 'http_error');
+        }
+        if (recovery == 'finish') {
+          store.finishAgentMaintenance(turnId: turnId, complete: false);
+        } else {
+          if (recovery == 'busy journal on first open' || recovery == 'disabled while queued') {
+            final journal = sqlite3.open('${directory.path}/memory.sqlite.screen-usage.sqlite');
+            journal.execute('BEGIN EXCLUSIVE');
+            try {
+              reopen();
+              expect(store.requests().singleWhere((row) => row['id'] == request)['raw_usage'], isNull);
+              if (recovery == 'disabled while queued') {
+                store.setScreenMemoryEnabled(false);
+                store.setScreenMemoryEnabled(true);
+              }
+            } finally {
+              journal.close();
+            }
+          }
+          reopen();
+        }
+        final receipt = store.requests().singleWhere((row) => row['id'] == request);
+        expect(receipt['raw_usage'], usage);
+        expect(receipt['terminal'], 'http_error');
+        expect(next(), isNull, reason: 'a rate-limited physical request still consumes its daily opportunity');
+        now += Duration.millisecondsPerDay;
+        reopen();
+        expect(store.requests().singleWhere((row) => row['id'] == request), receipt);
+        final resumed = next();
+        if (recovery == 'disabled while queued') {
+          expect(resumed, isNull, reason: 'a late accounting receipt must respect an intervening opt-out');
+          return;
+        }
+        expect(resumed, isNotNull, reason: 'the provider rejected this role before examining its screen line');
+        expect(resumed!['scope_characters'], [role]);
+        final fresh = store.beginAgentMaintenance(kind: 'organize', claimId: resumed['id']! as String, characterId: role);
+        expect((fresh['sources'] as List<MemoryRow>).map((row) => row['id']), [source['id']]);
+      });
+    }
+
     test('a released role receipt keeps only the served shared scope examined', () {
       now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
       final role = character('local:screen-organize');

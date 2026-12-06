@@ -792,6 +792,20 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
               row['id'],
             ]);
           }
+          if (row['category'] == 'organize' && terminal == 'http_error' && usage['http_status'] == 429) {
+            final turn = _agentTurn(saved['turn_id'] as String);
+            final role = turn['character_id'] as String?;
+            if (turn['closed'] != 0 && role != null && !_agentMaintenanceEffectPossible(turn)) {
+              // A cold reader may already have retired this scope before the
+              // side journal became readable. Preserve the charged daily claim.
+              final claim = _agentClaim(turn['claim_id'] as String);
+              final completed = _agentIds(claim['completed_scopes'] as String);
+              if (completed.remove(role)) {
+                _db.execute('UPDATE memory_agent_maintenance_claims SET completed_scopes=? WHERE id=?',
+                    [jsonEncode(completed), claim['id']]);
+              }
+            }
+          }
         });
         journal.execute('DELETE FROM maintenance_receipts WHERE archive_id=? AND request_id=? AND checksum=?', [
           archiveId,
@@ -1272,20 +1286,40 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
 
   // A confirmed unsent Host preflight keeps its uncertainty timestamp for audit.
   // Its released reservation cannot establish that this scope was examined.
-  bool _agentMaintenanceEffectPossible(Row turn) =>
+  // A returned HTTP rate limit also leaves it unexamined, while the sent
+  // request still counts toward the original daily budget and cooldown.
+  bool _agentMaintenanceEffectPossible(Row turn, {bool includeMissingUsage = true}) =>
       _agentIds(turn['changed_cards'] as String).isNotEmpty ||
       _db
           .select(
-            '''
+            r'''
         SELECT 1 FROM memory_agent_maintenance_requests a JOIN memory_requests r ON r.id=a.request_id
-        WHERE a.turn_id=? AND r.state!='released' AND (r.sent_at_ms IS NOT NULL OR r.uncertain_at_ms IS NOT NULL) LIMIT 1
+        WHERE a.turn_id=?1 AND r.state!='released' AND (r.sent_at_ms IS NOT NULL OR r.uncertain_at_ms IS NOT NULL)
+          AND (?2 OR r.raw_usage IS NOT NULL OR r.terminal NOT IN ('interrupted','dispatch_unknown'))
+          AND CASE WHEN json_valid(r.raw_usage) THEN
+            json_extract(r.raw_usage,'$.terminal') IS NOT 'http_error' OR json_extract(r.raw_usage,'$.http_status') IS NOT 429
+            ELSE 1 END LIMIT 1
       ''',
-            [turn['id']],
+            [turn['id'], includeMissingUsage ? 1 : 0],
           )
           .isNotEmpty;
 
   void _removeAgentScreenSources(Row claim, String? activeRole) {
     final completed = _agentIds(claim['completed_scopes'] as String);
+    final retained = completed.toSet();
+    // A scope closed with a pending physical receipt can later turn out to
+    // have received only a 429. Opting out retires its captured screen sources
+    // even when the receipt journal cannot yet be read.
+    for (final turn in _db.select('''SELECT t.* FROM memory_agent_turns t WHERE t.claim_id=?
+      AND t.origin_kind='organize' AND EXISTS(
+        SELECT 1 FROM memory_agent_maintenance_requests a JOIN memory_requests r ON r.id=a.request_id
+        WHERE a.turn_id=t.id AND r.state!='released' AND r.raw_usage IS NULL
+          AND (r.terminal IS NULL OR r.terminal IN ('interrupted','dispatch_unknown')))
+      ''', [claim['id']])) {
+      if (!_agentMaintenanceEffectPossible(turn, includeMissingUsage: false)) {
+        retained.remove(turn['character_id'] as String? ?? '');
+      }
+    }
     final screenIds = {
       for (final row in _db.select(
         '''
@@ -1296,7 +1330,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
       ))
         // A completed role's identity is also its proof against older unserved
         // parents. Shared completion does not complete another private role.
-        if (!completed.contains(row['character_id'] as String? ?? '')) row['id'],
+        if (!retained.contains(row['character_id'] as String? ?? '')) row['id'],
     };
     final sources = _agentRevisions(claim['source_revisions'] as String)
       ..removeWhere((id, _) => screenIds.contains(id));

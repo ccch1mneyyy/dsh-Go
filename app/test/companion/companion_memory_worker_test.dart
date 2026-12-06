@@ -506,6 +506,40 @@ void main() {
     expect(store.nextBatch(forceTail: true, estimateTokens: estimateCompanionMemoryTokens), isNull);
   });
 
+  test('a role offered yesterday’s screen line after HTTP 429 keeps the receipt and can try on the next day', () async {
+    final phone = _Phone();
+    phone.now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
+    final role = phone.store.ensureCompanionCharacter(sourceKey: 'local:limited')['id']! as String;
+    phone.store.setScreenMemoryEnabled(true);
+    final source = phone.store.submitMessage(
+      id: 'screen:host:limited', sessionId: 'light:screen', role: 'assistant',
+      text: '阅读页上有一本纸质书。', saidAtUtc: phone.now, offsetMinutes: 0, characterId: role,
+    );
+    phone.now += Duration.millisecondsPerDay;
+    final requests = <http.Request>[];
+    final worker = phone.withHttp((request) async {
+      requests.add(request);
+      return requests.length == 2 ? http.Response('rate limit', 429) : _reply('Nothing further to save.');
+    });
+    expect(await worker.consolidate(offsetMinutes: 0), CompanionMemoryWork.committed);
+    expect(await worker.consolidate(offsetMinutes: 0), CompanionMemoryWork.waiting);
+    expect(await worker.consolidate(offsetMinutes: 0), CompanionMemoryWork.idle);
+    expect(requests, hasLength(2));
+    final limited = phone.store.requests().singleWhere((r) => r['terminal'] == 'http_error');
+    expect(limited['sent_at_ms'], phone.now);
+    expect((limited['raw_usage'] as Map)['http_status'], 429);
+    phone.now += Duration.millisecondsPerDay;
+    expect(await worker.consolidate(offsetMinutes: 0), CompanionMemoryWork.committed);
+    expect(requests, hasLength(3));
+    for (final request in requests.skip(1)) {
+      final context = _input(request);
+      expect(context['character_id'], role);
+      expect((context['sources'] as List).single, containsPair('id', source['id']));
+    }
+    expect(phone.store.requests().singleWhere((r) => r['id'] == limited['id']), limited);
+    expect(await worker.consolidate(offsetMinutes: 0), CompanionMemoryWork.idle);
+  });
+
   test('screen maintenance sends actual assistant provenance and saves a shared moment without confirmation', () async {
     final phone = _Phone();
     final role = phone.store.ensureCompanionCharacter(sourceKey: 'local:screen-whale')['id']! as String;

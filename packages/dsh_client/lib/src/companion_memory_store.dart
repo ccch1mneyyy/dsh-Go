@@ -443,6 +443,8 @@ class CompanionMemoryStore {
           _db.execute('PRAGMA user_version = 24');
         });
       }
+      // Read a durable provider verdict before retiring an interrupted scope.
+      _retryMaintenanceUsage();
       _transaction(() {
         // Chat reads a separate window of screen speech, even when the room has none.
         _db.execute('''CREATE INDEX IF NOT EXISTS memory_messages_screen_history
@@ -539,7 +541,6 @@ class CompanionMemoryStore {
       _retryCompletedChatReplies();
       _recoverHostReplies();
       retryDeferredHostChatUsage();
-      _retryMaintenanceUsage();
     } catch (_) {
       _db.close();
       rethrow;
