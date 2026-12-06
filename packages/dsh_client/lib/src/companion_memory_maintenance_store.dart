@@ -884,7 +884,9 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
       final proofs = _fullWriteProofs(call.tool, call.input, scope);
       if (proofs == null) {
         if (_db.select("SELECT 1 FROM memory_agent_calls WHERE turn_id=? AND tool_name=? AND input_sha256=? "
-            "AND state='applied' LIMIT 1", [turn['id'], call.tool, digest]).isNotEmpty) continue;
+            "AND state='applied' LIMIT 1", [turn['id'], call.tool, digest]).isNotEmpty) {
+          continue;
+        }
         return scope;
       }
       final owners = _fullWriteOwners(proofs.sources, events, sources);

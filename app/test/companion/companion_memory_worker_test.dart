@@ -1919,7 +1919,7 @@ void main() {
       final first = _Phone(sqlite3.open(path));
       const plan = '明天去坐火车。', fact = '我把火车票放在蓝色信封里。';
       first.say('plan', plan);
-      first.say('ticket', '${fact}明天再问我。');
+      first.say('ticket', '$fact明天再问我。');
       final claim = first.store.nextAgentMaintenance(
         kind: 'extract', offsetMinutes: 480, forceTail: true, estimateTokens: estimateCompanionMemoryTokens,
       )!;

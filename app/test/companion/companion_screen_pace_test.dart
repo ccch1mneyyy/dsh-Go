@@ -151,7 +151,7 @@ void main() {
     expect(unbroken, '${List.filled(44, '🐳').join()}…', reason: 'no sentence boundary still leaves a bounded, readable line');
     final prefix = List.filled(43, '字').join();
     for (final glyph in ['🇨🇳', '👍🏽', 'e\u0301', '👩‍🚀']) {
-      expect(CompanionScreenReading.parse({...value, 'quip': '$prefix${glyph}继续'})!.quip, '$prefix…',
+      expect(CompanionScreenReading.parse({...value, 'quip': '$prefix$glyph继续'})!.quip, '$prefix…',
         reason: 'the ellipsis must not change the final visible character');
     }
     final joinedEnding = List.filled(40, '字').join();

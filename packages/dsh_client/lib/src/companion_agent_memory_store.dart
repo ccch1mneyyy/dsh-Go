@@ -1057,7 +1057,9 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
     if (allQueued && proofs.references.isEmpty && _db.select('''
       SELECT 1 FROM json_each(?) event JOIN memory_events e ON e.seq=event.value
       WHERE e.applied_extraction_turn IS NOT NULL LIMIT 1
-    ''', [jsonEncode([for (final id in owners) events[id]])]).isEmpty) return false;
+    ''', [jsonEncode([for (final id in owners) events[id]])]).isEmpty) {
+      return false;
+    }
     return _priorExtractionCall(turn, tool, call['input_sha256'] as String, revisions, proofs, events, owners,
         sameTurn: _lastFullAgentTurn == turn['id']);
   }
