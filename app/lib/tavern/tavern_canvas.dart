@@ -92,9 +92,34 @@ final class TavernCanvasLabels {
 /// `</script`, `<!--` or `<script` in a card's text can end or derail it.
 String _inScript(Object? value) => jsonEncode(value).replaceAll('<', r'\u003c');
 
-/// [entries] as our script's render() takes them.
-
+/// The full list sent when a page first draws its story.
 String tavernCanvasJson(List<TavernCanvasEntry> entries) => jsonEncode([for (final e in entries) e.toJson()]);
+
+/// Subsequent draws carry the positions that changed. A relocated entry can
+/// refer to its previous position even when its floor number also changed.
+String? tavernCanvasUpdate(List<TavernCanvasEntry>? previous, List<TavernCanvasEntry> entries) {
+  if (previous == null) return tavernCanvasJson(entries);
+  Map<String, int>? positions;
+  final changes = <List<Object>>[];
+  for (var i = 0; i < entries.length; i++) {
+    final e = entries[i];
+    int? from;
+    if (i < previous.length && previous[i].nodeId == e.nodeId) {
+      from = i;
+    } else if (i < previous.length || positions != null) {
+      positions ??= {for (var j = 0; j < previous.length; j++) previous[j].nodeId: j};
+      from = positions[e.nodeId];
+    }
+    final old = from == null ? null : previous[from];
+    if (old == null || old.html != e.html || old.name != e.name || old.isUser != e.isUser || old.isSystem != e.isSystem) {
+      changes.add([i, e.toJson()]);
+    } else if (from != i || old.mesid != e.mesid) {
+      changes.add([i, from!, e.mesid]);
+    }
+  }
+  if (changes.isEmpty && previous.length == entries.length) return null;
+  return jsonEncode({'length': entries.length, 'changes': changes});
+}
 
 String _escape(String text) =>
     text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
@@ -376,7 +401,7 @@ $tavernScopeJs
 ${lowPower ? tavernCalmJs : ''}
   function nearBottom(){return window.innerHeight+window.scrollY>=document.body.scrollHeight-80;}
   function toBottom(){window.scrollTo(0,document.body.scrollHeight);}
-  function sig(e){return JSON.stringify([e.name||'',!!e.user,!!e.system,e.html||'']);}
+  function sameMessage(a,b){return a===b||(a&&a.name===b.name&&a.user===b.user&&a.system===b.system&&a.html===b.html);}
   function mes(e){
     var m=document.createElement('div');
     m.className='mes';
@@ -435,17 +460,26 @@ ${lowPower ? tavernCalmJs : ''}
       c.no(e);
     },
     render:function(list){
+      if(!Array.isArray(list)){
+        var patch=list;list=lastList.slice(0,patch.length);
+        patch.changes.forEach(function(change){
+          var e=change[1];
+          if(change.length===3){e=lastList[e];if(e.mesid!==change[2])e=Object.assign({},e,{mesid:change[2]});}
+          list[change[0]]=e;
+        });
+      }
       var stay=nearBottom()||!chat.firstChild;
       if(stream){stream.remove();stream=null;}
       var replied=writing;writing=false;
       // A message drawn as it was is kept, not drawn again: its HTML (and
       // anything a card put in it) stays as it is.
-      var kept={},fresh=[];
+      var kept=Object.create(null),fresh=[];
       for(var c=chat.firstElementChild;c;c=c.nextElementSibling){if(c.dataset.node)kept[c.dataset.node]=c;}
       for(var i=0;i<list.length;i++){
-        var e=list[i],key=sig(e),m=kept[e.node||''];
-        if(m&&m._dsh===key){delete kept[e.node];m.setAttribute('mesid',String(e.mesid));}
-        else{m=mes(e);m._dsh=key;fresh.push(m);}
+        var e=list[i],m=kept[e.node||''];
+        if(m&&sameMessage(m._dsh,e)){delete kept[e.node];m.setAttribute('mesid',String(e.mesid));}
+        else{m=mes(e);fresh.push(m);}
+        m._dsh=e;
         // Only the latest are always drawn; the rest while in sight.
         sight.watch(m,i>=list.length-$tavernCanvasTail);
         var at=chat.children[i];
@@ -748,7 +782,7 @@ ${lowPower ? tavernCalmJs : ''}
       if(!m)return Promise.resolve();
       for(var i=0;i<lastList.length;i++)if(lastList[i].node===m.dataset.node)e=lastList[i];
       if(!e)return Promise.resolve();
-      var fresh=mes(e);fresh._dsh=sig(e);fresh.className=m.className;fresh.setAttribute('mesid',m.getAttribute('mesid'));
+      var fresh=mes(e);fresh._dsh=e;fresh.className=m.className;fresh.setAttribute('mesid',m.getAttribute('mesid'));
       var target=\$mes&&(\$mes.jquery?\$mes[0]:\$mes);
       if(target&&target!==m){
         var t=target.classList&&target.classList.contains('mes_text')?target:target.querySelector&&target.querySelector('.mes_text');
