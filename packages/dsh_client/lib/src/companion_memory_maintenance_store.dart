@@ -82,14 +82,15 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     if (!const ['extract', 'organize'].contains(kind) || (offsetMinutes != null && offsetMinutes.abs() > 1440)) {
       throw ArgumentError('Invalid maintenance opportunity');
     }
-    if (_originalRecoveryFailure != null || _maintenanceRecoveryLocked) {
+    final recoverOriginals = _originalRecoveryFailure != null || _hasNewTranscriptOriginal();
+    if (recoverOriginals || _maintenanceRecoveryLocked) {
       // A normal opportunity must not wait on another writer or replay stale
       // material. Reconcile the existing receipt and transcript queues in order.
       _pollingRecoveryJournal = true;
       try {
         if (_maintenanceRecoveryLocked) _retryMaintenanceUsage();
-        if (_originalRecoveryFailure != null) {
-          retryDeferredScreenUsage();
+        if (recoverOriginals) {
+          _retryDeferredScreenUsage(recoverOriginals: true);
           if (_originalRecoveryFailure != null) return null;
         }
       } finally {

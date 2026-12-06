@@ -562,8 +562,7 @@ class CompanionMemoryStore {
       _lastShownScreenGrant = _readShownScreenGrant();
       _retryWordingUsage();
       if (!screenMemoryEnabled) _retireDisabledScreenMemory();
-      retryDeferredScreenUsage();
-      _recoverDeferredOriginals();
+      _retryDeferredScreenUsage(recoverOriginals: true);
       retryDeferredHostChatUsage();
     } catch (_) {
       _db.close();
@@ -571,7 +570,35 @@ class CompanionMemoryStore {
     }
   }
 
-  void _recoverDeferredOriginals() {
+  // A different writer may have journaled a confirmed line since this owner
+  // opened. Only inspect receipts visible now; an unrelated locked journal or
+  // a redundant copy of an archived line has no bearing on a new opportunity.
+  bool _hasNewTranscriptOriginal({Set<String> pendingEarlierScreenIds = const {}, String? throughId}) {
+    _retrySettledReceiptCleanup();
+    var found = false;
+    _withScreenUsageJournal(create: false, waitForLock: false, (journal) {
+      final tables = journal.select("""SELECT name FROM sqlite_master WHERE type='table' AND name IN
+        ('shown_screen_lines','completed_chat_replies','confirmed_host_replies')""");
+      for (final row in tables) {
+        final table = row['name'] as String;
+        final messageId = table == 'shown_screen_lines' ? 'source_id' : "'reply:' || source_id || ':' || request_id";
+        for (final receipt in journal.select('SELECT $messageId AS id FROM $table WHERE archive_id=?', [archiveId])) {
+          final id = receipt['id'];
+          if (table == 'shown_screen_lines' && id != throughId && pendingEarlierScreenIds.contains(id)) continue;
+          if (_db.select('''SELECT 1 FROM memory_messages WHERE id=?
+            UNION ALL SELECT 1 FROM memory_deleted_messages WHERE id=? LIMIT 1''', [id, id]).isEmpty) {
+            found = true;
+            return;
+          }
+        }
+      }
+    });
+    return found;
+  }
+
+  void _recoverDeferredOriginals({
+    String? throughId, bool deferLockedCleanup = false, Set<String> pendingEarlierScreenIds = const {},
+  }) {
     // A replay calls submitMessage itself. Publish an error only after its
     // pass unwinds, so the current row cannot wait on its own transcript.
     _originalRecoveryFailure = null;
@@ -590,7 +617,8 @@ class CompanionMemoryStore {
       final current = archive;
       final tables = journal.select("SELECT name FROM sqlite_master WHERE type='table'").map((r) => r['name']).toSet();
       final tracked = tables.contains('original_receipt_order');
-      final pending = <({int sequence, void Function() replay})>[];
+      final legacy = <bool Function()>[];
+      final pending = <({int sequence, bool Function() replay})>[];
       for (final (table, apply) in [
         ('shown_screen_lines', _replayShownScreenLine),
         ('completed_chat_replies', _replayCompletedChatReply),
@@ -603,18 +631,33 @@ class CompanionMemoryStore {
           'SELECT r.*,$order AS receipt_sequence FROM $table r $join WHERE r.archive_id=? ORDER BY r.rowid',
           [current['id']],
         )) {
-          void replay() => apply(journal, current, row);
+          if (table == 'shown_screen_lines' && row['source_id'] != throughId &&
+              pendingEarlierScreenIds.contains(row['source_id'])) {
+            continue;
+          }
+          bool replay() {
+            _replayingTranscript = true;
+            try {
+              apply(journal, current, row, deferLockedCleanup);
+            } finally {
+              _replayingTranscript = false;
+            }
+            // A live callback may be saving this very receipt. Subsequent
+            // confirmations still belong to their own future opportunity.
+            return throughId != null && throughId == (table == 'shown_screen_lines' ? row['source_id']
+                : "reply:${row['source_id']}:${row['request_id']}");
+          }
           if (row['receipt_sequence'] case final int sequence) {
             pending.add((sequence: sequence, replay: replay));
           } else {
             // Older files recorded order within each table only.
-            replay();
+            legacy.add(replay);
           }
         }
       }
       pending.sort((a, b) => a.sequence.compareTo(b.sequence));
-      for (final receipt in pending) {
-        receipt.replay();
+      for (final replay in legacy.followedBy(pending.map((receipt) => receipt.replay))) {
+        if (replay()) break;
       }
       journal.execute('COMMIT');
     });
@@ -636,6 +679,20 @@ class CompanionMemoryStore {
   bool _screenMemoryEnabled;
   late int _lastShownScreenGrant;
   SqliteException? _originalRecoveryFailure;
+  bool _replayingTranscript = false;
+  final _settledReceiptCleanup = <_ReplayedReceipt>{};
+  Set<String> Function()? _pendingEarlierPhoneScreens;
+
+  /// At publication of a new Full room, leave its earlier phone screens to
+  /// their live display callbacks. A different assistant can finish first.
+  void keepPendingEarlierPhoneScreens(Set<String> earlier, Set<String> Function() pending) {
+    final ids = {...?_pendingEarlierPhoneScreens?.call(), ...earlier}..retainAll(pending());
+    _pendingEarlierPhoneScreens = ids.isEmpty ? null : () {
+      ids.retainAll(pending());
+      if (ids.isEmpty) _pendingEarlierPhoneScreens = null;
+      return ids;
+    };
+  }
   bool _maintenanceRecoveryLocked = false;
   bool _pollingRecoveryJournal = false;
   late CompanionMemoryBudget _requestBudget;
@@ -651,6 +708,7 @@ class CompanionMemoryStore {
   PreparedStatement? _controlRevisionQuery;
 
   void close() {
+    _pendingEarlierPhoneScreens = null;
     invalidateRawErase();
     _controlRevisionQuery?.close();
     _db.close();
@@ -1073,10 +1131,16 @@ class CompanionMemoryStore {
       throw const DshRemoteException('companion/invalid-request', 'Invalid companion source', {'status': 400});
     }
     // Recover the earlier display or reply before allocating a newer sequence.
-    if (_originalRecoveryFailure != null) {
+    final throughId = role == 'assistant' ? id : null;
+    final unboundPhone = throughId != null && scope == 'real' && id.startsWith('screen::') &&
+        id.length > 8 && id.indexOf(':', 8) < 0;
+    final pendingEarlier = unboundPhone && !_replayingTranscript
+        ? _pendingEarlierPhoneScreens?.call() ?? const <String>{} : const <String>{};
+    if (!_replayingTranscript && (_originalRecoveryFailure != null ||
+        _hasNewTranscriptOriginal(pendingEarlierScreenIds: pendingEarlier, throughId: throughId))) {
       _pollingRecoveryJournal = true;
       try {
-        retryDeferredScreenUsage();
+        _retryDeferredScreenUsage(recoverOriginals: true, throughId: throughId, pendingEarlierScreenIds: pendingEarlier);
       } finally {
         _pollingRecoveryJournal = false;
       }
