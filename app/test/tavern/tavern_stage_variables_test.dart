@@ -84,13 +84,13 @@ class _ObservedSnapshot extends TavernStateSnapshot {
         automaticEnabled: true,
       );
 
-  var valuesReads = 0;
+  var issuesReads = 0;
   var changesReads = 0;
 
   @override
-  Object? get values {
-    valuesReads++;
-    return super.values;
+  List<Map<String, Object?>> get issues {
+    issuesReads++;
+    return super.issues;
   }
 
   @override
@@ -209,8 +209,8 @@ void main() {
     ];
     expect(labels, ['−0.5', '变了', '变了']);
     expect(find.byKey(const ValueKey('tavern-state-change-地')), findsNothing);
-    expect(snapshot.valuesReads, greaterThan(0));
-    expect(snapshot.changesReads, snapshot.valuesReads);
+    expect(snapshot.issuesReads, greaterThan(0));
+    expect(snapshot.changesReads, snapshot.issuesReads);
 
     final before = snapshot.changesReads;
     await tester.enterText(find.byKey(const ValueKey('tavern-state-search')), '没有匹配的变量');
