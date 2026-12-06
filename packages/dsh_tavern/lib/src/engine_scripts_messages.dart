@@ -1391,10 +1391,12 @@ class _ScriptMessagePlan {
       // Compact the deferred pages into the part of the list already read.
       // Insertions keep their order within this pass and across retries.
       var deferred = 0;
-      for (final value in pending) {
+      for (var index = 0; index < pending.length; index++) {
+        final value = pending[index];
         final parent = links[value.id]!.parentId;
         if (parent != null && !originalLinks.containsKey(parent) && !inserted.contains(parent)) {
-          pending[deferred++] = value;
+          if (deferred != index) pending[deferred] = value;
+          deferred++;
           continue;
         }
         final initial = initialized[value.id];
