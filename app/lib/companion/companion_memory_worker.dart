@@ -485,12 +485,11 @@ class CompanionMemoryWorker {
 
           try {
             settle();
-          } on SqliteException catch (error) {
+          } on SqliteException {
+            // The receipt is journaled for a later open, but this optional
+            // question still fails so presentation never starts on a locked archive.
             _retryDrainedReceipt = settle;
-            if (preserveReceipt == null ||
-                (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED)) {
-              rethrow;
-            }
+            rethrow;
           }
         }
       } finally {

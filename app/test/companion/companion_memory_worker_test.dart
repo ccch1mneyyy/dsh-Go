@@ -1008,8 +1008,9 @@ void main() {
               );
               expect((receipt['raw_usage']! as Map)['final_usage'], _usage);
               expect(posts, 1);
-              expect(failure, isNull);
-              expect(proposed, retired ? null : '那件事怎样了？');
+              // Under the lock the optional question is dropped; only its receipt survives.
+              expect(failure?.resultCode, locked ? SqlError.SQLITE_BUSY : null);
+              expect(proposed, retired || locked ? null : '那件事怎样了？');
               expect(cold.cards().isEmpty, retired);
               expect(cold.messages().isEmpty, retired);
               expect(coldDb.select('SELECT * FROM memory_initiative_spends'), isEmpty);
