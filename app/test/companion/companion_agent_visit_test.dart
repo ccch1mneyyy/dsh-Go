@@ -4682,6 +4682,34 @@ void main() {
     });
   }
 
+  test('a rejected queued screen line does not hold back later lines or the next user message', () async {
+    final visit = await _Visit.open([]);
+    final owner = visit.memory;
+    final previousPrint = debugPrint;
+    debugPrint = (String? message, {int? wrapWidth}) {};
+    addTearDown(() => debugPrint = previousPrint);
+    var locked = true;
+    final saved = <String>[];
+    final saves = [
+      owner.saveShownScreenLine(() {
+        if (locked) throw SqliteException(extendedResultCode: SqlError.SQLITE_BUSY, message: 'database is locked');
+        saved.add('first');
+      }),
+      owner.saveShownScreenLine(
+          () => throw SqliteException(extendedResultCode: SqlError.SQLITE_CONSTRAINT, message: 'rejected')),
+      owner.saveShownScreenLine(() => saved.add('third')),
+    ];
+    await pumpEventQueue();
+    expect(saved, isEmpty);
+    expect(() => owner.flushShownScreenLines(beforeUserMessage: true), throwsA(isA<SqliteException>()));
+    locked = false;
+    owner.flushShownScreenLines(beforeUserMessage: true);
+    expect(saved, ['first', 'third']);
+    owner.flushShownScreenLines(beforeUserMessage: true);
+    await Future.wait(saves);
+    await visit.close();
+  });
+
   test('a repeated screen aside finishes the glance without spending a line', () async {
     const words = '刚才那场重逢，镜头给得很慢。';
     final native = _ScreenSamplePort(frequency: 'normal', seriousPerHour: 10, seriousUsed: 3);

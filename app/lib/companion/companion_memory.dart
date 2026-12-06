@@ -738,7 +738,17 @@ class CompanionMemoryOwner extends ChangeNotifier {
     _savingShownLines = true;
     try {
       while (_shownScreenLines.isNotEmpty) {
-        _shownScreenLines.first();
+        try {
+          _shownScreenLines.first();
+        } on Object catch (error) {
+          if (error is SqliteException &&
+              (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED)) {
+            rethrow;
+          }
+          // Only a lock is worth waiting for. A line the archive rejects must
+          // not hold back the lines after it or the next user message.
+          debugPrint('Companion could not finish saving its shown line (${error.runtimeType})');
+        }
         _shownScreenLines.removeAt(0);
       }
       _shownLineRetry?.cancel();
@@ -746,18 +756,14 @@ class CompanionMemoryOwner extends ChangeNotifier {
       _shownRetrySeconds = 1;
       _shownLinesDrained!.complete();
       _shownLinesDrained = null;
-    } on Object catch (error) {
-      // The owner outlives the visit. Keep the original write and its order.
+    } on SqliteException {
+      // The owner outlives the visit. Keep the locked write and its order.
       _shownLineRetry ??= Timer(Duration(seconds: _shownRetrySeconds), () {
         _shownLineRetry = null;
         _shownRetrySeconds = (_shownRetrySeconds * 2).clamp(1, 60);
         flushShownScreenLines();
       });
       if (beforeUserMessage) rethrow;
-      if (error is! SqliteException ||
-          (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED)) {
-        debugPrint('Companion could not finish saving its shown line (${error.runtimeType})');
-      }
     } finally {
       _savingShownLines = false;
     }
