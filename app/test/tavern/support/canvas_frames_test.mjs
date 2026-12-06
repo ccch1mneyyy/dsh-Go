@@ -12,7 +12,7 @@ const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
 function canvas() {
   const messages = Array.from({ length: 5 }, (_, id) => ({
     ref: { chatId: 'chat', nodeId: 'node-' + id }, messageId: id,
-    data: { stat_data: { text: '楼' + id } },
+    name: '角色', role: 'assistant', message: '正文' + id, data: { stat_data: { text: '楼' + id, flags: [id] } },
   }));
   const chat = { children: [], addEventListener() {}, querySelectorAll: () => [] };
   const host = {
@@ -24,12 +24,17 @@ function canvas() {
     DshTavern: { postMessage(raw) {
       const call = JSON.parse(raw);
       if (call.type !== 'call') return;
-      const result = call.method === 'snapshot' ? { lastSeq: 0, pathRevision: 'r1', messages } : {};
+      const result = call.method === 'snapshot' ? { lastSeq: 0, pathRevision: 'r1', messages,
+        variables: ['global', 'character', 'chat'].map((scope) => ({
+          target: { scope }, value: { stat_data: { [scope]: true, flags: [scope] } },
+        })),
+      } : {};
       queueMicrotask(() => host.dsh.answer({ id: call.id, ok: true, result }));
     } },
   };
   host.window = host;
   vm.runInNewContext(script, host);
+  host.dsh.setPersonas({ list: [{ id: 'persona', name: '读者' }], current: 'persona' });
   host.dsh.render([]);
   return { host, messages };
 }
@@ -71,6 +76,7 @@ test('five independent front ends read and update their own floor after ready, a
       spinner.hidden=true;
     }
     document.addEventListener('DOMContentLoaded',()=>setTimeout(()=>Promise.resolve().then(draw),0));
+    getContext().eventSource.on('st-changed',draw);
     TavernHelper.eventOn('changed',draw);
   `;
   for (const row of rows) {
@@ -83,6 +89,17 @@ test('five independent front ends read and update their own floor after ready, a
     assert.equal(row.app.textContent, expected(id, '楼' + id));
     assert.equal(row.spinner.hidden, true);
     assert.equal(row.frame.style.height, '64px');
+    const w = row.child, combined = w.TavernHelper.getAllVariables();
+    assert.deepEqual(JSON.parse(JSON.stringify(combined.stat_data)), {
+      global: true, character: true, chat: true, text: '楼' + id, flags: [id],
+    });
+    combined.stat_data.text = 'local';
+    assert.equal(w.getAllVariables().stat_data.text, '楼' + id);
+    assert.equal(w.name1, '读者');
+    assert.equal(w.name2, host.SillyTavern.name2);
+    assert.equal(w.getContext(), w.SillyTavern.getContext());
+    assert.equal(w.getContext().chat[id].mes, '正文' + id);
+    assert.equal(w.getChatMessages(id)[0].message, '正文' + id);
   }
   rows[1].events.dispatchEvent(new Event('pagehide'));
   host.dsh.scripts.deliver({ kind: 'cache', seq: 1, delta: {
@@ -91,6 +108,7 @@ test('five independent front ends read and update their own floor after ready, a
     })),
   } });
   await host.eventEmit('changed');
+  await host.eventEmit('st-changed');
   for (const [id, row] of rows.entries()) {
     assert.equal(row.app.textContent, expected(id, (id === 1 ? '楼' : '更新') + id));
   }

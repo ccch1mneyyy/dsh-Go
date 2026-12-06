@@ -496,7 +496,7 @@ ${lowPower ? tavernCalmJs : ''}
         var at=chat.children[i];
         if(at!==m)chat.insertBefore(m,at||null);
       }
-      while(chat.children.length>list.length){sight.unwatch(chat.lastElementChild);chat.lastElementChild.remove();}
+      while(chat.children.length>list.length){var gone=chat.lastElementChild;sight.unwatch(gone);releaseFronts(gone);gone.remove();}
       fresh.forEach(dshScope);
       if(lowPower)dshCalm();
       lastList=list;
@@ -666,7 +666,13 @@ ${lowPower ? tavernCalmJs : ''}
   // if the engine refused. The page leaves merge depth open; here objects
   // merge all the way down and arrays and other values are replaced whole.
   function plain(v){return v!==null&&typeof v==='object'&&!Array.isArray(v);}
-  function assignDeep(into,from){for(var k in from){if(plain(into[k])&&plain(from[k]))assignDeep(into[k],from[k]);else into[k]=clone(from[k]);}return into;}
+  function assignDeep(into,from){
+    Object.keys(from).forEach(function(k){
+      if(Object.prototype.hasOwnProperty.call(into,k)&&plain(into[k])&&plain(from[k]))assignDeep(into[k],from[k]);
+      else Object.defineProperty(into,k,{value:clone(from[k]),enumerable:true,writable:true,configurable:true});
+    });
+    return into;
+  }
   function insertDeep(into,from){for(var k in from){if(!(k in into))into[k]=clone(from[k]);else if(plain(into[k])&&plain(from[k]))insertDeep(into[k],from[k]);}return into;}
   function steps(path){
     var out=[];String(path).replace(/[^.[\\]]+|\\[(\\d+)\\]/g,function(m,i){out.push(i===undefined?m:Number(i));return m;});
@@ -797,6 +803,7 @@ ${lowPower ? tavernCalmJs : ''}
         }
         return Promise.resolve();
       }
+      releaseFronts(m);
       m.parentNode.replaceChild(fresh,m);
       sight.unwatch(m);fresh._dshIn=m._dshIn;sight.watch(fresh,m._dshTail);
       dshScope(fresh);
@@ -933,7 +940,11 @@ ${lowPower ? tavernCalmJs : ''}
     var p=personaFor(which===undefined?'current':String(which));
     return p&&personaAvatars[p.id]||null;
   }
-  Object.defineProperty(SillyTavern,'name1',{get:function(){return getCurrentPersonaName()||undefined;},enumerable:true});
+  Object.defineProperty(SillyTavern,'name1',{get:function(){
+    var name=getCurrentPersonaName();if(name)return name;
+    for(var i=msgs.length-1;i>=0;i--)if(msgs[i].role==='user'&&msgs[i].name)return msgs[i].name;
+    return 'User';
+  },enumerable:true});
   [['getPersonaNames',getPersonaNames],['getPersonaIds',getPersonaIds],['getCurrentPersonaName',getCurrentPersonaName],
    ['getCurrentPersonaId',getCurrentPersonaId],['getPersona',getPersona],
    ['getPersonaAvatarPath',getPersonaAvatarPath]].forEach(function(f){
@@ -1106,7 +1117,7 @@ ${lowPower ? tavernCalmJs : ''}
   // Outside a message it throws, as the public page says.
   function getCurrentMessageId(){
     var m=activeFront?owner(activeFront):callerMessage();
-    var id=m&&m.isConnected?(activeFront?Number(m.getAttribute('mesid')):floorOf(m.dataset.node)):-1;
+    var id=m&&m.isConnected?floorOf(m.dataset.node):-1;
     if(id<0)throw new Error('getCurrentMessageId: not called from a message on this page');
     return id;
   }
@@ -1568,6 +1579,23 @@ ${lowPower ? tavernCalmJs : ''}
 ${tavernCanvasHelpersJs(mvu: mvu)}
 $tavernCanvasFramesJs
 $tavernCanvasHostJs
+  function getAllVariables(){
+    var id=activeFront?getCurrentMessageId():getLastMessageId();
+    if(!activeFront){var m=callerMessage();if(m)id=floorOf(m.dataset.node);}
+    var all=getVariables({type:'global'});
+    assignDeep(all,getVariables({type:'character'}));
+    assignDeep(all,getVariables({type:'chat'}));
+    if(id>=0)assignDeep(all,getVariables({type:'message',message_id:id}));
+    return all;
+  }
+  share('getAllVariables',getAllVariables);
+  share('getContext',SillyTavern.getContext);
+  function shareNames(w){
+    ['name1','name2'].forEach(function(k){
+      Object.defineProperty(w,k,{configurable:true,get:function(){return SillyTavern[k];}});
+    });
+  }
+  shareNames(window);
   window.TavernHelper={};
   shared.forEach(function(k){if(Object.prototype.hasOwnProperty.call(dsh.scripts,k))window.TavernHelper[k]=window[k];});
   // MVU (when the card uses it) is on for this chat and Mvu shared before
@@ -1605,7 +1633,7 @@ $tavernCanvasHostJs
     frame.onload=function(){
       var w=frame.contentWindow;if(!w||frames[s.key]!==f)return;
       shared.forEach(function(k){if(window[k]!==undefined)w[k]=window[k];});
-      w.TavernHelper=window.TavernHelper;
+      shareNames(w);w.TavernHelper=window.TavernHelper;
       own.then(function(){
         if(frames[s.key]!==f)return;
         var el=w.document.createElement('script');el.type='module';

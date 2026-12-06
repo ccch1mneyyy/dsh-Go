@@ -23,13 +23,24 @@ const tavernCanvasFramesJs = r'''
       w[k]=value;
       if(Object.prototype.hasOwnProperty.call(dsh.scripts,k))api[k]=value;
     });
+    var context=Object.create(SillyTavern),events=context.eventSource={};
+    Object.keys(SillyTavern.eventSource).forEach(function(k){events[k]=inFront(frame,SillyTavern.eventSource[k]);});
+    context.getContext=w.getContext=api.getContext=function(){return context;};
+    w.SillyTavern=api.SillyTavern=context;
+    w.dsh=Object.create(dsh);w.dsh.scripts=Object.assign(Object.create(dsh.scripts),api);
+    shareNames(w);
     if(window.dshJQueryFor)window.dshJQueryFor(w);
     w.waitGlobalInitialized=api.waitGlobalInitialized=function(name){
       return waitGlobalInitialized(name).then(function(value){return name==='Mvu'&&w.Mvu?w.Mvu:value;});
     };
-    w.addEventListener('pagehide',function(){
+    frame._dshRelease=function(){
       for(var k in on)on[k]=on[k].filter(function(h){return h.owner!==frame;});
-    },{once:true});
+      frame._dshTheme=null;
+    };
+    w.addEventListener('pagehide',frame._dshRelease,{once:true});
+  }
+  function releaseFronts(m){
+    m.querySelectorAll('iframe[data-dsh-message]').forEach(function(f){if(f._dshRelease)f._dshRelease();});
   }
   // srcdoc runs this while still in <head>, before any card code. With
   // scripts off the parent installs the display hooks itself on load.
@@ -40,6 +51,11 @@ const tavernCanvasFramesJs = r'''
     if(runScripts&&!frame.hasAttribute('sandbox'))frontApi(w,frame);
     var theme=doc.createElement('style');
     doc.head.insertBefore(theme,doc.head.firstChild);
+    if(!themeWatcher){
+      themeWatcher=new MutationObserver(syncFrontThemes);
+      themeWatcher.observe(document.documentElement,{attributes:true,attributeFilter:['style']});
+      window.addEventListener('resize',syncFrontThemes);
+    }
     frame._dshTheme=theme;
     frontTheme(frame);
     function layout(){
@@ -82,8 +98,7 @@ const tavernCanvasFramesJs = r'''
       (lowPower?'*,*::before,*::after{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}':'');
   }
   function syncFrontThemes(){chat.querySelectorAll('iframe[data-dsh-message]').forEach(frontTheme);}
-  window.addEventListener('resize',syncFrontThemes);
-  new MutationObserver(syncFrontThemes).observe(document.documentElement,{attributes:true,attributeFilter:['style']});
+  var themeWatcher;
   // Keep viewport-height lengths anchored to the outer viewport as the
   // frame itself grows. Quoted strings, URLs and comments are literal CSS.
   function frontVh(css){
@@ -108,16 +123,19 @@ const tavernCanvasFramesJs = r'''
     var enabled=runScripts&&scripts!==false;
     (root||m).querySelectorAll('template[data-dsh-front]').forEach(function(source,i){
       if(!root&&!source.isConnected)return;
-      var frame=document.createElement('iframe');
-      frame.dataset.dshMessage=String(i);
-      frame.name='TH-message--'+m.getAttribute('mesid')+'--'+i;
-      frame.title=m.getAttribute('aria-label')||frame.name;
-      if(!enabled){
-        frame.setAttribute('sandbox','allow-same-origin');
-        frame.onload=function(){if(frame.contentDocument)dsh.openFront(frame.contentWindow);};
+      function create(){
+        var frame=document.createElement('iframe');
+        frame.dataset.dshMessage=String(i);
+        frame.name='TH-message--'+m.getAttribute('mesid')+'--'+i;
+        frame.title=m.getAttribute('aria-label')||frame.name;
+        if(!enabled){
+          frame.setAttribute('sandbox','allow-same-origin');
+          frame.onload=function(){if(frame.contentDocument)dsh.openFront(frame.contentWindow);};
+        }
+        frame.srcdoc=frontDocument(source.content.textContent,enabled);
+        return frame;
       }
-      frame.srcdoc=frontDocument(source.content.textContent,enabled);
-      source.after(frame);
+      if(!root&&sight.front)sight.front(m,source,create);else source.after(create());
     });
   }
   function activateMessages(fresh){
