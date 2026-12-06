@@ -94,6 +94,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
   static final _pendingChatOwners = <Object, CompanionMemoryOwner>{};
   late final Object _chatArchive = store.databasePath.isEmpty ? this : (store.databasePath, store.archiveId);
   final _chatWrites = <void Function()>[];
+  final _queuedReplyJournals = <void Function(), bool Function()>{};
   Future<void>? _chatWriteRetry;
   bool _flushingChatWrites = false;
   Future<bool>? _localMigration;
@@ -414,7 +415,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
   }
 
   /// A completed chat still owns its local writes after the window leaves.
-  void finishChatWrite(void Function() write, {void Function()? onQueued}) {
+  void finishChatWrite(void Function() write, {void Function()? onQueued, bool Function()? journalReply}) {
     final writer = _pendingChatOwners[_chatArchive] ?? this;
     // Older queued writes are reported and skipped, but the caller still sees
     // its own write fail on this first attempt, as before the queue existed.
@@ -429,6 +430,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
       }
     }
 
+    if (journalReply != null) writer._queuedReplyJournals[queued] = journalReply;
     writer._chatWrites.add(queued);
     try {
       writer._attemptChatWrites();
@@ -469,13 +471,20 @@ class CompanionMemoryOwner extends ChangeNotifier {
         } on SqliteException catch (error) {
           if (_chatWriteBusy(error)) {
             _chatWrites.insert(0, write);
+            // Another blocked item can precede a completed reply. Give every
+            // undelivered receipt its own chance without changing archive FIFO.
+            _queuedReplyJournals.removeWhere((_, journal) => journal());
             rethrow;
           }
           // SQLite exception messages can include the user's words in bound parameters.
           debugPrint('Companion could not finish a queued chat write (SqliteException ${error.extendedResultCode}).');
         } on DshRemoteException {
           debugPrint('Companion could not finish a queued chat write (DshRemoteException).');
+        } on Object {
+          _queuedReplyJournals.remove(write);
+          rethrow;
         }
+        _queuedReplyJournals.remove(write);
       }
     } finally {
       _flushingChatWrites = false;
@@ -1009,6 +1018,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
         _drainedScreenReceipts.clear();
         // A later owner of this archive must not hand its writes to a closed store.
         _chatWrites.clear();
+        _queuedReplyJournals.clear();
         _pendingChatOwners.removeWhere((_, owner) => identical(owner, this));
         store.close();
       }

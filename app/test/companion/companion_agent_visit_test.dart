@@ -2163,6 +2163,101 @@ void main() {
     expect(result?.reading['scene'], 'reading');
   });
 
+  for (final route in ['Light', 'Host']) {
+    for (final first in ['journal', 'archive']) {
+      test('a confirmed $route reply survives two write locks when the $first opens first',
+          () => HttpOverrides.runWithHttpOverrides(() async {
+        const question = '船边的白点是什么？', words = '我看见一只水鸟。';
+        final dir = Directory.systemTemp.createTempSync('dual-chat-writers-');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final path = '${dir.path}/memory.sqlite';
+        final main = sqlite3.open(path), side = sqlite3.open('$path.screen-usage.sqlite');
+        addTearDown(main.close);
+        addTearDown(side.close);
+        final host = route == 'Host';
+        final table = host ? 'confirmed_host_replies' : 'completed_chat_replies';
+        side.execute(host
+            ? 'CREATE TABLE $table(archive_id, source_id, request_id, source_rev, control_revision, words, said_at, offset_minutes, checksum, PRIMARY KEY(archive_id,source_id,request_id))'
+            : 'CREATE TABLE $table(archive_id, request_id, source_id, source_rev, control_revision, words, said_at, offset_minutes, checksum, PRIMARY KEY(archive_id,request_id))');
+        side.execute('CREATE TABLE attempts(request_id)');
+        side.execute('CREATE TRIGGER count_reply BEFORE INSERT ON $table BEGIN INSERT INTO attempts VALUES(NEW.request_id); END');
+        void lockBoth() {
+          main.execute('BEGIN IMMEDIATE');
+          side.execute('BEGIN IMMEDIATE');
+        }
+
+        late final _Visit visit;
+        late final String request;
+        if (host) {
+          const room = 'first-screen-session';
+          final fixture = await _FirstScreenVisit.open(memoryPath: path);
+          visit = fixture.visit;
+          fixture.bindings.binding = const CompanionBinding(room);
+          fixture.screen(1, _now - 1000, host: room);
+          visit.database.execute('PRAGMA busy_timeout=0');
+          final commit = fixture.peer.releaseCommit = Completer<void>();
+          fixture.peer.scriptedWords[question] = words;
+          final sent = visit.attachment.submit(question);
+          await fixture.peer.firstPrompt.future.timeout(const Duration(seconds: 5));
+          await _until(() => visit.attachment.text == words);
+          lockBoth();
+          commit.complete();
+          await sent;
+          request = fixture.peer.prompts.single.requestId;
+        } else {
+          visit = await _Visit.open([_message(words: words)], memoryPath: path,
+              beforeReply: (_) async => lockBoth());
+          visit.database.execute('PRAGMA busy_timeout=0');
+          await visit.attachment.submit(question);
+          request = visit.memory.store.requests().single['id']! as String;
+        }
+        final source = visit.userSource;
+        final id = "reply:${source['id']}:$request";
+        final fullText = host ? '$words\n里面有三行。' : words;
+        ResultSet current() => main.select('SELECT text FROM memory_messages WHERE id=?', [id]);
+        ResultSet attempts() => side.select('SELECT request_id FROM attempts');
+        try {
+          expect(current(), isEmpty);
+          expect(attempts(), isEmpty);
+          (first == 'journal' ? side : main).execute('ROLLBACK');
+          // The backoff itself must notice the newly writable journal, even
+          // with no further lifecycle event or user input.
+          if (first == 'journal') await _until(() => attempts().isNotEmpty);
+          visit.memory.retryChatWrites();
+          visit.memory.retryChatWrites();
+          expect(attempts().map((row) => row['request_id']), first == 'journal' ? [request] : isEmpty);
+          if (first == 'journal') {
+            expect(current(), isEmpty);
+            final saved = side.select('SELECT * FROM $table').single;
+            expect([saved['words'], saved['source_id']], [fullText, source['id']]);
+          } else {
+            expect(current().single['text'], fullText);
+          }
+          // A different process would have the two committed files, but no queue callbacks.
+          final cold = Directory('${dir.path}/cold')..createSync();
+          for (final db in [path, '$path.screen-usage.sqlite']) {
+            for (final file in [File(db), File('$db-wal')]) {
+              if (file.existsSync()) file.copySync('${cold.path}/${file.uri.pathSegments.last}');
+            }
+          }
+          final reopened = CompanionMemoryStore(sqlite3.open('${cold.path}/memory.sqlite'), nowMilliseconds: () => _now);
+          try {
+            final row = reopened.messages().singleWhere((row) => row['id'] == id);
+            expect([row['text'], row['character_id'], row['session_id']], [fullText, source['character_id'], source['session_id']]);
+          } finally {
+            reopened.close();
+          }
+        } finally {
+          if (!main.autocommit) main.execute('ROLLBACK');
+          if (!side.autocommit) side.execute('ROLLBACK');
+          visit.memory.retryChatWrites();
+        }
+        expect(current().single['text'], fullText);
+        expect(attempts().length, first == 'journal' ? 1 : 0);
+      }, _Loopback()));
+    }
+  }
+
   for (final change in ['keep', 'correct', 'delete', 'account after words', 'lock after billing']) {
     test('a cold chat restores only a completed reply that still has its original source ($change)', () async {
       final room = Directory.systemTemp.createTempSync('completed-chat-');
