@@ -627,9 +627,12 @@ class CompanionMemoryWorker {
       );
       if (!current()) return CompanionMemoryWork.stale;
       final complete = message?.stopReason == 'end_turn';
+      // Checked before the claim closes: an organize write that filled the store waits for space.
+      final organizeFull = complete && kind == 'organize' && store.hasFullOrganizeWrite(turnId);
       final settled = store.finishAgentMaintenance(turnId: turnId, complete: complete, storageFullWrites: adapter.storageFullWrites);
       ownedTurnId = null;
       if (!complete) return CompanionMemoryWork.invalid;
+      if (organizeFull) return CompanionMemoryWork.waiting;
       return settled ? CompanionMemoryWork.committed : CompanionMemoryWork.waiting;
     } on _MemoryRequestBudget {
       return CompanionMemoryWork.waiting;
