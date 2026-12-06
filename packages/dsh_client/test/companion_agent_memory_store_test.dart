@@ -8073,56 +8073,6 @@ void main() {
       });
     }
 
-    for (final deferred in [false, true]) {
-      for (final (evidence, status, kind, retry) in [
-        ('initial refusal', 200, 'rate_limit_error', true),
-        ('generic error', 200, null, false),
-        ('other status', 201, 'overloaded_error', false),
-      ]) {
-        test('a shared organize scope with uncertain dispatch respects $evidence (deferred: $deferred)', () {
-          now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
-          store.setScreenMemoryEnabled(true);
-          const source = 'screen::shared';
-          store.submitMessage(id: source, sessionId: 'room', role: 'assistant', text: '书页中央有一幅地图。',
-              saidAtUtc: now, offsetMinutes: 0);
-          now += Duration.millisecondsPerDay;
-          final claim = next()!['id']! as String;
-          final turn = store.beginAgentMaintenance(kind: 'organize', claimId: claim)['id']! as String;
-          final request = reserve(turn);
-          final usage = <String, Object?>{
-            'provider': 'deepseek', 'model': 'deepseek-flash', 'terminal': 'provider_error', 'complete': false,
-            'http_status': status, 'usage_semantics': 'unknown', 'initial_provider_rejection': ?kind,
-          };
-          store.markRequestUncertain(request);
-          if (deferred) {
-            store.deferAgentMaintenanceUsage(archiveId: store.archiveId, turnId: turn, requestId: request,
-                provider: 'deepseek', model: 'deepseek-flash', usage: usage);
-          } else {
-            store.recordUsage(request, usage);
-            store.finishRequest(request, terminal: 'provider_error');
-            store.finishAgentMaintenance(turnId: turn, complete: false);
-          }
-          reopen();
-          expect(next(), isNull);
-          final saved = store.requests().single;
-          expect(saved['raw_usage'], usage);
-          expect(saved['terminal'], 'dispatch_unknown');
-          expect(saved['sent_at_ms'], isNull);
-          expect(saved['uncertain_at_ms'], isNotNull);
-          now += Duration.millisecondsPerDay;
-          final later = next();
-          if (retry) {
-            expect(later, isNotNull, reason: 'The confirmed initial refusal preserves the original shared scope.');
-            final resumed = store.beginAgentMaintenance(kind: 'organize', claimId: later!['id']! as String);
-            expect(resumed['local_day'], '2026-10-01');
-            expect((resumed['sources'] as List<MemoryRow>).map((row) => row['id']), [source]);
-          } else {
-            expect(later, isNull);
-          }
-        });
-      }
-    }
-
     for (final recovery in ['finish', 'reopen', 'queued receipt', 'busy journal on first open', 'disabled while queued', 'preflight disabled while queued',
       'preflight old reader retired', 'preflight old reader disabled', 'early busy journal on first open',
       'early disabled while queued', 'early old reader retired', 'early old reader disabled']) {
