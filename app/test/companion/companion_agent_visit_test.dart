@@ -3521,7 +3521,13 @@ void main() {
     expect(visit.attachment.error, isNull);
     final messages = (visit.requests.single['messages']! as List).cast<Map>();
     expect(messages.map((message) => message['role']), ['user']);
-    expect(jsonEncode(messages), isNot(contains('最早的看屏台词。')));
+    final content = (messages.single['content']! as List).cast<Map>();
+    expect(content.where((block) => !(block['text']! as String).startsWith('<companion_context>')).toList(), [
+      {'type': 'text', 'text': '你好。'},
+    ]);
+    expect(_context(visit.requests.single)['screenLines'], [
+      {'id': 'screen:light:before-first-user', 'text': '最早的看屏台词。', 'said_at_utc': _now},
+    ]);
     expect(store.messages().any((row) => row['id'] == 'screen:light:before-first-user'), isTrue);
   });
 
@@ -4541,6 +4547,57 @@ void main() {
         restoredResident.close();
         await reopened.close();
       }
+    });
+  }
+
+  test('a live chat can quote the end of her opening screen speech', () async {
+    final said = '${'岸边有白色的浪花。' * 24}然后露出一只金色的船锚。';
+    final visit = await _Visit.open([_message(words: '我记得。')]);
+    final ambient = _AmbientUi();
+    await _screenStoryResident(visit, ambient).openMemory();
+    expect(await visit.agent.presentScreenQuip(text: said, emotion: 'calm', observedAtMs: _now,
+        source: const ModelSelection(provider: 'screen-provider', model: 'screen-model')), isTrue);
+    expect(ambient.presented.single.text, said);
+    visit.clockAt = DateTime.now().millisecondsSinceEpoch + 1;
+    await visit.attachment.submit('你最后说的是什么？');
+    final body = visit.requests.single;
+    final events = _context(body)['events']! as List;
+    expect(events.single['detail'], endsWith('…」'));
+    expect(jsonEncode(body['messages']), contains(said));
+  });
+
+  for (final history in ['screen first', 'after user words', 'deleted']) {
+    test('a reopened chat remembers a screen line without visual details: $history', () async {
+      const said = '那条虎鲸带着小鲸浮出水了。';
+      final room = await Directory.systemTemp.createTemp('screen-words-reopen-');
+      addTearDown(() => room.delete(recursive: true));
+      final path = '${room.path}/memory.sqlite';
+      final visit = await _Visit.open([], memoryPath: path);
+      final ambient = _AmbientUi();
+      final resident = _screenStoryResident(visit, ambient);
+      await resident.openMemory();
+      final store = visit.memory.store;
+      if (history == 'after user words') {
+        store.submitMessage(id: 'earlier-user', sessionId: store.lightSessionId,
+            text: '我们一起看看海吧。', saidAtUtc: _now, offsetMinutes: 480, characterId: resident.characterId);
+      }
+      expect(await visit.agent.presentScreenQuip(text: said, emotion: 'calm', observedAtMs: _now,
+          source: const ModelSelection(provider: 'screen-provider', model: 'screen-model')), isTrue);
+      expect(ambient.presented.single.text, said);
+      final source = store.messages().last;
+      expect([source['text'], source['screen_saw'], source['screen_app_label']], [said, null, null]);
+      if (history == 'deleted') {
+        store.deleteMessage(id: source['id']! as String, expectedSourceRev: source['source_rev']! as int);
+      }
+      resident.close();
+      await visit.close();
+
+      final cold = await _Visit.open([_message(words: '我记得。')], memoryPath: path);
+      await _screenStoryResident(cold, _AmbientUi()).openMemory();
+      await cold.attachment.submit('刚才你说了什么？');
+      expect(cold.attachment.error, isNull);
+      final prompt = jsonEncode(cold.requests.single['messages']);
+      expect(prompt, history == 'deleted' ? isNot(contains(said)) : contains(said));
     });
   }
 

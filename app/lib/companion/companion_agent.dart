@@ -579,24 +579,26 @@ class CompanionAgent extends ChangeNotifier {
       // Only the selected screen rows contribute this request-only detail.
       // It follows history trimming and survives a process restart, without
       // changing any stored/displayed line or inventing a fresh event.
+      final selectedRows = priorRows.skip(skip);
+      // The alternating transcript starts at the first user line. Keep any
+      // earlier screen words here in full; the live note can be abbreviated.
+      final opening = selectedRows.takeWhile((row) => row['role'] == 'assistant').map((row) => row['id']).toSet();
       final screenDetails = [
-        for (final row in priorRows.skip(skip))
-          if (row['role'] == 'assistant' && (row['id']! as String).startsWith(companionScreenLinePrefix))
-            if (row['screen_saw'] case final String saw when saw.isNotEmpty)
-              {
-                'id': row['id'], 'text': row['text'], 'saw': saw,
-                if (row['screen_app_label'] != null) 'app_label': row['screen_app_label'],
-                'said_at_utc': row['said_at_utc'],
-              }
-            // An aside in other words keeps only the app it was about.
-            else if (row['screen_app_label'] case final String app when app.isNotEmpty)
-              {'id': row['id'], 'text': row['text'], 'app_label': app, 'said_at_utc': row['said_at_utc']},
+        for (final row in selectedRows)
+          if (row['role'] == 'assistant' && (row['id']! as String).startsWith(companionScreenLinePrefix) &&
+              (row['screen_saw'] != null || row['screen_app_label'] != null || opening.contains(row['id'])))
+            {
+              'id': row['id'], 'text': row['text'],
+              if (row['screen_saw'] case final String saw when saw.isNotEmpty) 'saw': saw,
+              if (row['screen_app_label'] != null) 'app_label': row['screen_app_label'],
+              'said_at_utc': row['said_at_utc'],
+            },
       ];
       final data = {...?run.context?.data, if (screenDetails.isNotEmpty) 'screenLines': screenDetails};
       // A live screen note and the stored line are the same observation.
       // After forgetting, restart, or budget trimming, neither may outlive the other.
       if (data['events'] case final List events) {
-        final retained = {for (final row in priorRows.skip(skip)) row['id']: row};
+        final retained = {for (final row in selectedRows) row['id']: row};
         final visible = [
           for (final event in events.cast<Map<String, Object?>>())
             if (event['kind'] != 'screen' || !(event['id'] as String).startsWith(companionScreenLinePrefix))
