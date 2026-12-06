@@ -727,97 +727,122 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     required String model,
     required Map<String, Object?> usage,
     int? observedSentAtMs,
+    bool notSent = false,
   }) {
     _withScreenUsageJournal(create: true, (journal) {
-      journal.execute('''CREATE TABLE IF NOT EXISTS maintenance_receipts (
+      final table = notSent ? 'maintenance_unsent_receipts' : 'maintenance_receipts';
+      journal.execute('''CREATE TABLE IF NOT EXISTS $table (
         archive_id TEXT NOT NULL, turn_id TEXT NOT NULL, request_id TEXT NOT NULL,
         provider TEXT NOT NULL, model TEXT NOT NULL, raw_usage TEXT NOT NULL,
         observed_sent_at_ms INTEGER, checksum TEXT NOT NULL, PRIMARY KEY(archive_id,request_id))''');
       final receipt = [archiveId, turnId, requestId, provider, model, jsonEncode(usage), observedSentAtMs];
-      journal.execute('INSERT OR IGNORE INTO maintenance_receipts VALUES(?,?,?,?,?,?,?,?)', [
+      journal.execute('INSERT OR IGNORE INTO $table VALUES(?,?,?,?,?,?,?,?)', [
         ...receipt,
-        _screenUsageChecksum(receipt),
+        _screenUsageChecksum([...receipt, if (notSent) false]),
       ]);
     });
   }
 
   void _retryMaintenanceUsage() {
     _withScreenUsageJournal(create: false, (journal) {
-      if (journal.select("SELECT 1 FROM sqlite_master WHERE type='table' AND name='maintenance_receipts'").isEmpty) {
-        return;
-      }
-      final archiveId = archive['id'];
-      for (final saved in journal.select('SELECT * FROM maintenance_receipts WHERE archive_id=?', [archiveId])) {
-        final binding = [
-          for (final key in [
-            'archive_id',
-            'turn_id',
-            'request_id',
-            'provider',
-            'model',
-            'raw_usage',
-            'observed_sent_at_ms',
-          ])
-            saved[key],
-        ];
-        if (_screenUsageChecksum(binding) != saved['checksum']) continue;
-        final usage = jsonDecode(saved['raw_usage'] as String) as Map<String, Object?>;
-        final terminal = usage['terminal'];
-        if (terminal is! String || (usage['usage_semantics'] != null && usage['usage_semantics'] is! String)) continue;
-        _transaction(() {
-          final rows = _db.select(
-            '''
-            SELECT r.* FROM memory_requests r
-            JOIN memory_agent_maintenance_requests a ON a.request_id=r.id
-            JOIN memory_agent_turns t ON t.id=a.turn_id AND t.claim_id=a.claim_id
-            WHERE r.id=? AND a.turn_id=? AND r.batch_id=a.claim_id AND t.archive_id=?
-              AND r.category=t.origin_kind AND r.category IN ('extract','organize') AND r.provider=? AND r.model=?
-          ''',
-            [saved['request_id'], saved['turn_id'], archiveId, saved['provider'], saved['model']],
-          );
-          if (rows.isEmpty) return;
-          final row = rows.single;
-          if (row['state'] == 'released' || (row['sent_at_ms'] == null && row['uncertain_at_ms'] == null)) return;
-          if (row['raw_usage'] != null && row['raw_usage'] != saved['raw_usage']) return;
-          final oldTerminal = row['terminal'];
-          final interrupted = row['state'] == 'interrupted' &&
-              (oldTerminal == 'interrupted' || oldTerminal == 'dispatch_unknown');
-          if (oldTerminal != null && oldTerminal != terminal && !interrupted) return;
+      _retryMaintenanceReceiptTable(journal, 'maintenance_receipts', notSent: false);
+      _retryMaintenanceReceiptTable(journal, 'maintenance_unsent_receipts', notSent: true);
+    });
+  }
+
+  void _retryMaintenanceReceiptTable(Database journal, String table, {required bool notSent}) {
+    if (journal.select("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", [table]).isEmpty) return;
+    final archiveId = archive['id'];
+    for (final saved in journal.select('SELECT * FROM $table WHERE archive_id=?', [archiveId])) {
+      final binding = [
+        for (final key in [
+          'archive_id',
+          'turn_id',
+          'request_id',
+          'provider',
+          'model',
+          'raw_usage',
+          'observed_sent_at_ms',
+        ])
+          saved[key],
+        if (notSent) false,
+      ];
+      if (_screenUsageChecksum(binding) != saved['checksum']) continue;
+      final usage = jsonDecode(saved['raw_usage'] as String) as Map<String, Object?>;
+      final terminal = usage['terminal'];
+      if (terminal is! String || (usage['usage_semantics'] != null && usage['usage_semantics'] is! String)) continue;
+      _transaction(() {
+        final rows = _db.select(
+          '''
+          SELECT r.* FROM memory_requests r
+          JOIN memory_agent_maintenance_requests a ON a.request_id=r.id
+          JOIN memory_agent_turns t ON t.id=a.turn_id AND t.claim_id=a.claim_id
+          WHERE r.id=? AND a.turn_id=? AND r.batch_id=a.claim_id AND t.archive_id=?
+            AND r.category=t.origin_kind AND r.category IN ('extract','organize') AND r.provider=? AND r.model=?
+        ''',
+          [saved['request_id'], saved['turn_id'], archiveId, saved['provider'], saved['model']],
+        );
+        if (rows.isEmpty) return;
+        final row = rows.single;
+        if (row['state'] == 'released' || (row['sent_at_ms'] == null && row['uncertain_at_ms'] == null)) return;
+        if (row['raw_usage'] != null && row['raw_usage'] != saved['raw_usage']) return;
+        final oldTerminal = row['terminal'];
+        final interrupted = row['state'] == 'interrupted' &&
+            (oldTerminal == 'interrupted' || oldTerminal == 'dispatch_unknown');
+        if (oldTerminal != null && oldTerminal != terminal && !interrupted) return;
+        final sentAt = row['sent_at_ms'] ?? saved['observed_sent_at_ms'];
+        final released = notSent && sentAt == null;
+        final turn = row['category'] == 'organize' ? _agentTurn(saved['turn_id'] as String) : null;
+        final unexamined = released || (terminal == 'http_error' && usage['http_status'] == 429);
+        final mayReopen = !unexamined || turn == null || turn['closed'] == 0 ||
+            !_capturedScreenScope(turn) || _ownsPendingScreenScope(turn['id'] as String);
+        if (released) {
+          _recordUnsentUsage(row, usage);
+          // A first reader may already have retired the claim while the
+          // journal was busy. Other sent children still own their daily slot.
+          if (mayReopen) {
+            _db.execute('''UPDATE memory_agent_maintenance_claims SET state='not_sent' WHERE id=? AND state='interrupted'
+            AND changed_cards='[]' AND NOT EXISTS(SELECT 1 FROM memory_requests WHERE batch_id=?
+              AND category IN ('extract','organize') AND state!='released'
+              AND (sent_at_ms IS NOT NULL OR uncertain_at_ms IS NOT NULL))''', [row['batch_id'], row['batch_id']]);
+          }
+        } else {
           _recordUsage(row, usage);
-          final sentAt = row['sent_at_ms'] ?? saved['observed_sent_at_ms'];
-          if (sentAt != null && (oldTerminal == null || interrupted)) {
-            _db.execute("UPDATE memory_requests SET sent_at_ms=?,state='finished',terminal=? WHERE id=?", [
-              sentAt,
-              terminal,
-              row['id'],
-            ]);
+        }
+        if (sentAt != null && (oldTerminal == null || interrupted)) {
+          _db.execute("UPDATE memory_requests SET sent_at_ms=?,state='finished',terminal=? WHERE id=?", [
+            sentAt,
+            terminal,
+            row['id'],
+          ]);
+        }
+        if (turn != null && (unexamined || sentAt != null || terminal != 'preflight_error')) {
+          final turnId = turn['id'] as String;
+          _settlePendingCardReview(turnId, unexamined: unexamined);
+          if ((!unexamined || !_agentMaintenanceEffectPossible(turn)) && _ownsPendingScreenScope(turnId)) {
+            _db.execute('DELETE FROM memory_agent_pending_screen_scopes WHERE turn_id=?', [turnId]);
           }
-          if (row['category'] == 'organize') {
-            _settlePendingCardReview(saved['turn_id'] as String,
-                rateLimited: terminal == 'http_error' && usage['http_status'] == 429);
-          }
-          if (row['category'] == 'organize' && terminal == 'http_error' && usage['http_status'] == 429) {
-            final turn = _agentTurn(saved['turn_id'] as String);
-            final role = turn['character_id'] as String?;
-            if (turn['closed'] != 0 && role != null && !_agentMaintenanceEffectPossible(turn)) {
-              // A cold reader may already have retired this scope before the
-              // side journal became readable. Preserve the charged daily claim.
-              final claim = _agentClaim(turn['claim_id'] as String);
-              final completed = _agentIds(claim['completed_scopes'] as String);
-              if (completed.remove(role)) {
-                _db.execute('UPDATE memory_agent_maintenance_claims SET completed_scopes=? WHERE id=?',
-                    [jsonEncode(completed), claim['id']]);
-              }
+        }
+        if (turn != null && unexamined && mayReopen) {
+          final role = turn['character_id'] as String?;
+          if (turn['closed'] != 0 && role != null && !_agentMaintenanceEffectPossible(turn)) {
+            // A cold reader may already have retired this scope before the
+            // side journal became readable. Preserve the charged daily claim.
+            final claim = _agentClaim(turn['claim_id'] as String);
+            final completed = _agentIds(claim['completed_scopes'] as String);
+            if (completed.remove(role)) {
+              _db.execute('UPDATE memory_agent_maintenance_claims SET completed_scopes=? WHERE id=?',
+                  [jsonEncode(completed), claim['id']]);
             }
           }
-        });
-        journal.execute('DELETE FROM maintenance_receipts WHERE archive_id=? AND request_id=? AND checksum=?', [
-          archiveId,
-          saved['request_id'],
-          saved['checksum'],
-        ]);
-      }
-    });
+        }
+      });
+      journal.execute('DELETE FROM $table WHERE archive_id=? AND request_id=? AND checksum=?', [
+        archiveId,
+        saved['request_id'],
+        saved['checksum'],
+      ]);
+    }
   }
 
   String? reserveAgentMaintenanceRequest({
@@ -1292,16 +1317,22 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
   // Its released reservation cannot establish that this scope was examined.
   // A returned HTTP rate limit also leaves it unexamined, while the sent
   // request still counts toward the original daily budget and cooldown.
+  // The same preflight payload may accompany either an unknown or a proven
+  // negative dispatch verdict. Keep tentative ownership until that verdict arrives.
+  static const _pendingHostPreflight = r'''r.sent_at_ms IS NULL AND CASE WHEN json_valid(r.raw_usage)
+    THEN json_extract(r.raw_usage,'$.terminal') IS 'preflight_error' ELSE 0 END''';
+
   bool _agentMaintenanceEffectPossible(Row turn, {bool includeMissingUsage = true}) =>
       _agentIds(turn['changed_cards'] as String).isNotEmpty ||
       _db
           .select(
-            r'''
+            '''
         SELECT 1 FROM memory_agent_maintenance_requests a JOIN memory_requests r ON r.id=a.request_id
         WHERE a.turn_id=?1 AND r.state!='released' AND (r.sent_at_ms IS NOT NULL OR r.uncertain_at_ms IS NOT NULL)
-          AND (?2 OR r.raw_usage IS NOT NULL OR r.terminal NOT IN ('interrupted','dispatch_unknown'))
+          AND (?2 OR ((r.raw_usage IS NOT NULL OR r.terminal NOT IN ('interrupted','dispatch_unknown'))
+            AND NOT ($_pendingHostPreflight)))
           AND CASE WHEN json_valid(r.raw_usage) THEN
-            json_extract(r.raw_usage,'$.terminal') IS NOT 'http_error' OR json_extract(r.raw_usage,'$.http_status') IS NOT 429
+            json_extract(r.raw_usage,'\$.terminal') IS NOT 'http_error' OR json_extract(r.raw_usage,'\$.http_status') IS NOT 429
             ELSE 1 END LIMIT 1
       ''',
             [turn['id'], includeMissingUsage ? 1 : 0],
@@ -1317,7 +1348,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     for (final turn in _db.select('''SELECT t.* FROM memory_agent_turns t WHERE t.claim_id=?
       AND t.origin_kind='organize' AND EXISTS(
         SELECT 1 FROM memory_agent_maintenance_requests a JOIN memory_requests r ON r.id=a.request_id
-        WHERE a.turn_id=t.id AND r.state!='released' AND r.raw_usage IS NULL
+        WHERE a.turn_id=t.id AND r.state!='released' AND (r.raw_usage IS NULL OR ($_pendingHostPreflight))
           AND (r.terminal IS NULL OR r.terminal IN ('interrupted','dispatch_unknown')))
       ''', [claim['id']])) {
       if (!_agentMaintenanceEffectPossible(turn, includeMissingUsage: false)) {
@@ -1386,11 +1417,11 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
         [turnId, id, revision, previous]);
   }
 
-  void _settlePendingCardReview(String turnId, {required bool rateLimited}) {
+  void _settlePendingCardReview(String turnId, {required bool unexamined}) {
     if (_db.select("SELECT 1 FROM sqlite_master WHERE name='memory_agent_pending_card_reviews'").isEmpty) return;
     final marks = _db.select('SELECT * FROM memory_agent_pending_card_reviews WHERE turn_id=?', [turnId]);
     if (marks.isEmpty) return;
-    if (!rateLimited) {
+    if (!unexamined) {
       // A single confirmed examination of this revision is enough.
       _db.execute('''DELETE FROM memory_agent_pending_card_reviews WHERE card_id IN
         (SELECT card_id FROM memory_agent_pending_card_reviews WHERE turn_id=?)''', [turnId]);
@@ -1406,12 +1437,35 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     }
   }
 
+  bool _capturedScreenScope(Row turn) => _db.select('''
+    SELECT 1 FROM memory_agent_maintenance_claims p JOIN json_each(p.source_revisions) captured
+      JOIN memory_messages m ON m.id=captured.key
+    WHERE p.id=? AND m.role='assistant' AND m.character_id IS ? AND substr(m.id,1,7)='screen:' LIMIT 1
+  ''', [turn['claim_id'], turn['character_id']]).isNotEmpty;
+
+  bool _ownsPendingScreenScope(String turnId) =>
+      _db.select("SELECT 1 FROM sqlite_master WHERE name='memory_agent_pending_screen_scopes'").isNotEmpty &&
+      _db.select('SELECT 1 FROM memory_agent_pending_screen_scopes WHERE turn_id=?', [turnId]).isNotEmpty;
+
+  void _rememberPendingScreenScope(Row turn) {
+    // Older v24 readers rewrite these columns on opt-out, even if a completed
+    // role makes the resulting JSON identical. A later receipt cannot reinstate it.
+    _db.execute('''CREATE TABLE IF NOT EXISTS memory_agent_pending_screen_scopes(
+      turn_id TEXT PRIMARY KEY REFERENCES memory_agent_turns(id) ON DELETE CASCADE,
+      claim_id TEXT NOT NULL REFERENCES memory_agent_maintenance_claims(id) ON DELETE CASCADE);
+      CREATE INDEX IF NOT EXISTS memory_agent_pending_screen_claim ON memory_agent_pending_screen_scopes(claim_id);
+      CREATE TRIGGER IF NOT EXISTS memory_agent_retire_pending_screen_scope
+        AFTER UPDATE OF source_revisions,event_sequences ON memory_agent_maintenance_claims
+        BEGIN DELETE FROM memory_agent_pending_screen_scopes WHERE claim_id=NEW.id; END''');
+    _db.execute('INSERT OR IGNORE INTO memory_agent_pending_screen_scopes VALUES(?,?)', [turn['id'], turn['claim_id']]);
+  }
+
   void _markAgentOrganizeExamined(Row turn, {bool successful = false}) {
     // Only this actually served scope, never the parent's unserved roles.
     final cards = _agentRevisions(turn['shown_cards'] as String);
-    final provisional = !successful && cards.isNotEmpty && turn['character_id'] != null &&
-        !_agentMaintenanceEffectPossible(turn, includeMissingUsage: false);
-    if (provisional) {
+    final provisional = !successful && !_agentMaintenanceEffectPossible(turn, includeMissingUsage: false);
+    if (provisional && _capturedScreenScope(turn)) _rememberPendingScreenScope(turn);
+    if (provisional && cards.isNotEmpty) {
       _db.execute('''CREATE TABLE IF NOT EXISTS memory_agent_pending_card_reviews(
         turn_id TEXT NOT NULL REFERENCES memory_agent_turns(id) ON DELETE CASCADE,
         card_id TEXT NOT NULL REFERENCES memory_cards(id) ON DELETE CASCADE,

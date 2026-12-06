@@ -7861,13 +7861,17 @@ void main() {
       });
     }
 
-    for (final recovery in ['finish', 'reopen', 'queued receipt', 'busy journal on first open', 'disabled while queued']) {
-      test('a rate-limited private screen scope remains available on a later day ($recovery)', () {
+    for (final recovery in ['finish', 'reopen', 'queued receipt', 'busy journal on first open', 'disabled while queued', 'preflight disabled while queued',
+      'preflight old reader retired', 'preflight old reader disabled']) {
+      final legacy = recovery.contains('old reader');
+      final disabled = recovery.endsWith('disabled while queued') || legacy;
+      final preflight = recovery.startsWith('preflight');
+      test('a rejected private screen scope remains available on a later day ($recovery)', () {
         now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
         final role = character('local:limited');
         store.setScreenMemoryEnabled(true);
         final source = sayAs('screen:host:limited', '阅读页上有一本纸质书。', role, role: 'assistant');
-        if (recovery == 'disabled while queued') {
+        if (disabled) {
           final extract = store.nextAgentMaintenance(kind: 'extract', forceTail: true, offsetMinutes: 0,
               estimateTokens: (text) => text.length)!;
           final id = store.beginAgentMaintenance(kind: 'extract', claimId: extract['id']! as String, characterId: role)['id']! as String;
@@ -7882,11 +7886,16 @@ void main() {
         store.finishAgentMaintenance(turnId: sharedId, complete: true);
         final turnId = store.beginAgentMaintenance(kind: 'organize', claimId: claimId, characterId: role)['id']! as String;
         final request = reserve(turnId);
-        store.markRequestSent(request);
         final usage = {
-          'provider': 'deepseek', 'model': 'deepseek-flash', 'http_status': 429,
-          'terminal': 'http_error', 'complete': false, 'usage_semantics': 'unknown',
+          'provider': 'deepseek', 'model': 'deepseek-flash', if (!preflight) 'http_status': 429,
+          'terminal': preflight ? 'preflight_error' : 'http_error', 'complete': false, 'usage_semantics': 'unknown',
         };
+        if (preflight) {
+          store.markRequestUncertain(request);
+          store.recordUsage(request, usage);
+        } else {
+          store.markRequestSent(request);
+        }
         if (recovery != 'finish' && recovery != 'reopen') {
           final writer = sqlite3.open('${directory.path}/memory.sqlite');
           database.execute('PRAGMA busy_timeout=0');
@@ -7895,7 +7904,7 @@ void main() {
             expect(() => store.recordUsage(request, usage),
                 throwsA(isA<SqliteException>().having((e) => e.resultCode, 'code', SqlError.SQLITE_BUSY)));
             store.deferAgentMaintenanceUsage(archiveId: store.archive['id']! as String, turnId: turnId,
-                requestId: request, provider: 'deepseek', model: 'deepseek-flash', usage: usage);
+                requestId: request, provider: 'deepseek', model: 'deepseek-flash', usage: usage, notSent: preflight);
           } finally {
             writer.close();
           }
@@ -7906,13 +7915,25 @@ void main() {
         if (recovery == 'finish') {
           store.finishAgentMaintenance(turnId: turnId, complete: false);
         } else {
-          if (recovery == 'busy journal on first open' || recovery == 'disabled while queued') {
+          if (recovery == 'busy journal on first open' || disabled) {
             final journal = sqlite3.open('${directory.path}/memory.sqlite.screen-usage.sqlite');
             journal.execute('BEGIN EXCLUSIVE');
             try {
+              if (recovery == 'preflight old reader retired') {
+                // An existing v24 file may have retired the role without any
+                // evidence that a later reader may reopen its screen capture.
+                database.execute('UPDATE memory_agent_maintenance_claims SET completed_scopes=?,state=? WHERE id=?',
+                    [jsonEncode(['', role]), 'interrupted', claimId]);
+                database.execute('UPDATE memory_agent_turns SET closed=1 WHERE id=?', [turnId]);
+              }
               reopen();
-              expect(store.requests().singleWhere((row) => row['id'] == request)['raw_usage'], isNull);
-              if (recovery == 'disabled while queued') {
+              expect(store.requests().singleWhere((row) => row['id'] == request)['raw_usage'], preflight ? usage : isNull);
+              if (legacy) {
+                // v24's opt-out rewrites both captured columns, even when its
+                // completed role leaves their final JSON bytes unchanged.
+                database.execute('UPDATE memory_agent_maintenance_claims SET source_revisions=source_revisions,'
+                    'event_sequences=event_sequences WHERE id=?', [claimId]);
+              } else if (disabled) {
                 store.setScreenMemoryEnabled(false);
                 store.setScreenMemoryEnabled(true);
               }
@@ -7924,13 +7945,13 @@ void main() {
         }
         final receipt = store.requests().singleWhere((row) => row['id'] == request);
         expect(receipt['raw_usage'], usage);
-        expect(receipt['terminal'], 'http_error');
-        expect(next(), isNull, reason: 'a rate-limited physical request still consumes its daily opportunity');
+        expect(receipt['terminal'], preflight ? 'not_sent' : 'http_error');
+        expect(next(), isNull, reason: 'the earlier shared request still consumes its daily opportunity');
         now += Duration.millisecondsPerDay;
         reopen();
         expect(store.requests().singleWhere((row) => row['id'] == request), receipt);
         final resumed = next();
-        if (recovery == 'disabled while queued') {
+        if (disabled) {
           expect(resumed, isNull, reason: 'a late accounting receipt must respect an intervening opt-out');
           return;
         }
@@ -7941,8 +7962,9 @@ void main() {
       });
     }
 
-    for (final laterReview in [false, true]) {
-      test('a late 429 returns only the card revision the interrupted scope checked (later review: $laterReview)', () {
+    for (final (laterReview, preflight) in [(false, false), (true, false), (false, true), (true, true)]) {
+      final verdict = preflight ? 'confirmed preflight rejection' : '429';
+      test('a late $verdict returns only the card revision the interrupted scope checked (later review: $laterReview)', () {
         now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
         final role = character('local:card-review');
         final source = sayAs('user:host:older', '我们一起去了海洋馆。', role);
@@ -7966,10 +7988,16 @@ void main() {
         grantMaintenance(turn);
         final turnId = turn['id']! as String;
         final request = reserve(turnId);
-        store.markRequestSent(request);
         final usage = <String, Object?>{
-          'provider': 'deepseek', 'model': 'deepseek-flash', 'http_status': 429, 'terminal': 'http_error',
+          'provider': 'deepseek', 'model': 'deepseek-flash',
+          if (!preflight) 'http_status': 429, 'terminal': preflight ? 'preflight_error' : 'http_error',
         };
+        if (preflight) {
+          store.markRequestUncertain(request);
+          store.recordUsage(request, usage);
+        } else {
+          store.markRequestSent(request);
+        }
         final writer = sqlite3.open('${directory.path}/memory.sqlite');
         writer.execute('BEGIN IMMEDIATE');
         database.execute('PRAGMA busy_timeout=0');
@@ -7977,7 +8005,7 @@ void main() {
           expect(() => store.recordUsage(request, usage),
               throwsA(isA<SqliteException>().having((error) => error.resultCode, 'code', SqlError.SQLITE_BUSY)));
           store.deferAgentMaintenanceUsage(archiveId: store.archive['id']! as String, turnId: turnId,
-              requestId: request, provider: 'deepseek', model: 'deepseek-flash', usage: usage);
+              requestId: request, provider: 'deepseek', model: 'deepseek-flash', usage: usage, notSent: preflight);
         } finally {
           writer.close();
         }
@@ -7985,7 +8013,7 @@ void main() {
         journal.execute('BEGIN EXCLUSIVE');
         try {
           reopen();
-          expect(store.requests().singleWhere((row) => row['id'] == request)['raw_usage'], isNull);
+          expect(store.requests().singleWhere((row) => row['id'] == request)['raw_usage'], preflight ? usage : isNull);
           expect(actualCard(card)['maintenance_row_rev'], saved['row_rev'],
               reason: 'an unconfirmed sent request still counts under the existing daily policy');
           if (laterReview) {
@@ -8002,7 +8030,7 @@ void main() {
           journal.close();
         }
         reopen();
-        expect(store.requests().singleWhere((row) => row['id'] == request)['terminal'], 'http_error');
+        expect(store.requests().singleWhere((row) => row['id'] == request)['terminal'], preflight ? 'not_sent' : 'http_error');
         store.deleteMessage(id: screen['id']! as String, expectedSourceRev: 1);
         now += Duration.millisecondsPerDay;
         final fresh = next();
