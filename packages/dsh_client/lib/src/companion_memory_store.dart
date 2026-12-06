@@ -3532,6 +3532,10 @@ class CompanionMemoryStore {
 
   void _recordUsage(Row row, Map<String, Object?> usage) {
     if (row['state'] == 'released' || (row['sent_at_ms'] == null && row['uncertain_at_ms'] == null)) throw _conflict;
+    _storeUsage(row, usage);
+  }
+
+  void _storeUsage(Row row, Map<String, Object?> usage) {
     if (row['raw_usage'] != null) {
       if (!_sameReceiptPayload(row['raw_usage'], usage)) throw _conflict;
       return;
