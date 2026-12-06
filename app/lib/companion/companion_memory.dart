@@ -110,6 +110,12 @@ class CompanionMemoryOwner extends ChangeNotifier {
   int? _rawEraseTimerDeadline;
   int? _rawEraseTimerControlRevision;
 
+  final _shownScreenLines = <void Function()>[];
+  Completer<void>? _shownLinesDrained;
+  Timer? _shownLineRetry;
+  int _shownRetrySeconds = 1;
+  bool _savingShownLines = false;
+
   bool get working => _worker?.busy == true;
 
   /// The latest attempt in this room, including configuration and transient
@@ -682,6 +688,53 @@ class CompanionMemoryOwner extends ChangeNotifier {
       'historyAfterSeq': archive['history_after_seq'],
       'block': selection.block,
     };
+  }
+
+  /// Once shown, the phone copy belongs to this archive even after the room closes.
+  Future<void> saveShownScreenLine(void Function() save) async {
+    if (_shownScreenLines.isEmpty) {
+      try {
+        save();
+        return;
+      } on SqliteException catch (error) {
+        if (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED) rethrow;
+      }
+      _shownLinesDrained = Completer<void>();
+      retainReceipt(_shownLinesDrained!.future);
+    }
+    _shownScreenLines.add(save);
+    await Future<void>.delayed(Duration.zero);
+    flushShownScreenLines();
+  }
+
+  void flushShownScreenLines({bool beforeUserMessage = false}) {
+    if (_savingShownLines || _shownScreenLines.isEmpty) return;
+    _savingShownLines = true;
+    try {
+      while (_shownScreenLines.isNotEmpty) {
+        _shownScreenLines.first();
+        _shownScreenLines.removeAt(0);
+      }
+      _shownLineRetry?.cancel();
+      _shownLineRetry = null;
+      _shownRetrySeconds = 1;
+      _shownLinesDrained!.complete();
+      _shownLinesDrained = null;
+    } on Object catch (error) {
+      // The owner outlives the visit. Keep the original write and its order.
+      _shownLineRetry ??= Timer(Duration(seconds: _shownRetrySeconds), () {
+        _shownLineRetry = null;
+        _shownRetrySeconds = (_shownRetrySeconds * 2).clamp(1, 60);
+        flushShownScreenLines();
+      });
+      if (beforeUserMessage) rethrow;
+      if (error is! SqliteException ||
+          (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED)) {
+        debugPrint('Companion could not finish saving its shown line (${error.runtimeType})');
+      }
+    } finally {
+      _savingShownLines = false;
+    }
   }
 
   void clearNoticeMemories() {

@@ -907,6 +907,7 @@ class CompanionMemoryStore {
     String? screenSaw,
     String? screenAppLabel,
     String? sourceHostKey,
+    ({String id, int cutoff})? expectedScreenHistory,
   }) {
     _messageText(text);
     if (screenSaw != null) _messageText(screenSaw);
@@ -927,6 +928,12 @@ class CompanionMemoryStore {
       throw const DshRemoteException('companion/invalid-request', 'Invalid companion source', {'status': 400});
     }
     return _transaction(() {
+      if (expectedScreenHistory != null) {
+        final scope = archive;
+        if (scope['id'] != expectedScreenHistory.id || scope['history_after_seq'] != expectedScreenHistory.cutoff) {
+          throw _conflict;
+        }
+      }
       _checkMemoryCharacter(characterId);
       if (_db.select('SELECT 1 FROM memory_deleted_messages WHERE id=?', [id]).isNotEmpty) {
         throw const DshRemoteException('companion/deleted-source', 'This original companion message was deleted', {
