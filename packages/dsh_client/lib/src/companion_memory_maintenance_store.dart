@@ -159,12 +159,20 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
       final String? zoneId;
       final sources = <MemoryRow>[];
       final examinedSources = <String, Map<String, int>>{};
+      final contextOwners = <String, String>{};
       if (batch != null) {
         if (!isBatchCurrent(batch)) return null;
         id = batch.id;
         localDay = null;
         zoneId = null;
         sources.addAll(batch.sources);
+        final queued = {for (final source in batch.sources) source['id']};
+        void acceptContext(Iterable<MemoryRow> rows, String owner) {
+          for (final row in rows) {
+            final id = row['id'] as String;
+            if (!queued.contains(id)) contextOwners.putIfAbsent(id, () => owner);
+          }
+        }
         if (screenMemoryEnabled) {
           // Start with the last selected user so one episode is priced whole,
           // not accepted as a shorter prefix before a later reply exceeds it.
@@ -178,15 +186,14 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
           for (final user in users) {
             if (examined.contains(user['id'])) continue;
             final episode = _screenConversation(user, meta['history_after_seq'] as int, adjacentRows);
-            examined.addAll(
-              episode.where((source) => source['role'] == 'user').map((source) => source['id']! as String),
-            );
             if (episode.isEmpty) continue;
             final candidate = {
               for (final source in [...sources, ...episode]) source['id']: source,
             }.values.toList()
               ..sort((a, b) => (a['first_seq'] as int).compareTo(b['first_seq'] as int));
             if (size(candidate, const []) <= memoryBatchInputTokens) {
+              examined.addAll(episode.where((source) => source['role'] == 'user').map((source) => source['id'] as String));
+              acceptContext(episode, user['id'] as String);
               sources
                 ..clear()
                 ..addAll(candidate);
@@ -197,27 +204,12 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
         // Its whole body and actual display ticket must fit the same request.
         for (final user in batch.sources) {
           if (user['role'] != 'user' || user['character_id'] == null) continue;
-          final prior = _db.select(
-            '''
-            SELECT m.*,e.reason AS extraction_reason FROM memory_affinity_presentations p
-            JOIN memory_messages m ON m.id=p.assistant_source_id JOIN memory_events e ON e.seq=m.event_seq
-            WHERE p.character_id=? AND m.character_id=? AND m.session_id=?
-              AND m.scope='real' AND m.role='assistant' AND m.first_seq>? AND m.first_seq<?
-              AND p.presented_at_ms<=? ORDER BY m.first_seq DESC LIMIT 1
-          ''',
-            [
-              user['character_id'],
-              user['character_id'],
-              user['session_id'],
-              meta['history_after_seq'],
-              user['first_seq'],
-              user['said_at_utc'],
-            ],
-          );
-          if (prior.isEmpty || sources.any((source) => source['id'] == prior.single['id'])) continue;
-          final candidate = [...sources, Map<String, Object?>.from(prior.single)]
+          final prior = _priorPresentedSource(user, meta['history_after_seq'] as int);
+          if (prior == null || sources.any((source) => source['id'] == prior['id'])) continue;
+          final candidate = [...sources, prior]
             ..sort((a, b) => (a['first_seq'] as int).compareTo(b['first_seq'] as int));
           if (size(candidate, const []) <= memoryBatchInputTokens) {
+            acceptContext([prior], user['id'] as String);
             sources
               ..clear()
               ..addAll(candidate);
@@ -444,8 +436,32 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
           at,
         ],
       );
+      if (contextOwners.isNotEmpty) {
+        _db.execute('INSERT INTO memory_agent_extraction_context(claim_id,owners) VALUES(?,?)', [id, _canonicalJson(contextOwners)]);
+      }
       return _agentClaimView(_agentClaim(id));
     });
+  }
+
+  MemoryRow? _priorPresentedSource(MemoryRow user, int cutoff) {
+    final prior = _db.select(
+      '''
+      SELECT m.*,e.reason AS extraction_reason FROM memory_affinity_presentations p
+      JOIN memory_messages m ON m.id=p.assistant_source_id JOIN memory_events e ON e.seq=m.event_seq
+      WHERE p.character_id=? AND m.character_id=? AND m.session_id=?
+        AND m.scope='real' AND m.role='assistant' AND m.first_seq>? AND m.first_seq<?
+        AND p.presented_at_ms<=? ORDER BY m.first_seq DESC LIMIT 1
+      ''',
+      [
+        user['character_id'],
+        user['character_id'],
+        user['session_id'],
+        cutoff,
+        user['first_seq'],
+        user['said_at_utc'],
+      ],
+    );
+    return prior.isEmpty ? null : Map<String, Object?>.from(prior.single);
   }
 
   List<MemoryRow> _screenConversation(
@@ -874,42 +890,126 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     }
   }
 
-  // An unidentified proof can involve any pending source in this scope. A
-  // confirmed retry of that exact call no longer has an outstanding failure.
-  Set<String> _fullWriteSources(String turnId, List<({String tool, MemoryRow input})> failures, List<MemoryRow> sources) {
+  // A grouped edit can use several source messages and referenced cards.
+  // Resolve all of them before deciding which original can be released.
+  ({Set<String> sources, Set<String> references})? _fullWriteProofs(String tool, MemoryRow input, Set<String> scope) {
+    if (tool == 'ask_later') {
+      final id = input['source'];
+      return id is String && scope.contains(id) ? (sources: {id}, references: <String>{}) : null;
+    }
+    if (!const ['remember', 'person', 'impression', 'revise'].contains(tool)) return null;
+    final changes = input['changes'];
+    final writes = changes is List && (tool == 'revise' || input['card'] != null) ? changes : [input];
+    if (writes.isEmpty) return null;
+    final proofs = <String>{}, references = <String>{};
+    for (final write in writes) {
+      if (write is! Map || write['forget'] == true) return null;
+      final refs = write['references'];
+      if (refs != null) {
+        if (refs is! List || refs.any((id) => id is! String)) return null;
+        references.addAll(refs.cast<String>());
+      }
+      if (refs is List && refs.isNotEmpty && write['source'] == null && write['sources'] == null) continue;
+      final ids = write['sources'] ?? [write['source']];
+      if (ids is! List || ids.isEmpty || !ids.every(scope.contains)) return null;
+      proofs.addAll(ids.cast<String>());
+    }
+    return (sources: proofs, references: references);
+  }
+
+  // Completed screen lines and presentation messages enter the claim through
+  // a pending user reply. Only the queued originals can cause a future retry.
+  Set<String> _fullWriteOwners(Row claim, Set<String> proofs, Map<String, int> events, List<MemoryRow> sources) {
+    final originals = {for (final source in sources) if (events.containsKey(source['id'])) source['id'] as String};
+    if (proofs.isEmpty) return originals;
+    final owners = proofs.intersection(originals);
+    final context = proofs.difference(owners);
+    if (context.isEmpty) return owners;
+    final row = _db.select('SELECT owners FROM memory_agent_extraction_context WHERE claim_id=?', [claim['id']]);
+    // Older claims have no acceptance record. Keep their scoped queue available.
+    if (row.isEmpty) return originals;
+    final accepted = jsonDecode(row.single['owners'] as String) as Map;
+    for (final id in context) {
+      final owner = accepted[id];
+      if (owner is! String || !originals.contains(owner)) return originals;
+      owners.add(owner);
+    }
+    return owners;
+  }
+
+  // A previous claim must have seen the same revisions of *all* named proofs,
+  // including optional context, while owning the same queued originals.
+  bool _priorExtractionCall(Row turn, String tool, String digest, Map<String, int> revisions,
+      ({Set<String> sources, Set<String> references}) proofs, Map<String, int> events, Set<String> owners, {required bool sameTurn}) {
+    if (owners.isEmpty) return false;
+    final shown = _agentRevisions(turn['shown_cards'] as String);
+    if (!proofs.references.every(shown.containsKey)) return false;
+    final originals = jsonEncode({for (final id in owners) id: events[id]});
+    return _db.select('''
+      SELECT 1 FROM memory_agent_calls c JOIN memory_agent_turns t ON t.id=c.turn_id
+      JOIN memory_agent_maintenance_claims p ON p.id=t.claim_id
+      LEFT JOIN memory_agent_extraction_references snap ON snap.turn_id=c.turn_id AND snap.call_id=c.call_id
+      WHERE c.state='applied' AND c.changed_cards!='[]' AND c.tool_name=?1 AND c.input_sha256=?2
+        AND t.origin_kind='extract' AND (t.closed=1 OR t.id=?3) AND t.archive_id=?4 AND t.character_id IS ?5
+        AND NOT EXISTS (SELECT key,value FROM json_each(?6) EXCEPT SELECT key,value FROM json_each(p.source_revisions))
+        AND EXISTS (SELECT key,value FROM json_each(?7) INTERSECT SELECT key,value FROM json_each(p.event_sequences))
+        AND (?8=1 OR NOT EXISTS (SELECT key,value FROM json_each(?7) EXCEPT SELECT key,value FROM json_each(p.event_sequences)))
+        AND (?9='{}' OR (snap.revisions IS NOT NULL AND NOT EXISTS (
+          SELECT key,value FROM json_each(?9) EXCEPT SELECT key,value FROM json_each(snap.revisions)
+        )) OR (snap.revisions IS NULL AND c.tool_name IN ('remember','person','impression') AND NOT EXISTS (
+          SELECT key,value FROM json_each(?9) EXCEPT
+          SELECT r.parent_card_id,r.parent_row_rev FROM memory_cards original
+          JOIN memory_card_references r ON r.card_id=original.id
+          WHERE original.id=c.target_id AND original.row_rev=1
+        )))
+      LIMIT 1
+    ''', [tool, digest, sameTurn ? turn['id'] : null, turn['archive_id'], turn['character_id'],
+      jsonEncode({for (final id in proofs.sources) id: revisions[id]}), originals, proofs.sources.isEmpty ? 1 : 0,
+      jsonEncode({for (final id in proofs.references) id: shown[id]})]).isNotEmpty;
+  }
+
+  Set<String> _fullWriteSources(Row turn, Row claim, Map<String, int> events,
+      List<({String tool, MemoryRow input})> failures, List<MemoryRow> sources) {
     if (failures.isEmpty) return const {};
     final scope = {for (final source in sources) source['id']! as String};
+    final revisions = _agentRevisions(claim['source_revisions'] as String);
     final failed = <String>{};
     for (final call in failures) {
       final digest = sha256.convert(utf8.encode(_canonicalJson(call.input))).toString();
-      if (_db.select("SELECT 1 FROM memory_agent_calls WHERE turn_id=? AND tool_name=? AND input_sha256=? "
-          "AND state='applied' LIMIT 1", [turnId, call.tool, digest]).isNotEmpty) {
+      final proofs = _fullWriteProofs(call.tool, call.input, scope);
+      if (proofs == null) {
+        if (_db.select("SELECT 1 FROM memory_agent_calls WHERE turn_id=? AND tool_name=? AND input_sha256=? "
+            "AND state='applied' LIMIT 1", [turn['id'], call.tool, digest]).isNotEmpty) {
+          continue;
+        }
+        return scope;
+      }
+      final owners = _fullWriteOwners(claim, proofs.sources, events, sources);
+      if (call.tool != 'ask_later' &&
+          _priorExtractionCall(turn, call.tool, digest, revisions, proofs, events, owners, sameTurn: true)) {
         continue;
       }
-      if (!const ['remember', 'person', 'impression', 'revise', 'ask_later'].contains(call.tool)) return scope;
-      final changes = call.input['changes'];
-      final writes = changes is List && (call.tool == 'revise' || call.input['card'] != null) ? changes : [call.input];
-      if (writes.isEmpty) return scope;
-      for (final write in writes) {
-        if (write is! Map || write['forget'] == true) return scope;
-        final refs = write['references'];
-        if (refs != null && (refs is! List || refs.isNotEmpty)) return scope;
-        final ids = write['sources'] ?? [write['source']];
-        if (ids is! List || ids.isEmpty || !ids.every(scope.contains)) return scope;
-        failed.addAll(ids.cast<String>());
+      if (call.tool == 'ask_later') {
+        final id = call.input['source'];
+        final card = call.input['card'], when = call.input['whenMs'];
+        if (id is String && proofs.sources.contains(id) && card is String && when is int) {
+          final source = sources.firstWhere((row) => row['id'] == id);
+          if (_appliedExtractionInvitation(turn, source, card, when) != null) continue;
+        }
       }
+      failed.addAll(owners.isEmpty ? scope : owners);
     }
     return failed;
   }
 
-  void finishAgentMaintenance({
+  bool finishAgentMaintenance({
     required String turnId,
     required bool complete,
     List<({String tool, MemoryRow input})> storageFullWrites = const [],
   }) => _transaction(() {
     final turn = _agentTurn(turnId);
     if (turn['origin_kind'] == 'chat') throw _conflict;
-    if (turn['closed'] != 0) return;
+    if (turn['closed'] != 0) return false;
     if (_db
         .select(
           '''
@@ -927,19 +1027,22 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
         complete &&
         current &&
         _db.select("SELECT 1 FROM memory_agent_calls WHERE turn_id=? AND state='pending' LIMIT 1", [turnId]).isEmpty;
+    var waitingForSpace = false;
     if (successful && claim['kind'] == 'extract') {
       final events = _agentRevisions(claim['event_sequences'] as String);
       final sources = _agentMaintenanceSources(claim, turn['character_id'] as String?);
-      final failed = _fullWriteSources(turnId, storageFullWrites, sources);
-      if (failed.isNotEmpty) failed.removeAll(_previousExtractionInvitations(turnId));
+      final failed = _fullWriteSources(turn, claim, events, storageFullWrites, sources);
       for (final source in sources) {
         final seq = events[source['id']];
         if (seq == null) continue;
+        if (failed.contains(source['id'])) {
+          waitingForSpace = true;
+          continue;
+        }
         _db.execute(
           "UPDATE memory_events SET state='done',reason=NULL,batch_id=NULL "
-          "WHERE seq=? AND message_id=? AND source_rev=? AND state='pending' "
-          "AND (?=0 OR applied_extraction_turn IS NOT NULL)",
-          [seq, source['id'], source['source_rev'], failed.contains(source['id']) ? 1 : 0],
+          "WHERE seq=? AND message_id=? AND source_rev=? AND state='pending'",
+          [seq, source['id'], source['source_rev']],
         );
       }
       _advanceCursor();
@@ -980,6 +1083,8 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
       claim['id'],
     ]);
     if ((notSent || !current || finished) && claim['kind'] == 'extract') _dropBatch(claim['id'] as String);
+    if (_lastFullAgentTurn == turnId) _lastFullAgentTurn = null;
+    return successful && !waitingForSpace;
   });
 
   // A confirmed unsent Host preflight keeps its uncertainty timestamp for audit.
