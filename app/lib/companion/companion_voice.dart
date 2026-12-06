@@ -12,7 +12,6 @@ import 'dart:math';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart' show CharacterRange, StringCharacters;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
@@ -553,7 +552,6 @@ final speechSpeakerProvider = Provider<CompanionSpeaker>((ref) {
 // Android 9 rejects even exactly getMaxSpeechInputLength() (4000 UTF-16 units).
 const _systemSpeechLimit = 3999;
 final companionSentenceEnd = RegExp(r'[。！？!?…~～]');
-final _speechBreaks = RegExp(r'[。！？!?…~～\n]+');
 
 /// Lossless, bounded pieces for the phone's synthesizer. Keep surrogate pairs
 /// together and prefer the last sentence end inside the available space.
@@ -578,14 +576,11 @@ Iterable<String> companionSystemSpeechParts(String text, {int limit = _systemSpe
 /// sentence end, or all of it once [final_] (a reply that has finished).
 (String, int) companionSpeakable(String words, int from, {required bool final_}) {
   if (from >= words.length) return ('', words.length.clamp(0, from));
-  final start = CharacterRange.at(words, from).stringBeforeLength;
-  final rest = words.substring(start);
+  final rest = words.substring(from);
   if (final_) return (rest.trim(), words.length);
-  final end = _speechBreaks.allMatches(rest).lastOrNull?.end;
-  if (end == null) return ('', start);
-  // A sentence stop may carry a variation selector in the same grapheme.
-  final to = words.length - CharacterRange.at(words, start + end).stringAfterLength;
-  return (words.substring(start, to).trim(), to);
+  final end = RegExp(r'[。！？!?…~～\n]').allMatches(rest).lastOrNull?.end;
+  if (end == null) return ('', from);
+  return (rest.substring(0, end).trim(), from + end);
 }
 
 /// One reply's words while she works on the phone, line by line as she goes:
@@ -598,52 +593,6 @@ class CompanionPhoneLines {
   int _lineFrom = 0;
   String _words = '';
 
-  int _mappedLineStart(String words, int same) {
-    final oldStep = _words.substring(same, _lineFrom);
-    final revised = words.substring(same);
-    if (revised.isEmpty) return _lineFrom;
-
-    // Text already seen *after* the step is the most direct witness of the
-    // split. Skip ambiguous occurrences in the corrected prefix.
-    final knownTail = _words.substring(_lineFrom);
-    if (knownTail.isNotEmpty) {
-      final at = words.indexOf(knownTail, same);
-      if (at >= 0 && words.indexOf(knownTail, at + 1) < 0) return at;
-    }
-
-    if (_speechBreaks.matchAsPrefix(oldStep, oldStep.length - 1) != null) {
-      // A changed stop can still close the step at its old position, even
-      // when other punctuation inside that step was inserted or removed.
-      final atSplit = _lineFrom <= words.length ? _speechBreaks.matchAsPrefix(words, _lineFrom - 1) : null;
-      final nextBreak = _speechBreaks.firstMatch(revised);
-      var end = atSplit?.end;
-      if (end == null && nextBreak != null &&
-          (nextBreak.end < revised.length || same > 0 || words.length <= _lineFrom)) {
-        end = same + nextBreak.end;
-      }
-      // A lone matching stop far out in otherwise unrelated new text can
-      // belong to an appended sentence. Keep the old split in that case.
-      if (end == null) return _lineFrom;
-      return words.length - CharacterRange.at(words, end).stringAfterLength;
-    }
-
-    // A corrected final glyph can grow or shrink while new words arrive in
-    // the same update. Only its first replacement glyph belongs to the step.
-    if (oldStep.characters.length == 1) return same + revised.characters.first.length;
-
-    // Otherwise use text retained across the edit to relocate the split.
-    var oldEnd = _words.length;
-    var newEnd = words.length;
-    while (oldEnd > same && newEnd > same && _words.codeUnitAt(oldEnd - 1) == words.codeUnitAt(newEnd - 1)) {
-      oldEnd--;
-      newEnd--;
-    }
-    if (oldEnd < _words.length && oldEnd <= _lineFrom) {
-      return _lineFrom + words.indexOf(_words.substring(oldEnd), same) - oldEnd;
-    }
-    return _lineFrom;
-  }
-
   ({String line, String say}) read(String words, {required int steps, required bool running}) {
     final stepped = steps > _steps;
     _steps = steps;
@@ -655,18 +604,13 @@ class CompanionPhoneLines {
     while (same < read && words.codeUnitAt(same) == _words.codeUnitAt(same)) {
       same++;
     }
-    // Both versions must be at a grapheme boundary before speech or display resumes.
-    same = min(CharacterRange.at(_words, same).stringBeforeLength, CharacterRange.at(words, same).stringBeforeLength);
-    final lineStart = CharacterRange.at(words, min(_lineFrom, same)).stringBeforeLength;
-    if (stepped) {
-      _lineFrom = words.length;
-    } else if (same < _lineFrom && _lineFrom <= _words.length) {
-      _lineFrom = _mappedLineStart(words, same);
-    }
+    // Never between an emoji's two halves: "😀" rewritten as "😁" shares the first.
+    if (same > 0 && words.codeUnitAt(same - 1) & 0xFC00 == 0xD800) same--;
     _words = words;
     final (say, said) = companionSpeakable(words, min(_said, same), final_: !running || stepped);
     _said = said;
-    final line = words.substring(lineStart).trim();
+    final line = words.substring(min(_lineFrom, same)).trim();
+    if (stepped) _lineFrom = words.length;
     return (line: line, say: say);
   }
 }
