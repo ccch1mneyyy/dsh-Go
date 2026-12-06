@@ -8,7 +8,7 @@ void main() {
   const bunny = '<link media=screen rel=stylesheet href="https://fonts.bunny.net/css?family=inter">';
   const regular = '<link rel=stylesheet href="https://example.com/layout.css">';
   const inert = '<script>const example=\'$font\';</script><!--$font--><template>$font</template>';
-  String hold(String tag) => '<template data-dsh-font>$tag</template>';
+  String hold(String tag) => '${tag.substring(0, 5)} disabled data-dsh-font${tag.substring(5)}';
 
   test('only font CSS is deferred in place and removed offline; code and surrounding markup keep their bytes', () {
     const source = '🔤\r\n$inert\r\n$font<style>.a{}</style>$regular$bunny';

@@ -42,7 +42,13 @@ String tavernIslandFontStyles(String html, {required bool offline}) {
     final start = lines[link.start.line] + link.start.column;
     final end = lines[link.end.line] + link.end.column;
     result.write(html.substring(at, start));
-    if (!offline) result.write('<template data-dsh-font>${html.substring(start, end)}</template>');
+    if (!offline) {
+      // Keep href, rel, identity and cascade position available to card scripts.
+      result
+        ..write(html.substring(start, start + 5))
+        ..write(' disabled data-dsh-font')
+        ..write(html.substring(start + 5, end));
+    }
     at = end;
   }
   return (result..write(html.substring(at))).toString();
@@ -58,14 +64,17 @@ function dshFontLink(el){
   return dshFontUrl.test(href)&&rel.indexOf('stylesheet')>=0;
 }
 function dshLoadFontStyles(doc,offline){
-  doc.querySelectorAll('template[data-dsh-font]').forEach(function(hold){
-    var original=hold.content.firstChild;
-    if(!dshFontLink(original))return;
-    if(offline){hold.remove();return;}
-    var link=original.cloneNode(false);
-    if(link.blocking)link.blocking.remove('render');
-    hold.replaceWith(link);
-  });
+  function activate(){
+    doc.querySelectorAll('link[data-dsh-font]').forEach(function(link){
+      if(offline&&dshFontLink(link)){link.remove();return;}
+      link.removeAttribute('data-dsh-font');
+      link.removeAttribute('disabled');
+    });
+  }
+  // A slow font must not delay the frame's load event either: with card
+  // scripts off, that event lets the parent install the resize observer.
+  if(offline||doc.readyState==='complete')activate();
+  else doc.defaultView.addEventListener('load',activate,{once:true});
 }
 ''';
 
@@ -77,8 +86,8 @@ function dshPrepareFontStyles(doc,offline){
     if(offline){link.remove();return;}
     var rel=link.getAttribute('rel').trim().toLowerCase(),media=(link.getAttribute('media')||'').trim().toLowerCase();
     if(rel!=='stylesheet'||link.hasAttribute('disabled')||link.hasAttribute('title')||(media&&media!=='all'&&media!=='screen'))return;
-    var hold=doc.createElement('template');
-    hold.setAttribute('data-dsh-font','');link.replaceWith(hold);hold.content.appendChild(link);
+    link.setAttribute('disabled','');
+    link.setAttribute('data-dsh-font','');
   });
 }
 ''';

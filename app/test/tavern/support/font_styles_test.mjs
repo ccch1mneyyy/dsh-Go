@@ -12,12 +12,8 @@ function card() {
     return {
       localName: tag, namespaceURI: 'http://www.w3.org/1999/xhtml', attrs,
       getAttribute: (k) => attrs[k], hasAttribute: (k) => Object.hasOwn(attrs, k),
-      setAttribute: (k, v) => { attrs[k] = v; }, closest: () => null,
-      blocking: { remove(k) { if (k === attrs.blocking) delete attrs.blocking; } },
-      cloneNode() { return element(tag, { ...attrs }); },
-      replaceWith(next) { links.splice(links.indexOf(this), 1, next); },
+      setAttribute: (k, v) => { attrs[k] = v; }, removeAttribute: (k) => { delete attrs[k]; }, closest: () => null,
       remove() { links.splice(links.indexOf(this), 1); },
-      content: { appendChild(el) { this.firstChild = el; } },
     };
   }
   const regular = element('link', { rel: 'stylesheet', href: 'https://cards.example/layout.css' });
@@ -28,27 +24,50 @@ function card() {
     element('link', { ...attrs, rel: 'alternate stylesheet', title: 'Alternative' }),
   ];
   links = originals.slice();
+  const win = new EventTarget();
   const doc = {
-    createElement: element,
-    querySelectorAll: (selector) => links.filter((el) => selector === 'link[href]' ? el.localName === 'link' : el.localName === 'template'),
+    defaultView: win, readyState: 'interactive',
+    querySelectorAll: (selector) => links.filter((el) => selector === 'link[href]' || el.hasAttribute('data-dsh-font')),
   };
   return { doc, links, originals };
 }
 
-test('the two font-service sheets are inert through parsing and installed once in place after it', () => {
+test('card scripts can attach listeners to the original links before fonts activate', () => {
   const { doc, links, originals } = card();
   api.dshPrepareFontStyles(doc, false);
-  assert.deepEqual(links.map((el) => el.localName), ['template', 'link', 'template', 'link', 'link', 'link']);
+  const cardLink = doc.querySelectorAll('link[href]').find(el => el.attrs.href.includes('googleapis'));
+  assert.equal(cardLink, originals[0]);
+  assert.equal(cardLink.attrs.rel, 'stylesheet');
+  let calls = 0;
+  cardLink.onload = () => calls++;
+  links[2].setAttribute('href', '/assets/card-font.css');
+  for (const i of [0, 2]) assert.ok(links[i].hasAttribute('disabled'));
   api.dshLoadFontStyles(doc, false);
-  assert.notEqual(links[0], originals[0]); // dynamically installed, without parser-blocking ownership
-  assert.equal(links[0].attrs.blocking, undefined);
+  assert.ok(cardLink.hasAttribute('disabled'));
+  doc.readyState = 'complete';
+  doc.defaultView.dispatchEvent(new Event('load'));
+  for (const i of [0, 2]) {
+    assert.equal(links[i], originals[i]);
+    assert.equal(links[i].hasAttribute('disabled'), false);
+    assert.equal(links[i].hasAttribute('data-dsh-font'), false);
+  }
+  links[0].onload();
+  assert.equal(calls, 1);
   assert.equal(links[0].attrs.integrity, 'sha384-example');
   assert.equal(links[0].attrs.crossorigin, 'anonymous');
-  assert.deepEqual(links.map((el) => el.attrs.href), originals.map((el) => el.attrs.href));
-  for (const i of [1, 3, 4, 5]) assert.equal(links[i], originals[i]);
-  const installed = links.slice();
+  assert.ok(links[4].hasAttribute('disabled')); // Originally disabled by the card.
   api.dshLoadFontStyles(doc, false);
-  assert.deepEqual(links, installed);
+  assert.deepEqual(links, originals);
+});
+
+test('a sandboxed frame can activate its original font link from the parent load callback', () => {
+  const { doc, links, originals } = card();
+  api.dshPrepareFontStyles(doc, false);
+  assert.equal(links[0], originals[0]);
+  assert.ok(originals[0].hasAttribute('disabled'));
+  doc.readyState = 'complete';
+  api.dshLoadFontStyles(doc, false);
+  assert.equal(originals[0].hasAttribute('disabled'), false);
 });
 
 test('offline preparation and activation leave zero external font links', () => {

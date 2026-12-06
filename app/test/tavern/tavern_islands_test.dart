@@ -217,7 +217,7 @@ void main() {
       noScripts: true,
       offline: offline,
     );
-    expect(page(false), contains('<template data-dsh-font>$font</template><article>正文</article>'));
+    expect(page(false), contains('<link disabled data-dsh-font rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter"><article>正文</article>'));
     expect(page(false), contains("script-src-attr 'none'"));
     expect(page(true), isNot(contains('https://fonts.googleapis.com')));
     expect(page(true), contains("default-src 'none'"));
