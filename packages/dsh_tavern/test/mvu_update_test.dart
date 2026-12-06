@@ -341,6 +341,62 @@ _.add(a.b, 2); //json_patch
         'a': {'b': 24},
       });
       expect((result.data['display_data'] as MvuJson)['a.b'], '10->12 (json_patch)');
+      final delta = result.data['delta_data'] as MvuJson;
+      expect(delta['a.b'], '10->12 (json_patch)');
+      expect((delta['a'] as MvuJson)['b'], '20->24 (json_patch)');
+    }
+  });
+
+  test('legacy collection changes use the literal address for state and schema', () async {
+    final removed = await updateMvu("_.remove('a.0'); //json_patch", {
+      'stat_data': {
+        'a.0': 99,
+        'a': [10, 20],
+      },
+    });
+    expect(removed.issues, isEmpty);
+    expect(_state(removed), {
+      'a': [10, 20],
+    });
+
+    final protected = await updateMvu("_.remove('a.0'); //json_patch\n_.insert('a.b', 'new', 1); //json_patch", {
+      'stat_data': {
+        'a.0': 99,
+        'a.b': <String, Object?>{},
+        'a': {'0': 10, 'b': <String, Object?>{}},
+      },
+      'schema': _objectSchema({
+        'a.0': {'type': 'number', 'required': true},
+        'a.b': _objectSchema({}, extensible: false),
+        'a': _objectSchema({'b': _objectSchema({})}),
+      }),
+    });
+    expect(protected.issues.map((e) => e.code), ['command_schema', 'command_schema']);
+    expect(_state(protected)['a.0'], 99);
+    expect(_state(protected)['a.b'], isEmpty);
+  });
+
+  test('changing a parsed legacy command makes the replacement use patch paths', () async {
+    for (final inPlace in [false, true]) {
+      final result = await updateMvu("_.add('hp', 1); //json_patch", {
+        'stat_data': {
+          'a.b': 3,
+          'a': {'b': 20},
+        },
+      }, onPhase: (phase) async {
+        if (phase.kind != MvuPhaseKind.parsed) return;
+        final command = phase.commands.single;
+        if (inPlace) {
+          command.args[0] = 'a.b';
+        } else {
+          phase.commands = [MvuCommand(type: command.type, fullMatch: command.fullMatch, args: ['a.b', 1], reason: command.reason)];
+        }
+      });
+      expect(result.issues, isEmpty);
+      expect(_state(result), {
+        'a.b': 3,
+        'a': {'b': 21},
+      });
     }
   });
 
