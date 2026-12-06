@@ -21,6 +21,7 @@ import 'companion_state.dart' show companionScreenOriginsProvider;
 import 'companion_widget.dart';
 
 const _screenMemoryKey = 'companion_screen_memory';
+const _hostUsageRefresh = Duration(seconds: 15);
 const _memoryBudgetKey = 'companion_memory_budget';
 
 // All phone folders share this preference. Its cache changes before a platform
@@ -575,7 +576,11 @@ class CompanionMemoryOwner extends ChangeNotifier {
         );
         if (snapshot == null) continue;
         await _saveObservedHostChatUsage(delivery, snapshot.toJson());
-        _usageAttempts[id] = (host: hostKey, at: attempted, delay: snapshot.state == 'unknown' ? 5 * 60000 : 15000);
+        _usageAttempts[id] = (
+          host: hostKey,
+          at: attempted,
+          delay: snapshot.state == 'unknown' ? 5 * 60000 : _hostUsageRefresh.inMilliseconds,
+        );
       } on Object {
         // A failed read proves neither a free request nor a new bridge identity.
         // Known receipts remain; a later read opportunity may obtain more.
@@ -594,15 +599,16 @@ class CompanionMemoryOwner extends ChangeNotifier {
 
   Future<void> _saveObservedHostChatUsage(MemoryRow delivery, Map<String, Object?> snapshot) async {
     final observedAt = _now();
-    while (true) {
+    // Try both files once per second for one regular refresh interval.
+    for (var attempt = 0; attempt < _hostUsageRefresh.inSeconds; attempt++) {
+      if (attempt != 0) await Future<void>.delayed(const Duration(seconds: 1));
       final saved = store.retainObservedHostChatUsage(delivery, snapshot, observedAt);
       if (saved != null) {
         if (saved) changed();
         return;
       }
-      // Both files were unavailable. The outstanding GET's owner retains this exact response through disposal.
-      await Future<void>.delayed(const Duration(seconds: 1));
     }
+    debugPrint('Companion Host usage could not be saved while both files remained busy.');
   }
 
   final _pendingFinalPresence = <String, void Function()>{};
