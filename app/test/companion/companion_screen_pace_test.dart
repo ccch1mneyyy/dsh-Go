@@ -149,6 +149,14 @@ void main() {
     expect(CompanionScreenReading.parse({...value, 'quip': exact})!.quip, exact);
     final unbroken = CompanionScreenReading.parse({...value, 'quip': '$exact🐳'})!.quip;
     expect(unbroken, '${List.filled(44, '🐳').join()}…', reason: 'no sentence boundary still leaves a bounded, readable line');
+    final prefix = List.filled(43, '字').join();
+    for (final glyph in ['🇨🇳', '👍🏽', 'e\u0301', '👩‍🚀']) {
+      expect(CompanionScreenReading.parse({...value, 'quip': '$prefix${glyph}继续'})!.quip, '$prefix…',
+        reason: 'the ellipsis must not change the final visible character');
+    }
+    final joinedEnding = List.filled(40, '字').join();
+    expect(CompanionScreenReading.parse({...value, 'quip': '$joinedEnding!\u0301然后继续说'})!.quip,
+      '$joinedEnding!\u0301', reason: 'a sentence ending can also have a combining mark');
     final decimalAfterSentence = '好。${List.filled(41, '鲸').join()}1.5分';
     expect(CompanionScreenReading.parse({...value, 'quip': decimalAfterSentence})!.quip, '好。',
       reason: 'a decimal at the artificial cutoff must not replace the earlier complete sentence');

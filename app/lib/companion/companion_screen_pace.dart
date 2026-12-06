@@ -265,16 +265,25 @@ String companionScreenSaw(Object? value) {
   return words.substring(0, end).trim();
 }
 
+final _quipSentenceEnd = RegExp(r'[。！？!?]|\.(?=\s|$)');
+
 String _screenQuip(String raw) {
-  // Lone surrogates are repaired before NULs go, so removal cannot join two into one emoji.
   final words = companionScreenLineWords(raw);
-  final runes = words.runes.toList();
-  if (runes.length <= 45) return words;
-  final prefix = String.fromCharCodes(runes.take(45));
-  final endings = RegExp(r'[。！？!?]|\.(?=\s|$)').allMatches(words).where((match) => match.end <= prefix.length);
-  return endings.isNotEmpty
-      ? prefix.substring(0, endings.last.end).trimRight()
-      : '${String.fromCharCodes(runes.take(44))}…';
+  var used = 0;
+  var end = 0;
+  var beforeEllipsis = 0;
+  var sentenceEnd = 0;
+  for (final glyph in words.characters) {
+    used += glyph.runes.length;
+    if (used > 45) break;
+    final start = end;
+    end += glyph.length;
+    if (used < 45) beforeEllipsis = end;
+    if (_quipSentenceEnd.matchAsPrefix(words, start) != null) sentenceEnd = end;
+  }
+  if (end == words.length) return words;
+  if (sentenceEnd > 0) return words.substring(0, sentenceEnd).trimRight();
+  return '${words.substring(0, beforeEllipsis)}…';
 }
 
 class CompanionScreenReading {
