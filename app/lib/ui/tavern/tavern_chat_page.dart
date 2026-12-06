@@ -2844,6 +2844,7 @@ class TavernDisplayDepths extends Notifier<Map<String, int?>> {
 /// never stored. The text as written until that comes, or if it cannot.
 final tavernShownTextProvider = FutureProvider.autoDispose.family<String, (String, String, String)>((ref, key) async {
   final (chatId, nodeId, text) = key;
+  ref.watch(tavernDisplayRulesProvider);
   final tavern = ref.watch(tavernProvider);
   // Its row gone before its turn came: nothing to show it in, so no pass and
   // no frame waited for.

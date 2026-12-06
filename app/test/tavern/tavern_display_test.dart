@@ -62,6 +62,7 @@ class _DepthDisplay extends PreviewTavern {
   static final frontend = 'x' * (95 * 1024);
   final calls = <String>[];
   Completer<void>? hold;
+  bool enabled = true;
 
   @override
   Future<TavernDisplayResult> displayText(
@@ -78,7 +79,7 @@ class _DepthDisplay extends PreviewTavern {
       hold = null;
       await gate.future;
     }
-    if (text == 'plain') return TavernDisplayResult(text: text!);
+    if (!enabled || text == 'plain') return TavernDisplayResult(text: text!);
     return TavernDisplayResult(
       text: depth == null || depth <= 6 ? frontend : text!,
       depthLimits: const [(min: null, max: 6)],
@@ -160,6 +161,26 @@ void main() {
     // A deep floor and the alternate leaf left the path; its surviving
     // floors keep the same rules, even before old row listeners dispose.
     expect(tavern.calls, isEmpty);
+  });
+
+  testWidgets('a rule edit refreshes even a previously unbounded displayed floor', (tester) async {
+    final tavern = _DepthDisplay()..enabled = false;
+    final container = ProviderContainer.test(overrides: [tavernProvider.overrideWith((_) => tavern)]);
+    final path = tavernDisplayDepthsProvider('chat');
+    container.listen(path, (_, _) {});
+    container.read(path.notifier).update([_floor(0)]);
+    final row = container.listen(tavernShownTextProvider(('chat', 'n0', 'story')), (_, _) {});
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(row.read().value, 'story');
+    tavern.enabled = true;
+    container.invalidate(tavernDisplayRulesProvider);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(row.read().value, _DepthDisplay.frontend);
+    tavern.enabled = false;
+    container.invalidate(tavernDisplayRulesProvider);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(row.read().value, 'story');
+    expect(tavern.calls.length, 3);
   });
 
   testWidgets('a display pass in flight crosses the limit before it settles', (tester) async {
