@@ -550,7 +550,7 @@ void main() {
       );
       expect(
         plan.map((row) => row['detail']),
-        contains(predicate<String>((line) => line.contains('SEARCH c USING INDEX'))),
+        contains(predicate<String>((line) => line.startsWith('SEARCH c ') && line.contains('input_sha256=?'))),
       );
     });
 
