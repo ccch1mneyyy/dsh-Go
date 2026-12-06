@@ -31,6 +31,20 @@ void main() {
     expect(_text(h.model.allCalls.last.body!), contains('TRUE ROOT'));
   });
 
+  test('a large latest message uses the same prompt and selection as full history', () async {
+    final fast = await _Harness.open();
+    final complete = await _Harness.open(counter: _fullCounter());
+    final messages = [..._history(96), _message('last-line-${'鲸' * 8192}')];
+    for (final h in [fast, complete]) {
+      await h.importHistory(messages);
+      await h.send('new question');
+      final path = await h.engine.path(h.chat, limit: 3);
+      expect(path.map((node) => node.text), [messages.last['mes'], 'new question', 'The reply.']);
+    }
+    expect(fast.model.allCalls.single.body, complete.model.allCalls.single.body);
+    expect(_text(fast.model.allCalls.single.body!), contains('new question'));
+  });
+
   test('explicitly disabling cache trimming restores the ordinary larger history window', () async {
     final h = await _Harness.open();
     await h.importHistory(_history(160));
