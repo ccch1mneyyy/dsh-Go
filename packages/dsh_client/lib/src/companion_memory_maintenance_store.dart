@@ -704,8 +704,9 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
 
   void _retryMaintenanceUsage() {
     _withScreenUsageJournal(create: false, (journal) {
-      if (journal.select("SELECT 1 FROM sqlite_master WHERE type='table' AND name='maintenance_receipts'").isEmpty)
+      if (journal.select("SELECT 1 FROM sqlite_master WHERE type='table' AND name='maintenance_receipts'").isEmpty) {
         return;
+      }
       final archiveId = archive['id'];
       for (final saved in journal.select('SELECT * FROM maintenance_receipts WHERE archive_id=?', [archiveId])) {
         final binding = [

@@ -972,8 +972,9 @@ void main() {
             await started.future.timeout(const Duration(seconds: 5));
             final original = phone.store.requests().single;
             expect(original['sent_at_ms'], isNotNull);
-            if (retired)
+            if (retired) {
               phone.store.deleteMessage(id: invitation ? 'invitation' : 'shared-topic-source', expectedSourceRev: 1);
+            }
             final writer = sqlite3.open(path);
             String? proposed;
             SqliteException? failure;

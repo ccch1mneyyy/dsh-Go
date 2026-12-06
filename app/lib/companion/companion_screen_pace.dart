@@ -126,9 +126,9 @@ class CompanionScreenPace {
   // A single Han digit ends a side unless a place marker extends it. In
   // 二比一一度领先 the second 一 starts the next word.
   static const _hanDigit = '零〇一二两三四五六七八九';
-  static const _hanSide = '(?:[${_hanDigit}十百千万亿]*[十百千万亿](?:[零〇]?[$_hanDigit])?|[$_hanDigit])';
+  static const _hanSide = '(?:[$_hanDigit十百千万亿]*[十百千万亿](?:[零〇]?[$_hanDigit])?|[$_hanDigit])';
   static final _number = RegExp(
-    '(?<![$_scoreNumerals])([$_scoreNumerals]+)${_scoreSpace}比${_scoreSpace}([0-9]+|$_hanSide)|'
+    '(?<![$_scoreNumerals])([$_scoreNumerals]+)$_scoreSpace比$_scoreSpace([0-9]+|$_hanSide)|'
     r'[-−]?(?:[0-9]+(?:[.,:][0-9]+)*|(?<![.．])\.[0-9]+)',
     unicode: true,
   );
@@ -136,8 +136,8 @@ class CompanionScreenPace {
   // Only a score label licenses dropping display padding or separator spaces.
   // A clock or duration with the same printed digits keeps its existing meaning.
   static final _labeledScore = RegExp(
-    '((?:比分|[记计]分牌)(?:仍然|依然|目前|现在|已经|还是|仍|还)?(?:显示|写着|上是|上|为|是)?${_scoreSpace}[:：]?$_scoreSpace)'
-    '([0-9]+)${_scoreSpace}[:：]${_scoreSpace}([0-9]+)(?![0-9:.：])',
+    '((?:比分|[记计]分牌)(?:仍然|依然|目前|现在|已经|还是|仍|还)?(?:显示|写着|上是|上|为|是)?$_scoreSpace[:：]?$_scoreSpace)'
+    '([0-9]+)$_scoreSpace[:：]$_scoreSpace([0-9]+)(?![0-9:.：])',
     unicode: true,
   );
   // Colon numbers need a time-of-day cue; generic prefixes alone can also

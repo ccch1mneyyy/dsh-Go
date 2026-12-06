@@ -535,16 +535,16 @@ void main() {
   for (final (name, split) in [('LS', '\u2028'), ('PS', '\u2029'), ('VT', '\v'), ('FF', '\f')]) {
     test('a rollback can read the exact removed $name clause for its own source revision', () {
       const body = '宇航员👩🏽‍🚀摘了紫色头盔';
-      final title = '《引言$split$body${split}终章》';
+      final title = '《引言$split$body$split终章》';
       final target = seed('$body。');
-      final mixed = say('mixed', '$title。灯塔亮了${split}$body${split}船回港。');
+      final mixed = say('mixed', '$title。灯塔亮了$split$body$split船回港。');
 
       void check(int rev, String words) {
         final row = database.select('SELECT excluded_facts FROM memory_events WHERE message_id=? AND source_rev=?',
             ['mixed', rev]).single;
         final fact = (jsonDecode(row['excluded_facts'] as String) as List).single as Map;
         expect(fact['v19_rev'], rev, reason: 'older readers accept exact spans only on their original revision');
-        final ranges = (fact['v19_spans'] as List).cast<List>();
+        final ranges = (fact['v19_spans'] as List).cast<List<Object?>>();
         expect(ranges, [[words.lastIndexOf(body), words.lastIndexOf(body) + body.length]]);
         final view = store.nextBatch(forceTail: true, estimateTokens: (t) => t.length)!.sources.single;
         expect(view['text'], contains(title));
@@ -554,11 +554,11 @@ void main() {
       store.deleteCard(id: target['id'] as String, expectedRowRev: 1);
       reopen();
       check(1, mixed['text'] as String);
-      final edited = '新开场👩🏽‍🚀。$title。灯塔亮了${split}$body${split}船回港。';
+      final edited = '新开场👩🏽‍🚀。$title。灯塔亮了$split$body$split船回港。';
       store.editMessage(id: 'mixed', expectedSourceRev: 1, text: edited);
       reopen();
       check(2, edited);
-      final onlyTitle = '新开场👩🏽‍🚀。$title。灯塔亮了${split}船回港。';
+      final onlyTitle = '新开场👩🏽‍🚀。$title。灯塔亮了$split船回港。';
       store.editMessage(id: 'mixed', expectedSourceRev: 2, text: onlyTitle);
       reopen();
       final view = store.nextBatch(forceTail: true, estimateTokens: (t) => t.length)!.sources.single;
