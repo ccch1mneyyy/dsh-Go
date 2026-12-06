@@ -3986,6 +3986,12 @@ class CompanionMemoryStore {
     return at;
   }
 
+  // A backwards clock can put the shown receipt before its reservation.
+  // Age it from the shown time until the reader reaches the original clock again.
+  static const _initiativeSpendAt = '''CASE
+    WHEN presented_at_ms < reserved_at_ms AND reserved_at_ms <= ?1 THEN reserved_at_ms
+    ELSE COALESCE(presented_at_ms,reserved_at_ms) END''';
+
   /// The App's existing strict v1/v2 reader owns legacy validation. A missing
   /// SQLite singleton is uninitialized, not permission to discard a bad key.
   MemoryRow? initiativeRecord() {
@@ -3995,10 +4001,10 @@ class CompanionMemoryStore {
     final at = _checkedNow();
     final spends = _db.select(
       '''
-      SELECT kind,COALESCE(presented_at_ms,reserved_at_ms) AS at FROM memory_initiative_spends
-      WHERE state!='released' AND COALESCE(presented_at_ms,reserved_at_ms)>? ORDER BY at,id
+      SELECT kind,$_initiativeSpendAt AS at FROM memory_initiative_spends
+      WHERE state!='released' AND $_initiativeSpendAt>?2 ORDER BY at,id
     ''',
-      [at - 86400000],
+      [at, at - 86400000],
     );
     return {
       'v': 2,
@@ -4090,10 +4096,10 @@ class CompanionMemoryStore {
       }
       final spent = _db.select(
         '''
-        SELECT *,COALESCE(presented_at_ms,reserved_at_ms) AS at FROM memory_initiative_spends
-        WHERE state!='released' AND COALESCE(presented_at_ms,reserved_at_ms)>? ORDER BY at,id
+        SELECT *,$_initiativeSpendAt AS at FROM memory_initiative_spends
+        WHERE state!='released' AND $_initiativeSpendAt>?2 ORDER BY at,id
       ''',
-        [nowMs - 86400000],
+        [nowMs, nowMs - 86400000],
       );
       if (spent.length >= maxPerDay || (spent.isNotEmpty && nowMs - (spent.last['at'] as int) < gapMs)) return null;
       if (noticeEventId != null && !_noticeMaySpeak(eventId: noticeEventId, personId: noticePersonId, nowMs: nowMs)) {
