@@ -23,7 +23,8 @@ function dshCalm(root){
     if(/infinite/.test(s.animationIterationCount))s.animationIterationCount=s.animationIterationCount.replace(/infinite/g,'1');
   }
   function rules(list){for(var i=0;i<list.length;i++){var r=list[i];if(r.style)fix(r.style);if(r.cssRules)rules(r.cssRules);}}
-  [].forEach.call(document.styleSheets,function(sheet){
+  var doc=root&&root.nodeType===9?root:document;
+  [].forEach.call(doc.styleSheets,function(sheet){
     if(seen.has(sheet))return;seen.add(sheet);
     // Another origin's (a web font's) cannot be read.
     try{rules(sheet.cssRules);}catch(e){}

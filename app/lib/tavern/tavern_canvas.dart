@@ -14,6 +14,7 @@ import 'dart:ui' show Color;
 
 import 'package:dsh_tavern/dsh_tavern.dart' show PersonaSelection, TavernPersona;
 
+import 'tavern_canvas_frames.dart';
 import 'tavern_canvas_helpers.dart';
 import 'tavern_canvas_host.dart';
 import 'tavern_card_scripts.dart' show tavernUsesMvu;
@@ -143,14 +144,22 @@ final _blockTag = RegExp(
 final _heading = RegExp(r'^(#{1,6})\s+(.*)$');
 final _lang = RegExp(r'^[\w-]*');
 
+String _front(String html) => '<template data-dsh-front>${_escape(html)}</template>';
+
+final _documentStart = RegExp(r'^<(?:!doctype\s+html\b|(?:html|head|body)(?:\s|>))', caseSensitive: false);
+
 /// A message's text as the canvas shows it: paragraphs with their line
 /// breaks, Markdown's emphasis, what is said in <q>, ```html blocks (and code
-/// blocks holding a whole page, [tavernFenceIsHtml]) and block HTML as
-/// written, other code blocks escaped.
+/// blocks holding a whole page, [tavernFenceIsHtml]) kept inert for their
+/// own documents, ordinary block HTML as written, other code blocks escaped.
 String tavernStoryHtml(String text) {
   final source = text.replaceAll('\r\n', '\n');
   final out = <String>[];
   void prose(String segment) {
+    if (_documentStart.hasMatch(segment.trimLeft())) {
+      out.add(_front(segment.trim()));
+      return;
+    }
     for (final block in tavernHtmlBlocks(segment)) {
       final trimmed = block.trim();
       if (trimmed.isEmpty) continue;
@@ -175,7 +184,7 @@ String tavernStoryHtml(String text) {
     final body = f[3]!;
     out.add(
       tavernFenceIsHtml(f[2]!, body)
-          ? body
+          ? _front(body)
           : '<pre><code${lang.isEmpty ? '' : ' class="language-$lang"'}>${_escape(body)}</code></pre>',
     );
     at = f.end;
@@ -257,6 +266,7 @@ String tavernCanvasDocument({
   bool noScripts = false,
   bool offline = false,
   List<String> libraries = const [],
+  String? jquery,
   String themeCss = '',
   Map<String, Object?>? card,
   String? characterId,
@@ -271,9 +281,16 @@ String tavernCanvasDocument({
   final mvu = !noScripts && tavernUsesMvu(card);
   // The libraries card scripts expect on the page (jQuery, lodash), ours and
   // so under the page's nonce; not there when card scripts do not run.
+  // Load jQuery's bundled CommonJS factory once. Each document then gets
+  // its own selectors, ready queue and event handlers without parsing it again.
+  final scripts = [
+    if (jquery != null)
+      'window.dshJQueryFor=(function(window,module){\n$jquery\nreturn module.exports;}).call({},undefined,{exports:{}});window.dshJQueryFor(window);',
+    ...libraries,
+  ];
   final preload = noScripts
       ? ''
-      : [for (final code in libraries) '<script nonce="$nonce">${code.replaceAll('</script', r'<\/script')}</script>']
+      : [for (final code in scripts) '<script nonce="$nonce">${code.replaceAll('</script', r'<\/script')}</script>']
             .join('\n');
   final policy = noScripts || offline
       ? [
@@ -281,6 +298,7 @@ String tavernCanvasDocument({
           if (offline) 'img-src data: blob:',
           if (offline) 'media-src data: blob:',
           if (offline) 'font-src data:',
+          if (offline) 'frame-src about:',
           if (offline) "style-src 'unsafe-inline' data:",
           // With scripts on, no nonce: next to one, 'unsafe-inline' counts for
           // nothing and a card's own scripts and handlers would be refused.
@@ -321,6 +339,7 @@ body{color:var(--dsh-text);font:var(--mainFontSize)/$lineHeight system-ui,-apple
 button,input,select,textarea{color-scheme:var(--dsh-scheme);}
 .mes_text img,.mes_text video,.mes_text svg{max-width:100%;height:auto;}
 .mes_text pre{white-space:pre-wrap;}
+iframe[data-dsh-message]{display:block;width:100%;border:0;}
 .mes[data-streaming] .mes_text>:last-child::after,.mes[data-streaming] .mes_text:empty::after{content:"\\25CF" / "";color:var(--dsh-muted);margin-left:3px;font-size:.6em;vertical-align:middle;}
 #dsh-live{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0;}
 ${lowPower ? tavernCalmCss : ''}
@@ -359,7 +378,7 @@ $preload
           var gone=function(){s.remove();};
           if(old.hasAttribute('src')){s.async=false;s.onload=s.onerror=function(){gone();done();};old.parentNode.replaceChild(s,old);}
           else if((s.getAttribute('type')||'').trim().toLowerCase()==='module'){
-            s.text=withoutMvuImport(old.text)+'\\n//# sourceURL=dsh-mes-'+mark(m)+'.js';s.onload=s.onerror=gone;old.parentNode.replaceChild(s,old);done();
+            s.text=withoutMvuImport(old.text)+'\\n//# sourceURL=dsh-mes-'+mark(m)+'.js';s.onload=s.onerror=function(){gone();done();};old.parentNode.replaceChild(s,old);
           }
           else{s.text=old.text+'\\n//# sourceURL=dsh-mes-'+mark(m)+'.js';old.parentNode.replaceChild(s,old);gone();done();}
         });});
@@ -456,21 +475,13 @@ ${lowPower ? tavernCalmJs : ''}
       if(lowPower)dshCalm();
       lastList=list;
       if(loaded)renumber();
-      // A newly drawn message's scripts run, once the page has the engine's
-      // snapshot for their getters (or has been told it cannot).
-      var scripted=fresh.filter(function(m){return m.querySelector('script');});
-      if(runScripts&&scripted.length){
-        // One the page's copy has not got yet (just written, its delivery
-        // still on the way) is read afresh first, so its scripts find it.
-        if(loaded&&scripted.some(function(m){return floorOf(m.dataset.node)<0;}))reload();
-        var go=function(){runIn(scripted);};dsh.scripts.ready().then(go,go);
-      }
       // A reply that was being written is in: said once, by who (a screen
       // reader goes to it from there), not read out as it was written.
       var last=chat.lastElementChild;
       if(replied&&last&&fresh.indexOf(last)>=0&&last.getAttribute('is_user')!=='true')say(fill(L.replied,'name',last.getAttribute('aria-label')||''));
       // The chat's scripts start once the story is drawn, its snapshot in.
       drawn=true;startScripts();
+      activateMessages(fresh);
       if(stay)toBottom();
     },
     stream:function(name,html){
@@ -756,6 +767,7 @@ ${lowPower ? tavernCalmJs : ''}
           t.innerHTML=fresh.querySelector('.mes_text').innerHTML;
           [].forEach.call(t.querySelectorAll('script'),function(x){if(!inert(x))x.remove();});
           dshScope(t);
+          mountFronts(m,t,false);
         }
         return Promise.resolve();
       }
@@ -763,8 +775,7 @@ ${lowPower ? tavernCalmJs : ''}
       sight.unwatch(m);fresh._dshIn=m._dshIn;sight.watch(fresh,m._dshTail);
       dshScope(fresh);
       if(lowPower)dshCalm(fresh);
-      if(runScripts&&fresh.querySelector('script')){var go=function(){runIn([fresh]);};return dsh.scripts.ready().then(go,go);}
-      return Promise.resolve();
+      return activateMessages([fresh]);
     });
   }
   [['retrieveDisplayedMessage',retrieveDisplayedMessage],['renderOneMessage',renderOneMessage]].forEach(function(f){
@@ -1068,11 +1079,13 @@ ${lowPower ? tavernCalmJs : ''}
   }
   // Outside a message it throws, as the public page says.
   function getCurrentMessageId(){
-    var m=callerMessage(),id=m?floorOf(m.dataset.node):-1;
+    var m=activeFront?owner(activeFront):callerMessage();
+    var id=m&&m.isConnected?(activeFront?Number(m.getAttribute('mesid')):floorOf(m.dataset.node)):-1;
     if(id<0)throw new Error('getCurrentMessageId: not called from a message on this page');
     return id;
   }
   function getIframeName(){
+    if(activeFront)return 'TH-message--'+getCurrentMessageId()+'--'+activeFront.dataset.dshMessage;
     var s=callerScript();
     return s?'TH-script--'+s.name+'--'+s.id:'TH-message--'+getCurrentMessageId()+'--0';
   }
@@ -1169,7 +1182,7 @@ ${lowPower ? tavernCalmJs : ''}
   }
   // Whose a listener is: a card script's (each its own frame there), or this
   // page's; clearing reaches only the caller's own, as one frame's would.
-  function listenerOwner(){var s=callerScript();return s?'script:'+s.key:'page';}
+  function listenerOwner(){if(activeFront)return activeFront;var s=callerScript();return s?'script:'+s.key:'page';}
   function others(h){return h.owner!==listenerOwner();}
   function eventOn(n,fn){return listen(n,fn,false);}
   function eventOnce(n,fn){return listen(n,fn,true);}
@@ -1398,25 +1411,28 @@ ${lowPower ? tavernCalmJs : ''}
   dsh.scripts.injectPrompts=injectPrompts;dsh.scripts.uninjectPrompts=uninjectPrompts;
   if(!window.injectPrompts)window.injectPrompts=injectPrompts;
   if(!window.uninjectPrompts)window.uninjectPrompts=uninjectPrompts;
-  var hold=null,from=null;
   function post(o){if(window.DshTavern){o.page=$page;DshTavern.postMessage(JSON.stringify(o));}}
   function owner(t){while(t&&t!==chat){if(t.classList&&t.classList.contains('mes'))return t;t=t.parentNode;}return null;}
-  chat.addEventListener('touchstart',function(ev){
-    var m=owner(ev.target);if(!m||!m.dataset.node)return;
-    from=ev.touches[0];
-    hold=setTimeout(function(){hold=null;post({type:'menu',node:m.dataset.node});},550);
-  },{passive:true});
-  function cancel(){if(hold){clearTimeout(hold);hold=null;}}
-  chat.addEventListener('touchmove',function(ev){
-    if(!from||!hold)return;var t=ev.touches[0];
-    if(Math.abs(t.clientX-from.clientX)+Math.abs(t.clientY-from.clientY)>10)cancel();
-  },{passive:true});
-  chat.addEventListener('touchend',cancel);
-  chat.addEventListener('touchcancel',cancel);
-  chat.addEventListener('contextmenu',function(ev){
-    var m=owner(ev.target);if(!m||!m.dataset.node)return;
-    if(String(window.getSelection())==='')ev.preventDefault();
-  });
+  function listenMenu(target,view,floor){
+    var hold=null,from=null;
+    target.addEventListener('touchstart',function(ev){
+      var m=floor(ev.target);if(!m||!m.dataset.node)return;
+      from=ev.touches[0];
+      hold=setTimeout(function(){hold=null;if(m.isConnected)post({type:'menu',node:m.dataset.node});},550);
+    },{passive:true});
+    function cancel(){if(hold){clearTimeout(hold);hold=null;}}
+    target.addEventListener('touchmove',function(ev){
+      if(!from||!hold)return;var t=ev.touches[0];
+      if(Math.abs(t.clientX-from.clientX)+Math.abs(t.clientY-from.clientY)>10)cancel();
+    },{passive:true});
+    target.addEventListener('touchend',cancel);
+    target.addEventListener('touchcancel',cancel);
+    target.addEventListener('contextmenu',function(ev){
+      var m=floor(ev.target);if(!m||!m.dataset.node)return;
+      if(String(view.getSelection())==='')ev.preventDefault();
+    });
+  }
+  listenMenu(chat,window,owner);
   // Component tags as Web Components: their own look in a shadow root, with
   // parts (::part(paper) …) and --dsh-* variables left for a card to restyle.
   var L=${_inScript(labels.toJson())};
@@ -1524,6 +1540,7 @@ ${lowPower ? tavernCalmJs : ''}
     dsh.scripts[f[0]]=f[1];if(!window[f[0]])window[f[0]]=f[1];
   });
 ${tavernCanvasHelpersJs(mvu: mvu)}
+$tavernCanvasFramesJs
 $tavernCanvasHostJs
   // MVU (when the card uses it) is on for this chat and Mvu shared before
   // any of them runs.

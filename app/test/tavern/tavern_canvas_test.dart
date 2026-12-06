@@ -13,6 +13,7 @@ import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:dsh_tavern/dsh_tavern.dart';
 import 'package:flutter/foundation.dart';
+import 'package:html/parser.dart' as html;
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -177,7 +178,8 @@ void main() {
       tavernStoryHtml('```js\nif (a < b) *c*\n```'),
       '<pre><code class="language-js">if (a &lt; b) *c*</code></pre>',
     );
-    expect(tavernStoryHtml('```html\n<div class="bar">"x"</div>\n```'), '<div class="bar">"x"</div>');
+    final fenced = html.parseFragment(tavernStoryHtml('```html\n<div class="bar">"x"</div>\n```'));
+    expect(fenced.querySelector('template')?.text, '<div class="bar">"x"</div>');
     expect(tavernStoryHtml('<div class="bar">\n"好感" 42\n</div>'), '<div class="bar">\n"好感" 42\n</div>');
     expect(tavernStoryHtml('## 第一章'), '<h2>第一章</h2>');
     expect(tavernStoryHtml('> 引文\n> 第二行'), '<blockquote><p>引文<br>第二行</p></blockquote>');
@@ -187,11 +189,11 @@ void main() {
   test("a front-end card's pages go as written, in a code block of any language or bare", () {
     const page = '<!DOCTYPE html>\n<html><head><style>\n.a{}\n\n.b{}\n</style></head><body><div>状态</div></body></html>';
     // No language: 酒馆助手 draws a whole page whatever the block says.
-    expect(tavernStoryHtml('```\n$page\n```'), page);
-    expect(tavernStoryHtml('```text\n$page\n```'), page);
+    expect(html.parseFragment(tavernStoryHtml('```\n$page\n```')).querySelector('template')?.text, page);
+    expect(html.parseFragment(tavernStoryHtml('```text\n$page\n```')).querySelector('template')?.text, page);
     expect(tavernStoryHtml('```\n<div>x</div>\n```'), '<pre><code>&lt;div&gt;x&lt;/div&gt;</code></pre>');
     // Bare, its CSS and code across blank lines kept whole.
-    expect(tavernStoryHtml(page), page);
+    expect(html.parseFragment(tavernStoryHtml(page)).querySelector('template')?.text, page);
     expect(
       tavernStoryHtml('<script>\nvar a = 1;\n\nvar b = a*2*3;\n</script>\n\n她*笑*了。'),
       '<script>\nvar a = 1;\n\nvar b = a*2*3;\n</script>\n<p>她<em>笑</em>了。</p>',
