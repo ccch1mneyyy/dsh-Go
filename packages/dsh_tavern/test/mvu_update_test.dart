@@ -347,7 +347,7 @@ _.add(a.b, 2); //json_patch
     }
   });
 
-  test('legacy collection changes use the literal address for state and schema', () async {
+  test('removing a literal dotted property leaves the namesake array intact', () async {
     final removed = await updateMvu("_.remove('a.0'); //json_patch", {
       'stat_data': {
         'a.0': 99,
@@ -378,20 +378,26 @@ _.add(a.b, 2); //json_patch
 
   test('changing a parsed legacy command makes the replacement use patch paths', () async {
     for (final inPlace in [false, true]) {
-      final result = await updateMvu("_.add('hp', 1); //json_patch", {
-        'stat_data': {
-          'a.b': 3,
-          'a': {'b': 20},
+      final result = await updateMvu(
+        "_.add('hp', 1); //json_patch",
+        {
+          'stat_data': {
+            'a.b': 3,
+            'a': {'b': 20},
+          },
         },
-      }, onPhase: (phase) async {
-        if (phase.kind != MvuPhaseKind.parsed) return;
-        final command = phase.commands.single;
-        if (inPlace) {
-          command.args[0] = 'a.b';
-        } else {
-          phase.commands = [MvuCommand(type: command.type, fullMatch: command.fullMatch, args: ['a.b', 1], reason: command.reason)];
-        }
-      });
+        onPhase: (phase) async {
+          if (phase.kind != MvuPhaseKind.parsed) return;
+          final command = phase.commands.single;
+          if (inPlace) {
+            command.args[0] = 'a.b';
+          } else {
+            phase.commands = [
+              MvuCommand(type: command.type, fullMatch: command.fullMatch, args: ['a.b', 1], reason: command.reason),
+            ];
+          }
+        },
+      );
       expect(result.issues, isEmpty);
       expect(_state(result), {
         'a.b': 3,

@@ -63,13 +63,13 @@ Future<MvuResult> updateMvu(
   final strictSet = _mvuTruthy(options['strictSet']);
   final strictTemplate = _mvuTruthy(options['strictTemplate']);
   final concatArrays = options['concatTemplateArray'] == null || _mvuTruthy(options['concatTemplateArray']);
-  Set<String>? commentedCalls;
+  Map<String, ({String type, List<Object?> args})>? commentedCalls;
   for (final command in commands) {
     command.type = _mvuCommandType(command.type);
-    // A legacy reason can also be named json_patch. Keep its original spelling
-    // across parsed feedback, which may rebuild or reorder command records.
+    // A legacy reason can also be named json_patch. A listener may rebuild
+    // the same call, or reuse its label for a different command.
     if (command.reason == 'json_patch' && command.fullMatch.startsWith('_.')) {
-      (commentedCalls ??= <String>{}).add(command.fullMatch);
+      (commentedCalls ??= {})[command.fullMatch] = (type: command.type, args: List.of(command.args));
     }
   }
   if (onPhase != null) {
@@ -103,14 +103,18 @@ Future<MvuResult> updateMvu(
     }
     try {
       final rawPath = command.args.first as String;
-      final patchPath = command.reason == 'json_patch' && !(commentedCalls?.contains(command.fullMatch) ?? false);
+      final original = commentedCalls?[command.fullMatch];
+      final patchPath =
+          command.reason == 'json_patch' &&
+          (original == null || original.type != command.type || !_mvuEqual(original.args, command.args));
       final path = patchPath ? rawPath : _mvuFixPath(_mvuTrimQuoted(rawPath));
       final tokens = _mvuPath(path);
+      final dataPath = patchPath || path.isEmpty ? tokens : _mvuDataPath(data['stat_data'], path, tokens);
       final result = _mvuExecuteCommand(
         data,
         command,
         path,
-        tokens,
+        dataPath,
         issues,
         patchPath: patchPath,
         schema: schema,
@@ -119,8 +123,8 @@ Future<MvuResult> updateMvu(
         concatArrays: concatArrays,
       );
       if (result != null && result.isNotEmpty) {
-        _mvuSetAt(display, patchPath ? tokens : _mvuDataPath(display, path, tokens), result);
-        _mvuSetAt(delta, patchPath ? tokens : _mvuDataPath(delta, path, tokens), result);
+        _mvuSetAt(display, dataPath, result);
+        _mvuSetAt(delta, dataPath, result);
       }
     } on FormatException catch (error) {
       // Input/protocol failures are per-command; unexpected failures propagate.
@@ -349,7 +353,7 @@ String? _mvuExecuteCommand(
   MvuJson data,
   MvuCommand command,
   String path,
-  List<String> tokens,
+  List<String> dataPath,
   List<MvuIssue> issues, {
   required bool patchPath,
   required Object? schema,
@@ -358,7 +362,6 @@ String? _mvuExecuteCommand(
   required bool concatArrays,
 }) {
   final state = data['stat_data'];
-  final dataPath = patchPath ? tokens : _mvuDataPath(state, path, tokens);
   // The parser serializes structured operations as objects.
   final patchKeys = patchPath && command.fullMatch.startsWith('{');
   final found = _mvuAt(state, dataPath);
@@ -422,7 +425,7 @@ String? _mvuExecuteCommand(
 
     case 'insert':
       final existing = path.isEmpty ? (exists: data.containsKey('stat_data'), value: state) : found;
-      final targetSchema = _mvuSchemaAt(schema, tokens);
+      final targetSchema = _mvuSchemaAt(schema, dataPath);
       if (!existing.exists ||
           existing.value != null && existing.value is! MvuJson && existing.value is! List<Object?>) {
         return reject('command_target', 'Insertion requires an existing collection or null target: $path.');
@@ -449,7 +452,7 @@ String? _mvuExecuteCommand(
             (!targetSchema.containsKey('extensible') || targetSchema['extensible'] == false)) {
           return reject('command_schema', 'The array schema does not permit insertion: $path.');
         }
-      } else if (path.isNotEmpty && !_mvuTruthy(_mvuAt(state, tokens.take(tokens.length - 1).toList()).value)) {
+      } else if (path.isNotEmpty && !_mvuTruthy(_mvuAt(state, dataPath.take(dataPath.length - 1).toList()).value)) {
         return reject('command_path_missing', 'Insertion requires an existing parent: $path.');
       }
       final value = _mvuParseArgument(command.args[command.args.length == 2 ? 1 : 2]);
@@ -527,10 +530,10 @@ String? _mvuExecuteCommand(
 
     case 'delete':
       // This shortcut precedes schema checks and display/delta writes upstream.
-      if (command.args.length == 1 && tokens.isNotEmpty && RegExp(r'^\d+$').hasMatch(tokens.last)) {
-        final parentPath = tokens.sublist(0, tokens.length - 1);
+      if (command.args.length == 1 && dataPath.isNotEmpty && RegExp(r'^\d+$').hasMatch(dataPath.last)) {
+        final parentPath = dataPath.sublist(0, dataPath.length - 1);
         final container = _mvuAt(state, parentPath).value;
-        final index = int.tryParse(tokens.last);
+        final index = int.tryParse(dataPath.last);
         if (container is List<Object?> && index != null && index < container.length) {
           container.removeAt(index);
           return null;
@@ -539,7 +542,7 @@ String? _mvuExecuteCommand(
       if (!found.exists) {
         return reject('command_path_missing', 'The remove path does not exist: $path.');
       }
-      var containerTokens = tokens;
+      var containerTokens = dataPath;
       Object? key;
       if (command.args.length > 1) {
         key = _mvuParseArgument(command.args[1]);
@@ -553,12 +556,12 @@ String? _mvuExecuteCommand(
           key = keys[key.toInt()];
         }
       } else {
-        if (tokens.isEmpty || (tokens.last.isEmpty && !patchKeys)) {
+        if (dataPath.isEmpty || (dataPath.last.isEmpty && !patchKeys)) {
           return reject('command_target', 'The removal target cannot be determined.');
         }
-        final last = tokens.last;
+        final last = dataPath.last;
         key = !patchKeys && RegExp(r'^\d+$').hasMatch(last) ? num.tryParse(last) : last;
-        containerTokens = tokens.sublist(0, tokens.length - 1);
+        containerTokens = dataPath.sublist(0, dataPath.length - 1);
       }
       if (containerTokens.isNotEmpty && !_mvuAt(state, containerTokens).exists) {
         return reject('command_path_missing', 'The removal container does not exist.');
