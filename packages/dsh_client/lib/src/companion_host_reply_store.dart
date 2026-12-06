@@ -30,12 +30,13 @@ extension CompanionHostReplyStore on CompanionMemoryStore {
       row['control_revision'], row['words'], row['said_at'], row['offset_minutes']];
     if (saved case [String _, final String input, final String request, final int rev, final int control,
         final String words, final int at, final int offset] when _screenUsageChecksum(saved) == row['checksum']) {
+      // A forget within this turn can move the history cutoff past its own input.
       final id = 'reply:$input:$request';
       final source = _db.select('''SELECT session_id, character_id FROM memory_messages
-        WHERE id=? AND role='user' AND scope='real' AND source_rev=? AND first_seq>?
+        WHERE id=? AND role='user' AND scope='real' AND source_rev=?
         AND NOT EXISTS(SELECT 1 FROM memory_messages WHERE id=?)
         AND NOT EXISTS(SELECT 1 FROM memory_deleted_messages WHERE id=?)''',
-        [input, rev, current['history_after_seq'], id, id]).firstOrNull;
+        [input, rev, id, id]).firstOrNull;
       if (source != null && current['control_revision'] == control) {
         try {
           submitMessage(

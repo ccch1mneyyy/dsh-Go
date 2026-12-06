@@ -38,13 +38,14 @@ extension CompanionChatReplyStore on CompanionMemoryStore {
       row['control_revision'], row['words'], row['said_at'], row['offset_minutes']];
     if (binding case [String _, final String request, final String source, int _, final int revision,
         final String words, final int at, final int offset] when _screenUsageChecksum(binding) == row['checksum']) {
+      // A forget within this turn can move the history cutoff past its own input.
       final id = 'reply:$source:$request';
       final input = _db.select('''SELECT m.session_id, m.character_id FROM memory_messages m
         JOIN memory_requests r ON r.id=? AND r.category='chat' AND r.sent_at_ms IS NOT NULL
-        WHERE m.id=? AND m.role='user' AND m.source_rev=? AND m.first_seq>?
+        WHERE m.id=? AND m.role='user' AND m.source_rev=?
         AND NOT EXISTS(SELECT 1 FROM memory_messages WHERE id=?)
         AND NOT EXISTS(SELECT 1 FROM memory_deleted_messages WHERE id=?)''',
-        [request, source, row['source_rev'], current['history_after_seq'], id, id]);
+        [request, source, row['source_rev'], id, id]);
       if (input.isNotEmpty && current['control_revision'] == revision) {
         try {
           submitMessage(id: id, sessionId: input.single['session_id']! as String, role: 'assistant', text: words,
