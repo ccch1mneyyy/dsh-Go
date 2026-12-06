@@ -123,6 +123,8 @@ extension _CompanionAffinitySettlement on CompanionMemoryStore {
 
     try {
       if (watching) _finishAffinitySettlements(epoch);
+      // Receipts written between the first drain and epoch publication have no scoring marker.
+      _restoreFinalPresence();
       if (holdPrimary) {
         // In rollback mode an unrelated EXCLUSIVE transaction also makes the cutoff unreadable.
         // Keep this owner through the handoff so that a different writer cannot impersonate it.
