@@ -54,6 +54,7 @@ function observed() {
       this.callback = callback;
       this.options = options;
       this.targets = new Set();
+      this.pending = [];
       observers.push(this);
     }
     observe(t) {
@@ -65,6 +66,7 @@ function observed() {
     tell(target, isIntersecting) {
       this.callback([{ target, isIntersecting }]);
     }
+    takeRecords() { return this.pending.splice(0); }
   }
   return { observers, IntersectionObserver };
 }
@@ -117,6 +119,27 @@ test('dshOffscreen: playing media pause out of sight and go on when back; paused
   assert.equal(video.plays, plays + 1);
   assert.equal(still.paused, true);
   assert.equal(still.plays, 0);
+  observers[0].tell(m, false);
+  sight.unwatch(m);
+  observers[0].tell(m, true); // Already queued when the row was removed.
+  assert.equal(video.paused, true);
+  assert.equal(video.plays, plays + 1);
+
+  // Repainting .mes_text can start watching the same owner again. Its old
+  // notification is stale; another row's queued observation still applies.
+  sight.watch(m, false);
+  const neighbour = medium(true);
+  const other = element([neighbour]);
+  sight.watch(other, false);
+  assert.equal(neighbour.paused, true);
+  observers[0].pending.push({ target: m, isIntersecting: true }, { target: other, isIntersecting: true });
+  sight.unwatch(m);
+  sight.watch(m, false);
+  observers[0].callback(observers[0].takeRecords());
+  assert.equal(video.paused, true);
+  assert.equal(neighbour.paused, false);
+  observers[0].tell(m, true); // A fresh delivery for the rewatched owner.
+  assert.equal(video.paused, false);
 });
 
 test('dshCalm: blur and backdrop blur go, other filters stay, endless animations play once', () => {

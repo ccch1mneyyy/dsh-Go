@@ -73,9 +73,14 @@ function dshScope(m){
 /// bottom) is always drawn; a message not heard of yet counts as out of sight.
 const tavernOffscreenJs = r'''
 function dshOffscreen(){
-  var io=new IntersectionObserver(function(es){
-    es.forEach(function(e){e.target._dshIn=e.isIntersecting;place(e.target);});
-  },{rootMargin:'100% 0px'});
+  function rowEntries(es){
+    es.forEach(function(e){
+      var m=e.target;
+      if(!m._dshWatched)return;
+      m._dshIn=e.isIntersecting;place(m);
+    });
+  }
+  var io=new IntersectionObserver(rowEntries,{rootMargin:'100% 0px'});
   function place(m){
     var off=!m._dshTail&&!m._dshIn;
     if(m.classList.contains('dsh-off')===off)return;
@@ -143,7 +148,16 @@ function dshOffscreen(){
   }
   return {
     front:front,
-    watch:function(m,tail){m._dshTail=tail;if(!m._dshWatched){m._dshWatched=true;io.observe(m);}place(m);},
+    watch:function(m,tail){
+      m._dshTail=tail;
+      if(!m._dshWatched){
+        // A refresh can reuse this very element. Deliver queued records to
+        // their still-watched owners before starting this watch afresh.
+        if(m._dshWatched===false){rowEntries(io.takeRecords());m._dshIn=false;}
+        m._dshWatched=true;io.observe(m);
+      }
+      place(m);
+    },
     unwatch:function(m){
       m._dshWatched=false;io.unobserve(m);
       if(m._dshSlots){
