@@ -935,6 +935,92 @@ void main() {
     expect(phone.store.isFollowupCurrent(capture, nowMs: phone.now), isTrue);
   });
 
+  for (final invitation in [true, false]) {
+    for (final locked in [false, true]) {
+      for (final retired in [true, false]) {
+        test(
+          'a wording request keeps its receipt after closing (invitation: $invitation, locked: $locked, retired: $retired)',
+          () async {
+            final directory = Directory.systemTemp.createTempSync('companion-wording-');
+            addTearDown(() => directory.deleteSync(recursive: true));
+            final path = '${directory.path}/memory.sqlite';
+            final phone = _Phone(sqlite3.open(path));
+            phone.db.execute('PRAGMA busy_timeout=0');
+            final selected = invitation ? phone.invite() : phone.sharedTopic();
+            final started = Completer<void>();
+            final answer = Completer<http.Response>();
+            var posts = 0;
+            final route = CompanionLightMemoryTransport(
+              apiKey: () => 'test',
+              client: () => MockClient((request) {
+                posts++;
+                started.complete();
+                return answer.future;
+              }),
+            );
+            final room = Object();
+            phone.memory.enter(room, transport: () => route, estimateTokens: estimateCompanionMemoryTokens);
+            final wording = invitation
+                ? phone.memory.followup(room, selected, persona: '自然', offsetMinutes: 480, isCurrent: () => true)
+                : phone.memory.memoryInitiative(
+                    room,
+                    selected,
+                    persona: '自然',
+                    offsetMinutes: 480,
+                    isCurrent: () => true,
+                  );
+            await started.future.timeout(const Duration(seconds: 5));
+            final original = phone.store.requests().single;
+            expect(original['sent_at_ms'], isNotNull);
+            if (retired)
+              phone.store.deleteMessage(id: invitation ? 'invitation' : 'shared-topic-source', expectedSourceRev: 1);
+            final writer = sqlite3.open(path);
+            String? proposed;
+            SqliteException? failure;
+            try {
+              if (locked) writer.execute('BEGIN IMMEDIATE');
+              answer.complete(_reply('{"action":"line","text":"那件事怎样了？"}'));
+              try {
+                proposed = await wording;
+              } on SqliteException catch (error) {
+                failure = error;
+              }
+              phone.dispose();
+              await pumpEventQueue();
+              expect(() => phone.db.select('SELECT 1'), throwsStateError);
+            } finally {
+              if (locked) writer.execute('ROLLBACK');
+              writer.close();
+            }
+
+            final coldDb = sqlite3.open(path);
+            final cold = CompanionMemoryStore(coldDb, nowMilliseconds: () => phone.now);
+            try {
+              final receipt = cold.requests().single;
+              expect(
+                [receipt['id'], receipt['category'], receipt['batch_id'], receipt['sent_at_ms']],
+                [original['id'], 'followup', original['batch_id'], original['sent_at_ms']],
+              );
+              expect(
+                [receipt['state'], receipt['terminal'], receipt['input_uncached'], receipt['output_tokens']],
+                ['finished', 'complete', 20, 12],
+              );
+              expect((receipt['raw_usage']! as Map)['final_usage'], _usage);
+              expect(posts, 1);
+              expect(failure, isNull);
+              expect(proposed, retired ? null : '那件事怎样了？');
+              expect(cold.cards().isEmpty, retired);
+              expect(cold.messages().isEmpty, retired);
+              expect(coldDb.select('SELECT * FROM memory_initiative_spends'), isEmpty);
+            } finally {
+              cold.close();
+            }
+          },
+        );
+      }
+    }
+  }
+
   for (final silent in [false, true]) {
     test('shared memory wording sends current memory without a user invitation: silent=$silent', () async {
       final phone = _Phone();

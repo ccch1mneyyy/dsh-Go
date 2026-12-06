@@ -382,6 +382,7 @@ class CompanionMemoryWorker {
     final cancelled = _cancelled = Completer<void>();
     final finished = _finished = Completer<void>();
     String? reserved;
+    void Function()? preserveReceipt;
     Map<String, Object?>? pendingUsage;
     int? pendingHostSentAt;
     var terminal = 'local_error';
@@ -400,6 +401,7 @@ class CompanionMemoryWorker {
       );
       reserved = requestId;
       if (requestId == null) return null;
+      final archiveId = store.archive['id']! as String;
       final reply = await route.call(
         requestId: requestId,
         category: 'followup',
@@ -433,6 +435,15 @@ class CompanionMemoryWorker {
           dispatched = true;
         },
         onUsage: (usage) {
+          preserveReceipt = () => store.deferWordingUsage(
+            archiveId: archiveId,
+            requestId: requestId,
+            batchId: batchId,
+            provider: route.provider,
+            model: route.model,
+            usage: usage,
+            observedSentAtMs: pendingHostSentAt,
+          );
           try {
             store.recordUsage(requestId, usage);
           } on SqliteException {
@@ -460,16 +471,26 @@ class CompanionMemoryWorker {
       try {
         if (reserved case final id?) {
           void settle() {
-            if (pendingHostSentAt case final at?) store.markRequestSent(id, observedAtMs: at);
-            if (pendingUsage case final usage?) store.recordUsage(id, usage);
-            store.finishRequest(id, terminal: terminal);
+            try {
+              if (pendingHostSentAt case final at?) store.markRequestSent(id, observedAtMs: at);
+              if (pendingUsage case final usage?) store.recordUsage(id, usage);
+              store.finishRequest(id, terminal: terminal);
+            } on SqliteException catch (error) {
+              if (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED) {
+                preserveReceipt?.call();
+              }
+              rethrow;
+            }
           }
 
           try {
             settle();
-          } on SqliteException {
+          } on SqliteException catch (error) {
             _retryDrainedReceipt = settle;
-            rethrow;
+            if (preserveReceipt == null ||
+                (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED)) {
+              rethrow;
+            }
           }
         }
       } finally {

@@ -489,6 +489,7 @@ class CompanionMemoryStore {
           ON memory_requests($_latestRequestClock) WHERE $_sharedBudgetRows''');
       });
       _presenceArchiveId = archive['id']! as String;
+      _retryWordingUsage();
       if (!screenMemoryEnabled) _retireDisabledScreenMemory();
       retryDeferredScreenUsage();
       _retryMaintenanceUsage();
