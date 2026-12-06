@@ -1217,6 +1217,8 @@ class _CompanionAgentVisit {
               .ofCharacter(ref.read(activeHostProvider), characterSourceKey)
               ?.sessionId;
     return (
+      owner: memory,
+      role: characterId,
       place: (phone: archive?['light_session_id'] as String?, host: host),
       history: archive == null ? null : (id: archive['id']! as String, cutoff: archive['history_after_seq']! as int),
       light: light,
@@ -1240,11 +1242,11 @@ class _CompanionAgentVisit {
     final said = companionScreenLineWords(line);
     final detail = companionScreenSaw(saw);
     final label = app?.replaceAll(RegExp(r'[\x00-\x1f\x7f\s]+'), ' ').trim();
-    final owner = memory;
+    final role = origin.role;
+    final owner = origin.owner ?? (role == characterId ? memory : null);
     final place = origin.place;
     final id = companionScreenLineId(place.host);
     final now = screenClock;
-    final role = characterId;
     final displayedAt = DateTime.now();
     final archiveAtDisplay = origin.history == null ? owner?.store.archive : null;
     final phoneSession = place.phone ?? archiveAtDisplay?['light_session_id'] as String?;
@@ -1257,7 +1259,10 @@ class _CompanionAgentVisit {
     final origins = host == null ? null : ref.read(companionSessionsProvider.notifier).screenOrigins;
 
     void keepEvent() {
-      if (!active || !origin.light || !light || characterId != role || memory?.store.lightSessionId != phoneSession) return;
+      if (!active || !origin.light || !light || characterId != role ||
+          !identical(memory, owner) || memory?.store.lightSessionId != phoneSession) {
+        return;
+      }
       final earlier = [for (final event in events) if (event.kind == 'screen') event];
       if (earlier.length > 2) {
         final dropped = earlier.sublist(0, earlier.length - 2).toSet();
@@ -1271,7 +1276,7 @@ class _CompanionAgentVisit {
       return;
     }
     await owner.saveShownScreenLine(() {
-      if (characterId != role || !identical(memory, owner)) return;
+      // A confirmed line belongs to its captured archive and speaker.
       late final MemoryRow saved;
       try {
         saved = owner.store.submitMessage(
@@ -1297,8 +1302,8 @@ class _CompanionAgentVisit {
       }
       if (active && host != null && client != null && hostSession != null) {
         final current = captureCurrent();
-        bool bound() => current() && !light && boundHost == host &&
-            identical(boundClient, client) && screenLinePlace.host == hostSession;
+        bool bound() => current() && !light && characterId == role && identical(memory, owner) &&
+            boundHost == host && identical(boundClient, client) && screenLinePlace.host == hostSession;
         if (bound()) {
           final scope = (epoch: epoch, host: host, client: client, session: hostSession);
           if (screenLineScope != scope) {

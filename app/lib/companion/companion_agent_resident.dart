@@ -7,6 +7,8 @@ const companionScreenLinePrefix = 'screen:';
 typedef CompanionScreenLinePlace = ({String? phone, String? host});
 typedef _ShownScreenOrigin = ({
   CompanionScreenLinePlace place,
+  CompanionMemoryOwner? owner,
+  String? role,
   bool light,
   ({String id, int cutoff})? history,
   HostRef? host,
@@ -126,13 +128,11 @@ extension CompanionAgentAmbient on CompanionAgent {
     if (visit == null || !visit.active || running || ui == null || !ui.presentationAvailable || text.isEmpty) {
       return false;
     }
-    final role = visit.characterId;
     final origin = visit.screenLineOrigin;
     final id = sampleId == null || sampleId.isEmpty ? 'screen-quip:$observedAtMs' : 'screen-quip:$observedAtMs:$sampleId';
     final shown = await ui.presentLine(id: id, text: text, emotion: emotion, speak: true);
     if (shown) onShown?.call(text);
-    // Her voice may have taken a while: a line said as one character is never kept as another's.
-    if (shown && visit.active && visit.characterId == role) {
+    if (shown && visit.active) {
       try {
         await visit.rememberScreenLine(text, origin: origin, source: source, app: app, scene: scene, saw: saw);
       } on Object catch (error) {
@@ -389,7 +389,7 @@ extension CompanionAgentAmbient on CompanionAgent {
         speak: true,
       );
       if (shown) onShown?.call(said);
-      if (shown && visit.active && visit.characterId == role) {
+      if (shown && visit.active) {
         await visit.rememberScreenLine(
           said,
           origin: origin,

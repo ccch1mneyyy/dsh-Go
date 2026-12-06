@@ -3276,6 +3276,75 @@ void main() {
     });
   }
 
+  for (final (full, lateAck) in [(false, false), (true, false), (false, true), (true, true)]) {
+    test('a queued screen line stays with the character who spoke it (full: $full, late ack: $lateAck)', () async {
+      const line = '北面的山顶亮起了第三盏灯。';
+      final directory = Directory.systemTemp.createTempSync('screen-role-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final path = '${directory.path}/memory.sqlite';
+      final rpc = _RestartRpc();
+      final client = DshClient.withCarrier(rpc);
+      addTearDown(client.close);
+      final visit = await _Visit.open([_message(words: '新房间里还没有聊过这件事。')], memoryPath: path,
+        connections: {HostRef.local: HostConnection(client: client, isLocal: true)}, sessions: _ScreenSession());
+      final acknowledged = Completer<bool>();
+      final ambient = _AmbientUi()..entered = Completer<void>()..acknowledgement = lateAck ? acknowledged : null;
+      final resident = _screenStoryResident(visit, ambient);
+      await resident.openMemory();
+      if (full) {
+        await visit.container.read(companionModeProvider.notifier).choose(CompanionMode.full);
+      }
+      final store = visit.memory.store;
+      final speaker = visit.attachment.characterId;
+      expect(speaker, isNotNull);
+      final session = store.lightSessionId;
+      final writer = sqlite3.open(path);
+      addTearDown(writer.close);
+      visit.database.execute('PRAGMA busy_timeout=0');
+      final showing = visit.agent.presentScreenQuip(
+        text: line, emotion: 'calm', observedAtMs: _now, saw: '灯塔',
+        source: const ModelSelection(provider: 'screen-provider', model: 'screen-model'),
+        onShown: (_) => writer.execute('BEGIN IMMEDIATE'),
+      );
+      await ambient.entered!.future.timeout(const Duration(seconds: 5));
+      expect(ambient.presented.map((entry) => entry.text), [line]);
+      void switchCharacter() {
+        visit.attachment.updateCharacter(const CompanionCharacter(name: '新伙伴'), const CompanionMoves(),
+          sourceKey: 'local:screen-other-speaker');
+      }
+      if (lateAck) {
+        switchCharacter();
+        acknowledged.complete(true);
+      }
+      expect(await showing, isTrue);
+      expect(store.messages(), isEmpty);
+      writer.execute('COMMIT');
+      if (!lateAck) {
+        switchCharacter();
+      }
+      final replacement = visit.attachment.characterId;
+      expect(replacement, allOf(isNotNull, isNot(speaker)));
+      await resident.openMemory();
+      await pumpEventQueue();
+      final oldHistory = store.modelMessages(sessionId: session, characterId: speaker);
+      expect(oldHistory.map((row) => row['text']), [line]);
+      expect(oldHistory.single['screen_saw'], '灯塔');
+      expect(oldHistory.single['id'], startsWith(full ? 'screen:bound-screen-session:' : 'screen::'));
+      expect(store.modelMessages(sessionId: session, characterId: replacement), isEmpty);
+      expect(visit.agent.screenLineRepeats(line), isFalse);
+      // Both names bind to the same session in this fixture. A role switch
+      // must still retire its live delivery, even on the same connection.
+      expect(rpc.argsOf('session/prompt'), isEmpty);
+      if (!full) {
+        await visit.attachment.submit('你刚才看到了什么？');
+        expect(visit.requests, hasLength(1));
+        expect(jsonEncode(visit.requests.single), isNot(contains(line)));
+      }
+      resident.close();
+      await visit.close();
+    });
+  }
+
   for (final boundary in ['user clock', 'new conversation', 'visit closed', 'old display', 'new client']) {
     test('a confirmed quip keeps its original place across a write lock: $boundary', () async {
       final directory = await Directory.systemTemp.createTemp('confirmed-quip-');
@@ -4096,15 +4165,16 @@ void main() {
       ambient.acknowledgement = null;
       await pumpEventQueue();
       expect(ambient.presented.map((line) => line.text), [quip]);
-      expect(visit.memory.store.messages(), isEmpty, reason: 'the old role cannot save into the replacement role');
+      expect(visit.memory.store.messages().single['character_id'], oldRole);
       expect(visit.agent.screenLineRepeats(quip), isFalse);
       await native.secondNoted.future.timeout(const Duration(seconds: 8));
       await pumpEventQueue();
       expect(visit.requests, hasLength(2));
       expect(visit.memory.store.requests().map((row) => row['terminal']), ['complete', 'complete']);
       expect(ambient.presented.map((line) => line.text), [quip, quip]);
-      expect(visit.memory.store.messages().single['text'], quip);
-      expect(visit.memory.store.messages().single['character_id'], visit.attachment.characterId);
+      final saved = visit.memory.store.messages();
+      expect(saved.map((row) => row['text']), [quip, quip]);
+      expect(saved.map((row) => row['character_id']), [oldRole, visit.attachment.characterId]);
     } finally {
       if (!native.releaseNote.isCompleted) native.releaseNote.complete();
       if (!acknowledged.isCompleted) acknowledged.complete(false);
@@ -4609,8 +4679,8 @@ void main() {
         await _until(() => settled(2));
         await pumpEventQueue();
         expect(ambient.presented.map((shown) => shown.text), [line]);
-        expect(store.messages(), lateAck ? isEmpty : hasLength(1),
-          reason: 'an old role acknowledgement cannot save as the replacement role');
+        expect(store.messages(), hasLength(1));
+        expect(store.messages().single['character_id'], oldRole);
         expect(visit.agent.screenLineRepeats(line), isFalse);
 
         elapsed += companionScreenTempos['normal']!.aside;
@@ -4624,7 +4694,7 @@ void main() {
           characterId: visit.attachment.characterId, idPrefix: companionScreenLinePrefix);
         expect(current.map((row) => row['text']), [line]);
         expect(current.single['character_id'], visit.attachment.characterId);
-        expect(store.messages(), hasLength(lateAck ? 1 : 2));
+        expect(store.messages(), hasLength(2));
       } finally {
         if (!native.releaseNote.isCompleted) native.releaseNote.complete();
         if (!acknowledged.isCompleted) acknowledged.complete(false);
