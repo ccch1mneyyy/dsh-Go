@@ -32,7 +32,12 @@ test('a growing card keeps its draft, follows only at the bottom, and releases i
   const chat = new Element();
   const w = {
     setTimeout, clearTimeout, innerHeight: 600, scrollY: 0,
-    scrollTo() { scrolls++; },
+    // A card theme may set scroll-behavior: smooth. Only an explicit
+    // instant request updates the viewport in the same turn.
+    scrollTo(options) {
+      scrolls++;
+      if (options.behavior === 'instant') this.scrollY = Math.min(options.top, height - this.innerHeight);
+    },
     addEventListener(name, fn) { if (name === 'scroll') onscreenScroll = fn; },
     removeEventListener(name, fn) { if (name === 'scroll' && fn === onscreenScroll) onscreenScroll = null; },
     ResizeObserver: class {
@@ -65,11 +70,25 @@ test('a growing card keeps its draft, follows only at the bottom, and releases i
   height = 800;
   resize();
   assert.equal(scrolls, 1);
-  onscreenScroll(); // viewport ends at 600; reader is now above the new bottom.
+  assert.equal(w.scrollY, 200);
+  height = 1100; // Layout grows before the scroll event from scrollTo is delivered.
+  onscreenScroll();
+  resize();
+  assert.equal(w.scrollY, 500);
+  assert.equal(scrolls, 2);
+  w.scrollY = 120; // Reader moves while the last programmatic scroll event is pending.
+  resize(); // Resize can also beat delivery of the reader's scroll event.
+  onscreenScroll();
   w.dsh.stream('speaker', '<p>文字</p>');
   resize();
-  assert.equal(scrolls, 1);
+  assert.equal(scrolls, 2);
   assert.equal(writes, 1);
+  w.scrollY = 490; // Manually returning within the bottom threshold resumes following.
+  onscreenScroll();
+  height = 1300;
+  resize();
+  assert.equal(w.scrollY, 700);
+  assert.equal(scrolls, 3);
   w.dsh.stream('', null);
   assert.equal(chat.children.length, 0);
   assert.equal(watching, false);

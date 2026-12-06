@@ -51,6 +51,29 @@ void main() {
     expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
   });
 
+  test('narration resumes at the real end of each unfenced card', () {
+    const page = '<!doctype html><html><body><div title="</html>">卡</div>'
+        '<script>const sample = "</body>";</script><!-- </html> --></body>';
+    const second = '<div><div>嵌套</div></div>';
+    for (final end in ['', '\n</HTML>', '<!-- after --><script>draw();</script>\n</html>']) {
+      expect(draft('序章。\n$page$end\n**尾声**。\n$second\n再见。'),
+          '<p>序章。</p>\n<p><strong>尾声</strong>。</p>\n<p>再见。</p>');
+    }
+    for (final plain in [
+      '前文\n<span title="<div>">说明</span>\n**尾声**',
+      '<!-- look <div> -->\n**尾声**',
+      '标签写作 `<div>`。\n**尾声**',
+    ]) {
+      expect(draft(plain), tavernStoryHtml(plain));
+      expect(draft(plain), contains('<strong>尾声</strong>'));
+    }
+    expect(draft('前。\n<html><script>\n```\n</script></html>\n后。'), '<p>前。</p>\n<p>后。</p>');
+    expect(draft('前。\n<html><i title="</html>">尚在生成'), '<p>前。</p>');
+    expect(draft('<html><pre><i title="</pre></html>">x</i></pre></html>尾。'), '<p>尾。</p>');
+    expect(draft('前。\n$page\n中。\n$page\n后。'), '<p>前。</p>\n<p>中。</p>\n<p>后。</p>');
+    expect(draft('```js\nconst sample = "<div></div>";\n```'), contains('&lt;div&gt;'));
+  });
+
   test('an unfenced page waits too, while ordinary and unfinished code fences stay escaped', () {
     expect(draft('云散了。\n\n<!DOCTYPE html><html><style>.x{'), '<p>云散了。</p>');
     expect(draft('<div id="card"><style>.x{'), isEmpty);

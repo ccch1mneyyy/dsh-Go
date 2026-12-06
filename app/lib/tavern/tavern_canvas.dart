@@ -17,6 +17,7 @@ import 'package:dsh_tavern/dsh_tavern.dart' show PersonaSelection, TavernPersona
 import 'tavern_canvas_helpers.dart';
 import 'tavern_canvas_host.dart';
 import 'tavern_card_scripts.dart' show tavernUsesMvu;
+import 'tavern_front_bounds.dart';
 import 'tavern_islands.dart' show tavernFence, tavernFenceIsHtml, tavernHtmlBlocks, tavernPageColors, tavernStreamFence;
 import 'tavern_page_perf.dart';
 
@@ -143,13 +144,6 @@ final _blockTag = RegExp(
 final _heading = RegExp(r'^(#{1,6})\s+(.*)$');
 final _lang = RegExp(r'^[\w-]*');
 
-// Raw document or rich card markup can already start fetching or installing
-// styles before the closing tag arrives. Keep the prose before it live.
-final _streamCard = RegExp(
-  r'<(?:!doctype|html|head|body|link|meta|style|script|div|section|article|table|iframe|object|embed|svg|canvas|img|video|audio)\b',
-  caseSensitive: false,
-);
-
 /// A message's text as the canvas shows it: paragraphs with their line
 /// breaks, Markdown's emphasis, what is said in <q>, ```html blocks (and code
 /// blocks holding a whole page, [tavernFenceIsHtml]) and block HTML as
@@ -158,9 +152,7 @@ final _streamCard = RegExp(
 String tavernStoryHtml(String text, {bool streaming = false}) {
   final source = text.replaceAll('\r\n', '\n');
   final out = <String>[];
-  bool prose(String segment) {
-    final card = streaming ? _streamCard.firstMatch(segment) : null;
-    if (card != null) segment = segment.substring(0, card.start);
+  void blocks(String segment) {
     for (final block in tavernHtmlBlocks(segment)) {
       final trimmed = block.trim();
       if (trimmed.isEmpty) continue;
@@ -176,12 +168,33 @@ String tavernStoryHtml(String text, {bool streaming = false}) {
         out.add('<p>${_inline(trimmed).replaceAll('\n', '<br>')}</p>');
       }
     }
-    return card == null;
+  }
+
+  int prose(int start, int limit) {
+    final segment = source.substring(start, limit);
+    var pos = 0;
+    while (streaming && pos < segment.length) {
+      final card = tavernFrontStart(segment, pos);
+      if (card == null) break;
+      blocks(segment.substring(pos, card));
+      pos = (tavernFrontEnd(source, start + card) ?? source.length) - start;
+      if (pos >= segment.length) return start + pos;
+    }
+    blocks(segment.substring(pos));
+    return limit;
   }
 
   var at = 0;
-  for (final f in (streaming ? tavernStreamFence : tavernFence).allMatches(source)) {
-    if (!prose(source.substring(at, f.start))) return out.join('\n');
+  final fence = streaming ? tavernStreamFence : tavernFence;
+  var fences = fence.allMatches(source).iterator;
+  while (fences.moveNext()) {
+    final f = fences.current;
+    at = prose(at, f.start);
+    if (at > f.start) {
+      // A fence-looking line was inside a raw page. Resume after that page.
+      fences = fence.allMatches(source, at).iterator;
+      continue;
+    }
     final lang = _lang.stringMatch(f[2]!.trim())!.toLowerCase();
     final body = f[3]!;
     if (tavernFenceIsHtml(f[2]!, body)) {
@@ -191,7 +204,7 @@ String tavernStoryHtml(String text, {bool streaming = false}) {
     }
     at = f.end;
   }
-  prose(source.substring(at));
+  prose(at, source.length);
   return out.join('\n');
 }
 
@@ -386,7 +399,7 @@ $tavernScopeJs
   var lowPower=$lowPower;
 ${lowPower ? tavernCalmJs : ''}
   function nearBottom(){return window.innerHeight+window.scrollY>=document.body.scrollHeight-80;}
-  function toBottom(){window.scrollTo(0,document.body.scrollHeight);}
+  function toBottom(){window.scrollTo({top:document.body.scrollHeight,behavior:'instant'});streamY=window.scrollY;}
   function sig(e){return JSON.stringify([e.name||'',!!e.user,!!e.system,e.html||'']);}
   function mes(e){
     var m=document.createElement('div');
@@ -409,11 +422,16 @@ ${lowPower ? tavernCalmJs : ''}
     block.appendChild(name);block.appendChild(text);m.appendChild(block);
     return m;
   }
-  var stream=null,writing=false,followStream=false,streamSize=null;
-  function streamScrolled(){followStream=nearBottom();}
+  var stream=null,writing=false,followStream=false,streamSize=null,streamY=0;
+  function streamScrolled(){
+    // A scroll event can arrive after another layout. A viewport still at
+    // the position we set is following even if the bottom has since moved.
+    if(window.scrollY===streamY)return;
+    streamY=window.scrollY;followStream=nearBottom();
+  }
   // Resize notifications run after layout. Only a growing row that the
   // reader is following moves the viewport; a stable preview does no work.
-  function followReply(){if(stream&&followStream)toBottom();}
+  function followReply(){if(stream){streamScrolled();if(followStream)toBottom();}}
   function clearStream(){
     if(!stream)return;
     if(streamSize)streamSize.disconnect();
@@ -498,7 +516,7 @@ ${lowPower ? tavernCalmJs : ''}
       if(html===null){clearStream();return;}
       writing=true;
       if(!stream){
-        followStream=nearBottom();
+        streamY=window.scrollY;followStream=nearBottom();
         stream=mes({mesid:chat.children.length,node:'',name:name,html:'',user:false,system:false});
         stream._preview='';stream.dataset.streaming='1';stream.setAttribute('aria-busy','true');chat.appendChild(stream);
         window.addEventListener('scroll',streamScrolled,{passive:true});
