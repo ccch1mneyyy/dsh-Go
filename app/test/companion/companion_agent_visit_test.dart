@@ -8321,8 +8321,12 @@ void main() {
     expect(store.companionAffinity(characterId: role)?['settled_through_day'], '2026-11-20');
     expect(visit.attachment.affinity?.settledDay, '2026-11-19');
     journal.execute('DROP TRIGGER fail_seal');
+    var notified = 0;
+    visit.memory.addListener(() => notified++);
     visit.attachment.observe(hidden);
     expect(visit.attachment.affinity?.settledDay, '2026-11-20');
+    // The retry returns no rows, but the room is still told to read again.
+    expect(notified, greaterThan(0));
   });
 
   for (final (reopen, anotherSegment) in [(false, false), (true, false), (true, true)]) {
