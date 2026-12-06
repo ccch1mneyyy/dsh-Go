@@ -1416,6 +1416,114 @@ void main() {
     () => SharedPreferences.setMockInitialValues({'companion_mode': 'light', 'companion_initiative_enabled': false}),
   );
 
+  for (final control in ['keep', 'edit', 'delete']) {
+    test('a fresh owner recovers only acknowledged screen originals after a locked display ($control)', () async {
+      final directory = Directory.systemTemp.createTempSync('shown-original-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final path = '${directory.path}/memory.sqlite';
+      final visit = await _Visit.open([], memoryPath: path);
+      final ambient = _AmbientUi();
+      final resident = _screenStoryResident(visit, ambient);
+      await resident.openMemory();
+      final store = visit.memory.store, role = resident.characterId, session = store.lightSessionId;
+      final writer = sqlite3.open(path);
+      addTearDown(writer.close);
+      visit.database.execute('PRAGMA busy_timeout=0');
+      final displayed = <String>[];
+      var locked = false;
+      Future<bool> show(String words) => visit.agent.presentScreenQuip(
+        text: words, emotion: 'calm', observedAtMs: _now, sampleId: words, app: 'Paper', saw: '白鲸',
+        source: const ModelSelection(provider: 'screen-provider', model: 'screen-model'),
+        onShown: (text) {
+          displayed.add(text);
+          if (!locked) {
+            writer.execute('BEGIN IMMEDIATE');
+            locked = true;
+          }
+        },
+      );
+      try {
+        expect(await show('冰面上有脚印。'), isTrue);
+        ambient.acknowledgement = Completer<bool>()..complete(false);
+        expect(await show('未显示的猜测。'), isFalse);
+        ambient.acknowledgement = null;
+        expect(await show('脚印旁有一串铃铛。'), isTrue);
+        expect(store.messages(), isEmpty);
+        final ids = visit.memory.pendingPhoneScreenIds.toList();
+        expect(ids, hasLength(2));
+        writer.execute('ROLLBACK');
+        locked = false;
+        if (control != 'keep') {
+          store.submitMessage(id: ids.first, sessionId: session, role: 'assistant', text: displayed.first,
+            screenSaw: '白鲸', screenAppLabel: 'Paper', characterId: role, saidAtUtc: _now, offsetMinutes: 480);
+          if (control == 'edit') {
+            store.editMessage(id: ids.first, expectedSourceRev: 1, text: '这是船锚。');
+          } else {
+            store.deleteMessage(id: ids.first, expectedSourceRev: 1);
+          }
+        }
+        // A new process has no reference to the original owner's pending closures.
+        // Open synchronously, before the live owner's timer gets another turn.
+        for (var opening = 0; opening < 2; opening++) {
+          final fresh = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _now);
+          try {
+            final rows = fresh.messages();
+            if (control == 'delete') {
+              expect(rows, isEmpty, reason: 'the deletion also advanced the captured history cutoff');
+            } else {
+              expect(rows.map((r) => r['id']), ids);
+              expect(rows.map((r) => r['text']), [control == 'edit' ? '这是船锚。' : displayed.first, displayed.last]);
+              expect(rows.map((r) => r['source_rev']), [control == 'edit' ? 2 : 1, 1]);
+              expect(rows.every((r) => r['character_id'] == role && r['session_id'] == session &&
+                r['role'] == 'assistant' && r['said_at_utc'] == _now && r['offset_minutes'] == 480), isTrue);
+              expect([rows.last['screen_app_label'], rows.last['screen_saw']], ['Paper', '白鲸']);
+            }
+          } finally {
+            fresh.close();
+          }
+        }
+      } finally {
+        if (locked) writer.execute('ROLLBACK');
+        visit.memory.flushShownScreenLines();
+      }
+    });
+  }
+
+  test('a recovered bound screen original retains its speaker and the approving Host', () async {
+    final directory = Directory.systemTemp.createTempSync('shown-bound-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final path = '${directory.path}/memory.sqlite';
+    final visit = await _Visit.open([], memoryPath: path, sessions: _ScreenSession());
+    final resident = _screenStoryResident(visit, _AmbientUi());
+    await resident.openMemory();
+    await visit.container.read(companionModeProvider.notifier).choose(CompanionMode.full);
+    final store = visit.memory.store, role = resident.characterId;
+    final other = store.ensureCompanionCharacter(sourceKey: 'local:another-lookout');
+    final block = sqlite3.open(path);
+    addTearDown(block.close);
+    visit.database.execute('PRAGMA busy_timeout=0');
+    try {
+      expect(await visit.agent.presentScreenQuip(text: '桥右边有木船。', emotion: 'calm', observedAtMs: _now,
+        source: const ModelSelection(provider: 'p', model: 'm'), onShown: (_) => block.execute('BEGIN IMMEDIATE')), isTrue);
+      expect(store.messages(), isEmpty);
+    } finally {
+      block.execute('ROLLBACK');
+    }
+    final fresh = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _now);
+    try {
+      final row = fresh.messages().single, id = row['id']! as String;
+      expect(id, startsWith('screen:bound-screen-session:'));
+      expect([row['character_id'], row['session_id'], row['text']], [role, store.lightSessionId, '桥右边有木船。']);
+      expect(fresh.boundScreenSourceIds(sessionId: 'bound-screen-session', characterId: other['id']! as String), isEmpty);
+      expect(fresh.boundScreenSourceIds(sessionId: 'bound-screen-session', characterId: role), {id});
+      expect(fresh.screenSourceHostMatches(hostKey: companionHostKey(HostRef.local), sourceIds: [id]), {id: true});
+      expect(fresh.screenSourceHostMatches(hostKey: 'remote:other', sourceIds: [id]), {id: false});
+    } finally {
+      fresh.close();
+      visit.memory.flushShownScreenLines();
+    }
+  });
+
   for (final lock in ['none', 'receipt', 'through drain', 'new owner', 'new owner with both locks']) {
     test('a reply to a shown screen line keeps the completed chat receipt (lock: $lock)', () async {
       final directory = Directory.systemTemp.createTempSync('screen-follow-up-');

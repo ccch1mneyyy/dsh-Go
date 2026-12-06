@@ -28,6 +28,7 @@ part 'companion_memory_embedding_store.dart';
 part 'companion_notice_store.dart';
 part 'companion_screen_usage_store.dart';
 part 'companion_chat_reply_store.dart';
+part 'companion_shown_screen_store.dart';
 part 'companion_host_reply_store.dart';
 part 'companion_host_usage_journal.dart';
 
@@ -534,6 +535,7 @@ class CompanionMemoryStore {
       _retryWordingUsage();
       if (!screenMemoryEnabled) _retireDisabledScreenMemory();
       retryDeferredScreenUsage();
+      _recoverShownScreenLines();
       _retryCompletedChatReplies();
       _recoverHostReplies();
       retryDeferredHostChatUsage();

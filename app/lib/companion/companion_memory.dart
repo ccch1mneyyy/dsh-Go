@@ -116,7 +116,10 @@ class CompanionMemoryOwner extends ChangeNotifier {
   int? _rawEraseTimerDeadline;
   int? _rawEraseTimerControlRevision;
 
-  final _shownScreenLines = <({void Function() save, String? phoneId})>[];
+  final _shownScreenLines = <({void Function() save, String? phoneId, CompanionShownScreenLine? original})>[];
+  // Only the contiguous prefix is durable. Followers cannot pass a receipt
+  // whose auxiliary database was briefly busy too.
+  int _durableShownLines = 0;
 
   final _presentingPhoneScreenIds = <String>{};
 
@@ -846,7 +849,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
   }
 
   /// Once shown, the phone copy belongs to this archive even after the room closes.
-  Future<void> saveShownScreenLine(void Function() save, {String? phoneId}) async {
+  Future<void> saveShownScreenLine(void Function() save, {String? phoneId, CompanionShownScreenLine? original}) async {
     if (_shownScreenLines.isEmpty) {
       try {
         save();
@@ -857,9 +860,18 @@ class CompanionMemoryOwner extends ChangeNotifier {
       _shownLinesDrained = Completer<void>();
       retainReceipt(_shownLinesDrained!.future);
     }
-    _shownScreenLines.add((save: save, phoneId: phoneId));
+    _shownScreenLines.add((save: save, phoneId: phoneId, original: original));
+    _journalShownScreenLines();
     await Future<void>.delayed(Duration.zero);
     flushShownScreenLines();
+  }
+
+  void _journalShownScreenLines() {
+    while (_durableShownLines < _shownScreenLines.length) {
+      final line = _shownScreenLines[_durableShownLines].original;
+      if (line != null && !store.deferShownScreenOriginal(line)) return;
+      _durableShownLines++;
+    }
   }
 
   void flushShownScreenLines({bool beforeUserMessage = false}) {
@@ -867,16 +879,23 @@ class CompanionMemoryOwner extends ChangeNotifier {
     _savingShownLines = true;
     try {
       while (_shownScreenLines.isNotEmpty) {
+        final queued = _shownScreenLines.first;
+        var settled = true;
         try {
-          _shownScreenLines.first.save();
+          queued.save();
         } on Object catch (error) {
           if (error is SqliteException &&
               (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED)) {
             rethrow;
           }
+          settled = error is DshRemoteException;
           // Only a lock is worth waiting for. A line the archive rejects must
           // not hold back the lines after it or the next user message.
           debugPrint('Companion could not finish saving its shown line (${error.runtimeType})');
+        }
+        if (_durableShownLines > 0) {
+          _durableShownLines--;
+          if (settled && queued.original != null) store.discardShownScreenReceipt(queued.original!);
         }
         _shownScreenLines.removeAt(0);
       }
@@ -890,6 +909,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
       _shownLineRetry ??= Timer(Duration(seconds: _shownRetrySeconds), () {
         _shownLineRetry = null;
         _shownRetrySeconds = (_shownRetrySeconds * 2).clamp(1, 60);
+        _journalShownScreenLines();
         flushShownScreenLines();
       });
       if (beforeUserMessage) rethrow;

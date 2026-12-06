@@ -1324,23 +1324,15 @@ class _CompanionAgentVisit {
       keepEvent();
       return;
     }
+    final CompanionShownScreenLine original = (
+      history: history, id: id, sessionId: phoneSession, characterId: role, hostKey: host == null ? null : companionHostKey(host),
+      words: said, saidAtUtc: now.wallMs, offsetMinutes: now.offsetMinutes, saw: detail.isEmpty ? null : detail,
+      appLabel: label == null || label.isEmpty ? null : label,
+    );
     await owner.saveShownScreenLine(() {
-      // A confirmed line belongs to its captured archive and speaker.
       late final MemoryRow saved;
       try {
-        saved = owner.store.submitMessage(
-          id: id,
-          sessionId: phoneSession,
-          sourceHostKey: host == null ? null : companionHostKey(host),
-          expectedScreenHistory: history,
-          role: 'assistant',
-          text: said,
-          saidAtUtc: now.wallMs,
-          offsetMinutes: now.offsetMinutes,
-          characterId: role,
-          screenSaw: detail.isEmpty ? null : detail,
-          screenAppLabel: label == null || label.isEmpty ? null : label,
-        );
+        saved = owner.store.saveShownScreenOriginal(original);
       } on DshRemoteException {
         final archive = owner.store.archive;
         if (archive['id'] != history.id || archive['history_after_seq'] != history.cutoff) return;
@@ -1375,7 +1367,7 @@ class _CompanionAgentVisit {
       keepEvent();
       owner.changed();
       queueExtraction();
-    }, phoneId: hostSession == null ? id : null);
+    }, phoneId: hostSession == null ? id : null, original: original);
   }
 
   Future<CompanionSnapshot?> refreshKeeper({bool Function()? isCurrent}) async {
