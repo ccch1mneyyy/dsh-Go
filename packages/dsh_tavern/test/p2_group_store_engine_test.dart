@@ -61,6 +61,38 @@ void main() {
     expect(group.members.map((member) => member.characterId), viaMember.memberCharacterIds);
   });
 
+  test('saving a group keeps the exact host identity', () {
+    final db = sqlite3.openInMemory();
+    final store = ChatStore.fromDatabase(db);
+    addTearDown(store.close);
+    const host = '\uFEFFhost';
+    store.createChat(id: 'g', characterId: host, title: 'original');
+    db.execute(
+      "INSERT INTO group_chats(chat_id, activation, max_speakers, allow_self_responses) VALUES ('g', 'manual', 1, 0)",
+    );
+    db.execute("INSERT INTO group_members VALUES ('g', ?, 0, 1, 0, 'main')", [host]);
+    final original = store.groupChat('g')!;
+    store.saveGroup(original);
+    final rebound = TavernGroupChat(
+      chatId: 'g',
+      title: 'rebound',
+      hostCharacterId: 'host',
+      members: const [],
+      activation: TavernGroupActivation.manual,
+      maxSpeakersPerTurn: 1,
+      allowSelfResponses: false,
+    );
+
+    expect(
+      () => store.saveGroup(rebound),
+      throwsA(isA<StateError>().having((e) => e.message, 'message', 'A group host cannot be rebound.')),
+    );
+    final saved = store.groupChat('g')!;
+    expect(saved.hostCharacterId, host);
+    expect(saved.title, 'original');
+    expect(saved.members.single.characterId, host);
+  });
+
   test('group CRUD keeps duplicate names distinct and persists roster preferences', () async {
     final h = await _Fixture.open();
     final first = await h.card(name: 'Twin', greeting: 'first greeting', talk: 0.2);
