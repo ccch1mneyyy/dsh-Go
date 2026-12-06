@@ -531,6 +531,44 @@ void main() {
     });
   }
 
+  for (final delayed in [false, true]) {
+    for (final firstSaved in [false, true]) {
+      test('cold recovery reads the next screen line while only journal cleanup is locked (first saved: $firstSaved, delayed read: $delayed)', () {
+        const first = 'screen::first', second = 'screen::second';
+        if (firstSaved) say(first, '灯是蓝色的。');
+        deferScreen(first);
+        deferScreen(second);
+        final path = store.databasePath;
+        store.close();
+        final writer = sqlite3.open('$path.screen-usage.sqlite')..execute(delayed ? 'BEGIN EXCLUSIVE' : 'BEGIN IMMEDIATE');
+        try {
+          open();
+          if (delayed) {
+            writer.execute('COMMIT');
+            writer.execute('BEGIN IMMEDIATE');
+            store.retryDeferredScreenUsage();
+          }
+          expect(store.messages().map((row) => row['id']), [first, second]);
+          expect(writer.select('SELECT source_id FROM shown_screen_lines'), hasLength(2));
+          say('user::next', '第二盏也亮了。', role: 'user');
+          expect(store.messages().map((row) => row['id']), [first, second, 'user::next']);
+        } finally {
+          writer.close();
+        }
+        store.retryDeferredScreenUsage();
+        final side = sqlite3.open('$path.screen-usage.sqlite');
+        try {
+          expect(side.select('SELECT source_id FROM shown_screen_lines'), isEmpty);
+        } finally {
+          side.close();
+        }
+        store.close();
+        open();
+        expect(store.messages().map((row) => row['id']), [first, second, 'user::next']);
+      });
+    }
+  }
+
   test('a partly recovered transcript retries the remaining original after storage frees up', () {
     deferScreen('screen::first');
     deferScreen('screen::second');

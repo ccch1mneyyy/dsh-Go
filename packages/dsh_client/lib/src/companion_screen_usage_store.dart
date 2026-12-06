@@ -75,7 +75,6 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
   void _retryDeferredScreenUsage({
     required bool recoverOriginals, String? throughId, Set<String> pendingEarlierScreenIds = const {},
   }) {
-    final deferLockedCleanup = recoverOriginals && _pollingRecoveryJournal;
     SqliteException? usageFailure;
     _withScreenUsageJournal(create: false, onFailure: (error) => usageFailure = error, (journal) {
       final archiveId = archive['id']! as String;
@@ -97,7 +96,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
           continue;
         }
         _replayScreenUsage(journal, table, saved, disputed, hasUnsentProofs: tables.contains('unsent_receipts'),
-            deferLockedCleanup: deferLockedCleanup);
+            deferLockedCleanup: recoverOriginals);
       }
     });
     if (!recoverOriginals) return;
@@ -109,8 +108,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       log('Companion could not replay usage before journaled originals (SQLite ${error.extendedResultCode})',
           name: 'companion.memory');
     }
-    _recoverDeferredOriginals(throughId: throughId, deferLockedCleanup: deferLockedCleanup,
-        pendingEarlierScreenIds: pendingEarlierScreenIds);
+    _recoverDeferredOriginals(throughId: throughId, pendingEarlierScreenIds: pendingEarlierScreenIds);
   }
 
   void _replayScreenUsage(Database journal, String table, Iterable<Row> receipts, Set<String> disputed, {

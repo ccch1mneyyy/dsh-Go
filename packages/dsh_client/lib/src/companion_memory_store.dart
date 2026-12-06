@@ -606,7 +606,7 @@ class CompanionMemoryStore {
   }
 
   void _recoverDeferredOriginals({
-    String? throughId, bool deferLockedCleanup = false, Set<String> pendingEarlierScreenIds = const {},
+    String? throughId, Set<String> pendingEarlierScreenIds = const {},
   }) {
     // A replay calls submitMessage itself. Publish an error only after its
     // pass unwinds, so the current row cannot wait on its own transcript.
@@ -647,7 +647,8 @@ class CompanionMemoryStore {
           bool replay() {
             _replayingTranscript = true;
             try {
-              apply(journal, current, row, deferLockedCleanup);
+              // A completed main write stays visible even if its receipt copy cannot be removed yet.
+              apply(journal, current, row, true);
             } finally {
               _replayingTranscript = false;
             }
