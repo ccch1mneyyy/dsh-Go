@@ -57,6 +57,40 @@ void main() {
     });
   }
 
+  test('an unsent proof for a request already released with another terminal does not stop the archive opening', () {
+    final directory = Directory.systemTemp.createTempSync('companion-unsent-released-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final path = '${directory.path}/memory.sqlite';
+    CompanionMemoryStore open() => CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => 1800000000000);
+    var store = open();
+    final id = store.reserveRequest(category: 'chat', provider: 'p', model: 'm', inputTokens: 8, outputTokens: 2)!;
+    const usage = {'usage_semantics': 'unknown', 'terminal': 'provider_error', 'detail': 'not dispatched'};
+    final held = sqlite3.open(path)..execute('BEGIN IMMEDIATE');
+    try {
+      expect(
+        store.deferScreenUsage(
+          archiveId: store.archive['id']! as String,
+          requestId: id,
+          provider: 'p',
+          model: 'm',
+          usage: usage,
+          notSent: true,
+        ),
+        isTrue,
+      );
+    } finally {
+      held.execute('ROLLBACK');
+      held.close();
+    }
+    // Released before dispatch on another path while the proof waited.
+    store.finishRequest(id, terminal: 'provider_error');
+    store.close();
+    store = open();
+    addTearDown(() => store.close());
+    final row = store.requests().single;
+    expect([row['state'], row['terminal'], row['sent_at_ms']], ['released', 'provider_error', null]);
+  });
+
   for (final cold in [false, true]) {
     test('a reordered unsent proof retains the reserved request’s first receipt (cold $cold)', () {
       final directory = Directory.systemTemp.createTempSync('companion-unsent-ordered-');

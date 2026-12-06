@@ -117,7 +117,11 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
           return;
         }
         if (notSent) {
-          if (row['sent_at_ms'] == null) _recordUnsentUsage(row, usage);
+          // A request already settled another way keeps that terminal; the
+          // proof is no longer needed and must not stop the archive opening.
+          if (row['sent_at_ms'] == null && (row['state'] != 'released' || row['terminal'] == 'not_sent')) {
+            _recordUnsentUsage(row, usage);
+          }
           return;
         }
         if (row['state'] == 'released' || (row['sent_at_ms'] == null && row['uncertain_at_ms'] == null)) {
