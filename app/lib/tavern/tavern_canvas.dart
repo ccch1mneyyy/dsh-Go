@@ -1617,6 +1617,11 @@ $tavernCanvasHostJs
   shared.forEach(function(k){if(Object.prototype.hasOwnProperty.call(dsh.scripts,k))window.TavernHelper[k]=window[k];});
   // MVU (when the card uses it) is on for this chat and Mvu shared before
   // any of them runs.
+  // Enabling MVU can adopt initial data and trigger another snapshot. Read
+  // the current ready promise after initialization, not the one it started from.
+  function messageReady(){
+    return mvuWanted&&started?started.then(function(){return dsh.scripts.ready();}):dsh.scripts.ready();
+  }
   function startScripts(){
     if(!runScripts||started||!drawn||!(scripts.length||mvuWanted))return;
     var go=function(){return mvuStart();};

@@ -156,7 +156,6 @@ const tavernCanvasFramesJs = r'''
       mount();
       if(scripted.length)runIn(scripted);
     }
-    var ready=dsh.scripts.ready();
-    return (mvuWanted&&started?Promise.all([ready,started]):ready).then(go,go);
+    return messageReady().then(go,go);
   }
 ''';
