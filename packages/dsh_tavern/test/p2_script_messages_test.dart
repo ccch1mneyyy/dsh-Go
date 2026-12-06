@@ -8,6 +8,30 @@ import 'package:test/test.dart';
 import 'p2_script_test_support.dart';
 
 void main() {
+  test('a rotated family retains its deleted swipe and its remembered descendant', () async {
+    final h = await ScriptFixture.open();
+    final b = await _branches(h, withFirstChild: true);
+    final deletion = await h.engine.deleteFrom(b.chat, b.s.nodeId);
+    final before = (await h.bridge.getChatMessages(b.context.id, const TavernMessageRange())).pathRevision;
+    for (final range in [(0, 0, 3), (1, 3, 3), (2, 2, 2)]) {
+      final noop = await h.bridge.rotateChatMessages(b.context.id, range.$1, range.$2, range.$3);
+      expect(noop.pathRevision, before);
+      expect(noop.indexChanges, isEmpty);
+    }
+    await h.bridge.rotateChatMessages(b.context.id, 0, 1, 3);
+    expect((await h.engine.path(b.chat)).map((node) => node.nodeId), [b.t.nodeId, b.y.nodeId, b.p.nodeId]);
+    expect(await h.engine.undoDeleteFrom(b.chat, deletion), isTrue);
+    final tree = await h.engine.tree(b.chat);
+    expect(tree.singleWhere((node) => node.nodeId == b.s.nodeId).parentId, isNull);
+    expect(tree.singleWhere((node) => node.nodeId == b.x!.nodeId).parentId, b.s.nodeId);
+    await h.bridge.selectSwipe(b.context.id, b.s, 0);
+    expect((await h.engine.path(b.chat)).map((node) => node.nodeId), [b.s.nodeId, b.x!.nodeId]);
+    expect(await _data(h, b.context.id, b.x!), {'owner': 'X'});
+    await h.reopen();
+    expect((await h.engine.path(b.chat)).map((node) => node.nodeId), [b.s.nodeId, b.x!.nodeId]);
+    h.expectNoGeneration();
+  });
+
   test('message-only cache updates retain detached snapshots and send only changed rows', () async {
     final h = await ScriptFixture.open();
     final character = await h.card('Cached rows', description: 'Unchanged authority');
@@ -591,6 +615,46 @@ void main() {
     h.expectNoGeneration();
   });
 
+  test('a batch only needs an explicit swipe when its shrink would drop the target or selection', () async {
+    final h = await ScriptFixture.open();
+    final branch = await _branches(h, withFirstChild: true);
+    final context = branch.context.id;
+    await h.bridge.setChatMessages(context, [
+      TavernScriptMessagePatch(
+        ref: branch.t,
+        fields: {
+          'swipes': ['S', 'T', 'U'],
+        },
+      ),
+    ]);
+    await expectLater(
+      () => h.bridge.setChatMessages(context, [
+        TavernScriptMessagePatch(ref: branch.p, fields: {'message': 'must not commit'}),
+        TavernScriptMessagePatch(
+          ref: branch.s,
+          fields: {
+            'swipes': ['S'],
+          },
+        ),
+      ]),
+      throwsA(scriptError(TavernScriptErrorCode.invalidArgument)),
+    );
+    final shrunk = await h.bridge.setChatMessages(context, [
+      TavernScriptMessagePatch(
+        ref: branch.t,
+        fields: {
+          'swipes': ['S', 'T'],
+        },
+      ),
+    ]);
+    expect(shrunk.removedRefs, hasLength(1));
+    final rows = (await h.bridge.getChatMessages(context, const TavernMessageRange(), includeSwipes: true)).messages;
+    expect(rows.map((row) => row.message), ['P', 'T', 'Y']);
+    expect(rows[1].swipes.map((swipe) => swipe.ref), [branch.s, branch.t]);
+    expect(await _data(h, context, branch.x!), {'owner': 'X'});
+    h.expectNoGeneration();
+  });
+
   test('swipe shrink preserves retained remembered child and reparents removed page branches', () async {
     final h = await ScriptFixture.open();
     final branch = await _branches(h, withFirstChild: true);
@@ -854,6 +918,50 @@ void main() {
     expect((await h.bridge.getVariables(fresh.id, scriptMessage)).value['dshgo'], {'count': 10});
     expect((await _data(h, fresh.id, original))['dshgo'], {'count': 5});
     h.expectNoGeneration();
+  });
+
+  test('retrying a failed insertion attaches every new parent before its children', () async {
+    final h = await ScriptFixture.open();
+    final character = await h.card('Insert order');
+    final chat = await h.emptyChat(character);
+    final context = await h.context(chat, characterId: character);
+    await h.bridge.createChatMessages(context.id, [
+      TavernScriptMessageDraft(role: TavernScriptRole.user, message: 'tail'),
+    ]);
+    final before = await h.bridge.getChatMessages(context.id, const TavernMessageRange());
+    final drafts = [
+      for (var i = 0; i < 12; i++)
+        TavernScriptMessageDraft(role: TavernScriptRole.user, message: 'part-$i', data: {'i': i}),
+    ];
+    h.inspect(
+      (db) => db.execute("""
+      CREATE TRIGGER fail_new_chain BEFORE INSERT ON nodes
+      WHEN NEW.text = 'part-7'
+      BEGIN SELECT RAISE(ABORT, 'stop inside chain'); END
+    """),
+      writable: true,
+    );
+    try {
+      await expectLater(
+        () => h.bridge.createChatMessages(context.id, drafts, insertBefore: 0),
+        throwsA(scriptError(TavernScriptErrorCode.storage).having((e) => e.committed, 'committed', isFalse)),
+      );
+    } finally {
+      h.inspect((db) => db.execute('DROP TRIGGER fail_new_chain'), writable: true);
+    }
+    final kept = await h.bridge.getChatMessages(context.id, const TavernMessageRange());
+    expect(kept.pathRevision, before.pathRevision);
+    expect((await h.engine.tree(chat)).map((n) => n.nodeId), [before.messages.single.ref.nodeId]);
+
+    await h.bridge.createChatMessages(context.id, drafts, insertBefore: 0);
+    await h.reopen();
+    final rows = await h.engine.path(chat);
+    expect(rows.map((m) => m.text), [...drafts.map((d) => d.message), 'tail']);
+    expect(rows.last.nodeId, before.messages.single.ref.nodeId);
+    expect(rows.first.parentId, isNull);
+    for (var i = 1; i < rows.length; i++) {
+      expect(rows[i].parentId, rows[i - 1].nodeId);
+    }
   });
 
   test('a real SQLite failure rolls back the complete message batch and its revision', () async {
