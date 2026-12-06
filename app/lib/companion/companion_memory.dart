@@ -131,7 +131,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
 
   Set<String> get pendingPhoneScreenIds => {
     ..._presentingPhoneScreenIds,
-    for (final line in _shownScreenLines) if (line.phoneId case final id?) id,
+    for (final line in _shownScreenLines) ?line.phoneId,
   };
   Completer<void>? _shownLinesDrained;
   Timer? _shownLineRetry;
