@@ -1060,8 +1060,10 @@ class ChatStore {
 
   void saveGroup(TavernGroupChat group) {
     transaction(() {
-      final chat = _chatRow(group.chatId);
-      if (chat['character_id'] != group.hostCharacterId) throw StateError('A group host cannot be rebound.');
+      final chat = _chatRow(group.chatId, columns: 'char(1) || c.character_id AS character_id');
+      if (_unguardText(chat['character_id']) != group.hostCharacterId) {
+        throw StateError('A group host cannot be rebound.');
+      }
       _db.execute(
         '''INSERT INTO group_chats (chat_id, activation, max_speakers, allow_self_responses)
         VALUES (?, ?, ?, ?) ON CONFLICT(chat_id) DO UPDATE SET
