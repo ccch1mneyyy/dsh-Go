@@ -19,4 +19,39 @@ void main() {
     expect(container.read(tavernQuickRepliesProvider), expected);
     expect((await SharedPreferences.getInstance()).getStringList(TavernQuickReplies.key), expected);
   });
+
+  test('overlapping imports keep saved replies and count each new line once', () async {
+    SharedPreferences.setMockInitialValues({
+      TavernQuickReplies.key: ['old', 'same'],
+    });
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final store = container.read(tavernQuickRepliesProvider.notifier);
+    final counts = await Future.wait([
+      store.addImported(['same', 'new', 'new']),
+      store.addImported(['new', 'second', 'same']),
+    ]);
+    expect(counts, [1, 1]);
+    expect(await store.addImported(['new', 'same']), 0);
+    const expected = ['old', 'same', 'new', 'second'];
+    expect(container.read(tavernQuickRepliesProvider), expected);
+    expect((await SharedPreferences.getInstance()).getStringList(TavernQuickReplies.key), expected);
+  });
+
+  test('a full replacement between two cold additions keeps call order', () async {
+    SharedPreferences.setMockInitialValues({
+      TavernQuickReplies.key: ['old'],
+    });
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final store = container.read(tavernQuickRepliesProvider.notifier);
+    await Future.wait([
+      store.add('before'),
+      store.set(['replacement']),
+      store.add('after'),
+    ]);
+    const expected = ['replacement', 'after'];
+    expect(container.read(tavernQuickRepliesProvider), expected);
+    expect((await SharedPreferences.getInstance()).getStringList(TavernQuickReplies.key), expected);
+  });
 }
