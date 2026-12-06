@@ -8,7 +8,7 @@ import vm from 'node:vm';
 const { page, drafts } = JSON.parse(readFileSync(process.env.DSH_CANVAS_STREAM, 'utf8'));
 
 test('a growing card keeps its draft, follows only at the bottom, and releases it on cancel', () => {
-  let writes = 0, cardWrites = 0, reads = 0, scrolls = 0, height = 600;
+  let writes = 0, cardWrites = 0, frames = 0, reads = 0, scrolls = 0, height = 600;
   let resize, watching = false, onscreenScroll;
   class Element {
     children = [];
@@ -43,7 +43,8 @@ test('a growing card keeps its draft, follows only at the bottom, and releases i
     IntersectionObserver: class {},
     customElements: { get: () => true },
     document: {
-      getElementById: () => chat, createElement: () => new Element(),
+      getElementById: () => chat,
+      createElement(tag) { if (tag === 'iframe') frames++; return new Element(); },
       body: { get scrollHeight() { reads++; return height; } },
     },
   };
@@ -57,7 +58,8 @@ test('a growing card keeps its draft, follows only at the bottom, and releases i
     calls++;
     w.dsh.stream('speaker', draft);
   }
-  assert.deepEqual({ calls, cardWrites, writes, reads, scrolls }, { calls: 1, cardWrites: 0, writes: 0, reads: 1, scrolls: 0 });
+  assert.deepEqual({ calls, cardWrites, writes, frames, reads, scrolls },
+    { calls: 1, cardWrites: 0, writes: 0, frames: 0, reads: 1, scrolls: 0 });
   assert.equal(chat.children.length, 1);
   assert.equal(watching, true);
   height = 800;

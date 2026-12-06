@@ -33,7 +33,12 @@ void main() {
       lineHeight: 1.6,
       nonce: 'test',
     );
-    const open = '```html\n<html><style>.status{color:red}</style><body>';
+    // One completed front end plus a still-growing second one in the same
+    // reply. Both are withheld until the reply is stored.
+    final rules = [for (var i = 0; i < 160; i++) '.s$i{animation:pulse 1s infinite}'].join();
+    final filler = 'x' * (47 * 1024 - rules.length);
+    final block = '```html\n<!doctype html><html><style>$rules</style><body><div id="app">$filler';
+    final open = '$block</div></body></html>\n```\n\n$block';
     final drafts = [for (var i = 1; i <= 40; i++) draft('$open${'字' * i}')];
     final dir = Directory.systemTemp.createTempSync('dsh-canvas-stream-');
     addTearDown(() => dir.deleteSync(recursive: true));
