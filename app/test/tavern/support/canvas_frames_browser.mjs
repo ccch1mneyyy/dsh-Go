@@ -88,7 +88,8 @@ export async function checkBrowser(page, executable) {
   try {
     const file = join(dir, 'canvas.html');
     await writeFile(file, browserFixture(page));
-    const { stdout } = await promisify(execFile)(executable, ['--headless', '--disable-gpu', '--no-sandbox',
+    const { stdout } = await promisify(execFile)(executable, ['--headless', '--disable-gpu', '--window-size=1024,1600',
+      ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []),
       '--user-data-dir=' + dir, '--virtual-time-budget=5000', '--dump-dom', pathToFileURL(file).href],
       { timeout: 20000, maxBuffer: 4 * 1024 * 1024 });
     assert.equal(stdout.match(/<html[^>]*data-dsh-result="([^"]+)"/)?.[1], 'pass');
