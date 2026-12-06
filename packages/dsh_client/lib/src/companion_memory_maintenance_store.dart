@@ -13,10 +13,7 @@ const _unreplacedAgentCall = '''
   )
 ''';
 
-typedef _ExtractionWritePosition = ({String shownCards, int controlRevision});
-
-_ExtractionWritePosition _extractionWritePosition(Row turn) =>
-    (shownCards: turn['shown_cards'] as String, controlRevision: turn['control_revision'] as int);
+typedef _ExtractionWritePosition = ({String shownCards, String omittedTargets, int controlRevision, String? topicMode});
 
 // The query already fixes phone conversation, character and immediate order.
 // Capture the host session name in source IDs; a later extraction route proves none of
@@ -981,6 +978,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
   // A grouped edit can use several source messages and referenced cards.
   // Resolve all of them before deciding which original can be released.
   ({Set<String> sources, Set<String> references})? _fullWriteProofs(String tool, MemoryRow input, Set<String> scope) {
+    if (tool == 'quiet') return (sources: <String>{}, references: <String>{});
     if (tool == 'ask_later') {
       final id = input['source'];
       return id is String && scope.contains(id) ? (sources: {id}, references: <String>{}) : null;
@@ -1025,20 +1023,48 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     return owners;
   }
 
+  _ExtractionWritePosition _extractionWritePosition(Row turn, String tool, MemoryRow input) {
+    final id = input['topic'] ?? input['card'];
+    final topic = tool == 'quiet' && id is String ? _db.select('''
+      SELECT mode FROM memory_topics WHERE id=COALESCE(?, (SELECT topic_id FROM memory_cards WHERE id=?))
+    ''', [input['topic'] == null ? null : id, id]).firstOrNull : null;
+    // Read an omitted target only as internal settlement evidence. This does
+    // not grant it, reveal it to the model, or let it serve as a reference.
+    final shown = turn['shown_cards'] as String;
+    final missing = <String>{};
+    if (tool == 'revise' || input['card'] != null) {
+      final granted = _agentRevisions(shown);
+      final changes = input['changes'];
+      for (final entry in changes is List ? changes.whereType<Map<Object?, Object?>>() : [input]) {
+        final target = entry['card'];
+        if (target is String && !granted.containsKey(target)) missing.add(target);
+      }
+    }
+    final omitted = missing.isEmpty ? '{}' : jsonEncode({
+      for (final row in _db.select('SELECT id,row_rev FROM memory_cards WHERE id IN (SELECT value FROM json_each(?))',
+          [jsonEncode(missing.toList())])) row['id'] as String: row['row_rev'] as int,
+    });
+    return (shownCards: shown, omittedTargets: omitted, controlRevision: turn['control_revision'] as int,
+        topicMode: topic?['mode'] as String?);
+  }
+
   // A previous claim must have seen the same revisions of *all* named proofs,
   // including optional context, while owning the same queued originals.
   bool _priorExtractionCall(Row turn, String tool, String digest, Map<String, int> revisions,
       ({Set<String> sources, Set<String> references}) proofs, Map<String, int> events, Set<String> owners,
-      {required bool sameTurn, required bool editsCard, required _ExtractionWritePosition at}) {
+      {required bool sameTurn, required bool editsCard, required _ExtractionWritePosition at,
+      Object? expectedMode, void Function()? onOwnerChanged}) {
     if (owners.isEmpty) return false;
     final shown = _agentRevisions(at.shownCards);
     if (!proofs.references.every(shown.containsKey)) return false;
     final originals = jsonEncode({for (final id in owners) id: events[id]});
-    return _db.select('''
-      SELECT 1 FROM memory_agent_calls c JOIN memory_agent_turns t ON t.id=c.turn_id
+    final receipts = _db.select('''
+      SELECT c.turn_id,c.after_control_revision,c.changed_cards,t.shown_cards
+      FROM memory_agent_calls c JOIN memory_agent_turns t ON t.id=c.turn_id
       JOIN memory_agent_maintenance_claims p ON p.id=t.claim_id
       LEFT JOIN memory_agent_extraction_references snap ON snap.turn_id=c.turn_id AND snap.call_id=c.call_id
-      WHERE c.state='applied' AND c.changed_cards!='[]' AND c.tool_name=?1 AND c.input_sha256=?2
+      WHERE c.state='applied' AND (c.changed_cards!='[]' OR (c.tool_name='quiet' AND c.before_control_revision!=c.after_control_revision))
+        AND c.tool_name=?1 AND c.input_sha256=?2
         AND t.origin_kind='extract' AND (t.closed=1 OR t.id=?3) AND t.archive_id=?4 AND t.character_id IS ?5
         AND NOT EXISTS (SELECT key,value FROM json_each(?6) EXCEPT SELECT key,value FROM json_each(p.source_revisions))
         AND EXISTS (SELECT key,value FROM json_each(?7) INTERSECT SELECT key,value FROM json_each(p.event_sequences))
@@ -1052,10 +1078,26 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
           WHERE original.id=c.target_id AND original.row_rev=1
         )))
         AND (?10=0 OR $_unreplacedAgentCall)
-      LIMIT 1
+      ORDER BY c.after_control_revision DESC LIMIT 1
     ''', [tool, digest, sameTurn ? turn['id'] : null, turn['archive_id'], turn['character_id'],
-      jsonEncode({for (final id in proofs.sources) id: revisions[id]}), originals, proofs.sources.isEmpty ? 1 : 0,
-      jsonEncode({for (final id in proofs.references) id: shown[id]}), editsCard ? 1 : 0, at.controlRevision]).isNotEmpty;
+      jsonEncode({for (final id in proofs.sources) id: revisions[id]}), originals,
+      proofs.sources.isEmpty && tool != 'quiet' ? 1 : 0,
+      jsonEncode({for (final id in proofs.references) id: shown[id]}), editsCard ? 1 : 0, at.controlRevision]);
+    if (receipts.isEmpty) return false;
+    final receipt = receipts.single;
+    if (!editsCard || (receipt['after_control_revision'] as int) >= at.controlRevision) return true;
+    // A closed turn retains the grants produced by its own writes. Later Agent
+    // writes were checked above. A different grant on a reopened attempt can
+    // therefore include an owner's intervening edit. Topic mode can change
+    // without revising a card, so compare the mode at the attempted write.
+    final previous = _agentRevisions(receipt['shown_cards'] as String);
+    final omitted = _agentRevisions(at.omittedTargets);
+    final replaced = tool == 'quiet'
+        ? at.topicMode != expectedMode
+        : receipt['turn_id'] != turn['id'] &&
+            _agentIds(receipt['changed_cards'] as String).any((id) => (shown[id] ?? omitted[id]) != previous[id]);
+    if (replaced) onOwnerChanged?.call();
+    return !replaced;
   }
 
   Set<String> _fullWriteSources(Row turn, Row claim, Map<String, int> events,
@@ -1067,7 +1109,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     for (final call in failures) {
       final digest = sha256.convert(utf8.encode(_canonicalJson(call.input))).toString();
       // A single input can fail against different grants during the same turn.
-      final attempts = _fullExtractionWrites[turn['id']]?[(call.tool, digest)] ?? {_extractionWritePosition(turn)};
+      final attempts = _fullExtractionWrites[turn['id']]?[(call.tool, digest)] ?? {_extractionWritePosition(turn, call.tool, call.input)};
       final proofs = _fullWriteProofs(call.tool, call.input, scope);
       if (proofs == null) {
         if (attempts.every((at) => _db.select('''
@@ -1081,7 +1123,8 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
       final owners = _fullWriteOwners(claim, proofs.sources, events, sources);
       if (call.tool != 'ask_later') {
         if (attempts.every((at) => _priorExtractionCall(turn, call.tool, digest, revisions, proofs, events, owners,
-            sameTurn: true, editsCard: call.tool == 'revise' || call.input['card'] != null, at: at))) {
+            sameTurn: true, editsCard: call.tool == 'revise' || call.tool == 'quiet' || call.input['card'] != null,
+            at: at, expectedMode: call.input['mode']))) {
           continue;
         }
       }
@@ -1250,7 +1293,14 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     required bool complete,
     List<({String tool, MemoryRow input})> storageFullWrites = const [],
   }) {
-    final settled = _transaction(() => _settleAgentMaintenance(turnId, complete, storageFullWrites));
+    final settled = _transaction(() => _settleAgentMaintenance(
+      turnId, complete, [
+        ...storageFullWrites,
+        for (final (tool, input) in _overriddenExtractionWrites[turnId] ?? const <(String, String)>{})
+          (tool: tool, input: jsonDecode(input) as MemoryRow),
+      ],
+    ));
+    _overriddenExtractionWrites.remove(turnId);
     _fullExtractionWrites.remove(turnId);
     return settled;
   }

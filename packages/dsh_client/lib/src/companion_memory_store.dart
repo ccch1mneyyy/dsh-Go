@@ -616,6 +616,7 @@ class CompanionMemoryStore {
   final _unrecordedOrganizeWrites = <(String, String)>{};
   // SQLITE_FULL rolls back the call receipt. Retain its grants and commit boundary until the turn settles.
   final _fullExtractionWrites = <String, Map<(String, String), Set<_ExtractionWritePosition>>>{};
+  final _overriddenExtractionWrites = <String, Set<(String, String)>>{};
   PreparedStatement? _controlRevisionQuery;
 
   void close() {

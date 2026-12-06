@@ -425,6 +425,10 @@ void main() {
             ...first, 'card': overlap ? card : other, 'text': '车票放在信封外面。',
           }).applied, isTrue);
           withFullCardWrite('UPDATE', () => call(turn, 'full', tool, first));
+          if (overlap) {
+            expect(store.messages().single['extraction_state'], isNot('done'));
+            expect(actualCard(card)['text'], '车票放在信封外面。');
+          }
           final before = actualCard(card)['row_rev'] as int;
           final retried = call(turn, 'retry', tool, first);
           expect(retried.applied, isTrue, reason: retried.code);
@@ -463,6 +467,78 @@ void main() {
           expect(store.messages().single['extraction_state'], failAfterEdit ? 'pending' : 'done');
           expect(actualCard(child)['text'], '这幅作品是蓝色的。');
         });
+      }
+    }
+
+    for (final tool in ['revise', 'quiet']) {
+      for (final (edit, full) in [
+        ('none', false), ('none', true), ('same', false), ('same', true), ('unrelated', true),
+      ]) {
+        for (final granted in [false, true]) {
+          test('a cold $tool replay respects user changes ($edit, full: $full, granted: $granted)', () {
+            final card = seed('车票在桌上。')['id'] as String;
+            final other = seed('周末去美术馆。')['id'] as String;
+            say('ticket', '车票装在蓝信封里。');
+            final input = tool == 'quiet'
+                ? {'card': card, 'mode': 'less'}
+                : {'card': card, 'source': 'ticket', 'text': '车票在蓝信封里。', 'keywords': ['信封']};
+            void grant(String turn) =>
+                store.grantAgentCards(turnId: turn, cardRevisions: {card: actualCard(card)['row_rev'] as int});
+            final initial = extract();
+            grant(initial);
+            final first = call(initial, 'initial', tool, input);
+            expect(first.applied, isTrue, reason: first.code);
+            store.finishAgentMaintenance(turnId: initial, complete: false);
+            if (edit != 'none') {
+              final target = actualCard(edit == 'same' ? card : other);
+              if (tool == 'quiet') {
+                store.applyControl(topicIds: [target['topic_id'] as String], kind: edit == 'same' ? 'normal' : 'less');
+              } else {
+                store.saveManual(
+                  CompanionMemory(id: target['id'] as String, text: target['text'] as String, keywords: ['手动标签']),
+                  expectedRowRev: target['row_rev'] as int, currentValueChange: false, realityKnown: true,
+                );
+              }
+            }
+            reopen();
+            final claim = store.nextAgentMaintenance(
+              kind: 'extract', offsetMinutes: 0, forceTail: true, estimateTokens: (_) => 1,
+              estimateContextTokens: (context) => (context['cards'] as List).isEmpty ? 1 : memoryBatchInputTokens + 1,
+            )!;
+            final stage = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id'] as String);
+            expect(stage['cards'], isEmpty);
+            final turn = stage['id'] as String;
+            if (granted) grant(turn);
+            final before = actualCard(card);
+            if (full) {
+              database.execute('CREATE TABLE storage_pressure(data BLOB)');
+              database.execute("CREATE TEMP TRIGGER full_receipt BEFORE INSERT ON memory_agent_calls WHEN NEW.call_id='full' "
+                  'BEGIN INSERT INTO storage_pressure VALUES(zeroblob(1048576)); END');
+              final pages = database.select('PRAGMA page_count').single.values.single as int;
+              database.execute('PRAGMA max_page_count=${pages + 8}');
+              expect(() => call(turn, 'full', tool, input),
+                  throwsA(isA<SqliteException>().having((error) => error.resultCode, 'code', SqlError.SQLITE_FULL)));
+              database.execute('DROP TRIGGER full_receipt');
+              database.execute('PRAGMA max_page_count=2147483646');
+            }
+            final replay = call(turn, 'retry', tool, input);
+            expect(replay.applied, granted && edit != 'same', reason: replay.code);
+            if (!granted) expect(replay.code, 'card_not_in_turn');
+            expect(replay.changedCardIds, isEmpty);
+            expect(actualCard(card), before);
+            final complete = store.finishAgentMaintenance(
+              turnId: turn, complete: true, storageFullWrites: [if (full) (tool: tool, input: input)],
+            );
+            reopen();
+            expect(complete, edit != 'same');
+            expect(store.messages().single['extraction_state'], edit == 'same' ? 'pending' : 'done');
+            expect(actualCard(card)['row_rev'], before['row_rev']);
+            if (edit == 'same') {
+              expect(actualCard(card)[tool == 'quiet' ? 'topic_mode' : 'keywords'],
+                  tool == 'quiet' ? 'normal' : ['手动标签']);
+            }
+          });
+        }
       }
     }
 

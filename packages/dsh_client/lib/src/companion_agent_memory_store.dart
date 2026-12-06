@@ -621,6 +621,7 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
     // of disk. On failure even its rollback receipt may be unwritable.
     final phase = toolName == 'recall' || toolName == 'related' ? null : _armOrganizeWrite(turnId, callId);
     Row? extraction;
+    var ownerChanged = false;
     CompanionAgentMemoryResult apply() {
       final turn = _agentTurn(turnId);
       if (turn['origin_kind'] == 'extract') extraction = turn;
@@ -733,7 +734,7 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
           case 'relationship':
             effect = _agentRelationship(turn, input);
           case 'quiet':
-            effect = _agentQuiet(turn, input);
+            effect = _agentQuiet(turn, call, input);
           case 'cancel' || 'postpone':
             final card = _agentCard(turn, _agentText(input, 'card'));
             final id = card['id']! as String;
@@ -808,6 +809,10 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
           _finishFullOrganizeWrite(turnId, toolName, call['input_sha256'] as String);
         }
       } on _AgentMemoryRejected catch (error) {
+        if (error.code == 'card_not_in_turn' && turn['origin_kind'] == 'extract' &&
+            (toolName == 'revise' || toolName == 'quiet' || input['card'] != null)) {
+          _repeatedExtractionWrite(turn, call, input, onOwnerChanged: () => ownerChanged = true);
+        }
         _finishAgentCall(turnId, callId, state: 'ignored', before: before, after: before, code: error.code);
       }
       if (rawPlan != null && _agentStoredCall(turnId, callId)['state'] == 'applied') {
@@ -861,9 +866,12 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
       if (turn != null && error is SqliteException && error.resultCode == SqlError.SQLITE_FULL && toolName != 'recall' && toolName != 'related') {
         final digest = sha256.convert(utf8.encode(_canonicalJson(input))).toString();
         final calls = _fullExtractionWrites.putIfAbsent(turnId, () => {});
-        calls.putIfAbsent((toolName, digest), () => {}).add(_extractionWritePosition(turn));
+        calls.putIfAbsent((toolName, digest), () => {}).add(_extractionWritePosition(turn, toolName, input));
       }
       rethrow;
+    }
+    if ((ownerChanged || result.code == 'owner_changed') && extraction != null) {
+      _overriddenExtractionWrites.putIfAbsent(turnId, () => {}).add((toolName, _canonicalJson(input)));
     }
     if (repaired != null) _unrecordedOrganizeWrites.remove(repaired);
     // A read-only rejection or rollback never replaces another valid pending.
@@ -1138,7 +1146,7 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
     return (changed: {id}, target: id);
   }
 
-  bool _repeatedExtractionWrite(Row turn, Row call, MemoryRow input) {
+  bool _repeatedExtractionWrite(Row turn, Row call, MemoryRow input, {void Function()? onOwnerChanged}) {
     if (turn['origin_kind'] != 'extract') return false;
     final claim = _agentClaim(turn['claim_id'] as String);
     final events = _agentRevisions(claim['event_sequences'] as String);
@@ -1158,8 +1166,9 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
       return false;
     }
     return _priorExtractionCall(turn, tool, call['input_sha256'] as String, revisions, proofs, events, owners,
-        sameTurn: _fullExtractionWrites.containsKey(turn['id']), editsCard: tool == 'revise' || input['card'] != null,
-        at: _extractionWritePosition(turn));
+        sameTurn: _fullExtractionWrites.containsKey(turn['id']), editsCard: tool == 'revise' || tool == 'quiet' || input['card'] != null,
+        at: _extractionWritePosition(turn, tool, input), expectedMode: input['mode'],
+        onOwnerChanged: onOwnerChanged ?? () => throw const _AgentMemoryRejected('owner_changed'));
   }
 
   bool _appliedScreenExtraction(Row turn, _AgentEntryWrite write, MemoryRow input, String inputDigest) {
@@ -2378,13 +2387,14 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
     return (changed: <String>{}, target: ticket?['id'] as String? ?? source?['id'] as String?);
   }
 
-  ({Set<String> changed, String? target}) _agentQuiet(Row turn, MemoryRow input) {
+  ({Set<String> changed, String? target}) _agentQuiet(Row turn, Row call, MemoryRow input) {
     if (input.containsKey('card') == input.containsKey('topic')) {
       throw const _AgentMemoryRejected('invalid_quiet_target');
     }
     if (input.containsKey('topic')) {
       final topic = _agentText(input, 'topic');
       if (input['mode'] != 'normal') throw const _AgentMemoryRejected('invalid_mode');
+      if (_repeatedExtractionWrite(turn, call, input)) return (changed: <String>{}, target: topic);
       final reads = _db.select(
         '''
         SELECT 1 FROM memory_agent_calls WHERE turn_id=? AND tool_name='recall'
@@ -2410,6 +2420,7 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
     if (mode != 'less' && mode != 'never' && mode != 'normal') throw const _AgentMemoryRejected('invalid_mode');
     final cards = _db.select('SELECT id FROM memory_cards WHERE topic_id=?', [topic]);
     if (cards.isEmpty) throw const _AgentMemoryRejected('topic_not_in_turn');
+    if (_repeatedExtractionWrite(turn, call, input)) return (changed: <String>{}, target: topic);
     final ids = cards.map((row) => row['id']! as String).toSet();
     _agentBudget(turn, ids);
     if (mode == 'never') _skipRemovedFactSources(ids, ids);
