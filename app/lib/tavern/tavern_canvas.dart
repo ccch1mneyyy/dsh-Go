@@ -451,6 +451,7 @@ ${lowPower ? tavernCalmJs : ''}
     return p;
   }
   window.dsh={
+    page:$page,
     call:function(method,params){return track(call(method,params));},
     answer:function(r){
       var c=r&&calls[r.id];if(!c)return;delete calls[r.id];

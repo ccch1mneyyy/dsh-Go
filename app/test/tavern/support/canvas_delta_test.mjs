@@ -39,7 +39,7 @@ test('full draw, append, reorder, edit, remove, empty and new path', () => {
   const chat = new Element();
   const document = { body: {}, createElement: () => new Element(), getElementById: () => chat };
   const w = {
-    document, scrollTo() {},
+    document, setTimeout, clearTimeout, scrollTo() {},
     customElements: { get: () => true },
     IntersectionObserver: class { observe() {} unobserve() {} },
     DshTavern: { postMessage() {} },

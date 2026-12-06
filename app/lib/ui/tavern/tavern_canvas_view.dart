@@ -513,9 +513,11 @@ class _TavernCanvasViewState extends ConsumerState<TavernCanvasView> {
     _rendering = true;
     _streamSent = null;
     try {
-      await controller.runJavaScript('window.dsh&&dsh.render($json)');
+      final applied = await controller.runJavaScriptReturningResult(
+        '!!window.dsh&&dsh.page===$document&&(dsh.render($json),true)',
+      );
       if (!mounted || document != _document) return;
-      _rendered = entries;
+      _rendered = applied == true ? entries : null;
     } catch (_) {
       if (!mounted || document != _document) return;
       // The page may have applied part of a draw. Recover with a full list.
@@ -526,7 +528,7 @@ class _TavernCanvasViewState extends ConsumerState<TavernCanvasView> {
         if (!identical(entries, widget.entries) || (previous != null && _rendered == null)) {
           unawaited(_render());
         }
-        _onStream();
+        if (widget.streaming.value != null) _onStream();
       }
     }
   }

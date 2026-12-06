@@ -16,7 +16,7 @@ void main() {
   test('appending or editing one floor sends only that floor across the bridge', () {
     final history = List.generate(500, (i) => entry(i, html: '段落$i${'文' * 400}'));
     final next = [...history, entry(500, html: '<p>最后一行</p>')];
-    int bytes(String s) => utf8.encode('window.dsh&&dsh.render($s)').length;
+    int bytes(String s) => utf8.encode('!!window.dsh&&dsh.page===1&&(dsh.render($s),true)').length;
     final full = tavernCanvasUpdate(null, next)!;
     final append = tavernCanvasUpdate(history, next)!;
     expect(tavernCanvasUpdate(next, List.of(next)), isNull);
