@@ -91,7 +91,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
   late final hostTasks = CompanionHostTasks(store: store, changed: changed, retainReceipt: retainReceipt);
   // A newly opened owner can share this exact archive with an older draining one.
   static final _pendingChatOwners = <Object, CompanionMemoryOwner>{};
-  late final Object _chatArchive = store.databasePath.isEmpty ? this : (store.databasePath, store.archive['id']);
+  late final Object _chatArchive = store.databasePath.isEmpty ? this : (store.databasePath, store.archiveId);
   final _chatWrites = <void Function()>[];
   Future<void>? _chatWriteRetry;
   bool _flushingChatWrites = false;

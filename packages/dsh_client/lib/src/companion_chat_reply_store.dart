@@ -16,7 +16,7 @@ extension CompanionChatReplyStore on CompanionMemoryStore {
     try {
       _messageText(text);
     } on DshRemoteException {
-      return deferScreenUsage(archiveId: archive['id']! as String, requestId: requestId,
+      return deferScreenUsage(archiveId: archiveId, requestId: requestId,
         provider: provider, model: model, usage: usage);
     }
     return _withScreenUsageJournal(create: true, (journal) {
@@ -26,7 +26,7 @@ extension CompanionChatReplyStore on CompanionMemoryStore {
         control_revision INTEGER NOT NULL, words TEXT NOT NULL, said_at INTEGER NOT NULL, offset_minutes INTEGER NOT NULL,
         checksum TEXT NOT NULL, PRIMARY KEY(archive_id, request_id)
       )''');
-      final reply = [archive['id'], requestId, source['id'], source['source_rev'], controlRevision, text,
+      final reply = [archiveId, requestId, source['id'], source['source_rev'], controlRevision, text,
         saidAt.millisecondsSinceEpoch, saidAt.timeZoneOffset.inMinutes];
       journal.execute('INSERT OR IGNORE INTO completed_chat_replies VALUES(?,?,?,?,?,?,?,?,?)',
         [...reply, _screenUsageChecksum(reply)]);

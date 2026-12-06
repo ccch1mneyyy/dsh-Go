@@ -15,7 +15,7 @@ extension CompanionHostReplyStore on CompanionMemoryStore {
       // The archive would refuse these words too; the queued write reports that.
       return false;
     }
-    final saved = [archive['id'], source['id'], requestId, source['source_rev'], controlRevision,
+    final saved = [archiveId, source['id'], requestId, source['source_rev'], controlRevision,
       text, saidAt.millisecondsSinceEpoch, saidAt.timeZoneOffset.inMinutes];
     return _withScreenUsageJournal(create: true, (journal) {
       journal.execute('''CREATE TABLE IF NOT EXISTS confirmed_host_replies (

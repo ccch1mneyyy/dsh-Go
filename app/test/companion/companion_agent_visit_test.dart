@@ -1664,6 +1664,94 @@ void main() {
     }
   }
 
+  for (final route in ['Light', 'Host']) {
+    test('a confirmed $route terminal survives a main archive that rejects even reads', () =>
+      HttpOverrides.runWithHttpOverrides(() async {
+      const words = '那确实是一头鲸。', question = '船边那是鲸吗？';
+      final dir = Directory.systemTemp.createTempSync('exclusive-terminal-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final cold = Directory('${dir.path}/cold')..createSync();
+      final path = '${dir.path}/memory.sqlite';
+      final writer = sqlite3.open(path);
+      addTearDown(writer.close);
+      final captured = Completer<void>();
+      late _Visit visit;
+      late String requestId;
+      late MemoryRow source;
+      var held = false;
+      void lockOnTerminalWrite() {
+        visit.database.trace = SqliteTraceCallback((event) {
+          if (!held && !captured.isCompleted && event is SqliteTraceStatement &&
+              event.sql?.trim().startsWith('BEGIN') == true && visit.attachment.text.contains(words)) {
+            writer.execute('BEGIN EXCLUSIVE');
+            held = true;
+            scheduleMicrotask(() {
+              try {
+                // Nothing changes the main file during this transaction. Only
+                // committed files cross to a reader with no live owner callbacks.
+                for (final file in dir.listSync().whereType<File>()) {
+                  file.copySync('${cold.path}/${file.uri.pathSegments.last}');
+                }
+              } finally {
+                writer.execute('ROLLBACK');
+                held = false;
+                captured.complete();
+              }
+            });
+          }
+          return 0;
+        }, row: false, profile: false);
+      }
+      late Future<void> sent;
+      if (route == 'Light') {
+        visit = await _Visit.open([_message(words: words)], memoryPath: path, beforeReply: (_) async {
+          source = visit.userSource;
+          requestId = visit.memory.store.requests().single['id']! as String;
+          lockOnTerminalWrite();
+        });
+        await _screenStoryResident(visit, _AmbientUi()).openMemory();
+        visit.database.execute('PRAGMA busy_timeout=0');
+        sent = visit.attachment.submit(question);
+      } else {
+        const room = 'first-screen-session';
+        final fixture = await _FirstScreenVisit.open(memoryPath: path);
+        visit = fixture.visit;
+        fixture.bindings.binding = const CompanionBinding(room);
+        fixture.screen(1, _now - 1000, host: room);
+        visit.database.execute('PRAGMA busy_timeout=0');
+        final commit = fixture.peer.releaseCommit = Completer<void>();
+        fixture.peer.scriptedWords[question] = words;
+        sent = visit.attachment.submit(question);
+        await fixture.peer.firstPrompt.future.timeout(const Duration(seconds: 5));
+        await _until(() => visit.attachment.text == words);
+        source = visit.userSource;
+        requestId = fixture.peer.prompts.single.requestId;
+        lockOnTerminalWrite();
+        commit.complete();
+      }
+      try {
+        await captured.future.timeout(const Duration(seconds: 5));
+        await sent;
+        final expected = route == 'Light' ? words : '$words\n里面有三行。';
+        final store = CompanionMemoryStore(sqlite3.open('${cold.path}/memory.sqlite'), nowMilliseconds: () => _now);
+        try {
+          final rows = store.messages().where((r) => r['id'] == 'reply:${source['id']}:$requestId');
+          expect(rows.map((r) => [r['text'], r['character_id'], r['session_id'], r['source_rev']]),
+            [[expected, source['character_id'], source['session_id'], 1]]);
+          if (route == 'Light') {
+            final receipt = store.requests().single;
+            expect([receipt['terminal'], receipt['input_uncached'], receipt['output_tokens']], ['complete', 12, 8]);
+          }
+        } finally {
+          store.close();
+        }
+      } finally {
+        visit.database.trace = null;
+        if (held) writer.execute('ROLLBACK');
+      }
+    }, _Loopback()));
+  }
+
   for (final lock in ['none', 'receipt', 'through drain', 'new owner', 'new owner with both locks']) {
     test('a reply to a shown screen line keeps the completed chat receipt (lock: $lock)', () async {
       final directory = Directory.systemTemp.createTempSync('screen-follow-up-');

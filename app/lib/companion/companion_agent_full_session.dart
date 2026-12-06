@@ -384,9 +384,7 @@ class _CompanionFullSession {
           run.error = const CompanionHostError(CompanionHostFailure.interrupted);
         }
         finish();
-        if (text.trim().isNotEmpty &&
-            !run.externalNoticeContent &&
-            run.controlRevision == run.memory.store.archive['control_revision']) {
+        if (text.trim().isNotEmpty && !run.externalNoticeContent) {
           final source = 'reply:${run.source['id']}:$req';
           final saidAt = DateTime.now();
           final revision = run.controlRevision;

@@ -595,6 +595,9 @@ class CompanionMemoryStore {
 
   String get databasePath => _mainFile;
 
+  /// Identity of this open archive, including while another writer holds its lock.
+  String get archiveId => _presenceArchiveId;
+
   MemoryRow get archive => Map<String, Object?>.from(_db.select('SELECT * FROM memory_archive').single);
 
   bool hasControlRevision(int revision) {
