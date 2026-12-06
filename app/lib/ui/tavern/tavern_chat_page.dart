@@ -202,8 +202,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
   String _shownOf(TavernMessage m) {
     final shown = tavernShownTextProvider((widget.chatId, m.nodeId, m.text));
     ref.listen(shown, (_, _) => unawaited(_takeShown()));
-    final display = ref.read(shown);
-    return display.isLoading ? m.text : display.value ?? m.text;
+    return ref.read(shown).value ?? m.text;
   }
 
   bool _takingShown = false;
@@ -2851,13 +2850,17 @@ final tavernShownTextProvider = FutureProvider.autoDispose.family<String, (Strin
   return ref.watch(_displayQueueProvider).run(alive: () => ref.mounted, orElse: text, () async {
     final positions = tavernDisplayDepthsProvider(chatId);
     while (ref.mounted) {
-      final depth = ref.read(positions)[nodeId];
+      final initial = ref.read(positions);
+      final known = initial.containsKey(nodeId);
+      final depth = initial[nodeId];
       final shown = await tavern.displayText(chatId, nodeId: nodeId, text: text, depth: depth);
       if (!ref.mounted || shown.superseded) return text;
       if (shown.depthLimits.isEmpty) return shown.text;
       // The path can move while the worker is formatting this floor. Publish
       // only a result whose rules still apply to the floor at its new depth.
-      bool reusable(Map<String, int?> depths) => !depths.containsKey(nodeId) || shown.sameDepth(depth, depths[nodeId]);
+      // With no entry, the engine inferred a depth from its own path.
+      bool reusable(Map<String, int?> depths) =>
+          !depths.containsKey(nodeId) || (known && shown.sameDepth(depth, depths[nodeId]));
       if (!reusable(ref.read(positions))) continue;
       ref.watch(positions.select(reusable));
       return shown.text;
@@ -2953,9 +2956,7 @@ class _Shown extends ConsumerWidget {
     // Expression markers ([表情:x]) pick her picture; they are not words.
     // Only the text: a pass that changed nothing builds nothing again.
     final display = tavernShownTextProvider((chatId, message.nodeId, message.text));
-    final shown = tavernStripMarkers(
-      ref.watch(display.select((d) => d.isLoading ? message.text : d.value ?? message.text)),
-    );
+    final shown = tavernStripMarkers(ref.watch(display.select((d) => d.value ?? message.text)));
     Widget text(String markdown) =>
         MarkdownBody(text: indent ? tavernIndentParagraphs(markdown) : markdown, selectable: false);
     // HTML in it: those parts in islands of their own (酒馆设置 › 显示);
@@ -2967,7 +2968,7 @@ class _Shown extends ConsumerWidget {
     if (parts case [TavernTextPart()]) return text(shown);
     // Islands wait for the display pass: one built from the raw text would
     // be thrown away (a web page loaded twice) when it comes.
-    final settled = ref.watch(display.select((d) => !d.isLoading && (d.hasValue || d.hasError)));
+    final settled = ref.watch(display.select((d) => d.hasValue || d.hasError));
     final island = ref.watch(tavernIslandBuilderProvider);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

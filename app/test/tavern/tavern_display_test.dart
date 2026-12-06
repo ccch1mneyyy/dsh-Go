@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:dsh_app/tavern/tavern_preview.dart';
 import 'package:dsh_app/tavern/tavern_provider.dart';
 import 'package:dsh_app/ui/tavern/tavern_chat_page.dart';
+import 'package:dsh_app/ui/tavern/tavern_island.dart';
 import 'package:dsh_app/ui/tavern/tavern_vn_view.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
@@ -59,6 +60,8 @@ class _Displayed extends PreviewTavern {
 }
 
 class _DepthDisplay extends PreviewTavern {
+  _DepthDisplay({this.render});
+  final String Function(String, num?)? render;
   static final frontend = 'x' * (95 * 1024);
   final calls = <String>[];
   Completer<void>? hold;
@@ -81,7 +84,7 @@ class _DepthDisplay extends PreviewTavern {
     }
     if (!enabled || text == 'plain') return TavernDisplayResult(text: text!);
     return TavernDisplayResult(
-      text: depth == null || depth <= 6 ? frontend : text!,
+      text: render?.call(text!, depth) ?? (depth == null || depth <= 6 ? frontend : text!),
       depthLimits: const [(min: null, max: 6)],
     );
   }
@@ -97,7 +100,12 @@ TavernMessage _floor(int id, {bool plain = false, bool hidden = false, TavernRol
       hidden: hidden,
     );
 
-Future<(PreviewTavern, String)> _open(WidgetTester tester, PreviewTavern tavern, String layout) async {
+Future<(PreviewTavern, String)> _open(
+  WidgetTester tester,
+  PreviewTavern tavern,
+  String layout, {
+  Widget Function(String)? islandBuilder,
+}) async {
   SharedPreferences.setMockInitialValues({'tavern.layout': layout});
   final chat = (await tester.runAsync(() => tavern.createChat('sample-innkeeper')))!;
   tester.view.physicalSize = const Size(390, 844) * 2;
@@ -105,7 +113,10 @@ Future<(PreviewTavern, String)> _open(WidgetTester tester, PreviewTavern tavern,
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     ProviderScope(
-      overrides: [tavernProvider.overrideWith((ref) => tavern)],
+      overrides: [
+        tavernProvider.overrideWith((ref) => tavern),
+        if (islandBuilder != null) tavernIslandBuilderProvider.overrideWithValue(islandBuilder),
+      ],
       child: MaterialApp(
         theme: withTestFonts(buildLightTheme()),
         locale: const Locale('zh', 'CN'),
@@ -199,6 +210,66 @@ void main() {
     await tester.pump(const Duration(milliseconds: 1));
     expect(shown.read().value, 'story');
     expect(tavern.calls, ['n0', 'n0']);
+  });
+
+  for (final inFlight in [false, true]) {
+    testWidgets('a floor returning at depth zero replaces an inferred depth (in flight: $inFlight)', (tester) async {
+      // With no explicit depth, the engine formats at the stored path's depth.
+      final tavern = _DepthDisplay(render: (_, depth) => (depth ?? 7) <= 6 ? 'near' : 'far');
+      final container = ProviderContainer.test(overrides: [tavernProvider.overrideWith((_) => tavern)]);
+      final path = tavernDisplayDepthsProvider('chat');
+      container.listen(path, (_, _) {});
+      final rows = [_floor(0)];
+      final positions = container.read(path.notifier)..update(rows);
+      final row = container.listen(tavernShownTextProvider(('chat', 'n0', 'story')), (_, _) {});
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(row.read().value, 'near');
+
+      positions.update([]);
+      final gate = inFlight ? (tavern.hold = Completer<void>()) : null;
+      container.invalidate(tavernDisplayRulesProvider);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(tavern.calls, ['n0', 'n0']);
+      if (!inFlight) expect(row.read().value, 'far');
+      positions.update(rows);
+      gate?.complete();
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(row.read().value, 'near');
+      expect(tavern.calls, ['n0', 'n0', 'n0']);
+    });
+  }
+
+  testWidgets('a depth refresh keeps the live island until its displayed HTML changes', (tester) async {
+    const first = '<div>First card</div>';
+    const second = '<div>Second card</div>';
+    var html = first;
+    final tavern = _DepthDisplay(render: (_, _) => html);
+    final (_, chat) = await _open(
+      tester,
+      tavern,
+      'bubble',
+      islandBuilder: (html) => StatefulBuilder(key: ValueKey(html), builder: (_, _) => const SizedBox(height: 40)),
+    );
+    final card = find.byKey(const ValueKey(first));
+    final original = tester.state(card);
+    final page = tester.element(find.byType(TavernChatPage));
+    final positions = ProviderScope.containerOf(page, listen: false).read(tavernDisplayDepthsProvider(chat).notifier);
+    final rows = (await tester.runAsync(() => tavern.path(chat)))!;
+    final gate = tavern.hold = Completer<void>();
+    positions.update([...rows, ...List.generate(7, _floor)]);
+    await tester.pump(const Duration(milliseconds: 1));
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(tavern.hold, isNull);
+    expect(tester.state(card), same(original));
+
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(tester.state(card), same(original));
+    html = second;
+    positions.update(rows);
+    await tester.pumpAndSettle();
+    expect(original.mounted, isFalse);
+    expect(find.byKey(const ValueKey(second)), findsOneWidget);
   });
 
   for (final layout in ['bubble', 'novel']) {
