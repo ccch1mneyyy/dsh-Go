@@ -180,7 +180,7 @@
     },
     {
       "path": "packages/dsh_client/test/support/old_memory_schema.dart",
-      "sha256": "64bb77740296aea02b54bc1069204499889b6aa49d38771eef37834e7dd20066"
+      "sha256": "b39ef9e20b873614812d7515b5c740cb80c368fbc0e9b7908cd41199809de576"
     },
     {
       "path": "packages/dsh_client/tool/companion_memory_replay_test.dart",
