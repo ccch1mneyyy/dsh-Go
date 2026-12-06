@@ -96,9 +96,6 @@ class _PhoneSkillsPageState extends ConsumerState<PhoneSkillsPage> {
                 title: l10n.phoneSkillImport,
                 subtitle: l10n.phoneSkillImportHint,
                 onTap: _importing ? null : () => unawaited(_importSkill()),
-                trailing: _importing
-                    ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                    : null,
               ),
             ],
           ),
