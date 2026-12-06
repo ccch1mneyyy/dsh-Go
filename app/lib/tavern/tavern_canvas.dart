@@ -18,7 +18,8 @@ import 'tavern_canvas_frames.dart';
 import 'tavern_canvas_helpers.dart';
 import 'tavern_canvas_host.dart';
 import 'tavern_card_scripts.dart' show tavernUsesMvu;
-import 'tavern_islands.dart' show tavernFence, tavernFenceIsHtml, tavernHtmlBlocks, tavernPageColors;
+import 'tavern_front_bounds.dart';
+import 'tavern_islands.dart' show tavernFence, tavernFenceIsHtml, tavernHtmlBlocks, tavernPageColors, tavernStreamFence;
 import 'tavern_page_perf.dart';
 
 /// One message on the canvas.
@@ -146,20 +147,11 @@ final _lang = RegExp(r'^[\w-]*');
 
 String _front(String html) => '<template data-dsh-front>${_escape(html)}</template>';
 
-// A bare page can sit between two pieces of narration. Do not take an
-// apparent end tag in a script, style or comment for the end of that page.
-final _barePageToken = RegExp(
-  r'<!--[\s\S]*?-->|<(script|style|textarea|pre)\b[^>]*>[\s\S]*?</\1\s*>|'
-  r'^[ \t]{0,3}<(!doctype\s+html|html|head|body)\b|</(html|body)\s*>',
-  caseSensitive: false,
-  multiLine: true,
-);
-
 /// A message's text as the canvas shows it: paragraphs with their line
 /// breaks, Markdown's emphasis, what is said in <q>, ```html blocks (and code
 /// blocks holding a whole page, [tavernFenceIsHtml]) kept inert for their
 /// own documents, ordinary block HTML as written, other code blocks escaped.
-String tavernStoryHtml(String text) {
+String tavernStoryHtml(String text, {bool streaming = false}) {
   final source = text.replaceAll('\r\n', '\n');
   final out = <String>[];
   void blocks(String segment) {
@@ -180,42 +172,44 @@ String tavernStoryHtml(String text) {
     }
   }
 
-  void prose(String segment) {
-    var at = 0;
-    int? start;
-    var close = '';
-    for (final token in _barePageToken.allMatches(segment)) {
-      if (start == null && token[2] != null) {
-        blocks(segment.substring(at, token.start));
-        start = token.start;
-        final tag = token[2]!.toLowerCase();
-        close = tag == 'body' || tag == 'head' ? 'body' : 'html';
-      } else if (start != null && token[3]?.toLowerCase() == close) {
-        out.add(_front(segment.substring(start, token.end).trim()));
-        at = token.end;
-        start = null;
-      }
+  int prose(int start, int limit) {
+    final segment = source.substring(start, limit);
+    var pos = 0;
+    while (pos < segment.length) {
+      final offset = tavernFrontStart(segment, pos, documentsOnly: !streaming);
+      if (offset == null) break;
+      blocks(segment.substring(pos, offset));
+      final card = start + offset;
+      final end = tavernFrontEnd(source, card) ?? source.length;
+      if (!streaming) out.add(_front(source.substring(card, end).trim()));
+      pos = end - start;
+      if (pos >= segment.length) return end;
     }
-    if (start == null) {
-      blocks(segment.substring(at));
-    } else {
-      out.add(_front(segment.substring(start).trim()));
-    }
+    blocks(segment.substring(pos));
+    return limit;
   }
 
   var at = 0;
-  for (final f in tavernFence.allMatches(source)) {
-    prose(source.substring(at, f.start));
+  final fence = streaming ? tavernStreamFence : tavernFence;
+  var fences = fence.allMatches(source).iterator;
+  while (fences.moveNext()) {
+    final f = fences.current;
+    at = prose(at, f.start);
+    if (at > f.start) {
+      // A fence-looking line was inside a raw page. Resume after that page.
+      fences = fence.allMatches(source, at).iterator;
+      continue;
+    }
     final lang = _lang.stringMatch(f[2]!.trim())!.toLowerCase();
     final body = f[3]!;
-    out.add(
-      tavernFenceIsHtml(f[2]!, body)
-          ? _front(body)
-          : '<pre><code${lang.isEmpty ? '' : ' class="language-$lang"'}>${_escape(body)}</code></pre>',
-    );
+    if (tavernFenceIsHtml(f[2]!, body)) {
+      if (!streaming) out.add(_front(body));
+    } else {
+      out.add('<pre><code${lang.isEmpty ? '' : ' class="language-$lang"'}>${_escape(body)}</code></pre>');
+    }
     at = f.end;
   }
-  prose(source.substring(at));
+  prose(at, source.length);
   return out.join('\n');
 }
 
@@ -404,7 +398,16 @@ $preload
           var gone=function(){s.remove();};
           if(old.hasAttribute('src')){s.async=false;s.onload=s.onerror=function(){gone();done();};old.parentNode.replaceChild(s,old);}
           else if((s.getAttribute('type')||'').trim().toLowerCase()==='module'){
-            s.text=withoutMvuImport(old.text)+'\\n//# sourceURL=dsh-mes-'+mark(m)+'.js';s.onload=s.onerror=function(){gone();done();};old.parentNode.replaceChild(s,old);
+            s.text=withoutMvuImport(old.text)+'\\n//# sourceURL=dsh-mes-'+mark(m)+'.js';s.async=false;
+            // Chromium fires load only for external scripts. A second ordered
+            // module releases the queue after this module (and its imports)
+            // has started evaluation or failed to load.
+            var end=document.createElement('script');end.type='module';end.async=false;
+            end.text="document.dispatchEvent(new Event('dsh-inline-module-end'))";
+            function finish(){document.removeEventListener('dsh-inline-module-end',finish);end.remove();gone();done();}
+            document.addEventListener('dsh-inline-module-end',finish);
+            end.onerror=finish;
+            old.parentNode.replaceChild(s,old);document.head.appendChild(end);
           }
           else{s.text=old.text+'\\n//# sourceURL=dsh-mes-'+mark(m)+'.js';old.parentNode.replaceChild(s,old);gone();done();}
         });});

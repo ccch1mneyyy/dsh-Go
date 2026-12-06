@@ -48,6 +48,8 @@ const tavernCanvasFramesJs = r'''
     var frame=w.frameElement;
     if(!frame||frame.ownerDocument!==document||!frame.hasAttribute('data-dsh-message'))return;
     var doc=w.document;
+    var message=owner(frame);
+    if(message)sight.frontMedia(message,doc);
     if(runScripts&&!frame.hasAttribute('sandbox'))frontApi(w,frame);
     var theme=doc.createElement('style');
     doc.head.insertBefore(theme,doc.head.firstChild);
@@ -67,7 +69,10 @@ const tavernCanvasFramesJs = r'''
         if(!frame.isConnected)return;
         var h=Math.ceil(Math.max(doc.body.scrollHeight,doc.body.getBoundingClientRect().bottom+w.scrollY));
         var px=Math.min(32767,Math.max(1,h))+'px';
-        if(frame.style.height!==px)frame.style.height=px;
+        if(frame.style.height===px)return;
+        var stay=nearBottom();
+        frame.style.height=px;
+        if(stay)toBottom();
       }
       function queue(){
         if(!pending){pending=true;w.requestAnimationFrame(fit);}
@@ -103,7 +108,7 @@ const tavernCanvasFramesJs = r'''
   // Keep viewport-height lengths anchored to the outer viewport as the
   // frame itself grows. Quoted strings, URLs and comments are literal CSS.
   function frontVh(css){
-    return css.replace(/\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|url\((?:\\.|[^)\\])*\)|(-?(?:\d*\.\d+|\d+))vh\b/gi,
+    return css.replace(/\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|url\((?:\\.|[^)\\])*\)|(?<![\w.-])(-?(?:\d*\.\d+|\d+))[dls]?vh(?![\w-])/gi,
       function(all,n){return n===undefined?all:'calc(var(--dsh-vh) * '+n+')';});
   }
   function frontDocument(html,enabled){

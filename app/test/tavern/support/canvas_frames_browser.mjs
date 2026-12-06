@@ -45,6 +45,10 @@ async function exercise(cards) {
       check(w.taps === 1, 'listener leaked ' + i);
     }
     check(!document.getElementById('mt-content'), 'parent contains card ids');
+    for (const f of frames.slice(-2)) {
+      const height = parseFloat(f.style.height);
+      check(height >= innerHeight && height < innerHeight + 160, 'viewport unit feedback ' + height);
+    }
     const retained = frames.slice(1);
     dsh.render([{ ...list[0], name: '编辑' }, ...list.slice(1)]);
     await until(() => mounts.length === 6);
@@ -52,6 +56,13 @@ async function exercise(cards) {
     await wait();
     check(mounts.length === 6, 'unaffected frame restarted');
     check(retained.every((f) => f.isConnected && f.contentWindow.taps === 1), 'unaffected frame lost state');
+    window.scriptOrder = [];
+    dsh.render([
+      { mesid: 0, node: rows[0].ref.nodeId, html: '<script type="module">import "data:text/javascript,window.scriptOrder.push(0)";scriptOrder.push(1)</scr' + 'ipt>' },
+      { mesid: 1, node: rows[1].ref.nodeId, html: '<script type="module">throw Error("fixture")</scr' + 'ipt><script>scriptOrder.push(2)</scr' + 'ipt>' },
+    ]);
+    await until(() => scriptOrder.length === 3);
+    check(scriptOrder.join() === '0,1,2', 'message script order ' + scriptOrder);
     document.documentElement.setAttribute('data-dsh-result', 'pass');
   } catch (error) {
     document.documentElement.setAttribute('data-dsh-result', 'failed: ' + error.message);
@@ -75,7 +86,8 @@ const code = `
   }
   $(init);`;
 export function browserFixture(page) {
-  const cards = [10, 23].map((count, i) => '<!DOCTYPE html><html><body><div id="mt-content">spinner</div>' +
+  const cards = [10, 23].map((count, i) => '<!DOCTYPE html><html><head><style>body{min-height:100' +
+    (i ? 'dvh' : 'svh') + ';padding:12px}</style></head><body><div id="mt-content">spinner</div>' +
     Array.from({ length: count }, (_, n) => '<i id="id-' + n + '"></i>').join('') +
     '<script' + (i ? ' type="module"' : '') + '>' + code + '</script></body></html>');
   const data = JSON.stringify(cards).replaceAll('<', '\\u003c');

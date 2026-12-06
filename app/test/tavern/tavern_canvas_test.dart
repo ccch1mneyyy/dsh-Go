@@ -203,6 +203,25 @@ void main() {
     );
   });
 
+  test('bare card boundaries keep quoted end tags inside and render following prose', () {
+    const body = '''<body><div title="x > </html>" data-end='</body>'>panel</div></body>''';
+    for (final end in ['', '</html>', '<!--tail--><script>log(1)</script></html>']) {
+      final card = '<!DOCTYPE html><html>$body$end';
+      final source = 'before\n\n$card\n\n**after**';
+      final stored = html.parseFragment(tavernStoryHtml(source));
+      expect(stored.querySelector('template')?.text, card);
+      expect(stored.querySelector('strong')?.text, 'after');
+      expect(tavernStoryHtml(source, streaming: true), '<p>before</p>\n<p><strong>after</strong></p>');
+    }
+    for (final prefix in ['<span title="<div>">label</span>', '<!-- marker <div> -->']) {
+      final draft = html.parseFragment(tavernStoryHtml('$prefix\n\n**tail**', streaming: true));
+      expect(draft.querySelector('strong')?.text, 'tail');
+    }
+    const embeddedFence = '<html><body><script>/*\n```html\nexample\n```\n*/</script></body></html>';
+    expect(html.parseFragment(tavernStoryHtml(embeddedFence)).querySelector('template')?.text, embeddedFence);
+    expect(tavernStoryHtml('before\n\n```html\n<body>', streaming: true), '<p>before</p>');
+  });
+
   test('the page has ST structure and colour variables, our script by nonce, and the chosen guards', () {
     String page({
       bool noScripts = false,

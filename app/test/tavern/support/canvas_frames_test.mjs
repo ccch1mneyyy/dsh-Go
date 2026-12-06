@@ -40,12 +40,12 @@ function canvas() {
   return { host, messages };
 }
 
-function front(host, id) {
+function front(host, id, view = {}) {
   const app = { textContent: '' }, spinner = { hidden: false };
   const doc = Object.assign(new EventTarget(), {
     readyState: 'loading',
     head: { insertBefore() {} }, body: { scrollHeight: 64, getBoundingClientRect: () => ({ bottom: 64 }) },
-    createElement: () => ({}), getElementById: (key) => key === 'app' ? app : spinner,
+    createElement: () => ({}), querySelectorAll: () => [], getElementById: (key) => key === 'app' ? app : spinner,
   });
   const message = {
     isConnected: true, dataset: { node: 'node-' + id },
@@ -57,7 +57,7 @@ function front(host, id) {
   };
   const events = new EventTarget();
   const child = { document: doc, frameElement: frame, parent: host, scrollY: 0, setTimeout,
-    addEventListener: events.addEventListener.bind(events) };
+    addEventListener: events.addEventListener.bind(events), ...view };
   child.window = child;
   vm.createContext(child);
   host.dsh.openFront(child);
@@ -113,6 +113,30 @@ test('five independent front ends read and update their own floor after ready, a
   for (const [id, row] of rows.entries()) {
     assert.equal(row.app.textContent, expected(id, (id === 1 ? '楼' : '更新') + id));
   }
+});
+
+test('growing front ends keep a bottom reader attached and leave a reader of earlier rows alone', async () => {
+  const { host } = canvas();
+  await host.waitGlobalInitialized('Mvu');
+  host.innerHeight = 600;
+  host.scrollY = 400;
+  host.scrollTo = (_, y) => { host.scrollY = Math.max(0, y - host.innerHeight); };
+  let resize;
+  const { doc, frame } = front(host, 4, {
+    ResizeObserver: class { constructor(callback) { resize = callback; } observe() {} },
+    requestAnimationFrame: (fn) => fn(),
+  });
+  Object.defineProperty(host.document.body, 'scrollHeight', {
+    get: () => 936 + (parseFloat(frame.style.height) || 64),
+  });
+  doc.dispatchEvent(new Event('DOMContentLoaded'));
+  doc.body.scrollHeight = 640;
+  resize();
+  assert.equal(host.scrollY, 976);
+  host.scrollY = 100;
+  doc.body.scrollHeight = 840;
+  resize();
+  assert.equal(host.scrollY, 100);
 });
 
 test('jQuery selectors and ready handlers stay in each real frame', { skip: !process.env.CHROME_BIN }, async () => {
