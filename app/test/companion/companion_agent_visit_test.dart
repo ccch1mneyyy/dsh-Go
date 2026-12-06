@@ -10484,6 +10484,81 @@ void main() {
     }
   }, _Loopback()));
 
+  for (final held in [true, false]) {
+    test('a later Full send can replay the room after a locked history lookup: $held',
+        () => HttpOverrides.runWithHttpOverrides(() async {
+      const session = 'first-screen-session';
+      final directory = Directory.systemTemp.createTempSync('locked-screen-history-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final path = '${directory.path}/memory.sqlite';
+      late final Database writer;
+      var locked = false;
+      var taken = false;
+      var readWhileLocked = false;
+      final fixture = await _FirstScreenVisit.open(
+        memoryPath: path,
+        snapshotLimit: 2,
+        commitScreenLines: true,
+        beforeHistory: () async {
+          if (!held || taken) return;
+          writer.execute('BEGIN EXCLUSIVE');
+          locked = true;
+          taken = true;
+        },
+      );
+      final db = fixture.visit.database;
+      expect(db.select('PRAGMA journal_mode=DELETE').single.values.single, 'delete');
+      db.execute('PRAGMA busy_timeout=0');
+      writer = sqlite3.open(path);
+      addTearDown(writer.close);
+      void unlock() {
+        if (!locked) return;
+        writer.execute('COMMIT');
+        locked = false;
+      }
+      db.trace = SqliteTraceCallback((event) {
+        if (locked && event is SqliteTraceStatement &&
+            event.sql?.trim() == 'SELECT control_revision FROM memory_archive') {
+          readWhileLocked = true;
+          scheduleMicrotask(unlock);
+        }
+        return 0;
+      }, row: false, profile: false);
+      fixture.bindings.binding = const CompanionBinding(session);
+      final original = fixture.screen(1, _now - 1000, host: session);
+      for (var i = 0; i < 4; i++) {
+        fixture.peer.journal(session, 'session/title', {'title': 'Earlier event $i'});
+      }
+      try {
+        try {
+          await fixture.visit.attachment.submit('看看刚才那句话。');
+        } on SqliteException catch (error) {
+          expect(held && error.resultCode == SqlError.SQLITE_BUSY, isTrue);
+        }
+        expect(fixture.historyReads, isNotEmpty);
+        expect(readWhileLocked, held);
+        if (held) {
+          expect(fixture.writes, isEmpty);
+          expect(fixture.peer.prompts, isEmpty);
+        }
+        expect(locked, isFalse);
+        await fixture.visit.attachment.submit('接着上次继续。');
+        expect(fixture.writes, [{
+          'sessionId': session, 'id': original['id'], 'text': original['text'],
+          'saidAtUtc': original['said_at_utc'], 'source': {'provider': 'unknown', 'model': 'unknown'},
+        }]);
+        expect(fixture.peer.prompts.last.text, '接着上次继续。');
+        expect(fixture.peer.prompts.last.session, session);
+        await fixture.visit.attachment.submit('后来呢？');
+        expect(fixture.writes, hasLength(1));
+        expect(fixture.peer.prompts.last.text, '后来呢？');
+      } finally {
+        db.trace = null;
+        unlock();
+      }
+    }, _Loopback()));
+  }
+
   test(
     'cancelling an older screen receipt lookup never starts the replay or waiting prompt',
     () => HttpOverrides.runWithHttpOverrides(() async {

@@ -140,7 +140,8 @@ extension on _CompanionAgentVisit {
         }
       }
     });
-    screenLineTail = delivery;
+    // This caller observes its error. The next batch can retry after a transient read failure.
+    screenLineTail = delivery.catchError((Object _) {});
     // Wait for this captured batch before its user prompt. A new connection
     // may already have its own tail by the time this delivery completes.
     await delivery;
