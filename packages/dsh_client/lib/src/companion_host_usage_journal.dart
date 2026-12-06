@@ -165,7 +165,10 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
       action(journal);
       return true;
     } on SqliteException catch (error) {
-      if (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED) return false;
+      if (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED ||
+          (create && error.resultCode == SqlError.SQLITE_FULL)) {
+        return false;
+      }
       if (error.resultCode == SqlError.SQLITE_CORRUPT || error.resultCode == SqlError.SQLITE_NOTADB) {
         journal?.close();
         journal = null;
@@ -173,7 +176,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
       } else {
         log('Host usage journal failed with SQLite code ${error.extendedResultCode}', name: 'companion.usage');
       }
-      // A failed write without a lock is finished. Do not leave the owner retrying that receipt forever.
+      // Permanent write failures still belong to the caller.
       if (create) rethrow;
       return false;
     } finally {

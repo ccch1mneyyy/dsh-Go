@@ -2434,6 +2434,45 @@ void main() {
       expect(store.requests(), hasLength(2));
     }, skip: Platform.isWindows ? 'Uses POSIX filesystem permissions' : false);
 
+    test('a full fallback journal retains the observed Host snapshot for retry', () {
+      final seed = delivery(request: 'empty'), incoming = delivery();
+      expect(store.deferHostChatUsage(archiveId: store.archiveId, deliveryId: seed['id']! as String,
+          snapshot: hostSnapshot(seed, [], gaps: const ['no-call-observed']), delivery: seed), isTrue);
+      store.retryDeferredHostChatUsage();
+      final observed = now, receipt = hostReceipt(id: 'waiting');
+      final snapshot = hostSnapshot(incoming, [receipt]);
+      final side = sqlite3.open('${store.databasePath}.host-usage.sqlite');
+      addTearDown(side.close);
+      // The next automatic rowid exceeds SQLite's signed range. The fallback
+      // opens a separate connection and receives a real SQLITE_FULL on INSERT.
+      side.execute('''
+        CREATE TABLE saturated(id INTEGER PRIMARY KEY AUTOINCREMENT);
+        INSERT INTO saturated VALUES(9223372036854775807);
+        CREATE TRIGGER no_space BEFORE INSERT ON observed_host_usage BEGIN
+          INSERT INTO saturated VALUES(NULL);
+        END;
+      ''');
+      expect(() => side.execute('INSERT INTO saturated VALUES(NULL)'),
+          throwsA(isA<SqliteException>().having((e) => e.resultCode, 'SQLite code', SqlError.SQLITE_FULL)));
+      final writer = sqlite3.open(store.databasePath);
+      try {
+        writer.execute('BEGIN IMMEDIATE');
+        expect(store.retainObservedHostChatUsage(incoming, snapshot, observed), isNull);
+        expect(store.requests(), isEmpty);
+        side.execute('DROP TRIGGER no_space');
+        expect(store.retainObservedHostChatUsage(incoming, snapshot, observed), isFalse);
+        expect(side.select('SELECT observed_at_ms FROM observed_host_usage').single['observed_at_ms'], observed);
+      } finally {
+        writer.close();
+      }
+      now += 60000;
+      reopen();
+      store.retryDeferredHostChatUsage();
+      final saved = store.requests().single;
+      expect([saved['receipt_id'], saved['observed_at_ms'], saved['raw_usage']], ['waiting', observed, receipt['usage']]);
+      expect(store.retryDeferredHostChatUsage(), isFalse);
+    });
+
     for (final link in [false, true]) {
       test('a directory at the journal path does not block a later observation (link: $link)', () {
         final a = delivery();
