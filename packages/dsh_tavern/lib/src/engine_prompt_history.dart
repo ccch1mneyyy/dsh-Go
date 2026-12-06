@@ -63,11 +63,12 @@ _PromptHistoryWindow? _plainPromptHistory(
   var spent = 0;
   var bodyNodes = 0;
   var cursor = leaf;
+  var pageSize = 1;
   while (cursor != null && spent <= budget) {
     // The newest body may already exhaust the budget. Its source also
     // supplies the macro chat identity, so read that one row only once.
     final atLeaf = cursor == leaf;
-    final page = engine._store.promptHistoryTo(turn.chat.id, cursor, limit: atLeaf ? 1 : 32, includeSource: atLeaf);
+    final page = engine._store.promptHistoryTo(turn.chat.id, cursor, limit: pageSize, includeSource: atLeaf);
     bodyNodes += page.length;
     for (final node in page.reversed) {
       reversed.add(node);
@@ -86,6 +87,8 @@ _PromptHistoryWindow? _plainPromptHistory(
       if (spent > budget) break;
     }
     cursor = page.first.message.parentId;
+    // Splitting the original first page must not pull in its 33rd body.
+    pageSize = atLeaf ? 31 : 32;
   }
   final nodes = reversed.reversed.toList();
   final first = path.isEmpty
