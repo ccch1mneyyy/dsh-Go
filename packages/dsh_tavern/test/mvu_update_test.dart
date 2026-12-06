@@ -358,7 +358,9 @@ _.add(a.b, 2); //json_patch
     expect(_state(removed), {
       'a': [10, 20],
     });
+  });
 
+  test('literal collections and required fields use their own schema', () async {
     final protected = await updateMvu("_.remove('a.0'); //json_patch\n_.insert('a.b', 'new', 1); //json_patch", {
       'stat_data': {
         'a.0': 99,
@@ -404,6 +406,26 @@ _.add(a.b, 2); //json_patch
         'a': {'b': 21},
       });
     }
+  });
+
+  test('changing only the command type also identifies a new listener command', () async {
+    final result = await updateMvu(
+      '_.add(a.b, 1); //json_patch',
+      {
+        'stat_data': {
+          'a.b': 3,
+          'a': {'b': 20},
+        },
+      },
+      onPhase: (phase) async {
+        if (phase.kind == MvuPhaseKind.parsed) phase.commands.single.type = 'set';
+      },
+    );
+    expect(result.issues, isEmpty);
+    expect(_state(result), {
+      'a.b': 3,
+      'a': {'b': 1},
+    });
   });
 
   test('feedback labels without a legacy call and its reason retain patch paths', () async {
