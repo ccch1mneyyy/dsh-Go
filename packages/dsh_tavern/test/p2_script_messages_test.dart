@@ -100,6 +100,46 @@ void main() {
     h.expectNoGeneration();
   });
 
+  test('a full script snapshot matches individual swipe reads across projection batches', () async {
+    final h = await ScriptFixture.open();
+    final character = await h.card('Swipe order');
+    final document = StChatDocument(
+      fileName: 'families.jsonl',
+      header: {'user_name': 'User', 'character_name': 'Swipe order', 'chat_metadata': {}},
+      messages: [
+        for (var i = 0; i < 65; i++)
+          {
+            'name': 'User',
+            'is_user': true,
+            'mes': 'right $i',
+            'swipes': ['left $i', 'right $i'],
+            'swipe_id': 1,
+            'variables': [
+              {'side': 'left'},
+              {'side': 'right'},
+            ],
+          },
+      ],
+    );
+    final chat = (await h.engine.importChats(character, [
+      TavernChatFile(fileName: document.fileName, bytes: document.encode()),
+    ])).chatIds.single;
+    final context = await h.context(chat, characterId: character);
+    final snapshot = await h.bridge.snapshot(context.id);
+    final individual = await h.bridge.getChatMessages(context.id, const TavernMessageRange(), includeSwipes: true);
+    expect(snapshot.messages, hasLength(65));
+    for (final (i, message) in snapshot.messages.indexed) {
+      final expected = individual.messages[i];
+      expect(message.ref, expected.ref);
+      expect(message.swipes.map((s) => s.ref), expected.swipes.map((s) => s.ref));
+      expect(message.swipes.map((s) => s.text), ['left $i', 'right $i']);
+      expect(message.swipes.map((s) => s.rawData), [
+        {'side': 'left'},
+        {'side': 'right'},
+      ]);
+    }
+  });
+
   test('message-only cache updates retain detached snapshots and send only changed rows', () async {
     final h = await ScriptFixture.open();
     final character = await h.card('Cached rows', description: 'Unchanged authority');
@@ -169,6 +209,27 @@ void main() {
     expect(stateOnly.messages.first.swipes.single.data, {'n': 7});
     expect(before.messages.first.data, {'n': 0});
     h.expectNoGeneration();
+  });
+
+  test('cache removal follows the old path and shifted upserts follow the new path', () async {
+    final h = await ScriptFixture.open();
+    final character = await h.card('Cache order');
+    final chat = await h.emptyChat(character);
+    final host = ScriptHost();
+    h.bridge.attachHost(host);
+    final context = await h.context(chat, characterId: character);
+    const options = TavernScriptWriteOptions(refresh: TavernScriptRefresh.none);
+    await h.bridge.createChatMessages(context.id, [
+      for (final body in ['a', 'b', 'c', 'd', 'e', 'f'])
+        TavernScriptMessageDraft(role: TavernScriptRole.user, message: body),
+    ], options: options);
+    final refs = (await h.bridge.snapshot(context.id)).messages.map((m) => m.ref).toList();
+    host.deliveries.clear();
+    await h.bridge.deleteChatMessages(context.id, [3, 1], options: options);
+    final delta = host.deliveries.singleWhere((d) => d.kind == TavernScriptDispatchKind.cache).delta!;
+    expect(delta.removedRefs, [refs[1], refs[3]]);
+    expect(delta.upsertMessages.map((m) => m.ref), [refs[2], refs[4], refs[5]]);
+    expect(delta.indexChanges, {1: refs[2], 2: refs[4], 3: refs[5], 4: null, 5: null});
   });
 
   test('script read projections preserve imported shapes and full write evidence', () async {
