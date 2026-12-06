@@ -469,6 +469,32 @@ class CompanionMemoryOwner extends ChangeNotifier {
     }
   }
 
+  final _pendingFinalPresence = <String, void Function()>{};
+  bool get hasPendingFinalPresence => _pendingFinalPresence.isNotEmpty;
+
+  /// The room measured this final interval before leaving or changing role.
+  void saveFinalPresence(String segmentId, void Function() save) {
+    try {
+      save();
+    } on SqliteException catch (error) {
+      if (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED) {
+        _pendingFinalPresence[segmentId] = save;
+        return;
+      }
+    } on Object {
+      // Optional presence cannot be reapplied to a different or missing character.
+    }
+    _pendingFinalPresence.remove(segmentId);
+  }
+
+  void retryFinalPresence() {
+    while (_pendingFinalPresence.isNotEmpty) {
+      final checkpoint = _pendingFinalPresence.entries.first;
+      saveFinalPresence(checkpoint.key, checkpoint.value);
+      if (_pendingFinalPresence.containsKey(checkpoint.key)) return;
+    }
+  }
+
   /// A missing old file stays missing. Corrupt or changed sources throw and
   /// remain intact; callers can show that migration needs attention.
   Future<bool> migrateLocal() => _localMigration ??= _migrateLocal().whenComplete(() => _localMigration = null);
@@ -770,8 +796,10 @@ class CompanionMemoryOwner extends ChangeNotifier {
     ];
     void closeStore() {
       try {
+        retryFinalPresence();
         retryScreenReceipts();
       } finally {
+        _pendingFinalPresence.clear();
         _drainedScreenReceipts.clear();
         store.close();
       }

@@ -7348,6 +7348,87 @@ void main() {
     }
   });
 
+  for (final (reopen, anotherSegment) in [(false, false), (true, false), (true, true)]) {
+    test('a final measured presence checkpoint survives a write lock at midnight (reopen: $reopen, another segment: $anotherSegment)', () async {
+      final directory = Directory.systemTemp.createTempSync('companion-final-presence-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final path = '${directory.path}/memory.sqlite';
+      final start = DateTime.utc(2026, 11, 17, 23, 58, 10).millisecondsSinceEpoch;
+      var elapsed = 0;
+      Future<_Visit> open() => _Visit.open([], memoryPath: path, clock: () =>
+          CompanionInitiativeClock(wallMs: start + elapsed, monoMs: elapsed, offsetMinutes: 0));
+      var visit = await open();
+      visit.database.execute('PRAGMA busy_timeout=0');
+      visit.attachment.updateCharacter(const CompanionCharacter(name: '米粒'), const CompanionMoves(), sourceKey: 'local:presence');
+      const foreground = CompanionInitiativeView(
+        visible: true, resumed: true, blocked: false, enabled: false, accessible: false, contextKey: 'presence',
+      );
+      const background = CompanionInitiativeView(
+        visible: false, resumed: false, blocked: false, enabled: false, accessible: false, contextKey: 'presence',
+      );
+      final character = visit.attachment.characterId!;
+      Map<String, int> days() => {
+        for (final row in visit.database.select(
+          'SELECT local_day, companionship_ms FROM memory_affinity_days WHERE character_id=?', [character],
+        )) row['local_day']! as String: row['companionship_ms']! as int,
+      };
+      visit.attachment.observe(foreground);
+      elapsed = 65000;
+      visit.attachment.observe(foreground);
+      expect(days(), {'2026-11-17': 65000});
+
+      final writer = sqlite3.open(path);
+      writer.execute('BEGIN IMMEDIATE');
+      try {
+        elapsed = 120000;
+        visit.attachment.observe(background);
+        expect(days(), {'2026-11-17': 65000});
+        if (anotherSegment) {
+          elapsed = 130000;
+          visit.attachment.observe(foreground);
+          elapsed = 160000;
+          visit.attachment.observe(background);
+        }
+        if (reopen) {
+          await visit.close();
+          await pumpEventQueue();
+        }
+      } finally {
+        writer.execute('ROLLBACK');
+        writer.close();
+      }
+
+      elapsed += const Duration(minutes: 5).inMilliseconds;
+      if (reopen) {
+        visit = await open();
+        visit.attachment.updateCharacter(const CompanionCharacter(name: '米粒'), const CompanionMoves(), sourceKey: 'local:presence');
+        expect(visit.attachment.characterId, character);
+      }
+      visit.attachment.observe(background);
+      visit.attachment.observe(foreground);
+      visit.attachment.observe(background);
+      expect(days(), {'2026-11-17': 110000, '2026-11-18': anotherSegment ? 40000 : 10000});
+      final settled = visit.memory.store.companionAffinity(characterId: character)!;
+      expect(settled['settled_through_day'], '2026-11-17');
+
+      final control = CompanionMemoryStore(sqlite3.openInMemory(), nowMilliseconds: () => start);
+      addTearDown(control.close);
+      final controlRole = control.ensureCompanionCharacter(sourceKey: 'local:presence')['id']! as String;
+      control.recordCompanionPresence(
+        characterId: controlRole, segmentId: 'uninterrupted', startedAtMs: start, elapsedMs: 120000, offsetMinutes: 0,
+      );
+      if (anotherSegment) {
+        control.recordCompanionPresence(
+          characterId: controlRole, segmentId: 'next', startedAtMs: start + 130000, elapsedMs: 30000, offsetMinutes: 0,
+        );
+      }
+      control.settleCompanionAffinity(nowMs: start + elapsed, offsetMinutes: 0);
+      final expected = control.companionAffinity(characterId: controlRole)!;
+      expect([settled['score_milli'], settled['peak_milli']], [expected['score_milli'], expected['peak_milli']]);
+      expect(visit.requests, isEmpty);
+    });
+  }
+
   test('resident lease preserves the original turn across window detach and reattachment', () async {
     final entered = Completer<void>();
     final release = Completer<void>();

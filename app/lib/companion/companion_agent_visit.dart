@@ -1430,6 +1430,7 @@ class _CompanionAgentVisit {
 
   void observe(CompanionInitiativeView view) {
     if (!active) return;
+    memory?.retryFinalPresence();
     observePresence(view);
     settleAffinity();
     final target = initiativeUi;
@@ -1466,7 +1467,7 @@ class _CompanionAgentVisit {
     if (!active || owner == null) return;
     final now = clock();
     final day = (now.wallMs + now.offsetMinutes * 60000) ~/ 86400000;
-    if (affinitySettledDay == day) return;
+    if (affinitySettledDay == day || owner.hasPendingFinalPresence) return;
     final segment = presence;
     if (segment != null &&
         flushPresence(segment, now, force: true) &&
@@ -1525,7 +1526,7 @@ class _CompanionAgentVisit {
     presence ??= _CompanionPresence(owner, role, companionMemoryId(), now);
   }
 
-  bool flushPresence(_CompanionPresence segment, CompanionInitiativeClock now, {bool force = false}) {
+  bool flushPresence(_CompanionPresence segment, CompanionInitiativeClock now, {bool force = false, bool ending = false}) {
     final elapsed = now.monoMs - segment.monoMs;
     // A clock discontinuity supplies no evidence for the unobserved interval.
     // The existing sampler/controller uses the same one-second wall tolerance.
@@ -1534,20 +1535,25 @@ class _CompanionAgentVisit {
         ((now.wallMs - segment.startedAtMs) - elapsed).abs() > 1000) {
       return false;
     }
-    if (!force && elapsed - segment.persistedMs < 60000) return true;
+    if (!force && !ending && elapsed - segment.persistedMs < 60000) return true;
     if (elapsed == segment.persistedMs) return true;
     try {
-      segment.memory.store.recordCompanionPresence(
+      void save() => segment.memory.store.recordCompanionPresence(
         characterId: segment.characterId,
         segmentId: segment.id,
         startedAtMs: segment.startedAtMs,
         elapsedMs: elapsed,
         offsetMinutes: segment.offsetMinutes,
+        finalCheckpoint: ending,
       );
-      segment.persistedMs = elapsed;
+      if (ending) {
+        segment.memory.saveFinalPresence(segment.id, save);
+      } else {
+        save();
+        segment.persistedMs = elapsed;
+      }
     } on Object {
-      // The next checkpoint can submit the same cumulative segment again.
-      // A failed final write is not reconstructed from a later wall clock.
+      // A continuing segment can retry its cumulative checkpoint on the next observation.
     }
     return true;
   }
@@ -1555,7 +1561,7 @@ class _CompanionAgentVisit {
   void finishPresence([CompanionInitiativeClock? now]) {
     final previous = presence;
     presence = null;
-    if (previous != null) flushPresence(previous, now ?? clock(), force: true);
+    if (previous != null) flushPresence(previous, now ?? clock(), ending: true);
   }
 
   static bool presentable(CompanionInitiativeView view) =>

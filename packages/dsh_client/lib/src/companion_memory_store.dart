@@ -486,6 +486,7 @@ class CompanionMemoryStore {
         _db.execute('''CREATE INDEX IF NOT EXISTS memory_request_budget_clock
           ON memory_requests($_latestRequestClock) WHERE $_sharedBudgetRows''');
       });
+      _presenceArchiveId = archive['id']! as String;
       if (!screenMemoryEnabled) _retireDisabledScreenMemory();
       retryDeferredScreenUsage();
     } catch (_) {
@@ -506,6 +507,7 @@ class CompanionMemoryStore {
   final String? Function(String archive, String? character, String session, String id)? _legacyScreenHost;
   final int Function() _now;
   final String Function() _createId;
+  late final String _presenceArchiveId;
   bool _screenMemoryEnabled;
   late CompanionMemoryBudget _requestBudget;
 
