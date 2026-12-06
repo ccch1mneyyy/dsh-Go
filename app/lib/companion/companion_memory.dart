@@ -436,8 +436,14 @@ class CompanionMemoryOwner extends ChangeNotifier {
         try {
           write();
         } on SqliteException catch (error) {
-          if (_chatWriteBusy(error)) _chatWrites.insert(0, write);
-          rethrow;
+          if (_chatWriteBusy(error)) {
+            _chatWrites.insert(0, write);
+            rethrow;
+          }
+          // SQLite exception messages can include the user's words in bound parameters.
+          debugPrint('Companion could not finish a queued chat write (SqliteException ${error.extendedResultCode}).');
+        } on DshRemoteException {
+          debugPrint('Companion could not finish a queued chat write (DshRemoteException).');
         }
       }
     } finally {
