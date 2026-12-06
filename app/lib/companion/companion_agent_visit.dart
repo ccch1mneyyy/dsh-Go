@@ -1556,6 +1556,7 @@ class _CompanionAgentVisit {
     }
     try {
       final settled = owner.store.settleCompanionAffinity(nowMs: now.wallMs, offsetMinutes: now.offsetMinutes);
+      _affinityDisplay = null;
       affinitySettledDay = day;
       if (settled.isNotEmpty) owner.changed();
     } on Object {

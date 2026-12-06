@@ -8236,6 +8236,39 @@ void main() {
     }
   });
 
+  test('an affinity retry with no new day refreshes the displayed settlement after a failed seal', () async {
+    final directory = Directory.systemTemp.createTempSync('room-seal-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final path = '${directory.path}/memory.sqlite';
+    final start = DateTime.utc(2026, 11, 20, 12).millisecondsSinceEpoch;
+    var at = start;
+    final visit = await _Visit.open([], memoryPath: path, clock: () =>
+      CompanionInitiativeClock(wallMs: at, monoMs: 0, offsetMinutes: 0));
+    visit.attachment.updateCharacter(const CompanionCharacter(name: '米粒'), const CompanionMoves(), sourceKey: 'local:seal');
+    final role = visit.attachment.characterId!;
+    final store = visit.memory.store;
+    void record(String id, int stamp) => store.recordCompanionPresence(
+      characterId: role, segmentId: id, startedAtMs: stamp, elapsedMs: 65000, offsetMinutes: 0);
+    record('first', start - Duration.millisecondsPerDay);
+    store.settleCompanionAffinity(nowMs: start, offsetMinutes: 0);
+    record('second', start);
+    visit.memory.changed();
+    expect(visit.attachment.affinity?.settledDay, '2026-11-19');
+    final journal = sqlite3.open('$path.presence.sqlite');
+    addTearDown(journal.close);
+    journal.execute('''CREATE TRIGGER fail_seal BEFORE DELETE ON settling
+      BEGIN SELECT RAISE(ABORT, 'seal unavailable'); END''');
+    const hidden = CompanionInitiativeView(visible: false, resumed: false, blocked: false,
+      enabled: false, accessible: false, contextKey: 'seal');
+    at += Duration.millisecondsPerDay;
+    visit.attachment.observe(hidden);
+    expect(store.companionAffinity(characterId: role)?['settled_through_day'], '2026-11-20');
+    expect(visit.attachment.affinity?.settledDay, '2026-11-19');
+    journal.execute('DROP TRIGGER fail_seal');
+    visit.attachment.observe(hidden);
+    expect(visit.attachment.affinity?.settledDay, '2026-11-20');
+  });
+
   for (final (reopen, anotherSegment) in [(false, false), (true, false), (true, true)]) {
     test('a final measured presence checkpoint survives a write lock at midnight (reopen: $reopen, another segment: $anotherSegment)', () async {
       final directory = Directory.systemTemp.createTempSync('companion-final-presence-');
