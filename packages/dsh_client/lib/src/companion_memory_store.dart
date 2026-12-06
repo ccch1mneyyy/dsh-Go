@@ -491,6 +491,7 @@ class CompanionMemoryStore {
       _presenceArchiveId = archive['id']! as String;
       if (!screenMemoryEnabled) _retireDisabledScreenMemory();
       retryDeferredScreenUsage();
+      _retryMaintenanceUsage();
     } catch (_) {
       _db.close();
       rethrow;

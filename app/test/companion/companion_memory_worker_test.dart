@@ -1823,6 +1823,80 @@ void main() {
     });
   }
 
+  for (final (kind, erase) in [('extract', false), ('organize', false), ('extract', true), ('organize', true)]) {
+    for (final locked in [false, true]) {
+      test('a retired $kind keeps its late usage across archive close (locked: $locked, deleted: $erase)', () async {
+        final directory = Directory.systemTemp.createTempSync('companion-late-usage-');
+        addTearDown(() => directory.deleteSync(recursive: true));
+        final path = '${directory.path}/memory.sqlite';
+        final phone = _Phone(sqlite3.open(path));
+        phone.db.execute('PRAGMA busy_timeout=0');
+        phone.say('ticket', '蓝色信封装着车票。');
+        if (kind == 'organize') phone.now += Duration.millisecondsPerDay;
+        final started = Completer<void>();
+        final answer = Completer<http.Response>();
+        var posts = 0;
+        final route = CompanionLightMemoryTransport(apiKey: () => 'test', client: () => MockClient((request) {
+          posts++;
+          expect(_input(request)['kind'], kind);
+          started.complete();
+          return answer.future;
+        }));
+        final room = Object();
+        phone.memory.enter(room, transport: () => route, estimateTokens: estimateCompanionMemoryTokens);
+        final running = kind == 'extract'
+            ? phone.memory.extract(room, forceTail: true, offsetMinutes: 480)
+            : phone.memory.consolidate(room, offsetMinutes: 480);
+        await started.future.timeout(const Duration(seconds: 5));
+        final original = phone.store.requests().single;
+        expect(original['sent_at_ms'], isNotNull);
+        if (erase) {
+          phone.store.deleteMessage(id: 'ticket', expectedSourceRev: 1);
+        } else {
+          phone.store.editMessage(id: 'ticket', expectedSourceRev: 1, text: '车票在绿色信封里。');
+        }
+        final writer = sqlite3.open(path);
+        CompanionMemoryWork? work;
+        try {
+          if (locked) writer.execute('BEGIN IMMEDIATE');
+          answer.complete(_tool('remember', jsonEncode({'text': '蓝色信封装着车票。', 'source': 'ticket'})));
+          try {
+            work = await running;
+          } on SqliteException catch (error) {
+            if (error.resultCode != SqlError.SQLITE_BUSY) rethrow;
+          }
+          phone.dispose();
+          await pumpEventQueue();
+          expect(() => phone.db.select('SELECT 1'), throwsStateError);
+        } finally {
+          if (locked) writer.execute('ROLLBACK');
+          writer.close();
+        }
+
+        final cold = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => phone.now);
+        try {
+          final row = cold.requests().single;
+          expect([row['id'], row['category'], row['sent_at_ms']], [original['id'], kind, original['sent_at_ms']]);
+          expect([row['state'], row['terminal'], row['input_uncached'], row['output_tokens']], ['finished', 'complete', 20, 12]);
+          expect((row['raw_usage']! as Map)['final_usage'], _usage);
+          expect(work, CompanionMemoryWork.stale);
+          expect(posts, 1);
+          expect(cold.cards(), isEmpty);
+          final pending = cold.nextBatch(forceTail: true, estimateTokens: (text) => text.length);
+          if (erase) {
+            expect(cold.messages(), isEmpty);
+            expect(pending, isNull);
+          } else {
+            expect(cold.messages().single, allOf(containsPair('source_rev', 2), containsPair('text', '车票在绿色信封里。')));
+            expect(pending!.sources.single['source_rev'], 2);
+          }
+        } finally {
+          cold.close();
+        }
+      });
+    }
+  }
+
   test('A2 editing an original source retires a late tool response without changing its original clock', () async {
     final phone = _Phone();
     phone.say('u1', '明天面试。');
