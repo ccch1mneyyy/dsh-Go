@@ -2145,9 +2145,11 @@ extension ToolStore on ChatStore {
 
   TavernToolContextAnchor contextAnchor(String chatId) {
     _ensureOpen();
+    // A selected legacy BLOB was decoded and bound as TEXT for the node lookup.
     final rows = _db.select(
       '''SELECT char(1) || c.current_leaf_id AS id, c.tree_revision, n.seq, n.source_epoch, n.content_version
-      FROM chats c LEFT JOIN nodes n ON n.id = c.current_leaf_id AND n.chat_id = c.id AND n.deleted_by IS NULL
+      FROM chats c LEFT JOIN nodes n
+        ON n.id = CAST(c.current_leaf_id AS TEXT) AND n.chat_id = c.id AND n.deleted_by IS NULL
       WHERE c.id = ?''',
       [chatId],
     );
