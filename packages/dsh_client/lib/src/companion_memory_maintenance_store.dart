@@ -1198,6 +1198,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
   MemoryRow? _resumeInterruptedOrganize(
     MemoryRow current, int at, int Function(String) estimate, int Function(MemoryRow)? estimateContext,
   ) {
+    // The physical dispatch can remain unknown even after the provider confirms an early refusal.
     final rows = _db.select('''
       SELECT p.id AS claim_id,t.id AS turn_id,c.full_write FROM (
         SELECT turn_id,1 AS full_write FROM memory_agent_calls WHERE code='storage_full'
@@ -1205,7 +1206,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
         UNION SELECT a.turn_id,0 FROM memory_requests r
           JOIN memory_agent_maintenance_requests a ON a.request_id=r.id
           JOIN memory_agent_turns shared ON shared.id=a.turn_id
-          WHERE r.category='organize' AND r.terminal IN ('http_error','provider_error')
+          WHERE r.category='organize' AND r.terminal IN ('http_error','provider_error','dispatch_unknown')
             AND shared.character_id IS NULL AND CASE WHEN json_valid(r.raw_usage) THEN ($_initialOrganizeRejection) END
       ) c JOIN memory_agent_turns t ON t.id=c.turn_id
       JOIN memory_agent_maintenance_claims p ON p.id=t.claim_id
