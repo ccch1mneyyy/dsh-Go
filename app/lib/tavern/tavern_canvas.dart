@@ -100,34 +100,26 @@ String tavernCanvasJson(List<TavernCanvasEntry> entries) => jsonEncode([for (fin
 String _escape(String text) =>
     text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 
-final _tagOrText = RegExp(r'<[^<>]*>|[^<]+|<');
+final _inlineMarkup = RegExp(r'''`([^`\n]+)`|<(?:[^<>"']|"[^"]*"|'[^']*')*>''');
 
 /// What is said, as ST marks it: the quote marks kept, inside a <q>.
 final _said = RegExp('"[^"\\n]*"|\u201C[^\u201D\\n]*\u201D|\u00AB[^\u00BB\\n]*\u00BB|「[^」\\n]*」|『[^』\\n]*』|＂[^＂\\n]*＂');
 final _strong = RegExp(r'\*\*(?!\s)([^*\n]+?)(?<!\s)\*\*');
 final _em = RegExp(r'(?<![*\w])\*(?![\s*])([^*\n]+?)(?<!\s)\*(?![*\w])');
 final _emUnderscore = RegExp(r'(?<![\w_])_(?![\s_])([^_\n]+?)(?<!\s)_(?![\w_])');
-final _code = RegExp(r'`([^`\n]+)`');
 
 /// Markdown's inline marks in [text], leaving HTML tags (and what their
 /// attributes say) as written.
 String _inline(String text) {
   final out = StringBuffer();
-  for (final m in _tagOrText.allMatches(text)) {
-    final piece = m[0]!;
-    if (piece.startsWith('<') && piece.length > 1) {
-      out.write(piece);
-      continue;
-    }
-    // Code first: nothing inside it is formatted.
-    var at = 0;
-    for (final c in _code.allMatches(piece)) {
-      out.write(_words(piece.substring(at, c.start)));
-      out.write('<code>${_escape(c[1]!)}</code>');
-      at = c.end;
-    }
-    out.write(_words(piece.substring(at)));
+  var at = 0;
+  for (final mark in _inlineMarkup.allMatches(text)) {
+    out.write(_words(text.substring(at, mark.start)));
+    final code = mark[1];
+    out.write(code == null ? mark[0]! : '<code>${_escape(code)}</code>');
+    at = mark.end;
   }
+  out.write(_words(text.substring(at)));
   return out.toString();
 }
 

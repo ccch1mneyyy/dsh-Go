@@ -8,6 +8,7 @@ final _rawEnd = {
 };
 const _void = {'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'};
 
+final _nextHtml = RegExp(r'<!--|<(/?)(!?[a-z][\w:.-]*)', caseSensitive: false);
 final _nextMarkup = RegExp(r'<!--|`[^`\n]+`|<(/?)(!?[a-z][\w:.-]*)', caseSensitive: false);
 final _indent = RegExp(r'[ \t]{0,3}');
 final _htmlDoctype = RegExp(r'\s+html\b', caseSensitive: false);
@@ -18,9 +19,10 @@ const _streamRoots = {
 
 /// Finds the next raw card outside attributes, comments, code spans and raw
 /// element text. Committed front ends start with a document at a line's start.
-int? tavernFrontStart(String segment, int from, {bool documentsOnly = false}) {
+int? tavernFrontStart(String segment, int from, {bool documentsOnly = false, bool rawHtml = false}) {
+  final markup = rawHtml ? _nextHtml : _nextMarkup;
   while (from < segment.length) {
-    final token = _nextMarkup.allMatches(segment, from).firstOrNull;
+    final token = markup.allMatches(segment, from).firstOrNull;
     if (token == null) break;
     if (token[0] == '<!--') {
       final close = segment.indexOf('-->', token.end);
@@ -44,8 +46,12 @@ int? tavernFrontStart(String segment, int from, {bool documentsOnly = false}) {
     final end = _tagEnd.matchAsPrefix(segment, token.end);
     if (end == null) break;
     from = end.end;
-    if (opening && tag == 'pre') {
+    if (opening && tag == 'pre' && !rawHtml) {
       final close = tavernFrontEnd(segment, token.start);
+      // A pre preserves whitespace, but its children are still ordinary HTML.
+      if (!documentsOnly && tavernFrontStart(segment.substring(from, close ?? segment.length), 0, rawHtml: true) != null) {
+        return token.start;
+      }
       if (close == null) break;
       from = close;
       continue;
@@ -116,6 +122,7 @@ int? tavernFrontEnd(String source, int start) {
       // </html>. Keep them in that document and stop where narration resumes.
       if (name == 'body') bodyEnd ??= at;
     } else if (!document && name == root) {
+      if (!closing && name == 'svg' && source.startsWith('/>', at - 2)) continue;
       depth += closing ? -1 : 1;
       if (depth == 0) return at;
     }

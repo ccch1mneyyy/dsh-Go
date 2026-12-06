@@ -163,6 +163,22 @@ void main() {
     expect(tavernToast({'level': 'info', 'message': '😀' * 301})!.message, '${'😀' * 300}…');
   });
 
+  test('inline code, preformatted children and nested SVG keep their streaming boundaries', () {
+    String draft(String text) => tavernStoryHtml(text, streaming: true);
+
+    const inline = '用 `<b title="字">标记</b>` 表示。';
+    const escaped = '<p>用 <code>&lt;b title=&quot;字&quot;&gt;标记&lt;/b&gt;</code> 表示。</p>';
+    expect(draft(inline), escaped);
+    expect(tavernStoryHtml(inline), escaped);
+    expect(draft('名字 <span title="`名字`">标签</span>。'), '<p>名字 <span title="`名字`">标签</span>。</p>');
+    expect(draft('<pre>一行\n另一行</pre>'), '<pre>一行\n另一行</pre>');
+    expect(draft('<pre>纯文本 &lt;svg&gt;</pre>'), '<pre>纯文本 &lt;svg&gt;</pre>');
+    expect(draft('<pre><svg><circle/></svg>'), isEmpty);
+    expect(draft('<pre><svg><circle/></svg></pre>\n后文。'), '<p>后文。</p>');
+    expect(draft('<svg><svg/><svg><svg /></svg></svg>\n**后文**'), '<p><strong>后文</strong></p>');
+    expect(draft('<div><div/>后文。'), isEmpty);
+  });
+
   test('a message reads as ST would draw it: paragraphs, emphasis, what is said in <q>', () {
     expect(
       tavernStoryHtml('她笑了。\n第二行\n\n*点头*，**很重要**。'),
