@@ -232,6 +232,7 @@ class CompanionAgent extends ChangeNotifier {
     void Function(MemorySelection)? onSelected,
     void Function()? onStop,
     bool useSession = false,
+    bool phoneOnly = false,
   }) async {
     if (_disposed) throw const DshClosedException('Companion agent closed');
     stop();
@@ -247,7 +248,9 @@ class CompanionAgent extends ChangeNotifier {
       onSelected: onSelected,
       onStop: onStop,
       controlRevision: memory.store.archive['control_revision'] as int,
-    )..externalWebContent = assistantPage != null;
+    )
+      ..externalWebContent = assistantPage != null
+      ..phoneRoute = phoneOnly;
     if (context?.data['noticeReply'] != null) _markNoticeContent(run);
     _run = run;
     memory.retainReceipt(run.settled.future);
@@ -268,7 +271,7 @@ class CompanionAgent extends ChangeNotifier {
           }.contains(failure.hostFailure);
           if (run.phoneRoute || !_current(run) || retry?.sourceId == id || !eligible || !phone.agentConfigured) rethrow;
           run.phoneRoute = true;
-          visit.phoneAttempt = (sourceId: id, page: run.assistantPage);
+          visit.phoneAttempt = (sourceId: id, page: run.assistantPage, phoneOnly: false);
           if (visit.runOrigin case final CompanionFallbackUi ui) ui.continuedOnPhone(id);
           await _loop(run);
         } finally {

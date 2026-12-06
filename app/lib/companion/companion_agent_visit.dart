@@ -366,7 +366,7 @@ class _CompanionAgentVisit {
   // the same request id. A phone fallback stays on its original phone route.
   ({String sourceId, HostRef host, String sessionId, String requestId,
     (String?, String?, String?)? model})? hostAttempt;
-  ({String sourceId, String? page})? phoneAttempt;
+  ({String sourceId, String? page, bool phoneOnly})? phoneAttempt;
   CompanionAgentMemoryTools? retryTools;
   _CompanionFullSession? fullSession;
   CompanionAgentPhoneTools? activePhoneTools;
@@ -740,14 +740,17 @@ class _CompanionAgentVisit {
     // Take only this visit's drained, no-tool retry before stop retires other
     // pending work. A new wrapper must capture the new submission below.
     CompanionAgentMemoryTools? inheritedRetry;
-    if (previous?['text'] == raw && retryTools?.isCurrent == true) {
+    final retry = retryTools;
+    if (previous?['text'] == raw && retry != null && identical(retry.memory, memory) &&
+        (retry.isCurrent || (phoneAttempt?.phoneOnly == true && retry.sourceId == previous?['id'] &&
+            retry.memory.store.isAgentTurnCurrent(retry.turnId)))) {
       inheritedRetry = retryTools;
       retryTools = null;
     }
-    final useSession = !light && noticeReply == null;
+    final sessionSelected = !light && noticeReply == null;
     final sourceHostSession = screenLinePlace.host;
     final sourceHostKey = sourceHostSession == null ? null : companionHostKey(boundHost);
-    stop(cancelSession: !useSession);
+    stop(cancelSession: !sessionSelected);
     run = null;
     final number = ++submission;
     final visitCurrent = captureCurrent();
@@ -798,6 +801,8 @@ class _CompanionAgentVisit {
         inheritedRetry?.close();
         inheritedRetry = null;
       }
+      final originalPhone = reuse && phoneAttempt?.sourceId == previous['id'] && phoneAttempt?.phoneOnly == true;
+      final useSession = sessionSelected && !originalPhone;
       CompanionReminderClock? sourceClock;
       if (!reuse) {
         try {
@@ -908,7 +913,7 @@ class _CompanionAgentVisit {
       // beginAgentTurn has read the same open source/revision/turn. Calling
       // close on the obsolete wrapper would close the new wrapper's turn too.
       inheritedRetry = null;
-      final capturedHost = agent._host!();
+      final capturedHost = originalPhone ? null : agent._host!();
       CompanionAgentTaskHost? host;
       if (capturedHost != null) {
         final client = capturedHost.client;
@@ -940,7 +945,7 @@ class _CompanionAgentVisit {
       taskTools = CompanionAgentTaskTools(
         memoryTools: memoryTools,
         source: source,
-        roomMode: light ? 'light' : 'full',
+        roomMode: light || originalPhone ? 'light' : 'full',
         reminders: ref.read(companionRemindersProvider),
         maps: ref.read(companionMapsProvider),
         mapHandoff: handoff,
@@ -981,6 +986,7 @@ class _CompanionAgentVisit {
       final notificationWindow = residentUi;
       final work = agent.say(
         useSession: useSession,
+        phoneOnly: originalPhone,
         memory: owner,
         source: source,
         system: system,
@@ -1042,6 +1048,9 @@ class _CompanionAgentVisit {
           failed(_agentRetryClosed);
         } else if (memoryTools.isCurrent) {
           // No tool ran, with or without words: retrying reuses the same line.
+          if (!useSession && noticeReply == null) {
+            phoneAttempt = (sourceId: sourceId, page: submittedRun.assistantPage, phoneOnly: originalPhone);
+          }
           retryTools = memoryTools;
           memoryTools = null;
           failed(error, retry: raw);
@@ -1085,12 +1094,14 @@ class _CompanionAgentVisit {
     }
   }
 
-  void stop({bool discard = false, bool cancelSession = true}) {
+  void stop({bool discard = false, bool cancelSession = true, bool keepPhoneRetry = false}) {
     activePhoneTools?.stop();
     agent.cancelScreenObservation();
-    final pendingRetry = retryTools;
-    retryTools = null;
-    pendingRetry?.close();
+    if (!keepPhoneRetry) {
+      final pendingRetry = retryTools;
+      retryTools = null;
+      pendingRetry?.close();
+    }
     submission++;
     preparing = false;
     runMapHandoff?.close();
@@ -1844,7 +1855,12 @@ class _CompanionAgentVisit {
     if (!differs) return;
     notices?.invalidate();
     memory?.invalidateRawErase(this);
-    stop();
+    // Only a drained, tool-free phone request may survive a route change. A
+    // later explicit retry retains its phone source and never enters the new Host.
+    final phone = phoneAttempt;
+    final keepPhoneRetry = retryTools != null && phone != null && phone.sourceId == retrySource?['id'];
+    if (keepPhoneRetry) phoneAttempt = (sourceId: phone.sourceId, page: phone.page, phoneOnly: true);
+    stop(keepPhoneRetry: keepPhoneRetry);
     memory?.cancelWork();
     epoch++;
     keeper = null;
