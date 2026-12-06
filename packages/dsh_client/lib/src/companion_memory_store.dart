@@ -514,8 +514,6 @@ class CompanionMemoryStore {
   late CompanionMemoryBudget _requestBudget;
 
   _PendingRawErase? _pendingRawErase;
-  // An in-turn continuation can repeat an applied call after a different write filled the store.
-  String? _lastFullAgentTurn;
   PreparedStatement? _controlRevisionQuery;
 
   void close() {

@@ -106,45 +106,6 @@ void main() {
     });
   }
 
-  for (final alreadySaved in [false, true]) {
-    test('a full write using completed screen context retains the pending reply (saved: $alreadySaved)', () {
-      const screen = 'screen:trip:original', reply = 'user:trip:later';
-      const input = {'collection': 'our_story', 'source': screen, 'text': '我们一起看了星星。'};
-      say(screen, '我们一起看了星星。', sourceHostKey: 'local:one');
-      final previous = begin(claim(), role: character);
-      store.finishAgentMaintenance(turnId: previous['id']! as String, complete: true);
-      now += 3000;
-      say(reply, '哈哈，你也看见了。', role: 'user', sourceHostKey: 'local:one');
-      say('other', '早上好。', role: 'user', session: 'different-room');
-      var turn = begin(claim(), role: character);
-      if (alreadySaved) {
-        expect(write(turn, 'first', 'remember', input).targetId, isNotNull);
-        store.finishAgentMaintenance(turnId: turn['id']! as String, complete: false);
-        store.close();
-        open();
-        turn = begin(claim(), role: character);
-      }
-      database.execute('CREATE TABLE storage_pressure(data BLOB)');
-      database.execute("CREATE TEMP TRIGGER full_receipt BEFORE INSERT ON memory_agent_calls WHEN NEW.call_id='save' "
-          'BEGIN INSERT INTO storage_pressure VALUES(zeroblob(1048576)); END');
-      final pages = database.select('PRAGMA page_count').single.values.single as int;
-      database.execute('PRAGMA max_page_count=${pages + 8}');
-      expect(() => write(turn, 'save', 'remember', input),
-          throwsA(isA<SqliteException>().having((error) => error.resultCode, 'code', SqlError.SQLITE_FULL)));
-      store.finishAgentMaintenance(turnId: turn['id']! as String, complete: true,
-          storageFullWrites: [(tool: 'remember', input: input)]);
-      expect({for (final row in store.messages()) row['id']: row['extraction_state']},
-          {screen: 'done', reply: alreadySaved ? 'done' : 'pending', 'other': 'done'});
-      database.execute('DROP TRIGGER full_receipt');
-      if (!alreadySaved) {
-        final retry = begin(claim(), role: character);
-        expect(write(retry, 'save-again', 'remember', input).targetId, isNotNull);
-        store.finishAgentMaintenance(turnId: retry['id']! as String, complete: true);
-      }
-      expect(store.cards().map((row) => row['text']), [input['text']]);
-    });
-  }
-
   test('an untagged middle message cannot link two distinct known hosts', () {
     const screen = 'screen:duplicate:original';
     void complete() {
