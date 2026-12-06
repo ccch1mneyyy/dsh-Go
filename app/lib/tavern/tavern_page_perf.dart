@@ -90,11 +90,13 @@ function dshOffscreen(){
   var frontIo,near=new Set(),live=new Set(),queued=false,watchScroll=false;
   var limit=8;
   function drop(slot){
-    var frame=slot.firstElementChild;if(!frame)return;
+    live.delete(slot);
+    var frame=slot._dshFrame;if(!frame)return;
+    slot._dshFrame=null;
     var height=slot.getBoundingClientRect().height||parseFloat(frame.style.height)||160;
     slot.style.height=height+'px';
     if(frame._dshRelease)frame._dshRelease();
-    frame.remove();live.delete(slot);
+    frame.remove();
   }
   function schedule(){
     if(!queued){queued=true;requestAnimationFrame(drawFronts);}
@@ -115,7 +117,7 @@ function dshOffscreen(){
       if(live.has(slot))return;
       var frame=slot._dshCreate();
       frame.style.height=slot.style.height;
-      slot.appendChild(frame);slot.style.height='';
+      slot._dshFrame=frame;slot.appendChild(frame);slot.style.height='';
       live.add(slot);
     });
     // On very short blocks, all eight can change rank inside one observer

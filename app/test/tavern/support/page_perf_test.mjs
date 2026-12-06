@@ -264,7 +264,9 @@ test('twenty two-block floors retain measured height and bound active frame owne
         return {
           height: k === 0 ? 278 : 199, style: {},
           _dshRelease() { listeners--; },
-          remove() { timers--; this.parent.firstElementChild = null; },
+          remove() {
+            if (this.parent) { timers--; this.parent.firstElementChild = null; this.parent = null; }
+          },
         };
       });
     }
@@ -282,6 +284,13 @@ test('twenty two-block floors retain measured height and bound active frame owne
   assert.equal(slots[1].style.height, '199px');
   update([0, 1]);
   assert.equal(slots[0].firstElementChild.style.height, '278px');
+  assert.equal(timers, 2);
+  // A card can dismiss its own frame. Its parent-side subscriptions must
+  // still be released when the slot leaves, and it can be opened again.
+  slots[0].firstElementChild.remove();
+  update([1]);
+  assert.equal(listeners, 1);
+  update([0, 1]);
   assert.equal(timers, 2);
   update(slots.map((_, i) => i));
   assert.equal(timers, 8);
