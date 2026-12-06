@@ -771,6 +771,38 @@ void main() {
     });
   }
 
+  test('a chat write rejected on its own first attempt still fails its caller', () async {
+    final directory = Directory.systemTemp.createTempSync('chat-own-failure-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final path = '${directory.path}/memory.sqlite';
+    final db = sqlite3.open(path), blocker = sqlite3.open(path);
+    final store = _ClosingStore(db), owner = _owner(store);
+    addTearDown(() async {
+      blocker.close();
+      owner.dispose();
+      await store.closed.future;
+    });
+    db.execute('PRAGMA busy_timeout=0');
+    db.execute('CREATE TABLE chat_log(value TEXT UNIQUE)');
+    final printBefore = debugPrint;
+    debugPrint = (message, {wrapWidth}) {};
+    addTearDown(() => debugPrint = printBefore);
+    void insert(String value) => db.execute('INSERT INTO chat_log VALUES(?)', [value]);
+    insert('taken');
+
+    blocker.execute('BEGIN IMMEDIATE');
+    owner.finishChatWrite(() => insert('taken'));
+    blocker.execute('COMMIT');
+    // The older queued write is skipped; it is not this caller's failure.
+    owner.finishChatWrite(() => insert('mine'));
+    expect(
+      () => owner.finishChatWrite(() => insert('mine')),
+      throwsA(isA<SqliteException>().having((error) => error.resultCode, 'resultCode', SqlError.SQLITE_CONSTRAINT)),
+    );
+    owner.finishChatWrite(() => insert('last'));
+    expect(db.select('SELECT value FROM chat_log ORDER BY rowid').map((row) => row['value']), ['taken', 'mine', 'last']);
+  });
+
   test('ordinary light chat drains its real SSE finally receipt before owner disposal closes SQLite', () async {
     final store = _ClosingStore();
     final owner = _owner(store);

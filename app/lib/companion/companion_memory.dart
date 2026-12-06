@@ -407,14 +407,32 @@ class CompanionMemoryOwner extends ChangeNotifier {
   /// A completed chat still owns its local writes after the window leaves.
   void finishChatWrite(void Function() write, {void Function()? onQueued}) {
     final writer = _pendingChatOwners[_chatArchive] ?? this;
-    writer._chatWrites.add(write);
-    writer._attemptChatWrites();
+    // Older queued writes are reported and skipped, but the caller still sees
+    // its own write fail on this first attempt, as before the queue existed.
+    var immediate = true;
+    (Object, StackTrace)? failure;
+    void queued() {
+      try {
+        write();
+      } on Object catch (error, stack) {
+        if (immediate && !(error is SqliteException && _chatWriteBusy(error))) failure = (error, stack);
+        rethrow;
+      }
+    }
+
+    writer._chatWrites.add(queued);
+    try {
+      writer._attemptChatWrites();
+    } finally {
+      immediate = false;
+    }
     // An earlier busy write can prevent this reply from reaching its own callback.
-    if (onQueued != null && writer._chatWrites.contains(write)) {
+    if (onQueued != null && writer._chatWrites.contains(queued)) {
       onQueued();
     }
     final retry = writer._chatWriteRetry;
     if (!identical(writer, this) && retry != null) retainReceipt(retry);
+    if (failure case (final error, final stack)) Error.throwWithStackTrace(error, stack);
   }
 
   void retryChatWrites() => (_pendingChatOwners[_chatArchive] ?? this)._attemptChatWrites();
