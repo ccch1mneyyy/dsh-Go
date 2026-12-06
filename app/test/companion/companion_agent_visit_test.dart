@@ -1457,6 +1457,46 @@ void main() {
     });
   }
 
+  for (final locked in [false, true]) {
+    for (final existing in [false, true]) {
+      test('switching characters keeps the next conversation in its selected role (locked: $locked, existing: $existing)', () async {
+        final directory = Directory.systemTemp.createTempSync('room-character-');
+        addTearDown(() => directory.deleteSync(recursive: true));
+        final path = '${directory.path}/memory.sqlite';
+        final visit = await _Visit.open([_message(words: '那是只雨燕。'), _message(words: '在码头见过。')], memoryPath: path);
+        const oldKey = 'local:old-lookout', newKey = 'local:new-lookout';
+        const oldRole = CompanionCharacter(name: '甲'), newRole = CompanionCharacter(name: '乙');
+        final attachment = visit.attachment, store = visit.memory.store;
+        attachment.updateCharacter(oldRole, const CompanionMoves(), sourceKey: oldKey);
+        final before = attachment.characterId;
+        if (existing) store.ensureCompanionCharacter(sourceKey: newKey);
+        await attachment.submit('刚才灯塔边的是什么？');
+        final writer = sqlite3.open(path);
+        addTearDown(writer.close);
+        visit.database.execute('PRAGMA busy_timeout=0');
+        Object? failure;
+        if (locked) writer.execute('BEGIN IMMEDIATE');
+        try {
+          attachment.updateCharacter(newRole, const CompanionMoves(), sourceKey: newKey);
+        } on SqliteException catch (error) {
+          failure = error;
+        } finally {
+          if (locked) writer.execute('ROLLBACK');
+        }
+        // The next Page rebuild can repeat its current selection.
+        attachment.updateCharacter(newRole, const CompanionMoves(), sourceKey: newKey);
+        await attachment.submit('我们在哪里见过雨燕？');
+        final users = store.messages().where((row) => row['role'] == 'user').toList();
+        expect(users.map((row) => row['text']), ['刚才灯塔边的是什么？', '我们在哪里见过雨燕？']);
+        expect(users.first['character_id'], before);
+        final role = users.last['character_id'] as String?;
+        expect([failure == null, role == null ? null : store.companionCharacter(role)?['source_key']], [true, newKey]);
+        expect(attachment.characterId, role);
+        expect(visit.requests, hasLength(2));
+      });
+    }
+  }
+
   test('a completed screen classification keeps its receipt across a short SQLite write lock', () async {
     final directory = Directory.systemTemp.createTempSync('screen-usage-');
     addTearDown(() => directory.deleteSync(recursive: true));
