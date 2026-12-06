@@ -1734,7 +1734,7 @@ void main() {
         }
         return _reply('整理结束。');
       });
-      final deferred = outcome == 'full';
+      final deferred = outcome == 'full' || outcome == 'partly saved';
       expect(await worker.extract(forceTail: true, offsetMinutes: 480),
           deferred ? CompanionMemoryWork.waiting : CompanionMemoryWork.committed);
       expect(phone.store.messages().single['extraction_state'], deferred ? 'pending' : 'done');
@@ -1749,13 +1749,19 @@ void main() {
       phone.db.execute('DROP TRIGGER fill_on_detail');
       var retries = 0;
       final recovered = phone.withHttp((request) async {
-        if (++retries == 1) return _tool('remember', jsonEncode({'text': second, 'sources': ['reading']}));
+        retries++;
+        if (outcome == 'partly saved' && retries == 1) {
+          return _tool('remember', jsonEncode({'text': first, 'sources': ['reading']}), id: 'outline-again');
+        }
+        if (retries == (outcome == 'partly saved' ? 2 : 1)) {
+          return _tool('remember', jsonEncode({'text': second, 'sources': ['reading']}), id: 'retry-detail');
+        }
         return _reply('整理结束。');
       });
       expect(await recovered.extract(forceTail: true, offsetMinutes: 480), CompanionMemoryWork.committed);
-      expect(phone.store.cards().map((row) => row['text']), [second]);
+      expect(phone.store.cards().map((row) => row['text']), unorderedEquals([if (outcome == 'partly saved') first, second]));
       expect(phone.store.messages().single['extraction_state'], 'done');
-      expect(phone.store.requests(), hasLength(calls + 2));
+      expect(phone.store.requests(), hasLength(calls + retries));
     });
   }
 
@@ -2105,6 +2111,59 @@ void main() {
       expect(phone.store.cards().map((card) => card['text']).toSet(), {if (savedOther) sketch, train});
       expect(phone.store.messages().every((row) => row['extraction_state'] == 'done'), isTrue);
       expect(phone.store.requests(), hasLength(calls + 2));
+    });
+  }
+
+  for (final oldReceipt in [false, true]) {
+    test('a full fact write survives a committed invitation from the same message (old receipt: $oldReceipt)', () async {
+      final directory = await Directory.systemTemp.createTemp('companion-ticket-');
+      addTearDown(() => directory.delete(recursive: true));
+      final path = '${directory.path}/memory.sqlite';
+      final first = _Phone(sqlite3.open(path));
+      const plan = '明天去坐火车。', fact = '我把火车票放在蓝色信封里。';
+      first.say('plan', plan);
+      first.say('ticket', '$fact明天再问我。');
+      final claim = first.store.nextAgentMaintenance(
+        kind: 'extract', offsetMinutes: 480, forceTail: true, estimateTokens: estimateCompanionMemoryTokens,
+      )!;
+      final turn = first.store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String)['id']! as String;
+      final card = first.store.applyAgentMemoryTool(
+        turnId: turn, callId: 'plan', toolName: 'remember', input: {'source': 'plan', 'text': plan},
+      ).targetId!;
+      final ask = {'card': card, 'source': 'ticket', 'whenMs': first.now + 60000};
+      final invitation = first.store.applyAgentMemoryTool(turnId: turn, callId: 'ask', toolName: 'ask_later', input: ask);
+      expect(invitation.applied, isTrue);
+      if (oldReceipt) {
+        first.db.execute("UPDATE memory_events SET applied_extraction_turn=NULL WHERE message_id='ticket'");
+      }
+      first.dispose();
+
+      final phone = _Phone(sqlite3.open(path));
+      phone.db.execute('CREATE TABLE storage_pressure(data BLOB)');
+      phone.db.execute("CREATE TEMP TRIGGER full_on_fact BEFORE INSERT ON memory_cards WHEN NEW.text='$fact' "
+          'BEGIN INSERT INTO storage_pressure VALUES(zeroblob(1048576)); END');
+      final pages = phone.db.select('PRAGMA page_count').single.values.single as int;
+      phone.db.execute('PRAGMA max_page_count=${pages + 8}');
+      var calls = 0;
+      http.Response saveFact() => _tool('remember', jsonEncode({'text': fact, 'source': 'ticket'}), id: 'save-fact');
+      final full = phone.withHttp((_) async => ++calls == 1 ? saveFact() : _reply('整理结束。'));
+      expect(await full.extract(forceTail: true, offsetMinutes: 480), CompanionMemoryWork.waiting);
+      expect({for (final row in phone.store.messages()) row['id']: row['extraction_state']},
+          {'plan': 'done', 'ticket': 'pending'});
+      expect(phone.store.cards().map((row) => row['text']), [plan]);
+
+      phone.db.execute('DROP TRIGGER full_on_fact');
+      var retries = 0;
+      final retry = phone.withHttp((_) async => switch (++retries) {
+        1 => _tool('ask_later', jsonEncode(ask), id: 'ask-again'),
+        2 => saveFact(),
+        _ => _reply('整理结束。'),
+      });
+      expect(await retry.extract(forceTail: true, offsetMinutes: 480), CompanionMemoryWork.committed);
+      expect(phone.store.cards().map((row) => row['text']), unorderedEquals([plan, fact]));
+      expect(phone.store.followups().map((row) => row['id']), [invitation.targetId]);
+      expect(phone.store.messages().every((row) => row['extraction_state'] == 'done'), isTrue);
+      expect(await retry.extract(forceTail: true), CompanionMemoryWork.idle);
     });
   }
 

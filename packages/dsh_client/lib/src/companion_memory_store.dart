@@ -456,6 +456,18 @@ class CompanionMemoryStore {
           WHERE tool_name='remember' AND state='applied' AND changed_cards!='[]' AND target_id IS NOT NULL''');
         // A v23 retry can recover an invitation by its exact source and successful call receipt.
         _db.execute('''
+          CREATE INDEX IF NOT EXISTS memory_agent_applied_extraction_digest ON memory_agent_calls(input_sha256,tool_name)
+            WHERE state='applied';
+          CREATE INDEX IF NOT EXISTS memory_agent_applied_control_revision ON memory_agent_calls(after_control_revision)
+            WHERE state='applied' AND before_control_revision!=after_control_revision;
+          CREATE TABLE IF NOT EXISTS memory_agent_extraction_context (
+            claim_id TEXT PRIMARY KEY REFERENCES memory_agent_maintenance_claims(id) ON DELETE CASCADE,
+            owners TEXT NOT NULL
+          );
+          CREATE TABLE IF NOT EXISTS memory_agent_extraction_references (
+            turn_id TEXT NOT NULL, call_id TEXT NOT NULL, revisions TEXT NOT NULL, PRIMARY KEY(turn_id,call_id),
+            FOREIGN KEY(turn_id,call_id) REFERENCES memory_agent_calls(turn_id,call_id) ON DELETE CASCADE
+          );
           CREATE INDEX IF NOT EXISTS memory_agent_invitation_source ON memory_followups(message_id,source_rev)
             WHERE agent_origin=1;
           CREATE INDEX IF NOT EXISTS memory_agent_applied_invitation ON memory_agent_calls(target_id)
@@ -528,6 +540,8 @@ class CompanionMemoryStore {
   late CompanionMemoryBudget _requestBudget;
 
   _PendingRawErase? _pendingRawErase;
+  // SQLITE_FULL rolls back the call receipt. Retain its grants and commit boundary until the turn settles.
+  final _fullExtractionWrites = <String, Map<(String, String), Set<_ExtractionWritePosition>>>{};
   PreparedStatement? _controlRevisionQuery;
 
   void close() {
