@@ -160,7 +160,7 @@
     },
     {
       "path": "packages/dsh_client/test/companion_memory_store_test.dart",
-      "sha256": "ec08af0c3a08efcf524d378e366aa3648c52b553659b04880ba8171f0b3908ce"
+      "sha256": "5902d47c16ae2422fb74a1dda3d15bcd5d8b21c14dcef6a7b9e21021e2bdf197"
     },
     {
       "path": "packages/dsh_client/test/companion_migration_recovery_test.dart",

@@ -9,7 +9,12 @@ extension CompanionHostReplyStore on CompanionMemoryStore {
     required String text,
     required DateTime saidAt,
   }) {
-    _messageText(text);
+    try {
+      _messageText(text);
+    } on DshRemoteException {
+      // The archive would refuse these words too; the queued write reports that.
+      return false;
+    }
     final saved = [archive['id'], source['id'], requestId, source['source_rev'], controlRevision,
       text, saidAt.millisecondsSinceEpoch, saidAt.timeZoneOffset.inMinutes];
     return _withScreenUsageJournal(create: true, (journal) {
