@@ -183,16 +183,17 @@ extension CompanionAffinityStore on CompanionMemoryStore {
       throw ArgumentError.value(kind, 'kind');
     }
     _checkMemoryCharacter(characterId);
+    Row? source;
     if (sourceId != null) {
-      final sources = _db.select('SELECT * FROM memory_messages WHERE id=?', [sourceId]);
-      if (sources.isEmpty ||
-          sources.single['character_id'] != characterId ||
-          sources.single['role'] != 'user' ||
-          sources.single['scope'] != 'real') {
+      source = _db.select('SELECT * FROM memory_messages WHERE id=?', [sourceId]).firstOrNull;
+      if (source == null ||
+          source['character_id'] != characterId ||
+          source['role'] != 'user' ||
+          source['scope'] != 'real') {
         throw _conflict;
       }
       if ((kind == 'chat' || semantic) &&
-          (sources.single['said_at_utc'] != atMs || sources.single['offset_minutes'] != offsetMinutes)) {
+          (source['said_at_utc'] != atMs || source['offset_minutes'] != offsetMinutes)) {
         throw _conflict;
       }
     }
@@ -201,7 +202,7 @@ extension CompanionAffinityStore on CompanionMemoryStore {
       if (tickets.isEmpty ||
           tickets.single['character_id'] != characterId ||
           tickets.single['kind'] != (kind == 'answered_question' ? 'question' : 'followup') ||
-          !_presentationPrecedesAnswer(tickets.single, sourceId!, atMs)) {
+          !_presentationPrecedesAnswer(tickets.single, source!)) {
         throw _conflict;
       }
     }
@@ -254,15 +255,18 @@ extension CompanionAffinityStore on CompanionMemoryStore {
     _addAffinityDay(characterId, atMs, offsetMinutes, column, 1);
   }
 
-  bool _presentationPrecedesAnswer(MemoryRow ticket, String answerId, int atMs) {
-    if ((ticket['presented_at_ms'] as int) > atMs) return false;
+  bool _presentationPrecedesAnswer(MemoryRow ticket, MemoryRow answer) {
+    final fromSeq = ticket['answer_from_seq'] as int?;
+    if (fromSeq != null) return (answer['first_seq'] as int) >= fromSeq;
+    // Older tickets and followup receipts have only their observed wall time.
+    if ((ticket['presented_at_ms'] as int) > (answer['said_at_utc'] as int)) return false;
     final questionId = ticket['assistant_source_id'];
     if (questionId == null) return true;
     // A clock correction can put the opening remark at or after the shown question's wall time.
     return _db.select('''
       SELECT 1 FROM memory_messages question, memory_messages answer
       WHERE question.id=? AND answer.id=? AND question.first_seq>answer.first_seq
-    ''', [questionId, answerId]).isEmpty;
+    ''', [questionId, answer['id']]).isEmpty;
   }
 
   MemoryRow? companionAffinity({required String characterId}) {
@@ -286,11 +290,11 @@ extension CompanionAffinityStore on CompanionMemoryStore {
     if (kind == 'question' || kind == 'assistant') {
       if (assistantSourceId == null || opportunityId != null) throw ArgumentError('Invalid assistant presentation');
       final source = _db.select('SELECT * FROM memory_messages WHERE id=?', [assistantSourceId]);
+      // The source was saved before this frame, even if the wall clock moved back in between.
       if (source.isEmpty ||
           source.single['character_id'] != characterId ||
           source.single['role'] != 'assistant' ||
-          source.single['scope'] != 'real' ||
-          (source.single['said_at_utc'] as int) > presentedAtMs) {
+          source.single['scope'] != 'real') {
         throw _conflict;
       }
     } else if (kind == 'followup') {
@@ -326,10 +330,14 @@ extension CompanionAffinityStore on CompanionMemoryStore {
     }
     _db.execute(
       '''
-      INSERT INTO memory_affinity_presentations(id,character_id,kind,assistant_source_id,opportunity_id,presented_at_ms)
-      VALUES(?,?,?,?,?,?)
+      INSERT INTO memory_affinity_presentations(id,character_id,kind,assistant_source_id,opportunity_id,presented_at_ms,answer_from_seq)
+      VALUES(?,?,?,?,?,?,?)
     ''',
-      [presentationId, characterId, kind, assistantSourceId, opportunityId, presentedAtMs],
+      [
+        presentationId, characterId, kind, assistantSourceId, opportunityId, presentedAtMs,
+        // A later edit keeps its original first_seq. Repeating this frame keeps the same boundary.
+        assistantSourceId == null ? null : archive['next_seq'],
+      ],
     );
   });
 
