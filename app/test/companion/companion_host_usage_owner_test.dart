@@ -240,35 +240,85 @@ void main() {
     }
   });
 
-  test('two persistently locked usage files eventually release the receipt owner', () async {
-    final dir = Directory.systemTemp.createTempSync('host-usage-busy-owner-');
+  for (final count in [1, 2]) {
+    test('two persistently locked usage files eventually release the receipt owner ($count observed)', () async {
+      final dir = Directory.systemTemp.createTempSync('host-usage-busy-owner-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = '${dir.path}/archive.sqlite';
+      final f = _Fixture(path: path);
+      final deliveries = {for (var i = 0; i < count; i++) 'request-$i': f.delivery('request-$i')};
+      final mainLock = sqlite3.open(path);
+      final sideLock = sqlite3.open('$path.host-usage.sqlite');
+      final lastResponse = Completer<void>();
+      addTearDown(mainLock.close);
+      addTearDown(sideLock.close);
+      f.database.execute('PRAGMA busy_timeout=0');
+      var received = 0;
+      f.answer = (query) async {
+        if (received == 0) {
+          mainLock.execute('BEGIN IMMEDIATE');
+          sideLock.execute('BEGIN EXCLUSIVE');
+        }
+        if (++received == count) lastResponse.complete();
+        return _snapshot(deliveries[query['requestId']]!);
+      };
+      await f.open();
+      final pull = f.pull();
+      await lastResponse.future;
+      try {
+        f.disposeOwner();
+        await Future.wait([pull, f.store.closed.future]).timeout(const Duration(seconds: 20));
+        expect(f.store.atClose, isEmpty);
+        expect(f.methods, List.filled(count, 'GET'));
+      } finally {
+        mainLock.execute('COMMIT');
+        sideLock.execute('COMMIT');
+      }
+    });
+  }
+
+  test('a delayed retry of the first observation can still save after the archive unlocks', () async {
+    final dir = Directory.systemTemp.createTempSync('host-usage-delayed-retry-');
     addTearDown(() => dir.deleteSync(recursive: true));
     final path = '${dir.path}/archive.sqlite';
     final f = _Fixture(path: path);
     final delivery = f.delivery();
-    final mainLock = sqlite3.open(path);
-    final sideLock = sqlite3.open('$path.host-usage.sqlite');
-    final firstResponse = Completer<void>();
+    final mainLock = sqlite3.open(path), sideLock = sqlite3.open('$path.host-usage.sqlite');
     addTearDown(mainLock.close);
     addTearDown(sideLock.close);
     f.database.execute('PRAGMA busy_timeout=0');
     f.answer = (_) async {
       mainLock.execute('BEGIN IMMEDIATE');
       sideLock.execute('BEGIN EXCLUSIVE');
-      firstResponse.complete();
       return _snapshot(delivery);
     };
     await f.open();
-    final pull = f.pull();
-    await firstResponse.future;
+    // The phone resumes late, and the *first* retry still finds both files locked.
+    final resumed = Completer<void>();
+    var delayed = false;
+    final pull = runZoned(f.pull, zoneSpecification: ZoneSpecification(
+      createTimer: (self, parent, zone, delay, callback) {
+        if (!delayed && delay == const Duration(seconds: 1)) {
+          delayed = true;
+          return parent.createTimer(zone, const Duration(seconds: 16), () {
+            callback();
+            resumed.complete();
+          });
+        }
+        return parent.createTimer(zone, delay, callback);
+      },
+    ));
     try {
+      await pull;
       f.disposeOwner();
-      await Future.wait([pull, f.store.closed.future]).timeout(const Duration(seconds: 20));
-      expect(f.store.atClose, isEmpty);
-      expect(f.methods, ['GET']);
-    } finally {
+      await resumed.future.timeout(const Duration(seconds: 23));
       mainLock.execute('COMMIT');
       sideLock.execute('COMMIT');
+      await f.store.closed.future.timeout(const Duration(seconds: 5));
+      expect(f.store.atClose.single['delivery_ids'], [delivery['id']]);
+    } finally {
+      if (!mainLock.autocommit) mainLock.execute('COMMIT');
+      if (!sideLock.autocommit) sideLock.execute('COMMIT');
     }
   });
 
