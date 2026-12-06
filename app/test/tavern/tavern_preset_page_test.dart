@@ -170,16 +170,16 @@ void prefillAndOrder() {
   testWidgets('prefill and prompt previews keep complete visible characters on the first nonblank line', (tester) async {
     final prefix = '林' * 39;
     final raw = jsonDecode(_preset) as Map<String, Object?>;
-    raw['assistant_prefill'] = '\r\n  ${prefix}🙂${' ' * 4000}\r\n下一行';
-    (raw['prompts'] as List).first['content'] = '${prefix}👩🏽‍💻 继续\n下一行';
+    raw['assistant_prefill'] = '\r\n  $prefix🙂${' ' * 4000}\r\n下一行';
+    (raw['prompts'] as List).first['content'] = '$prefix👩🏽‍💻 继续\n下一行';
     await _open(tester, preset: jsonEncode(raw));
 
     final prefill = find.byKey(const ValueKey('tavern-preset-prefill-text'));
     await _center(tester, prefill);
-    expect(find.descendant(of: prefill, matching: find.text('${prefix}🙂')), findsOneWidget);
+    expect(find.descendant(of: prefill, matching: find.text('$prefix🙂')), findsOneWidget);
     final main = find.byKey(const ValueKey('tavern-preset-prompt-main'));
     await _center(tester, main);
-    expect(find.descendant(of: main, matching: find.text('${prefix}👩🏽‍💻…')), findsOneWidget);
+    expect(find.descendant(of: main, matching: find.text('$prefix👩🏽‍💻…')), findsOneWidget);
   });
 
   testWidgets('the prefill is switched on, written, and put in the thinking; each part kept', (tester) async {
