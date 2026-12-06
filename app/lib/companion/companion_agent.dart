@@ -596,10 +596,20 @@ class CompanionAgent extends ChangeNotifier {
       // A live screen note and the stored line are the same observation.
       // After forgetting, restart, or budget trimming, neither may outlive the other.
       if (data['events'] case final List events) {
-        final retained = {for (final row in priorRows.skip(skip)) row['id']};
-        final visible = events.cast<Map>().where((event) =>
-            event['kind'] != 'screen' || !(event['id'] as String).startsWith(companionScreenLinePrefix) ||
-            retained.contains(event['id'])).toList();
+        final retained = {for (final row in priorRows.skip(skip)) row['id']: row};
+        final visible = [
+          for (final event in events.cast<Map<String, Object?>>())
+            if (event['kind'] != 'screen' || !(event['id'] as String).startsWith(companionScreenLinePrefix))
+              event
+            else if (retained[event['id']] case final row?)
+              // The live note quotes what was originally displayed. Its id
+              // survives an edit, so render the current words for that note.
+              if (row['source_rev'] == 1) event else {
+                ...event,
+                'detail': companionScreenNote(row['text']! as String,
+                    app: row['screen_app_label'] as String?, saw: row['screen_saw'] as String?),
+              },
+        ];
         if (visible.isEmpty) {
           data.remove('events');
         } else {

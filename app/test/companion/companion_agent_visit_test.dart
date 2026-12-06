@@ -2121,6 +2121,37 @@ void main() {
     });
   }
 
+  for (final change in ['edit', 'delete', 'keep']) {
+    test('next chat follows a displayed screen line after $change', () async {
+      const shown = '红鲸用尾巴拍了一下水面。';
+      const corrected = '看清了，是蓝色海豚。';
+      final visit = await _Visit.open([_message(words: '我们接着看。')]);
+      final ambient = _AmbientUi();
+      await _screenStoryResident(visit, ambient).openMemory();
+      expect(await visit.agent.presentScreenQuip(
+        text: shown, emotion: 'calm', observedAtMs: _now,
+        source: const ModelSelection(provider: 'screen-provider', model: 'screen-model'),
+      ), isTrue);
+      expect(ambient.presented.single.text, shown);
+      final store = visit.memory.store;
+      final row = store.messages().single;
+      final id = row['id']! as String;
+      final rev = row['source_rev']! as int;
+      if (change == 'edit') store.editMessage(id: id, expectedSourceRev: rev, text: corrected);
+      if (change == 'delete') store.deleteMessage(id: id, expectedSourceRev: rev);
+      visit.clockAt = DateTime.now().millisecondsSinceEpoch + 1;
+      await visit.attachment.submit('刚才你说的是什么？');
+      final body = visit.requests.single;
+      final words = jsonEncode(body);
+      expect(words, change == 'keep' ? contains(shown) : isNot(contains(shown)));
+      if (change == 'edit') expect(words, contains(corrected));
+      if (change == 'keep') {
+        expect((_context(body)['events']! as List).single, containsPair('id', id));
+      }
+      expect(visit.attachment.text, '我们接着看。');
+    });
+  }
+
   for (final keepsQuip in [true, false]) {
     test('a screen aside saves only the detail associated with its shown words: keepsQuip=$keepsQuip', () async {
       const quip = '蓝灯塔亮起来了。';
