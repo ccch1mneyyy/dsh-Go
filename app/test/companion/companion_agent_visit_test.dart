@@ -1675,6 +1675,52 @@ void main() {
     });
   }
 
+  for (final (name, glyph, remaining) in [
+    ('flag crossing the limit', '🇲🇽', 1),
+    ('skin tone crossing the limit', '👍🏾', 1),
+    ('accent crossing the limit', 'e\u0301', 1),
+    ('family crossing the limit', '👩‍👩‍👧‍👦', 4),
+    ('flag fitting exactly', '🇲🇽', 2),
+    ('plain text fitting exactly', '青', 1),
+  ]) {
+    test('the next chat quotes the displayed screen aside with a whole $name', () async {
+      const opening = '你看着对方的屏幕主动说了：「';
+      final prefix = '蓝' * (158 - opening.runes.length - remaining);
+      final aside = '$prefix$glyph门就在旁边。';
+      final replies = [_message(words: aside), _message(words: '')];
+      var calls = 0;
+      final visit = await _Visit.open(replies, beforeReply: (body) async {
+        if (++calls == 2) {
+          final events = (_context(body)['events'] as List<Object?>).cast<Map<String, Object?>>();
+          final note = events.singleWhere((event) => event['kind'] == 'screen')['detail'] as String;
+          replies[1] = _message(words: '刚才记录的结尾是${note.substring(opening.length + prefix.length)}');
+        }
+      });
+      final ambient = _AmbientUi();
+      await _screenStoryResident(visit, ambient).openMemory();
+      expect(await visit.agent.observeScreen(
+        context: {
+          'type': 'screen_observation',
+          'observed_at_ms': _now,
+          'capture_method': 'tree',
+          'text': '路标旁有一艘船。',
+          'quip': '',
+        },
+        isCurrentObservation: () async => true,
+      ), isTrue);
+      expect(ambient.presented.single.text, aside);
+      expect(visit.memory.store.messages().single['text'], aside);
+
+      visit.clockAt = DateTime.now().millisecondsSinceEpoch + 1;
+      await visit.attachment.submit('刚才记录的结尾是什么？');
+      final retained = glyph.runes.length <= remaining ? glyph : '';
+      final expected = '刚才记录的结尾是$retained…」';
+      expect(calls, 2);
+      expect(visit.attachment.text, expected);
+      expect(visit.memory.store.messages().last['text'], expected);
+    });
+  }
+
   test('a completed screen classification keeps its receipt across a short SQLite write lock', () async {
     final directory = Directory.systemTemp.createTempSync('screen-usage-');
     addTearDown(() => directory.deleteSync(recursive: true));
