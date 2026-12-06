@@ -108,7 +108,6 @@ class _ReadCountingStore extends CompanionMemoryStore {
   _ReadCountingStore(super.database, {required super.nowMilliseconds});
 
   var cardReads = 0, messageReads = 0;
-
   @override
   List<MemoryRow> cards({bool includeInactive = false}) {
     cardReads++;
@@ -123,7 +122,8 @@ class _ReadCountingStore extends CompanionMemoryStore {
 }
 
 class _Phone {
-  _Phone([Database? database]) : db = database ?? sqlite3.openInMemory() {
+  _Phone([Database? database, int? initialTime]) : db = database ?? sqlite3.openInMemory() {
+    if (initialTime != null) now = initialTime;
     store = _ReadCountingStore(db, nowMilliseconds: () => now);
     memory = CompanionMemoryOwner(
       store,
@@ -1536,6 +1536,219 @@ void main() {
       }
     },
   );
+
+  for (final operation in ['diary', 'merge', 'diary then merge']) {
+    for (final correct in [false, true]) {
+      test('organize keeps a rolled-back $operation across a cold next day (correct: $correct)', () async {
+        final dir = Directory.systemTemp.createTempSync('organize-full-');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final path = '${dir.path}/memory.sqlite';
+        final phone = _Phone(sqlite3.open(path));
+        const day = Duration.millisecondsPerDay;
+        const entry = '今天聊到了挑选原味酸奶。';
+        if (operation == 'diary') {
+          phone.say('s1', '买酸奶时我只挑原味。');
+        } else {
+          phone.pair();
+        }
+        final at = phone.now + day;
+        phone.now = at;
+        phone.db.execute('CREATE TABLE space_pressure(data BLOB)');
+        final target = operation == 'diary'
+            ? "BEFORE INSERT ON memory_cards WHEN NEW.text='$entry'"
+            : 'BEFORE UPDATE OF row_rev ON memory_cards';
+        phone.db.execute('CREATE TEMP TRIGGER fill_on_write $target '
+            'BEGIN INSERT INTO space_pressure VALUES(zeroblob(4194304)); END');
+        final pages = phone.db.select('PRAGMA page_count').single.values.single as int;
+        phone.db.execute('PRAGMA max_page_count=${pages + 12}');
+        var requests = 0;
+        final results = <Map>[];
+        http.Response merge(Map<String, Object?> input) {
+          final rows = (input['cards'] as List).cast<Map>().where((c) => c['text'] != entry).toList();
+          return _tool('merge', jsonEncode({'card': rows.first['id'], 'from': [rows.last['id']]}), id: 'merge-$requests');
+        }
+        http.Response answer(http.Request request) {
+          requests++;
+          final input = _input(request);
+          final messages = (jsonDecode(request.body) as Map)['messages'] as List;
+          if (messages.length > 1) {
+            final result = ((messages.last as Map)['content'] as List).last as Map;
+            results.add(jsonDecode(result['content'] as String) as Map);
+            if (operation == 'diary then merge' && messages.length == 3) return merge(input);
+            return _reply('整理结束。');
+          }
+          if (operation == 'merge') return merge(input);
+          return _tool('diary', jsonEncode({
+            'text': entry, 'sources': [for (final row in input['sources'] as List) (row as Map)['id']],
+          }), id: 'diary-$requests');
+        }
+        final first = await phone.withHttp((request) async => answer(request)).consolidate(offsetMinutes: 480);
+        final prior = phone.store.cards().where((c) => c['text'] == entry).toList();
+        final bills = phone.store.requests().map((r) => r['id']).toSet();
+        expect(() => phone.db.execute('INSERT INTO space_pressure VALUES(zeroblob(4194304))'),
+            throwsA(isA<SqliteException>().having((error) => error.resultCode, 'resultCode', SqlError.SQLITE_FULL)));
+        expect(results.last['ok'], false);
+        expect(phone.store.requests().every((r) => r['terminal'] == 'complete'), isTrue);
+        expect(prior, hasLength(operation == 'diary then merge' ? 1 : 0));
+        await phone.worker!.stop();
+        phone.dispose();
+        final reopened = _Phone(sqlite3.open(path), at + day + 1);
+        if (correct) {
+          reopened.store.editMessage(id: 's1', expectedSourceRev: 1, text: '我更新了这个说法。');
+        }
+        final retry = reopened.withHttp((request) async => answer(request));
+        await retry.consolidate(offsetMinutes: 480);
+        final checked = reopened.store.cards();
+        if (!correct) {
+          expect(checked.where((c) => c['text'] != entry), hasLength(operation == 'diary' ? 0 : 1));
+          expect(checked.where((c) => c['text'] == entry), hasLength(operation == 'merge' ? 0 : 1));
+          if (prior.isNotEmpty) {
+            final original = checked.singleWhere((c) => c['id'] == prior.single['id']);
+            expect(original['row_rev'], prior.single['row_rev']);
+          }
+        } else if (operation == 'diary') {
+          expect(checked.where((c) => c['text'] == entry), isEmpty);
+        }
+        expect(reopened.store.requests().map((r) => r['id']).toSet(), containsAll(bills));
+        final count = requests;
+        await retry.consolidate(offsetMinutes: 480);
+        reopened.now += day + 1;
+        await retry.consolidate(offsetMinutes: 480);
+        expect(requests, count);
+        expect(first, CompanionMemoryWork.waiting);
+      });
+    }
+  }
+
+  for (final review in ['replace the wording', 'nothing to write', 'full again']) {
+    test('the original organize scope finishes after a new assessment: $review', () async {
+      final dir = Directory.systemTemp.createTempSync('organize-reassess-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = '${dir.path}/memory.sqlite';
+      const day = Duration.millisecondsPerDay, initial = '给阳台的花浇了水。', revised = '今天照料了阳台上的植物。';
+      final at = DateTime.utc(2026, 11, 21, 1).millisecondsSinceEpoch;
+      var requests = 0;
+      final parents = <String>{};
+      for (var step = 0; step < 4; step++) {
+        final phone = _Phone(sqlite3.open(path), at + (step + 1) * (day + 1));
+        if (step == 0) {
+          phone.store.submitMessage(id: 'plants', sessionId: 'light', text: '我今天给阳台的花浇水了。',
+              saidAtUtc: at, offsetMinutes: 480);
+          phone.db.execute('CREATE TABLE pressure(data BLOB)');
+        }
+        if (step == 0 || (step == 1 && review == 'full again')) {
+          phone.db.execute("CREATE TEMP TRIGGER full_on_diary BEFORE INSERT ON memory_cards WHEN NEW.collection='diary' "
+              'BEGIN INSERT INTO pressure VALUES(zeroblob(4194304)); END');
+          final pages = phone.db.select('PRAGMA page_count').single.values.single as int;
+          phone.db.execute('PRAGMA max_page_count=${pages + 12}');
+        }
+        final before = requests;
+        final worker = phone.withHttp((request) async {
+          requests++;
+          final messages = (jsonDecode(request.body) as Map)['messages'] as List;
+          if (messages.length > 1 || (step > 0 && review == 'nothing to write')) return _reply('整理结束。');
+          final sources = _input(request)['sources'] as List;
+          return _tool('diary', jsonEncode({
+            'text': step == 0 ? initial : revised,
+            'sources': [for (final m in sources) (m as Map)['id']],
+          }), id: 'draft-$requests');
+        });
+        final done = await worker.consolidate(offsetMinutes: 480);
+        parents.addAll(phone.store.requests().map((p) => p['batch_id'] as String));
+        if (step == 0 || (step == 1 && review == 'full again')) {
+          expect(done, CompanionMemoryWork.waiting);
+          expect(phone.store.cards(), isEmpty);
+        } else {
+          final last = review == 'full again' ? 2 : 1;
+          if (step == last) expect(done, CompanionMemoryWork.committed);
+          if (step > last) {
+            expect(done, CompanionMemoryWork.idle);
+            expect(requests, before);
+          }
+          expect(phone.store.cards().map((c) => c['text']), review == 'nothing to write' ? isEmpty : [revised]);
+        }
+        await worker.stop();
+        phone.dispose();
+      }
+      expect(parents, hasLength(1));
+    });
+  }
+
+  test('organize finishes when a second tool in the same run stores the missing diary', () async {
+    final phone = _Phone();
+    phone.say('s', '我把船票装进了蓝信封。');
+    phone.now += Duration.millisecondsPerDay;
+    phone.db.execute('CREATE TABLE pressure(data BLOB)');
+    phone.db.execute("CREATE TEMP TRIGGER full_diary BEFORE INSERT ON memory_cards WHEN NEW.collection='diary' "
+        'BEGIN INSERT INTO pressure VALUES(zeroblob(4194304)); END');
+    final pages = phone.db.select('PRAGMA page_count').single.values.single as int;
+    phone.db.execute('PRAGMA max_page_count=${pages + 12}');
+    final results = <bool>[];
+    var requests = 0;
+    final worker = phone.withHttp((request) async {
+      requests++;
+      final messages = (jsonDecode(request.body) as Map<String, Object?>)['messages'] as List<Object?>;
+      if (messages.length > 1) {
+        final message = messages.last as Map<String, Object?>;
+        final result = (message['content'] as List<Object?>).last as Map<String, Object?>;
+        results.add((jsonDecode(result['content'] as String) as Map<String, Object?>)['applied'] == true);
+      }
+      if (requests == 2) phone.db.execute('DROP TRIGGER full_diary');
+      if (requests > 2) return _reply('整理结束。');
+      return _tool('diary', jsonEncode({'text': '今天聊到了船票。', 'sources': ['s']}), id: 'daily-$requests');
+    });
+    final outcome = await worker.consolidate(offsetMinutes: 480);
+    expect(results, [false, true]);
+    expect(phone.store.cards().map((row) => row['text']), ['今天聊到了船票。']);
+    expect(outcome, CompanionMemoryWork.committed);
+    expect(phone.db.select('SELECT state FROM memory_agent_maintenance_claims').single['state'], 'finished');
+  });
+
+  test('organize reuses an applied memory after the missing diary has recovered', () async {
+    final dir = Directory.systemTemp.createTempSync('organize-replay-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final path = '${dir.path}/archive.sqlite';
+    final first = _Phone(sqlite3.open(path));
+    first.pair();
+    first.now += Duration.millisecondsPerDay;
+    first.db.execute('CREATE TABLE pressure(data BLOB)');
+    first.db.execute("CREATE TEMP TRIGGER full_diary BEFORE INSERT ON memory_cards WHEN NEW.collection='diary' "
+        'BEGIN INSERT INTO pressure VALUES(zeroblob(4194304)); END');
+    final pages = first.db.select('PRAGMA page_count').single.values.single as int;
+    first.db.execute('PRAGMA max_page_count=${pages + 12}');
+    const fact = '酸奶我只买原味';
+    final results = <Map>[];
+    var recovering = false, requests = 0;
+    http.Response answer(http.Request request) {
+      final messages = (jsonDecode(request.body) as Map)['messages'] as List;
+      requests++;
+      if (messages.length > 1) {
+        final tools = (messages.last as Map)['content'] as List;
+        results.add(jsonDecode((tools.last as Map)['content'] as String) as Map);
+        if (messages.length > 3) return _reply('整理结束。');
+      }
+      if ((messages.length == 1) == recovering) {
+        return _tool('diary', jsonEncode({'text': '今天记下原味酸奶。', 'sources': ['s1']}), id: 'daily-$requests');
+      }
+      return _tool('remember', jsonEncode({'text': fact, 'source': 's1'}), id: 'fact-$requests');
+    }
+    final worker = first.withHttp((request) async => answer(request));
+    expect(await worker.consolidate(offsetMinutes: 480), CompanionMemoryWork.waiting);
+    final original = first.store.cards().singleWhere((card) => card['text'] == fact);
+    expect(results.map((row) => row['applied'] == true), [true, false]);
+    await worker.stop();
+    first.dispose();
+    recovering = true;
+    final next = _Phone(sqlite3.open(path), first.now + Duration.millisecondsPerDay + 1);
+    final retry = next.withHttp((request) async => answer(request));
+    expect(await retry.consolidate(offsetMinutes: 480), CompanionMemoryWork.committed);
+    expect(next.store.cards().where((card) => card['collection'] == 'diary'), hasLength(1));
+    final kept = next.store.cards().where((card) => card['text'] == fact).single;
+    expect([kept['id'], kept['row_rev']], [original['id'], original['row_rev']]);
+    expect(results.last['replayed'], true);
+    expect(results.map((row) => row['applied'] == true), [true, false, true, true]);
+    expect(next.store.requests().map((row) => row['batch_id']).toSet(), hasLength(1));
+  });
 
   test('A2 organize uses completed tool results, one parent, and one receipt for each physical request', () async {
     final phone = _Phone()..pair();
