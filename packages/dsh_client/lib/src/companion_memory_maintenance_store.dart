@@ -792,6 +792,10 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
               row['id'],
             ]);
           }
+          if (row['category'] == 'organize') {
+            _settlePendingCardReview(saved['turn_id'] as String,
+                rateLimited: terminal == 'http_error' && usage['http_status'] == 429);
+          }
           if (row['category'] == 'organize' && terminal == 'http_error' && usage['http_status'] == 429) {
             final turn = _agentTurn(saved['turn_id'] as String);
             final role = turn['character_id'] as String?;
@@ -1247,7 +1251,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     final examined = !deferred && (successful || _agentMaintenanceEffectPossible(turn));
     if (turn['origin_kind'] == 'organize' && !deferred) {
       _discardOrganizeRepair(turnId);
-      if (examined) _markAgentOrganizeExamined(turn);
+      if (examined) _markAgentOrganizeExamined(turn, successful: successful);
     }
     _db.execute('UPDATE memory_agent_turns SET closed=1 WHERE id=?', [turnId]);
     final completed = {
@@ -1367,14 +1371,66 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     ]);
   }
 
-  void _markAgentOrganizeExamined(Row turn) {
+  void _markUnconfirmedCardReview(String id, int revision, String turnId) {
+    final rows = _db.select('''SELECT c.maintenance_row_rev AS checked, p.previous_rev FROM memory_cards c
+      LEFT JOIN memory_agent_pending_card_reviews p ON p.card_id=c.id AND p.row_rev=c.row_rev
+      WHERE c.id=? AND c.row_rev=? LIMIT 1''', [id, revision]);
+    if (rows.isEmpty) return;
+    final checked = rows.single['checked'] as int;
+    final previous = rows.single['previous_rev'] as int? ?? checked;
+    if (previous == revision) return; // This revision already had an independent review.
+    if (checked != revision) {
+      _db.execute('UPDATE memory_cards SET maintenance_row_rev=row_rev WHERE id=? AND row_rev=?', [id, revision]);
+    }
+    _db.execute('INSERT OR IGNORE INTO memory_agent_pending_card_reviews VALUES(?,?,?,?)',
+        [turnId, id, revision, previous]);
+  }
+
+  void _settlePendingCardReview(String turnId, {required bool rateLimited}) {
+    if (_db.select("SELECT 1 FROM sqlite_master WHERE name='memory_agent_pending_card_reviews'").isEmpty) return;
+    final marks = _db.select('SELECT * FROM memory_agent_pending_card_reviews WHERE turn_id=?', [turnId]);
+    if (marks.isEmpty) return;
+    if (!rateLimited) {
+      // A single confirmed examination of this revision is enough.
+      _db.execute('''DELETE FROM memory_agent_pending_card_reviews WHERE card_id IN
+        (SELECT card_id FROM memory_agent_pending_card_reviews WHERE turn_id=?)''', [turnId]);
+      return;
+    }
+    if (_agentMaintenanceEffectPossible(_agentTurn(turnId))) return;
+    _db.execute('DELETE FROM memory_agent_pending_card_reviews WHERE turn_id=?', [turnId]);
+    for (final mark in marks) {
+      _db.execute('''UPDATE memory_cards SET maintenance_row_rev=?1 WHERE id=?2 AND row_rev=?3
+        AND maintenance_row_rev=?3 AND NOT EXISTS(
+          SELECT 1 FROM memory_agent_pending_card_reviews WHERE card_id=?2)''',
+        [mark['previous_rev'], mark['card_id'], mark['row_rev']]);
+    }
+  }
+
+  void _markAgentOrganizeExamined(Row turn, {bool successful = false}) {
     // Only this actually served scope, never the parent's unserved roles.
-    // A later external edit remains unexamined even if the old request ends.
-    for (final card in _agentRevisions(turn['shown_cards'] as String).entries) {
-      _db.execute('UPDATE memory_cards SET maintenance_row_rev=row_rev WHERE id=? AND row_rev=?', [
-        card.key,
-        card.value,
-      ]);
+    final cards = _agentRevisions(turn['shown_cards'] as String);
+    final provisional = !successful && cards.isNotEmpty && turn['character_id'] != null &&
+        !_agentMaintenanceEffectPossible(turn, includeMissingUsage: false);
+    if (provisional) {
+      _db.execute('''CREATE TABLE IF NOT EXISTS memory_agent_pending_card_reviews(
+        turn_id TEXT NOT NULL REFERENCES memory_agent_turns(id) ON DELETE CASCADE,
+        card_id TEXT NOT NULL REFERENCES memory_cards(id) ON DELETE CASCADE,
+        row_rev INTEGER NOT NULL, previous_rev INTEGER NOT NULL, PRIMARY KEY(turn_id,card_id));
+        CREATE INDEX IF NOT EXISTS memory_agent_pending_card_review_id ON memory_agent_pending_card_reviews(card_id);
+        CREATE TRIGGER IF NOT EXISTS memory_agent_replace_pending_card_review
+          AFTER UPDATE OF maintenance_row_rev ON memory_cards
+          BEGIN DELETE FROM memory_agent_pending_card_reviews WHERE card_id=NEW.id; END;
+        CREATE TRIGGER IF NOT EXISTS memory_agent_drop_stale_card_review
+          AFTER UPDATE OF row_rev ON memory_cards WHEN NEW.row_rev!=OLD.row_rev
+          BEGIN DELETE FROM memory_agent_pending_card_reviews WHERE card_id=NEW.id; END''');
+    }
+    for (final card in cards.entries) {
+      if (provisional) {
+        _markUnconfirmedCardReview(card.key, card.value, turn['id'] as String);
+      } else {
+        _db.execute('UPDATE memory_cards SET maintenance_row_rev=row_rev WHERE id=? AND row_rev=?',
+            [card.key, card.value]);
+      }
     }
     final claim = _agentClaim(turn['claim_id'] as String);
     final completed = {..._agentIds(claim['completed_scopes'] as String), turn['character_id'] as String? ?? ''};

@@ -7941,6 +7941,84 @@ void main() {
       });
     }
 
+    for (final laterReview in [false, true]) {
+      test('a late 429 returns only the card revision the interrupted scope checked (later review: $laterReview)', () {
+        now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
+        final role = character('local:card-review');
+        final source = sayAs('user:host:older', '我们一起去了海洋馆。', role);
+        final result = call(begin(source), 'own', 'remember', {
+          'collection': 'our_story', 'text': '我们一起去了海洋馆。', 'source': source['id'],
+        });
+        expect(result.applied, isTrue, reason: result.code);
+        final card = result.targetId!;
+        final saved = actualCard(card);
+        expect(saved['maintenance_row_rev'], isNot(saved['row_rev']));
+        now += 2 * Duration.millisecondsPerDay;
+        store.setScreenMemoryEnabled(true);
+        final screen = sayAs('screen:host:limited', '阅读页上有一本纸质书。', role, role: 'assistant');
+        now += Duration.millisecondsPerDay;
+        final claim = next()!['id']! as String;
+        final shared = store.beginAgentMaintenance(kind: 'organize', claimId: claim)['id']! as String;
+        observed(reserve(shared));
+        store.finishAgentMaintenance(turnId: shared, complete: true);
+        final turn = store.beginAgentMaintenance(kind: 'organize', claimId: claim, characterId: role);
+        expect((turn['cards'] as List<MemoryRow>).map((row) => row['id']), contains(card));
+        grantMaintenance(turn);
+        final turnId = turn['id']! as String;
+        final request = reserve(turnId);
+        store.markRequestSent(request);
+        final usage = <String, Object?>{
+          'provider': 'deepseek', 'model': 'deepseek-flash', 'http_status': 429, 'terminal': 'http_error',
+        };
+        final writer = sqlite3.open('${directory.path}/memory.sqlite');
+        writer.execute('BEGIN IMMEDIATE');
+        database.execute('PRAGMA busy_timeout=0');
+        try {
+          expect(() => store.recordUsage(request, usage),
+              throwsA(isA<SqliteException>().having((error) => error.resultCode, 'code', SqlError.SQLITE_BUSY)));
+          store.deferAgentMaintenanceUsage(archiveId: store.archive['id']! as String, turnId: turnId,
+              requestId: request, provider: 'deepseek', model: 'deepseek-flash', usage: usage);
+        } finally {
+          writer.close();
+        }
+        final journal = sqlite3.open('${directory.path}/memory.sqlite.screen-usage.sqlite');
+        journal.execute('BEGIN EXCLUSIVE');
+        try {
+          reopen();
+          expect(store.requests().singleWhere((row) => row['id'] == request)['raw_usage'], isNull);
+          expect(actualCard(card)['maintenance_row_rev'], saved['row_rev'],
+              reason: 'an unconfirmed sent request still counts under the existing daily policy');
+          if (laterReview) {
+            // This is the existing v24 reader's actual confirmation statement.
+            final other = sqlite3.open('${directory.path}/memory.sqlite');
+            try {
+              other.execute('UPDATE memory_cards SET maintenance_row_rev=row_rev WHERE id=? AND row_rev=?',
+                  [card, saved['row_rev']]);
+            } finally {
+              other.close();
+            }
+          }
+        } finally {
+          journal.close();
+        }
+        reopen();
+        expect(store.requests().singleWhere((row) => row['id'] == request)['terminal'], 'http_error');
+        store.deleteMessage(id: screen['id']! as String, expectedSourceRev: 1);
+        now += Duration.millisecondsPerDay;
+        final fresh = next();
+        if (laterReview) {
+          expect(fresh, isNull, reason: 'the independent review of exactly this revision must remain effective');
+        } else {
+          expect(fresh, isNotNull, reason: 'the private card has independent surviving evidence and was never reviewed');
+          final resumed = store.beginAgentMaintenance(kind: 'organize', claimId: fresh!['id']! as String, characterId: role);
+          expect(resumed['sources'], isEmpty);
+          expect((resumed['cards'] as List<MemoryRow>).map((row) => row['id']), [card]);
+        }
+        expect(actualCard(card)['row_rev'], saved['row_rev']);
+        expect(actualCard(card)['text'], saved['text']);
+      });
+    }
+
     test('a released role receipt keeps only the served shared scope examined', () {
       now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
       final role = character('local:screen-organize');
