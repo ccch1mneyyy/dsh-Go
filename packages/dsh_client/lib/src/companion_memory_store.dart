@@ -575,6 +575,7 @@ class CompanionMemoryStore {
   late final String _presenceArchiveId;
   bool _screenMemoryEnabled;
   bool _originalRecoveryLocked = false;
+  bool _maintenanceRecoveryLocked = false;
   late CompanionMemoryBudget _requestBudget;
 
   _PendingRawErase? _pendingRawErase;

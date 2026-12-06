@@ -7861,6 +7861,51 @@ void main() {
       });
     }
 
+    for (final preflight in [false, true]) {
+      test('an open archive retries a blocked maintenance receipt on the next opportunity (preflight: $preflight)', () {
+        now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
+        final role = character('local:open-archive');
+        store.setScreenMemoryEnabled(true);
+        final source = sayAs('screen:host:open', '画面中有座灯塔。', role, role: 'assistant');
+        now += Duration.millisecondsPerDay;
+        final diary = next()!['id']! as String;
+        final shared = store.beginAgentMaintenance(kind: 'organize', claimId: diary)['id']! as String;
+        observed(reserve(shared));
+        store.finishAgentMaintenance(turnId: shared, complete: true);
+        final personal = store.beginAgentMaintenance(kind: 'organize', claimId: diary, characterId: role)['id']! as String;
+        final request = reserve(personal);
+        if (preflight) {
+          store.markRequestUncertain(request);
+        } else {
+          store.markRequestSent(request);
+        }
+        final usage = {
+          'provider': 'deepseek', 'model': 'deepseek-flash', if (!preflight) 'http_status': 429,
+          'terminal': preflight ? 'preflight_error' : 'http_error', 'complete': false,
+        };
+        store.deferAgentMaintenanceUsage(archiveId: store.archive['id']! as String, turnId: personal,
+            requestId: request, provider: 'deepseek', model: 'deepseek-flash', usage: usage, notSent: preflight);
+        final journal = sqlite3.open('${directory.path}/memory.sqlite.screen-usage.sqlite');
+        journal.execute('BEGIN EXCLUSIVE');
+        try {
+          reopen();
+          expect(next(), isNull, reason: 'a repeated attempt while still locked keeps the original claim and receipt');
+          expect(store.requests().singleWhere((row) => row['id'] == request)['raw_usage'], isNull);
+        } finally {
+          journal.close();
+        }
+        now += Duration.millisecondsPerDay;
+        final renewed = next();
+        expect(renewed, isNotNull, reason: 'the same open room can organize after the receipt journal unlocks');
+        final turn = store.beginAgentMaintenance(kind: 'organize', claimId: renewed!['id']! as String, characterId: role);
+        expect((turn['sources'] as List<MemoryRow>).map((row) => row['id']), [source['id']]);
+        final receipt = store.requests().singleWhere((row) => row['id'] == request);
+        expect(receipt['raw_usage'], usage);
+        expect(receipt['state'], preflight ? 'released' : 'finished');
+        expect(receipt['terminal'], preflight ? 'not_sent' : 'http_error');
+      });
+    }
+
     for (final recovery in ['finish', 'reopen', 'queued receipt', 'busy journal on first open', 'disabled while queued', 'preflight disabled while queued',
       'preflight old reader retired', 'preflight old reader disabled', 'early busy journal on first open',
       'early disabled while queued', 'early old reader retired', 'early old reader disabled']) {
