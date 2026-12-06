@@ -45,6 +45,35 @@ void main() {
     expect(_text(fast.model.allCalls.single.body!), contains('new question'));
   });
 
+  for (final longNewest in [false, true]) {
+    test('an unreadable older body stays outside the needed page when longNewest=$longNewest', () async {
+      final h = await _Harness.open();
+      final hugeIndex = longNewest ? 95 : 94;
+      await h.importHistory([for (var i = 0; i < 96; i++) _message(i == hugeIndex ? '鲸' * 8192 : 't$i')]);
+      final path = await h.engine.path(h.chat, limit: 96);
+      final unread = path[longNewest ? 91 : 63];
+      final database = sqlite3.open('${h.root.path}/tavern.sqlite3');
+      try {
+        database.execute('UPDATE nodes SET at = ? WHERE id = ?', ['unreadable legacy date', unread.nodeId]);
+      } finally {
+        database.close();
+      }
+      final call = h.model.prepare();
+      final events = T24Events(h.engine.send(h.chat, 'new question'));
+      final reachedModel = await Future.any([
+        call.listening.future.then((_) => true),
+        events.done.future.then((_) => false),
+      ]);
+      if (reachedModel) {
+        call.add(const ModelText('The reply.'));
+        await call.finish();
+      }
+      await events.done.future;
+      expect(reachedModel, isTrue);
+      expect(events.values.whereType<TavernTurnFailed>(), isEmpty);
+    });
+  }
+
   test('explicitly disabling cache trimming restores the ordinary larger history window', () async {
     final h = await _Harness.open();
     await h.importHistory(_history(160));
