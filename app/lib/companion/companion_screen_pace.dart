@@ -134,8 +134,8 @@ class CompanionScreenPace {
     unicode: true,
   );
 
-  // 二十分 can be twenty points or two followed by the word 十分. Only
-  // split the score when the other clause identifies the same predicate.
+  // 二十分 can be twenty points or two followed by the word 十分. Retain
+  // the shorter boundary until a tally or the predicate resolves the reading.
   static const _beforeAdverb = r'(?=十分(?!钟|制|之|出(?:胜负|高下|输赢))\p{Script=Han})';
   static final _scoreBoundary = RegExp('$_scoreStart([0-9]+|$_hanSide$_beforeAdverb|$_hanSide)|[0-9]+:[0-9]+', unicode: true);
   static final _followingDegree = RegExp(
@@ -145,32 +145,71 @@ class CompanionScreenPace {
 
   static final _clauseBreak = RegExp(r'[，。！？；!?;\n]|[.,](?![0-9])');
 
-  static ({String text, bool sameWording}) _separateScoreWords(String text, String other) {
-    if (!text.contains('十分')) return (text: text, sameWording: true);
+  static final _tally = RegExp('((?:打进|攻入|进|得到|拿到)了?|得了)($_hanSide|[0-9]+)(?=球|分(?!钟|之))', unicode: true);
+  static final _team = RegExp('主队|客队');
+  static const _periodWords = r'(?:[上下前后本这首末]|第[一二三四五六七八九十0-9]+)(?:半场|轮|场|节|局|盘)';
+  static final _period = RegExp(_periodWords);
+  static final _scoringTeam = RegExp('(主队|客队)(?:$_periodWords)?(?:最终|最后)?以\$');
+  static final _sentenceEnd = RegExp(r'[。！？；!?;\n]|[.](?![0-9])');
+  static final _actual = RegExp(r'但(?:是)?|却|实际(?:上)?');
+  static final _totalWords = RegExp(r'^(?:全场|最终|已(?:经)?|一共|总共|共|只|仅|才|合计|总计)*$');
+  static final _missed = RegExp(r'^(?:并|还)?(?:没(?:有)?|未(?:能)?|差(?:一)?点|险些)$');
+
+  // Only an opponent's stated tally for this period can decide between the
+  // two readings. A shot, an unmade goal or another period is not that tally.
+  static bool? _tallyUsesDegree(String text, Match score) {
+    final before = text.substring(0, score.start);
+    final clause = before.split(_clauseBreak).last;
+    final scoringTeam = _scoringTeam.firstMatch(clause)?[1];
+    if (scoringTeam == null) return null;
+    String? period(String words) {
+      final name = _period.firstMatch(words)?[0];
+      return name == '本场' || name == '这场' ? null : name;
+    }
+    final scoringPeriod = period(clause);
+    final sentence = before.split(_sentenceEnd).last + text.substring(score.start).split(_sentenceEnd).first;
+    final shorter = _scoreValue(score[2]!);
+    final possible = {shorter, _scoreValue(_number.matchAsPrefix(text, score.start)![2]!)};
+    final totals = <String>{};
+    String? side, tallyPeriod;
+    for (final words in sentence.split(_clauseBreak)) {
+      final teams = _team.allMatches(words).toList();
+      if (teams.isNotEmpty || _actual.matchAsPrefix(words) == null) {
+        side = teams.length == 1 ? teams.single[0] : null;
+        tallyPeriod = period(words);
+      }
+      if (side == null || side == scoringTeam || tallyPeriod != scoringPeriod) continue;
+      final start = teams.isEmpty ? 0 : teams.single.end;
+      for (final found in _tally.allMatches(words, start)) {
+        final intro = words.substring(start, found.start).split(_actual).last.replaceFirst(_period, '');
+        final value = _scoreValue(found[2]!);
+        if (_totalWords.hasMatch(intro)) totals.add(value);
+        if (_missed.hasMatch(intro)) possible.remove(value);
+      }
+    }
+    if (totals.length == 1) possible.retainAll(totals);
+    return possible.length == 1 ? possible.single == shorter : null;
+  }
+
+  static String _separateScoreWords(String text, String other) {
+    if (!text.contains('十分')) return text;
     String subject(String line, int at) => _words(line.substring(0, at).split(_clauseBreak).last);
     String predicate(String line, int at) => line.substring(at).split(_clauseBreak).first.trim();
     final peers = _scoreBoundary.allMatches(other).iterator;
-    var sameWording = true;
-    final separated = text.replaceAllMapped(_scoreBoundary, (match) {
+    return text.replaceAllMapped(_scoreBoundary, (match) {
       final score = match[0]!;
-      if (!peers.moveNext() || match[1] == null || !text.startsWith('十分', match.end)) return score;
-      final peer = peers.current;
-      if (subject(text, match.start) != subject(other, peer.start)) return score;
+      final peer = peers.moveNext() ? peers.current : null;
+      if (match[1] == null || !text.startsWith('十分', match.end)) return score;
+      // The named opponent's own goals or points can resolve 二十分 before
+      // another line supplies wording for the same team's predicate.
+      final usesDegree = _tallyUsesDegree(text, match);
+      if (usesDegree != null) return usesDegree ? '$score ' : score;
+      if (peer == null || subject(text, match.start) != subject(other, peer.start)) return score;
       final peerScore = _number.matchAsPrefix(other, peer.start)!;
       final degree = _followingDegree.matchAsPrefix(other, peerScore.end);
-      if (degree == null) return score;
-      if (predicate(text, match.end + 2) != predicate(other, degree.end)) return score;
-
-      // Both clauses describe the same team and predicate. If the shorter
-      // score agrees, 十分 is the degree word in front of that predicate.
-      final peerValue = _numbers(peerScore[0]!);
-      if (_numbers(score) == peerValue) return '$score ';
-      // A full score can leave 分胶着, which cannot stand for 很胶着
-      // just because the lines share a long introduction or trailing clause.
-      sameWording = false;
-      return score;
+      if (degree == null || predicate(text, match.end + 2) != predicate(other, degree.end)) return score;
+      return '$score ';
     });
-    return (text: separated, sameWording: sameWording);
   }
 
   // Only a score label licenses dropping display padding or separator spaces.
@@ -249,8 +288,10 @@ class CompanionScreenPace {
       }
       return '${match[1]}${match[2] ?? match[3]}时刻';
     });
-    return withoutClocks.replaceAllMapped(_labeledScore, (match) =>
-        '${match[1]}${match[2]!.replaceFirst(_scorePadding, '')}:${match[3]!.replaceFirst(_scorePadding, '')}');
+    return withoutClocks
+        .replaceAllMapped(_tally, (m) => '${m[1]}${_scoreValue(m[2]!)}')
+        .replaceAllMapped(_labeledScore, (match) =>
+            '${match[1]}${match[2]!.replaceFirst(_scorePadding, '')}:${match[3]!.replaceFirst(_scorePadding, '')}');
   }
 
   /// The words of [text] with every number as one mark, so 18 and 1.8 read alike here.
@@ -291,8 +332,8 @@ class CompanionScreenPace {
       final previous = _withoutClockTimes(old);
       final oldScore = _separateScoreWords(previous, current);
       final newScore = _separateScoreWords(current, previous);
-      if (_alike(_words(oldScore.text), newScore.text == current ? words : _words(newScore.text))) {
-        return oldScore.sameWording && newScore.sameWording && _numbers(oldScore.text) == _numbers(newScore.text);
+      if (_alike(_words(oldScore), newScore == current ? words : _words(newScore))) {
+        return _numbers(oldScore) == _numbers(newScore);
       }
     }
     return null;
