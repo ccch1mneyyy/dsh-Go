@@ -7,6 +7,7 @@ const fixture = JSON.parse(readFileSync(process.env.DSH_CANVAS_DELTA, 'utf8'));
 
 class Element {
   children = [];
+  moves = 0;
   dataset = {};
   attrs = new Map();
   classList = { contains: (s) => this.className === s, toggle() {} };
@@ -19,6 +20,7 @@ class Element {
   get nextElementSibling() { return this.parent.children[this.parent.children.indexOf(this) + 1]; }
   appendChild(el) { this.insertBefore(el, null); }
   insertBefore(el, before) {
+    if (el.parent) el.moves++;
     el.remove();
     el.parent = this;
     this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, el);
@@ -35,7 +37,7 @@ class Element {
   querySelector(selector) { return this.querySelectorAll(selector)[0]; }
 }
 
-test('full draw, append, reorder, edit, remove, empty and new path', () => {
+function canvas() {
   const chat = new Element();
   const document = { body: {}, createElement: () => new Element(), getElementById: () => chat };
   const w = {
@@ -47,9 +49,14 @@ test('full draw, append, reorder, edit, remove, empty and new path', () => {
   w.window = w;
   const script = fixture.page.match(/<script nonce="test">([\s\S]*)<\/script><\/body>/)[1];
   vm.runInNewContext(script, w);
+  return { chat, render: w.dsh.render };
+}
+
+test('full draw, append, reorder, edit, remove, empty and new path', () => {
+  const { chat, render } = canvas();
   let retained;
   fixture.updates.forEach((update, i) => {
-    w.dsh.render(update);
+    render(update);
     const expected = fixture.expected[i];
     assert.deepEqual(chat.children.map((m) => [m.dataset.node, m.getAttribute('mesid'),
       m.getAttribute('ch_name'), m.querySelector('.mes_text').innerHTML]),
@@ -57,4 +64,20 @@ test('full draw, append, reorder, edit, remove, empty and new path', () => {
     if (i === 0) retained = chat.children[2];
     if (i >= 1 && i <= 3) assert.equal(chat.children.find((m) => m.dataset.node === 'node-13'), retained);
   });
+});
+
+test('removing or replacing an earlier row never detaches its surviving neighbours', () => {
+  const { chat, render } = canvas();
+  const initial = fixture.expected[0];
+  render(initial);
+  const [, second, third] = chat.children;
+  render({ length: 2, changes: [[0, 1, 0], [1, 2, 1]] });
+  assert.deepEqual(chat.children.map((m) => m.moves), [0, 0]);
+  assert.equal(chat.children[0], second);
+  assert.equal(chat.children[1], third);
+
+  render({ length: 2, changes: [[0, { ...initial[1], mesid: 0, html: '<p>Edited</p>' }]] });
+  assert.notEqual(chat.children[0], second);
+  assert.equal(chat.children[1], third);
+  assert.equal(third.moves, 0);
 });

@@ -13,6 +13,15 @@ TavernCanvasEntry entry(int number, {String? html, int? floor, String? name}) =>
 );
 
 void main() {
+  test('only an affirmative WebView result acknowledges a canvas update', () {
+    for (final result in <Object>[true, 'true']) {
+      expect(tavernCanvasAcknowledged(result), isTrue);
+    }
+    for (final result in <Object>[false, 'false', '', 1]) {
+      expect(tavernCanvasAcknowledged(result), isFalse);
+    }
+  });
+
   test('appending or editing one floor sends only that floor across the bridge', () {
     final history = List.generate(500, (i) => entry(i, html: '段落$i${'文' * 400}'));
     final next = [...history, entry(500, html: '<p>最后一行</p>')];

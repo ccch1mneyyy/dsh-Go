@@ -517,7 +517,7 @@ class _TavernCanvasViewState extends ConsumerState<TavernCanvasView> {
         '!!window.dsh&&dsh.page===$document&&(dsh.render($json),true)',
       );
       if (!mounted || document != _document) return;
-      _rendered = applied == true ? entries : null;
+      _rendered = tavernCanvasAcknowledged(applied) ? entries : null;
     } catch (_) {
       if (!mounted || document != _document) return;
       // The page may have applied part of a draw. Recover with a full list.

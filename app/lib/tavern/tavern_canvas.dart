@@ -95,6 +95,9 @@ String _inScript(Object? value) => jsonEncode(value).replaceAll('<', r'\u003c');
 /// The full list sent when a page first draws its story.
 String tavernCanvasJson(List<TavernCanvasEntry> entries) => jsonEncode([for (final e in entries) e.toJson()]);
 
+/// Android WebView can return a JavaScript boolean as its JSON text.
+bool tavernCanvasAcknowledged(Object result) => result == true || result == 'true';
+
 /// Subsequent draws carry the positions that changed. A relocated entry can
 /// refer to its previous position even when its floor number also changed.
 String? tavernCanvasUpdate(List<TavernCanvasEntry>? previous, List<TavernCanvasEntry> entries) {
@@ -474,11 +477,18 @@ ${lowPower ? tavernCalmJs : ''}
       var replied=writing;writing=false;
       // A message drawn as it was is kept, not drawn again: its HTML (and
       // anything a card put in it) stays as it is.
-      var kept=Object.create(null),fresh=[];
-      for(var c=chat.firstElementChild;c;c=c.nextElementSibling){if(c.dataset.node)kept[c.dataset.node]=c;}
+      var kept=Object.create(null),fresh=[],wanted=new Map();
+      list.forEach(function(e){wanted.set(e.node,e);});
+      // Removing obsolete rows first leaves the surviving iframes connected.
+      for(var c=chat.firstElementChild,next;c;c=next){
+        next=c.nextElementSibling;
+        var e=wanted.get(c.dataset.node);
+        if(e&&sameMessage(c._dsh,e))kept[c.dataset.node]=c;
+        else{sight.unwatch(c);c.remove();}
+      }
       for(var i=0;i<list.length;i++){
         var e=list[i],m=kept[e.node||''];
-        if(m&&sameMessage(m._dsh,e)){delete kept[e.node];m.setAttribute('mesid',String(e.mesid));}
+        if(m){delete kept[e.node];m.setAttribute('mesid',String(e.mesid));}
         else{m=mes(e);fresh.push(m);}
         m._dsh=e;
         // Only the latest are always drawn; the rest while in sight.
@@ -486,7 +496,6 @@ ${lowPower ? tavernCalmJs : ''}
         var at=chat.children[i];
         if(at!==m)chat.insertBefore(m,at||null);
       }
-      while(chat.children.length>list.length){sight.unwatch(chat.lastElementChild);chat.lastElementChild.remove();}
       fresh.forEach(dshScope);
       if(lowPower)dshCalm();
       lastList=list;
