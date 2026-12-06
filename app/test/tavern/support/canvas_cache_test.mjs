@@ -153,3 +153,28 @@ test('a floor drawn with its window index before delivery receives its absolute 
     indexChanges: { 100: row.ref }, variables: [variable(row)] });
   assert.equal(mesid, '100');
 });
+
+test('a new swipe on an old floor receives its absolute number with or without an append', async () => {
+  for (const append of [false, true]) {
+    const { w, chat, calls, snapshot, deliver } = page();
+    const ready = w.dsh.scripts.ready();
+    const history = Array.from({ length: 100 }, (_, i) => message(i, 'node-' + i));
+    snapshot(0, 'r0', history);
+    await ready;
+
+    const updated = { ...history[85], swipes: [{ ref: ref('new-swipe') }] };
+    const tail = message(100, 'new-tail');
+    let mesid = '5';
+    chat.firstElementChild = {
+      dataset: { node: 'new-swipe' },
+      setAttribute(name, value) { if (name === 'mesid') mesid = value; },
+    };
+    deliver(1, {
+      baseRevision: 'r0', newRevision: 'r1',
+      upsertMessages: append ? [updated, tail] : [updated],
+      indexChanges: append ? { 100: tail.ref } : {},
+    });
+    assert.equal(mesid, '85', 'append=' + append);
+    assert.equal(calls.filter((c) => c.method === 'snapshot').length, 1);
+  }
+});
