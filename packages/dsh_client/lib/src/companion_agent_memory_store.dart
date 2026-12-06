@@ -784,10 +784,9 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
           final claim = _agentClaim(turn['claim_id'] as String);
           final proofs = _fullWriteProofs(toolName, input, _agentRevisions(claim['source_revisions'] as String).keys.toSet());
           if (proofs != null && proofs.references.isNotEmpty) {
-            // Capture the grant used by this call before any subsequent group can update it.
-            final granted = _agentRevisions(turn['shown_cards'] as String);
+            // A grouped revision can write the parent its child now references.
             _db.execute('INSERT INTO memory_agent_extraction_references(turn_id,call_id,revisions) VALUES(?,?,?)', [
-              turnId, callId, _canonicalJson({for (final id in proofs.references) if (granted.containsKey(id)) id: granted[id]}),
+              turnId, callId, _canonicalJson({for (final id in proofs.references) if (shown.containsKey(id)) id: shown[id]}),
             ]);
           }
         }

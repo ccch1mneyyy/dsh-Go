@@ -343,6 +343,45 @@ void main() {
       }
     }
 
+    for (final groupEditsParent in [true, false]) {
+      for (final (laterEdit, retry) in [(false, false), (false, true), (true, false)]) {
+        test('a full replay checks the parent revision produced by its own group '
+            '(group edits parent: $groupEditsParent, later edit: $laterEdit, retry: $retry)', () {
+          final parent = seed('周末去画展。')['id'] as String;
+          final child = seed('有一幅蓝色的画。')['id'] as String;
+          say('exhibit', '我们看了周末画展里的蓝色作品。');
+          final turn = extract();
+          store.grantAgentCards(turnId: turn, cardRevisions: {parent: 1, child: 1});
+          final input = {
+            'changes': [
+              if (groupEditsParent) {'card': parent, 'source': 'exhibit', 'text': '我们去了周末的画展。'},
+              {'card': child, 'source': 'exhibit', 'references': [parent], 'text': '最喜欢画展里的蓝色作品。'},
+            ],
+          };
+          final original = call(turn, 'group', 'revise', input);
+          expect(original.applied, isTrue, reason: original.code);
+          if (laterEdit) {
+            final revised = call(turn, 'later', 'cancel', {'card': parent});
+            expect(revised.applied, isTrue, reason: revised.code);
+          }
+          final revision = actualCard(parent)['row_rev'];
+          withFullCardWrite('UPDATE', () => call(turn, 'full', 'revise', input));
+          if (retry) {
+            final replayed = call(turn, 'repeat', 'revise', input);
+            expect(replayed.applied, isTrue, reason: replayed.code);
+            expect(replayed.changedCardIds, isEmpty);
+          }
+          final complete = store.finishAgentMaintenance(
+            turnId: turn, complete: true, storageFullWrites: [(tool: 'revise', input: input)],
+          );
+          reopen();
+          expect(complete, !laterEdit);
+          expect(store.messages().single['extraction_state'], laterEdit ? 'pending' : 'done');
+          expect(actualCard(parent)['row_rev'], revision);
+        });
+      }
+    }
+
     for (final tool in ['cancel', 'quiet']) {
       for (final scenario in ['replaced', 'recovered', 'unrelated']) {
         test('settlement checks the effect of a full $tool call ($scenario)', () {
