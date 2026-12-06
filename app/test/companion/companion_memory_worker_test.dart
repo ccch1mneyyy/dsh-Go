@@ -506,6 +506,70 @@ void main() {
     expect(store.nextBatch(forceTail: true, estimateTokens: estimateCompanionMemoryTokens), isNull);
   });
 
+  for (final kind in ['extract', 'organize']) {
+    test('the $kind opportunity recovers a shown line without a new chat message or room restart', () async {
+      final day = DateTime.utc(2026, 10, 2, 12).millisecondsSinceEpoch;
+      final root = Directory.systemTemp.createTempSync('shown-maintenance-');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final path = '${root.path}/memory.sqlite';
+      final db = sqlite3.open(path);
+      final producer = CompanionMemoryStore(db, nowMilliseconds: () => day);
+      final role = producer.ensureCompanionCharacter(sourceKey: 'local:open-maintenance')['id']! as String;
+      final archive = producer.archive;
+      const id = 'screen::still-visible', words = '航海图上那座白塔还亮着。';
+      final line = (
+        history: (id: archive['id']! as String, cutoff: archive['history_after_seq']! as int),
+        id: id, sessionId: producer.lightSessionId, characterId: role, hostKey: null,
+        words: words, saidAtUtc: day - Duration.millisecondsPerDay, offsetMinutes: 0,
+        saw: '白塔', appLabel: '航海图',
+      );
+      final writer = sqlite3.open(path);
+      db.execute('PRAGMA busy_timeout=0');
+      writer.execute('BEGIN IMMEDIATE');
+      try {
+        expect(() => producer.saveShownScreenOriginal(line),
+            throwsA(isA<SqliteException>().having((e) => e.resultCode, 'code', SqlError.SQLITE_BUSY)));
+        expect(producer.deferShownScreenOriginal(line), isTrue);
+      } finally {
+        writer.close();
+        producer.close();
+      }
+      final guard = sqlite3.open('$path.screen-usage.sqlite');
+      guard.execute('BEGIN EXCLUSIVE');
+      final phone = _Phone(sqlite3.open(path), day);
+      final room = Object();
+      final requests = <Map<String, Object?>>[];
+      final route = CompanionLightMemoryTransport(apiKey: () => 'test', client: () => MockClient((request) async {
+        requests.add(_input(request));
+        return _reply('Nothing further to save.');
+      }));
+      phone.memory.enter(room, transport: () => route, estimateTokens: estimateCompanionMemoryTokens, characterId: role);
+      Future<CompanionMemoryWork> poll() => kind == 'extract'
+          ? phone.memory.extract(room, forceTail: true, offsetMinutes: 0)
+          : phone.memory.consolidate(room, offsetMinutes: 0);
+      try {
+        expect(phone.store.messages(), isEmpty);
+        expect(await poll(), CompanionMemoryWork.idle);
+        expect(requests, isEmpty);
+      } finally {
+        guard.close();
+      }
+      await poll();
+      await poll(); // Organizing serves one role per opportunity.
+      final offered = [
+        for (final req in requests)
+          for (final source in (req['sources']! as List).cast<Map>())
+            if (source['id'] == id) source,
+      ];
+      expect(offered, hasLength(1), reason: 'the regular worker should receive the original without a new input');
+      expect(offered.single['source_rev'], 1);
+      expect(offered.single['text'], words);
+      expect(requests.where((req) => (req['sources']! as List).cast<Map>().any((s) => s['id'] == id))
+          .map((req) => req['character_id']), [role]);
+      expect(phone.store.messages().map((row) => row['id']), [id]);
+    });
+  }
+
   test('a role offered yesterday’s screen line after HTTP 429 keeps the receipt and can try on the next day', () async {
     final phone = _Phone();
     phone.now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;

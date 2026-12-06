@@ -82,6 +82,72 @@ void main() {
     await directory.delete(recursive: true);
   });
 
+  test('a damaged screen receipt does not block the next original on reopen', () {
+    final path = store.databasePath;
+    for (final id in ['damaged', 'sound']) {
+      expect(store.deferShownScreenOriginal((
+        history: (id: store.archiveId, cutoff: store.archive['history_after_seq']! as int),
+        id: 'screen::$id', sessionId: store.lightSessionId, characterId: character, hostKey: null,
+        words: id, saidAtUtc: now, offsetMinutes: 0, saw: null, appLabel: null,
+      )), isTrue);
+    }
+    final journal = sqlite3.open('$path.screen-usage.sqlite');
+    try {
+      journal.execute("UPDATE shown_screen_lines SET checksum=CAST(checksum AS BLOB) WHERE source_id='screen::damaged'");
+    } finally {
+      journal.close();
+    }
+    final reopened = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => now);
+    addTearDown(reopened.close);
+    expect(reopened.messages().map((row) => row['text']), ['sound']);
+  });
+
+  for (final delayed in [false, true]) {
+    for (final permission in ['keep', 'off at display', 'turn off', 'turn off and on', 'unrelated edit']) {
+      test('shown original keeps display permission: delayed=$delayed, $permission', () {
+        const id = 'screen::draw', words = '蓝色抽屉里有一张画。';
+        final path = store.databasePath;
+        if (permission == 'off at display') store.setScreenMemoryEnabled(false);
+        final line = (
+          history: (id: store.archiveId, cutoff: store.archive['history_after_seq']! as int),
+          id: id, sessionId: store.lightSessionId, characterId: character, hostKey: null,
+          words: words, saidAtUtc: now, offsetMinutes: 0, saw: '抽屉', appLabel: null,
+        );
+        if (delayed) {
+          final writer = sqlite3.open(path)..execute('BEGIN IMMEDIATE');
+          try {
+            expect(store.deferShownScreenOriginal(line), isTrue);
+          } finally {
+            writer.close();
+          }
+        } else {
+          store.saveShownScreenOriginal(line);
+        }
+        store.close();
+        final side = delayed ? (sqlite3.open('$path.screen-usage.sqlite')..execute('BEGIN EXCLUSIVE')) : null;
+        try {
+          open();
+          if (permission.startsWith('turn off')) store.setScreenMemoryEnabled(false);
+          if (permission == 'turn off and on') store.setScreenMemoryEnabled(true);
+          if (permission == 'unrelated edit') {
+            say('other', '另一条普通聊天。');
+            store.editMessage(id: 'other', expectedSourceRev: 1, text: '改过的普通聊天。');
+          }
+        } finally {
+          side?.close();
+        }
+        final parent = store.nextAgentMaintenance(kind: 'extract', offsetMinutes: 0,
+            estimateTokens: (text) => text.length, forceTail: true);
+        final offered = parent == null ? <MemoryRow>[] : (begin(parent, role: character)['sources']! as List).cast<MemoryRow>();
+        final visible = store.messages().where((row) => row['id'] == id).single;
+        expect([visible['text'], visible['character_id'], visible['source_rev']], [words, character, 1]);
+        final eligible = permission == 'keep' || permission == 'unrelated edit';
+        expect(offered.any((row) => row['id'] == id), eligible);
+        if (!eligible) expect(visible['extraction_reason'], 'screen_memory_disabled');
+      });
+    }
+  }
+
   for (final (label, first, second, pairs) in [
     ('same saved host', 'local:one', 'local:one', true),
     ('different saved hosts', 'local:one', 'ssh:two', false),

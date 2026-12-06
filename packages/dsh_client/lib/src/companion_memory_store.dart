@@ -446,6 +446,7 @@ class CompanionMemoryStore {
       // Read a durable provider verdict before retiring an interrupted scope.
       _retryMaintenanceUsage();
       _transaction(() {
+        _initializeShownScreenPermission();
         // Chat reads a separate window of screen speech, even when the room has none.
         _db.execute('''CREATE INDEX IF NOT EXISTS memory_messages_screen_history
           ON memory_messages(character_id,session_id,first_seq)
@@ -534,6 +535,7 @@ class CompanionMemoryStore {
           ON memory_requests($_latestRequestClock) WHERE $_sharedBudgetRows''');
       });
       _presenceArchiveId = archive['id']! as String;
+      _lastShownScreenGrant = _readShownScreenGrant();
       _retryWordingUsage();
       if (!screenMemoryEnabled) _retireDisabledScreenMemory();
       retryDeferredScreenUsage();
@@ -574,8 +576,10 @@ class CompanionMemoryStore {
   final String Function() _createId;
   late final String _presenceArchiveId;
   bool _screenMemoryEnabled;
+  late int _lastShownScreenGrant;
   bool _originalRecoveryLocked = false;
   bool _maintenanceRecoveryLocked = false;
+  bool _pollingRecoveryJournal = false;
   late CompanionMemoryBudget _requestBudget;
 
   _PendingRawErase? _pendingRawErase;
@@ -708,7 +712,7 @@ class CompanionMemoryStore {
           [claim['source_revisions'], archiveId],
         );
       }
-      _advanceCursor();
+      _advanceCursor(retiringScreenMemory: true);
     });
   }
 
@@ -989,6 +993,7 @@ class CompanionMemoryStore {
     String? screenAppLabel,
     String? sourceHostKey,
     ({String id, int cutoff})? expectedScreenHistory,
+    int? shownScreenGrant,
   }) {
     _messageText(text);
     if (screenSaw != null) _messageText(screenSaw);
@@ -1075,7 +1080,8 @@ class CompanionMemoryStore {
       if (sourceHostKey != null) {
         _db.execute('INSERT INTO memory_message_hosts(message_id,host_key) VALUES(?,?)', [id, sourceHostKey]);
       }
-      _queueMessage(id, sequence, 1, role: role, scope: scope, firstSeq: sequence, at: at);
+      _queueMessage(id, sequence, 1, role: role, scope: scope, firstSeq: sequence, at: at,
+          shownScreenGrant: shownScreenGrant);
       _advanceCursor();
       return Map<String, Object?>.from(_db.select('SELECT * FROM memory_messages WHERE id=?', [id]).single);
     });
@@ -1373,6 +1379,7 @@ class CompanionMemoryStore {
     required int firstSeq,
     bool pendingRevision = false,
     bool retiredRevision = false,
+    int? shownScreenGrant,
     String excludedFacts = '[]',
     required int at,
   }) {
@@ -1384,7 +1391,7 @@ class CompanionMemoryStore {
         ? 'not_real_user'
         : retiredRevision
         ? 'history_cutoff'
-        : screen && !screenMemoryEnabled
+        : screen && (!screenMemoryEnabled || (shownScreenGrant != null && shownScreenGrant != _readShownScreenGrant()))
         ? 'screen_memory_disabled'
         : !pendingRevision && firstSeq <= (archive['history_after_seq'] as int)
         ? 'history_cutoff'
@@ -2991,8 +2998,9 @@ class CompanionMemoryStore {
     _db.execute('DELETE FROM memory_batches WHERE id=?', [id]);
   }
 
-  void _advanceCursor() {
-    var cursor = archive['cursor_seq'] as int;
+  void _advanceCursor({bool retiringScreenMemory = false}) {
+    final previous = archive['cursor_seq'] as int;
+    var cursor = previous;
     final statement = _db.prepare('SELECT seq,state FROM memory_events WHERE seq>? ORDER BY seq');
     try {
       final events = statement.selectCursor([cursor]);
@@ -3003,6 +3011,15 @@ class CompanionMemoryStore {
       }
     } finally {
       statement.close();
+    }
+    // Old readers retire screen work with this cursor write, even in an
+    // empty archive. Only this version can identify an ordinary advance.
+    // The marker and cursor belong to the caller's single transaction.
+    if (!retiringScreenMemory) {
+      if (cursor == previous) {
+        return;
+      }
+      _db.execute('UPDATE memory_shown_screen_permission SET ordinary_cursor=? WHERE singleton=1', [cursor]);
     }
     _db.execute('UPDATE memory_archive SET cursor_seq=? WHERE singleton=1', [cursor]);
   }

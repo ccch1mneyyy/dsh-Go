@@ -1324,6 +1324,7 @@ class _CompanionAgentVisit {
       keepEvent();
       return;
     }
+    final displayGrant = owner.store.shownScreenMemoryGrant;
     final CompanionShownScreenLine original = (
       history: history, id: id, sessionId: phoneSession, characterId: role, hostKey: host == null ? null : companionHostKey(host),
       words: said, saidAtUtc: now.wallMs, offsetMinutes: now.offsetMinutes, saw: detail.isEmpty ? null : detail,
@@ -1332,7 +1333,7 @@ class _CompanionAgentVisit {
     await owner.saveShownScreenLine(() {
       late final MemoryRow saved;
       try {
-        saved = owner.store.saveShownScreenOriginal(original);
+        saved = owner.store.saveShownScreenOriginal(original, displayGrant: displayGrant);
       } on DshRemoteException {
         final archive = owner.store.archive;
         if (archive['id'] != history.id || archive['history_after_seq'] != history.cutoff) return;
@@ -1368,7 +1369,7 @@ class _CompanionAgentVisit {
       keepEvent();
       owner.changed();
       queueExtraction();
-    }, phoneId: hostSession == null ? id : null, original: original);
+    }, phoneId: hostSession == null ? id : null, original: original, displayGrant: displayGrant);
   }
 
   Future<CompanionSnapshot?> refreshKeeper({bool Function()? isCurrent}) async {

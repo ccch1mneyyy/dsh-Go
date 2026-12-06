@@ -85,7 +85,17 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     if (!const ['extract', 'organize'].contains(kind) || (offsetMinutes != null && offsetMinutes.abs() > 1440)) {
       throw ArgumentError('Invalid maintenance opportunity');
     }
-    if (_maintenanceRecoveryLocked) _retryMaintenanceUsage();
+    if (_originalRecoveryLocked || _maintenanceRecoveryLocked) {
+      // A normal opportunity must not wait on another writer or replay stale
+      // material. Reconcile the existing receipt and transcript queues in order.
+      _pollingRecoveryJournal = true;
+      try {
+        if (_maintenanceRecoveryLocked) _retryMaintenanceUsage();
+        if (_originalRecoveryLocked) retryDeferredScreenUsage();
+      } finally {
+        _pollingRecoveryJournal = false;
+      }
+    }
     MemoryRow context(
       List<MemoryRow> sources,
       List<MemoryRow> cards,
@@ -745,10 +755,8 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
   }
 
   void _retryMaintenanceUsage() {
-    final retry = _maintenanceRecoveryLocked;
     _maintenanceRecoveryLocked = false;
     _withScreenUsageJournal(create: false, onLocked: () => _maintenanceRecoveryLocked = true, (journal) {
-      if (retry) journal.execute('PRAGMA busy_timeout=0');
       _retryMaintenanceReceiptTable(journal, 'maintenance_receipts', notSent: false);
       _retryMaintenanceReceiptTable(journal, 'maintenance_unsent_receipts', notSent: true);
     });

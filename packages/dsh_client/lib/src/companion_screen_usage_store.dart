@@ -130,7 +130,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
     Database? journal;
     try {
       journal = sqlite3.open(path, mode: create ? OpenMode.readWriteCreate : OpenMode.readWrite);
-      journal.execute('PRAGMA busy_timeout=1000');
+      journal.execute(_pollingRecoveryJournal ? 'PRAGMA busy_timeout=0' : 'PRAGMA busy_timeout=1000');
       action(journal);
       return true;
     } on SqliteException catch (error) {

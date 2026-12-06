@@ -116,7 +116,9 @@ class CompanionMemoryOwner extends ChangeNotifier {
   int? _rawEraseTimerDeadline;
   int? _rawEraseTimerControlRevision;
 
-  final _shownScreenLines = <({void Function() save, String? phoneId, CompanionShownScreenLine? original})>[];
+  final _shownScreenLines = <({
+    void Function() save, String? phoneId, CompanionShownScreenLine? original, int? displayGrant,
+  })>[];
   // Only the contiguous prefix is durable. Followers cannot pass a receipt
   // whose auxiliary database was briefly busy too.
   int _durableShownLines = 0;
@@ -849,7 +851,9 @@ class CompanionMemoryOwner extends ChangeNotifier {
   }
 
   /// Once shown, the phone copy belongs to this archive even after the room closes.
-  Future<void> saveShownScreenLine(void Function() save, {String? phoneId, CompanionShownScreenLine? original}) async {
+  Future<void> saveShownScreenLine(
+    void Function() save, {String? phoneId, CompanionShownScreenLine? original, int? displayGrant}
+  ) async {
     if (_shownScreenLines.isEmpty) {
       try {
         save();
@@ -860,7 +864,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
       _shownLinesDrained = Completer<void>();
       retainReceipt(_shownLinesDrained!.future);
     }
-    _shownScreenLines.add((save: save, phoneId: phoneId, original: original));
+    _shownScreenLines.add((save: save, phoneId: phoneId, original: original, displayGrant: displayGrant));
     _journalShownScreenLines();
     await Future<void>.delayed(Duration.zero);
     flushShownScreenLines();
@@ -868,8 +872,9 @@ class CompanionMemoryOwner extends ChangeNotifier {
 
   void _journalShownScreenLines() {
     while (_durableShownLines < _shownScreenLines.length) {
-      final line = _shownScreenLines[_durableShownLines].original;
-      if (line != null && !store.deferShownScreenOriginal(line)) return;
+      final queued = _shownScreenLines[_durableShownLines];
+      final line = queued.original;
+      if (line != null && !store.deferShownScreenOriginal(line, displayGrant: queued.displayGrant)) return;
       _durableShownLines++;
     }
   }
