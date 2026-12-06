@@ -12,7 +12,6 @@ import 'dart:math';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart' show CharacterRange, StringCharacters;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
@@ -605,30 +604,13 @@ class CompanionPhoneLines {
     while (same < read && words.codeUnitAt(same) == _words.codeUnitAt(same)) {
       same++;
     }
-    // A correction may add or remove part of what was one visible character.
-    same = min(CharacterRange.at(_words, same).stringBeforeLength, CharacterRange.at(words, same).stringBeforeLength);
-    final lineStart = CharacterRange.at(words, min(_lineFrom, same)).stringBeforeLength;
-    if (stepped) {
-      _lineFrom = words.length;
-    } else if (same < _lineFrom && _lineFrom <= _words.length && _words.length != words.length) {
-      // Map the previous step through the edit. If its closing text also
-      // occurs in a newly appended sentence, the first occurrence closes it.
-      var oldEnd = _words.length, newEnd = words.length;
-      while (oldEnd > same && newEnd > same && _words.codeUnitAt(oldEnd - 1) == words.codeUnitAt(newEnd - 1)) {
-        oldEnd--;
-        newEnd--;
-      }
-      if (oldEnd < _words.length && oldEnd <= _lineFrom) {
-        _lineFrom += words.indexOf(_words.substring(oldEnd), same) - oldEnd;
-      } else if (_lineFrom == _words.length && words.length > same &&
-          _words.characters.last == _words.substring(same) && words.characters.last == words.substring(same)) {
-        _lineFrom = words.length;
-      }
-    }
+    // Never between an emoji's two halves: "😀" rewritten as "😁" shares the first.
+    if (same > 0 && words.codeUnitAt(same - 1) & 0xFC00 == 0xD800) same--;
     _words = words;
     final (say, said) = companionSpeakable(words, min(_said, same), final_: !running || stepped);
     _said = said;
-    final line = words.substring(lineStart).trim();
+    final line = words.substring(min(_lineFrom, same)).trim();
+    if (stepped) _lineFrom = words.length;
     return (line: line, say: say);
   }
 }
