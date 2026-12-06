@@ -270,11 +270,12 @@ class _RestartScreenBinding extends CompanionSessions {
     required int memoryControlRevision,
     required int memoryHistoryAfterSeq,
     int phoneScreenAfterSeq = 0,
+    Set<String> earlierPhoneScreenIds = const {},
   }) async {
     if (publishBeforeFailure) {
       binding = CompanionBinding('new-screen-room',
           memoryArchiveId: memoryArchiveId, memoryControlRevision: memoryControlRevision,
-          phoneScreenAfterSeq: phoneScreenAfterSeq);
+          phoneScreenAfterSeq: phoneScreenAfterSeq, earlierPhoneScreenIds: earlierPhoneScreenIds);
     }
     throw const DshClosedException('controlled restart allocation failure');
   }
@@ -8359,6 +8360,193 @@ void main() {
     }, _Loopback()),
   );
 
+  for (final releaseDuringAllocation in [true, false]) {
+    test('restarting Full keeps earlier confirmed phone speech outside its new log (during allocation: $releaseDuringAllocation)', () async {
+      final directory = await Directory.systemTemp.createTemp('restart-pending-phone-');
+      addTearDown(() => directory.delete(recursive: true));
+      final path = '${directory.path}/history.sqlite';
+      final rpc = _RestartRpc();
+      final client = DshClient.withCarrier(rpc);
+      addTearDown(client.close);
+      final visit = await _Visit.open([], memoryPath: path, connection: HostConnection(client: client, isLocal: true),
+        extra: [
+          sessionsProvider.overrideWith(_RestartLists.new),
+          workspacePrefsProvider.overrideWith(_RestartSelection.new),
+          localRuntimeProvider.overrideWith(_RestartRuntime.new),
+        ]);
+      final ambient = _AmbientUi();
+      final resident = _screenStoryResident(visit, ambient);
+      await resident.openMemory();
+      final role = resident.characterId!;
+      final store = visit.memory.store;
+      final bindings = visit.container.read(companionSessionsProvider.notifier);
+      await bindings.ready;
+      final old = await bindings.ensureForCharacter(companionBundledCharacterKey,
+        memoryArchiveId: store.archive['id']! as String, memoryControlRevision: store.archive['control_revision']! as int);
+      final writer = sqlite3.open(path);
+      addTearDown(writer.close);
+      visit.database.execute('PRAGMA busy_timeout=0');
+      const earlier = '一只独木舟靠在旧码头。', later = '新的船坞开门了。', middle = '另一只船先到新岸。';
+      expect(await visit.agent.presentScreenQuip(text: earlier, emotion: 'calm', observedAtMs: _now,
+        source: const ModelSelection(provider: 'screen', model: 'local'),
+        onShown: (_) => writer.execute('BEGIN IMMEDIATE')), isTrue);
+      expect(ambient.presented.map((line) => line.text), [earlier]);
+      expect(store.messages(), isEmpty);
+      await visit.container.read(companionModeProvider.notifier).choose(CompanionMode.full);
+      final entered = Completer<void>(), allocated = Completer<RpcResult>();
+      rpc.held['session/create'] = (_) {
+        entered.complete();
+        return allocated.future;
+      };
+      final restart = visit.attachment.restart();
+      await entered.future.timeout(const Duration(seconds: 5));
+      expect(store.messages(), isEmpty, reason: 'the main file stayed locked through openMemory');
+      if (releaseDuringAllocation) {
+        writer.execute('COMMIT');
+        visit.memory.flushShownScreenLines();
+      }
+      allocated.complete(const RpcOk({'sessionId': 'fresh-room-with-phone-history'}));
+      await restart.timeout(const Duration(seconds: 5));
+      if (!releaseDuringAllocation) {
+        writer.execute('COMMIT');
+        // Another phone writer can finish a new line before the old owner's retry runs.
+        store.submitMessage(id: 'screen::other-dock', sessionId: store.lightSessionId, characterId: role,
+          role: 'assistant', text: middle, saidAtUtc: _now, offsetMinutes: 0);
+        visit.memory.flushShownScreenLines();
+      }
+      expect(store.messages().map((row) => row['text']), [if (!releaseDuringAllocation) middle, earlier]);
+      final fresh = bindings.ofCharacter(HostRef.local, companionBundledCharacterKey)!;
+      expect(fresh.sessionId, isNot(old.sessionId));
+      final saved = store.messages().singleWhere((row) => row['text'] == earlier);
+      expect(saved['id'], startsWith('screen::'));
+      store.submitMessage(id: 'screen::new-dock', sessionId: store.lightSessionId, characterId: role,
+        role: 'assistant', text: later, saidAtUtc: saved['said_at_utc']! as int, offsetMinutes: 0);
+      List<String> log(CompanionSessions sessions) {
+        final binding = sessions.ofCharacter(HostRef.local, companionBundledCharacterKey)!;
+        final rows = store.screenMessagesForLog(hostSessionId: binding.sessionId, phoneSessionId: store.lightSessionId,
+            characterId: role, phoneAfterSeq: binding.phoneScreenAfterSeq);
+        return sessions.screenSourcesForRoom(host: HostRef.local, sourceKey: companionBundledCharacterKey,
+          store: store, role: role, session: binding.sessionId, rows: rows).map((row) => row['text']! as String).toList();
+      }
+      expect(log(bindings), [if (!releaseDuringAllocation) middle, later]);
+      visit.container.invalidate(companionSessionsProvider);
+      final cold = visit.container.read(companionSessionsProvider.notifier);
+      await cold.ready;
+      expect(log(cold), [if (!releaseDuringAllocation) middle, later]);
+      expect(store.messages().map((row) => row['text']), [if (!releaseDuringAllocation) middle, earlier, later]);
+    });
+  }
+
+  for (final timing in ['both accepted', 'second rejected', 'both rejected']) {
+    test('a new room separates same-clock phone presentations with delayed acknowledgements: $timing', () async {
+      const sharedWords = '岸边有一座绿色灯塔。';
+      final dir = Directory.systemTemp.createTempSync('restart-phone-acks-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = '${dir.path}/record.sqlite';
+      final rpc = _RestartRpc(),
+          arrived = Completer<void>(),
+          receipt = Completer<bool>(),
+          grant = Completer<RpcResult>();
+      final client = DshClient.withCarrier(rpc);
+      addTearDown(client.close);
+      final visit = await _Visit.open(
+        [],
+        memoryPath: path,
+        connection: HostConnection(client: client, isLocal: true),
+        extra: [
+          sessionsProvider.overrideWith(_RestartLists.new),
+          workspacePrefsProvider.overrideWith(_RestartSelection.new),
+          localRuntimeProvider.overrideWith(_RestartRuntime.new),
+        ],
+      );
+      final ui = _AmbientUi()
+        ..entered = Completer<void>()
+        ..acknowledgement = receipt;
+      final resident = _screenStoryResident(visit, ui);
+      await resident.openMemory();
+      final role = resident.characterId!, store = visit.memory.store;
+      final bindings = visit.container.read(companionSessionsProvider.notifier);
+      await bindings.ready;
+      await bindings.ensureForCharacter(
+        companionBundledCharacterKey,
+        memoryArchiveId: store.archive['id']! as String,
+        memoryControlRevision: store.archive['control_revision']! as int,
+      );
+      final block = sqlite3.open(path);
+      addTearDown(block.close);
+      visit.database.execute('PRAGMA busy_timeout=0');
+      Future<bool> show(String sample) => visit.agent.presentScreenQuip(
+        text: sharedWords,
+        emotion: 'calm',
+        observedAtMs: _now,
+        sampleId: sample,
+        source: const ModelSelection(provider: 'p', model: 'm'),
+      );
+      final first = show('first');
+      await ui.entered!.future;
+      final secondReceipt = Completer<bool>();
+      ui.entered = Completer<void>();
+      ui.acknowledgement = secondReceipt;
+      final second = show('second');
+      await ui.entered!.future;
+      expect(ui.presented.map((line) => line.text), [sharedWords, sharedWords]);
+      block.execute('BEGIN IMMEDIATE');
+      await visit.container.read(companionModeProvider.notifier).choose(CompanionMode.full);
+      rpc.held['session/create'] = (_) {
+        arrived.complete();
+        return grant.future;
+      };
+      final restart = visit.attachment.restart();
+      await arrived.future.timeout(const Duration(seconds: 5));
+      grant.complete(const RpcOk({'sessionId': 'see-the-lamp'}));
+      await restart.timeout(const Duration(seconds: 5));
+      block.execute('COMMIT');
+      const nextId = 'screen::fresh-light-line';
+      store.submitMessage(
+        id: nextId,
+        sessionId: store.lightSessionId,
+        characterId: role,
+        role: 'assistant',
+        text: sharedWords,
+        saidAtUtc: _now,
+        offsetMinutes: 0,
+      );
+      // The later screen can acknowledge first. Their shared words and clock also match the new source.
+      final secondShown = timing == 'both accepted';
+      secondReceipt.complete(secondShown);
+      expect(await second, secondShown);
+      final firstShown = timing != 'both rejected';
+      receipt.complete(firstShown);
+      expect(await first, firstShown);
+      visit.memory.flushShownScreenLines();
+      final all = store.messages();
+      expect(all.length, 1 + (firstShown ? 1 : 0) + (secondShown ? 1 : 0));
+      expect(all.map((row) => row['id']).toSet(), hasLength(all.length));
+      for (var cold = 0; cold < 2; cold++) {
+        if (cold == 1) visit.container.invalidate(companionSessionsProvider);
+        final current = visit.container.read(companionSessionsProvider.notifier);
+        await current.ready;
+        final binding = current.ofCharacter(HostRef.local, companionBundledCharacterKey)!;
+        final rows = store.screenMessagesForLog(
+          hostSessionId: binding.sessionId,
+          phoneSessionId: store.lightSessionId,
+          characterId: role,
+          phoneAfterSeq: binding.phoneScreenAfterSeq,
+        );
+        final projected = current.screenSourcesForRoom(
+          host: HostRef.local,
+          sourceKey: companionBundledCharacterKey,
+          store: store,
+          role: role,
+          session: binding.sessionId,
+          rows: rows,
+        );
+        expect(projected.map((x) => x['id']), [
+          nextId,
+        ], reason: 'old IDs stay outside even when words and clocks match');
+      }
+    });
+  }
   test('leaving a restarting role before publication keeps its original room unarchived', () async {
     final rpc = _RestartRpc();
     final client = DshClient.withCarrier(rpc);

@@ -1158,6 +1158,7 @@ class _CompanionAgentVisit {
           memoryControlRevision: owner.store.archive['control_revision']! as int,
           memoryHistoryAfterSeq: owner.store.archive['history_after_seq']! as int,
           phoneScreenAfterSeq: (owner.store.archive['next_seq']! as int) - 1,
+          earlierPhoneScreenIds: owner.pendingPhoneScreenIds,
         );
         fresh = true;
       } on DshException {
@@ -1227,6 +1228,14 @@ class _CompanionAgentVisit {
     );
   }
 
+  /// A restart can take place while the platform is still acknowledging a visible line.
+  Future<bool> presentScreenLine(_ShownScreenOrigin origin, Future<bool> Function(String) show) {
+    final id = companionScreenLineId(origin.place.host);
+    final owner = memory;
+    if (origin.place.host != null || owner == null) return show(id);
+    return owner.duringPhoneScreenPresentation(id, () => show(id));
+  }
+
   /// Keep her spoken line on the phone for the floating chat and repeat
   /// suppression. Full mode also appends the same id to its host conversation;
   /// a later full send retries missing bound lines with the same id.
@@ -1234,6 +1243,7 @@ class _CompanionAgentVisit {
   Future<void> rememberScreenLine(
     String line, {
     required _ShownScreenOrigin origin,
+    required String id,
     required ModelSelection source,
     String? app,
     String? scene,
@@ -1245,7 +1255,6 @@ class _CompanionAgentVisit {
     final role = origin.role;
     final owner = origin.owner ?? (role == characterId ? memory : null);
     final place = origin.place;
-    final id = companionScreenLineId(place.host);
     final now = screenClock;
     final displayedAt = DateTime.now();
     final archiveAtDisplay = origin.history == null ? owner?.store.archive : null;
@@ -1326,7 +1335,7 @@ class _CompanionAgentVisit {
       keepEvent();
       owner.changed();
       queueExtraction();
-    });
+    }, phoneId: hostSession == null ? id : null);
   }
 
   Future<CompanionSnapshot?> refreshKeeper() async {

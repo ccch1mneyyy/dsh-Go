@@ -116,7 +116,23 @@ class CompanionMemoryOwner extends ChangeNotifier {
   int? _rawEraseTimerDeadline;
   int? _rawEraseTimerControlRevision;
 
-  final _shownScreenLines = <void Function()>[];
+  final _shownScreenLines = <({void Function() save, String? phoneId})>[];
+
+  final _presentingPhoneScreenIds = <String>{};
+
+  Future<T> duringPhoneScreenPresentation<T>(String id, Future<T> Function() present) async {
+    _presentingPhoneScreenIds.add(id);
+    try {
+      return await present();
+    } finally {
+      _presentingPhoneScreenIds.remove(id);
+    }
+  }
+
+  Set<String> get pendingPhoneScreenIds => {
+    ..._presentingPhoneScreenIds,
+    for (final line in _shownScreenLines) if (line.phoneId case final id?) id,
+  };
   Completer<void>? _shownLinesDrained;
   Timer? _shownLineRetry;
   int _shownRetrySeconds = 1;
@@ -788,7 +804,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
   }
 
   /// Once shown, the phone copy belongs to this archive even after the room closes.
-  Future<void> saveShownScreenLine(void Function() save) async {
+  Future<void> saveShownScreenLine(void Function() save, {String? phoneId}) async {
     if (_shownScreenLines.isEmpty) {
       try {
         save();
@@ -799,7 +815,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
       _shownLinesDrained = Completer<void>();
       retainReceipt(_shownLinesDrained!.future);
     }
-    _shownScreenLines.add(save);
+    _shownScreenLines.add((save: save, phoneId: phoneId));
     await Future<void>.delayed(Duration.zero);
     flushShownScreenLines();
   }
@@ -810,7 +826,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
     try {
       while (_shownScreenLines.isNotEmpty) {
         try {
-          _shownScreenLines.first();
+          _shownScreenLines.first.save();
         } on Object catch (error) {
           if (error is SqliteException &&
               (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED)) {
