@@ -75,6 +75,7 @@ class _TavernHtmlIslandState extends ConsumerState<TavernHtmlIsland> {
   late final WebViewGuard _guard = WebViewGuard(onGone: _onGone);
   double _height = 48;
   bool _gone = false;
+  int _generation = 0;
   (String, bool, bool, bool, int, String?)? _loaded;
 
   /// Its turn to load came ([_IslandQueue]).
@@ -117,7 +118,6 @@ class _TavernHtmlIslandState extends ConsumerState<TavernHtmlIsland> {
   /// The theme's colours for the page, and the last set the loaded page was given.
   Map<String, Color> _colors = const {};
   Map<String, Color>? _shown;
-  bool _pageLoaded = false;
 
   /// The page's own light / dark (prefers-color-scheme), kept with the app's:
   /// set at attach, then in place on a theme change, as the colours are.
@@ -130,17 +130,20 @@ class _TavernHtmlIslandState extends ConsumerState<TavernHtmlIsland> {
     unawaited(_guard.setDark(_wantDark).catchError((_) {}));
   }
 
-  void _pushColors() {
+  // Some platforms retain the navigation delegate across loads. A finish
+  // notification may retry the current colors, but never establishes readiness.
+  void _pushColors({bool finished = false}) {
     final controller = _controller;
-    if (!mounted || !_pageLoaded || controller == null || mapEquals(_shown, _colors)) return;
-    _shown = _colors;
-    unawaited(controller.runJavaScript(tavernPageColorsJs(_colors)).catchError((_) {}));
+    if (!mounted || controller == null || (!_live && !finished) || (_live && mapEquals(_shown, _colors))) return;
+    if (_live) _shown = _colors;
+    final script = tavernPageColorsJs(_colors);
+    unawaited(controller.runJavaScript('if(window.dshIslandPage===$_generation){$script}').catchError((_) {}));
   }
 
   /// Loads the page, again when what it shows or how it is guarded changes.
   void _open() {
     final theme = Theme.of(context);
-    if (_waiting) return;
+    if (_waiting || _gone) return;
     final (noScripts, offline, lowPower) = ref.read(
       tavernSettingsProvider.select((s) => (s.islandNoScripts, s.islandOffline, s.lowPower)),
     );
@@ -162,14 +165,16 @@ class _TavernHtmlIslandState extends ConsumerState<TavernHtmlIsland> {
       return;
     }
     _turn = false;
-    _pageLoaded = false;
+    _shown = null;
     _loaded = key;
+    final generation = ++_generation;
     final document = tavernIslandDocument(
       widget.html,
       text: text,
       accent: accent,
       fontSize: theme.textTheme.bodyLarge?.fontSize ?? 15,
       nonce: _nonce(),
+      page: generation,
       noScripts: noScripts,
       offline: offline,
       libraries: _libraries,
@@ -178,6 +183,9 @@ class _TavernHtmlIslandState extends ConsumerState<TavernHtmlIsland> {
       perf: tavernPerfLog,
     );
     final controller = _controller ??= WebViewController();
+    // Each mode loads into the same controller. Only the latest setup may
+    // navigate after its platform calls return.
+    bool current() => mounted && !_gone && generation == _generation && controller == _controller;
     final textZoom = MediaQuery.textScalerOf(context).scale(100).round().clamp(50, 300);
     final dark = theme.brightness == Brightness.dark;
     _live = _untold = false;
@@ -186,22 +194,26 @@ class _TavernHtmlIslandState extends ConsumerState<TavernHtmlIsland> {
         [
           controller.setJavaScriptMode(JavaScriptMode.unrestricted),
           controller.setBackgroundColor(Colors.transparent),
-          controller.addJavaScriptChannel('TavernIsland', onMessageReceived: (m) => _onMessage(m.message)),
+          controller.addJavaScriptChannel(
+            'TavernIsland',
+            onMessageReceived: (m) {
+              if (mounted && !_gone && controller == _controller) _onMessage(m.message);
+            },
+          ),
           controller.setNavigationDelegate(
             NavigationDelegate(
               onNavigationRequest: _onNavigation,
               onPageFinished: (_) {
-                _pageLoaded = true;
-                _shown = null;
-                _pushColors();
+                if (!mounted || _gone || controller != _controller) return;
+                _pushColors(finished: true);
               },
             ),
           ),
         ].map((f) => f.catchError((_) {})),
       );
-      if (!mounted || controller != _controller) return;
+      if (!current()) return;
       await _guard.attach(controller, dark: dark, textZoom: textZoom).catchError((_) {});
-      if (!mounted || controller != _controller) return;
+      if (!current()) return;
       _darkSent = dark;
       _syncDark();
       await controller.loadHtmlString(document, baseUrl: tavernFrameBaseUrl).catchError((_) {});
@@ -223,6 +235,15 @@ class _TavernHtmlIslandState extends ConsumerState<TavernHtmlIsland> {
       }
       if (data is! Map) return;
       switch (data['type']) {
+        case 'height':
+          final h = data['height'];
+          if (data['page'] != _generation || h is! num || !h.isFinite) return;
+          if (!_live) {
+            _live = true;
+            _pushColors();
+            if (_untold) _tell();
+          }
+          _resize(h.toDouble());
         case 'toast':
           final messenger = ScaffoldMessenger.maybeOf(context);
           if (messenger != null) _toasts.show(messenger, data);
@@ -234,12 +255,13 @@ class _TavernHtmlIslandState extends ConsumerState<TavernHtmlIsland> {
       }
       return;
     }
-    final h = double.tryParse(message);
-    if (h == null) return;
-    if (!_live) {
-      _live = true;
-      if (_untold) _tell();
-    }
+    // An old card may post a bare number for its initial size. After a
+    // navigation such a value cannot be attributed to the current document.
+    final legacy = double.tryParse(message);
+    if (_generation == 1 && legacy != null && legacy.isFinite) _resize(legacy);
+  }
+
+  void _resize(double h) {
     final height = h.clamp(TavernHtmlIsland.minHeight, TavernHtmlIsland.maxHeight).toDouble();
     if ((height - _height).abs() >= 1) setState(() => _height = height);
   }
@@ -250,9 +272,7 @@ class _TavernHtmlIslandState extends ConsumerState<TavernHtmlIsland> {
     final story = _story;
     final controller = _controller;
     if (story == null || controller == null) return;
-    unawaited(
-      controller.runJavaScript('window.dshStoryUpdate&&dshStoryUpdate(${jsonEncode(story)});').catchError((_) {}),
-    );
+    unawaited(controller.runJavaScript(tavernIslandStoryUpdateJs(_generation, story)).catchError((_) {}));
   }
 
   /// The page itself stays put; a link opens outside the app.
