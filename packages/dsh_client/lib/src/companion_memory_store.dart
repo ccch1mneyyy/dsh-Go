@@ -476,6 +476,15 @@ class CompanionMemoryStore {
             turn_id TEXT NOT NULL, call_id TEXT NOT NULL, revisions TEXT NOT NULL, PRIMARY KEY(turn_id,call_id),
             FOREIGN KEY(turn_id,call_id) REFERENCES memory_agent_calls(turn_id,call_id) ON DELETE CASCADE
           );
+          CREATE TABLE IF NOT EXISTS memory_organize_quota_wait (
+            claim_id TEXT PRIMARY KEY REFERENCES memory_agent_maintenance_claims(id) ON DELETE CASCADE,
+            request_id TEXT REFERENCES memory_requests(id) ON DELETE SET NULL
+          ) WITHOUT ROWID;
+          CREATE TABLE IF NOT EXISTS memory_organize_resumed_claims (
+            claim_id TEXT PRIMARY KEY REFERENCES memory_agent_maintenance_claims(id) ON DELETE CASCADE
+          ) WITHOUT ROWID;
+          CREATE INDEX IF NOT EXISTS memory_organize_unsent_claims ON memory_agent_maintenance_claims(archive_id,local_day)
+            WHERE kind='organize' AND state='not_sent';
           CREATE INDEX IF NOT EXISTS memory_agent_invitation_source ON memory_followups(message_id,source_rev)
             WHERE agent_origin=1;
           CREATE INDEX IF NOT EXISTS memory_agent_applied_invitation ON memory_agent_calls(target_id)
@@ -3638,9 +3647,39 @@ class CompanionMemoryStore {
           return false;
         }
         return true;
-      }).length;
-      if ((category == 'extract' && sameKind >= requestBudget.dailyExtractRequests) ||
-          (category == 'organize' && sameKind >= 1)) {
+      });
+      if (category == 'extract' && sameKind.length >= requestBudget.dailyExtractRequests) return null;
+      if (category == 'organize' && sameKind.isNotEmpty) {
+        if (maintenanceClaimId != null) {
+          // Capture causality while the reservation is denied. A later retry of
+          // the older day can have an earlier wall-clock time after a rollback.
+          for (final held in sameKind) {
+            if (held['batch_id'] == null || held['terminal'] == null) continue;
+            // An old shared turn can leave two charged attempts and evidence of
+            // rejection or a repaired full write. In either case its later charge
+            // is the one that kept this captured diary from being sent.
+            _db.execute('''INSERT OR REPLACE INTO memory_organize_quota_wait(claim_id,request_id)
+              SELECT waiting.id,?1 FROM memory_agent_maintenance_claims waiting
+              JOIN memory_agent_maintenance_claims older ON older.id=?2 AND older.archive_id=waiting.archive_id
+              WHERE waiting.id=?3 AND older.local_day<waiting.local_day
+                AND (EXISTS(SELECT 1 FROM memory_organize_resumed_claims WHERE claim_id=older.id)
+                  OR (NOT EXISTS(SELECT 1 FROM memory_organize_quota_wait WHERE claim_id=older.id)
+                    AND EXISTS(SELECT 1 FROM memory_agent_maintenance_requests paid
+                      JOIN memory_agent_turns t ON t.id=paid.turn_id AND t.character_id IS NULL
+                      JOIN memory_agent_maintenance_requests prior ON prior.turn_id=t.id
+                      JOIN memory_requests r ON r.id=prior.request_id
+                      WHERE paid.request_id=?1 AND paid.claim_id=older.id
+                        AND r.rowid<(SELECT rowid FROM memory_requests WHERE id=?1)
+                        AND r.terminal IS NOT NULL AND r.state!='released'
+                        AND COALESCE(r.sent_at_ms,r.uncertain_at_ms) IS NOT NULL
+                        AND ((r.terminal IN ('http_error','provider_error','dispatch_unknown')
+                              AND CASE WHEN json_valid(r.raw_usage)
+                                THEN (${CompanionMemoryMaintenanceStore._initialOrganizeRejection}) END)
+                          OR EXISTS(SELECT 1 FROM memory_agent_calls c WHERE c.turn_id=t.id
+                            AND c.code IN ('storage_full_reviewed','storage_full_recovered'))))))''',
+                [held['id'], held['batch_id'], maintenanceClaimId]);
+          }
+        }
         return null;
       }
       final input = daily.fold<int>(inputTokens, (sum, row) => sum + _heldInput(row));
@@ -3662,6 +3701,10 @@ class CompanionMemoryStore {
           if (monthly > monthlyLimit) return null;
         }
       }
+    }
+    if (category == 'organize' && maintenanceClaimId != null) {
+      _db.execute('UPDATE memory_organize_quota_wait SET request_id=NULL WHERE claim_id=? AND request_id IS NOT NULL',
+          [maintenanceClaimId]);
     }
     final id = _createId();
     _db.execute(
