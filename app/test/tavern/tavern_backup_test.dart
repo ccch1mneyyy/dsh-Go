@@ -181,7 +181,7 @@ void main() {
             builder: (context, ref, _) {
               owner = context;
               providers = ref;
-              return const SizedBox();
+              return const Scaffold(body: SizedBox());
             },
           ),
         ),
