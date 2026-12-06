@@ -11,6 +11,7 @@ import 'package:dsh_app/companion/companion_agent_task_ui.dart';
 import 'package:dsh_app/companion/companion_host_tasks.dart';
 import 'package:dsh_app/companion/companion_initiative.dart';
 import 'package:dsh_app/companion/companion_initiative_owner.dart';
+import 'package:dsh_app/companion/companion_keeper.dart';
 import 'package:dsh_app/companion/companion_local.dart';
 import 'package:dsh_app/companion/companion_light.dart';
 import 'package:dsh_app/companion/companion_maps.dart';
@@ -703,6 +704,28 @@ class _RoomUi implements CompanionAgentRoomUi, CompanionInitiativeRoom, Companio
   void retime(String ticketId, int? expiresAtMono) {}
   @override
   void rest(CompanionInitiativeEffect intent) {}
+}
+
+class _ArrivalKeeper extends PhoneKeeper {
+  _ArrivalKeeper(super.local, this.afterRead);
+  final Future<void> Function() afterRead;
+
+  @override
+  Future<CompanionSnapshot?> snapshot() async {
+    final value = await super.snapshot();
+    await afterRead();
+    return value;
+  }
+}
+
+class _ArrivalUi extends _RoomUi {
+  @override
+  bool stageReady = false;
+  int greetings = 0;
+  @override
+  Future<void> greet(DateTime? lastVisit, bool Function() isCurrent) async {
+    if (isCurrent()) greetings++;
+  }
 }
 
 class _FollowupUi extends _RoomUi {
@@ -1542,17 +1565,21 @@ void main() {
     db.execute('PRAGMA max_page_count=${pages + 8}');
 
     final uncaught = <Object>[];
+    late Future<Object?> arrival;
     writer.execute('BEGIN IMMEDIATE');
     try {
       runZonedGuarded(() {
         visit.attachment.updateCharacter(const CompanionCharacter(name: '乙'), const CompanionMoves(), sourceKey: 'local:full');
       }, (error, _) => uncaught.add(error));
+      arrival = visit.attachment.arrive().then<Object?>((_) => null, onError: (Object error) => error);
+      await pumpEventQueue();
       expect(visit.attachment.characterId, isNull);
     } finally {
       writer.execute('ROLLBACK');
     }
     await _until(() => uncaught.isNotEmpty || visit.ui.failures.isNotEmpty);
     expect(uncaught, isEmpty);
+    expect(await arrival, isNull);
     expect(visit.ui.failures.single.error,
         isA<SqliteException>().having((error) => error.resultCode, 'code', SqlError.SQLITE_FULL));
     expect(visit.attachment.characterId, isNull);
@@ -1563,6 +1590,90 @@ void main() {
     expect(visit.memory.store.companionCharacter(role)?['source_key'], 'local:full');
     expect(visit.userSource['character_id'], role);
   });
+
+  for (final replacement in ['none', 'same selection', 'character', 'window', 'window during read']) {
+    test('a stage arriving during a character write lock resumes for its own visit ($replacement)', () async {
+      final directory = Directory.systemTemp.createTempSync('room-locked-arrival-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final path = '${directory.path}/memory.sqlite';
+      final ui = _ArrivalUi();
+      final read = Completer<void>(), release = Completer<void>();
+      var holdRead = false;
+      final visit = await _Visit.open([], roomUi: ui, memoryPath: path, extra: [
+        if (replacement == 'window during read')
+          companionPhoneKeeperProvider.overrideWithValue((root) => _ArrivalKeeper(CompanionLocal.at(root), () async {
+            if (!holdRead) return;
+            if (!read.isCompleted) read.complete();
+            await release.future;
+          })),
+      ]);
+      const first = CompanionCharacter(name: '甲'), second = CompanionCharacter(name: '乙');
+      const moves = CompanionMoves();
+      final attachment = visit.attachment;
+      attachment.updateCharacter(first, moves, sourceKey: 'local:first');
+      await attachment.arrive(greet: false);
+      final old = attachment.vitals!;
+      final resident = visit.agent.retainAlwaysOn(
+        root: Future.value(visit.root), character: second, moves: moves, sourceKey: 'local:second',
+        ui: _AmbientUi(), mapHandoff: CompanionMapHandoff(visit.container.read(companionMapsProvider)),
+      );
+      addTearDown(resident.close);
+      final writer = sqlite3.open(path);
+      addTearDown(writer.close);
+      visit.database.execute('PRAGMA busy_timeout=0');
+      late Future<Object?> arrival;
+      var active = attachment;
+      final nextUi = _ArrivalUi();
+      void replaceWindow() {
+        active = visit.agent.attach(
+          root: Future.value(visit.root), character: second, moves: moves, ui: nextUi,
+          mapHandoff: CompanionMapHandoff(visit.container.read(companionMapsProvider)),
+        );
+        addTearDown(active.detach);
+      }
+      writer.execute('BEGIN IMMEDIATE');
+      try {
+        attachment.updateCharacter(second, moves, sourceKey: 'local:second');
+        ui.stageReady = true;
+        arrival = attachment.arrive().then<Object?>((_) => null, onError: (Object error) => error);
+        await pumpEventQueue();
+        expect(attachment.characterId, isNull);
+        expect(attachment.vitals, isNull);
+        if (replacement == 'character') {
+          attachment.updateCharacter(first, moves, sourceKey: 'local:third');
+        } else if (replacement == 'window') {
+          replaceWindow();
+        }
+      } finally {
+        writer.execute('ROLLBACK');
+      }
+      if (replacement == 'window during read') {
+        holdRead = true;
+        await Future.any<Object?>([read.future, arrival]);
+        if (read.isCompleted) replaceWindow();
+        release.complete();
+      }
+      if (replacement == 'same selection') {
+        active.updateCharacter(second, moves, sourceKey: 'local:second');
+      }
+      expect(await arrival, isNull);
+      await _until(() => active.characterId != null);
+      if (replacement == 'character' || replacement.startsWith('window')) {
+        expect(ui.greetings, 0);
+        expect(nextUi.greetings, 0);
+        expect(active.vitals, isNull);
+        return;
+      }
+      expect(ui.greetings, 1);
+      final current = active.vitals!;
+      expect(current.storeId, isNot(old.storeId));
+      active.event('pet');
+      await _until(() => active.vitals!.revision > current.revision);
+      final saved = await CompanionLocal.at(Directory('${visit.root.path}/activity/${active.characterId}')).companionSnapshot();
+      expect(saved.storeId, current.storeId);
+      expect(saved.vitals.lastInteractionAt, isNotNull);
+    });
+  }
 
   test('a completed screen classification keeps its receipt across a short SQLite write lock', () async {
     final directory = Directory.systemTemp.createTempSync('screen-usage-');
