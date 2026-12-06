@@ -560,6 +560,7 @@ class CompanionMemoryStore {
   final String Function() _createId;
   late final String _presenceArchiveId;
   bool _screenMemoryEnabled;
+  bool _shownScreenRecoveryLocked = false;
   late CompanionMemoryBudget _requestBudget;
 
   _PendingRawErase? _pendingRawErase;
@@ -989,6 +990,9 @@ class CompanionMemoryStore {
         saidAtUtc > 8640000000000000) {
       throw const DshRemoteException('companion/invalid-request', 'Invalid companion source', {'status': 400});
     }
+    // An earlier display acknowledged before this source may have been
+    // unreadable when this process opened its archive.
+    if (_shownScreenRecoveryLocked) _recoverShownScreenLines();
     return _transaction(() {
       if (expectedScreenHistory != null) {
         final scope = archive;

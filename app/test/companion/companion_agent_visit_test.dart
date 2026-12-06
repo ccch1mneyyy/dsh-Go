@@ -1524,6 +1524,54 @@ void main() {
     }
   });
 
+  for (final nextAction in ['submit', 'display']) {
+    test('a cold visit recovers a temporarily locked display receipt before the next $nextAction', () async {
+      const original = '码头旁有一盏蓝灯。', newer = '再看一眼蓝灯。';
+      final directory = Directory.systemTemp.createTempSync('cold-screen-journal-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final path = '${directory.path}/memory.sqlite';
+      final store = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _now);
+      final role = store.ensureCompanionCharacter(sourceKey: companionBundledCharacterKey)['id']! as String;
+      final archive = store.archive, session = store.lightSessionId;
+      const id = 'screen::old-blue-lamp';
+      final block = sqlite3.open(path);
+      block.execute('BEGIN IMMEDIATE');
+      try {
+        expect(store.deferShownScreenOriginal((
+          history: (id: archive['id']! as String, cutoff: archive['history_after_seq']! as int),
+          id: id, sessionId: session, characterId: role, hostKey: null, words: original,
+          saidAtUtc: _now, offsetMinutes: 480, saw: '蓝灯', appLabel: '地图',
+        )), isTrue);
+      } finally {
+        block.close();
+        store.close();
+      }
+      final side = sqlite3.open('$path.screen-usage.sqlite');
+      side.execute('PRAGMA journal_mode=DELETE');
+      side.execute('BEGIN EXCLUSIVE');
+      late final _Visit visit;
+      try {
+        visit = await _Visit.open([_message(words: '灯还亮着。')], memoryPath: path);
+        await _screenStoryResident(visit, _AmbientUi()).openMemory();
+        expect(visit.memory.store.messages(), isEmpty);
+      } finally {
+        side.close();
+      }
+      if (nextAction == 'submit') {
+        await visit.attachment.submit(newer);
+        expect(visit.attachment.error, isNull);
+        expect(visit.requests, hasLength(1));
+        expect(jsonEncode(visit.requests.single['messages']), contains(original));
+      } else {
+        expect(await visit.agent.presentScreenQuip(text: newer, emotion: 'calm', observedAtMs: _now,
+          source: const ModelSelection(provider: 'p', model: 'm')), isTrue);
+      }
+      final rows = visit.memory.store.messages();
+      expect(rows.take(2).map((r) => r['text']), [original, newer]);
+      expect([rows.first['id'], rows.first['source_rev'], rows.first['character_id']], [id, 1, role]);
+    });
+  }
+
   for (final lock in ['none', 'receipt', 'through drain', 'new owner', 'new owner with both locks']) {
     test('a reply to a shown screen line keeps the completed chat receipt (lock: $lock)', () async {
       final directory = Directory.systemTemp.createTempSync('screen-follow-up-');

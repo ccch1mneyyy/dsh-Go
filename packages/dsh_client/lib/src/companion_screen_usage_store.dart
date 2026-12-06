@@ -52,6 +52,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
   }
 
   void retryDeferredScreenUsage() {
+    if (_shownScreenRecoveryLocked) _recoverShownScreenLines();
     _withScreenUsageJournal(create: false, (journal) {
       final archiveId = archive['id']! as String;
       for (final table in ['receipts', 'confirmed_receipts', 'unsent_receipts']) {
@@ -122,7 +123,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
     }
   }
 
-  bool _withScreenUsageJournal(void Function(Database) action, {required bool create}) {
+  bool _withScreenUsageJournal(void Function(Database) action, {required bool create, void Function()? onLocked}) {
     if (_mainFile.isEmpty) return false;
     final path = '$_mainFile.screen-usage.sqlite';
     if (!create && !File(path).existsSync()) return false;
@@ -132,7 +133,8 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       journal.execute('PRAGMA busy_timeout=1000');
       action(journal);
       return true;
-    } on SqliteException {
+    } on SqliteException catch (error) {
+      if (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED) onLocked?.call();
       // The live owner still has its receipt. An existing durable entry
       // survives an unavailable archive or journal for the next local retry.
       return false;
