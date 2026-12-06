@@ -166,6 +166,72 @@ Map<String, Object?> _unknown(MemoryRow delivery, {String instance = 'new-instan
 };
 
 void main() {
+  for (final locked in [true, false]) {
+    test('settled screen cleanup outlives a journal lock but finishes without a file (locked=$locked)', () async {
+      final folder = await Directory.systemTemp.createTemp('shown-cleanup-');
+      addTearDown(() => folder.delete(recursive: true));
+      final path = '${folder.path}/memory.sqlite';
+      final fixture = _Fixture(path: path);
+      final store = fixture.store, owner = fixture.owner;
+      final line = (
+        id: 'screen::settled', history: (id: store.archiveId, cutoff: store.archive['history_after_seq']! as int),
+        sessionId: store.lightSessionId, characterId: null, hostKey: null,
+        words: '码头有蓝灯。', saidAtUtc: _at, offsetMinutes: 0, saw: '灯牌', appLabel: '相册',
+      );
+      final writer = sqlite3.open(path)..execute('BEGIN IMMEDIATE');
+      fixture.database.execute('PRAGMA busy_timeout=0');
+      final journalFile = File('$path.screen-usage.sqlite');
+      Database? side;
+      var attempts = 0, delivered = 0;
+      try {
+        await owner.saveShownScreenLine(() {
+          attempts++;
+          store.saveShownScreenOriginal(line);
+          delivered++;
+        }, phoneId: line.id, original: line);
+        expect(delivered, 0);
+        side = sqlite3.open(journalFile.path);
+        expect(side.select('SELECT source_id FROM shown_screen_lines').single['source_id'], line.id);
+        if (locked) {
+          side.execute('BEGIN IMMEDIATE');
+        } else {
+          side.close();
+          side = null;
+          journalFile.deleteSync();
+        }
+        writer.execute('ROLLBACK');
+        owner.flushShownScreenLines(beforeUserMessage: true);
+        expect(delivered, 1);
+        final settledAttempts = attempts;
+        store.deleteMessage(id: line.id, expectedSourceRev: 1);
+        expect(owner.pendingPhoneScreenIds, isEmpty);
+        if (locked) {
+          final elapsed = Stopwatch()..start();
+          owner.flushShownScreenLines(beforeUserMessage: true);
+          elapsed.stop();
+          expect(elapsed.elapsed, lessThan(const Duration(seconds: 1)),
+              reason: 'a cleanup-only retry must return before the ordinary SQLite busy timeout');
+          expect(side!.select('SELECT words FROM shown_screen_lines').single['words'], line.words);
+          side.execute('ROLLBACK');
+        }
+        owner.flushShownScreenLines();
+        if (locked) {
+          expect(side!.select('SELECT * FROM shown_screen_lines'), isEmpty);
+        } else {
+          expect(journalFile.existsSync(), isFalse);
+        }
+        expect(store.messages(), isEmpty);
+        expect([attempts, delivered], [settledAttempts, 1]);
+      } finally {
+        side?.close();
+        writer.close();
+        owner.flushShownScreenLines();
+        fixture.disposeOwner();
+        await store.closed.future.timeout(const Duration(seconds: 5));
+      }
+    });
+  }
+
   for (final (locked, coldClockShift) in [
     (false, 0), (true, 0), (false, -86400000), (false, 86400000), (true, -86400000), (true, 86400000),
   ]) {

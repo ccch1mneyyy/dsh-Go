@@ -28,6 +28,7 @@ part 'companion_memory_embedding_store.dart';
 part 'companion_notice_store.dart';
 part 'companion_screen_usage_store.dart';
 part 'companion_chat_reply_store.dart';
+part 'companion_shown_screen_store.dart';
 part 'companion_host_reply_store.dart';
 part 'companion_host_usage_journal.dart';
 
@@ -442,7 +443,10 @@ class CompanionMemoryStore {
           _db.execute('PRAGMA user_version = 24');
         });
       }
+      // Read a durable provider verdict before retiring an interrupted scope.
+      _retryMaintenanceUsage();
       _transaction(() {
+        _initializeShownScreenPermission();
         // Chat reads a separate window of screen speech, even when the room has none.
         _db.execute('''CREATE INDEX IF NOT EXISTS memory_messages_screen_history
           ON memory_messages(character_id,session_id,first_seq)
@@ -484,6 +488,8 @@ class CompanionMemoryStore {
         _db.execute("CREATE TABLE IF NOT EXISTS memory_agent_organize_references ("
             "turn_id TEXT NOT NULL, call_id TEXT NOT NULL, revisions TEXT NOT NULL, PRIMARY KEY(turn_id,call_id), "
             "FOREIGN KEY(turn_id,call_id) REFERENCES memory_agent_calls(turn_id,call_id) ON DELETE CASCADE) WITHOUT ROWID");
+        _db.execute("CREATE INDEX IF NOT EXISTS memory_rejected_organize ON memory_requests(id) "
+            "WHERE category='organize' AND terminal IN ('http_error','provider_error')");
         _db.execute("CREATE INDEX IF NOT EXISTS memory_agent_full_organize ON memory_agent_calls(turn_id) "
             "WHERE code='storage_full'");
         // Retire old turns while keeping unfinished sources pending. Original
@@ -531,17 +537,56 @@ class CompanionMemoryStore {
           ON memory_requests($_latestRequestClock) WHERE $_sharedBudgetRows''');
       });
       _presenceArchiveId = archive['id']! as String;
+      _lastShownScreenGrant = _readShownScreenGrant();
       _retryWordingUsage();
       if (!screenMemoryEnabled) _retireDisabledScreenMemory();
       retryDeferredScreenUsage();
-      _retryCompletedChatReplies();
-      _recoverHostReplies();
+      _recoverDeferredOriginals();
       retryDeferredHostChatUsage();
-      _retryMaintenanceUsage();
     } catch (_) {
       _db.close();
       rethrow;
     }
+  }
+
+  void _recoverDeferredOriginals() {
+    // A replay calls submitMessage itself. Publish an error only after its
+    // pass unwinds, so the current row cannot wait on its own transcript.
+    _originalRecoveryFailure = null;
+    _withScreenUsageJournal(create: false, onFailure: (error) => _originalRecoveryFailure = error, (journal) {
+      journal.execute('PRAGMA secure_delete=ON');
+      journal.execute('BEGIN');
+      final current = archive;
+      final tables = journal.select("SELECT name FROM sqlite_master WHERE type='table'").map((r) => r['name']).toSet();
+      final tracked = tables.contains('original_receipt_order');
+      final pending = <({int sequence, void Function() replay})>[];
+      for (final (table, apply) in [
+        ('shown_screen_lines', _replayShownScreenLine),
+        ('completed_chat_replies', _replayCompletedChatReply),
+        ('confirmed_host_replies', _replayHostReply),
+      ]) {
+        if (!tables.contains(table)) continue;
+        final order = tracked ? 'o.rowid' : 'NULL';
+        final join = tracked ? "LEFT JOIN original_receipt_order o ON o.receipt_table='$table' AND o.slot=r.rowid" : '';
+        for (final row in journal.select(
+          'SELECT r.*,$order AS receipt_sequence FROM $table r $join WHERE r.archive_id=? ORDER BY r.rowid',
+          [current['id']],
+        )) {
+          void replay() => apply(journal, current, row);
+          if (row['receipt_sequence'] case final int sequence) {
+            pending.add((sequence: sequence, replay: replay));
+          } else {
+            // Older files recorded order within each table only.
+            replay();
+          }
+        }
+      }
+      pending.sort((a, b) => a.sequence.compareTo(b.sequence));
+      for (final receipt in pending) {
+        receipt.replay();
+      }
+      journal.execute('COMMIT');
+    });
   }
 
   // NULL identifies requests with no dispatch observation. For every other
@@ -558,6 +603,10 @@ class CompanionMemoryStore {
   final String Function() _createId;
   late final String _presenceArchiveId;
   bool _screenMemoryEnabled;
+  late int _lastShownScreenGrant;
+  SqliteException? _originalRecoveryFailure;
+  bool _maintenanceRecoveryLocked = false;
+  bool _pollingRecoveryJournal = false;
   late CompanionMemoryBudget _requestBudget;
 
   _PendingRawErase? _pendingRawErase;
@@ -576,6 +625,9 @@ class CompanionMemoryStore {
   }
 
   String get databasePath => _mainFile;
+
+  /// Identity of this open archive, including while another writer holds its lock.
+  String get archiveId => _presenceArchiveId;
 
   MemoryRow get archive => Map<String, Object?>.from(_db.select('SELECT * FROM memory_archive').single);
 
@@ -687,7 +739,7 @@ class CompanionMemoryStore {
           [claim['source_revisions'], archiveId],
         );
       }
-      _advanceCursor();
+      _advanceCursor(retiringScreenMemory: true);
     });
   }
 
@@ -968,6 +1020,7 @@ class CompanionMemoryStore {
     String? screenAppLabel,
     String? sourceHostKey,
     ({String id, int cutoff})? expectedScreenHistory,
+    int? shownScreenGrant,
   }) {
     _messageText(text);
     if (screenSaw != null) _messageText(screenSaw);
@@ -986,6 +1039,16 @@ class CompanionMemoryStore {
         saidAtUtc < 0 ||
         saidAtUtc > 8640000000000000) {
       throw const DshRemoteException('companion/invalid-request', 'Invalid companion source', {'status': 400});
+    }
+    // Recover the earlier display or reply before allocating a newer sequence.
+    if (_originalRecoveryFailure != null) {
+      _pollingRecoveryJournal = true;
+      try {
+        retryDeferredScreenUsage();
+      } finally {
+        _pollingRecoveryJournal = false;
+      }
+      if (_originalRecoveryFailure case final error?) throw error;
     }
     return _transaction(() {
       if (expectedScreenHistory != null) {
@@ -1052,7 +1115,8 @@ class CompanionMemoryStore {
       if (sourceHostKey != null) {
         _db.execute('INSERT INTO memory_message_hosts(message_id,host_key) VALUES(?,?)', [id, sourceHostKey]);
       }
-      _queueMessage(id, sequence, 1, role: role, scope: scope, firstSeq: sequence, at: at);
+      _queueMessage(id, sequence, 1, role: role, scope: scope, firstSeq: sequence, at: at,
+          shownScreenGrant: shownScreenGrant);
       _advanceCursor();
       return Map<String, Object?>.from(_db.select('SELECT * FROM memory_messages WHERE id=?', [id]).single);
     });
@@ -1074,7 +1138,9 @@ class CompanionMemoryStore {
               AND message_id=? AND source_rev=? LIMIT 1
           ''', [id, expectedSourceRev - 1]).isNotEmpty);
       final equivalentText = normalizeMemoryText(rows.single['text'] as String) == normalizeMemoryText(text);
-      final retiredRevision = skippedAtCutoff && !pendingRevision && equivalentText;
+      // A completed extraction can still lose its pending daily use on opt-out.
+      final screenOptOut = equivalentText && rows.single['extraction_reason'] == 'screen_memory_disabled';
+      final retiredAtCutoff = equivalentText && skippedAtCutoff && !pendingRevision;
       final previous = Map<String, Object?>.from(rows.single)
         ..remove('extraction_state')
         ..remove('extraction_reason')
@@ -1117,7 +1183,7 @@ class CompanionMemoryStore {
         scope: previous['scope'] as String,
         firstSeq: previous['first_seq'] as int,
         pendingRevision: pendingRevision,
-        retiredRevision: retiredRevision || fullyExcluded,
+        retiredReason: screenOptOut ? 'screen_memory_disabled' : retiredAtCutoff || fullyExcluded ? 'history_cutoff' : null,
         excludedFacts: jsonEncode(excluded),
         at: at,
       );
@@ -1129,6 +1195,15 @@ class CompanionMemoryStore {
 
   List<MemoryRow> messages({String? sessionId, bool forModel = false, int? limit}) =>
       _readMemoryMessages(sessionId: sessionId, forModel: forModel, limit: limit);
+
+  /// The current words for an already selected screen original still in this archive's history.
+  String? screenLineTextForDelivery(String id, {required String archiveId}) {
+    final rows = _db.select('''
+      SELECT m.text FROM memory_messages m JOIN memory_archive a ON a.id=?
+      WHERE m.id=? AND m.role='assistant' AND m.scope='real' AND m.first_seq>a.history_after_seq
+    ''', [archiveId, id]);
+    return rows.isEmpty ? null : rows.single['text'] as String;
+  }
 
   /// The latest eight unbound screen lines before this first Host input, in
   /// saved sequence order. An ordinary message still ends the segment.
@@ -1340,7 +1415,8 @@ class CompanionMemoryStore {
     required String scope,
     required int firstSeq,
     bool pendingRevision = false,
-    bool retiredRevision = false,
+    String? retiredReason,
+    int? shownScreenGrant,
     String excludedFacts = '[]',
     required int at,
   }) {
@@ -1350,13 +1426,10 @@ class CompanionMemoryStore {
     // global history boundary. A changed fact still uses the ordinary queue.
     final reason = (role != 'user' && !screen) || scope != 'real'
         ? 'not_real_user'
-        : retiredRevision
-        ? 'history_cutoff'
-        : screen && !screenMemoryEnabled
-        ? 'screen_memory_disabled'
-        : !pendingRevision && firstSeq <= (archive['history_after_seq'] as int)
-        ? 'history_cutoff'
-        : null;
+        : retiredReason ??
+            (screen && (!screenMemoryEnabled || (shownScreenGrant != null && shownScreenGrant != _readShownScreenGrant()))
+                ? 'screen_memory_disabled'
+                : !pendingRevision && firstSeq <= (archive['history_after_seq'] as int) ? 'history_cutoff' : null);
     _db.execute(
       '''
       INSERT INTO memory_events(seq,message_id,source_rev,state,reason,queued_at_ms,excluded_facts) VALUES(?,?,?,?,?,?,?)
@@ -2959,8 +3032,9 @@ class CompanionMemoryStore {
     _db.execute('DELETE FROM memory_batches WHERE id=?', [id]);
   }
 
-  void _advanceCursor() {
-    var cursor = archive['cursor_seq'] as int;
+  void _advanceCursor({bool retiringScreenMemory = false}) {
+    final previous = archive['cursor_seq'] as int;
+    var cursor = previous;
     final statement = _db.prepare('SELECT seq,state FROM memory_events WHERE seq>? ORDER BY seq');
     try {
       final events = statement.selectCursor([cursor]);
@@ -2971,6 +3045,15 @@ class CompanionMemoryStore {
       }
     } finally {
       statement.close();
+    }
+    // Old readers retire screen work with this cursor write, even in an
+    // empty archive. Only this version can identify an ordinary advance.
+    // The marker and cursor belong to the caller's single transaction.
+    if (!retiringScreenMemory) {
+      if (cursor == previous) {
+        return;
+      }
+      _db.execute('UPDATE memory_shown_screen_permission SET ordinary_cursor=? WHERE singleton=1', [cursor]);
     }
     _db.execute('UPDATE memory_archive SET cursor_seq=? WHERE singleton=1', [cursor]);
   }
