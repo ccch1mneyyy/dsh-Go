@@ -1954,6 +1954,57 @@ void main() {
     }
   }
 
+  for (final nextKey in ['local:next', null]) {
+    for (final waitForRetry in [false, true]) {
+      test('a role switch clears the previous widget line after exclusive contention ($nextKey, wait: $waitForRetry)', () async {
+        final dir = Directory.systemTemp.createTempSync('room-role-widget-');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final path = '${dir.path}/memory.sqlite';
+        final visit = await _Visit.open([_message(words: '旧房间里有一封信。'), _message(words: '我们聊聊新话题。')],
+            memoryPath: path);
+        final attachment = visit.attachment, store = visit.memory.store;
+        attachment.updateCharacter(const CompanionCharacter(name: '甲'), const CompanionMoves(), sourceKey: 'local:old');
+        await attachment.submit('桌上放了什么？');
+        final old = attachment.characterId;
+        expect(old, isNotNull);
+        await pumpEventQueue();
+        final archive = store.archive;
+        final clears = <Map<Object?, Object?>>[];
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(_widget, (call) async {
+          final value = call.arguments as Map<Object?, Object?>;
+          if (value.containsKey('line') && value['line'] == null) clears.add(value);
+          return true;
+        });
+        expect(visit.database.select('PRAGMA journal_mode=DELETE').single.values.single, 'delete');
+        visit.database.execute('PRAGMA busy_timeout=0');
+        final writer = sqlite3.open(path);
+        addTearDown(writer.close);
+        writer.execute('BEGIN EXCLUSIVE');
+        try {
+          expect(() => store.archive, throwsA(isA<SqliteException>().having((e) => e.resultCode, 'code', SqlError.SQLITE_BUSY)));
+          attachment.updateCharacter(const CompanionCharacter(name: '乙'), const CompanionMoves(), sourceKey: nextKey);
+        } finally {
+          writer.execute('ROLLBACK');
+        }
+        if (waitForRetry) await _until(() => clears.isNotEmpty);
+        await attachment.submit('我们现在聊什么？');
+        await pumpEventQueue();
+        expect(clears.map((row) => [row['memoryArchiveId'], row['memoryControlRevision']]), [
+          [archive['id'], archive['control_revision']],
+        ]);
+        final users = store.messages().where((row) => row['role'] == 'user').toList();
+        expect(users.map((row) => row['text']), ['桌上放了什么？', '我们现在聊什么？']);
+        expect(users.first['character_id'], old);
+        expect(users.last['character_id'], attachment.characterId);
+        if (nextKey == null) {
+          expect(attachment.characterId, isNull);
+        } else {
+          expect(store.companionCharacter(attachment.characterId!)?['source_key'], nextKey);
+        }
+      });
+    }
+  }
+
   test('a character binding retry reports a full store to the room', () async {
     final directory = Directory.systemTemp.createTempSync('room-bind-full-');
     addTearDown(() => directory.deleteSync(recursive: true));

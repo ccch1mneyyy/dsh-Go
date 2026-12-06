@@ -329,6 +329,7 @@ class _CompanionAgentVisit {
   String? characterSourceKey;
   String? characterId;
   Timer? characterRetry;
+  bool widgetClearOnBinding = false;
   Completer<bool>? pendingArrival;
   _CompanionPresence? presence;
   int? affinitySettledDay;
@@ -543,6 +544,7 @@ class _CompanionAgentVisit {
     finishPendingArrival(false);
     characterSourceKey = sourceKey;
     characterId = null;
+    widgetClearOnBinding = memory != null;
     bindCharacter(retryOnLock: true);
     notices?.invalidate();
     retrySource = null;
@@ -558,16 +560,6 @@ class _CompanionAgentVisit {
     keeper = null;
     snapshot = null;
     vitalsQueue = Future.value();
-    if (memory case final owner?) {
-      unawaited(
-        ref
-            .read(companionWidgetProvider)
-            .clearMemoryLine(
-              archiveId: owner.store.archive['id']! as String,
-              controlRevision: owner.store.archive['control_revision']! as int,
-            ),
-      );
-    }
     changed();
     observe(ui.initiativeView);
   }
@@ -575,9 +567,19 @@ class _CompanionAgentVisit {
   void bindCharacter({bool retryOnLock = false}) {
     final owner = memory;
     final key = characterSourceKey;
-    if (owner == null || key == null) return;
+    if (owner == null || (key == null && !widgetClearOnBinding)) return;
     try {
-      characterId = owner.store.ensureCompanionCharacter(sourceKey: key)['id']! as String;
+      if (widgetClearOnBinding) {
+        final archive = owner.store.archive;
+        unawaited(ref.read(companionWidgetProvider).clearMemoryLine(
+          archiveId: archive['id']! as String,
+          controlRevision: archive['control_revision']! as int,
+        ));
+        widgetClearOnBinding = false;
+      }
+      if (key != null) {
+        characterId = owner.store.ensureCompanionCharacter(sourceKey: key)['id']! as String;
+      }
       finishPendingArrival(true);
     } on SqliteException catch (error) {
       if (!retryOnLock || (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED)) {
@@ -607,7 +609,7 @@ class _CompanionAgentVisit {
     memory?.retryChatWrites();
     if (current != null) {
       // A newly selected character must own the next source, even if its first write was busy.
-      if (memory != null && characterSourceKey != null && characterId == null) {
+      if (memory != null && characterId == null && (characterSourceKey != null || widgetClearOnBinding)) {
         return current.then((owner) {
           if (active && characterId == null) bindCharacter();
           return owner;
