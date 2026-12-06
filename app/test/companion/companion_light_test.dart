@@ -469,6 +469,32 @@ void main() {
       expect(result.usage.single.complete, isTrue);
     });
 
+    test('an idle timeout after the size check reaches the response body', () async {
+      var bodyCancelled = false;
+      final body = StreamController<List<int>>(onCancel: () => bodyCancelled = true);
+      body.add(utf8.encode(_sse([_text('先说一句')])));
+      // The same chain as a Light reply, with a short idle timeout. The
+      // provider keeps the connection open without another byte.
+      final lines = companionMessageBytesForTest(body.stream)
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .timeout(const Duration(milliseconds: 100));
+      final seen = <String>[];
+      Object? failure;
+      await () async {
+        try {
+          await for (final line in lines) {
+            seen.add(line);
+          }
+        } on TimeoutException catch (error) {
+          failure = error;
+        }
+      }().timeout(const Duration(seconds: 5));
+      expect(seen, contains(startsWith('data: ')));
+      expect(failure, isA<TimeoutException>());
+      expect(bodyCancelled, isTrue);
+    });
+
     test('Light honors message_stop before an oversized tail in the same HTTP chunk', () async {
       final result = await _heard(_answering(200, _sse([_text('完成'), {'type': 'message_stop'}]) + 'x' * (192 * 1024 + 1)));
       expect(result.error, isNull);

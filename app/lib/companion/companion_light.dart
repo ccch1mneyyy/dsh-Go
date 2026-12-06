@@ -10,6 +10,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:dsh_client/companion.dart' show MemorySelection;
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 
 import 'companion_context.dart';
@@ -399,10 +400,19 @@ Map<String, Object?> companionAgentRequestBody({
 // the decoder or LineSplitter can retain an unterminated line.
 const _maxMessageEventBytes = 192 * 1024;
 
-Stream<List<int>> _boundedMessageBytes(Stream<List<int>> source, Never Function() tooLarge) async* {
+const _messageEventTooLarge = CompanionLightError(CompanionLightFailure.server, 'Messages event exceeds 192 KiB');
+
+// Not an async* generator: cancelling one that waits for the next chunk only
+// returns once the provider sends more bytes, so an idle timeout or a reader
+// that stops would hang. The controller hands cancel, pause and resume to the
+// body directly. Frames already found in a chunk are delivered before the
+// overflow error, so a reader that stops at message_stop never sees it.
+Stream<List<int>> _boundedMessageBytes(Stream<List<int>> source) {
   var eventBytes = 0, commentBytes = 0;
   var atLineStart = true, comment = false, afterCR = false;
-  await for (final chunk in source) {
+  late final StreamSubscription<List<int>> upstream;
+  final controller = StreamController<List<int>>(sync: true);
+  void read(List<int> chunk) {
     var start = 0;
     for (var i = 0; i < chunk.length; i++) {
       final byte = chunk[i];
@@ -414,9 +424,8 @@ Stream<List<int>> _boundedMessageBytes(Stream<List<int>> source, Never Function(
       if (afterCR || byte == 10) {
         if (atLineStart || comment) {
           if (atLineStart) eventBytes = 0;
-          // Deliver a complete frame before inspecting later bytes in the
-          // same HTTP chunk. Comment heartbeats never accumulate.
-          yield chunk.sublist(start, i + 1);
+          // Deliver each complete frame on its own. Comment heartbeats never accumulate.
+          controller.add(chunk.sublist(start, i + 1));
           start = i + 1;
         } else {
           // Count one separator between field lines for LF, CR or CRLF.
@@ -430,11 +439,28 @@ Stream<List<int>> _boundedMessageBytes(Stream<List<int>> source, Never Function(
         commentBytes = 0;
         atLineStart = false;
       }
-      if ((comment ? ++commentBytes : ++eventBytes) > _maxMessageEventBytes) tooLarge();
+      if ((comment ? ++commentBytes : ++eventBytes) > _maxMessageEventBytes) {
+        controller.addError(_messageEventTooLarge);
+        unawaited(upstream.cancel());
+        unawaited(controller.close());
+        return;
+      }
     }
-    if (start < chunk.length) yield start == 0 ? chunk : chunk.sublist(start);
+    if (start < chunk.length) controller.add(start == 0 ? chunk : chunk.sublist(start));
   }
+
+  controller
+    ..onListen = () {
+      upstream = source.listen(read, onError: controller.addError, onDone: controller.close);
+    }
+    ..onPause = (() => upstream.pause())
+    ..onResume = (() => upstream.resume())
+    ..onCancel = (() => upstream.cancel());
+  return controller.stream;
 }
+
+@visibleForTesting
+Stream<List<int>> companionMessageBytesForTest(Stream<List<int>> source) => _boundedMessageBytes(source);
 
 Stream<String> _streamCompanionMessage({
   required http.Client client,
@@ -481,10 +507,7 @@ Stream<String> _streamCompanionMessage({
       };
       throw CompanionLightError(failure, '${response.statusCode} ${await _note(response.stream)}');
     }
-    final events = _boundedMessageBytes(response.stream, () {
-      terminal = 'provider_error';
-      throw const CompanionLightError(CompanionLightFailure.server, 'Messages event exceeds 192 KiB');
-    })
+    final events = _boundedMessageBytes(response.stream)
         .transform(utf8.decoder)
         .transform(const LineSplitter())
         // A reply that stops arriving is a failed one, not a slow one.
@@ -573,7 +596,8 @@ Stream<String> _streamCompanionMessage({
     // The connection ended before message_stop: the reply is incomplete, not done.
     terminal = 'incomplete';
     throw const CompanionLightError(CompanionLightFailure.network, 'ended before message_stop');
-  } on CompanionLightError {
+  } on CompanionLightError catch (error) {
+    if (identical(error, _messageEventTooLarge)) terminal = 'provider_error';
     rethrow;
   } on Object catch (error) {
     terminal = 'network_error';
