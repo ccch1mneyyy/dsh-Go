@@ -7,12 +7,14 @@ import 'dart:io';
 import 'package:dsh_app/companion/companion_agent_tools.dart';
 import 'package:dsh_app/companion/companion_context.dart';
 import 'package:dsh_app/companion/companion_local.dart';
+import 'package:dsh_app/companion/companion_lines.dart';
 import 'package:dsh_app/companion/companion_memory.dart';
 import 'package:dsh_app/companion/companion_memory_worker.dart';
 import 'package:dsh_client/companion.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 const _usage = {
@@ -1061,6 +1063,60 @@ void main() {
           },
         );
       }
+    }
+  }
+
+  for (final wording in [false, true]) {
+    for (final placement in ['start', 'start and delta', 'delta']) {
+      test('a Light ${wording ? 'memory suggestion' : 'persona line'} keeps text sent in $placement', () async {
+        const line = '风吹开了青色信封。';
+        final json = jsonEncode(wording ? {'action': 'line', 'text': line} : {'pat': [line]});
+        final split = placement == 'start' ? json.length : (placement == 'delta' ? 0 : json.indexOf(line));
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        var posts = 0;
+        server.listen((request) async {
+          await request.drain<void>();
+          posts++;
+          final frames = [
+            {'type': 'message_start', 'message': {'usage': {'input_tokens': 28}}},
+            {'type': 'content_block_start', 'index': 0, 'content_block': {'type': 'text', 'text': json.substring(0, split)}},
+            if (split < json.length)
+              {'type': 'content_block_delta', 'index': 0, 'delta': {'type': 'text_delta', 'text': json.substring(split)}},
+            {'type': 'content_block_stop', 'index': 0},
+            {'type': 'message_delta', 'delta': {'stop_reason': 'end_turn'}, 'usage': {'output_tokens': 6}},
+            {'type': 'message_stop'},
+          ];
+          request.response.headers.contentType = ContentType('text', 'event-stream', charset: 'utf-8');
+          for (final event in frames) {
+            request.response.writeln('data: ${jsonEncode(event)}\n');
+          }
+          await request.response.close();
+        });
+        final uri = Uri.parse('http://127.0.0.1:${server.port}/v1/messages');
+        Future<http.Response> forward(http.Request r) => http.post(uri, headers: r.headers, body: r.bodyBytes);
+        if (wording) {
+          final phone = _Phone();
+          final capture = phone.sharedTopic();
+          final worker = phone.withHttp(forward);
+          final result = await worker.memoryInitiative(capture, persona: '自然简短', offsetMinutes: 480, isCurrent: () => true);
+          final row = phone.store.requests().single;
+          expect([row['terminal'], row['output_tokens']], ['complete', 6]);
+          final raw = row['raw_usage'] as Map<String, Object?>;
+          expect(raw['start_usage'], {'input_tokens': 28});
+          expect(raw['final_usage'], {'output_tokens': 6});
+          expect(result, line);
+        } else {
+          SharedPreferences.setMockInitialValues({});
+          final client = MockClient(forward);
+          addTearDown(client.close);
+          final lines = await companionLinesWrite(client: client, apiKey: 'local', character: 'reader',
+              fingerprint: 'rain', persona: '自然简短', language: 'zh');
+          expect(lines?['pat'], [line]);
+          expect((await companionLinesCached('reader', 'rain'))?['pat'], [line]);
+        }
+        expect(posts, 1);
+      });
     }
   }
 
