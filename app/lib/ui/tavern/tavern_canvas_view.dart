@@ -46,6 +46,11 @@ typedef TavernCanvasBuilder = Widget Function({
   TavernCanvasCalls? calls,
 });
 
+/// WebView has one zoom percentage. Use the scale of the document's body
+/// text; a nonlinear system scaler may leave large sizes unchanged.
+int tavernWebViewTextZoom(TextScaler scaler, double bodySize) =>
+    (100 * scaler.scale(bodySize) / bodySize).round().clamp(50, 300);
+
 /// The libraries card scripts find on the canvas page, as 酒馆助手's pages
 /// give them: jQuery, lodash, zod (`z`) and `YAML` (bundled; licences in
 /// THIRD_PARTY_NOTICES.md). Islands get them too.
@@ -181,15 +186,17 @@ class _TavernCanvasViewState extends ConsumerState<TavernCanvasView> {
   Map<String, Color> _colors = const {};
   Map<String, Color>? _pushed;
 
-  /// The page's own light / dark (prefers-color-scheme), kept with the app's:
-  /// set at attach, then in place on a theme change, as the colours are.
-  bool _wantDark = false;
-  bool? _darkSent;
+  /// The system text scale and the app's color scheme apply to the native
+  /// WebView, including changes that arrived while its guard was attaching.
+  late ({bool dark, int zoom}) _appearance;
+  ({bool dark, int zoom})? _sentAppearance;
 
-  void _syncDark() {
-    if (_darkSent == null || _darkSent == _wantDark) return;
-    _darkSent = _wantDark;
-    unawaited(_guard.setDark(_wantDark).catchError((_) {}));
+  void _syncAppearance() {
+    final sent = _sentAppearance;
+    if (sent == null || sent == _appearance) return;
+    _sentAppearance = _appearance;
+    if (sent.dark != _appearance.dark) unawaited(_guard.setDark(_appearance.dark).catchError((_) {}));
+    if (sent.zoom != _appearance.zoom) unawaited(_guard.setTextZoom(_appearance.zoom).catchError((_) {}));
   }
 
   void _pushColors() {
@@ -248,8 +255,11 @@ class _TavernCanvasViewState extends ConsumerState<TavernCanvasView> {
       'quote': ink?.dialogue ?? text,
       'emphasis': ink?.action ?? text,
     };
-    _wantDark = theme.brightness == Brightness.dark;
-    _syncDark();
+    _appearance = (
+      dark: theme.brightness == Brightness.dark,
+      zoom: tavernWebViewTextZoom(MediaQuery.textScalerOf(context), reading.$1),
+    );
+    _syncAppearance();
     final key = (noScripts, offline, reading, themeCss, card, character, lowPower);
     _character = character;
     if (key == _loaded) {
@@ -280,6 +290,7 @@ class _TavernCanvasViewState extends ConsumerState<TavernCanvasView> {
       lineHeight: reading.$2,
       nonce: _nonce(),
       page: _document,
+      webKitTextZoom: defaultTargetPlatform == TargetPlatform.iOS,
       userLabel: context.l10n.tavernYou,
       labels: TavernCanvasLabels(
         letter: context.l10n.tavernLetter,
@@ -318,8 +329,6 @@ class _TavernCanvasViewState extends ConsumerState<TavernCanvasView> {
       }
     }
     final controller = _controller ??= WebViewController();
-    final textZoom = MediaQuery.textScalerOf(context).scale(100).round().clamp(50, 300);
-    final dark = theme.brightness == Brightness.dark;
     final generation = _document;
     unawaited(() async {
       await Future.wait(
@@ -335,12 +344,13 @@ class _TavernCanvasViewState extends ConsumerState<TavernCanvasView> {
         ].map((f) => f.catchError((_) {})),
       );
       if (!mounted || controller != _controller) return;
-      await _guard.attach(controller, dark: dark, textZoom: textZoom).catchError((_) {});
+      final appearance = _appearance;
+      await _guard.attach(controller, dark: appearance.dark, textZoom: appearance.zoom).catchError((_) {});
       if (!mounted || controller != _controller) return;
+      _sentAppearance = appearance;
+      _syncAppearance();
       // A later _open has its own document to load; this one is not loaded.
       if (generation != _document) return;
-      _darkSent = dark;
-      _syncDark();
       // Whatever came up meanwhile (a page still loading when _open ran) is
       // replaced now: what it was given is settled.
       _pageGone();
@@ -587,7 +597,7 @@ class _TavernCanvasViewState extends ConsumerState<TavernCanvasView> {
       _guard = WebViewGuard(onGone: _onGone);
       _controller = null;
       _loaded = null;
-      _darkSent = null;
+      _sentAppearance = null;
     });
     _open();
   }
