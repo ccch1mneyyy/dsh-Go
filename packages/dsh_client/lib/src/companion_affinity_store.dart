@@ -78,7 +78,11 @@ extension CompanionAffinityStore on CompanionMemoryStore {
       if (finalCheckpoint && (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED)) {
         try {
           _withPresenceJournal(create: true, (journal) {
-            journal.execute('INSERT OR IGNORE INTO checkpoints VALUES(?,?,?,?,?,?)', [
+            journal.execute('''
+              INSERT INTO checkpoints VALUES(?,?,?,?,?,?)
+              ON CONFLICT(archive,character,segment) DO UPDATE SET elapsed=excluded.elapsed
+              WHERE start=excluded.start AND offset=excluded.offset AND elapsed<excluded.elapsed
+            ''', [
               _presenceArchiveId,
               characterId,
               segmentId,
@@ -125,11 +129,10 @@ extension CompanionAffinityStore on CompanionMemoryStore {
           );
         }
         // The main commit comes first. A replay after interruption adds only the same cumulative checkpoint.
-        journal.execute('DELETE FROM checkpoints WHERE archive=? AND character=? AND segment=?', [
-          _presenceArchiveId,
-          role,
-          row['segment'],
-        ]);
+        journal.execute(
+          'DELETE FROM checkpoints WHERE archive=? AND character=? AND segment=? AND start=? AND offset=? AND elapsed=?',
+          [_presenceArchiveId, role, row['segment'], row['start'], row['offset'], row['elapsed']],
+        );
       }
     });
   }
