@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dsh_app/tavern/tavern_preview.dart';
 import 'package:dsh_app/tavern/tavern_provider.dart';
 import 'package:dsh_app/ui/tavern/tavern_chat_page.dart';
@@ -56,6 +58,44 @@ class _Displayed extends PreviewTavern {
   }
 }
 
+class _DepthDisplay extends PreviewTavern {
+  static final frontend = 'x' * (95 * 1024);
+  final calls = <String>[];
+  Completer<void>? hold;
+
+  @override
+  Future<TavernDisplayResult> displayText(
+    String chatId, {
+    String? nodeId,
+    String? text,
+    TavernRole? role,
+    String? speaker,
+    num? depth,
+    bool reasoning = false,
+  }) async {
+    calls.add(nodeId!);
+    if (hold case final gate?) {
+      hold = null;
+      await gate.future;
+    }
+    if (text == 'plain') return TavernDisplayResult(text: text!);
+    return TavernDisplayResult(
+      text: depth == null || depth <= 6 ? frontend : text!,
+      depthLimits: const [(min: null, max: 6)],
+    );
+  }
+}
+
+TavernMessage _floor(int id, {bool plain = false, bool hidden = false, TavernRole role = TavernRole.character}) =>
+    TavernMessage(
+      nodeId: 'n$id',
+      role: role,
+      speaker: 'C',
+      text: plain ? 'plain' : 'story',
+      at: DateTime(2026),
+      hidden: hidden,
+    );
+
 Future<(PreviewTavern, String)> _open(WidgetTester tester, PreviewTavern tavern, String layout) async {
   SharedPreferences.setMockInitialValues({'tavern.layout': layout});
   final chat = (await tester.runAsync(() => tavern.createChat('sample-innkeeper')))!;
@@ -79,6 +119,67 @@ Future<(PreviewTavern, String)> _open(WidgetTester tester, PreviewTavern tavern,
 }
 
 void main() {
+  testWidgets('20 floors: append and delete repaint only the crossed boundary', (tester) async {
+    final tavern = _DepthDisplay();
+    final container = ProviderContainer.test(overrides: [tavernProvider.overrideWith((_) => tavern)]);
+    final path = tavernDisplayDepthsProvider('chat');
+    container.listen(path, (_, _) {});
+    final rows = List.generate(20, (i) => _floor(i, plain: i == 0));
+    final positions = container.read(path.notifier);
+    positions.update(rows);
+    final watched = [
+      for (final m in rows) container.listen(tavernShownTextProvider(('chat', m.nodeId, m.text)), (_, _) {}),
+    ];
+    Future<void> drain() async {
+      for (var i = 0; i <= watched.length; i++) {
+        await tester.pump(const Duration(milliseconds: 1));
+      }
+    }
+
+    await drain();
+    int heavy() => watched.where((s) => s.read().value == _DepthDisplay.frontend).length;
+    expect(tavern.calls.length, 20);
+    expect(heavy(), 7);
+    tavern.calls.clear();
+    final next = _floor(20);
+    positions.update([...rows, next]);
+    watched.add(container.listen(tavernShownTextProvider(('chat', next.nodeId, next.text)), (_, _) {}));
+    await drain();
+    expect(tavern.calls, unorderedEquals(['n13', 'n20']));
+    expect(watched[13].read().value, 'story');
+    expect(heavy(), 7);
+    watched.removeLast().close();
+    tavern.calls.clear();
+    positions.update([...rows, _floor(21, hidden: true), _floor(22, role: TavernRole.system)]);
+    await drain();
+    expect(tavern.calls, ['n13']);
+    expect(heavy(), 7);
+    tavern.calls.clear();
+    positions.update([...rows.take(19), _floor(99)]); // alternate leaf at the same depth
+    await drain();
+    // The old leaf has left the path. Its stale listener still sees an
+    // unnumbered floor; every surviving floor stays in its old band.
+    expect(tavern.calls, isEmpty);
+  });
+
+  testWidgets('a display pass in flight crosses the limit before it settles', (tester) async {
+    final tavern = _DepthDisplay();
+    final container = ProviderContainer.test(overrides: [tavernProvider.overrideWith((_) => tavern)]);
+    final path = tavernDisplayDepthsProvider('chat');
+    container.listen(path, (_, _) {});
+    final rows = List.generate(7, _floor);
+    final positions = container.read(path.notifier)..update(rows);
+    final gate = tavern.hold = Completer<void>();
+    final shown = container.listen(tavernShownTextProvider(('chat', 'n0', 'story')), (_, _) {});
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(tavern.calls, ['n0']);
+    positions.update([...rows, _floor(7)]);
+    gate.complete();
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(shown.read().value, 'story');
+    expect(tavern.calls, ['n0', 'n0']);
+  });
+
   for (final layout in ['bubble', 'novel']) {
     testWidgets('$layout: a message shows through the display regex; what is stored does not change', (tester) async {
       final (tavern, chat) = await _open(tester, _Displayed(), layout);
