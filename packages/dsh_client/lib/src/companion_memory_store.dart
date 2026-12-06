@@ -1149,6 +1149,15 @@ class CompanionMemoryStore {
   List<MemoryRow> messages({String? sessionId, bool forModel = false, int? limit}) =>
       _readMemoryMessages(sessionId: sessionId, forModel: forModel, limit: limit);
 
+  /// The current words for an already selected screen original still in this archive's history.
+  String? screenLineTextForDelivery(String id, {required String archiveId}) {
+    final rows = _db.select('''
+      SELECT m.text FROM memory_messages m JOIN memory_archive a ON a.id=?
+      WHERE m.id=? AND m.role='assistant' AND m.scope='real' AND m.first_seq>a.history_after_seq
+    ''', [archiveId, id]);
+    return rows.isEmpty ? null : rows.single['text'] as String;
+  }
+
   /// The latest eight unbound screen lines before this first Host input, in
   /// saved sequence order. An ordinary message still ends the segment.
   /// [saidAtUtc] remains accepted for existing callers, without limiting age.

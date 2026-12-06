@@ -1352,11 +1352,12 @@ class _CompanionAgentVisit {
             screenLineTail = Future.value();
           }
           screenLineTail = screenLineTail.then((_) async {
-            bool canSend() => bound() && (saved['first_seq']! as int) > (owner.store.archive['history_after_seq']! as int);
-            if (!canSend()) return;
+            String? currentWords() => bound() ? owner.store.screenLineTextForDelivery(id, archiveId: history.id) : null;
+            final words = currentWords();
+            if (words == null) return;
             await client.appendCompanionScreenLine(
-              sessionId: hostSession, id: id, text: said, saidAtUtc: now.wallMs, source: source,
-              saw: saved['screen_saw'] as String?, canRetry: canSend,
+              sessionId: hostSession, id: id, text: words, saidAtUtc: now.wallMs, source: source,
+              saw: saved['screen_saw'] as String?, retryText: currentWords,
             );
           }).catchError((Object error) {
             debugPrint('Companion screen line $id was not delivered to $hostSession: $error');
