@@ -1167,6 +1167,15 @@ class CompanionMemoryStore {
     return [for (final row in rows.reversed) Map<String, Object?>.from(row)];
   }
 
+  /// Revisions written since the observer's last sample, including a screen
+  /// source corrected more than once between two samples.
+  bool hasScreenEditSince({required String sessionId, required String? characterId, required int fromSeq}) =>
+      _db.select('''SELECT 1 FROM memory_events e CROSS JOIN memory_messages m ON m.id=e.message_id
+        WHERE e.seq>=? AND e.source_rev>1 AND substr(e.message_id,1,7)='screen:'
+          AND m.session_id=? AND m.character_id IS ? AND m.role='assistant' AND m.scope='real' LIMIT 1''',
+        [fromSeq, sessionId, characterId],
+      ).isNotEmpty;
+
   /// A cheap change token for physical erasure during this open connection.
   /// Deleting an older source still appends a tombstone with a fresh rowid.
   int get latestMessageDeletion =>
@@ -3523,11 +3532,15 @@ class CompanionMemoryStore {
 
   void _recordUsage(Row row, Map<String, Object?> usage) {
     if (row['state'] == 'released' || (row['sent_at_ms'] == null && row['uncertain_at_ms'] == null)) throw _conflict;
-    final raw = jsonEncode(usage);
+    _storeUsage(row, usage);
+  }
+
+  void _storeUsage(Row row, Map<String, Object?> usage) {
     if (row['raw_usage'] != null) {
-      if (row['raw_usage'] != raw) throw _conflict;
+      if (!_sameReceiptPayload(row['raw_usage'], usage)) throw _conflict;
       return;
     }
+    final raw = jsonEncode(usage);
     int? count(String key) {
       return _usageCount(usage[key]);
     }
@@ -4793,6 +4806,18 @@ CREATE TABLE memory_requests (
   estimated_cny REAL, state TEXT NOT NULL, terminal TEXT
 );
 ''';
+
+// Object member order can change when an exported receipt is reconstructed.
+bool _sameReceiptPayload(Object? stored, Object? incoming) {
+  if (stored is! String) return false;
+  final encoded = jsonEncode(incoming);
+  if (stored == encoded) return true;
+  try {
+    return _canonicalJson(jsonDecode(stored)) == _canonicalJson(jsonDecode(encoded));
+  } on FormatException {
+    return false;
+  }
+}
 
 String _canonicalJson(Object? value) => jsonEncode(_orderedJson(value));
 
