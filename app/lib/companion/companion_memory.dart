@@ -967,7 +967,13 @@ class CompanionMemoryOwner extends ChangeNotifier {
       _savingShownLines = false;
       while (_shownReceiptsToDiscard.isNotEmpty) {
         final id = _shownReceiptsToDiscard.first;
-        if (!store.discardShownScreenReceipt(archiveId: id.archiveId, sourceId: id.sourceId)) break;
+        try {
+          if (!store.discardShownScreenReceipt(archiveId: id.archiveId, sourceId: id.sourceId)) break;
+        } on SqliteException catch (error) {
+          debugPrint('Companion could not clean up a settled screen receipt (SQLite ${error.extendedResultCode}).');
+        } on FileSystemException catch (error) {
+          debugPrint('Companion could not open a settled screen receipt (OS ${error.osError?.errorCode}).');
+        }
         _shownReceiptsToDiscard.remove(id);
       }
       if (_shownScreenLines.isEmpty && _shownReceiptsToDiscard.isEmpty) {

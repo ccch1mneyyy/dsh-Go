@@ -512,6 +512,82 @@ void main() {
     });
   }
 
+  test('a damaged settled screen receipt releases the owner and keeps its saved words', () async {
+    final folder = await Directory.systemTemp.createTemp('shown-cleanup-damaged-');
+    addTearDown(() => folder.delete(recursive: true));
+    final path = '${folder.path}/memory.sqlite';
+    final f = _Fixture(path: path);
+    final owner = f.owner, store = f.store;
+    final line = (
+      id: 'screen::settled', history: (id: store.archiveId, cutoff: store.archive['history_after_seq']! as int),
+      sessionId: store.lightSessionId, characterId: null, hostKey: null,
+      words: '晚风把船旗吹向东。', saidAtUtc: _at, offsetMinutes: 0, saw: '船旗', appLabel: null,
+    );
+    final writer = sqlite3.open(path)..execute('BEGIN IMMEDIATE');
+    final journal = File('$path.screen-usage.sqlite');
+    f.database.execute('PRAGMA busy_timeout=0');
+    var delivered = 0;
+    try {
+      await owner.saveShownScreenLine(() {
+        store.saveShownScreenOriginal(line);
+        delivered++;
+        // The archive commit succeeded. Its redundant journal copy is now unreadable.
+        journal.writeAsBytesSync(List.filled(1024, 0x51));
+      }, phoneId: line.id, original: line);
+      final receipt = sqlite3.open(journal.path);
+      try {
+        expect(receipt.select('SELECT words FROM shown_screen_lines').single['words'], line.words);
+      } finally {
+        receipt.close();
+      }
+      writer.execute('ROLLBACK');
+      owner.flushShownScreenLines();
+      expect(delivered, 1);
+      expect(store.messages().map((row) => row['text']), [line.words]);
+      f.disposeOwner();
+      await store.closed.future.timeout(const Duration(seconds: 2));
+      final cold = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _at);
+      try {
+        expect(cold.messages().map((row) => row['text']), [line.words]);
+      } finally {
+        cold.close();
+      }
+    } finally {
+      if (!writer.autocommit) writer.execute('ROLLBACK');
+      // Let the old, blocked implementation terminate after the timeout assertion.
+      if (journal.existsSync()) journal.deleteSync();
+      owner.flushShownScreenLines();
+      f.disposeOwner();
+      await store.closed.future.timeout(const Duration(seconds: 5));
+      writer.close();
+    }
+  });
+
+  test('cleanup reports an inaccessible receipt when the file still exists', () async {
+    final folder = await Directory.systemTemp.createTemp('shown-cleanup-hidden-');
+    addTearDown(() => folder.delete(recursive: true));
+    final path = '${folder.path}/memory.sqlite';
+    final f = _Fixture(path: path);
+    final store = f.store;
+    final archive = store.archiveId;
+    final journal = File('$path.screen-usage.sqlite')..writeAsBytesSync([0x51]);
+    final mode = folder.statSync().mode & 0x1ff;
+    try {
+      expect((await Process.run('chmod', ['000', folder.path])).exitCode, 0);
+      if (journal.existsSync()) {
+        markTestSkipped('The current account can traverse directories with no search permission');
+        return;
+      }
+      expect(() => journal.openSync(), throwsA(isA<PathAccessException>()));
+      expect(() => store.discardShownScreenReceipt(archiveId: archive, sourceId: 'screen::hidden'),
+          throwsA(isA<FileSystemException>()));
+    } finally {
+      expect((await Process.run('chmod', [mode.toRadixString(8), folder.path])).exitCode, 0);
+      f.disposeOwner();
+      await store.closed.future;
+    }
+  }, skip: Platform.isWindows ? 'Uses POSIX directory permissions' : false);
+
   for (final (locked, coldClockShift) in [
     (false, 0), (true, 0), (false, -86400000), (false, 86400000), (true, -86400000), (true, 86400000),
   ]) {
