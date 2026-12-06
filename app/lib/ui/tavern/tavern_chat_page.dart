@@ -4,6 +4,7 @@
 // widgets, or on the whole-page canvas when it is turned on (a trial, 酒馆设置).
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:dsh_tavern/dsh_tavern.dart';
 import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
@@ -79,6 +80,7 @@ import 'tavern_island.dart';
 import 'tavern_inspector_page.dart';
 import 'tavern_interact_view.dart';
 import 'tavern_live_display.dart';
+import 'tavern_presets_page.dart' show tavernPresetSelectionProvider;
 import 'tavern_message_edit_page.dart';
 import 'tavern_personas.dart';
 import 'tavern_quick_replies_page.dart';
@@ -2838,6 +2840,22 @@ class TavernDisplayDepths extends Notifier<Map<String, int?>> {
   }
 }
 
+/// The selected preset is shared by all the chat's mounted display passes.
+/// Compare its actual data on catalog changes: the same id may be edited, and
+/// binding another chat or editing an unused preset leaves this one alone.
+final _displayPresetProvider = FutureProvider.autoDispose.family<String?, String>((ref, chatId) async {
+  final tavern = ref.watch(tavernProvider);
+  final selection = await ref.watch(tavernPresetSelectionProvider(chatId).future);
+  if (selection.effectivePresetId case final id?) {
+    final preset = await tavern.preset(id);
+    return jsonEncode([id, preset?.raw]);
+  }
+  if (selection.source == PresetSelectionSource.chatInline || selection.source == PresetSelectionSource.globalInline) {
+    return jsonEncode((await tavern.readSettings(chatId: chatId))['preset']);
+  }
+  return null;
+});
+
 /// A message as shown (docs/design/roleplay-roadmap.md P0, engine T21): its
 /// text through the display regex of the card, the preset and the library,
 /// never stored. The text as written until that comes, or if it cannot.
@@ -2845,9 +2863,16 @@ final tavernShownTextProvider = FutureProvider.autoDispose.family<String, (Strin
   final (chatId, nodeId, text) = key;
   ref.watch(tavernDisplayRulesProvider);
   final tavern = ref.watch(tavernProvider);
+  final queue = ref.watch(_displayQueueProvider);
+  try {
+    await ref.watch(_displayPresetProvider(chatId).selectAsync((preset) => preset));
+  } on Object {
+    // Display can still succeed if catalog metadata is temporarily unavailable.
+  }
+  if (!ref.mounted) return text;
   // Its row gone before its turn came: nothing to show it in, so no pass and
   // no frame waited for.
-  return ref.watch(_displayQueueProvider).run(alive: () => ref.mounted, orElse: text, () async {
+  return queue.run(alive: () => ref.mounted, orElse: text, () async {
     final positions = tavernDisplayDepthsProvider(chatId);
     while (ref.mounted) {
       final initial = ref.read(positions);

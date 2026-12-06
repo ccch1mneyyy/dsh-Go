@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:dsh_app/tavern/tavern_preview.dart';
 import 'package:dsh_app/tavern/tavern_provider.dart';
@@ -90,6 +91,31 @@ class _DepthDisplay extends PreviewTavern {
   }
 }
 
+/// Uses real preview selections and stored preset edits, keeping the shown
+/// floor's identity and text constant across each change.
+class _PresetDisplay extends PreviewTavern {
+  final calls = <String>[];
+
+  @override
+  Future<TavernDisplayResult> displayText(
+    String chatId, {
+    String? nodeId,
+    String? text,
+    TavernRole? role,
+    String? speaker,
+    num? depth,
+    bool reasoning = false,
+  }) async {
+    calls.add(chatId);
+    final id = (await presetSelection(chatId: chatId)).effectivePresetId;
+    final extensions = id == null ? null : (await preset(id))?.raw['extensions'];
+    if (extensions case {'regex_scripts': [{'disabled': false, 'replaceString': final String replacement}]}) {
+      return TavernDisplayResult(text: replacement);
+    }
+    return TavernDisplayResult(text: text!);
+  }
+}
+
 TavernMessage _floor(int id, {bool plain = false, bool hidden = false, TavernRole role = TavernRole.character}) =>
     TavernMessage(
       nodeId: 'n$id',
@@ -172,6 +198,56 @@ void main() {
     // A deep floor and the alternate leaf left the path; its surviving
     // floors keep the same rules, even before old row listeners dispose.
     expect(tavern.calls, isEmpty);
+  });
+
+  testWidgets('mounted unbounded floors follow their effective preset and its edits', (tester) async {
+    final tavern = _PresetDisplay();
+    final container = ProviderContainer.test(overrides: [tavernProvider.overrideWith((_) => tavern)]);
+    Map<String, Object?> rules(String value, {bool disabled = false}) => {
+      'regex_scripts': [
+        {'findRegex': 'story', 'replaceString': value, 'disabled': disabled, 'placement': [2], 'markdownOnly': true},
+      ],
+    };
+    Future<String> preset(String label) async =>
+        (await tavern.importPreset(jsonEncode({'name': label, 'extensions': rules(label)}))).preset.id;
+    final a = await preset('A');
+    final b = await preset('B');
+    final row = container.listen(tavernShownTextProvider(('room', 'same', 'story')), (_, _) {});
+    final other = container.listen(tavernShownTextProvider(('other', 'same', 'story')), (_, _) {});
+    Future<void> drain() async {
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 1));
+      }
+    }
+
+    await drain();
+    expect(row.read().value, 'story');
+    await tavern.setDefaultPreset(a);
+    await drain();
+    expect(row.read().value, 'A');
+    expect(other.read().value, 'A');
+    await tavern.bindPreset('room', b);
+    await drain();
+    expect(row.read().value, 'B');
+    expect(other.read().value, 'A');
+    tavern.calls.clear();
+    await tavern.setDefaultPreset(null);
+    await drain();
+    expect(row.read().value, 'B');
+    expect(other.read().value, 'story');
+    expect(tavern.calls, isNot(contains('room')));
+    await tavern.updatePreset(b, {'extensions': rules('B', disabled: true)});
+    await drain();
+    expect(row.read().value, 'story');
+    await tavern.updatePreset(b, {'extensions': rules('edited')});
+    await drain();
+    expect(row.read().value, 'edited');
+    await tavern.bindPreset('room', null);
+    await drain();
+    expect(row.read().value, 'story');
+    await tavern.setDefaultPreset(a);
+    await drain();
+    expect(row.read().value, 'A');
   });
 
   testWidgets('a rule edit refreshes even a previously unbounded displayed floor', (tester) async {
