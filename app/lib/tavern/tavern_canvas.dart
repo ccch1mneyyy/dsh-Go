@@ -701,10 +701,10 @@ ${lowPower ? tavernCalmJs : ''}
         var ss=x.swipes&&x.swipes.length?x.swipes:[{text:x.message,data:x.data,info:{}}];
         base.swipe_id=x.swipeId||0;
         base.swipes=ss.map(function(s){return s.text;});
-        base.swipes_data=ss.map(function(s,j){return phaseView&&phaseView.id===id&&j===base.swipe_id?phaseView.data:(s.data||{});});
+        base.swipes_data=ss.map(function(s,j){return phaseView&&phaseView.id===id&&j===base.swipe_id?phaseView.data:(s.data===undefined?{}:s.data);});
         base.swipes_info=ss.map(function(s){return s.info||{};});
       }else{
-        base.message=x.message;base.data=phaseView&&phaseView.id===id?phaseView.data:(x.data||{});base.extra=x.extra||{};
+        base.message=x.message;base.data=phaseView&&phaseView.id===id?phaseView.data:(x.data===undefined?{}:x.data);base.extra=x.extra||{};
       }
       out.push(clone(base));
     }
@@ -1250,11 +1250,12 @@ ${lowPower ? tavernCalmJs : ''}
     var list=on[k]||[],hits=[],keep=[];
     list.forEach(function(h){
       var view=null;
-      if(delivery&&delivery.nodeRef&&k===endedMvu&&h.row){
+      if(k===endedMvu&&h.row){
         var row=h.row.deref();if(!row||!row.isConnected)return;
         var id=Number(row.getAttribute('mesid')),m=msgs[id];
-        if(!m||!sameRef(m.ref,delivery.nodeRef)||row.dataset.node!==m.ref.nodeId){keep.push(h);return;}
-        view={id:id,data:args[0]};
+        // Native hooks are broadcast: a previous floor can edit a new reply.
+        // Only the targeted floor reads this candidate as its own data.
+        if(m&&delivery&&sameRef(m.ref,delivery.nodeRef)&&row.dataset.node===m.ref.nodeId)view={id:id,data:args[0]};
       }
       hits.push([h,view]);if(!h.once)keep.push(h);
     });

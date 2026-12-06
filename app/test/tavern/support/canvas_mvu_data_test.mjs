@@ -16,7 +16,7 @@ const floor = (messageId, value) => ({
 function page() {
   const sent = [], reads = [];
   const w = { reads, setTimeout, clearTimeout, scrollTo() {}, customElements: { get: () => true },
-    IntersectionObserver: class { observe() {} }, DshTavern: { postMessage: raw => sent.push(JSON.parse(raw)) } };
+    IntersectionObserver: class { observe() {} unobserve() {} }, DshTavern: { postMessage: raw => sent.push(JSON.parse(raw)) } };
   w.window = w;
   const context = vm.createContext(w);
   class Element {
@@ -119,7 +119,8 @@ test('an ended-only card reads its own candidate and learns later committed chan
     nodeRef: floor(0).ref, args: [{ stat_data: { value: 'candidate' } }, {stat_data: {value: 'old'}}] });
   await turn();
   assert.equal(edits, 1);
-  assert.deepEqual(structuredClone(reads), [[0, 'candidate', 'candidate', 'candidate', 'old']]);
+  assert.deepEqual(structuredClone(reads), [[0, 'candidate', 'candidate', 'candidate', 'old'],
+    [1, 'right', 'right', 'candidate', 'old']]);
   assert.equal(w.getVariables({type:'message', message_id:0}).stat_data.value, 'left');
   assert.equal(sent.find(c => c.eventId === 'ended').mvu.data.stat_data.value, 'editable');
   const adopted = floor(0, 'adopted');
@@ -127,14 +128,15 @@ test('an ended-only card reads its own candidate and learns later committed chan
   cache(2, 'r0', 'r0', [], { variables: [variable] });
   cache(2, 'r0', 'r0', [], { variables: [variable] }); // repeated seq
   cache(3, 'r0', 'r0', [floor(0, 'adopted')]); // same data in an upsert
-  assert.deepEqual(structuredClone(reads), [[0,'candidate','candidate','candidate','old'],[0,'adopted','adopted','adopted','left']]);
+  assert.deepEqual(structuredClone(reads), [[0,'candidate','candidate','candidate','old'],
+    [1,'right','right','candidate','old'],[0,'adopted','adopted','adopted','left']]);
   assert.equal(w.getChatMessages(0)[0].data.stat_data.value, 'adopted');
   assert.equal(edits, 1);
   cache(4, 'missed', 'r2', []); // adoption discovered by a recovery snapshot
   snapshot(sent.at(-1), 4, 'r2', [floor(0, 'adopted'), floor(1, 'restored')]);
   await turn();
   assert.deepEqual(structuredClone(reads.at(-1)), [1, 'restored', 'restored', 'restored', 'right']);
-  assert.equal(reads.length, 3);
+  assert.equal(reads.length, 4);
 });
 
 test('the existing floor can edit its native candidate and reordered maps do not replay it', async () => {
@@ -152,12 +154,12 @@ test('the existing floor can edit its native candidate and reordered maps do not
   await turn();
   const ack = sent.find(m => m.eventId === 'edit');
   assert.equal(ack.mvu.data.stat_data.value, 'writer');
-  assert.deepEqual(structuredClone(reads), [0]);
+  assert.deepEqual(structuredClone(reads), [0, 1]);
   const adopted = floor(0,'writer');
   adopted.data.stat_data.extra = {y:2,x:1};
   cache(2,'r','r',[adopted]);
   cache(3,'r','r',[{...adopted, data:ack.mvu.data}]);
-  assert.deepEqual(structuredClone(reads), [0]);
+  assert.deepEqual(structuredClone(reads), [0, 1]);
   assert.equal(w.getVariables({type:'message', message_id:0}).stat_data.value, 'writer');
 });
 
@@ -177,13 +179,13 @@ test('a settled async reader and a rejected speculative change converge on the c
       nodeRef:floor(id).ref,args:[floor(id,'candidate').data,floor(id,'old').data]});
     await turn();
   }
-  assert.deepEqual(structuredClone(reads),[[0,'old'],[1,'candidate']]);
+  assert.deepEqual(structuredClone(reads),[[1,'old'],[0,'old'],[1,'candidate'],[0,'old']]);
   cache(3,'r','r',[floor(0,'candidate')]);
   await turn();
-  assert.deepEqual(structuredClone(reads),[[0,'old'],[1,'candidate'],[0,'candidate']]);
+  assert.deepEqual(structuredClone(reads),[[1,'old'],[0,'old'],[1,'candidate'],[0,'old'],[0,'candidate']]);
   cache(4,'r','r',[floor(1,'old')]);
   assert.deepEqual(structuredClone(reads.at(-1)),[1,'old']);
-  assert.equal(reads.length,4);
+  assert.equal(reads.length,6);
 });
 
 test('a native parse without a node ref retains its existing global writable hook contract', async () => {
@@ -199,4 +201,50 @@ test('a native parse without a node ref retains its existing global writable hoo
   await turn();
   assert.deepEqual(structuredClone(reads),['old']);
   assert.equal(sent.find(d=>d.eventId==='parse').mvu.data.stat_data.value,'edited');
+});
+
+test('a prior floor can still contribute to the native phase of a newly created reply', async () => {
+  const { w, sent, reads, answer, snapshot } = page();
+  const listener = '<script>eventOn("mag_variable_update_ended", next => {' +
+    'reads.push(Mvu.getCurrentMvuData().stat_data.value); next.stat_data.value = "contributed"; });</script>';
+  w.dsh.render([{ mesid: 0, node: 'n0', name: 'C', html: listener }]);
+  snapshot(sent.at(-1), 0, 'r', [floor(0, 'original')]);
+  await turn();
+  answer(sent.find(call => call.method === 'setMvuEnabled'), { issues: [] });
+  await turn();
+  w.dsh.scripts.deliver({ kind: 'lifecycle', eventId: 'new-floor', name: 'mag_variable_update_ended',
+    nodeRef: floor(1).ref, args: [floor(1, 'candidate').data, {}] });
+  await turn();
+  assert.deepEqual(structuredClone(reads), ['original']);
+  assert.equal(sent.find(call => call.eventId === 'new-floor').mvu.data.stat_data.value, 'contributed');
+});
+
+test('explicit null message and swipe data are distinct from absent data', async () => {
+  const { w, sent, snapshot } = page();
+  const ready = w.dsh.scripts.ready();
+  const first = { ...floor(0), data: null, swipes: [{ text: '一', data: null }, { text: '二' }] };
+  const second = floor(1);
+  delete second.data;
+  snapshot(sent.at(-1), 0, 'r', [first, second]);
+  await ready;
+  assert.equal(w.getChatMessages(0)[0].data, null);
+  assert.deepEqual(structuredClone(w.getChatMessages(1)[0].data), {});
+  assert.deepEqual(structuredClone(w.getChatMessages(0, { include_swipes: true })[0].swipes_data), [null, {}]);
+});
+
+test('a parse reaches live hooks only after a message is removed', async () => {
+  const { w, sent, reads, answer, snapshot } = page();
+  const html = '<script>eventOn("mag_variable_update_ended", next => {' +
+    'reads.push(1); next.stat_data.value = "retired"; });</script>';
+  w.dsh.render([{ mesid: 0, node: 'n0', name: 'C', html }]);
+  snapshot(sent.at(-1), 0, 'r', [floor(0, 'old')]);
+  await turn();
+  answer(sent.find(call => call.method === 'setMvuEnabled'), { issues: [] });
+  await turn();
+  w.dsh.render([]);
+  w.dsh.scripts.deliver({ kind: 'lifecycle', eventId: 'parse', name: 'mag_variable_update_ended',
+    args: [floor(0, 'candidate').data, {}] });
+  await turn();
+  assert.deepEqual(structuredClone(reads), []);
+  assert.equal(sent.find(call => call.eventId === 'parse').mvu.data.stat_data.value, 'candidate');
 });
