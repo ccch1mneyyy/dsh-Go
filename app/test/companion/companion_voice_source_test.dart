@@ -870,6 +870,87 @@ void main() {
       await until(() => !files[0].existsSync());
     });
 
+    for (final dispose in [false, true]) {
+      test('retiring voice downloads closes only this speaker before a linked clip (dispose: $dispose)', () async {
+        const source = CompanionVoiceSettings(
+          on: true, source: CompanionVoiceSource.custom,
+          customUrl: 'https://tts.example/speech/{text}', customPost: false, customField: 'audio',
+        );
+        final metadata = Completer<void>();
+        final requested = <String>[];
+        final clients = <String, _VoiceTestClient>{};
+        http.Client client() {
+          late _VoiceTestClient current;
+          current = _VoiceTestClient((request) async {
+            final path = request.url.pathSegments;
+            requested.add(path.join('/'));
+            if (path.first == 'clip') return http.Response.bytes(_wav(), 200);
+            clients[path.last] = current;
+            await metadata.future;
+            return http.Response(jsonEncode({'audio': 'https://tts.example/clip/${path.last}'}), 200);
+          });
+          return current;
+        }
+        final nativeVoice = CompanionVoice();
+        final room = CompanionSpeaker(nativeVoice, client, () async => folder);
+        final other = CompanionSpeaker(nativeVoice, client, () async => folder);
+        addTearDown(other.dispose);
+        if (!dispose) addTearDown(room.dispose);
+        room.settings = source;
+        final preview = room.preview(source, 'sample');
+        room.speak('old', 'old');
+        final live = other.preview(source, 'live');
+        await until(() => clients.length == 3);
+        if (dispose) {
+          room.dispose();
+        } else {
+          room.stop();
+          room.speak('new', 'new');
+        }
+        final closesAtStop = [clients['sample']!.closes, clients['old']!.closes, clients['live']!.closes];
+        metadata.complete();
+        expect(await preview, 'cancelled');
+        expect(await live, isNull);
+        if (!dispose) await until(() => calls.any((c) => c.method == 'play' && (c.arguments as Map)['id'] == 'new'));
+        expect(closesAtStop, [1, 1, 0]);
+        expect(requested.where((path) => path.startsWith('clip/')), unorderedEquals(['clip/live', if (!dispose) 'clip/new']));
+        expect(clients.values.map((c) => c.closes), everyElement(1));
+        expect(calls.where((c) => c.method == 'play' && (c.arguments as Map)['id'] == 'old'), isEmpty);
+        if (!dispose) await native('done', 'new');
+      });
+    }
+
+    test('retiring voice downloads during an audio link resolves the preview before its transport', () async {
+      final linked = Completer<void>();
+      final lateFailure = Completer<void>();
+      final client = _VoiceTestClient((request) async {
+        if (request.url.path == '/speech') return http.Response('{"audio":"https://tts.example/clip"}', 200);
+        linked.complete();
+        await lateFailure.future;
+        throw http.ClientException('old transport closed', request.url);
+      });
+      final speaker = CompanionSpeaker(CompanionVoice(), () => client, () async => folder);
+      addTearDown(speaker.dispose);
+      const source = CompanionVoiceSettings(
+        on: true, source: CompanionVoiceSource.custom,
+        customUrl: 'https://tts.example/speech', customPost: false, customField: 'audio',
+      );
+      final result = speaker.preview(source, 'sample').then<Object?>((value) => value, onError: (Object e) => e);
+      await linked.future;
+      speaker.stop();
+      String? first;
+      try {
+        first = await result.then((v) => v.toString()).timeout(const Duration(seconds: 1), onTimeout: () => 'still waiting');
+      } finally {
+        lateFailure.complete();
+      }
+      final finalResult = await result;
+      expect(first, 'cancelled');
+      expect(finalResult, 'cancelled');
+      expect(client.closes, 1);
+      expect(calls.where((c) => c.method == 'play'), isEmpty);
+    });
+
     test('stop: nothing queued plays after it', () async {
       final gate = Completer<void>();
       final client = MockClient((request) async {
@@ -929,4 +1010,17 @@ void main() {
       expect(calls.where((c) => c.method == 'speak'), isEmpty);
     });
   });
+}
+
+// Deliberately permits late replies after close, as well as counting transport releases.
+class _VoiceTestClient extends MockClient {
+  _VoiceTestClient(super.handler);
+
+  int closes = 0;
+
+  @override
+  void close() {
+    closes++;
+    super.close();
+  }
 }

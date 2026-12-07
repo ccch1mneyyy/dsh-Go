@@ -158,6 +158,34 @@ class _Line {
   final Future<CompanionVoiceAudio?> audio;
 }
 
+// A configured HTTP voice can answer with a second URL. A late response from
+// a closed transport must not start a new request for an abandoned sentence.
+class _VoiceDownload extends http.BaseClient {
+  _VoiceDownload(this.client);
+
+  final http.Client client;
+  final cancelled = Completer<void>();
+  bool _closed = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    if (_closed) throw const CompanionVoiceError('cancelled');
+    return client.send(request);
+  }
+
+  void cancel() {
+    cancelled.complete();
+    close();
+  }
+
+  @override
+  void close() {
+    if (_closed) return;
+    _closed = true;
+    client.close();
+  }
+}
+
 /// Her lines, in whichever voice is chosen, in order. External sentences are
 /// fetched as soon as they are queued, so the next is ready while one plays; a
 /// sentence that can't be fetched or played is read in the phone's own voice
@@ -203,6 +231,7 @@ class CompanionSpeaker {
   void Function(CompanionVoiceEvent)? _fallbackReceipt;
   bool _pumping = false;
   final _queue = Queue<_Line>();
+  final _downloads = <_VoiceDownload>{};
   final _ends = <String, Completer<void>>{};
   final _loudness = <String, List<double>>{};
   final _files = <String, File>{};
@@ -269,6 +298,10 @@ class CompanionSpeaker {
     // A retired native admission can answer after the next generation has started.
     _phoneLines = Future.value();
     _queue.clear();
+    for (final download in _downloads) {
+      download.cancel();
+    }
+    _downloads.clear();
     for (final end in _ends.values) {
       if (!end.isCompleted) end.complete();
     }
@@ -296,9 +329,8 @@ class CompanionSpeaker {
     }
     if (!next.configured) return 'not-set-up';
     if (_ohos) return lastError = 'unsupported voice format';
-    final client = _client();
     try {
-      final audio = await fetchCompanionVoice(next, text, client, deepseek: _deepseek);
+      final audio = await _download(next, text);
       if (generation != _generation) return 'cancelled';
       final file = await _write(id, audio);
       _files[id] = file;
@@ -307,9 +339,8 @@ class CompanionSpeaker {
       if (generation != _generation) return 'cancelled';
       return accepted ? null : 'cannot play ${audio.ext}';
     } on CompanionVoiceError catch (error) {
-      return error.reason;
+      return generation == _generation ? error.reason : 'cancelled';
     } finally {
-      client.close();
       // Android has opened the descriptor and iOS has loaded the clip before
       // play answers. A refusal or a later stop may send no terminal event.
       _finish(id);
@@ -321,16 +352,33 @@ class CompanionSpeaker {
       lastError = 'unsupported voice format';
       return null;
     }
-    final client = _client();
+    final generation = _generation;
     try {
-      final audio = await fetchCompanionVoice(settings, text, client, deepseek: _deepseek);
-      lastError = null;
+      final audio = await _download(settings, text);
+      if (generation == _generation) lastError = null;
       return audio;
     } on CompanionVoiceError catch (error) {
-      lastError = error.reason;
+      if (generation == _generation) lastError = error.reason;
       return null;
+    }
+  }
+
+  Future<CompanionVoiceAudio> _download(CompanionVoiceSettings settings, String text) async {
+    final download = _VoiceDownload(_client());
+    try {
+      final audio = fetchCompanionVoice(settings, text, download, deepseek: _deepseek);
+      // DeepSeek owns a separate speech stream and releases it on completion.
+      if (settings.source == CompanionVoiceSource.deepseek) return await audio;
+      _downloads.add(download);
+      return await Future.any([
+        audio,
+        download.cancelled.future.then<CompanionVoiceAudio>((_) => throw const CompanionVoiceError('cancelled')),
+      ]);
+    } on http.ClientException catch (error) {
+      throw CompanionVoiceError(error.message);
     } finally {
-      client.close();
+      _downloads.remove(download);
+      download.close();
     }
   }
 
