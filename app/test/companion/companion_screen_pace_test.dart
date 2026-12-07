@@ -426,6 +426,114 @@ void main() {
     });
   }
 
+  for (final (before, after, repeats) in [
+    ('客队进了两球，最终共进二十球，主队以三十一比二十分轻松获胜',
+      '客队进了两球，最终共进二十球，主队以31:20分轻松获胜', true),
+    ('上半场客队进了二十球，上半场落后的主队下半场以三十一比二十分轻松获胜',
+      '上半场客队进了二十球，上半场落后的主队下半场以31:2十分轻松获胜', true),
+    ('上半场客队射门两次，但下半场进了二十球，主队上半场以三十一比二十分轻松获胜',
+      '上半场客队射门两次，但下半场进了二十球，主队上半场以31:2十分轻松获胜', true),
+    ('有人误报客队进了两球，主队以三十一比二十分轻松获胜',
+      '有人误报客队进了两球，主队以31:20分轻松获胜', true),
+    ('客队进了十分漂亮的一球，现场的球迷都在欢呼', '客队进了非常漂亮的一球，现场的球迷都在欢呼', true),
+    ('客队拿到十分锁定胜局，最后时刻球迷挥旗欢呼', '客队拿到10分锁定胜局，最后时刻球迷挥旗欢呼', true),
+    ('决胜局客队拿到十分锁定胜局', '决胜局客队拿到 10 分锁定胜局', true),
+    ('决胜局客队拿到十分锁定胜局', '决胜局客队拿到10\u2009分锁定胜局', true),
+    ('比分占优，客队拿到十分锁定胜局', '比分占优， 客队拿到10分锁定胜局', true),
+    ('决胜局客队拿到十分锁定胜局', '决胜局客队拿到 11 分锁定胜局', false),
+    ('决胜局客队拿到十分锁定胜局', '决胜局客队拿到 110 分锁定胜局', false),
+    ('客队拿到十分领先主队两分', '客队拿到10分领先主队两分', true),
+    ('客队拿到十分之后全场开始欢呼', '客队拿到10分之后全场开始欢呼', true),
+    ('客队拿到十分漂亮的奖杯，现场的球迷都在欢呼', '客队拿到非常漂亮的奖杯，现场的球迷都在欢呼', true),
+    ('客队拿到二十分，现场的球迷都在欢呼', '客队拿到20分，现场的球迷都在欢呼', true),
+    ('客队进了二十球的说法是误报，主队以三十一比二十分轻松获胜',
+      '客队进了二十球的说法是误报，主队以31:2非常轻松获胜', true),
+    ('客队进两球就能缩小分差，主队以三十一比二十分轻松获胜',
+      '客队进两球就能缩小分差，主队以31:20分轻松获胜', true),
+    ('客队进两球就能缩小分差，主队以三十一比二十分轻松获胜',
+      '客队进两球就能缩小分差，主队以31:2非常轻松获胜', true),
+    ('客队进了二十球，主队以三十一比二十分轻松获胜', '客队进了两球，主队以31:2十分轻松获胜', false),
+    ('主队进了两球，客队进了二十球，主队以二比二十分轻松获胜', '主队进了两球，客队进了二十球，主队以2:2十分轻松获胜', false),
+    ('主队进了两球，客队进了二十球，主队以二比二十分轻松获胜', '主队进了2球，客队进了20球，主队以2:20分轻松获胜', true),
+    ('主队以三十一比二十分轻松获胜，客队本场共进二十球', '主队以31:2十分轻松获胜，客队本场共进二十球', false),
+    ('客队射门二十次但只进两球，主队以三十一比二十分轻松获胜', '客队射门二十次但只进2球，主队以31:2非常轻松获胜', true),
+    ('客队拿到二十分，主队以三十一比二十分轻松获胜', '客队拿到二十分，主队以31:2十分轻松获胜', false),
+    ('上轮客队进了二十球，本轮主队以三十一比二十分轻松获胜', '上轮客队进了二十球，本轮主队以31:2十分轻松获胜', true),
+    ('客队没进二十球，主队以三十一比二十分轻松获胜', '客队没进二十球，主队以31:2十分轻松获胜', true),
+    ('上半场客队进了二十球，下半场客队只进两球，主队下半场以三十一比二十分轻松获胜',
+      '上半场客队进了二十球，下半场客队只进两球，主队下半场以31:20分轻松获胜', false),
+    ('客队差点进了二十球，实际只进两球，主队以三十一比二十分轻松获胜',
+      '客队差点进了二十球，实际只进两球，主队以31:20分轻松获胜', false),
+    ('看台有二十名球迷，现场的比分十一比二十分紧张', '看台有二十名球迷，现场的比分11:2特别紧张', true),
+    ('客队进了两球，主队以31:2获胜', '客队进了十二球，主队以31:2获胜', false),
+  ]) {
+    test('the stated tally and the spoken score both survive: $before / $after', () {
+      const end = '，球迷们仍在看台等着颁奖。';
+      for (final (old, next) in [('$before$end', '$after$end'), ('$after$end', '$before$end')]) {
+        expect(companionScreenLineRepeats(next, [(text: old, at: 0)]), repeats);
+        final pace = CompanionScreenPace()..shown(0, reading(quip: old), quip: true);
+        expect(pace.quipIsNew(next, now: 1000), !repeats);
+      }
+    });
+  }
+
+  for (final (intro, numeric) in [
+    ('客队进了两球，最终共进二十球，主队以', '31:20分'),
+    ('上半场客队进了二十球，上半场落后的主队下半场以', '31:2十分'),
+    ('上半场客队射门两次，但下半场进了二十球，主队上半场以', '31:2十分'),
+    ('上半场落后的客队下半场进了二十球，主队上半场以', '31:2十分'),
+    ('上半场落后的客队进了二十球，主队上半场以', '31:2十分'),
+    ('有人误报客队进了两球，主队以', '31:20分'),
+    ('广播称客队进了两球，主队以', '31:20分'),
+    ('解说员转述客队进了二十球，主队以', '31:2十分'),
+    ('聊天里写着客队进了两球，主队以', '31:20分'),
+  ]) {
+    test('only the stated opponent total and scoring period resolve 十分: $intro', () {
+      final spoken = '$intro三十一比二十分轻松获胜';
+      final digits = '$intro$numeric轻松获胜';
+      for (final (old, next) in [(spoken, digits), (digits, spoken)]) {
+        expect(companionScreenLineRepeats(next, [(text: old, at: 0)]), isTrue);
+        final pace = CompanionScreenPace()..shown(0, reading(quip: old), quip: true);
+        expect(pace.quipIsNew(next, now: 1000), isFalse);
+      }
+    });
+  }
+
+  for (final (intro, different) in [
+    ('客队进了两球，最后共进二十球，主队以', '31:2十分'),
+    ('客队进了两球，但最终共进二十球，主队以', '31:2十分'),
+    ('客队进了两球，客队最终共进二十球，主队以', '31:2十分'),
+    ('客队没进二十球，后来最终共进二十球，主队以', '31:2十分'),
+    ('上半场落后的客队下半场进了二十球，主队下半场以', '31:2十分'),
+    ('落后的客队进了两球，主队以', '31:20分'),
+  ]) {
+    test('a final or directly stated opponent total rules out the other score: $intro', () {
+      final spoken = '$intro三十一比二十分轻松获胜';
+      final digits = '$intro$different轻松获胜';
+      for (final (old, next) in [(spoken, digits), (digits, spoken)]) {
+        expect(companionScreenLineRepeats(next, [(text: old, at: 0)]), isFalse);
+        final pace = CompanionScreenPace()..shown(0, reading(quip: old), quip: true);
+        expect(pace.quipIsNew(next, now: 1000), isTrue);
+      }
+    });
+  }
+
+  test('short tally clauses distinguish a degree from a point total', () {
+    for (final (before, after, repeats) in [
+      ('第三局客队进了十分漂亮的一球', '第三局客队进了非常漂亮的一球', true),
+      ('进了十分漂亮的一球', '进了非常漂亮的一球', true),
+      ('客队拿到十分漂亮的奖杯', '客队拿到非常漂亮的奖杯', true),
+      ('客队拿到十分锁定胜局', '客队拿到11分锁定胜局', false),
+      ('第三局客队进了十分漂亮的一球', '第三局客队进了非常漂亮的两球', false),
+    ]) {
+      for (final (old, next) in [(before, after), (after, before)]) {
+        expect(companionScreenLineRepeats(next, [(text: old, at: 0)]), repeats, reason: '$old → $next');
+        final pace = CompanionScreenPace()..shown(0, reading(quip: old), quip: true);
+        expect(pace.quipIsNew(next, now: 1000), !repeats, reason: '$old → $next');
+      }
+    }
+  });
+
   test('a reordered score belongs to its own team when reading tens', () {
     const first = '甲队比分二比二十分左右，乙队比分2:2很胶着，球迷仍在看台等待。';
     const second = '乙队比分2:2很胶着，甲队比分2:2分左右，球迷仍在看台等待。';
