@@ -790,6 +790,7 @@ void main() {
     } finally {
       if (!ready.isCompleted) ready.complete(false);
       if (!audio.isCompleted) audio.complete(http.Response('closed', 503));
+      if (!displayAnswer.isCompleted) displayAnswer.complete(false);
       if (observation != null) await observation;
       if (!containerClosed) {
         keep.close();
