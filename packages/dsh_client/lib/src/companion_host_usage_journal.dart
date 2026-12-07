@@ -367,7 +367,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
         onBusy?.call();
         return false;
       }
-      if (create && error.resultCode == SqlError.SQLITE_FULL) return false;
+      if (create && (error.resultCode == SqlError.SQLITE_FULL || error.resultCode == SqlError.SQLITE_CANTOPEN)) return false;
       if (error.resultCode == SqlError.SQLITE_CORRUPT || error.resultCode == SqlError.SQLITE_NOTADB) {
         journal?.config.setIntConfig(_noCheckpointOnClose, 1);
         journal?.close();
