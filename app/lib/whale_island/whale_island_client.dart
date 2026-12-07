@@ -178,6 +178,39 @@ class WhaleIslandClient {
     }
   }
 
+  /// Fetches the public count of claimed Whale Islands from `GET /api/island/stats`.
+  ///
+  /// Fails silently by returning `null` on any network, HTTP, or schema error
+  /// so UI entry points are never blocked.
+  Future<int?> fetchTotalClaimed() async {
+    final client = _client ?? http.Client();
+    final disposeAfter = _ownsClient && _client == null;
+    try {
+      final response = await client
+          .get(
+            statsUri,
+            headers: const {'Accept': 'application/json'},
+          )
+          .timeout(timeout);
+      if (response.statusCode != 200) return null;
+      final Object? decoded;
+      try {
+        decoded = jsonDecode(response.body);
+      } on FormatException {
+        return null;
+      }
+      if (decoded is! Map) return null;
+      if (decoded['schemaVersion'] != whaleIslandDnaSchemaVersion) return null;
+      final totalClaimed = decoded['totalClaimed'];
+      if (totalClaimed is! int || totalClaimed < 0) return null;
+      return totalClaimed;
+    } on Object {
+      return null;
+    } finally {
+      if (disposeAfter) client.close();
+    }
+  }
+
   void close() {
     if (_ownsClient) {
       _client?.close();
@@ -185,6 +218,10 @@ class WhaleIslandClient {
     }
   }
 }
+
+/// Formats a sequential Whale Island number as zero-padded digits (`00043`)
+/// for templates that already include the `NO.` prefix.
+String formatWhaleIslandSerialDigits(int serialNo) => serialNo.toString().padLeft(5, '0');
 
 final whaleIslandOriginProvider = Provider<Uri>((_) {
   const configured = String.fromEnvironment('DSH_WHALE_ISLAND_ORIGIN', defaultValue: defaultWhaleIslandOrigin);
@@ -195,4 +232,8 @@ final whaleIslandClientProvider = Provider<WhaleIslandClient>((ref) {
   final client = WhaleIslandClient(baseUrl: ref.watch(whaleIslandOriginProvider));
   ref.onDispose(client.close);
   return client;
+});
+
+final whaleIslandTotalClaimedProvider = FutureProvider<int?>((ref) {
+  return ref.watch(whaleIslandClientProvider).fetchTotalClaimed();
 });
