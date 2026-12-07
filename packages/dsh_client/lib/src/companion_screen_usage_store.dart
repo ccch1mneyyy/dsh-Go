@@ -69,7 +69,8 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
 
   void retryDeferredScreenUsage() {
     _retrySettledReceiptCleanup();
-    _retryDeferredScreenUsage(recoverOriginals: _originalRecoveryFailure != null);
+    _retryDeferredScreenUsage(recoverOriginals: _originalRecoveryFailure != null,
+        pendingEarlierScreenIds: _pendingEarlierPhoneScreens?.call() ?? const <String>{});
   }
 
   void _retryDeferredScreenUsage({
