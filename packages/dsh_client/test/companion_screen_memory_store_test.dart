@@ -732,6 +732,164 @@ void main() {
     });
   }
 
+  for (final kind in ['extract', 'organize']) {
+    for (final hasPeer in [false, true]) {
+      test('$kind leaves a pending phone screen to its owner (peer: $hasPeer)', () {
+        const held = 'screen::held', peer = 'screen::peer';
+        deferScreen(held);
+        final pending = {held};
+        store.keepPendingEarlierPhoneScreens({held}, () => pending);
+        if (hasPeer) {
+          deferScreen(peer);
+        }
+        now += Duration.millisecondsPerDay;
+
+        void poll() {
+          store.nextAgentMaintenance(kind: kind, offsetMinutes: 0, forceTail: true,
+              estimateTokens: (text) => text.length);
+        }
+        List<Object?> ids() => store.messages().map((row) => row['id']).toList();
+        poll();
+        expect(ids(), [if (hasPeer) peer]);
+
+        pending.clear();
+        poll();
+        expect(ids(), [if (hasPeer) peer, held]);
+      });
+    }
+  }
+
+  for (final kind in ['extract', 'organize']) {
+    test('$kind settles usage while the only screen waits for its display callback', () {
+      const held = 'screen::held';
+      final request = store.reserveRequest(category: 'chat', provider: 'local', model: 'whale',
+          inputTokens: 10, outputTokens: 5)!;
+      store.markRequestSent(request, observedAtMs: now);
+      final usage = {'terminal': 'complete', 'input_tokens': 4, 'output_tokens': 2};
+      expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: request,
+          provider: 'local', model: 'whale', usage: usage), isTrue);
+      deferScreen(held);
+      final pending = {held};
+      store.keepPendingEarlierPhoneScreens(pending, () => pending);
+      MemoryRow? next() => store.nextAgentMaintenance(kind: kind, offsetMinutes: 0, forceTail: true,
+          estimateTokens: (text) => text.length);
+
+      expect(store.requests().single['raw_usage'], isNull);
+      next();
+      expect(store.messages(), isEmpty);
+      final journal = sqlite3.open('${store.databasePath}.screen-usage.sqlite', mode: OpenMode.readOnly);
+      try {
+        expect(journal.select('SELECT source_id FROM shown_screen_lines').single['source_id'], held);
+      } finally {
+        journal.close();
+      }
+      expect(store.requests().single['raw_usage'], usage);
+      pending.clear();
+      next();
+      expect(store.messages().map((row) => row['id']), [held]);
+    });
+  }
+
+  test('maintenance settles later usage while a reader holds the journal cleanup', () {
+    const held = 'screen::held';
+    final ids = <String>[];
+    for (final count in [3, 5]) {
+      final id = store.reserveRequest(category: 'chat', provider: 'local', model: 'whale',
+          inputTokens: 10, outputTokens: 5)!;
+      store.markRequestSent(id);
+      expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: id, provider: 'local', model: 'whale',
+          usage: {'terminal': 'complete', 'output_tokens': count}), isTrue);
+      ids.add(id);
+    }
+    deferScreen(held);
+    final pending = {held};
+    store.keepPendingEarlierPhoneScreens(pending, () => pending);
+    final side = sqlite3.open('${store.databasePath}.screen-usage.sqlite');
+    try {
+      side.execute('BEGIN');
+      expect(side.select('SELECT request_id FROM receipts').map((row) => row['request_id']), unorderedEquals(ids));
+      store.nextAgentMaintenance(kind: 'extract', offsetMinutes: 0, forceTail: true,
+          estimateTokens: (text) => text.length);
+      final usage = {for (final row in store.requests()) row['id']: row['raw_usage']};
+      expect(usage, {ids[0]: {'terminal': 'complete', 'output_tokens': 3},
+                     ids[1]: {'terminal': 'complete', 'output_tokens': 5}});
+      expect(store.messages(), isEmpty);
+      side.execute('COMMIT');
+      store.retryDeferredScreenUsage();
+      expect(side.select('SELECT request_id FROM receipts'), isEmpty);
+      expect(side.select('SELECT source_id FROM shown_screen_lines').single['source_id'], held);
+    } finally {
+      side.close();
+    }
+  });
+
+  test('pending-screen usage does not add a second busy wait to maintenance', () {
+    const held = 'screen::held', timeout = 1200;
+    final id = store.reserveRequest(category: 'chat', provider: 'local', model: 'whale',
+        inputTokens: 10, outputTokens: 5)!;
+    store.markRequestSent(id);
+    final usage = {'terminal': 'complete', 'output_tokens': 2};
+    expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: id, provider: 'local', model: 'whale',
+        usage: usage), isTrue);
+    deferScreen(held);
+    final pending = {held};
+    store.keepPendingEarlierPhoneScreens(pending, () => pending);
+    database.execute('PRAGMA busy_timeout=$timeout');
+    void poll() => store.nextAgentMaintenance(kind: 'extract', offsetMinutes: 0, forceTail: true,
+        estimateTokens: (text) => text.length);
+    int busyWait(void Function() call) {
+      final clock = Stopwatch()..start();
+      expect(call, throwsA(isA<SqliteException>().having((error) => error.resultCode, 'main lock', SqlError.SQLITE_BUSY)));
+      return clock.elapsedMilliseconds;
+    }
+    final writer = sqlite3.open(store.databasePath)..execute('BEGIN IMMEDIATE');
+    try {
+      // Measure the normal writer wait on this handle and machine first.
+      final oneWrite = busyWait(() => database.execute('BEGIN IMMEDIATE'));
+      expect(busyWait(poll), lessThan(oneWrite + timeout * 3 ~/ 4));
+      expect(database.select('PRAGMA busy_timeout').single.values.single, timeout);
+      expect(store.messages(), isEmpty);
+      expect(store.requests().single['raw_usage'], isNull);
+    } finally {
+      writer.close();
+    }
+    poll();
+    expect(store.requests().single['raw_usage'], usage);
+    expect(store.messages(), isEmpty);
+  });
+
+  for (final wake in ['maintenance', 'receipt retry', 'user input']) {
+    test('a blocked maintenance replay preserves screen order at the next $wake', () {
+      const held = 'screen::held', peer = 'screen::peer';
+      deferScreen(held);
+      final pending = {held};
+      store.keepPendingEarlierPhoneScreens({held}, () => pending);
+      deferScreen(peer);
+
+      void poll() {
+        store.nextAgentMaintenance(kind: 'extract', offsetMinutes: 0, forceTail: true,
+            estimateTokens: (text) => text.length);
+      }
+      final writer = sqlite3.open(store.databasePath)..execute('BEGIN IMMEDIATE');
+      try {
+        poll();
+      } finally {
+        writer.close();
+      }
+      expect(store.messages(), isEmpty);
+
+      if (wake == 'maintenance') {
+        poll();
+      } else if (wake == 'receipt retry') {
+        store.retryDeferredScreenUsage();
+      } else {
+        say('user::reply', '我也看到了。', role: 'user', offset: 0);
+      }
+      expect(store.messages().map((row) => row['id']),
+          wake == 'user input' ? [held, peer, 'user::reply'] : [peer]);
+    });
+  }
+
   test('an already open reader settles dispatch evidence before restoring a completed chat reply', () {
     final question = say('user::earlier', '海边有什么？', role: 'user', offset: 0);
     final peer = CompanionMemoryStore(sqlite3.open(store.databasePath), nowMilliseconds: () => now);
