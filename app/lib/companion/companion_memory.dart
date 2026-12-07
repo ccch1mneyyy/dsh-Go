@@ -77,7 +77,9 @@ class CompanionMemoryOwner extends ChangeNotifier {
     int Function()? nowMilliseconds,
     CompanionMemoryEmbeddings? embeddings,
   }) : _now = nowMilliseconds ?? (() => DateTime.now().millisecondsSinceEpoch),
-       embeddings = embeddings ?? CompanionMemoryEmbeddings();
+       embeddings = embeddings ?? CompanionMemoryEmbeddings() {
+    _retryUnwrittenHostUsage();
+  }
 
   final CompanionMemoryStore store;
   final CompanionLocal legacy;
@@ -106,6 +108,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
   final Map<String, void Function()> _drainedScreenReceipts = {};
   final Map<String, DshClient> _queuedUsageReads = {};
   final Map<String, Future<void>> _usageReads = {};
+  Timer? _hostUsageRetry;
   final Map<String, ({String host, int at, int delay})> _usageAttempts = {};
   CompanionMemoryWorker? _worker;
   FutureOr<CompanionMemoryTransport?> Function()? _route;
@@ -636,13 +639,24 @@ class CompanionMemoryOwner extends ChangeNotifier {
         await Future<void>.delayed(const Duration(seconds: 1));
         if (save()) return;
       }
-      debugPrint('Companion Host usage could not be saved while both files remained busy.');
+      _retryUnwrittenHostUsage();
     }
 
     final pending = _pendingHostUsageSaves[_chatArchive] = persist();
     retainReceipt(pending.whenComplete(() {
       if (identical(_pendingHostUsageSaves[_chatArchive], pending)) _pendingHostUsageSaves.remove(_chatArchive);
     }));
+  }
+
+  // The read's bounded retry budget need not keep its owner or bridge alive.
+  // This owner can also pick up a previous owner's outstanding observations.
+  void _retryUnwrittenHostUsage([Duration delay = const Duration(seconds: 1)]) {
+    if (_disposed || _hostUsageRetry != null || !store.hasUnwrittenHostChatUsage) return;
+    _hostUsageRetry = Timer(delay, () {
+      _hostUsageRetry = null;
+      if (store.retryDeferredHostChatUsage()) changed();
+      _retryUnwrittenHostUsage(_hostUsageRefresh);
+    });
   }
 
   final _pendingFinalPresence = <String, void Function()>{};
@@ -1010,6 +1024,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _hostUsageRetry?.cancel();
     maintenanceWork.dispose();
     store.invalidateRawErase();
     _cancelRawEraseExpiry();

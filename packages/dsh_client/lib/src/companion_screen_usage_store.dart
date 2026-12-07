@@ -305,7 +305,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       if (checkOriginals && (error.resultCode == SqlError.SQLITE_CORRUPT || error.resultCode == SqlError.SQLITE_NOTADB)) {
         journal?.close();
         journal = null;
-        _isolateUnreadableUsageJournal(path, error.resultCode, originals: true);
+        CompanionHostUsageJournal._isolateUnreadableUsageJournal(path, error.resultCode, originals: true);
       }
       onFailure?.call(error);
       // The live owner still has its receipt. An existing durable entry

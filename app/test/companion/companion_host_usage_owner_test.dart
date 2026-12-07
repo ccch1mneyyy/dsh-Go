@@ -206,6 +206,60 @@ void main() {
     });
   }
 
+  for (final lateUnlock in [false, true]) {
+    test('active Host usage listeners see the saved observation after the bridge leaves (late: $lateUnlock)', () async {
+      final dir = await Directory.systemTemp.createTemp('host-usage-listener-');
+      addTearDown(() => dir.delete(recursive: true));
+      final path = '${dir.path}/archive.sqlite';
+      final f = _Fixture(path: path);
+      final row = f.delivery();
+      final main = sqlite3.open(path), side = sqlite3.open('$path.host-usage.sqlite');
+      addTearDown(main.close);
+      addTearDown(side.close);
+      f.database.execute('PRAGMA busy_timeout=0');
+      f.answer = (_) async => _snapshot(row);
+      await f.open();
+      final notified = Completer<void>();
+      f.owner.addListener(() {
+        if (!notified.isCompleted && f.store.requests().isNotEmpty) notified.complete();
+      });
+      main.execute('BEGIN IMMEDIATE');
+      side.execute('BEGIN EXCLUSIVE');
+      final observed = Completer<void>();
+      var intervals = 0;
+      try {
+        await runZoned(() async {
+          final pull = f.pull();
+          await observed.future.timeout(const Duration(seconds: 3));
+          if (lateUnlock) {
+            // Give all fifteen attempts time to settle before either file accepts a write.
+            await Future<void>.delayed(const Duration(milliseconds: 100));
+            await pull.timeout(const Duration(seconds: 3));
+          }
+          await f.server.close(force: true);
+          main.execute('COMMIT');
+          side.execute('COMMIT');
+          await pull;
+          await notified.future.timeout(const Duration(seconds: 3));
+        }, zoneSpecification: ZoneSpecification(createTimer: (self, parent, zone, duration, callback) {
+          if (duration == const Duration(seconds: 1)) {
+            if (++intervals == (lateUnlock ? 14 : 1)) observed.complete();
+            return parent.createTimer(zone, const Duration(milliseconds: 10), callback);
+          }
+          if (duration == const Duration(seconds: 15)) {
+            return parent.createTimer(zone, const Duration(milliseconds: 30), callback);
+          }
+          return parent.createTimer(zone, duration, callback);
+        }));
+        expect(f.queries, hasLength(1));
+        expect(f.store.requests().single['delivery_ids'], [row['id']]);
+      } finally {
+        if (!main.autocommit) main.execute('ROLLBACK');
+        if (!side.autocommit) side.execute('ROLLBACK');
+      }
+    });
+  }
+
   test('a permanently unavailable usage write releases the failed delivery and polls the next', () async {
     final dir = Directory.systemTemp.createTempSync('failed-usage-write-');
     addTearDown(() => dir.deleteSync(recursive: true));
