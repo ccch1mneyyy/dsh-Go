@@ -69,12 +69,13 @@ String tavernBackupName(DateTime at) {
 // A recipient may still read a previous share by path. Reserve both the path
 // and its basename before the engine atomically publishes the next ZIP.
 Future<File> _reserveBackupFile(Directory directory, String name) async {
+  await directory.create(recursive: true);
   final stem = name.substring(0, name.length - '.zip'.length);
   for (var number = 1; ; number++) {
     final candidate = number == 1 ? name : '$stem-$number.zip';
     final file = File('${directory.path}/$candidate');
     try {
-      return await file.create(recursive: true, exclusive: true);
+      return await file.create(exclusive: true);
     } on PathExistsException {
       continue;
     }

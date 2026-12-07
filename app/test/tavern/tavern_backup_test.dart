@@ -198,6 +198,17 @@ void main() {
     expect(find.textContaining('没能备份'), findsOneWidget);
   });
 
+  testWidgets('an unusable backup directory leaves its file alone and reports failure', (tester) async {
+    final blocker = File('${_temp.path}/cache')..writeAsStringSync('keep');
+    final tavern = _Backed();
+    final shared = await _open(tester, tavern, backupDirectory: Directory(blocker.path));
+    await _tap(tester, 'tavern-backup', completed: () => find.textContaining('没能备份').evaluate().isNotEmpty);
+    expect(find.textContaining('没能备份'), findsOneWidget);
+    expect(tavern.paths, isEmpty);
+    expect(shared, isEmpty);
+    expect(blocker.readAsStringSync(), 'keep');
+  });
+
   testWidgets('恢复 asks first; only on 恢复 does it replace the tavern', (tester) async {
     final restored = <String>[];
     await _open(
