@@ -579,10 +579,11 @@ class _GroupCoordinator {
           : null;
       round.cancellation.check();
       final leaf = engine._store.chat(round.group.chatId).currentLeafId;
-      // A new user input also needs this exact path to prepare its macros.
+      // Input macros also need this path. The binding stamp covers all SQLite
+      // writes and excludes an uncommitted view, regardless of the data read.
       final writesSelection = round.explicitActor == null && round.group.activation == TavernGroupActivation.director;
       final version = round.input.isNotEmpty && leaf != null && !writesSelection
-          ? engine._store.historyVersion()
+          ? engine._store.readGameplayBindingStamp()
           : null;
       final history = engine._historyTo(round.group.chatId, leaf);
       round.planned.addAll(_select(round, history));
@@ -617,7 +618,9 @@ class _GroupCoordinator {
           narrator: false,
           groupView: round.view,
           capturedHistory: (currentLeaf) =>
-              version != null && currentLeaf == leaf && engine._store.historyVersion() == version ? history : null,
+              version != null && currentLeaf == leaf && engine._store.readGameplayBindingStamp() == version
+              ? history
+              : null,
           actor: actor,
           settingsOverride: round.settings,
           configOverride: config,
