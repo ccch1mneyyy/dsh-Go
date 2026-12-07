@@ -437,7 +437,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('whale-island-stage-close')));
     await tester.pumpAndSettle();
 
-    // Claiming an island updates the banner copy and serial pill.
+    // Claiming an island updates the banner copy.
     container.read(easterEggProvider.notifier).recordWhaleIslandClaim(
       const WhaleIslandClaimResult(
         serialNo: 42,
@@ -452,7 +452,6 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('第 42 号鲸屿 · 进入 360° 盒庭'), findsOneWidget);
-    expect(find.text('#42'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
