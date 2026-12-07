@@ -296,6 +296,34 @@ void main() {
     expect(codec.decode(output).iconBytes, orderedEquals(jpeg));
   });
 
+  test('exported resource aliases use current bytes and their own MIME type', () {
+    final json = codec.decode(_fixture('card-v3.json')).json;
+    final data = json['data'] as Map<String, Object?>;
+    data['assets'] = [
+      for (final (uri, ext) in [
+        ('embeded://assets/one.bin', 'jpg'),
+        ('embedded://assets/one.bin', 'jpeg'),
+        ('__asset:assets/one.bin', 'ogg'),
+        ('__asset:assets/missing.bin', 'ogg'),
+      ])
+        {'type': 'x_custom', 'uri': uri, 'ext': ext},
+    ];
+    final bytes = Uint8List.fromList([1, 2, 3]);
+    final card = TavernCard(json: json, assets: {'assets/one.bin': bytes});
+    for (final format in [TavernCardFormat.json, TavernCardFormat.png]) {
+      bytes[0]++;
+      final read = codec.decode(codec.encode(card, format: format, modifiedAt: exportedAt));
+      final entries = (read.data['assets'] as List<Object?>).cast<Map<String, Object?>>();
+      for (var i = 0; i < 3; i++) {
+        final value = UriData.parse(entries[i]['uri'] as String);
+        expect(value.contentAsBytes(), orderedEquals(bytes));
+        expect(value.mimeType, i == 2 ? 'audio/ogg' : 'image/jpeg');
+      }
+      expect(entries[3]['uri'], '__asset:assets/missing.bin');
+    }
+    expect((data['assets'] as List<Object?>).cast<Map<String, Object?>>().first['uri'], 'embeded://assets/one.bin');
+  });
+
   test('JSON without a portrait still exports a readable PNG card', () {
     final card = codec.decode(_fixture('card-v1.json'));
     final output = codec.encode(card, modifiedAt: exportedAt);
