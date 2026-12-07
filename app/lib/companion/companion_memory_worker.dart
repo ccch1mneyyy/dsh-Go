@@ -13,6 +13,12 @@ import 'companion_agent_loop.dart';
 import 'companion_agent_tools.dart';
 import 'companion_light.dart';
 
+// A returned receipt can still be journaled while the primary rejects writes.
+bool _canJournalWorkerUsage(SqliteException error) =>
+    error.resultCode == SqlError.SQLITE_BUSY ||
+    error.resultCode == SqlError.SQLITE_LOCKED ||
+    error.resultCode == SqlError.SQLITE_READONLY;
+
 enum CompanionMemoryWork { idle, waiting, configuration, stale, committed, invalid }
 
 typedef CompanionMemoryReadiness = ({bool available, String? reason});
@@ -477,7 +483,7 @@ class CompanionMemoryWorker {
               if (pendingUsage case final usage?) store.recordUsage(id, usage);
               store.finishRequest(id, terminal: terminal);
             } on SqliteException catch (error) {
-              if (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED) {
+              if (_canJournalWorkerUsage(error)) {
                 preserveReceipt?.call();
               }
               rethrow;
@@ -637,15 +643,13 @@ class CompanionMemoryWorker {
     } on DshClosedException {
       return CompanionMemoryWork.stale;
     } on SqliteException catch (error) {
-      if (_retryDrainedReceipt == null ||
-          (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED)) {
-        rethrow;
-      }
-      final retired = !current();
-      // The drained receipt now owns this turn's eventual close.
+      if (_retryDrainedReceipt == null || !_canJournalWorkerUsage(error)) rethrow;
+      final retiredUnderLock = error.resultCode != SqlError.SQLITE_READONLY && !current();
+      // The drained receipt owns the eventual close. A second close here can
+      // mask READONLY with a conflict while the request is still open.
       ownedTurnId = null;
       tools = null;
-      if (!retired) rethrow;
+      if (!retiredUnderLock) rethrow;
       return CompanionMemoryWork.stale;
     } on CompanionAuxiliaryError catch (error) {
       if (cancelled.isCompleted) return CompanionMemoryWork.stale;
@@ -785,8 +789,7 @@ class CompanionMemoryWorker {
                   finish(usage, terminal);
                 }
               } on SqliteException catch (error) {
-                if (usage != null &&
-                    (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED)) {
+                if (usage != null && _canJournalWorkerUsage(error)) {
                   store.deferAgentMaintenanceUsage(
                     archiveId: archiveId,
                     turnId: turnId,
