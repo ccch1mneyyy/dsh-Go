@@ -7943,7 +7943,7 @@ void main() {
       });
     }
 
-    for (final outcome in ['closed', 'legacy retry', 'legacy full repair', 'clock moved back', 'owner stopped', 'role source', 'source deleted', 'opted out']) {
+    for (final outcome in ['closed', 'legacy retry', 'legacy full repair', 'clock moved back', 'owner stopped', 'retry not sent', 'role source', 'source deleted', 'opted out']) {
       test('a captured diary waits for the previous day to finish ($outcome)', () {
         const day = Duration.millisecondsPerDay;
         now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
@@ -8015,7 +8015,18 @@ void main() {
         final resumed = begin(offered!);
         expect(resumed['local_day'], '2026-10-02');
         expect((resumed['sources'] as List<MemoryRow>).map((row) => row['id']), [second]);
-        final id = resumed['id']! as String;
+        var id = resumed['id']! as String;
+        if (outcome == 'retry not sent') {
+          preflight(reserve(id));
+          store.finishAgentMaintenance(turnId: id, complete: false);
+          reopen();
+          final offeredAgain = next();
+          expect(offeredAgain, isNotNull, reason: 'a released request did not spend the deferred diary opportunity');
+          final retry = begin(offeredAgain!);
+          expect(retry['local_day'], '2026-10-02');
+          expect((retry['sources'] as List<MemoryRow>).map((row) => row['id']), [second]);
+          id = retry['id']! as String;
+        }
         observed(reserve(id));
         if (role != null) {
           store.finishAgentMaintenance(turnId: id, complete: true);
@@ -8033,7 +8044,7 @@ void main() {
         now += day;
         reopen();
         expect(next(), isNull);
-        expect(store.requests(), hasLength(3));
+        expect(store.requests(), hasLength(outcome == 'retry not sent' ? 4 : 3));
       });
     }
 
