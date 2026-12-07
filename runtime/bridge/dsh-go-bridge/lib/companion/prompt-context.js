@@ -84,6 +84,11 @@ export function cleanPhoneSession(session) {
   return true;
 }
 
+export function adoptablePhoneSession(session) {
+  return session.header?.isSeeded === false && session.header.parentSession === undefined &&
+    session.inheritedEventCount === 0 && sequence(session.seq) && typeof session.eventAt === 'function';
+}
+
 export function validatePhoneBinding(value) {
   if (!fields(value, ['sessionId', 'archiveId', 'controlRevision', 'historyAfterSeq']) ||
     !contextId(value.sessionId) || !contextId(value.archiveId) ||
@@ -302,12 +307,41 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
       }
     }
   }
-  function preparePhone(current, phone, { strictPersistence = false } = {}) {
+  const samePhone = (a, b) => a != null && b != null && a.archiveId === b.archiveId &&
+    a.controlRevision === b.controlRevision && a.historyAfterSeq === b.historyAfterSeq;
+  function preparePhone(current, phone, { strictPersistence = false, adopt = false } = {}) {
     if (!phoneSupported(current.agent)) {
       throw new CompanionError(409, 'phone-memory-unsupported', 'This engine does not support request-only phone memory');
     }
     if (current.memoryDisabled) {
       throw new CompanionError(409, 'memory-mode-conflict', 'Automatic recall requires a separate clean companion session');
+    }
+    if (adopt) {
+      if (!adoptablePhoneSession(current.session)) throw stalePhone();
+      const known = phoneArchives.get(phone.archiveId);
+      if (olderPhone(phone, known)) throw stalePhone();
+      if (current.phone?.archiveId === phone.archiveId && olderPhone(phone, current.phone)) throw stalePhone();
+      if (!known && phoneArchives.size >= MAX_SESSIONS) {
+        throw new CompanionError(409, 'limit-reached', 'Companion phone archive limit reached');
+      }
+      const ownership = { archiveId: phone.archiveId, controlRevision: phone.controlRevision, historyAfterSeq: phone.historyAfterSeq };
+      if (phoneOwnership?.supported === true) {
+        const persisted = phoneOwnership.read(current.session);
+        if (!samePhone(persisted, ownership)) phoneOwnership.bind(current.session, ownership, { adopt: true });
+      }
+      advancePhone(phone, known);
+      if (!samePhone(current.phone, ownership) || current.phoneStale) {
+        if (current.phone) {
+          current.phoneAbort?.abort(stalePhone());
+          current.activeInput = undefined;
+          for (const lease of [...current.pending.values(), ...current.parked.values()]) lease.phoneMemory = undefined;
+        }
+        current.phone = ownership;
+        current.phoneStale = false;
+        current.phoneAbort = new AbortController();
+        invalidate(current);
+      }
+      return;
     }
     if (current.phone && current.phone.archiveId !== phone.archiveId) throw stalePhone();
     // A room that cannot take ownership must not advance the generation and
@@ -352,6 +386,16 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
       if (value.sessionId !== agent.id) throw changed();
       const current = open(agent);
       preparePhone(current, value, { strictPersistence: true });
+      return { sessionId: agent.id, ...current.phone };
+    },
+    // Explicitly adopt an existing companion-full session into the current
+    // phone archive, persisting v2 ownership so it survives restarts.
+    rebindPhone(agent, input) {
+      const value = validatePhoneBinding(input);
+      at();
+      if (value.sessionId !== agent.id) throw changed();
+      const current = open(agent);
+      preparePhone(current, value, { strictPersistence: true, adopt: true });
       return { sessionId: agent.id, ...current.phone };
     },
     async flushPhone(agent, { bestEffort = false } = {}) {

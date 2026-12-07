@@ -640,9 +640,38 @@ extension CompanionApi on DshClient {
     required String archiveId,
     required int controlRevision,
     required int historyAfterSeq,
+  }) => _postPhoneMemoryBinding(
+    '$dshGoCompanionPath/phone-memory/bind',
+    sessionId: sessionId,
+    archiveId: archiveId,
+    controlRevision: controlRevision,
+    historyAfterSeq: historyAfterSeq,
+  );
+
+  /// Explicitly adopt an existing full-mode companion session into the phone
+  /// archive so it can continue receiving phone memory across restarts. False
+  /// means an older bridge/engine or relay; other failures throw for caller policy.
+  Future<bool> rebindCompanionPhoneMemory({
+    required String sessionId,
+    required String archiveId,
+    required int controlRevision,
+    required int historyAfterSeq,
+  }) => _postPhoneMemoryBinding(
+    '$dshGoCompanionPath/phone-memory/rebind',
+    sessionId: sessionId,
+    archiveId: archiveId,
+    controlRevision: controlRevision,
+    historyAfterSeq: historyAfterSeq,
+  );
+
+  Future<bool> _postPhoneMemoryBinding(
+    String path, {
+    required String sessionId,
+    required String archiveId,
+    required int controlRevision,
+    required int historyAfterSeq,
   }) async {
     if (!canReachDshGo) return false;
-    const path = '$dshGoCompanionPath/phone-memory/bind';
     final binding = <String, Object?>{
       'sessionId': sessionId,
       'archiveId': archiveId,
