@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:dsh_app/tavern/tavern_preview.dart';
 import 'package:dsh_app/tavern/tavern_provider.dart';
@@ -166,8 +167,120 @@ Future<void> _drag(WidgetTester tester, String id, int rows) async {
   await tester.pumpAndSettle();
 }
 
+class _OrderReceipts extends PreviewTavern {
+  _OrderReceipts(this.engine, {required this.failFirst});
+  final Tavern engine;
+
+  @override
+  Future<TavernPresetImportResult> importPreset(String text, {String? fileName}) =>
+      engine.importPreset(text, fileName: fileName);
+
+  @override
+  Future<TavernPreset?> preset(String id) => engine.preset(id);
+
+  @override
+  Stream<List<TavernPresetSummary>> watchPresets() => engine.watchPresets();
+
+  final bool failFirst;
+  final started = Completer<void>();
+  final release = Completer<void>();
+  final calls = <(String, List<String>)>[];
+
+  @override
+  Future<TavernPresetImportResult> setPresetOrder(String presetId, List<String> identifiers) async {
+    calls.add((presetId, [...identifiers]));
+    if (calls.length != 1) return engine.setPresetOrder(presetId, identifiers);
+    started.complete();
+    if (failFirst) {
+      await release.future;
+      throw StateError('first save refused');
+    }
+    final stored = await engine.setPresetOrder(presetId, identifiers);
+    await release.future;
+    return stored;
+  }
+}
+
+List<String> _visibleOrder(WidgetTester tester) {
+  final ids = ['main', 'chatHistory', 'jailbreak'];
+  double top(String id) => tester.getTopLeft(find.byKey(ValueKey('tavern-preset-order-$id'))).dy;
+  return ids..sort((a, b) => top(a).compareTo(top(b)));
+}
+
+void witnessedOrders() {
+  for (final reopen in [false, true]) {
+    for (final failFirst in [false, true]) {
+      testWidgets('drag receipts persist across sheet dismissal (reopen: $reopen, first fails: $failFirst)', (
+        tester,
+      ) async {
+        final dir = (await tester.runAsync(() => Directory.systemTemp.createTemp('preset-order-')))!;
+        final engine = (await tester.runAsync(() => openTavern(dir.path)))!;
+        addTearDown(() async {
+          await engine.close();
+          await dir.delete(recursive: true);
+        });
+        final store = _OrderReceipts(engine, failFirst: failFirst);
+        final (_, id) = await _open(tester, using: store);
+        Future<void> show() async {
+          final open = find.byKey(const ValueKey('tavern-preset-order'));
+          await _center(tester, open);
+          await tester.tap(open);
+          await tester.pumpAndSettle();
+        }
+
+        Future<void> close() async {
+          final list = find.byKey(const ValueKey('tavern-preset-order-list'));
+          Navigator.of(tester.element(list)).pop();
+          await tester.pumpAndSettle();
+          expect(list, findsNothing);
+        }
+
+        await show();
+        await _drag(tester, 'jailbreak', -2);
+        expect(store.started.isCompleted, isTrue);
+        await _drag(tester, 'chatHistory', -2);
+        final oldOrder = _visibleOrder(tester);
+        var intended = oldOrder;
+        await close();
+        if (reopen) {
+          await show();
+          final rows = _visibleOrder(tester);
+          await _drag(tester, rows.first, 2);
+          intended = _visibleOrder(tester);
+          if (intended.join() == oldOrder.join()) {
+            await _drag(tester, intended.first, 1);
+            intended = _visibleOrder(tester);
+          }
+          expect(intended, isNot(oldOrder));
+          await close();
+        }
+        store.release.complete();
+        await tester.pumpAndSettle();
+        final saved = tavernPresetPrompts(await _raw(tester, store, id)).map((p) => p.id).toList();
+        expect(store.calls.map((v) => v.$1), everyElement(id));
+        expect(saved, intended, reason: 'accepted order must survive the sheet that produced it');
+        await tester.pumpWidget(const SizedBox());
+        final reopened = await tester.runAsync(() async {
+          await engine.close();
+          final next = await openTavern(dir.path);
+          try {
+            return tavernPresetPrompts((await next.preset(id))!.raw);
+          } finally {
+            await next.close();
+          }
+        });
+        expect(reopened!.map((p) => p.id), intended);
+        expect(reopened.singleWhere((p) => p.id == 'jailbreak').enabled, isFalse);
+      });
+    }
+  }
+}
+
 void prefillAndOrder() {
-  testWidgets('prefill and prompt previews keep complete visible characters on the first nonblank line', (tester) async {
+  witnessedOrders();
+  testWidgets('prefill and prompt previews keep complete visible characters on the first nonblank line', (
+    tester,
+  ) async {
     final prefix = '林' * 39;
     final raw = jsonDecode(_preset) as Map<String, Object?>;
     raw['assistant_prefill'] = '\r\n  $prefix🙂${' ' * 4000}\r\n下一行';
