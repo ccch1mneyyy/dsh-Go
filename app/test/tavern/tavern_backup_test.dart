@@ -77,6 +77,7 @@ Future<List<(String, String)>> _open(
   WidgetTester tester,
   PreviewTavern tavern, {
   String? picked,
+  Directory? backupDirectory,
   Future<TavernBackupInfo> Function(String path)? restore,
 }) async {
   SharedPreferences.setMockInitialValues({});
@@ -88,7 +89,7 @@ Future<List<(String, String)>> _open(
     ProviderScope(
       overrides: [
         tavernProvider.overrideWith((ref) => tavern),
-        tavernBackupDirProvider.overrideWithValue(() async => _temp),
+        tavernBackupDirProvider.overrideWithValue(() async => backupDirectory ?? _temp),
         tavernBackupShareProvider.overrideWithValue((path, name) async => shared.add((path, name))),
         tavernBackupPickerProvider.overrideWithValue(() async => picked),
         tavernRestoreProvider.overrideWithValue(restore ?? (path) async => throw StateError('not expected')),
@@ -152,11 +153,12 @@ void main() {
 
   testWidgets('备份 writes one ZIP, hands it on, and says how much is in it', (tester) async {
     final tavern = _Backed();
-    final shared = await _open(tester, tavern);
+    final missing = Directory('${_temp.path}/not-yet-created/nested');
+    final shared = await _open(tester, tavern, backupDirectory: missing);
     await _tap(tester, 'tavern-backup', completed: () => shared.isNotEmpty);
 
     expect(tavern.paths, hasLength(1));
-    expect(tavern.paths.single, startsWith(_temp.path));
+    expect(File(tavern.paths.single).parent.path, missing.path);
     final (path, name) = shared.single;
     expect(path, tavern.paths.single);
     expect(name, matches(RegExp(r'^dshgo-tavern-\d{8}-\d{4}\.zip$')));
