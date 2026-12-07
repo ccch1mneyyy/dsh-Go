@@ -92,7 +92,7 @@ console.log(JSON.stringify(calls));
         cancel,
         next,
         end,
-      ]),
+      ], stdoutEncoding: utf8, stderrEncoding: utf8),
     );
     expect(result!.exitCode, 0, reason: result.stderr.toString());
     expect(jsonDecode(result.stdout as String), [
