@@ -404,7 +404,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
   }
 
   static bool _isolateUnreadableUsageJournal(String path, int code, String archiveId, Set<(String, Object?)> settledCopies, {
-    Set<(String, Object?)> imported = const {},
+    Set<(String, Object?)> imported = const {}, Set<(String, Object?)> expiredProofs = const {},
     bool checkWholeJournal = false, bool Function(Database)? beforeIsolatingOriginals,
   }) {
     // An original replay also writes to the main archive. Verify the side
@@ -464,9 +464,10 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
       // Either recovery route can get here first in a mixed journal. A row
       // owned by the other route still needs its ordinary replay opportunity.
       if (usageTables != null) {
+        final skipped = expiredProofs.isEmpty ? consumed : consumed.union(expiredProofs);
         for (final row in usageTables) {
           try {
-            if (_hasVerifiedUsageRow(probe!, row['name'] as String, archiveId, consumed)) {
+            if (_hasVerifiedUsageRow(probe!, row['name'] as String, archiveId, skipped)) {
               return false;
             }
           } on SqliteException catch (error) {

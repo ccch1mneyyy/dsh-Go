@@ -51,9 +51,7 @@ extension CompanionShownScreenStore on CompanionMemoryStore {
   );
 
   bool deferShownScreenOriginal(CompanionShownScreenLine line, {int? displayGrant}) =>
-      _withScreenUsageJournal(create: true, beforeIsolatingOriginals: (journal) => _replayOriginals(
-        journal, salvaging: true, pendingEarlierScreenIds: _pendingEarlierPhoneScreens?.call() ?? const <String>{},
-      ), (journal) {
+      _writeScreenReceipt((journal) {
     journal.execute('BEGIN IMMEDIATE');
     _prepareOriginalReceiptOrder(journal);
     final fields = [line.history.id, line.id, line.history.cutoff, line.sessionId, line.characterId,
