@@ -15,29 +15,32 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
-/// 16-bit mono PCM: [quiet] ms of silence, then [loud] ms of a 440 Hz tone.
-Uint8List _wav({int quiet = 200, int loud = 200, int rate = 16000}) {
+/// Interleaved 16-bit PCM: silence followed by a tone at the given channel gains.
+Uint8List _wav({int quiet = 200, int loud = 200, int rate = 16000, List<int> gains = const [1]}) {
   final samples = [
     for (var i = 0; i < rate * quiet ~/ 1000; i++) 0,
     for (var i = 0; i < rate * loud ~/ 1000; i++) (sin(2 * pi * 440 * i / rate) * 12000).round(),
   ];
-  final data = ByteData(44 + samples.length * 2);
+  final stride = 2 * gains.length;
+  final data = ByteData(44 + samples.length * stride);
   void text(int at, String s) => s.codeUnits.asMap().forEach((i, c) => data.setUint8(at + i, c));
   text(0, 'RIFF');
-  data.setUint32(4, 36 + samples.length * 2, Endian.little);
+  data.setUint32(4, 36 + samples.length * stride, Endian.little);
   text(8, 'WAVE');
   text(12, 'fmt ');
   data.setUint32(16, 16, Endian.little);
   data.setUint16(20, 1, Endian.little);
-  data.setUint16(22, 1, Endian.little);
+  data.setUint16(22, gains.length, Endian.little);
   data.setUint32(24, rate, Endian.little);
-  data.setUint32(28, rate * 2, Endian.little);
-  data.setUint16(32, 2, Endian.little);
+  data.setUint32(28, rate * stride, Endian.little);
+  data.setUint16(32, stride, Endian.little);
   data.setUint16(34, 16, Endian.little);
   text(36, 'data');
-  data.setUint32(40, samples.length * 2, Endian.little);
+  data.setUint32(40, samples.length * stride, Endian.little);
   for (var i = 0; i < samples.length; i++) {
-    data.setInt16(44 + i * 2, samples[i], Endian.little);
+    for (var channel = 0; channel < gains.length; channel++) {
+      data.setInt16(44 + i * stride + channel * 2, samples[i] * gains[channel], Endian.little);
+    }
   }
   return data.buffer.asUint8List();
 }
@@ -61,6 +64,40 @@ void main() {
       expect(levels.skip(5), everyElement(greaterThan(0.6)));
       expect(levels, everyElement(lessThanOrEqualTo(0.9)));
       expect(companionLoudness(Uint8List.fromList([0xFF, 0xFB, 0, 0])), isNull);
+    });
+
+    for (final (name, gains) in [
+      ('left', [1, 0]), ('right', [0, 1]), ('opposite phase', [1, -1]),
+    ]) {
+      test('a stereo voice on $name keeps the same timing as mono', () {
+        final mono = companionLoudness(_wav(quiet: 80, loud: 80))!;
+        final stereo = companionLoudness(_wav(quiet: 80, loud: 80, gains: gains))!;
+        expect(mono.take(2), everyElement(0));
+        expect(mono.skip(2), everyElement(greaterThan(0.6)));
+        expect(stereo, hasLength(mono.length));
+        for (var i = 0; i < mono.length; i++) {
+          expect(stereo[i], closeTo(mono[i], 1e-9));
+        }
+      });
+    }
+
+    test('one sounding channel is quieter than the same tone sounding in both', () {
+      const rate = 16000;
+      const frameBytes = rate * 40 ~/ 1000 * 4;
+      final wav = _wav(quiet: 0, loud: 80, rate: rate, gains: [1, 1]);
+      wav.setRange(44 + frameBytes, 44 + 2 * frameBytes, wav, 44);
+      final data = ByteData.sublistView(wav);
+      for (var at = 44; at < 44 + frameBytes; at += 4) {
+        data.setInt16(at, 0, Endian.little);
+      }
+      final levels = companionLoudness(wav)!;
+      expect(levels, hasLength(2));
+      expect(levels.first, closeTo(0.9 * pow(sqrt(0.5), 0.7), 1e-9));
+      expect(levels.last, closeTo(0.9, 1e-9));
+    });
+
+    test('a silent stereo recording keeps her mouth closed', () {
+      expect(companionLoudness(_wav(quiet: 0, loud: 80, gains: [0, 0])), [0.0, 0.0]);
     });
   });
 
@@ -438,6 +475,25 @@ void main() {
       }
       expect(done(), isTrue);
     }
+
+    test('a fetched right-channel voice carries its levels when native playback starts', () async {
+      final bytes = _wav(quiet: 80, loud: 80, gains: [0, 1]);
+      final speaker = CompanionSpeaker(CompanionVoice(), () => MockClient((_) async => http.Response.bytes(bytes, 200)),
+          () async => folder);
+      addTearDown(speaker.dispose);
+      final start = speaker.events.firstWhere((event) => event.type == CompanionVoiceEventType.start);
+      await speaker.ready(const CompanionVoiceSettings(on: true, source: CompanionVoiceSource.openai));
+      speaker.speak('stereo', '我听见了。');
+      await until(() => calls.any((call) => call.method == 'play'));
+      final play = calls.singleWhere((call) => call.method == 'play');
+      expect(await File((play.arguments as Map)['path'] as String).readAsBytes(), bytes);
+      await native('start', 'stereo');
+      final levels = (await start).loudness!;
+      await native('done', 'stereo');
+      expect(levels, hasLength(4));
+      expect(levels.take(2), everyElement(0));
+      expect(levels.skip(2), everyElement(greaterThan(0.6)));
+    });
 
     test('fetched sentences play in order, each after the one before; a failed one is read by the phone', () async {
       final client = MockClient((request) async {
