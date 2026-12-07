@@ -556,6 +556,8 @@ final speechSpeakerProvider = Provider<CompanionSpeaker>((ref) {
 // Android 9 rejects even exactly getMaxSpeechInputLength() (4000 UTF-16 units).
 const _systemSpeechLimit = 3999;
 final companionSentenceEnd = RegExp(r'[。！？!?…~～]');
+final _speechBreaks = RegExp(r'[。！？!?…~～\n]+');
+final _clausePause = RegExp(r'[,，;；:：、]');
 
 /// Lossless, bounded text for the phone synthesizer. Keep a written character
 /// in one utterance when it fits, preferring complete sentences.
@@ -582,11 +584,14 @@ Iterable<String> companionSystemSpeechParts(String text, {int limit = _systemSpe
 /// sentence end, or all of it once [final_] (a reply that has finished).
 (String, int) companionSpeakable(String words, int from, {required bool final_}) {
   if (from >= words.length) return ('', words.length.clamp(0, from));
-  final rest = words.substring(from);
+  final start = CharacterRange.at(words, from).stringBeforeLength;
+  final rest = words.substring(start);
   if (final_) return (rest.trim(), words.length);
-  final end = RegExp(r'[。！？!?…~～\n]').allMatches(rest).lastOrNull?.end;
-  if (end == null) return ('', from);
-  return (rest.substring(0, end).trim(), from + end);
+  final end = _speechBreaks.allMatches(rest).lastOrNull?.end;
+  if (end == null) return ('', start);
+  // A sentence stop may carry a variation selector in the same grapheme.
+  final to = words.length - CharacterRange.at(words, start + end).stringAfterLength;
+  return (words.substring(start, to).trim(), to);
 }
 
 /// One reply's words while she works on the phone, line by line as she goes:
@@ -599,6 +604,96 @@ class CompanionPhoneLines {
   int _lineFrom = 0;
   String _words = '';
 
+  ({String text, int cut, int? mapped})? _beforeEdit;
+
+  int _commonPrefix(String previous, String words, int limit) {
+    var same = 0;
+    while (same < limit && previous.codeUnitAt(same) == words.codeUnitAt(same)) {
+      same++;
+    }
+    return min(CharacterRange.at(previous, same).stringBeforeLength, CharacterRange.at(words, same).stringBeforeLength);
+  }
+
+  int? _mappedLineStart(String previous, int cut, String words) {
+    final same = _commonPrefix(previous, words, min(cut, words.length));
+    if (same == cut || same == words.length) return same;
+    final fixed = min(cut, words.length);
+    final last = CharacterRange.at(previous, cut)..moveBack();
+    final closed = _speechBreaks.matchAsPrefix(last.current) != null;
+    final tail = previous.substring(cut);
+    final tailAt = tail.isEmpty ? -1 : words.indexOf(tail, same);
+    final foundTail = tailAt >= 0 && words.indexOf(tail, tailAt + 1) < 0;
+    final replacement = CharacterRange.at(words, same)..moveNext();
+    final firstEnd = words.length - replacement.stringAfterLength;
+    if (closed) {
+      // If the last completed sentence survived, it still locates the split
+      // after prefix edits, with or without an already observed tail.
+      final beforeStop = previous.substring(0, last.stringBeforeLength);
+      // A unique tail still abutting the word before the old stop anchors both sides.
+      // If text was inserted before that tail, it may belong to the current step.
+      final lastLetter = CharacterRange.at(beforeStop, beforeStop.length);
+      final lastWord = lastLetter.moveBack() ? lastLetter.current : null;
+      if (foundTail && lastWord != null) {
+        final beforeTail = words.substring(0, tailAt);
+        final inner = _speechBreaks.allMatches(beforeTail).lastOrNull?.end;
+        // Deleting the final letters of the old step can still leave a unique
+        // run between an interior stop and the already observed tail.
+        final run = inner == null ? '' : beforeTail.substring(inner);
+        final at = run.isEmpty ? -1 : beforeStop.indexOf(run);
+        final retainedRun = at >= 0 && beforeStop.indexOf(run, at + 1) < 0 && beforeTail.indexOf(run) == inner;
+        if (beforeTail.endsWith(lastWord) || retainedRun) {
+          return CharacterRange.at(words, tailAt).stringBeforeLength;
+        }
+      }
+      final sentence = _speechBreaks.allMatches(beforeStop).lastOrNull?.end ?? 0;
+      if (sentence >= same && sentence < beforeStop.length) {
+        final ending = previous.substring(sentence, cut);
+        final at = words.indexOf(ending, same);
+        if (at >= 0 && words.indexOf(ending, at + 1) < 0) {
+          final opening = _speechBreaks.allMatches(words.substring(0, at)).lastOrNull?.end ?? 0;
+          if (sentence == 0 ? opening == 0 : opening == at) {
+            return words.length - CharacterRange.at(words, at + ending.length).stringAfterLength;
+          }
+        }
+      }
+      // The stop at the original split takes precedence over punctuation
+      // in an appended sentence or in the middle of a rewritten step.
+      final here = CharacterRange.at(words, fixed)..moveBack();
+      var end = _speechBreaks.matchAsPrefix(words, here.stringBeforeLength)?.end;
+      final next = _speechBreaks.firstMatch(words.substring(same));
+      if (end == null && next != null) {
+        final stop = same + next.end;
+        // A changed stop can mark the end of a wholly rewritten step. A pause
+        // before it can separate later speech, so keep the existing split there.
+        final prefix = words.substring(0, same + next.start);
+        final replacedEnd = next.group(0) != _speechBreaks.matchAsPrefix(last.current)?.group(0) &&
+            lastWord != null && !prefix.contains(lastWord) && !_clausePause.hasMatch(prefix);
+        if (stop <= fixed || same + next.start <= firstEnd || replacedEnd) {
+          end = stop;
+        }
+      }
+      if (end != null) return words.length - CharacterRange.at(words, end).stringAfterLength;
+    } else if (last.stringBeforeLength == same) {
+      return firstEnd;
+    } else {
+      // A retained ending can move an unpunctuated step. Repeated text is
+      // ambiguous, so keep its previous position instead of the first match.
+      var old = previous.length;
+      var next = words.length;
+      while (old > same && next > same && previous.codeUnitAt(old - 1) == words.codeUnitAt(next - 1)) {
+        old--;
+        next--;
+      }
+      if (old < cut) {
+        final suffix = previous.substring(old);
+        if (words.indexOf(suffix, same) == next && words.indexOf(suffix, next + 1) < 0) {
+          return CharacterRange.at(words, next + cut - old).stringBeforeLength;
+        }
+      }
+    }
+    return foundTail ? CharacterRange.at(words, tailAt).stringBeforeLength : null;
+  }
+
   ({String line, String say}) read(String words, {required int steps, required bool running}) {
     final stepped = steps > _steps;
     _steps = steps;
@@ -606,17 +701,33 @@ class CompanionPhoneLines {
     // back, and what was said stays said; the Host's saved reply can rewrite
     // them ("东。" saved as "西。"), and that is read again from the change.
     final read = min(max(_said, _lineFrom), min(words.length, _words.length));
-    var same = 0;
-    while (same < read && words.codeUnitAt(same) == _words.codeUnitAt(same)) {
-      same++;
+    final same = _commonPrefix(_words, words, read);
+    var lineStart = CharacterRange.at(words, min(_lineFrom, same)).stringBeforeLength;
+    // A prefix rollback can end inside the finished step. Its intact text
+    // still identifies that step when the stream restores or edits it.
+    final rolledBack = !stepped && words.length < _lineFrom && _words.startsWith(words);
+    if (!rolledBack) {
+      final extendingEdit = _beforeEdit != null && words.startsWith(_words);
+      if (!extendingEdit && same < _lineFrom) _beforeEdit = (text: _words, cut: _lineFrom, mapped: null);
+      final before = _beforeEdit;
+      if (before != null) {
+        final mapped = _mappedLineStart(before.text, before.cut, words);
+        // Appending can hide a shared suffix that already established the cut.
+        final cut = mapped ?? before.mapped ?? before.cut;
+        _lineFrom = CharacterRange.at(words, min(cut, words.length)).stringBeforeLength;
+        if (mapped != null) _beforeEdit = (text: before.text, cut: before.cut, mapped: mapped);
+        // New chunks can supply the missing end of the same correction.
+        if (extendingEdit) lineStart = _lineFrom;
+      }
+      if (stepped) {
+        _lineFrom = words.length;
+        _beforeEdit = null;
+      }
+      _words = words;
     }
-    // Never between an emoji's two halves: "😀" rewritten as "😁" shares the first.
-    if (same > 0 && words.codeUnitAt(same - 1) & 0xFC00 == 0xD800) same--;
-    _words = words;
     final (say, said) = companionSpeakable(words, min(_said, same), final_: !running || stepped);
     _said = said;
-    final line = words.substring(min(_lineFrom, same)).trim();
-    if (stepped) _lineFrom = words.length;
+    final line = words.substring(lineStart).trim();
     return (line: line, say: say);
   }
 }
