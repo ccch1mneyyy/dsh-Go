@@ -266,7 +266,13 @@ typedef CompanionSectionItem = ({IconData icon, IconData? activeIcon, String lab
 /// sliding active pill (liquid spring in fluid tier, smooth glide in standard),
 /// horizontal drag-to-scrub with haptics, active Fill icons, and press spring.
 class CompanionSectionNav extends StatefulWidget {
-  const CompanionSectionNav({super.key, required this.items, required this.selected, required this.onSelect});
+  const CompanionSectionNav({
+    super.key,
+    required this.items,
+    required this.selected,
+    required this.onSelect,
+    this.overNativeView = false,
+  });
 
   /// How tall the bar is; pages keep this much clear above the bottom edge.
   static const height = 62.0;
@@ -275,6 +281,12 @@ class CompanionSectionNav extends StatefulWidget {
   final List<CompanionSectionItem> items;
   final int selected;
   final ValueChanged<int> onSelect;
+
+  /// True while floating over a native platform view (the room WebView): keeps
+  /// the glass unsampled via [GlassSurface.settled] = 0 without swapping the
+  /// widget tree, so switching to/from the room tab preserves the liquid pill
+  /// state and spring motion.
+  final bool overNativeView;
 
   @override
   State<CompanionSectionNav> createState() => _CompanionSectionNavState();
@@ -313,6 +325,7 @@ class _CompanionSectionNavState extends State<CompanionSectionNav> {
         child: GlassSurface(
           tier: GlassTier.chrome,
           stadium: true,
+          settled: widget.overNativeView ? 0 : 1,
           child: SizedBox(
             height: CompanionSectionNav.height,
             child: LayoutBuilder(

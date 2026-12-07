@@ -4670,6 +4670,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     final navDuration = AppMotion.of(context, AppMotion.standard);
     final sectionNav = CompanionSectionNav(
       selected: _tab.index,
+      overNativeView: _tab == _CompanionTab.room && showStage,
       onSelect: (index) => _selectTab(_CompanionTab.values[index]),
       items: [
         (icon: AppIcons.home, activeIcon: null, label: l10n.companionTabRoom),
@@ -4740,9 +4741,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
                 child: AnimatedOpacity(
                   opacity: navShown ? 1 : 0,
                   duration: tabDuration,
-                  child: _tab == _CompanionTab.room && showStage
-                      ? GlassOverNativeView(child: sectionNav)
-                      : sectionNav,
+                  child: sectionNav,
                 ),
               ),
             ),
