@@ -364,12 +364,11 @@ class CompanionSpeaker {
   }
 
   Future<CompanionVoiceAudio> _download(CompanionVoiceSettings settings, String text) async {
-    if (settings.source == CompanionVoiceSource.deepseek) {
-      return fetchDeepSeekCompanionVoice(settings, text, _deepseek, stopped: _stops.stream);
-    }
     final download = _VoiceDownload(_client());
     try {
-      final audio = fetchCompanionVoice(settings, text, download);
+      final audio = fetchCompanionVoice(settings, text, download, deepseek: _deepseek);
+      // DeepSeek owns a separate speech stream and releases it on completion.
+      if (settings.source == CompanionVoiceSource.deepseek) return await audio;
       _downloads.add(download);
       return await Future.any([
         audio,
