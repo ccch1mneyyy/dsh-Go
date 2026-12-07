@@ -1261,6 +1261,7 @@ class _CompanionAgentVisit {
     final host = screenHostSession;
     return (
       owner: memory,
+      origins: host == null ? null : ref.read(companionSessionsProvider.notifier).screenOrigins,
       displayGrant: memory?.store.shownScreenMemoryGrant ?? -1,
       role: characterId,
       place: (phone: archive?['light_session_id'] as String?, host: host),
@@ -1272,11 +1273,18 @@ class _CompanionAgentVisit {
   }
 
   /// A restart can take place while the platform is still acknowledging a visible line.
-  Future<bool> presentScreenLine(_ShownScreenOrigin origin, Future<bool> Function(String) show) {
+  Future<bool> presentScreenLine(_ShownScreenOrigin origin, Future<bool> Function(String) show) async {
     final id = companionScreenLineId(origin.place.host);
-    final owner = memory;
-    if (origin.place.host != null || owner == null) return show(id);
-    return owner.duringPhoneScreenPresentation(id, () => show(id));
+    final owner = origin.owner;
+    if (owner == null) return show(id);
+    // A positive platform reply can arrive after the room or its provider closes.
+    final receipt = Completer<void>();
+    owner.retainReceipt(receipt.future);
+    try {
+      return await (origin.place.host == null ? owner.duringPhoneScreenPresentation(id, () => show(id)) : show(id));
+    } finally {
+      receipt.complete();
+    }
   }
 
   /// Keep her spoken line on the phone for the floating chat and repeat
@@ -1308,7 +1316,6 @@ class _CompanionAgentVisit {
     final host = origin.host;
     final client = origin.client;
     final hostSession = place.host;
-    final origins = host == null ? null : ref.read(companionSessionsProvider.notifier).screenOrigins;
 
     void keepEvent() {
       if (!active || !origin.light || !light || characterId != role ||
@@ -1342,7 +1349,7 @@ class _CompanionAgentVisit {
         rethrow;
       }
       if (host != null && hostSession != null) {
-        origins!.record(archive: history.id, role: role, session: hostSession, host: companionHostKey(host), source: id);
+        origin.origins!.record(archive: history.id, role: role, session: hostSession, host: companionHostKey(host), source: id);
       }
       if (active && host != null && client != null && hostSession != null) {
         final current = captureCurrent();

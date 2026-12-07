@@ -2644,6 +2644,49 @@ void main() {
     });
   }
 
+  for (final route in ['quip', 'aside', 'full quip']) {
+    for (final (shown, closeArchive) in [(true, false), (false, false), (true, true), (false, true)]) {
+      test('a screen $route acknowledged after leaving its room retains the shown original: $shown, close archive: $closeArchive', () async {
+        const words = '月亮从右边的山后升起来了。';
+        final full = route == 'full quip';
+        final directory = Directory.systemTemp.createTempSync('shown-after-leaving-');
+        addTearDown(() => directory.deleteSync(recursive: true));
+        final path = '${directory.path}/memory.sqlite';
+        final client = full ? DshClient.withCarrier(_RestartRpc()) : null;
+        if (client != null) addTearDown(client.close);
+        final visit = await _Visit.open([if (route == 'aside') _message(words: words)],
+            memoryPath: path, connections: {if (client != null) HostRef.local: HostConnection(client: client, isLocal: true)},
+            sessions: full ? _ScreenSession() : null);
+        final ui = _AmbientUi()..entered = Completer<void>()..acknowledgement = Completer<bool>();
+        final resident = _screenStoryResident(visit, ui);
+        await resident.openMemory();
+        if (full) await visit.container.read(companionModeProvider.notifier).choose(CompanionMode.full);
+        final role = resident.characterId;
+        final showing = route != 'aside'
+            ? visit.agent.presentScreenQuip(text: words, emotion: 'calm', observedAtMs: _now,
+                source: const ModelSelection(provider: 'deepseek', model: 'deepseek-chat'))
+            : visit.agent.observeScreen(
+                context: {'type': 'screen_observation', 'observed_at_ms': _now, 'package_name': 'test.reader',
+                    'capture_method': 'tree', 'text': '窗外的月亮。'},
+                isCurrentObservation: () async => true,
+              );
+        await Future.any<void>([ui.entered!.future, showing.then((_) {})]);
+        expect(ui.presented.single.text, words);
+        visit.attachment.detach();
+        resident.close();
+        if (closeArchive) await visit.close();
+        ui.acknowledgement!.complete(shown);
+        expect(await showing, shown);
+        final observed = closeArchive ? CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _now) : visit.memory.store;
+        if (closeArchive) addTearDown(observed.close);
+        expect(observed.messages().map((row) => (row['text'], row['character_id'])), [
+          if (shown) (words, role),
+        ]);
+        if (shown) expect(observed.messages().single['id'], startsWith(full ? 'screen:bound-screen-session:' : 'screen::'));
+      });
+    }
+  }
+
   for (final route in ['quip', 'aside']) {
     test('screen $route preserves the shown words when model text contains a broken surrogate', () async {
       const modelWords = '船长\uD800看见鲸🐋\uDC00了。';
