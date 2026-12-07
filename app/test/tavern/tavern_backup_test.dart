@@ -106,12 +106,20 @@ Future<List<(String, String)>> _open(
   return shared;
 }
 
-Future<void> _tap(WidgetTester tester, String key) async {
+Future<void> _tap(WidgetTester tester, String key, {bool Function()? completed}) async {
   final row = find.byKey(ValueKey(key));
   await tester.scrollUntilVisible(row, 200, scrollable: find.byType(Scrollable).first);
   unawaited(Scrollable.ensureVisible(tester.element(row), alignment: 0.5));
   await tester.pumpAndSettle();
   await tester.tap(row);
+  if (completed != null) {
+    // Allow real temporary-file operations to finish between test frames.
+    final wait = Stopwatch()..start();
+    while (!completed() && wait.elapsed < const Duration(seconds: 5)) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+  }
   await tester.pumpAndSettle();
 }
 
@@ -145,7 +153,7 @@ void main() {
   testWidgets('备份 writes one ZIP, hands it on, and says how much is in it', (tester) async {
     final tavern = _Backed();
     final shared = await _open(tester, tavern);
-    await _tap(tester, 'tavern-backup');
+    await _tap(tester, 'tavern-backup', completed: () => shared.isNotEmpty);
 
     expect(tavern.paths, hasLength(1));
     expect(tavern.paths.single, startsWith(_temp.path));
@@ -165,8 +173,8 @@ void main() {
       for (final offset in [-1, 0, 1])
         (File('${_temp.path}/${tavernBackupName(now.add(Duration(minutes: offset)))}')..writeAsBytesSync([42])),
     ];
-    await _tap(tester, 'tavern-backup');
-    await _tap(tester, 'tavern-backup');
+    await _tap(tester, 'tavern-backup', completed: () => shares.isNotEmpty);
+    await _tap(tester, 'tavern-backup', completed: () => shares.length == 2);
     expect(shares, hasLength(2));
     expect(shares.first.$1, isNot(shares.last.$1));
     expect(shares.first.$2, isNot(shares.last.$2));
@@ -182,8 +190,9 @@ void main() {
 
   testWidgets('a backup that fails says so and hands nothing on', (tester) async {
     final shared = await _open(tester, PreviewTavern(tick: Duration.zero));
-    await _tap(tester, 'tavern-backup');
+    await _tap(tester, 'tavern-backup', completed: () => find.textContaining('没能备份').evaluate().isNotEmpty);
     expect(shared, isEmpty);
+    expect(_temp.listSync(), isEmpty);
     expect(find.textContaining('没能备份'), findsOneWidget);
   });
 
