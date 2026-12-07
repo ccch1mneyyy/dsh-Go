@@ -106,8 +106,8 @@ class CompanionMemoryOwner extends ChangeNotifier {
   // Another owner can reopen this archive before an observed receipt has reached either file.
   static final _pendingHostUsageSaves = <Object, Future<void>>{};
   final Map<String, void Function()> _drainedScreenReceipts = {};
-  final Map<String, DshClient> _queuedUsageReads = {};
-  final Map<String, Future<void>> _usageReads = {};
+  final _queuedUsageReads = <String>{};
+  final _usageReads = <String, ({DshClient client, Completer<void> done})>{};
   Timer? _hostUsageRetry;
   final Map<String, ({String host, int at, int delay})> _usageAttempts = {};
   CompanionMemoryWorker? _worker;
@@ -539,25 +539,43 @@ class CompanionMemoryOwner extends ChangeNotifier {
   /// instance. Never rediscover its identity or resend its model prompt.
   Future<void> refreshHostChatUsage(DshClient client, String hostKey) {
     if (_disposed) return Future.value();
-    _queuedUsageReads[hostKey] = client;
-    return _usageReads.putIfAbsent(hostKey, () {
-      final read = _drainHostChatUsage(hostKey);
-      retainReceipt(read);
-      return read;
-    });
+    _queuedUsageReads.add(hostKey);
+    final previous = _usageReads[hostKey];
+    if (previous != null && identical(previous.client, client)) return previous.done.future;
+    final read = (client: client, done: Completer<void>());
+    _usageReads[hostKey] = read;
+    read.done.complete(_drainHostChatUsage(hostKey, read, previous?.done.future));
+    retainReceipt(read.done.future);
+    return read.done.future;
   }
 
-  // A Full prompt can finish after a previous read captured its pending rows.
-  Future<void> _drainHostChatUsage(String hostKey) async {
-    try {
-      while (!_disposed) {
-        final client = _queuedUsageReads.remove(hostKey);
-        if (client == null) break;
-        await _readHostChatUsage(client, hostKey);
+  Future<void> _drainHostChatUsage(
+    String hostKey,
+    ({DshClient client, Completer<void> done}) read,
+    Future<void>? previous,
+  ) async {
+    if (previous != null) {
+      try {
+        await previous;
+      } on Object {
+        // The old reader reports its own failure. A new connection gets a fresh pass.
       }
+    }
+    ({Object error, StackTrace stack})? failure;
+    try {
+      while (!_disposed && identical(_usageReads[hostKey]?.done, read.done) && _queuedUsageReads.remove(hostKey)) {
+        try {
+          await _readHostChatUsage(read.client, hostKey);
+        } on Object catch (error, stack) {
+          failure ??= (error: error, stack: stack);
+        }
+      }
+      if (failure != null) Error.throwWithStackTrace(failure.error, failure.stack);
     } finally {
-      _queuedUsageReads.remove(hostKey);
-      _usageReads.remove(hostKey);
+      if (identical(_usageReads[hostKey]?.done, read.done)) {
+        _queuedUsageReads.remove(hostKey);
+        _usageReads.remove(hostKey);
+      }
     }
   }
 

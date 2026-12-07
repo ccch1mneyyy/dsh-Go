@@ -1008,6 +1008,74 @@ void main() {
     expect(fixture.store.pendingHostChatDeliveries(_host), isEmpty);
   });
 
+  for (final route in ['no reconnect', 'new connection', 'still blocked', 'superseded connection', 'return to first connection', 'same connection']) {
+    test('a queued Host usage refresh survives a failed archive read: $route', () async {
+      final dir = Directory.systemTemp.createTempSync('usage-reconnect-after-lock-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final f = _Fixture(path: '${dir.path}/archive.sqlite');
+      final next = _Fixture(), latest = _Fixture();
+      final row = f.delivery('original');
+      for (final host in [f, next, latest]) {
+        host.answer = (_) async => _snapshot(row);
+        await host.open();
+      }
+      final owner = f.owner;
+      final lock = sqlite3.open(f.store.databasePath);
+      f.database.execute('PRAGMA busy_timeout=0');
+      f.database.select('PRAGMA journal_mode=DELETE');
+      lock.execute('BEGIN EXCLUSIVE');
+      var renamed = false;
+      try {
+        final first = owner.refreshHostChatUsage(f.client, _host);
+        final stopped = expectLater(first, throwsA(isA<SqliteException>().having(
+          (error) => error.resultCode, 'first read', SqlError.SQLITE_BUSY,
+        )));
+        lock.execute('COMMIT');
+        if (route == 'still blocked') {
+          f.database.execute('ALTER TABLE memory_host_chat_deliveries RENAME TO unavailable_deliveries');
+          renamed = true;
+        }
+        final again = route == 'no reconnect'
+            ? null
+            : owner.refreshHostChatUsage(route == 'same connection' ? f.client : next.client, _host);
+        final last = switch (route) {
+          'superseded connection' => owner.refreshHostChatUsage(latest.client, _host),
+          'return to first connection' => owner.refreshHostChatUsage(f.client, _host),
+          _ => null,
+        };
+        final later = route == 'still blocked'
+            ? expectLater(again!, throwsA(isA<SqliteException>().having(
+                (error) => error.resultCode, 'second read', SqlError.SQLITE_ERROR,
+              )))
+            : route == 'same connection'
+                ? stopped
+                : again;
+        if (route == 'same connection') expect(identical(first, again), isTrue);
+        await stopped;
+        if (later != null) await later;
+        if (last != null) await last;
+        expect(f.queries.map((q) => q['requestId']),
+            route == 'same connection' || route == 'return to first connection' ? ['original'] : isEmpty);
+        expect(next.queries.map((q) => q['requestId']), route == 'new connection' ? ['original'] : isEmpty);
+        expect(latest.queries.map((q) => q['requestId']), route == 'superseded connection' ? ['original'] : isEmpty);
+        if (route != 'no reconnect' && route != 'still blocked') {
+          expect(f.store.requests().single['delivery_ids'], [row['id']]);
+        }
+        if (renamed) {
+          f.database.execute('ALTER TABLE unavailable_deliveries RENAME TO memory_host_chat_deliveries');
+          renamed = false;
+          await owner.refreshHostChatUsage(next.client, _host);
+          expect(next.queries, hasLength(1));
+          expect(f.store.requests().single['delivery_ids'], [row['id']]);
+        }
+      } finally {
+        if (renamed) f.database.execute('ALTER TABLE unavailable_deliveries RENAME TO memory_host_chat_deliveries');
+        if (!lock.autocommit) lock.execute('ROLLBACK');
+        lock.close();
+      }
+    });
+  }
+
   test('same-host readers coalesce and a late receipt stays with its original control binding', () async {
     final fixture = _Fixture();
     final saved = fixture.delivery();
