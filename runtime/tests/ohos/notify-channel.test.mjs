@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
+import { taskLiveViewModule } from './task-live-view-fixture.mjs';
 
 const prefix = process.env.OHOS_TYPESCRIPT_PREFIX;
 assert(prefix, 'Set OHOS_TYPESCRIPT_PREFIX to the locked process npm-ci directory');
@@ -85,6 +86,7 @@ function fixture(t, { directory, hooks = {}, launchWant = {} } = {}) {
   vm.runInNewContext(compiled.outputText, {
     module, exports: module.exports,
     require(name) {
+      if (name === './TaskLiveView') return taskLiveViewModule(ts, hooks.liveManager);
       if (name === '@ohos.notificationManager') return { default: notification };
       if (name === '@ohos.app.ability.wantAgent') return { default: {
         OperationType: { START_ABILITY: 1, SEND_COMMON_EVENT: 4 }, WantAgentFlags: { CONSTANT_FLAG: 4 },

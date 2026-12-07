@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/l10n.dart';
 import '../../runtime/runtime_state.dart';
 import '../../state/android_features.dart';
+import '../../state/hosts_state.dart';
+import '../../state/huawei_push_registration.dart';
 import '../../state/live_activity_state.dart';
 import '../../state/notify_state.dart';
 import '../phone/phone_widgets.dart';
@@ -201,16 +203,18 @@ class _NotificationSettingsPageState extends ConsumerState<NotificationSettingsP
     // Unknown until the phone answers: no 「不支持」 flashing up meanwhile.
     final live = ref.watch(liveSystemStatusProvider).value;
     final ohos = ref.watch(operatingSystemProvider) == 'ohos';
-    // HarmonyOS has no live card in this build, only a plain progress notification.
     // A read that failed says nothing about whether it has one: the switch stays as it is.
-    final liveSupported = ohos ? (live == null || live.readFailed || live.ordinaryFallback) : (live?.supported ?? true);
+    final liveSupported = ohos
+        ? (live == null || live.readFailed || live.supported || live.ordinaryFallback)
+        : (live?.supported ?? true);
+    final liveView = ohos && live?.backend == 'liveView';
     final on = prefs.enabled;
     final note = on ? _systemNote(system) : null;
     final liveBlocked =
         on &&
         prefs.live &&
         live != null &&
-        (ohos ? live.ordinaryFallback && !live.ordinaryAllowed : live.supported && !live.allowed);
+        (ohos && !liveView ? live.ordinaryFallback && !live.ordinaryAllowed : live.supported && !live.allowed);
 
     return AppPage.list(
       title: l10n.pluginsNotifications,
@@ -263,11 +267,18 @@ class _NotificationSettingsPageState extends ConsumerState<NotificationSettingsP
             ),
           ],
         ),
+        if (ohos && ref.watch(activeHostProvider).kind != HostKind.local) _HuaweiPushSettings(masterEnabled: on),
         if (liveBlocked) _liveNote(),
         SettingsSection(
-          title: ohos ? l10n.harmonyLiveTitle : l10n.liveSettingsTitle,
+          title: liveView
+              ? l10n.harmonyTaskLiveTitle
+              : ohos
+              ? l10n.harmonyLiveTitle
+              : l10n.liveSettingsTitle,
           footer: Text(
-            ohos
+            liveView
+                ? l10n.harmonyTaskLiveFooter
+                : ohos
                 ? l10n.harmonyLiveFooter
                 : wordsForIos
                 ? l10n.liveIosFooter
@@ -276,8 +287,14 @@ class _NotificationSettingsPageState extends ConsumerState<NotificationSettingsP
           children: [
             SettingsSwitchTile(
               spot: Spots.notifyLive,
-              title: ohos ? l10n.harmonyLiveSwitch : null,
-              subtitle: ohos
+              title: liveView
+                  ? l10n.harmonyTaskLiveSwitch
+                  : ohos
+                  ? l10n.harmonyLiveSwitch
+                  : null,
+              subtitle: liveView
+                  ? l10n.harmonyTaskLiveSubtitle
+                  : ohos
                   ? (liveSupported ? l10n.harmonyLiveSubtitle : l10n.harmonyLiveUnavailable)
                   : wordsForIos
                   ? (liveSupported ? l10n.liveIosSubtitle : l10n.liveIosUnsupported)
@@ -305,6 +322,31 @@ class _NotificationSettingsPageState extends ConsumerState<NotificationSettingsP
             ),
           ],
         ),
+      ],
+    );
+  }
+}
+
+class _HuaweiPushSettings extends ConsumerWidget {
+  const _HuaweiPushSettings({required this.masterEnabled});
+
+  final bool masterEnabled;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final registration = ref.watch(huaweiPushRegistrationProvider);
+    void change(bool value) => unawaited(ref.read(huaweiPushRegistrationProvider.notifier).setEnabled(value));
+    return SettingsSection(
+      footer: Text(l10n.harmonyPushConsent),
+      children: [
+        SettingsSwitchTile(
+          title: l10n.harmonyPushTitle,
+          subtitle: registration.hasError ? l10n.harmonyPushFailed : null,
+          value: registration.value ?? false,
+          onChanged: !registration.isLoading && (masterEnabled || registration.value == true) ? change : null,
+        ),
+        if (registration.hasError) SettingsTile(title: l10n.harmonyPushRemove, onTap: () => change(false)),
       ],
     );
   }

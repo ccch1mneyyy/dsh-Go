@@ -5,6 +5,7 @@ import SecretsPlugin from '../plugins/SecretsPlugin';
 import AttachmentFilesPlugin from '../plugins/AttachmentFilesPlugin';
 import IslandsPlugin from '../plugins/IslandsPlugin';
 import NotifyPlugin from '../plugins/NotifyPlugin';
+import HuaweiPushPlugin from '../plugins/HuaweiPushPlugin';
 import { FlutterAbility, FlutterEngine } from '@ohos/flutter_ohos';
 import ConnectivityPlugin from '../plugins/ConnectivityPlugin';
 import RemoteBackgroundPlugin from '../plugins/RemoteBackgroundPlugin';
@@ -47,12 +48,14 @@ export default class EntryAbility extends FlutterAbility {
   private remoteBackground?: RemoteBackgroundPlugin;
 
   onCreate(want: Want, launch: AbilityConstant.LaunchParam): void {
+    HuaweiPushPlugin.receive(want);
     HmsShareInbox.receive(this.context, want, launch);
     ShortcutsPlugin.receive(want, launch);
     super.onCreate(want, launch);
   }
 
   onNewWant(want: Want, launch: AbilityConstant.LaunchParam): void {
+    HuaweiPushPlugin.receive(want);
     HmsShareInbox.receive(this.context, want, launch);
     ShortcutsPlugin.receive(want, launch);
     super.onNewWant(want, launch);
@@ -136,6 +139,7 @@ export default class EntryAbility extends FlutterAbility {
     flutterEngine.getPlugins()?.add(new WebFilesPlugin())
     flutterEngine.getPlugins()?.add(new IslandsPlugin())
     flutterEngine.getPlugins()?.add(new NotifyPlugin())
+    flutterEngine.getPlugins()?.add(new HuaweiPushPlugin())
     flutterEngine.getPlugins()?.add(new NativeFilesPlugin())
     flutterEngine.getPlugins()?.add(new AuthorizedWorkspacesPlugin())
     flutterEngine.getPlugins()?.add(new NativeMediaPlugin(async (root: string, relative: string): Promise<number> => {

@@ -255,7 +255,11 @@ class LiveSystemStatus {
     xiaomiFocus: m['xiaomiFocus'] == true,
     ordinaryFallback: m['ordinaryFallback'] == true,
     ordinaryAllowed: m['ordinaryAllowed'] == true,
-    backend: m['backend'] == 'ordinary' ? 'ordinary' : 'none',
+    backend: switch (m['backend']) {
+      'liveView' => 'liveView',
+      'ordinary' => 'ordinary',
+      _ => 'none',
+    },
   );
 
   final bool native;

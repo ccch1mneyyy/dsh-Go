@@ -25,7 +25,13 @@ class _Unsupported extends FakeNotifyChannel {
   Future<LiveSystemStatus> liveStatus() async => const LiveSystemStatus();
 }
 
-/// What NotifyPlugin.ets reports: no live card, a plain notification instead.
+class _TaskLiveView extends FakeNotifyChannel {
+  @override
+  Future<LiveSystemStatus> liveStatus() async =>
+      const LiveSystemStatus(supported: true, allowed: true, settings: true, backend: 'liveView');
+}
+
+/// A phone where only the ordinary progress notification is available.
 class _Ordinary extends FakeNotifyChannel {
   @override
   Future<LiveSystemStatus> liveStatus() async =>
@@ -116,6 +122,15 @@ void main() {
     );
     expect(toggle.value, isTrue);
     expect(toggle.onChanged, isNotNull);
+  });
+
+  testWidgets('an authorized task Live View names the system surface and its tap destination', (tester) async {
+    await pump(tester, 'ohos', channel: _TaskLiveView());
+    expect(find.text(zh.harmonyTaskLiveSwitch), findsOneWidget);
+    expect(find.text(zh.harmonyTaskLiveSubtitle), findsOneWidget);
+    expect(find.text(zh.harmonyTaskLiveFooter), findsOneWidget);
+    expect(find.text(zh.harmonyLiveFooter), findsNothing);
+    expect(find.text(zh.harmonyPushTitle), findsNothing, reason: 'the local engine cannot push after it exits');
   });
 
   testWidgets('on HarmonyOS: a build without it says not available, with no Android to talk about', (tester) async {

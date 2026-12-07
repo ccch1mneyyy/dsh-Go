@@ -12,7 +12,7 @@ String? workPhrase(DsBotWork? work, {String? activity, DsBotTeam? team}) {
   if (work.switching) return appL10n.botsOrganizingNotes;
   final tool = work.tool;
   if (tool == null) return appL10n.botsThinking;
-  return _toolWorkPhrase(tool);
+  return toolWorkPhrase(tool);
 }
 
 /// The verb for a tool, as the chat says it: 「运行命令」.
@@ -121,7 +121,7 @@ String chatEventText(DsBotItem item, {String? roomName}) {
   };
 }
 
-String _toolWorkPhrase(String tool) => switch (tool) {
+String toolWorkPhrase(String tool) => switch (tool) {
   'bash' || 'pwsh' || 'shell' || 'run_code' => appL10n.botsToolWorkingRun,
   'read' || 'read_file' || 'fs_read' || 'view' || 'list' || 'glob' || 'grep' => appL10n.botsToolWorkingRead,
   'write' || 'edit' || 'str_replace_editor' || 'apply_patch' => appL10n.botsToolWorkingEdit,

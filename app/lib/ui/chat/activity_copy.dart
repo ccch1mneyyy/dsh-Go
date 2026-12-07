@@ -494,6 +494,8 @@ final _testCommand = RegExp(
   r'\b(flutter test|dart test|npm (run )?test|pnpm (run )?test|yarn test|'
   r'pytest|go test|cargo test|jest|vitest|gradlew? test|mvn test)\b',
 );
+bool isTestCommand(String command) => _testCommand.hasMatch(command);
+
 final _gitPush = RegExp(r'\bgit\s+push\b');
 final _gitCommit = RegExp(r'\bgit\s+commit\b');
 final _install = RegExp(

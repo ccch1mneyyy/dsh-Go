@@ -19779,7 +19779,7 @@ abstract class L10n {
   /// No description provided for @harmonyAlertsRequirement.
   ///
   /// In zh, this message translates to:
-  /// **'仅在应用运行时能发出提醒；切到后台很快会被系统挂起，期间无法提醒'**
+  /// **'本机提醒需要应用运行。远程主机可通过下方的离线推送发送提醒。'**
   String get harmonyAlertsRequirement;
 
   /// No description provided for @harmonyLiveUnavailable.
@@ -20028,6 +20028,60 @@ abstract class L10n {
   /// **'这个版本没有给出下载页，过些时候再看看。'**
   String get harmonyUpdateNoticeNoPage;
 
+  /// No description provided for @harmonyPushTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'此主机的离线推送'**
+  String get harmonyPushTitle;
+
+  /// No description provided for @harmonyPushConsent.
+  ///
+  /// In zh, this message translates to:
+  /// **'开启后会将本设备的华为推送标识交给当前主机。主机配置推送后，应用退出也能收到任务提醒和 DS Bot 新消息。'**
+  String get harmonyPushConsent;
+
+  /// No description provided for @harmonyPushFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'请检查主机连接、主机推送配置和系统通知权限后重试'**
+  String get harmonyPushFailed;
+
+  /// No description provided for @harmonyPushRemove.
+  ///
+  /// In zh, this message translates to:
+  /// **'撤销此主机的推送登记'**
+  String get harmonyPushRemove;
+
+  /// No description provided for @harmonyLiveTesting.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在运行测试'**
+  String get harmonyLiveTesting;
+
+  /// No description provided for @harmonyTaskLiveTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'任务实况窗'**
+  String get harmonyTaskLiveTitle;
+
+  /// No description provided for @harmonyTaskLiveSwitch.
+  ///
+  /// In zh, this message translates to:
+  /// **'显示任务实况窗'**
+  String get harmonyTaskLiveSwitch;
+
+  /// No description provided for @harmonyTaskLiveSubtitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'收起时看任务状态，展开查看会话、当前步骤和用时'**
+  String get harmonyTaskLiveSubtitle;
+
+  /// No description provided for @harmonyTaskLiveFooter.
+  ///
+  /// In zh, this message translates to:
+  /// **'点按实况窗可回到对应会话。'**
+  String get harmonyTaskLiveFooter;
+
   /// No description provided for @harmonyLiveTitle.
   ///
   /// In zh, this message translates to:
@@ -20091,7 +20145,7 @@ abstract class L10n {
   /// No description provided for @harmonyKwNotifyLive.
   ///
   /// In zh, this message translates to:
-  /// **'进度通知,通知栏进度,状态栏进度'**
+  /// **'实况窗,任务进度,进度通知,通知栏进度,状态栏进度'**
   String get harmonyKwNotifyLive;
 
   /// No description provided for @harmonyTerminalNoPty.
@@ -20223,7 +20277,7 @@ abstract class L10n {
   /// No description provided for @harmonyAlertsRequirementLong.
   ///
   /// In zh, this message translates to:
-  /// **'对话在后台继续跑时可正常提醒；一旦应用被系统挂起，期间将不再提醒'**
+  /// **'本机对话在后台运行时可以提醒。远程主机的离线推送可在应用退出后送达。'**
   String get harmonyAlertsRequirementLong;
 
   /// No description provided for @harmonySaveToFile.

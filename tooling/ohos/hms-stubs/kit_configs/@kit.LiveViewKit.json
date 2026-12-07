@@ -1,0 +1,8 @@
+{
+  "symbols": {
+    "liveViewManager": {
+      "source": "@hms.core.liveview.liveViewManager.d.ts",
+      "bindings": "default"
+    }
+  }
+}

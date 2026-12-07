@@ -1,0 +1,4 @@
+- insert:
+    - id: dsh-go-huawei-push
+      name: dsh-go-huawei-push
+      config: {}

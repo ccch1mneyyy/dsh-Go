@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Huawei push notifications",
+    "description": "Send private Host alerts to registered HarmonyOS phones. Requires a configured Huawei Push Kit service account on this Host."
+  }
+}

@@ -1,0 +1,78 @@
+import 'dart:async';
+
+import 'package:dsh_app/remote/secret_store.dart';
+import 'package:dsh_app/state/android_features.dart';
+import 'package:dsh_app/state/connection_state.dart';
+import 'package:dsh_app/state/hosts_state.dart';
+import 'package:dsh_app/state/huawei_push_registration.dart';
+import 'package:dsh_app/state/notify_state.dart';
+import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _Allowed extends NotifyChannel {
+  @override
+  Future<NotifySystemStatus> status() async => const NotifySystemStatus();
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test('bindings survive restart, distinguish accounts, and retire clicks immediately on disable', () async {
+    final storage = MemorySecretStore();
+    final bindings = HuaweiPushBindings(storage);
+    const host = HostRef.relay('shared-id');
+    final first = (await bindings.select('account-a', host, true))!;
+    final second = (await bindings.select('account-b', host, true))!;
+    expect(first, hasLength(43));
+    expect(first, isNot(second));
+    final restored = HuaweiPushBindings(storage);
+    expect(await restored.lookup(second), (host: host, identity: 'account-b'));
+    expect(await restored.select('account-a', host, false), first);
+    expect(await restored.lookup(first), isNull);
+    expect(await restored.desired('account-a'), false);
+    expect(await restored.lookup(second), isNotNull);
+  });
+
+  test('changing host while fetching token never registers the replacement or sets its switch', () async {
+    SharedPreferences.setMockInitialValues({});
+    final entered = Completer<void>(), token = Completer<String>();
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(huaweiPushChannel, (call) async {
+      expect(call.method, 'getToken');
+      entered.complete();
+      return token.future;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(huaweiPushChannel, null));
+    final client = DshClient(DshConnection(Uri.parse('http://127.0.0.1:1')));
+    final c = ProviderContainer(
+      overrides: [
+        operatingSystemProvider.overrideWithValue('ohos'),
+        secretStoreProvider.overrideWithValue(MemorySecretStore()),
+        notifyChannelProvider.overrideWithValue(_Allowed()),
+        activeConnectionProvider.overrideWith((ref) {
+          final host = ref.watch(activeHostProvider);
+          return AsyncData(HostConnection(client: client, isLocal: false, kind: host.kind, hostId: host.id));
+        }),
+      ],
+    );
+    addTearDown(c.dispose);
+    addTearDown(client.close);
+    await c.read(notifyPrefsProvider.notifier).setEnabled(true);
+    final hosts = c.read(hostsProvider.notifier);
+    await hosts.ready;
+    for (final id in ['first', 'second']) {
+      await hosts.saveSsh(SshHostConfig(id: id, name: id, host: id, user: 'test', hostKeyFingerprint: 'fixture'));
+    }
+    c.read(activeHostProvider.notifier).select(const HostRef.ssh('first'));
+    expect(await c.read(huaweiPushRegistrationProvider.future), false);
+    final pending = c.read(huaweiPushRegistrationProvider.notifier).setEnabled(true);
+    await entered.future;
+    c.read(activeHostProvider.notifier).select(const HostRef.ssh('second'));
+    final next = c.read(huaweiPushRegistrationProvider.future);
+    token.complete('fixture');
+    await pending;
+    expect(await next, false);
+    expect(c.read(huaweiPushRegistrationProvider).requireValue, false);
+  });
+}

@@ -11250,7 +11250,7 @@ class L10nEn extends L10n {
 
   @override
   String get harmonyAlertsRequirement =>
-      'Alerts only fire while the app is running; HarmonyOS quickly suspends it off-screen, pausing alerts';
+      'Local alerts need the app running. Remote hosts can send alerts using offline push.';
 
   @override
   String get harmonyLiveUnavailable => 'This version has no progress notification';
@@ -11389,6 +11389,36 @@ class L10nEn extends L10n {
   String get harmonyUpdateNoticeNoPage => 'This version has no download page yet. Check again later.';
 
   @override
+  String get harmonyPushTitle => 'Offline push from this host';
+
+  @override
+  String get harmonyPushConsent =>
+      'Enabling this shares this device’s Huawei push identifier with the current host. A host configured for push can send task alerts and new DS Bot messages even after the app exits.';
+
+  @override
+  String get harmonyPushFailed =>
+      'Check the host connection, its push configuration and system notification permission, then try again.';
+
+  @override
+  String get harmonyPushRemove => 'Remove this host’s push registration';
+
+  @override
+  String get harmonyLiveTesting => 'Running tests';
+
+  @override
+  String get harmonyTaskLiveTitle => 'Task Live View';
+
+  @override
+  String get harmonyTaskLiveSwitch => 'Show task Live View';
+
+  @override
+  String get harmonyTaskLiveSubtitle =>
+      'See task status at a glance. Expand for the chat, current step and elapsed time.';
+
+  @override
+  String get harmonyTaskLiveFooter => 'Tap the Live View to return to its chat.';
+
+  @override
   String get harmonyLiveTitle => 'Progress notification';
 
   @override
@@ -11420,7 +11450,8 @@ class L10nEn extends L10n {
   String get harmonyEnableBanner => 'Banners are off by default. To see them, turn on banner notifications';
 
   @override
-  String get harmonyKwNotifyLive => 'progress notification,notification progress,status bar progress';
+  String get harmonyKwNotifyLive =>
+      'Live View,task progress,progress notification,notification progress,status bar progress';
 
   @override
   String get harmonyTerminalNoPty => 'This engine has no interactive terminal. Connect to an SSH host for one';
@@ -11492,7 +11523,7 @@ class L10nEn extends L10n {
 
   @override
   String get harmonyAlertsRequirementLong =>
-      'Alerts work while a chat runs in the background, and stop once the system suspends the app';
+      'Local alerts work while a chat runs in the background. Remote hosts can send offline push after the app exits.';
 
   @override
   String get harmonySaveToFile => 'Save to file';

@@ -19,6 +19,7 @@ import 'bots_state.dart';
 import 'chat_state.dart';
 import 'connection_state.dart';
 import 'hosts_state.dart';
+import 'huawei_push_registration.dart';
 import 'phone_turn_end.dart';
 import 'phone_state.dart' show phoneChannelProvider;
 import 'sessions_state.dart';
@@ -587,7 +588,7 @@ class ChatAlertsController extends Notifier<ChatAlert?> {
           petOnScreen: ref.read(petOnScreenProvider),
         ) ==
         AlertDelivery.system) {
-      unawaited(_channel.show(postFor(alert)));
+      if (!huaweiPushOwnsBackground(ref, alert.host)) unawaited(_channel.show(postFor(alert)));
     }
   }
 
@@ -811,6 +812,7 @@ class ChatAlertsController extends Notifier<ChatAlert?> {
         _banner = alert;
         alert.kind.feel();
       case AlertDelivery.system:
+        if (huaweiPushOwnsBackground(ref, alert.host)) return;
         unawaited(_channel.show(postFor(alert)));
     }
   }

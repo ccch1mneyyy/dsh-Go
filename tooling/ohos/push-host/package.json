@@ -1,0 +1,28 @@
+{
+  "name": "dsh-go-huawei-push",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Deliver DSH Host alerts to registered HarmonyOS phones through Huawei Push Kit.",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "subscriptions.js",
+    "huawei.js",
+    "preview.js",
+    "cordis.patch.yml",
+    "locale",
+    "icon.svg",
+    "README.md"
+  ]
+}

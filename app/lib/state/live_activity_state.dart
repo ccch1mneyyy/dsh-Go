@@ -10,8 +10,13 @@ import '../notify/live_activity.dart';
 import '../notify/live_art.dart';
 import '../pets/pet_signals.dart';
 import '../pets/pet_state.dart';
+import '../pets/pet_mood.dart';
+import '../ui/bots/bot_format.dart' show toolWorkPhrase;
+import '../ui/chat/activity_copy.dart' show isTestCommand;
+import '../ui/chat/run_info.dart';
 import 'android_features.dart';
 import 'appearance_state.dart';
+import 'hosts_state.dart';
 import 'notify_state.dart';
 
 export '../notify/live_activity.dart';
@@ -41,12 +46,64 @@ final liveActivityProvider = Provider<LiveActivity?>((ref) {
 /// activity and the pet whose pictures it uses.
 final livePushProvider = Provider<LivePush>((ref) {
   final enabled = ref.watch(notifyPrefsProvider.select((p) => p.enabled && p.live));
+  if (ref.watch(operatingSystemProvider) == 'ohos') {
+    if (!enabled || !ref.watch(notifyPrefsProvider.select((p) => p.loaded))) return const LivePush(enabled: false);
+    final signals = ref.watch(petSignalsProvider);
+    final focus = signals.focus;
+    final step = focus != null && focus.running && focus.host == ref.watch(activeHostProvider)
+        ? ref.watch(runActivityProvider(focus.sessionId).select(harmonyTaskStep))
+        : null;
+    return LivePush(enabled: true, activity: harmonyTaskActivity(signals, step));
+  }
   return LivePush(
     enabled: enabled,
     packId: ref.watch(petStateProvider.select((s) => s.packId == noPetId ? null : s.packId)),
     activity: enabled ? ref.watch(liveActivityProvider) : null,
   );
 });
+
+/// Only localized task categories leave the app. A command, path, question,
+/// tool output or model narration can contain private conversation content.
+String? harmonyTaskStep(RunActivity? activity) {
+  if (activity == null) return null;
+  if (activity.kind != ActivityKind.tool) return activity.title;
+  final tool = activity.toolName ?? '';
+  if ((tool == 'bash' || tool == 'pwsh' || tool == 'shell') && isTestCommand(activity.detail)) {
+    return appL10n.harmonyLiveTesting;
+  }
+  return toolWorkPhrase(tool);
+}
+
+LiveActivity? harmonyTaskActivity(PetSignals signals, String? focusStep) {
+  final focus = signals.focus;
+  final request = signals.pending.where((p) => p.target == focus?.target).firstOrNull ?? signals.pending.firstOrNull;
+  final run = signals.runs.where((r) => focus?.isOf(r.host, r.root) == true).firstOrNull ?? signals.runs.firstOrNull;
+  final target = request?.target ?? (run == null ? null : PetTarget(run.host, run.root));
+  if (target == null) return null;
+  final focused = focus?.target == target;
+  final matching = signals.runs.where((r) => r.host == target.host && r.root == target.sessionId);
+  final title = (focused ? focus?.title : null) ?? matching.firstOrNull?.title;
+  final since = matching
+      .map((r) => r.since)
+      .nonNulls
+      .fold<DateTime?>(null, (a, b) => a == null || b.isBefore(a) ? b : a);
+  final l10n = appL10n;
+  final waiting = request != null;
+  final status = waiting
+      ? (request.question ? l10n.commonWaitingAnswer : l10n.commonWaitingApproval)
+      : l10n.commonRunning;
+  return LiveActivity(
+    kind: waiting ? LiveKind.waiting : LiveKind.running,
+    title: alertTitle(title),
+    text: !waiting && focused ? (focusStep ?? status) : status,
+    chip: status,
+    publicText: waiting ? l10n.livePublicWaiting : l10n.livePublicRunning,
+    mood: waiting ? PetStateName.notification : PetStateName.working,
+    target: target,
+    since: since,
+    eventId: focused ? focus?.waitingKey : null,
+  );
+}
 
 /// What iOS draws besides the [LivePush]: the theme's accent (light, dark) and
 /// whether 停止 can work, which is when the floating pet's own stop can

@@ -11,6 +11,7 @@ import preferences from '@ohos.data.preferences';
 import cryptoFramework from '@ohos.security.cryptoFramework';
 import util from '@ohos.util';
 import hilog from '@ohos.hilog';
+import { TaskLiveView } from './TaskLiveView';
 import {
   AbilityAware, AbilityPluginBinding, Any, EventChannel, EventSink, FlutterPlugin,
   FlutterPluginBinding, MethodCall, MethodChannel, MethodResult, NewWantListener
@@ -134,6 +135,7 @@ export default class NotifyPlugin implements FlutterPlugin, AbilityAware, NewWan
   private static queue: Promise<void> = Promise.resolve();
   private static tapQueue: Promise<void> = Promise.resolve();
   private static liveOwner?: NotifyPlugin;
+  private taskView: TaskLiveView = new TaskLiveView();
 
   getUniqueClassName(): string { return 'DshNotifyPlugin'; }
 
@@ -373,18 +375,21 @@ export default class NotifyPlugin implements FlutterPlugin, AbilityAware, NewWan
       actionType: wantAgent.OperationType.START_ABILITY, actionFlags: [wantAgent.WantAgentFlags.CONSTANT_FLAG] });
   }
 
-  private async clearLive(): Promise<void> {
+  private async clearFallback(): Promise<void> {
     // Query also finds a notification left by a prior process. Cancelling an
     // absent id is not assumed to succeed on the platform.
     const active = await notificationManager.getActiveNotifications();
     if (active.some((item: notificationManager.NotificationRequest): boolean => item.id === 0 && item.label === LIVE_LABEL)) {
       await notificationManager.cancel(0, LIVE_LABEL);
     }
+  }
+
+  private async clearLive(): Promise<void> {
+    await this.clearFallback();
+    await this.taskView.clear();
     NotifyPlugin.liveOwner = undefined;
   }
 
-  // This build has no Huawei LiveViewKit. Keep its ordinary fallback independent
-  // of HMS types and report that capability separately from a system live view.
   private async showLive(call: MethodCall, generation: number): Promise<void> {
     const activity: Any = call.argument('activity');
     if (call.argument('enabled') !== true || activity === null || activity === undefined) {
@@ -407,10 +412,24 @@ export default class NotifyPlugin implements FlutterPlugin, AbilityAware, NewWan
     const signer = this.signer;
     if (!signer) throw new NotifyError('ohos_detached', '通知通道已关闭。');
     if (this.bundleName === '' || this.abilityName === '') throw new NotifyError('no_ability', '请先打开应用窗口。');
-    const permission = await this.permissions();
-    if (!permission.enabled || !permission.slot) throw new NotifyError('permission', '系统未允许此类通知，请在通知设置中开启。');
+    const ordinary = this.taskView.supported() ? undefined : await this.permissions();
+    if (ordinary && (!ordinary.enabled || !ordinary.slot)) throw new NotifyError('permission', '系统未允许此类通知，请在通知设置中开启。');
+    this.ensureCurrent(generation);
     const route: NotifyRoute = { sessionId: session, host: host, kind: 'live', eventId: eventId };
     const agent = await this.openAgent(route, signer);
+    this.ensureCurrent(generation);
+    const title = data.get('title') as string;
+    const step = data.get('text') as string;
+    const chip = data.get('chip') as string;
+    if (!title || !step || !chip) throw new NotifyError('bad_args', '实况窗缺少任务状态。');
+    if (await this.taskView.show({ title: title, step: step, chip: chip, since: data.get('sinceMs') as number, open: agent })) {
+      NotifyPlugin.liveOwner = this;
+      await this.clearFallback();
+      this.ensureCurrent(generation);
+      return;
+    }
+    const permission = ordinary ?? await this.permissions();
+    if (!permission.enabled || !permission.slot) throw new NotifyError('permission', '系统未允许此类通知，请在通知设置中开启。');
     const request: notificationManager.NotificationRequest = {
       id: 0, label: LIVE_LABEL, notificationSlotType: SLOT,
       tapDismissed: true, isAlertOnce: true, wantAgent: agent,
@@ -514,6 +533,7 @@ export default class NotifyPlugin implements FlutterPlugin, AbilityAware, NewWan
       }
       case 'cancelAll': {
         this.approvals.clear();
+        await this.taskView.clear();
         const active = await notificationManager.getActiveNotifications();
         for (const item of active) if (item.id === 0 && item.label?.startsWith(LABEL)) {
           this.ensureCurrent(generation);
@@ -541,8 +561,9 @@ export default class NotifyPlugin implements FlutterPlugin, AbilityAware, NewWan
       }
       case 'liveStatus': {
         const permission = await this.permissions();
-        return new Map<string, Any>([['supported', false], ['allowed', false], ['settings', true], ['xiaomiFocus', false],
-          ['ordinaryFallback', true], ['ordinaryAllowed', permission.enabled && permission.slot], ['backend', 'ordinary']]);
+        const allowed = await this.taskView.allowed();
+        return new Map<string, Any>([['supported', this.taskView.supported()], ['allowed', allowed], ['settings', true], ['xiaomiFocus', false],
+          ['ordinaryFallback', true], ['ordinaryAllowed', permission.enabled && permission.slot], ['backend', allowed ? 'liveView' : 'ordinary']]);
       }
       case 'live': await this.showLive(call, generation); return null;
       case 'actionResult': return await this.serial(async (): Promise<Any> => { await this.completeAction(call, generation); return null; });

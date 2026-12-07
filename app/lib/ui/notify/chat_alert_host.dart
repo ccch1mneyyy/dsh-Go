@@ -10,6 +10,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../state/connection_state.dart';
+import '../../state/android_features.dart';
+import '../../state/huawei_push_registration.dart';
 import '../../state/hosts_state.dart';
 import '../../state/notify_state.dart';
 import '../bots/bot_alerts.dart';
@@ -39,6 +41,7 @@ class _ChatAlertHostState extends ConsumerState<ChatAlertHost> {
   late final AppLifecycleListener _lifecycle;
   StreamSubscription<NotifyTap>? _taps;
   OverlayEntry? _entry;
+  bool _pushListening = false;
 
   static bool _onScreen(AppLifecycleState? state) =>
       state == null || state == AppLifecycleState.resumed || state == AppLifecycleState.inactive;
@@ -46,7 +49,21 @@ class _ChatAlertHostState extends ConsumerState<ChatAlertHost> {
   @override
   void initState() {
     super.initState();
+    if (ref.read(operatingSystemProvider) == 'ohos') {
+      _pushListening = true;
+      huaweiPushChannel.setMethodCallHandler((call) async {
+        if (!mounted) return;
+        if (call.method == 'tokenChanged') ref.invalidate(huaweiPushRegistrationProvider);
+        if (call.method == 'tap') await _pushTap(call.arguments);
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (mounted) await _pushTap(await huaweiPushChannel.invokeMethod<Object?>('listen'));
+      });
+    }
     _lifecycle = AppLifecycleListener(
+      onResume: () {
+        if (ref.read(operatingSystemProvider) == 'ohos') ref.invalidate(huaweiPushRegistrationProvider);
+      },
       onStateChange: (state) => ref.read(appForegroundProvider.notifier).set(_onScreen(state)),
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -67,10 +84,20 @@ class _ChatAlertHostState extends ConsumerState<ChatAlertHost> {
   @override
   void dispose() {
     _lifecycle.dispose();
+    if (_pushListening) {
+      huaweiPushChannel.setMethodCallHandler(null);
+      unawaited(huaweiPushChannel.invokeMethod<void>('unlisten'));
+    }
     unawaited(_taps?.cancel());
     _entry?.remove();
     _entry?.dispose();
     super.dispose();
+  }
+
+  Future<void> _pushTap(Object? raw) async {
+    if (!mounted || raw == null) return;
+    final tap = await resolveHuaweiPushTap(ref, raw);
+    if (mounted && tap != null) await _onTap(tap);
   }
 
   /// Native side confirmed: route taps and give the banner its overlay slot.
@@ -97,6 +124,7 @@ class _ChatAlertHostState extends ConsumerState<ChatAlertHost> {
   Widget build(BuildContext context) {
     // Without the native module (widget tests, desktop) nothing starts: no
     // host subscriptions, no tap stream, no banner.
+    if (_pushListening) ref.watch(huaweiPushRegistrationProvider);
     final native = ref.watch(notifySystemStatusProvider.select((s) => s.value?.native ?? false));
     if (native) {
       // Keeps the controller (and its host subscriptions) alive with the shell.

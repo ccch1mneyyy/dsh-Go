@@ -10667,7 +10667,7 @@ class L10nZh extends L10n {
   String get harmonyPausedInBackground => '对话在后台可能暂停过';
 
   @override
-  String get harmonyAlertsRequirement => '仅在应用运行时能发出提醒；切到后台很快会被系统挂起，期间无法提醒';
+  String get harmonyAlertsRequirement => '本机提醒需要应用运行。远程主机可通过下方的离线推送发送提醒。';
 
   @override
   String get harmonyLiveUnavailable => '这个版本没有进度通知';
@@ -10794,6 +10794,33 @@ class L10nZh extends L10n {
   String get harmonyUpdateNoticeNoPage => '这个版本没有给出下载页，过些时候再看看。';
 
   @override
+  String get harmonyPushTitle => '此主机的离线推送';
+
+  @override
+  String get harmonyPushConsent => '开启后会将本设备的华为推送标识交给当前主机。主机配置推送后，应用退出也能收到任务提醒和 DS Bot 新消息。';
+
+  @override
+  String get harmonyPushFailed => '请检查主机连接、主机推送配置和系统通知权限后重试';
+
+  @override
+  String get harmonyPushRemove => '撤销此主机的推送登记';
+
+  @override
+  String get harmonyLiveTesting => '正在运行测试';
+
+  @override
+  String get harmonyTaskLiveTitle => '任务实况窗';
+
+  @override
+  String get harmonyTaskLiveSwitch => '显示任务实况窗';
+
+  @override
+  String get harmonyTaskLiveSubtitle => '收起时看任务状态，展开查看会话、当前步骤和用时';
+
+  @override
+  String get harmonyTaskLiveFooter => '点按实况窗可回到对应会话。';
+
+  @override
   String get harmonyLiveTitle => '进度通知';
 
   @override
@@ -10824,7 +10851,7 @@ class L10nZh extends L10n {
   String get harmonyEnableBanner => '横幅默认关闭，要弹出来请开启「横幅通知」';
 
   @override
-  String get harmonyKwNotifyLive => '进度通知,通知栏进度,状态栏进度';
+  String get harmonyKwNotifyLive => '实况窗,任务进度,进度通知,通知栏进度,状态栏进度';
 
   @override
   String get harmonyTerminalNoPty => '这个引擎没有交互终端，可连 SSH 主机';
@@ -10890,7 +10917,7 @@ class L10nZh extends L10n {
   String get harmonyEngineBackgroundHintLong => '离开屏幕后，正在跑的对话会尽量继续';
 
   @override
-  String get harmonyAlertsRequirementLong => '对话在后台继续跑时可正常提醒；一旦应用被系统挂起，期间将不再提醒';
+  String get harmonyAlertsRequirementLong => '本机对话在后台运行时可以提醒。远程主机的离线推送可在应用退出后送达。';
 
   @override
   String get harmonySaveToFile => '保存到文件';

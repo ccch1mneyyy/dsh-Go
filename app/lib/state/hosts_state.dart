@@ -11,6 +11,7 @@ import '../remote/https_launch_url.dart';
 import '../remote/link_status.dart';
 import '../remote/relay/dsh_remote_backend.dart';
 import 'android_features.dart';
+import 'huawei_push_registration.dart';
 import 'app_info.dart';
 import '../remote/relay/relay_backend.dart';
 import '../remote/relay/webrtc_peer.dart';
@@ -241,6 +242,7 @@ class HostsController extends Notifier<HostsState> {
   /// Returns whether the host list was saved; credential cleanup remains best effort.
   Future<bool> removeSsh(String id) async {
     if (!await _waitForSnapshot()) return false;
+    await forgetHuaweiPushHosts(ref, (h) => h == HostRef.ssh(id));
     final saved = await _persist([...state.ssh.where((h) => h.id != id)]);
     for (final key in [
       SshSecrets.passwordKey(id),
@@ -431,6 +433,7 @@ class RelayServerController extends Notifier<String?> {
   Future<void> _set(String? origin) async {
     _touched = true;
     if (origin == state) return;
+    await forgetHuaweiPushHosts(ref, (h) => h.kind == HostKind.relay);
     unawaited(ref.read(activeHostProvider.notifier).forget((h) => h.kind == HostKind.relay));
     state = origin;
     try {
@@ -732,6 +735,7 @@ class RelayAccountController extends AsyncNotifier<RelayAccountState> {
     _cancelPendingLogin();
     final epoch = _epoch;
     ref.read(readListCredentialEpochProvider.notifier).advance();
+    await forgetHuaweiPushHosts(ref, (h) => h.kind == HostKind.relay);
     await backend.logout();
     if (!_isCurrent(epoch, backend)) return;
     unawaited(ref.read(activeHostProvider.notifier).forget((h) => h.kind == HostKind.relay));

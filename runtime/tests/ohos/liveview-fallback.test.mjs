@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
+import { taskLiveViewModule } from './task-live-view-fixture.mjs';
 
 const prefix = process.env.OHOS_TYPESCRIPT_PREFIX;
 assert(prefix, 'Set OHOS_TYPESCRIPT_PREFIX to the locked process npm-ci directory');
@@ -91,6 +92,7 @@ function fixture(t, { directory, hooks = {}, launchWant = {} } = {}) {
   vm.runInNewContext(compiled.outputText, {
     module, exports: module.exports, Map,
     require(name) {
+      if (name === './TaskLiveView') return taskLiveViewModule(ts, hooks.liveManager);
       if (name === '@ohos.notificationManager') return { default: notification };
       if (name === '@ohos.app.ability.wantAgent') return { default: {
         OperationType: { START_ABILITY: 1, SEND_COMMON_EVENT: 4 }, WantAgentFlags: { CONSTANT_FLAG: 4 },
@@ -226,6 +228,45 @@ const running = (extra = {}) => ({
 const live = (f, activity = running()) => f.call('live', { enabled: true, activity });
 const hasLive = f => f.active.has('0:dsh-chat:live');
 const ok = result => assert.equal(result.error, undefined, JSON.stringify(result));
+
+test('PROGRESS creates one timed task, updates its tap route, then ends on idle', async t => {
+  const seen = []; let active;
+  const manager = {
+    CapsuleType: { CAPSULE_TYPE_TEXT: 1 }, LifeCycleMode: { AUTO_STOP_WHEN_APP_TERMINATE: 1 },
+    LayoutType: { LAYOUT_TYPE_DEFAULT: -1 },
+    async isLiveViewEnabled() { return true; },
+    async getActiveLiveView() { if (active) return active; throw Object.assign(new Error(), { code: 1003500009 }); },
+    async startLiveView(view) { seen.push('start'); active = clone(view); return { resultCode: 0 }; },
+    async updateLiveView(view) { seen.push('update'); active = clone(view); return { resultCode: 0 }; },
+    async stopLiveView(view) { seen.push('stop'); assert.equal(view.id, active.id); active = undefined; return { resultCode: 0 }; },
+  };
+  const f = fixture(t, { hooks: { liveManager: manager } }); f.attach();
+  ok(await live(f, running({ title: 'Unit tests', text: 'Running tests', chip: 'Running', sinceMs: Date.now() - 134000 })));
+  assert.equal(active.event, 'PROGRESS'); assert.equal(active.lifeCycleMode, 1);
+  assert.deepEqual(active.liveViewData.primary.layoutData, { layoutType: -1 });
+  assert.equal(active.liveViewData.capsule.icon, 'task_live_icon.png');
+  assert.match(active.liveViewData.capsule.backgroundColor, /^#[0-9a-f]{8}$/i);
+  const icon = new URL('../../../app/ohos/entry/src/main/resources/rawfile/task_live_icon.png', import.meta.url);
+  assert.deepEqual([...readFileSync(icon).subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+  assert.equal(active.liveViewData.primary.title, 'Unit tests'); assert.equal(active.liveViewData.primary.content[0].text, 'Running tests · ${placeholder.timer}');
+  assert(active.timer.time >= 134000); assert.equal(active.liveViewData.capsule.title, 'DSH'); assert.equal(active.liveViewData.capsule.content, 'Running');
+  const id = active.id;
+  ok(await live(f, running({ sessionId: 'second', eventId: 'e2', kind: 'waiting', chip: 'Approval' })));
+  assert.equal(active.id, id); assert.equal(active.liveViewData.capsule.content, 'Approval');
+  const tap = f.agents[active.liveViewData.primary.clickAction.agentId - 1].wants[0];
+  const taps = f.listen(); f.plugin.onNewWant(tap, {}); await f.drainTaps();
+  assert.deepEqual(taps.values, [{ host, sessionId: 'second', kind: 'live', eventId: 'e2' }]);
+  assert.equal((await f.call('liveStatus')).value.backend, 'liveView');
+  ok(await f.call('live', { enabled: true })); assert.equal(active, undefined);
+  assert.deepEqual(seen, ['start', 'update', 'stop']); assert.equal(f.published.length, 0);
+  const start = manager.startLiveView;
+  manager.startLiveView = async () => { throw Object.assign(new Error(), { code: 1003500005 }); };
+  ok(await live(f)); assert(hasLive(f)); assert.equal((await f.call('liveStatus')).value.backend, 'ordinary');
+  manager.startLiveView = start;
+  ok(await live(f));
+  assert.equal((await f.call('liveStatus')).value.backend, 'liveView');
+  assert.equal(hasLive(f), false, 'retire the ordinary notification after the scenario right is granted');
+});
 
 // Status describes OS permission and the selected backend, not an active card.
 test('441 liveStatus reports ordinary capability without claiming Kit or display', async t => {

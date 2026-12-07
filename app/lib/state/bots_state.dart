@@ -16,6 +16,7 @@ import '../ui/chat/secret_mask.dart';
 import 'app_info.dart';
 import 'connection_state.dart';
 import 'hosts_state.dart';
+import 'huawei_push_registration.dart';
 import 'notify_state.dart';
 import 'read_list_identity.dart';
 
@@ -775,7 +776,8 @@ class DsBotInboxController extends Notifier<DsBotInbox> {
     if (foreground) return;
     final prefs = ref.read(notifyPrefsProvider);
     if (!prefs.allows(_alertKind(notice.kind))) return;
-    unawaited(_channel.show(dsBotPost(ref.read(dsBotProvider).host, notice)));
+    final host = ref.read(dsBotProvider).host;
+    if (!huaweiPushOwnsBackground(ref, host)) unawaited(_channel.show(dsBotPost(host, notice)));
   }
 
   /// The person opened [id]: no unread, no notification.
