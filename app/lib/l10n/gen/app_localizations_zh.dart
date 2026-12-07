@@ -11621,17 +11621,6 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get whaleIslandCardUnlitTitle => '你的专属鲸屿 · 待点亮';
-
-  @override
-  String get whaleIslandCardUnlitBody => '在数字世界的角落，留着一间还没刻上你名字的小屋';
-
-  @override
-  String whaleIslandCardLitSubtitle(int serialNo) {
-    return '第 $serialNo 号鲸屿 · 暖灯与小鲸鱼正在等你';
-  }
-
-  @override
   String get whaleIslandCardLitPendingSubtitle => '暖灯已亮 · 同步领取你的全球鲸屿编号';
 
   @override
@@ -11709,7 +11698,7 @@ class L10nZh extends L10n {
   String get whaleIslandSettingsEntryTitle => '鲸屿 · 专属 3D 小屋';
 
   @override
-  String get whaleIslandSettingsEntryUnlit => '免费漫游 · 点 Star 领专属';
+  String get whaleIslandSettingsEntryUnlit => '点 Star 领取专属编号';
 
   @override
   String whaleIslandSettingsEntryLit(int serial) {

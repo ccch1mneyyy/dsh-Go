@@ -12274,17 +12274,6 @@ class L10nEn extends L10n {
   }
 
   @override
-  String get whaleIslandCardUnlitTitle => 'Your Whale Island · Unlit';
-
-  @override
-  String get whaleIslandCardUnlitBody => 'In a quiet corner of the digital sea, a little cabin waits for your name';
-
-  @override
-  String whaleIslandCardLitSubtitle(int serialNo) {
-    return 'Whale Island #$serialNo · Warm light & your little whale await';
-  }
-
-  @override
   String get whaleIslandCardLitPendingSubtitle => 'The warm lamp is lit · Sync your global island number';
 
   @override
@@ -12372,7 +12361,7 @@ class L10nEn extends L10n {
   String get whaleIslandSettingsEntryTitle => 'Whale Island · 3D Diorama';
 
   @override
-  String get whaleIslandSettingsEntryUnlit => '3D preview · Star to claim';
+  String get whaleIslandSettingsEntryUnlit => 'Star to claim your own number';
 
   @override
   String whaleIslandSettingsEntryLit(int serial) {

@@ -318,7 +318,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('NO. ?????'), findsOneWidget);
+    expect(find.byKey(const ValueKey('whale-island-dna-tags')), findsOneWidget);
     final unlitApply = commands.lastWhere((c) => c.$1 == 'applyConfig').$2! as Map<String, Object?>;
     expect(unlitApply['starLit'], isFalse);
 
@@ -340,7 +340,7 @@ void main() {
     final litApply = commands.lastWhere((c) => c.$1 == 'applyConfig').$2! as Map<String, Object?>;
     expect(litApply['starLit'], isTrue);
     expect(litApply['serialNo'], 42);
-    expect(find.text('NO. 00042'), findsOneWidget);
+    expect(find.byKey(const ValueKey('stargazer-certificate-plate')), findsOneWidget);
     expect(find.byKey(const ValueKey('whale-island-unlock-banner')), findsOneWidget);
     expect(find.text('欢迎回家，第 42 号鲸屿的主人'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -418,11 +418,11 @@ void main() {
 
     expect(container.read(easterEggProvider).stargazer!.serialNo, 88);
     expect(container.read(easterEggProvider).stargazer!.islandDna, _claimedDna);
-    expect(find.text('NO. 00088'), findsOneWidget);
+    expect(find.byKey(const ValueKey('stargazer-certificate-plate')), findsOneWidget);
     expect(find.byKey(const ValueKey('whale-island-sync-claim')), findsNothing);
   });
 
-  testWidgets('AboutPage miniature card renders cached 3D static snapshot with zero WebView', (tester) async {
+  testWidgets('AboutPage row carries the island number with no image and zero WebView', (tester) async {
     const key = WhaleIslandPreviewKey(dnaHash: 'claimed_hash_42', serialNo: 42, starLit: true);
     expect(await memoryCache.writeFromDataUrl(key, _validPngDataUrl), isTrue);
 
@@ -462,11 +462,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const ValueKey('whale-island-cached-preview')), findsOneWidget);
-    expect(find.byKey(const ValueKey('whale-island-fallback-art')), findsNothing);
-    expect(find.text('NO. 00042'), findsOneWidget);
-    expect(find.textContaining('第 42 号鲸屿 · 暖灯与小鲸鱼正在等你'), findsOneWidget);
-    expect(find.text('同行 7 天'), findsOneWidget);
+    expect(find.text('鲸屿 · 专属 3D 小屋'), findsOneWidget);
+    expect(find.text('第 42 号鲸屿 · 进入 360° 盒庭'), findsOneWidget);
+    expect(find.byType(Image), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -532,7 +530,7 @@ void main() {
     expect(find.byKey(const ValueKey('whale-island-stage-sheet')), findsOneWidget);
     expect(find.byKey(const ValueKey('whale-island-unlock-banner')), findsOneWidget);
     expect(find.text('欢迎回家，第 7 号鲸屿的主人'), findsOneWidget);
-    expect(find.text('NO. 00007'), findsOneWidget);
+    expect(find.byKey(const ValueKey('stargazer-certificate-plate')), findsOneWidget);
     expect(container.read(easterEggProvider).stargazer!.serialNo, 7);
     expect(tester.takeException(), isNull);
   });

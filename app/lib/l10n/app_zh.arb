@@ -6918,16 +6918,6 @@
       }
     }
   },
-  "whaleIslandCardUnlitTitle": "你的专属鲸屿 · 待点亮",
-  "whaleIslandCardUnlitBody": "在数字世界的角落，留着一间还没刻上你名字的小屋",
-  "whaleIslandCardLitSubtitle": "第 {serialNo} 号鲸屿 · 暖灯与小鲸鱼正在等你",
-  "@whaleIslandCardLitSubtitle": {
-    "placeholders": {
-      "serialNo": {
-        "type": "int"
-      }
-    }
-  },
   "whaleIslandCardLitPendingSubtitle": "暖灯已亮 · 同步领取你的全球鲸屿编号",
   "whaleIslandOneTapStarCta": "一键前往点 Star，领取我的专属鲸屿",
   "whaleIslandVerifyNowSignedIn": "已点过 Star？立即核验 @{login}",
@@ -6982,7 +6972,7 @@
     }
   },
   "whaleIslandSettingsEntryTitle": "鲸屿 · 专属 3D 小屋",
-  "whaleIslandSettingsEntryUnlit": "免费漫游 · 点 Star 领专属",
+  "whaleIslandSettingsEntryUnlit": "点 Star 领取专属编号",
   "whaleIslandSettingsEntryLit": "第 {serial} 号鲸屿 · 进入 360° 盒庭",
   "@whaleIslandSettingsEntryLit": {
     "placeholders": {

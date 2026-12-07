@@ -231,7 +231,7 @@ CREATE TABLE IF NOT EXISTS islands (
 
 - `app/lib/whale_island/whale_island_preview_cache.dart` 在应用缓存目录下按组合键 `(dnaHash, serialNo, starLit)` 持久化静态 WebP/PNG 预览图。
 - `AboutPage` 顶部的 `StargazerPlaqueCard` 展示规则：
-  1. 若命中当前状态的本地缓存图 → 直接用纯 Flutter `Image.file` 把真实 3D 静态 WebP 渲染成入口行的缩略图，配标题、副标题（已领号时为 `第 42 号鲸屿 · …`）与箭头，与设置里其他行同一套原生样式；
+  1. 若命中当前状态的本地缓存图 → 入口行本身不放图：和设置里其他行一样是「圆形色块图标 + 标题 + 一行状态 + 箭头」（已领号时状态行是 `第 42 号鲸屿 · 进入 360° 盒庭`）；缓存的 3D 静态 WebP 只用在点 Star 弹窗的预览卡上；
   2. 若用户尚未打开过 3D 视检（缓存未命中）→ 渲染轻量纯 Flutter 微缩收藏卡片与温柔微文案，配「进入 360° 鲸屿」入口；
   3. 整个关于页静止期间**绝不创建 WebView，零 GPU/WebGL 常驻占用**。
 

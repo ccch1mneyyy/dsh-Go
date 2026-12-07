@@ -21570,24 +21570,6 @@ abstract class L10n {
   /// **'第 {serialNo} 号鲸屿'**
   String whaleIslandNumberedTitle(int serialNo);
 
-  /// No description provided for @whaleIslandCardUnlitTitle.
-  ///
-  /// In zh, this message translates to:
-  /// **'你的专属鲸屿 · 待点亮'**
-  String get whaleIslandCardUnlitTitle;
-
-  /// No description provided for @whaleIslandCardUnlitBody.
-  ///
-  /// In zh, this message translates to:
-  /// **'在数字世界的角落，留着一间还没刻上你名字的小屋'**
-  String get whaleIslandCardUnlitBody;
-
-  /// No description provided for @whaleIslandCardLitSubtitle.
-  ///
-  /// In zh, this message translates to:
-  /// **'第 {serialNo} 号鲸屿 · 暖灯与小鲸鱼正在等你'**
-  String whaleIslandCardLitSubtitle(int serialNo);
-
   /// No description provided for @whaleIslandCardLitPendingSubtitle.
   ///
   /// In zh, this message translates to:
@@ -21729,7 +21711,7 @@ abstract class L10n {
   /// No description provided for @whaleIslandSettingsEntryUnlit.
   ///
   /// In zh, this message translates to:
-  /// **'免费漫游 · 点 Star 领专属'**
+  /// **'点 Star 领取专属编号'**
   String get whaleIslandSettingsEntryUnlit;
 
   /// No description provided for @whaleIslandSettingsEntryLit.

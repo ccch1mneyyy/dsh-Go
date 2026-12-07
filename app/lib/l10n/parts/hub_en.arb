@@ -295,16 +295,6 @@
       }
     }
   },
-  "whaleIslandCardUnlitTitle": "Your Whale Island · Unlit",
-  "whaleIslandCardUnlitBody": "In a quiet corner of the digital sea, a little cabin waits for your name",
-  "whaleIslandCardLitSubtitle": "Whale Island #{serialNo} · Warm light & your little whale await",
-  "@whaleIslandCardLitSubtitle": {
-    "placeholders": {
-      "serialNo": {
-        "type": "int"
-      }
-    }
-  },
   "whaleIslandCardLitPendingSubtitle": "The warm lamp is lit · Sync your global island number",
   "whaleIslandOneTapStarCta": "Star on GitHub & claim your island",
   "whaleIslandVerifyNowSignedIn": "Already starred? Verify @{login}",
@@ -359,7 +349,7 @@
     }
   },
   "whaleIslandSettingsEntryTitle": "Whale Island · 3D Diorama",
-  "whaleIslandSettingsEntryUnlit": "3D preview · Star to claim",
+  "whaleIslandSettingsEntryUnlit": "Star to claim your own number",
   "whaleIslandSettingsEntryLit": "Island #{serial} · Enter 360° diorama",
   "@whaleIslandSettingsEntryLit": {
     "placeholders": {
