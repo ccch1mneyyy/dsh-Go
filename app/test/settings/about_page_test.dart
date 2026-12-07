@@ -332,7 +332,6 @@ void main() {
 
     // Unlit Whale Island miniature card sits at the top of AboutPage; tap to open 360° stage.
     expect(find.text('你的专属鲸屿 · 待点亮'), findsOneWidget);
-    expect(find.text('NO. ?????'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('stargazer-plaque-card')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('whale-island-stage-sheet')), findsOneWidget);
@@ -349,14 +348,12 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('stargazer-verify-primary')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('stargazer-certificate-plate')), findsOneWidget);
-    expect(find.text('NO. 00042'), findsOneWidget);
+    expect(find.text('第 42 号鲸屿'), findsOneWidget);
     expect(store.writes.last.finished, isTrue);
 
     // Close stage -> AboutPage shows claimed Whale Island card & quiet engraving!
     await tester.tap(find.byKey(const ValueKey('whale-island-stage-close')));
     await tester.pumpAndSettle();
-    expect(find.text('进入 360° 鲸屿'), findsOneWidget);
-    expect(find.text('NO. 00042'), findsOneWidget);
     expect(find.text('第 42 号鲸屿'), findsNothing);
     expect(find.text('第 42 号鲸屿 · 暖灯与小鲸鱼正在等你'), findsOneWidget);
     expect(find.byKey(const ValueKey('stargazer-plaque-engraving')), findsOneWidget);

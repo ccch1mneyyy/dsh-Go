@@ -12288,12 +12288,6 @@ class L10nEn extends L10n {
   String get whaleIslandCardLitPendingSubtitle => 'The warm lamp is lit · Sync your global island number';
 
   @override
-  String get whaleIslandEnter3d => 'Enter 360° Island';
-
-  @override
-  String get whaleIslandPreview3d => 'Explore 360° preview';
-
-  @override
   String get whaleIslandOneTapStarCta => 'Star on GitHub & claim your island';
 
   @override
@@ -12311,9 +12305,6 @@ class L10nEn extends L10n {
   @override
   String get whaleIslandReturnGuideSignIn =>
       'Once you\'ve starred, connect GitHub in one step to claim your unique number';
-
-  @override
-  String get whaleIslandUnlitPlaqueHint => 'Star to claim your number';
 
   @override
   String whaleIslandDaysTogether(int days) {
@@ -12343,18 +12334,6 @@ class L10nEn extends L10n {
 
   @override
   String get whaleIslandCamPlaque => 'Plaque';
-
-  @override
-  String get whaleIslandRoam => 'Roam styles';
-
-  @override
-  String get whaleIslandRoamNext => 'Another';
-
-  @override
-  String get whaleIslandBackToMine => 'Back to my island';
-
-  @override
-  String get whaleIslandRoamingBadge => 'Roaming preview · Your island stays unchanged';
 
   @override
   String get whaleIslandSyncNumber => 'Sync island number';

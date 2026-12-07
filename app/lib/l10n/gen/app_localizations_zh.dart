@@ -11635,12 +11635,6 @@ class L10nZh extends L10n {
   String get whaleIslandCardLitPendingSubtitle => '暖灯已亮 · 同步领取你的全球鲸屿编号';
 
   @override
-  String get whaleIslandEnter3d => '进入 360° 鲸屿';
-
-  @override
-  String get whaleIslandPreview3d => '先逛逛 360° 预览';
-
-  @override
   String get whaleIslandOneTapStarCta => '一键前往点 Star，领取我的专属鲸屿';
 
   @override
@@ -11656,9 +11650,6 @@ class L10nZh extends L10n {
 
   @override
   String get whaleIslandReturnGuideSignIn => '点完 Star 回来后，一步连接 GitHub 即可领取全球唯一编号';
-
-  @override
-  String get whaleIslandUnlitPlaqueHint => '点亮 Star 领取专属编号';
 
   @override
   String whaleIslandDaysTogether(int days) {
@@ -11682,18 +11673,6 @@ class L10nZh extends L10n {
 
   @override
   String get whaleIslandCamPlaque => '浮雕铭牌';
-
-  @override
-  String get whaleIslandRoam => '漫游其他风格';
-
-  @override
-  String get whaleIslandRoamNext => '换一套';
-
-  @override
-  String get whaleIslandBackToMine => '回到我的专属鲸屿';
-
-  @override
-  String get whaleIslandRoamingBadge => '漫游预览 · 不改动你的专属编号';
 
   @override
   String get whaleIslandSyncNumber => '同步鲸屿编号';

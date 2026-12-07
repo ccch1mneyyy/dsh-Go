@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:dsh_app/l10n/l10n.dart';
@@ -103,7 +102,7 @@ void main() {
   tearDown(() => AppLocale.use(AppLocale.zhCN));
 
   testWidgets(
-    '360° stage applies DNA config, switches moods, roams without mutating permanent DNA, and disposes cleanly',
+    '360° stage applies DNA config, switches moods and cameras, and disposes cleanly',
     (tester) async {
       final commands = <(String, Object?)>[];
       final eventsReceived = <(String, int)>[];
@@ -156,7 +155,6 @@ void main() {
             localizationsDelegates: L10n.localizationsDelegates,
             home: WhaleIslandStageSheet(
               controller: controller,
-              random: Random(42),
               onBridgeEvent: (name, combo) => eventsReceived.add((name, combo)),
               stageBuilder: (_, _, events) => _ReadyStage(events: events, onEvents: (e) => stageEvents = e),
             ),
@@ -174,8 +172,8 @@ void main() {
       expect(initialApply['dna'], _claimedDna.toJson());
       expect(initialApply['mood'], 'sunset');
       expect(initialApply['quality'], 'auto');
-      expect(find.text('NO. 00042'), findsOneWidget);
       expect(find.textContaining('第 42 号鲸屿'), findsOneWidget);
+      expect(find.byKey(const ValueKey('stargazer-certificate-plate')), findsOneWidget);
 
       // Let capture timer fire -> static PNG/WebP cached in memory cache.
       await tester.pump(const Duration(milliseconds: 700));
@@ -202,22 +200,6 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('whale-island-cam-overview')));
       await tester.pump();
       expect(commands.last, ('setCamera', 'overview'));
-
-      // Roam random style -> temporary preview only, permanent DNA stays untouched!
-      await tester.tap(find.byKey(const ValueKey('whale-island-roam-button')));
-      await tester.pump();
-      final roamedApply = commands.lastWhere((c) => c.$1 == 'applyConfig').$2! as Map<String, Object?>;
-      expect(roamedApply['serialNo'], isNull);
-      expect(roamedApply['dna'], isNot(_claimedDna.toJson()));
-      expect(find.byKey(const ValueKey('whale-island-back-mine-button')), findsOneWidget);
-      expect(container.read(easterEggProvider).stargazer!.islandDna, _claimedDna);
-
-      // Return to my island -> restores claimed serialNo & DNA.
-      await tester.tap(find.byKey(const ValueKey('whale-island-back-mine-button')));
-      await tester.pump();
-      final restoredApply = commands.lastWhere((c) => c.$1 == 'applyConfig').$2! as Map<String, Object?>;
-      expect(restoredApply['serialNo'], 42);
-      expect(restoredApply['dna'], _claimedDna.toJson());
 
       // Bridge events dispatch cleanly for whale pet (single & combo=3), letter, furniture taps, star unlock.
       stageEvents.onEvent('whale_pet', 1);
@@ -713,7 +695,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('slim 2-row GlassSurface stage fits 360dp at 1.3x scale in en without overflow', (tester) async {
+  testWidgets('stage chrome fits 360dp at 1.3x scale in en without overflow', (tester) async {
     AppLocale.use(AppLocale.en);
     final container = ProviderContainer(
       overrides: [
@@ -762,8 +744,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    // A numbered island shows its engraving line; the DNA tag line is only for
+    // islands that have no number yet.
     expect(find.byKey(const ValueKey('stargazer-certificate-plate')), findsOneWidget);
-    expect(find.byKey(const ValueKey('whale-island-dna-tags')), findsOneWidget);
+    expect(find.byKey(const ValueKey('whale-island-dna-tags')), findsNothing);
     expect(find.byKey(const ValueKey('whale-island-poster-button')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
