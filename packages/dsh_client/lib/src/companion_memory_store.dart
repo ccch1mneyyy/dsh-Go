@@ -1,6 +1,7 @@
 /// The phone owns one memory database. Network work stays outside transactions.
 library;
 
+import 'dart:async' show StreamController, StreamSubscription, Timer;
 import 'dart:convert';
 import 'dart:developer' show log;
 import 'dart:io' show Directory, File, FileSystemEntity, FileSystemEntityType, FileSystemException, Link, PathNotFoundException, Platform;
@@ -574,6 +575,7 @@ class CompanionMemoryStore {
       if (!screenMemoryEnabled) _retireDisabledScreenMemory();
       _retryDeferredScreenUsage(recoverOriginals: true);
       retryDeferredHostChatUsage();
+      _listenForParkedHostUsage();
       _recoveringOnOpen = false;
     } catch (_) {
       _db.close();
@@ -706,6 +708,10 @@ class CompanionMemoryStore {
   static const _sharedBudgetRows = "category!='chat' AND state!='released'";
 
   final Database _db;
+  bool _hostUsageAwaitingImport = false;
+  StreamSubscription<(String, String)>? _parkedHostUsageWrites;
+  /// Called when another, already closed store finishes persisting a Host observation.
+  void Function()? onParkedHostChatUsage;
   late final String _mainFile =
       _db.select('PRAGMA database_list').firstWhere((row) => row['name'] == 'main')['file'] as String;
   final String? Function(String archive, String? character, String session, String id)? _legacyScreenHost;
@@ -748,6 +754,9 @@ class CompanionMemoryStore {
 
   void close() {
     _pendingEarlierPhoneScreens = null;
+    _parkedHostUsageWrites?.cancel();
+    onParkedHostChatUsage = null;
+    _parkUnwrittenHostUsage();
     invalidateRawErase();
     _controlRevisionQuery?.close();
     _db.close();

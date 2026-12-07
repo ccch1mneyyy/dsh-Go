@@ -298,7 +298,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
         journal.config.setIntConfig(_noCheckpointOnClose, 1);
         journal.close();
         journal = null;
-        _isolateUnreadableUsageJournal(path, SqlError.SQLITE_CORRUPT);
+        CompanionHostUsageJournal._isolateUnreadableUsageJournal(path, SqlError.SQLITE_CORRUPT, archiveId, _settledDamagedCopies);
       }
       return true;
     } on SqliteException catch (error) {
@@ -308,7 +308,9 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
         journal = null;
         guard?.close();
         guard = null;
-        _isolateUnreadableUsageJournal(path, error.resultCode, originals: true, imported: consumed, expired: expired);
+        CompanionHostUsageJournal._isolateUnreadableUsageJournal(
+          path, error.resultCode, archiveId, _settledDamagedCopies, originals: true, imported: consumed, expired: expired,
+        );
       }
       onFailure?.call(error);
       // The live owner still has its receipt. An existing durable entry
