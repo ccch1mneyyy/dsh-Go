@@ -2407,165 +2407,6 @@ void main() {
       }, skip: Platform.isWindows ? 'Uses POSIX filesystem permissions' : false);
     }
 
-    void damageTable(File file, String table) {
-      final db = sqlite3.open(file.path);
-      final page = db.select("SELECT rootpage FROM sqlite_schema WHERE name=?", [table]).single['rootpage'] as int;
-      final size = db.select('PRAGMA page_size').single.values.single as int;
-      db.close();
-      final handle = file.openSync(mode: FileMode.writeOnlyAppend);
-      try {
-        handle.setPositionSync((page - 1) * size);
-        handle.writeByteSync(0xa5);
-      } finally {
-        handle.closeSync();
-      }
-    }
-
-    test('a damaged legacy Host table leaves both readable observation queues reachable', () {
-      final first = delivery(), second = delivery(request: 'rpc-2');
-      void defer(MemoryRow row, String id) {
-        expect(store.deferHostChatUsage(archiveId: store.archiveId, deliveryId: row['id']! as String,
-          snapshot: hostSnapshot(row, [hostReceipt(id: id, requestIds: [row['request_id']! as String])]),
-          delivery: row), isTrue);
-      }
-      final regular = File('${store.databasePath}.host-usage.sqlite');
-      final mixed = File('${store.databasePath}.screen-usage.sqlite');
-      defer(first, 'older');
-      regular.renameSync(mixed.path);
-      defer(second, 'newer');
-      final db = sqlite3.open(mixed.path);
-      db.execute('CREATE TABLE host_chat_snapshots(archive_id TEXT)');
-      db.close();
-      damageTable(mixed, 'host_chat_snapshots');
-      store.retryDeferredHostChatUsage();
-      expect(store.hostChatDeliveries().map((r) => r['state']), ['settled', 'settled']);
-      expect(store.requests(), hasLength(2));
-      expect(store.retryDeferredHostChatUsage(), isFalse);
-    });
-
-    test('an unreadable Host snapshot payload does not hold later usage behind it', () {
-      final first = delivery(), second = delivery(request: 'rpc-2');
-      final large = hostSnapshot(first, [
-        for (var i = 0; i < 60; i++) hostReceipt(id: 'older-$i', call: 'call-$i'),
-      ]);
-      expect(store.deferHostChatUsage(archiveId: store.archiveId, deliveryId: first['id']! as String,
-        snapshot: large, delivery: first), isTrue);
-      final journal = File('${store.databasePath}.host-usage.sqlite');
-      final db = sqlite3.open(journal.path);
-      final size = db.select('PRAGMA page_size').single.values.single as int;
-      final pages = db.select('PRAGMA page_count').single.values.single as int;
-      db.close();
-      // The last pages hold the overflow of the large snapshot payload.
-      final file = journal.openSync(mode: FileMode.writeOnlyAppend);
-      try {
-        file.setPositionSync((pages - 2) * size);
-        file.writeFromSync(List.filled(4, 0xff));
-      } finally {
-        file.closeSync();
-      }
-      store.retryDeferredHostChatUsage();
-      expect(store.deferHostChatUsage(archiveId: store.archiveId, deliveryId: second['id']! as String,
-        snapshot: hostSnapshot(second, [hostReceipt(id: 'newer', requestIds: ['rpc-2'])]), delivery: second), isTrue);
-      store.retryDeferredHostChatUsage();
-      expect(store.requests().map((row) => row['receipt_id']), ['newer']);
-      expect(directory.listSync().where((f) => f.path.contains('.unreadable-')), isNotEmpty);
-    });
-
-    test('cold transcript recovery keeps a readable Host observation in the mixed journal', () {
-      final first = delivery();
-      expect(store.deferHostChatUsage(archiveId: store.archiveId, deliveryId: first['id']! as String,
-        snapshot: hostSnapshot(first, [hostReceipt()]), delivery: first), isTrue);
-      final path = store.databasePath;
-      final mixed = File('$path.screen-usage.sqlite');
-      File('$path.host-usage.sqlite').renameSync(mixed.path);
-      expect(store.deferShownScreenOriginal((
-        history: (id: store.archiveId, cutoff: store.archive['history_after_seq']! as int),
-        id: 'screen::damaged', sessionId: store.lightSessionId, characterId: null, hostKey: null,
-        words: '河边亮起了灯。', saidAtUtc: now, offsetMinutes: 0, saw: null, appLabel: null,
-      )), isTrue);
-      damageTable(mixed, 'shown_screen_lines');
-      final cold = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => now);
-      try {
-        cold.retryDeferredHostChatUsage();
-        expect(cold.hostChatDeliveries().single['state'], 'settled');
-        expect(cold.requests(), hasLength(1));
-        expect(cold.retryDeferredHostChatUsage(), isFalse);
-      } finally {
-        cold.close();
-      }
-    });
-
-    for (final table in ['receipts', 'confirmed_receipts', 'unsent_receipts']) {
-      test('Host recovery keeps the last readable $table row in a mixed journal', () {
-        final id = store.reserveRequest(category: 'chat', provider: 'p', model: 'm', inputTokens: 1, outputTokens: 1)!;
-        final unsent = table == 'unsent_receipts';
-        if (!unsent) {
-          store.markRequestUncertain(id);
-        }
-        final raw = {'terminal': unsent ? 'not_sent' : 'complete', 'output_tokens': unsent ? 0 : 7};
-        expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: id, provider: 'p', model: 'm',
-          usage: raw, observedSentAtMs: table == 'confirmed_receipts' ? now : null, notSent: unsent), isTrue);
-        final mixed = File('${store.databasePath}.screen-usage.sqlite');
-        final db = sqlite3.open(mixed.path);
-        if (table != 'receipts') {
-          db.execute('DELETE FROM receipts');
-        }
-        db.execute('CREATE TABLE host_chat_snapshots(archive_id TEXT)');
-        db.close();
-        damageTable(mixed, 'host_chat_snapshots');
-        store.retryDeferredHostChatUsage();
-        store.retryDeferredScreenUsage();
-        final row = store.requests().single;
-        expect(row['raw_usage'], raw);
-        if (table == 'confirmed_receipts') {
-          expect(row['sent_at_ms'], now);
-        }
-        if (unsent) {
-          expect(row['state'], 'released');
-        }
-      });
-    }
-
-    for (final route in ['wording', 'maintenance', 'unsent maintenance']) {
-      test('Host recovery leaves the pending $route receipt for its ordinary cold replay', () {
-        final unsent = route == 'unsent maintenance';
-        final raw = {'terminal': unsent ? 'preflight_error' : 'complete', 'output_tokens': unsent ? 0 : 8};
-        late String id;
-        if (route == 'wording') {
-          const batchId = 'followup:fixture:1';
-          id = store.reserveRequest(category: 'followup', batchId: batchId, provider: 'p', model: 'm',
-            inputTokens: 1, outputTokens: 1)!;
-          store.markRequestSent(id);
-          store.deferWordingUsage(archiveId: store.archiveId, requestId: id, batchId: batchId,
-            provider: 'p', model: 'm', usage: raw);
-        } else {
-          submit('river', '今天沿河走了一圈。');
-          final claim = store.nextAgentMaintenance(kind: 'extract', offsetMinutes: 0, forceTail: true,
-            estimateTokens: estimate)!;
-          final turn = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String)['id']! as String;
-          id = store.reserveAgentMaintenanceRequest(turnId: turn, provider: 'p', model: 'm',
-            inputTokens: 1, outputTokens: 1)!;
-          if (unsent) {
-            store.markRequestUncertain(id);
-          } else {
-            store.markRequestSent(id);
-          }
-          store.deferAgentMaintenanceUsage(archiveId: store.archiveId, requestId: id, turnId: turn,
-            provider: 'p', model: 'm', usage: raw, notSent: unsent);
-        }
-        final mixed = File('${store.databasePath}.screen-usage.sqlite');
-        final db = sqlite3.open(mixed.path);
-        db.execute('CREATE TABLE host_chat_snapshots(archive_id TEXT)');
-        db.close();
-        damageTable(mixed, 'host_chat_snapshots');
-        store.retryDeferredHostChatUsage();
-        reopen();
-        final row = store.requests().singleWhere((row) => row['id'] == id);
-        expect(row['raw_usage'], raw);
-        expect(row['state'], unsent ? 'released' : 'finished');
-      });
-    }
-
     test('an open main archive waits for Host observations hidden by directory permissions', () async {
       database.select('PRAGMA journal_mode=WAL');
       final first = delivery(), second = delivery(request: 'rpc-2');
@@ -2583,13 +2424,14 @@ void main() {
           return;
         }
         expect(() => legacy.openSync(), throwsA(isA<PathAccessException>()));
-        expect(store.retainObservedHostChatUsage(second, snapshot(second, 'newer'), now), isNull);
+        expect(() => store.retainObservedHostChatUsage(second, snapshot(second, 'newer'), now),
+            throwsA(isA<SqliteException>()));
         expect(store.requests(), isEmpty);
       } finally {
         expect((await Process.run('chmod', [mode.toRadixString(8), directory.path])).exitCode, 0);
       }
-      expect(store.retryDeferredHostChatUsage(), isTrue);
-      expect(store.requests().map((row) => row['receipt_id']), unorderedEquals(['older', 'newer']));
+      expect(store.retainObservedHostChatUsage(second, snapshot(second, 'newer'), now), isTrue);
+      expect(store.requests(), hasLength(2));
     }, skip: Platform.isWindows ? 'Uses POSIX filesystem permissions' : false);
 
     test('a full fallback journal retains the observed Host snapshot for retry', () {
@@ -2632,7 +2474,7 @@ void main() {
     });
 
     for (final link in [false, true]) {
-      test('an unopenable journal retains both Host observations after main unlocks (link: $link)', () {
+      test('a directory at the journal path does not block a later observation (link: $link)', () {
         final a = delivery();
         final b = delivery(request: 'rpc-2');
         final path = store.databasePath;
@@ -2646,210 +2488,18 @@ void main() {
         try {
           database.execute('PRAGMA busy_timeout=0');
           main.execute('BEGIN IMMEDIATE');
-          final seenFirst = hostSnapshot(a, [hostReceipt(id: 'first')]);
-          expect(store.deferHostChatUsage(archiveId: store.archiveId, deliveryId: a['id'] as String,
-              snapshot: seenFirst, observedAtMs: now, delivery: a), isFalse);
-          expect(store.retainObservedHostChatUsage(a, seenFirst, now), isNull);
-          expect(store.requests(), isEmpty);
+          expect(
+            () => store.retainObservedHostChatUsage(a, hostSnapshot(a, [hostReceipt()]), now),
+            throwsA(isA<SqliteException>()),
+          );
           main.execute('COMMIT');
           final seen = hostSnapshot(b, [hostReceipt(id: 'second', requestIds: ['rpc-2'])]);
-          expect(store.retainObservedHostChatUsage(b, seen, now + 1), isTrue);
-          reopen();
-          expect({for (final row in store.requests()) row['receipt_id']: row['observed_at_ms']},
-              {'first': now, 'second': now + 1});
-          expect(store.pendingHostChatDeliveries('host-a'), isEmpty);
+          expect(store.retainObservedHostChatUsage(b, seen, now), isTrue);
+          expect(store.requests().single['receipt_id'], 'second');
         } finally {
           main.close();
         }
       }, skip: link && Platform.isWindows ? 'Uses POSIX directory symlinks' : false);
-    }
-
-    for (final lockJournal in [false, true]) {
-      test('a full main archive retains Host usage with the journal locked: $lockJournal', () {
-        final first = delivery(), journal = sqlite3.open('${store.databasePath}.host-usage.sqlite');
-        final snapshot = hostSnapshot(first, [hostReceipt(id: 'before-full')]);
-        journal.select('PRAGMA journal_mode=WAL');
-        database.execute('PRAGMA busy_timeout=0');
-        database.execute('CREATE TABLE full_pages(payload BLOB NOT NULL)');
-        database.execute('''CREATE TEMP TRIGGER exhaust_primary BEFORE INSERT ON memory_host_chat_receipts
-          BEGIN INSERT INTO full_pages VALUES(zeroblob(1048576)); END''');
-        final pages = database.select('PRAGMA page_count').single.values.single;
-        database.execute('PRAGMA max_page_count=$pages');
-        if (lockJournal) journal.execute('BEGIN IMMEDIATE');
-        try {
-          expect(
-            () => store.importHostChatUsage(deliveryId: first['id']! as String, snapshot: snapshot, observedAtMs: now),
-            throwsA(isA<SqliteException>().having((e) => e.resultCode, 'primary SQLite code', SqlError.SQLITE_FULL)),
-          );
-          expect(store.retainObservedHostChatUsage(first, snapshot, now), lockJournal ? isNull : isFalse);
-          expect(store.requests(), isEmpty);
-          if (lockJournal) journal.execute('COMMIT');
-          database.execute('DROP TRIGGER exhaust_primary');
-          database.execute('PRAGMA max_page_count=2147483646');
-          expect(store.retryDeferredHostChatUsage(), isTrue);
-          expect(store.requests().single['receipt_id'], 'before-full');
-          expect(store.requests().single['observed_at_ms'], now);
-        } finally {
-          if (!journal.autocommit) journal.execute('ROLLBACK');
-          journal.close();
-          database.execute('DROP TRIGGER IF EXISTS exhaust_primary');
-          database.execute('PRAGMA max_page_count=2147483646');
-        }
-      });
-    }
-
-    test('a temporarily uninitialized archive cannot consume a parked Host observation', () async {
-      final first = delivery(), path = store.databasePath, archive = store.archiveId;
-      final main = sqlite3.open(path), side = sqlite3.open('$path.host-usage.sqlite');
-      database.execute('PRAGMA busy_timeout=0');
-      main.execute('BEGIN IMMEDIATE');
-      side.execute('BEGIN EXCLUSIVE');
-      final saved = Directory('${directory.path}/previous')..createSync();
-      void moveFiles(Directory from, Directory to) {
-        for (final file in from.listSync().whereType<File>()) {
-          file.renameSync('${to.path}/${file.uri.pathSegments.last}');
-        }
-      }
-      try {
-        expect(store.retainObservedHostChatUsage(first, hostSnapshot(first, [hostReceipt()]), now), isNull);
-        store.close();
-        main.execute('COMMIT');
-        side.execute('COMMIT');
-      } finally {
-        main.close();
-        side.close();
-      }
-      try {
-        moveFiles(directory, saved);
-        final unopened = sqlite3.open(path);
-        unopened.execute('CREATE TABLE memory_archive(singleton INTEGER PRIMARY KEY, id TEXT)');
-        unopened.close();
-        await Future<void>.delayed(const Duration(milliseconds: 1250));
-        expect(File('$path.host-usage.sqlite').existsSync(), isFalse);
-        File(path).deleteSync();
-        moveFiles(saved, directory);
-        final journal = sqlite3.open('$path.host-usage.sqlite', mode: OpenMode.readOnly);
-        try {
-          bool durable() =>
-              journal.select("SELECT 1 FROM sqlite_schema WHERE name='observed_host_usage'").isNotEmpty &&
-              journal.select('SELECT 1 FROM observed_host_usage WHERE archive_id=? AND delivery_id=?',
-                  [archive, first['id']]).isNotEmpty;
-          final clock = Stopwatch()..start();
-          while (!durable() && clock.elapsed < const Duration(seconds: 19)) {
-            await Future<void>.delayed(const Duration(milliseconds: 100));
-          }
-          expect(durable(), isTrue, reason: 'the original archive returned without a new room or bridge');
-        } finally {
-          journal.close();
-        }
-      } finally {
-        if (saved.listSync().isNotEmpty) {
-          final temporary = File(path);
-          if (temporary.existsSync()) temporary.deleteSync();
-          moveFiles(saved, directory);
-        }
-        open();
-      }
-    });
-
-    test('a parked Host observation cannot enter a replacement archive at the same path', () async {
-      final first = delivery(), path = store.databasePath, oldArchive = store.archiveId;
-      final clock = Stopwatch()..start();
-      final main = sqlite3.open(path), side = sqlite3.open('$path.host-usage.sqlite');
-      database.execute('PRAGMA busy_timeout=0');
-      main.execute('BEGIN IMMEDIATE');
-      side.execute('BEGIN EXCLUSIVE');
-      try {
-        expect(store.retainObservedHostChatUsage(first, hostSnapshot(first, [hostReceipt()]), now), isNull);
-        store.close();
-        main.execute('COMMIT');
-        side.execute('COMMIT');
-      } finally {
-        main.close();
-        side.close();
-      }
-      final saved = Directory('${directory.path}/previous')..createSync();
-      for (final file in directory.listSync().whereType<File>()) {
-        file.renameSync('${saved.path}/${file.uri.pathSegments.last}');
-      }
-      open();
-      expect(store.archiveId, isNot(oldArchive));
-      await Future<void>.delayed(const Duration(milliseconds: 1200));
-      expect(clock.elapsedMilliseconds, greaterThanOrEqualTo(1000));
-      expect(store.requests(), isEmpty);
-      expect(File('$path.host-usage.sqlite').existsSync(), isFalse);
-    });
-
-    test('a closed store journals the original Host observation when the local files recover', () async {
-      final first = delivery();
-      final path = store.databasePath, archive = store.archiveId;
-      final observed = hostSnapshot(first, [hostReceipt()]);
-      final main = sqlite3.open(path), side = sqlite3.open('$path.host-usage.sqlite');
-      database.execute('PRAGMA busy_timeout=0');
-      main.execute('BEGIN IMMEDIATE');
-      side.execute('BEGIN EXCLUSIVE');
-      var closed = false;
-      try {
-        expect(store.retainObservedHostChatUsage(first, observed, now), isNull);
-        store.close();
-        closed = true;
-        main.execute('COMMIT');
-        side.execute('COMMIT');
-        final clock = Stopwatch()..start();
-        bool durable() =>
-            side.select("SELECT 1 FROM sqlite_schema WHERE name='observed_host_usage'").isNotEmpty &&
-            side.select('SELECT 1 FROM observed_host_usage WHERE archive_id=? AND delivery_id=?',
-                [archive, first['id']]).isNotEmpty;
-        while (!durable() && clock.elapsed < const Duration(seconds: 5)) {
-          await Future<void>.delayed(const Duration(milliseconds: 30));
-        }
-        expect(durable(), isTrue, reason: 'the owner is closed and there is no new bridge or database reader');
-      } finally {
-        if (!main.autocommit) main.execute('ROLLBACK');
-        if (!side.autocommit) side.execute('ROLLBACK');
-        main.close();
-        side.close();
-        if (closed) open();
-      }
-      expect(store.requests().single['delivery_ids'], [first['id']]);
-    });
-
-    for (final recovery in ['local retry', 'reopen', 'next observation']) {
-      test('Host usage outlives a caller that stopped retrying both locked files: $recovery', () {
-        final first = delivery();
-        final second = delivery(request: 'rpc-2');
-        final receipt = hostReceipt(requestIds: ['rpc-1', 'rpc-2']);
-        final earlier = hostSnapshot(first, [receipt]);
-        final main = sqlite3.open(store.databasePath), side = sqlite3.open('${store.databasePath}.host-usage.sqlite');
-        addTearDown(main.close);
-        addTearDown(side.close);
-        database.execute('PRAGMA busy_timeout=0');
-        main.execute('BEGIN IMMEDIATE');
-        side.execute('BEGIN EXCLUSIVE');
-        try {
-          for (var attempt = 0; attempt < 15; attempt++) {
-            expect(store.retainObservedHostChatUsage(first, earlier, now), isNull);
-          }
-        } finally {
-          main.execute('COMMIT');
-          side.execute('COMMIT');
-        }
-        earlier['receipts'] = [];
-        if (recovery == 'reopen') {
-          reopen();
-        } else if (recovery == 'next observation') {
-          expect(store.retainObservedHostChatUsage(second, hostSnapshot(second, [receipt]), now - 20), isTrue);
-        } else {
-          expect(store.retryDeferredHostChatUsage(), isTrue);
-          expect(store.retryDeferredHostChatUsage(), isFalse);
-        }
-        final row = store.requests().single;
-        expect(row['observed_at_ms'], now);
-        expect(row['delivery_ids'], unorderedEquals([first['id'], if (recovery == 'next observation') second['id']]));
-        expect(row['output_tokens'], 37);
-        reopen();
-        expect(store.requests(), [row]);
-      });
     }
 
     for (final keepOne in [false, true]) {

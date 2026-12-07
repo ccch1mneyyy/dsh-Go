@@ -33,7 +33,7 @@ extension CompanionChatReplyStore on CompanionMemoryStore {
     });
   }
 
-  _ReplayedReceipt? _replayCompletedChatReply(MemoryRow current, Row row, {required void Function() onMissingDispatch}) {
+  void _replayCompletedChatReply(Database journal, MemoryRow current, Row row, bool deferLockedCleanup) {
     final binding = [row['archive_id'], row['request_id'], row['source_id'], row['source_rev'],
       row['control_revision'], row['words'], row['said_at'], row['offset_minutes']];
     if (binding case [String _, final String request, final String source, int _, final int revision,
@@ -49,10 +49,7 @@ extension CompanionChatReplyStore on CompanionMemoryStore {
         [request, source, row['source_rev'], id, id]);
       if (input.isNotEmpty && current['control_revision'] == revision) {
         // An unresolved request can still acquire dispatch evidence after the original stream completes.
-        if (input.single['sent_at_ms'] == null) {
-          onMissingDispatch();
-          return null;
-        }
+        if (input.single['sent_at_ms'] == null) return;
         try {
           submitMessage(id: id, sessionId: input.single['session_id']! as String, role: 'assistant', text: words,
             characterId: input.single['character_id'] as String?, saidAtUtc: at,
@@ -64,8 +61,8 @@ extension CompanionChatReplyStore on CompanionMemoryStore {
           }
         }
       }
-      return (table: 'completed_chat_replies', id: request, hostRequest: null, checksum: row['checksum']! as String);
+      _deleteReplayedReceipt(journal, deferLockedCleanup,
+          (table: 'completed_chat_replies', id: request, hostRequest: null, checksum: row['checksum']! as String));
     }
-    return null;
   }
 }

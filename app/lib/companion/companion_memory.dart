@@ -77,9 +77,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
     int Function()? nowMilliseconds,
     CompanionMemoryEmbeddings? embeddings,
   }) : _now = nowMilliseconds ?? (() => DateTime.now().millisecondsSinceEpoch),
-       embeddings = embeddings ?? CompanionMemoryEmbeddings() {
-    _retryUnwrittenHostUsage();
-  }
+       embeddings = embeddings ?? CompanionMemoryEmbeddings();
 
   final CompanionMemoryStore store;
   final CompanionLocal legacy;
@@ -106,9 +104,8 @@ class CompanionMemoryOwner extends ChangeNotifier {
   // Another owner can reopen this archive before an observed receipt has reached either file.
   static final _pendingHostUsageSaves = <Object, Future<void>>{};
   final Map<String, void Function()> _drainedScreenReceipts = {};
-  final _queuedUsageReads = <String>{};
-  final _usageReads = <String, ({DshClient client, Completer<void> done})>{};
-  Timer? _hostUsageRetry;
+  final Map<String, DshClient> _queuedUsageReads = {};
+  final Map<String, Future<void>> _usageReads = {};
   final Map<String, ({String host, int at, int delay})> _usageAttempts = {};
   CompanionMemoryWorker? _worker;
   FutureOr<CompanionMemoryTransport?> Function()? _route;
@@ -539,48 +536,29 @@ class CompanionMemoryOwner extends ChangeNotifier {
   /// instance. Never rediscover its identity or resend its model prompt.
   Future<void> refreshHostChatUsage(DshClient client, String hostKey) {
     if (_disposed) return Future.value();
-    _queuedUsageReads.add(hostKey);
-    final previous = _usageReads[hostKey];
-    if (previous != null && identical(previous.client, client)) return previous.done.future;
-    final read = (client: client, done: Completer<void>());
-    _usageReads[hostKey] = read;
-    read.done.complete(_drainHostChatUsage(hostKey, read, previous?.done.future));
-    retainReceipt(read.done.future);
-    return read.done.future;
+    _queuedUsageReads[hostKey] = client;
+    return _usageReads.putIfAbsent(hostKey, () {
+      final read = _drainHostChatUsage(hostKey);
+      retainReceipt(read);
+      return read;
+    });
   }
 
-  Future<void> _drainHostChatUsage(
-    String hostKey,
-    ({DshClient client, Completer<void> done}) read,
-    Future<void>? previous,
-  ) async {
-    if (previous != null) {
-      try {
-        await previous;
-      } on Object {
-        // The old reader reports its own failure. A new connection gets a fresh pass.
-      }
-    }
-    bool current() => !_disposed && identical(_usageReads[hostKey]?.done, read.done);
-    ({Object error, StackTrace stack})? failure;
+  // A Full prompt can finish after a previous read captured its pending rows.
+  Future<void> _drainHostChatUsage(String hostKey) async {
     try {
-      while (current() && _queuedUsageReads.remove(hostKey)) {
-        try {
-          await _readHostChatUsage(read.client, hostKey, current);
-        } on Object catch (error, stack) {
-          failure ??= (error: error, stack: stack);
-        }
+      while (!_disposed) {
+        final client = _queuedUsageReads.remove(hostKey);
+        if (client == null) break;
+        await _readHostChatUsage(client, hostKey);
       }
-      if (failure != null) Error.throwWithStackTrace(failure.error, failure.stack);
     } finally {
-      if (identical(_usageReads[hostKey]?.done, read.done)) {
-        _queuedUsageReads.remove(hostKey);
-        _usageReads.remove(hostKey);
-      }
+      _queuedUsageReads.remove(hostKey);
+      _usageReads.remove(hostKey);
     }
   }
 
-  Future<void> _readHostChatUsage(DshClient client, String hostKey, bool Function() current) async {
+  Future<void> _readHostChatUsage(DshClient client, String hostKey) async {
     if (store.retryDeferredHostChatUsage()) changed();
     final now = _now();
     final deliveries = store.pendingHostChatDeliveries(hostKey);
@@ -595,9 +573,9 @@ class CompanionMemoryOwner extends ChangeNotifier {
               ? first.compareTo(second)
               : (a['observed_at_ms'] as int).compareTo(b['observed_at_ms'] as int);
         });
-    // An issued GET still settles. Leave unstarted deliveries to the new connection.
+    // Visit every eligible delivery on this opportunity, including earlier sessions.
     for (final delivery in pending) {
-      if (!current()) break;
+      if (_disposed) break;
       final id = delivery['id']! as String;
       final attempted = _now();
       _usageAttempts[id] = (host: hostKey, at: attempted, delay: 5 * 60000);
@@ -639,8 +617,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
     }
 
     final previous = _pendingHostUsageSaves[_chatArchive];
-    // Only file-backed stores queue observations across busy writes.
-    if ((previous == null || store.databasePath.isNotEmpty) && save()) return;
+    if (previous == null && save()) return;
     Future<void> persist() async {
       var usedAttempts = 1;
       if (previous != null) {
@@ -659,24 +636,13 @@ class CompanionMemoryOwner extends ChangeNotifier {
         await Future<void>.delayed(const Duration(seconds: 1));
         if (save()) return;
       }
-      _retryUnwrittenHostUsage();
+      debugPrint('Companion Host usage could not be saved while both files remained busy.');
     }
 
     final pending = _pendingHostUsageSaves[_chatArchive] = persist();
     retainReceipt(pending.whenComplete(() {
       if (identical(_pendingHostUsageSaves[_chatArchive], pending)) _pendingHostUsageSaves.remove(_chatArchive);
     }));
-  }
-
-  // The read's bounded retry budget need not keep its owner or bridge alive.
-  // This owner can also pick up a previous owner's outstanding observations.
-  void _retryUnwrittenHostUsage([Duration delay = const Duration(seconds: 1)]) {
-    if (_disposed || _hostUsageRetry != null || !store.hasUnwrittenHostChatUsage) return;
-    _hostUsageRetry = Timer(delay, () {
-      _hostUsageRetry = null;
-      if (store.retryDeferredHostChatUsage()) changed();
-      _retryUnwrittenHostUsage(_hostUsageRefresh);
-    });
   }
 
   final _pendingFinalPresence = <String, void Function()>{};
@@ -1044,7 +1010,6 @@ class CompanionMemoryOwner extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    _hostUsageRetry?.cancel();
     maintenanceWork.dispose();
     store.invalidateRawErase();
     _cancelRawEraseExpiry();

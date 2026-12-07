@@ -25,7 +25,7 @@ extension CompanionHostReplyStore on CompanionMemoryStore {
     });
   }
 
-  _ReplayedReceipt? _replayHostReply(MemoryRow current, Row row) {
+  void _replayHostReply(Database journal, MemoryRow current, Row row, bool deferLockedCleanup) {
     final saved = [row['archive_id'], row['source_id'], row['request_id'], row['source_rev'],
       row['control_revision'], row['words'], row['said_at'], row['offset_minutes']];
     if (saved case [String _, final String input, final String request, final int rev, final int control,
@@ -49,8 +49,8 @@ extension CompanionHostReplyStore on CompanionMemoryStore {
           if (error.code != 'companion/conflict' && error.code != 'companion/deleted-source') rethrow;
         }
       }
-      return (table: 'confirmed_host_replies', id: input, hostRequest: request, checksum: row['checksum']! as String);
+      _deleteReplayedReceipt(journal, deferLockedCleanup,
+          (table: 'confirmed_host_replies', id: input, hostRequest: request, checksum: row['checksum']! as String));
     }
-    return null;
   }
 }

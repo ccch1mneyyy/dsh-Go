@@ -82,9 +82,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     if (!const ['extract', 'organize'].contains(kind) || (offsetMinutes != null && offsetMinutes.abs() > 1440)) {
       throw ArgumentError('Invalid maintenance opportunity');
     }
-    final pendingEarlier = _pendingEarlierPhoneScreens?.call() ?? const <String>{};
-    final recoverOriginals = _originalRecoveryFailure != null ||
-        _hasNewTranscriptOriginal(pendingEarlierScreenIds: pendingEarlier);
+    final recoverOriginals = _originalRecoveryFailure != null || _hasNewTranscriptOriginal();
     if (recoverOriginals || _maintenanceRecoveryLocked) {
       // A normal opportunity must not wait on another writer or replay stale
       // material. Reconcile the existing receipt and transcript queues in order.
@@ -92,7 +90,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
       try {
         if (_maintenanceRecoveryLocked) _retryMaintenanceUsage();
         if (recoverOriginals) {
-          _retryDeferredScreenUsage(recoverOriginals: true, pendingEarlierScreenIds: pendingEarlier);
+          _retryDeferredScreenUsage(recoverOriginals: true);
           if (_originalRecoveryFailure != null) return null;
         }
       } finally {
