@@ -224,7 +224,8 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
         return;
       }
       if (!deferLockedCleanup ||
-          !const {SqlError.SQLITE_BUSY, SqlError.SQLITE_LOCKED, SqlError.SQLITE_READONLY}.contains(error.resultCode)) {
+          !const {SqlError.SQLITE_BUSY, SqlError.SQLITE_LOCKED, SqlError.SQLITE_READONLY, SqlError.SQLITE_FULL}
+              .contains(error.resultCode)) {
         rethrow;
       }
       _settledReceiptCleanup.add(receipt);
