@@ -3991,6 +3991,7 @@ class TavernEngine implements Tavern, TavernSPresetLogApi, TavernSPresetPageLife
     required bool narrator,
     String? speaker,
     _GroupView? groupView,
+    List<StoredNode>? Function(String? leaf)? capturedHistory,
     StoredCharacter? actor,
     Map<String, Object?>? settingsOverride,
     TavernModelConfig? configOverride,
@@ -4060,7 +4061,7 @@ class TavernEngine implements Tavern, TavernSPresetLogApi, TavernSPresetPageLife
       previousConfig: previousGameplay,
     );
     cancellation?.check();
-    final history = _historyTo(chatId, leaf);
+    final history = capturedHistory?.call(leaf) ?? _historyTo(chatId, leaf);
     final presetRaw = _map(settings['preset']);
     final preset = ChatPreset({
       ...(presetRaw.isEmpty ? ChatPreset.stDefault().raw : presetRaw),

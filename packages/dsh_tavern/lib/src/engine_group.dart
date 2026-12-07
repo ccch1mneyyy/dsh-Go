@@ -578,10 +578,16 @@ class _GroupCoordinator {
             )
           : null;
       round.cancellation.check();
-      final history = engine._historyTo(round.group.chatId, engine._store.chat(round.group.chatId).currentLeafId);
+      final leaf = engine._store.chat(round.group.chatId).currentLeafId;
+      // A new user input also needs this exact path to prepare its macros.
+      final writesSelection = round.explicitActor == null && round.group.activation == TavernGroupActivation.director;
+      final version = round.input.isNotEmpty && leaf != null && !writesSelection
+          ? engine._store.historyVersion()
+          : null;
+      final history = engine._historyTo(round.group.chatId, leaf);
       round.planned.addAll(_select(round, history));
       round.remaining.addAll(round.planned);
-      if (round.explicitActor == null && round.group.activation == TavernGroupActivation.director) {
+      if (writesSelection) {
         engine._store.writeAgentRun(
           StoredAgentRun(
             id: '${round.id}:selection',
@@ -610,6 +616,8 @@ class _GroupCoordinator {
           round.input,
           narrator: false,
           groupView: round.view,
+          capturedHistory: (currentLeaf) =>
+              version != null && currentLeaf == leaf && engine._store.historyVersion() == version ? history : null,
           actor: actor,
           settingsOverride: round.settings,
           configOverride: config,

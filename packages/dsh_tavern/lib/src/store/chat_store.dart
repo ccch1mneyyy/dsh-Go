@@ -1622,6 +1622,14 @@ ORDER BY n.seq
     );
   }
 
+  /// Compare only on this connection. A local write or another connection's
+  /// committed write invalidates an in-flight path, even if its leaf is unchanged.
+  (int, int) historyVersion() {
+    _ensureOpen();
+    final row = _db.select('SELECT total_changes() AS local, data_version AS remote FROM pragma_data_version').single;
+    return (row['local']! as int, row['remote']! as int);
+  }
+
   /// Reads the entire ancestor path of an explicit leaf, including inactive
   /// branches and stored extra/original fields. There is no 60-message default.
   /// A non-null leaf uses two SELECTs: the chat check and the recursive query.
