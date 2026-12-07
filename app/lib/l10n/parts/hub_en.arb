@@ -353,5 +353,45 @@
         "type": "int"
       }
     }
+  },
+  "whaleIslandStatsScarcity": "{claimed} stargazers settled · Next NO. {nextSerial}",
+  "@whaleIslandStatsScarcity": {
+    "placeholders": {
+      "claimed": {
+        "type": "int"
+      },
+      "nextSerial": {
+        "type": "String"
+      }
+    }
+  },
+  "whaleIslandSettingsEntryTitle": "Whale Island · 3D Diorama",
+  "whaleIslandSettingsEntryUnlit": "Explore 829K 3D dioramas · Star to claim yours",
+  "whaleIslandSettingsEntryLit": "Island #{serial} · Enter 360° diorama",
+  "@whaleIslandSettingsEntryLit": {
+    "placeholders": {
+      "serial": {
+        "type": "int"
+      }
+    }
+  },
+  "whaleIslandStarPromptCardTitle": "Star to claim your unique numbered 3D diorama",
+  "whaleIslandStarPromptCardSub": "829,440 unique rooms · Embossed serial nameplate",
+  "whaleIslandStarPromptPreviewBtn": "Preview 3D",
+  "whaleIslandPosterBtn": "Poster",
+  "whaleIslandPosterTitle": "Whale Island Collector Card",
+  "whaleIslandPosterSave": "Save to Photos",
+  "whaleIslandPosterShare": "Share Card",
+  "whaleIslandPosterSaved": "Saved collector card to Photos",
+  "whaleIslandPosterSaveFailed": "Couldn't save—try system share instead",
+  "whaleIslandPosterSubtitle": "1 of 829,440 unique dioramas · Numbered edition",
+  "whaleIslandPosterUnlitHint": "Preview edition · Star on GitHub to engrave your number",
+  "whaleIslandGithubIdTag": "ID #{id}",
+  "@whaleIslandGithubIdTag": {
+    "placeholders": {
+      "id": {
+        "type": "int"
+      }
+    }
   }
 }

@@ -6954,6 +6954,46 @@
       }
     }
   },
+  "whaleIslandStatsScarcity": "{claimed} 位观星者已入驻 · 下一顺号 NO. {nextSerial}",
+  "@whaleIslandStatsScarcity": {
+    "placeholders": {
+      "claimed": {
+        "type": "int"
+      },
+      "nextSerial": {
+        "type": "String"
+      }
+    }
+  },
+  "whaleIslandSettingsEntryTitle": "鲸屿 · 专属 3D 小屋",
+  "whaleIslandSettingsEntryUnlit": "免费逛 82 万种 3D 小屋 · 点 Star 领专属编号",
+  "whaleIslandSettingsEntryLit": "第 {serial} 号鲸屿 · 进入 360° 盒庭",
+  "@whaleIslandSettingsEntryLit": {
+    "placeholders": {
+      "serial": {
+        "type": "int"
+      }
+    }
+  },
+  "whaleIslandStarPromptCardTitle": "点亮 Star，领走你的全球唯一 3D 小屋",
+  "whaleIslandStarPromptCardSub": "829,440 种绝版组合 · 专属金属浮雕编号铭牌",
+  "whaleIslandStarPromptPreviewBtn": "先逛 3D 小屋",
+  "whaleIslandPosterBtn": "海报",
+  "whaleIslandPosterTitle": "鲸屿藏品海报",
+  "whaleIslandPosterSave": "保存到相册",
+  "whaleIslandPosterShare": "分享藏品卡片",
+  "whaleIslandPosterSaved": "已保存藏品海报到相册",
+  "whaleIslandPosterSaveFailed": "保存失败，可改用系统分享",
+  "whaleIslandPosterSubtitle": "829,440 种绝版基因 · 全球唯一顺号藏品",
+  "whaleIslandPosterUnlitHint": "未点星预览版 · 点亮 GitHub Star 刻上专属编号",
+  "whaleIslandGithubIdTag": "ID #{id}",
+  "@whaleIslandGithubIdTag": {
+    "placeholders": {
+      "id": {
+        "type": "int"
+      }
+    }
+  },
   "iosSaveToFiles": "存到「文件」",
   "iosFilesFolderHint": "文件 App 的 DSH Go 文件夹",
   "iosSavingToFiles": "正在存到「文件」…",

@@ -11672,6 +11672,60 @@ class L10nZh extends L10n {
   }
 
   @override
+  String whaleIslandStatsScarcity(int claimed, String nextSerial) {
+    return '$claimed 位观星者已入驻 · 下一顺号 NO. $nextSerial';
+  }
+
+  @override
+  String get whaleIslandSettingsEntryTitle => '鲸屿 · 专属 3D 小屋';
+
+  @override
+  String get whaleIslandSettingsEntryUnlit => '免费逛 82 万种 3D 小屋 · 点 Star 领专属编号';
+
+  @override
+  String whaleIslandSettingsEntryLit(int serial) {
+    return '第 $serial 号鲸屿 · 进入 360° 盒庭';
+  }
+
+  @override
+  String get whaleIslandStarPromptCardTitle => '点亮 Star，领走你的全球唯一 3D 小屋';
+
+  @override
+  String get whaleIslandStarPromptCardSub => '829,440 种绝版组合 · 专属金属浮雕编号铭牌';
+
+  @override
+  String get whaleIslandStarPromptPreviewBtn => '先逛 3D 小屋';
+
+  @override
+  String get whaleIslandPosterBtn => '海报';
+
+  @override
+  String get whaleIslandPosterTitle => '鲸屿藏品海报';
+
+  @override
+  String get whaleIslandPosterSave => '保存到相册';
+
+  @override
+  String get whaleIslandPosterShare => '分享藏品卡片';
+
+  @override
+  String get whaleIslandPosterSaved => '已保存藏品海报到相册';
+
+  @override
+  String get whaleIslandPosterSaveFailed => '保存失败，可改用系统分享';
+
+  @override
+  String get whaleIslandPosterSubtitle => '829,440 种绝版基因 · 全球唯一顺号藏品';
+
+  @override
+  String get whaleIslandPosterUnlitHint => '未点星预览版 · 点亮 GitHub Star 刻上专属编号';
+
+  @override
+  String whaleIslandGithubIdTag(int id) {
+    return 'ID #$id';
+  }
+
+  @override
   String get iosSaveToFiles => '存到「文件」';
 
   @override

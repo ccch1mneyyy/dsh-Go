@@ -196,6 +196,7 @@ flutter:
     - assets/companion/
     # 鲸屿 3D 盒庭 offline scene bundle (lib/whale_island/whale_island_server.dart).
     - assets/whale_island/
+    - assets/whale_island/covers/
     - assets/skills/dsh-go-ui/
     - assets/skills/dsh-go-plugin/
     - assets/skills/dsh-go-guide/
