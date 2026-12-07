@@ -10,7 +10,7 @@ const tavernCanvasFramesJs = r'''
     };
   }
   function frontApi(w,frame){
-    var api=w.TavernHelper={};
+    var api=w.TavernHelper={tavern_events:window.tavern_events};
     shared.forEach(function(k){
       var value=window[k];
       if(value===undefined||k==='$'||k==='jQuery')return;
@@ -98,18 +98,22 @@ const tavernCanvasFramesJs = r'''
     ['--dsh-text','--dsh-accent','--dsh-muted','--dsh-user','--dsh-quote','--dsh-emphasis','--dsh-scheme',
      '--SmartThemeBodyColor','--SmartThemeQuoteColor','--SmartThemeEmColor','--SmartThemeUnderlineColor',
      '--SmartThemeBorderColor','--mainFontSize'].forEach(function(k){vars+=k+':'+outer.getPropertyValue(k)+';';});
-    style.textContent=':root{'+vars+'--dsh-vh:'+(window.innerHeight/100)+'px}html,body{margin:0;padding:0}'+
+    var css=':root{'+vars+'--dsh-vh:'+(window.innerHeight/100)+'px}html,body{margin:0;padding:0}'+
       'body{display:flow-root;color:var(--dsh-text);font:'+outer.fontSize+'/'+outer.lineHeight+' '+outer.fontFamily+
       ';overflow-wrap:anywhere}img,video,svg{max-width:100%}button,input,select,textarea{color-scheme:var(--dsh-scheme)}'+
       (lowPower?'*,*::before,*::after{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}':'');
+    if(style.textContent!==css)style.textContent=css;
   }
   function syncFrontThemes(){chat.querySelectorAll('iframe[data-dsh-message]').forEach(frontTheme);}
   var themeWatcher;
   // Keep viewport-height lengths anchored to the outer viewport as the
   // frame itself grows. Quoted strings, URLs and comments are literal CSS.
   function frontVh(css){
-    return css.replace(/\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|url\((?:\\.|[^)\\])*\)|(?<![\w.-])(-?(?:\d*\.\d+|\d+))[dls]?vh(?![\w-])/gi,
-      function(all,n){return n===undefined?all:'calc(var(--dsh-vh) * '+n+')';});
+    return css.replace(/\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|url\((?:\\.|[^)\\])*\)|(-?(?:\d*\.\d+|\d+))[dls]?vh(?![\w-])/gi,
+      function(all,n,offset){
+        if(n===undefined||(offset>0&&/[\w.-]/.test(css[offset-1])))return all;
+        return 'calc(var(--dsh-vh) * '+n+')';
+      });
   }
   function frontDocument(html,enabled){
     var doc=new DOMParser().parseFromString(html,'text/html');
