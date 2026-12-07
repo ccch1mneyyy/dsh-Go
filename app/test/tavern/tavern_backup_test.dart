@@ -158,64 +158,26 @@ void main() {
 
   testWidgets('later exports keep the ZIP already handed to a share recipient', (tester) async {
     final tavern = _Backed();
-    late Completer<void> firstShared;
-    late Completer<void> releaseFirst;
-    final shares = <(String, String)>[];
-    late BuildContext owner;
-    late WidgetRef providers;
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          tavernProvider.overrideWith((ref) => tavern),
-          tavernBackupDirProvider.overrideWithValue(() async => _temp),
-          tavernBackupShareProvider.overrideWithValue((path, name) async {
-            shares.add((path, name));
-            if (shares.length == 1) {
-              firstShared.complete();
-              await releaseFirst.future;
-            }
-          }),
-        ],
-        child: MaterialApp(
-          home: Consumer(
-            builder: (context, ref, _) {
-              owner = context;
-              providers = ref;
-              return const Scaffold(body: SizedBox());
-            },
-          ),
-        ),
-      ),
-    );
-    await tester.runAsync(() async {
-      firstShared = Completer<void>();
-      releaseFirst = Completer<void>();
-      // Occupy the minute names on either side of a clock rollover too.
-      final now = DateTime.now();
-      final oldFiles = [
-        for (final offset in [-1, 0, 1])
-          (File('${_temp.path}/${tavernBackupName(now.add(Duration(minutes: offset)))}')..writeAsBytesSync([42])),
-      ];
-      final first = backupTavern(owner, providers);
-      try {
-        await firstShared.future;
-        await backupTavern(owner, providers);
-      } finally {
-        releaseFirst.complete();
-        await first;
-      }
-      expect(shares, hasLength(2));
-      expect(shares.first.$1, isNot(shares.last.$1));
-      expect(shares.first.$2, isNot(shares.last.$2));
-      for (var i = 0; i < shares.length; i++) {
-        final (path, name) = shares[i];
-        expect(File(path).uri.pathSegments.last, name);
-        expect(File(path).readAsBytesSync(), [0x50, 0x4b, 5, i + 1]);
-      }
-      for (final existing in oldFiles) {
-        expect(existing.readAsBytesSync(), [42]);
-      }
-    });
+    final shares = await _open(tester, tavern);
+    // Occupy the minute names on either side of a clock rollover too.
+    final now = DateTime.now();
+    final oldFiles = [
+      for (final offset in [-1, 0, 1])
+        (File('${_temp.path}/${tavernBackupName(now.add(Duration(minutes: offset)))}')..writeAsBytesSync([42])),
+    ];
+    await _tap(tester, 'tavern-backup');
+    await _tap(tester, 'tavern-backup');
+    expect(shares, hasLength(2));
+    expect(shares.first.$1, isNot(shares.last.$1));
+    expect(shares.first.$2, isNot(shares.last.$2));
+    for (var i = 0; i < shares.length; i++) {
+      final (path, name) = shares[i];
+      expect(File(path).uri.pathSegments.last, name);
+      expect(File(path).readAsBytesSync(), [0x50, 0x4b, 5, i + 1]);
+    }
+    for (final existing in oldFiles) {
+      expect(existing.readAsBytesSync(), [42]);
+    }
   });
 
   testWidgets('a backup that fails says so and hands nothing on', (tester) async {
