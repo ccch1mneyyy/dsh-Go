@@ -158,8 +158,8 @@ void main() {
 
   testWidgets('later exports keep the ZIP already handed to a share recipient', (tester) async {
     final tavern = _Backed();
-    final firstShared = Completer<void>();
-    final releaseFirst = Completer<void>();
+    late Completer<void> firstShared;
+    late Completer<void> releaseFirst;
     final shares = <(String, String)>[];
     late BuildContext owner;
     late WidgetRef providers;
@@ -188,6 +188,8 @@ void main() {
       ),
     );
     await tester.runAsync(() async {
+      firstShared = Completer<void>();
+      releaseFirst = Completer<void>();
       // Occupy the minute names on either side of a clock rollover too.
       final now = DateTime.now();
       final oldFiles = [
