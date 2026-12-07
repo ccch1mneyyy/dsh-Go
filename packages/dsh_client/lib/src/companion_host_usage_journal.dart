@@ -347,8 +347,24 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
         create: create, onIsolated: onIsolated, settledCopies: _settledDamagedCopies,
         onBusy: onBusy, imported: imported,
         beforeMovingMixedJournal: path == '$_mainFile.screen-usage.sqlite'
-            ? (journal) => _originalRecoveryFailure == null && _replayOriginals(journal, salvaging: true,
-                pendingEarlierScreenIds: _pendingEarlierPhoneScreens?.call() ?? const {}) : null);
+            ? (journal) => _originalRecoveryFailure == null && !_awaitsScreenUsage(journal) &&
+                _replayOriginals(journal, salvaging: true,
+                    pendingEarlierScreenIds: _pendingEarlierPhoneScreens?.call() ?? const {}) : null);
+  }
+
+  // The screen pass imports dispatch evidence before it replays originals.
+  // While a readable screen usage receipt still waits, leave both to it.
+  bool _awaitsScreenUsage(Database journal) {
+    final tables = journal.select("""SELECT name FROM sqlite_schema WHERE type='table' AND name IN
+      ('receipts','confirmed_receipts','unsent_receipts')""");
+    for (final row in tables) {
+      try {
+        if (_hasVerifiedUsageRow(journal, row['name'] as String, archiveId, _settledDamagedCopies)) return true;
+      } on SqliteException catch (error) {
+        if (error.resultCode != SqlError.SQLITE_CORRUPT && error.resultCode != SqlError.SQLITE_NOTADB) rethrow;
+      }
+    }
+    return false;
   }
 
   static bool _accessUsageJournal(String file, String archiveId, void Function(Database) action, {

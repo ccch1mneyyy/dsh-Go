@@ -1713,6 +1713,28 @@ void main() {
     expect(store.messages().map((row) => row['id']), expected);
   });
 
+  test('Host recovery of a mixed journal keeps a reply awaiting its readable dispatch before a later screen line', () {
+    final question = say('user::lamp', '岸边是什么？', role: 'user', offset: 0);
+    final id = store.reserveRequest(category: 'chat', provider: 'local', model: 'model', inputTokens: 3, outputTokens: 3)!;
+    store.markRequestUncertain(id);
+    expect(store.deferCompletedChatReply(source: question, requestId: id,
+        controlRevision: store.archive['control_revision']! as int, text: '白鹭。',
+        saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true), provider: 'local', model: 'model',
+        usage: {'terminal': 'complete'}), isTrue);
+    expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: id, provider: 'local', model: 'model',
+        usage: {'terminal': 'complete'}, observedSentAtMs: now), isTrue);
+    deferScreen('screen::shore');
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    final side = sqlite3.open(path);
+    side.execute('CREATE TABLE host_chat_snapshots(archive_id TEXT)');
+    side.close();
+    damageUsagePage(path, 'host_chat_snapshots');
+    store.retryDeferredHostChatUsage();
+    store.close();
+    open();
+    expect(store.messages().map((row) => row['id']), ['user::lamp', 'reply:user::lamp:$id', 'screen::shore']);
+  });
+
   test('unreadable receipt order does not isolate independently readable originals', () {
     final question = say('user::lamp', '岸边是什么？', role: 'user', offset: 0);
     final id = store.reserveRequest(category: 'chat', provider: 'local', model: 'model', inputTokens: 3, outputTokens: 3)!;
