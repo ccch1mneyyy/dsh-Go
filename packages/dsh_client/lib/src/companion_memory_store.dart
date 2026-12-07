@@ -656,6 +656,7 @@ class CompanionMemoryStore {
           invalidReplyKeys: invalidReplyKeys);
       journal.execute('COMMIT');
     });
+    _retrySettledReceiptCleanup();
     if (!replayed || invalidReplyKeys.isEmpty) {
       return;
     }
