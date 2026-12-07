@@ -42,34 +42,54 @@ Map<String, Object?> tavernAudioState(Object? json) {
 
 String _key(String chatId) => 'tavern.audio.$chatId';
 
+Map<String, Object?> _readSavedAudio(SharedPreferences prefs, String chatId) {
+  final raw = prefs.getString(_key(chatId));
+  return raw == null ? const {} : tavernAudioState(jsonDecode(raw));
+}
+
 Map<String, Object?> _readAudio(SharedPreferences prefs, String chatId) {
   try {
-    final raw = prefs.getString(_key(chatId));
-    return raw == null ? const {} : tavernAudioState(jsonDecode(raw));
+    return _readSavedAudio(prefs, chatId);
   } on Object {
     return const {};
   }
 }
 
-final _audioWrites = <String, Future<void>>{};
+final _audioQueue = <String, Future<void>>{};
+
+Future<T> _withAudioQueue<T>(String chatId, Future<T> Function() run) async {
+  final previous = _audioQueue[chatId];
+  final done = Completer<void>();
+  _audioQueue[chatId] = done.future;
+  try {
+    if (previous != null) await previous;
+    return await run();
+  } finally {
+    if (identical(_audioQueue[chatId], done.future)) _audioQueue.remove(chatId);
+    done.complete();
+  }
+}
+
 // A page has already applied these edits to its player. Keep just the edits,
 // so the next confirmed write can rebase them on the latest stored chat.
 final _unsavedEdits = <String, List<Map>>{};
 
 /// What [chatId]'s players were left at; nothing when never set, or unreadable.
-Future<Map<String, Object?>> tavernLoadAudio(String chatId) async {
+Future<Map<String, Object?>> tavernLoadAudio(String chatId) async =>
+    await tavernReadAudioForRestore(chatId) ?? const {};
+
+Future<Map<String, Object?>?> tavernReadAudioForRestore(String chatId) async {
   try {
     return await _loadSavedAudio(chatId);
   } on Object {
-    return const {};
+    return null;
   }
 }
 
-// The panel needs a confirmed read before letting a returned canvas save.
-Future<Map<String, Object?>> _loadSavedAudio(String chatId) async {
-  if (_audioWrites[chatId] case final pending?) await pending.catchError((_) {});
-  return _readAudio(await SharedPreferences.getInstance(), chatId);
-}
+Future<Map<String, Object?>> _loadSavedAudio(String chatId) => _withAudioQueue(
+  chatId,
+  () async => _readSavedAudio(await SharedPreferences.getInstance(), chatId),
+);
 
 /// Each live page knows its own players. Apply what that page changed to
 /// the latest saved chat, preserving independent edits from other pages.
@@ -113,9 +133,7 @@ Map<String, Object?> _applyAudioChange(Map<String, Object?> saved, Map change, S
 Future<void> tavernSaveAudio(String chatId, Object? state) => _saveAudio(chatId, state, retainOnFailure: false);
 
 Future<void> _saveAudio(String chatId, Object? state, {required bool retainOnFailure}) {
-  final previous = _audioWrites[chatId];
-  final write = () async {
-    if (previous != null) await previous.catchError((_) {});
+  return _withAudioQueue(chatId, () async {
     final delta = state is Map && state.containsKey('channel') ? state : null;
     if (delta != null && !tavernAudioChannels.contains(delta['channel'])) return;
     try {
@@ -136,10 +154,6 @@ Future<void> _saveAudio(String chatId, Object? state, {required bool retainOnFai
       if (retainOnFailure && delta != null) (_unsavedEdits[chatId] ??= []).add(delta);
       rethrow;
     }
-  }();
-  _audioWrites[chatId] = write;
-  return write.whenComplete(() {
-    if (identical(_audioWrites[chatId], write)) _audioWrites.remove(chatId);
   });
 }
 
