@@ -1386,10 +1386,15 @@ class PreviewTavern implements Tavern, TavernPreview {
         final selected = _presets[_defaultPreset];
         final current = (await readSettings())['preset'];
         final base = current is Map<String, Object?> && current.isNotEmpty ? current : ChatPreset.stDefault().raw;
-        final saved = await importPreset(jsonEncode({...base, ...changes}), fileName: selected?.name);
-        _defaultPreset = saved.preset.id;
-        _globalSettings.remove('preset');
-        _presetsChanged.add(null);
+        final updated = {...base, ...changes};
+        if (selected != null) {
+          final saved = await importPreset(jsonEncode(updated), fileName: selected.name);
+          _defaultPreset = saved.preset.id;
+          _globalSettings.remove('preset');
+          _presetsChanged.add(null);
+        } else {
+          _mergeSettings(_globalSettings, {'preset': updated});
+        }
       });
 
   /// No helper runs in the preview: directing is off, nothing pending, no
