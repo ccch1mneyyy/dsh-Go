@@ -56,6 +56,29 @@ void main() {
     expect(result.totalClaimed, 128);
   });
 
+  test('accepts valid claim when AUTOINCREMENT serialNo exceeds COUNT(*) totalClaimed', () async {
+    final mock = MockClient(
+      (_) async => http.Response(
+        jsonEncode({
+          'schemaVersion': 1,
+          'serialNo': 45,
+          'githubId': 4242,
+          'handle': 'flyingfish_dev',
+          'dnaHash': 'hash_45',
+          'dna': _sampleDna.toJson(),
+          'claimedAt': '2026-12-07T10:00:00Z',
+          'totalClaimed': 42,
+        }),
+        200,
+      ),
+    );
+
+    final client = WhaleIslandClient(client: mock);
+    final result = await client.claim('gho_sample_token');
+    expect(result.serialNo, 45);
+    expect(result.totalClaimed, 42);
+  });
+
   test('maps 401 unauthorized, 403 not_starred, and 502/network failures without leaking token', () async {
     const secretToken = 'gho_super_secret_token_never_echo';
 

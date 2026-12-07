@@ -504,8 +504,83 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('whale-island-stage-sheet')), findsOneWidget);
+    expect(find.byKey(const ValueKey('whale-island-unlock-banner')), findsOneWidget);
+    expect(find.text('欢迎回家，第 7 号鲸屿的主人'), findsOneWidget);
     expect(find.text('NO. 00007'), findsOneWidget);
     expect(container.read(easterEggProvider).stargazer!.serialNo, 7);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('AboutPage card surfaces notStarred and sync failure feedback clearly instead of swallowing errors', (
+    tester,
+  ) async {
+    final secretStore = MemorySecretStore();
+    await secretStore.write(
+      workshopAccountKey,
+      '{"token":"gho_valid_zero_scope_token","id":4242,"login":"flyingfish_dev"}',
+    );
+    var starred = false;
+
+    final container = ProviderContainer(
+      overrides: [
+        whaleIslandPreviewCacheProvider.overrideWithValue(memoryCache),
+        workshopAccountStoreProvider.overrideWithValue(secretStore),
+        whaleIslandStageBuilderProvider.overrideWithValue((_, _, events) => _ReadyStage(events: events)),
+        starLinkOpenerProvider.overrideWithValue((uri) async {
+          openedUrls.add(uri);
+          return true;
+        }),
+        starPromptStoreProvider.overrideWithValue(starStore),
+        starPromptGateProvider.overrideWithValue(false),
+        stargazerRepoCheckProvider.overrideWithValue(
+          (_, _) async => (starred: starred, starredAtMs: DateTime.utc(2026, 12, 7).millisecondsSinceEpoch),
+        ),
+        whaleIslandClaimProvider.overrideWithValue(
+          (_, _) async => throw const WhaleIslandClaimException(WhaleIslandClaimError.networkError, statusCode: 503),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: withTestFonts(buildLightTheme()),
+          locale: AppLocale.zhCN,
+          supportedLocales: AppLocale.supported,
+          localizationsDelegates: L10n.localizationsDelegates,
+          home: const Scaffold(body: SingleChildScrollView(child: StargazerPlaqueCard())),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 1) User taps one-tap Star CTA, returns without starring -> card displays clear notStarred notice + retry button.
+    await tester.tap(find.byKey(const ValueKey('whale-island-card-star-cta')));
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('whale-island-card-verify-notice')), findsOneWidget);
+    expect(find.textContaining('还没在仓库看到你的星星'), findsOneWidget);
+    expect(find.byKey(const ValueKey('whale-island-card-verify-retry')), findsOneWidget);
+
+    // 2) User stars, retries on card -> Star 204 succeeds while registry is 503 -> stage opens; closing returns to card
+    //    and tapping Sync on card surfaces clear claim sync failure notice.
+    starred = true;
+    await tester.tap(find.byKey(const ValueKey('whale-island-card-verify-retry')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('whale-island-stage-sheet')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('whale-island-stage-close')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('whale-island-card-sync-claim')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('whale-island-card-sync-claim')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('whale-island-card-sync-error')), findsOneWidget);
+    expect(find.textContaining('鲸屿发号服务暂时未连上'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

@@ -16,6 +16,7 @@ import '../../l10n/l10n.dart';
 import '../../state/easter_egg_state.dart';
 import '../../state/stargazer_verify_state.dart';
 import '../../state/workshop_account_state.dart';
+import '../../whale_island/whale_island_client.dart' show WhaleIslandClaimError;
 import '../../whale_island/whale_island_dna.dart';
 import '../../whale_island/whale_island_preview_cache.dart';
 import '../../whale_island/whale_island_stage_sheet.dart';
@@ -159,6 +160,24 @@ class _StargazerPlaqueCardState extends ConsumerState<StargazerPlaqueCard> with 
       if (ok) {
         Feel.moment(Haptic.launch, Cue.done);
         await showWhaleIslandStageSheet(context, triggerUnlockCeremony: true);
+      }
+    } finally {
+      _autoVerifyInFlight = false;
+    }
+  }
+
+  Future<void> _retryVerifyOnCard() async {
+    if (_autoVerifyInFlight) return;
+    _autoVerifyInFlight = true;
+    try {
+      Feel.tap();
+      final ok = await ref.read(stargazerVerifyProvider.notifier).verifySignedInAccount();
+      if (!mounted) return;
+      if (ok) {
+        Feel.moment(Haptic.launch, Cue.done);
+        await showWhaleIslandStageSheet(context, triggerUnlockCeremony: true);
+      } else {
+        Feel.moment(Haptic.question);
       }
     } finally {
       _autoVerifyInFlight = false;
@@ -499,6 +518,30 @@ class _StargazerPlaqueCardState extends ConsumerState<StargazerPlaqueCard> with 
                             ],
                           ),
                           const SizedBox(height: 6),
+                        ] else if (verify.phase == StargazerVerifyPhase.notStarred && verify.checkedLogin != null) ...[
+                          _CardInlineNotice(
+                            key: const ValueKey('whale-island-card-verify-notice'),
+                            bg: colors.warningContainer,
+                            fg: colors.onWarningContainer,
+                            text: l10n.stargazerNotYetStarred(verify.checkedLogin!),
+                          ),
+                          const SizedBox(height: 6),
+                        ] else if (verify.phase == StargazerVerifyPhase.networkError) ...[
+                          _CardInlineNotice(
+                            key: const ValueKey('whale-island-card-verify-notice'),
+                            bg: colors.dangerContainer,
+                            fg: colors.onDangerContainer,
+                            text: l10n.stargazerNetworkError,
+                          ),
+                          const SizedBox(height: 6),
+                        ] else if (verify.phase == StargazerVerifyPhase.unconfigured) ...[
+                          _CardInlineNotice(
+                            key: const ValueKey('whale-island-card-verify-notice'),
+                            bg: colors.warningContainer,
+                            fg: colors.onWarningContainer,
+                            text: l10n.stargazerUnconfigured,
+                          ),
+                          const SizedBox(height: 6),
                         ] else if (_awaitingGitHubStarReturn) ...[
                           Text(
                             signedIn ? l10n.whaleIslandReturnGuideSignedIn : l10n.whaleIslandReturnGuideSignIn,
@@ -518,24 +561,61 @@ class _StargazerPlaqueCardState extends ConsumerState<StargazerPlaqueCard> with 
                           icon: const Icon(AppIcons.favoriteActive, size: 15),
                           label: Text(l10n.whaleIslandOneTapStarCta, textAlign: TextAlign.center),
                         ),
+                        if (signedIn &&
+                            (verify.phase == StargazerVerifyPhase.notStarred ||
+                                verify.phase == StargazerVerifyPhase.networkError)) ...[
+                          const SizedBox(height: 4),
+                          TextButton(
+                            key: const ValueKey('whale-island-card-verify-retry'),
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                              minimumSize: const Size(0, 32),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            onPressed: () => unawaited(_retryVerifyOnCard()),
+                            child: Text(
+                              verify.phase == StargazerVerifyPhase.notStarred
+                                  ? l10n.stargazerVerifyAgain
+                                  : l10n.whaleIslandVerifyNowSignedIn(signedInLogin!),
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   )
                 else if (stargazer.serialNo == null)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-                    child: OutlinedButton.icon(
-                      key: const ValueKey('whale-island-card-sync-claim'),
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                        minimumSize: const Size(0, 36),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      onPressed: verify.syncingClaim ? null : () => unawaited(_syncClaimNumber()),
-                      icon: verify.syncingClaim
-                          ? const SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 2))
-                          : const Icon(AppIcons.refresh, size: 15),
-                      label: Text(verify.syncingClaim ? l10n.whaleIslandSyncingNumber : l10n.whaleIslandSyncNumber),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (verify.claimError != null) ...[
+                          _CardInlineNotice(
+                            key: const ValueKey('whale-island-card-sync-error'),
+                            bg: colors.warningContainer,
+                            fg: colors.onWarningContainer,
+                            text: verify.claimError == WhaleIslandClaimError.unauthorized
+                                ? l10n.whaleIslandClaimUnauthorized
+                                : l10n.whaleIslandClaimSyncError,
+                          ),
+                          const SizedBox(height: 6),
+                        ],
+                        OutlinedButton.icon(
+                          key: const ValueKey('whale-island-card-sync-claim'),
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            minimumSize: const Size(0, 36),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: verify.syncingClaim ? null : () => unawaited(_syncClaimNumber()),
+                          icon: verify.syncingClaim
+                              ? const SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                              : const Icon(AppIcons.refresh, size: 15),
+                          label: Text(verify.syncingClaim ? l10n.whaleIslandSyncingNumber : l10n.whaleIslandSyncNumber),
+                        ),
+                      ],
                     ),
                   ),
               ],
@@ -545,6 +625,28 @@ class _StargazerPlaqueCardState extends ConsumerState<StargazerPlaqueCard> with 
       ),
     );
   }
+}
+
+/// Quiet inline status/error notice inside the About card action area.
+class _CardInlineNotice extends StatelessWidget {
+  const _CardInlineNotice({super.key, required this.bg, required this.fg, required this.text});
+
+  final Color bg;
+  final Color fg;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: ShapeDecoration(color: bg, shape: Squircle.border(AppShape.md)),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(color: fg, height: 1.35),
+      ),
+    ),
+  );
 }
 
 /// Pure-Flutter miniature diorama illustration tailored to the user's [WhaleIslandDna]

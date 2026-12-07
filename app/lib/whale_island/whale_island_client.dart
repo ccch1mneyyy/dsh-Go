@@ -87,7 +87,7 @@ class WhaleIslandClaimResult {
     if (handle is! String || handle.isEmpty) return null;
     if (dnaHash is! String || dnaHash.isEmpty) return null;
     if (claimedAt is! String || claimedAt.isEmpty) return null;
-    if (totalClaimed is! int || totalClaimed < serialNo) return null;
+    if (totalClaimed is! int || totalClaimed < 1) return null;
     if (dna == null) return null;
     return WhaleIslandClaimResult(
       schemaVersion: schemaVersion as int,

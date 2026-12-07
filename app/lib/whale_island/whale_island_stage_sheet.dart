@@ -313,6 +313,7 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
 
   bool _autoVerifyInFlight = false;
   int? _celebrationSerialNo;
+  DateTime? _lastUnlockHapticAt;
   Timer? _captureTimer;
   WhaleIslandPreviewKey? _lastCapturedKey;
 
@@ -320,6 +321,9 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
   void initState() {
     super.initState();
     _pendingUnlockFx = widget.triggerUnlockCeremony;
+    if (widget.triggerUnlockCeremony) {
+      _celebrationSerialNo = ref.read(easterEggProvider).stargazer?.serialNo;
+    }
     WidgetsBinding.instance.addObserver(this);
   }
 
@@ -472,6 +476,13 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
   }
 
   Future<void> _playUnlockHaptics() async {
+    // Deduplicate when `playStarUnlockFx()` and the engine's `star_unlocked` bridge
+    // echo arrive together during the same unlock ceremony.
+    final now = DateTime.now();
+    if (_lastUnlockHapticAt != null && now.difference(_lastUnlockHapticAt!) < const Duration(milliseconds: 1500)) {
+      return;
+    }
+    _lastUnlockHapticAt = now;
     unawaited(HapticFeedback.mediumImpact());
     Feel.moment(Haptic.launch, Cue.done);
     if (_inFlutterTest) return;
@@ -1379,7 +1390,7 @@ class _WhaleIslandWebViewStageState extends State<_WhaleIslandWebViewStage> {
         _timeout?.cancel();
         widget.events.onReady();
       case 'preview':
-        final data = decoded['dataUrl'] ?? decoded['webp'] ?? decoded['image'] ?? decoded['data'];
+        final data = decoded['dataUrl'] ?? decoded['webp'] ?? decoded['base64'] ?? decoded['image'] ?? decoded['data'];
         if (data is String && data.isNotEmpty) widget.events.onPreviewData(data);
       case 'event':
         final name = decoded['name'] ?? decoded['event'];
