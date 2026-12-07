@@ -168,7 +168,8 @@ Future<void> _drag(WidgetTester tester, String id, int rows) async {
 }
 
 class _OrderReceipts extends PreviewTavern {
-  _OrderReceipts(this.engine, {required this.failFirst});
+  _OrderReceipts(this.engine, this.disk, {required this.failFirst});
+  final Zone disk;
   final Tavern engine;
 
   @override
@@ -186,18 +187,31 @@ class _OrderReceipts extends PreviewTavern {
   final release = Completer<void>();
   final calls = <(String, List<String>)>[];
 
+  int finished = 0;
+  final errors = <Object>[];
+  final diskWrites = <Future<TavernPresetImportResult>>[];
+
   @override
   Future<TavernPresetImportResult> setPresetOrder(String presetId, List<String> identifiers) async {
     calls.add((presetId, [...identifiers]));
-    if (calls.length != 1) return engine.setPresetOrder(presetId, identifiers);
-    started.complete();
-    if (failFirst) {
-      await release.future;
-      throw StateError('first save refused');
+    final first = calls.length == 1;
+    if (first) started.complete();
+    try {
+      if (first && failFirst) {
+        await release.future;
+        throw StateError('first save refused');
+      }
+      final write = disk.run(() => engine.setPresetOrder(presetId, identifiers));
+      diskWrites.add(write);
+      final stored = await write;
+      if (first) await release.future;
+      return stored;
+    } catch (error) {
+      errors.add(error);
+      rethrow;
+    } finally {
+      finished++;
     }
-    final stored = await engine.setPresetOrder(presetId, identifiers);
-    await release.future;
-    return stored;
   }
 }
 
@@ -217,9 +231,10 @@ void witnessedOrders() {
         final engine = (await tester.runAsync(() => openTavern(dir.path)))!;
         addTearDown(() async {
           await engine.close();
-          await dir.delete(recursive: true);
+          if (dir.existsSync()) dir.deleteSync(recursive: true);
         });
-        final store = _OrderReceipts(engine, failFirst: failFirst);
+        final disk = (await tester.runAsync(() async => Zone.current))!;
+        final store = _OrderReceipts(engine, disk, failFirst: failFirst);
         final (_, id) = await _open(tester, using: store);
         Future<void> show() async {
           final open = find.byKey(const ValueKey('tavern-preset-order'));
@@ -241,24 +256,30 @@ void witnessedOrders() {
         await _drag(tester, 'chatHistory', -2);
         final oldOrder = _visibleOrder(tester);
         var intended = oldOrder;
+        var drops = 2;
         await close();
         if (reopen) {
           await show();
           final rows = _visibleOrder(tester);
-          await _drag(tester, rows.first, 2);
+          // Choose a different first row in one drag, whatever the first save changed.
+          final index = rows.last != oldOrder.first ? 2 : 1;
+          await _drag(tester, rows[index], -index);
+          drops++;
           intended = _visibleOrder(tester);
-          if (intended.join() == oldOrder.join()) {
-            await _drag(tester, intended.first, 1);
-            intended = _visibleOrder(tester);
-          }
+          expect(intended.first, rows[index]);
           expect(intended, isNot(oldOrder));
           await close();
+          // The new sheet's accepted drop is durable before the older receipt arrives.
+          await tester.runAsync(() => Future.wait(store.diskWrites));
+          await tester.pump();
         }
         store.release.complete();
+        for (var i = 0; i < drops && store.finished < drops; i++) {
+          await tester.pump();
+          await tester.runAsync(() => Future.wait(store.diskWrites));
+          await tester.pump();
+        }
         await tester.pumpAndSettle();
-        final saved = tavernPresetPrompts(await _raw(tester, store, id)).map((p) => p.id).toList();
-        expect(store.calls.map((v) => v.$1), everyElement(id));
-        expect(saved, intended, reason: 'accepted order must survive the sheet that produced it');
         await tester.pumpWidget(const SizedBox());
         final reopened = await tester.runAsync(() async {
           await engine.close();
@@ -269,7 +290,14 @@ void witnessedOrders() {
             await next.close();
           }
         });
-        expect(reopened!.map((p) => p.id), intended);
+        expect(store.finished, drops);
+        expect(store.errors.map((e) => e.toString()), failFirst ? ['Bad state: first save refused'] : isEmpty);
+        expect(store.calls.map((v) => v.$1), everyElement(id));
+        expect(
+          reopened!.map((p) => p.id),
+          intended,
+          reason: 'accepted order must survive the sheet and database restart',
+        );
         expect(reopened.singleWhere((p) => p.id == 'jailbreak').enabled, isFalse);
       });
     }
@@ -278,7 +306,9 @@ void witnessedOrders() {
 
 void prefillAndOrder() {
   witnessedOrders();
-  testWidgets('prefill and prompt previews keep complete visible characters on the first nonblank line', (tester) async {
+  testWidgets('prefill and prompt previews keep complete visible characters on the first nonblank line', (
+    tester,
+  ) async {
     final prefix = '林' * 39;
     final raw = jsonDecode(_preset) as Map<String, Object?>;
     raw['assistant_prefill'] = '\r\n  $prefix🙂${' ' * 4000}\r\n下一行';
