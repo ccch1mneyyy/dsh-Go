@@ -129,6 +129,12 @@ void main() {
     expect(tavernIsFrontend('<div>x</div>'), isFalse);
   });
 
+  test('a long style block retains every blank line and the narration on each side', () {
+    final rules = List.generate(2000, (i) => '.行$i{padding:1px;margin:0;display:block;color:#abc;}');
+    final css = '<style>\n${rules.join('\n \t\n')}\n</style>';
+    expect(tavernHtmlBlocks('开头\n\n$css\n\n结尾'), ['开头', css, '结尾']);
+  });
+
   test('zod and YAML go only into the islands that could use them', () {
     expect(tavernIslandNeeds('jQuery', '<div>x</div>'), isTrue);
     expect(tavernIslandNeeds('zod', r'<div>x</div><script>$(".a").hide()</script>'), isFalse);
@@ -204,6 +210,70 @@ void main() {
     expect(offline, contains('img-src data: blob:'));
     expect(offline, contains("script-src 'unsafe-inline' 'unsafe-eval'\">"));
     expect(offline, isNot(contains("'unsafe-eval' 'nonce-")));
+  });
+
+  test('the island defers font links even when card scripts are disabled and omits them offline', () {
+    const font = '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter">';
+    String page(bool offline) => tavernIslandDocument(
+      '$font<article>正文</article>',
+      text: const Color(0xff112233),
+      accent: const Color(0xff445566),
+      fontSize: 15,
+      nonce: 'n0nce',
+      noScripts: true,
+      offline: offline,
+    );
+    expect(page(false), contains('<link disabled data-dsh-font rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter"><article>正文</article>'));
+    expect(page(false), contains("script-src-attr 'none'"));
+    expect(page(true), isNot(contains('https://fonts.googleapis.com')));
+    expect(page(true), contains("default-src 'none'"));
+  });
+
+  test('the height reporter starts an empty island and deduplicates later reports', () async {
+    final document = tavernIslandDocument(
+      '',
+      text: const Color(0xff112233),
+      accent: const Color(0xff445566),
+      fontSize: 15,
+      nonce: 'n0nce',
+    );
+    final dir = Directory.systemTemp.createTempSync('dsh-island-height-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/island.html')..writeAsStringSync(document);
+    final result = await Process.run(
+      'node',
+      ['--test', 'test/tavern/support/island_height_test.mjs'],
+      environment: {'DSH_HEIGHT_PAGE': file.path},
+    );
+    expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+  });
+
+  test('height reports and pending story commands belong to their own document', () async {
+    final fixtures = [
+      for (final page in [6, 7])
+        {
+          'page': page,
+          'html': tavernIslandDocument(
+            '',
+            text: const Color(0xff112233),
+            accent: const Color(0xff445566),
+            fontSize: 15,
+            nonce: 'n0nce',
+            noScripts: true,
+            page: page,
+          ),
+          'update': tavernIslandStoryUpdateJs(page, {'latest': page}),
+        },
+    ];
+    final dir = Directory.systemTemp.createTempSync('dsh-island-height-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/documents.json')..writeAsStringSync(jsonEncode(fixtures));
+    final result = await Process.run(
+      'node',
+      ['--test', 'test/tavern/support/island_document_height_test.mjs'],
+      environment: {'DSH_ISLAND_DOCUMENTS': file.path},
+    );
+    expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
   });
 
   test("a status bar's island reads its floor (read only), with jQuery and lodash first", () {
