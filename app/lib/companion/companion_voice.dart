@@ -606,7 +606,7 @@ const _systemSpeechLimit = 3999;
 // Only an utterance with audible content may replace the sentences already queued.
 final companionSpokenContent = RegExp(r'[^\s\p{P}\p{Cc}\p{Default_Ignorable_Code_Point}~～]', unicode: true);
 final companionSentenceEnd = RegExp(r'[。！？!?…~～]');
-final _speechBreaks = RegExp(r'[。！？!?…~～\n]+');
+final _speechBreaks = RegExp(r'[。！？!?…~～\n\v\f\u2028\u2029]+');
 final _clausePause = RegExp(r'[,，;；:：、]');
 
 /// Lossless, bounded text for the phone synthesizer. Keep a written character
