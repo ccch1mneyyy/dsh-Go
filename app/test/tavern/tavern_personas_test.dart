@@ -76,7 +76,6 @@ void main() {
     expect((await tavern.personaSelection()).defaultPersonaId, first.id);
   });
 
-
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   testWidgets('the first persona becomes the default', (tester) async {
