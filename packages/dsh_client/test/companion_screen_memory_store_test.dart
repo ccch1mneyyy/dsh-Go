@@ -156,13 +156,13 @@ void main() {
     await directory.delete(recursive: true);
   });
 
-  void deferScreen(String id) {
-    expect(store.deferShownScreenOriginal((
-      history: (id: store.archiveId, cutoff: store.archive['history_after_seq']! as int),
-      id: id, sessionId: 'light:screen', characterId: character, hostKey: null,
-      words: '灯是蓝色的。', saidAtUtc: now, offsetMinutes: 0, saw: null, appLabel: null,
-    )), isTrue);
-  }
+  CompanionShownScreenLine shownLine(String id, {String words = '灯是蓝色的。'}) => (
+    history: (id: store.archiveId, cutoff: store.archive['history_after_seq']! as int),
+    id: id, sessionId: 'light:screen', characterId: character, hostKey: null,
+    words: words, saidAtUtc: now, offsetMinutes: 0, saw: null, appLabel: null,
+  );
+
+  void deferScreen(String id) => expect(store.deferShownScreenOriginal(shownLine(id)), isTrue);
 
   void Function() damageUsagePage(String path, String table) {
     final journal = sqlite3.open(path);
@@ -184,6 +184,77 @@ void main() {
     writeHeader(0xa5);
     return () => writeHeader(header);
   }
+
+  for (final pendingDisplay in [false, true]) {
+    test('a failed shown-line write releases its damaged index for the next attempt (pending display: $pendingDisplay)', () {
+      deferScreen('screen::first');
+      deferScreen('screen::second');
+      final path = '${store.databasePath}.screen-usage.sqlite';
+      const index = 'sqlite_autoindex_shown_screen_lines_1';
+      damageUsagePage(path, index);
+      final probe = sqlite3.open(path, mode: OpenMode.readOnly);
+      try {
+        expect(() => probe.select('SELECT words FROM shown_screen_lines INDEXED BY $index WHERE archive_id=?',
+            [store.archiveId]), throwsA(isA<SqliteException>().having((e) => e.resultCode, 'index', SqlError.SQLITE_CORRUPT)));
+        expect(probe.select('SELECT source_id FROM shown_screen_lines NOT INDEXED ORDER BY rowid')
+            .map((row) => row['source_id']), ['screen::first', 'screen::second']);
+      } finally {
+        probe.close();
+      }
+
+      final pending = {'screen::second'};
+      if (pendingDisplay) {
+        store.keepPendingEarlierPhoneScreens(pending, () => pending);
+      }
+      final next = shownLine('screen::next', words: '灯转绿了。');
+      expect(store.deferShownScreenOriginal(next), isFalse);
+      if (pendingDisplay) {
+        expect(store.messages().map((row) => row['id']), ['screen::first']);
+        expect(File(path).existsSync(), isTrue);
+        pending.clear();
+        expect(store.deferShownScreenOriginal(next), isFalse);
+      }
+      expect(store.deferShownScreenOriginal(next), isTrue);
+      store.close();
+      open();
+      expect(store.messages().map((row) => (row['id'], row['text'])), [
+        ('screen::first', '灯是蓝色的。'), ('screen::second', '灯是蓝色的。'), ('screen::next', '灯转绿了。'),
+      ]);
+    });
+  }
+
+  test('a broken shown-line overflow preserves its readable sibling and the next original', () {
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    expect(store.deferShownScreenOriginal(shownLine('screen::broken', words: '灯' * 24000)), isTrue);
+    final sizeProbe = sqlite3.open(path, mode: OpenMode.readOnly);
+    final size = sizeProbe.select('PRAGMA page_size').single.values.single as int;
+    final pages = sizeProbe.select('PRAGMA page_count').single.values.single as int;
+    sizeProbe.close();
+    deferScreen('screen::sibling');
+    final file = File(path).openSync(mode: FileMode.writeOnlyAppend);
+    try {
+      file.setPositionSync((pages - 2) * size);
+      file.writeFromSync([0xff, 0xff, 0xff, 0xff]);
+    } finally {
+      file.closeSync();
+    }
+    final probe = sqlite3.open(path, mode: OpenMode.readOnly);
+    try {
+      expect(() => probe.select('SELECT words FROM shown_screen_lines WHERE rowid=1'),
+          throwsA(isA<SqliteException>().having((e) => e.resultCode, 'overflow', SqlError.SQLITE_CORRUPT)));
+      expect(probe.select('SELECT words FROM shown_screen_lines WHERE rowid=2').single['words'], '灯是蓝色的。');
+    } finally {
+      probe.close();
+    }
+
+    store.close();
+    open();
+    expect(store.messages().map((row) => row['id']), ['screen::sibling']);
+    deferScreen('screen::next');
+    store.close();
+    open();
+    expect(store.messages().map((row) => row['id']), ['screen::sibling', 'screen::next']);
+  });
 
   for (final legacy in [false, true]) {
     test('damaged usage journal releases its own handle and respects a peer (legacy=$legacy)', () {
