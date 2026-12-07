@@ -633,6 +633,7 @@ class CompanionMemoryStore {
       _replayOriginals(journal, throughId: throughId, pendingEarlierScreenIds: pendingEarlierScreenIds);
       journal.execute('COMMIT');
     });
+    _retrySettledReceiptCleanup();
   }
 
   // A damaged file stays intact under the isolation lock while readable

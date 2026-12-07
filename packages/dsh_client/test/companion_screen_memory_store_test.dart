@@ -729,6 +729,72 @@ void main() {
     }
   }
 
+  test('a reader holding the journal commit leaves settled originals available to chat', () {
+    const ids = ['screen::first', 'screen::second'];
+    for (final id in ids) {
+      deferScreen(id);
+    }
+    final sidePath = '${store.databasePath}.screen-usage.sqlite';
+    store.close();
+    final reader = sqlite3.open(sidePath);
+    try {
+      expect(reader.select('PRAGMA journal_mode=DELETE').single.values.single, 'delete');
+      reader.execute('BEGIN');
+      expect(reader.select('SELECT source_id FROM shown_screen_lines'), hasLength(2));
+      open();
+      expect(store.messages().map((row) => row['id']), ids);
+      say('user::reply', '两盏灯都亮了。', role: 'user');
+      expect(store.messages().map((row) => row['id']), [...ids, 'user::reply']);
+    } finally {
+      reader.close();
+    }
+    store.retryDeferredScreenUsage();
+    final journal = sqlite3.open(sidePath);
+    try {
+      expect(journal.select('SELECT source_id FROM shown_screen_lines'), isEmpty);
+    } finally {
+      journal.close();
+    }
+    store.close();
+    open();
+    expect(store.messages().map((row) => row['id']), [...ids, 'user::reply']);
+  });
+
+  test('a damaged original cleanup leaves independently settled usage removable', () {
+    const line = 'screen::first';
+    final request = store.reserveRequest(category: 'chat', provider: 'local', model: 'm',
+        inputTokens: 3, outputTokens: 3)!;
+    store.markRequestSent(request);
+    final usage = {'terminal': 'complete', 'input_tokens': 2};
+    expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: request, provider: 'local',
+        model: 'm', usage: usage), isTrue);
+    deferScreen(line);
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    store.close();
+    final reader = sqlite3.open(path);
+    try {
+      reader.execute('BEGIN');
+      expect(reader.select('SELECT source_id FROM shown_screen_lines'), hasLength(1));
+      open();
+      expect(store.messages().map((r) => r['id']), [line]);
+      expect(store.requests().single['raw_usage'], usage);
+    } finally {
+      reader.close();
+    }
+
+    final side = sqlite3.open(path);
+    try {
+      // Only the screen table's delete trigger needs the missing order table.
+      side.execute('DROP TABLE original_receipt_order');
+      expect(side.select('SELECT request_id FROM receipts'), hasLength(1));
+      say('user::reply', '都看到了。', role: 'user');
+      expect(side.select('SELECT request_id FROM receipts'), isEmpty);
+      expect(side.select('SELECT source_id FROM shown_screen_lines'), hasLength(1));
+    } finally {
+      side.close();
+    }
+  });
+
   test('a partly recovered transcript retries the remaining original after storage frees up', () {
     deferScreen('screen::first');
     deferScreen('screen::second');
