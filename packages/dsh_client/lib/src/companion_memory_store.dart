@@ -688,7 +688,7 @@ class CompanionMemoryStore {
     SqliteException? unreadable;
     var canIsolate = true;
     late final recoveredSequences = _readOriginalSequences(journal);
-    final candidates = <({String table, int? sequence, bool Function() replay, bool Function() valid})>[];
+    final candidates = <({String table, String message, int? sequence, bool Function() replay, bool Function() valid})>[];
     for (final (table, apply) in [
       ('shown_screen_lines', _replayShownScreenLine),
       ('completed_chat_replies', (MemoryRow current, Row row) =>
@@ -749,16 +749,22 @@ class CompanionMemoryStore {
         } else {
           sequence = row['receipt_sequence'] as int?;
         }
-        candidates.add((table: table, sequence: sequence, replay: replay, valid: valid));
+        final message = table == 'shown_screen_lines' ? '${row['source_id']}' : "reply:${row['source_id']}:${row['request_id']}";
+        candidates.add((table: table, message: message, sequence: sequence, replay: replay, valid: valid));
       }
     }
     var useTableOrder = false;
     if (unreadable != null) {
       candidates.removeWhere((receipt) => !receipt.valid());
-      if (candidates.any((receipt) => receipt.sequence == null)) {
+      // A copy whose message is already archived or forgotten appends nothing,
+      // so it cannot make the order of the remaining receipts ambiguous.
+      final unsettled = candidates.where((receipt) => _db.select(
+          'SELECT 1 FROM memory_messages WHERE id=? UNION ALL SELECT 1 FROM memory_deleted_messages WHERE id=?',
+          [receipt.message, receipt.message]).isEmpty).toList();
+      if (unsettled.any((receipt) => receipt.sequence == null)) {
         // Both the ordinary and fallback queries visit one table in rowid order.
         // That order has no meaning across two different receipt tables.
-        if (candidates.any((receipt) => receipt.table != candidates.first.table)) {
+        if (unsettled.any((receipt) => receipt.table != unsettled.first.table)) {
           if (!salvaging) throw unreadable;
           return false;
         }

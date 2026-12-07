@@ -1687,6 +1687,32 @@ void main() {
     });
   }
 
+  test('an archived legacy screen copy does not hold back a reply behind an unreadable index', () {
+    final question = say('user::before', '船到哪里了？', role: 'user');
+    final control = store.archive['control_revision']! as int;
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    say('screen::first', '灯是蓝色的。');
+    deferScreen('screen::first');
+    expect(store.deferConfirmedHostReply(source: question, requestId: 'host', controlRevision: control,
+        text: '船在码头。', saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true)), isTrue);
+    store.close();
+    final journal = sqlite3.open(path);
+    for (final trigger in journal.select("SELECT name FROM sqlite_schema WHERE type='trigger'")) {
+      journal.execute('DROP TRIGGER ${trigger['name']}');
+    }
+    journal.execute('DROP TABLE original_receipt_order');
+    expect(journal.select('SELECT source_id FROM shown_screen_lines').single['source_id'], 'screen::first');
+    final index = journal.select("PRAGMA index_list('shown_screen_lines')").single['name'] as String;
+    journal.close();
+    damageUsagePage(path, index);
+    const expected = ['user::before', 'screen::first', 'reply:user::before:host'];
+    open();
+    expect(store.messages().map((row) => row['id']), expected);
+    store.close();
+    open();
+    expect(store.messages().map((row) => row['id']), expected);
+  });
+
   test('unreadable receipt order does not isolate independently readable originals', () {
     final question = say('user::lamp', '岸边是什么？', role: 'user', offset: 0);
     final id = store.reserveRequest(category: 'chat', provider: 'local', model: 'model', inputTokens: 3, outputTokens: 3)!;
