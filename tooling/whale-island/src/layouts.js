@@ -47,7 +47,7 @@ export const ROOM_LAYOUTS = {
     secondaryCabinet: null,
     seating: { model: 'couch_pillows', pos: [0.06, 0, -2.26], rotY: 0, scale: 0.74, footprint: [2.22, 1.16] },
     floorLamp: { pos: [-2.22, 0, -2.22], scale: 0.80, footprint: [0.76, 0.76] },
-    sideTable: { style: 'round', pos: [-2.05, 0, 1.98], rotY: 0.45, topY: 0.565, footprint: [0.78, 0.78] },
+    sideTable: { style: 'round', pos: [-2.22, 0, 2.22], rotY: 0.45, topY: 0.565, footprint: [0.78, 0.78] },
     whaleZone: {
       rugPos: [0.98, 0.012, 1.05],
       rugSize: [2.52, 1.92],
@@ -59,7 +59,7 @@ export const ROOM_LAYOUTS = {
     },
     plantSlot: { pos: [2.26, 0, -0.68], rotY: -0.45, scale: 0.90, footprint: [0.88, 0.88] },
     heroTabletopSlot: { pos: [2.08, 0.80, -2.38], rotY: -0.18 },
-    heroFloorSlot: { pos: [-1.04, 0, 2.04], rotY: 0.65, footprint: [0.84, 0.84] },
+    heroFloorSlot: { pos: [-1.06, 0, 1.60], rotY: 0.58, footprint: [0.84, 0.84] },
     frameOnCabinet: null,
     wallShelves: [
       { model: 'shelf_B_large_decorated', pos: [0.06, 2.02, -2.86], scale: 0.76 },
@@ -127,8 +127,8 @@ export const ROOM_LAYOUTS = {
       rugSize: [2.36, 1.84],
       nestPos: [0.52, 0.025, 0.88],
       whaleRotY: 0.20,
-      moonPos: [1.46, 0.02, 1.54],
-      moonRotY: -0.55,
+      moonPos: [-0.42, 0.02, 1.54],
+      moonRotY: 0.48,
       footprint: [1.68, 1.68],
     },
     plantSlot: { pos: [-2.18, 0, -0.96], rotY: 0.55, scale: 0.88, footprint: [0.86, 0.86] },
@@ -182,13 +182,35 @@ export function validateAllLayouts() {
     pushBox('floorLamp', lay.floorLamp.pos, lay.floorLamp.footprint);
     pushBox('sideTable', lay.sideTable.pos, lay.sideTable.footprint);
     pushBox('whaleNest', lay.whaleZone.nestPos, lay.whaleZone.footprint);
+    pushBox('moonLamp', lay.whaleZone.moonPos, [0.44, 0.44]);
     pushBox('plantSlot', lay.plantSlot.pos, lay.plantSlot.footprint);
     pushBox('heroFloorSlot', lay.heroFloorSlot.pos, lay.heroFloorSlot.footprint);
+
+    // Also verify moonLamp clears the folded blanket mounted at nestPos + (0.62, 0.54)
+    const bx = lay.whaleZone.nestPos[0] + 0.62;
+    const bz = lay.whaleZone.nestPos[2] + 0.54;
+    const mx = lay.whaleZone.moonPos[0];
+    const mz = lay.whaleZone.moonPos[2];
+    const moonToBlanket = Math.hypot(mx - bx, mz - bz);
+    if (moonToBlanket < 0.72) {
+      issues.push(`${name}: moonLamp too close to folded blanket (dist=${moonToBlanket.toFixed(2)} < 0.72)`);
+    }
 
     for (let i = 0; i < boxes.length; i++) {
       for (let j = i + 1; j < boxes.length; j++) {
         const a = boxes[i];
         const b = boxes[j];
+        // moonLamp intentionally snuggles just outside the circular knit nest rim (check radial clearance)
+        if ((a.id === 'whaleNest' && b.id === 'moonLamp') || (a.id === 'moonLamp' && b.id === 'whaleNest')) {
+          const dist = Math.hypot(
+            lay.whaleZone.nestPos[0] - lay.whaleZone.moonPos[0],
+            lay.whaleZone.nestPos[2] - lay.whaleZone.moonPos[2],
+          );
+          if (dist < 1.02) {
+            issues.push(`${name}: moonLamp clips knit nest (dist=${dist.toFixed(2)} < 1.02)`);
+          }
+          continue;
+        }
         const overlapX = Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX);
         const overlapZ = Math.min(a.maxZ, b.maxZ) - Math.max(a.minZ, b.minZ);
         if (overlapX > 0.02 && overlapZ > 0.02) {

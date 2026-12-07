@@ -440,11 +440,14 @@ async function run() {
       console.log(`[verify] Rendered ${shot.file} (${shot.label}) | geo=${state.memory.geometries} tex=${state.memory.textures}`);
     }
 
-    // Verify captureWebP, playStarUnlockFx, randomizePreview, and dispose!
+    // Verify captureWebP, serialized applyConfig -> playStarUnlockFx (no race!), randomizePreview, and dispose!
     const apiChecks = await cdp.evalAsync(`(async () => {
       const api = window.__WHALE_API__;
-      api.playStarUnlockFx();
+      // Test fire-and-forget applyConfig followed immediately by playStarUnlockFx (Flutter runJavaScript pattern)
+      api.applyConfig({ serialNo: null, handle: 'sync_test', daysTogether: 7, starLit: true });
+      await api.playStarUnlockFx();
       api.renderAt(4.2, 0.05);
+      const syncedState = api.getState();
       const webp = api.captureWebP(640, 460);
       const rand = await api.randomizePreview();
       api.dispose();
@@ -452,6 +455,8 @@ async function run() {
         webpOk: typeof webp === 'string' && webp.startsWith('data:image/') && webp.length > 4000,
         webpLen: webp ? webp.length : 0,
         webpHead: webp ? webp.slice(0, 24) : '',
+        syncedLit: syncedState.starLit,
+        syncedSerial: syncedState.serialNo,
         randHash: rand?.dnaHash || '',
         disposedReady: api.ready,
       };

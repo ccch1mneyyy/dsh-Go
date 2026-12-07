@@ -348,42 +348,43 @@ function buildWhalePlush(whalePaletteKey, whaleAccessoryKey, accentKey) {
       accessoryGroup.add(leaf);
     }
   } else if (whaleAccessoryKey === 'sleep_mask') {
-    accessoryGroup.position.set(0, 0.425, 0.215);
-    accessoryGroup.rotation.set(-0.56, 0, 0);
+    // Perched cleanly ON TOP of the whale's forehead surface (u≈0.14..0.18 -> y≈0.48, z≈0.34)
+    accessoryGroup.position.set(0, 0.485, 0.335);
+    accessoryGroup.rotation.set(-0.68, 0, 0);
     const satinMat = new THREE.MeshPhysicalMaterial({
-      color: '#f6ead9',
-      roughness: 0.44,
+      color: '#fbf1e3',
+      roughness: 0.42,
       metalness: 0.04,
-      sheen: 0.9,
+      sheen: 0.92,
       sheenColor: new THREE.Color('#ffffff'),
     });
     const innerPadMat = new THREE.MeshPhysicalMaterial({
       color: accent.primaryFabric,
-      roughness: 0.50,
+      roughness: 0.48,
       sheen: 0.85,
       sheenColor: new THREE.Color('#fff5e6'),
     });
-    const strapMat = new THREE.MeshStandardMaterial({ color: '#efe5d6', roughness: 0.85 });
+    const strapMat = new THREE.MeshStandardMaterial({ color: '#f2e8da', roughness: 0.85 });
 
-    // Contoured sleep mask cushion perched visibly on whale's forehead
+    // Contoured cloud-like sleep mask cushion proud of the forehead curve
     const maskShape = new THREE.Shape();
-    maskShape.moveTo(-0.20, 0.03);
-    maskShape.bezierCurveTo(-0.19, 0.108, -0.055, 0.108, 0, 0.075);
-    maskShape.bezierCurveTo(0.055, 0.108, 0.19, 0.108, 0.20, 0.03);
-    maskShape.bezierCurveTo(0.20, -0.058, 0.075, -0.082, 0, -0.028);
-    maskShape.bezierCurveTo(-0.075, -0.082, -0.20, -0.058, -0.20, 0.03);
+    maskShape.moveTo(-0.21, 0.03);
+    maskShape.bezierCurveTo(-0.20, 0.112, -0.055, 0.112, 0, 0.078);
+    maskShape.bezierCurveTo(0.055, 0.112, 0.20, 0.112, 0.21, 0.03);
+    maskShape.bezierCurveTo(0.21, -0.062, 0.078, -0.086, 0, -0.028);
+    maskShape.bezierCurveTo(-0.078, -0.086, -0.21, -0.062, -0.21, 0.03);
     const maskGeo = new THREE.ExtrudeGeometry(maskShape, {
-      depth: 0.026,
+      depth: 0.030,
       bevelEnabled: true,
-      bevelThickness: 0.016,
-      bevelSize: 0.014,
+      bevelThickness: 0.018,
+      bevelSize: 0.016,
       bevelSegments: 5,
     });
     maskGeo.center();
     const mp = maskGeo.attributes.position;
     for (let i = 0; i < mp.count; i++) {
       const mx = mp.getX(i);
-      mp.setZ(i, mp.getZ(i) - mx * mx * 1.35);
+      mp.setZ(i, mp.getZ(i) - mx * mx * 0.92);
     }
     maskGeo.computeVertexNormals();
     const maskMesh = new THREE.Mesh(maskGeo, satinMat);
@@ -391,25 +392,25 @@ function buildWhalePlush(whalePaletteKey, whaleAccessoryKey, accentKey) {
     accessoryGroup.add(maskMesh);
 
     const innerMesh = new THREE.Mesh(maskGeo, innerPadMat);
-    innerMesh.scale.set(0.84, 0.80, 0.65);
-    innerMesh.position.z = 0.014;
+    innerMesh.scale.set(0.84, 0.80, 0.60);
+    innerMesh.position.z = 0.018;
     accessoryGroup.add(innerMesh);
 
-    // Golden star embroidery badge on mask
-    const goldMat = new THREE.MeshStandardMaterial({ color: '#ffe38c', emissive: '#e0a534', emissiveIntensity: 0.45, roughness: 0.3 });
-    const tinyStar = new THREE.Mesh(buildStarFacetedGeometry(0.038, 0.016, 0.010), goldMat);
-    tinyStar.position.set(0, 0.022, 0.036);
+    // Golden star embroidery badge clearly visible on top of the mask pad
+    const goldMat = new THREE.MeshStandardMaterial({ color: '#ffe38c', emissive: '#e0a534', emissiveIntensity: 0.55, roughness: 0.26 });
+    const tinyStar = new THREE.Mesh(buildStarFacetedGeometry(0.044, 0.019, 0.012), goldMat);
+    tinyStar.position.set(0, 0.022, 0.042);
     accessoryGroup.add(tinyStar);
 
-    // Soft elastic strap hugging around back of head
+    // Soft elastic strap hugging cleanly outside the plush head contour
     const strapCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-0.19, 0.01, -0.04),
-      new THREE.Vector3(-0.30, -0.02, -0.22),
-      new THREE.Vector3(0, -0.04, -0.45),
-      new THREE.Vector3(0.30, -0.02, -0.22),
-      new THREE.Vector3(0.19, 0.01, -0.04),
+      new THREE.Vector3(-0.20, 0.0, -0.03),
+      new THREE.Vector3(-0.36, -0.08, -0.20),
+      new THREE.Vector3(0, -0.14, -0.44),
+      new THREE.Vector3(0.36, -0.08, -0.20),
+      new THREE.Vector3(0.20, 0.0, -0.03),
     ]);
-    accessoryGroup.add(new THREE.Mesh(new THREE.TubeGeometry(strapCurve, 28, 0.013, 8, false), strapMat));
+    accessoryGroup.add(new THREE.Mesh(new THREE.TubeGeometry(strapCurve, 28, 0.014, 8, false), strapMat));
   } else {
     // starry_cap (signature nightcap with verified outward winding!)
     accessoryGroup.position.set(0.01, 0.46, 0.06);
@@ -1452,10 +1453,10 @@ function buildHeroProp(parent, layout, config) {
 
   const cabLower = new THREE.Mesh(new RoundedBoxGeometry(0.66, 0.84, 0.56, 3, 0.018), darkWood);
   cabLower.position.set(0, 0.42, 0); cabLower.castShadow = true; cabLower.receiveShadow = true;
-  const cabUpper = new THREE.Mesh(new RoundedBoxGeometry(0.66, 0.68, 0.46, 3, 0.018), midWood);
-  cabUpper.position.set(0, 1.16, -0.05); cabUpper.castShadow = true;
+  const cabUpper = new THREE.Mesh(new RoundedBoxGeometry(0.66, 0.68, 0.42, 3, 0.018), midWood);
+  cabUpper.position.set(0, 1.16, -0.06); cabUpper.castShadow = true;
   const controlDeck = new THREE.Mesh(new RoundedBoxGeometry(0.68, 0.08, 0.28, 3, 0.015), darkWood);
-  controlDeck.position.set(0, 0.84, 0.20); controlDeck.rotation.x = 0.16; controlDeck.castShadow = true;
+  controlDeck.position.set(0, 0.82, 0.21); controlDeck.rotation.x = 0.16; controlDeck.castShadow = true;
   g.add(cabLower, cabUpper, controlDeck);
 
   // Brass side trim & coin slot
@@ -1482,8 +1483,17 @@ function buildHeroProp(parent, layout, config) {
     new THREE.PlaneGeometry(0.56, 0.13),
     new THREE.MeshStandardMaterial({ map: marTex, emissiveMap: marTex, emissive: '#ffffff', emissiveIntensity: 1.15 }),
   );
-  marquee.position.set(0, 1.40, 0.185);
+  marquee.position.set(0, 1.40, 0.156);
   g.add(marquee);
+
+  // Framed CRT bezel sitting proud of cabUpper (front face at z = +0.15) so tilted screen never clips!
+  const crtBezel = new THREE.Mesh(
+    new RoundedBoxGeometry(0.56, 0.45, 0.045, 2, 0.010),
+    new THREE.MeshStandardMaterial({ color: '#141822', roughness: 0.45, metalness: 0.35 }),
+  );
+  crtBezel.position.set(0, 1.12, 0.172);
+  crtBezel.rotation.x = -0.06;
+  g.add(crtBezel);
 
   // Animated CRT pixel whale screen
   const scrCan = makeCanvas(256, 224);
@@ -1496,15 +1506,13 @@ function buildHeroProp(parent, layout, config) {
       if (tick === lastTick) return;
       lastTick = tick;
       sCtx.fillStyle = '#091224'; sCtx.fillRect(0, 0, 256, 224);
-      // Pixel stars
       for (let i = 0; i < 18; i++) {
         const sx = (i * 53 + tick * 7) % 248;
-        const sy = (i * 37) % 190 + 12;
+        const sy = (i * 37) % 160 + 14;
         sCtx.fillStyle = i % 3 === 0 ? '#ffd166' : '#7ec8e3';
         sCtx.fillRect(sx, sy, 4, 4);
       }
-      // Cute bouncing pixel whale
-      const wy = 96 + Math.round(Math.sin(tick * 0.5) * 14);
+      const wy = 84 + Math.round(Math.sin(tick * 0.5) * 12);
       sCtx.fillStyle = '#4f7cff';
       sCtx.fillRect(96, wy, 64, 34);
       sCtx.fillRect(104, wy - 8, 48, 8);
@@ -1514,29 +1522,29 @@ function buildHeroProp(parent, layout, config) {
       sCtx.fillStyle = '#ffd166';
       sCtx.font = '700 18px Consolas, monospace';
       sCtx.textAlign = 'center';
-      sCtx.fillText('HI-SCORE  00042', 128, 28);
+      sCtx.fillText('HI-SCORE  00042', 128, 30);
       sCtx.fillStyle = '#5eead4';
-      sCtx.fillText(tick % 2 === 0 ? 'INSERT ★ COIN' : 'READY PLAYER 1', 128, 204);
+      sCtx.fillText(tick % 2 === 0 ? 'INSERT ★ COIN' : 'READY PLAYER 1', 128, 178);
       scrTex.needsUpdate = true;
     },
   };
   arcadeScreenCtrl.redraw(0);
   const crt = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.50, 0.42),
+    new THREE.PlaneGeometry(0.50, 0.39),
     new THREE.MeshStandardMaterial({ map: scrTex, emissiveMap: scrTex, emissive: '#ffffff', emissiveIntensity: 0.95, roughness: 0.35 }),
   );
-  crt.position.set(0, 1.11, 0.186); crt.rotation.x = -0.14;
+  crt.position.set(0, 1.12, 0.198); crt.rotation.x = -0.06;
   g.add(crt);
 
-  // Joystick & arcade buttons
-  const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.08, 8), brassMat);
-  stick.position.set(-0.14, 0.91, 0.20);
-  const ball = new THREE.Mesh(new THREE.SphereGeometry(0.026, 12, 10), new THREE.MeshStandardMaterial({ color: '#e6495c', roughness: 0.25 }));
-  ball.position.set(-0.14, 0.96, 0.20);
+  // Joystick & arcade buttons positioned forward on controlDeck so they never block CRT text
+  const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.065, 8), brassMat);
+  stick.position.set(-0.15, 0.875, 0.255);
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(0.024, 12, 10), new THREE.MeshStandardMaterial({ color: '#e6495c', roughness: 0.25 }));
+  ball.position.set(-0.15, 0.915, 0.255);
   g.add(stick, ball);
-  for (const [bx, bz, col] of [[0.06, 0.21, '#ffd166'], [0.13, 0.19, '#5eead4'], [0.19, 0.23, '#ff8fa3'], [0.12, 0.25, '#82aaff']]) {
+  for (const [bx, bz, col] of [[0.06, 0.24, '#ffd166'], [0.13, 0.22, '#5eead4'], [0.19, 0.26, '#ff8fa3'], [0.12, 0.28, '#82aaff']]) {
     const btn = new THREE.Mesh(new THREE.CylinderGeometry(0.020, 0.022, 0.018, 12), new THREE.MeshStandardMaterial({ color: col, roughness: 0.3 }));
-    btn.position.set(bx, 0.885, bz); btn.rotation.x = 0.16;
+    btn.position.set(bx, 0.86, bz); btn.rotation.x = 0.16;
     g.add(btn);
   }
 
@@ -1684,7 +1692,9 @@ function buildWallStories(parent, layout, config) {
     ctx.fillStyle = lit ? '#ffe5a3' : '#bfc8d6';
     ctx.font = '700 30px Consolas, sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    const label = lit && num ? `★ STARGAZER · #${String(num).padStart(5, '0')}` : '☆ UNLIT · STAR TO CLAIM';
+    const label = lit && num
+      ? `★ STARGAZER · #${String(num).padStart(5, '0')}`
+      : (lit ? '★ STARGAZER · SYNCING' : '☆ UNLIT · STAR TO CLAIM');
     ctx.fillText(label, 256, 48, 476);
     return makeTex(c, { srgb: true });
   }

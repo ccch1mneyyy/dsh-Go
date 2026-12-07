@@ -746,7 +746,7 @@ export function createPlaqueTextures({
 
   const titleText = starLit && validSerial
     ? `NO. ${String(validSerial).padStart(5, '0')}   ·   第 ${validSerial} 号鲸屿`
-    : 'NO. ?????   ·   点亮 Star 领取专属编号';
+    : (starLit ? 'NO. ?????   ·   星章已点亮 · 同步编号中' : 'NO. ?????   ·   点亮 Star 领取专属编号');
 
   const subText = starLit
     ? `@${safeHandle}   ·   ★ VERIFIED STARGAZER   ·   ${safeDays} DAYS`

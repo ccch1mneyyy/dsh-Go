@@ -22,6 +22,7 @@ function parseBootConfig() {
 
   // Optional embedded mode hides standalone HUD when loaded inside Flutter WebView
   if (params.get('embed') === '1' || params.get('hud') === '0') {
+    cfg.embedded = true;
     const hud = document.getElementById('hudLayer');
     if (hud) hud.style.display = 'none';
   }

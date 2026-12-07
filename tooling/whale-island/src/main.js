@@ -183,6 +183,9 @@ function buildPetLines(cfg, timeBucket) {
 export async function mountWhaleIsland(container, initialConfig = {}) {
   const params = new URLSearchParams(window.location.search);
   const isHeadless = params.get('headless') === '1';
+  let isEmbeddedMode = initialConfig.embedded === true
+    || params.get('embed') === '1'
+    || params.get('hud') === '0';
 
   let qualitySetting = initialConfig.quality || 'auto';
   let activeQuality = isHeadless ? 'high' : resolveQualityMode(qualitySetting);
@@ -669,6 +672,14 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
           return;
         }
         if (cur.name === 'star_shadowbox' || cur.name === 'collector_plaque') {
+          if (isEmbeddedMode) {
+            // In embedded Flutter app mode, never allow locally spoofing an unverified Star unlock
+            showToast(currentConfig.starLit
+              ? '★ 已认证 GitHub Star 鎏金星章'
+              : '☆ 在应用内一键点亮 GitHub Star，即可领取专属编号与星章');
+            postBridgeMessage({ type: 'event', name: 'plaque_tap', starLit: currentConfig.starLit });
+            return;
+          }
           const nextLit = !currentConfig.starLit;
           setStarLit(nextLit, nextLit);
           if (!nextLit) showToast('☆ 已切换为未点星素体预览（点击再次点亮）');
@@ -886,15 +897,24 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
       stepFrame(0.016);
     },
     setStarLit: (lit, playFx = false) => {
-      setStarLit(lit, playFx);
-      stepFrame(0.016);
+      buildQueue = buildQueue.then(() => {
+        if (disposed) return;
+        setStarLit(lit, playFx);
+        stepFrame(0.016);
+      });
+      return buildQueue;
     },
     playStarUnlockFx: () => {
-      playStarUnlockFx();
-      stepFrame(0.016);
+      buildQueue = buildQueue.then(() => {
+        if (disposed) return;
+        playStarUnlockFx();
+        stepFrame(0.016);
+      });
+      return buildQueue;
     },
     setQuality: (q) => applyConfig({ quality: q }),
     setHudVisible: (visible) => {
+      isEmbeddedMode = !visible;
       const el = document.getElementById('hudLayer');
       if (el) el.style.display = visible ? '' : 'none';
     },
