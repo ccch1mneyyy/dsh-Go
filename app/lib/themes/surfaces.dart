@@ -107,16 +107,8 @@ class GlassStyle {
       listEquals(other.shadows, shadows);
 
   @override
-  int get hashCode => Object.hash(
-    fill,
-    fallbackFill,
-    hairline,
-    hairlineWidth,
-    rim,
-    blurSigma,
-    saturation,
-    Object.hashAll(shadows),
-  );
+  int get hashCode =>
+      Object.hash(fill, fallbackFill, hairline, hairlineWidth, rim, blurSigma, saturation, Object.hashAll(shadows));
 }
 
 /// 页面材质扩展:背景渐变、光晕、用户气泡、四种玻璃。
@@ -139,6 +131,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
     this.accent = AppAccent.mist,
     this.blurEnabled = true,
     this.hasWallpaper = false,
+    this.wallpaperGuarded = false,
   });
 
   /// 页面竖向渐变的顶 / 底。
@@ -172,8 +165,12 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
   final bool blurEnabled;
 
   /// 当前页面是否铺着自定义壁纸(由 `WallpaperBackdrop` 向下注入)。
-  /// 为真时卡片、行内代码、代码块与卡内输入框改用更柔和的半透表面。
+  /// 为真时卡片、代码块与卡内输入框改用更柔和的半透表面。
   final bool hasWallpaper;
+
+  /// 自定义壁纸且启用了自动文字保护(`guard`)。仅在受保护壁纸下将行内代码与表格表头
+  /// 切换为低透明微雾底，避免未保护极端明暗壁纸上文字对比度不足。
+  final bool wallpaperGuarded;
 
   static DshSurfaces of(BuildContext context) => Theme.of(context).extension<DshSurfaces>()!;
 
@@ -181,15 +178,16 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
 
   /// 壁纸背景上的柔化材质:保持前景对比度达标,同时让壁纸色温自然透出。
   /// 主题包显式覆写了 `cardFill` 时保留其卡片材质,仅置位 [hasWallpaper]。
-  DshSurfaces forWallpaper(Brightness brightness, {bool preserveCardFill = false}) {
-    if (preserveCardFill) return copyWith(hasWallpaper: true);
+  DshSurfaces forWallpaper(Brightness brightness, {bool preserveCardFill = false, bool guarded = true}) {
+    if (preserveCardFill) return copyWith(hasWallpaper: true, wallpaperGuarded: guarded);
     const white = Color(0xFFFFFFFF);
     if (brightness == Brightness.dark) {
       return copyWith(
         hasWallpaper: true,
+        wallpaperGuarded: guarded,
         card: card.copyWith(
           fill: white.withValues(alpha: 0.06),
-          fallbackFill: white.withValues(alpha: 0.08),
+          fallbackFill: white.withValues(alpha: 0.07),
           hairline: white.withValues(alpha: 0.10),
         ),
       );
@@ -197,6 +195,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
     final ink = NeutralTones.forAccent(accent).shadowInk;
     return copyWith(
       hasWallpaper: true,
+      wallpaperGuarded: guarded,
       card: card.copyWith(
         fill: white.withValues(alpha: 0.36),
         fallbackFill: white.withValues(alpha: 0.44),
@@ -342,6 +341,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
     AppAccent? accent,
     bool? blurEnabled,
     bool? hasWallpaper,
+    bool? wallpaperGuarded,
   }) {
     return DshSurfaces(
       backdropTop: backdropTop ?? this.backdropTop,
@@ -358,6 +358,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
       accent: accent ?? this.accent,
       blurEnabled: blurEnabled ?? this.blurEnabled,
       hasWallpaper: hasWallpaper ?? this.hasWallpaper,
+      wallpaperGuarded: wallpaperGuarded ?? this.wallpaperGuarded,
     );
   }
 
@@ -380,6 +381,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
       accent: t < 0.5 ? accent : other.accent,
       blurEnabled: t < 0.5 ? blurEnabled : other.blurEnabled,
       hasWallpaper: t < 0.5 ? hasWallpaper : other.hasWallpaper,
+      wallpaperGuarded: t < 0.5 ? wallpaperGuarded : other.wallpaperGuarded,
     );
   }
 
@@ -399,7 +401,8 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
       other.pill == pill &&
       other.accent == accent &&
       other.blurEnabled == blurEnabled &&
-      other.hasWallpaper == hasWallpaper;
+      other.hasWallpaper == hasWallpaper &&
+      other.wallpaperGuarded == wallpaperGuarded;
 
   @override
   int get hashCode => Object.hash(
@@ -417,5 +420,6 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
     accent,
     blurEnabled,
     hasWallpaper,
+    wallpaperGuarded,
   );
 }

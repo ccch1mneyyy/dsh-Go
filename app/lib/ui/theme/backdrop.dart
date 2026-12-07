@@ -1043,7 +1043,8 @@ class BackdropVeil extends StatelessWidget {
   }
 }
 
-/// 在 [BackdropVeil] 的羽化淡出区后叠 [ProgressiveBlur]，仅过滤可见的过渡带。
+/// 在 [BackdropVeil] 的羽化淡出区后叠 [ProgressiveBlur]，用 [SingleChildLayoutDelegate]
+/// 同步响应 [solidHeight] 布局变化，避免布局阶段写 `ValueNotifier` 触发 mid-layout rebuild。
 class _ProgressiveVeilBlur extends StatelessWidget {
   const _ProgressiveVeilBlur({
     required this.solidHeight,
@@ -1058,29 +1059,45 @@ class _ProgressiveVeilBlur extends StatelessWidget {
   final double maxSigma;
 
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<double>(
-    valueListenable: solidHeight,
-    builder: (context, solid, _) {
-      final band = solid + feather;
-      if (band <= 0 || feather <= 0) return const SizedBox.shrink();
-      final overlap = math.min(math.max(0.0, solid), feather * 0.35);
-      final blurHeight = feather + overlap;
-      final offset = math.max(0.0, solid - overlap);
-      final blur = ProgressiveBlur(
+  Widget build(BuildContext context) {
+    if (feather <= 0) return const SizedBox.shrink();
+    final maxBlurHeight = feather * 1.35;
+    return CustomSingleChildLayout(
+      delegate: _ProgressiveVeilBlurDelegate(solidHeight: solidHeight, feather: feather, fromTop: fromTop),
+      child: ProgressiveBlur(
         direction: fromTop ? AxisDirection.up : AxisDirection.down,
-        height: blurHeight,
+        height: maxBlurHeight,
         maxSigma: maxSigma,
-      );
-      return Stack(
-        fit: StackFit.expand,
-        children: [
-          fromTop
-              ? Positioned(top: offset, left: 0, right: 0, height: blurHeight, child: blur)
-              : Positioned(bottom: offset, left: 0, right: 0, height: blurHeight, child: blur),
-        ],
-      );
-    },
-  );
+      ),
+    );
+  }
+}
+
+class _ProgressiveVeilBlurDelegate extends SingleChildLayoutDelegate {
+  _ProgressiveVeilBlurDelegate({required this.solidHeight, required this.feather, required this.fromTop})
+    : super(relayout: solidHeight);
+
+  final ValueListenable<double> solidHeight;
+  final double feather;
+  final bool fromTop;
+
+  double get _overlap => math.min(math.max(0.0, solidHeight.value), feather * 0.35);
+
+  double get _blurHeight => solidHeight.value + feather <= 0 ? 0.0 : feather + _overlap;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      BoxConstraints.tightFor(width: constraints.maxWidth, height: _blurHeight);
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    final offset = math.max(0.0, solidHeight.value - _overlap);
+    return Offset(0, fromTop ? offset : math.max(0.0, size.height - offset - childSize.height));
+  }
+
+  @override
+  bool shouldRelayout(_ProgressiveVeilBlurDelegate oldDelegate) =>
+      oldDelegate.solidHeight != solidHeight || oldDelegate.feather != feather || oldDelegate.fromTop != fromTop;
 }
 
 /// [BackdropVeil]'s band of a playing clip: the clip laid out over the whole backdrop (from the

@@ -18,6 +18,7 @@ import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
@@ -113,9 +114,10 @@ void main() {
       expect(topFadeFinder, findsOneWidget);
       final topFade = tester.widget<TopFade>(topFadeFinder);
       expect(topFade.feather, 28);
-      expect(topFade.progressiveBlur, isTrue);
-      expect(find.descendant(of: topFadeFinder, matching: find.byType(ProgressiveBlur)), findsOneWidget);
-      expect(find.descendant(of: topFadeFinder, matching: find.byType(BackdropFilter)), findsNWidgets(3));
+      final blurFinder = find.byKey(const ValueKey('chat-top-progressive-blur'));
+      expect(blurFinder, findsOneWidget);
+      expect(find.ancestor(of: blurFinder, matching: find.byType(Opacity)), findsNothing);
+      expect(find.descendant(of: blurFinder, matching: find.byType(BackdropFilter)), findsNWidgets(4));
     });
 
     testWidgets('degrades to zero BackdropFilter when progressiveBlur is off or reduced motion is on', (tester) async {
@@ -188,7 +190,7 @@ void main() {
 
       expect(tester.widget<BackdropVeil>(bottomVeil).feather, 32);
       expect(bottomBlur, findsOneWidget);
-      expect(find.descendant(of: bottomBlur, matching: find.byType(BackdropFilter)), findsNWidgets(3));
+      expect(find.descendant(of: bottomBlur, matching: find.byType(BackdropFilter)), findsNWidgets(4));
       expect(tester.takeException(), isNull);
     });
 
@@ -435,6 +437,59 @@ void main() {
       expect(harness.controllers['A']!.sent, ['先停一下']);
       expect(harness.controllers['A']!.sentModes, [SendMode.queue]);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('send-mode toolbar exposes screen-reader tap actions', (tester) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        final harness = await pumpRunningChat(tester, dynamicToolbar: true);
+
+        await tester.longPress(find.byIcon(AppIcons.send));
+        await pumpFrames(tester, 4);
+
+        final steerSemantics = find.semantics.byLabel('插话');
+        expect(steerSemantics, findsOneWidget);
+        final steerNode = tester.getSemantics(find.byKey(const ValueKey('send-mode-steer')));
+        expect(steerNode.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+        tester.semantics.tap(steerSemantics);
+        await pumpFrames(tester, 4);
+
+        expect(harness.controllers['A']!.sent, ['先停一下']);
+        expect(harness.controllers['A']!.sentModes, [SendMode.steer]);
+      } finally {
+        semantics.dispose();
+      }
+    });
+
+    testWidgets('Escape while composer is focused closes send menu without arming double-Escape stop', (tester) async {
+      final harness = await pumpRunningChat(tester, dynamicToolbar: true);
+      await tester.tap(find.byType(TextField));
+      await pumpFrames(tester, 2);
+
+      await tester.longPress(find.byIcon(AppIcons.send));
+      await pumpFrames(tester, 4);
+      expect(find.byKey(const ValueKey('send-mode-toolbar')), findsOneWidget);
+
+      // First Escape closes the send menu and must be consumed before Composer's double-Escape stop.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
+      await pumpFrames(tester, 3);
+      expect(find.byKey(const ValueKey('send-mode-toolbar')), findsNothing);
+      expect(harness.controllers['A']!.cancels, 0);
+
+      // Second Escape within 250ms only arms the stop shortcut; it must NOT stop the running turn.
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
+      await pumpFrames(tester, 2);
+      expect(harness.controllers['A']!.cancels, 0);
+
+      // A third Escape within 250ms of the second press now triggers the normal double-Escape stop.
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
+      await pumpFrames(tester, 2);
+      expect(harness.controllers['A']!.cancels, 1);
     });
   });
 

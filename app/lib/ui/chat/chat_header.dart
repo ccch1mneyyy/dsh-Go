@@ -17,6 +17,7 @@ import '../../state/header_schedule_state.dart';
 import '../../state/sessions_state.dart' show currentSessionProvider;
 import '../agents/header_agents.dart';
 import '../common/fluid_bits.dart';
+import '../common/progressive_blur.dart';
 import '../common/smooth_size.dart';
 import '../common/status_dot.dart';
 import '../common/text_scramble.dart';
@@ -171,9 +172,27 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
                   valueListenable: widget.scrolledUnder!,
                   builder: (context, t, child) {
                     if (t <= 0) return const SizedBox.shrink();
-                    return Opacity(opacity: t, child: child);
+                    final fadeHeight = top + barHeight + 14;
+                    return SizedBox(
+                      height: fadeHeight,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          // Keep ProgressiveBlur outside Opacity so BackdropFilter samples the
+                          // chat render pass directly instead of an isolated Opacity saveLayer.
+                          ProgressiveBlur(
+                            key: const ValueKey('chat-top-progressive-blur'),
+                            direction: AxisDirection.up,
+                            height: fadeHeight,
+                            maxSigma: 10,
+                            intensity: t,
+                          ),
+                          Opacity(opacity: t, child: child),
+                        ],
+                      ),
+                    );
                   },
-                  child: TopFade(height: top + barHeight + 14, feather: 28, progressiveBlur: true, blurSigma: 12),
+                  child: TopFade(height: top + barHeight + 14, feather: 28),
                 ),
         ),
         Padding(

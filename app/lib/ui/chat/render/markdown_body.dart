@@ -156,13 +156,14 @@ class MarkdownBody extends StatefulWidget {
     final colors = theme.colorScheme;
     final dsh = theme.extension<DshColors>()!;
     final dark = theme.brightness == Brightness.dark;
-    final hasWallpaper = theme.extension<DshSurfaces>()?.hasWallpaper ?? false;
-    final wallpaperInlineCode = hasWallpaper && reply?.inlineCodeBg == null;
+    final surfaces = theme.extension<DshSurfaces>();
+    final wallpaperGuarded = surfaces?.wallpaperGuarded ?? false;
+    final wallpaperInlineCode = wallpaperGuarded && reply?.inlineCodeBg == null && reply?.inlineCodeFg == null;
     // 表格底色三档只在两个填充上不同;隔行比表头再淡一档,能看出条带又不
     // 抢文字。
     final tableFills = tableTintFills(
       tint,
-      headerColor: hasWallpaper ? colors.onSurface.withValues(alpha: dark ? 0.10 : 0.08) : dsh.codeWellHeader,
+      headerColor: wallpaperGuarded ? colors.onSurface.withValues(alpha: dark ? 0.10 : 0.08) : dsh.codeWellHeader,
       stripeColor: colors.onSurface.withValues(alpha: dark ? 0.06 : 0.05),
     );
     final shrink = secondary ? 0.9 : 1.0;

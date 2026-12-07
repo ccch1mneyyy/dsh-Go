@@ -140,6 +140,7 @@ class ExpandableToolbar extends StatefulWidget {
     this.decoratePanel = true,
     this.panelPadding = const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
     this.borderRadius,
+    this.deferEscapeToFocus,
   });
 
   final bool expanded;
@@ -173,6 +174,10 @@ class ExpandableToolbar extends StatefulWidget {
 
   /// [decoratePanel] 为 true 时的圆角，默认 `AppShape.radiusXl`。
   final BorderRadiusGeometry? borderRadius;
+
+  /// 当该 [FocusNode] 拥有焦点时，把 `Esc` 留给焦点树自身消费（例如输入条先拦截 `Esc`
+  /// 关闭面板，避免硬件键回调与焦点树快捷键双重触发）。
+  final FocusNode? deferEscapeToFocus;
 
   @override
   State<ExpandableToolbar> createState() => _ExpandableToolbarState();
@@ -212,6 +217,7 @@ class _ExpandableToolbarState extends State<ExpandableToolbar> with SingleTicker
 
   bool _handleKey(KeyEvent event) {
     if (!widget.expanded || widget.onDismiss == null) return false;
+    if (widget.deferEscapeToFocus?.hasFocus == true) return false;
     if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.escape) {
       widget.onDismiss!();
       return true;

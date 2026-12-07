@@ -869,6 +869,7 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
       final added = !s.loading && hadSplit
           ? _countAddedTrailingRows(
               previousKeys,
+              previousRows: previousRows,
               hadPending: hadPending,
               prependedOldest: prepended ? previousOldest : null,
             )
@@ -885,11 +886,26 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
 
   /// 统计本次派生在底端（`_split` 之后）真正新增的消息行数，用于非贴底未读计数。
   /// 顶部拉取更早历史、合并工具组、收起回合过程与流式同消息续写均不重复累加。
-  int _countAddedTrailingRows(Map<String, int> previous, {required bool hadPending, int? prependedOldest}) {
+  int _countAddedTrailingRows(
+    Map<String, int> previous, {
+    required List<ChatRow> previousRows,
+    required bool hadPending,
+    int? prependedOldest,
+  }) {
+    Set<String>? previousFoldedKeys;
+    for (final row in previousRows) {
+      if (row is TurnProcessRow) {
+        final keys = previousFoldedKeys ??= <String>{};
+        for (final child in row.rows) {
+          keys.add(child.key);
+        }
+      }
+    }
     var added = 0;
     for (var i = _split; i < _rows.length; i++) {
       final row = _rows[i];
       if (previous.containsKey(row.key)) continue;
+      if (previousFoldedKeys != null && previousFoldedKeys.contains(row.key)) continue;
       final counts = switch (row) {
         PendingRow() ||
         AssistantRow() ||

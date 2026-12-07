@@ -222,7 +222,7 @@ class _WallpaperBackdropState extends ConsumerState<WallpaperBackdrop> with Sing
     if (hasBackdrop && (!identical(theme, _theme) || _themeGuarded != guard)) {
       _theme = theme;
       _themeGuarded = guard;
-      _wallpaperTheme = wallpaperThemeFor(guard ? frame.look.guardTheme(theme) : theme);
+      _wallpaperTheme = wallpaperThemeFor(guard ? frame.look.guardTheme(theme) : theme, guarded: guard);
     }
     // Always a Theme, so the page under it keeps its state when a wallpaper comes or goes.
     return AppBackdrop(
@@ -235,14 +235,14 @@ class _WallpaperBackdropState extends ConsumerState<WallpaperBackdrop> with Sing
 /// Returns [theme] marked with `DshSurfaces.hasWallpaper = true` and softened card/pill
 /// surfaces for a custom wallpaper, keeping any theme pack's explicit `cardFill`.
 @visibleForTesting
-ThemeData wallpaperThemeFor(ThemeData theme) {
+ThemeData wallpaperThemeFor(ThemeData theme, {bool guarded = true}) {
   final surfaces = theme.extension<DshSurfaces>();
   if (surfaces == null) return theme;
   final pack = theme.extension<DshThemeStyle>()?.pack;
   final overrides = pack == null
       ? null
       : (theme.brightness == Brightness.dark ? pack.palette.dark : pack.palette.light);
-  final next = surfaces.forWallpaper(theme.brightness, preserveCardFill: overrides?.cardFill != null);
+  final next = surfaces.forWallpaper(theme.brightness, preserveCardFill: overrides?.cardFill != null, guarded: guarded);
   return theme.copyWith(
     extensions: [
       for (final e in theme.extensions.values)

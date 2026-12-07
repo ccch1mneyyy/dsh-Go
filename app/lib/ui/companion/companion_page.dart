@@ -5196,7 +5196,7 @@ class _CompanionTabLayerState extends State<CompanionTabLayer> with SingleTicker
               } else {
                 final exitT = 1 - v;
                 offset = Offset.lerp(Offset.zero, _hiddenOffset, AppMotion.exit.transform(exitT))!;
-                opacity = 1 - AppMotion.std.transform(exitT);
+                opacity = AppMotion.std.transform(v);
               }
               return FractionalTranslation(
                 translation: offset,

@@ -179,11 +179,14 @@ class ModelChip extends ConsumerWidget {
                     Flexible(
                       child: TextScramble(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
                     ),
-                    TextScramble(
-                      ' · ${effortLabel(effort)}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: style?.copyWith(color: theme.colorScheme.onSurfaceVariant, fontWeight: FontWeight.w400),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: em * 4.5),
+                      child: TextScramble(
+                        ' · ${effortLabel(effort)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: style?.copyWith(color: theme.colorScheme.onSurfaceVariant, fontWeight: FontWeight.w400),
+                      ),
                     ),
                   ],
                 ),

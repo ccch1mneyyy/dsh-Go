@@ -407,7 +407,7 @@ class _BounceToggleIconState extends State<BounceToggleIcon> with SingleTickerPr
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (!AppMotion.fluid(context) && _bounce.value != 0) {
+    if (!AppMotion.fluid(context) && (_bounce.isAnimating || _bounce.value != 0)) {
       _bounce.value = 0;
     }
   }
@@ -417,7 +417,7 @@ class _BounceToggleIconState extends State<BounceToggleIcon> with SingleTickerPr
     super.didUpdateWidget(old);
     if (!old.active && widget.active && AppMotion.fluid(context)) {
       unawaited(_bounce.forward(from: 0));
-    } else if (old.active && !widget.active && _bounce.value != 0) {
+    } else if (old.active && !widget.active && (_bounce.isAnimating || _bounce.value != 0)) {
       _bounce.value = 0;
     }
   }

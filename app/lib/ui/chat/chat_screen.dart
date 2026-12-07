@@ -309,6 +309,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         );
 
   KeyEventResult _composerKey(FocusNode node, KeyEvent event) {
+    if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.escape && _sendToolbar != null) {
+      _dismissSendToolbar();
+      return KeyEventResult.handled;
+    }
     final mention = _mentions.handleKey(node, event);
     if (mention != KeyEventResult.ignored) return mention;
     final composing = _input.value.composing;
@@ -2233,16 +2237,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                           ? const SizedBox.shrink()
                           : ValueListenableBuilder<double>(
                               valueListenable: _bottomScrolled,
-                              builder: (context, t, child) {
+                              builder: (context, t, _) {
                                 if (t <= 0) return const SizedBox.shrink();
-                                return Opacity(opacity: t, child: child);
+                                // Scale blur sigma directly with scroll progress instead of
+                                // wrapping in Opacity, which would isolate BackdropFilter.
+                                return ProgressiveBlur(
+                                  key: const ValueKey('chat-bottom-progressive-blur'),
+                                  direction: AxisDirection.down,
+                                  height: _ChatLayout.bottomBlurHeight,
+                                  maxSigma: 10,
+                                  intensity: t,
+                                );
                               },
-                              child: const ProgressiveBlur(
-                                key: ValueKey('chat-bottom-progressive-blur'),
-                                direction: AxisDirection.down,
-                                height: _ChatLayout.bottomBlurHeight,
-                                maxSigma: 12,
-                              ),
                             ),
                     ),
                   ),
@@ -2598,6 +2604,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                       gap: 8,
                                       tapGroupId: _composerGroup,
                                       decoratePanel: false,
+                                      deferEscapeToFocus: _focus,
                                       onDismiss: _dismissSendToolbar,
                                       panel: _SendModeToolbar(onPick: _pickSendToolbarMode),
                                       bar: Composer(
@@ -2658,7 +2665,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                           quote: switch (quote) {
                                             final quote? => QuoteChip(
                                               quote: quote,
-                                              onRemove: () => ref.read(composerQuoteProvider.notifier).clear(_draftKey),
+                                              onRemove: () {
+                                                _dismissSendToolbar();
+                                                ref.read(composerQuoteProvider.notifier).clear(_draftKey);
+                                              },
                                             ),
                                             null => null,
                                           },
@@ -3089,6 +3099,7 @@ class _SendModeToolbar extends StatelessWidget {
                         label: label,
                         hint: hint,
                         excludeSemantics: true,
+                        onTap: () => onPick(mode),
                         child: Pressable(
                           child: InkWell(
                             key: ValueKey('send-mode-${mode.name}'),

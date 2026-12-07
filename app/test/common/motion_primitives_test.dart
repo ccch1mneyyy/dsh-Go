@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:dsh_app/ui/common/expandable_toolbar.dart';
 import 'package:dsh_app/ui/common/fluid_bits.dart';
@@ -7,6 +8,7 @@ import 'package:dsh_app/ui/common/text_scramble.dart';
 import 'package:dsh_app/ui/common/text_shimmer.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -65,7 +67,7 @@ void main() {
   });
 
   group('ProgressiveBlur & BackdropVeil / TopFade', () {
-    testWidgets('mounts stepped BackdropFilters + ShaderMasks when enabled', (tester) async {
+    testWidgets('mounts stepped BackdropFilters directly without ShaderMask saveLayer isolation', (tester) async {
       await tester.pumpWidget(
         _harness(
           progressiveBlur: true,
@@ -75,16 +77,77 @@ void main() {
             child: ProgressiveBlur(
               direction: AxisDirection.up,
               height: 48,
-              layers: 3,
+              layers: 4,
               child: ColoredBox(color: Colors.white),
             ),
           ),
         ),
       );
-      expect(find.byType(BackdropFilter), findsNWidgets(3));
-      expect(find.byType(ShaderMask), findsNWidgets(3));
-      final masks = tester.widgetList<ShaderMask>(find.byType(ShaderMask));
-      expect(masks.every((m) => m.blendMode == BlendMode.dstIn), isTrue);
+      expect(find.byType(BackdropFilter), findsNWidgets(4));
+      expect(find.byType(ShaderMask), findsNothing);
+    });
+
+    testWidgets('actually blurs sharp backdrop stripes inside the progressive band', (tester) async {
+      final shotKey = GlobalKey();
+      Widget stripeScene({required bool blurOn}) => _harness(
+        progressiveBlur: true,
+        child: RepaintBoundary(
+          key: shotKey,
+          child: SizedBox(
+            width: 120,
+            height: 120,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (var i = 0; i < 12; i++)
+                      Expanded(
+                        child: ColoredBox(
+                          color: i.isEven ? Colors.black : Colors.white,
+                          child: const SizedBox.expand(),
+                        ),
+                      ),
+                  ],
+                ),
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: ProgressiveBlur(direction: AxisDirection.up, height: 60, maxSigma: 8, enabled: blurOn),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      Future<(int, int)> samplePixel(bool blurOn) async {
+        await tester.pumpWidget(stripeScene(blurOn: blurOn));
+        await tester.pump();
+        final boundary = shotKey.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+        return (await tester.runAsync(() async {
+          final image = await boundary.toImage();
+          try {
+            final bytes = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+            // Sample just inside black stripe #6 (x = width/2 + 2) right next to white stripe #5, near top edge (y=6).
+            final x = (image.width ~/ 2) + 2;
+            final idx = (6 * image.width + x) * 4;
+            return (bytes.getUint8(idx), bytes.getUint8(idx + 3));
+          } finally {
+            image.dispose();
+          }
+        }))!;
+      }
+
+      final (sharpRed, sharpAlpha) = await samplePixel(false);
+      final (blurredRed, blurredAlpha) = await samplePixel(true);
+      expect(sharpAlpha, 255, reason: 'backdrop stripe must paint opaque pixels');
+      expect(blurredAlpha, 255);
+      expect(sharpRed, 0, reason: 'disabled blur leaves black stripe pure black');
+      expect(blurredRed, greaterThan(20), reason: 'active ProgressiveBlur must soften backdrop pixels');
+      expect(blurredRed, lessThan(235));
     });
 
     testWidgets('degrades to zero BackdropFilter across all gate conditions', (tester) async {
@@ -149,7 +212,7 @@ void main() {
         ),
       );
       expect(find.byType(ProgressiveBlur), findsNWidgets(2));
-      expect(find.byType(BackdropFilter), findsNWidgets(6));
+      expect(find.byType(BackdropFilter), findsNWidgets(8));
 
       // Default progressiveBlur: false keeps zero BackdropFilter.
       await tester.pumpWidget(

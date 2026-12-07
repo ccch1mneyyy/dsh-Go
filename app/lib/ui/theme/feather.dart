@@ -49,14 +49,17 @@ class TopFade extends StatelessWidget {
   final double blurSigma;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    height: height,
-    width: double.infinity,
-    child: BackdropVeil.top(
-      height: math.max(0.0, height - feather),
-      feather: feather,
-      progressiveBlur: progressiveBlur,
-      blurSigma: blurSigma,
-    ),
-  );
+  Widget build(BuildContext context) {
+    final effectiveFeather = math.min(feather, height);
+    return SizedBox(
+      height: height,
+      width: double.infinity,
+      child: BackdropVeil.top(
+        height: math.max(0.0, height - effectiveFeather),
+        feather: effectiveFeather,
+        progressiveBlur: progressiveBlur,
+        blurSigma: blurSigma,
+      ),
+    );
+  }
 }

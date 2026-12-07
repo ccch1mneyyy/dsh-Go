@@ -209,16 +209,16 @@ class _CommandWell extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final dsh = DshColors.of(context);
-    final hasWallpaper = DshSurfaces.maybeOf(context)?.hasWallpaper ?? false;
+    final guardedWallpaper = DshSurfaces.maybeOf(context)?.wallpaperGuarded ?? false;
     final dark = theme.brightness == Brightness.dark;
     final style = AppType.mono(color: dsh.codeWellFg);
     return DecoratedBox(
       decoration: ShapeDecoration(
-        color: hasWallpaper ? colors.onSurface.withValues(alpha: 0.045) : dsh.codeWellBg,
+        color: guardedWallpaper ? colors.onSurface.withValues(alpha: 0.045) : dsh.codeWellBg,
         shape: RoundedSuperellipseBorder(
           borderRadius: AppShape.radiusSm,
           side: BorderSide(
-            color: hasWallpaper ? colors.onSurface.withValues(alpha: dark ? 0.12 : 0.10) : dsh.codeWellBorder,
+            color: guardedWallpaper ? colors.onSurface.withValues(alpha: dark ? 0.12 : 0.10) : dsh.codeWellBorder,
             width: 0.5,
           ),
         ),
@@ -265,11 +265,7 @@ class _BusySwap extends StatelessWidget {
       duration: AppMotion.of(context, AppMotion.quick),
       child: busy
           ? AppMotion.fluid(context)
-                ? QuietArc(
-                    key: const ValueKey('busy'),
-                    size: 16,
-                    color: color ?? Theme.of(context).colorScheme.primary,
-                  )
+                ? QuietArc(key: const ValueKey('busy'), size: 16, color: color ?? Theme.of(context).colorScheme.primary)
                 : SizedBox.square(
                     key: const ValueKey('busy'),
                     dimension: 16,

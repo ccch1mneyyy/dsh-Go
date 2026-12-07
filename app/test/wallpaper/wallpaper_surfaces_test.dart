@@ -39,9 +39,7 @@ import 'support.dart';
 import 'wallpaper_contrast_test.dart' show bakeLands;
 
 ThemeData _theme(Brightness brightness, {bool wallpaper = false, ThemePack? pack}) {
-  final base = brightness == Brightness.dark
-      ? buildDarkTheme(themePack: pack)
-      : buildLightTheme(themePack: pack);
+  final base = brightness == Brightness.dark ? buildDarkTheme(themePack: pack) : buildLightTheme(themePack: pack);
   return wallpaper ? wallpaperThemeFor(base) : base;
 }
 
@@ -65,7 +63,9 @@ Widget _wrap(Widget child, {required ThemeData theme, bool fluid = false, bool d
           data: MediaQuery.of(context).copyWith(disableAnimations: disableAnimations),
           child: inner!,
         ),
-        home: Scaffold(body: SingleChildScrollView(padding: const EdgeInsets.all(16), child: child)),
+        home: Scaffold(
+          body: SingleChildScrollView(padding: const EdgeInsets.all(16), child: child),
+        ),
       ),
     ),
   );
@@ -105,7 +105,7 @@ void main() {
       final dark = DshSurfaces.dark(AppAccent.mist).forWallpaper(Brightness.dark);
       expect(dark.hasWallpaper, isTrue);
       expect(dark.card.fill, white.withValues(alpha: 0.06));
-      expect(dark.card.fallbackFill, white.withValues(alpha: 0.08));
+      expect(dark.card.fallbackFill, white.withValues(alpha: 0.07));
       expect(dark.card.hairline, white.withValues(alpha: 0.10));
 
       const pack = ThemePack(
@@ -187,10 +187,7 @@ void main() {
         Future<GptMarkdownThemeData> capture(ThemeData theme) async {
           late GptMarkdownThemeData captured;
           await tester.pumpWidget(
-            _wrap(
-              const MarkdownBody(text: 'Use `code()` here\n\n| A | B |\n|---|---|\n| 1 | 2 |'),
-              theme: theme,
-            ),
+            _wrap(const MarkdownBody(text: 'Use `code()` here\n\n| A | B |\n|---|---|\n| 1 | 2 |'), theme: theme),
           );
           await tester.pump();
           captured = GptMarkdownTheme.of(tester.element(find.byType(GptMarkdown).first));
@@ -216,10 +213,7 @@ void main() {
           dark ? Colors.white.withValues(alpha: 0.10) : colors.onSurface.withValues(alpha: 0.10),
         );
         expect(wpTheme.inlineCode.borderWidth, 0.5);
-        expect(
-          wpTheme.styleSheet.table?.headerBackground,
-          colors.onSurface.withValues(alpha: dark ? 0.10 : 0.08),
-        );
+        expect(wpTheme.styleSheet.table?.headerBackground, colors.onSurface.withValues(alpha: dark ? 0.10 : 0.08));
       });
     }
 
@@ -238,6 +232,22 @@ void main() {
       await tester.pump();
       final mdTheme = GptMarkdownTheme.of(tester.element(find.byType(GptMarkdown).first));
       expect(mdTheme.inlineCode.backgroundColor, const Color(0xFFEDE2D4));
+    });
+
+    testWidgets('preserves opaque inline code background on unguarded wallpapers', (tester) async {
+      for (final brightness in Brightness.values) {
+        final base = brightness == Brightness.dark ? buildDarkTheme() : buildLightTheme();
+        final unguarded = wallpaperThemeFor(base, guarded: false);
+        final dsh = unguarded.extension<DshColors>()!;
+        expect(unguarded.extension<DshSurfaces>()!.hasWallpaper, isTrue);
+        expect(unguarded.extension<DshSurfaces>()!.wallpaperGuarded, isFalse);
+
+        await tester.pumpWidget(_wrap(const MarkdownBody(text: 'Run `npm test`'), theme: unguarded));
+        await tester.pump();
+        final mdTheme = GptMarkdownTheme.of(tester.element(find.byType(GptMarkdown).first));
+        expect(mdTheme.inlineCode.backgroundColor, dsh.codeWellBg);
+        expect(mdTheme.inlineCode.borderColor, dsh.codeWellBorder);
+      }
     });
 
     test('inline code and table header keep >= 4.5:1 contrast across all presets on light & dark wallpapers', () {
@@ -383,88 +393,108 @@ void main() {
         }
       });
 
-      testWidgets('code block, diff view, approval well, and tool image strip soften under wallpaper (${brightness.name})', (
-        tester,
-      ) async {
-        const approval = ApprovalRequest(
-          eventId: 'a1',
-          sessionId: 's1',
-          toolName: 'bash',
-          reason: 'run test',
-        );
-        final toolView = ToolView.of(
-          ToolChatItem(
-            callId: 'c1',
-            name: 'bash',
-            arguments: jsonEncode({'command': 'flutter test'}),
-            status: ToolStatus.running,
-          ),
-        );
-        final refs = List.generate(
-          4,
-          (i) => ToolImageRef.attachment(
-            ImageAttachment(attachmentId: 'id-$i', mediaType: 'image/png', name: 'img-$i.png'),
-          ),
-        );
-
-        Future<void> pump(ThemeData theme) async {
-          await tester.pumpWidget(
-            _wrap(
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const CodeBlock(code: 'final x = 1;', language: 'dart'),
-                  const DiffView(diffText: '@@ -1 +1 @@\n-old\n+new'),
-                  ApprovalCard(request: approval, view: toolView, onRespond: (_, _) async {}),
-                  ToolImageStrip(images: refs),
-                ],
-              ),
-              theme: theme,
+      testWidgets(
+        'code block, diff view, approval well, and tool image strip soften under wallpaper (${brightness.name})',
+        (tester) async {
+          const approval = ApprovalRequest(eventId: 'a1', sessionId: 's1', toolName: 'bash', reason: 'run test');
+          final toolView = ToolView.of(
+            ToolChatItem(
+              callId: 'c1',
+              name: 'bash',
+              arguments: jsonEncode({'command': 'flutter test'}),
+              status: ToolStatus.running,
             ),
           );
-          await tester.pump();
-        }
+          final refs = List.generate(
+            4,
+            (i) => ToolImageRef.attachment(
+              ImageAttachment(attachmentId: 'id-$i', mediaType: 'image/png', name: 'img-$i.png'),
+            ),
+          );
 
-        final plainTheme = _theme(brightness);
-        final dsh = plainTheme.extension<DshColors>()!;
-        await pump(plainTheme);
-        final plainCodeBox = tester
-            .widget<DecoratedBox>(find.descendant(of: find.byType(CodeBlock), matching: find.byType(DecoratedBox)).first)
-            .decoration as ShapeDecoration;
-        expect(plainCodeBox.color, dsh.codeWellBg);
-        final plainDiffBox = tester
-            .widget<DecoratedBox>(find.descendant(of: find.byType(DiffView), matching: find.byType(DecoratedBox)).first)
-            .decoration as ShapeDecoration;
-        expect(plainDiffBox.color, dsh.codeWellBg);
+          Future<void> pump(ThemeData theme) async {
+            await tester.pumpWidget(
+              _wrap(
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const CodeBlock(code: 'final x = 1;', language: 'dart'),
+                    const DiffView(diffText: '@@ -1 +1 @@\n-old\n+new'),
+                    ApprovalCard(request: approval, view: toolView, onRespond: (_, _) async {}),
+                    ToolImageStrip(images: refs),
+                  ],
+                ),
+                theme: theme,
+              ),
+            );
+            await tester.pump();
+          }
 
-        final wpTheme = _theme(brightness, wallpaper: true);
-        final wpColors = wpTheme.colorScheme;
-        await pump(wpTheme);
-        final wpCodeBox = tester
-            .widget<DecoratedBox>(find.descendant(of: find.byType(CodeBlock), matching: find.byType(DecoratedBox)).first)
-            .decoration as ShapeDecoration;
-        expect(wpCodeBox.color, dsh.codeWellBg.withValues(alpha: 0.72));
-        final wpDiffBox = tester
-            .widget<DecoratedBox>(find.descendant(of: find.byType(DiffView), matching: find.byType(DecoratedBox)).first)
-            .decoration as ShapeDecoration;
-        expect(wpDiffBox.color, dsh.codeWellBg.withValues(alpha: 0.72));
+          final plainTheme = _theme(brightness);
+          final dsh = plainTheme.extension<DshColors>()!;
+          await pump(plainTheme);
+          final plainCodeBox =
+              tester
+                      .widget<DecoratedBox>(
+                        find.descendant(of: find.byType(CodeBlock), matching: find.byType(DecoratedBox)).first,
+                      )
+                      .decoration
+                  as ShapeDecoration;
+          expect(plainCodeBox.color, dsh.codeWellBg);
+          final plainDiffBox =
+              tester
+                      .widget<DecoratedBox>(
+                        find.descendant(of: find.byType(DiffView), matching: find.byType(DecoratedBox)).first,
+                      )
+                      .decoration
+                  as ShapeDecoration;
+          expect(plainDiffBox.color, dsh.codeWellBg);
 
-        // ApprovalCard._CommandWell uses recessed well onSurface @ 0.045.
-        final approvalWell = tester
-            .widgetList<DecoratedBox>(
-              find.descendant(of: find.byType(ApprovalCard), matching: find.byType(DecoratedBox)),
-            )
-            .where((b) => b.decoration is ShapeDecoration && (b.decoration as ShapeDecoration).color == wpColors.onSurface.withValues(alpha: 0.045));
-        expect(approvalWell, isNotEmpty);
+          final wpTheme = _theme(brightness, wallpaper: true);
+          final wpColors = wpTheme.colorScheme;
+          await pump(wpTheme);
+          final wpCodeBox =
+              tester
+                      .widget<DecoratedBox>(
+                        find.descendant(of: find.byType(CodeBlock), matching: find.byType(DecoratedBox)).first,
+                      )
+                      .decoration
+                  as ShapeDecoration;
+          expect(wpCodeBox.color, dsh.codeWellBg.withValues(alpha: 0.72));
+          final wpDiffBox =
+              tester
+                      .widget<DecoratedBox>(
+                        find.descendant(of: find.byType(DiffView), matching: find.byType(DecoratedBox)).first,
+                      )
+                      .decoration
+                  as ShapeDecoration;
+          expect(wpDiffBox.color, dsh.codeWellBg.withValues(alpha: 0.72));
 
-        // ToolImageStrip overflow badge uses translucent codeWellHeader.
-        final stripWell = tester
-            .widgetList<DecoratedBox>(
-              find.descendant(of: find.byType(ToolImageStrip), matching: find.byType(DecoratedBox)),
-            )
-            .where((b) => b.decoration is ShapeDecoration && (b.decoration as ShapeDecoration).color == dsh.codeWellHeader.withValues(alpha: 0.72));
-        expect(stripWell, isNotEmpty);
-      });
+          // ApprovalCard._CommandWell uses recessed well onSurface @ 0.045.
+          final approvalWell = tester
+              .widgetList<DecoratedBox>(
+                find.descendant(of: find.byType(ApprovalCard), matching: find.byType(DecoratedBox)),
+              )
+              .where(
+                (b) =>
+                    b.decoration is ShapeDecoration &&
+                    (b.decoration as ShapeDecoration).color == wpColors.onSurface.withValues(alpha: 0.045),
+              );
+          expect(approvalWell, isNotEmpty);
+
+          // ToolImageStrip overflow badge uses translucent codeWellHeader.
+          final stripWell = tester
+              .widgetList<DecoratedBox>(
+                find.descendant(of: find.byType(ToolImageStrip), matching: find.byType(DecoratedBox)),
+              )
+              .where(
+                (b) =>
+                    b.decoration is ShapeDecoration &&
+                    (b.decoration as ShapeDecoration).color == dsh.codeWellHeader.withValues(alpha: 0.72),
+              );
+          expect(stripWell, isNotEmpty);
+        },
+      );
     }
   });
 
@@ -478,9 +508,7 @@ void main() {
 
     Future<void> pumpAndCopy(WidgetTester tester, {required bool fluid, bool disableAnimations = false}) async {
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async => null);
-      addTearDown(
-        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null),
-      );
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
       await tester.pumpWidget(
         _wrap(
           const DshUiControlDisplayView(node: codeNode),
@@ -530,12 +558,7 @@ void main() {
           CustomWallpaper.prefsKey: jsonOf(fixtureWallpaper(path, blur: 0, tone: 0)),
         });
         shell.usePhoneSurface(tester);
-        const approval = ApprovalRequest(
-          eventId: 'a1',
-          sessionId: 's1',
-          toolName: 'bash',
-          reason: '验证壁纸表面对比度',
-        );
+        const approval = ApprovalRequest(eventId: 'a1', sessionId: 's1', toolName: 'bash', reason: '验证壁纸表面对比度');
         final toolView = ToolView.of(
           ToolChatItem(
             callId: 'c1',
@@ -556,9 +579,7 @@ void main() {
                     key: const ValueKey('surface-showcase'),
                     padding: const EdgeInsets.fromLTRB(16, 48, 16, 32),
                     children: [
-                      const MarkdownBody(
-                        text: '在壁纸上渲染 `DshSurfaces.hasWallpaper` 与 `codeWellBg` 行内代码，无生硬纯白块。',
-                      ),
+                      const MarkdownBody(text: '在壁纸上渲染 `DshSurfaces.hasWallpaper` 与 `codeWellBg` 行内代码，无生硬纯白块。'),
                       const SizedBox(height: 12),
                       DshUiScope(
                         sessionId: 's1',
@@ -600,20 +621,32 @@ void main() {
         final dsh = DshColors.of(ctx);
         Rect px(Rect r) => Rect.fromLTRB(r.left * 2, r.top * 2, r.right * 2, r.bottom * 2);
 
-        // Card title background strip (right of title text inside card padding).
+        // Card background strip inside the top card padding above the title text.
         final cardRect = tester.getRect(find.byType(DshUiCard));
         final titleRect = tester.getRect(find.text('先从哪块动起？'));
-        final cardStrip = Rect.fromLTRB(titleRect.right + 12, titleRect.top + 2, cardRect.right - 20, titleRect.bottom - 2);
+        final cardStrip = Rect.fromLTRB(cardRect.left + 20, cardRect.top + 4, cardRect.right - 20, titleRect.top - 2);
+        expect(cardStrip.width, greaterThan(20), reason: 'card sample strip must be non-empty');
+        expect(cardStrip.height, greaterThan(4), reason: 'card sample strip must be non-empty');
         expect(screen.worstContrast(colors.onSurface, px(cardStrip)), greaterThanOrEqualTo(4.5), reason: 'card title');
 
         // FreeTextField interior strip (right side away from hint text).
         final fieldRect = tester.getRect(find.byKey(const ValueKey('dsh-ui-freetext')));
-        final fieldStrip = Rect.fromLTRB(fieldRect.right - 48, fieldRect.top + 10, fieldRect.right - 12, fieldRect.bottom - 10);
+        final fieldStrip = Rect.fromLTRB(
+          fieldRect.right - 48,
+          fieldRect.top + 10,
+          fieldRect.right - 12,
+          fieldRect.bottom - 10,
+        );
         expect(screen.worstContrast(colors.onSurface, px(fieldStrip)), greaterThanOrEqualTo(4.5), reason: 'freetext');
 
         // CodeBlock interior strip (empty well to the right of the code line).
         final codeRect = tester.getRect(find.byType(CodeBlock));
-        final codeStrip = Rect.fromLTRB(codeRect.right - 56, codeRect.bottom - 28, codeRect.right - 16, codeRect.bottom - 14);
+        final codeStrip = Rect.fromLTRB(
+          codeRect.right - 56,
+          codeRect.bottom - 28,
+          codeRect.right - 16,
+          codeRect.bottom - 14,
+        );
         expect(screen.worstContrast(dsh.codeWellFg, px(codeStrip)), greaterThanOrEqualTo(4.5), reason: 'code well');
       });
     }
