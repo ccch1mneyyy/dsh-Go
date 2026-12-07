@@ -8048,6 +8048,47 @@ void main() {
       });
     }
 
+    for (final receipt in ['immediate', 'deferred', 'source deleted']) {
+      test('a rejected ordinary shared diary retries its captured day ($receipt)', () {
+        const day = Duration.millisecondsPerDay;
+        now = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
+        final source = say('shared-garden', '今天一起给窗台的花浇了水。');
+        now += day;
+        final claimId = next()!['id']! as String;
+        final turnId = store.beginAgentMaintenance(kind: 'organize', claimId: claimId)['id']! as String;
+        final request = reserve(turnId);
+        const usage = {'terminal': 'http_error', 'http_status': 429, 'complete': false};
+        store.markRequestSent(request);
+        if (receipt == 'deferred') {
+          store.deferAgentMaintenanceUsage(archiveId: store.archiveId, turnId: turnId, requestId: request,
+              provider: 'deepseek', model: 'deepseek-flash', usage: usage);
+        } else {
+          store.recordUsage(request, usage);
+          store.finishRequest(request, terminal: 'http_error');
+          store.finishAgentMaintenance(turnId: turnId, complete: false);
+        }
+        reopen();
+        expect(next(), isNull, reason: 'the rejected dispatch still counts for the day');
+        if (receipt == 'source deleted') {
+          store.deleteMessage(id: 'shared-garden', expectedSourceRev: 1);
+        }
+        now += day;
+        final resumed = next();
+        if (receipt == 'source deleted') {
+          expect(resumed, isNull);
+          return;
+        }
+        expect(resumed?['id'], claimId);
+        final turn = store.beginAgentMaintenance(kind: 'organize', claimId: claimId);
+        expect(turn['local_day'], '2026-10-01');
+        expect((turn['sources'] as List<MemoryRow>).map((row) => row['id']), [source['id']]);
+        observed(reserve(turn['id']! as String));
+        store.finishAgentMaintenance(turnId: turn['id']! as String, complete: true);
+        now += day;
+        expect(next(), isNull);
+      });
+    }
+
     for (final reserveThenRelease in [true, false]) {
       test('a later request for an older diary cannot have blocked an earlier capture (reserved: $reserveThenRelease)', () {
         const day = Duration.millisecondsPerDay, minute = Duration.millisecondsPerMinute;

@@ -1266,15 +1266,15 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
       final day = claim['local_day'] as String;
       final zone = claim['zone_id'] as String;
       final sources = _agentMaintenanceSources(claim, role);
-      // A shared screen source belongs to its captured diary date. Reopen
-      // that original opportunity after cooldown instead of dating it anew.
+      // Retry a rejected shared diary on its captured date when that scope
+      // still has sources, including ordinary conversation.
       if (row['reason'] == 'quota') {
         // A private child may retain material that the shared context cannot use.
         final privateWork = unfinished.whereType<String>();
         if (sources.isEmpty && !privateWork.any((child) => _agentMaintenanceSources(claim, child).isNotEmpty)) {
           continue;
         }
-      } else if (!full && !sources.any(isCompanionScreenMemorySource)) {
+      } else if (!full && sources.isEmpty) {
         continue;
       }
       final scopes = jsonDecode(claim['scope_card_revisions'] as String) as Map<String, dynamic>;
