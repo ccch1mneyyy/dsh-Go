@@ -601,6 +601,41 @@ void main() {
     }
   }, skip: Platform.isLinux || Platform.isMacOS ? false : 'POSIX file permissions');
 
+  test('a full usage receipt cleanup leaves the next chat input writable', () {
+    final request = store.reserveRequest(category: 'chat', provider: 'local', model: 'm',
+        inputTokens: 3, outputTokens: 3)!;
+    store.markRequestSent(request);
+    final usage = {'terminal': 'complete', 'input_tokens': 2};
+    expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: request,
+        provider: 'local', model: 'm', usage: usage), isTrue);
+    deferScreen('screen::light');
+    final side = sqlite3.open('${store.databasePath}.screen-usage.sqlite');
+    try {
+      side.execute('''CREATE TABLE saturated(id INTEGER PRIMARY KEY AUTOINCREMENT);
+        INSERT INTO saturated VALUES(9223372036854775807);
+        CREATE TRIGGER no_space BEFORE DELETE ON receipts BEGIN
+          INSERT INTO saturated VALUES(NULL);
+        END''');
+      expect(() => side.execute('DELETE FROM receipts WHERE request_id=?', [request]),
+          throwsA(isA<SqliteException>().having((e) => e.resultCode, 'full', SqlError.SQLITE_FULL)));
+      store.close();
+      open();
+      expect(store.requests().single['raw_usage'], usage);
+      say('user::reply', '我也看到那盏灯了。', role: 'user');
+      expect(store.messages().map((row) => row['id']), ['screen::light', 'user::reply']);
+      expect(side.select('SELECT request_id FROM receipts').single['request_id'], request);
+      side.execute('DROP TRIGGER no_space');
+      store.retryDeferredScreenUsage();
+      expect(side.select('SELECT request_id FROM receipts'), isEmpty);
+    } finally {
+      side.close();
+    }
+    store.close();
+    open();
+    expect(store.requests().single['raw_usage'], usage);
+    expect(store.messages().map((row) => row['id']), ['screen::light', 'user::reply']);
+  });
+
   test('a read-only primary archive keeps the original ahead of the next hot input', () {
     deferScreen('screen::permission');
     database.execute('PRAGMA query_only=ON');
