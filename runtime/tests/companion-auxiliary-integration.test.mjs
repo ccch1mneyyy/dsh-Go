@@ -448,6 +448,53 @@ integration('full engine distinguishes a completed empty SIWC Agent response fro
   assert.deepEqual(transcript.find(e => e.type === 'turn/end').data.reason, { kind: 'error', error });
   assert.deepEqual(transcript.find(e => e.type === 'assistant/attempt').data.stream.map(e => e.chunk),
     [{ type: 'finish', reason: { kind: 'error', failure: error } }]);
+  const { agent: ordinary } = await f.createAgent('SIWC_ORDINARY_USAGE', { options: { provider, model } });
+  const ordinaryInstance = f.promptContext.info(ordinary).instanceId;
+  const terminalFrame = (id, type, usage) => frame('response.' + type, { id, status: type, output: [],
+    ...(type === 'incomplete' ? { incomplete_details: { reason: 'max_output_tokens' } } : {}),
+    ...(usage ? { usage } : {}) });
+  const bill = { input_tokens: 4800, output_tokens: 21, total_tokens: 4821,
+    input_tokens_details: { cached_tokens: 31 }, output_tokens_details: { reasoning_tokens: 11 } };
+  const normalized = { inputTokens: 4769, outputTokens: 21, totalTokens: 4821, cacheReadTokens: 31, reasoningTokens: 11 };
+  const firstTerminal = terminalFrame('ordinary-1', 'completed', bill);
+  for (const [name, stream, code, expected] of [
+    ['empty', firstTerminal, 'EMPTY_RESPONSE', [normalized]],
+    ['truncated', terminalFrame('ordinary-2', 'incomplete', bill), 'SIWC_INCOMPLETE', [normalized]],
+    ['unreported', terminalFrame('ordinary-3', 'incomplete'), 'SIWC_INCOMPLETE', []],
+    ['explicit zero', terminalFrame('ordinary-4', 'completed', { output_tokens: 0 }), 'EMPTY_RESPONSE', [{ outputTokens: 0 }]],
+    ['duplicate terminal', firstTerminal + terminalFrame('ordinary-1', 'completed', { output_tokens: 999 }),
+      'EMPTY_RESPONSE', [normalized]],
+    ['early end', frame('response.created', { id: 'ordinary-5', status: 'in_progress', usage: bill }), 'STREAM_CLOSED', []],
+  ]) {
+    await t.test('ordinary receipt ' + name, async () => {
+      reply = events(stream);
+      const before = calls.length, sessionId = ordinary.id, requestId = 'ordinary-' + name.replaceAll(' ', '-');
+      const prepared = f.promptContext.prepare(ordinary, { v: 1, instanceId: ordinaryInstance, sessionId, requestId,
+        events: [], phoneMemory: { archiveId: 'PHONE_ARCHIVE', controlRevision: 0, historyAfterSeq: 0,
+          block: '{"type":"companion_memory","version":2,"scope":"real","items":[]}' } });
+      assert.equal(prepared.chatUsage, true);
+      ordinary.followup(f.engine.llm.createUserMessage({ source: { kind: 'user', rpcId: requestId },
+        content: [{ type: 'text', text: 'Ordinary question' }] }));
+      await ordinary.whenIdle();
+      assert.equal(calls.length, before + 1);
+      const query = new URLSearchParams({ instanceId: ordinaryInstance, sessionId, requestId });
+      const response = await f.http('GET', undefined, '/dsh-go/v1/companion/usage?' + query);
+      assert.equal(response.status, 200);
+      const snapshot = response.body, [receipt] = snapshot.receipts;
+      assert.equal(snapshot.receipts.length, 1);
+      assert.equal(snapshot.physicalRequests, null);
+      assert.equal(receipt.phase, 'finished');
+      assert.equal(receipt.errorCode, code);
+      assert.equal(receipt.complete, false);
+      assert.equal(receipt.usage.start_usage, null);
+      assert.equal(receipt.usage.final_usage, null);
+      assert.deepEqual(receipt.usage.runtime_normalized_usage, expected);
+      const transcript = ordinary.session.snapshotEvents(f.engine.session.SessionLogOffset(0));
+      const attempt = transcript.findLast(e => e.type === 'assistant/attempt');
+      assert.deepEqual(attempt.data.stream.map(event => event.chunk.type), ['finish']);
+      assert.equal(attempt.data.stream[0].chunk.reason.failure.code, code);
+    });
+  }
   reply = res => { f.agent.model.select(f.route); events(empty)(res); };
   const changed = await f.http('POST', { ...agent, requestId: 'cancelled-selection' });
   assert.equal(changed.body.at(-1).terminal, 'cancelled');
