@@ -381,7 +381,8 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
       if (usageTables != null) {
         for (final row in usageTables) {
           try {
-            if (probe!.select("SELECT 1 FROM ${row['name']} NOT INDEXED LIMIT 1").isNotEmpty) {
+            // Read whole rows: a row whose payload cannot be read can never be replayed.
+            if (probe!.select("SELECT * FROM ${row['name']} NOT INDEXED").isNotEmpty) {
               return false;
             }
           } on SqliteException catch (error) {
