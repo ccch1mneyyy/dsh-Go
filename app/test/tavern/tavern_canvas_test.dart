@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dsh_app/tavern/tavern_canvas.dart';
@@ -115,6 +116,39 @@ Future<(PreviewTavern, String, _Canvas)> _chat(
 }
 
 void main() {
+  for (final settled in [true, false]) {
+    testWidgets('a hidden canvas releases removed floors (layout settled: $settled)', (tester) async {
+      final (tavern, chat, canvas) = await _chat(tester, lines: 4);
+      final page = find.byType(TavernChatPage);
+      final settings = ProviderScope.containerOf(tester.element(page)).read(tavernSettingsProvider.notifier);
+      final before = {for (final entry in canvas.entries) entry.nodeId: entry.html};
+      final removed = canvas.entries[2].nodeId;
+      int cachedFloors() => tester
+          .state(page)
+          .toDiagnosticsNode()
+          .getProperties()
+          .whereType<IntProperty>()
+          .singleWhere((property) => property.name == 'cached canvas floors')
+          .value!;
+
+      expect(cachedFloors(), before.length);
+      await settings.setCanvas(false);
+      if (settled) await tester.pumpAndSettle();
+      final token = (await tester.runAsync(() => tavern.deleteFrom(chat, removed)))!;
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('fake-canvas')), findsNothing);
+      expect(cachedFloors(), 2);
+      expect(await tester.runAsync(() => tavern.undoDeleteFrom(chat, token)), isTrue);
+      await tester.pumpAndSettle();
+      expect(cachedFloors(), 2);
+
+      await settings.setCanvas(true);
+      await tester.pumpAndSettle();
+      expect({for (final entry in canvas.entries) entry.nodeId: entry.html}, before);
+      expect(cachedFloors(), before.length);
+    });
+  }
+
   test(
     "the personas as the page is told them: each one's id, name, description, position; this chat's, the default",
     () {
@@ -171,6 +205,12 @@ void main() {
     const escaped = '<p>用 <code>&lt;b title=&quot;字&quot;&gt;标记&lt;/b&gt;</code> 表示。</p>';
     expect(draft(inline), escaped);
     expect(tavernStoryHtml(inline), escaped);
+    const styleCode = '用 `<style>.card{display:none}</style>` 表示。';
+    for (final rendered in [draft(styleCode), tavernStoryHtml(styleCode)]) {
+      final nodes = html.parseFragment(rendered);
+      expect(nodes.querySelectorAll('style'), isEmpty);
+      expect(nodes.querySelector('code')?.text, '<style>.card{display:none}</style>');
+    }
     expect(draft('名字 <span title="`名字`">标签</span>。'), '<p>名字 <span title="`名字`">标签</span>。</p>');
     expect(draft('<pre>一行\n另一行</pre>'), '<pre>一行\n另一行</pre>');
     expect(draft('<pre>纯文本 &lt;svg&gt;</pre>'), '<pre>纯文本 &lt;svg&gt;</pre>');
@@ -509,6 +549,40 @@ void main() {
     expect(canvas.entries, hasLength(60));
     expect(canvas.entries.where((e) => e.html == '<p>第58句</p>'), hasLength(1));
     expect(canvas.builds, lessThan(15));
+  });
+
+  testWidgets('settled display passes rebuild the canvas only when the shown text changes', (tester) async {
+    final plain = Completer<void>();
+    final rewritten = Completer<void>();
+    var passes = 0;
+    final (_, _, canvas) = await _chat(
+      tester,
+      lines: 58,
+      overrides: [
+        tavernShownTextProvider.overrideWith((ref, key) async {
+          passes++;
+          final raw = key.$3;
+          if (raw == '第58句') {
+            await rewritten.future;
+            return '新内容';
+          }
+          await plain.future;
+          return raw;
+        }),
+      ],
+    );
+    expect(passes, 60);
+    final before = canvas.builds;
+    plain.complete();
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(canvas.builds, before);
+    rewritten.complete();
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(canvas.entries.where((entry) => entry.html == '<p>新内容</p>'), hasLength(1));
+    expect(canvas.builds, greaterThan(before));
+    expect(passes, 60);
   });
 
   testWidgets('in a group, the reply being written goes under whoever speaks now', (tester) async {

@@ -64,6 +64,11 @@ function front(host, id, view = {}) {
   return { doc, events, child, frame, app, spinner };
 }
 
+test('the generated canvas can load on WebKit versions without regexp lookbehind', () => {
+  // One unsupported regexp literal prevents even the first bridge call.
+  assert.equal(/\(\?<[=!]/.test(script), false);
+});
+
 test('five independent front ends read and update their own floor after ready, a timer and a Promise', async () => {
   const { host, messages } = canvas();
   await host.waitGlobalInitialized('Mvu');
@@ -142,4 +147,21 @@ test('growing front ends keep a bottom reader attached and leave a reader of ear
 test('jQuery selectors and ready handlers stay in each real frame', { skip: !process.env.CHROME_BIN }, async () => {
   const { checkBrowser } = await import('./canvas_frames_browser.mjs');
   await checkBrowser(html, process.env.CHROME_BIN);
+});
+
+test('visible front ends subscribe with TavernHelper event names until their own page closes', async () => {
+  const {host} = canvas();
+  await host.waitGlobalInitialized('Mvu');
+  const first = front(host, 1), second = front(host, 2);
+  for (const row of [first, second]) {
+    vm.runInContext(
+      'window.seen=[];TavernHelper.eventOn(TavernHelper.tavern_events.MESSAGE_RECEIVED,id=>seen.push(id))',
+      row.child,
+    );
+  }
+  await host.eventEmit(host.tavern_events.MESSAGE_RECEIVED, 3);
+  first.events.dispatchEvent(new Event('pagehide'));
+  await host.eventEmit(host.tavern_events.MESSAGE_RECEIVED, 4);
+  assert.deepEqual([...first.child.seen], [3]);
+  assert.deepEqual([...second.child.seen], [3, 4]);
 });

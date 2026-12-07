@@ -19,8 +19,9 @@ import 'tavern_canvas_helpers.dart';
 import 'tavern_canvas_host.dart';
 import 'tavern_font_styles.dart';
 import 'tavern_card_scripts.dart' show tavernUsesMvu;
+import 'tavern_code_spans.dart';
 import 'tavern_front_bounds.dart';
-import 'tavern_islands.dart' show tavernFence, tavernFenceIsHtml, tavernHtmlBlocks, tavernPageColors, tavernStreamFence;
+import 'tavern_islands.dart' show tavernFenceIsHtml, tavernHtmlBlocks, tavernPageColors;
 import 'tavern_page_perf.dart';
 
 /// One message on the canvas.
@@ -130,7 +131,7 @@ String? tavernCanvasUpdate(List<TavernCanvasEntry>? previous, List<TavernCanvasE
 String _escape(String text) =>
     text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 
-final _inlineMarkup = RegExp(r'''`([^`\n]+)`|<(?:[^<>"']|"[^"]*"|'[^']*')*>''');
+final _inlineMarkup = RegExp(r'''<(?:[^<>"']|"[^"]*"|'[^']*')*>''');
 
 /// What is said, as ST marks it: the quote marks kept, inside a <q>.
 final _said = RegExp('"[^"\\n]*"|\u201C[^\u201D\\n]*\u201D|\u00AB[^\u00BB\\n]*\u00BB|「[^」\\n]*」|『[^』\\n]*』|＂[^＂\\n]*＂');
@@ -142,14 +143,23 @@ final _emUnderscore = RegExp(r'(?<![\w_])_(?![\s_])([^_\n]+?)(?<!\s)_(?![\w_])')
 /// attributes say) as written.
 String _inline(String text) {
   final out = StringBuffer();
-  var at = 0;
-  for (final mark in _inlineMarkup.allMatches(text)) {
-    out.write(_words(text.substring(at, mark.start)));
-    final code = mark[1];
-    out.write(code == null ? mark[0]! : '<code>${_escape(code)}</code>');
-    at = mark.end;
+  void prose(String part) {
+    var at = 0;
+    for (final mark in _inlineMarkup.allMatches(part)) {
+      out.write(_words(part.substring(at, mark.start)));
+      out.write(mark[0]!);
+      at = mark.end;
+    }
+    out.write(_words(part.substring(at)));
   }
-  out.write(_words(text.substring(at)));
+
+  var at = 0;
+  for (final span in tavernCodeSpans(text)) {
+    prose(text.substring(at, span.start));
+    out.write('<code>${_escape(tavernCodeText(text, span))}</code>');
+    at = span.end;
+  }
+  prose(text.substring(at));
   return out.toString();
 }
 
@@ -182,7 +192,7 @@ String tavernStoryHtml(String text, {bool streaming = false}) {
       final trimmed = block.trim();
       if (trimmed.isEmpty) continue;
       if (_blockTag.hasMatch(trimmed)) {
-        out.add(trimmed);
+        out.add(tavernHtmlBlockCode(trimmed));
       } else if (_heading.firstMatch(trimmed) case final h? when !trimmed.contains('\n')) {
         final level = h[1]!.length;
         out.add('<h$level>${_inline(h[2]!)}</h$level>');
@@ -197,9 +207,13 @@ String tavernStoryHtml(String text, {bool streaming = false}) {
 
   int prose(int start, int limit) {
     final segment = source.substring(start, limit);
+    // A raw page at the start needs no Markdown scan. Other front ends in
+    // this prose segment can share the first scan if backticks occur.
+    late final codeEnds = tavernCodeRunEnds(segment);
+    Map<int, int> readCodeEnds() => codeEnds;
     var pos = 0;
     while (pos < segment.length) {
-      final offset = tavernFrontStart(segment, pos, documentsOnly: !streaming);
+      final offset = tavernFrontStart(segment, pos, documentsOnly: !streaming, readCodeEnds: readCodeEnds);
       if (offset == null) break;
       blocks(segment.substring(pos, offset));
       final card = start + offset;
@@ -247,11 +261,25 @@ const tavernCanvasTail = 2;
 Map<String, Object?> tavernCanvasPersonas(List<TavernPersona> personas, PersonaSelection? selection) => {
   'list': [
     for (final p in personas)
-      {'id': p.id, 'name': p.name, 'description': p.description, 'position': p.descriptionPosition},
+      {
+        'id': p.id,
+        'name': p.name,
+        'description': p.description,
+        'position': p.descriptionPosition,
+        if (p.avatarPath != null) 'hasAvatar': true,
+      },
   ],
   'current': selection?.persona?.id,
   'default': selection?.defaultPersonaId,
 };
+
+/// The selection and the pictures can arrive asynchronously at a reused
+/// controller. Apply both only to the document they were prepared for.
+String tavernCanvasPersonasJs(int page, Map<String, Object?> personas) =>
+    'window.dsh&&dsh.page===$page&&dsh.setPersonas(${jsonEncode(personas)})';
+
+String tavernCanvasPersonaAvatarJs(int page, String id, String? url) =>
+    'window.dsh&&dsh.page===$page&&dsh.setPersonaAvatar(${jsonEncode(id)},${jsonEncode(url)})';
 
 /// The most of a card's toastr notice shown, in characters: its title, its
 /// text.
@@ -816,9 +844,9 @@ $tavernPrepareFontStylesJs
     }
     var role=o.role||'all',hide=o.hide_state||'all',swipes=!!o.include_swipes;
     var out=[];
-    for(var i=0;i<msgs.length;i++){
-      var x=msgs[i],id=x.messageId===undefined?i:x.messageId;
-      if(id<a||id>b)continue;
+    // The snapshot numbers every row of the selected path before filtering.
+    for(var id=Math.max(0,a),last=Math.min(b,msgs.length-1);id<=last;id++){
+      var x=msgs[id];
       if(role!=='all'&&x.role!==role)continue;
       if(hide==='hidden'&&!x.hidden)continue;
       if(hide==='unhidden'&&x.hidden)continue;
@@ -897,7 +925,11 @@ $tavernPrepareFontStylesJs
     return attempt(function(){
       var m=displayed(id),e=null;
       if(!m)return Promise.resolve();
-      for(var i=0;i<lastList.length;i++)if(lastList[i].node===m.dataset.node)e=lastList[i];
+      // The last source with this node wins, including edits made after render.
+      for(var i=lastList.length-1;i>=0;i--){
+        var entry=lastList[i];
+        if(entry.node===m.dataset.node){e=entry;break;}
+      }
       if(!e)return Promise.resolve();
       var fresh=mes(e);fresh._dsh=e;fresh.className=m.className;fresh.setAttribute('mesid',m.getAttribute('mesid'));
       var target=\$mes&&(\$mes.jquery?\$mes[0]:\$mes);
@@ -1019,7 +1051,15 @@ $tavernPrepareFontStylesJs
   // carries what is kept of it here — id, name, description, position (ST's
   // numbers), whether it is the default; nothing more is made up.
   var personas={list:[],current:null,'default':null};
-  dsh.setPersonas=function(p){personas=p&&Array.isArray(p.list)?p:{list:[],current:null,'default':null};};
+  var personaAvatars=new Map();
+  dsh.setPersonas=function(p){
+    personas=p&&Array.isArray(p.list)?p:{list:[],current:null,'default':null};
+    var next=new Map();
+    personas.list.forEach(function(persona){
+      if(persona.hasAvatar)next.set(persona.id,personaAvatars.get(persona.id)||null);
+    });
+    personaAvatars=next;
+  };
   function getPersonaNames(){return personas.list.map(function(p){return p.name;});}
   function getPersonaIds(){return personas.list.map(function(p){return p.id;});}
   function personaById(id){for(var i=0;i<personas.list.length;i++)if(personas.list[i].id===id)return personas.list[i];return null;}
@@ -1044,11 +1084,10 @@ $tavernPrepareFontStylesJs
   // Their pictures, as the app sends them (dsh.setPersonaAvatar: a data: URL,
   // or null for none), each once until it changes; asked for, one is there
   // at once, or null — never a throw.
-  var personaAvatars={};
-  dsh.setPersonaAvatar=function(id,url){if(url)personaAvatars[id]=url;else delete personaAvatars[id];};
+  dsh.setPersonaAvatar=function(id,url){if(personaAvatars.has(id))personaAvatars.set(id,url||null);};
   function getPersonaAvatarPath(which){
     var p=personaFor(which===undefined?'current':String(which));
-    return p&&personaAvatars[p.id]||null;
+    return p&&personaAvatars.get(p.id)||null;
   }
   Object.defineProperty(SillyTavern,'name1',{get:function(){
     var name=getCurrentPersonaName();if(name)return name;
@@ -1173,10 +1212,10 @@ $tavernPrepareFontStylesJs
   }
   // The chat's own, as the app kept them; a player the scripts already set
   // up before they came keeps theirs.
-  dsh.setAudioState=function(state){
+  dsh.setAudioState=function(state,restoreTouched){
     ['bgm','ambient'].forEach(function(t){
       var c=channel(t),s=state&&state[t];
-      if(!s||c.touched)return;
+      if(!s||(c.touched&&!restoreTouched))return;
       try{c.list=audioItems(s.list||[]);}catch(e){}
       audioSettle(c.settings,s.settings);audioApply(c);
     });
