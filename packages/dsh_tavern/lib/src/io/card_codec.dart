@@ -466,6 +466,7 @@ class CardCodec {
     }
     final assets = data['assets'];
     if (assets is! List<Object?>) return;
+    Map<(Uint8List, String), String>? encoded;
     for (final asset in assets.whereType<Map<String, Object?>>()) {
       final uri = asset['uri'];
       if (uri is! String) continue;
@@ -473,7 +474,12 @@ class CardCodec {
         continue;
       }
       final bytes = card.assetBytes(uri);
-      if (bytes != null) asset['uri'] = Uri.dataFromBytes(bytes, mimeType: _assetMime(_text(asset['ext']))).toString();
+      if (bytes == null) continue;
+      final mime = _assetMime(_text(asset['ext']));
+      asset['uri'] = (encoded ??= {}).putIfAbsent((
+        bytes,
+        mime,
+      ), () => Uri.dataFromBytes(bytes, mimeType: mime).toString());
     }
   }
 }
