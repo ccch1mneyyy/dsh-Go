@@ -2407,6 +2407,137 @@ void main() {
       }, skip: Platform.isWindows ? 'Uses POSIX filesystem permissions' : false);
     }
 
+    void damageTable(File file, String table) {
+      final db = sqlite3.open(file.path);
+      final page = db.select("SELECT rootpage FROM sqlite_schema WHERE name=?", [table]).single['rootpage'] as int;
+      final size = db.select('PRAGMA page_size').single.values.single as int;
+      db.close();
+      final handle = file.openSync(mode: FileMode.writeOnlyAppend);
+      try {
+        handle.setPositionSync((page - 1) * size);
+        handle.writeByteSync(0xa5);
+      } finally {
+        handle.closeSync();
+      }
+    }
+
+    test('a damaged legacy Host table leaves both readable observation queues reachable', () {
+      final first = delivery(), second = delivery(request: 'rpc-2');
+      void defer(MemoryRow row, String id) {
+        expect(store.deferHostChatUsage(archiveId: store.archiveId, deliveryId: row['id']! as String,
+          snapshot: hostSnapshot(row, [hostReceipt(id: id, requestIds: [row['request_id']! as String])]),
+          delivery: row), isTrue);
+      }
+      final regular = File('${store.databasePath}.host-usage.sqlite');
+      final mixed = File('${store.databasePath}.screen-usage.sqlite');
+      defer(first, 'older');
+      regular.renameSync(mixed.path);
+      defer(second, 'newer');
+      final db = sqlite3.open(mixed.path);
+      db.execute('CREATE TABLE host_chat_snapshots(archive_id TEXT)');
+      db.close();
+      damageTable(mixed, 'host_chat_snapshots');
+      store.retryDeferredHostChatUsage();
+      expect(store.hostChatDeliveries().map((r) => r['state']), ['settled', 'settled']);
+      expect(store.requests(), hasLength(2));
+      expect(store.retryDeferredHostChatUsage(), isFalse);
+    });
+
+    test('cold transcript recovery keeps a readable Host observation in the mixed journal', () {
+      final first = delivery();
+      expect(store.deferHostChatUsage(archiveId: store.archiveId, deliveryId: first['id']! as String,
+        snapshot: hostSnapshot(first, [hostReceipt()]), delivery: first), isTrue);
+      final path = store.databasePath;
+      final mixed = File('$path.screen-usage.sqlite');
+      File('$path.host-usage.sqlite').renameSync(mixed.path);
+      expect(store.deferShownScreenOriginal((
+        history: (id: store.archiveId, cutoff: store.archive['history_after_seq']! as int),
+        id: 'screen::damaged', sessionId: store.lightSessionId, characterId: null, hostKey: null,
+        words: '河边亮起了灯。', saidAtUtc: now, offsetMinutes: 0, saw: null, appLabel: null,
+      )), isTrue);
+      damageTable(mixed, 'shown_screen_lines');
+      final cold = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => now);
+      try {
+        cold.retryDeferredHostChatUsage();
+        expect(cold.hostChatDeliveries().single['state'], 'settled');
+        expect(cold.requests(), hasLength(1));
+        expect(cold.retryDeferredHostChatUsage(), isFalse);
+      } finally {
+        cold.close();
+      }
+    });
+
+    for (final table in ['receipts', 'confirmed_receipts', 'unsent_receipts']) {
+      test('Host recovery keeps the last readable $table row in a mixed journal', () {
+        final id = store.reserveRequest(category: 'chat', provider: 'p', model: 'm', inputTokens: 1, outputTokens: 1)!;
+        final unsent = table == 'unsent_receipts';
+        if (!unsent) {
+          store.markRequestUncertain(id);
+        }
+        final raw = {'terminal': unsent ? 'not_sent' : 'complete', 'output_tokens': unsent ? 0 : 7};
+        expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: id, provider: 'p', model: 'm',
+          usage: raw, observedSentAtMs: table == 'confirmed_receipts' ? now : null, notSent: unsent), isTrue);
+        final mixed = File('${store.databasePath}.screen-usage.sqlite');
+        final db = sqlite3.open(mixed.path);
+        if (table != 'receipts') {
+          db.execute('DELETE FROM receipts');
+        }
+        db.execute('CREATE TABLE host_chat_snapshots(archive_id TEXT)');
+        db.close();
+        damageTable(mixed, 'host_chat_snapshots');
+        store.retryDeferredHostChatUsage();
+        store.retryDeferredScreenUsage();
+        final row = store.requests().single;
+        expect(row['raw_usage'], raw);
+        if (table == 'confirmed_receipts') {
+          expect(row['sent_at_ms'], now);
+        }
+        if (unsent) {
+          expect(row['state'], 'released');
+        }
+      });
+    }
+
+    for (final route in ['wording', 'maintenance', 'unsent maintenance']) {
+      test('Host recovery leaves the pending $route receipt for its ordinary cold replay', () {
+        final unsent = route == 'unsent maintenance';
+        final raw = {'terminal': unsent ? 'preflight_error' : 'complete', 'output_tokens': unsent ? 0 : 8};
+        late String id;
+        if (route == 'wording') {
+          const batchId = 'followup:fixture:1';
+          id = store.reserveRequest(category: 'followup', batchId: batchId, provider: 'p', model: 'm',
+            inputTokens: 1, outputTokens: 1)!;
+          store.markRequestSent(id);
+          store.deferWordingUsage(archiveId: store.archiveId, requestId: id, batchId: batchId,
+            provider: 'p', model: 'm', usage: raw);
+        } else {
+          submit('river', '今天沿河走了一圈。');
+          final claim = store.nextAgentMaintenance(kind: 'extract', offsetMinutes: 0, forceTail: true,
+            estimateTokens: estimate)!;
+          final turn = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String)['id']! as String;
+          id = store.reserveAgentMaintenanceRequest(turnId: turn, provider: 'p', model: 'm',
+            inputTokens: 1, outputTokens: 1)!;
+          if (unsent) {
+            store.markRequestUncertain(id);
+          } else {
+            store.markRequestSent(id);
+          }
+          store.deferAgentMaintenanceUsage(archiveId: store.archiveId, requestId: id, turnId: turn,
+            provider: 'p', model: 'm', usage: raw, notSent: unsent);
+        }
+        final mixed = File('${store.databasePath}.screen-usage.sqlite');
+        final db = sqlite3.open(mixed.path);
+        db.execute('CREATE TABLE host_chat_snapshots(archive_id TEXT)');
+        db.close();
+        damageTable(mixed, 'host_chat_snapshots');
+        store.retryDeferredHostChatUsage();
+        reopen();
+        final row = store.requests().singleWhere((row) => row['id'] == id);
+        expect(row['raw_usage'], raw);
+        expect(row['state'], unsent ? 'released' : 'finished');
+      });
+    }
+
     test('an open main archive waits for Host observations hidden by directory permissions', () async {
       database.select('PRAGMA journal_mode=WAL');
       final first = delivery(), second = delivery(request: 'rpc-2');

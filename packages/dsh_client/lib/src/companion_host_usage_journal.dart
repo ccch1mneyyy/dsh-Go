@@ -79,10 +79,21 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
         // An unreadable main archive does not say anything about these journal bytes.
         return;
       }
+      SqliteException? unreadable;
       // The first format had no phone observation clock. Old code can read its own entries in either direction.
       for (final table in ['host_chat_snapshots', 'observed_host_usage']) {
         if (!tables.contains(table)) continue;
-        for (final saved in journal.select('SELECT * FROM $table WHERE archive_id=? ORDER BY rowid', [archiveId])) {
+        ResultSet savedRows;
+        try {
+          savedRows = journal.select('SELECT * FROM $table WHERE archive_id=? ORDER BY rowid', [archiveId]);
+        } on SqliteException catch (error) {
+          if (error.resultCode != SqlError.SQLITE_CORRUPT && error.resultCode != SqlError.SQLITE_NOTADB) {
+            rethrow;
+          }
+          unreadable ??= error;
+          continue;
+        }
+        for (final saved in savedRows) {
           try {
             if (_importSavedHostUsage(archiveId, saved, timed: table == 'observed_host_usage')) changed = true;
           } on SqliteException {
@@ -103,6 +114,9 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
       ready = true;
       for (final row in completed) {
         journal.execute('DELETE FROM ${row.table} WHERE archive_id=? AND checksum IS ?', [archiveId, row.checksum]);
+      }
+      if (unreadable != null) {
+        throw unreadable;
       }
     }
 
@@ -184,7 +198,88 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
     }
   }
 
-  bool _isolateUnreadableUsageJournal(String path, int code) {
+  bool _isolateUnreadableUsageJournal(String path, int code, {bool originals = false}) {
+    // An original replay also writes to the main archive. Verify the side
+    // independently, and leave it with a peer that still has a write transaction.
+    Database? recovery;
+    Database? probe;
+    var locked = false;
+    ResultSet? usageTables;
+    try {
+      // The pathname must still refer to the damaged journal after a Windows
+      // sharing violation makes us close our own probe. Only recovery opens
+      // this lock. SQLite releases it even if the recovering process dies.
+      try {
+        recovery = sqlite3.open('$path.recovery-lock');
+        recovery.execute('BEGIN EXCLUSIVE');
+      } on SqliteException {
+        return false;
+      }
+      try {
+        probe = sqlite3.open(path, mode: OpenMode.readWrite);
+        probe.execute('PRAGMA locking_mode=EXCLUSIVE');
+        probe.execute('BEGIN EXCLUSIVE');
+        locked = true;
+        usageTables = probe.select("""SELECT name FROM sqlite_schema WHERE type='table' AND name IN
+          ('receipts','confirmed_receipts','unsent_receipts','host_chat_snapshots','observed_host_usage',
+           'wording_receipts','maintenance_receipts','maintenance_unsent_receipts')""");
+        if (path.endsWith('.screen-usage.sqlite')) {
+          final tables = probe.select("""SELECT name FROM sqlite_schema WHERE type='table' AND name IN
+            ('shown_screen_lines','completed_chat_replies','confirmed_host_replies','original_receipt_order')""");
+          var damagedOriginal = false;
+          for (final row in tables) {
+            final table = row['name'] as String;
+            try {
+              if (probe.select("PRAGMA quick_check('$table')").first.values.single != 'ok') {
+                damagedOriginal = true;
+              } else if (table != 'original_receipt_order' && probe.select('SELECT 1 FROM $table LIMIT 1').isNotEmpty) {
+                // A readable original may still need a dispatch receipt or its live display callback.
+                return false;
+              }
+            } on SqliteException catch (error) {
+              if (error.resultCode != SqlError.SQLITE_CORRUPT && error.resultCode != SqlError.SQLITE_NOTADB) rethrow;
+              damagedOriginal = true;
+            }
+          }
+          if (originals && !damagedOriginal) return false;
+        }
+        if (!originals && probe.select('PRAGMA quick_check(1)').first.values.single == 'ok') {
+          return false;
+        }
+      } on SqliteException catch (error) {
+        if (error.resultCode != SqlError.SQLITE_CORRUPT && error.resultCode != SqlError.SQLITE_NOTADB) return false;
+        // With a damaged header SQLite can reject BEGIN before testing the
+        // writer lock. A peer may still be using the rollback journal or WAL.
+        if (!locked && ['-journal', '-wal', '-shm'].any((suffix) => File('$path$suffix').existsSync())) return false;
+      }
+      // Either recovery route can get here first in a mixed journal. A row
+      // owned by the other route still needs its ordinary replay opportunity.
+      if (usageTables != null) {
+        for (final row in usageTables) {
+          try {
+            if (probe!.select("SELECT 1 FROM ${row['name']} NOT INDEXED LIMIT 1").isNotEmpty) {
+              return false;
+            }
+          } on SqliteException catch (error) {
+            if (error.resultCode != SqlError.SQLITE_CORRUPT && error.resultCode != SqlError.SQLITE_NOTADB) {
+              return false;
+            }
+          }
+        }
+      }
+      // With a readable catalog a peer can save a new row without recovering
+      // anything. Keep our SQLite lock for the move or leave that file in place.
+      return _moveUnreadableUsageJournal(path, code, releaseProbe: usageTables != null ? null : () {
+        probe?.close();
+        probe = null;
+      });
+    } finally {
+      probe?.close();
+      recovery?.close();
+    }
+  }
+
+  bool _moveUnreadableUsageJournal(String path, int code, {void Function()? releaseProbe}) {
     final aside = '$path.unreadable-${uuidV4()}';
     log('Isolating unreadable usage journal (SQLite $code)', name: 'companion.usage');
     final moved = <String>[];
@@ -197,13 +292,25 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
         moved.add(suffix);
       }
       return true;
-    } on FileSystemException {
+    } on FileSystemException catch (error) {
+      var restored = true;
       for (final suffix in moved.reversed) {
         try {
           File('$aside$suffix').renameSync('$path$suffix');
         } on FileSystemException {
+          restored = false;
           log('A usage journal companion remains isolated', name: 'companion.usage');
         }
+      }
+      // Prefer moving under the exclusive SQLite lock. Windows SQLite handles
+      // do not share delete access, so our own probe can prevent that move.
+      // Restore any companions before releasing it. A live peer can still
+      // refuse the second move, which leaves the journal available for retry.
+      final errno = error.osError?.errorCode;
+      final sharingViolation = errno == 32 || (Platform.isWindows && (errno == 5 || errno == 33));
+      if (restored && sharingViolation && releaseProbe != null) {
+        releaseProbe();
+        return _moveUnreadableUsageJournal(path, code);
       }
       log('Could not move unreadable usage journal (SQLite $code)', name: 'companion.usage');
       return false;

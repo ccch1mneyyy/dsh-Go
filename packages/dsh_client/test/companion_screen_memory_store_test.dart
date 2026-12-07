@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -5,6 +6,42 @@ import 'package:crypto/crypto.dart';
 import 'package:dsh_client/companion.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
+
+/// Windows SQLite handles do not share delete access. On Linux the same
+/// condition can be checked against the SQLite file descriptors in this process.
+class _JournalWithoutDeleteSharing implements File {
+  _JournalWithoutDeleteSharing(this.file, {this.beforeRename});
+  final File file;
+  final void Function()? beforeRename;
+
+  @override
+  String get path => file.path;
+
+  @override
+  bool existsSync() => file.existsSync();
+
+  @override
+  File renameSync(String newPath) {
+    beforeRename?.call();
+    if (Platform.isLinux) {
+      for (final link in Directory('/proc/self/fd').listSync(followLinks: false).whereType<Link>()) {
+        String target;
+        try {
+          target = link.targetSync();
+        } on FileSystemException {
+          continue;
+        }
+        if (target == path) {
+          throw FileSystemException('A live handle does not share delete access', path, const OSError('Sharing violation', 32));
+        }
+      }
+    }
+    return file.renameSync(newPath);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 void main() {
   late Directory directory;
@@ -112,6 +149,129 @@ void main() {
     writeHeader(0xa5);
     return () => writeHeader(header);
   }
+
+  for (final legacy in [false, true]) {
+    test('damaged usage journal releases its own handle and respects a peer (legacy=$legacy)', () {
+      final broken = File('${store.databasePath}.${legacy ? 'screen' : 'host'}-usage.sqlite');
+      if (legacy) {
+        broken.writeAsBytesSync(List.filled(1024, 0x51));
+      } else {
+        final db = sqlite3.open(broken.path);
+        db.execute('CREATE TABLE previous(value)');
+        db.close();
+        final bytes = broken.readAsBytesSync()..[100] = 0;
+        broken.writeAsBytesSync(bytes);
+      }
+      final original = broken.readAsBytesSync();
+      final parent = Zone.current;
+      void retry() {
+        if (Platform.isLinux) {
+          IOOverrides.runZoned(store.retryDeferredHostChatUsage, createFile: (path) {
+            final file = parent.run(() => File(path));
+            return path == broken.path ? _JournalWithoutDeleteSharing(file) : file;
+          });
+        } else {
+          store.retryDeferredHostChatUsage();
+        }
+      }
+      final peer = sqlite3.open(broken.path, mode: OpenMode.readOnly);
+      try {
+        expect(() => peer.select('SELECT name FROM sqlite_schema'), throwsA(isA<SqliteException>()));
+        retry();
+        expect(broken.readAsBytesSync(), original, reason: 'the peer still owns a handle');
+      } finally {
+        peer.close();
+      }
+      retry();
+      expect(broken.existsSync(), isFalse, reason: 'the isolation probe is the final live handle');
+      final saved = directory.listSync().whereType<File>().where((f) => f.path.startsWith('${broken.path}.unreadable-'));
+      expect(saved.single.readAsBytesSync(), original);
+    }, skip: Platform.isWindows || Platform.isLinux ? false : 'Requires Windows delete sharing or Linux descriptor inspection');
+  }
+
+  for (final partial in [false, true]) {
+    test('a competing recovery never quarantines an acknowledged screen original (partial=$partial)', () {
+      final peer = CompanionMemoryStore(sqlite3.open(store.databasePath), nowMilliseconds: () => now);
+      addTearDown(peer.close);
+      final broken = File('${store.databasePath}.screen-usage.sqlite');
+      if (partial) {
+        final db = sqlite3.open(broken.path);
+        db.execute('CREATE TABLE host_chat_snapshots(archive_id TEXT)');
+        db.close();
+        damageUsagePage(broken.path, 'host_chat_snapshots');
+      } else {
+        broken.writeAsBytesSync(List.filled(1024, 0x51));
+      }
+      final line = (
+        history: (id: store.archiveId, cutoff: store.archive['history_after_seq']! as int),
+        id: 'screen::peer-recovery', sessionId: 'light:screen', characterId: character,
+        hostKey: null, words: '有船靠岸了。', saidAtUtc: now, offsetMinutes: 0, saw: null, appLabel: null,
+      );
+      final parent = Zone.current;
+      var attempted = false, saved = false;
+      void retry(CompanionMemoryStore owner, {void Function()? beforeMove}) {
+        var attempts = 0;
+        IOOverrides.runZoned(owner.retryDeferredHostChatUsage, createFile: (path) {
+          final file = parent.run(() => File(path));
+          return path == broken.path ? _JournalWithoutDeleteSharing(file, beforeRename: () {
+            if (++attempts == 2) {
+              beforeMove?.call();
+            }
+          }) : file;
+        });
+      }
+      retry(store, beforeMove: () {
+        if (attempted) {
+          return;
+        }
+        attempted = true;
+        parent.run(() {
+          if (!partial) {
+            retry(peer);
+          }
+          saved = peer.deferShownScreenOriginal(line);
+        });
+      });
+      if (!partial) {
+        expect(attempted, isTrue);
+      }
+      if (!saved) {
+        expect(peer.deferShownScreenOriginal(line), isTrue);
+      }
+      say('user::next', '我也看见了。', role: 'user');
+      expect(store.messages().where((row) => row['id'] == line.id).map((row) => row['text']), [line.words]);
+    }, skip: Platform.isWindows || Platform.isLinux ? false : 'Requires Windows delete sharing or Linux descriptor inspection');
+  }
+
+  test('a damaged Host page keeps a readable Light reply available for later dispatch evidence', () {
+    final question = say('user::lamp', '灯塔在哪？', role: 'user', offset: 0);
+    final revision = store.archive['control_revision']! as int;
+    final at = DateTime.fromMillisecondsSinceEpoch(now, isUtc: true);
+    final id = store.reserveRequest(category: 'chat', provider: 'local', model: 'model', inputTokens: 3, outputTokens: 3)!;
+    store.markRequestUncertain(id);
+    expect(store.deferCompletedChatReply(source: question, requestId: id, controlRevision: revision,
+        text: '白灯亮了。', saidAt: at, provider: 'local', model: 'model',
+        usage: {'terminal': 'complete', 'input_tokens': 3, 'output_tokens': 2}), isTrue);
+    expect(store.deferConfirmedHostReply(source: question, requestId: 'host', controlRevision: revision,
+        text: '蓝灯在塔里。', saidAt: at), isTrue);
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    store.close();
+    final restore = damageUsagePage(path, 'confirmed_host_replies');
+    final side = sqlite3.open(path);
+    try {
+      expect(side.select('SELECT words FROM completed_chat_replies').single['words'], '白灯亮了。');
+      expect(() => side.select('SELECT * FROM confirmed_host_replies'),
+          throwsA(isA<SqliteException>().having((error) => error.resultCode, 'resultCode', SqlError.SQLITE_CORRUPT)));
+    } finally {
+      side.close();
+    }
+    open();
+    expect(File(path).existsSync(), isTrue);
+    restore();
+    store.markRequestSent(id, observedAtMs: now);
+    say('user::next', '还有吗？', role: 'user');
+    expect(store.messages().where((row) => row['id'] == 'reply:user::lamp:$id').single['text'], '白灯亮了。');
+  });
 
   test('readable originals keep their order when a locked usage journal reopens with a damaged table', () {
     final question = say('user::original', '灯塔在哪？', role: 'user', offset: 0);

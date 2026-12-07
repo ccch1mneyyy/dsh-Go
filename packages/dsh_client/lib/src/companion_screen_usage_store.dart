@@ -280,7 +280,8 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
   }
 
   bool _withScreenUsageJournal(void Function(Database) action, {
-    required bool create, bool ifMissing = false, bool waitForLock = true, void Function(SqliteException)? onFailure,
+    required bool create, bool ifMissing = false, bool waitForLock = true, bool checkOriginals = false,
+    void Function(SqliteException)? onFailure,
   }) {
     if (_mainFile.isEmpty) return ifMissing;
     final path = '$_mainFile.screen-usage.sqlite';
@@ -301,6 +302,11 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       action(journal);
       return true;
     } on SqliteException catch (error) {
+      if (checkOriginals && (error.resultCode == SqlError.SQLITE_CORRUPT || error.resultCode == SqlError.SQLITE_NOTADB)) {
+        journal?.close();
+        journal = null;
+        _isolateUnreadableUsageJournal(path, error.resultCode, originals: true);
+      }
       onFailure?.call(error);
       // The live owner still has its receipt. An existing durable entry
       // survives an unavailable archive or journal for the next local retry.
