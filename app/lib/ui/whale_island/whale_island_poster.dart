@@ -14,13 +14,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
-import '../feel/feel.dart';
-import '../l10n/l10n.dart';
-import '../media/gallery.dart';
-import '../ui/common/pressable.dart';
-import '../ui/theme/app_icons.dart';
-import '../ui/theme/theme.dart';
-import 'whale_island_dna.dart';
+import '../../feel/feel.dart';
+import '../../l10n/l10n.dart';
+import '../../media/gallery.dart';
+import '../common/pressable.dart';
+import '../theme/app_icons.dart';
+import '../theme/theme.dart';
+import '../../whale_island/whale_island_dna.dart';
 
 /// Bundled pre-rendered 3D theme cover asset path used whenever live capture is unavailable.
 String whaleIslandCoverAsset(WhaleIslandTheme theme) => 'assets/whale_island/covers/${theme.wireId}.webp';
@@ -152,8 +152,9 @@ class _WhaleIslandPosterSheetState extends ConsumerState<WhaleIslandPosterSheet>
     return '$headline · ${l10n.whaleIslandPosterSubtitle} · https://github.com/ccch1mneyyy/dsh-go';
   }
 
-  void _showSnackBar(String message, {SnackBarAction? action}) {
+  void _showSnackBar(String message, {String? actionLabel, VoidCallback? onAction}) {
     final messenger = _messengerKey.currentState ?? ScaffoldMessenger.maybeOf(context);
+    final hasAction = actionLabel != null && onAction != null;
     messenger
       ?..hideCurrentSnackBar()
       ..showSnackBar(
@@ -162,9 +163,9 @@ class _WhaleIslandPosterSheetState extends ConsumerState<WhaleIslandPosterSheet>
           behavior: SnackBarBehavior.floating,
           // Float cleanly above the 46dp Save/Share action bar so buttons stay tappable.
           margin: const EdgeInsets.fromLTRB(16, 0, 16, 76),
-          duration: action == null ? const Duration(milliseconds: 2200) : const Duration(seconds: 4),
+          duration: hasAction ? const Duration(seconds: 4) : const Duration(milliseconds: 2200),
           persist: false,
-          action: action,
+          action: hasAction ? SnackBarAction(label: actionLabel, onPressed: onAction) : null,
         ),
       );
   }
@@ -200,16 +201,18 @@ class _WhaleIslandPosterSheetState extends ConsumerState<WhaleIslandPosterSheet>
       Feel.moment(Haptic.question);
       _showSnackBar(
         l10n.whaleIslandPosterSaveFailed,
-        action: error.code == 'permission'
-            ? SnackBarAction(label: l10n.chatGoToSettings, onPressed: () => unawaited(media.openSettings()))
-            : SnackBarAction(label: l10n.whaleIslandPosterShare, onPressed: () => unawaited(_handleShare())),
+        actionLabel: error.code == 'permission' ? l10n.chatGoToSettings : l10n.whaleIslandPosterShare,
+        onAction: error.code == 'permission'
+            ? () => unawaited(media.openSettings())
+            : () => unawaited(_handleShare()),
       );
     } on Object {
       if (!mounted) return;
       Feel.moment(Haptic.question);
       _showSnackBar(
         l10n.whaleIslandPosterSaveFailed,
-        action: SnackBarAction(label: l10n.whaleIslandPosterShare, onPressed: () => unawaited(_handleShare())),
+        actionLabel: l10n.whaleIslandPosterShare,
+        onAction: () => unawaited(_handleShare()),
       );
     } finally {
       if (mounted) setState(() => _busy = null);

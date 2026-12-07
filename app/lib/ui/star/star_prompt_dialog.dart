@@ -27,7 +27,7 @@ import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/star_prompt.dart';
 import '../../whale_island/whale_island_dna.dart' show WhaleIslandDna;
-import '../../whale_island/whale_island_stage_sheet.dart' show showWhaleIslandStageSheet;
+import '../whale_island/whale_island_stage_sheet.dart' show showWhaleIslandStageSheet;
 import '../common/app_dialog.dart';
 import '../settings/stargazer_plaque.dart' show WhaleIslandCoverThumbnail;
 import '../theme/app_icons.dart';

@@ -17,22 +17,22 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
-import '../feel/feel.dart';
-import '../l10n/l10n.dart';
-import '../state/easter_egg_state.dart';
-import '../state/stargazer_verify_state.dart';
-import '../state/workshop_account_state.dart';
-import '../ui/common/pressable.dart';
-import '../ui/star/star_prompt_dialog.dart' show openStarProject;
-import '../ui/theme/app_icons.dart';
-import '../ui/theme/theme.dart';
-import '../ui/web/web_view_guard.dart';
-import '../ui/workshop/workshop_sign_in.dart' show showGitHubSignInSheet;
-import 'whale_island_client.dart';
-import 'whale_island_dna.dart';
+import '../../feel/feel.dart';
+import '../../l10n/l10n.dart';
+import '../../state/easter_egg_state.dart';
+import '../../state/stargazer_verify_state.dart';
+import '../../state/workshop_account_state.dart';
+import '../../whale_island/whale_island_client.dart';
+import '../../whale_island/whale_island_dna.dart';
+import '../../whale_island/whale_island_preview_cache.dart';
+import '../../whale_island/whale_island_server.dart';
+import '../common/pressable.dart';
+import '../star/star_prompt_dialog.dart' show openStarProject;
+import '../theme/app_icons.dart';
+import '../theme/theme.dart';
+import '../web/web_view_guard.dart';
+import '../workshop/workshop_sign_in.dart' show showGitHubSignInSheet;
 import 'whale_island_poster.dart';
-import 'whale_island_preview_cache.dart';
-import 'whale_island_server.dart';
 
 bool get _inFlutterTest {
   try {

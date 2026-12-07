@@ -16,7 +16,7 @@ import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:dsh_app/update/version.dart';
 import 'package:dsh_app/whale_island/whale_island_client.dart';
 import 'package:dsh_app/whale_island/whale_island_dna.dart';
-import 'package:dsh_app/whale_island/whale_island_stage_sheet.dart';
+import 'package:dsh_app/ui/whale_island/whale_island_stage_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';

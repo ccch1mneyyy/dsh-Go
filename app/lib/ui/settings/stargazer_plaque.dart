@@ -20,7 +20,7 @@ import '../../whale_island/whale_island_client.dart'
     show WhaleIslandClaimError, formatWhaleIslandSerialDigits, whaleIslandTotalClaimedProvider;
 import '../../whale_island/whale_island_dna.dart';
 import '../../whale_island/whale_island_preview_cache.dart';
-import '../../whale_island/whale_island_stage_sheet.dart';
+import '../whale_island/whale_island_stage_sheet.dart';
 import '../common/overview_card.dart' show OverviewChevron;
 import '../common/pressable.dart';
 import '../star/star_prompt_dialog.dart' show openStarProject;

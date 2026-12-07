@@ -4,7 +4,7 @@ import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/media/gallery.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:dsh_app/whale_island/whale_island_dna.dart';
-import 'package:dsh_app/whale_island/whale_island_poster.dart';
+import 'package:dsh_app/ui/whale_island/whale_island_poster.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
