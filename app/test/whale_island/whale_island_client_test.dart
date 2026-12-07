@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:dsh_app/whale_island/whale_island_client.dart';
 import 'package:dsh_app/whale_island/whale_island_dna.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -121,5 +122,53 @@ void main() {
     );
     expect(hitNetwork, isFalse);
     expect(eEmpty.error, WhaleIslandClaimError.unauthorized);
+  });
+
+  test('fetchTotalClaimed parses valid stats payload including zero', () async {
+    http.Request? captured;
+    final mock = MockClient((req) async {
+      captured = req;
+      return http.Response(jsonEncode({'schemaVersion': 1, 'totalClaimed': 42}), 200);
+    });
+
+    final client = WhaleIslandClient(baseUrl: Uri.parse('https://go.chimneys.ai/ignored/subpath'), client: mock);
+    expect(await client.fetchTotalClaimed(), 42);
+    expect(captured!.method, 'GET');
+    expect(captured!.url, Uri.parse('https://go.chimneys.ai/api/island/stats'));
+    expect(captured!.headers['Accept'], 'application/json');
+
+    final zeroClient = WhaleIslandClient(
+      client: MockClient((_) async => http.Response(jsonEncode({'schemaVersion': 1, 'totalClaimed': 0}), 200)),
+    );
+    expect(await zeroClient.fetchTotalClaimed(), 0);
+  });
+
+  test('fetchTotalClaimed fails silently to null on HTTP, schema, JSON, or network errors', () async {
+    final cases = <MockClient>[
+      MockClient((_) async => http.Response('{"error":"unavailable"}', 503)),
+      MockClient((_) async => http.Response('not-json', 200)),
+      MockClient((_) async => http.Response('[]', 200)),
+      MockClient((_) async => http.Response(jsonEncode({'schemaVersion': 2, 'totalClaimed': 42}), 200)),
+      MockClient((_) async => http.Response(jsonEncode({'schemaVersion': 1, 'totalClaimed': -1}), 200)),
+      MockClient((_) async => http.Response(jsonEncode({'schemaVersion': 1, 'totalClaimed': '42'}), 200)),
+      MockClient((_) async => http.Response(jsonEncode({'schemaVersion': 1}), 200)),
+      MockClient((_) async => throw http.ClientException('offline')),
+    ];
+    for (final mock in cases) {
+      final client = WhaleIslandClient(client: mock);
+      expect(await client.fetchTotalClaimed(), isNull);
+    }
+  });
+
+  test('whaleIslandTotalClaimedProvider reads count from whaleIslandClientProvider', () async {
+    final mock = MockClient((_) async => http.Response(jsonEncode({'schemaVersion': 1, 'totalClaimed': 108}), 200));
+    final container = ProviderContainer(
+      overrides: [whaleIslandClientProvider.overrideWithValue(WhaleIslandClient(client: mock))],
+    );
+    addTearDown(container.dispose);
+
+    expect(await container.read(whaleIslandTotalClaimedProvider.future), 108);
+    expect(formatWhaleIslandSerialDigits(109), '00109');
+    expect(formatWhaleIslandSerialDigits(123456), '123456');
   });
 }
