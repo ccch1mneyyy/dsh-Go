@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:dsh_app/companion/companion_agent_tools.dart';
 import 'package:dsh_app/companion/companion_context.dart';
 import 'package:dsh_app/companion/companion_local.dart';
+import 'package:dsh_app/companion/companion_light.dart' show companionLightModel, companionLightModels;
 import 'package:dsh_app/companion/companion_lines.dart';
 import 'package:dsh_app/companion/companion_memory.dart';
 import 'package:dsh_app/companion/companion_memory_worker.dart';
@@ -16,6 +17,14 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqlite3/sqlite3.dart';
+
+void _changeModelAfterDispatch(String wireModel, Object? reservedModel) {
+  final original = companionLightModel;
+  expect(wireModel, original);
+  expect(reservedModel, wireModel);
+  addTearDown(() => companionLightModel = original);
+  companionLightModel = companionLightModels.firstWhere((model) => model != original);
+}
 
 const _usage = {
   'input_tokens': 20,
@@ -1127,10 +1136,11 @@ void main() {
   });
 
   for (final invitation in [true, false]) {
-    for (final locked in [false, true]) {
+    for (final (locked, changeModel) in [(false, false), (true, false), (true, true)]) {
+      final modelChange = changeModel ? ' after changing the Light model' : '';
       for (final retired in [true, false]) {
         test(
-          'a wording request keeps its receipt after closing (invitation: $invitation, locked: $locked, retired: $retired)',
+          'a wording request keeps its receipt after closing (invitation: $invitation, locked: $locked, retired: $retired)$modelChange',
           () async {
             final directory = Directory.systemTemp.createTempSync('companion-wording-');
             addTearDown(() => directory.deleteSync(recursive: true));
@@ -1141,10 +1151,12 @@ void main() {
             final started = Completer<void>();
             final answer = Completer<http.Response>();
             var posts = 0;
+            late String wireModel;
             final route = CompanionLightMemoryTransport(
               apiKey: () => 'test',
               client: () => MockClient((request) {
                 posts++;
+                wireModel = (jsonDecode(request.body) as Map)['model'] as String;
                 started.complete();
                 return answer.future;
               }),
@@ -1163,6 +1175,7 @@ void main() {
             await started.future.timeout(const Duration(seconds: 5));
             final original = phone.store.requests().single;
             expect(original['sent_at_ms'], isNotNull);
+            if (changeModel) _changeModelAfterDispatch(wireModel, original['model']);
             if (retired) {
               phone.store.deleteMessage(id: invitation ? 'invitation' : 'shared-topic-source', expectedSourceRev: 1);
             }
@@ -2376,8 +2389,9 @@ void main() {
   }
 
   for (final (kind, erase) in [('extract', false), ('organize', false), ('extract', true), ('organize', true)]) {
-    for (final locked in [false, true]) {
-      test('a retired $kind keeps its late usage across archive close (locked: $locked, deleted: $erase)', () async {
+    for (final (locked, changeModel) in [(false, false), (true, false), (true, true)]) {
+      final modelChange = changeModel ? ' after changing the Light model' : '';
+      test('a retired $kind keeps its late usage across archive close (locked: $locked, deleted: $erase)$modelChange', () async {
         final directory = Directory.systemTemp.createTempSync('companion-late-usage-');
         addTearDown(() => directory.deleteSync(recursive: true));
         final path = '${directory.path}/memory.sqlite';
@@ -2388,8 +2402,10 @@ void main() {
         final started = Completer<void>();
         final answer = Completer<http.Response>();
         var posts = 0;
+        late String wireModel;
         final route = CompanionLightMemoryTransport(apiKey: () => 'test', client: () => MockClient((request) {
           posts++;
+          wireModel = (jsonDecode(request.body) as Map)['model'] as String;
           expect(_input(request)['kind'], kind);
           started.complete();
           return answer.future;
@@ -2402,6 +2418,7 @@ void main() {
         await started.future.timeout(const Duration(seconds: 5));
         final original = phone.store.requests().single;
         expect(original['sent_at_ms'], isNotNull);
+        if (changeModel) _changeModelAfterDispatch(wireModel, original['model']);
         if (erase) {
           phone.store.deleteMessage(id: 'ticket', expectedSourceRev: 1);
         } else {
