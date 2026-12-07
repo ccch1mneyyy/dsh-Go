@@ -4113,7 +4113,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     _hush();
     _settleTimer?.cancel();
     try {
-      await _attachment.bindExistingSession(picked.sessionId, unarchive: picked.archived);
+      await _attachment.bindExistingSession(picked.sessionId);
     } on DshRemoteException catch (error) {
       if (!mounted || !current()) return;
       _notice(switch (error.code) {
@@ -4128,12 +4128,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     }
     if (!mounted || !current()) return;
     if (ref.exists(sessionsProvider)) unawaited(ref.read(sessionsProvider.notifier).refresh());
-    setState(() {
-      _running = false;
-      _myLine = null;
-      _phoneLog = false;
-    });
-    _refreshMood();
+    if (_phoneLog) setState(() => _phoneLog = false);
     _notice(l10n.companionBindSessionDone);
   }
 

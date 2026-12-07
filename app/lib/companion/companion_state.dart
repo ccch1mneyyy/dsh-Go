@@ -20,6 +20,20 @@ import 'companion_screen_origins.dart';
 /// Full mode's preset, declared in runtime/bridge/dsh-go-bridge/cordis.patch.yml.
 const companionPresetId = 'dsh-go-companion-full';
 
+/// Reads the authoritative archived-session set from one `workspace/follow`
+/// baseline (or replace) frame on [client], then cancels the stream.
+Future<Set<String>> readCompanionArchivedSessionIds(
+  DshClient client, {
+  Duration timeout = const Duration(seconds: 8),
+}) async {
+  await for (final update in client.watchWorkspaces().timeout(timeout)) {
+    final full = update is WorkspaceBaseline ? update : workspaceReplaceFrame(update);
+    if (full != null) return full.archivedSessionIds.toSet();
+    if (update is WorkspaceArchivedUpdate) return update.archivedSessionIds.toSet();
+  }
+  throw const DshTransportException('Workspace stream ended before baseline');
+}
+
 const _sessionsKey = 'companion_sessions';
 const _lastSeenKey = 'companion_last_seen';
 
@@ -271,15 +285,15 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
 
   /// Explicitly bind an existing full-mode companion session on the active host
   /// to [sourceKey]. Verifies the target session uses [companionPresetId],
-  /// persists phone memory ownership on the bridge (when supported), unarchives
-  /// it if requested, saves the binding, and archives the replaced room.
+  /// persists phone memory ownership on the bridge (when supported), restores
+  /// the session if it is currently archived on the host, saves the binding,
+  /// and archives the replaced room.
   Future<CompanionBinding> bindExistingForCharacter(
     String? sourceKey, {
     required String sessionId,
     required String memoryArchiveId,
     required int memoryControlRevision,
     required int memoryHistoryAfterSeq,
-    bool unarchive = false,
     int phoneScreenAfterSeq = 0,
     Set<String> earlierPhoneScreenIds = const {},
     void Function(Set<String>)? onPublished,
@@ -327,14 +341,19 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
       if (!rebound && conn.client.canReachDshGo) {
         final cap = await conn.client.companionPromptCapability(sessionId);
         checkCurrent();
-        if (cap != null && cap.phoneMemory && cap.memoryMode != 'phone') {
+        // An older bridge with phone memory cannot verify or update the
+        // target session's archive/revision; reject instead of letting the
+        // next send silently replace the restored chat with an empty room.
+        if (cap != null && cap.phoneMemory) {
           throw const DshRemoteException(
             'companion/rebind-unsupported',
             'Upgrade the host engine before rebinding an existing companion session',
           );
         }
       }
-      if (unarchive) {
+      final archivedIds = await readCompanionArchivedSessionIds(conn.client);
+      checkCurrent();
+      if (archivedIds.contains(sessionId)) {
         await conn.client.unarchiveSession(sessionId);
         checkCurrent();
       }

@@ -12,7 +12,6 @@ import '../../companion/companion_state.dart';
 import '../../l10n/l10n.dart';
 import '../../state/connection_state.dart';
 import '../../state/hosts_state.dart';
-import '../../state/sessions_state.dart';
 import '../chat/media/media_format.dart' show chatTitleShown;
 import '../common/app_sheet.dart';
 import '../common/sheet_title_bar.dart';
@@ -51,12 +50,14 @@ Future<List<CompanionBindCandidate>> loadCompanionBindCandidates({
   required HostRef host,
   required String? sourceKey,
   required CompanionSessions bindings,
-  required Set<String> archivedIds,
+  Set<String>? archivedIds,
   required bool Function() isCurrent,
 }) async {
   await bindings.ready;
   if (!isCurrent()) return const [];
-  final rows = await client.listSessions();
+  final archivedFuture = archivedIds != null ? Future.value(archivedIds) : readCompanionArchivedSessionIds(client);
+  final sessionsFuture = client.listSessions();
+  final (resolvedArchived, rows) = await (archivedFuture, sessionsFuture).wait;
   if (!isCurrent()) return const [];
   final currentId = bindings.ofCharacter(host, sourceKey)?.sessionId;
 
@@ -73,7 +74,7 @@ Future<List<CompanionBindCandidate>> loadCompanionBindCandidates({
         CompanionBindCandidate(
           summary: row,
           title: title,
-          archived: archivedIds.contains(row.sessionId),
+          archived: resolvedArchived.contains(row.sessionId),
           current: row.sessionId == currentId,
         ),
       );
@@ -96,7 +97,7 @@ Future<List<CompanionBindCandidate>> loadCompanionBindCandidates({
             CompanionBindCandidate(
               summary: row,
               title: resolvedTitle,
-              archived: archivedIds.contains(row.sessionId),
+              archived: resolvedArchived.contains(row.sessionId),
               current: row.sessionId == currentId,
             ),
           );
@@ -187,15 +188,11 @@ class _CompanionSessionBindSheetState extends ConsumerState<CompanionSessionBind
         ref.read(activeHostProvider) == host &&
         identical(ref.read(activeConnectionProvider).value?.client, client);
     try {
-      // Ensure sessionsProvider has initialized its archived set.
-      ref.read(sessionsProvider);
-      final archivedIds = {for (final s in ref.read(sessionsProvider.notifier).archivedSessions) s.sessionId};
       final items = await loadCompanionBindCandidates(
         client: client,
         host: host,
         sourceKey: widget.sourceKey,
         bindings: ref.read(companionSessionsProvider.notifier),
-        archivedIds: archivedIds,
         isCurrent: current,
       );
       if (!current()) return;

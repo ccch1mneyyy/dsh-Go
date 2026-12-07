@@ -238,6 +238,103 @@ test('rebindPhone rejects forks, seeded sessions, non-companion presets, non-own
   assert.equal(revivedPrepare.status, 200);
 });
 
+test('ifUnowned adopts unowned legacy sessions idempotently but never reverses another phone transfer', async t => {
+  const session = makeSession('shared-room', {
+    events: [
+      { type: 'user/message', time: Date.UTC(2026, 11, 6, 8), data: { source: { kind: 'user' } } },
+    ],
+  });
+  const ownership = makeOwnershipStore();
+  const f = await httpFixture(t, { sessions: { 'shared-room': session }, ownership });
+
+  const phoneA = { sessionId: 'shared-room', archiveId: 'phone-a', controlRevision: 1, historyAfterSeq: 5 };
+  const phoneB = { sessionId: 'shared-room', archiveId: 'phone-b', controlRevision: 1, historyAfterSeq: 2 };
+
+  // /phone-memory/bind stays strict and rejects ifUnowned; invalid types on /rebind return 400.
+  assert.equal((await f.request('phone-memory/bind', { body: { ...phoneA, ifUnowned: true } })).status, 400);
+  assert.equal((await f.request('phone-memory/rebind', { body: { ...phoneA, ifUnowned: 'yes' } })).status, 400);
+
+  // Automatic legacy adoption claims an unowned pre-1.7.0 session and stays idempotent on retry.
+  const firstAdopt = await f.request('phone-memory/rebind', { body: { ...phoneA, ifUnowned: true } });
+  assert.equal(firstAdopt.status, 200);
+  const retryAdopt = await f.request('phone-memory/rebind', { body: { ...phoneA, ifUnowned: true } });
+  assert.equal(retryAdopt.status, 200);
+  assert.equal(ownership.calls.length, 1);
+  assert.equal(ownership.calls[0].options.ifUnowned, true);
+
+  // Phone B explicitly rebinds via user-confirmed picker (ifUnowned omitted).
+  const transfer = await f.request('phone-memory/rebind', { body: phoneB });
+  assert.equal(transfer.status, 200);
+  assert.deepEqual(ownership.read(session), { archiveId: 'phone-b', controlRevision: 1, historyAfterSeq: 2 });
+
+  // Phone A's automatic retry with ifUnowned: true must NOT reverse Phone B's transfer.
+  const stealInRam = await f.request('phone-memory/rebind', { body: { ...phoneA, ifUnowned: true } });
+  assert.equal(stealInRam.status, 409);
+  assert.equal(stealInRam.body.error.code, 'companion/memory-context-stale');
+  assert.deepEqual(ownership.read(session), { archiveId: 'phone-b', controlRevision: 1, historyAfterSeq: 2 });
+
+  // Same guarantee across a bridge restart where ownership is restored from persisted v2 records.
+  const restarted = createCompanionPromptContext({
+    now: () => Date.UTC(2026, 11, 7, 13, 0),
+    instanceId: 'boot-after-transfer',
+    phoneOwnership: ownership,
+  });
+  const freshAgent = { id: 'shared-room', session, ctx: f.agents.get('shared-room').ctx };
+  assert.throws(
+    () => restarted.rebindPhone(freshAgent, { ...phoneA, ifUnowned: true }),
+    error => error?.status === 409 && error?.code === 'companion/memory-context-stale',
+  );
+  // Phone B's own idempotent ifUnowned retry still succeeds after restart.
+  assert.deepEqual(restarted.rebindPhone(freshAgent, { ...phoneB, ifUnowned: true }), phoneB);
+});
+
+test('rebindPhone requires persisted ownership support and rejects a revision superseded during flush', async t => {
+  const session = makeSession('durable-room', {
+    events: [
+      { type: 'user/message', time: Date.UTC(2026, 11, 6, 8), data: { source: { kind: 'user' } } },
+    ],
+  });
+  const unsupportedFixture = await httpFixture(t, {
+    sessions: { 'durable-room': session },
+    ownership: { supported: false, read: () => undefined, bind() {}, async flush() {} },
+  });
+  const unsupportedRes = await unsupportedFixture.request('phone-memory/rebind', {
+    body: { sessionId: 'durable-room', archiveId: 'arc', controlRevision: 1, historyAfterSeq: 0 },
+  });
+  assert.equal(unsupportedRes.status, 409);
+  assert.equal(unsupportedRes.body.error.code, 'companion/phone-memory-unsupported');
+
+  // Overlapping rebind: rev 2 arrives while rev 1 is awaiting flush; rev 1 must NOT return 200.
+  const ownership = makeOwnershipStore();
+  let releaseFirstFlush;
+  let firstFlushEntered;
+  const firstFlushStarted = new Promise(resolve => { firstFlushEntered = resolve; });
+  const baseFlush = ownership.flush.bind(ownership);
+  let flushCount = 0;
+  ownership.flush = async () => {
+    flushCount++;
+    if (flushCount === 1) {
+      firstFlushEntered();
+      await new Promise(resolve => { releaseFirstFlush = resolve; });
+    }
+    return baseFlush();
+  };
+  const f = await httpFixture(t, { sessions: { 'durable-room': session }, ownership });
+  const firstReq = f.request('phone-memory/rebind', {
+    body: { sessionId: 'durable-room', archiveId: 'arc', controlRevision: 1, historyAfterSeq: 1 },
+  });
+  await firstFlushStarted;
+  const secondRes = await f.request('phone-memory/rebind', {
+    body: { sessionId: 'durable-room', archiveId: 'arc', controlRevision: 2, historyAfterSeq: 2 },
+  });
+  assert.equal(secondRes.status, 200);
+  assert.equal(secondRes.body.controlRevision, 2);
+  releaseFirstFlush();
+  const firstRes = await firstReq;
+  assert.equal(firstRes.status, 409);
+  assert.equal(firstRes.body.error.code, 'companion/memory-context-stale');
+});
+
 test('modelRestorationEvents still rejects v2 adopted ownership records', () => {
   const session = makeSession('adopted-clean', {
     events: [

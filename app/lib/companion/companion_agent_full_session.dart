@@ -93,6 +93,7 @@ extension on _CompanionAgentVisit {
               archiveId: archiveId,
               controlRevision: run.controlRevision,
               historyAfterSeq: historyAfterSeq,
+              ifUnowned: true,
             );
             if (!current()) return;
             if (rebound) {

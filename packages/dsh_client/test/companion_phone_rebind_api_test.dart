@@ -57,6 +57,34 @@ void main() {
     });
   });
 
+  test('rebindCompanionPhoneMemory sends ifUnowned when requested and verifies 4-field echo', () async {
+    Map<String, Object?>? seen;
+    handler = (req) async {
+      seen = (jsonDecode(await utf8.decoder.bind(req).join()) as Map).cast<String, Object?>();
+      await reply(req, 200, {
+        'sessionId': seen!['sessionId'],
+        'archiveId': seen!['archiveId'],
+        'controlRevision': seen!['controlRevision'],
+        'historyAfterSeq': seen!['historyAfterSeq'],
+      });
+    };
+    final ok = await client.rebindCompanionPhoneMemory(
+      sessionId: 'legacy-session',
+      archiveId: 'phone-arc',
+      controlRevision: 3,
+      historyAfterSeq: 12,
+      ifUnowned: true,
+    );
+    expect(ok, isTrue);
+    expect(seen, {
+      'sessionId': 'legacy-session',
+      'archiveId': 'phone-arc',
+      'controlRevision': 3,
+      'historyAfterSeq': 12,
+      'ifUnowned': true,
+    });
+  });
+
   test('rebindCompanionPhoneMemory returns false for older bridges and unsupported engines', () async {
     for (final (status, body) in [
       (404, {'error': {'code': 'companion/not-found'}}),

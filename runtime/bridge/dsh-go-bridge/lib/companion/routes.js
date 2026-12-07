@@ -126,7 +126,7 @@ export function createCompanionRoutes({ send, store = createCompanionStore(), si
         if (!model || !contextId(model.provider) || !contextId(model.model) ||
             (model.reasoningEffort !== undefined && !contextId(model.reasoningEffort))) throw invalid();
       } else if (bindingPhone || rebindingPhone) {
-        body = validatePhoneBinding(await readJson(req, MAX_BODY_BYTES, true));
+        body = validatePhoneBinding(await readJson(req, MAX_BODY_BYTES, true), { allowIfUnowned: rebindingPhone });
       } else {
         body = validatePromptContext(await readJson(req, 1024 * 1024));
       }
@@ -175,7 +175,7 @@ export function createCompanionRoutes({ send, store = createCompanionStore(), si
       const bound = rebindingPhone
         ? promptContext.rebindPhone(found.agent, body)
         : promptContext.bindPhone(found.agent, body);
-      await promptContext.flushPhone(found.agent);
+      await promptContext.flushPhone(found.agent, { expected: bound });
       if (!current()) throw new CompanionError(409, 'session-unavailable', 'Companion session changed; retry after synchronization');
       return bound;
     }

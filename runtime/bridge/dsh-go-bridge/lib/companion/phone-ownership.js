@@ -127,7 +127,7 @@ export async function createCompanionPhoneOwnership(ctx) {
           return undefined;
         }
       },
-      bind(session, phone, { adopt = false } = {}) {
+      bind(session, phone, { adopt = false, ifUnowned = false } = {}) {
         const state = projection.stateOf(session);
         if (!adopt) {
           if (!state.clean) throw stale();
@@ -136,6 +136,7 @@ export async function createCompanionPhoneOwnership(ctx) {
         }
         if (!state.adoptable || olderInArchive(phone, state.phone)) throw stale();
         if (samePhone(state.phone, phone)) return;
+        if (ifUnowned && state.phone !== null) throw stale();
         const v = state.clean ? 1 : 2;
         engine.appendPluginRecord(session, RECORD, { v, sessionId: session.id, ...phone });
       },

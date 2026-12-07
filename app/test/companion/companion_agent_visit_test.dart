@@ -12297,6 +12297,7 @@ void main() {
           'archiveId': archive['id'],
           'controlRevision': archive['control_revision'],
           'historyAfterSeq': archive['history_after_seq'],
+          'ifUnowned': true,
         },
       ]);
       expect(fixture.preparations.map((update) => update['sessionId']), [
@@ -12305,6 +12306,32 @@ void main() {
       ]);
       expect(fixture.peer.prompts.map((p) => p.session), ['first-screen-session']);
       expect(fixture.bindings.binding?.sessionId, 'first-screen-session');
+      expect(fixture.visit.ui.failures, isEmpty);
+    }, _Loopback()),
+  );
+
+  test(
+    'a saved companion session does not reverse another phone transfer when ifUnowned adoption returns 409',
+    () => HttpOverrides.runWithHttpOverrides(() async {
+      var preparations = 0;
+      final fixture = await _FirstScreenVisit.open(
+        prepareReceipt: () async => ++preparations == 1 ? 409 : 200,
+        rebindReceipt: () async => 409,
+      );
+      final archive = fixture.visit.memory.store.archive;
+      fixture.bindings.binding = CompanionBinding(
+        'first-screen-session',
+        memoryArchiveId: archive['id']! as String,
+        memoryControlRevision: archive['control_revision']! as int,
+      );
+      await fixture.visit.attachment.submit('另一台手机接管之后不要抢回来。');
+      expect(fixture.rebinds, hasLength(1));
+      expect(fixture.rebinds.single['ifUnowned'], isTrue);
+      expect(fixture.preparations.map((update) => update['sessionId']), [
+        'first-screen-session',
+        'replacement-screen-session',
+      ]);
+      expect(fixture.peer.prompts.map((p) => p.session), ['replacement-screen-session']);
       expect(fixture.visit.ui.failures, isEmpty);
     }, _Loopback()),
   );

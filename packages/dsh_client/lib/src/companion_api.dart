@@ -649,19 +649,23 @@ extension CompanionApi on DshClient {
   );
 
   /// Explicitly adopt an existing full-mode companion session into the phone
-  /// archive so it can continue receiving phone memory across restarts. False
+  /// archive so it can continue receiving phone memory across restarts. When
+  /// [ifUnowned] is true, the bridge refuses to overwrite an existing different
+  /// phone ownership (used for automatic pre-1.7.0 legacy adoption). False
   /// means an older bridge/engine or relay; other failures throw for caller policy.
   Future<bool> rebindCompanionPhoneMemory({
     required String sessionId,
     required String archiveId,
     required int controlRevision,
     required int historyAfterSeq,
+    bool ifUnowned = false,
   }) => _postPhoneMemoryBinding(
     '$dshGoCompanionPath/phone-memory/rebind',
     sessionId: sessionId,
     archiveId: archiveId,
     controlRevision: controlRevision,
     historyAfterSeq: historyAfterSeq,
+    ifUnowned: ifUnowned,
   );
 
   Future<bool> _postPhoneMemoryBinding(
@@ -670,15 +674,17 @@ extension CompanionApi on DshClient {
     required String archiveId,
     required int controlRevision,
     required int historyAfterSeq,
+    bool ifUnowned = false,
   }) async {
     if (!canReachDshGo) return false;
-    final binding = <String, Object?>{
+    final expected = <String, Object?>{
       'sessionId': sessionId,
       'archiveId': archiveId,
       'controlRevision': controlRevision,
       'historyAfterSeq': historyAfterSeq,
     };
-    final response = await _bridge.postJson(path, binding, timeout: const Duration(seconds: 8));
+    final payload = <String, Object?>{...expected, if (ifUnowned) 'ifUnowned': true};
+    final response = await _bridge.postJson(path, payload, timeout: const Duration(seconds: 8));
     final code = _codeOf(response);
     if (response.statusCode == 404 && (code == null || code == 'route-not-found' || code == 'companion/not-found') ||
         response.statusCode == 409 && code == 'companion/phone-memory-unsupported') {
@@ -687,7 +693,7 @@ extension CompanionApi on DshClient {
     if (response.statusCode != 200) throw companionHttpError(path, response);
     final body = asMap(tryDecodeJson(response.text));
     if (response.contentType != 'application/json' || body == null ||
-        binding.entries.any((entry) => body[entry.key] != entry.value)) {
+        expected.entries.any((entry) => body[entry.key] != entry.value)) {
       throw const DshProtocolException('Unconfirmed companion phone memory binding');
     }
     return true;
