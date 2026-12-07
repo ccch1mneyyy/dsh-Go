@@ -8,6 +8,20 @@ import 'package:dsh_tavern/src/io/card_codec.dart';
 import 'package:image/image.dart' as image;
 import 'package:test/test.dart';
 
+class _LiveAssets extends TavernCard {
+  _LiveAssets({required super.json});
+
+  final buffer = Uint8List(2);
+  var reads = 0;
+
+  @override
+  Uint8List assetBytes(String uri) {
+    buffer[0] = uri.codeUnitAt(uri.length - 1);
+    buffer[1] = ++reads;
+    return buffer;
+  }
+}
+
 void main() {
   const codec = CardCodec();
   final exportedAt = DateTime.utc(2026, 11, 10, 1, 2, 3);
@@ -322,6 +336,22 @@ void main() {
       expect(entries[3]['uri'], '__asset:assets/missing.bin');
     }
     expect((data['assets'] as List<Object?>).cast<Map<String, Object?>>().first['uri'], 'embeded://assets/one.bin');
+  });
+
+  test('the public codec reads mutable resource views for each declaration', () {
+    for (final format in [TavernCardFormat.json, TavernCardFormat.png]) {
+      final card = _LiveAssets(json: codec.decode(_fixture('card-v3.json')).json);
+      card.data['assets'] = [
+        for (final name in ['A', 'B', 'A']) {'type': 'x_custom', 'uri': 'embedded://$name', 'ext': 'png'},
+      ];
+      final read = codec.decode(codec.encode(card, format: format, modifiedAt: exportedAt));
+      final entries = (read.data['assets'] as List<Object?>).cast<Map<String, Object?>>();
+      expect(entries.map((e) => UriData.parse(e['uri'] as String).contentAsBytes()), [
+        [65, 1],
+        [66, 2],
+        [65, 3],
+      ]);
+    }
   });
 
   test('JSON without a portrait still exports a readable PNG card', () {
