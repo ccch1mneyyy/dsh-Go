@@ -3,7 +3,7 @@ library;
 
 import 'dart:convert';
 import 'dart:developer' show log;
-import 'dart:io' show File, FileSystemEntity, FileSystemEntityType, FileSystemException, PathNotFoundException;
+import 'dart:io' show Directory, File, FileSystemEntity, FileSystemEntityType, FileSystemException, Link, PathNotFoundException, Platform;
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -32,6 +32,7 @@ part 'companion_chat_reply_store.dart';
 part 'companion_shown_screen_store.dart';
 part 'companion_host_reply_store.dart';
 part 'companion_host_usage_journal.dart';
+part 'companion_usage_journal_recovery.dart';
 
 const _memoryEvidenceSelect = '''
   SELECT s.*, m.role, m.scope, m.first_seq, m.said_at_utc, m.offset_minutes, m.edited_at_utc
@@ -443,6 +444,7 @@ class CompanionMemoryStore {
           _db.execute('PRAGMA user_version = 24');
         });
       }
+      _presenceArchiveId = archive['id']! as String;
       _recoveringOnOpen = true;
       // Read a durable provider verdict before retiring an interrupted scope.
       _retryMaintenanceUsage();
@@ -567,7 +569,6 @@ class CompanionMemoryStore {
         _db.execute('''CREATE INDEX IF NOT EXISTS memory_request_budget_clock
           ON memory_requests($_latestRequestClock) WHERE $_sharedBudgetRows''');
       });
-      _presenceArchiveId = archive['id']! as String;
       _lastShownScreenGrant = _readShownScreenGrant();
       _retryWordingUsage();
       if (!screenMemoryEnabled) _retireDisabledScreenMemory();
@@ -586,7 +587,7 @@ class CompanionMemoryStore {
   bool _hasNewTranscriptOriginal({Set<String> pendingEarlierScreenIds = const {}, String? throughId}) {
     _retrySettledReceiptCleanup();
     var found = false;
-    _withScreenUsageJournal(create: false, waitForLock: false, (journal) {
+    _withScreenUsageJournal(checkOriginals: true, create: false, waitForLock: false, (journal) {
       final tables = journal.select("""SELECT name FROM sqlite_master WHERE type='table' AND name IN
         ('shown_screen_lines','completed_chat_replies','confirmed_host_replies')""");
       for (final row in tables) {
@@ -612,7 +613,8 @@ class CompanionMemoryStore {
     // A replay calls submitMessage itself. Publish an error only after its
     // pass unwinds, so the current row cannot wait on its own transcript.
     _originalRecoveryFailure = null;
-    _withScreenUsageJournal(create: false, onFailure: (error) {
+    final consumed = <(String, Object?)>{}, expired = <(String, Object?)>{};
+    _withScreenUsageJournal(checkOriginals: true, create: false, consumed: consumed, expired: expired, onFailure: (error) {
       // Only a lock or a full archive clears up later. A damaged journal must
       // not keep every new message out for good.
       if (const [SqlError.SQLITE_BUSY, SqlError.SQLITE_LOCKED, SqlError.SQLITE_FULL].contains(error.resultCode)) {
@@ -627,20 +629,36 @@ class CompanionMemoryStore {
       final current = archive;
       final tables = journal.select("SELECT name FROM sqlite_master WHERE type='table'").map((r) => r['name']).toSet();
       final tracked = tables.contains('original_receipt_order');
+      SqliteException? unreadable;
       final legacy = <bool Function()>[];
       final pending = <({int sequence, bool Function() replay})>[];
       for (final (table, apply) in [
         ('shown_screen_lines', _replayShownScreenLine),
-        ('completed_chat_replies', _replayCompletedChatReply),
+        ('completed_chat_replies', (MemoryRow current, Row row) =>
+            _replayCompletedChatReply(current, row, onMissingDispatch: (since) {
+              // A damaged journal can wait one day for new dispatch evidence.
+              if (_now() - since >= Duration.millisecondsPerDay) {
+                expired.add(('completed_chat_replies', row['checksum']));
+              }
+            })),
         ('confirmed_host_replies', _replayHostReply),
       ]) {
         if (!tables.contains(table)) continue;
         final order = tracked ? 'o.rowid' : 'NULL';
         final join = tracked ? "LEFT JOIN original_receipt_order o ON o.receipt_table='$table' AND o.slot=r.rowid" : '';
-        for (final row in journal.select(
-          'SELECT r.*,$order AS receipt_sequence FROM $table r $join WHERE r.archive_id=? ORDER BY r.rowid',
-          [current['id']],
-        )) {
+        final ResultSet rows;
+        try {
+          rows = journal.select(
+            'SELECT r.*,$order AS receipt_sequence FROM $table r $join WHERE r.archive_id=? ORDER BY r.rowid',
+            [current['id']],
+          );
+        } on SqliteException catch (error) {
+          if (!_damagedUsagePage(error)) rethrow;
+          // Keep collecting the other tables under this same read snapshot.
+          unreadable ??= error;
+          continue;
+        }
+        for (final row in rows) {
           if (table == 'shown_screen_lines' && row['source_id'] != throughId &&
               pendingEarlierScreenIds.contains(row['source_id'])) {
             continue;
@@ -649,7 +667,13 @@ class CompanionMemoryStore {
             _replayingTranscript = true;
             try {
               // A completed main write stays visible even if its receipt copy cannot be removed yet.
-              apply(journal, current, row, true);
+              final settled = apply(current, row);
+              if (settled != null) {
+                consumed.add((table, settled.checksum));
+                if (unreadable == null) {
+                  _deleteReplayedReceipt(journal, true, settled);
+                }
+              }
             } finally {
               _replayingTranscript = false;
             }
@@ -671,6 +695,7 @@ class CompanionMemoryStore {
         if (replay()) break;
       }
       journal.execute('COMMIT');
+      if (unreadable != null) throw unreadable;
     });
   }
 
@@ -693,6 +718,8 @@ class CompanionMemoryStore {
   SqliteException? _originalRecoveryFailure;
   bool _replayingTranscript = false;
   final _settledReceiptCleanup = <_ReplayedReceipt>{};
+  // Mixed journals have separate replay passes for Host and phone receipts.
+  final _settledDamagedCopies = <(String, Object?)>{};
   Set<String> Function()? _pendingEarlierPhoneScreens;
 
   /// At publication of a new Full room, leave its earlier phone screens to
