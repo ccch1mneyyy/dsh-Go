@@ -21,6 +21,7 @@ import '../../tavern/tavern_page_perf.dart';
 import '../../tavern/tavern_provider.dart' show tavernPersonaSelectionProvider;
 import '../../tavern/tavern_settings.dart';
 import '../web/web_view_guard.dart';
+import '../web/web_view_page.dart' show RendererGone;
 import 'tavern_canvas_view.dart' show tavernCanvasLibrariesProvider, tavernLibraryNames;
 import 'tavern_toasts.dart';
 
@@ -150,6 +151,7 @@ class _IslandSlotState extends State<TavernHtmlIsland> {
   (String, String, int)? _slotKey;
   double _height = 48;
   bool _visible = false;
+  bool _gone = false;
 
   @override
   void didChangeDependencies() {
@@ -166,9 +168,32 @@ class _IslandSlotState extends State<TavernHtmlIsland> {
     if (key != _slotKey) {
       _slotKey = key;
       final saved = key == null ? null : PageStorage.maybeOf(context)?.readState(context, identifier: key);
-      _height = saved is (int, double) && saved.$1 == widget.html.hashCode ? saved.$2 : 48;
+      if (saved is (int, double, bool) && saved.$1 == widget.html.hashCode) {
+        _height = saved.$2;
+        _gone = saved.$3;
+      } else {
+        _height = 48;
+        _gone = false;
+      }
     }
     viewport?.schedule();
+  }
+
+  @override
+  void didUpdateWidget(TavernHtmlIsland old) {
+    super.didUpdateWidget(old);
+    if (old.html != widget.html) {
+      _height = 48;
+      _gone = false;
+      _saveSlot();
+    }
+  }
+
+  void _saveSlot() {
+    final key = _slotKey;
+    if (key != null) {
+      PageStorage.maybeOf(context)?.writeState(context, (widget.html.hashCode, _height, _gone), identifier: key);
+    }
   }
 
   // Measured in the scrolling viewport's coordinates, including reverse lists.
@@ -189,8 +214,19 @@ class _IslandSlotState extends State<TavernHtmlIsland> {
 
   void _measure(double height) {
     _height = height;
-    final key = _slotKey;
-    if (key != null) PageStorage.maybeOf(context)?.writeState(context, (widget.html.hashCode, height), identifier: key);
+    _saveSlot();
+  }
+
+  void _markGone() {
+    if (_gone || !mounted) return;
+    setState(() => _gone = true);
+    _saveSlot();
+  }
+
+  void _reopen() {
+    if (!_gone) return;
+    setState(() => _gone = false);
+    _saveSlot();
   }
 
   @override
@@ -202,18 +238,27 @@ class _IslandSlotState extends State<TavernHtmlIsland> {
 
   @override
   Widget build(BuildContext context) => SizeChangedLayoutNotifier(
-    child: _viewport == null || _visible
-        ? _IslandPage(html: widget.html, height: _height, onHeight: _measure)
-        : SizedBox(height: _height),
+    child: _viewport != null && !_visible
+        ? SizedBox(height: _height)
+        : _gone
+        ? ConstrainedBox(
+            constraints: BoxConstraints(minHeight: _height),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [RendererGone(label: context.l10n.webPageClosed, onReopen: _reopen)],
+            ),
+          )
+        : _IslandPage(html: widget.html, height: _height, onHeight: _measure, onGone: _markGone),
   );
 }
 
 class _IslandPage extends ConsumerStatefulWidget {
-  const _IslandPage({required this.html, required this.height, required this.onHeight});
+  const _IslandPage({required this.html, required this.height, required this.onHeight, required this.onGone});
 
   final String html;
   final double height;
   final ValueChanged<double> onHeight;
+  final VoidCallback onGone;
 
   @override
   ConsumerState<_IslandPage> createState() => _IslandPageState();
@@ -288,8 +333,8 @@ class _IslandPageState extends ConsumerState<_IslandPage> {
 
   /// Loads the page, again when what it shows or how it is guarded changes.
   void _open() {
+    if (_gone || _waiting) return;
     final theme = Theme.of(context);
-    if (_waiting) return;
     final (noScripts, offline, lowPower) = ref.read(
       tavernSettingsProvider.select((s) => (s.islandNoScripts, s.islandOffline, s.lowPower)),
     );
@@ -335,11 +380,18 @@ class _IslandPageState extends ConsumerState<_IslandPage> {
         [
           controller.setJavaScriptMode(JavaScriptMode.unrestricted),
           controller.setBackgroundColor(Colors.transparent),
-          controller.addJavaScriptChannel('TavernIsland', onMessageReceived: (m) => _onMessage(m.message)),
+          controller.addJavaScriptChannel(
+            'TavernIsland',
+            onMessageReceived: (m) {
+              if (mounted && controller == _controller) _onMessage(m.message);
+            },
+          ),
           controller.setNavigationDelegate(
             NavigationDelegate(
-              onNavigationRequest: _onNavigation,
+              onNavigationRequest: (request) =>
+                  mounted && controller == _controller ? _onNavigation(request) : NavigationDecision.prevent,
               onPageFinished: (_) {
+                if (!mounted || controller != _controller) return;
                 _pageLoaded = true;
                 _shown = null;
                 _pushColors();
@@ -484,8 +536,16 @@ class _IslandPageState extends ConsumerState<_IslandPage> {
 
   void _onGone(bool crashed) {
     if (_gone || !mounted) return;
-    setState(() => _gone = true);
-    WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_guard.destroy()));
+    _IslandQueue.instance.leave(this);
+    _guard.dispose();
+    // Release this specific native view after the frame that removes it.
+    WebViewGuard.release(_controller);
+    _gone = true;
+    _controller = null;
+    _loaded = null;
+    _darkSent = null;
+    _live = _pageLoaded = _turn = false;
+    widget.onGone();
   }
 
   /// Its turn: it loads now.
