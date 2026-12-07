@@ -21714,6 +21714,12 @@ abstract class L10n {
   /// **'点 Star 领取专属编号'**
   String get whaleIslandSettingsEntryUnlit;
 
+  /// No description provided for @whaleIslandEntryValueUnlit.
+  ///
+  /// In zh, this message translates to:
+  /// **'点 Star 领取'**
+  String get whaleIslandEntryValueUnlit;
+
   /// No description provided for @whaleIslandSettingsEntryLit.
   ///
   /// In zh, this message translates to:

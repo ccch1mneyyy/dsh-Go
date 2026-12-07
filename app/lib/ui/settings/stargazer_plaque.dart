@@ -176,21 +176,36 @@ String whaleIslandEntrySubtitle(L10n l10n, StargazerRecord? stargazer) => switch
 /// title, one line of status, chevron — so both entries read as part of the
 /// page instead of an advert pasted on top of it.
 class _WhaleIslandEntryTile extends ConsumerWidget {
-  const _WhaleIslandEntryTile({required this.tileKey});
+  const _WhaleIslandEntryTile({required this.tileKey, this.statusOnTheRight = false});
 
   final Key tileKey;
+
+  /// The Settings Hub keeps every row one line tall, so there the status sits
+  /// on the right instead of under the title.
+  final bool statusOnTheRight;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final stargazer = ref.watch(easterEggProvider.select((s) => s.stargazer));
+    final serialNo = stargazer?.serialNo;
     return Builder(
       builder: (rowContext) => SettingsTile(
         key: tileKey,
         icon: AppIcons.whaleIsland,
         tint: whaleIslandHue,
         title: l10n.whaleIslandSettingsEntryTitle,
-        subtitle: whaleIslandEntrySubtitle(l10n, stargazer),
+        subtitle: statusOnTheRight ? null : whaleIslandEntrySubtitle(l10n, stargazer),
+        value: statusOnTheRight
+            ? Text(
+                serialNo != null
+                    ? formatWhaleIslandSerial(serialNo)
+                    : stargazer != null
+                    ? l10n.whaleIslandSyncNumber
+                    : l10n.whaleIslandEntryValueUnlit,
+                style: serialNo != null ? AppType.monoLabel() : null,
+              )
+            : null,
         titleMaxLines: 1,
         onTap: () {
           Feel.tap();
@@ -209,7 +224,9 @@ class WhaleIslandSettingsBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) => const SheetGroup(
     margin: EdgeInsets.fromLTRB(16, 0, 16, 24),
-    children: [_WhaleIslandEntryTile(tileKey: ValueKey('settings-whale-island-banner'))],
+    children: [
+      _WhaleIslandEntryTile(tileKey: ValueKey('settings-whale-island-banner'), statusOnTheRight: true),
+    ],
   );
 }
 

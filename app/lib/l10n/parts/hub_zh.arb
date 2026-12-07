@@ -505,6 +505,7 @@
   },
   "whaleIslandSettingsEntryTitle": "鲸屿 · 专属 3D 小屋",
   "whaleIslandSettingsEntryUnlit": "点 Star 领取专属编号",
+  "whaleIslandEntryValueUnlit": "点 Star 领取",
   "whaleIslandSettingsEntryLit": "第 {serial} 号鲸屿 · 进入 360° 盒庭",
   "@whaleIslandSettingsEntryLit": {
     "placeholders": {

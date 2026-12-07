@@ -11701,6 +11701,9 @@ class L10nZh extends L10n {
   String get whaleIslandSettingsEntryUnlit => '点 Star 领取专属编号';
 
   @override
+  String get whaleIslandEntryValueUnlit => '点 Star 领取';
+
+  @override
   String whaleIslandSettingsEntryLit(int serial) {
     return '第 $serial 号鲸屿 · 进入 360° 盒庭';
   }

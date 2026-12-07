@@ -3600,6 +3600,7 @@
   "whaleIslandStatsScarcity": "{claimed} stargazers settled · Next NO. {nextSerial}",
   "whaleIslandSettingsEntryTitle": "Whale Island · 3D Diorama",
   "whaleIslandSettingsEntryUnlit": "Star to claim your own number",
+  "whaleIslandEntryValueUnlit": "Star to claim",
   "whaleIslandSettingsEntryLit": "Island #{serial} · Enter 360° diorama",
   "whaleIslandStarPromptCardTitle": "Star to claim your unique numbered 3D diorama",
   "whaleIslandStarPromptCardSub": "829,440 unique rooms · Embossed serial nameplate",

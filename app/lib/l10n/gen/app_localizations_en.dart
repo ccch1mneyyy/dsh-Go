@@ -12364,6 +12364,9 @@ class L10nEn extends L10n {
   String get whaleIslandSettingsEntryUnlit => 'Star to claim your own number';
 
   @override
+  String get whaleIslandEntryValueUnlit => 'Star to claim';
+
+  @override
   String whaleIslandSettingsEntryLit(int serial) {
     return 'Island #$serial · Enter 360° diorama';
   }

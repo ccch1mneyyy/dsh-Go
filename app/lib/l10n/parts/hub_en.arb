@@ -350,6 +350,7 @@
   },
   "whaleIslandSettingsEntryTitle": "Whale Island · 3D Diorama",
   "whaleIslandSettingsEntryUnlit": "Star to claim your own number",
+  "whaleIslandEntryValueUnlit": "Star to claim",
   "whaleIslandSettingsEntryLit": "Island #{serial} · Enter 360° diorama",
   "@whaleIslandSettingsEntryLit": {
     "placeholders": {
