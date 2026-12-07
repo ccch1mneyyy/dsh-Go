@@ -506,4 +506,179 @@ void main() {
       semantics.dispose();
     }
   });
+
+  testWidgets('CompanionSectionNav uses 4.9 liquid blur and popCurve icon scale only in fluid tier', (tester) async {
+    Future<void> pumpNav({required bool fluid, bool disableAnimations = false}) async {
+      await tester.pumpWidget(
+        MediaQuery(
+          data: MediaQueryData(disableAnimations: disableAnimations),
+          child: MaterialApp(
+            theme: buildDarkTheme(fluid: fluid),
+            home: AppMotionScope(
+              fluid: fluid,
+              child: Scaffold(
+                body: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: CompanionSectionNav(
+                    selected: 1,
+                    onSelect: (_) {},
+                    items: const [
+                      (icon: AppIcons.home, activeIcon: null, label: '小屋'),
+                      (icon: AppIcons.bookmark, activeIcon: AppIcons.bookmarkActive, label: '记忆'),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await pumpNav(fluid: true);
+    expect(tester.widget<Liquid>(find.byType(Liquid)).blur, 4.9);
+    final fluidScale = tester.widget<AnimatedScale>(
+      find.descendant(of: find.byType(CompanionSectionNav), matching: find.byType(AnimatedScale)).first,
+    );
+    expect(fluidScale.curve, AppMotion.popCurve);
+    expect(fluidScale.duration, AppMotion.popCurve.duration);
+
+    await pumpNav(fluid: false);
+    expect(find.byType(Liquid), findsNothing);
+    final standardScale = tester.widget<AnimatedScale>(
+      find.descendant(of: find.byType(CompanionSectionNav), matching: find.byType(AnimatedScale)).first,
+    );
+    expect(standardScale.curve, AppMotion.enter);
+    expect(standardScale.duration, AppMotion.quick);
+
+    await pumpNav(fluid: true, disableAnimations: true);
+    expect(find.byType(Liquid), findsNothing);
+    final reducedScale = tester.widget<AnimatedScale>(
+      find.descendant(of: find.byType(CompanionSectionNav), matching: find.byType(AnimatedScale)).first,
+    );
+    expect(reducedScale.curve, AppMotion.enter);
+    expect(reducedScale.duration, Duration.zero);
+  });
+
+  testWidgets('CompanionTabLayer links horizontal slide direction in fluid tier and falls back cleanly', (
+    tester,
+  ) async {
+    var active = 0;
+    var direction = 0;
+    var fluid = true;
+    var disableAnimations = false;
+    late StateSetter setOuterState;
+
+    await tester.pumpWidget(
+      StatefulBuilder(
+        builder: (context, setState) {
+          setOuterState = setState;
+          return MediaQuery(
+            data: MediaQueryData(disableAnimations: disableAnimations),
+            child: MaterialApp(
+              theme: buildDarkTheme(fluid: fluid),
+              themeAnimationDuration: Duration.zero,
+              home: AppMotionScope(
+                fluid: fluid,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    CompanionTabLayer(
+                      key: const ValueKey('tab-room'),
+                      active: active == 0,
+                      direction: direction,
+                      duration: const Duration(milliseconds: 160),
+                      child: const ColoredBox(color: Colors.blue, child: Text('Room')),
+                    ),
+                    CompanionTabLayer(
+                      key: const ValueKey('tab-memory'),
+                      active: active == 1,
+                      direction: direction,
+                      duration: const Duration(milliseconds: 160),
+                      child: const ColoredBox(color: Colors.green, child: Text('Memory')),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Offset translationOf(String key) => tester
+        .widget<FractionalTranslation>(
+          find.descendant(of: find.byKey(ValueKey(key)), matching: find.byType(FractionalTranslation)).first,
+        )
+        .translation;
+    Offstage offstageOf(String key) => tester.widget<Offstage>(
+      find.descendant(of: find.byKey(ValueKey(key)), matching: find.byType(Offstage)).first,
+    );
+    TickerMode tickerOf(String key) => tester.widget<TickerMode>(
+      find.descendant(of: find.byKey(ValueKey(key)), matching: find.byType(TickerMode)).first,
+    );
+
+    // Fluid tier: moving right (0 -> 1, direction +1) slides incoming from +x and outgoing to -x.
+    setOuterState(() {
+      direction = 1;
+      active = 1;
+    });
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(tickerOf('tab-room').enabled, isFalse);
+    expect(tickerOf('tab-memory').enabled, isTrue);
+    expect(translationOf('tab-memory').dx, greaterThan(0));
+    expect(translationOf('tab-memory').dy, 0);
+    expect(translationOf('tab-room').dx, lessThan(0));
+    expect(translationOf('tab-room').dy, 0);
+    await tester.pumpAndSettle();
+    expect(translationOf('tab-memory'), Offset.zero);
+    expect(offstageOf('tab-room').offstage, isTrue);
+
+    // Fluid tier: moving left (1 -> 0, direction -1) mirrors both directions.
+    setOuterState(() {
+      direction = -1;
+      active = 0;
+    });
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(translationOf('tab-room').dx, lessThan(0));
+    expect(translationOf('tab-memory').dx, greaterThan(0));
+    await tester.pumpAndSettle();
+    expect(translationOf('tab-room'), Offset.zero);
+    expect(offstageOf('tab-memory').offstage, isTrue);
+
+    // Standard tier keeps original vertical transition.
+    setOuterState(() => fluid = false);
+    await tester.pump();
+    setOuterState(() {
+      direction = 1;
+      active = 1;
+    });
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(translationOf('tab-memory').dx, 0);
+    expect(translationOf('tab-memory').dy, greaterThan(0));
+    expect(translationOf('tab-room').dx, 0);
+    expect(translationOf('tab-room').dy, greaterThan(0));
+    await tester.pumpAndSettle();
+
+    // Reduced motion snaps instantly and settles outgoing tab offstage with zero ticks.
+    setOuterState(() {
+      fluid = true;
+      disableAnimations = true;
+    });
+    await tester.pump();
+    setOuterState(() {
+      direction = -1;
+      active = 0;
+    });
+    await tester.pump();
+    expect(SchedulerBinding.instance.transientCallbackCount, 0);
+    expect(translationOf('tab-room'), Offset.zero);
+    expect(offstageOf('tab-room').offstage, isFalse);
+    expect(offstageOf('tab-memory').offstage, isTrue);
+  });
 }

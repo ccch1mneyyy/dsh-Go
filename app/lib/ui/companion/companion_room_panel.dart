@@ -278,6 +278,9 @@ class CompanionSectionNav extends StatefulWidget {
   static const height = 62.0;
   static const _inset = 5.0;
 
+  /// Goo blur tuned for this 52 px pill so cross-slot drags bridge smoothly.
+  static const _liquidBlur = 4.9;
+
   final List<CompanionSectionItem> items;
   final int selected;
   final ValueChanged<int> onSelect;
@@ -368,7 +371,7 @@ class _CompanionSectionNavState extends State<CompanionSectionNav> {
                         Positioned.fill(
                           child: IgnorePointer(
                             child: Liquid(
-                              blur: LiquidTabs.blur,
+                              blur: CompanionSectionNav._liquidBlur,
                               fill: pillFill,
                               shadows: dark ? const [] : LiquidShadows.tabPill(Brightness.light),
                               child: Stack(
@@ -457,6 +460,7 @@ class _NavTabButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final fluid = AppMotion.fluid(context);
     final duration = AppMotion.of(context, AppMotion.quick);
     final icon = selected ? (item.activeIcon ?? item.icon) : item.icon;
     final color = selected ? activeColor : idleColor;
@@ -477,8 +481,8 @@ class _NavTabButton extends StatelessWidget {
           children: [
             AnimatedScale(
               scale: selected ? 1.07 : 1.0,
-              duration: duration,
-              curve: AppMotion.enter,
+              duration: fluid ? AppMotion.popCurve.duration : duration,
+              curve: fluid ? AppMotion.popCurve : AppMotion.enter,
               child: AnimatedSwitcher(
                 duration: duration,
                 child: Icon(icon, key: ValueKey((icon, selected)), size: 20, color: color),
