@@ -19,8 +19,9 @@ import 'tavern_canvas_helpers.dart';
 import 'tavern_canvas_host.dart';
 import 'tavern_font_styles.dart';
 import 'tavern_card_scripts.dart' show tavernUsesMvu;
+import 'tavern_code_spans.dart';
 import 'tavern_front_bounds.dart';
-import 'tavern_islands.dart' show tavernFence, tavernFenceIsHtml, tavernHtmlBlocks, tavernPageColors, tavernStreamFence;
+import 'tavern_islands.dart' show tavernFenceIsHtml, tavernHtmlBlocks, tavernPageColors;
 import 'tavern_page_perf.dart';
 
 /// One message on the canvas.
@@ -130,7 +131,7 @@ String? tavernCanvasUpdate(List<TavernCanvasEntry>? previous, List<TavernCanvasE
 String _escape(String text) =>
     text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 
-final _inlineMarkup = RegExp(r'''`([^`\n]+)`|<(?:[^<>"']|"[^"]*"|'[^']*')*>''');
+final _inlineMarkup = RegExp(r'''<(?:[^<>"']|"[^"]*"|'[^']*')*>''');
 
 /// What is said, as ST marks it: the quote marks kept, inside a <q>.
 final _said = RegExp('"[^"\\n]*"|\u201C[^\u201D\\n]*\u201D|\u00AB[^\u00BB\\n]*\u00BB|「[^」\\n]*」|『[^』\\n]*』|＂[^＂\\n]*＂');
@@ -142,14 +143,23 @@ final _emUnderscore = RegExp(r'(?<![\w_])_(?![\s_])([^_\n]+?)(?<!\s)_(?![\w_])')
 /// attributes say) as written.
 String _inline(String text) {
   final out = StringBuffer();
-  var at = 0;
-  for (final mark in _inlineMarkup.allMatches(text)) {
-    out.write(_words(text.substring(at, mark.start)));
-    final code = mark[1];
-    out.write(code == null ? mark[0]! : '<code>${_escape(code)}</code>');
-    at = mark.end;
+  void prose(String part) {
+    var at = 0;
+    for (final mark in _inlineMarkup.allMatches(part)) {
+      out.write(_words(part.substring(at, mark.start)));
+      out.write(mark[0]!);
+      at = mark.end;
+    }
+    out.write(_words(part.substring(at)));
   }
-  out.write(_words(text.substring(at)));
+
+  var at = 0;
+  for (final span in tavernCodeSpans(text)) {
+    prose(text.substring(at, span.start));
+    out.write('<code>${_escape(tavernCodeText(text, span))}</code>');
+    at = span.end;
+  }
+  prose(text.substring(at));
   return out.toString();
 }
 
@@ -182,7 +192,7 @@ String tavernStoryHtml(String text, {bool streaming = false}) {
       final trimmed = block.trim();
       if (trimmed.isEmpty) continue;
       if (_blockTag.hasMatch(trimmed)) {
-        out.add(trimmed);
+        out.add(tavernHtmlBlockCode(trimmed));
       } else if (_heading.firstMatch(trimmed) case final h? when !trimmed.contains('\n')) {
         final level = h[1]!.length;
         out.add('<h$level>${_inline(h[2]!)}</h$level>');
@@ -197,9 +207,13 @@ String tavernStoryHtml(String text, {bool streaming = false}) {
 
   int prose(int start, int limit) {
     final segment = source.substring(start, limit);
+    // A raw page at the start needs no Markdown scan. Other front ends in
+    // this prose segment can share the first scan if backticks occur.
+    late final codeEnds = tavernCodeRunEnds(segment);
+    Map<int, int> readCodeEnds() => codeEnds;
     var pos = 0;
     while (pos < segment.length) {
-      final offset = tavernFrontStart(segment, pos, documentsOnly: !streaming);
+      final offset = tavernFrontStart(segment, pos, documentsOnly: !streaming, readCodeEnds: readCodeEnds);
       if (offset == null) break;
       blocks(segment.substring(pos, offset));
       final card = start + offset;
@@ -247,11 +261,25 @@ const tavernCanvasTail = 2;
 Map<String, Object?> tavernCanvasPersonas(List<TavernPersona> personas, PersonaSelection? selection) => {
   'list': [
     for (final p in personas)
-      {'id': p.id, 'name': p.name, 'description': p.description, 'position': p.descriptionPosition},
+      {
+        'id': p.id,
+        'name': p.name,
+        'description': p.description,
+        'position': p.descriptionPosition,
+        if (p.avatarPath != null) 'hasAvatar': true,
+      },
   ],
   'current': selection?.persona?.id,
   'default': selection?.defaultPersonaId,
 };
+
+/// The selection and the pictures can arrive asynchronously at a reused
+/// controller. Apply both only to the document they were prepared for.
+String tavernCanvasPersonasJs(int page, Map<String, Object?> personas) =>
+    'window.dsh&&dsh.page===$page&&dsh.setPersonas(${jsonEncode(personas)})';
+
+String tavernCanvasPersonaAvatarJs(int page, String id, String? url) =>
+    'window.dsh&&dsh.page===$page&&dsh.setPersonaAvatar(${jsonEncode(id)},${jsonEncode(url)})';
 
 /// The most of a card's toastr notice shown, in characters: its title, its
 /// text.
@@ -816,9 +844,9 @@ $tavernPrepareFontStylesJs
     }
     var role=o.role||'all',hide=o.hide_state||'all',swipes=!!o.include_swipes;
     var out=[];
-    for(var i=0;i<msgs.length;i++){
-      var x=msgs[i],id=x.messageId===undefined?i:x.messageId;
-      if(id<a||id>b)continue;
+    // The snapshot numbers every row of the selected path before filtering.
+    for(var id=Math.max(0,a),last=Math.min(b,msgs.length-1);id<=last;id++){
+      var x=msgs[id];
       if(role!=='all'&&x.role!==role)continue;
       if(hide==='hidden'&&!x.hidden)continue;
       if(hide==='unhidden'&&x.hidden)continue;
@@ -897,7 +925,11 @@ $tavernPrepareFontStylesJs
     return attempt(function(){
       var m=displayed(id),e=null;
       if(!m)return Promise.resolve();
-      for(var i=0;i<lastList.length;i++)if(lastList[i].node===m.dataset.node)e=lastList[i];
+      // The last source with this node wins, including edits made after render.
+      for(var i=lastList.length-1;i>=0;i--){
+        var entry=lastList[i];
+        if(entry.node===m.dataset.node){e=entry;break;}
+      }
       if(!e)return Promise.resolve();
       var fresh=mes(e);fresh._dsh=e;fresh.className=m.className;fresh.setAttribute('mesid',m.getAttribute('mesid'));
       var target=\$mes&&(\$mes.jquery?\$mes[0]:\$mes);
@@ -1019,7 +1051,15 @@ $tavernPrepareFontStylesJs
   // carries what is kept of it here — id, name, description, position (ST's
   // numbers), whether it is the default; nothing more is made up.
   var personas={list:[],current:null,'default':null};
-  dsh.setPersonas=function(p){personas=p&&Array.isArray(p.list)?p:{list:[],current:null,'default':null};};
+  var personaAvatars=new Map();
+  dsh.setPersonas=function(p){
+    personas=p&&Array.isArray(p.list)?p:{list:[],current:null,'default':null};
+    var next=new Map();
+    personas.list.forEach(function(persona){
+      if(persona.hasAvatar)next.set(persona.id,personaAvatars.get(persona.id)||null);
+    });
+    personaAvatars=next;
+  };
   function getPersonaNames(){return personas.list.map(function(p){return p.name;});}
   function getPersonaIds(){return personas.list.map(function(p){return p.id;});}
   function personaById(id){for(var i=0;i<personas.list.length;i++)if(personas.list[i].id===id)return personas.list[i];return null;}
@@ -1044,11 +1084,10 @@ $tavernPrepareFontStylesJs
   // Their pictures, as the app sends them (dsh.setPersonaAvatar: a data: URL,
   // or null for none), each once until it changes; asked for, one is there
   // at once, or null — never a throw.
-  var personaAvatars={};
-  dsh.setPersonaAvatar=function(id,url){if(url)personaAvatars[id]=url;else delete personaAvatars[id];};
+  dsh.setPersonaAvatar=function(id,url){if(personaAvatars.has(id))personaAvatars.set(id,url||null);};
   function getPersonaAvatarPath(which){
     var p=personaFor(which===undefined?'current':String(which));
-    return p&&personaAvatars[p.id]||null;
+    return p&&personaAvatars.get(p.id)||null;
   }
   Object.defineProperty(SillyTavern,'name1',{get:function(){
     var name=getCurrentPersonaName();if(name)return name;
@@ -1089,11 +1128,10 @@ $tavernPrepareFontStylesJs
     if(typeof s.muted==='boolean')o.muted=s.muted;
     if(typeof s.volume==='number'&&isFinite(s.volume))o.volume=Math.max(0,Math.min(100,s.volume));
   }
-  function audioSaved(c){
-    c.touched=true;
-    var out={};
-    ['bgm','ambient'].forEach(function(t){var x=channel(t);out[t]={list:clone(x.list),settings:clone(x.settings)};});
-    post({type:'audio',state:out});
+  function audioSaved(type,change,changedHere){
+    if(changedHere!==false)channel(type).touched=true;
+    change.channel=type;
+    post({type:'audio',state:change});
     audioReport();
   }
   // What the players are doing, for the app's own player (its panel): said
@@ -1144,8 +1182,10 @@ $tavernPrepareFontStylesJs
   function playAudio(type,a){
     var c=channel(type),item=audioItems([a])[0];
     if(!item)throw new Error('playAudio: no url');
-    for(var i=0;i<c.list.length;i++)if(c.list[i].url===item.url)return audioStart(c,c.list[i]);
-    c.list.push(item);audioSaved(c);audioStart(c,item);
+    for(var i=0;i<c.list.length;i++)if(c.list[i].url===item.url){
+      audioSaved(type,{append:[c.list[i]]},false);return audioStart(c,c.list[i]);
+    }
+    c.list.push(item);audioSaved(type,{append:[item]});audioStart(c,item);
   }
   function pauseAudio(type){var c=channel(type);c.suspended=false;if(c.el)c.el.pause();}
   function getCurrentAudio(type){
@@ -1155,23 +1195,27 @@ $tavernPrepareFontStylesJs
     return {src:src,title:title,playing:!!el&&!el.paused&&!el.ended,progress:Math.max(0,Math.min(100,at))};
   }
   function getAudioList(type){return clone(channel(type).list);}
-  function replaceAudioList(type,list){var c=channel(type);c.list=audioItems(list);audioSaved(c);}
+  function replaceAudioList(type,list){var c=channel(type);c.list=audioItems(list);audioSaved(type,{list:c.list});}
   // Not a second of one already there by its title or its url.
   function appendAudioList(type,list){
-    var c=channel(type);
-    audioItems(list).forEach(function(a){
+    var c=channel(type),items=audioItems(list);
+    items.forEach(function(a){
       if(!c.list.some(function(x){return x.url===a.url||x.title===a.title;}))c.list.push(a);
     });
-    audioSaved(c);
+    // Another page can have removed a track still present in this player.
+    audioSaved(type,{append:items,uniqueTitle:true});
   }
   function getAudioSettings(type){return clone(channel(type).settings);}
-  function setAudioSettings(type,s){var c=channel(type);audioSettle(c.settings,s);audioApply(c);audioSaved(c);}
+  function setAudioSettings(type,s){
+    var c=channel(type),change={};audioSettle(change,s);audioSettle(c.settings,change);audioApply(c);
+    audioSaved(type,{settings:change});
+  }
   // The chat's own, as the app kept them; a player the scripts already set
   // up before they came keeps theirs.
-  dsh.setAudioState=function(state){
+  dsh.setAudioState=function(state,restoreTouched){
     ['bgm','ambient'].forEach(function(t){
       var c=channel(t),s=state&&state[t];
-      if(!s||c.touched)return;
+      if(!s||(c.touched&&!restoreTouched))return;
       try{c.list=audioItems(s.list||[]);}catch(e){}
       audioSettle(c.settings,s.settings);audioApply(c);
     });
@@ -1195,8 +1239,9 @@ $tavernPrepareFontStylesJs
     // The person's own tracks: not twice by their link (two with the same
     // file name are still two).
     if(cmd.append){
-      var added=audioItems(cmd.append).filter(function(a){return !c.list.some(function(x){return x.url===a.url;});});
-      if(added.length){c.list=c.list.concat(added);audioSaved(c);}
+      var items=audioItems(cmd.append),before=c.list.length;
+      items.forEach(function(a){if(!c.list.some(function(x){return x.url===a.url;}))c.list.push(a);});
+      if(items.length)audioSaved(cmd.type,{append:items},c.list.length!==before);
     }
     if(cmd.settings)setAudioSettings(cmd.type,cmd.settings);
     if(cmd.action==='toggle'){
@@ -1314,34 +1359,42 @@ $tavernPrepareFontStylesJs
   // lower case is the same event (ST writes chat_id_changed for
   // CHAT_CHANGED). An event from the engine is answered once its handlers
   // are done and every engine call made meanwhile has come back.
-  var on={},inflight=[];
+  var on={},inflight=[],runningListener=null;
   function evName(n){var u=String(n).toUpperCase();return u==='CHAT_ID_CHANGED'?'CHAT_CHANGED':u;}
   // A listener already there for the event is not added again (酒馆助手's
   // 监听和发送事件 page); first and last move it to that end.
   function listen(n,fn,once,where){
     if(typeof fn!=='function')throw new TypeError('a listener is a function');
     var k=evName(n),list=on[k]||(on[k]=[]);
-    var at=-1;for(var i=0;i<list.length;i++)if(list[i].fn===fn)at=i;
-    if(at>=0&&!where)return {stop:function(){eventRemoveListener(n,fn);}};
-    var h=at>=0?list.splice(at,1)[0]:{fn:fn,once:once,owner:listenerOwner()};
+    var scope=listenerOwner();
+    var at=list.findIndex(function(h){return h.owner===scope&&h.fn===fn;});
+    var h=at>=0?list[at]:{fn:fn,once:once,owner:scope};
     if(at<0&&k===endedMvu){
       var row=h.owner==='page'?callerMessage():(typeof h.owner==='object'?owner(h.owner):null);
       if(row){h.row=weakRow(row);h.data=displayedData(row);}
     }
-    if(where==='first')list.unshift(h);else list.push(h);
-    return {stop:function(){eventRemoveListener(n,fn);}};
+    if(at<0||where){
+      if(at>=0)list.splice(at,1);
+      if(where==='first')list.unshift(h);else list.push(h);
+    }
+    return {stop:function(){on[k]=(on[k]||[]).filter(function(entry){return entry!==h;});}};
   }
   // Whose a listener is: a card script's (each its own frame there), or this
   // page's; clearing reaches only the caller's own, as one frame's would.
-  function listenerOwner(){if(activeFront)return activeFront;var s=callerScript();return s?'script:'+s.key:'page';}
+  function listenerOwner(){
+    if(activeFront)return activeFront;
+    if(runningListener)return runningListener.owner;
+    var s=callerScript();return s?'script:'+s.key:'page';
+  }
   function others(h){return h.owner!==listenerOwner();}
   function eventOn(n,fn){return listen(n,fn,false);}
   function eventOnce(n,fn){return listen(n,fn,true);}
   function eventMakeFirst(n,fn){return listen(n,fn,false,'first');}
   function eventMakeLast(n,fn){return listen(n,fn,false,'last');}
-  function eventRemoveListener(n,fn){var k=evName(n);on[k]=(on[k]||[]).filter(function(h){return h.fn!==fn;});}
+  function removeListener(k,fn,scope){on[k]=(on[k]||[]).filter(function(h){return h.fn!==fn||h.owner!==scope;});}
+  function eventRemoveListener(n,fn){removeListener(evName(n),fn,listenerOwner());}
   function eventClearEvent(n){var k=evName(n);on[k]=(on[k]||[]).filter(others);}
-  function eventClearListener(fn){for(var k in on)on[k]=on[k].filter(function(h){return h.fn!==fn;});}
+  function eventClearListener(fn){var scope=listenerOwner();for(var k in on)removeListener(k,fn,scope);}
   function eventClearAll(){for(var k in on)on[k]=on[k].filter(others);}
   var endedMvu='MAG_VARIABLE_UPDATE_ENDED',phaseView=null;
   function displayedData(row){
@@ -1359,11 +1412,13 @@ $tavernPrepareFontStylesJs
   }
   function invokeListener(h,args,view){
     return new Promise(function(ok){
-      var outer=phaseView;
-      phaseView=view||null;
+      // A frame can emit synchronously into a different frame or the page.
+      var outer=phaseView,emitter=activeFront,previous=runningListener;
+      phaseView=view||null;runningListener=h;
+      activeFront=typeof h.owner==='object'?h.owner:null;
       var input=view&&clone(view.data),result;
       try{result=h.fn.apply(null,args);ok(result);}finally{
-        phaseView=outer;
+        phaseView=outer;activeFront=emitter;runningListener=previous;
         if(view){
           var wrote=!sameData(input,view.data);
           var async=result&&typeof result.then==='function';
@@ -1717,7 +1772,7 @@ $tavernPrepareFontStylesJs
   // knows which script it is (getScriptId, getScriptName, getIframeName).
   // A frame is kept by its script's key (its whole owner) while its code
   // stays the same: a new order, name or button list runs nothing again.
-  var scripts=[],frames={},frameAt=[],started=null,drawn=false;
+  var scripts=[],scriptCatalog=Object.create(null),frames={},frameAt=[],started=null,drawn=false;
   var shared=['getVariables','replaceVariables','updateVariablesWith','insertOrAssignVariables','insertVariables',
     'deleteVariable','getChatMessages','setChatMessages','createChatMessages','deleteChatMessages','rotateChatMessages',
     'eventOn','eventOnce','eventRemoveListener','eventEmit','tavern_events','iframe_events','getLastMessageId',
@@ -1787,20 +1842,29 @@ $tavernCanvasHostJs
     started=dsh.scripts.ready().then(go,go);
     started.then(syncFrames);
   }
-  dsh.setScripts=function(list){scripts=list;if(started)started.then(syncFrames);else startScripts();};
+  dsh.setScripts=function(list){
+    var next=Object.create(null);list.forEach(function(s){next[s.key]=s;});
+    // The catalog is already public before the first bridge snapshot permits
+    // hidden frames to start. Retire their button state at the same boundary.
+    Object.keys(buttonLists).forEach(function(key){
+      var old=scriptCatalog[key],s=next[key];
+      if(!s||s.content!==old.content)delete buttonLists[key];
+      else if(JSON.stringify(old.buttonList||[])!==JSON.stringify(s.buttonList||[]))listButtons(key,s.buttonList);
+    });
+    scripts=list;scriptCatalog=next;
+    if(started)started.then(syncFrames);else startScripts();
+  };
   // A frame for each script, as the list now has them: one gone, or whose
   // code changed, is taken down with its listeners and buttons.
   function syncFrames(){
-    var want={};scripts.forEach(function(s){want[s.key]=s;});
-    Object.keys(frames).forEach(function(k){if(!want[k]||want[k].content!==frames[k].content)stopFrame(k);});
+    Object.keys(frames).forEach(function(k){if(!scriptCatalog[k]||scriptCatalog[k].content!==frames[k].content)stopFrame(k);});
     scripts.forEach(function(s){
       var f=frames[s.key];if(!f){startFrame(s);return;}
-      if(JSON.stringify(f.buttonList||[])!==JSON.stringify(s.buttonList||[]))listButtons(s.key,s.buttonList);
       f.name=s.name;f.buttonList=s.buttonList;
     });
   }
   function stopFrame(k){
-    var f=frames[k];closeGlobalWaits(f.globalScope);delete frames[k];frameAt[f.n]=null;f.el.remove();delete buttons[k];delete buttonWrites[k];delete listMoved[k];buttonGen[k]=(buttonGen[k]||0)+1;
+    var f=frames[k];closeGlobalWaits(f.globalScope);delete frames[k];frameAt[f.n]=null;f.el.remove();
     for(var e in on)on[e]=on[e].filter(function(h){return h.owner!=='script:'+k;});
   }
   function startFrame(s){
