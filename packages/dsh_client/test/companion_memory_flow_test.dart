@@ -2555,14 +2555,13 @@ void main() {
           return;
         }
         expect(() => legacy.openSync(), throwsA(isA<PathAccessException>()));
-        expect(() => store.retainObservedHostChatUsage(second, snapshot(second, 'newer'), now),
-            throwsA(isA<SqliteException>()));
+        expect(store.retainObservedHostChatUsage(second, snapshot(second, 'newer'), now), isNull);
         expect(store.requests(), isEmpty);
       } finally {
         expect((await Process.run('chmod', [mode.toRadixString(8), directory.path])).exitCode, 0);
       }
-      expect(store.retainObservedHostChatUsage(second, snapshot(second, 'newer'), now), isTrue);
-      expect(store.requests(), hasLength(2));
+      expect(store.retryDeferredHostChatUsage(), isTrue);
+      expect(store.requests().map((row) => row['receipt_id']), unorderedEquals(['older', 'newer']));
     }, skip: Platform.isWindows ? 'Uses POSIX filesystem permissions' : false);
 
     test('a full fallback journal retains the observed Host snapshot for retry', () {
@@ -2605,7 +2604,7 @@ void main() {
     });
 
     for (final link in [false, true]) {
-      test('a directory at the journal path does not block a later observation (link: $link)', () {
+      test('an unopenable journal retains both Host observations after main unlocks (link: $link)', () {
         final a = delivery();
         final b = delivery(request: 'rpc-2');
         final path = store.databasePath;
@@ -2619,14 +2618,18 @@ void main() {
         try {
           database.execute('PRAGMA busy_timeout=0');
           main.execute('BEGIN IMMEDIATE');
-          expect(
-            () => store.retainObservedHostChatUsage(a, hostSnapshot(a, [hostReceipt()]), now),
-            throwsA(isA<SqliteException>()),
-          );
+          final seenFirst = hostSnapshot(a, [hostReceipt(id: 'first')]);
+          expect(store.deferHostChatUsage(archiveId: store.archiveId, deliveryId: a['id'] as String,
+              snapshot: seenFirst, observedAtMs: now, delivery: a), isFalse);
+          expect(store.retainObservedHostChatUsage(a, seenFirst, now), isNull);
+          expect(store.requests(), isEmpty);
           main.execute('COMMIT');
           final seen = hostSnapshot(b, [hostReceipt(id: 'second', requestIds: ['rpc-2'])]);
-          expect(store.retainObservedHostChatUsage(b, seen, now), isTrue);
-          expect(store.requests().single['receipt_id'], 'second');
+          expect(store.retainObservedHostChatUsage(b, seen, now + 1), isTrue);
+          reopen();
+          expect({for (final row in store.requests()) row['receipt_id']: row['observed_at_ms']},
+              {'first': now, 'second': now + 1});
+          expect(store.pendingHostChatDeliveries('host-a'), isEmpty);
         } finally {
           main.close();
         }

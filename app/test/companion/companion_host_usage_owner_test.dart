@@ -260,39 +260,57 @@ void main() {
     });
   }
 
-  test('a permanently unavailable usage write releases the failed delivery and polls the next', () async {
-    final dir = Directory.systemTemp.createTempSync('failed-usage-write-');
-    addTearDown(() => dir.deleteSync(recursive: true));
-    final path = '${dir.path}/archive.sqlite';
-    final f = _Fixture(path: path);
-    final a = f.delivery('a');
-    f.now++;
-    final b = f.delivery('b');
-    final blockedPath = Directory('$path.host-usage.sqlite')..createSync();
-    final lock = sqlite3.open(path);
-    addTearDown(lock.close);
-    f.database.execute('PRAGMA busy_timeout=0');
-    f.answer = (query) async {
-      if (query['requestId'] == 'a') {
-        lock.execute('BEGIN IMMEDIATE');
-        return _snapshot(a);
+  for (final unopenable in [false, true]) {
+    test('the next Host delivery is polled after the first write fails (unopenable journal: $unopenable)', () async {
+      final dir = Directory.systemTemp.createTempSync('failed-usage-write-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = '${dir.path}/archive.sqlite';
+      final f = _Fixture(path: path);
+      final a = f.delivery('a');
+      f.now++;
+      final b = f.delivery('b');
+      final blockedPath = Directory('$path.host-usage.sqlite');
+      if (unopenable) blockedPath.createSync();
+      final lock = sqlite3.open(path);
+      addTearDown(lock.close);
+      f.database.execute('PRAGMA busy_timeout=0');
+      f.answer = (query) async {
+        if (query['requestId'] == 'a') {
+          if (unopenable) {
+            lock.execute('BEGIN IMMEDIATE');
+          } else {
+            f.database.execute("""CREATE TEMP TRIGGER reject_link BEFORE INSERT ON memory_host_chat_delivery_receipts
+              BEGIN SELECT RAISE(ABORT, 'rejected link'); END""");
+          }
+          return _snapshot(a);
+        }
+        if (unopenable) {
+          lock.execute('COMMIT');
+        } else {
+          f.database.execute('DROP TRIGGER reject_link');
+        }
+        return _snapshot(b);
+      };
+      await f.open();
+      try {
+        await f.pull().timeout(const Duration(seconds: 3));
+        expect(f.queries.map((q) => q['requestId']), ['a', 'b']);
+        if (unopenable) {
+          expect(f.store.requests().expand((row) => row['delivery_ids'] as List<Object?>),
+              unorderedEquals([a['id'], b['id']]));
+          expect(f.store.pendingHostChatDeliveries(_host), isEmpty);
+        } else {
+          expect(f.store.requests().single['delivery_ids'], [b['id']]);
+          expect(f.store.pendingHostChatDeliveries(_host).single['id'], a['id']);
+        }
+        f.disposeOwner();
+        await f.store.closed.future.timeout(const Duration(seconds: 2));
+      } finally {
+        if (blockedPath.existsSync()) blockedPath.deleteSync();
+        if (!lock.autocommit) lock.execute('ROLLBACK');
       }
-      if (!lock.autocommit) lock.execute('COMMIT');
-      return _snapshot(b);
-    };
-    await f.open();
-    try {
-      await f.pull().timeout(const Duration(seconds: 3));
-      expect(f.queries.map((q) => q['requestId']), ['a', 'b']);
-      expect(f.store.requests().single['delivery_ids'], [b['id']]);
-      expect(f.store.pendingHostChatDeliveries(_host).single['id'], a['id']);
-      f.disposeOwner();
-      await f.store.closed.future.timeout(const Duration(seconds: 2));
-    } finally {
-      if (blockedPath.existsSync()) blockedPath.deleteSync();
-      if (!lock.autocommit) lock.execute('ROLLBACK');
-    }
-  });
+    });
+  }
 
   for (final count in [1, 2]) {
     test('two persistently locked usage files eventually release the receipt owner ($count observed)', () async {
