@@ -3191,7 +3191,7 @@ void main() {
       }
     });
 
-    test('a temporarily uninitialized archive cannot consume a parked Host observation', () async {
+    test('a temporarily uninitialized archive cannot consume a parked Host observation', () => fakeAsync((time) {
       final first = delivery(), path = store.databasePath, archive = store.archiveId;
       final main = sqlite3.open(path), side = sqlite3.open('$path.host-usage.sqlite');
       database.execute('PRAGMA busy_timeout=0');
@@ -3217,21 +3217,22 @@ void main() {
         final unopened = sqlite3.open(path);
         unopened.execute('CREATE TABLE memory_archive(singleton INTEGER PRIMARY KEY, id TEXT)');
         unopened.close();
-        await Future<void>.delayed(const Duration(milliseconds: 1250));
+        time.elapse(const Duration(seconds: 1));
         expect(File('$path.host-usage.sqlite').existsSync(), isFalse);
         File(path).deleteSync();
         moveFiles(saved, directory);
         final journal = sqlite3.open('$path.host-usage.sqlite', mode: OpenMode.readOnly);
         try {
-          bool durable() =>
-              journal.select("SELECT 1 FROM sqlite_schema WHERE name='observed_host_usage'").isNotEmpty &&
-              journal.select('SELECT 1 FROM observed_host_usage WHERE archive_id=? AND delivery_id=?',
-                  [archive, first['id']]).isNotEmpty;
-          final clock = Stopwatch()..start();
-          while (!durable() && clock.elapsed < const Duration(seconds: 19)) {
-            await Future<void>.delayed(const Duration(milliseconds: 100));
-          }
-          expect(durable(), isTrue, reason: 'the original archive returned without a new room or bridge');
+          List<List<Object?>> parked() => journal.select(
+              "SELECT 1 FROM sqlite_schema WHERE name='observed_host_usage'").isEmpty
+              ? []
+              : journal.select('SELECT archive_id,delivery_id FROM observed_host_usage')
+                  .map((row) => row.values).toList();
+          expect(parked(), isEmpty);
+          time.elapse(const Duration(seconds: 14));
+          expect(parked(), isEmpty);
+          time.elapse(const Duration(seconds: 1));
+          expect(parked(), [[archive, first['id']]]);
         } finally {
           journal.close();
         }
@@ -3243,7 +3244,7 @@ void main() {
         }
         open();
       }
-    });
+    }));
 
     test('a parked Host observation cannot enter a replacement archive at the same path', () => fakeAsync((time) {
       final first = delivery(), path = store.databasePath, oldArchive = store.archiveId;

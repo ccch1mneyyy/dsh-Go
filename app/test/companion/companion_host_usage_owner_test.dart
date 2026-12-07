@@ -339,6 +339,62 @@ void main() {
     expect(cold.store.hasPendingHostChatUsage, isFalse);
   });
 
+  test('a Host observation survives a temporarily read-only usage journal after the bridge leaves', () async {
+    final dir = Directory.systemTemp.createTempSync('readonly-host-usage-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final path = '${dir.path}/archive.sqlite', side = '$path.host-usage.sqlite';
+    final f = _Fixture(path: path);
+    final row = f.delivery();
+    final observed = f.now;
+    // An existing readable database can open successfully and still reject its first write.
+    final seed = sqlite3.open(side);
+    seed.execute('CREATE TABLE probe(value TEXT)');
+    seed.close();
+    final mode = FileStat.statSync(side).mode & 511;
+    expect((await Process.run('chmod', ['0444', side])).exitCode, 0);
+    final writer = sqlite3.open(path);
+    try {
+      final probe = sqlite3.open(side);
+      try {
+        try {
+          probe.execute("INSERT INTO probe VALUES('test')");
+          markTestSkipped('The account bypasses the file write restriction');
+          return;
+        } on SqliteException catch (error) {
+          expect(error.resultCode, SqlError.SQLITE_READONLY);
+        }
+      } finally {
+        probe.close();
+      }
+      f.database.execute('PRAGMA busy_timeout=0');
+      f.answer = (_) async {
+        writer.execute('BEGIN IMMEDIATE');
+        return _snapshot(row);
+      };
+      await f.open();
+      await f.pull();
+      await f.server.close(force: true);
+      expect((await Process.run('chmod', [mode.toRadixString(8), side])).exitCode, 0);
+      writer.execute('COMMIT');
+      f.now += 60000;
+      f.disposeOwner();
+      await f.store.closed.future.timeout(const Duration(seconds: 5));
+      final cold = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => f.now);
+      try {
+        expect(cold.requests().map((r) => [r['delivery_ids'], r['observed_at_ms']]), [
+          [[row['id']], observed],
+        ]);
+        expect(f.methods, ['GET']);
+      } finally {
+        cold.close();
+      }
+    } finally {
+      if (!writer.autocommit) writer.execute('ROLLBACK');
+      writer.close();
+      await Process.run('chmod', [mode.toRadixString(8), side]);
+    }
+  }, skip: Platform.isWindows ? 'Uses POSIX file permissions' : false);
+
   for (final field in ['snapshot', 'checksum', 'observed_at_ms', 'delivery_id', 'invalid JSON', 'invalid shape']) {
     test('a malformed usage row leaves the next receipt available on cold open: $field', () {
       final dir = Directory.systemTemp.createTempSync('bad-host-usage-row-');
