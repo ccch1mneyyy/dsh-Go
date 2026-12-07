@@ -561,11 +561,12 @@ class CompanionMemoryOwner extends ChangeNotifier {
         // The old reader reports its own failure. A new connection gets a fresh pass.
       }
     }
+    bool current() => !_disposed && identical(_usageReads[hostKey]?.done, read.done);
     ({Object error, StackTrace stack})? failure;
     try {
-      while (!_disposed && identical(_usageReads[hostKey]?.done, read.done) && _queuedUsageReads.remove(hostKey)) {
+      while (current() && _queuedUsageReads.remove(hostKey)) {
         try {
-          await _readHostChatUsage(read.client, hostKey);
+          await _readHostChatUsage(read.client, hostKey, current);
         } on Object catch (error, stack) {
           failure ??= (error: error, stack: stack);
         }
@@ -579,7 +580,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
     }
   }
 
-  Future<void> _readHostChatUsage(DshClient client, String hostKey) async {
+  Future<void> _readHostChatUsage(DshClient client, String hostKey, bool Function() current) async {
     if (store.retryDeferredHostChatUsage()) changed();
     final now = _now();
     final deliveries = store.pendingHostChatDeliveries(hostKey);
@@ -594,9 +595,9 @@ class CompanionMemoryOwner extends ChangeNotifier {
               ? first.compareTo(second)
               : (a['observed_at_ms'] as int).compareTo(b['observed_at_ms'] as int);
         });
-    // Visit every eligible delivery on this opportunity, including earlier sessions.
+    // An issued GET still settles. Leave unstarted deliveries to the new connection.
     for (final delivery in pending) {
-      if (_disposed) break;
+      if (!current()) break;
       final id = delivery['id']! as String;
       final attempted = _now();
       _usageAttempts[id] = (host: hostKey, at: attempted, delay: 5 * 60000);

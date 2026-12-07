@@ -1076,6 +1076,75 @@ void main() {
     });
   }
 
+  for (final connection in ['same', 'replaced', 'old listener closed', 'replaced after a settled first read', 'return to the first connection']) {
+    test('a cold batch uses the connected Host for deliveries it has not queried: $connection', () async {
+      final directory = Directory.systemTemp.createTempSync('usage-cold-connection-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final path = '${directory.path}/archive.sqlite';
+      final before = _Fixture(path: path);
+      final pending = <String, MemoryRow>{};
+      for (final id in ['first', 'second', 'third']) {
+        before.now++;
+        pending[id] = before.delivery(id);
+      }
+      before.disposeOwner();
+      await before.store.closed.future;
+
+      final cold = _Fixture(path: path);
+      final live = _Fixture();
+      final release = Completer<void>();
+      var originalFinished = false;
+      final laterReadAfterHandoff = <bool>[];
+      cold.answer = (query) async {
+        final id = query['requestId']!;
+        if (id == 'first') {
+          await release.future;
+        } else {
+          laterReadAfterHandoff.add(originalFinished);
+        }
+        cold.status = connection == 'same' || connection == 'replaced after a settled first read' || connection == 'return to the first connection' ? 200 : 503;
+        return _snapshot(pending[id]!);
+      };
+      live.answer = (query) async => _snapshot(pending[query['requestId']]!);
+      await cold.open();
+      await live.open();
+      final owner = cold.owner;
+      final first = owner.refreshHostChatUsage(cold.client, _host);
+      final observedFirst = first.then((_) => originalFinished = true);
+      await cold.started.future.timeout(const Duration(seconds: 3));
+      final next = owner.refreshHostChatUsage(connection == 'same' ? cold.client : live.client, _host);
+      final repeated = owner.refreshHostChatUsage(connection == 'same' ? cold.client : live.client, _host);
+      expect(identical(next, repeated), isTrue);
+      final last = connection == 'return to the first connection' ? owner.refreshHostChatUsage(cold.client, _host) : null;
+      final shutdown = connection == 'old listener closed' ? cold.server.close() : null;
+      release.complete();
+      await observedFirst;
+      await next;
+      if (last != null) await last;
+      if (shutdown != null) await shutdown;
+      final useFirst = connection == 'same' || connection == 'return to the first connection';
+      final firstSettled = useFirst || connection == 'replaced after a settled first read';
+      final expected = [if (firstSettled) 'first', 'second', 'third'];
+      final currentIds = cold.store.requests().map((r) => r['receipt_id']).toSet();
+      expect(currentIds, {for (final id in expected) 'physical-$id'}, reason: 'the live connection can see these physical receipts now');
+      expect(cold.queries.map((q) => q['requestId']), useFirst ? ['first', 'second', 'third'] : ['first']);
+      expect(live.queries.map((q) => q['requestId']), useFirst ? isEmpty : ['second', 'third']);
+      if (useFirst) {
+        final wasReplaced = connection == 'return to the first connection';
+        expect(laterReadAfterHandoff, [wasReplaced, wasReplaced]);
+      }
+      cold.now += const Duration(minutes: 5).inMilliseconds - 1;
+      await owner.refreshHostChatUsage(live.client, _host);
+      expect(live.queries.map((q) => q['requestId']), useFirst ? isEmpty : ['second', 'third']);
+      if (!firstSettled) {
+        cold.now++;
+        await owner.refreshHostChatUsage(live.client, _host);
+        expect(live.queries.map((q) => q['requestId']), ['second', 'third', 'first']);
+        expect(cold.store.requests(), hasLength(3));
+      }
+    });
+  }
+
   test('same-host readers coalesce and a late receipt stays with its original control binding', () async {
     final fixture = _Fixture();
     final saved = fixture.delivery();
