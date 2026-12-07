@@ -523,7 +523,9 @@ class CompanionAlwaysOnOwner {
     // A screen line never waits behind her reply; it only replaces another screen line.
     if (ambient && _voices.values.any((line) => !line.ambient)) return;
     // Counted in sentences: a long one split into parts is still one.
-    if (keepUp && _voices.values.map((line) => line.utterance).toSet().length > 1 || ambient && _voices.isNotEmpty) {
+    final replaceQueue = keepUp && companionSpokenContent.hasMatch(words) &&
+        _voices.values.map((line) => line.utterance).toSet().length > 1;
+    if (replaceQueue || ambient && _voices.isNotEmpty) {
       _hush();
     }
     // The phone's own synthesizer takes only so much at once, as in her room.

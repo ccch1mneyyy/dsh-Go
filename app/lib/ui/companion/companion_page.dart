@@ -1674,11 +1674,12 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   /// mouth keeps the text's rhythm). [flush] replaces whatever she is saying.
   bool _speakAloud(String text, {bool flush = false}) {
     if (!_attachment.isAttached || !_voiceOn || text.trim().isEmpty) return false;
-    if (flush) _ttsPending.clear();
+    final replaceQueue = flush && companionSpokenContent.hasMatch(text);
+    if (replaceQueue) _ttsPending.clear();
     // Native completion can follow the old window's stop after a new window
     // speaks. Reuse the room identity so its receipt cannot consume our ID.
     final parts = _ttsSource == CompanionVoiceSource.system ? companionSystemSpeechParts(text) : [text];
-    var replace = flush;
+    var replace = replaceQueue;
     for (final part in parts) {
       final id = 'v$_page-${++_ttsSerial}';
       _ttsPending[id] = part.length;
