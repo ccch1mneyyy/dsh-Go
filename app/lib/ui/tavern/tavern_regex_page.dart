@@ -49,11 +49,15 @@ class TavernRegexPage extends ConsumerWidget {
       try {
         final result = await tavern.importRegexScripts(tavernTextOf(file.bytes));
         if (result.scripts.isNotEmpty) changed = true;
-        messenger?.showBriefNotice(l10n.tavernRegexImported(result.scripts.length));
+        if (messenger != null && messenger.mounted) {
+          messenger.showBriefNotice(l10n.tavernRegexImported(result.scripts.length));
+        }
       } on Object catch (e) {
-        messenger?.showBriefNotice(
-          l10n.tavernPresetImportFailed(e is FormatException ? l10n.tavernPresetNotText : '$e'),
-        );
+        if (messenger != null && messenger.mounted) {
+          messenger.showBriefNotice(
+            l10n.tavernPresetImportFailed(e is FormatException ? l10n.tavernPresetNotText : '$e'),
+          );
+        }
       }
     }
     if (changed) container.invalidate(tavernDisplayRulesProvider);

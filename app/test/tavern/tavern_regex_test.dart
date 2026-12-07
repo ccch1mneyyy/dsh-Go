@@ -96,8 +96,15 @@ class _DelayedRegex extends PreviewTavern {
 }
 
 void main() {
-  for (final action in ['toggle', 'delete', 'import', 'edit']) {
-    testWidgets('a completed regex $action refreshes readers after leaving the page', (tester) async {
+  for (final (action, closeScope) in [
+    ('toggle', false),
+    ('delete', false),
+    ('import', false),
+    ('edit', false),
+    ('import', true),
+  ]) {
+    final destination = closeScope ? 'disposing the scope' : 'leaving the page';
+    testWidgets('a completed regex $action refreshes readers after $destination', (tester) async {
       tester.view.physicalSize = const Size(390, 844) * 2;
       tester.view.devicePixelRatio = 2;
       addTearDown(tester.view.reset);
@@ -149,8 +156,18 @@ void main() {
       nav.currentState!.popUntil((route) => route.isFirst);
       await tester.pumpAndSettle();
       expect(find.text('chat'), findsOneWidget);
+      if (closeScope) {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+        list.close();
+        container.dispose();
+      }
       tavern.release.complete();
       await tester.pumpAndSettle();
+      if (closeScope) {
+        expect(await tavern.listRegexScripts(), hasLength(4));
+        return;
+      }
       final refreshed = await container.read(tavernRegexProvider.future);
       final stored = await tavern.listRegexScripts();
       expect(
