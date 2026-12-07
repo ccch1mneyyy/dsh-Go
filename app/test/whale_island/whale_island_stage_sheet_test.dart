@@ -128,17 +128,19 @@ void main() {
       addTearDown(container.dispose);
 
       await container.read(easterEggProvider.notifier).ready;
-      container.read(easterEggProvider.notifier).recordWhaleIslandClaim(
-        const WhaleIslandClaimResult(
-          serialNo: 42,
-          githubId: 4242,
-          handle: 'flyingfish_dev',
-          dna: _claimedDna,
-          dnaHash: 'claimed_hash_42',
-          claimedAt: '2026-12-01T08:00:00Z',
-          totalClaimed: 99,
-        ),
-      );
+      container
+          .read(easterEggProvider.notifier)
+          .recordWhaleIslandClaim(
+            const WhaleIslandClaimResult(
+              serialNo: 42,
+              githubId: 4242,
+              handle: 'flyingfish_dev',
+              dna: _claimedDna,
+              dnaHash: 'claimed_hash_42',
+              claimedAt: '2026-12-01T08:00:00Z',
+              totalClaimed: 99,
+            ),
+          );
 
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(390, 844);
@@ -156,10 +158,7 @@ void main() {
               controller: controller,
               random: Random(42),
               onBridgeEvent: (name, combo) => eventsReceived.add((name, combo)),
-              stageBuilder: (_, _, events) => _ReadyStage(
-                events: events,
-                onEvents: (e) => stageEvents = e,
-              ),
+              stageBuilder: (_, _, events) => _ReadyStage(events: events, onEvents: (e) => stageEvents = e),
             ),
           ),
         ),
@@ -220,13 +219,49 @@ void main() {
       expect(restoredApply['serialNo'], 42);
       expect(restoredApply['dna'], _claimedDna.toJson());
 
-      // Bridge events dispatch cleanly for whale pet (single & combo=3), letter, star unlock.
+      // Bridge events dispatch cleanly for whale pet (single & combo=3), letter, furniture taps, star unlock.
       stageEvents.onEvent('whale_pet', 1);
       stageEvents.onEvent('whale_pet', 3);
       stageEvents.onEvent('letter_open', 1);
+      stageEvents.onEvent('vinyl_toggle', 1);
+      stageEvents.onEvent('fireplace_stoke', 1);
+      stageEvents.onEvent('lamp_toggle', 1);
       stageEvents.onEvent('star_unlocked', 1);
       await tester.pump();
-      expect(eventsReceived, [('whale_pet', 1), ('whale_pet', 3), ('letter_open', 1), ('star_unlocked', 1)]);
+      expect(eventsReceived, [
+        ('whale_pet', 1),
+        ('whale_pet', 3),
+        ('letter_open', 1),
+        ('vinyl_toggle', 1),
+        ('fireplace_stoke', 1),
+        ('lamp_toggle', 1),
+        ('star_unlocked', 1),
+      ]);
+
+      // Certificate engraving strip includes GitHub ID and serial number.
+      expect(find.byKey(const ValueKey('stargazer-certificate-plate')), findsOneWidget);
+      expect(find.textContaining('ID #4242'), findsOneWidget);
+      expect(find.byType(GlassSurface), findsWidgets);
+      expect(find.byType(BackdropGroup), findsWidgets);
+
+      // Tap Poster shortcut button -> captures 960x960 snapshot and opens collector poster sheet.
+      expect(find.byKey(const ValueKey('whale-island-poster-button')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('whale-island-poster-button')));
+      await tester.pumpAndSettle();
+      expect(
+        commands.any(
+          (c) =>
+              c.$1 == 'captureWebP' && c.$2 is Map && (c.$2! as Map)['width'] == 960 && (c.$2! as Map)['height'] == 960,
+        ),
+        isTrue,
+      );
+      expect(find.byKey(const ValueKey('whale-island-poster-sheet')), findsOneWidget);
+      expect(find.byKey(const ValueKey('whale-island-poster-snapshot')), findsOneWidget);
+
+      // Dismiss poster sheet before closing stage.
+      await tester.tap(find.byKey(const ValueKey('whale-island-poster-close')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('whale-island-poster-sheet')), findsNothing);
 
       // Close sheet -> disposes 3D scene cleanly.
       await tester.tap(find.byKey(const ValueKey('whale-island-stage-close')));
@@ -236,180 +271,174 @@ void main() {
     },
   );
 
-  testWidgets(
-    'one-tap Star CTA opens GitHub, auto-verifies & claims on app resume, and fires playStarUnlockFx',
-    (tester) async {
-      final secretStore = MemorySecretStore();
-      await secretStore.write(
-        workshopAccountKey,
-        '{"token":"gho_valid_zero_scope_token","id":4242,"login":"flyingfish_dev"}',
-      );
-      var starred = false;
-      final commands = <(String, Object?)>[];
-      final controller = WhaleIslandStageController(
-        onCommand: (m, a) => commands.add((m, a)),
-        captureOverride: (_, _) async => _validPngDataUrl,
-      );
+  testWidgets('one-tap Star CTA opens GitHub, auto-verifies & claims on app resume, and fires playStarUnlockFx', (
+    tester,
+  ) async {
+    final secretStore = MemorySecretStore();
+    await secretStore.write(
+      workshopAccountKey,
+      '{"token":"gho_valid_zero_scope_token","id":4242,"login":"flyingfish_dev"}',
+    );
+    var starred = false;
+    final commands = <(String, Object?)>[];
+    final controller = WhaleIslandStageController(
+      onCommand: (m, a) => commands.add((m, a)),
+      captureOverride: (_, _) async => _validPngDataUrl,
+    );
 
-      final container = ProviderContainer(
-        overrides: [
-          whaleIslandPreviewCacheProvider.overrideWithValue(memoryCache),
-          workshopAccountStoreProvider.overrideWithValue(secretStore),
-          starLinkOpenerProvider.overrideWithValue((uri) async {
-            openedUrls.add(uri);
-            return true;
-          }),
-          starPromptStoreProvider.overrideWithValue(starStore),
-          starPromptGateProvider.overrideWithValue(false),
-          stargazerRepoCheckProvider.overrideWithValue(
-            (_, _) async => (
-              starred: starred,
-              starredAtMs: starred ? DateTime.utc(2026, 12, 7, 8).millisecondsSinceEpoch : null,
-            ),
-          ),
-          whaleIslandClaimProvider.overrideWithValue(
-            (_, _) async => const WhaleIslandClaimResult(
-              serialNo: 42,
-              githubId: 4242,
-              handle: 'flyingfish_dev',
-              dna: _claimedDna,
-              dnaHash: 'claimed_hash_42',
-              claimedAt: '2026-12-07T08:00:00Z',
-              totalClaimed: 42,
-            ),
-          ),
-        ],
-      );
-      addTearDown(container.dispose);
-
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(390, 844);
-      addTearDown(tester.view.reset);
-
-      await tester.pumpWidget(
-        UncontrolledProviderScope(
-          container: container,
-          child: MaterialApp(
-            theme: withTestFonts(buildDarkTheme()),
-            locale: AppLocale.zhCN,
-            supportedLocales: AppLocale.supported,
-            localizationsDelegates: L10n.localizationsDelegates,
-            home: WhaleIslandStageSheet(
-              controller: controller,
-              stageBuilder: (_, _, events) => _ReadyStage(events: events),
-            ),
+    final container = ProviderContainer(
+      overrides: [
+        whaleIslandPreviewCacheProvider.overrideWithValue(memoryCache),
+        workshopAccountStoreProvider.overrideWithValue(secretStore),
+        starLinkOpenerProvider.overrideWithValue((uri) async {
+          openedUrls.add(uri);
+          return true;
+        }),
+        starPromptStoreProvider.overrideWithValue(starStore),
+        starPromptGateProvider.overrideWithValue(false),
+        stargazerRepoCheckProvider.overrideWithValue(
+          (_, _) async =>
+              (starred: starred, starredAtMs: starred ? DateTime.utc(2026, 12, 7, 8).millisecondsSinceEpoch : null),
+        ),
+        whaleIslandClaimProvider.overrideWithValue(
+          (_, _) async => const WhaleIslandClaimResult(
+            serialNo: 42,
+            githubId: 4242,
+            handle: 'flyingfish_dev',
+            dna: _claimedDna,
+            dnaHash: 'claimed_hash_42',
+            claimedAt: '2026-12-07T08:00:00Z',
+            totalClaimed: 42,
           ),
         ),
-      );
-      await tester.pumpAndSettle();
+      ],
+    );
+    addTearDown(container.dispose);
 
-      expect(find.text('NO. ?????'), findsOneWidget);
-      final unlitApply = commands.lastWhere((c) => c.$1 == 'applyConfig').$2! as Map<String, Object?>;
-      expect(unlitApply['starLit'], isFalse);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
 
-      // Tap one-tap Star CTA -> opens GitHub repo & arms resume auto-verify.
-      await tester.tap(find.byKey(const ValueKey('whale-island-star-cta')));
-      await tester.pump();
-      expect(openedUrls.single.toString(), 'https://github.com/ccch1mneyyy/dsh-go');
-
-      // Person stars the repo and switches back to the app -> auto-verifies 204 + claims + unlocks!
-      starred = true;
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await tester.pumpAndSettle();
-
-      final egg = container.read(easterEggProvider);
-      expect(egg.isStargazer, isTrue);
-      expect(egg.stargazer!.serialNo, 42);
-      expect(egg.stargazer!.islandDna, _claimedDna);
-      expect(commands.any((c) => c.$1 == 'playStarUnlockFx'), isTrue);
-      final litApply = commands.lastWhere((c) => c.$1 == 'applyConfig').$2! as Map<String, Object?>;
-      expect(litApply['starLit'], isTrue);
-      expect(litApply['serialNo'], 42);
-      expect(find.text('NO. 00042'), findsOneWidget);
-      expect(find.byKey(const ValueKey('whale-island-unlock-banner')), findsOneWidget);
-      expect(find.text('欢迎回家，第 42 号鲸屿的主人'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    },
-  );
-
-  testWidgets(
-    'preserves verified Star when registry is offline and recovers serial number on Sync tap',
-    (tester) async {
-      final secretStore = MemorySecretStore();
-      await secretStore.write(
-        workshopAccountKey,
-        '{"token":"gho_valid_zero_scope_token","id":4242,"login":"flyingfish_dev"}',
-      );
-      var registryOnline = false;
-
-      final container = ProviderContainer(
-        overrides: [
-          whaleIslandPreviewCacheProvider.overrideWithValue(memoryCache),
-          workshopAccountStoreProvider.overrideWithValue(secretStore),
-          starLinkOpenerProvider.overrideWithValue((_) async => true),
-          starPromptStoreProvider.overrideWithValue(starStore),
-          starPromptGateProvider.overrideWithValue(false),
-          stargazerRepoCheckProvider.overrideWithValue(
-            (_, _) async => (starred: true, starredAtMs: DateTime.utc(2026, 12, 1).millisecondsSinceEpoch),
-          ),
-          whaleIslandClaimProvider.overrideWithValue((_, _) async {
-            if (!registryOnline) {
-              throw const WhaleIslandClaimException(WhaleIslandClaimError.networkError, statusCode: 502);
-            }
-            return const WhaleIslandClaimResult(
-              serialNo: 88,
-              githubId: 4242,
-              handle: 'flyingfish_dev',
-              dna: _claimedDna,
-              dnaHash: 'claimed_hash_88',
-              claimedAt: '2026-12-07T08:00:00Z',
-              totalClaimed: 88,
-            );
-          }),
-        ],
-      );
-      addTearDown(container.dispose);
-
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(390, 844);
-      addTearDown(tester.view.reset);
-
-      await tester.pumpWidget(
-        UncontrolledProviderScope(
-          container: container,
-          child: MaterialApp(
-            theme: withTestFonts(buildDarkTheme()),
-            locale: AppLocale.zhCN,
-            supportedLocales: AppLocale.supported,
-            localizationsDelegates: L10n.localizationsDelegates,
-            home: WhaleIslandStageSheet(
-              stageBuilder: (_, _, events) => _ReadyStage(events: events),
-            ),
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: withTestFonts(buildDarkTheme()),
+          locale: AppLocale.zhCN,
+          supportedLocales: AppLocale.supported,
+          localizationsDelegates: L10n.localizationsDelegates,
+          home: WhaleIslandStageSheet(
+            controller: controller,
+            stageBuilder: (_, _, events) => _ReadyStage(events: events),
           ),
         ),
-      );
-      await tester.pumpAndSettle();
+      ),
+    );
+    await tester.pumpAndSettle();
 
-      // Verify when registry is down: Star still succeeds, and Sync button is offered.
-      await tester.tap(find.byKey(const ValueKey('stargazer-verify-primary')));
-      await tester.pumpAndSettle();
+    expect(find.text('NO. ?????'), findsOneWidget);
+    final unlitApply = commands.lastWhere((c) => c.$1 == 'applyConfig').$2! as Map<String, Object?>;
+    expect(unlitApply['starLit'], isFalse);
 
-      expect(container.read(easterEggProvider).isStargazer, isTrue);
-      expect(container.read(easterEggProvider).stargazer!.serialNo, isNull);
-      expect(find.byKey(const ValueKey('whale-island-sync-claim')), findsOneWidget);
-      expect(find.textContaining('同步鲸屿编号'), findsWidgets);
+    // Tap one-tap Star CTA -> opens GitHub repo & arms resume auto-verify.
+    await tester.tap(find.byKey(const ValueKey('whale-island-star-cta')));
+    await tester.pump();
+    expect(openedUrls.single.toString(), 'https://github.com/ccch1mneyyy/dsh-go');
 
-      // Registry comes back -> tap Sync -> locks NO. 00088.
-      registryOnline = true;
-      await tester.tap(find.byKey(const ValueKey('whale-island-sync-claim')));
-      await tester.pumpAndSettle();
+    // Person stars the repo and switches back to the app -> auto-verifies 204 + claims + unlocks!
+    starred = true;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
 
-      expect(container.read(easterEggProvider).stargazer!.serialNo, 88);
-      expect(container.read(easterEggProvider).stargazer!.islandDna, _claimedDna);
-      expect(find.text('NO. 00088'), findsOneWidget);
-      expect(find.byKey(const ValueKey('whale-island-sync-claim')), findsNothing);
-    },
-  );
+    final egg = container.read(easterEggProvider);
+    expect(egg.isStargazer, isTrue);
+    expect(egg.stargazer!.serialNo, 42);
+    expect(egg.stargazer!.islandDna, _claimedDna);
+    expect(commands.any((c) => c.$1 == 'playStarUnlockFx'), isTrue);
+    final litApply = commands.lastWhere((c) => c.$1 == 'applyConfig').$2! as Map<String, Object?>;
+    expect(litApply['starLit'], isTrue);
+    expect(litApply['serialNo'], 42);
+    expect(find.text('NO. 00042'), findsOneWidget);
+    expect(find.byKey(const ValueKey('whale-island-unlock-banner')), findsOneWidget);
+    expect(find.text('欢迎回家，第 42 号鲸屿的主人'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('preserves verified Star when registry is offline and recovers serial number on Sync tap', (
+    tester,
+  ) async {
+    final secretStore = MemorySecretStore();
+    await secretStore.write(
+      workshopAccountKey,
+      '{"token":"gho_valid_zero_scope_token","id":4242,"login":"flyingfish_dev"}',
+    );
+    var registryOnline = false;
+
+    final container = ProviderContainer(
+      overrides: [
+        whaleIslandPreviewCacheProvider.overrideWithValue(memoryCache),
+        workshopAccountStoreProvider.overrideWithValue(secretStore),
+        starLinkOpenerProvider.overrideWithValue((_) async => true),
+        starPromptStoreProvider.overrideWithValue(starStore),
+        starPromptGateProvider.overrideWithValue(false),
+        stargazerRepoCheckProvider.overrideWithValue(
+          (_, _) async => (starred: true, starredAtMs: DateTime.utc(2026, 12, 1).millisecondsSinceEpoch),
+        ),
+        whaleIslandClaimProvider.overrideWithValue((_, _) async {
+          if (!registryOnline) {
+            throw const WhaleIslandClaimException(WhaleIslandClaimError.networkError, statusCode: 502);
+          }
+          return const WhaleIslandClaimResult(
+            serialNo: 88,
+            githubId: 4242,
+            handle: 'flyingfish_dev',
+            dna: _claimedDna,
+            dnaHash: 'claimed_hash_88',
+            claimedAt: '2026-12-07T08:00:00Z',
+            totalClaimed: 88,
+          );
+        }),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: withTestFonts(buildDarkTheme()),
+          locale: AppLocale.zhCN,
+          supportedLocales: AppLocale.supported,
+          localizationsDelegates: L10n.localizationsDelegates,
+          home: WhaleIslandStageSheet(stageBuilder: (_, _, events) => _ReadyStage(events: events)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Verify when registry is down: Star still succeeds, and Sync button is offered.
+    await tester.tap(find.byKey(const ValueKey('stargazer-verify-primary')));
+    await tester.pumpAndSettle();
+
+    expect(container.read(easterEggProvider).isStargazer, isTrue);
+    expect(container.read(easterEggProvider).stargazer!.serialNo, isNull);
+    expect(find.byKey(const ValueKey('whale-island-sync-claim')), findsOneWidget);
+    expect(find.textContaining('同步鲸屿编号'), findsWidgets);
+
+    // Registry comes back -> tap Sync -> locks NO. 00088.
+    registryOnline = true;
+    await tester.tap(find.byKey(const ValueKey('whale-island-sync-claim')));
+    await tester.pumpAndSettle();
+
+    expect(container.read(easterEggProvider).stargazer!.serialNo, 88);
+    expect(container.read(easterEggProvider).stargazer!.islandDna, _claimedDna);
+    expect(find.text('NO. 00088'), findsOneWidget);
+    expect(find.byKey(const ValueKey('whale-island-sync-claim')), findsNothing);
+  });
 
   testWidgets('AboutPage miniature card renders cached 3D static snapshot with zero WebView', (tester) async {
     const key = WhaleIslandPreviewKey(dnaHash: 'claimed_hash_42', serialNo: 42, starLit: true);
@@ -423,17 +452,19 @@ void main() {
     );
     addTearDown(container.dispose);
     await container.read(easterEggProvider.notifier).ready;
-    container.read(easterEggProvider.notifier).recordWhaleIslandClaim(
-      const WhaleIslandClaimResult(
-        serialNo: 42,
-        githubId: 4242,
-        handle: 'flyingfish_dev',
-        dna: _claimedDna,
-        dnaHash: 'claimed_hash_42',
-        claimedAt: '2026-12-01T08:00:00Z',
-        totalClaimed: 99,
-      ),
-    );
+    container
+        .read(easterEggProvider.notifier)
+        .recordWhaleIslandClaim(
+          const WhaleIslandClaimResult(
+            serialNo: 42,
+            githubId: 4242,
+            handle: 'flyingfish_dev',
+            dna: _claimedDna,
+            dnaHash: 'claimed_hash_42',
+            claimedAt: '2026-12-01T08:00:00Z',
+            totalClaimed: 99,
+          ),
+        );
 
     await tester.pumpWidget(
       UncontrolledProviderScope(
@@ -594,6 +625,109 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('whale-island-card-sync-error')), findsOneWidget);
     expect(find.textContaining('鲸屿发号服务暂时未连上'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'unlit stage displays scarcity hint when totalClaimedHint is provided and falls back to theme cover on empty poster capture',
+    (tester) async {
+      final controller = WhaleIslandStageController(captureOverride: (_, _) async => '');
+      final container = ProviderContainer(
+        overrides: [
+          whaleIslandPreviewCacheProvider.overrideWithValue(memoryCache),
+          starLinkOpenerProvider.overrideWithValue((_) async => true),
+          starPromptStoreProvider.overrideWithValue(starStore),
+          starPromptGateProvider.overrideWithValue(false),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: withTestFonts(buildLightTheme()),
+            locale: AppLocale.zhCN,
+            supportedLocales: AppLocale.supported,
+            localizationsDelegates: L10n.localizationsDelegates,
+            home: WhaleIslandStageSheet(
+              controller: controller,
+              totalClaimedHint: 41,
+              stageBuilder: (_, _, events) => _ReadyStage(events: events),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('whale-island-scarcity-hint')), findsOneWidget);
+      expect(find.text('41 位观星者已入驻 · 下一顺号 NO. 00042'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('whale-island-poster-button')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('whale-island-poster-sheet')), findsOneWidget);
+      expect(find.byKey(const ValueKey('whale-island-poster-cover')), findsOneWidget);
+      expect(find.byKey(const ValueKey('whale-island-poster-snapshot')), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('slim 2-row GlassSurface stage fits 360dp at 1.3x scale in en without overflow', (tester) async {
+    AppLocale.use(AppLocale.en);
+    final container = ProviderContainer(
+      overrides: [
+        whaleIslandPreviewCacheProvider.overrideWithValue(memoryCache),
+        starLinkOpenerProvider.overrideWithValue((_) async => true),
+        starPromptStoreProvider.overrideWithValue(starStore),
+        starPromptGateProvider.overrideWithValue(false),
+        easterEggClockProvider.overrideWithValue(() => DateTime.utc(2026, 12, 7, 12)),
+      ],
+    );
+    addTearDown(container.dispose);
+    await container.read(easterEggProvider.notifier).ready;
+    container
+        .read(easterEggProvider.notifier)
+        .recordWhaleIslandClaim(
+          const WhaleIslandClaimResult(
+            serialNo: 42,
+            githubId: 1048576,
+            handle: 'flyingfish_dev',
+            dna: _claimedDna,
+            dnaHash: 'claimed_hash_42',
+            claimedAt: '2026-12-01T08:00:00Z',
+            totalClaimed: 99,
+          ),
+        );
+
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 800);
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: withTestFonts(buildDarkTheme()),
+          locale: AppLocale.en,
+          supportedLocales: AppLocale.supported,
+          localizationsDelegates: L10n.localizationsDelegates,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(1.3)),
+            child: child!,
+          ),
+          home: WhaleIslandStageSheet(stageBuilder: (_, _, events) => _ReadyStage(events: events)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('stargazer-certificate-plate')), findsOneWidget);
+    expect(find.byKey(const ValueKey('whale-island-dna-tags')), findsOneWidget);
+    expect(find.byKey(const ValueKey('whale-island-poster-button')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

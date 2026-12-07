@@ -22,6 +22,7 @@ import '../l10n/l10n.dart';
 import '../state/easter_egg_state.dart';
 import '../state/stargazer_verify_state.dart';
 import '../state/workshop_account_state.dart';
+import '../ui/common/pressable.dart';
 import '../ui/star/star_prompt_dialog.dart' show openStarProject;
 import '../ui/theme/app_icons.dart';
 import '../ui/theme/theme.dart';
@@ -29,6 +30,7 @@ import '../ui/web/web_view_guard.dart';
 import '../ui/workshop/workshop_sign_in.dart' show showGitHubSignInSheet;
 import 'whale_island_client.dart';
 import 'whale_island_dna.dart';
+import 'whale_island_poster.dart';
 import 'whale_island_preview_cache.dart';
 import 'whale_island_server.dart';
 
@@ -72,10 +74,7 @@ enum WhaleIslandCameraPreset {
 
 /// Bridge handle used by [WhaleIslandStageSheet] to drive `window.__WHALE_API__`.
 class WhaleIslandStageController {
-  WhaleIslandStageController({
-    this.onCommand,
-    this.captureOverride,
-  });
+  WhaleIslandStageController({this.onCommand, this.captureOverride});
 
   /// Test observer for outgoing JS commands (`applyConfig`, `setMood`, etc.).
   final void Function(String method, Object? arg)? onCommand;
@@ -166,17 +165,16 @@ class WhaleIslandStageEvents {
   final ValueChanged<String> onFailed;
 }
 
-typedef WhaleIslandStageBuilder =
-    Widget Function(
-      BuildContext context,
-      WhaleIslandStageController controller,
-      WhaleIslandStageEvents events,
-    );
+typedef WhaleIslandStageBuilder = Widget Function(
+  BuildContext context,
+  WhaleIslandStageController controller,
+  WhaleIslandStageEvents events,
+);
 
 /// Test override so widget tests can mount a fake 3D stage without native WebView.
 final whaleIslandStageBuilderProvider = Provider<WhaleIslandStageBuilder?>((_) => null);
 
-/// Collector-grade metallic serial badge shared between the About card and 3D stage.
+/// Collector-grade brushed-metal relief serial plaque shared between the About card and 3D stage.
 class WhaleIslandPlaqueBadge extends StatelessWidget {
   const WhaleIslandPlaqueBadge({
     super.key,
@@ -196,17 +194,17 @@ class WhaleIslandPlaqueBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final metal = Color(theme.metalArgb);
+    final rimHighlight = starLit ? Color.lerp(metal, const Color(0xFFFFF5CC), 0.56)! : const Color(0xFFCBD5E1);
+    final rimShadow = starLit ? Color.lerp(metal, const Color(0xFF5E3F18), 0.52)! : const Color(0xFF334155);
     final borderColors = starLit
-        ? [
-            Color.lerp(metal, const Color(0xFFFFF3C4), 0.45)!,
-            metal,
-            Color.lerp(metal, const Color(0xFF8C6239), 0.35)!,
-          ]
-        : const [Color(0xFF94A3B8), Color(0xFF64748B), Color(0xFF475569)];
+        ? [rimHighlight, metal, Color.lerp(metal, const Color(0xFFFFEAB0), 0.25)!, rimShadow]
+        : const [Color(0xFFCBD5E1), Color(0xFF64748B), Color(0xFF94A3B8), Color(0xFF334155)];
 
-    final bgColor = starLit
-        ? Color.lerp(const Color(0xFF141824), Color(theme.backdropArgb), 0.45)!.withValues(alpha: 0.90)
-        : const Color(0xFF151B27).withValues(alpha: 0.86);
+    final plateTop = starLit
+        ? Color.lerp(const Color(0xFF14110C), Color(theme.backdropArgb), 0.32)!
+        : const Color(0xFF111723);
+    final plateMid = starLit ? Color.lerp(const Color(0xFF231C12), metal, 0.22)! : const Color(0xFF1C2536);
+    final plateBottom = starLit ? Color.lerp(const Color(0xFF16130F), metal, 0.14)! : const Color(0xFF141B29);
 
     final labelText = serialNo != null
         ? formatWhaleIslandSerial(serialNo!)
@@ -214,8 +212,9 @@ class WhaleIslandPlaqueBadge extends StatelessWidget {
         ? '@$handle'
         : 'NO. ?????';
 
-    final textColor = starLit ? const Color(0xFFFFF2CC) : const Color(0xFFCBD5E1);
+    final textColor = starLit ? const Color(0xFFFFF4CF) : const Color(0xFFD5DFEC);
     final starColor = starLit ? const Color(0xFFFACC15) : const Color(0xFF94A3B8);
+    final rivetSize = compact ? 2.8 : 3.4;
 
     return DecoratedBox(
       key: const ValueKey('whale-island-plaque-badge'),
@@ -224,44 +223,64 @@ class WhaleIslandPlaqueBadge extends StatelessWidget {
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: borderColors,
+          stops: const [0.0, 0.36, 0.68, 1.0],
         ),
         borderRadius: BorderRadius.circular(999),
         boxShadow: [
-          BoxShadow(
-            color: (starLit ? metal : Colors.black).withValues(alpha: starLit ? 0.28 : 0.20),
-            blurRadius: 10,
-            offset: const Offset(0, 3),
-          ),
+          BoxShadow(color: Colors.black.withValues(alpha: 0.42), blurRadius: 12, offset: const Offset(0, 4)),
+          if (starLit)
+            BoxShadow(
+              color: metal.withValues(alpha: 0.26),
+              blurRadius: 14,
+              spreadRadius: -2,
+              offset: const Offset(0, 2),
+            ),
         ],
       ),
       child: Padding(
-        padding: const EdgeInsets.all(1.2),
+        padding: const EdgeInsets.all(1.35),
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: bgColor,
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [plateTop, plateMid, plateBottom],
+              stops: const [0.0, 0.48, 1.0],
+            ),
             borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: (starLit ? rimHighlight : Colors.white).withValues(alpha: starLit ? 0.22 : 0.12),
+              width: 0.55,
+            ),
           ),
           child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 12, vertical: compact ? 4.5 : 5.5),
+            padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 10, vertical: compact ? 4 : 5),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
+                _BadgeRivet(size: rivetSize, color: rimHighlight),
+                SizedBox(width: compact ? 5 : 6.5),
                 Icon(
                   starLit ? AppIcons.favoriteActive : AppIcons.favorite,
-                  size: compact ? 12 : 13.5,
+                  size: compact ? 11.5 : 13,
                   color: starColor,
+                  shadows: starLit
+                      ? [Shadow(color: const Color(0xFFFACC15).withValues(alpha: 0.55), blurRadius: 6)]
+                      : null,
                 ),
-                const SizedBox(width: 5),
+                const SizedBox(width: 4.5),
                 Text(
                   labelText,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: AppType.mono(
-                    size: compact ? 11.5 : 12.5,
-                    weight: FontWeight.w700,
-                    color: textColor,
-                  ).copyWith(letterSpacing: 0.7),
+                  style: AppType.mono(size: compact ? 11 : 12, weight: FontWeight.w700, color: textColor, height: 1.2)
+                      .copyWith(
+                        letterSpacing: 0.85,
+                        shadows: const [Shadow(color: Colors.black87, offset: Offset(0, 1), blurRadius: 2)],
+                      ),
                 ),
+                SizedBox(width: compact ? 5 : 6.5),
+                _BadgeRivet(size: rivetSize, color: rimHighlight),
               ],
             ),
           ),
@@ -271,14 +290,34 @@ class WhaleIslandPlaqueBadge extends StatelessWidget {
   }
 }
 
+class _BadgeRivet extends StatelessWidget {
+  const _BadgeRivet({required this.size, required this.color});
+
+  final double size;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: size,
+    height: size,
+    decoration: BoxDecoration(
+      shape: BoxShape.circle,
+      gradient: RadialGradient(center: const Alignment(-0.35, -0.35), colors: [color, color.withValues(alpha: 0.30)]),
+      boxShadow: const [BoxShadow(color: Colors.black87, blurRadius: 1.4, offset: Offset(0, 0.5))],
+    ),
+  );
+}
+
 /// Opens the full-screen 360° Whale Island diorama stage.
 Future<void> showWhaleIslandStageSheet(
   BuildContext context, {
   bool triggerUnlockCeremony = false,
+  int? totalClaimedHint,
 }) => Navigator.of(context, rootNavigator: true).push<void>(
   MaterialPageRoute<void>(
     fullscreenDialog: true,
-    builder: (_) => WhaleIslandStageSheet(triggerUnlockCeremony: triggerUnlockCeremony),
+    builder: (_) =>
+        WhaleIslandStageSheet(triggerUnlockCeremony: triggerUnlockCeremony, totalClaimedHint: totalClaimedHint),
   ),
 );
 
@@ -286,14 +325,21 @@ class WhaleIslandStageSheet extends ConsumerStatefulWidget {
   const WhaleIslandStageSheet({
     super.key,
     this.triggerUnlockCeremony = false,
+    this.totalClaimedHint,
     this.stageBuilder,
     this.controller,
     this.random,
     this.onBridgeEvent,
+    this.posterCaptureOverride,
+    this.onSavePosterPng,
+    this.onSharePosterPng,
   });
 
   /// When true, triggers `playStarUnlockFx()` as soon as the 3D scene reports ready.
   final bool triggerUnlockCeremony;
+
+  /// Optional live count of claimed islands used to display the next sequential scarcity hint.
+  final int? totalClaimedHint;
 
   /// Optional stage builder override (mainly for tests).
   final WhaleIslandStageBuilder? stageBuilder;
@@ -302,6 +348,11 @@ class WhaleIslandStageSheet extends ConsumerStatefulWidget {
 
   /// Optional test observer for normalized bridge events.
   final void Function(String name, int combo)? onBridgeEvent;
+
+  /// Optional test hooks forwarded to [showWhaleIslandPosterSheet].
+  final WhaleIslandPosterCapture? posterCaptureOverride;
+  final WhaleIslandPosterSaver? onSavePosterPng;
+  final WhaleIslandPosterSharer? onSharePosterPng;
 
   @override
   ConsumerState<WhaleIslandStageSheet> createState() => _WhaleIslandStageSheetState();
@@ -328,10 +379,12 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
   bool _pendingUnlockFx = false;
 
   bool _autoVerifyInFlight = false;
+  bool _capturingPoster = false;
   int? _celebrationSerialNo;
   DateTime? _lastUnlockHapticAt;
   Timer? _captureTimer;
   WhaleIslandPreviewKey? _lastCapturedKey;
+  final ScrollController _controlScroll = ScrollController();
 
   @override
   void initState() {
@@ -347,6 +400,7 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _captureTimer?.cancel();
+    _controlScroll.dispose();
     _awaitingGitHubStarReturn = false;
     _pendingUnlockFx = false;
     unawaited(_controller.disposeScene());
@@ -365,10 +419,7 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
     final stargazer = egg.stargazer;
     if (stargazer != null) return stargazer.effectiveDna;
     final signedIn = account.phase == WorkshopAccountPhase.signedIn;
-    return WhaleIslandDna.previewFor(
-      githubId: signedIn ? account.id : null,
-      login: signedIn ? account.login : null,
-    );
+    return WhaleIslandDna.previewFor(githubId: signedIn ? account.id : null, login: signedIn ? account.login : null);
   }
 
   WhaleIslandPreviewKey _previewKeyFor(EasterEggState egg, WorkshopAccountState account) {
@@ -440,7 +491,9 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
       unawaited(_playUnlockHaptics());
     }
     if (_roamingDna == null) {
-      _schedulePreviewCapture(delay: triggerUnlockFx ? const Duration(milliseconds: 1400) : const Duration(milliseconds: 650));
+      _schedulePreviewCapture(
+        delay: triggerUnlockFx ? const Duration(milliseconds: 1400) : const Duration(milliseconds: 650),
+      );
     }
   }
 
@@ -487,6 +540,15 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
         }
       case 'letter_open':
         unawaited(HapticFeedback.selectionClick());
+      case 'vinyl_toggle':
+        unawaited(HapticFeedback.selectionClick());
+        Feel.tick();
+      case 'fireplace_stoke':
+        unawaited(HapticFeedback.lightImpact());
+        Feel.tap();
+      case 'lamp_toggle':
+        unawaited(HapticFeedback.selectionClick());
+        Feel.tick();
       case 'star_unlocked':
         unawaited(_playUnlockHaptics());
       default:
@@ -554,10 +616,7 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
   Future<void> _openGitHubToStar() async {
     Feel.tap();
     setState(() => _awaitingGitHubStarReturn = true);
-    await openStarProject(
-      ProviderScope.containerOf(context, listen: false),
-      ScaffoldMessenger.maybeOf(context),
-    );
+    await openStarProject(ProviderScope.containerOf(context, listen: false), ScaffoldMessenger.maybeOf(context));
   }
 
   Future<void> _handleReturnFromGitHub() async {
@@ -659,6 +718,48 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
     });
   }
 
+  Future<void> _openPosterSheet() async {
+    if (_capturingPoster) return;
+    Feel.tap();
+    setState(() => _capturingPoster = true);
+    Uint8List? snapshotBytes;
+    try {
+      final raw = await _controller.captureWebP(width: 960, height: 960);
+      if (raw != null && raw.isNotEmpty) {
+        snapshotBytes = WhaleIslandPreviewCache.decodeDataUrlOrBase64(raw);
+      }
+    } on Object {
+      snapshotBytes = null;
+    } finally {
+      if (mounted) setState(() => _capturingPoster = false);
+    }
+    if (!mounted) return;
+    final egg = ref.read(easterEggProvider);
+    final stargazer = egg.stargazer;
+    final account = ref.read(workshopAccountProvider);
+    final signedIn = account.phase == WorkshopAccountPhase.signedIn;
+    final roaming = _roamingDna != null;
+    final activeDna = _roamingDna ?? _ownDna(egg, account);
+    final daysTogether = computeWhaleIslandDaysTogether(egg, ref.read(easterEggClockProvider)());
+    final data = WhaleIslandPosterData(
+      dna: activeDna,
+      starLit: stargazer != null && !roaming,
+      serialNo: roaming ? null : stargazer?.serialNo,
+      githubId: roaming ? null : (stargazer?.githubId ?? (signedIn ? account.id : null)),
+      handle: roaming ? null : (stargazer?.login ?? (signedIn ? account.login : null)),
+      daysTogether: daysTogether,
+      starredAtMs: roaming ? null : stargazer?.starredAtMs,
+      snapshotBytes: snapshotBytes,
+    );
+    await showWhaleIslandPosterSheet(
+      context,
+      data: data,
+      capturePng: widget.posterCaptureOverride,
+      onSavePng: widget.onSavePosterPng,
+      onSharePng: widget.onSharePosterPng,
+    );
+  }
+
   Future<void> _closeSheet() async {
     Feel.tap();
     await _controller.disposeScene();
@@ -711,6 +812,9 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
             events: events,
           );
 
+    final chromeStyle = _stageChromeStyle(activeDna.theme);
+    final claimedCount = widget.totalClaimedHint ?? stargazer?.totalClaimed;
+
     return Scaffold(
       key: const ValueKey('whale-island-stage-sheet'),
       backgroundColor: const Color(0xFF0B1020),
@@ -721,134 +825,171 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
           if (!_stageReady && _stageError == null)
             IgnorePointer(
               child: Center(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF0E1528).withValues(alpha: 0.78),
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const SizedBox.square(
-                          dimension: 15,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFFDE68A)),
-                        ),
-                        const SizedBox(width: 10),
-                        Text(
-                          l10n.whaleIslandStageLoading,
-                          style: theme.textTheme.labelMedium?.copyWith(color: const Color(0xFFE2E8F0)),
-                        ),
-                      ],
-                    ),
+                child: GlassSurface(
+                  tier: GlassTier.chrome,
+                  stadium: true,
+                  style: chromeStyle,
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const SizedBox.square(
+                        dimension: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFFDE68A)),
+                      ),
+                      const SizedBox(width: 9),
+                      Text(
+                        l10n.whaleIslandStageLoading,
+                        style: theme.textTheme.labelMedium?.copyWith(color: const Color(0xFFE2E8F0)),
+                      ),
+                    ],
                   ),
                 ),
               ),
             ),
-          // Top floating collector plaque bar + close action.
+          // Top floating collector plaque bar + Poster & Close glass circle buttons.
           Positioned(
             top: 0,
             left: 0,
             right: 0,
             child: SafeArea(
               bottom: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Flexible(
-                                child: WhaleIslandPlaqueBadge(
-                                  starLit: lit && !roaming,
-                                  serialNo: roaming ? null : stargazer?.serialNo,
-                                  handle: roaming ? null : stargazer?.login,
-                                  theme: activeDna.theme,
+              child: BackdropGroup(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 6),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: WhaleIslandPlaqueBadge(
+                                    starLit: lit && !roaming,
+                                    serialNo: roaming ? null : stargazer?.serialNo,
+                                    handle: roaming ? null : stargazer?.login,
+                                    theme: activeDna.theme,
+                                  ),
+                                ),
+                                if (roaming) ...[
+                                  const SizedBox(width: 6),
+                                  _HudTagPill(
+                                    key: const ValueKey('whale-island-roaming-pill'),
+                                    label: l10n.whaleIslandRoam,
+                                    highlighted: true,
+                                  ),
+                                ],
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Padding(
+                              padding: const EdgeInsets.only(left: 4),
+                              child: Text(
+                                roaming
+                                    ? l10n.whaleIslandRoamingBadge
+                                    : (stargazer?.serialNo != null)
+                                    ? '${l10n.whaleIslandNumberedTitle(stargazer!.serialNo!)} · ${l10n.whaleIslandDaysTogether(daysTogether)}'
+                                    : lit
+                                    ? '${l10n.whaleIslandTitle} · @${stargazer.login}'
+                                    : l10n.whaleIslandUnlitPlaqueHint,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: Colors.white.withValues(alpha: 0.86),
+                                  fontWeight: FontWeight.w500,
+                                  shadows: const [Shadow(color: Colors.black87, blurRadius: 8)],
                                 ),
                               ),
-                              if (roaming) ...[
-                                const SizedBox(width: 8),
-                                _HudTagPill(
-                                  key: const ValueKey('whale-island-roaming-pill'),
-                                  label: l10n.whaleIslandRoam,
-                                  highlighted: true,
-                                ),
-                              ],
+                            ),
+                            if (!lit || stargazer.serialNo == null) ...[
+                              const SizedBox(height: 4),
+                              _CompactDnaTagStrip(
+                                key: const ValueKey('whale-island-dna-tags'),
+                                tags: activeDna.summaryTags(english: english),
+                              ),
                             ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Tooltip(
+                            message: l10n.whaleIslandPosterTitle,
+                            child: Semantics(
+                              button: true,
+                              label: l10n.whaleIslandPosterBtn,
+                              child: SizedBox.square(
+                                dimension: 38,
+                                child: GlassSurface(
+                                  key: const ValueKey('whale-island-poster-button'),
+                                  tier: GlassTier.chrome,
+                                  circle: true,
+                                  grouped: true,
+                                  style: chromeStyle,
+                                  onTap: _capturingPoster ? null : () => unawaited(_openPosterSheet()),
+                                  child: Center(
+                                    child: _capturingPoster
+                                        ? const SizedBox.square(
+                                            dimension: 14,
+                                            child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFFDE68A)),
+                                          )
+                                        : const Icon(AppIcons.shareImage, size: 17, color: Color(0xFFFDE68A)),
+                                  ),
+                                ),
+                              ),
+                            ),
                           ),
-                          const SizedBox(height: 6),
-                          Padding(
-                            padding: const EdgeInsets.only(left: 4),
-                            child: Text(
-                              roaming
-                                  ? l10n.whaleIslandRoamingBadge
-                                  : (stargazer?.serialNo != null)
-                                  ? '${l10n.whaleIslandNumberedTitle(stargazer!.serialNo!)} · ${l10n.whaleIslandDaysTogether(daysTogether)}'
-                                  : lit
-                                  ? '${l10n.whaleIslandTitle} · @${stargazer.login}'
-                                  : l10n.whaleIslandUnlitPlaqueHint,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: Colors.white.withValues(alpha: 0.82),
-                                shadows: const [Shadow(color: Colors.black54, blurRadius: 8)],
+                          const SizedBox(width: 8),
+                          Tooltip(
+                            message: l10n.commonClose,
+                            child: Semantics(
+                              button: true,
+                              label: l10n.commonClose,
+                              child: SizedBox.square(
+                                dimension: 38,
+                                child: GlassSurface(
+                                  key: const ValueKey('whale-island-stage-close'),
+                                  tier: GlassTier.chrome,
+                                  circle: true,
+                                  grouped: true,
+                                  style: chromeStyle,
+                                  onTap: () => unawaited(_closeSheet()),
+                                  child: const Center(child: Icon(AppIcons.close, size: 17, color: Color(0xFFF1F5F9))),
+                                ),
                               ),
                             ),
                           ),
                         ],
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Semantics(
-                      button: true,
-                      label: l10n.commonClose,
-                      child: Material(
-                        color: const Color(0xFF141B2D).withValues(alpha: 0.78),
-                        shape: const CircleBorder(),
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          key: const ValueKey('whale-island-stage-close'),
-                          onTap: () => unawaited(_closeSheet()),
-                          child: const SizedBox(
-                            width: 40,
-                            height: 40,
-                            child: Icon(AppIcons.close, size: 18, color: Color(0xFFF1F5F9)),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
-          // Bottom floating dock: trait strip, mood switcher, roaming controls, Star CTA.
+          // Bottom slim 2-row GlassSurface floating island.
           Positioned(
             left: 0,
             right: 0,
             bottom: 0,
             child: SafeArea(
               top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF0E1424).withValues(alpha: 0.86),
-                    borderRadius: BorderRadius.circular(22),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.11)),
-                    boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 20, offset: Offset(0, 6))],
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+              child: BackdropGroup(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+                  child: GlassSurface(
+                    tier: GlassTier.chrome,
+                    grouped: true,
+                    borderRadius: BorderRadius.circular(24),
+                    style: chromeStyle,
+                    padding: const EdgeInsets.fromLTRB(10, 8, 10, 9),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -856,101 +997,84 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
                         if (_celebrationSerialNo != null && !roaming) ...[
                           _DockNotice(
                             key: const ValueKey('whale-island-unlock-banner'),
-                            bg: const Color(0xFF422006).withValues(alpha: 0.85),
+                            bg: const Color(0xFF422006).withValues(alpha: 0.72),
                             fg: const Color(0xFFFDE68A),
                             text: l10n.whaleIslandUnlockCelebration(_celebrationSerialNo!),
                           ),
-                          const SizedBox(height: 10),
+                          const SizedBox(height: 6),
                         ],
-                        // DNA trait tags (Theme / Layout / Whale Palette / Hero Prop).
-                        SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            key: const ValueKey('whale-island-dna-tags'),
-                            children: [
-                              for (final (idx, tag) in activeDna.summaryTags(english: english).indexed) ...[
-                                if (idx > 0) const SizedBox(width: 6),
-                                _HudTagPill(label: tag),
-                              ],
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        // Mood selector + Camera focus + Roaming action row.
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          alignment: WrapAlignment.spaceBetween,
-                          crossAxisAlignment: WrapCrossAlignment.center,
+                        // Row 1: Single-line smooth horizontal scrollable glass control bar.
+                        Row(
                           children: [
-                            _MoodSegmentBar(
-                              selected: activeMood,
-                              onSelected: _selectMood,
-                            ),
-                            _CameraSegmentBar(
-                              selected: _selectedCamera,
-                              onSelected: _selectCamera,
-                            ),
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                _DockChipButton(
-                                  key: const ValueKey('whale-island-roam-button'),
-                                  icon: AppIcons.generating,
-                                  label: roaming ? l10n.whaleIslandRoamNext : l10n.whaleIslandRoam,
-                                  onTap: _roamRandomStyle,
+                            Expanded(
+                              child: SingleChildScrollView(
+                                controller: _controlScroll,
+                                scrollDirection: Axis.horizontal,
+                                physics: const BouncingScrollPhysics(),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    _MoodSegmentBar(selected: activeMood, onSelected: _selectMood),
+                                    const SizedBox(width: 5),
+                                    _CameraSegmentBar(selected: _selectedCamera, onSelected: _selectCamera),
+                                    const SizedBox(width: 5),
+                                    _DockChipButton(
+                                      key: const ValueKey('whale-island-roam-button'),
+                                      icon: AppIcons.generating,
+                                      label: roaming ? l10n.whaleIslandRoamNext : l10n.whaleIslandRoam,
+                                      onTap: _roamRandomStyle,
+                                    ),
+                                    const SizedBox(width: 5),
+                                    _DockChipButton(
+                                      key: const ValueKey('whale-island-dock-poster-button'),
+                                      icon: AppIcons.shareImage,
+                                      label: l10n.whaleIslandPosterBtn,
+                                      onTap: () => unawaited(_openPosterSheet()),
+                                    ),
+                                  ],
                                 ),
-                                if (roaming) ...[
-                                  const SizedBox(width: 6),
-                                  _DockChipButton(
-                                    key: const ValueKey('whale-island-back-mine-button'),
-                                    icon: AppIcons.home,
-                                    label: l10n.whaleIslandBackToMine,
-                                    accent: true,
-                                    onTap: _returnToMyIsland,
-                                  ),
-                                ],
-                              ],
+                              ),
                             ),
+                            if (roaming) ...[
+                              const SizedBox(width: 6),
+                              _DockChipButton(
+                                key: const ValueKey('whale-island-back-mine-button'),
+                                icon: AppIcons.home,
+                                label: l10n.whaleIslandBackToMine,
+                                accent: true,
+                                onTap: _returnToMyIsland,
+                              ),
+                            ],
                           ],
                         ),
-                        // Contextual Star claim / sync section.
+                        // Row 2: Slim contextual Star CTA / sync / engraved metallic certificate strip.
                         if (!lit) ...[
-                          const SizedBox(height: 10),
+                          const SizedBox(height: 7),
                           _UnlitClaimSection(
                             verify: verify,
                             signedInLogin: signedInLogin,
                             awaitingReturn: _awaitingGitHubStarReturn,
+                            claimedCount: claimedCount,
                             onOneTapStar: () => unawaited(_openGitHubToStar()),
                             onVerifyNow: signedInLogin != null
                                 ? () => unawaited(_verifyAndClaim())
                                 : () => unawaited(_connectAndVerify()),
                           ),
                         ] else if (stargazer.serialNo == null) ...[
-                          const SizedBox(height: 10),
-                          _PendingSyncSection(
-                            verify: verify,
-                            onSync: () => unawaited(_syncClaimNumber()),
-                          ),
+                          const SizedBox(height: 7),
+                          _PendingSyncSection(verify: verify, onSync: () => unawaited(_syncClaimNumber())),
                         ] else ...[
-                          const SizedBox(height: 8),
-                          Row(
+                          const SizedBox(height: 7),
+                          _CertificateEngravingStrip(
                             key: const ValueKey('stargazer-certificate-plate'),
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  '@${stargazer.login}  ·  ${_formatStageDate(stargazer.starredAtMs)}  ·  ${formatWhaleIslandSerial(stargazer.serialNo!)}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: AppType.mono(
-                                    size: 11.5,
-                                    weight: FontWeight.w500,
-                                    color: const Color(0xFFCBD5E1),
-                                  ),
-                                ),
-                              ),
-                            ],
+                            theme: activeDna.theme,
+                            text:
+                                '@${stargazer.login} · ${l10n.whaleIslandGithubIdTag(stargazer.githubId)} · ${_formatStageDate(stargazer.starredAtMs)} · ${formatWhaleIslandSerial(stargazer.serialNo!)}',
+                          ),
+                          const SizedBox(height: 5),
+                          _CompactDnaTagStrip(
+                            key: const ValueKey('whale-island-dna-tags'),
+                            tags: activeDna.summaryTags(english: english),
                           ),
                         ],
                       ],
@@ -966,12 +1090,98 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
   }
 }
 
+GlassStyle _stageChromeStyle(WhaleIslandTheme islandTheme) {
+  final tint = Color.lerp(const Color(0xFF0E1528), Color(islandTheme.backdropArgb), 0.34)!;
+  final metal = Color(islandTheme.metalArgb);
+  return GlassStyle(
+    fill: tint.withValues(alpha: 0.56),
+    fallbackFill: tint.withValues(alpha: 0.90),
+    hairline: Color.lerp(Colors.white, metal, 0.22)!.withValues(alpha: 0.16),
+    rim: Color.lerp(Colors.white, metal, 0.32)!.withValues(alpha: 0.30),
+    blurSigma: 20,
+    saturation: 1.28,
+    hairlineWidth: 0.75,
+    shadows: [
+      BoxShadow(color: Colors.black.withValues(alpha: 0.36), blurRadius: 24, offset: const Offset(0, 8)),
+      BoxShadow(color: Colors.black.withValues(alpha: 0.22), blurRadius: 4, offset: const Offset(0, 1)),
+    ],
+  );
+}
+
 String _formatStageDate(int utcMs) {
   final dt = DateTime.fromMillisecondsSinceEpoch(utcMs, isUtc: true).toLocal();
   final y = dt.year.toString().padLeft(4, '0');
   final m = dt.month.toString().padLeft(2, '0');
   final d = dt.day.toString().padLeft(2, '0');
   return '$y.$m.$d';
+}
+
+class _CompactDnaTagStrip extends StatelessWidget {
+  const _CompactDnaTagStrip({super.key, required this.tags});
+
+  final List<String> tags;
+
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+    scrollDirection: Axis.horizontal,
+    physics: const BouncingScrollPhysics(),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final (idx, tag) in tags.indexed) ...[
+          if (idx > 0) const SizedBox(width: 5),
+          _HudTagPill(label: tag, compact: true),
+        ],
+      ],
+    ),
+  );
+}
+
+class _CertificateEngravingStrip extends StatelessWidget {
+  const _CertificateEngravingStrip({super.key, required this.theme, required this.text});
+
+  final WhaleIslandTheme theme;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final metal = Color(theme.metalArgb);
+    final rim = Color.lerp(metal, const Color(0xFFFFF3C4), 0.45)!;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+          colors: [metal.withValues(alpha: 0.08), metal.withValues(alpha: 0.16), metal.withValues(alpha: 0.08)],
+        ),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: rim.withValues(alpha: 0.26), width: 0.7),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3.5),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(AppIcons.favoriteActive, size: 10.5, color: rim.withValues(alpha: 0.90)),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                text,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppType.mono(
+                  size: 10.8,
+                  weight: FontWeight.w600,
+                  color: const Color(0xFFF3E8C8),
+                  height: 1.25,
+                ).copyWith(letterSpacing: 0.35),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _MoodSegmentBar extends StatelessWidget {
@@ -990,11 +1200,12 @@ class _MoodSegmentBar extends StatelessWidget {
     ];
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.08),
+        color: Colors.white.withValues(alpha: 0.07),
         borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.10), width: 0.65),
       ),
       child: Padding(
-        padding: const EdgeInsets.all(2.5),
+        padding: const EdgeInsets.all(2),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -1008,10 +1219,11 @@ class _MoodSegmentBar extends StatelessWidget {
                   onTap: () => onSelected(mood),
                   customBorder: const StadiumBorder(),
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5.5),
+                    padding: const EdgeInsets.symmetric(horizontal: 6.5, vertical: 4.5),
                     child: Text(
                       label,
                       style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        fontSize: 10.8,
                         color: selected == mood ? const Color(0xFFFEF08A) : const Color(0xFFCBD5E1),
                         fontWeight: selected == mood ? FontWeight.w700 : FontWeight.w500,
                       ),
@@ -1044,10 +1256,10 @@ class _CameraSegmentBar extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.white.withValues(alpha: 0.07),
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.09)),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.10), width: 0.65),
       ),
       child: Padding(
-        padding: const EdgeInsets.all(2.5),
+        padding: const EdgeInsets.all(2),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -1061,10 +1273,11 @@ class _CameraSegmentBar extends StatelessWidget {
                   onTap: () => onSelected(preset),
                   customBorder: const StadiumBorder(),
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 9.5, vertical: 5.5),
+                    padding: const EdgeInsets.symmetric(horizontal: 6.5, vertical: 4.5),
                     child: Text(
                       label,
                       style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        fontSize: 10.8,
                         color: selected == preset ? const Color(0xFFBAE6FD) : const Color(0xFFCBD5E1),
                         fontWeight: selected == preset ? FontWeight.w700 : FontWeight.w500,
                       ),
@@ -1080,25 +1293,28 @@ class _CameraSegmentBar extends StatelessWidget {
 }
 
 class _HudTagPill extends StatelessWidget {
-  const _HudTagPill({super.key, required this.label, this.highlighted = false});
+  const _HudTagPill({super.key, required this.label, this.highlighted = false, this.compact = false});
 
   final String label;
   final bool highlighted;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) => DecoratedBox(
     decoration: BoxDecoration(
-      color: highlighted ? const Color(0xFF38BDF8).withValues(alpha: 0.20) : Colors.white.withValues(alpha: 0.08),
+      color: highlighted ? const Color(0xFF38BDF8).withValues(alpha: 0.20) : Colors.white.withValues(alpha: 0.07),
       borderRadius: BorderRadius.circular(999),
       border: Border.all(
         color: highlighted ? const Color(0xFF7DD3FC).withValues(alpha: 0.45) : Colors.white.withValues(alpha: 0.10),
+        width: 0.65,
       ),
     ),
     child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
+      padding: EdgeInsets.symmetric(horizontal: compact ? 7.5 : 9, vertical: compact ? 2 : 3.5),
       child: Text(
         label,
         style: Theme.of(context).textTheme.labelSmall?.copyWith(
+          fontSize: compact ? 10.2 : 11,
           color: highlighted ? const Color(0xFFBAE6FD) : const Color(0xFFE2E8F0),
           fontWeight: FontWeight.w500,
         ),
@@ -1108,13 +1324,7 @@ class _HudTagPill extends StatelessWidget {
 }
 
 class _DockChipButton extends StatelessWidget {
-  const _DockChipButton({
-    super.key,
-    required this.icon,
-    required this.label,
-    required this.onTap,
-    this.accent = false,
-  });
+  const _DockChipButton({super.key, required this.icon, required this.label, required this.onTap, this.accent = false});
 
   final IconData icon;
   final String label;
@@ -1123,27 +1333,35 @@ class _DockChipButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bg = accent ? const Color(0xFFFDE68A).withValues(alpha: 0.20) : Colors.white.withValues(alpha: 0.10);
+    final bg = accent ? const Color(0xFFFDE68A).withValues(alpha: 0.22) : Colors.white.withValues(alpha: 0.09);
+    final borderColor = accent ? const Color(0xFFFDE68A).withValues(alpha: 0.42) : Colors.white.withValues(alpha: 0.12);
     final fg = accent ? const Color(0xFFFEF08A) : const Color(0xFFF1F5F9);
-    return Material(
-      color: bg,
-      shape: const StadiumBorder(),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        customBorder: const StadiumBorder(),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 13.5, color: fg),
-              const SizedBox(width: 5),
-              Text(
-                label,
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(color: fg, fontWeight: FontWeight.w600),
-              ),
-            ],
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: borderColor, width: 0.65),
+      ),
+      child: Material(
+        color: bg,
+        shape: const StadiumBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          customBorder: const StadiumBorder(),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4.5),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 12.5, color: fg),
+                const SizedBox(width: 4),
+                Text(
+                  label,
+                  style: Theme.of(context).textTheme.labelSmall
+                      ?.copyWith(fontSize: 10.8, color: fg, fontWeight: FontWeight.w600),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1156,6 +1374,7 @@ class _UnlitClaimSection extends StatelessWidget {
     required this.verify,
     required this.signedInLogin,
     required this.awaitingReturn,
+    required this.claimedCount,
     required this.onOneTapStar,
     required this.onVerifyNow,
   });
@@ -1163,6 +1382,7 @@ class _UnlitClaimSection extends StatelessWidget {
   final StargazerVerifyState verify;
   final String? signedInLogin;
   final bool awaitingReturn;
+  final int? claimedCount;
   final VoidCallback onOneTapStar;
   final VoidCallback onVerifyNow;
 
@@ -1173,15 +1393,15 @@ class _UnlitClaimSection extends StatelessWidget {
 
     if (verify.phase == StargazerVerifyPhase.checking) {
       return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
+        padding: const EdgeInsets.symmetric(vertical: 6),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             const SizedBox.square(
-              dimension: 15,
+              dimension: 14,
               child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFFDE68A)),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 9),
             Flexible(
               child: Text(
                 l10n.stargazerChecking(verify.checkedLogin ?? signedInLogin ?? 'GitHub'),
@@ -1193,51 +1413,125 @@ class _UnlitClaimSection extends StatelessWidget {
       );
     }
 
+    final shape = Squircle.border(AppShape.md);
+    final scarcityText = (claimedCount != null && claimedCount! > 0)
+        ? l10n.whaleIslandStatsScarcity(claimedCount!, (claimedCount! + 1).toString().padLeft(5, '0'))
+        : null;
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (verify.phase == StargazerVerifyPhase.notStarred && verify.checkedLogin != null) ...[
           _DockNotice(
-            bg: const Color(0xFF451A03).withValues(alpha: 0.85),
+            bg: const Color(0xFF451A03).withValues(alpha: 0.78),
             fg: const Color(0xFFFDE68A),
             text: l10n.stargazerNotYetStarred(verify.checkedLogin!),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
         ] else if (verify.phase == StargazerVerifyPhase.networkError) ...[
           _DockNotice(
-            bg: const Color(0xFF450A0A).withValues(alpha: 0.85),
+            bg: const Color(0xFF450A0A).withValues(alpha: 0.78),
             fg: const Color(0xFFFECACA),
             text: l10n.stargazerNetworkError,
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
         ] else if (verify.phase == StargazerVerifyPhase.unconfigured) ...[
           _DockNotice(
-            bg: const Color(0xFF451A03).withValues(alpha: 0.85),
+            bg: const Color(0xFF451A03).withValues(alpha: 0.78),
             fg: const Color(0xFFFDE68A),
             text: l10n.stargazerUnconfigured,
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
         ] else if (awaitingReturn) ...[
           _DockNotice(
-            bg: const Color(0xFF172554).withValues(alpha: 0.85),
+            bg: const Color(0xFF172554).withValues(alpha: 0.78),
             fg: const Color(0xFFBFDBFE),
             text: signedInLogin != null ? l10n.whaleIslandReturnGuideSignedIn : l10n.whaleIslandReturnGuideSignIn,
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
         ],
-        FilledButton.icon(
-          key: const ValueKey('whale-island-star-cta'),
-          style: FilledButton.styleFrom(
-            backgroundColor: const Color(0xFFF5C869),
-            foregroundColor: const Color(0xFF1C1408),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+        if (scarcityText != null) ...[
+          Padding(
+            padding: const EdgeInsets.only(bottom: 5),
+            child: Row(
+              key: const ValueKey('whale-island-scarcity-hint'),
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(AppIcons.generating, size: 11.5, color: Color(0xFFFDE68A)),
+                const SizedBox(width: 5),
+                Flexible(
+                  child: Text(
+                    scarcityText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      fontSize: 10.6,
+                      color: const Color(0xFFFDE68A),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
-          onPressed: onOneTapStar,
-          icon: const Icon(AppIcons.favoriteActive, size: 17),
-          label: Text(l10n.whaleIslandOneTapStarCta, textAlign: TextAlign.center),
+        ],
+        // Champagne-gold gilded primary Star CTA button.
+        Pressable(
+          behavior: HitTestBehavior.translucent,
+          child: DecoratedBox(
+            decoration: ShapeDecoration(
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFFFDE68A), Color(0xFFF3C35F), Color(0xFFD89A36)],
+              ),
+              shape: shape,
+              shadows: [
+                BoxShadow(
+                  color: const Color(0xFFF5C869).withValues(alpha: 0.28),
+                  blurRadius: 14,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            child: Material(
+              type: MaterialType.transparency,
+              shape: shape,
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                key: const ValueKey('whale-island-star-cta'),
+                customBorder: shape,
+                onTap: onOneTapStar,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(AppIcons.favoriteActive, size: 16, color: Color(0xFF1C1408)),
+                      const SizedBox(width: 7),
+                      Flexible(
+                        child: Text(
+                          l10n.whaleIslandOneTapStarCta,
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            color: const Color(0xFF1C1408),
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13.5,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 4),
+        // Compact single-line sub-action row: Verify link + zero-scope note.
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
@@ -1246,8 +1540,8 @@ class _UnlitClaimSection extends StatelessWidget {
                 key: const ValueKey('stargazer-verify-primary'),
                 style: TextButton.styleFrom(
                   foregroundColor: const Color(0xFFE2E8F0),
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  minimumSize: const Size(0, 32),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  minimumSize: const Size(0, 26),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
                 onPressed: onVerifyNow,
@@ -1257,7 +1551,14 @@ class _UnlitClaimSection extends StatelessWidget {
                       : signedInLogin != null
                       ? l10n.whaleIslandVerifyNowSignedIn(signedInLogin!)
                       : l10n.whaleIslandVerifyNowConnect,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.center,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: const Color(0xFFE2E8F0),
+                    fontWeight: FontWeight.w600,
+                    fontSize: 11.5,
+                  ),
                 ),
               ),
             ),
@@ -1266,7 +1567,9 @@ class _UnlitClaimSection extends StatelessWidget {
         Text(
           l10n.whaleIslandZeroScopeNote,
           textAlign: TextAlign.center,
-          style: theme.textTheme.labelSmall?.copyWith(color: const Color(0xFF94A3B8), fontSize: 10.5),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.labelSmall?.copyWith(color: const Color(0xFF94A3B8), fontSize: 10),
         ),
       ],
     );
@@ -1293,19 +1596,17 @@ class _PendingSyncSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (notice != null) ...[
-          _DockNotice(
-            bg: const Color(0xFF451A03).withValues(alpha: 0.85),
-            fg: const Color(0xFFFDE68A),
-            text: notice,
-          ),
-          const SizedBox(height: 8),
+          _DockNotice(bg: const Color(0xFF451A03).withValues(alpha: 0.78), fg: const Color(0xFFFDE68A), text: notice),
+          const SizedBox(height: 6),
         ],
         OutlinedButton.icon(
           key: const ValueKey('whale-island-sync-claim'),
           style: OutlinedButton.styleFrom(
             foregroundColor: const Color(0xFFFEF08A),
             side: BorderSide(color: const Color(0xFFFDE68A).withValues(alpha: 0.45)),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            minimumSize: const Size(0, 38),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
           onPressed: verify.syncingClaim ? null : onSync,
           icon: verify.syncingClaim
@@ -1313,7 +1614,7 @@ class _PendingSyncSection extends StatelessWidget {
                   dimension: 14,
                   child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFFDE68A)),
                 )
-              : const Icon(AppIcons.refresh, size: 16),
+              : const Icon(AppIcons.refresh, size: 15),
           label: Text(verify.syncingClaim ? l10n.whaleIslandSyncingNumber : l10n.whaleIslandSyncNumber),
         ),
       ],
@@ -1385,11 +1686,7 @@ class _StageFallbackView extends StatelessWidget {
 /// Uses `webview_flutter` + shared [WebViewGuard] so Android, HarmonyOS, and iOS
 /// run the exact same scene and JS protocol without platform-specific hacks.
 class _WhaleIslandWebViewStage extends StatefulWidget {
-  const _WhaleIslandWebViewStage({
-    super.key,
-    required this.controller,
-    required this.events,
-  });
+  const _WhaleIslandWebViewStage({super.key, required this.controller, required this.events});
 
   final WhaleIslandStageController controller;
   final WhaleIslandStageEvents events;
@@ -1431,7 +1728,8 @@ class _WhaleIslandWebViewStageState extends State<_WhaleIslandWebViewStage> {
       await web.setBackgroundColor(const Color(0xFF0B1020));
       await web.setNavigationDelegate(
         NavigationDelegate(
-          onNavigationRequest: (req) => server.ownsUrl(req.url) ? NavigationDecision.navigate : NavigationDecision.prevent,
+          onNavigationRequest: (req) =>
+              server.ownsUrl(req.url) ? NavigationDecision.navigate : NavigationDecision.prevent,
           onWebResourceError: (error) {
             if (!stale() && (error.isForMainFrame ?? false)) _fail('load_${error.errorCode}');
           },
