@@ -41,6 +41,7 @@ class TavernRegexPage extends ConsumerWidget {
   Future<void> _import(BuildContext context, WidgetRef ref) async {
     final l10n = context.l10n;
     final messenger = ScaffoldMessenger.maybeOf(context);
+    final container = ProviderScope.containerOf(context, listen: false);
     final tavern = ref.read(tavernProvider);
     final picked = await pickTavernFiles(context, ref);
     var changed = false;
@@ -55,7 +56,7 @@ class TavernRegexPage extends ConsumerWidget {
         );
       }
     }
-    if (changed && context.mounted) ref.invalidate(tavernDisplayRulesProvider);
+    if (changed) container.invalidate(tavernDisplayRulesProvider);
   }
 
   Future<void> _export(WidgetRef ref, TavernRegexScript script, String name) async {
@@ -66,6 +67,8 @@ class TavernRegexPage extends ConsumerWidget {
 
   Future<void> _delete(BuildContext context, WidgetRef ref, TavernRegexScript script, String name) async {
     final l10n = context.l10n;
+    final container = ProviderScope.containerOf(context, listen: false);
+    final tavern = ref.read(tavernProvider);
     final ok = await confirmTavernDelete(
       context,
       title: l10n.tavernRegexDeleteTitle(name),
@@ -73,13 +76,14 @@ class TavernRegexPage extends ConsumerWidget {
     );
     if (!ok) return;
     Feel.thud();
-    await ref.read(tavernProvider).deleteRegex(script.id);
-    ref.invalidate(tavernDisplayRulesProvider);
+    await tavern.deleteRegex(script.id);
+    container.invalidate(tavernDisplayRulesProvider);
   }
 
   Future<void> _toggle(WidgetRef ref, TavernRegexScript script) async {
+    final container = ProviderScope.containerOf(ref.context, listen: false);
     await ref.read(tavernProvider).setRegexEnabled(script.id, !script.enabled);
-    ref.invalidate(tavernDisplayRulesProvider);
+    container.invalidate(tavernDisplayRulesProvider);
   }
 
   @override
