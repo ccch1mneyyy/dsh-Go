@@ -249,13 +249,13 @@ class CompanionSpeaker {
       final ohosCall = _ohosCall?.call() ?? false;
       final ohosOutput = _ohosOutput?.call();
       _phoneLines = _phoneLines.then((_) async {
+        if (generation != _generation) return;
         if (!_phoneReady) await warmPhone();
-        if (generation != _generation ||
-            (_ohosOutput != null && !identical(ohosOutput, _ohosOutput())) ||
-            await _voice.speak(id, text, flush: flush, ohosCall: ohosCall)) {
-          return;
+        if (generation != _generation || (_ohosOutput != null && !identical(ohosOutput, _ohosOutput()))) return;
+        final accepted = await _voice.speak(id, text, flush: flush, ohosCall: ohosCall);
+        if (!accepted && generation == _generation && !_events.isClosed) {
+          _events.add(CompanionVoiceEvent(CompanionVoiceEventType.error, id));
         }
-        if (!_events.isClosed) _events.add(CompanionVoiceEvent(CompanionVoiceEventType.error, id));
       });
       return;
     }
@@ -266,6 +266,8 @@ class CompanionSpeaker {
   /// Silence now: nothing queued plays, nothing on its way is waited for.
   void stop() {
     _generation++;
+    // A retired native admission can answer after the next generation has started.
+    _phoneLines = Future.value();
     _queue.clear();
     for (final end in _ends.values) {
       if (!end.isCompleted) end.complete();
@@ -384,7 +386,8 @@ class CompanionSpeaker {
               await _speakLongFallback(line);
               continue;
             }
-            started = await _voice.speak(line.id, line.text);
+            started = await Future.any([_voice.speak(line.id, line.text), cut.then((_) => false)]);
+            if (line.generation != _generation) continue;
           }
           if (!started) {
             _events.add(CompanionVoiceEvent(CompanionVoiceEventType.error, line.id));

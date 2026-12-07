@@ -477,6 +477,62 @@ void main() {
       await until(() => folder.listSync().isEmpty);
     });
 
+    for (final external in [false, true]) {
+      test('a flushed sentence can start before the retired admission answers (external: $external)', () async {
+        final first = Completer<void>(), rejected = Completer<bool>();
+        final events = <CompanionVoiceEvent>[];
+        final speaker = CompanionSpeaker(
+          CompanionVoice(), () => MockClient((_) async => http.Response('unavailable', 503)), () async => folder,
+        );
+        addTearDown(() {
+          if (!rejected.isCompleted) rejected.complete(false);
+          speaker.dispose();
+        });
+        speaker.events.listen(events.add);
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+          calls.add(call);
+          if (call.method == 'speak' && (call.arguments as Map)['id'] == 'old') {
+            first.complete();
+            return rejected.future;
+          }
+          return call.method == 'ready' || call.method == 'speak';
+        });
+        await speaker.ready(CompanionVoiceSettings(
+          on: true, source: external ? CompanionVoiceSource.openai : CompanionVoiceSource.system,
+        ));
+        speaker.speak('old', '旧句。');
+        await first.future.timeout(const Duration(seconds: 2));
+        speaker.speak('new', '新句。', flush: true);
+        await until(() => calls.any((c) => c.method == 'speak' && (c.arguments as Map)['id'] == 'new'));
+        rejected.complete(false);
+        await native('done', 'new');
+        await until(() => events.any((e) => e.id == 'new' && e.type == CompanionVoiceEventType.done));
+        expect(events.where((e) => e.id == 'old' && e.type == CompanionVoiceEventType.error), isEmpty);
+      });
+    }
+
+    test('disposing a short phone fallback while its admission is pending retires its refusal', () async {
+      final first = Completer<void>(), rejected = Completer<bool>();
+      final speaker = CompanionSpeaker(
+        CompanionVoice(), () => MockClient((_) async => http.Response('unavailable', 503)), () async => folder,
+      );
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'speak') {
+          first.complete();
+          return rejected.future;
+        }
+        return call.method == 'ready';
+      });
+      await speaker.ready(const CompanionVoiceSettings(on: true, source: CompanionVoiceSource.openai));
+      speaker.speak('retired', '这句很短。');
+      await first.future.timeout(const Duration(seconds: 2));
+      final closed = speaker.events.drain<void>();
+      speaker.dispose();
+      await closed;
+      rejected.complete(false);
+      await Future<void>.delayed(Duration.zero);
+    });
+
     test('a cold phone fallback waits for startup without holding a stopped queue', () async {
       final phoneReady = Completer<bool>();
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
