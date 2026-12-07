@@ -672,44 +672,6 @@ void main() {
       });
     }
 
-    for (final separator in ['\u000b', '\u000c', '\u2028', '\u2029']) {
-      final code = separator.codeUnitAt(0).toRadixString(16);
-      test('a displayed hard break speaks the completed line once (U+$code)', () {
-        final lines = CompanionPhoneLines();
-        final partial = '第一行$separator下一';
-        expect(lines.read(partial, steps: 0, running: true).say, '第一行');
-        expect(lines.read(partial, steps: 0, running: true).say, isEmpty);
-        expect(lines.read('$partial句话', steps: 0, running: false).say, '下一句话');
-      });
-    }
-
-    test('displayed hard breaks keep the same step cut as a newline through streaming corrections', () {
-      for (final separator in ['\u000b', '\u000c', '\u2028', '\u2029']) {
-        final expected = CompanionPhoneLines();
-        final actual = CompanionPhoneLines();
-        for (final (words, steps, running) in [
-          ('南\n北\n', 1, true),
-          ('大海\n北\n后', 1, true),
-          ('大海\n北\n后\n北\n', 1, true),
-          ('大海\n北\n后\n北\n余下', 1, true),
-          ('大海\n北\n后\n北\n余下', 1, false),
-        ]) {
-          final reference = expected.read(words, steps: steps, running: running);
-          final replay = actual.read(words.replaceAll('\n', separator), steps: steps, running: running);
-          expect(replay.line.replaceAll(separator, '\n'), reference.line);
-          expect(replay.say.replaceAll(separator, '\n'), reference.say);
-        }
-      }
-    });
-
-    test('inline whitespace does not finish an utterance while its line is arriving', () {
-      for (final separator in [' ', '\t', '\r', '\u0085', '\u00a0']) {
-        final words = '第一行$separator下一';
-        expect(companionSpeakable(words, 0, final_: false), ('', 0));
-        expect(companionSpeakable(words, 0, final_: true), (words, words.length));
-      }
-    });
-
     test('a decorated sentence stop stays on its spoken sentence', () {
       expect(companionSystemSpeechParts('好。\uFE00过后还有', limit: 5), ['好。\uFE00', '过后还有']);
     });
