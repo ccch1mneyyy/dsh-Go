@@ -4393,6 +4393,36 @@ void main() {
     });
   }
 
+  for (final route in ['quip', 'aside']) {
+    for (final permission in ['kept', 'enabled while showing', 'disabled and enabled while showing']) {
+      test('screen $route keeps its memory permission through acknowledgement: $permission', () async {
+        const words = '船尾亮起一盏蓝灯。';
+        final visit = await _Visit.open([if (route == 'aside') _message(words: words)]);
+        final ambient = _AmbientUi()..entered = Completer<void>()..acknowledgement = Completer<bool>();
+        await _screenStoryResident(visit, ambient).openMemory();
+        final store = visit.memory.store;
+        store.setScreenMemoryEnabled(permission != 'enabled while showing');
+        final showing = route == 'quip'
+            ? visit.agent.presentScreenQuip(text: words, emotion: 'calm', observedAtMs: _now,
+                source: const ModelSelection(provider: 'deepseek', model: 'deepseek-chat'))
+            : visit.agent.observeScreen(
+                context: {'type': 'screen_observation', 'observed_at_ms': _now,
+                  'package_name': 'test.reader', 'capture_method': 'tree', 'text': '船头出现了影子。'},
+                isCurrentObservation: () async => true,
+              );
+        await Future.any<void>([ambient.entered!.future, showing.then((_) {})]);
+        expect(ambient.presented.single.text, words);
+        if (permission == 'disabled and enabled while showing') store.setScreenMemoryEnabled(false);
+        store.setScreenMemoryEnabled(true);
+        ambient.acknowledgement!.complete(true);
+        expect(await showing, isTrue);
+        final original = store.messages().single;
+        expect(original['text'], words);
+        expect(original['extraction_reason'], permission == 'kept' ? isNot('screen_memory_disabled') : 'screen_memory_disabled');
+      });
+    }
+  }
+
   for (final (full, lateAck) in [(false, false), (true, false), (false, true), (true, true)]) {
     test('a queued screen line stays with the character who spoke it (full: $full, late ack: $lateAck)', () async {
       const line = '北面的山顶亮起了第三盏灯。';

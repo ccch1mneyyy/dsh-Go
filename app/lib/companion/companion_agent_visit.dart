@@ -793,7 +793,7 @@ class _CompanionAgentVisit {
       retryTools = null;
     }
     final sessionSelected = !light && noticeReply == null;
-    final sourceHostSession = screenLinePlace.host;
+    final sourceHostSession = screenHostSession;
     final sourceHostKey = sourceHostSession == null ? null : companionHostKey(boundHost);
     stop(cancelSession: !sessionSelected);
     run = null;
@@ -1250,21 +1250,18 @@ class _CompanionAgentVisit {
     return (wallMs: now.millisecondsSinceEpoch, offsetMinutes: now.timeZoneOffset.inMinutes);
   }
 
-  /// Where a screen line of hers goes: the conversation kept on this phone
-  /// and, in full mode, the host one. Read before she says it, as starting
-  /// over may move either meanwhile.
-  CompanionScreenLinePlace get screenLinePlace => screenLineOrigin.place;
+  String? get screenHostSession => light
+      ? null
+      : ref.read(companionSessionsProvider.notifier)
+          .ofCharacter(ref.read(activeHostProvider), characterSourceKey)?.sessionId;
 
+  // Capture her conversations and permission before the presentation starts.
   _ShownScreenOrigin get screenLineOrigin {
     final archive = memory?.store.archive;
-    final host = light
-        ? null
-        : ref
-              .read(companionSessionsProvider.notifier)
-              .ofCharacter(ref.read(activeHostProvider), characterSourceKey)
-              ?.sessionId;
+    final host = screenHostSession;
     return (
       owner: memory,
+      displayGrant: memory?.store.shownScreenMemoryGrant ?? -1,
       role: characterId,
       place: (phone: archive?['light_session_id'] as String?, host: host),
       history: archive == null ? null : (id: archive['id']! as String, cutoff: archive['history_after_seq']! as int),
@@ -1330,7 +1327,6 @@ class _CompanionAgentVisit {
       keepEvent();
       return;
     }
-    final displayGrant = owner.store.shownScreenMemoryGrant;
     final CompanionShownScreenLine original = (
       history: history, id: id, sessionId: phoneSession, characterId: role, hostKey: host == null ? null : companionHostKey(host),
       words: said, saidAtUtc: now.wallMs, offsetMinutes: now.offsetMinutes, saw: detail.isEmpty ? null : detail,
@@ -1339,7 +1335,7 @@ class _CompanionAgentVisit {
     await owner.saveShownScreenLine(() {
       late final MemoryRow saved;
       try {
-        saved = owner.store.saveShownScreenOriginal(original, displayGrant: displayGrant);
+        saved = owner.store.saveShownScreenOriginal(original, displayGrant: origin.displayGrant);
       } on DshRemoteException {
         final archive = owner.store.archive;
         if (archive['id'] != history.id || archive['history_after_seq'] != history.cutoff) return;
@@ -1351,7 +1347,7 @@ class _CompanionAgentVisit {
       if (active && host != null && client != null && hostSession != null) {
         final current = captureCurrent();
         bool bound() => current() && !light && characterId == role && identical(memory, owner) &&
-            boundHost == host && identical(boundClient, client) && screenLinePlace.host == hostSession;
+            boundHost == host && identical(boundClient, client) && screenHostSession == hostSession;
         if (bound()) {
           final scope = (epoch: epoch, host: host, client: client, session: hostSession);
           if (screenLineScope != scope) {
@@ -1375,7 +1371,7 @@ class _CompanionAgentVisit {
       keepEvent();
       owner.changed();
       queueExtraction();
-    }, phoneId: hostSession == null ? id : null, original: original, displayGrant: displayGrant);
+    }, phoneId: hostSession == null ? id : null, original: original, displayGrant: origin.displayGrant);
   }
 
   Future<CompanionSnapshot?> refreshKeeper({bool Function()? isCurrent}) async {

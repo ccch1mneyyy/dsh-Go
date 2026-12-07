@@ -3,7 +3,7 @@ part of 'companion_agent.dart';
 /// The id prefix of her screen lines, shared by the phone and host copies.
 const companionScreenLinePrefix = 'screen:';
 
-/// The conversations a screen line of hers belongs to (see `screenLinePlace`).
+/// The conversations a screen line of hers belongs to.
 typedef CompanionScreenLinePlace = ({String? phone, String? host});
 
 typedef CompanionScreenHistoryScope = ({
@@ -26,6 +26,7 @@ bool companionScreenHistoryMatches(CompanionScreenHistoryScope? before, Companio
 
 typedef _ShownScreenOrigin = ({
   CompanionScreenLinePlace place,
+  int displayGrant,
   CompanionMemoryOwner? owner,
   String? role,
   bool light,
