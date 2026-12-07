@@ -263,7 +263,7 @@ void main() {
       SettingsPageId.performance,
       () => _app(tester, const PerformancePage(), _running()),
       // Only with animations on, which tests run without.
-      absent: {'fluid-motion'},
+      absent: {'fluid-motion', 'progressive-blur', 'text-shimmer', 'text-scramble', 'dynamic-toolbar'},
     );
   });
 
