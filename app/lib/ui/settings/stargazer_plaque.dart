@@ -27,7 +27,8 @@ import '../star/star_prompt_dialog.dart' show openStarProject;
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import '../workshop/workshop_sign_in.dart' show showGitHubSignInSheet;
-import 'settings_widgets.dart' show SettingsSection, SettingsTile;
+import '../common/app_sheet.dart' show SheetGroup;
+import 'settings_widgets.dart' show SettingsTile;
 import 'voxel_badge.dart';
 
 /// Identity hue for the Whale Island row. 2 (藕荷) is the one tint no group on
@@ -206,7 +207,7 @@ class WhaleIslandSettingsBanner extends StatelessWidget {
   const WhaleIslandSettingsBanner({super.key});
 
   @override
-  Widget build(BuildContext context) => const SettingsSection(
+  Widget build(BuildContext context) => const SheetGroup(
     margin: EdgeInsets.fromLTRB(16, 0, 16, 24),
     children: [_WhaleIslandEntryTile(tileKey: ValueKey('settings-whale-island-banner'))],
   );
@@ -342,7 +343,7 @@ class _StargazerPlaqueCardState extends ConsumerState<StargazerPlaqueCard> with 
     final totalClaimed = lit ? null : ref.watch(whaleIslandTotalClaimedProvider).value;
     final hasAction = !lit || stargazer.serialNo == null;
 
-    return SettingsSection(
+    return SheetGroup(
       margin: const EdgeInsets.fromLTRB(16, 4, 16, 20),
       children: [
         const _WhaleIslandEntryTile(tileKey: ValueKey('stargazer-plaque-card')),
