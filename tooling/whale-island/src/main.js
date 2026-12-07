@@ -418,6 +418,7 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
 
   const w0 = container.clientWidth || window.innerWidth || 800;
   const h0 = container.clientHeight || window.innerHeight || 600;
+  let lastAppliedAspect = w0 / Math.max(1, h0);
 
   const renderer = new THREE.WebGLRenderer({
     antialias: true,
@@ -613,7 +614,7 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
       const tr = deriveRoomTraits(currentConfig.dna, currentConfig.traitOverrides || null);
       const zoneLbl = (ZONE_LABELS[tr.zoneStyle] || ZONE_LABELS.geek_desk).zh;
       const bedLbl = (BED_LABELS[tr.bedStyle] || BED_LABELS.knit_nest).zh;
-      subEl.textContent = `${theme.labelZh} · ${zoneLbl} · ${bedLbl} · ${whalePal.labelZh} · 拖拽 360° / 点鲸鱼撸一撸`;
+      subEl.textContent = `${theme.labelZh} · ${zoneLbl} · ${bedLbl} · ${whalePal.labelZh} · 拖拽 360° / 点鲸鱼或家具互动`;
     }
 
     // Update personalized red-wax welcome letter modal copy
@@ -689,9 +690,10 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
     keyLight.intensity = rig.keyInt + darkLift * 0.30;
     fillLight.color.set(rig.fillColor);
     fillLight.intensity = rig.fillInt + darkLift * 0.18;
+    const lampFactor = props?.getFloorLampFactor ? props.getFloorLampFactor() : 1.0;
     moonLight.intensity = rig.moonLampInt;
     deskLight.intensity = rig.deskLampInt;
-    floorLight.intensity = rig.floorLampInt;
+    floorLight.intensity = rig.floorLampInt * lampFactor;
     starSpotLight.intensity = currentConfig.starLit ? rig.starSpotInt : 0.12;
     fairyLight.intensity = rig.fairyAmbientInt;
     monGlowLight.intensity = rig.monGlowInt;
@@ -726,7 +728,7 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
         ? (currentMood === 'morning' ? 0.45 : 1.75)
         : rig.monGlowInt;
       props.moonGlowMat.emissiveIntensity = rig.moonEmissive;
-      props.floorLampBulbMat.emissiveIntensity = rig.bulbEmissive;
+      props.floorLampBulbMat.emissiveIntensity = rig.bulbEmissive * lampFactor;
       props.deskBulbMat.emissiveIntensity = rig.bulbEmissive;
       props.applyAtmosphereMood?.(currentMood, currentConfig.starLit);
     }
@@ -738,30 +740,87 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
     updateHudDom();
   }
 
+  function adaptCameraForViewport(preset, baseCam) {
+    const aspect = camera.aspect || ((container.clientWidth || window.innerWidth || 800) / Math.max(1, container.clientHeight || window.innerHeight || 600));
+    if (aspect >= 0.85) {
+      return {
+        pos: [...baseCam.pos],
+        target: [...baseCam.target],
+        fov: baseCam.fov,
+        maxDistance: 17.5,
+      };
+    }
+
+    // Portrait narrow viewport (e.g. mobile 390x844, aspect ~0.46):
+    // Pull back gently along target -> pos and shift target.y downward so the full diorama sits
+    // centered & unclipped inside the vertical safe zone above the 2-row frosted bottom dock.
+    const clampedAspect = Math.max(0.42, aspect);
+    let refAspect = 1.18;
+    let maxScale = 2.55;
+    let yShift = -0.22;
+    if (preset === 'overview') {
+      refAspect = 1.44;
+      maxScale = 3.15;
+      yShift = -0.58;
+    } else if (preset === 'rear360') {
+      refAspect = 1.40;
+      maxScale = 3.05;
+      yShift = -0.42;
+    } else if (preset === 'plaque') {
+      refAspect = 1.82;
+      maxScale = 4.05;
+      yShift = -0.22;
+    }
+    const scale = THREE.MathUtils.clamp(refAspect / clampedAspect, 1.0, maxScale);
+    const tgt = [baseCam.target[0], baseCam.target[1] + yShift, baseCam.target[2]];
+    const dx = baseCam.pos[0] - baseCam.target[0];
+    const dy = baseCam.pos[1] - baseCam.target[1];
+    const dz = baseCam.pos[2] - baseCam.target[2];
+    const pos = [
+      tgt[0] + dx * scale,
+      tgt[1] + dy * scale,
+      tgt[2] + dz * scale,
+    ];
+    const dist = Math.hypot(dx * scale, dy * scale, dz * scale);
+    return {
+      pos,
+      target: tgt,
+      fov: baseCam.fov,
+      maxDistance: Math.max(17.5, dist * 1.45),
+    };
+  }
+
   function applyCamera(preset, instant = false) {
     const cams = props?.layout?.cameras || {
       overview: { pos: [8.3, 6.08, 8.3], target: [-0.04, 1.32, 0.04], fov: 31 },
     };
     const c = cams[preset] || cams.overview;
     currentCam = cams[preset] ? preset : 'overview';
+    const adapted = adaptCameraForViewport(currentCam, c);
+    controls.maxDistance = adapted.maxDistance;
+    lastAppliedAspect = camera.aspect;
     lastInteractionMs = performance.now();
     if (instant) {
       camTween = null;
-      camera.fov = c.fov;
-      camera.updateProjectionMatrix();
-      camera.position.set(...c.pos);
-      controls.target.set(...c.target);
+      // Flush any residual OrbitControls damping inertia before snapping to preset
+      controls.enableDamping = false;
       controls.update();
+      camera.fov = adapted.fov;
+      camera.updateProjectionMatrix();
+      camera.position.set(...adapted.pos);
+      controls.target.set(...adapted.target);
+      controls.update();
+      controls.enableDamping = true;
     } else {
       camTween = {
         t: 0,
         dur: 0.72,
         fromPos: camera.position.clone(),
-        toPos: new THREE.Vector3(...c.pos),
+        toPos: new THREE.Vector3(...adapted.pos),
         fromTgt: controls.target.clone(),
-        toTgt: new THREE.Vector3(...c.target),
+        toTgt: new THREE.Vector3(...adapted.target),
         fromFov: camera.fov,
-        toFov: c.fov,
+        toFov: adapted.fov,
       };
     }
     updateHudDom();
@@ -872,6 +931,19 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
     fairyLight.intensity = rigNow.fairyAmbientInt * (1.0 + Math.sin(simTime * 1.3 + 0.8) * 0.04);
     arch?.animate(simTime, dt, currentMood, dragging);
     props?.animate(simTime, dt, dragging);
+    // Modulate existing practical lights (floor lamp toggle & fireplace stoke surge — zero extra PointLights!)
+    const lampFactor = props?.getFloorLampFactor ? props.getFloorLampFactor() : 1.0;
+    floorLight.intensity = rigNow.floorLampInt * lampFactor;
+    if (props?.floorLampBulbMat) {
+      props.floorLampBulbMat.emissiveIntensity = rigNow.bulbEmissive * lampFactor;
+    }
+    if (props?.traits?.zoneStyle === 'hearth_library') {
+      const surge = props.getFireplaceSurge ? props.getFireplaceSurge() : 0;
+      const baseHearthInt = currentMood === 'morning' ? 0.45 : 1.75;
+      const flicker = 1.0 + Math.sin(simTime * 10.2) * 0.05 + Math.cos(simTime * 16.4) * 0.03;
+      monGlowLight.intensity = baseHearthInt * flicker * (1.0 + surge * 1.25);
+      deskLight.intensity = rigNow.deskLampInt * (1.0 + surge * 0.65);
+    }
     composer.render();
   }
 
@@ -902,7 +974,35 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
     postBridgeMessage({ type: 'event', name: 'letter_open' });
   }
 
-  // Raycast click interactions (whale pet / wax welcome letter / Star shadowbox)
+  function handleVinylToggle() {
+    if (!props) return;
+    lastInteractionMs = performance.now();
+    const playing = props.toggleVinyl();
+    showToast(playing
+      ? '🎵 黑胶唱机继续旋转，温暖旋律重新流淌'
+      : '⏸️ 黑胶唱机已轻停，小屋安静下来了');
+    postBridgeMessage({ type: 'event', name: 'vinyl_toggle', playing });
+  }
+
+  function handleFireplaceStoke() {
+    if (!props) return;
+    lastInteractionMs = performance.now();
+    if (!props.stokeFireplace()) return;
+    showToast('🔥 添了一块松木柴，壁炉火苗噼啪旺起来了');
+    postBridgeMessage({ type: 'event', name: 'fireplace_stoke' });
+  }
+
+  function handleFloorLampToggle() {
+    if (!props) return;
+    lastInteractionMs = performance.now();
+    const on = props.toggleFloorLamp();
+    showToast(on
+      ? '💡 落地灯已点亮，暖橘光晕重新洒满角落'
+      : '🌙 落地灯已轻熄，房间进入静谧柔光模式');
+    postBridgeMessage({ type: 'event', name: 'lamp_toggle', on });
+  }
+
+  // Raycast click interactions (whale / welcome letter / vinyl / fireplace / floor lamp / Star shadowbox)
   const raycaster = new THREE.Raycaster();
   const pointerNdc = new THREE.Vector2();
   let downPos = null;
@@ -932,6 +1032,7 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
     raycaster.setFromCamera(pointerNdc, camera);
     const hits = raycaster.intersectObjects([props.root, arch.root], true);
     for (const hit of hits) {
+      if (hit.object?.isSprite || hit.object?.userData?.nonInteractive) continue;
       let cur = hit.object;
       while (cur) {
         if (cur.name === 'deepy_whale_plush') {
@@ -940,6 +1041,18 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
         }
         if (cur.name === 'wax_welcome_letter') {
           openWelcomeLetter();
+          return;
+        }
+        if (cur.name === 'vinyl_turntable' || cur.name === 'hero_vinyl_turntable') {
+          handleVinylToggle();
+          return;
+        }
+        if (cur.name === 'hearth_fireplace') {
+          handleFireplaceStoke();
+          return;
+        }
+        if (cur.name === 'floor_lamp_interactive') {
+          handleFloorLampToggle();
           return;
         }
         if (cur.name === 'star_shadowbox' || cur.name === 'collector_plaque') {
@@ -970,7 +1083,8 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
     if (disposed) return;
     const w = container.clientWidth || window.innerWidth || 800;
     const h = container.clientHeight || window.innerHeight || 600;
-    camera.aspect = w / h;
+    const nextAspect = w / Math.max(1, h);
+    camera.aspect = nextAspect;
     camera.updateProjectionMatrix();
     const nextPr = getTargetDpr();
     renderer.setPixelRatio(nextPr);
@@ -978,6 +1092,11 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
     renderer.setSize(w, h);
     composer.setSize(w, h);
     bloomPass?.setSize(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5)));
+    const wasPortrait = lastAppliedAspect < 0.85;
+    const nowPortrait = nextAspect < 0.85;
+    if (wasPortrait !== nowPortrait || (nowPortrait && Math.abs(nextAspect - lastAppliedAspect) > 0.04)) {
+      applyCamera(currentCam, true);
+    }
     lastInteractionMs = performance.now();
   };
   window.addEventListener('resize', onResize);

@@ -81,16 +81,20 @@ export function buildHearthLibraryZone(parent, deskSlot, chairSlot, config) {
   const brickMat = new THREE.MeshStandardMaterial({ color: '#5c3127', roughness: 0.88 });
   const sootMat = new THREE.MeshStandardMaterial({ color: '#1b1615', roughness: 0.95 });
 
-  // Central sculpted fireplace surround & hearth slab
+  // Central sculpted fireplace surround, firebox & live flames (clickable stoke zone!)
+  const fireplaceGroup = new THREE.Group();
+  fireplaceGroup.name = 'hearth_fireplace';
+  group.add(fireplaceGroup);
+
   const hearthSlab = new THREE.Mesh(new RoundedBoxGeometry(1.24, 0.075, 0.86, 3, 0.015), stoneMat);
   hearthSlab.position.set(0, 0.038, 0.04); hearthSlab.receiveShadow = true; hearthSlab.castShadow = true;
-  group.add(hearthSlab);
+  fireplaceGroup.add(hearthSlab);
 
   const mantelH = 1.04;
   const surround = new THREE.Mesh(new RoundedBoxGeometry(1.10, mantelH - 0.07, 0.54, 3, 0.02), stoneMat);
   surround.position.set(0, 0.07 + (mantelH - 0.07) / 2, -0.14);
   surround.castShadow = true; surround.receiveShadow = true;
-  group.add(surround);
+  fireplaceGroup.add(surround);
 
   // Dark recessed firebox opening + brick lining
   const fireboxBack = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.58, 0.08), sootMat);
@@ -100,9 +104,9 @@ export function buildHearthLibraryZone(parent, deskSlot, chairSlot, config) {
   for (const sx of [-0.36, 0.36]) {
     const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.58, 0.09), brickMat);
     jamb.position.set(sx, 0.36, 0.12);
-    group.add(jamb);
+    fireplaceGroup.add(jamb);
   }
-  group.add(fireboxBack, archTop);
+  fireplaceGroup.add(fireboxBack, archTop);
 
   // Stacked birch logs & glowing ember coals inside the firebox
   const logMat = new THREE.MeshStandardMaterial({ color: '#523422', roughness: 0.92 });
@@ -110,7 +114,7 @@ export function buildHearthLibraryZone(parent, deskSlot, chairSlot, config) {
     const log = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.046, 0.34, 10), logMat);
     log.rotation.z = Math.PI / 2 + rz;
     log.position.set(lx, ly, lz);
-    group.add(log);
+    fireplaceGroup.add(log);
   }
   const emberMat = new THREE.MeshStandardMaterial({
     color: '#ff6e24',
@@ -121,7 +125,7 @@ export function buildHearthLibraryZone(parent, deskSlot, chairSlot, config) {
   const emberBed = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 8), emberMat);
   emberBed.scale.set(1.3, 0.36, 0.72);
   emberBed.position.set(0, 0.12, 0.21);
-  group.add(emberBed);
+  fireplaceGroup.add(emberBed);
 
   // 3 Layered animated 3D hearth flames + warm halo sprite + hearth floor light pool
   const flameOuterMat = new THREE.MeshBasicMaterial({ color: '#ff7e29', transparent: true, opacity: 0.92, toneMapped: false });
@@ -135,7 +139,7 @@ export function buildHearthLibraryZone(parent, deskSlot, chairSlot, config) {
   ]) {
     const f = new THREE.Mesh(new THREE.ConeGeometry(r, h, 10), mat);
     f.position.set(fx, fy, fz);
-    group.add(f);
+    fireplaceGroup.add(f);
     flames.push({ mesh: f, baseY: fy, ph });
   }
 
@@ -150,12 +154,14 @@ export function buildHearthLibraryZone(parent, deskSlot, chairSlot, config) {
   const hearthAura = new THREE.Sprite(hearthAuraMat);
   hearthAura.position.set(0, 0.34, 0.26);
   hearthAura.scale.set(0.95, 0.85, 1);
+  hearthAura.userData.nonInteractive = true;
   group.add(hearthAura);
 
   const hearthPoolMat = createSoftGlowMaterial('#ff8c38', 0.44);
   const hearthPool = new THREE.Mesh(new THREE.PlaneGeometry(1.85, 1.45), hearthPoolMat);
   hearthPool.rotation.x = -Math.PI / 2;
   hearthPool.position.set(0, 0.024, 0.66);
+  hearthPool.userData.nonInteractive = true;
   group.add(hearthPool);
 
   // Thick carved oak mantelpiece shelf
@@ -263,26 +269,61 @@ export function buildHearthLibraryZone(parent, deskSlot, chairSlot, config) {
   group.updateMatrixWorld(true);
   const deskLampWorld = new THREE.Vector3(0, 0.44, 0.36).applyMatrix4(group.matrixWorld);
   const monitorWorld = new THREE.Vector3(0, 0.35, 0.42).applyMatrix4(group.matrixWorld);
+  const fireboxWorld = new THREE.Vector3(0, 0.30, 0.24).applyMatrix4(group.matrixWorld);
+
+  const STOKE_DURATION = 1.4;
+  let stokeTimer = 0;
+  let baseEmberInt = 2.6;
+  let baseAuraOp = 0.68;
+  let basePoolOp = 0.44;
+
+  function getStokeSurge() {
+    if (stokeTimer <= 0) return 0;
+    const elapsed = STOKE_DURATION - stokeTimer;
+    const attack = Math.min(1, elapsed / 0.14);
+    const decay = stokeTimer / STOKE_DURATION;
+    return Math.sin(attack * Math.PI * 0.5) * decay;
+  }
 
   return {
     zoneStyle: 'hearth_library',
+    zoneGroup: group,
+    trophySlot: { pos: [0, mantelH + 0.0625, 0.02], rotY: 0 },
     deskBulbMat: emberMat,
     deskLampWorld,
     monitorWorld,
+    fireboxWorld,
+    stokeFireplace() {
+      stokeTimer = STOKE_DURATION;
+      return fireboxWorld;
+    },
+    getStokeSurge,
+    hasActiveFx() {
+      return stokeTimer > 0;
+    },
     applyMood(moodKey) {
       const s = moodKey === 'morning' ? 0.32 : (moodKey === 'sunset' ? 0.85 : 1.0);
-      emberMat.emissiveIntensity = 1.2 + 1.4 * s;
-      hearthAuraMat.opacity = 0.68 * s;
-      hearthPoolMat.opacity = 0.44 * s;
+      baseEmberInt = 1.2 + 1.4 * s;
+      baseAuraOp = 0.68 * s;
+      basePoolOp = 0.44 * s;
+      const surge = getStokeSurge();
+      emberMat.emissiveIntensity = baseEmberInt + surge * 2.8;
+      hearthAuraMat.opacity = Math.min(1.0, baseAuraOp + surge * 0.34);
+      hearthPoolMat.opacity = Math.min(0.86, basePoolOp + surge * 0.36);
     },
-    animate(t) {
+    animate(t, dt = 0.016) {
+      if (stokeTimer > 0) stokeTimer = Math.max(0, stokeTimer - dt);
+      const surge = getStokeSurge();
       for (const fl of flames) {
-        const scY = 0.82 + Math.sin(t * 11.5 + fl.ph) * 0.22 + Math.cos(t * 7.2 + fl.ph) * 0.12;
-        const scX = 0.90 + Math.cos(t * 9.5 + fl.ph) * 0.14;
+        const scY = (0.82 + Math.sin(t * (11.5 + surge * 6.0) + fl.ph) * (0.22 + surge * 0.14) + Math.cos(t * 7.2 + fl.ph) * 0.12) * (1 + surge * 0.55);
+        const scX = (0.90 + Math.cos(t * 9.5 + fl.ph) * 0.14) * (1 + surge * 0.25);
         fl.mesh.scale.set(scX, scY, scX);
-        fl.mesh.position.y = fl.baseY + (scY - 1) * 0.06;
+        fl.mesh.position.y = fl.baseY + (scY - 1) * 0.065;
       }
-      const ap = 0.92 + Math.sin(t * 8.4) * 0.10;
+      emberMat.emissiveIntensity = baseEmberInt + surge * 2.8;
+      hearthAuraMat.opacity = Math.min(1.0, baseAuraOp + surge * 0.34);
+      hearthPoolMat.opacity = Math.min(0.86, basePoolOp + surge * 0.36);
+      const ap = (0.92 + Math.sin(t * 8.4) * 0.10) * (1 + surge * 0.46);
       hearthAura.scale.set(0.95 * ap, 0.85 * ap, 1);
       for (const sm of steamMats) sm.uniforms.uTime.value = t;
     },
@@ -498,6 +539,8 @@ export function buildTeaCoffeeBarZone(parent, deskSlot, chairSlot, config) {
 
   return {
     zoneStyle: 'tea_coffee_bar',
+    zoneGroup: group,
+    trophySlot: { pos: [0.90, barH, 0.28], rotY: -0.28 },
     deskBulbMat: underLedMat,
     deskLampWorld,
     monitorWorld,
@@ -690,6 +733,8 @@ export function buildAtelierMusicZone(parent, deskSlot, chairSlot, config) {
 
   return {
     zoneStyle: 'atelier_music',
+    zoneGroup: group,
+    trophySlot: { pos: [0.62, 0.88, -0.14], rotY: -0.18 },
     deskBulbMat: studioBulbMat,
     deskLampWorld,
     monitorWorld,

@@ -1061,6 +1061,7 @@ function buildGeekDesk(parent, deskSlot, config) {
   const deskPool = new THREE.Mesh(new THREE.PlaneGeometry(1.12, 0.92), deskPoolMat);
   deskPool.rotation.x = -Math.PI / 2;
   deskPool.position.set(0, 0.015, 0.14);
+  deskPool.userData.nonInteractive = true;
   lamp.add(lBase, lStem, lJoint, lArm, shade, bulb, deskPool);
 
   // Hot heart-latte mug + steam + chocolate chip cookies
@@ -1155,7 +1156,18 @@ function buildGeekDesk(parent, deskSlot, config) {
   const deskLampWorld = new THREE.Vector3(-0.84, deskH + 0.42, -0.08).applyMatrix4(desk.matrixWorld);
   const monitorWorld = new THREE.Vector3(0.0, deskH + 0.36, 0.28).applyMatrix4(desk.matrixWorld);
 
-  return { desk, mainMonCtrl, steamMats, deskBulbMat, shadeMat, deskPoolMat, deskLampWorld, monitorWorld };
+  return {
+    desk,
+    zoneGroup: desk,
+    trophySlot: { pos: [-0.58, deskH + 0.012, -0.02], rotY: 0.26 },
+    mainMonCtrl,
+    steamMats,
+    deskBulbMat,
+    shadeMat,
+    deskPoolMat,
+    deskLampWorld,
+    monitorWorld,
+  };
 }
 
 // ── 5. Four Signature Hero Props (`heroProp`) ────────────────────────────────
@@ -1174,7 +1186,7 @@ function buildHeroProp(parent, layout, config) {
 
   if (dna.heroProp === 'vinyl_turntable') {
     const g = new THREE.Group();
-    g.name = 'hero_vinyl_turntable';
+    g.name = 'vinyl_turntable';
     g.position.set(...layout.heroTabletopSlot.pos);
     g.rotation.y = layout.heroTabletopSlot.rotY;
     parent.add(g);
@@ -1201,15 +1213,19 @@ function buildHeroProp(parent, layout, config) {
 
     const pivot = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.042, 0.05, 16), aluMat);
     pivot.position.set(0.21, 0.115, -0.14);
+    const tonearmPivot = new THREE.Group();
+    tonearmPivot.position.set(0.21, 0, -0.14);
     const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.30, 8), aluMat);
-    arm.rotation.x = Math.PI / 2; arm.rotation.z = 0.44; arm.position.set(0.14, 0.138, -0.02);
+    arm.rotation.x = Math.PI / 2; arm.rotation.z = 0.44; arm.position.set(-0.07, 0.138, 0.12);
     const cart = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.018, 0.042), new THREE.MeshStandardMaterial({ color: '#c44b3f', roughness: 0.4 }));
-    cart.position.set(0.075, 0.13, 0.095);
-    const led = new THREE.Mesh(new THREE.SphereGeometry(0.011, 8, 8), new THREE.MeshBasicMaterial({ color: '#ffae42' }));
+    cart.position.set(-0.135, 0.13, 0.235);
+    tonearmPivot.add(arm, cart);
+    const vinylLedMat = new THREE.MeshBasicMaterial({ color: '#ffae42' });
+    const led = new THREE.Mesh(new THREE.SphereGeometry(0.011, 8, 8), vinylLedMat);
     led.position.set(0.24, 0.092, 0.18);
     const lid = new THREE.Mesh(new THREE.BoxGeometry(0.60, 0.014, 0.46), acrylicMat);
     lid.position.set(0, 0.29, -0.34); lid.rotation.x = -0.92;
-    g.add(plinth, platter, vinylDisc, pivot, arm, cart, led, lid);
+    g.add(plinth, platter, vinylDisc, pivot, tonearmPivot, led, lid);
 
     // Leaning color-matched vinyl sleeves (only if cabinet is wide enough!)
     if (layout.primaryCabinet.model === 'cabinet_medium') {
@@ -1223,7 +1239,18 @@ function buildHeroProp(parent, layout, config) {
         g.add(sl);
       });
     }
-    return { isFloorHero: false, vinylDisc, arcadeScreenCtrl, shipGroup, scopeTube };
+    g.updateMatrixWorld(true);
+    const vinylWorldPos = new THREE.Vector3(-0.06, 0.20, 0.01).applyMatrix4(g.matrixWorld);
+    return {
+      isFloorHero: false,
+      vinylDisc,
+      vinylTonearm: tonearmPivot,
+      vinylLedMat,
+      vinylWorldPos,
+      arcadeScreenCtrl,
+      shipGroup,
+      scopeTube,
+    };
   }
 
   if (dna.heroProp === 'ship_bottle') {
@@ -1639,6 +1666,7 @@ function buildWallStories(parent, layout, config) {
   const starWashMat = createSoftGlowMaterial('#ffd170', starLit ? 0.34 : 0.0);
   const starWash = new THREE.Mesh(new THREE.PlaneGeometry(1.85, 2.05), starWashMat);
   starWash.position.set(0, 0.08, -0.025);
+  starWash.userData.nonInteractive = true;
   starBox.add(arm, bar, ledStrip, starWash);
 
   return {
@@ -1741,6 +1769,7 @@ function buildLetterTable(parent, sideTableSlot, lowTableMesh, themeKey) {
   const flameHalo = new THREE.Sprite(flameHaloMat);
   flameHalo.position.set(0, 0.102, 0);
   flameHalo.scale.set(0.28, 0.28, 1);
+  flameHalo.userData.nonInteractive = true;
   candle.add(jar, wax, flame, flameHalo);
 
   // Subtle golden candlelit tabletop halo around the welcome letter
@@ -1748,9 +1777,314 @@ function buildLetterTable(parent, sideTableSlot, lowTableMesh, themeKey) {
   const candlePool = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 0.68), candlePoolMat);
   candlePool.rotation.x = -Math.PI / 2;
   candlePool.position.set(0.08, ty + 0.004, -0.05);
+  candlePool.userData.nonInteractive = true;
   g.add(candlePool);
 
   return { group: g, letterGroup, flame, flameHalo, flameHaloMat, candlePoolMat };
+}
+
+// ── 8B. Days-Together Physical Growth Milestone Keepsakes (7d / 30d / 100d) ──
+function createHundredDayEmblemTexture() {
+  const can = makeCanvas(512, 512);
+  const ctx = can.getContext('2d');
+  const cx = 256;
+  const cy = 256;
+
+  // Brushed copper-gold metallic radial sheen disc
+  const bg = ctx.createRadialGradient(cx - 54, cy - 64, 24, cx, cy, 248);
+  bg.addColorStop(0, '#7c4f26');
+  bg.addColorStop(0.45, '#4b2d15');
+  bg.addColorStop(0.85, '#331d0d');
+  bg.addColorStop(1, '#241308');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Fine lathe-brushed concentric copper-gold micro-rings
+  for (let r = 24; r < 246; r += 5) {
+    ctx.strokeStyle = r % 10 === 0 ? 'rgba(255, 224, 162, 0.08)' : 'rgba(20, 10, 4, 0.14)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Stepped double champagne-copper rim + 36 beaded perimeter studs
+  ctx.strokeStyle = '#eec274';
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 232, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(255, 232, 178, 0.52)';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 206, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.fillStyle = '#f8d994';
+  for (let i = 0; i < 36; i++) {
+    const a = (i / 36) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.arc(cx + Math.cos(a) * 219, cy + Math.sin(a) * 219, 3.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Top star crest
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffe59c';
+  ctx.font = '700 42px "Segoe UI", sans-serif';
+  ctx.fillText('★', cx, 102);
+
+  // Hero "100" numeral with metallic copper-gold gradient + carved shadow
+  const numGrad = ctx.createLinearGradient(0, 136, 0, 260);
+  numGrad.addColorStop(0, '#fff5d4');
+  numGrad.addColorStop(0.5, '#f2c16b');
+  numGrad.addColorStop(1, '#c58038');
+  ctx.font = '800 124px Georgia, "Segoe UI", serif';
+  ctx.fillStyle = 'rgba(14, 6, 2, 0.65)';
+  ctx.fillText('100', cx, 206);
+  ctx.fillStyle = numGrad;
+  ctx.fillText('100', cx, 200);
+
+  // "DAYS" register
+  ctx.font = '700 42px Consolas, "Segoe UI", sans-serif';
+  ctx.fillStyle = 'rgba(14, 6, 2, 0.65)';
+  ctx.fillText('DAYS', cx, 286);
+  ctx.fillStyle = '#f6d48b';
+  ctx.fillText('DAYS', cx, 282);
+
+  // Delicate horizontal divider
+  ctx.strokeStyle = 'rgba(244, 204, 128, 0.65)';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(cx - 102, 318);
+  ctx.lineTo(cx + 102, 318);
+  ctx.stroke();
+
+  // Chinese subtitle "百日同行"
+  ctx.font = '700 48px "Microsoft YaHei", "Segoe UI", system-ui, sans-serif';
+  ctx.fillStyle = 'rgba(14, 6, 2, 0.72)';
+  ctx.fillText('百日同行', cx, 366);
+  ctx.fillStyle = '#fff0c7';
+  ctx.fillText('百日同行', cx, 362);
+
+  const tex = makeTex(can, { srgb: true });
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
+function buildMilestoneVase7d(sideTableGroup, sideTableSlot, accentKey) {
+  const accent = ACCENT_PALETTE_PRESETS[accentKey] || ACCENT_PALETTE_PRESETS.terracotta_oat;
+  const g = new THREE.Group();
+  g.name = 'milestone_7d_vase';
+  const ty = sideTableSlot.topY;
+  if (sideTableSlot.style === 'low_kaykit') {
+    g.position.set(-0.12, ty, -0.34);
+  } else {
+    g.position.set(-0.18, ty, -0.20);
+  }
+  sideTableGroup.add(g);
+
+  // Sculpted clear-tint glass bottle vase
+  const vasePts = [
+    new THREE.Vector2(0.001, 0.0),
+    new THREE.Vector2(0.044, 0.0),
+    new THREE.Vector2(0.056, 0.046),
+    new THREE.Vector2(0.052, 0.105),
+    new THREE.Vector2(0.023, 0.146),
+    new THREE.Vector2(0.030, 0.174),
+  ];
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    color: '#eef8f4',
+    roughness: 0.08,
+    metalness: 0.02,
+    clearcoat: 1.0,
+    envMapIntensity: 1.8,
+    transparent: true,
+    opacity: 0.38,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const vase = new THREE.Mesh(new THREE.LatheGeometry(vasePts, 22), glassMat);
+  vase.castShadow = true;
+  g.add(vase);
+
+  // Twine collar ribbon tied around bottle neck
+  const twineMat = new THREE.MeshStandardMaterial({ color: '#b89468', roughness: 0.90 });
+  const neckTie = new THREE.Mesh(new THREE.TorusGeometry(0.027, 0.0045, 6, 18), twineMat);
+  neckTie.rotation.x = Math.PI / 2;
+  neckTie.position.y = 0.146;
+  g.add(neckTie);
+
+  // Dried botanical stems & bouquet (pampas plumes + dried strawflowers + golden eucalyptus)
+  const stemMat = new THREE.MeshStandardMaterial({ color: '#9c7c52', roughness: 0.85 });
+  const plumeMatA = new THREE.MeshPhysicalMaterial({ color: '#f5ead6', roughness: 0.94, sheen: 0.72, sheenColor: new THREE.Color('#fff9ed') });
+  const plumeMatB = new THREE.MeshPhysicalMaterial({ color: '#e6d2b2', roughness: 0.92, sheen: 0.65 });
+  const bloomMatA = new THREE.MeshStandardMaterial({ color: accent.ceramicAccent, roughness: 0.68 });
+  const bloomMatB = new THREE.MeshStandardMaterial({ color: '#f0b0a4', roughness: 0.66 });
+  const pollenMat = new THREE.MeshStandardMaterial({ color: '#f5cc66', roughness: 0.50 });
+  const goldBudMat = new THREE.MeshStandardMaterial({ color: '#e2bc62', roughness: 0.42, metalness: 0.45 });
+
+  const stems = [
+    { tip: [-0.052, 0.335, -0.024], kind: 'plumeA' },
+    { tip: [0.044, 0.315, -0.036], kind: 'plumeB' },
+    { tip: [0.056, 0.270, 0.034], kind: 'bloomA' },
+    { tip: [-0.048, 0.262, 0.042], kind: 'bloomB' },
+    { tip: [0.004, 0.298, 0.012], kind: 'berries' },
+  ];
+  for (const st of stems) {
+    const [tx, tyTip, tz] = st.tip;
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-tx * 0.22, 0.022, -tz * 0.22),
+      new THREE.Vector3(tx * 0.22, 0.155, tz * 0.22),
+      new THREE.Vector3(tx, tyTip, tz),
+    ]);
+    g.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 12, 0.0032, 6, false), stemMat));
+
+    if (st.kind === 'plumeA' || st.kind === 'plumeB') {
+      const plume = new THREE.Mesh(
+        new THREE.CapsuleGeometry(0.018, 0.056, 6, 10),
+        st.kind === 'plumeA' ? plumeMatA : plumeMatB,
+      );
+      plume.position.set(tx, tyTip, tz);
+      plume.rotation.set(tz * 4.2, 0, -tx * 4.2);
+      g.add(plume);
+    } else if (st.kind === 'bloomA' || st.kind === 'bloomB') {
+      const bg = new THREE.Group();
+      bg.position.set(tx, tyTip, tz);
+      const pMat = st.kind === 'bloomA' ? bloomMatA : bloomMatB;
+      for (let k = 0; k < 6; k++) {
+        const a = (k / 6) * Math.PI * 2;
+        const pet = new THREE.Mesh(new THREE.SphereGeometry(0.013, 7, 6), pMat);
+        pet.scale.set(1.25, 0.55, 0.80);
+        pet.position.set(Math.cos(a) * 0.015, 0.003, Math.sin(a) * 0.015);
+        bg.add(pet);
+      }
+      bg.add(new THREE.Mesh(new THREE.SphereGeometry(0.009, 8, 6), pollenMat));
+      bg.rotation.set(0.35, tx * 4, -tx * 3);
+      g.add(bg);
+    } else {
+      for (let k = 0; k < 5; k++) {
+        const u = 0.68 + k * 0.08;
+        const p = curve.getPoint(Math.min(1, u));
+        const bud = new THREE.Mesh(new THREE.SphereGeometry(0.0085, 7, 6), goldBudMat);
+        bud.position.set(
+          p.x + Math.cos(k * 2.1) * 0.018,
+          p.y + 0.006,
+          p.z + Math.sin(k * 2.1) * 0.018,
+        );
+        g.add(bud);
+      }
+    }
+  }
+  return g;
+}
+
+function buildMilestoneTrophy30d(zoneGroup, trophySlot, themeKey) {
+  const theme = THEME_PRESETS[themeKey] || THEME_PRESETS.cream_studio;
+  const g = new THREE.Group();
+  g.name = 'milestone_30d_trophy';
+  g.position.set(...trophySlot.pos);
+  g.rotation.y = trophySlot.rotY || 0;
+  zoneGroup.add(g);
+
+  const darkWood = createWoodMaterial(themeKey, { dark: true, roughness: 0.36 });
+  const brassMat = new THREE.MeshStandardMaterial({
+    color: theme.metal.frameColor,
+    roughness: 0.20,
+    metalness: 0.92,
+  });
+  const starGoldMat = new THREE.MeshStandardMaterial({
+    color: '#ffe285',
+    emissive: new THREE.Color('#ffaa2b'),
+    emissiveIntensity: 0.42,
+    roughness: 0.18,
+    metalness: 0.92,
+  });
+
+  // Stepped dark walnut trophy plinth + tiny brass front nameplate
+  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.064, 0.036, 8), darkWood);
+  plinth.position.y = 0.018;
+  plinth.castShadow = true;
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.054, 0.010, 8), brassMat);
+  collar.position.y = 0.041;
+  const plate = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.018, 0.006), brassMat);
+  plate.position.set(0, 0.018, 0.058);
+  g.add(plinth, collar, plate);
+
+  // Fluted turned brass chalice stem
+  const stemPts = [
+    new THREE.Vector2(0.040, 0.046),
+    new THREE.Vector2(0.022, 0.062),
+    new THREE.Vector2(0.013, 0.095),
+    new THREE.Vector2(0.018, 0.118),
+    new THREE.Vector2(0.046, 0.144),
+    new THREE.Vector2(0.040, 0.150),
+  ];
+  const stem = new THREE.Mesh(new THREE.LatheGeometry(stemPts, 20), brassMat);
+  stem.castShadow = true;
+  g.add(stem);
+
+  // Miniature 3D faceted starlight crown + celestial orbital ring
+  const miniStar = new THREE.Mesh(buildStarFacetedGeometry(0.056, 0.024, 0.020), starGoldMat);
+  miniStar.position.y = 0.194;
+  miniStar.castShadow = true;
+  const orbitRing = new THREE.Mesh(new THREE.TorusGeometry(0.066, 0.0055, 8, 28), brassMat);
+  orbitRing.position.y = 0.194;
+  orbitRing.rotation.set(0.36, 0.24, 0.18);
+  g.add(miniStar, orbitRing);
+
+  return g;
+}
+
+function buildMilestoneEmblem100d(parent, starBoxPos) {
+  const g = new THREE.Group();
+  g.name = 'milestone_100d_emblem';
+  // Mounted flush on the back wall directly beneath the Star shadowbox (safe clearance above wainscot & cabinets!)
+  g.position.set(starBoxPos[0], starBoxPos[1] - 0.84, -2.885);
+  parent.add(g);
+
+  const copperGoldMat = new THREE.MeshStandardMaterial({
+    color: '#d99b5b',
+    roughness: 0.24,
+    metalness: 0.90,
+  });
+  const ribbonMat = new THREE.MeshStandardMaterial({
+    color: '#6b2028',
+    roughness: 0.86,
+  });
+
+  // Top suspension ribbon + brass bail ring linking visually to the Star shadowbox
+  const ribbon = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.052, 0.008), ribbonMat);
+  ribbon.position.set(0, 0.204, 0.004);
+  const bail = new THREE.Mesh(new THREE.TorusGeometry(0.022, 0.005, 8, 18), copperGoldMat);
+  bail.position.set(0, 0.184, 0.010);
+  g.add(ribbon, bail);
+
+  // Brushed copper-gold stepped medallion body + raised rim
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.174, 0.182, 0.022, 36), copperGoldMat);
+  body.rotation.x = Math.PI / 2;
+  body.position.z = 0.011;
+  body.castShadow = true;
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.171, 0.013, 10, 36), copperGoldMat);
+  rim.position.z = 0.017;
+  g.add(body, rim);
+
+  // Engraved "100 DAYS 百日同行" brushed metallic emblem face
+  const faceMat = new THREE.MeshStandardMaterial({
+    map: createHundredDayEmblemTexture(),
+    emissive: new THREE.Color('#6b4118'),
+    emissiveIntensity: 0.22,
+    roughness: 0.28,
+    metalness: 0.72,
+  });
+  const face = new THREE.Mesh(new THREE.CircleGeometry(0.164, 36), faceMat);
+  face.position.z = 0.023;
+  g.add(face);
+
+  return g;
 }
 
 // ── 9. Master Room Props & Whale Assembly ────────────────────────────────────
@@ -1810,10 +2144,13 @@ export async function buildPropsAndWhale(scene, arch, config) {
     traits.floorLampStyle,
   );
   const {
+    flAura,
     floorLampBulbMat,
     floorShadeMat,
     floorLampAuraMat,
     floorPoolMat,
+    baseShadeColor,
+    baseBulbColor,
   } = floorLampBundle;
 
   // Primary & optional secondary cabinet
@@ -1963,6 +2300,25 @@ export async function buildPropsAndWhale(scene, arch, config) {
     dna.theme,
   );
 
+  // Days-together physical growth milestone keepsakes (hidden when unlit or daysTogether < 7)
+  const daysTogether = Math.max(1, Math.floor(Number(config.daysTogether) || 1));
+  const milestoneGroups = [];
+  if (daysTogether >= 7) {
+    const vase7d = buildMilestoneVase7d(sideTable.group, layout.sideTable, dna.accentPalette);
+    vase7d.visible = !!starLit;
+    milestoneGroups.push(vase7d);
+  }
+  if (daysTogether >= 30 && deskBundle.zoneGroup && deskBundle.trophySlot) {
+    const trophy30d = buildMilestoneTrophy30d(deskBundle.zoneGroup, deskBundle.trophySlot, dna.theme);
+    trophy30d.visible = !!starLit;
+    milestoneGroups.push(trophy30d);
+  }
+  if (daysTogether >= 100) {
+    const emblem100d = buildMilestoneEmblem100d(root, layout.starBoxPos);
+    emblem100d.visible = !!starLit;
+    milestoneGroups.push(emblem100d);
+  }
+
   // Soft baked contact AO decals under every grounded furniture item (eliminates any floating look!)
   const aoStrong = createContactShadowMaterial(0.38);
   const aoSoft = createContactShadowMaterial(0.26);
@@ -1993,6 +2349,7 @@ export async function buildPropsAndWhale(scene, arch, config) {
   const moonPool = new THREE.Mesh(new THREE.PlaneGeometry(1.90, 1.90), moonPoolMat);
   moonPool.rotation.x = -Math.PI / 2;
   moonPool.position.set(layout.whaleZone.moonPos[0] + 0.14, 0.032, layout.whaleZone.moonPos[2] - 0.10);
+  moonPool.userData.nonInteractive = true;
   root.add(moonPool);
 
   const moonAuraMat = new THREE.SpriteMaterial({
@@ -2006,6 +2363,7 @@ export async function buildPropsAndWhale(scene, arch, config) {
   const moonAura = new THREE.Sprite(moonAuraMat);
   moonAura.position.set(layout.whaleZone.moonPos[0], 0.34, layout.whaleZone.moonPos[2]);
   moonAura.scale.set(1.05, 1.05, 1);
+  moonAura.userData.nonInteractive = true;
   root.add(moonAura);
 
   const dustCount = 68;
@@ -2045,9 +2403,94 @@ export async function buildPropsAndWhale(scene, arch, config) {
   });
   heartGeo.center();
   const sparkStarGeo = buildStarFacetedGeometry(0.055, 0.024, 0.018);
+  const emberSparkGeo = new THREE.OctahedronGeometry(0.026, 0);
+
+  // Cute 3D eighth-note geometry for vinyl turntable music burst
+  const noteShape = new THREE.Shape();
+  noteShape.absellipse(-0.016, -0.036, 0.024, 0.017, 0, Math.PI * 2, false, 0.25);
+  const stemShape = new THREE.Shape();
+  stemShape.moveTo(0.002, -0.032);
+  stemShape.lineTo(0.012, -0.032);
+  stemShape.lineTo(0.012, 0.052);
+  stemShape.bezierCurveTo(0.034, 0.044, 0.044, 0.022, 0.036, 0.004);
+  stemShape.bezierCurveTo(0.032, 0.018, 0.022, 0.028, 0.012, 0.032);
+  stemShape.lineTo(0.002, 0.052);
+  stemShape.closePath();
+  const musicNoteGeo = new THREE.ExtrudeGeometry([noteShape, stemShape], {
+    depth: 0.010,
+    bevelEnabled: true,
+    bevelSize: 0.003,
+    bevelThickness: 0.003,
+    bevelSegments: 2,
+  });
+  musicNoteGeo.center();
 
   const fxParticles = [];
   const [wx, , wz] = layout.whaleZone.nestPos;
+
+  function spawnVinylNotes(origin) {
+    if (!origin) return;
+    const count = 5;
+    for (let i = 0; i < count; i++) {
+      const useNote = i % 2 === 0; // 3 music notes + 2 starlight sparkles
+      const col = useNote ? '#ffe285' : '#fff3c2';
+      const m = new THREE.Mesh(
+        useNote ? musicNoteGeo : sparkStarGeo,
+        new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 1, toneMapped: false }),
+      );
+      const angle = (i / count) * Math.PI * 2 + Math.random() * 0.5;
+      m.position.set(
+        origin.x + Math.cos(angle) * 0.14,
+        origin.y + 0.06 + i * 0.04,
+        origin.z + Math.sin(angle) * 0.14,
+      );
+      m.scale.setScalar(useNote ? 0.95 : 0.65);
+      m.rotation.y = Math.random() * Math.PI;
+      root.add(m);
+      fxParticles.push({
+        mesh: m,
+        vx: Math.cos(angle) * 0.18,
+        vy: 0.42 + Math.random() * 0.22,
+        vz: Math.sin(angle) * 0.18,
+        swayAmp: 0.22,
+        swayPh: i * 1.4,
+        age: 0,
+        life: 1.55 + Math.random() * 0.45,
+      });
+    }
+  }
+
+  function spawnFireplaceSparks(origin) {
+    if (!origin) return;
+    const colors = ['#fff3b0', '#ffc454', '#ff8229', '#ff4d14'];
+    for (let i = 0; i < 20; i++) {
+      const m = new THREE.Mesh(
+        emberSparkGeo,
+        new THREE.MeshBasicMaterial({
+          color: colors[i % colors.length],
+          transparent: true,
+          opacity: 1,
+          toneMapped: false,
+        }),
+      );
+      m.position.set(
+        origin.x + (Math.random() - 0.5) * 0.36,
+        origin.y + (Math.random() - 0.15) * 0.18,
+        origin.z + (Math.random() - 0.5) * 0.22,
+      );
+      m.scale.setScalar(0.65 + Math.random() * 0.85);
+      root.add(m);
+      fxParticles.push({
+        mesh: m,
+        vx: (Math.random() - 0.5) * 0.78,
+        vy: 0.95 + Math.random() * 0.90,
+        vz: (Math.random() - 0.5) * 0.78,
+        drag: 1.4,
+        age: 0,
+        life: 0.95 + Math.random() * 0.55,
+      });
+    }
+  }
 
   function spawnHeartBurst(count = 7, includeStars = false) {
     for (let i = 0; i < count; i++) {
@@ -2118,8 +2561,26 @@ export async function buildPropsAndWhale(scene, arch, config) {
   let lastDustT = -10;
   let bubbleBurstCooldown = 0;
   let vinylSpinning = true;
+  let vinylSpeed = 1.0;
+  let floorLampOn = true;
+  let floorLampFade = 1.0;
+  let baseFloorShadeEmissive = 0.94;
+  let baseFloorAuraOpacity = 0.44;
+  let baseFloorPoolOpacity = 0.32;
+  const offShadeColor = baseShadeColor.clone().multiplyScalar(0.68);
+  const offBulbColor = new THREE.Color('#8c867c');
   let starPulse = 0;
   const happyBlush = new THREE.Color('#ff5d7a');
+
+  function applyFloorLampVisuals(fade) {
+    const f = Math.max(0, Math.min(1, fade));
+    floorShadeMat.emissiveIntensity = baseFloorShadeEmissive * f;
+    floorShadeMat.color.copy(offShadeColor).lerp(baseShadeColor, f);
+    floorLampBulbMat.color.copy(offBulbColor).lerp(baseBulbColor, f);
+    floorLampAuraMat.opacity = baseFloorAuraOpacity * f;
+    flAura.visible = f > 0.01;
+    floorPoolMat.opacity = baseFloorPoolOpacity * f;
+  }
 
   // Anchor coordinates for dynamic lights matching this layout
   const lightAnchors = {
@@ -2146,9 +2607,10 @@ export async function buildPropsAndWhale(scene, arch, config) {
     dustMat,
     applyAtmosphereMood(moodKey, starLitNow) {
       const warmScale = moodKey === 'morning' ? 0.14 : (moodKey === 'sunset' ? 0.76 : 1.0);
-      floorShadeMat.emissiveIntensity = moodKey === 'morning' ? 0.08 : (moodKey === 'sunset' ? 0.68 : 0.94);
-      floorLampAuraMat.opacity = 0.44 * warmScale;
-      floorPoolMat.opacity = 0.32 * warmScale;
+      baseFloorShadeEmissive = moodKey === 'morning' ? 0.08 : (moodKey === 'sunset' ? 0.68 : 0.94);
+      baseFloorAuraOpacity = 0.44 * warmScale;
+      baseFloorPoolOpacity = 0.32 * warmScale;
+      applyFloorLampVisuals(floorLampFade);
       moonPoolMat.opacity = 0.32 * warmScale;
       moonAuraMat.opacity = 0.44 * warmScale;
       if (deskBundle.applyMood) {
@@ -2164,7 +2626,14 @@ export async function buildPropsAndWhale(scene, arch, config) {
       dustMat.opacity = moodKey === 'morning' ? 0.62 : (moodKey === 'sunset' ? 0.86 : 0.78);
     },
     hasActiveFx() {
-      return petBounce > 0 || starPulse > 0 || fxParticles.length > 0;
+      const lampTarget = floorLampOn ? 1.0 : 0.0;
+      const vinylTarget = vinylSpinning ? 1.0 : 0.0;
+      return petBounce > 0
+        || starPulse > 0
+        || fxParticles.length > 0
+        || Math.abs(floorLampFade - lampTarget) > 0.002
+        || Math.abs(vinylSpeed - vinylTarget) > 0.002
+        || Boolean(deskBundle.hasActiveFx?.());
     },
     triggerPet(combo = 1) {
       petBounce = 1.0;
@@ -2184,6 +2653,34 @@ export async function buildPropsAndWhale(scene, arch, config) {
     },
     toggleVinyl() {
       vinylSpinning = !vinylSpinning;
+      if (heroBundle.vinylLedMat) {
+        heroBundle.vinylLedMat.color.set(vinylSpinning ? '#ffae42' : '#4a3a2a');
+      }
+      if (vinylSpinning && heroBundle.vinylWorldPos) {
+        spawnVinylNotes(heroBundle.vinylWorldPos);
+      }
+      return vinylSpinning;
+    },
+    stokeFireplace() {
+      if (deskBundle.zoneStyle !== 'hearth_library' || !deskBundle.stokeFireplace) return false;
+      const origin = deskBundle.stokeFireplace();
+      spawnFireplaceSparks(origin);
+      return true;
+    },
+    getFireplaceSurge() {
+      return deskBundle.getStokeSurge ? deskBundle.getStokeSurge() : 0;
+    },
+    toggleFloorLamp() {
+      floorLampOn = !floorLampOn;
+      return floorLampOn;
+    },
+    getFloorLampFactor() {
+      return floorLampFade;
+    },
+    isFloorLampOn() {
+      return floorLampOn;
+    },
+    isVinylSpinning() {
       return vinylSpinning;
     },
     setStarLit(lit, serialNo) {
@@ -2195,6 +2692,7 @@ export async function buildPropsAndWhale(scene, arch, config) {
       wallStory.picLedMat.emissiveIntensity = on ? 2.8 : 0.06;
       wallStory.starWashMat.opacity = on ? 0.36 : 0.0;
       wallStory.updateStarPlate(on, serialNo);
+      for (const mg of milestoneGroups) mg.visible = on;
     },
     animate(t, dt, isDragging = false) {
       if (petBounce > 0) petBounce = Math.max(0, petBounce - dt * 1.85);
@@ -2241,8 +2739,24 @@ export async function buildPropsAndWhale(scene, arch, config) {
         z.sp.scale.set(sc, sc, 1);
       }
 
-      if (heroBundle.vinylDisc && vinylSpinning) {
-        heroBundle.vinylDisc.rotation.y -= dt * 1.65;
+      const lampTarget = floorLampOn ? 1.0 : 0.0;
+      if (Math.abs(floorLampFade - lampTarget) > 0.001) {
+        floorLampFade += (lampTarget - floorLampFade) * Math.min(1, dt * 7.5);
+        if (Math.abs(floorLampFade - lampTarget) <= 0.002) floorLampFade = lampTarget;
+        applyFloorLampVisuals(floorLampFade);
+      }
+
+      const vinylTarget = vinylSpinning ? 1.0 : 0.0;
+      if (Math.abs(vinylSpeed - vinylTarget) > 0.001) {
+        vinylSpeed += (vinylTarget - vinylSpeed) * Math.min(1, dt * 5.2);
+        if (Math.abs(vinylSpeed - vinylTarget) <= 0.002) vinylSpeed = vinylTarget;
+      }
+      if (heroBundle.vinylDisc && vinylSpeed > 0.001) {
+        heroBundle.vinylDisc.rotation.y -= dt * 1.65 * vinylSpeed;
+      }
+      if (heroBundle.vinylTonearm) {
+        const armTarget = vinylSpinning ? 0.0 : -0.24;
+        heroBundle.vinylTonearm.rotation.y += (armTarget - heroBundle.vinylTonearm.rotation.y) * Math.min(1, dt * 7.0);
       }
       if (heroBundle.arcadeScreenCtrl && !isDragging && (t - lastArcadeT >= 0.10 || t < lastArcadeT)) {
         lastArcadeT = t;
@@ -2303,7 +2817,14 @@ export async function buildPropsAndWhale(scene, arch, config) {
       for (let i = fxParticles.length - 1; i >= 0; i--) {
         const pt = fxParticles[i];
         pt.age += dt;
-        pt.mesh.position.x += pt.vx * dt;
+        if (pt.drag) {
+          const damp = Math.max(0.2, 1 - pt.drag * dt);
+          pt.vx *= damp;
+          pt.vz *= damp;
+          pt.vy *= Math.max(0.4, 1 - pt.drag * 0.45 * dt);
+        }
+        const sway = pt.swayAmp ? Math.sin(pt.age * 4.5 + (pt.swayPh || 0)) * pt.swayAmp : 0;
+        pt.mesh.position.x += (pt.vx + sway) * dt;
         pt.mesh.position.y += pt.vy * dt;
         pt.mesh.position.z += pt.vz * dt;
         pt.mesh.rotation.y += dt * 2.6;
@@ -2318,6 +2839,8 @@ export async function buildPropsAndWhale(scene, arch, config) {
     disposeExtra() {
       heartGeo.dispose();
       sparkStarGeo.dispose();
+      emberSparkGeo.dispose();
+      musicNoteGeo.dispose();
     },
   };
 }

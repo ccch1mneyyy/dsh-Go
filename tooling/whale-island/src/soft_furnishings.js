@@ -350,6 +350,7 @@ export function buildThemedFloorLamp(parent, floorLampSlot, kayKitLampStanding, 
   });
 
   const lampGroup = new THREE.Group();
+  lampGroup.name = 'floor_lamp_interactive';
   lampGroup.position.set(...floorLampSlot.pos);
   parent.add(lampGroup);
 
@@ -450,19 +451,24 @@ export function buildThemedFloorLamp(parent, floorLampSlot, kayKitLampStanding, 
   const flAura = new THREE.Sprite(floorLampAuraMat);
   flAura.position.set(...auraPos);
   flAura.scale.set(1.85, 1.85, 1);
+  flAura.userData.nonInteractive = true;
   lampGroup.add(flAura);
 
   const floorPoolMat = createSoftGlowMaterial('#ffa642', 0.32);
   const floorPool = new THREE.Mesh(new THREE.PlaneGeometry(2.40, 2.40), floorPoolMat);
   floorPool.rotation.x = -Math.PI / 2;
   floorPool.position.set(floorLampSlot.pos[0], 0.025, floorLampSlot.pos[2]);
+  floorPool.userData.nonInteractive = true;
   parent.add(floorPool);
 
   return {
     lampGroup,
+    flAura,
     floorLampBulbMat,
     floorShadeMat,
     floorLampAuraMat,
     floorPoolMat,
+    baseShadeColor: new THREE.Color(accent.floorShadeTint),
+    baseBulbColor: new THREE.Color('#fff2cc'),
   };
 }
