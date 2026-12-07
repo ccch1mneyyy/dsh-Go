@@ -149,17 +149,26 @@ class TavernChatUsage {
 /// first; chats with nothing reported left out. Read afresh each time.
 final tavernAllUsageProvider = FutureProvider.autoDispose<List<TavernChatUsage>>((ref) async {
   final tavern = ref.watch(tavernProvider);
-  final summaries = StreamIterator(tavern.watchChats());
-  final removeDispose = ref.onDispose(summaries.cancel);
+  final disposed = Completer<List<TavernChatSummary>>();
+  late StreamSubscription<List<TavernChatSummary>> subscription;
+  // Give Stream.first the original subscription so it owns normal first/error/cancel ordering.
+  final first = tavern
+      .watchChats()
+      .transform<List<TavernChatSummary>>(
+        StreamTransformer((stream, cancelOnError) {
+          return subscription = stream.listen(null, cancelOnError: cancelOnError);
+        }),
+      )
+      .first;
+  final removeDispose = ref.onDispose(() {
+    subscription.cancel().ignore();
+    disposed.complete(const []);
+  });
   final List<TavernChatSummary> chats;
   try {
-    final hasSnapshot = await summaries.moveNext();
-    if (!ref.mounted) return const [];
-    if (!hasSnapshot) throw StateError('No element');
-    chats = summaries.current;
+    chats = await Future.any([first, disposed.future]);
   } finally {
     removeDispose();
-    await summaries.cancel();
   }
   final all = <TavernChatUsage>[];
   for (final chat in chats) {
