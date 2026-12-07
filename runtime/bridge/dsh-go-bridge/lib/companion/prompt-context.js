@@ -418,10 +418,17 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
         throw new CompanionError(409, 'device-context-unsupported', 'The engine cannot attach device context to this request');
       }
       if (value.phoneMemory) preparePhone(current, value.phoneMemory);
-      // Keep the initial wall age even if an identical parked request must be reconstructed.
-      const observed = receipt?.observed ?? { wall: clock, elapsed: lastElapsed };
+      // A discarded request hasn't consumed its interactions. Retain only their ids,
+      // timestamps and first clock observations with the session's bounded receipts.
+      const observations = receipt?.observations ?? value.events.map(event => {
+        for (const prior of current.receipts.values()) {
+          const known = prior.observations.find(item => item.id === event.id && item.at === event.at);
+          if (known) return known;
+        }
+        return { id: event.id, at: event.at, wall: clock, elapsed: lastElapsed };
+      });
       if (!lease && !receipt?.committed) {
-        lease = { at: receipt?.at ?? leaseClock, events: value.events.map(event => ({ event, observed })),
+        lease = { at: receipt?.at ?? leaseClock, events: value.events.map((event, i) => ({ event, observed: observations[i] })),
           memories: !current.memoryDisabled && !current.phone && ticket.epoch === current.memoryEpoch
             ? structuredClone(memories) : [], memoryEpoch: current.memoryEpoch,
           phoneMemory: value.phoneMemory, deviceContext: value.deviceContext &&
@@ -438,7 +445,7 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
           }
           current.profile = value.profile; current.revision++;
         }
-        current.receipts.set(value.requestId, { digest, at: leaseClock, observed, committed: false });
+        current.receipts.set(value.requestId, { digest, at: leaseClock, observations, committed: false });
       }
       if (time(lastHumanAt) && (current.lastHumanAt === undefined || lastHumanAt > current.lastHumanAt)) {
         current.lastHumanAt = lastHumanAt;

@@ -209,6 +209,60 @@ test('a brief forward wall correction does not spend an interaction’s remainin
   assert.doesNotMatch(s.render('s'), /recent-pet/);
 });
 
+for (const delivery of ['pending', 'discarded', 'discarded and rebuilt']) {
+  test(`an unconsumed interaction keeps its observed age in a second request (${delivery})`, t => {
+    let elapsed = 4000;
+    t.mock.method(performance, 'now', () => elapsed);
+    const f = fixture(), s = f.service, minute = 60000;
+    const first = event('same-pet', START - 8 * minute);
+    const body = input('s', 'first', { events: [first] });
+    s.prepare(body);
+    if (delivery !== 'pending') s.discard('s', message('first'));
+    if (delivery === 'discarded and rebuilt') {
+      for (let i = 0; i < 65; i++) {
+        s.prepare(input('s', `discard-${i}`));
+        s.discard('s', message(`discard-${i}`));
+      }
+      s.prepare(body);
+    }
+
+    elapsed += 18 * minute;
+    f.setTime(START + 18 * minute);
+    s.render('s');
+    let wall = START + 8 * minute;
+    f.setTime(wall);
+    // A discard has no delivery proof. A new request can still use the same
+    // interaction while the observed eight minutes plus elapsed are in range.
+    s.prepare(input('s', 'retry-in-time', { events: [first] }));
+    s.claim('s', message('retry-in-time'), 1);
+    assert.match(s.render('s'), /same-pet/);
+    s.end('s');
+    elapsed += 4 * minute;
+    wall += 4 * minute;
+    f.setTime(wall);
+    s.prepare(input('s', 'last-millisecond', { events: [first] }));
+    s.claim('s', message('last-millisecond'), 2);
+    assert.match(s.render('s'), /same-pet/);
+    s.end('s');
+    elapsed++;
+    f.setTime(++wall);
+    s.prepare(input('s', 'late', { events: [first, event('new-pet', wall)] }));
+    s.claim('s', message('late'), 3);
+    assert.match(s.render('s'), /new-pet/);
+    assert.doesNotMatch(s.render('s'), /same-pet/);
+    s.end('s');
+
+    // A distinct timestamp is a distinct unconsumed interaction. Another
+    // Session also owns its own observation, even with equal ids and times.
+    s.prepare(input('s', 'corrected-time', { events: [event('same-pet', wall)] }));
+    s.claim('s', message('corrected-time'), 4);
+    assert.match(s.render('s'), /same-pet/);
+    s.prepare(input('other', 'late', { events: [first] }));
+    s.claim('other', message('late'), 1);
+    assert.match(s.render('other'), /same-pet/);
+  });
+}
+
 test('expired/future events and expired memory cannot become current facts', () => {
   const f = fixture(), s = f.service;
   s.prepare(input('s', 'a', { events: [event('future', START + 1000), event('old', START - 1800001)] }));
