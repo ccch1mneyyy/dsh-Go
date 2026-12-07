@@ -431,7 +431,7 @@ void main() {
 
     expect(find.byKey(const ValueKey('settings-whale-island-banner')), findsOneWidget);
     expect(find.text('鲸屿 · 专属 3D 小屋'), findsOneWidget);
-    expect(find.text('免费逛 82 万种 3D 小屋 · 点 Star 领专属编号'), findsOneWidget);
+    expect(find.text('免费漫游 · 点 Star 领专属'), findsOneWidget);
 
     // Tapping banner opens the 360° stage directly.
     await tester.tap(find.byKey(const ValueKey('settings-whale-island-banner')));

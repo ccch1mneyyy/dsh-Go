@@ -11680,7 +11680,7 @@ class L10nZh extends L10n {
   String get whaleIslandSettingsEntryTitle => '鲸屿 · 专属 3D 小屋';
 
   @override
-  String get whaleIslandSettingsEntryUnlit => '免费逛 82 万种 3D 小屋 · 点 Star 领专属编号';
+  String get whaleIslandSettingsEntryUnlit => '免费漫游 · 点 Star 领专属';
 
   @override
   String whaleIslandSettingsEntryLit(int serial) {

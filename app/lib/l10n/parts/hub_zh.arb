@@ -521,7 +521,7 @@
     }
   },
   "whaleIslandSettingsEntryTitle": "鲸屿 · 专属 3D 小屋",
-  "whaleIslandSettingsEntryUnlit": "免费逛 82 万种 3D 小屋 · 点 Star 领专属编号",
+  "whaleIslandSettingsEntryUnlit": "免费漫游 · 点 Star 领专属",
   "whaleIslandSettingsEntryLit": "第 {serial} 号鲸屿 · 进入 360° 盒庭",
   "@whaleIslandSettingsEntryLit": {
     "placeholders": {

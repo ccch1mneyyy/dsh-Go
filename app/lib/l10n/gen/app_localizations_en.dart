@@ -12342,7 +12342,7 @@ class L10nEn extends L10n {
   String get whaleIslandSettingsEntryTitle => 'Whale Island · 3D Diorama';
 
   @override
-  String get whaleIslandSettingsEntryUnlit => 'Explore 829K 3D dioramas · Star to claim yours';
+  String get whaleIslandSettingsEntryUnlit => '3D preview · Star to claim';
 
   @override
   String whaleIslandSettingsEntryLit(int serial) {

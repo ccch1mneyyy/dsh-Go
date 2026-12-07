@@ -813,7 +813,8 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
           );
 
     final chromeStyle = _stageChromeStyle(activeDna.theme);
-    final claimedCount = widget.totalClaimedHint ?? stargazer?.totalClaimed;
+    final fetchedTotalClaimed = lit ? null : ref.watch(whaleIslandTotalClaimedProvider).value;
+    final claimedCount = widget.totalClaimedHint ?? stargazer?.totalClaimed ?? fetchedTotalClaimed;
 
     return Scaffold(
       key: const ValueKey('whale-island-stage-sheet'),
@@ -1007,31 +1008,41 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
                         Row(
                           children: [
                             Expanded(
-                              child: SingleChildScrollView(
-                                controller: _controlScroll,
-                                scrollDirection: Axis.horizontal,
-                                physics: const BouncingScrollPhysics(),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    _MoodSegmentBar(selected: activeMood, onSelected: _selectMood),
-                                    const SizedBox(width: 5),
-                                    _CameraSegmentBar(selected: _selectedCamera, onSelected: _selectCamera),
-                                    const SizedBox(width: 5),
-                                    _DockChipButton(
-                                      key: const ValueKey('whale-island-roam-button'),
-                                      icon: AppIcons.generating,
-                                      label: roaming ? l10n.whaleIslandRoamNext : l10n.whaleIslandRoam,
-                                      onTap: _roamRandomStyle,
-                                    ),
-                                    const SizedBox(width: 5),
-                                    _DockChipButton(
-                                      key: const ValueKey('whale-island-dock-poster-button'),
-                                      icon: AppIcons.shareImage,
-                                      label: l10n.whaleIslandPosterBtn,
-                                      onTap: () => unawaited(_openPosterSheet()),
-                                    ),
-                                  ],
+                              child: ShaderMask(
+                                blendMode: BlendMode.dstIn,
+                                shaderCallback: (bounds) => const LinearGradient(
+                                  begin: Alignment.centerLeft,
+                                  end: Alignment.centerRight,
+                                  colors: [Colors.white, Colors.white, Colors.transparent],
+                                  stops: [0.0, 0.90, 1.0],
+                                ).createShader(bounds),
+                                child: SingleChildScrollView(
+                                  controller: _controlScroll,
+                                  scrollDirection: Axis.horizontal,
+                                  padding: const EdgeInsets.only(right: 14),
+                                  physics: const BouncingScrollPhysics(),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      _MoodSegmentBar(selected: activeMood, onSelected: _selectMood),
+                                      const SizedBox(width: 5),
+                                      _CameraSegmentBar(selected: _selectedCamera, onSelected: _selectCamera),
+                                      const SizedBox(width: 5),
+                                      _DockChipButton(
+                                        key: const ValueKey('whale-island-roam-button'),
+                                        icon: AppIcons.generating,
+                                        label: roaming ? l10n.whaleIslandRoamNext : l10n.whaleIslandRoam,
+                                        onTap: _roamRandomStyle,
+                                      ),
+                                      const SizedBox(width: 5),
+                                      _DockChipButton(
+                                        key: const ValueKey('whale-island-dock-poster-button'),
+                                        icon: AppIcons.shareImage,
+                                        label: l10n.whaleIslandPosterBtn,
+                                        onTap: () => unawaited(_openPosterSheet()),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
@@ -1414,8 +1425,8 @@ class _UnlitClaimSection extends StatelessWidget {
     }
 
     final shape = Squircle.border(AppShape.md);
-    final scarcityText = (claimedCount != null && claimedCount! > 0)
-        ? l10n.whaleIslandStatsScarcity(claimedCount!, (claimedCount! + 1).toString().padLeft(5, '0'))
+    final scarcityText = (claimedCount != null && claimedCount! >= 0)
+        ? l10n.whaleIslandStatsScarcity(claimedCount!, formatWhaleIslandSerialDigits(claimedCount! + 1))
         : null;
 
     return Column(

@@ -676,6 +676,43 @@ void main() {
     },
   );
 
+  testWidgets('unlit stage watches whaleIslandTotalClaimedProvider automatically including zero-claimed first seat', (
+    tester,
+  ) async {
+    final container = ProviderContainer(
+      overrides: [
+        whaleIslandPreviewCacheProvider.overrideWithValue(memoryCache),
+        whaleIslandTotalClaimedProvider.overrideWith((_) async => 0),
+        starLinkOpenerProvider.overrideWithValue((_) async => true),
+        starPromptStoreProvider.overrideWithValue(starStore),
+        starPromptGateProvider.overrideWithValue(false),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: withTestFonts(buildLightTheme()),
+          locale: AppLocale.zhCN,
+          supportedLocales: AppLocale.supported,
+          localizationsDelegates: L10n.localizationsDelegates,
+          home: WhaleIslandStageSheet(stageBuilder: (_, _, events) => _ReadyStage(events: events)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('whale-island-scarcity-hint')), findsOneWidget);
+    expect(find.text('0 位观星者已入驻 · 下一顺号 NO. 00001'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('slim 2-row GlassSurface stage fits 360dp at 1.3x scale in en without overflow', (tester) async {
     AppLocale.use(AppLocale.en);
     final container = ProviderContainer(

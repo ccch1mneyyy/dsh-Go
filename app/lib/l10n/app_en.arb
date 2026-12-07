@@ -3593,7 +3593,7 @@
   "whaleIslandUnlockCelebration": "Welcome home, keeper of Whale Island #{serialNo}",
   "whaleIslandStatsScarcity": "{claimed} stargazers settled · Next NO. {nextSerial}",
   "whaleIslandSettingsEntryTitle": "Whale Island · 3D Diorama",
-  "whaleIslandSettingsEntryUnlit": "Explore 829K 3D dioramas · Star to claim yours",
+  "whaleIslandSettingsEntryUnlit": "3D preview · Star to claim",
   "whaleIslandSettingsEntryLit": "Island #{serial} · Enter 360° diorama",
   "whaleIslandStarPromptCardTitle": "Star to claim your unique numbered 3D diorama",
   "whaleIslandStarPromptCardSub": "829,440 unique rooms · Embossed serial nameplate",

@@ -21675,7 +21675,7 @@ abstract class L10n {
   /// No description provided for @whaleIslandSettingsEntryUnlit.
   ///
   /// In zh, this message translates to:
-  /// **'免费逛 82 万种 3D 小屋 · 点 Star 领专属编号'**
+  /// **'免费漫游 · 点 Star 领专属'**
   String get whaleIslandSettingsEntryUnlit;
 
   /// No description provided for @whaleIslandSettingsEntryLit.

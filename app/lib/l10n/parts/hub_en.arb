@@ -366,7 +366,7 @@
     }
   },
   "whaleIslandSettingsEntryTitle": "Whale Island · 3D Diorama",
-  "whaleIslandSettingsEntryUnlit": "Explore 829K 3D dioramas · Star to claim yours",
+  "whaleIslandSettingsEntryUnlit": "3D preview · Star to claim",
   "whaleIslandSettingsEntryLit": "Island #{serial} · Enter 360° diorama",
   "@whaleIslandSettingsEntryLit": {
     "placeholders": {
