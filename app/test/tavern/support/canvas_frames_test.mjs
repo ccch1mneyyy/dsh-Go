@@ -44,7 +44,7 @@ function front(host, id, view = {}) {
   const app = { textContent: '' }, spinner = { hidden: false };
   const doc = Object.assign(new EventTarget(), {
     readyState: 'loading',
-    head: { insertBefore() {} }, body: { scrollHeight: 64, getBoundingClientRect: () => ({ bottom: 64 }) },
+    head: { insertBefore(node) { this.firstChild = node; } }, body: { scrollHeight: 64, getBoundingClientRect: () => ({ bottom: 64 }) },
     createElement: () => ({}), querySelectorAll: () => [], getElementById: (key) => key === 'app' ? app : spinner,
   });
   const message = {
@@ -63,6 +63,11 @@ function front(host, id, view = {}) {
   host.dsh.openFront(child);
   return { doc, events, child, frame, app, spinner };
 }
+
+test('the generated canvas can load on WebKit versions without regexp lookbehind', () => {
+  // One unsupported regexp literal prevents even the first bridge call.
+  assert.equal(/\(\?<[=!]/.test(script), false);
+});
 
 test('worldbook bindings keep their directory names on the host and its front ends', async () => {
   const { host } = canvas();
@@ -152,6 +157,50 @@ test('five independent front ends read and update their own floor after ready, a
   }
 });
 
+test('two front ends can subscribe the same callback with different lifetimes', async () => {
+  const { host } = canvas();
+  const first = front(host, 0), second = front(host, 1);
+  const seen = [], shared = word => seen.push(word);
+  first.child.TavernHelper.eventOn('changed', shared);
+  first.child.TavernHelper.eventOn('changed', shared);
+  const once = second.child.getContext().eventSource.once('changed', shared);
+  await host.eventEmit('changed', 'both');
+  await host.eventEmit('changed', 'persistent');
+  assert.deepEqual(seen, ['both', 'both', 'persistent']);
+
+  second.child.eventOn('changed', shared);
+  once.stop(); // The expired subscription cannot stop its replacement.
+  first.events.dispatchEvent(new Event('pagehide'));
+  await host.eventEmit('changed', 'second');
+  assert.deepEqual(seen, ['both', 'both', 'persistent', 'second']);
+});
+
+test('removing and reordering a shared callback only changes its owning front end', async () => {
+  const { host } = canvas();
+  const a = front(host, 0).child, b = front(host, 1).child;
+  const seen = [], fn = () => seen.push('shared');
+  const emit = async name => { seen.length = 0; await host.eventEmit(name); return seen.slice(); };
+  const handle = a.eventOn('one', fn);
+  host.eventOn('one', () => seen.push('middle'));
+  b.eventOn('one', fn);
+  b.eventMakeFirst('one', fn);
+  assert.deepEqual(await emit('one'), ['shared', 'shared', 'middle']);
+  b.eventMakeLast('one', fn);
+  assert.deepEqual(await emit('one'), ['shared', 'middle', 'shared']);
+  a.getContext().eventSource.removeListener('one', fn);
+  assert.deepEqual(await emit('one'), ['middle', 'shared']);
+  a.eventOn('one', fn);
+  handle.stop();
+  assert.deepEqual(await emit('one'), ['middle', 'shared', 'shared']);
+  const scoped = a.eventOn('two', fn);
+  b.eventOn('two', fn);
+  b.eventClearListener(fn);
+  assert.deepEqual(await emit('one'), ['middle', 'shared']);
+  assert.deepEqual(await emit('two'), ['shared']);
+  scoped.stop(); // The caller need not be inside the registering frame.
+  assert.deepEqual(await emit('two'), []);
+});
+
 test('growing front ends keep a bottom reader attached and leave a reader of earlier rows alone', async () => {
   const { host } = canvas();
   await host.waitGlobalInitialized('Mvu');
@@ -179,4 +228,170 @@ test('growing front ends keep a bottom reader attached and leave a reader of ear
 test('jQuery selectors and ready handlers stay in each real frame', { skip: !process.env.CHROME_BIN }, async () => {
   const { checkBrowser } = await import('./canvas_frames_browser.mjs');
   await checkBrowser(html, process.env.CHROME_BIN);
+});
+
+test('visible front ends subscribe with TavernHelper event names until their own page closes', async () => {
+  const {host} = canvas();
+  await host.waitGlobalInitialized('Mvu');
+  const first = front(host, 1), second = front(host, 2);
+  for (const row of [first, second]) {
+    vm.runInContext(
+      'window.seen=[];TavernHelper.eventOn(TavernHelper.tavern_events.MESSAGE_RECEIVED,id=>seen.push(id))',
+      row.child,
+    );
+  }
+  await host.eventEmit(host.tavern_events.MESSAGE_RECEIVED, 3);
+  first.events.dispatchEvent(new Event('pagehide'));
+  await host.eventEmit(host.tavern_events.MESSAGE_RECEIVED, 4);
+  assert.deepEqual([...first.child.seen], [3]);
+  assert.deepEqual([...second.child.seen], [3, 4]);
+});
+
+test('a message event calls each listener as its owner when it unregisters or emits again', async () => {
+  const { host } = canvas();
+  await host.waitGlobalInitialized('Mvu');
+  const button = front(host, 1).child, other = front(host, 2).child;
+  const hidden = { seen: 0 };
+  hidden.window = hidden;
+  vm.createContext(hidden);
+  hidden.document = {
+    createElement: () => ({}),
+    head: { appendChild(script) { vm.runInContext(script.textContent, hidden); } },
+  };
+  host.document.createElement = () => ({
+    dataset: {}, style: { setProperty() {} }, setAttribute() {}, contentWindow: hidden,
+  });
+  host.document.body.appendChild = el => { if (el.onload) queueMicrotask(() => el.onload()); };
+  host.dsh.setScripts([{
+    key: 'card', id: 'script', name: 'card', owner: { scope: 'character', id: 'c' },
+    content: `
+      function remove() { window.seen++; eventRemoveListener('changed', remove); }
+      function clear() { window.seen++; eventClearListener(clear); }
+      eventOn('changed', remove); eventOn('changed', clear); eventOn('again', clear);
+    `,
+  }]);
+  await turn();
+  const seen = [];
+  host.eventOn('changed', function page() {
+    seen.push('page');
+    host.eventRemoveListener('changed', page);
+    other.eventEmitAndWait('inner');
+  });
+  button.eventOn('inner', function nested() {
+    seen.push('nested');
+    button.eventRemoveListener('inner', nested);
+  });
+  other.eventOn('changed', () => seen.push('other'));
+  await button.eventEmit('changed');
+  await button.eventEmit('changed');
+  await button.eventEmit('again');
+  assert.equal(hidden.seen, 2);
+  assert.deepEqual(seen, ['page', 'nested', 'other', 'other']);
+});
+
+test('open frames keep their theme stylesheet until its inherited appearance changes', () => {
+  const { host } = canvas();
+  const chat = host.document.getElementById('chat');
+  const frames = [], styles = [];
+  let resize, rootStyle, writes = 0;
+  host.innerHeight = 800;
+  host.addEventListener = (name, fn) => { if (name === 'resize') resize = fn; };
+  host.MutationObserver = class {
+    constructor(callback) { this.callback = callback; }
+    observe(target) { if (target === host.document.documentElement) rootStyle = this.callback; }
+  };
+  chat.querySelectorAll = (selector) => selector === 'iframe[data-dsh-message]' ? frames : [];
+  const accents = new Map();
+  host.getComputedStyle = (frame) => ({
+    getPropertyValue: (key) => key === '--dsh-accent' ? accents.get(frame) || 'black' : '',
+    fontSize: '16px', lineHeight: '24px', fontFamily: 'sans-serif',
+  });
+  for (let i = 0; i < 8; i++) {
+    const { frame, doc } = front(host, i);
+    frames.push(frame);
+    const style = doc.head.firstChild;
+    styles.push(style);
+    let css = style.textContent;
+    assert.match(css, /--dsh-vh:8px/);
+    Object.defineProperty(style, 'textContent', {
+      get: () => css,
+      set(value) { writes++; css = value; },
+    });
+  }
+
+  for (let i = 0; i < 100; i++) resize();
+  for (let i = 0; i < 20; i++) rootStyle();
+  assert.equal(writes, 0);
+  accents.set(frames[2], 'red');
+  rootStyle();
+  assert.equal(writes, 1);
+  assert.match(styles[2].textContent, /--dsh-accent:red/);
+  assert.match(styles[3].textContent, /--dsh-accent:black/);
+
+  host.innerHeight = 650;
+  resize();
+  rootStyle();
+  assert.equal(writes, 9);
+  for (const style of styles) assert.match(style.textContent, /--dsh-vh:6.5px/);
+});
+
+test('a recycled frame drops its pending global waits while the host and live frame still receive the value', async () => {
+  const { host } = canvas();
+  const result = (promise) => promise.then((value) => ['ok', value], (error) => ['error', error.code]);
+  const name = 'LaterFrontConfig';
+  const hostWait = result(host.waitGlobalInitialized(name));
+  const live = front(host, 0);
+  const liveWait = result(live.child.waitGlobalInitialized(name));
+  const retired = [];
+  for (let i = 0; i < 40; i++) {
+    const { child, events } = front(host, i);
+    retired.push(result(child.waitGlobalInitialized(name)));
+    retired.push(result(child.TavernHelper.waitGlobalInitialized(name)));
+    retired.push(result(child.dsh.scripts.waitGlobalInitialized(name)));
+    events.dispatchEvent(new Event('pagehide'));
+  }
+  host.initializeGlobal(name, 42);
+  assert.deepEqual(await hostWait, ['ok', 42]);
+  assert.deepEqual(await liveWait, ['ok', 42]);
+  assert.deepEqual(await Promise.all(retired), Array.from({ length: 120 }, () => ['error', 'noContext']));
+});
+
+test('replacing a script under the same key cancels only that instance’s global waits', async () => {
+  const { host } = canvas();
+  const children = [];
+  host.document.createElement = (tag) => {
+    if (tag !== 'iframe') return { style: { setProperty() {} }, querySelectorAll: () => [] };
+    const child = { document: { createElement: () => ({}), head: { appendChild() {} } } };
+    child.window = child;
+    vm.createContext(child);
+    children.push(child);
+    return { contentWindow: child, dataset: {}, style: {}, setAttribute() {}, remove() {} };
+  };
+  host.document.body.appendChild = (node) => { if (node.contentWindow) node.onload(); };
+  const script = (content) => ({
+    key: 'card/theme', id: 'theme', name: 'Theme', owner: { kind: 'character', scriptId: 'theme' },
+    content, buttonList: [],
+  });
+  host.dsh.setScripts([script('first')]);
+  await turn();
+  assert.equal(children.length, 1);
+  const watch = (child, n, name) => vm.runInContext(
+    `Promise.all([waitGlobalInitialized, TavernHelper.waitGlobalInitialized, dsh.scripts.waitGlobalInitialized]
+      .map((wait) => Promise.resolve(${JSON.stringify(name)}).then(wait).then(v => v, error => error.code)))`,
+    child, { filename: 'dsh-script-' + n + '.js' },
+  );
+  children[0].TavernHelper.cardProperty = 7;
+  assert.equal(host.TavernHelper.cardProperty, 7);
+  host.dsh.scripts.anotherProperty = 8;
+  assert.equal(children[0].dsh.scripts.anotherProperty, 8);
+  const old = watch(children[0], 0, 'LaterScriptConfig');
+  await turn();
+  host.dsh.setScripts([script('second')]);
+  await turn();
+  assert.equal(children.length, 2);
+  const next = watch(children[1], 1, 'LaterScriptConfig');
+  host.initializeGlobal('LaterScriptConfig', 'fresh');
+  assert.deepEqual(Array.from(await old), ['noContext', 'noContext', 'noContext']);
+  assert.deepEqual(Array.from(await next), ['fresh', 'fresh', 'fresh']);
+  assert.deepEqual(Array.from(await watch(children[0], 0, 'LaterScriptConfig')), ['noContext', 'noContext', 'noContext']);
 });
