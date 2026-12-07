@@ -278,9 +278,7 @@ void witnessedOrders() {
 
 void prefillAndOrder() {
   witnessedOrders();
-  testWidgets('prefill and prompt previews keep complete visible characters on the first nonblank line', (
-    tester,
-  ) async {
+  testWidgets('prefill and prompt previews keep complete visible characters on the first nonblank line', (tester) async {
     final prefix = '林' * 39;
     final raw = jsonDecode(_preset) as Map<String, Object?>;
     raw['assistant_prefill'] = '\r\n  $prefix🙂${' ' * 4000}\r\n下一行';
