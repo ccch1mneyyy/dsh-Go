@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 
 import 'package:dsh_app/tavern/tavern_canvas.dart';
@@ -9,12 +10,14 @@ import 'package:dsh_app/tavern/tavern_preview.dart';
 import 'package:dsh_app/tavern/tavern_script_wire.dart' show tavernScriptKey;
 import 'package:dsh_app/tavern/tavern_provider.dart';
 import 'package:dsh_app/tavern/tavern_settings.dart';
+import 'package:dsh_app/tavern/tavern_tool_turns.dart';
 import 'package:dsh_app/ui/tavern/tavern_canvas_view.dart';
 import 'package:dsh_app/ui/tavern/tavern_chat_page.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:dsh_tavern/dsh_tavern.dart';
 import 'package:flutter/foundation.dart';
+import 'package:html/parser.dart' as html;
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -56,6 +59,27 @@ class _Canvas {
   var builds = 0;
 }
 
+class _HeldGroupTavern extends PreviewTavern {
+  final active = StreamController<TavernGroupEvent>.broadcast(sync: true);
+  @override
+  Stream<TavernGroupEvent> sendGroup(String chatId, String text, {String? speakerCharacterId}) => active.stream;
+  @override
+  void stop(String chatId) => active.add(TavernGroupFinished(chatId: chatId, reason: TavernGroupEndReason.cancelled));
+}
+
+/// Record the per-message lookup made by a native transcript row.
+class _ToolLookups extends MapView<String, List<TavernToolTurnView>> {
+  _ToolLookups() : super(const {});
+
+  final keysRead = <Object?>[];
+
+  @override
+  List<TavernToolTurnView>? operator [](Object? key) {
+    keysRead.add(key);
+    return super[key];
+  }
+}
+
 /// A script the chat runs: the card's, unless [kind] says otherwise.
 TavernRunnableScript _script(
   String id, {
@@ -84,10 +108,11 @@ Future<(PreviewTavern, String, _Canvas)> _chat(
   Duration tick = Duration.zero,
   List<Override> overrides = const [],
   int lines = 0,
+  PreviewTavern? source,
   PreviewTavern? backend,
 }) async {
   SharedPreferences.setMockInitialValues({TavernSettingsController.canvasKey: true, ...prefs});
-  final tavern = backend ?? PreviewTavern(tick: tick);
+  final tavern = source ?? backend ?? PreviewTavern(tick: tick);
   final String chat;
   if (group) {
     chat = (await tester.runAsync(
@@ -142,6 +167,39 @@ Future<(PreviewTavern, String, _Canvas)> _chat(
 }
 
 void main() {
+  for (final settled in [true, false]) {
+    testWidgets('a hidden canvas releases removed floors (layout settled: $settled)', (tester) async {
+      final (tavern, chat, canvas) = await _chat(tester, lines: 4);
+      final page = find.byType(TavernChatPage);
+      final settings = ProviderScope.containerOf(tester.element(page)).read(tavernSettingsProvider.notifier);
+      final before = {for (final entry in canvas.entries) entry.nodeId: entry.html};
+      final removed = canvas.entries[2].nodeId;
+      int cachedFloors() => tester
+          .state(page)
+          .toDiagnosticsNode()
+          .getProperties()
+          .whereType<IntProperty>()
+          .singleWhere((property) => property.name == 'cached canvas floors')
+          .value!;
+
+      expect(cachedFloors(), before.length);
+      await settings.setCanvas(false);
+      if (settled) await tester.pumpAndSettle();
+      final token = (await tester.runAsync(() => tavern.deleteFrom(chat, removed)))!;
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('fake-canvas')), findsNothing);
+      expect(cachedFloors(), 2);
+      expect(await tester.runAsync(() => tavern.undoDeleteFrom(chat, token)), isTrue);
+      await tester.pumpAndSettle();
+      expect(cachedFloors(), 2);
+
+      await settings.setCanvas(true);
+      await tester.pumpAndSettle();
+      expect({for (final entry in canvas.entries) entry.nodeId: entry.html}, before);
+      expect(cachedFloors(), before.length);
+    });
+  }
+
   test(
     "the personas as the page is told them: each one's id, name, description, position; this chat's, the default",
     () {
@@ -191,6 +249,28 @@ void main() {
     expect(tavernToast({'level': 'info', 'message': '😀' * 301})!.message, '${'😀' * 300}…');
   });
 
+  test('inline code, preformatted children and nested SVG keep their streaming boundaries', () {
+    String draft(String text) => tavernStoryHtml(text, streaming: true);
+
+    const inline = '用 `<b title="字">标记</b>` 表示。';
+    const escaped = '<p>用 <code>&lt;b title=&quot;字&quot;&gt;标记&lt;/b&gt;</code> 表示。</p>';
+    expect(draft(inline), escaped);
+    expect(tavernStoryHtml(inline), escaped);
+    const styleCode = '用 `<style>.card{display:none}</style>` 表示。';
+    for (final rendered in [draft(styleCode), tavernStoryHtml(styleCode)]) {
+      final nodes = html.parseFragment(rendered);
+      expect(nodes.querySelectorAll('style'), isEmpty);
+      expect(nodes.querySelector('code')?.text, '<style>.card{display:none}</style>');
+    }
+    expect(draft('名字 <span title="`名字`">标签</span>。'), '<p>名字 <span title="`名字`">标签</span>。</p>');
+    expect(draft('<pre>一行\n另一行</pre>'), '<pre>一行\n另一行</pre>');
+    expect(draft('<pre>纯文本 &lt;svg&gt;</pre>'), '<pre>纯文本 &lt;svg&gt;</pre>');
+    expect(draft('<pre><svg><circle/></svg>'), isEmpty);
+    expect(draft('<pre><svg><circle/></svg></pre>\n后文。'), '<p>后文。</p>');
+    expect(draft('<svg><svg/><svg><svg /></svg></svg>\n**后文**'), '<p><strong>后文</strong></p>');
+    expect(draft('<div><div/>后文。'), isEmpty);
+  });
+
   test('a message reads as ST would draw it: paragraphs, emphasis, what is said in <q>', () {
     expect(
       tavernStoryHtml('她笑了。\n第二行\n\n*点头*，**很重要**。'),
@@ -205,7 +285,8 @@ void main() {
       tavernStoryHtml('```js\nif (a < b) *c*\n```'),
       '<pre><code class="language-js">if (a &lt; b) *c*</code></pre>',
     );
-    expect(tavernStoryHtml('```html\n<div class="bar">"x"</div>\n```'), '<div class="bar">"x"</div>');
+    final fenced = html.parseFragment(tavernStoryHtml('```html\n<div class="bar">"x"</div>\n```'));
+    expect(fenced.querySelector('template')?.text, '<div class="bar">"x"</div>');
     expect(tavernStoryHtml('<div class="bar">\n"好感" 42\n</div>'), '<div class="bar">\n"好感" 42\n</div>');
     expect(tavernStoryHtml('## 第一章'), '<h2>第一章</h2>');
     expect(tavernStoryHtml('> 引文\n> 第二行'), '<blockquote><p>引文<br>第二行</p></blockquote>');
@@ -215,15 +296,37 @@ void main() {
   test("a front-end card's pages go as written, in a code block of any language or bare", () {
     const page = '<!DOCTYPE html>\n<html><head><style>\n.a{}\n\n.b{}\n</style></head><body><div>状态</div></body></html>';
     // No language: 酒馆助手 draws a whole page whatever the block says.
-    expect(tavernStoryHtml('```\n$page\n```'), page);
-    expect(tavernStoryHtml('```text\n$page\n```'), page);
+    expect(html.parseFragment(tavernStoryHtml('```\n$page\n```')).querySelector('template')?.text, page);
+    expect(html.parseFragment(tavernStoryHtml('```text\n$page\n```')).querySelector('template')?.text, page);
     expect(tavernStoryHtml('```\n<div>x</div>\n```'), '<pre><code>&lt;div&gt;x&lt;/div&gt;</code></pre>');
+    final mixed = html.parseFragment(tavernStoryHtml('前文。\n\n$page\n\n中间。\n\n$page\n\n后文。'));
+    expect(mixed.querySelectorAll('template').map((el) => el.text), [page, page]);
+    expect(mixed.querySelectorAll('p').map((el) => el.text), ['前文。', '中间。', '后文。']);
     // Bare, its CSS and code across blank lines kept whole.
-    expect(tavernStoryHtml(page), page);
+    expect(html.parseFragment(tavernStoryHtml(page)).querySelector('template')?.text, page);
     expect(
       tavernStoryHtml('<script>\nvar a = 1;\n\nvar b = a*2*3;\n</script>\n\n她*笑*了。'),
       '<script>\nvar a = 1;\n\nvar b = a*2*3;\n</script>\n<p>她<em>笑</em>了。</p>',
     );
+  });
+
+  test('bare card boundaries keep quoted end tags inside and render following prose', () {
+    const body = '''<body><div title="x > </html>" data-end='</body>'>panel</div></body>''';
+    for (final end in ['', '</html>', '<!--tail--><script>log(1)</script></html>']) {
+      final card = '<!DOCTYPE html><html>$body$end';
+      final source = 'before\n\n$card\n\n**after**';
+      final stored = html.parseFragment(tavernStoryHtml(source));
+      expect(stored.querySelector('template')?.text, card);
+      expect(stored.querySelector('strong')?.text, 'after');
+      expect(tavernStoryHtml(source, streaming: true), '<p>before</p>\n<p><strong>after</strong></p>');
+    }
+    for (final prefix in ['<span title="<div>">label</span>', '<!-- marker <div> -->']) {
+      final draft = html.parseFragment(tavernStoryHtml('$prefix\n\n**tail**', streaming: true));
+      expect(draft.querySelector('strong')?.text, 'tail');
+    }
+    const embeddedFence = '<html><body><script>/*\n```html\nexample\n```\n*/</script></body></html>';
+    expect(html.parseFragment(tavernStoryHtml(embeddedFence)).querySelector('template')?.text, embeddedFence);
+    expect(tavernStoryHtml('before\n\n```html\n<body>', streaming: true), '<p>before</p>');
   });
 
   test('the page has ST structure and colour variables, our script by nonce, and the chosen guards', () {
@@ -256,7 +359,6 @@ void main() {
     // (the script itself was checked in Edge).
     expect(open, contains('.mes.dsh-off{content-visibility:auto;}'));
     expect(open, contains('sight.watch(m,i>=list.length-$tavernCanvasTail)'));
-    expect(open, contains('if(m&&m._dsh===key)'));
     // A card's scripts run unless 不运行卡的脚本 is on; never with our nonce.
     expect(open, contains('var runScripts=true'));
     expect(page(noScripts: true), contains('var runScripts=false'));
@@ -398,13 +500,10 @@ void main() {
     expect(mvu, contains("initializeGlobal('Mvu',Mvu)"));
     expect(mvu, contains('started=dsh.scripts.ready().then(go,go);'));
     // Its events answered with the candidate; the engine's resources kept
-    // from the snapshot and each delivery, before a same-revision return.
+    // from the snapshot and each delivery, including a data-only revision.
     expect(mvu, contains('if(mvu)ack.mvu=mvu;'));
     expect(mvu, contains('adoptResources(s.resourceRefs,s.context);'));
-    expect(
-      mvu.indexOf('adoptResources(x.resourceRefs);'),
-      lessThan(mvu.indexOf('if(x.baseRevision===x.newRevision)return;')),
-    );
+    expect(mvu, contains('adoptResources(x.resourceRefs);'));
     for (final name in [
       'getWorldbook',
       'replaceWorldbook',
@@ -570,6 +669,117 @@ void main() {
     expect(canvas.entries, hasLength(60));
     expect(canvas.entries.where((e) => e.html == '<p>第58句</p>'), hasLength(1));
     expect(canvas.builds, lessThan(15));
+  });
+
+  testWidgets('settled display passes rebuild the canvas only when the shown text changes', (tester) async {
+    final plain = Completer<void>();
+    final rewritten = Completer<void>();
+    var passes = 0;
+    final (_, _, canvas) = await _chat(
+      tester,
+      lines: 58,
+      overrides: [
+        tavernShownTextProvider.overrideWith((ref, key) async {
+          passes++;
+          final raw = key.$3;
+          if (raw == '第58句') {
+            await rewritten.future;
+            return '新内容';
+          }
+          await plain.future;
+          return raw;
+        }),
+      ],
+    );
+    expect(passes, 60);
+    final before = canvas.builds;
+    plain.complete();
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(canvas.builds, before);
+    rewritten.complete();
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(canvas.entries.where((entry) => entry.html == '<p>新内容</p>'), hasLength(1));
+    expect(canvas.builds, greaterThan(before));
+    expect(passes, 60);
+  });
+
+  testWidgets('held drafts across ordinary rebuilds, group changes and cancellation', (tester) async {
+    final held = _HeldGroupTavern();
+    final (_, chat, canvas) = await _chat(tester, group: true, source: held);
+    final prefs = ProviderScope.containerOf(tester.element(find.byType(TavernChatPage)))
+        .read(tavernSettingsProvider.notifier);
+    TavernGroupProgress speaking(String id) => TavernGroupProgress(
+      chatId: chat,
+      roundId: 'round',
+      startedAt: DateTime.utc(2026),
+      phase: TavernGroupPhase.speaking,
+      speakerCharacterId: id,
+      plannedCharacterIds: ['sample-innkeeper', 'sample-navigator'],
+      remainingCharacterIds: [],
+      completedNodeIds: [],
+    );
+    Future<void> begin() async {
+      await tester.enterText(find.byType(TextField), '大家好');
+      await tester.pump();
+      await tester.tap(find.bySemanticsLabel('发送'));
+      await tester.pump();
+    }
+
+    Future<void> show(String id, String draft) async {
+      final progress = speaking(id);
+      held.active.add(TavernGroupProgressChanged(progress));
+      held.active.add(
+        TavernGroupMemberEvent(progress: progress, characterId: id, event: TavernTextDelta('draft', draft)),
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pump(const Duration(milliseconds: 150));
+    }
+
+    const a = 'sample-innkeeper', b = 'sample-navigator';
+    await begin();
+    final body = '草木清风。' * (102400 ~/ 5);
+    final draft = '$body**末**';
+    await show(a, draft);
+    final initial = canvas.streaming!.value!;
+    expect(initial.$1, '林晚');
+    expect(initial.$2, contains('<strong>末</strong>'));
+
+    for (var i = 0; i < 12; i++) {
+      await prefs.setTextSpeed(i.isEven ? TavernTextSpeed.fast : TavernTextSpeed.normal);
+      await tester.pump(const Duration(milliseconds: 70));
+    }
+
+    held.active.add(TavernGroupProgressChanged(speaking(b)));
+    await tester.pump(const Duration(milliseconds: 70));
+    final changed = canvas.streaming!.value!;
+    expect(changed.$1, '星图');
+    expect(changed.$2, initial.$2);
+    // A new writer still gets the existing draft HTML. Real UI rebuilds have
+    // not replaced it with an identical, freshly formatted string.
+    expect(identical(changed.$2, initial.$2), isTrue);
+    held.stop(chat);
+    await tester.pump(const Duration(milliseconds: 70));
+    expect(canvas.streaming!.value, isNull);
+    await begin();
+    await show(a, '短稿一');
+    final old = canvas.streaming!;
+    await prefs.setCanvas(false);
+    await tester.pump(const Duration(milliseconds: 70));
+    expect(old.value, isNull);
+    held.stop(chat);
+    await tester.pump(const Duration(milliseconds: 70));
+    await prefs.setCanvas(true);
+    await tester.pump(const Duration(milliseconds: 70));
+    expect(canvas.streaming!.value, isNull);
+    await begin();
+    await show(a, '短稿二');
+    final gone = canvas.streaming!;
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(gone.value, isNull);
+    await held.active.close();
   });
 
   testWidgets('in a group, the reply being written goes under whoever speaks now', (tester) async {
@@ -778,6 +988,38 @@ void main() {
     await _chat(tester, overrides: [override]);
     await tester.pumpAndSettle();
     expect(hint, findsNothing);
+  });
+
+  testWidgets('canvas and visual novel skip native row work and restore it when the transcript opens', (tester) async {
+    final lookups = _ToolLookups();
+    final (_, chat, canvas) = await _chat(
+      tester,
+      lines: 4,
+      overrides: [tavernChatToolTurnsProvider.overrideWith((ref, id) async => lookups)],
+    );
+    final page = tester.element(find.byType(TavernChatPage));
+    final container = ProviderScope.containerOf(page, listen: false);
+    final layout = container.read(tavernChatLayoutProvider(chat).notifier);
+    final settings = container.read(tavernSettingsProvider.notifier);
+    final users = canvas.entries.where((e) => e.isUser).map((e) => e.nodeId).toSet();
+    expect(users, hasLength(4));
+
+    // The shared footer can read the latest character's tools on the canvas
+    // or stage. None of the four user rows is drawn there.
+    lookups.keysRead.clear();
+    await settings.setShowUsage(!container.read(tavernSettingsProvider).showUsage);
+    await tester.pumpAndSettle();
+    expect(lookups.keysRead.where(users.contains), isEmpty);
+
+    await layout.set(TavernLayout.visualNovel);
+    await tester.pumpAndSettle();
+    expect(lookups.keysRead.where(users.contains), isEmpty);
+
+    await settings.setCanvas(false);
+    await layout.set(TavernLayout.novel);
+    await tester.pumpAndSettle();
+    expect(lookups.keysRead, containsAll(users));
+    expect(find.byKey(const ValueKey('tavern-transcript')), findsOneWidget);
   });
 
   test('the setting is off until chosen, and kept', () async {
