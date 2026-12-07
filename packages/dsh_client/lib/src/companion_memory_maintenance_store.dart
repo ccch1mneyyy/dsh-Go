@@ -817,7 +817,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
             (terminal == 'provider_error' && usage['http_status'] == 200 &&
              const {'rate_limit_error', 'overloaded_error'}.contains(usage['initial_provider_rejection']));
         final mayReopen = !unexamined || turn == null || turn['closed'] == 0 ||
-            !_capturedScreenScope(turn) || _ownsPendingScreenScope(turn['id'] as String);
+            !_screenScopeRequiresMarker(turn) || _ownsPendingScreenScope(turn['id'] as String);
         if (released) {
           _recordUnsentUsage(row, usage);
           // A first reader may already have retired the claim while the
@@ -1274,7 +1274,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
         if (sources.isEmpty && !privateWork.any((child) => _agentMaintenanceSources(claim, child).isNotEmpty)) {
           continue;
         }
-      } else if (!full && !sources.any((s) => s['character_id'] == null && isCompanionScreenMemorySource(s))) {
+      } else if (!full && !sources.any(isCompanionScreenMemorySource)) {
         continue;
       }
       final scopes = jsonDecode(claim['scope_card_revisions'] as String) as Map<String, dynamic>;
@@ -1560,7 +1560,9 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     }
   }
 
-  bool _capturedScreenScope(Row turn) => _db.select('''
+  // Earlier readers only wrote a pending marker for a screen line with this
+  // exact role. A missing marker has no meaning for their other shared lines.
+  bool _screenScopeRequiresMarker(Row turn) => _db.select('''
     SELECT 1 FROM memory_agent_maintenance_claims p JOIN json_each(p.source_revisions) captured
       JOIN memory_messages m ON m.id=captured.key
     WHERE p.id=? AND m.role='assistant' AND m.character_id IS ? AND substr(m.id,1,7)='screen:' LIMIT 1
@@ -1587,7 +1589,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     // Only this actually served scope, never the parent's unserved roles.
     final cards = _agentRevisions(turn['shown_cards'] as String);
     final provisional = !successful && !_agentMaintenanceEffectPossible(turn, includeMissingUsage: false);
-    if (provisional && _capturedScreenScope(turn)) _rememberPendingScreenScope(turn);
+    if (provisional && _screenScopeRequiresMarker(turn)) _rememberPendingScreenScope(turn);
     if (provisional && cards.isNotEmpty) {
       _db.execute('''CREATE TABLE IF NOT EXISTS memory_agent_pending_card_reviews(
         turn_id TEXT NOT NULL REFERENCES memory_agent_turns(id) ON DELETE CASCADE,
