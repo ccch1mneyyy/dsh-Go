@@ -9,8 +9,12 @@
 import 'dart:convert';
 import 'dart:ui' show Color;
 
+import 'tavern_code_spans.dart';
 import 'tavern_components.dart';
+import 'tavern_font_styles.dart';
 import 'tavern_page_perf.dart';
+
+export 'tavern_code_spans.dart' show tavernFence, tavernStreamFence;
 
 /// Where islands and 整页画布 are loaded from: their pages' origin, so a card's
 /// localStorage works (a page with no base URL has the origin "null", which
@@ -84,14 +88,6 @@ Map<String, String> tavernPageColors(Map<String, Color> colors) => {
 String tavernPageColorsJs(Map<String, Color> colors) =>
     '(function(s){${tavernPageColors(colors).entries.map((e) => 's.setProperty(${jsonEncode(e.key)},${jsonEncode(e.value)});').join()}})(document.documentElement.style)';
 
-/// A fenced code block (up to three spaces in, as Markdown allows): its
-/// fence, its info string, its body. As CommonMark has it, the whole opening
-/// run is the fence, and it closes on a run of the same mark at least as long.
-final tavernFence = RegExp(
-  r'^[ ]{0,3}(`{3,}(?!`)|~{3,}(?!~))([^\n`]*)\n([\s\S]*?)\n?^[ ]{0,3}\1(?:(?<=`)`*|(?<=~)~*)[ \t]*$',
-  multiLine: true,
-);
-
 /// Whether a code block with [info] (its info string) and [body] is a page
 /// to show rather than code: an ```html block, or — whatever its language,
 /// or none — a whole page, as 酒馆助手 renders any code block whose text has
@@ -114,16 +110,11 @@ final _rawBound = RegExp(
 List<String> tavernHtmlBlocks(String text) {
   final blocks = <String>[];
   String? open;
+  var start = 0;
   var at = 0;
-  // The blank line kept as written, its spaces too, where it is the block's own.
-  String? gap;
-  void each(String block) {
-    if (open != null) {
-      blocks.last = '${blocks.last}$gap$block';
-    } else {
-      blocks.add(block);
-    }
-    for (final m in _rawBound.allMatches(block)) {
+  for (final blank in RegExp(r'\n[ \t]*\n').allMatches(text)) {
+    final part = text.substring(at, blank.start);
+    for (final m in _rawBound.allMatches(part)) {
       final tag = m[0]!;
       if (open == null) {
         if (tag == '<!--') {
@@ -135,14 +126,14 @@ List<String> tavernHtmlBlocks(String text) {
         open = null;
       }
     }
-  }
-
-  for (final blank in RegExp(r'\n[ \t]*\n').allMatches(text)) {
-    each(text.substring(at, blank.start));
-    gap = blank[0];
+    if (open == null) {
+      // A raw block keeps its original blank lines. Slice it once at the end.
+      blocks.add(start == at ? part : text.substring(start, blank.start));
+      start = blank.end;
+    }
     at = blank.end;
   }
-  each(text.substring(at));
+  blocks.add(text.substring(start));
   return blocks;
 }
 
@@ -150,6 +141,19 @@ final _blockHtml = RegExp(
   r'<(style|script|div|table|details|svg|section|article|center|iframe|canvas|form|button)\b',
   caseSensitive: false,
 );
+
+bool _hasBlockOutsideCode(String text) {
+  if (!_blockHtml.hasMatch(text)) return false;
+  if (!text.contains('`') && !text.contains('~')) return true;
+  final spans = tavernLiteralRanges(text);
+  var span = 0;
+  return _blockHtml.allMatches(text).any((tag) {
+    while (span < spans.length && tag.start >= spans[span].end) {
+      span++;
+    }
+    return span == spans.length || tag.start < spans[span].start;
+  });
+}
 
 /// Text that is only a little punctuation: what follows a component in the
 /// same sentence (「…`</dsh-item>`。」) goes back onto the text before it.
@@ -174,10 +178,7 @@ List<TavernPart> tavernParts(String text, {bool islands = true}) {
       }
     }
     parts.add(
-      // HTML in a code block is code, not a reason for a page.
-      islands && _blockHtml.hasMatch(segment.replaceAll(tavernFence, ''))
-          ? TavernIslandPart(_htmlOf(segment))
-          : TavernTextPart(segment.trim()),
+      islands && _hasBlockOutsideCode(segment) ? TavernIslandPart(_htmlOf(segment)) : TavernTextPart(segment.trim()),
     );
   }
 
@@ -194,7 +195,7 @@ List<TavernPart> tavernParts(String text, {bool islands = true}) {
 
   var at = 0;
   if (islands) {
-    for (final fence in tavernFence.allMatches(source)) {
+    for (final fence in tavernProseFences(source)) {
       final html = fence[3]!;
       // Other code stays in the text, Markdown's to draw.
       if (!tavernFenceIsHtml(fence[2]!, html)) continue;
@@ -213,19 +214,29 @@ List<TavernPart> tavernParts(String text, {bool islands = true}) {
 /// italics.
 String _htmlOf(String segment) {
   final out = <String>[];
+  final emphasis = RegExp(r'\*([^*\n]+)\*');
+  String prose(String text) {
+    String words(String s) => s.replaceAllMapped(emphasis, (m) => '<em>${m[1]}</em>').replaceAll('\n', '<br>');
+    final result = StringBuffer();
+    var at = 0;
+    for (final span in tavernCodeSpans(text)) {
+      result.write(words(text.substring(at, span.start)));
+      final code = tavernCodeText(text, span).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+      result.write('<code>$code</code>');
+      at = span.end;
+    }
+    return (result..write(words(text.substring(at)))).toString();
+  }
+
   void blocks(String text) {
     for (final block in tavernHtmlBlocks(text.trim())) {
       if (block.trim().isEmpty) continue;
-      out.add(
-        block.trimLeft().startsWith('<')
-            ? block
-            : '<p>${block.trim().replaceAllMapped(RegExp(r'\*([^*\n]+)\*'), (m) => '<em>${m[1]}</em>').replaceAll('\n', '<br>')}</p>',
-      );
+      out.add(block.trimLeft().startsWith('<') ? tavernHtmlBlockCode(block) : '<p>${prose(block.trim())}</p>');
     }
   }
 
   var at = 0;
-  for (final fence in tavernFence.allMatches(segment)) {
+  for (final fence in tavernProseFences(segment)) {
     blocks(segment.substring(at, fence.start));
     final code = fence[3]!.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
     out.add('<pre><code>$code</code></pre>');
@@ -242,7 +253,7 @@ bool tavernIslandReadsStory(String html) => _readsStory.hasMatch(html);
 
 final _readsStory = RegExp(
   r'(<script\b|\son[a-z]+\s*=)[\s\S]*\b(getVariables|getAllVariables|Mvu|getChatMessages|getCurrentMessageId|'
-  r'getLastMessageId|waitGlobalInitialized|initializeGlobal|SillyTavern|getContext|toastr|eventOn|eventOnce)\b',
+  r'getLastMessageId|waitGlobalInitialized|initializeGlobal|SillyTavern|TavernHelper|getContext|toastr|eventOn|eventOnce)\b',
   caseSensitive: false,
 );
 
@@ -275,6 +286,8 @@ String tavernIslandDocument(
   bool lowPower = false,
   bool perf = false,
 }) {
+  final content = tavernIslandFontStyles(html, offline: offline);
+  final fonts = !offline && content != html;
   final preload = noScripts
       ? ''
       : [
@@ -311,10 +324,11 @@ p{margin:0 0 .6em;}
 ${lowPower ? tavernCalmCss : ''}
 </style></head>
 <body>$preload<div id="dsh-island">
-$html
+$content
 </div>
 <script nonce="$nonce">
 (function(){
+${fonts ? "$tavernFontStylesJs document.addEventListener('DOMContentLoaded',function(){dshLoadFontStyles(document,false);},{once:true});" : ''}
   // The first height is also the readiness signal, including for empty cards.
   var page=window.dshIslandPage=$page,last=null;
   function report(){
@@ -326,7 +340,7 @@ $html
   document.addEventListener('toggle',report,true);
   setTimeout(report,0);setTimeout(report,300);setTimeout(report,1200);
 })();
-</script>${lowPower ? '\n<script nonce="$nonce">(function(){$tavernCalmJs  dshCalm();window.addEventListener(\'load\',function(){dshCalm();});})();</script>' : ''}${perf ? '\n<script nonce="$nonce">(function(){$tavernPerfJs  dshPerf(function(o){TavernIsland.postMessage(JSON.stringify(o));},function(){return {};});})();</script>' : ''}</body></html>''';
+</script>${lowPower ? '\n<script nonce="$nonce">(function(){$tavernCalmJs  dshCalm();})();</script>' : ''}${perf ? '\n<script nonce="$nonce">(function(){$tavernPerfJs  dshPerf(function(o){TavernIsland.postMessage(JSON.stringify(o));},function(){return {};});})();</script>' : ''}</body></html>''';
 }
 
 /// Delayed platform evaluations can land after a navigation on the same controller.
@@ -409,8 +423,15 @@ const _storyJs = r'''
     a=floor(a);b=floor(b);
     if(a>b){var t=a;a=b;b=t;}
     var role=o.role||'all',hide=o.hide_state||'all',out=[];
-    for(var f=Math.max(a,0);f<=b;f++){
-      var x=d.floors&&d.floors[f];
+    // A range can cover hundreds of messages while this island holds only
+    // a few floors. A single-floor getter still needs just one lookup.
+    var floors=d.floors||{},ids=a===b?[Math.max(a,0)]:Object.keys(floors).filter(function(k){
+      return /^(0|[1-9]\d*)$/.test(k);
+    }).map(Number).sort(function(x,y){return x-y;});
+    for(var i=0;i<ids.length;i++){
+      var f=ids[i];
+      if(!(f>=0&&f>=a&&f<=b))continue;
+      var x=floors[f];
       if(!x||(role!=='all'&&x.role!==role))continue;
       if((hide==='hidden'&&!x.is_hidden)||(hide==='unhidden'&&x.is_hidden))continue;
       var r={message_id:f,name:x.name,role:x.role,is_hidden:!!x.is_hidden,message:x.message,data:clone(x.data)||{},extra:{}};
@@ -461,14 +482,20 @@ const _storyJs = r'''
       return p.then(function(){return fn.apply(null,args);});
     },Promise.resolve()).then(function(){});
   }
-  // The app's newer story (its own floor unchanged): read from now on, and
-  // MVU's update told when the variables moved.
+  // Getters see the new snapshot immediately. Each notification carries the
+  // values of its own update, even when another snapshot arrives mid-handler.
+  var updates=Promise.resolve();
+  function sharedVars(s){return JSON.stringify([s.latest,s.chat,s.global,s.character]);}
   window.dshStoryUpdate=function(next){
-    var was=JSON.stringify([d.latest,d.chat,d.global,d.character]),before=clone(d.latest)||{};
-    d=next;
-    if(JSON.stringify([d.latest,d.chat,d.global,d.character])===was)return;
-    eventEmit(Mvu.events.VARIABLE_UPDATE_STARTED,clone(d.latest)||{},before)
-      .then(function(){return eventEmit(Mvu.events.VARIABLE_UPDATE_ENDED,clone(d.latest)||{},before);});
+    var prev=d;d=next;
+    var shared=sharedVars(prev)!==sharedVars(next);
+    if(!shared&&JSON.stringify(prev.data)===JSON.stringify(next.data))return;
+    var key=shared?'latest':'data',before=clone(prev[key])||{},after=clone(next[key])||{};
+    function notify(){
+      return eventEmit(Mvu.events.VARIABLE_UPDATE_STARTED,clone(after),clone(before))
+        .then(function(){return eventEmit(Mvu.events.VARIABLE_UPDATE_ENDED,clone(after),clone(before));});
+    }
+    updates=updates.then(notify,notify);
   };
   // Globals: what initializeGlobal shares, and what this page has (Mvu, z,
   // YAML); waiting for any other waits until it is shared.
@@ -511,12 +538,13 @@ const _storyJs = r'''
     clear:clearToast,remove:clearToast,subscribe:function(){}};
   var api={Mvu:Mvu,getVariables:getVariables,getAllVariables:getAllVariables,
     getCurrentMessageId:function(){return d.messageId;},getLastMessageId:function(){return d.last;},
-    getChatMessages:getChatMessages,SillyTavern:context,toastr:toastr,
+    getChatMessages:getChatMessages,getContext:context.getContext,SillyTavern:context,toastr:toastr,
     waitGlobalInitialized:waitGlobalInitialized,initializeGlobal:initializeGlobal,
     eventOn:eventOn,eventOnce:eventOnce,eventMakeFirst:eventMakeFirst,eventMakeLast:eventOn,
     eventRemoveListener:eventRemoveListener,eventEmit:eventEmit,
     tavern_events:{},replaceVariables:readOnly,insertOrAssignVariables:readOnly,insertVariables:readOnly,
     updateVariablesWith:readOnly,deleteVariable:readOnly};
+  window.TavernHelper=api;
   for(var k in api)if(window[k]===undefined)window[k]=api[k];
 })();
 ''';
