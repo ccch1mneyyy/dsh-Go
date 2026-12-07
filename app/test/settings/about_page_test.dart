@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show SemanticsAction;
 
 import 'package:dsh_app/l10n/l10n.dart';
@@ -11,6 +12,9 @@ import 'package:dsh_app/ui/settings/about_page.dart';
 import 'package:dsh_app/ui/settings/settings_widgets.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:dsh_app/update/version.dart';
+import 'package:dsh_app/whale_island/whale_island_client.dart';
+import 'package:dsh_app/whale_island/whale_island_dna.dart';
+import 'package:dsh_app/whale_island/whale_island_stage_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -252,7 +256,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Stargazer verification handles 404 then 204 and permanently engraves @login on plaque', (tester) async {
+  testWidgets('Stargazer verification handles 404 then 204 and permanently engraves @login & serial on Whale Island card', (
+    tester,
+  ) async {
     var repoStarred = false;
     final secretStore = MemorySecretStore();
     await secretStore.write(
@@ -264,6 +270,18 @@ void main() {
     tester.view.physicalSize = const Size(360, 840);
     addTearDown(tester.view.reset);
 
+    const claimedDna = WhaleIslandDna(
+      theme: WhaleIslandTheme.midnightGalaxy,
+      layout: WhaleIslandLayout.classicStudio,
+      windowStyle: WhaleIslandWindowStyle.archedFrench,
+      whalePalette: WhaleIslandWhalePalette.deepyRoyal,
+      whaleAccessory: WhaleIslandWhaleAccessory.starryCap,
+      accentPalette: WhaleIslandAccentPalette.emeraldBrass,
+      plantStyle: WhaleIslandPlantStyle.monstera,
+      heroProp: WhaleIslandHeroProp.vinylTurntable,
+      defaultMood: WhaleIslandMood.night,
+    );
+
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -272,10 +290,22 @@ void main() {
           starPromptStoreProvider.overrideWithValue(store),
           starPromptGateProvider.overrideWithValue(false),
           workshopAccountStoreProvider.overrideWithValue(secretStore),
+          whaleIslandStageBuilderProvider.overrideWithValue((_, _, events) => _ReadyFakeStage(events: events)),
           stargazerRepoCheckProvider.overrideWithValue(
             (_, _) async => (
               starred: repoStarred,
               starredAtMs: repoStarred ? DateTime.utc(2026, 12, 1, 8).millisecondsSinceEpoch : null,
+            ),
+          ),
+          whaleIslandClaimProvider.overrideWithValue(
+            (_, _) async => const WhaleIslandClaimResult(
+              serialNo: 42,
+              githubId: 4242,
+              handle: 'flyingfish_dev',
+              dna: claimedDna,
+              dnaHash: 'hash_42',
+              claimedAt: '2026-12-01T08:00:00Z',
+              totalClaimed: 42,
             ),
           ),
         ],
@@ -292,38 +322,55 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Unlit invitation card sits at the top of AboutPage; tap to open StargazerSheet.
-    expect(find.text('星海同行者 · 像素铭牌'), findsOneWidget);
+    // Unlit Whale Island miniature card sits at the top of AboutPage; tap to open 360° stage.
+    expect(find.text('你的专属鲸屿 · 待点亮'), findsOneWidget);
+    expect(find.text('NO. ?????'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('stargazer-plaque-card')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('stargazer-sheet')), findsOneWidget);
+    expect(find.byKey(const ValueKey('whale-island-stage-sheet')), findsOneWidget);
     expect(find.textContaining('@flyingfish_dev'), findsOneWidget);
 
-    // 1st check returns 404 (not starred yet) -> honest prompt, no medal forged.
+    // 1st check returns 404 (not starred yet) -> honest prompt, no island claimed.
     await tester.tap(find.byKey(const ValueKey('stargazer-verify-primary')));
     await tester.pumpAndSettle();
     expect(find.textContaining('还没在仓库看到你的星星'), findsOneWidget);
     expect(find.byKey(const ValueKey('stargazer-certificate-plate')), findsNothing);
 
-    // User stars the repo, then taps "点好啦，再验一次" -> 204 forges the gilded medal!
+    // User stars the repo, then taps "点好啦，再验一次" -> 204 verifies & claims NO. 00042!
     repoStarred = true;
     await tester.tap(find.byKey(const ValueKey('stargazer-verify-primary')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('stargazer-certificate-plate')), findsOneWidget);
-    expect(find.text('@flyingfish_dev'), findsOneWidget);
-    expect(find.text('2026.12.01'), findsOneWidget);
+    expect(find.text('NO. 00042'), findsOneWidget);
     expect(store.writes.last.finished, isTrue);
 
-    // Test flipping to the backplate in 3D Inspect mode!
-    await tester.tap(find.byKey(const ValueKey('stargazer-flip-back')));
+    // Close stage -> AboutPage shows claimed Whale Island card & quiet engraving!
+    await tester.tap(find.byKey(const ValueKey('whale-island-stage-close')));
     await tester.pumpAndSettle();
-
-    // Dismiss sheet -> AboutPage shows borderless 3D voxel tag & quiet engraving!
-    Navigator.of(tester.element(find.byKey(const ValueKey('stargazer-sheet')))).pop();
-    await tester.pumpAndSettle();
-    expect(find.text('轻触进入 3D 视检'), findsOneWidget);
+    expect(find.text('进入 360° 鲸屿'), findsOneWidget);
+    expect(find.text('NO. 00042'), findsOneWidget);
     expect(find.byKey(const ValueKey('stargazer-plaque-engraving')), findsOneWidget);
     expect(find.textContaining('@flyingfish_dev  ·  2026.12.01'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+}
+
+class _ReadyFakeStage extends StatefulWidget {
+  const _ReadyFakeStage({required this.events});
+
+  final WhaleIslandStageEvents events;
+
+  @override
+  State<_ReadyFakeStage> createState() => _ReadyFakeStageState();
+}
+
+class _ReadyFakeStageState extends State<_ReadyFakeStage> {
+  @override
+  void initState() {
+    super.initState();
+    scheduleMicrotask(widget.events.onReady);
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.expand();
 }
