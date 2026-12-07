@@ -74,7 +74,7 @@ Future<File> _reserveBackupFile(Directory directory, String name) async {
     final candidate = number == 1 ? name : '$stem-$number.zip';
     final file = File('${directory.path}/$candidate');
     try {
-      return await file.create(exclusive: true);
+      return await file.create(recursive: true, exclusive: true);
     } on PathExistsException {
       continue;
     }
