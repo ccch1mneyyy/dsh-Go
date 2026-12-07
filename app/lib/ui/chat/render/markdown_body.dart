@@ -155,12 +155,15 @@ class MarkdownBody extends StatefulWidget {
   }) {
     final colors = theme.colorScheme;
     final dsh = theme.extension<DshColors>()!;
+    final dark = theme.brightness == Brightness.dark;
+    final hasWallpaper = theme.extension<DshSurfaces>()?.hasWallpaper ?? false;
+    final wallpaperInlineCode = hasWallpaper && reply?.inlineCodeBg == null;
     // 表格底色三档只在两个填充上不同;隔行比表头再淡一档,能看出条带又不
     // 抢文字。
     final tableFills = tableTintFills(
       tint,
-      headerColor: dsh.codeWellHeader,
-      stripeColor: colors.onSurface.withValues(alpha: theme.brightness == Brightness.dark ? 0.06 : 0.05),
+      headerColor: hasWallpaper ? colors.onSurface.withValues(alpha: dark ? 0.10 : 0.08) : dsh.codeWellHeader,
+      stripeColor: colors.onSurface.withValues(alpha: dark ? 0.06 : 0.05),
     );
     final shrink = secondary ? 0.9 : 1.0;
     final headingColor =
@@ -197,8 +200,12 @@ class MarkdownBody extends StatefulWidget {
         fontFamilyFallback: AppType.monoFallback,
         fontSizeFactor: 0.875,
         color: reply?.inlineCodeFg ?? dsh.codeWellFg,
-        backgroundColor: reply?.inlineCodeBg ?? dsh.codeWellBg,
-        borderColor: dsh.codeWellBorder,
+        backgroundColor: wallpaperInlineCode
+            ? (dark ? Colors.white.withValues(alpha: 0.07) : colors.onSurface.withValues(alpha: 0.065))
+            : (reply?.inlineCodeBg ?? dsh.codeWellBg),
+        borderColor: wallpaperInlineCode
+            ? (dark ? Colors.white.withValues(alpha: 0.10) : colors.onSurface.withValues(alpha: 0.10))
+            : dsh.codeWellBorder,
         borderWidth: 0.5,
         borderRadius: const Radius.circular(AppShape.xs),
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),

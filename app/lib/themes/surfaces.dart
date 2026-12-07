@@ -1,5 +1,6 @@
 import 'dart:ui' show lerpDouble;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import 'accent.dart';
@@ -92,6 +93,30 @@ class GlassStyle {
       shadows: BoxShadow.lerpList(a.shadows, b.shadows, t) ?? const [],
     );
   }
+
+  @override
+  bool operator ==(Object other) =>
+      other is GlassStyle &&
+      other.fill == fill &&
+      other.fallbackFill == fallbackFill &&
+      other.hairline == hairline &&
+      other.hairlineWidth == hairlineWidth &&
+      other.rim == rim &&
+      other.blurSigma == blurSigma &&
+      other.saturation == saturation &&
+      listEquals(other.shadows, shadows);
+
+  @override
+  int get hashCode => Object.hash(
+    fill,
+    fallbackFill,
+    hairline,
+    hairlineWidth,
+    rim,
+    blurSigma,
+    saturation,
+    Object.hashAll(shadows),
+  );
 }
 
 /// 页面材质扩展:背景渐变、光晕、用户气泡、四种玻璃。
@@ -113,6 +138,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
     required this.pill,
     this.accent = AppAccent.mist,
     this.blurEnabled = true,
+    this.hasWallpaper = false,
   });
 
   /// 页面竖向渐变的顶 / 底。
@@ -145,7 +171,46 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
   /// `BackdropFilter`。由设置里的"减少透明效果"或性能探测决定。
   final bool blurEnabled;
 
+  /// 当前页面是否铺着自定义壁纸(由 `WallpaperBackdrop` 向下注入)。
+  /// 为真时卡片、行内代码、代码块与卡内输入框改用更柔和的半透表面。
+  final bool hasWallpaper;
+
   static DshSurfaces of(BuildContext context) => Theme.of(context).extension<DshSurfaces>()!;
+
+  static DshSurfaces? maybeOf(BuildContext context) => Theme.of(context).extension<DshSurfaces>();
+
+  /// 壁纸背景上的柔化材质:保持前景对比度达标,同时让壁纸色温自然透出。
+  /// 主题包显式覆写了 `cardFill` 时保留其卡片材质,仅置位 [hasWallpaper]。
+  DshSurfaces forWallpaper(Brightness brightness, {bool preserveCardFill = false}) {
+    if (preserveCardFill) return copyWith(hasWallpaper: true);
+    const white = Color(0xFFFFFFFF);
+    if (brightness == Brightness.dark) {
+      return copyWith(
+        hasWallpaper: true,
+        card: card.copyWith(
+          fill: white.withValues(alpha: 0.06),
+          fallbackFill: white.withValues(alpha: 0.08),
+          hairline: white.withValues(alpha: 0.10),
+        ),
+      );
+    }
+    final ink = NeutralTones.forAccent(accent).shadowInk;
+    return copyWith(
+      hasWallpaper: true,
+      card: card.copyWith(
+        fill: white.withValues(alpha: 0.36),
+        fallbackFill: white.withValues(alpha: 0.44),
+        hairline: ink.withValues(alpha: 0.09),
+        rim: white.withValues(alpha: 0.55),
+      ),
+      pill: pill.copyWith(
+        fill: white.withValues(alpha: 0.34),
+        fallbackFill: white.withValues(alpha: 0.42),
+        hairline: ink.withValues(alpha: 0.09),
+        rim: white.withValues(alpha: 0.55),
+      ),
+    );
+  }
 
   GlassStyle glass(GlassTier tier) => switch (tier) {
     GlassTier.chrome => chrome,
@@ -156,7 +221,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
 
   /// 浅色:晨雾渐变 + 白玻璃。渐变、阴影、实色兜底跟配色的中性色走;
   /// 玻璃本身是白的,高光也是白的 —— 换了配色,玻璃还是玻璃。
-  factory DshSurfaces.light(AppAccent accent, {bool blurEnabled = true}) {
+  factory DshSurfaces.light(AppAccent accent, {bool blurEnabled = true, bool hasWallpaper = false}) {
     final n = NeutralTones.forAccent(accent);
     final ink = n.shadowInk;
     const white = Color(0xFFFFFFFF);
@@ -170,6 +235,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
       scrim: n.scrim.withValues(alpha: 0.32),
       accent: accent,
       blurEnabled: blurEnabled,
+      hasWallpaper: hasWallpaper,
       chrome: GlassStyle(
         fill: white.withValues(alpha: 0.70),
         fallbackFill: n.mistLowest.withValues(alpha: 0.96),
@@ -207,7 +273,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
   }
 
   /// 深色:深海石板渐变 + 烟灰玻璃(石板与烟灰跟配色的中性色走)。
-  factory DshSurfaces.dark(AppAccent accent, {bool blurEnabled = true}) {
+  factory DshSurfaces.dark(AppAccent accent, {bool blurEnabled = true, bool hasWallpaper = false}) {
     final n = NeutralTones.forAccent(accent);
     const white = Color(0xFFFFFFFF);
     const black = Color(0xFF000000);
@@ -223,6 +289,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
       scrim: black.withValues(alpha: 0.48),
       accent: accent,
       blurEnabled: blurEnabled,
+      hasWallpaper: hasWallpaper,
       chrome: GlassStyle(
         fill: smoke.withValues(alpha: 0.72),
         fallbackFill: smoke.withValues(alpha: 0.97),
@@ -274,6 +341,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
     GlassStyle? pill,
     AppAccent? accent,
     bool? blurEnabled,
+    bool? hasWallpaper,
   }) {
     return DshSurfaces(
       backdropTop: backdropTop ?? this.backdropTop,
@@ -289,6 +357,7 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
       pill: pill ?? this.pill,
       accent: accent ?? this.accent,
       blurEnabled: blurEnabled ?? this.blurEnabled,
+      hasWallpaper: hasWallpaper ?? this.hasWallpaper,
     );
   }
 
@@ -310,6 +379,43 @@ class DshSurfaces extends ThemeExtension<DshSurfaces> {
       pill: GlassStyle.lerp(pill, other.pill, t),
       accent: t < 0.5 ? accent : other.accent,
       blurEnabled: t < 0.5 ? blurEnabled : other.blurEnabled,
+      hasWallpaper: t < 0.5 ? hasWallpaper : other.hasWallpaper,
     );
   }
+
+  @override
+  bool operator ==(Object other) =>
+      other is DshSurfaces &&
+      other.backdropTop == backdropTop &&
+      other.backdropBottom == backdropBottom &&
+      other.glowPrimary == glowPrimary &&
+      other.glowSecondary == glowSecondary &&
+      other.userBubble == userBubble &&
+      other.onUserBubble == onUserBubble &&
+      other.scrim == scrim &&
+      other.chrome == chrome &&
+      other.sheet == sheet &&
+      other.card == card &&
+      other.pill == pill &&
+      other.accent == accent &&
+      other.blurEnabled == blurEnabled &&
+      other.hasWallpaper == hasWallpaper;
+
+  @override
+  int get hashCode => Object.hash(
+    backdropTop,
+    backdropBottom,
+    glowPrimary,
+    glowSecondary,
+    userBubble,
+    onUserBubble,
+    scrim,
+    chrome,
+    sheet,
+    card,
+    pill,
+    accent,
+    blurEnabled,
+    hasWallpaper,
+  );
 }

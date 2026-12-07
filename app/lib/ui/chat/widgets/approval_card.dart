@@ -206,14 +206,21 @@ class _CommandWell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     final dsh = DshColors.of(context);
+    final hasWallpaper = DshSurfaces.maybeOf(context)?.hasWallpaper ?? false;
+    final dark = theme.brightness == Brightness.dark;
     final style = AppType.mono(color: dsh.codeWellFg);
     return DecoratedBox(
       decoration: ShapeDecoration(
-        color: dsh.codeWellBg,
+        color: hasWallpaper ? colors.onSurface.withValues(alpha: 0.045) : dsh.codeWellBg,
         shape: RoundedSuperellipseBorder(
           borderRadius: AppShape.radiusSm,
-          side: BorderSide(color: dsh.codeWellBorder, width: 0.5),
+          side: BorderSide(
+            color: hasWallpaper ? colors.onSurface.withValues(alpha: dark ? 0.12 : 0.10) : dsh.codeWellBorder,
+            width: 0.5,
+          ),
         ),
       ),
       child: ConstrainedBox(
