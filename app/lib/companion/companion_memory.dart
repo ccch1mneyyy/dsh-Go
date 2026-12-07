@@ -639,7 +639,8 @@ class CompanionMemoryOwner extends ChangeNotifier {
     }
 
     final previous = _pendingHostUsageSaves[_chatArchive];
-    if (previous == null && save()) return;
+    // Only file-backed stores queue observations across busy writes.
+    if ((previous == null || store.databasePath.isNotEmpty) && save()) return;
     Future<void> persist() async {
       var usedAttempts = 1;
       if (previous != null) {

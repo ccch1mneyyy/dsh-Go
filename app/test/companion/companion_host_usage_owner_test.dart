@@ -317,10 +317,26 @@ void main() {
         return _snapshot(deliveries[query['requestId']]!);
       };
       await f.open();
-      final pull = f.pull();
+      final resume = Completer<void>();
+      var firstRetry = true;
+      final pull = count == 1 ? f.pull() : runZoned(f.pull, zoneSpecification: ZoneSpecification(
+        createTimer: (self, parent, zone, delay, callback) {
+          if (delay != const Duration(seconds: 1)) return parent.createTimer(zone, delay, callback);
+          if (firstRetry) {
+            firstRetry = false;
+            return parent.createTimer(zone, Duration.zero, () => unawaited(resume.future.then((_) => zone.run(callback))));
+          }
+          return parent.createTimer(zone, const Duration(milliseconds: 10), callback);
+        },
+      ));
       await lastResponse.future;
       try {
         f.disposeOwner();
+        if (count == 2) {
+          // The second GET has returned while its predecessor's first retry is still pending.
+          await Future<void>.delayed(const Duration(seconds: 16));
+          resume.complete();
+        }
         await Future.wait([pull, f.store.closed.future]).timeout(const Duration(seconds: 20));
         expect(f.store.atClose, isEmpty);
         expect(f.methods, List.filled(count, 'GET'));
@@ -328,6 +344,10 @@ void main() {
         mainLock.execute('COMMIT');
         sideLock.execute('COMMIT');
       }
+      final reopened = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _at);
+      addTearDown(reopened.close);
+      expect(reopened.requests().expand((row) => row['delivery_ids'] as List<Object?>),
+          unorderedEquals(deliveries.values.map((row) => row['id'])));
     });
   }
 
@@ -789,6 +809,105 @@ void main() {
       }
     });
   }
+
+  test('an in-memory archive preserves the first observation after its pages were full', () async {
+    final f = _Fixture();
+    final first = f.delivery('first');
+    f.now++;
+    final second = f.delivery('second');
+    f.now = _at;
+    Map<String, Object?> shared(MemoryRow row) {
+      final snap = _snapshot(row);
+      final receipt = (snap['receipts'] as List).single as Map;
+      receipt['receiptId'] = 'shared';
+      receipt['callId'] = 'shared-call';
+      receipt['requestIds'] = ['first', 'second'];
+      return snap;
+    }
+    f.database.execute('CREATE TABLE padding(payload BLOB)');
+    f.database.execute('''CREATE TEMP TRIGGER exhaust_pages BEFORE INSERT ON memory_host_chat_receipts
+      BEGIN INSERT INTO padding VALUES(zeroblob(1048576)); END''');
+    final pages = f.database.select('PRAGMA page_count').single.values.single;
+    f.database.execute('PRAGMA max_page_count=$pages');
+    expect(() => f.store.importHostChatUsage(deliveryId: first['id'] as String, snapshot: shared(first)),
+        throwsA(isA<SqliteException>().having((e) => e.resultCode, 'SQLite result', SqlError.SQLITE_FULL)));
+    f.answer = (query) async {
+      if (query['requestId'] == 'first') return shared(first);
+      f.database.execute('DROP TRIGGER exhaust_pages');
+      f.database.execute('PRAGMA max_page_count=2147483646');
+      f.now = _at + 60000;
+      return shared(second);
+    };
+    await f.open();
+    final resume = Completer<void>();
+    try {
+      await runZoned(f.pull, zoneSpecification: ZoneSpecification(
+        createTimer: (self, parent, zone, delay, callback) {
+          if (delay != const Duration(seconds: 1)) return parent.createTimer(zone, delay, callback);
+          return parent.createTimer(zone, Duration.zero, () => unawaited(resume.future.then((_) => zone.run(callback))));
+        },
+      ));
+      expect(f.queries.map((query) => query['requestId']), ['first', 'second']);
+    } finally {
+      resume.complete();
+    }
+    f.disposeOwner();
+    await f.store.closed.future.timeout(const Duration(seconds: 3));
+    final row = f.store.atClose.single;
+    expect(row['delivery_ids'], unorderedEquals([first['id'], second['id']]));
+    expect(row['observed_at_ms'], _at);
+  });
+
+  test('a later Host observation saves both receipts when the archive has already unlocked', () async {
+    final dir = Directory.systemTemp.createTempSync('host-usage-available-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final path = '${dir.path}/archive.sqlite';
+    final f = _Fixture(path: path);
+    final first = f.delivery('first');
+    f.now++;
+    final second = f.delivery('second');
+    final main = sqlite3.open(path), side = sqlite3.open('$path.host-usage.sqlite');
+    addTearDown(main.close);
+    addTearDown(side.close);
+    f.database.execute('PRAGMA busy_timeout=0');
+    f.answer = (query) async {
+      if (query['requestId'] == 'first') {
+        main.execute('BEGIN IMMEDIATE');
+        side.execute('BEGIN EXCLUSIVE');
+        return _snapshot(first);
+      }
+      side.execute('COMMIT');
+      main.execute('COMMIT');
+      return _snapshot(second);
+    };
+    await f.open();
+    void Function()? resume;
+    try {
+      await runZoned(f.pull, zoneSpecification: ZoneSpecification(
+        createTimer: (self, parent, zone, delay, callback) {
+          if (delay == const Duration(seconds: 1) && resume == null) {
+            final timer = parent.createTimer(zone, const Duration(minutes: 1), callback);
+            resume = () {
+              if (timer.isActive) {
+                timer.cancel();
+                zone.run(callback);
+              }
+            };
+            return timer;
+          }
+          return parent.createTimer(zone, delay, callback);
+        },
+      ));
+      expect(resume, isNotNull);
+      final rows = f.store.requests();
+      expect(f.queries.map((query) => query['requestId']), ['first', 'second']);
+      expect(rows.expand((row) => row['delivery_ids'] as List<Object?>), unorderedEquals([first['id'], second['id']]));
+    } finally {
+      if (!main.autocommit) main.execute('ROLLBACK');
+      if (!side.autocommit) side.execute('ROLLBACK');
+      resume?.call();
+    }
+  });
 
   for (final shared in [false, true]) {
     test('a snapshot waiting for two files does not delay the next Host GET: shared $shared', () async {
