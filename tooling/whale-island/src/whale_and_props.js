@@ -5,15 +5,25 @@ import {
   THEME_PRESETS,
   WHALE_PALETTE_PRESETS,
   ACCENT_PALETTE_PRESETS,
+  deriveRoomTraits,
 } from './dna.js';
 import { ROOM_LAYOUTS } from './layouts.js';
+import {
+  buildHearthLibraryZone,
+  buildTeaCoffeeBarZone,
+  buildAtelierMusicZone,
+} from './room_zones.js';
+import {
+  buildThemedRug,
+  buildWhaleBedAndNightLamp,
+  buildThemedFloorLamp,
+} from './soft_furnishings.js';
 import {
   mulberry32,
   makeCanvas,
   makeTex,
   createKayKitMaterial,
   createWoodMaterial,
-  createRugMaterial,
   createKnitMaterial,
   createWhaleBodyMaterial,
   createStarryCapMaterial,
@@ -25,6 +35,8 @@ import {
   createNotebookTexture,
   createVinylLabelTexture,
   createContactShadowMaterial,
+  createSoftGlowMaterial,
+  createBokehSpriteTexture,
   createSteamMaterial,
 } from './materials.js';
 import { buildStarFacetedGeometry } from './architecture.js';
@@ -544,108 +556,6 @@ function buildWhalePlush(whalePaletteKey, whaleAccessoryKey, accentKey) {
   };
 }
 
-// ── 2. Hand-Braided 3-Strand Knit Nest & Crescent Silicone Lamp ───────────────
-function buildNestAndMoonLamp(parent, layoutZone, pillows, themeKey, accentKey) {
-  const accent = ACCENT_PALETTE_PRESETS[accentKey] || ACCENT_PALETTE_PRESETS.terracotta_oat;
-  const theme = THEME_PRESETS[themeKey] || THEME_PRESETS.cream_studio;
-
-  const nestGroup = new THREE.Group();
-  nestGroup.position.set(...layoutZone.nestPos);
-  parent.add(nestGroup);
-
-  const yarnMat = createKnitMaterial(accent.nestYarn, '#fff7eb', [14, 2]);
-  const matMat = createKnitMaterial('#f7f1e7', '#ffffff', [4, 4]);
-  const blanketMat = createKnitMaterial(accent.blanket, accent.blanketSheen, [6, 6]);
-
-  const R = 0.72, twistR = 0.068;
-  for (let strand = 0; strand < 3; strand++) {
-    const pts = [];
-    for (let i = 0; i < 96; i++) {
-      const ang = (i / 96) * Math.PI * 2;
-      const tw = ang * 12 + (strand * Math.PI * 2) / 3;
-      const rad = R + Math.cos(tw) * twistR;
-      const y = 0.145 + Math.sin(tw) * twistR * 0.85;
-      pts.push(new THREE.Vector3(Math.cos(ang) * rad, y, Math.sin(ang) * rad));
-    }
-    const tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true), 120, 0.095, 12, true), yarnMat);
-    tube.castShadow = true;
-    tube.receiveShadow = true;
-    nestGroup.add(tube);
-  }
-
-  const cushion = new THREE.Mesh(new THREE.CylinderGeometry(0.67, 0.70, 0.13, 36), matMat);
-  cushion.position.y = 0.065;
-  cushion.receiveShadow = true;
-  nestGroup.add(cushion);
-
-  // Folded throw blanket on edge of nest
-  const blanket = new THREE.Group();
-  blanket.position.set(0.62, 0.09, 0.54);
-  blanket.rotation.y = -0.68;
-  const b1 = new THREE.Mesh(new RoundedBoxGeometry(0.50, 0.085, 0.35, 4, 0.036), blanketMat);
-  b1.castShadow = true; b1.receiveShadow = true;
-  const b2 = new THREE.Mesh(new RoundedBoxGeometry(0.44, 0.068, 0.29, 4, 0.03), blanketMat);
-  b2.position.set(0.02, 0.068, -0.02); b2.rotation.y = 0.14; b2.castShadow = true;
-  blanket.add(b1, b2);
-  nestGroup.add(blanket);
-
-  if (pillows[0]) {
-    pillows[0].scale.setScalar(0.62);
-    pillows[0].position.set(-0.46, 0.18, -0.44);
-    pillows[0].rotation.set(0.42, 0.65, -0.15);
-    nestGroup.add(pillows[0]);
-  }
-  if (pillows[1]) {
-    pillows[1].scale.setScalar(0.58);
-    pillows[1].position.set(0.42, 0.17, -0.48);
-    pillows[1].rotation.set(0.38, -0.58, 0.18);
-    nestGroup.add(pillows[1]);
-  }
-
-  // Crescent silicone tap-lamp
-  const moonGroup = new THREE.Group();
-  moonGroup.position.set(...layoutZone.moonPos);
-  moonGroup.rotation.y = layoutZone.moonRotY;
-  parent.add(moonGroup);
-
-  const darkWood = createWoodMaterial(themeKey, { dark: true, roughness: 0.38 });
-  const brass = new THREE.MeshStandardMaterial({ color: theme.metal.frameColor, roughness: 0.28, metalness: 0.88 });
-  const mBase = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.21, 0.075, 24), darkWood);
-  mBase.position.y = 0.0375; mBase.castShadow = true; mBase.receiveShadow = true;
-  const mSwitch = new THREE.Mesh(new THREE.SphereGeometry(0.018, 10, 8), brass);
-  mSwitch.position.set(0.14, 0.045, 0.10);
-  moonGroup.add(mBase, mSwitch);
-
-  const r1 = 0.22, r2 = 0.17, off = 0.105;
-  const xInt = (r1 * r1 - r2 * r2 + off * off) / (2 * off);
-  const yInt = Math.sqrt(Math.max(1e-4, r1 * r1 - xInt * xInt));
-  const a1 = Math.atan2(yInt, xInt);
-  const a2 = Math.atan2(yInt, xInt - off);
-  const mShape = new THREE.Shape();
-  mShape.absarc(0, 0, r1, a1, Math.PI * 2 - a1, false);
-  mShape.absarc(off, 0, r2, -a2, a2, true);
-  mShape.closePath();
-  const mGeo = new THREE.ExtrudeGeometry(mShape, {
-    depth: 0.095, bevelEnabled: true, bevelThickness: 0.042, bevelSize: 0.032, bevelSegments: 7, curveSegments: 36,
-  });
-  mGeo.center();
-  const moonGlowMat = new THREE.MeshStandardMaterial({
-    color: '#ffdf9e',
-    emissive: new THREE.Color('#ffa23c'),
-    emissiveIntensity: 0.92,
-    roughness: 0.46,
-    metalness: 0,
-    toneMapped: true,
-  });
-  const moonMesh = new THREE.Mesh(mGeo, moonGlowMat);
-  moonMesh.position.set(0, 0.285, 0);
-  moonMesh.rotation.z = -0.22;
-  moonMesh.castShadow = true;
-  moonGroup.add(moonMesh);
-
-  return { nestGroup, moonGroup, moonGlowMat };
-}
-
 // ── 3. Four Sculpted Botanical Plants (ZERO Sphere-Blob Trees!) ──────────────
 function buildBotanicalPlant(plantStyle, accentKey) {
   const accent = ACCENT_PALETTE_PRESETS[accentKey] || ACCENT_PALETTE_PRESETS.terracotta_oat;
@@ -1030,7 +940,7 @@ function buildGeekDesk(parent, deskSlot, config) {
   desk.add(matMesh);
 
   // Main horizontal DSH-Go terminal monitor
-  const mainMonCtrl = createTerminalScreen({ serialNo, handle, daysTogether, starLit, themeKey: dna.theme });
+  const mainMonCtrl = createTerminalScreen({ serialNo, githubId: config.githubId, handle, daysTogether, starLit, themeKey: dna.theme });
   const mon1 = new THREE.Group();
   mon1.position.set(-0.16, deskH, -0.22);
   desk.add(mon1);
@@ -1146,7 +1056,12 @@ function buildGeekDesk(parent, deskSlot, config) {
   });
   const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.042, 14, 12), deskBulbMat);
   bulb.position.set(0, 0.425, 0.17);
-  lamp.add(lBase, lStem, lJoint, lArm, shade, bulb);
+  // Warm amber pool decal cast onto the desk directly beneath the banker lamp
+  const deskPoolMat = createSoftGlowMaterial('#ffb04d', 0.34);
+  const deskPool = new THREE.Mesh(new THREE.PlaneGeometry(1.12, 0.92), deskPoolMat);
+  deskPool.rotation.x = -Math.PI / 2;
+  deskPool.position.set(0, 0.015, 0.14);
+  lamp.add(lBase, lStem, lJoint, lArm, shade, bulb, deskPool);
 
   // Hot heart-latte mug + steam + chocolate chip cookies
   const coffee = new THREE.Group();
@@ -1240,7 +1155,7 @@ function buildGeekDesk(parent, deskSlot, config) {
   const deskLampWorld = new THREE.Vector3(-0.84, deskH + 0.42, -0.08).applyMatrix4(desk.matrixWorld);
   const monitorWorld = new THREE.Vector3(0.0, deskH + 0.36, 0.28).applyMatrix4(desk.matrixWorld);
 
-  return { desk, mainMonCtrl, steamMats, deskBulbMat, deskLampWorld, monitorWorld };
+  return { desk, mainMonCtrl, steamMats, deskBulbMat, shadeMat, deskPoolMat, deskLampWorld, monitorWorld };
 }
 
 // ── 5. Four Signature Hero Props (`heroProp`) ────────────────────────────────
@@ -1720,7 +1635,11 @@ function buildWallStories(parent, layout, config) {
   });
   const ledStrip = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.016, 0.018), picLedMat);
   ledStrip.position.set(0, h / 2 + 0.036, 0.215);
-  starBox.add(arm, bar, ledStrip);
+  // Soft museum gallery wall-wash glow beneath the picture light bar
+  const starWashMat = createSoftGlowMaterial('#ffd170', starLit ? 0.34 : 0.0);
+  const starWash = new THREE.Mesh(new THREE.PlaneGeometry(1.85, 2.05), starWashMat);
+  starWash.position.set(0, 0.08, -0.025);
+  starBox.add(arm, bar, ledStrip, starWash);
 
   return {
     polaroids,
@@ -1728,6 +1647,7 @@ function buildWallStories(parent, layout, config) {
     starMesh,
     starGoldMat,
     picLedMat,
+    starWashMat,
     updateStarPlate(lit, num) {
       const old = plateMat.map;
       plateMat.map = buildStarPlateTex(lit, num);
@@ -1810,9 +1730,27 @@ function buildLetterTable(parent, sideTableSlot, lowTableMesh, themeKey) {
   wax.position.y = 0.038;
   const flame = new THREE.Mesh(new THREE.ConeGeometry(0.014, 0.046, 10), new THREE.MeshBasicMaterial({ color: '#ffdf8e', toneMapped: false }));
   flame.position.y = 0.098;
-  candle.add(jar, wax, flame);
+  const flameHaloMat = new THREE.SpriteMaterial({
+    map: createBokehSpriteTexture('rgba(255,244,205,0.95)', 'rgba(255,168,68,0.36)'),
+    color: new THREE.Color('#ffbe66'),
+    transparent: true,
+    opacity: 0.62,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const flameHalo = new THREE.Sprite(flameHaloMat);
+  flameHalo.position.set(0, 0.102, 0);
+  flameHalo.scale.set(0.28, 0.28, 1);
+  candle.add(jar, wax, flame, flameHalo);
 
-  return { group: g, letterGroup, flame };
+  // Subtle golden candlelit tabletop halo around the welcome letter
+  const candlePoolMat = createSoftGlowMaterial('#ffae48', 0.26);
+  const candlePool = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 0.68), candlePoolMat);
+  candlePool.rotation.x = -Math.PI / 2;
+  candlePool.position.set(0.08, ty + 0.004, -0.05);
+  g.add(candlePool);
+
+  return { group: g, letterGroup, flame, flameHalo, flameHaloMat, candlePoolMat };
 }
 
 // ── 9. Master Room Props & Whale Assembly ────────────────────────────────────
@@ -1860,33 +1798,23 @@ export async function buildPropsAndWhale(scene, arch, config) {
   seating.rotation.y = layout.seating.rotY;
   root.add(seating);
 
-  // Floor standing lamp + warm emissive shade overlay
-  const floorLamp = take('lamp_standing');
-  floorLamp.scale.setScalar(layout.floorLamp.scale);
-  floorLamp.position.set(...layout.floorLamp.pos);
-  const floorLampBulbMat = new THREE.MeshStandardMaterial({
-    color: '#fff2cc',
-    emissive: new THREE.Color('#ffae48'),
-    emissiveIntensity: 2.0,
-    toneMapped: false,
-  });
-  const flBulb = new THREE.Mesh(new THREE.SphereGeometry(0.14, 14, 12), floorLampBulbMat);
-  flBulb.position.set(0, 2.02, 0);
-  const flShade = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.24, 0.51, 0.72, 24, 1, true),
-    new THREE.MeshStandardMaterial({
-      color: accent.floorShadeTint,
-      emissive: new THREE.Color('#ff9c38'),
-      emissiveIntensity: 0.42,
-      roughness: 0.85,
-      transparent: true,
-      opacity: 0.56,
-      side: THREE.DoubleSide,
-    }),
+  const traits = deriveRoomTraits(dna, config.traitOverrides || null);
+
+  // Floor standing lamp (4 distinct silhouettes: linen_cone / arc_fishing / pleated_vintage / akari_lantern)
+  const floorLampBundle = buildThemedFloorLamp(
+    root,
+    layout.floorLamp,
+    take('lamp_standing'),
+    dna.theme,
+    dna.accentPalette,
+    traits.floorLampStyle,
   );
-  flShade.position.set(0, 2.13, 0);
-  floorLamp.add(flBulb, flShade);
-  root.add(floorLamp);
+  const {
+    floorLampBulbMat,
+    floorShadeMat,
+    floorLampAuraMat,
+    floorPoolMat,
+  } = floorLampBundle;
 
   // Primary & optional secondary cabinet
   const primCab = take(layout.primaryCabinet.model);
@@ -1919,12 +1847,14 @@ export async function buildPropsAndWhale(scene, arch, config) {
     root.add(shelf);
   }
 
-  // Desk chair
-  const deskChair = take(layout.deskChair.model);
-  deskChair.scale.setScalar(layout.deskChair.scale);
-  deskChair.position.set(...layout.deskChair.pos);
-  deskChair.rotation.y = layout.deskChair.rotY;
-  root.add(deskChair);
+  // Desk chair (mounted only for geek_desk; other 3 core zones provide their own pouf/barstool/studio stool!)
+  if (traits.zoneStyle === 'geek_desk') {
+    const deskChair = take(layout.deskChair.model);
+    deskChair.scale.setScalar(layout.deskChair.scale);
+    deskChair.position.set(...layout.deskChair.pos);
+    deskChair.rotation.y = layout.deskChair.rotY;
+    root.add(deskChair);
+  }
 
   // Window sill mini cactus & glowing fairy jar (aligned cleanly with each windowStyle's sill height!)
   const sillY = arch.sillInfo.y;
@@ -1950,35 +1880,18 @@ export async function buildPropsAndWhale(scene, arch, config) {
   sillJar.add(sjGlass, sjOrb, sjCap);
   root.add(sillJar);
 
-  // Woven striped rug + fringes
-  const rugGroup = new THREE.Group();
-  rugGroup.position.set(...layout.whaleZone.rugPos);
-  root.add(rugGroup);
-  const [rw, rd] = layout.whaleZone.rugSize;
-  const rugMesh = new THREE.Mesh(
-    new RoundedBoxGeometry(rw, 0.024, rd, 2, 0.01),
-    createRugMaterial(dna.accentPalette),
-  );
-  rugMesh.receiveShadow = true;
-  rugGroup.add(rugMesh);
-  const fringeMat = new THREE.MeshStandardMaterial({ color: '#e6dcc9', roughness: 0.94 });
-  for (const side of [-1, 1]) {
-    for (let i = 0; i < 16; i++) {
-      const fz = -(rd * 0.45) + (i / 15) * (rd * 0.90);
-      const fr = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.006, 0.12, 6), fringeMat);
-      fr.rotation.z = Math.PI / 2;
-      fr.position.set(side * (rw / 2 + 0.06), 0.005, fz);
-      rugGroup.add(fr);
-    }
-  }
+  // 4 Distinct Floor Rug Styles (striped_woven / round_braided / cloud_plush / persian_vintage)
+  buildThemedRug(root, layout.whaleZone, traits.rugStyle, dna.accentPalette);
 
-  // Knit nest, moon tap-lamp & plush whale
-  const { nestGroup, moonGroup, moonGlowMat } = buildNestAndMoonLamp(
+  // 4 Distinct Whale Beds + 4 Distinct Night Lamps + Plush Whale
+  const { nestGroup, moonGroup, moonGlowMat } = buildWhaleBedAndNightLamp(
     root,
     layout.whaleZone,
     [take('pillow_A'), take('pillow_B')],
     dna.theme,
     dna.accentPalette,
+    traits.bedStyle,
+    traits.nightLampStyle,
   );
   const whale = buildWhalePlush(dna.whalePalette, dna.whaleAccessory, dna.accentPalette);
   whale.whaleRoot.position.set(0, 0.125, 0.02);
@@ -1992,8 +1905,18 @@ export async function buildPropsAndWhale(scene, arch, config) {
   plant.rotation.y = layout.plantSlot.rotY;
   root.add(plant);
 
-  // Geek desk + monitors + latte + calendar
-  const deskBundle = buildGeekDesk(root, layout.desk, config);
+  // 4 Distinct Core Functional Zones (geek_desk / hearth_library / tea_coffee_bar / atelier_music)
+  let deskBundle;
+  if (traits.zoneStyle === 'hearth_library') {
+    deskBundle = buildHearthLibraryZone(root, layout.desk, layout.deskChair, config);
+  } else if (traits.zoneStyle === 'tea_coffee_bar') {
+    deskBundle = buildTeaCoffeeBarZone(root, layout.desk, layout.deskChair, config);
+  } else if (traits.zoneStyle === 'atelier_music') {
+    deskBundle = buildAtelierMusicZone(root, layout.desk, layout.deskChair, config);
+  } else {
+    deskBundle = buildGeekDesk(root, layout.desk, config);
+    deskBundle.zoneStyle = 'geek_desk';
+  }
 
   // Hero prop (tabletop or floor) + tasteful complementary floor vignette when heroProp is tabletop
   const heroBundle = buildHeroProp(root, layout, config);
@@ -2061,36 +1984,50 @@ export async function buildPropsAndWhale(scene, arch, config) {
   for (const [ax, az, aw, ad, mat] of aoSpots) {
     const decal = new THREE.Mesh(new THREE.PlaneGeometry(aw, ad), mat);
     decal.rotation.x = -Math.PI / 2;
-    decal.position.set(ax, 0.005, az);
+    decal.position.set(ax, 0.008, az);
     root.add(decal);
   }
 
-  // Ambient floating golden dust motes
-  const dustCount = 46;
+  // Ambient floating golden dust motes (room-wide + extra shimmering motes inside the window beam!)
+  const moonPoolMat = createSoftGlowMaterial('#ffb24c', 0.32);
+  const moonPool = new THREE.Mesh(new THREE.PlaneGeometry(1.90, 1.90), moonPoolMat);
+  moonPool.rotation.x = -Math.PI / 2;
+  moonPool.position.set(layout.whaleZone.moonPos[0] + 0.14, 0.032, layout.whaleZone.moonPos[2] - 0.10);
+  root.add(moonPool);
+
+  const moonAuraMat = new THREE.SpriteMaterial({
+    map: createBokehSpriteTexture('rgba(255,244,210,0.85)', 'rgba(255,176,72,0.34)'),
+    color: new THREE.Color('#ffc46b'),
+    transparent: true,
+    opacity: 0.52,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const moonAura = new THREE.Sprite(moonAuraMat);
+  moonAura.position.set(layout.whaleZone.moonPos[0], 0.34, layout.whaleZone.moonPos[2]);
+  moonAura.scale.set(1.05, 1.05, 1);
+  root.add(moonAura);
+
+  const dustCount = 68;
   const dustArr = new Float32Array(dustCount * 3);
   const dustMeta = [];
   const dRnd = mulberry32(202642);
   for (let i = 0; i < dustCount; i++) {
-    const bx = -2.4 + dRnd() * 4.8;
-    const by = 0.45 + dRnd() * 3.1;
-    const bz = -2.4 + dRnd() * 4.8;
+    const inShaft = i >= 42;
+    const bx = inShaft ? (-2.55 + dRnd() * 2.85) : (-2.4 + dRnd() * 4.8);
+    const by = inShaft ? (0.65 + dRnd() * 2.45) : (0.45 + dRnd() * 3.15);
+    const bz = inShaft ? (-1.35 + dRnd() * 2.25) : (-2.4 + dRnd() * 4.8);
     dustArr[i * 3] = bx; dustArr[i * 3 + 1] = by; dustArr[i * 3 + 2] = bz;
-    dustMeta.push({ bx, by, bz, ph: dRnd() * Math.PI * 2, sp: 0.35 + dRnd() * 0.5 });
+    dustMeta.push({ bx, by, bz, ph: dRnd() * Math.PI * 2, sp: 0.28 + dRnd() * 0.44 });
   }
   const dustGeo = new THREE.BufferGeometry();
   dustGeo.setAttribute('position', new THREE.BufferAttribute(dustArr, 3));
-  const dCan = makeCanvas(32, 32);
-  const dCtx = dCan.getContext('2d');
-  const dg = dCtx.createRadialGradient(16, 16, 1, 16, 16, 15);
-  dg.addColorStop(0, 'rgba(255,244,210,1)');
-  dg.addColorStop(0.45, 'rgba(255,214,142,0.55)');
-  dg.addColorStop(1, 'rgba(255,214,142,0)');
-  dCtx.fillStyle = dg; dCtx.fillRect(0, 0, 32, 32);
   const dustMat = new THREE.PointsMaterial({
-    map: makeTex(dCan, { srgb: true }),
-    size: 0.095,
+    map: createBokehSpriteTexture('rgba(255,248,224,1)', 'rgba(255,208,132,0.48)'),
+    color: new THREE.Color('#ffe8b8'),
+    size: 0.115,
     transparent: true,
-    opacity: 0.72,
+    opacity: 0.78,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
@@ -2177,6 +2114,8 @@ export async function buildPropsAndWhale(scene, arch, config) {
 
   let petBounce = 0;
   let blushBoost = 0;
+  let lastArcadeT = -10;
+  let lastDustT = -10;
   let bubbleBurstCooldown = 0;
   let vinylSpinning = true;
   let starPulse = 0;
@@ -2194,15 +2133,36 @@ export async function buildPropsAndWhale(scene, arch, config) {
   return {
     root,
     layout,
+    traits,
     lightAnchors,
     whale,
     moonGroup,
     moonGlowMat,
     floorLampBulbMat,
+    floorShadeMat,
     deskBulbMat: deskBundle.deskBulbMat,
     wallStory,
     sideTable,
     dustMat,
+    applyAtmosphereMood(moodKey, starLitNow) {
+      const warmScale = moodKey === 'morning' ? 0.14 : (moodKey === 'sunset' ? 0.76 : 1.0);
+      floorShadeMat.emissiveIntensity = moodKey === 'morning' ? 0.08 : (moodKey === 'sunset' ? 0.68 : 0.94);
+      floorLampAuraMat.opacity = 0.44 * warmScale;
+      floorPoolMat.opacity = 0.32 * warmScale;
+      moonPoolMat.opacity = 0.32 * warmScale;
+      moonAuraMat.opacity = 0.44 * warmScale;
+      if (deskBundle.applyMood) {
+        deskBundle.applyMood(moodKey);
+      } else {
+        deskBundle.deskPoolMat.opacity = 0.34 * warmScale;
+        deskBundle.shadeMat.emissiveIntensity = moodKey === 'morning' ? 0.12 : (moodKey === 'sunset' ? 0.48 : 0.68);
+      }
+      sideTable.flameHaloMat.opacity = moodKey === 'morning' ? 0.18 : 0.64;
+      sideTable.candlePoolMat.opacity = 0.26 * warmScale;
+      wallStory.starWashMat.opacity = starLitNow ? (moodKey === 'morning' ? 0.14 : 0.36) : 0.0;
+      dustMat.color.set(moodKey === 'morning' ? '#fff7e0' : (moodKey === 'sunset' ? '#ffd09c' : '#ffe6b0'));
+      dustMat.opacity = moodKey === 'morning' ? 0.62 : (moodKey === 'sunset' ? 0.86 : 0.78);
+    },
     hasActiveFx() {
       return petBounce > 0 || starPulse > 0 || fxParticles.length > 0;
     },
@@ -2233,9 +2193,10 @@ export async function buildPropsAndWhale(scene, arch, config) {
       wallStory.starGoldMat.emissiveIntensity = on ? 0.65 : 0;
       wallStory.starGoldMat.roughness = on ? 0.18 : 0.48;
       wallStory.picLedMat.emissiveIntensity = on ? 2.8 : 0.06;
+      wallStory.starWashMat.opacity = on ? 0.36 : 0.0;
       wallStory.updateStarPlate(on, serialNo);
     },
-    animate(t, dt) {
+    animate(t, dt, isDragging = false) {
       if (petBounce > 0) petBounce = Math.max(0, petBounce - dt * 1.85);
       if (blushBoost > 0) {
         blushBoost = Math.max(0, blushBoost - dt * 0.7);
@@ -2283,7 +2244,8 @@ export async function buildPropsAndWhale(scene, arch, config) {
       if (heroBundle.vinylDisc && vinylSpinning) {
         heroBundle.vinylDisc.rotation.y -= dt * 1.65;
       }
-      if (heroBundle.arcadeScreenCtrl) {
+      if (heroBundle.arcadeScreenCtrl && !isDragging && (t - lastArcadeT >= 0.10 || t < lastArcadeT)) {
+        lastArcadeT = t;
         heroBundle.arcadeScreenCtrl.redraw(t);
       }
       if (heroBundle.shipGroup) {
@@ -2298,8 +2260,12 @@ export async function buildPropsAndWhale(scene, arch, config) {
         orb.ring2.rotation.x = t * 0.42;
       }
 
-      for (const sm of deskBundle.steamMats) sm.uniforms.uTime.value = t;
-      deskBundle.mainMonCtrl.redraw(t);
+      if (deskBundle.animate) {
+        deskBundle.animate(t, dt, isDragging);
+      } else {
+        for (const sm of deskBundle.steamMats) sm.uniforms.uTime.value = t;
+        deskBundle.mainMonCtrl.redraw(t);
+      }
 
       for (const ff of terrarium.fireflies) {
         ff.mesh.position.set(
@@ -2316,18 +2282,23 @@ export async function buildPropsAndWhale(scene, arch, config) {
         1 + Math.cos(t * 11.5) * 0.12,
         1 + Math.sin(t * 13) * 0.08,
       );
+      const flamePulse = 0.27 + Math.sin(t * 10.5) * 0.025 + Math.cos(t * 6.8) * 0.015;
+      sideTable.flameHalo.scale.set(flamePulse, flamePulse, 1);
 
-      const dp = dustGeo.attributes.position;
-      for (let i = 0; i < dustCount; i++) {
-        const m = dustMeta[i];
-        dp.setXYZ(
-          i,
-          m.bx + Math.sin(t * m.sp + m.ph) * 0.14,
-          m.by + Math.cos(t * m.sp * 0.8 + m.ph) * 0.11,
-          m.bz + Math.sin(t * m.sp * 0.6 + m.ph * 1.5) * 0.12,
-        );
+      if (t - lastDustT >= 0.033 || t < lastDustT) {
+        lastDustT = t;
+        const dp = dustGeo.attributes.position;
+        for (let i = 0; i < dustCount; i++) {
+          const m = dustMeta[i];
+          dp.setXYZ(
+            i,
+            m.bx + Math.sin(t * m.sp + m.ph) * 0.14,
+            m.by + Math.cos(t * m.sp * 0.8 + m.ph) * 0.11,
+            m.bz + Math.sin(t * m.sp * 0.6 + m.ph * 1.5) * 0.12,
+          );
+        }
+        dp.needsUpdate = true;
       }
-      dp.needsUpdate = true;
 
       for (let i = fxParticles.length - 1; i >= 0; i--) {
         const pt = fxParticles[i];

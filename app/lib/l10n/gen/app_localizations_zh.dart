@@ -11625,6 +11625,15 @@ class L10nZh extends L10n {
   String get whaleIslandMoodMorning => '清晨';
 
   @override
+  String get whaleIslandCamOverview => '全览';
+
+  @override
+  String get whaleIslandCamWhale => '小鲸鱼';
+
+  @override
+  String get whaleIslandCamPlaque => '浮雕铭牌';
+
+  @override
   String get whaleIslandRoam => '漫游其他风格';
 
   @override

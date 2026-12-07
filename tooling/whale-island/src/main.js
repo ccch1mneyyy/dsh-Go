@@ -4,7 +4,6 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
   SCHEMA_VERSION,
   DEFAULT_DNA,
@@ -15,86 +14,289 @@ import {
   WHALE_PALETTE_PRESETS,
   LAYOUT_LABELS,
   ACCESSORY_LABELS,
+  ZONE_LABELS,
+  BED_LABELS,
+  deriveRoomTraits,
 } from './dna.js';
-import { getTimeOfDayBucket } from './materials.js';
+import { getTimeOfDayBucket, createSoftGlowMaterial, mulberry32 } from './materials.js';
 import { buildArchitecture } from './architecture.js';
 import { buildPropsAndWhale } from './whale_and_props.js';
 
+/**
+ * Custom 3-mood Cinema Diorama PMREM Studio Environments (generated once at startup -> 0ms/frame!).
+ * Replaces sterile white RoomEnvironment so brass, 3D embossed lettering, & waxed oak reflect cinema tones.
+ */
+function buildCinemaEnvMaps(renderer) {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  pmrem.compileEquirectangularShader();
+
+  const specs = {
+    night: {
+      bg: '#0c1326',
+      panels: [
+        // Cool sapphire moonlight softbox on -X (window side)
+        { pos: [-10, 4.5, -1], size: [9, 7], rotY: Math.PI / 2, color: '#6b9cff', mult: 3.2 },
+        // Warm honey interior overhead & front-right cozy bounce panels
+        { pos: [6, 7.5, 5], size: [9, 6], rotY: -Math.PI * 0.75, color: '#ffbd70', mult: 2.8 },
+        { pos: [2, 2.5, 10], size: [10, 4], rotY: Math.PI, color: '#ffa858', mult: 1.9 },
+        // Deep indigo zenith & warm walnut floor bounce
+        { pos: [0, 12, 0], size: [18, 18], rotX: Math.PI / 2, color: '#273a6e', mult: 1.4 },
+        { pos: [0, -8, 0], size: [18, 18], rotX: -Math.PI / 2, color: '#3b2416', mult: 1.1 },
+      ],
+    },
+    sunset: {
+      bg: '#1c1022',
+      panels: [
+        // Blazing low molten-apricot sunset softbox on -X
+        { pos: [-10, 3.2, -1], size: [10, 7], rotY: Math.PI / 2, color: '#ff8e47', mult: 4.2 },
+        // Warm rose-gold rim panel
+        { pos: [7, 6.5, 6], size: [9, 6], rotY: -Math.PI * 0.75, color: '#ffc288', mult: 2.6 },
+        // Cool twilight plum zenith
+        { pos: [0, 12, 0], size: [18, 18], rotX: Math.PI / 2, color: '#6c5a9e', mult: 1.6 },
+        // Warm amber floor bounce
+        { pos: [0, -8, 0], size: [18, 18], rotX: -Math.PI / 2, color: '#4d281c', mult: 1.2 },
+      ],
+    },
+    morning: {
+      bg: '#8ab8df',
+      panels: [
+        // Crisp sunlit champagne softbox on -X
+        { pos: [-10, 6.5, 1], size: [10, 8], rotY: Math.PI / 2, color: '#fff4d6', mult: 3.6 },
+        // Airy sky-ivory fill panels
+        { pos: [8, 7.5, 7], size: [10, 7], rotY: -Math.PI * 0.75, color: '#e6f3ff', mult: 2.3 },
+        { pos: [0, 12, 0], size: [18, 18], rotX: Math.PI / 2, color: '#c4e3ff', mult: 2.0 },
+        { pos: [0, -8, 0], size: [18, 18], rotX: -Math.PI / 2, color: '#7d624a', mult: 1.2 },
+      ],
+    },
+  };
+
+  const out = {};
+  for (const [mood, spec] of Object.entries(specs)) {
+    const envScene = new THREE.Scene();
+    envScene.background = new THREE.Color(spec.bg);
+    const geos = [];
+    const mats = [];
+    for (const p of spec.panels) {
+      const geo = new THREE.PlaneGeometry(p.size[0], p.size[1]);
+      const col = new THREE.Color(p.color).multiplyScalar(p.mult);
+      const mat = new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(...p.pos);
+      if (p.rotX) mesh.rotation.x = p.rotX;
+      if (p.rotY) mesh.rotation.y = p.rotY;
+      envScene.add(mesh);
+      geos.push(geo);
+      mats.push(mat);
+    }
+    out[mood] = pmrem.fromScene(envScene, 0.04);
+    geos.forEach((g) => g.dispose());
+    mats.forEach((m) => m.dispose());
+  }
+  pmrem.dispose();
+  return out;
+}
+
+/**
+ * Single-draw-call GPU outer floating-island atmospheric bokeh starfield (100% D3D11 NaN-safe, zero pow()!).
+ */
+function buildOuterAtmosphere(scene) {
+  const count = 88;
+  const positions = new Float32Array(count * 3);
+  const scales = new Float32Array(count);
+  const phases = new Float32Array(count);
+  const mixes = new Float32Array(count);
+  const rnd = mulberry32(884219);
+
+  for (let i = 0; i < count; i++) {
+    const angle = rnd() * Math.PI * 2;
+    const radius = 6.2 + rnd() * 5.2;
+    const y = -0.8 + rnd() * 5.8;
+    positions[i * 3] = Math.cos(angle) * radius;
+    positions[i * 3 + 1] = y;
+    positions[i * 3 + 2] = Math.sin(angle) * radius;
+    scales[i] = 8.0 + rnd() * 16.0;
+    phases[i] = rnd() * Math.PI * 2;
+    mixes[i] = rnd();
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('aScale', new THREE.BufferAttribute(scales, 1));
+  geo.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
+  geo.setAttribute('aMix', new THREE.BufferAttribute(mixes, 1));
+
+  const mat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uPixelRatio: { value: 1 },
+      uOpacity: { value: 0.65 },
+      uColorA: { value: new THREE.Color('#ffe5a8') },
+      uColorB: { value: new THREE.Color('#8cb8ff') },
+    },
+    vertexShader: `
+      attribute float aScale;
+      attribute float aPhase;
+      attribute float aMix;
+      uniform float uTime;
+      uniform float uPixelRatio;
+      varying float vTwinkle;
+      varying float vMix;
+      void main() {
+        vec3 p = position;
+        p.y += sin(uTime * 0.35 + aPhase) * 0.24;
+        p.x += cos(uTime * 0.22 + aPhase * 1.3) * 0.16;
+        vec4 mvPos = modelViewMatrix * vec4(p, 1.0);
+        float dist = max(2.0, -mvPos.z);
+        gl_PointSize = clamp(aScale * uPixelRatio * (11.0 / dist), 2.2, 26.0);
+        vTwinkle = 0.45 + 0.55 * sin(uTime * 1.25 + aPhase * 2.1);
+        vMix = aMix;
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      uniform float uOpacity;
+      uniform vec3 uColorA;
+      uniform vec3 uColorB;
+      varying float vTwinkle;
+      varying float vMix;
+      void main() {
+        vec2 c = gl_PointCoord - vec2(0.5);
+        float d = clamp(length(c) * 2.0, 0.0, 1.0);
+        float inv = 1.0 - d;
+        // Soft photographic bokeh profile: bright pin core + creamy falloff (zero pow() -> D3D11 NaN-safe!)
+        float halo = inv * inv;
+        float core = smoothstep(0.42, 0.0, d);
+        float alpha = clamp((halo * 0.62 + core * 0.55) * vTwinkle * uOpacity, 0.0, 1.0);
+        if (alpha < 0.008) discard;
+        vec3 col = mix(uColorA, uColorB, vMix);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+
+  const points = new THREE.Points(geo, mat);
+  points.frustumCulled = false;
+  scene.add(points);
+  return { points, geo, mat };
+}
+
 const MOOD_RIGS = {
   night: {
-    envIntensity: 0.22,
-    exposure: 1.05,
-    hemiSky: '#6388d9',
-    hemiGnd: '#3a261a',
-    hemiInt: 0.48,
-    keyColor: '#7ca8ff',
-    keyPos: [-8.5, 6.2, -1.2],
-    keyInt: 1.48,
-    fillColor: '#ffbe82',
-    fillInt: 0.48,
-    moonLampInt: 1.38,
-    deskLampInt: 1.32,
-    floorLampInt: 1.72,
-    starSpotInt: 2.35,
-    fairyAmbientInt: 0.64,
-    monGlowInt: 0.42,
+    envIntensity: 0.30,
+    exposure: 1.06,
+    hemiSky: '#5078cc',
+    hemiGnd: '#2b1a12',
+    hemiInt: 0.28,
+    keyColor: '#6f9eff',
+    keyPos: [-8.8, 6.0, -1.2],
+    keyInt: 1.05,
+    fillColor: '#ffba7c',
+    fillInt: 0.24,
+    moonLampInt: 1.98,
+    deskLampInt: 1.65,
+    floorLampInt: 2.38,
+    starSpotInt: 2.72,
+    fairyAmbientInt: 0.94,
+    monGlowInt: 0.56,
     rainAmount: 1.0,
     shaftColor: '#6f9eff',
-    shaftOpacity: 0.14,
-    bulbEmissive: 2.1,
-    moonEmissive: 0.92,
-    bloomStrength: 0.24,
-    bloomThreshold: 0.96,
+    shaftOpacity: 0.22,
+    shaftAngle: -0.64,
+    goboColor: '#76aaff',
+    goboOpacity: 0.21,
+    goboPosX: -0.78,
+    goboScaleY: 0.96,
+    curtainEmissive: '#5888e0',
+    curtainEmissiveInt: 0.20,
+    fairyHaloOpacity: 0.58,
+    plinthAuraColor: '#3f68b8',
+    plinthAuraOpacity: 0.24,
+    outerBokehColorA: '#ffe5a8',
+    outerBokehColorB: '#8bb8ff',
+    outerBokehOpacity: 0.68,
+    bulbEmissive: 2.25,
+    moonEmissive: 1.05,
+    bloomStrength: 0.28,
+    bloomThreshold: 0.90,
   },
   sunset: {
-    envIntensity: 0.30,
-    exposure: 1.03,
-    hemiSky: '#ffbe94',
-    hemiGnd: '#4c3224',
-    hemiInt: 0.56,
-    keyColor: '#ff9c54',
-    keyPos: [-9.2, 4.2, -0.8],
-    keyInt: 2.10,
-    fillColor: '#98a6e8',
-    fillInt: 0.44,
-    moonLampInt: 0.98,
-    deskLampInt: 1.05,
-    floorLampInt: 1.15,
-    starSpotInt: 1.85,
-    fairyAmbientInt: 0.48,
-    monGlowInt: 0.30,
+    envIntensity: 0.36,
+    exposure: 1.04,
+    hemiSky: '#ffaa76',
+    hemiGnd: '#3b211c',
+    hemiInt: 0.40,
+    keyColor: '#ff8a42',
+    keyPos: [-10.0, 3.3, -0.5],
+    keyInt: 2.48,
+    fillColor: '#7f89d9',
+    fillInt: 0.30,
+    moonLampInt: 1.38,
+    deskLampInt: 1.28,
+    floorLampInt: 1.68,
+    starSpotInt: 2.25,
+    fairyAmbientInt: 0.72,
+    monGlowInt: 0.36,
     rainAmount: 0.0,
-    shaftColor: '#ffaa59',
-    shaftOpacity: 0.20,
-    bulbEmissive: 1.9,
-    moonEmissive: 0.85,
-    bloomStrength: 0.20,
-    bloomThreshold: 0.98,
+    shaftColor: '#ff9c4a',
+    shaftOpacity: 0.28,
+    shaftAngle: -0.82,
+    goboColor: '#ff9c4a',
+    goboOpacity: 0.29,
+    goboPosX: -0.46,
+    goboScaleY: 1.12,
+    curtainEmissive: '#ff964c',
+    curtainEmissiveInt: 0.32,
+    fairyHaloOpacity: 0.46,
+    plinthAuraColor: '#c96848',
+    plinthAuraOpacity: 0.24,
+    outerBokehColorA: '#ffd28c',
+    outerBokehColorB: '#ff8da8',
+    outerBokehOpacity: 0.62,
+    bulbEmissive: 2.05,
+    moonEmissive: 0.94,
+    bloomStrength: 0.25,
+    bloomThreshold: 0.92,
   },
   morning: {
-    envIntensity: 0.32,
-    exposure: 0.94,
-    hemiSky: '#eef7ff',
-    hemiGnd: '#7d664e',
-    hemiInt: 0.64,
-    keyColor: '#fff5e0',
-    keyPos: [-8.0, 8.8, 2.2],
-    keyInt: 1.60,
-    fillColor: '#b7d7ff',
-    fillInt: 0.46,
-    moonLampInt: 0.15,
-    deskLampInt: 0.22,
-    floorLampInt: 0.18,
-    starSpotInt: 0.82,
-    fairyAmbientInt: 0.08,
-    monGlowInt: 0.15,
+    envIntensity: 0.42,
+    exposure: 1.00,
+    hemiSky: '#fff6ee',
+    hemiGnd: '#8a725a',
+    hemiInt: 0.58,
+    keyColor: '#fff2d6',
+    keyPos: [-8.2, 7.6, 1.5],
+    keyInt: 2.15,
+    fillColor: '#d4e4ff',
+    fillInt: 0.36,
+    moonLampInt: 0.20,
+    deskLampInt: 0.28,
+    floorLampInt: 0.24,
+    starSpotInt: 1.05,
+    fairyAmbientInt: 0.10,
+    monGlowInt: 0.16,
     rainAmount: 0.0,
-    shaftColor: '#fff4d9',
-    shaftOpacity: 0.11,
-    bulbEmissive: 0.35,
-    moonEmissive: 0.25,
-    bloomStrength: 0.05,
-    bloomThreshold: 1.48,
+    shaftColor: '#fff2cc',
+    shaftOpacity: 0.18,
+    shaftAngle: -0.50,
+    goboColor: '#fff0c4',
+    goboOpacity: 0.22,
+    goboPosX: -0.92,
+    goboScaleY: 0.86,
+    curtainEmissive: '#fff4dc',
+    curtainEmissiveInt: 0.22,
+    fairyHaloOpacity: 0.08,
+    plinthAuraColor: '#d9ecff',
+    plinthAuraOpacity: 0.20,
+    outerBokehColorA: '#fff8e2',
+    outerBokehColorB: '#cbe6ff',
+    outerBokehOpacity: 0.46,
+    bulbEmissive: 0.38,
+    moonEmissive: 0.26,
+    bloomStrength: 0.09,
+    bloomThreshold: 1.24,
   },
 };
 
@@ -192,6 +394,7 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
 
   let currentConfig = {
     serialNo: initialConfig.serialNo !== undefined ? initialConfig.serialNo : 42,
+    githubId: initialConfig.githubId !== undefined ? initialConfig.githubId : 1048576,
     handle: initialConfig.handle || 'stargazer',
     daysTogether: Math.max(1, Math.floor(Number(initialConfig.daysTogether ?? initialConfig.days ?? 108) || 1)),
     starLit: initialConfig.starLit !== undefined ? !!initialConfig.starLit : true,
@@ -220,27 +423,44 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
     antialias: true,
     alpha: true,
     powerPreference: activeQuality === 'balanced' ? 'default' : 'high-performance',
-    preserveDrawingBuffer: true,
+    preserveDrawingBuffer: false,
   });
+
+  // Detect integrated GPU (Intel UHD/Iris, AMD APU, mobile Adreno/Mali) to keep desktop & mobile silky 60fps!
+  let isIntegratedGpu = false;
+  try {
+    const gl = renderer.getContext();
+    const dbg = gl && gl.getExtension('WEBGL_debug_renderer_info');
+    const gpuStr = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
+    isIntegratedGpu = /Intel|UHD|Iris|Radeon\(TM\) Graphics|SwiftShader|Adreno|Mali|Apple GPU/i.test(gpuStr);
+  } catch {
+    // Ignore restricted WebGL debug info
+  }
+  if (!isHeadless && qualitySetting === 'auto' && isIntegratedGpu) {
+    activeQuality = 'balanced';
+  }
+
   const getTargetDpr = () => {
     const dpr = window.devicePixelRatio || 1;
+    if (isHeadless) return Math.min(dpr, 2);
     return activeQuality === 'balanced' ? Math.min(dpr, 1.5) : Math.min(dpr, 2);
   };
   renderer.setPixelRatio(getTargetDpr());
   renderer.setSize(w0, h0);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate = false; // Static shadow map: re-bake only on rebuild/mood change -> 0 shadow passes during 60fps orbiting!
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const envTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
-  scene.environment = envTarget.texture;
-  scene.environmentIntensity = 0.22;
-  pmrem.dispose();
+  const cinemaEnvs = buildCinemaEnvMaps(renderer);
+  scene.environment = cinemaEnvs.night.texture;
+  scene.environmentIntensity = 0.30;
+  const outerAtmos = buildOuterAtmosphere(scene);
+  outerAtmos.mat.uniforms.uPixelRatio.value = renderer.getPixelRatio();
 
   const camera = new THREE.PerspectiveCamera(31, w0 / h0, 0.1, 80);
   const controls = new OrbitControls(camera, renderer.domElement);
@@ -271,7 +491,13 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
     );
     composer = new EffectComposer(renderer, renderTarget);
     composer.addPass(new RenderPass(scene, camera));
-    bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.24, 0.58, 0.96);
+    // Half-res Bloom cuts post-processing GPU fill-rate by 75% with identical soft halation!
+    bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(Math.max(1, Math.floor(width * 0.5)), Math.max(1, Math.floor(height * 0.5))),
+      0.24,
+      0.56,
+      0.96,
+    );
     composer.addPass(bloomPass);
     composer.addPass(new OutputPass());
   }
@@ -295,6 +521,13 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
   gShadowMesh.position.set(-0.08, -0.585, -0.08);
   scene.add(gShadowMesh);
 
+  // Subtle ethereal floating-island under-plinth rim aura (mood-tinted!)
+  const plinthAuraMat = createSoftGlowMaterial('#3f68b8', 0.24);
+  const plinthAuraMesh = new THREE.Mesh(new THREE.PlaneGeometry(12.2, 12.2), plinthAuraMat);
+  plinthAuraMesh.rotation.x = -Math.PI / 2;
+  plinthAuraMesh.position.set(-0.08, -0.592, -0.08);
+  scene.add(plinthAuraMesh);
+
   // Adaptive Light Rig (positions dynamically follow each layout's anchors!)
   const hemiLight = new THREE.HemisphereLight('#6388d9', '#3a261a', 0.48);
   scene.add(hemiLight);
@@ -313,18 +546,16 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
   keyLight.shadow.radius = 2.6;
   scene.add(keyLight);
 
-  const fillLight = new THREE.DirectionalLight('#ffbe82', 0.48);
-  fillLight.position.set(6.5, 4.5, 7.5);
+  const fillLight = new THREE.DirectionalLight('#ffbe82', 0.54);
+  fillLight.position.set(5.2, 3.8, 8.2);
   scene.add(fillLight);
 
   const moonLight = new THREE.PointLight('#ffaa44', 1.38, 4.6, 1.6);
-  moonLight.shadow.mapSize.set(512, 512);
-  moonLight.shadow.bias = -0.001;
+  moonLight.castShadow = false;
   scene.add(moonLight);
 
   const deskLight = new THREE.PointLight('#ffb85c', 1.32, 3.8, 1.7);
-  deskLight.shadow.mapSize.set(512, 512);
-  deskLight.shadow.bias = -0.001;
+  deskLight.castShadow = false;
   scene.add(deskLight);
 
   const floorLight = new THREE.PointLight('#ffa848', 1.72, 4.8, 1.5);
@@ -347,13 +578,10 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
       keyLight.shadow.map?.dispose();
       keyLight.shadow.map = null;
     }
-    const localShadows = activeQuality === 'high';
-    moonLight.castShadow = localShadows;
-    deskLight.castShadow = localShadows;
-    if (!localShadows) {
-      moonLight.shadow.map?.dispose(); moonLight.shadow.map = null;
-      deskLight.shadow.map?.dispose(); deskLight.shadow.map = null;
-    }
+    // Baked soft Contact AO decals replace expensive 6-face PointLight cube shadows (saves 12 full-scene passes/frame!)
+    moonLight.castShadow = false;
+    deskLight.castShadow = false;
+    renderer.shadowMap.needsUpdate = true;
   }
   applyShadowQuality();
 
@@ -369,9 +597,12 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
 
     const badgeEl = document.getElementById('hudBadgeText');
     if (badgeEl) {
+      const ghIdPart = Number.isFinite(Number(currentConfig.githubId)) && Number(currentConfig.githubId) > 0
+        ? ` · ID #${Math.floor(Number(currentConfig.githubId))}`
+        : '';
       if (currentConfig.starLit && currentConfig.serialNo) {
         const pad = String(currentConfig.serialNo).padStart(5, '0');
-        badgeEl.innerHTML = `🐋 <strong>NO. ${pad} · 第 ${currentConfig.serialNo} 号鲸屿</strong> · @${escapeHtml(currentConfig.handle)}`;
+        badgeEl.innerHTML = `🐋 <strong>NO. ${pad} · 第 ${currentConfig.serialNo} 号鲸屿</strong> · @${escapeHtml(currentConfig.handle)}${ghIdPart}`;
       } else {
         badgeEl.innerHTML = `🐋 <strong>NO. ????? · 鲸屿预览</strong> · 点亮 Star 领取专属编号`;
       }
@@ -379,7 +610,10 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
 
     const subEl = document.getElementById('hudSubText');
     if (subEl) {
-      subEl.textContent = `${theme.labelZh} · ${layoutLbl} · ${whalePal.labelZh} · 拖拽 360° / 点鲸鱼撸一撸 / 点信封拆信`;
+      const tr = deriveRoomTraits(currentConfig.dna, currentConfig.traitOverrides || null);
+      const zoneLbl = (ZONE_LABELS[tr.zoneStyle] || ZONE_LABELS.geek_desk).zh;
+      const bedLbl = (BED_LABELS[tr.bedStyle] || BED_LABELS.knit_nest).zh;
+      subEl.textContent = `${theme.labelZh} · ${zoneLbl} · ${bedLbl} · ${whalePal.labelZh} · 拖拽 360° / 点鲸鱼撸一撸`;
     }
 
     // Update personalized red-wax welcome letter modal copy
@@ -437,16 +671,24 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
       ? theme.bgMorning
       : (currentMood === 'sunset' ? theme.bgSunset : theme.bgNight);
 
-    scene.environmentIntensity = rig.envIntensity;
-    renderer.toneMappingExposure = rig.exposure;
+    // Subtle ambient lift for dark-walled themes (midnight_galaxy, deepsea_cabin, forest_letter)
+    // so velvet indigo/teal/pine wainscoting stays richly legible instead of crushing to black!
+    const darkWallTheme = currentConfig.dna.theme === 'midnight_galaxy'
+      || currentConfig.dna.theme === 'deepsea_cabin'
+      || currentConfig.dna.theme === 'forest_letter';
+    const darkLift = darkWallTheme && currentMood !== 'morning' ? 1.0 : 0.0;
+
+    scene.environment = (cinemaEnvs[currentMood] || cinemaEnvs.night).texture;
+    scene.environmentIntensity = rig.envIntensity + darkLift * 0.12;
+    renderer.toneMappingExposure = rig.exposure + darkLift * 0.06;
     hemiLight.color.set(rig.hemiSky);
     hemiLight.groundColor.set(rig.hemiGnd);
-    hemiLight.intensity = rig.hemiInt;
+    hemiLight.intensity = rig.hemiInt + darkLift * 0.24;
     keyLight.color.set(rig.keyColor);
     keyLight.position.set(...rig.keyPos);
-    keyLight.intensity = rig.keyInt;
+    keyLight.intensity = rig.keyInt + darkLift * 0.30;
     fillLight.color.set(rig.fillColor);
-    fillLight.intensity = rig.fillInt;
+    fillLight.intensity = rig.fillInt + darkLift * 0.18;
     moonLight.intensity = rig.moonLampInt;
     deskLight.intensity = rig.deskLampInt;
     floorLight.intensity = rig.floorLampInt;
@@ -454,24 +696,45 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
     fairyLight.intensity = rig.fairyAmbientInt;
     monGlowLight.intensity = rig.monGlowInt;
 
+    plinthAuraMat.color.set(rig.plinthAuraColor);
+    plinthAuraMat.opacity = rig.plinthAuraOpacity;
+    outerAtmos.mat.uniforms.uColorA.value.set(rig.outerBokehColorA);
+    outerAtmos.mat.uniforms.uColorB.value.set(rig.outerBokehColorB);
+    outerAtmos.mat.uniforms.uOpacity.value = rig.outerBokehOpacity;
+
     if (arch) {
       const noRainVista = theme.vista === 'deepsea_ocean' || theme.vista === 'nebula_stars' || theme.vista === 'sakura_hills';
       arch.rainGlassMat.uniforms.uRainAmount.value = noRainVista ? rig.rainAmount * 0.22 : rig.rainAmount;
       arch.shaftMat.uniforms.uColor.value.set(rig.shaftColor);
       arch.shaftMat.uniforms.uOpacity.value = rig.shaftOpacity;
+      arch.shaftGroup.rotation.z = rig.shaftAngle;
+      arch.windowGoboMat.color.set(rig.goboColor);
+      arch.windowGoboMat.opacity = rig.goboOpacity;
+      arch.windowGoboMesh.position.x = rig.goboPosX;
+      arch.windowGoboMesh.scale.y = rig.goboScaleY;
+      arch.curtainMat.emissive.set(rig.curtainEmissive);
+      arch.curtainMat.emissiveIntensity = rig.curtainEmissiveInt;
+      arch.fairyHaloMat.opacity = rig.fairyHaloOpacity;
       arch.fairyBulbMat.emissiveIntensity = rig.bulbEmissive;
       arch.lanternGlassMat.emissiveIntensity = rig.bulbEmissive;
       arch.vistaCtrl.redraw(currentMood, simTime);
     }
     if (props) {
+      const zStyle = props.traits?.zoneStyle || 'geek_desk';
+      monGlowLight.color.set(zStyle === 'hearth_library' ? '#ff7c2b' : (zStyle === 'geek_desk' ? '#52c4ff' : '#ffbd68'));
+      monGlowLight.intensity = zStyle === 'hearth_library'
+        ? (currentMood === 'morning' ? 0.45 : 1.75)
+        : rig.monGlowInt;
       props.moonGlowMat.emissiveIntensity = rig.moonEmissive;
       props.floorLampBulbMat.emissiveIntensity = rig.bulbEmissive;
       props.deskBulbMat.emissiveIntensity = rig.bulbEmissive;
+      props.applyAtmosphereMood?.(currentMood, currentConfig.starLit);
     }
     if (bloomPass) {
       bloomPass.strength = rig.bloomStrength;
       bloomPass.threshold = rig.bloomThreshold;
     }
+    renderer.shadowMap.needsUpdate = true;
     updateHudDom();
   }
 
@@ -510,6 +773,7 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
     if (arch) {
       arch.updatePlaque({
         serialNo: currentConfig.serialNo,
+        githubId: currentConfig.githubId,
         handle: currentConfig.handle,
         daysTogether: currentConfig.daysTogether,
         starLit: currentConfig.starLit,
@@ -530,6 +794,7 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
       if (arch) {
         arch.updatePlaque({
           serialNo: currentConfig.serialNo,
+          githubId: currentConfig.githubId,
           handle: currentConfig.handle,
           daysTogether: currentConfig.daysTogether,
           starLit: true,
@@ -599,8 +864,14 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
       if (camTween.t >= 1) camTween = null;
     }
     controls.update();
-    arch?.animate(simTime, dt, currentMood);
-    props?.animate(simTime, dt);
+    outerAtmos.mat.uniforms.uTime.value = simTime;
+    // Subtle organic breathing on warm practical lamps (0ms cost, adds living hearth warmth!)
+    const rigNow = MOOD_RIGS[currentMood] || MOOD_RIGS.night;
+    const hearthWave = 1.0 + Math.sin(simTime * 1.9) * 0.032 + Math.cos(simTime * 4.3) * 0.014;
+    moonLight.intensity = rigNow.moonLampInt * hearthWave;
+    fairyLight.intensity = rigNow.fairyAmbientInt * (1.0 + Math.sin(simTime * 1.3 + 0.8) * 0.04);
+    arch?.animate(simTime, dt, currentMood, dragging);
+    props?.animate(simTime, dt, dragging);
     composer.render();
   }
 
@@ -701,9 +972,12 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
     const h = container.clientHeight || window.innerHeight || 600;
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
-    renderer.setPixelRatio(getTargetDpr());
+    const nextPr = getTargetDpr();
+    renderer.setPixelRatio(nextPr);
+    outerAtmos.mat.uniforms.uPixelRatio.value = nextPr;
     renderer.setSize(w, h);
     composer.setSize(w, h);
+    bloomPass?.setSize(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5)));
     lastInteractionMs = performance.now();
   };
   window.addEventListener('resize', onResize);
@@ -808,12 +1082,14 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
       const nextDna = incoming.dna ? normalizeDna({ ...currentConfig.dna, ...incoming.dna }) : currentConfig.dna;
       currentConfig = {
         serialNo: incoming.serialNo !== undefined ? incoming.serialNo : currentConfig.serialNo,
+        githubId: incoming.githubId !== undefined ? incoming.githubId : currentConfig.githubId,
         handle: incoming.handle !== undefined ? incoming.handle : currentConfig.handle,
         daysTogether: incoming.daysTogether !== undefined
           ? Math.max(1, Math.floor(Number(incoming.daysTogether) || 1))
           : (incoming.days !== undefined ? Math.max(1, Math.floor(Number(incoming.days) || 1)) : currentConfig.daysTogether),
         starLit: incoming.starLit !== undefined ? !!incoming.starLit : currentConfig.starLit,
         dna: nextDna,
+        traitOverrides: incoming.traitOverrides !== undefined ? incoming.traitOverrides : null,
       };
       if (incoming.mood && MOOD_RIGS[incoming.mood]) {
         currentMood = incoming.mood;
@@ -870,7 +1146,11 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
     gShadowMesh.geometry.dispose();
     gShadowMesh.material.dispose();
     gShadowTex.dispose();
-    envTarget.dispose();
+    for (const env of Object.values(cinemaEnvs)) env.dispose();
+    outerAtmos.geo.dispose();
+    outerAtmos.mat.dispose();
+    plinthAuraMat.map?.dispose();
+    plinthAuraMat.dispose();
     composer?.dispose();
     renderTarget?.dispose();
     controls.dispose();

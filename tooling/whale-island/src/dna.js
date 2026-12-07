@@ -190,9 +190,9 @@ export const THEME_PRESETS = {
     curtainSheen: '#fff6e8',
     exteriorFlower: '#ec978b',
     deskDrawerColor: '#ede6d9',
-    bgNight: 'radial-gradient(circle at 52% 44%, #18233c 0%, #0b1121 58%, #050811 100%)',
-    bgSunset: 'radial-gradient(circle at 48% 42%, #3a2335 0%, #1c1220 56%, #0d0812 100%)',
-    bgMorning: 'radial-gradient(circle at 50% 42%, #d2e4f4 0%, #98b8d6 58%, #6384a6 100%)',
+    bgNight: 'radial-gradient(ellipse at 50% 42%, #1d2b4c 0%, #0d152a 52%, #050812 100%)',
+    bgSunset: 'radial-gradient(ellipse at 48% 42%, #4a2a3e 0%, #231428 52%, #0d0713 100%)',
+    bgMorning: 'radial-gradient(ellipse at 50% 38%, #e4f0fa 0%, #b0cde6 54%, #6e92b8 100%)',
   },
   midnight_galaxy: {
     labelZh: '午夜星云阁楼',
@@ -225,9 +225,9 @@ export const THEME_PRESETS = {
     curtainSheen: '#eef2ff',
     exteriorFlower: '#9db4ff',
     deskDrawerColor: '#2a375e',
-    bgNight: 'radial-gradient(circle at 52% 44%, #191d42 0%, #0a0c1f 58%, #04050e 100%)',
-    bgSunset: 'radial-gradient(circle at 48% 42%, #382147 0%, #191029 56%, #0a0714 100%)',
-    bgMorning: 'radial-gradient(circle at 50% 42%, #b5c9eb 0%, #7d96c4 58%, #4d628c 100%)',
+    bgNight: 'radial-gradient(ellipse at 50% 42%, #222658 0%, #0d102a 52%, #040510 100%)',
+    bgSunset: 'radial-gradient(ellipse at 48% 42%, #48275c 0%, #201336 52%, #0a0616 100%)',
+    bgMorning: 'radial-gradient(ellipse at 50% 38%, #d2e0f7 0%, #92abd8 54%, #566d9e 100%)',
   },
   forest_letter: {
     labelZh: '松林雨信书斋',
@@ -260,9 +260,9 @@ export const THEME_PRESETS = {
     curtainSheen: '#fbf6ea',
     exteriorFlower: '#e8b36b',
     deskDrawerColor: '#d9d2c0',
-    bgNight: 'radial-gradient(circle at 52% 44%, #162922 0%, #0a1410 58%, #040907 100%)',
-    bgSunset: 'radial-gradient(circle at 48% 42%, #352b22 0%, #191410 56%, #0b0907 100%)',
-    bgMorning: 'radial-gradient(circle at 50% 42%, #c9dfd4 0%, #8eb0a0 58%, #587868 100%)',
+    bgNight: 'radial-gradient(ellipse at 50% 42%, #1a332a 0%, #0b1814 52%, #040a08 100%)',
+    bgSunset: 'radial-gradient(ellipse at 48% 42%, #443326 0%, #201812 52%, #0b0806 100%)',
+    bgMorning: 'radial-gradient(ellipse at 50% 38%, #dceee5 0%, #a0c4b4 54%, #608575 100%)',
   },
   sunset_amber: {
     labelZh: '琥珀暖橘画室',
@@ -295,9 +295,9 @@ export const THEME_PRESETS = {
     curtainSheen: '#fff7eb',
     exteriorFlower: '#f28b66',
     deskDrawerColor: '#f2e2d2',
-    bgNight: 'radial-gradient(circle at 52% 44%, #2d1e2a 0%, #140d15 58%, #080509 100%)',
-    bgSunset: 'radial-gradient(circle at 48% 42%, #4a2824 0%, #241313 56%, #110808 100%)',
-    bgMorning: 'radial-gradient(circle at 50% 42%, #f0dac4 0%, #c9a68a 58%, #8f6e58 100%)',
+    bgNight: 'radial-gradient(ellipse at 50% 42%, #362233 0%, #170e1a 52%, #08040b 100%)',
+    bgSunset: 'radial-gradient(ellipse at 48% 42%, #5c2e28 0%, #2c1516 52%, #110709 100%)',
+    bgMorning: 'radial-gradient(ellipse at 50% 38%, #faebdc 0%, #dcbca0 54%, #9c7961 100%)',
   },
   deepsea_cabin: {
     labelZh: '深海潜艇船舱',
@@ -330,9 +330,9 @@ export const THEME_PRESETS = {
     curtainSheen: '#f0f8fa',
     exteriorFlower: '#69c9c4',
     deskDrawerColor: '#315870',
-    bgNight: 'radial-gradient(circle at 52% 44%, #102a3b 0%, #071520 58%, #030a10 100%)',
-    bgSunset: 'radial-gradient(circle at 48% 42%, #242b3f 0%, #101624 56%, #070a12 100%)',
-    bgMorning: 'radial-gradient(circle at 50% 42%, #bddce6 0%, #7ba9bd 58%, #477185 100%)',
+    bgNight: 'radial-gradient(ellipse at 50% 42%, #14364d 0%, #081a28 52%, #030a11 100%)',
+    bgSunset: 'radial-gradient(ellipse at 48% 42%, #2c3552 0%, #131b2e 52%, #070a14 100%)',
+    bgMorning: 'radial-gradient(ellipse at 50% 38%, #d4edf5 0%, #8ebcd0 54%, #4f7d94 100%)',
   },
   sakura_loft: {
     labelZh: '樱吹雪和风阁楼',
@@ -365,9 +365,9 @@ export const THEME_PRESETS = {
     curtainSheen: '#fff8fa',
     exteriorFlower: '#f5a3b8',
     deskDrawerColor: '#f7ecee',
-    bgNight: 'radial-gradient(circle at 52% 44%, #2a1e33 0%, #140e1c 58%, #09060d 100%)',
-    bgSunset: 'radial-gradient(circle at 48% 42%, #47283a 0%, #241320 56%, #110810 100%)',
-    bgMorning: 'radial-gradient(circle at 50% 42%, #f4dfe6 0%, #d4b0be 58%, #997685 100%)',
+    bgNight: 'radial-gradient(ellipse at 50% 42%, #352340 0%, #181022 52%, #09050e 100%)',
+    bgSunset: 'radial-gradient(ellipse at 48% 42%, #592e46 0%, #2b1525 52%, #120810 100%)',
+    bgMorning: 'radial-gradient(ellipse at 50% 38%, #fff3f6 0%, #ebd0db 54%, #b38ea0 100%)',
   },
 };
 
@@ -647,3 +647,93 @@ export const HERO_PROP_LABELS = {
   ship_bottle: { zh: '航海瓶中船', en: 'Ship in Bottle' },
   retro_arcade: { zh: '复古迷你街机', en: 'Retro Mini Arcade' },
 };
+
+// ============================================================================
+// Rich Deterministic Sub-Traits Derived from Canonical WhaleIslandDNA v1
+// Keeps wire schema 100% compatible while multiplying dramatic visual variety!
+// ============================================================================
+export const ZONE_STYLES = ['geek_desk', 'hearth_library', 'tea_coffee_bar', 'atelier_music'];
+export const BED_STYLES = ['knit_nest', 'cloud_cushion', 'rattan_basket', 'shell_pillow'];
+export const NIGHT_LAMP_STYLES = ['crescent_moon', 'mushroom_lamp', 'star_projector', 'camp_lantern'];
+export const RUG_STYLES = ['striped_woven', 'round_braided', 'cloud_plush', 'persian_vintage'];
+export const FLOOR_LAMP_STYLES = ['linen_cone', 'arc_fishing', 'pleated_vintage', 'akari_lantern'];
+
+export const ZONE_LABELS = {
+  geek_desk: { zh: '极客双屏工位', en: 'Dual-Monitor Desk' },
+  hearth_library: { zh: '暖炉书墙角', en: 'Hearth & Library' },
+  tea_coffee_bar: { zh: '手冲茶咖吧台', en: 'Pour-Over Tea Bar' },
+  atelier_music: { zh: '画室音乐角', en: 'Art & Music Atelier' },
+};
+
+export const BED_LABELS = {
+  knit_nest: { zh: '手编麻花窝', en: 'Braided Knit Nest' },
+  cloud_cushion: { zh: '云朵棉花垫', en: 'Cloud Plush Bed' },
+  rattan_basket: { zh: '藤编格子篮', en: 'Rattan Plaid Basket' },
+  shell_pillow: { zh: '贝壳珍珠软垫', en: 'Seashell Velvet Bed' },
+};
+
+export const NIGHT_LAMP_LABELS = {
+  crescent_moon: { zh: '弯月拍拍灯', en: 'Crescent Moon Lamp' },
+  mushroom_lamp: { zh: '玻璃蘑菇灯', en: 'Murano Mushroom Lamp' },
+  star_projector: { zh: '星空投影球', en: 'Starlight Projector' },
+  camp_lantern: { zh: '复古露营提灯', en: 'Vintage Camp Lantern' },
+};
+
+const THEME_ZONE_BASE = {
+  cream_studio: 0,
+  midnight_galaxy: 0,
+  forest_letter: 1,
+  sunset_amber: 3,
+  deepsea_cabin: 0,
+  sakura_loft: 2,
+};
+
+const THEME_FLOOR_LAMP_BASE = {
+  cream_studio: 0,
+  midnight_galaxy: 1,
+  forest_letter: 2,
+  sunset_amber: 1,
+  deepsea_cabin: 2,
+  sakura_loft: 3,
+};
+
+export function deriveRoomTraits(dnaInput, overrides = null) {
+  const d = normalizeDna(dnaInput);
+  const t = Math.max(0, THEMES.indexOf(d.theme));
+  const l = Math.max(0, LAYOUTS.indexOf(d.layout));
+  const w = Math.max(0, WINDOW_STYLES.indexOf(d.windowStyle));
+  const wp = Math.max(0, WHALE_PALETTES.indexOf(d.whalePalette));
+  const wa = Math.max(0, WHALE_ACCESSORIES.indexOf(d.whaleAccessory));
+  const ac = Math.max(0, ACCENT_PALETTE_KEYS_CACHE.indexOf(d.accentPalette));
+  const pl = Math.max(0, PLANT_STYLES.indexOf(d.plantStyle));
+  const hp = Math.max(0, HERO_PROPS.indexOf(d.heroProp));
+  const m = Math.max(0, MOODS.indexOf(d.defaultMood));
+
+  const ov = overrides && typeof overrides === 'object' ? overrides : {};
+  const zoneStyle = ZONE_STYLES.includes(ov.zoneStyle)
+    ? ov.zoneStyle
+    : ZONE_STYLES[((THEME_ZONE_BASE[d.theme] || 0) + l * 2 + hp + ac) % ZONE_STYLES.length];
+  const bedStyle = BED_STYLES.includes(ov.bedStyle)
+    ? ov.bedStyle
+    : BED_STYLES[(t + wp + l * 3 + wa) % BED_STYLES.length];
+  const nightLampStyle = NIGHT_LAMP_STYLES.includes(ov.nightLampStyle)
+    ? ov.nightLampStyle
+    : NIGHT_LAMP_STYLES[(t * 2 + w + m + hp * 3) % NIGHT_LAMP_STYLES.length];
+  const rugStyle = RUG_STYLES.includes(ov.rugStyle)
+    ? ov.rugStyle
+    : RUG_STYLES[(t + ac * 3 + pl + l) % RUG_STYLES.length];
+  const floorLampStyle = FLOOR_LAMP_STYLES.includes(ov.floorLampStyle)
+    ? ov.floorLampStyle
+    : FLOOR_LAMP_STYLES[((THEME_FLOOR_LAMP_BASE[d.theme] || 0) + ac + w * 2 + wa) % FLOOR_LAMP_STYLES.length];
+
+  return {
+    archStyle: d.theme,
+    zoneStyle,
+    bedStyle,
+    nightLampStyle,
+    rugStyle,
+    floorLampStyle,
+  };
+}
+
+const ACCENT_PALETTE_KEYS_CACHE = ACCENT_PALETTES;

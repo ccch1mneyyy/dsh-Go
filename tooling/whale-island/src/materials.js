@@ -285,7 +285,7 @@ export function createHerringboneFloorMaterial(themeKey) {
     bc.lineWidth = 1.5;
     bc.strokeRect(px + 0.5, py + 0.5, pw - 1, ph - 1);
 
-    const rv = Math.floor(94 + rnd() * 44);
+    const rv = Math.floor(74 + rnd() * 46);
     rc.fillStyle = `rgb(${rv},${rv},${rv})`;
     rc.fillRect(px, py, pw, ph);
   }
@@ -311,13 +311,333 @@ export function createHerringboneFloorMaterial(themeKey) {
   }
   colCtx.restore(); bumpCtx.restore(); roughCtx.restore();
 
-  return new THREE.MeshStandardMaterial({
+  return new THREE.MeshPhysicalMaterial({
     map: makeTex(colCan, { srgb: true, repeat: [2.1, 2.1] }),
     bumpMap: makeTex(bumpCan, { srgb: false, repeat: [2.1, 2.1] }),
-    bumpScale: 0.018,
+    bumpScale: 0.015,
     roughnessMap: makeTex(roughCan, { srgb: false, repeat: [2.1, 2.1] }),
-    roughness: 0.82,
+    roughness: 0.62,
+    metalness: 0.04,
+    clearcoat: 0.28,
+    clearcoatRoughness: 0.36,
+  });
+}
+
+/**
+ * 6 Distinct Theme-Crafted Architectural Floor Materials:
+ * - cream_studio: Classic satin herringbone oak
+ * - sakura_loft: Woven Japanese Tatami mats with traditional dark indigo-charcoal heri cloth borders
+ * - deepsea_cabin: Long nautical teak ship-deck planks with caulked black seams & brass deck rivets
+ * - midnight_galaxy: Dark celestial walnut inlaid with gleaming golden brass star-chart & compass rose
+ * - forest_letter: Wide rustic forest cedar planks paired with warm slate hearth flagstones
+ * - sunset_amber: Mediterranean terracotta ceramic diamond tiles framed with warm walnut strips
+ */
+export function createThemeFloorMaterial(themeKey) {
+  if (themeKey === 'cream_studio') {
+    return createHerringboneFloorMaterial(themeKey);
+  }
+  const theme = THEME_PRESETS[themeKey] || THEME_PRESETS.cream_studio;
+  const colCan = makeCanvas(1024, 1024);
+  const colCtx = colCan.getContext('2d');
+  const bumpCan = makeCanvas(1024, 1024);
+  const bumpCtx = bumpCan.getContext('2d');
+  const roughCan = makeCanvas(1024, 1024);
+  const roughCtx = roughCan.getContext('2d');
+  const rnd = mulberry32(8831 + themeKey.length * 53);
+
+  if (themeKey === 'sakura_loft') {
+    // Traditional 6-mat Japanese Tatami grid with fine rush weave & dark indigo/plum brocade borders
+    const mats = [
+      [0, 0, 512, 256, true], [512, 0, 512, 256, false],
+      [0, 256, 256, 512, false], [256, 256, 512, 256, true], [768, 256, 256, 512, false],
+      [256, 512, 512, 256, true],
+      [0, 768, 512, 256, true], [512, 768, 512, 256, false],
+    ];
+    colCtx.fillStyle = '#3d3038';
+    colCtx.fillRect(0, 0, 1024, 1024);
+    bumpCtx.fillStyle = '#383838';
+    bumpCtx.fillRect(0, 0, 1024, 1024);
+    roughCtx.fillStyle = '#d4d4d4';
+    roughCtx.fillRect(0, 0, 1024, 1024);
+
+    for (const [x, y, w, h, horiz] of mats) {
+      const tint = (rnd() - 0.5) * 14;
+      const r = clamp255(214 + tint);
+      const g = clamp255(202 + tint * 0.9);
+      const b = clamp255(162 + tint * 0.8);
+      colCtx.fillStyle = `rgb(${r},${g},${b})`;
+      colCtx.fillRect(x + 12, y + 12, w - 24, h - 24);
+
+      // Woven igusa rush rib texture
+      const step = 4;
+      if (horiz) {
+        for (let yy = y + 12; yy < y + h - 12; yy += step) {
+          colCtx.fillStyle = yy % 8 === 0 ? 'rgba(130,118,78,0.14)' : 'rgba(255,250,232,0.10)';
+          colCtx.fillRect(x + 12, yy, w - 24, 2);
+          bumpCtx.fillStyle = yy % 8 === 0 ? '#a8a8a8' : '#7c7c7c';
+          bumpCtx.fillRect(x + 12, yy, w - 24, 2);
+        }
+      } else {
+        for (let xx = x + 12; xx < x + w - 12; xx += step) {
+          colCtx.fillStyle = xx % 8 === 0 ? 'rgba(130,118,78,0.14)' : 'rgba(255,250,232,0.10)';
+          colCtx.fillRect(xx, y + 12, 2, h - 24);
+          bumpCtx.fillStyle = xx % 8 === 0 ? '#a8a8a8' : '#7c7c7c';
+          bumpCtx.fillRect(xx, y + 12, 2, h - 24);
+        }
+      }
+      // Brocade heri border with tiny golden diamond pattern
+      colCtx.strokeStyle = '#5c414d';
+      colCtx.lineWidth = 14;
+      colCtx.strokeRect(x + 7, y + 7, w - 14, h - 14);
+      colCtx.strokeStyle = 'rgba(235,196,158,0.34)';
+      colCtx.lineWidth = 2;
+      colCtx.strokeRect(x + 13, y + 13, w - 26, h - 26);
+
+      roughCtx.fillStyle = '#cfcfcf';
+      roughCtx.fillRect(x + 12, y + 12, w - 24, h - 24);
+    }
+
+    return new THREE.MeshPhysicalMaterial({
+      map: makeTex(colCan, { srgb: true, repeat: [1, 1] }),
+      bumpMap: makeTex(bumpCan, { srgb: false, repeat: [1, 1] }),
+      bumpScale: 0.016,
+      roughnessMap: makeTex(roughCan, { srgb: false, repeat: [1, 1] }),
+      roughness: 0.86,
+      metalness: 0.01,
+      sheen: 0.35,
+      sheenRoughness: 0.85,
+      sheenColor: new THREE.Color('#fff0e2'),
+    });
+  }
+
+  if (themeKey === 'deepsea_cabin') {
+    // Nautical teak ship-deck planking with pitch-black caulking seams & brass rivets
+    colCtx.fillStyle = '#141110';
+    colCtx.fillRect(0, 0, 1024, 1024);
+    bumpCtx.fillStyle = '#242424';
+    bumpCtx.fillRect(0, 0, 1024, 1024);
+    roughCtx.fillStyle = '#888888';
+    roughCtx.fillRect(0, 0, 1024, 1024);
+
+    const rows = 16;
+    const rowH = 1024 / rows;
+    for (let r = 0; r < rows; r++) {
+      const y = r * rowH;
+      const offset = (r % 3) * 190 + rnd() * 60;
+      for (let seg = -1; seg <= 3; seg++) {
+        const px = seg * 380 + (offset % 380);
+        const pw = 374;
+        const base = theme.floorPlanks[Math.floor(rnd() * theme.floorPlanks.length)];
+        const jit = (rnd() - 0.5) * 16;
+        const cr = clamp255(base[0] * 0.92 + jit);
+        const cg = clamp255(base[1] * 0.90 + jit * 0.8);
+        const cb = clamp255(base[2] * 0.86 + jit * 0.7);
+        colCtx.fillStyle = `rgb(${cr},${cg},${cb})`;
+        colCtx.fillRect(px + 3, y + 3, pw - 6, rowH - 6);
+        bumpCtx.fillStyle = '#c4c4c4';
+        bumpCtx.fillRect(px + 3, y + 3, pw - 6, rowH - 6);
+        const rv = Math.floor(66 + rnd() * 34);
+        roughCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
+        roughCtx.fillRect(px + 3, y + 3, pw - 6, rowH - 6);
+
+        for (let g = 0; g < 12; g++) {
+          colCtx.fillStyle = g % 2 === 0 ? 'rgba(20,12,8,0.11)' : 'rgba(240,210,165,0.06)';
+          colCtx.fillRect(px + 3, y + 5 + rnd() * (rowH - 10), pw - 6, 1.4);
+        }
+        // Brass deck rivets at plank butt-ends
+        for (const rx of [px + 14, px + pw - 14]) {
+          for (const ry of [y + rowH * 0.34, y + rowH * 0.68]) {
+            colCtx.fillStyle = '#d4b46a';
+            colCtx.beginPath(); colCtx.arc(rx, ry, 3.2, 0, Math.PI * 2); colCtx.fill();
+            bumpCtx.fillStyle = '#f2f2f2';
+            bumpCtx.beginPath(); bumpCtx.arc(rx, ry, 3.2, 0, Math.PI * 2); bumpCtx.fill();
+          }
+        }
+      }
+    }
+
+    return new THREE.MeshPhysicalMaterial({
+      map: makeTex(colCan, { srgb: true, repeat: [1.35, 1.35] }),
+      bumpMap: makeTex(bumpCan, { srgb: false, repeat: [1.35, 1.35] }),
+      bumpScale: 0.018,
+      roughnessMap: makeTex(roughCan, { srgb: false, repeat: [1.35, 1.35] }),
+      roughness: 0.54,
+      metalness: 0.08,
+      clearcoat: 0.36,
+      clearcoatRoughness: 0.28,
+    });
+  }
+
+  if (themeKey === 'midnight_galaxy') {
+    // Deep celestial observatory dark walnut floor with inlaid golden brass astrolabe compass & orbit rings!
+    colCtx.fillStyle = '#201824';
+    colCtx.fillRect(0, 0, 1024, 1024);
+    bumpCtx.fillStyle = '#787878';
+    bumpCtx.fillRect(0, 0, 1024, 1024);
+    roughCtx.fillStyle = '#929292';
+    roughCtx.fillRect(0, 0, 1024, 1024);
+
+    // Wide dark observatory planks
+    for (let i = 0; i < 16; i++) {
+      const y = i * 64;
+      const base = theme.floorPlanks[i % theme.floorPlanks.length];
+      const cr = clamp255(base[0] * 0.85 + (rnd() - 0.5) * 10);
+      const cg = clamp255(base[1] * 0.82 + (rnd() - 0.5) * 10);
+      const cb = clamp255(base[2] * 0.92 + (rnd() - 0.5) * 10);
+      colCtx.fillStyle = `rgb(${cr},${cg},${cb})`;
+      colCtx.fillRect(0, y + 2, 1024, 60);
+      bumpCtx.fillStyle = '#b4b4b4';
+      bumpCtx.fillRect(0, y + 2, 1024, 60);
+      for (let g = 0; g < 18; g++) {
+        colCtx.fillStyle = g % 2 === 0 ? 'rgba(15,10,22,0.12)' : 'rgba(195,180,235,0.04)';
+        colCtx.fillRect(0, y + 4 + rnd() * 54, 1024, 1.5);
+      }
+    }
+
+    // Gleaming inlaid brass celestial compass rose & concentric orbit rings
+    const cx = 512, cy = 512;
+    colCtx.strokeStyle = 'rgba(232,196,116,0.72)';
+    roughCtx.strokeStyle = '#323232';
+    bumpCtx.strokeStyle = '#ececec';
+    for (const [rad, lw] of [[430, 5], [398, 2.2], [292, 3.5], [164, 2.5]]) {
+      for (const [c, w] of [[colCtx, lw], [roughCtx, lw + 2], [bumpCtx, lw]]) {
+        c.lineWidth = w;
+        c.beginPath(); c.arc(cx, cy, rad, 0, Math.PI * 2); c.stroke();
+      }
+    }
+    // 12 zodiac radial tick lines & compass stars
+    for (let k = 0; k < 12; k++) {
+      const ang = (k / 12) * Math.PI * 2;
+      const inner = k % 3 === 0 ? 164 : 292;
+      colCtx.lineWidth = k % 3 === 0 ? 3.5 : 2;
+      colCtx.beginPath();
+      colCtx.moveTo(cx + Math.cos(ang) * inner, cy + Math.sin(ang) * inner);
+      colCtx.lineTo(cx + Math.cos(ang) * 430, cy + Math.sin(ang) * 430);
+      colCtx.stroke();
+      const sx = cx + Math.cos(ang + 0.26) * 352;
+      const sy = cy + Math.sin(ang + 0.26) * 352;
+      colCtx.fillStyle = 'rgba(246,216,138,0.75)';
+      colCtx.beginPath(); colCtx.arc(sx, sy, 5.5, 0, Math.PI * 2); colCtx.fill();
+    }
+    // Fine brass perimeter border inlay
+    colCtx.strokeStyle = 'rgba(228,192,110,0.58)';
+    colCtx.lineWidth = 4;
+    colCtx.strokeRect(36, 36, 952, 952);
+
+    const mapTex = makeTex(colCan, { srgb: true, repeat: [1, 1] });
+    mapTex.wrapS = THREE.ClampToEdgeWrapping;
+    mapTex.wrapT = THREE.ClampToEdgeWrapping;
+    return new THREE.MeshPhysicalMaterial({
+      map: mapTex,
+      bumpMap: makeTex(bumpCan, { srgb: false, repeat: [1, 1] }),
+      bumpScale: 0.015,
+      roughnessMap: makeTex(roughCan, { srgb: false, repeat: [1, 1] }),
+      roughness: 0.56,
+      metalness: 0.14,
+      clearcoat: 0.34,
+      clearcoatRoughness: 0.30,
+    });
+  }
+
+  if (themeKey === 'sunset_amber') {
+    // Mediterranean warm terracotta diamond tiles with cream mortar & honey-oak square cabochon inserts
+    colCtx.fillStyle = '#c8b49c';
+    colCtx.fillRect(0, 0, 1024, 1024);
+    bumpCtx.fillStyle = '#303030';
+    bumpCtx.fillRect(0, 0, 1024, 1024);
+    roughCtx.fillStyle = '#c6c6c6';
+    roughCtx.fillRect(0, 0, 1024, 1024);
+
+    const tile = 128;
+    const tones = [[196, 118, 78], [182, 105, 68], [208, 130, 86], [174, 98, 64], [190, 114, 74]];
+    for (let gy = 0; gy < 8; gy++) {
+      for (let gx = 0; gx < 8; gx++) {
+        const tx = gx * tile;
+        const ty = gy * tile;
+        const base = tones[Math.floor(rnd() * tones.length)];
+        const jit = (rnd() - 0.5) * 14;
+        const r = clamp255(base[0] + jit);
+        const g = clamp255(base[1] + jit * 0.8);
+        const b = clamp255(base[2] + jit * 0.7);
+        const grad = colCtx.createLinearGradient(tx, ty, tx + tile, ty + tile);
+        grad.addColorStop(0, `rgb(${clamp255(r * 1.07)},${clamp255(g * 1.06)},${clamp255(b * 1.04)})`);
+        grad.addColorStop(1, `rgb(${clamp255(r * 0.91)},${clamp255(g * 0.90)},${clamp255(b * 0.89)})`);
+        colCtx.fillStyle = grad;
+        colCtx.fillRect(tx + 4, ty + 4, tile - 8, tile - 8);
+        bumpCtx.fillStyle = '#cccccc';
+        bumpCtx.fillRect(tx + 4, ty + 4, tile - 8, tile - 8);
+        const rv = Math.floor(86 + rnd() * 44);
+        roughCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
+        roughCtx.fillRect(tx + 4, ty + 4, tile - 8, tile - 8);
+
+        // Kiln terracotta mineral speckles
+        for (let s = 0; s < 16; s++) {
+          colCtx.fillStyle = s % 2 === 0 ? 'rgba(92,38,20,0.09)' : 'rgba(255,228,194,0.08)';
+          colCtx.fillRect(tx + 8 + rnd() * (tile - 16), ty + 8 + rnd() * (tile - 16), 3, 2);
+        }
+        // Small cream-and-cobalt ceramic diamond insert at tile intersections
+        colCtx.save();
+        colCtx.translate(tx, ty);
+        colCtx.rotate(Math.PI / 4);
+        colCtx.fillStyle = (gx + gy) % 2 === 0 ? '#efe0c4' : '#c98842';
+        colCtx.fillRect(-11, -11, 22, 22);
+        colCtx.restore();
+      }
+    }
+
+    return new THREE.MeshPhysicalMaterial({
+      map: makeTex(colCan, { srgb: true, repeat: [1.4, 1.4] }),
+      bumpMap: makeTex(bumpCan, { srgb: false, repeat: [1.4, 1.4] }),
+      bumpScale: 0.018,
+      roughnessMap: makeTex(roughCan, { srgb: false, repeat: [1.4, 1.4] }),
+      roughness: 0.64,
+      metalness: 0.03,
+      clearcoat: 0.24,
+      clearcoatRoughness: 0.40,
+    });
+  }
+
+  // forest_letter: Wide rustic forest cabin planks with warm alternating lengths & subtle knot grain
+  colCtx.fillStyle = theme.floorGrout;
+  colCtx.fillRect(0, 0, 1024, 1024);
+  bumpCtx.fillStyle = '#2a2a2a';
+  bumpCtx.fillRect(0, 0, 1024, 1024);
+  roughCtx.fillStyle = '#b4b4b4';
+  roughCtx.fillRect(0, 0, 1024, 1024);
+
+  const cols = 10;
+  const colW = 1024 / cols;
+  for (let c = 0; c < cols; c++) {
+    const x = c * colW;
+    const off = (c % 2) * 260 + rnd() * 80;
+    for (let seg = -1; seg <= 2; seg++) {
+      const py = seg * 512 + (off % 512);
+      const ph = 506;
+      const base = theme.floorPlanks[Math.floor(rnd() * theme.floorPlanks.length)];
+      const jit = (rnd() - 0.5) * 18;
+      colCtx.fillStyle = `rgb(${clamp255(base[0] + jit)},${clamp255(base[1] + jit * 0.85)},${clamp255(base[2] + jit * 0.7)})`;
+      colCtx.fillRect(x + 3, py + 3, colW - 6, ph - 6);
+      bumpCtx.fillStyle = '#c4c4c4';
+      bumpCtx.fillRect(x + 3, py + 3, colW - 6, ph - 6);
+      const rv = Math.floor(84 + rnd() * 44);
+      roughCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
+      roughCtx.fillRect(x + 3, py + 3, colW - 6, ph - 6);
+      for (let g = 0; g < 18; g++) {
+        colCtx.fillStyle = g % 2 === 0 ? 'rgba(42,24,12,0.10)' : 'rgba(245,220,180,0.06)';
+        colCtx.fillRect(x + 6 + rnd() * (colW - 12), py + 4, 1.8, ph - 8);
+      }
+    }
+  }
+
+  return new THREE.MeshPhysicalMaterial({
+    map: makeTex(colCan, { srgb: true, repeat: [1.3, 1.3] }),
+    bumpMap: makeTex(bumpCan, { srgb: false, repeat: [1.3, 1.3] }),
+    bumpScale: 0.017,
+    roughnessMap: makeTex(roughCan, { srgb: false, repeat: [1.3, 1.3] }),
+    roughness: 0.66,
     metalness: 0.03,
+    clearcoat: 0.22,
+    clearcoatRoughness: 0.42,
   });
 }
 
@@ -378,39 +698,69 @@ export function createPlasterWallMaterial(themeKey) {
 
   const grad = colCtx.createLinearGradient(0, 0, 0, 512);
   grad.addColorStop(0, theme.wallTop);
-  grad.addColorStop(0.7, theme.wallMid);
+  grad.addColorStop(0.65, theme.wallMid);
   grad.addColorStop(1, theme.wallBot);
   colCtx.fillStyle = grad;
   colCtx.fillRect(0, 0, 512, 512);
   bumpCtx.fillStyle = '#808080';
   bumpCtx.fillRect(0, 0, 512, 512);
 
+  // Silky Venetian limewash trowel clouds (soft radial gradients, zero blotchy circles!)
   const wallRgb = hexToRgb(theme.wallMid);
   const wallLum = (0.299 * wallRgb[0] + 0.587 * wallRgb[1] + 0.114 * wallRgb[2]) / 255;
-  const lightA = wallLum < 0.45 ? 0.013 : 0.030;
-  const darkA = wallLum < 0.45 ? 0.022 : 0.026;
-  for (let i = 0; i < 1600; i++) {
+  const washA = wallLum < 0.45 ? 0.018 : 0.026;
+  for (let i = 0; i < 95; i++) {
     const x = rnd() * 512;
     const y = rnd() * 512;
-    const r = 4 + rnd() * 20;
-    const light = rnd() > 0.5;
-    colCtx.fillStyle = light ? `rgba(255,250,242,${lightA})` : `rgba(18,16,22,${darkA})`;
-    colCtx.beginPath();
-    colCtx.arc(x, y, r, 0, Math.PI * 2);
-    colCtx.fill();
-
-    const bv = light ? 138 : 118;
-    bumpCtx.fillStyle = `rgba(${bv},${bv},${bv},0.07)`;
-    bumpCtx.beginPath();
-    bumpCtx.arc(x, y, r * 0.45, 0, Math.PI * 2);
-    bumpCtx.fill();
+    const r = 38 + rnd() * 88;
+    const light = rnd() > 0.48;
+    const wg = colCtx.createRadialGradient(x, y, 2, x, y, r);
+    if (light) {
+      wg.addColorStop(0, `rgba(255,249,238,${washA})`);
+      wg.addColorStop(1, 'rgba(255,249,238,0)');
+    } else {
+      wg.addColorStop(0, `rgba(24,20,28,${washA * 0.9})`);
+      wg.addColorStop(1, 'rgba(24,20,28,0)');
+    }
+    colCtx.fillStyle = wg;
+    colCtx.fillRect(x - r, y - r, r * 2, r * 2);
   }
 
+  // Fine artisanal mineral lime grain
+  for (let i = 0; i < 4200; i++) {
+    const x = rnd() * 512;
+    const y = rnd() * 512;
+    const light = rnd() > 0.5;
+    colCtx.fillStyle = light ? 'rgba(255,252,245,0.025)' : 'rgba(22,18,24,0.024)';
+    colCtx.fillRect(x, y, 1.5 + rnd() * 2.5, 1 + rnd() * 1.5);
+    const bv = light ? 136 : 120;
+    bumpCtx.fillStyle = `rgba(${bv},${bv},${bv},0.16)`;
+    bumpCtx.fillRect(x, y, 2, 1.5);
+  }
+
+  // Baked architectural vertical AO: soft shadow under ceiling beams & above wainscot rail
+  const topAo = colCtx.createLinearGradient(0, 0, 0, 96);
+  topAo.addColorStop(0, 'rgba(14,12,20,0.22)');
+  topAo.addColorStop(0.55, 'rgba(14,12,20,0.06)');
+  topAo.addColorStop(1, 'rgba(14,12,20,0)');
+  colCtx.fillStyle = topAo;
+  colCtx.fillRect(0, 0, 512, 96);
+
+  const botAo = colCtx.createLinearGradient(0, 446, 0, 512);
+  botAo.addColorStop(0, 'rgba(16,12,10,0)');
+  botAo.addColorStop(1, 'rgba(16,12,10,0.14)');
+  colCtx.fillStyle = botAo;
+  colCtx.fillRect(0, 446, 512, 66);
+
+  const mapTex = makeTex(colCan, { srgb: true, repeat: [1, 1] });
+  mapTex.wrapS = THREE.ClampToEdgeWrapping;
+  mapTex.wrapT = THREE.ClampToEdgeWrapping;
+
   return new THREE.MeshStandardMaterial({
-    map: makeTex(colCan, { srgb: true, repeat: [1, 1] }),
+    map: mapTex,
     bumpMap: makeTex(bumpCan, { srgb: false, repeat: [2, 2] }),
-    bumpScale: 0.009,
-    roughness: 0.88,
+    bumpScale: 0.006,
+    roughness: 0.87,
     metalness: 0.0,
   });
 }
@@ -477,6 +827,237 @@ export function createRugMaterial(accentKey) {
     sheenRoughness: 0.85,
     sheenColor: new THREE.Color('#fff4e4'),
   });
+}
+
+/**
+ * 4 Distinct Rug Material Styles:
+ * - striped_woven: Classic Scandinavian striped loom rug
+ * - round_braided: Concentric hand-braided jute & cotton medallion rug
+ * - cloud_plush: Ultra-fluffy cream-tinted tufted sherpa cloud rug
+ * - persian_vintage: Rich heirloom Persian medallion & floral border carpet
+ */
+export function createRugMaterialByStyle(rugStyle, accentKey) {
+  if (rugStyle === 'striped_woven') return createRugMaterial(accentKey);
+  const accent = ACCENT_PALETTE_PRESETS[accentKey] || ACCENT_PALETTE_PRESETS.terracotta_oat;
+  const [c1, c2, c3] = accent.rugStripes;
+
+  if (rugStyle === 'round_braided') {
+    const colCan = makeCanvas(512, 512);
+    const ctx = colCan.getContext('2d');
+    const bumpCan = makeCanvas(512, 512);
+    const bCtx = bumpCan.getContext('2d');
+    ctx.fillStyle = accent.rugBase;
+    ctx.fillRect(0, 0, 512, 512);
+    bCtx.fillStyle = '#707070';
+    bCtx.fillRect(0, 0, 512, 512);
+    const bands = [accent.rugBase, c3, accent.rugBase, c1, accent.rugBase, c2, accent.rugBase, c1];
+    for (let r = 248; r > 12; r -= 14) {
+      const idx = Math.floor((248 - r) / 28) % bands.length;
+      ctx.strokeStyle = bands[idx];
+      ctx.lineWidth = 13;
+      ctx.beginPath(); ctx.arc(256, 256, r, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = 'rgba(42,28,16,0.16)';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(256, 256, r - 6, 0, Math.PI * 2); ctx.stroke();
+      bCtx.strokeStyle = r % 28 === 0 ? '#d8d8d8' : '#969696';
+      bCtx.lineWidth = 10;
+      bCtx.beginPath(); bCtx.arc(256, 256, r, 0, Math.PI * 2); bCtx.stroke();
+    }
+    return new THREE.MeshPhysicalMaterial({
+      map: makeTex(colCan, { srgb: true }),
+      bumpMap: makeTex(bumpCan, { srgb: false }),
+      bumpScale: 0.028,
+      roughness: 0.94,
+      sheen: 0.55,
+      sheenColor: new THREE.Color('#fff2de'),
+    });
+  }
+
+  if (rugStyle === 'cloud_plush') {
+    const colCan = makeCanvas(512, 512);
+    const ctx = colCan.getContext('2d');
+    const bumpCan = makeCanvas(512, 512);
+    const bCtx = bumpCan.getContext('2d');
+    const rnd = mulberry32(6042 + accentKey.length * 19);
+    const g = ctx.createRadialGradient(256, 256, 24, 256, 256, 256);
+    g.addColorStop(0, '#fdfaf3');
+    g.addColorStop(0.75, accent.rugBase);
+    g.addColorStop(1, accent.neutralFabric);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 512, 512);
+    bCtx.fillStyle = '#808080';
+    bCtx.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 6500; i++) {
+      const x = rnd() * 512, y = rnd() * 512;
+      const rad = 1.5 + rnd() * 3.5;
+      ctx.fillStyle = rnd() > 0.5 ? 'rgba(255,255,255,0.16)' : 'rgba(130,115,100,0.06)';
+      ctx.beginPath(); ctx.arc(x, y, rad, 0, Math.PI * 2); ctx.fill();
+      const bv = 100 + Math.floor(rnd() * 80);
+      bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
+      bCtx.beginPath(); bCtx.arc(x, y, rad, 0, Math.PI * 2); bCtx.fill();
+    }
+    return new THREE.MeshPhysicalMaterial({
+      map: makeTex(colCan, { srgb: true }),
+      bumpMap: makeTex(bumpCan, { srgb: false }),
+      bumpScale: 0.032,
+      roughness: 0.96,
+      sheen: 0.92,
+      sheenRoughness: 0.78,
+      sheenColor: new THREE.Color('#fff9f0'),
+    });
+  }
+
+  // persian_vintage: Rich heirloom Persian medallion carpet
+  const W = 1024, H = 768;
+  const colCan = makeCanvas(W, H);
+  const ctx = colCan.getContext('2d');
+  const bumpCan = makeCanvas(W, H);
+  const bCtx = bumpCan.getContext('2d');
+  const rnd = mulberry32(9274 + accentKey.length * 29);
+
+  ctx.fillStyle = c1;
+  ctx.fillRect(0, 0, W, H);
+  // Multi-frame ornate borders
+  ctx.strokeStyle = accent.rugBase; ctx.lineWidth = 42; ctx.strokeRect(48, 48, W - 96, H - 96);
+  ctx.strokeStyle = c2; ctx.lineWidth = 18; ctx.strokeRect(48, 48, W - 96, H - 96);
+  ctx.strokeStyle = c3; ctx.lineWidth = 8; ctx.strokeRect(86, 86, W - 172, H - 172);
+  ctx.fillStyle = c2; ctx.fillRect(104, 104, W - 208, H - 208);
+  ctx.strokeStyle = accent.rugBase; ctx.lineWidth = 5; ctx.strokeRect(118, 118, W - 236, H - 236);
+
+  // Border diamond blossoms
+  for (let x = 76; x <= W - 76; x += 48) {
+    for (const y of [48, H - 48]) {
+      ctx.fillStyle = accent.rugBase;
+      ctx.beginPath();
+      ctx.moveTo(x, y - 12); ctx.lineTo(x + 12, y); ctx.lineTo(x, y + 12); ctx.lineTo(x - 12, y);
+      ctx.closePath(); ctx.fill();
+    }
+  }
+  for (let y = 76; y <= H - 76; y += 48) {
+    for (const x of [48, W - 48]) {
+      ctx.fillStyle = accent.rugBase;
+      ctx.beginPath();
+      ctx.moveTo(x, y - 12); ctx.lineTo(x + 12, y); ctx.lineTo(x, y + 12); ctx.lineTo(x - 12, y);
+      ctx.closePath(); ctx.fill();
+    }
+  }
+  // Central scalloped medallion
+  const cx = W / 2, cy = H / 2;
+  ctx.fillStyle = c1;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - 176); ctx.quadraticCurveTo(cx + 150, cy - 120, cx + 220, cy);
+  ctx.quadraticCurveTo(cx + 150, cy + 120, cx, cy + 176);
+  ctx.quadraticCurveTo(cx - 150, cy + 120, cx - 220, cy);
+  ctx.quadraticCurveTo(cx - 150, cy - 120, cx, cy - 176);
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = accent.rugBase; ctx.lineWidth = 8; ctx.stroke();
+
+  ctx.fillStyle = c3;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - 92); ctx.lineTo(cx + 116, cy); ctx.lineTo(cx, cy + 92); ctx.lineTo(cx - 116, cy);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = accent.rugBase;
+  ctx.beginPath(); ctx.arc(cx, cy, 34, 0, Math.PI * 2); ctx.fill();
+
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, W, H);
+  for (let y = 0; y < H; y += 4) {
+    ctx.fillStyle = y % 8 === 0 ? 'rgba(35,24,18,0.08)' : 'rgba(255,248,236,0.06)';
+    ctx.fillRect(0, y, W, 2);
+    bCtx.fillStyle = y % 8 === 0 ? '#a4a4a4' : '#646464';
+    bCtx.fillRect(0, y, W, 2);
+  }
+  for (let i = 0; i < 3600; i++) {
+    ctx.fillStyle = rnd() > 0.5 ? 'rgba(255,248,235,0.09)' : 'rgba(30,20,14,0.08)';
+    ctx.fillRect(rnd() * W, rnd() * H, 3, 2);
+  }
+  return new THREE.MeshPhysicalMaterial({
+    map: makeTex(colCan, { srgb: true }),
+    bumpMap: makeTex(bumpCan, { srgb: false }),
+    bumpScale: 0.022,
+    roughness: 0.92,
+    sheen: 0.72,
+    sheenRoughness: 0.82,
+    sheenColor: new THREE.Color('#ffe8cf'),
+  });
+}
+
+/**
+ * Miniature oil-painting canvas texture for the Artist & Music Atelier easel!
+ */
+export function createEaselPaintingTexture(themeKey = 'cream_studio') {
+  const can = makeCanvas(256, 320);
+  const ctx = can.getContext('2d');
+  const palettes = {
+    cream_studio: ['#24497d', '#f2b880', '#fae1b8', '#204469', '#5a88b5'],
+    midnight_galaxy: ['#0d1033', '#3b2c78', '#8d64cc', '#182452', '#ffe08a'],
+    forest_letter: ['#1e3f35', '#6b9478', '#e6d6a8', '#152e26', '#d8a55c'],
+    sunset_amber: ['#3d234a', '#c95c52', '#ffbc73', '#2e1e3d', '#fff0b8'],
+    deepsea_cabin: ['#0a2a42', '#1d6b8a', '#7ce0e8', '#061a2e', '#d6f8ff'],
+    sakura_loft: ['#6ba0d6', '#e6b2c6', '#ffeaf0', '#6d9480', '#ff9ebb'],
+  };
+  const [sky1, sky2, glow, ground, accent] = palettes[themeKey] || palettes.cream_studio;
+  const g = ctx.createLinearGradient(0, 0, 0, 210);
+  g.addColorStop(0, sky1); g.addColorStop(0.62, sky2); g.addColorStop(1, glow);
+  ctx.fillStyle = g; ctx.fillRect(0, 0, 256, 320);
+
+  // Glowing sun/moon disc
+  ctx.fillStyle = '#fff5d4';
+  ctx.beginPath(); ctx.arc(166, 98, 28, 0, Math.PI * 2); ctx.fill();
+
+  // Painterly hills & sea reflection
+  ctx.fillStyle = ground;
+  ctx.beginPath();
+  ctx.moveTo(0, 204); ctx.quadraticCurveTo(78, 152, 162, 198);
+  ctx.quadraticCurveTo(214, 214, 256, 178); ctx.lineTo(256, 320); ctx.lineTo(0, 320);
+  ctx.closePath(); ctx.fill();
+
+  // Tiny painted whale silhouette jumping out of sea!
+  ctx.fillStyle = accent;
+  ctx.beginPath(); ctx.ellipse(98, 232, 34, 15, -0.22, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(68, 240); ctx.lineTo(44, 232); ctx.lineTo(54, 254); ctx.closePath(); ctx.fill();
+
+  // Canvas brush impasto strokes
+  const rnd = mulberry32(7331 + themeKey.length * 17);
+  for (let i = 0; i < 220; i++) {
+    ctx.fillStyle = rnd() > 0.5 ? 'rgba(255,250,240,0.09)' : 'rgba(20,16,24,0.08)';
+    ctx.fillRect(rnd() * 256, rnd() * 320, 12 + rnd() * 22, 3);
+  }
+  return makeTex(can, { srgb: true });
+}
+
+/**
+ * Artisan pour-over tea & coffee bar chalkboard menu texture!
+ */
+export function createCafeChalkboardTexture(serialNo = 42, handle = 'stargazer', starLit = true) {
+  const can = makeCanvas(512, 256);
+  const ctx = can.getContext('2d');
+  ctx.fillStyle = '#1f2824';
+  ctx.fillRect(0, 0, 512, 256);
+  ctx.strokeStyle = 'rgba(244,232,206,0.45)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(16, 16, 480, 224);
+
+  ctx.fillStyle = '#fde6a8';
+  ctx.font = '700 30px Georgia, serif';
+  ctx.textAlign = 'center';
+  const numTag = starLit && serialNo ? `NO. ${String(serialNo).padStart(5, '0')}` : 'PREVIEW';
+  ctx.fillText(`WHALE CAFE · ${numTag}`, 256, 66);
+
+  ctx.strokeStyle = 'rgba(253,230,168,0.45)';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(64, 86); ctx.lineTo(448, 86); ctx.stroke();
+
+  ctx.fillStyle = '#f2ece0';
+  ctx.font = '600 22px Consolas, monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText('☕  Pour-Over Geisha     68°C', 48, 128);
+  ctx.fillText('🍵  Uji Matcha Latte     FREE', 48, 166);
+  ctx.fillStyle = '#9fe2c4';
+  ctx.font = '600 19px Consolas, monospace';
+  ctx.fillText(`🐋  Reserved for @${truncateText(handle || 'stargazer', 16)}`, 48, 210);
+  return makeTex(can, { srgb: true });
 }
 
 export function createKnitMaterial(colorHex, sheenHex = '#fff2e4', repeat = [6, 2]) {
@@ -798,12 +1379,13 @@ export function createPlaqueTextures({
   };
 }
 
-export function createTerminalScreen({ serialNo = 42, handle = 'stargazer', daysTogether = 108, starLit = true, themeKey = 'cream_studio' } = {}) {
+export function createTerminalScreen({ serialNo = 42, githubId = null, handle = 'stargazer', daysTogether = 108, starLit = true, themeKey = 'cream_studio' } = {}) {
   const can = makeCanvas(1024, 640);
   const ctx = can.getContext('2d');
   const tex = makeTex(can, { srgb: true });
   const safeHandle = truncateText(String(handle || 'stargazer').replace(/^@+/, ''), 16);
   const idLabel = starLit && serialNo ? `NO. ${String(serialNo).padStart(5, '0')}` : 'NO. ?????';
+  const ghIdSuffix = Number.isFinite(Number(githubId)) && Number(githubId) > 0 ? ` · ID #${Math.floor(Number(githubId))}` : '';
   const statusLabel = starLit ? '★ STARGAZER' : '☆ PREVIEW';
   const days = Math.max(1, Math.floor(Number(daysTogether) || 1));
 
@@ -812,7 +1394,7 @@ export function createTerminalScreen({ serialNo = 42, handle = 'stargazer', days
     { col: '#9ee8ff', txt: '  │  DSH-Go  ·  Whale Island Engine v1.0         │' },
     { col: '#7ec8e3', txt: '  ╰──────────────────────────────────────────────╯' },
     { col: '#697896', txt: '' },
-    { col: '#7aa7ff', txt: `       .---.         island_id : ${idLabel}` },
+    { col: '#7aa7ff', txt: `       .---.         island_id : ${idLabel}${ghIdSuffix}` },
     { col: '#95bdff', txt: `      ( * * )  __    owner     : @${safeHandle}` },
     { col: '#7aa7ff', txt: `    ==(  ︶  )/ /    status    : ${statusLabel}` },
     { col: '#b8d4ff', txt: `       \`-----\`       together  : ${days} days` },
@@ -1160,6 +1742,183 @@ export function createContactShadowMaterial(opacity = 0.38) {
   });
 }
 
+/**
+ * Smooth additive radial glow decal for warm lamp wall-washes, rug pools, & spotlight cones.
+ */
+export function createSoftGlowMaterial(colorHex = '#ffad4d', opacity = 0.28) {
+  const can = makeCanvas(128, 128);
+  const ctx = can.getContext('2d');
+  const g = ctx.createRadialGradient(64, 64, 2, 64, 64, 64);
+  g.addColorStop(0, 'rgba(255,255,255,1.0)');
+  g.addColorStop(0.28, 'rgba(255,255,255,0.62)');
+  g.addColorStop(0.62, 'rgba(255,255,255,0.18)');
+  g.addColorStop(1, 'rgba(255,255,255,0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = makeTex(can, { srgb: true });
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return new THREE.MeshBasicMaterial({
+    color: new THREE.Color(colorHex),
+    map: tex,
+    transparent: true,
+    opacity,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    side: THREE.DoubleSide,
+  });
+}
+
+/**
+ * Photographic circular bokeh sprite texture (for fairy-light halos & outer floating stardust).
+ */
+export function createBokehSpriteTexture(core = 'rgba(255,250,235,1)', mid = 'rgba(255,204,120,0.42)') {
+  const can = makeCanvas(64, 64);
+  const ctx = can.getContext('2d');
+  const g = ctx.createRadialGradient(32, 32, 0.5, 32, 32, 31);
+  g.addColorStop(0, core);
+  g.addColorStop(0.24, core);
+  g.addColorStop(0.54, mid);
+  g.addColorStop(1, 'rgba(255,204,120,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  const tex = makeTex(can, { srgb: true });
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
+/**
+ * Projected windowpane light gobo patch for floor & rug — matches all 3 window architectures!
+ * Uses pure manual soft-feather layering (zero ctx.filter dependency for WebView parity).
+ */
+export function createWindowGoboMaterial(windowStyle = 'arched_french') {
+  const W = 512;
+  const H = 512;
+  const can = makeCanvas(W, H);
+  const ctx = can.getContext('2d');
+  ctx.clearRect(0, 0, W, H);
+
+  // Soft outer light spill halo around the window projection
+  const outer = ctx.createRadialGradient(W * 0.5, H * 0.5, 36, W * 0.5, H * 0.5, W * 0.48);
+  outer.addColorStop(0, 'rgba(255,255,255,0.22)');
+  outer.addColorStop(0.65, 'rgba(255,255,255,0.06)');
+  outer.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = outer;
+  ctx.fillRect(0, 0, W, H);
+
+  // Helper to paint soft feathered rounded-pane glow
+  function drawSoftPane(x, y, w, h, layers = 4) {
+    for (let i = layers; i >= 1; i--) {
+      const pad = i * 5;
+      const a = 0.14 + (layers - i) * 0.11;
+      ctx.fillStyle = `rgba(255,255,255,${a.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.roundRect(x - pad, y - pad, w + pad * 2, h + pad * 2, 10 + pad * 0.6);
+      ctx.fill();
+    }
+  }
+
+  if (windowStyle === 'porthole_brass') {
+    const cx = W * 0.5;
+    const cy = H * 0.5;
+    const r = 178;
+    // Layered soft circular porthole glow
+    for (let i = 5; i >= 1; i--) {
+      const rr = r + i * 7;
+      const a = 0.12 + (5 - i) * 0.11;
+      ctx.fillStyle = `rgba(255,255,255,${a.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Carve soft nautical cross-mullion shadow
+    ctx.globalCompositeOperation = 'destination-out';
+    for (const [lw, a] of [[34, 0.35], [22, 0.72]]) {
+      ctx.fillStyle = `rgba(0,0,0,${a})`;
+      ctx.fillRect(cx - lw / 2, cy - r - 20, lw, (r + 20) * 2);
+      ctx.fillRect(cx - r - 20, cy - lw / 2, (r + 20) * 2, lw);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  } else if (windowStyle === 'bay_lattice') {
+    // 3x3 lattice panes
+    const padX = 64;
+    const padY = 66;
+    const gap = 24;
+    const pw = (W - padX * 2 - gap * 2) / 3;
+    const ph = (H - padY * 2 - gap * 2) / 3;
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 3; c++) {
+        drawSoftPane(padX + c * (pw + gap), padY + r * (ph + gap), pw, ph, 4);
+      }
+    }
+  } else {
+    // arched_french: arched top + 2x2 lower panes
+    const cx = W * 0.5;
+    const left = 104;
+    const right = W - 104;
+    const halfW = (right - left) / 2;
+    const springY = 216;
+    const botY = 446;
+
+    for (let i = 5; i >= 1; i--) {
+      const pad = i * 6;
+      const a = 0.12 + (5 - i) * 0.10;
+      ctx.fillStyle = `rgba(255,255,255,${a.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.moveTo(left - pad, botY + pad);
+      ctx.lineTo(right + pad, botY + pad);
+      ctx.lineTo(right + pad, springY);
+      ctx.arc(cx, springY, halfW + pad, 0, Math.PI, true);
+      ctx.closePath();
+      ctx.fill();
+    }
+    // Carve soft center mullion, spring transom, mid bar & sunburst rays
+    ctx.globalCompositeOperation = 'destination-out';
+    for (const [lw, a] of [[30, 0.34], [18, 0.72]]) {
+      ctx.strokeStyle = `rgba(0,0,0,${a})`;
+      ctx.lineWidth = lw;
+      ctx.beginPath();
+      ctx.moveTo(cx, 54); ctx.lineTo(cx, botY + 14);
+      ctx.moveTo(left - 14, springY); ctx.lineTo(right + 14, springY);
+      ctx.moveTo(left - 14, springY + (botY - springY) * 0.50);
+      ctx.lineTo(right + 14, springY + (botY - springY) * 0.50);
+      ctx.moveTo(cx, springY); ctx.lineTo(cx - halfW * 0.78, springY - halfW * 0.78);
+      ctx.moveTo(cx, springY); ctx.lineTo(cx + halfW * 0.78, springY - halfW * 0.78);
+      ctx.stroke();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  // Distance attenuation fade (brighter near window sill at bottom/left, softer toward far interior)
+  ctx.globalCompositeOperation = 'destination-in';
+  const fade = ctx.createLinearGradient(0, H, 0, 0);
+  fade.addColorStop(0.0, 'rgba(255,255,255,0.0)');
+  fade.addColorStop(0.14, 'rgba(255,255,255,0.95)');
+  fade.addColorStop(0.68, 'rgba(255,255,255,0.72)');
+  fade.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+  ctx.fillStyle = fade;
+  ctx.fillRect(0, 0, W, H);
+  ctx.globalCompositeOperation = 'source-over';
+
+  const tex = makeTex(can, { srgb: true });
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+
+  return new THREE.MeshBasicMaterial({
+    color: new THREE.Color('#7cb0ff'),
+    map: tex,
+    transparent: true,
+    opacity: 0.22,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+  });
+}
+
 export function createRainGlassMaterial() {
   return new THREE.ShaderMaterial({
     transparent: true,
@@ -1247,10 +2006,15 @@ export function createLightShaftMaterial() {
       uniform float uTime;
       varying vec2 vUv;
       void main() {
-        float across = pow(max(0.0, sin(vUv.x * 3.14159)), 1.9);
-        float along = smoothstep(0.0, 0.18, vUv.y) * smoothstep(1.0, 0.08, vUv.y);
-        float shimmer = 0.88 + 0.12 * sin(vUv.x * 11.0 + uTime * 0.55);
-        gl_FragColor = vec4(uColor, across * along * shimmer * uOpacity);
+        float u = clamp(vUv.x, 0.0, 1.0);
+        float v = clamp(vUv.y, 0.0, 1.0);
+        float s = sin(u * 3.14159265);
+        float across = s * s;
+        // Soft sunbeam ray striations mimicking mullions & atmospheric scattering (zero pow() -> D3D11 NaN-safe!)
+        float rays = 0.72 + 0.28 * sin(u * 18.84955 + sin(v * 3.14159) * 0.4);
+        float along = smoothstep(0.0, 0.14, v) * smoothstep(1.0, 0.06, v);
+        float shimmer = 0.90 + 0.10 * sin(u * 9.0 + uTime * 0.45);
+        gl_FragColor = vec4(uColor, clamp(across * rays * along * shimmer * uOpacity, 0.0, 1.0));
       }
     `,
   });
@@ -1282,10 +2046,11 @@ export function createSteamMaterial() {
       uniform float uPhase;
       varying vec2 vUv;
       void main() {
-        float w = sin(vUv.x * 3.14159);
+        float u = clamp(vUv.x, 0.0, 1.0);
+        float w = sin(u * 3.14159265);
         float vertical = smoothstep(0.0, 0.18, vUv.y) * smoothstep(1.0, 0.25, vUv.y);
         float pulse = 0.62 + 0.38 * sin(vUv.y * 6.0 - uTime * 2.1 + uPhase);
-        gl_FragColor = vec4(1.0, 0.96, 0.90, pow(w, 2.2) * vertical * pulse * 0.38);
+        gl_FragColor = vec4(1.0, 0.96, 0.90, clamp(w * w * vertical * pulse * 0.38, 0.0, 1.0));
       }
     `,
   });
@@ -1409,6 +2174,27 @@ export function createWindowVista(vistaType = 'lighthouse_sea') {
       ctx.lineTo(wx - 92, wy + 22); ctx.closePath();
       ctx.fill();
 
+      // Bioluminescent jellyfish silhouettes drifting in the deep
+      for (let j = 0; j < 2; j++) {
+        const jx = 135 + j * 245 + Math.sin(t * 0.45 + j * 2.1) * 24;
+        const jy = 190 + j * 130 + Math.cos(t * 0.65 + j * 1.4) * 18;
+        const jg = ctx.createRadialGradient(jx, jy, 2, jx, jy, 34);
+        jg.addColorStop(0, mood === 'morning' ? 'rgba(190,248,255,0.42)' : 'rgba(128,236,255,0.44)');
+        jg.addColorStop(1, 'rgba(128,236,255,0)');
+        ctx.fillStyle = jg;
+        ctx.beginPath(); ctx.arc(jx, jy, 34, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = 'rgba(205,248,255,0.52)';
+        ctx.beginPath(); ctx.arc(jx, jy, 12, Math.PI, 0); ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = 'rgba(160,240,255,0.34)';
+        ctx.lineWidth = 1.4;
+        for (let k = -1; k <= 1; k++) {
+          ctx.beginPath();
+          ctx.moveTo(jx + k * 5, jy);
+          ctx.quadraticCurveTo(jx + k * 6 + Math.sin(t * 2 + k) * 4, jy + 14, jx + k * 4, jy + 26);
+          ctx.stroke();
+        }
+      }
+
       // Rising air bubbles & bioluminescent specks
       for (const b of bubbles) {
         const by = 660 - ((b.y + t * b.spd) % 680);
@@ -1452,15 +2238,55 @@ export function createWindowVista(vistaType = 'lighthouse_sea') {
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, 512, 640);
 
-    // Nebula glow for midnight_galaxy
+    // Nebula glow + flowing aurora ribbon for midnight_galaxy
     if (vistaType === 'nebula_stars' && mood !== 'morning') {
       const nb1 = ctx.createRadialGradient(210, 230, 12, 210, 230, 220);
-      nb1.addColorStop(0, 'rgba(148,118,255,0.45)');
-      nb1.addColorStop(0.55, 'rgba(72,148,255,0.18)');
+      nb1.addColorStop(0, 'rgba(164,122,255,0.50)');
+      nb1.addColorStop(0.52, 'rgba(72,158,255,0.22)');
       nb1.addColorStop(1, 'rgba(20,20,60,0)');
       ctx.fillStyle = nb1;
       ctx.fillRect(0, 0, 512, 500);
+
+      // Ethereal gently rippling aurora ribbon across upper sky
+      ctx.save();
+      const aurGrad = ctx.createLinearGradient(0, 75, 512, 230);
+      aurGrad.addColorStop(0, 'rgba(72,228,205,0)');
+      aurGrad.addColorStop(0.32, 'rgba(84,235,210,0.22)');
+      aurGrad.addColorStop(0.68, 'rgba(168,125,255,0.24)');
+      aurGrad.addColorStop(1, 'rgba(168,125,255,0)');
+      ctx.fillStyle = aurGrad;
+      ctx.beginPath();
+      ctx.moveTo(0, 165);
+      for (let ax = 0; ax <= 512; ax += 32) {
+        const ay = 138 + Math.sin(ax * 0.015 + t * 0.55) * 26 + Math.cos(ax * 0.025 - t * 0.35) * 12;
+        ctx.lineTo(ax, ay);
+      }
+      for (let ax = 512; ax >= 0; ax -= 32) {
+        const ay = 198 + Math.sin(ax * 0.015 + t * 0.55 + 0.6) * 20;
+        ctx.lineTo(ax, ay);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
     }
+
+    // Soft atmospheric horizon mist glow (ties sky & water/hills together cinematically)
+    const mistG = ctx.createLinearGradient(0, 260, 0, 420);
+    if (mood === 'night') {
+      mistG.addColorStop(0, 'rgba(92,144,230,0)');
+      mistG.addColorStop(0.7, 'rgba(108,162,245,0.16)');
+      mistG.addColorStop(1, 'rgba(108,162,245,0)');
+    } else if (mood === 'sunset') {
+      mistG.addColorStop(0, 'rgba(255,178,108,0)');
+      mistG.addColorStop(0.72, 'rgba(255,196,128,0.34)');
+      mistG.addColorStop(1, 'rgba(255,152,96,0)');
+    } else {
+      mistG.addColorStop(0, 'rgba(255,252,244,0)');
+      mistG.addColorStop(0.72, 'rgba(255,252,244,0.32)');
+      mistG.addColorStop(1, 'rgba(255,252,244,0)');
+    }
+    ctx.fillStyle = mistG;
+    ctx.fillRect(0, 260, 512, 160);
 
     // Stars
     if (mood === 'night' || mood === 'sunset' || vistaType === 'nebula_stars') {
@@ -1534,18 +2360,22 @@ export function createWindowVista(vistaType = 'lighthouse_sea') {
         ctx.closePath();
         ctx.fill();
       }
-      // Forest fireflies at night
+      // Forest fireflies with dreamy warm bokeh halo at night/sunset
       if (mood !== 'morning') {
-        for (let i = 0; i < 14; i++) {
+        for (let i = 0; i < 16; i++) {
           const fx = 40 + ((i * 73) % 440) + Math.sin(t * 1.1 + i) * 14;
-          const fy = hy - 20 + (i % 4) * 38 + Math.cos(t * 1.4 + i) * 10;
+          const fy = hy - 26 + (i % 4) * 38 + Math.cos(t * 1.4 + i) * 10;
           const fa = 0.45 + 0.55 * Math.sin(t * 2.5 + i * 1.7);
-          ctx.fillStyle = `rgba(255,232,140,${fa.toFixed(2)})`;
-          ctx.beginPath(); ctx.arc(fx, fy, 3.2, 0, Math.PI * 2); ctx.fill();
+          const fg = ctx.createRadialGradient(fx, fy, 1, fx, fy, 13);
+          fg.addColorStop(0, `rgba(255,246,184,${(fa * 0.9).toFixed(2)})`);
+          fg.addColorStop(0.4, `rgba(255,214,108,${(fa * 0.35).toFixed(2)})`);
+          fg.addColorStop(1, 'rgba(255,214,108,0)');
+          ctx.fillStyle = fg;
+          ctx.beginPath(); ctx.arc(fx, fy, 13, 0, Math.PI * 2); ctx.fill();
         }
       }
     } else if (vistaType === 'sakura_hills') {
-      // Soft layered hills + sakura canopy + drifting petals
+      // Soft layered hills + dreamy overhanging sakura branch clusters + drifting petals
       ctx.fillStyle = mood === 'night' ? '#281d38' : (mood === 'sunset' ? '#633450' : '#7ea690');
       ctx.beginPath();
       ctx.moveTo(0, hy + 30); ctx.quadraticCurveTo(160, hy - 42, 340, hy + 18);
@@ -1556,6 +2386,18 @@ export function createWindowVista(vistaType = 'lighthouse_sea') {
       ctx.beginPath();
       ctx.moveTo(0, hy + 72); ctx.quadraticCurveTo(256, hy + 8, 512, hy + 68);
       ctx.lineTo(512, 640); ctx.lineTo(0, 640); ctx.closePath(); ctx.fill();
+
+      // Framing overhanging sakura canopy clouds peeking inside the upper window arch
+      const blossomA = mood === 'night' ? 'rgba(232,160,192,0.48)' : (mood === 'sunset' ? 'rgba(255,186,204,0.74)' : 'rgba(255,196,216,0.88)');
+      const blossomB = mood === 'night' ? 'rgba(196,124,162,0.38)' : (mood === 'sunset' ? 'rgba(240,140,168,0.58)' : 'rgba(255,228,238,0.82)');
+      const sway = Math.sin(t * 0.9) * 5;
+      for (const [cx, cy, r, col] of [
+        [68 + sway, 128, 56, blossomA], [134 + sway, 108, 44, blossomB], [176 + sway, 152, 34, blossomA],
+        [442 - sway, 134, 54, blossomA], [378 - sway, 112, 42, blossomB], [336 - sway, 154, 32, blossomA],
+      ]) {
+        ctx.fillStyle = col;
+        ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+      }
 
       // Drifting sakura petals
       for (const p of petals) {

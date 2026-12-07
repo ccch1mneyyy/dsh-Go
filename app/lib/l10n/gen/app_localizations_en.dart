@@ -12285,6 +12285,15 @@ class L10nEn extends L10n {
   String get whaleIslandMoodMorning => 'Morning';
 
   @override
+  String get whaleIslandCamOverview => 'Overview';
+
+  @override
+  String get whaleIslandCamWhale => 'Whale';
+
+  @override
+  String get whaleIslandCamPlaque => 'Plaque';
+
+  @override
   String get whaleIslandRoam => 'Roam styles';
 
   @override

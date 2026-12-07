@@ -60,6 +60,16 @@ int computeWhaleIslandDaysTogether(EasterEggState egg, DateTime now) {
   return days < 1 ? 1 : days;
 }
 
+/// Camera focus presets supported by the embedded 3D Whale Island stage.
+enum WhaleIslandCameraPreset {
+  overview('overview'),
+  whale('whale'),
+  plaque('plaque');
+
+  const WhaleIslandCameraPreset(this.wireId);
+  final String wireId;
+}
+
 /// Bridge handle used by [WhaleIslandStageSheet] to drive `window.__WHALE_API__`.
 class WhaleIslandStageController {
   WhaleIslandStageController({
@@ -86,6 +96,11 @@ class WhaleIslandStageController {
   Future<void> setMood(WhaleIslandMood mood) async {
     onCommand?.call('setMood', mood.wireId);
     await _run('window.__WHALE_API__?.setMood?.(${jsonEncode(mood.wireId)})');
+  }
+
+  Future<void> setCamera(WhaleIslandCameraPreset preset, {bool smooth = true}) async {
+    onCommand?.call('setCamera', preset.wireId);
+    await _run('window.__WHALE_API__?.setCamera?.(${jsonEncode(preset.wireId)}, ${smooth ? 'true' : 'false'})');
   }
 
   Future<void> setHudVisible(bool visible) async {
@@ -298,6 +313,7 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
   /// Temporary roaming preview DNA; never persisted and never mutates the claimed island.
   WhaleIslandDna? _roamingDna;
   WhaleIslandMood? _selectedMood;
+  WhaleIslandCameraPreset _selectedCamera = WhaleIslandCameraPreset.overview;
 
   bool _stageReady = false;
   String? _stageError;
@@ -373,10 +389,13 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
     required bool roaming,
   }) {
     final stargazer = egg.stargazer;
-    final signedInLogin = account.phase == WorkshopAccountPhase.signedIn ? account.login : null;
+    final signedIn = account.phase == WorkshopAccountPhase.signedIn;
+    final signedInLogin = signedIn ? account.login : null;
+    final resolvedGitHubId = stargazer?.githubId ?? (signedIn ? account.id : null);
     final now = ref.read(easterEggClockProvider)();
     return {
       'serialNo': roaming ? null : stargazer?.serialNo,
+      'githubId': roaming ? null : resolvedGitHubId,
       'handle': stargazer?.login ?? signedInLogin ?? '',
       'daysTogether': computeWhaleIslandDaysTogether(egg, now),
       'starLit': stargazer != null,
@@ -498,6 +517,14 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
     }
   }
 
+  void _selectCamera(WhaleIslandCameraPreset preset) {
+    Feel.tick();
+    setState(() => _selectedCamera = preset);
+    if (_stageReady) {
+      unawaited(_controller.setCamera(preset, smooth: true));
+    }
+  }
+
   void _roamRandomStyle() {
     Feel.tap();
     final egg = ref.read(easterEggProvider);
@@ -508,6 +535,7 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
     setState(() {
       _roamingDna = next;
       _selectedMood = next.defaultMood;
+      _selectedCamera = WhaleIslandCameraPreset.overview;
     });
     unawaited(_pushConfigToStage());
   }
@@ -518,6 +546,7 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
     setState(() {
       _roamingDna = null;
       _selectedMood = null;
+      _selectedCamera = WhaleIslandCameraPreset.overview;
     });
     unawaited(_pushConfigToStage());
   }
@@ -847,7 +876,7 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
                           ),
                         ),
                         const SizedBox(height: 10),
-                        // Mood selector + Roaming action row.
+                        // Mood selector + Camera focus + Roaming action row.
                         Wrap(
                           spacing: 8,
                           runSpacing: 8,
@@ -857,6 +886,10 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
                             _MoodSegmentBar(
                               selected: activeMood,
                               onSelected: _selectMood,
+                            ),
+                            _CameraSegmentBar(
+                              selected: _selectedCamera,
+                              onSelected: _selectCamera,
                             ),
                             Row(
                               mainAxisSize: MainAxisSize.min,
@@ -981,6 +1014,59 @@ class _MoodSegmentBar extends StatelessWidget {
                       style: Theme.of(context).textTheme.labelSmall?.copyWith(
                         color: selected == mood ? const Color(0xFFFEF08A) : const Color(0xFFCBD5E1),
                         fontWeight: selected == mood ? FontWeight.w700 : FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CameraSegmentBar extends StatelessWidget {
+  const _CameraSegmentBar({required this.selected, required this.onSelected});
+
+  final WhaleIslandCameraPreset selected;
+  final ValueChanged<WhaleIslandCameraPreset> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final items = [
+      (WhaleIslandCameraPreset.overview, l10n.whaleIslandCamOverview),
+      (WhaleIslandCameraPreset.whale, l10n.whaleIslandCamWhale),
+      (WhaleIslandCameraPreset.plaque, l10n.whaleIslandCamPlaque),
+    ];
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.07),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.09)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(2.5),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final (preset, label) in items)
+              Material(
+                color: selected == preset ? const Color(0xFF38BDF8).withValues(alpha: 0.24) : Colors.transparent,
+                shape: const StadiumBorder(),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  key: ValueKey('whale-island-cam-${preset.wireId}'),
+                  onTap: () => onSelected(preset),
+                  customBorder: const StadiumBorder(),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 9.5, vertical: 5.5),
+                    child: Text(
+                      label,
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: selected == preset ? const Color(0xFFBAE6FD) : const Color(0xFFCBD5E1),
+                        fontWeight: selected == preset ? FontWeight.w700 : FontWeight.w500,
                       ),
                     ),
                   ),

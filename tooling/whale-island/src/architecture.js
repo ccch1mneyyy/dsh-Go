@@ -2,16 +2,17 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { THEME_PRESETS } from './dna.js';
 import {
-  createHerringboneFloorMaterial,
+  createThemeFloorMaterial,
   createWoodMaterial,
   createPlasterWallMaterial,
-  createPlaqueTextures,
-  createPlaqueSheenMaterial,
   createRainGlassMaterial,
   createLightShaftMaterial,
   createWindowVista,
+  createWindowGoboMaterial,
+  createBokehSpriteTexture,
   makeCanvas,
 } from './materials.js';
+import { buildCollectorPlaque3D } from './plaque_relief.js';
 
 export function buildStarFacetedGeometry(outerR = 0.28, innerR = 0.125, depth = 0.08) {
   const verts = [];
@@ -57,7 +58,7 @@ function buildExteriorNumberTexture(serialNo, starLit, metal) {
 }
 
 export function buildArchitecture(scene, config) {
-  const { dna, serialNo = 42, handle = 'stargazer', daysTogether = 108, starLit = true } = config;
+  const { dna, serialNo = 42, githubId = null, handle = 'stargazer', daysTogether = 108, starLit = true } = config;
   const themeKey = dna.theme;
   const windowStyle = dna.windowStyle;
   const theme = THEME_PRESETS[themeKey] || THEME_PRESETS.cream_studio;
@@ -69,7 +70,7 @@ export function buildArchitecture(scene, config) {
 
   const darkWoodMat = createWoodMaterial(themeKey, { dark: true, roughness: 0.36 });
   const midWoodMat = createWoodMaterial(themeKey, { dark: false, roughness: 0.42 });
-  const floorMat = createHerringboneFloorMaterial(themeKey);
+  const floorMat = createThemeFloorMaterial(themeKey);
   const wallMat = createPlasterWallMaterial(themeKey);
   const wainscotMainMat = new THREE.MeshStandardMaterial({
     color: theme.wainscotMain,
@@ -99,8 +100,9 @@ export function buildArchitecture(scene, config) {
   });
 
   // ── 1. Dual-Tier Beveled Museum Wood Pedestal Base ─────────────────────────
+  // Top of upperTier sits cleanly at y = -0.002, safely below floor top (y = +0.005) so all 6 theme floors show cleanly!
   const upperTier = new THREE.Mesh(new RoundedBoxGeometry(6.36, 0.24, 6.36, 4, 0.04), midWoodMat);
-  upperTier.position.set(-0.08, -0.11, -0.08);
+  upperTier.position.set(-0.08, -0.122, -0.08);
   upperTier.receiveShadow = true;
   upperTier.castShadow = true;
   root.add(upperTier);
@@ -122,65 +124,18 @@ export function buildArchitecture(scene, config) {
     root.add(foot);
   }
 
-  // ── 2. Collector-Grade Precious Metal Front Plaque ─────────────────────────
-  const plaqueGroup = new THREE.Group();
-  plaqueGroup.name = 'collector_plaque';
-  plaqueGroup.position.set(-0.04, -0.27, 3.26);
-  root.add(plaqueGroup);
-
-  const plaqueBezel = new THREE.Mesh(new RoundedBoxGeometry(3.22, 0.48, 0.09, 4, 0.024), plaqueBezelMat);
-  plaqueBezel.castShadow = true;
-  plaqueGroup.add(plaqueBezel);
-
-  // Inner chamfered trim rim
-  const plaqueInnerRim = new THREE.Mesh(new RoundedBoxGeometry(3.10, 0.42, 0.085, 3, 0.012), ironMat);
-  plaqueInnerRim.position.z = 0.008;
-  plaqueGroup.add(plaqueInnerRim);
-
-  // 4 sculpted 3D metal corner rivets on the bezel
-  for (const [rx, ry] of [[-1.53, 0.18], [1.53, 0.18], [-1.53, -0.18], [1.53, -0.18]]) {
-    const rivet = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 8), plaqueBezelMat);
-    rivet.scale.set(1, 1, 0.6);
-    rivet.position.set(rx, ry, 0.046);
-    plaqueGroup.add(rivet);
-  }
-
-  // 3D miniature 5-point star medallion crest centered atop the bezel
-  const miniStarMat = new THREE.MeshStandardMaterial({
-    color: starLit ? '#ffe082' : '#8c96a6',
-    emissive: new THREE.Color(starLit ? '#ffae34' : '#000000'),
-    emissiveIntensity: starLit ? 0.65 : 0.0,
-    roughness: starLit ? 0.18 : 0.5,
-    metalness: 0.92,
+  // ── 2. Collector-Grade True 3D Embossed Precious Metal Front Plaque ────────
+  const collectorPlaque = buildCollectorPlaque3D({
+    serialNo,
+    githubId,
+    handle,
+    daysTogether,
+    starLit,
+    themeKey,
   });
-  const miniStarMedallion = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.026, 20), plaqueBezelMat);
-  miniStarMedallion.rotation.x = Math.PI / 2;
-  miniStarMedallion.position.set(-1.32, 0.0, 0.046);
-  plaqueGroup.add(miniStarMedallion);
-
-  const miniStarMesh = new THREE.Mesh(buildStarFacetedGeometry(0.072, 0.032, 0.024), miniStarMat);
-  miniStarMesh.position.set(-1.32, 0.0, 0.056);
-  plaqueGroup.add(miniStarMesh);
-
-  const plaqueTex = createPlaqueTextures({ serialNo, handle, daysTogether, starLit, themeKey });
-  const plaqueFaceMat = new THREE.MeshStandardMaterial({
-    map: plaqueTex.map,
-    bumpMap: plaqueTex.bumpMap,
-    bumpScale: 0.014,
-    roughness: starLit ? 0.28 : 0.52,
-    metalness: starLit ? 0.72 : 0.45,
-  });
-  const plaqueFace = new THREE.Mesh(new THREE.PlaneGeometry(3.04, 0.40), plaqueFaceMat);
-  plaqueFace.position.z = 0.052;
-  plaqueGroup.add(plaqueFace);
-
-  // Subtle animated metallic diagonal light sweep
-  const plaqueSheenMat = createPlaqueSheenMaterial();
-  plaqueSheenMat.uniforms.uColor.value.set(metal.rimHighlight);
-  plaqueSheenMat.uniforms.uLit.value = starLit ? 1.0 : 0.2;
-  const plaqueSheenMesh = new THREE.Mesh(new THREE.PlaneGeometry(3.04, 0.40), plaqueSheenMat);
-  plaqueSheenMesh.position.z = 0.054;
-  plaqueGroup.add(plaqueSheenMesh);
+  collectorPlaque.group.position.set(-0.04, -0.27, 3.26);
+  root.add(collectorPlaque.group);
+  const plaqueSheenMat = collectorPlaque.sheenMat;
 
   // ── 3. Herringbone Floor & Edge Trim ───────────────────────────────────────
   const floor = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.04, 5.8), floorMat);
@@ -279,47 +234,191 @@ export function buildArchitecture(scene, config) {
   leftEdge.position.set(-2.9 - wallT / 2, wallH / 2, 2.91);
   root.add(leftEdge);
 
-  // ── 5. Wainscoting & Crown Molding ─────────────────────────────────────────
+  // Subtle architectural inner-corner AO crease strips (Cycles-like corner depth at 0ms cost)
+  const aoCan = makeCanvas(64, 16);
+  const aoCtx = aoCan.getContext('2d');
+  const aoGrad = aoCtx.createLinearGradient(0, 0, 64, 0);
+  aoGrad.addColorStop(0, 'rgba(10,8,16,0.34)');
+  aoGrad.addColorStop(0.42, 'rgba(10,8,16,0.10)');
+  aoGrad.addColorStop(1, 'rgba(10,8,16,0.0)');
+  aoCtx.fillStyle = aoGrad;
+  aoCtx.fillRect(0, 0, 64, 16);
+  const cornerAoTex = new THREE.CanvasTexture(aoCan);
+  cornerAoTex.colorSpace = THREE.SRGBColorSpace;
+  const cornerAoMat = new THREE.MeshBasicMaterial({
+    map: cornerAoTex,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+  });
+  const backCornerAo = new THREE.Mesh(new THREE.PlaneGeometry(0.62, wallH - 0.14), cornerAoMat);
+  backCornerAo.position.set(-2.59, wallH / 2, -2.892);
+  const leftCornerAo = new THREE.Mesh(new THREE.PlaneGeometry(0.62, wallH - 0.14), cornerAoMat);
+  leftCornerAo.rotation.y = Math.PI / 2;
+  leftCornerAo.scale.x = -1;
+  leftCornerAo.position.set(-2.892, wallH / 2, -2.59);
+  root.add(backCornerAo, leftCornerAo);
+
+  // ── 5. Theme-Distinct Architectural Wainscoting & Crown Craft (6 Styles!) ──
+  const copperMat = new THREE.MeshStandardMaterial({ color: '#c87c4b', roughness: 0.28, metalness: 0.88 });
+  const steelMat = new THREE.MeshStandardMaterial({ color: '#273c4d', roughness: 0.46, metalness: 0.62 });
+  const valveRedMat = new THREE.MeshStandardMaterial({ color: '#b83830', roughness: 0.38, metalness: 0.32 });
+
   function buildWainscot(width, height, isBack) {
     const g = new THREE.Group();
-    const base = new THREE.Mesh(new THREE.BoxGeometry(width, 0.16, 0.05), wainscotMainMat);
+    const baseMat = themeKey === 'deepsea_cabin' ? steelMat
+      : (themeKey === 'forest_letter' || themeKey === 'sakura_loft' ? midWoodMat : wainscotMainMat);
+    const base = new THREE.Mesh(new THREE.BoxGeometry(width, 0.16, 0.05), baseMat);
     base.position.set(0, 0.08, 0.025);
     base.receiveShadow = true;
     g.add(base);
 
-    const panelBg = new THREE.Mesh(new THREE.BoxGeometry(width, height - 0.16, 0.024), wainscotPanelMat);
+    const panelBgMat = themeKey === 'deepsea_cabin'
+      ? new THREE.MeshStandardMaterial({ color: '#1b3547', roughness: 0.52, metalness: 0.48 })
+      : (themeKey === 'forest_letter' ? darkWoodMat : wainscotPanelMat);
+    const panelBg = new THREE.Mesh(new THREE.BoxGeometry(width, height - 0.16, 0.024), panelBgMat);
     panelBg.position.set(0, 0.16 + (height - 0.16) / 2, 0.012);
     panelBg.receiveShadow = true;
     g.add(panelBg);
 
-    const rail = new THREE.Mesh(new RoundedBoxGeometry(width, 0.065, 0.065, 2, 0.012), wainscotMainMat);
-    rail.position.set(0, height, 0.03);
+    const rail = new THREE.Mesh(new RoundedBoxGeometry(width, 0.065, 0.068, 2, 0.012), baseMat);
+    rail.position.set(0, height, 0.032);
     rail.castShadow = true;
     rail.receiveShadow = true;
     g.add(rail);
 
-    const crown = new THREE.Mesh(new THREE.BoxGeometry(width, 0.12, 0.08), wainscotMainMat);
+    const crown = new THREE.Mesh(new THREE.BoxGeometry(width, 0.12, 0.08), baseMat);
     crown.position.set(0, wallH - 0.06, 0.04);
     crown.receiveShadow = true;
     g.add(crown);
 
-    const count = 6;
-    const step = width / count;
-    for (let i = 0; i < count; i++) {
-      const cx = -width / 2 + step * (i + 0.5);
-      const pw = step - 0.18;
-      const ph = 0.70;
-      const cy = 0.62;
-      const t = 0.032;
-      const topBar = new THREE.Mesh(new THREE.BoxGeometry(pw, t, 0.025), wainscotMainMat);
-      topBar.position.set(cx, cy + ph / 2, 0.026);
-      const botBar = topBar.clone();
-      botBar.position.y = cy - ph / 2;
-      const leftBar = new THREE.Mesh(new THREE.BoxGeometry(t, ph, 0.025), wainscotMainMat);
-      leftBar.position.set(cx - pw / 2, cy, 0.026);
-      const rightBar = leftBar.clone();
-      rightBar.position.x = cx + pw / 2;
-      g.add(topBar, botBar, leftBar, rightBar);
+    if (themeKey === 'sakura_loft') {
+      // Kyoto Japanese cedar Kumiko vertical shoji lattice slats + upper cedar nageshi rail
+      const slatCount = 16;
+      const step = width / slatCount;
+      for (let i = 0; i <= slatCount; i++) {
+        const sx = -width / 2 + i * step;
+        const slat = new THREE.Mesh(new THREE.BoxGeometry(0.036, height - 0.16, 0.028), midWoodMat);
+        slat.position.set(sx, 0.16 + (height - 0.16) / 2, 0.026);
+        g.add(slat);
+      }
+      const midRail = new THREE.Mesh(new THREE.BoxGeometry(width, 0.032, 0.032), midWoodMat);
+      midRail.position.set(0, 0.60, 0.028);
+      g.add(midRail);
+      // Traditional Japanese upper wooden kamoi beam across top plaster
+      const kamoi = new THREE.Mesh(new THREE.BoxGeometry(width, 0.055, 0.048), midWoodMat);
+      kamoi.position.set(0, 3.52, 0.024);
+      g.add(kamoi);
+    } else if (themeKey === 'deepsea_cabin') {
+      // Nautilus riveted steel bulkhead panels with chunky ribs & brass bolt heads
+      const count = 5;
+      const step = width / count;
+      for (let i = 0; i <= count; i++) {
+        const rx = -width / 2 + i * step;
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.068, height - 0.12, 0.044), steelMat);
+        rib.position.set(rx, 0.14 + (height - 0.14) / 2, 0.028);
+        g.add(rib);
+        for (const ry of [0.28, 0.58, 0.86]) {
+          const rivet = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.02, 6), brassMat);
+          rivet.rotation.x = Math.PI / 2;
+          rivet.position.set(rx, ry, 0.052);
+          g.add(rivet);
+        }
+      }
+      // Exposed twin copper steam pipes running cleanly along upper bulkhead!
+      for (const py of [3.56, 3.68]) {
+        const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, width - 0.16, 12), copperMat);
+        pipe.rotation.z = Math.PI / 2;
+        pipe.position.set(0, py, 0.055);
+        g.add(pipe);
+        for (const cx of [-2.1, -0.7, 0.7, 2.1]) {
+          const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.040, 0.040, 0.055, 12), brassMat);
+          collar.rotation.z = Math.PI / 2;
+          collar.position.set(cx, py, 0.055);
+          g.add(collar);
+        }
+      }
+      if (isBack) {
+        // Nautical circular pressure gauge & red wheel valve on upper-left back wall!
+        const gaugeRim = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.05, 20), brassMat);
+        gaugeRim.rotation.x = Math.PI / 2;
+        gaugeRim.position.set(-2.22, 3.44, 0.06);
+        const gaugeFace = new THREE.Mesh(
+          new THREE.CircleGeometry(0.11, 20),
+          new THREE.MeshStandardMaterial({ color: '#f2e8cf', roughness: 0.4 }),
+        );
+        gaugeFace.position.set(-2.22, 3.44, 0.088);
+        const needle = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.09, 0.008), valveRedMat);
+        needle.position.set(-2.20, 3.46, 0.094);
+        needle.rotation.z = -0.55;
+        const valveWheel = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.018, 10, 20), valveRedMat);
+        valveWheel.position.set(-1.68, 3.56, 0.095);
+        const spoke1 = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.018, 0.016), valveRedMat);
+        spoke1.position.set(-1.68, 3.56, 0.095);
+        const spoke2 = spoke1.clone(); spoke2.rotation.z = Math.PI / 2;
+        g.add(gaugeRim, gaugeFace, needle, valveWheel, spoke1, spoke2);
+      }
+    } else if (themeKey === 'forest_letter') {
+      // Rustic cabin vertical tongue-and-groove timber beadboard
+      const slats = 22;
+      const step = width / slats;
+      for (let i = 0; i < slats; i++) {
+        const cx = -width / 2 + step * (i + 0.5);
+        const plank = new THREE.Mesh(new THREE.BoxGeometry(step - 0.025, height - 0.18, 0.028), i % 2 === 0 ? midWoodMat : darkWoodMat);
+        plank.position.set(cx, 0.16 + (height - 0.18) / 2, 0.024);
+        plank.receiveShadow = true;
+        g.add(plank);
+      }
+    } else if (themeKey === 'sunset_amber') {
+      // Mediterranean stucco dado with warm terracotta inlaid band & sculpted mini arches
+      const terraMat = new THREE.MeshStandardMaterial({ color: '#bd6845', roughness: 0.72 });
+      const dadoBand = new THREE.Mesh(new THREE.BoxGeometry(width, 0.09, 0.036), terraMat);
+      dadoBand.position.set(0, height - 0.09, 0.022);
+      g.add(dadoBand);
+      const count = 5;
+      const step = width / count;
+      for (let i = 0; i < count; i++) {
+        const cx = -width / 2 + step * (i + 0.5);
+        const archFrame = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.024, 8, 20, Math.PI), wainscotMainMat);
+        archFrame.position.set(cx, 0.54, 0.026);
+        const pilL = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.36, 0.026), wainscotMainMat);
+        pilL.position.set(cx - 0.28, 0.36, 0.026);
+        const pilR = pilL.clone(); pilR.position.x = cx + 0.28;
+        g.add(archFrame, pilL, pilR);
+      }
+    } else {
+      // cream_studio (French paneled wainscoting) & midnight_galaxy (observatory brass-trimmed wainscoting)
+      const count = 6;
+      const step = width / count;
+      for (let i = 0; i < count; i++) {
+        const cx = -width / 2 + step * (i + 0.5);
+        const pw = step - 0.18;
+        const ph = 0.70;
+        const cy = 0.62;
+        const t = 0.032;
+        const frameMat = themeKey === 'midnight_galaxy' ? brassMat : wainscotMainMat;
+        const topBar = new THREE.Mesh(new THREE.BoxGeometry(pw, t, 0.025), frameMat);
+        topBar.position.set(cx, cy + ph / 2, 0.026);
+        const botBar = topBar.clone();
+        botBar.position.y = cy - ph / 2;
+        const leftBar = new THREE.Mesh(new THREE.BoxGeometry(t, ph, 0.025), frameMat);
+        leftBar.position.set(cx - pw / 2, cy, 0.026);
+        const rightBar = leftBar.clone();
+        rightBar.position.x = cx + pw / 2;
+        g.add(topBar, botBar, leftBar, rightBar);
+      }
+      if (themeKey === 'midnight_galaxy') {
+        // Gilded Art-Deco vertical observatory pilasters & brass dado inlay line
+        const inlay = new THREE.Mesh(new THREE.BoxGeometry(width, 0.022, 0.072), brassMat);
+        inlay.position.set(0, height + 0.032, 0.032);
+        g.add(inlay);
+        for (const px of [-width / 2 + 0.12, width / 2 - 0.12]) {
+          const pilaster = new THREE.Mesh(new THREE.BoxGeometry(0.052, wallH - 0.18, 0.042), brassMat);
+          pilaster.position.set(px, wallH / 2, 0.022);
+          g.add(pilaster);
+        }
+      }
     }
 
     if (isBack) {
@@ -333,19 +432,21 @@ export function buildArchitecture(scene, config) {
   buildWainscot(5.8, 1.04, true);
   buildWainscot(5.8, 1.04, false);
 
-  // ── 6. Exposed Roof Beams & Warm Fairy String Lights ───────────────────────
-  const backBeam = new THREE.Mesh(new RoundedBoxGeometry(5.84, 0.19, 0.2, 2, 0.02), darkWoodMat);
+  // ── 6. Exposed Roof Beams & 6 Theme-Distinct Ceiling Fixtures / Ornaments ───
+  const beamMat = themeKey === 'deepsea_cabin' ? steelMat
+    : (themeKey === 'sakura_loft' ? midWoodMat : darkWoodMat);
+  const backBeam = new THREE.Mesh(new RoundedBoxGeometry(5.84, 0.19, 0.2, 2, 0.02), beamMat);
   backBeam.position.set(0, 3.86, -2.76);
   backBeam.castShadow = true;
   root.add(backBeam);
 
-  const leftBeam = new THREE.Mesh(new RoundedBoxGeometry(0.2, 0.19, 5.84, 2, 0.02), darkWoodMat);
+  const leftBeam = new THREE.Mesh(new RoundedBoxGeometry(0.2, 0.19, 5.84, 2, 0.02), beamMat);
   leftBeam.position.set(-2.76, 3.86, 0);
   leftBeam.castShadow = true;
   root.add(leftBeam);
 
   for (const bx of [-1.75, -0.35, 1.15]) {
-    const stub = new THREE.Mesh(new RoundedBoxGeometry(0.14, 0.16, 0.72, 2, 0.015), darkWoodMat);
+    const stub = new THREE.Mesh(new RoundedBoxGeometry(0.14, 0.16, 0.72, 2, 0.015), beamMat);
     stub.position.set(bx, 3.92, -2.52);
     stub.castShadow = true;
     root.add(stub);
@@ -359,6 +460,10 @@ export function buildArchitecture(scene, config) {
     toneMapped: false,
   });
   const wireMat = new THREE.MeshStandardMaterial({ color: '#3b2b20', roughness: 0.6, metalness: 0.5 });
+
+  const fairyBulbCoords = [];
+  const swayLanterns = [];
+  let orreryGroup = null;
 
   function addStringLight(p0, p1, sag, bulbs) {
     const pts = [];
@@ -379,11 +484,182 @@ export function buildArchitecture(scene, config) {
       bulb.scale.set(0.88, 1.18, 0.88);
       bulb.position.set(pt.x, pt.y - 0.056, pt.z);
       root.add(bulb);
+      fairyBulbCoords.push(pt.x, pt.y - 0.056, pt.z);
     }
   }
-  addStringLight(new THREE.Vector3(-2.68, 3.76, -2.68), new THREE.Vector3(-0.35, 3.76, -2.68), 0.34, 9);
-  addStringLight(new THREE.Vector3(-0.35, 3.76, -2.68), new THREE.Vector3(2.45, 3.76, -2.68), 0.36, 10);
-  addStringLight(new THREE.Vector3(-2.68, 3.76, -2.68), new THREE.Vector3(-2.68, 3.76, 1.95), 0.38, 11);
+
+  if (themeKey === 'sakura_loft') {
+    // 3 Glowing Pleated Japanese Washi Paper Globe Lanterns hanging gracefully from cedar rafters!
+    const washiMat = new THREE.MeshStandardMaterial({
+      color: '#fff4e8',
+      emissive: new THREE.Color('#ffbe78'),
+      emissiveIntensity: 1.35,
+      roughness: 0.82,
+      toneMapped: false,
+    });
+    const lanternSpecs = [
+      { pos: [-2.42, 3.84, -1.75], drop: 0.28, rad: 0.19, ph: 0.0 },
+      { pos: [0.95, 3.84, -2.42], drop: 0.26, rad: 0.19, ph: 1.6 },
+      { pos: [-2.48, 3.84, 1.32], drop: 0.34, rad: 0.18, ph: 3.1 },
+    ];
+    for (const ls of lanternSpecs) {
+      const piv = new THREE.Group();
+      piv.position.set(...ls.pos);
+      const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, ls.drop, 6), wireMat);
+      cord.position.y = -ls.drop / 2;
+      const capT = new THREE.Mesh(new THREE.CylinderGeometry(ls.rad * 0.44, ls.rad * 0.48, 0.035, 14), darkWoodMat);
+      capT.position.y = -ls.drop;
+      const globe = new THREE.Mesh(new THREE.SphereGeometry(ls.rad, 20, 14), washiMat);
+      globe.scale.set(1.0, 0.84, 1.0);
+      globe.position.y = -ls.drop - ls.rad * 0.82;
+      const capB = new THREE.Mesh(new THREE.CylinderGeometry(ls.rad * 0.36, ls.rad * 0.32, 0.03, 14), darkWoodMat);
+      capB.position.y = -ls.drop - ls.rad * 1.64;
+      const tassel = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.022, 0.14, 8), new THREE.MeshStandardMaterial({ color: '#d4687c', roughness: 0.85 }));
+      tassel.position.y = -ls.drop - ls.rad * 1.64 - 0.08;
+      // Horizontal bamboo ribs around washi lantern
+      for (const fy of [-0.36, 0, 0.36]) {
+        const rr = Math.sqrt(Math.max(0.1, 1 - fy * fy)) * ls.rad * 1.01;
+        const rib = new THREE.Mesh(new THREE.TorusGeometry(rr, 0.005, 6, 20), midWoodMat);
+        rib.rotation.x = Math.PI / 2;
+        rib.position.y = -ls.drop - ls.rad * 0.82 + fy * ls.rad * 0.84;
+        piv.add(rib);
+      }
+      piv.add(cord, capT, globe, capB, tassel);
+      root.add(piv);
+      swayLanterns.push({ piv, ph: ls.ph });
+      fairyBulbCoords.push(ls.pos[0], ls.pos[1] - ls.drop - ls.rad * 0.82, ls.pos[2]);
+    }
+  } else if (themeKey === 'deepsea_cabin') {
+    // 3 Nautical Brass-Caged Industrial Bulkhead Pendant Lamps!
+    const cageSpots = [
+      [-1.55, 3.74, -2.56],
+      [0.85, 3.74, -2.56],
+      [-2.56, 3.74, 1.20],
+    ];
+    for (const [cx, cy, cz] of cageSpots) {
+      const grp = new THREE.Group();
+      grp.position.set(cx, cy, cz);
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.18, 10), brassMat);
+      stem.position.y = -0.09;
+      const dome = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.11, 16), steelMat);
+      dome.position.y = -0.19;
+      const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.075, 0.18, 14), fairyBulbMat);
+      glass.position.y = -0.32;
+      const ring1 = new THREE.Mesh(new THREE.TorusGeometry(0.098, 0.010, 8, 18), brassMat);
+      ring1.rotation.x = Math.PI / 2; ring1.position.y = -0.26;
+      const ring2 = ring1.clone(); ring2.position.y = -0.38;
+      grp.add(stem, dome, glass, ring1, ring2);
+      root.add(grp);
+      fairyBulbCoords.push(cx, cy - 0.32, cz);
+    }
+  } else if (themeKey === 'sunset_amber') {
+    // Mediterranean Boho Woven Rattan Dome Pendant Lanterns + warm fairy strand
+    addStringLight(new THREE.Vector3(-2.68, 3.76, -2.68), new THREE.Vector3(2.45, 3.76, -2.68), 0.34, 12);
+    const rattanMat = new THREE.MeshStandardMaterial({ color: '#c48f56', roughness: 0.86, wireframe: false });
+    const pendants = [
+      { pos: [0.92, 3.84, -2.42], drop: 0.30, ph: 0.4 },
+      { pos: [-2.48, 3.84, 1.48], drop: 0.36, ph: 2.1 },
+    ];
+    for (const pd of pendants) {
+      const piv = new THREE.Group();
+      piv.position.set(...pd.pos);
+      const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, pd.drop, 6), wireMat);
+      cord.position.y = -pd.drop / 2;
+      const bell = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.24, 0.24, 14, 1, true), rattanMat);
+      bell.position.y = -pd.drop - 0.12;
+      const core = new THREE.Mesh(new THREE.SphereGeometry(0.072, 12, 10), fairyBulbMat);
+      core.position.y = -pd.drop - 0.15;
+      for (let k = 0; k < 3; k++) {
+        const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.11 + k * 0.06, 0.009, 6, 16), darkWoodMat);
+        hoop.rotation.x = Math.PI / 2;
+        hoop.position.y = -pd.drop - 0.04 - k * 0.09;
+        piv.add(hoop);
+      }
+      piv.add(cord, bell, core);
+      root.add(piv);
+      swayLanterns.push({ piv, ph: pd.ph });
+      fairyBulbCoords.push(pd.pos[0], pd.pos[1] - pd.drop - 0.15, pd.pos[2]);
+    }
+  } else {
+    // Classic warm fairy string lights for cream_studio, midnight_galaxy, forest_letter
+    addStringLight(new THREE.Vector3(-2.68, 3.76, -2.68), new THREE.Vector3(-0.35, 3.76, -2.68), 0.34, 9);
+    addStringLight(new THREE.Vector3(-0.35, 3.76, -2.68), new THREE.Vector3(2.45, 3.76, -2.68), 0.36, 10);
+    addStringLight(new THREE.Vector3(-2.68, 3.76, -2.68), new THREE.Vector3(-2.68, 3.76, 1.95), 0.38, 11);
+
+    if (themeKey === 'midnight_galaxy') {
+      // Suspended Revolving Golden Brass Solar-System Orrery Mobile hanging from the rafters!
+      orreryGroup = new THREE.Group();
+      orreryGroup.position.set(-1.35, 3.36, -1.65);
+      const hanger = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.56, 8), brassMat);
+      hanger.position.y = 0.28;
+      const sun = new THREE.Mesh(new THREE.SphereGeometry(0.095, 16, 12), fairyBulbMat);
+      const ringA = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.008, 8, 32), brassMat);
+      ringA.rotation.x = Math.PI / 2 + 0.22;
+      const planetA = new THREE.Mesh(
+        new THREE.SphereGeometry(0.042, 12, 10),
+        new THREE.MeshStandardMaterial({ color: '#7ea8ff', roughness: 0.35, metalness: 0.2 }),
+      );
+      planetA.position.set(0.28, 0, 0);
+      ringA.add(planetA);
+
+      const ringB = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.008, 8, 36), brassMat);
+      ringB.rotation.x = Math.PI / 2 - 0.18;
+      const saturn = new THREE.Group();
+      saturn.position.set(-0.46, 0, 0);
+      saturn.add(new THREE.Mesh(
+        new THREE.SphereGeometry(0.052, 12, 10),
+        new THREE.MeshStandardMaterial({ color: '#f2c77c', roughness: 0.35 }),
+      ));
+      const satRing = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.008, 6, 18), brassMat);
+      satRing.rotation.x = Math.PI / 2 + 0.4;
+      saturn.add(satRing);
+      ringB.add(saturn);
+
+      orreryGroup.add(hanger, sun, ringA, ringB);
+      orreryGroup.userData = { ringA, ringB };
+      root.add(orreryGroup);
+      fairyBulbCoords.push(-1.35, 3.36, -1.65);
+    }
+
+    if (themeKey === 'forest_letter') {
+      // Lush cascading ivy vines draped across the exposed dark roof rafters!
+      const ivyMatA = new THREE.MeshStandardMaterial({ color: '#3b6e44', roughness: 0.65 });
+      const ivyMatB = new THREE.MeshStandardMaterial({ color: '#4d8753', roughness: 0.62 });
+      const vineAnchors = [
+        [-2.30, 3.78, -2.68], [-1.35, 3.78, -2.68], [0.25, 3.78, -2.68], [1.65, 3.78, -2.68],
+        [-2.68, 3.78, -1.90], [-2.68, 3.78, 0.95], [-2.68, 3.78, 1.95],
+      ];
+      vineAnchors.forEach(([vx, vy, vz], vi) => {
+        const len = 5 + (vi % 3) * 2;
+        for (let k = 0; k < len; k++) {
+          const lf = new THREE.Mesh(new THREE.DodecahedronGeometry(0.052 - k * 0.003, 0), k % 2 === 0 ? ivyMatA : ivyMatB);
+          lf.scale.set(1.2, 0.55, 1.0);
+          lf.position.set(
+            vx + Math.sin(k * 0.9 + vi) * 0.055,
+            vy - 0.08 - k * 0.095,
+            vz + Math.cos(k * 0.8 + vi) * 0.055,
+          );
+          lf.rotation.set(k * 0.5, vi * 0.7, k * 0.3);
+          root.add(lf);
+        }
+      });
+    }
+  }
+
+  // Single-draw-call dreamy golden bokeh halos around every glowing ceiling bulb/lantern!
+  const fairyHaloGeo = new THREE.BufferGeometry();
+  fairyHaloGeo.setAttribute('position', new THREE.Float32BufferAttribute(fairyBulbCoords, 3));
+  const fairyHaloMat = new THREE.PointsMaterial({
+    map: createBokehSpriteTexture('rgba(255,244,212,0.95)', 'rgba(255,182,82,0.38)'),
+    color: new THREE.Color('#ffcf78'),
+    size: themeKey === 'sakura_loft' || themeKey === 'deepsea_cabin' ? 0.92 : 0.44,
+    sizeAttenuation: true,
+    transparent: true,
+    opacity: 0.56,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  root.add(new THREE.Points(fairyHaloGeo, fairyHaloMat));
 
   // ── 7. Window Assembly (3 Distinct Real Architectural Window Styles) ───────
   const winGroup = new THREE.Group();
@@ -396,13 +672,15 @@ export function buildArchitecture(scene, config) {
   const boxInnerMat = new THREE.MeshStandardMaterial({ color: '#1b202b', roughness: 0.85, side: THREE.DoubleSide });
   const curtainMat = new THREE.MeshPhysicalMaterial({
     color: theme.curtainColor,
+    emissive: new THREE.Color('#6b9eff'),
+    emissiveIntensity: 0.16,
     roughness: 0.90,
     metalness: 0,
     sheen: 0.85,
     sheenRoughness: 0.78,
     sheenColor: new THREE.Color(theme.curtainSheen),
     transparent: true,
-    opacity: 0.82,
+    opacity: 0.84,
     side: THREE.DoubleSide,
   });
 
@@ -698,19 +976,34 @@ export function buildArchitecture(scene, config) {
     buildCurtain(1, 1.12);
   }
 
-  // ── 8. Volumetric Window Light Shaft ───────────────────────────────────────
+  // ── 8. Multi-Layered Volumetric Window God-Rays & Projected Window Light Gobo ──
   const shaftMat = createLightShaftMaterial();
   const shaftGroup = new THREE.Group();
-  shaftGroup.position.set(-2.78, 2.48, winZ);
-  shaftGroup.rotation.z = -0.62;
+  shaftGroup.position.set(-2.78, windowStyle === 'porthole_brass' ? 2.34 : 2.54, winZ);
+  shaftGroup.rotation.z = -0.64;
   root.add(shaftGroup);
-  const sh1 = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 4.1), shaftMat);
-  sh1.position.set(0, -1.95, 0);
+  const shaftW = windowStyle === 'bay_lattice' ? 2.25 : (windowStyle === 'porthole_brass' ? 1.56 : 1.88);
+  const sh1 = new THREE.Mesh(new THREE.PlaneGeometry(shaftW, 4.35), shaftMat);
+  sh1.position.set(0, -2.05, 0);
   sh1.rotation.y = Math.PI / 2;
-  const sh2 = new THREE.Mesh(new THREE.PlaneGeometry(1.55, 4.1), shaftMat);
-  sh2.position.set(0, -1.95, 0);
-  sh2.rotation.y = Math.PI / 2 + 0.55;
-  shaftGroup.add(sh1, sh2);
+  const sh2 = new THREE.Mesh(new THREE.PlaneGeometry(shaftW * 0.90, 4.35), shaftMat);
+  sh2.position.set(0, -2.05, 0);
+  sh2.rotation.y = Math.PI / 2 + 0.46;
+  const sh3 = new THREE.Mesh(new THREE.PlaneGeometry(shaftW * 0.88, 4.35), shaftMat);
+  sh3.position.set(0, -2.05, 0);
+  sh3.rotation.y = Math.PI / 2 - 0.44;
+  shaftGroup.add(sh1, sh2, sh3);
+
+  // Projected windowpane light patch resting diagonally across the floor & rug!
+  const windowGoboMat = createWindowGoboMaterial(windowStyle);
+  const goboW = windowStyle === 'bay_lattice' ? 2.65 : (windowStyle === 'porthole_brass' ? 2.15 : 2.35);
+  const goboLen = 3.55;
+  const windowGoboMesh = new THREE.Mesh(new THREE.PlaneGeometry(goboW, goboLen), windowGoboMat);
+  windowGoboMesh.rotation.order = 'YXZ';
+  windowGoboMesh.rotation.x = -Math.PI / 2;
+  windowGoboMesh.rotation.y = -Math.PI / 2 + 0.14;
+  windowGoboMesh.position.set(-0.62, 0.030, winZ + 0.34);
+  root.add(windowGoboMesh);
 
   // ── 9. Exterior 360° Section Craft (Warm Sconce, Dynamic Number Plate & Flower Box) ──
   const lanternGroup = new THREE.Group();
@@ -771,12 +1064,19 @@ export function buildArchitecture(scene, config) {
   }
 
   let plaqueSweepBoost = 0;
+  let lastVistaDrawT = -10;
+  let lastCurtainT = -10;
 
   return {
     root,
     sillInfo: { y: sillY, zCenter: winZ, halfSpan: sillZSpan },
     rainGlassMat,
     shaftMat,
+    shaftGroup,
+    windowGoboMat,
+    windowGoboMesh,
+    curtainMat,
+    fairyHaloMat,
     vistaCtrl,
     fairyBulbMat,
     lanternGlassMat,
@@ -784,33 +1084,14 @@ export function buildArchitecture(scene, config) {
       plaqueSweepBoost = 1.0;
     },
     updatePlaque(nextCfg) {
+      collectorPlaque.update(nextCfg);
       const lit = !!nextCfg.starLit;
-      const oldMap = plaqueFaceMat.map;
-      const oldBump = plaqueFaceMat.bumpMap;
-      const nextTex = createPlaqueTextures({ ...nextCfg, themeKey });
-      plaqueFaceMat.map = nextTex.map;
-      plaqueFaceMat.bumpMap = nextTex.bumpMap;
-      plaqueFaceMat.roughness = lit ? 0.28 : 0.52;
-      plaqueFaceMat.metalness = lit ? 0.72 : 0.45;
-      plaqueFaceMat.needsUpdate = true;
-      oldMap?.dispose();
-      oldBump?.dispose();
-
-      plaqueBezelMat.color.set(lit ? metal.frameColor : '#7c8594');
-      plaqueBezelMat.roughness = lit ? 0.24 : 0.48;
-      plaqueBezelMat.metalness = lit ? 0.90 : 0.62;
-
-      miniStarMat.color.set(lit ? '#ffe082' : '#8c96a6');
-      miniStarMat.emissive.set(lit ? '#ffae34' : '#000000');
-      miniStarMat.emissiveIntensity = lit ? 0.65 : 0.0;
-      plaqueSheenMat.uniforms.uLit.value = lit ? 1.0 : 0.2;
-
       const oldExt = extPlateFaceMat.map;
       extPlateFaceMat.map = buildExteriorNumberTexture(nextCfg.serialNo, lit, metal);
       extPlateFaceMat.needsUpdate = true;
       oldExt?.dispose();
     },
-    animate(t, dt, mood) {
+    animate(t, dt, mood, isDragging = false) {
       rainGlassMat.uniforms.uTime.value = t;
       shaftMat.uniforms.uTime.value = t;
       plaqueSheenMat.uniforms.uTime.value = t;
@@ -819,19 +1100,38 @@ export function buildArchitecture(scene, config) {
       }
       plaqueSheenMat.uniforms.uBoost.value = plaqueSweepBoost;
 
-      for (let i = 0; i < curtains.length; i++) {
-        const c = curtains[i];
-        const pos = c.geometry.attributes.position;
-        const base = c.geometry.userData.basePos;
-        const h = c.geometry.userData.curtainH || 2.62;
-        for (let k = 0; k < pos.count; k++) {
-          const frac = (h / 2 - base[k * 3 + 1]) / h;
-          const sway = Math.sin(t * 1.45 + frac * 2.8 + i * 1.3) * 0.045 * frac * frac;
-          pos.setZ(k, base[k * 3 + 2] + sway);
-        }
-        pos.needsUpdate = true;
+      // Gentle motion on suspended solar-system orrery & hanging paper/rattan lanterns
+      if (orreryGroup) {
+        orreryGroup.userData.ringA.rotation.z = t * 0.55;
+        orreryGroup.userData.ringB.rotation.z = -t * 0.34;
+        orreryGroup.rotation.y = t * 0.18;
       }
-      vistaCtrl.redraw(mood, t);
+      for (const ln of swayLanterns) {
+        ln.piv.rotation.z = Math.sin(t * 1.15 + ln.ph) * 0.045;
+        ln.piv.rotation.x = Math.cos(t * 0.92 + ln.ph) * 0.025;
+      }
+
+      // Throttle CPU curtain sway (20Hz) & skip during active orbit drag for locked 60fps!
+      if (!isDragging && (t - lastCurtainT >= 0.05 || t < lastCurtainT)) {
+        lastCurtainT = t;
+        for (let i = 0; i < curtains.length; i++) {
+          const c = curtains[i];
+          const pos = c.geometry.attributes.position;
+          const base = c.geometry.userData.basePos;
+          const h = c.geometry.userData.curtainH || 2.62;
+          for (let k = 0; k < pos.count; k++) {
+            const frac = (h / 2 - base[k * 3 + 1]) / h;
+            const sway = Math.sin(t * 1.45 + frac * 2.8 + i * 1.3) * 0.045 * frac * frac;
+            pos.setZ(k, base[k * 3 + 2] + sway);
+          }
+          pos.needsUpdate = true;
+        }
+      }
+      // Throttle 512x640 vista canvas upload (12Hz) & pause during drag to save PCIe bandwidth!
+      if (!isDragging && (t - lastVistaDrawT >= 0.082 || t < lastVistaDrawT)) {
+        lastVistaDrawT = t;
+        vistaCtrl.redraw(mood, t);
+      }
     },
   };
 }

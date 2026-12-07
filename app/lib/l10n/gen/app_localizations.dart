@@ -21570,6 +21570,24 @@ abstract class L10n {
   /// **'清晨'**
   String get whaleIslandMoodMorning;
 
+  /// No description provided for @whaleIslandCamOverview.
+  ///
+  /// In zh, this message translates to:
+  /// **'全览'**
+  String get whaleIslandCamOverview;
+
+  /// No description provided for @whaleIslandCamWhale.
+  ///
+  /// In zh, this message translates to:
+  /// **'小鲸鱼'**
+  String get whaleIslandCamWhale;
+
+  /// No description provided for @whaleIslandCamPlaque.
+  ///
+  /// In zh, this message translates to:
+  /// **'浮雕铭牌'**
+  String get whaleIslandCamPlaque;
+
   /// No description provided for @whaleIslandRoam.
   ///
   /// In zh, this message translates to:

@@ -25,6 +25,10 @@ function buildHtmlShell(bundledJs) {
   #stage { width: 100%; height: 100%; position: relative; touch-action: none; }
   #stage canvas { display: block; width: 100%; height: 100%; cursor: grab; }
   #stage canvas:active { cursor: grabbing; }
+  #cinemaVignette {
+    position: fixed; inset: 0; pointer-events: none; z-index: 4;
+    background: radial-gradient(ellipse 76% 74% at 50% 48%, rgba(0,0,0,0) 54%, rgba(4,6,14,0.34) 100%);
+  }
 
   .hud-top {
     position: fixed; top: 16px; left: 18px; pointer-events: none; z-index: 10;
@@ -97,6 +101,7 @@ function buildHtmlShell(bundledJs) {
 </head>
 <body>
   <div id="stage"></div>
+  <div id="cinemaVignette"></div>
   <div id="hudLayer">
     <div class="hud-top">
       <div class="badge-pill" id="hudBadgeText">🐋 <strong>NO. 00042 · 第 42 号鲸屿</strong> · @stargazer</div>
@@ -109,8 +114,9 @@ function buildHtmlShell(bundledJs) {
       <div class="sep"></div>
       <button class="btn active" data-cam="overview">全览</button>
       <button class="btn" data-cam="whale">小鲸鱼</button>
-      <button class="btn" data-cam="desk">书桌</button>
+      <button class="btn" data-cam="desk">核心区</button>
       <button class="btn" data-cam="wall">星章墙</button>
+      <button class="btn" data-cam="plaque">浮雕铭牌</button>
       <button class="btn" data-cam="rear360">外墙 360°</button>
       <div class="sep"></div>
       <button class="btn accent" id="btnRandomize">🎲 随机漫游其他小屋</button>

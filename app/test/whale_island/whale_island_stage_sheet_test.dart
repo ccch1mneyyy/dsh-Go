@@ -191,6 +191,19 @@ void main() {
       await tester.pump();
       expect(commands.last, ('setMood', 'morning'));
 
+      // Switch camera to 3D embossed plaque close-up & whale close-up.
+      await tester.tap(find.byKey(const ValueKey('whale-island-cam-plaque')));
+      await tester.pump();
+      expect(commands.last, ('setCamera', 'plaque'));
+
+      await tester.tap(find.byKey(const ValueKey('whale-island-cam-whale')));
+      await tester.pump();
+      expect(commands.last, ('setCamera', 'whale'));
+
+      await tester.tap(find.byKey(const ValueKey('whale-island-cam-overview')));
+      await tester.pump();
+      expect(commands.last, ('setCamera', 'overview'));
+
       // Roam random style -> temporary preview only, permanent DNA stays untouched!
       await tester.tap(find.byKey(const ValueKey('whale-island-roam-button')));
       await tester.pump();
