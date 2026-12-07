@@ -7,7 +7,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:dsh_tavern/dsh_tavern.dart';
-import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
+import 'package:flutter/foundation.dart' show DiagnosticPropertiesBuilder, IntProperty, ValueListenable, listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:flutter/services.dart';
@@ -117,6 +117,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
   /// story (docs/design/roleplay-roadmap.md P1), back on the way down to the
   /// newest lines, near them, or at a tap on the story.
   final _immersive = ValueNotifier(false);
+  int _vnFollowRequest = 0;
 
   /// The frame's Scaffold: 舞台 slides in from its right edge.
   final _scaffold = GlobalKey<ScaffoldState>();
@@ -192,10 +193,23 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
   /// null while nothing is being written. Fed only while the canvas shows.
   final _canvasStream = ValueNotifier<(String, String)?>(null);
   bool _canvasOn = false;
+  String? _canvasDraftSource;
 
   /// Each message's HTML on the canvas, by node, with the text it was made
   /// from.
   var _canvasHtml = <String, (String, String)>{};
+
+  void _pruneCanvasHtml() {
+    if (_canvasHtml.isEmpty) return;
+    final current = ref.read(tavernDisplayDepthsProvider(widget.chatId));
+    _canvasHtml.removeWhere((node, _) => !current.containsKey(node));
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(IntProperty('cached canvas floors', _canvasHtml.length));
+  }
 
   /// [m] as the pages and the canvas show it. A page of display passes comes
   /// in one a frame; each building the whole page (and the canvas's every
@@ -203,8 +217,9 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
   /// together ([_takeShown]).
   String _shownOf(TavernMessage m) {
     final shown = tavernShownTextProvider((widget.chatId, m.nodeId, m.text));
-    ref.listen(shown, (_, _) => unawaited(_takeShown()));
-    return ref.read(shown).value ?? m.text;
+    final text = shown.select((state) => state.value ?? m.text);
+    ref.listen(text, (_, _) => unawaited(_takeShown()));
+    return ref.read(text);
   }
 
   bool _takingShown = false;
@@ -299,14 +314,21 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
   Map<String, String> _canvasNames = const {};
 
   void _feedCanvas() {
-    if (!_canvasOn) return;
     final text = _live.shown;
-    // In a group, the member speaking as of their own events, which come
-    // before the page rebuilds for them.
+    if (!_canvasOn || !_running || _drafting || text.isEmpty) {
+      _canvasDraftSource = null;
+      _canvasStream.value = null;
+      return;
+    }
+    // A page rebuild and a stream beat can see the same displayed reply.
+    // Its author may still change independently in a group.
     final speaker = _canvasNames[_group == null ? null : _groupProgress?.speakerCharacterId] ?? _canvasSpeaker;
-    _canvasStream.value = _running && !_drafting && text.isNotEmpty
-        ? (speaker, tavernStoryHtml(tavernComponentTagsOut(tavernStripMarkers(text)), streaming: true))
-        : null;
+    final previous = _canvasStream.value;
+    final html = previous != null && text == _canvasDraftSource
+        ? previous.$2
+        : tavernStoryHtml(tavernComponentTagsOut(tavernStripMarkers(text)), streaming: true);
+    _canvasDraftSource = text;
+    _canvasStream.value = (speaker, html);
   }
 
   /// The reply as it grows, fed to the canvas at most once every
@@ -442,6 +464,8 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
     _live.removeListener(_feelBeat);
     _canvasBeat?.cancel();
     _live.dispose();
+    _canvasDraftSource = null;
+    _canvasStream.value = null;
     _canvasStream.dispose();
     unawaited(_calls?.close());
     _stopThinking();
@@ -494,6 +518,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
     final hasOlder = messages.length >= window;
     if (_running && _sameBesides(_messages, messages, _streamNode) && hasOlder == _hasOlder) return;
     ref.read(tavernDisplayDepthsProvider(widget.chatId).notifier).update(messages);
+    if (!_canvasOn) _pruneCanvasHtml();
     setState(() {
       _messages = messages;
       _hasOlder = hasOlder;
@@ -546,8 +571,10 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
     _lastRows = keys;
     final streamed = _streamed;
     // Its stored row is drawn: from here on it is a reply like any other.
-    if (keys.contains(streamed)) _streamed = null;
-    if (last == null) return const {};
+    if (streamed != null && keys.contains(streamed)) _streamed = null;
+    // Only an unseen suffix can arrive. With the same last row there is
+    // no suffix to check, even if older rows changed during this build.
+    if (last == null || keys.isEmpty || (last.isNotEmpty && last.last == keys.last)) return const {};
     final before = last.toSet();
     var start = keys.length;
     while (start > 0 && !before.contains(keys[start - 1])) {
@@ -642,6 +669,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
     _continuing = continuing;
     if (!rejoin) {
       setState(() {
+        _vnFollowRequest++;
         _error = null;
         _action = null;
         _streamNode = null;
@@ -802,6 +830,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
     _rejoining = rejoin;
     if (!rejoin) {
       setState(() {
+        _vnFollowRequest++;
         _error = null;
         _action = null;
         _streamNode = null;
@@ -1234,6 +1263,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
       messenger.showBriefNotice(l10n.tavernSendFailed);
       return;
     }
+    _vnFollowRequest++;
     unawaited(_reload());
   }
 
@@ -1794,11 +1824,13 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
     final islands = render == null
         ? ref.watch(tavernSettingsProvider.select((s) => s.islands))
         : render != TavernRender.text;
+    // The path may have changed before this first non-canvas build.
+    if (_canvasOn && !canvas) _pruneCanvasHtml();
     _canvasOn = canvas;
     _canvasSpeaker = name;
     _canvasNames = names;
     _canvasCharacter = _groupChat ? null : characterId;
-    if (canvas) _feedCanvas();
+    if (canvas || _canvasDraftSource != null) _feedCanvas();
     // A card that uses MVU: its variables kept by the engine in this chat,
     // whichever way the story is shown.
     if (!_mvuAsked && !_groupChat && characterId != null) {
@@ -1847,6 +1879,23 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
     final shownText = layout == TavernLayout.visualNovel || canvas
         ? {for (final m in (messages ?? const <TavernMessage>[]).reversed) m.nodeId: _shownOf(m)}
         : const <String, String>{};
+    final vnPages = layout == TavernLayout.visualNovel
+        ? tavernLivePages(
+            messages ?? const [],
+            shown: (m) => shownText[m.nodeId] ?? m.text,
+            streamNode: _streamNode,
+            pending: _running
+                ? TavernMessage(
+                    nodeId: _streamNode ?? '',
+                    role: TavernRole.character,
+                    speaker: writer,
+                    speakerCharacterId: speaking,
+                    text: '',
+                    at: DateTime(0),
+                  )
+                : null,
+          )
+        : null;
     // Each message's HTML made again only when its shown text changed.
     final canvasEntries = <TavernCanvasEntry>[];
     if (canvas) {
@@ -1940,33 +1989,11 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
               final String path => ref.watch(tavernCardFontProvider(path)).value,
               null => null,
             },
-            child: layout == TavernLayout.visualNovel
+            child: vnPages != null
                 ? ListenableBuilder(
                     listenable: _live,
                     builder: (context, _) => TavernVisualNovelView(
-                      pages: [
-                        ...tavernPages(
-                          messages ?? const [],
-                          streamNode: _streamNode,
-                          streamText: _live.shown,
-                          shown: (m) => shownText[m.nodeId] ?? m.text,
-                        ),
-                        if (_running &&
-                            _live.shown.isNotEmpty &&
-                            !(messages?.any((m) => m.nodeId == _streamNode) ?? false))
-                          TavernPage(
-                            TavernMessage(
-                              nodeId: _streamNode ?? '',
-                              role: TavernRole.character,
-                              speaker: writer,
-                              speakerCharacterId: speaking,
-                              text: '',
-                              at: DateTime(0),
-                            ),
-                            _live.shown,
-                            streaming: true,
-                          ),
-                      ],
+                      pages: vnPages(_live.shown),
                       name: name,
                       avatarPath: character?.avatarPath,
                       sprites: tavernSprites(character?.assets),
@@ -1988,6 +2015,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
                       },
                       onPage: _cue,
                       onReadingBack: _vnReadingBack,
+                      followRequest: _vnFollowRequest,
                       revealRate: revealRate,
                       topInset: topInset,
                       onMenu: (m) => unawaited(_menu(m, last: m.nodeId == lastCharacter)),

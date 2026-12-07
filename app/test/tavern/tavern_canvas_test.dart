@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 
@@ -32,6 +33,14 @@ class _Canvas {
   void Function(String nodeId)? onMenu;
   TavernCanvasCalls? calls;
   var builds = 0;
+}
+
+class _HeldGroupTavern extends PreviewTavern {
+  final active = StreamController<TavernGroupEvent>.broadcast(sync: true);
+  @override
+  Stream<TavernGroupEvent> sendGroup(String chatId, String text, {String? speakerCharacterId}) => active.stream;
+  @override
+  void stop(String chatId) => active.add(TavernGroupFinished(chatId: chatId, reason: TavernGroupEndReason.cancelled));
 }
 
 /// Record the per-message lookup made by a native transcript row.
@@ -75,9 +84,10 @@ Future<(PreviewTavern, String, _Canvas)> _chat(
   Duration tick = Duration.zero,
   List<Override> overrides = const [],
   int lines = 0,
+  PreviewTavern? source,
 }) async {
   SharedPreferences.setMockInitialValues({TavernSettingsController.canvasKey: true, ...prefs});
-  final tavern = PreviewTavern(tick: tick);
+  final tavern = source ?? PreviewTavern(tick: tick);
   final String chat;
   if (group) {
     chat = (await tester.runAsync(
@@ -130,6 +140,39 @@ Future<(PreviewTavern, String, _Canvas)> _chat(
 }
 
 void main() {
+  for (final settled in [true, false]) {
+    testWidgets('a hidden canvas releases removed floors (layout settled: $settled)', (tester) async {
+      final (tavern, chat, canvas) = await _chat(tester, lines: 4);
+      final page = find.byType(TavernChatPage);
+      final settings = ProviderScope.containerOf(tester.element(page)).read(tavernSettingsProvider.notifier);
+      final before = {for (final entry in canvas.entries) entry.nodeId: entry.html};
+      final removed = canvas.entries[2].nodeId;
+      int cachedFloors() => tester
+          .state(page)
+          .toDiagnosticsNode()
+          .getProperties()
+          .whereType<IntProperty>()
+          .singleWhere((property) => property.name == 'cached canvas floors')
+          .value!;
+
+      expect(cachedFloors(), before.length);
+      await settings.setCanvas(false);
+      if (settled) await tester.pumpAndSettle();
+      final token = (await tester.runAsync(() => tavern.deleteFrom(chat, removed)))!;
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('fake-canvas')), findsNothing);
+      expect(cachedFloors(), 2);
+      expect(await tester.runAsync(() => tavern.undoDeleteFrom(chat, token)), isTrue);
+      await tester.pumpAndSettle();
+      expect(cachedFloors(), 2);
+
+      await settings.setCanvas(true);
+      await tester.pumpAndSettle();
+      expect({for (final entry in canvas.entries) entry.nodeId: entry.html}, before);
+      expect(cachedFloors(), before.length);
+    });
+  }
+
   test(
     "the personas as the page is told them: each one's id, name, description, position; this chat's, the default",
     () {
@@ -186,6 +229,12 @@ void main() {
     const escaped = '<p>用 <code>&lt;b title=&quot;字&quot;&gt;标记&lt;/b&gt;</code> 表示。</p>';
     expect(draft(inline), escaped);
     expect(tavernStoryHtml(inline), escaped);
+    const styleCode = '用 `<style>.card{display:none}</style>` 表示。';
+    for (final rendered in [draft(styleCode), tavernStoryHtml(styleCode)]) {
+      final nodes = html.parseFragment(rendered);
+      expect(nodes.querySelectorAll('style'), isEmpty);
+      expect(nodes.querySelector('code')?.text, '<style>.card{display:none}</style>');
+    }
     expect(draft('名字 <span title="`名字`">标签</span>。'), '<p>名字 <span title="`名字`">标签</span>。</p>');
     expect(draft('<pre>一行\n另一行</pre>'), '<pre>一行\n另一行</pre>');
     expect(draft('<pre>纯文本 &lt;svg&gt;</pre>'), '<pre>纯文本 &lt;svg&gt;</pre>');
@@ -524,6 +573,117 @@ void main() {
     expect(canvas.entries, hasLength(60));
     expect(canvas.entries.where((e) => e.html == '<p>第58句</p>'), hasLength(1));
     expect(canvas.builds, lessThan(15));
+  });
+
+  testWidgets('settled display passes rebuild the canvas only when the shown text changes', (tester) async {
+    final plain = Completer<void>();
+    final rewritten = Completer<void>();
+    var passes = 0;
+    final (_, _, canvas) = await _chat(
+      tester,
+      lines: 58,
+      overrides: [
+        tavernShownTextProvider.overrideWith((ref, key) async {
+          passes++;
+          final raw = key.$3;
+          if (raw == '第58句') {
+            await rewritten.future;
+            return '新内容';
+          }
+          await plain.future;
+          return raw;
+        }),
+      ],
+    );
+    expect(passes, 60);
+    final before = canvas.builds;
+    plain.complete();
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(canvas.builds, before);
+    rewritten.complete();
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(canvas.entries.where((entry) => entry.html == '<p>新内容</p>'), hasLength(1));
+    expect(canvas.builds, greaterThan(before));
+    expect(passes, 60);
+  });
+
+  testWidgets('held drafts across ordinary rebuilds, group changes and cancellation', (tester) async {
+    final held = _HeldGroupTavern();
+    final (_, chat, canvas) = await _chat(tester, group: true, source: held);
+    final prefs = ProviderScope.containerOf(tester.element(find.byType(TavernChatPage)))
+        .read(tavernSettingsProvider.notifier);
+    TavernGroupProgress speaking(String id) => TavernGroupProgress(
+      chatId: chat,
+      roundId: 'round',
+      startedAt: DateTime.utc(2026),
+      phase: TavernGroupPhase.speaking,
+      speakerCharacterId: id,
+      plannedCharacterIds: ['sample-innkeeper', 'sample-navigator'],
+      remainingCharacterIds: [],
+      completedNodeIds: [],
+    );
+    Future<void> begin() async {
+      await tester.enterText(find.byType(TextField), '大家好');
+      await tester.pump();
+      await tester.tap(find.bySemanticsLabel('发送'));
+      await tester.pump();
+    }
+
+    Future<void> show(String id, String draft) async {
+      final progress = speaking(id);
+      held.active.add(TavernGroupProgressChanged(progress));
+      held.active.add(
+        TavernGroupMemberEvent(progress: progress, characterId: id, event: TavernTextDelta('draft', draft)),
+      );
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pump(const Duration(milliseconds: 150));
+    }
+
+    const a = 'sample-innkeeper', b = 'sample-navigator';
+    await begin();
+    final body = '草木清风。' * (102400 ~/ 5);
+    final draft = '$body**末**';
+    await show(a, draft);
+    final initial = canvas.streaming!.value!;
+    expect(initial.$1, '林晚');
+    expect(initial.$2, contains('<strong>末</strong>'));
+
+    for (var i = 0; i < 12; i++) {
+      await prefs.setTextSpeed(i.isEven ? TavernTextSpeed.fast : TavernTextSpeed.normal);
+      await tester.pump(const Duration(milliseconds: 70));
+    }
+
+    held.active.add(TavernGroupProgressChanged(speaking(b)));
+    await tester.pump(const Duration(milliseconds: 70));
+    final changed = canvas.streaming!.value!;
+    expect(changed.$1, '星图');
+    expect(changed.$2, initial.$2);
+    // A new writer still gets the existing draft HTML. Real UI rebuilds have
+    // not replaced it with an identical, freshly formatted string.
+    expect(identical(changed.$2, initial.$2), isTrue);
+    held.stop(chat);
+    await tester.pump(const Duration(milliseconds: 70));
+    expect(canvas.streaming!.value, isNull);
+    await begin();
+    await show(a, '短稿一');
+    final old = canvas.streaming!;
+    await prefs.setCanvas(false);
+    await tester.pump(const Duration(milliseconds: 70));
+    expect(old.value, isNull);
+    held.stop(chat);
+    await tester.pump(const Duration(milliseconds: 70));
+    await prefs.setCanvas(true);
+    await tester.pump(const Duration(milliseconds: 70));
+    expect(canvas.streaming!.value, isNull);
+    await begin();
+    await show(a, '短稿二');
+    final gone = canvas.streaming!;
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(gone.value, isNull);
+    await held.active.close();
   });
 
   testWidgets('in a group, the reply being written goes under whoever speaks now', (tester) async {
