@@ -99,7 +99,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
   }
 
   void _retryDeferredScreenUsage({
-    required bool recoverOriginals, String? throughId, bool opening = false, Set<String> pendingEarlierScreenIds = const {},
+    required bool recoverOriginals, String? throughId, Set<String> pendingEarlierScreenIds = const {},
     SqliteException? damagedWrite,
   }) {
     SqliteException? usageFailure;
@@ -149,7 +149,8 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
     if (!recoverOriginals) return;
     if (usageFailure case final error?) {
       if (const [SqlError.SQLITE_BUSY, SqlError.SQLITE_LOCKED, SqlError.SQLITE_FULL].contains(error.resultCode)) {
-        if (!opening || _hasNewTranscriptOriginal(deferIfLocked: true)) _originalRecoveryFailure = error;
+        _originalRecoveryFailure = _hasNewTranscriptOriginal(verifyReceipts: true,
+            throughId: throughId, pendingEarlierScreenIds: pendingEarlierScreenIds) ? error : null;
         return;
       }
       log('Companion could not replay usage before journaled originals (SQLite ${error.extendedResultCode})',

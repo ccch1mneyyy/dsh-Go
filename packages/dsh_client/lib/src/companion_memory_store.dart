@@ -603,23 +603,28 @@ class CompanionMemoryStore {
   // opened. Only inspect receipts visible now; an unrelated locked journal or
   // a redundant copy of an archived line has no bearing on a new opportunity.
   bool _hasNewTranscriptOriginal({
-    bool deferIfLocked = false, Set<String> pendingEarlierScreenIds = const {}, String? throughId,
+    bool verifyReceipts = false, Set<String> pendingEarlierScreenIds = const {}, String? throughId,
   }) {
     _retrySettledReceiptCleanup();
     var found = false;
     _withScreenUsageJournal(create: false, waitForLock: false, beforeIsolatingOriginals: (_) => false, onFailure: (error) {
       // A readable catalog may still hold other kinds of confirmations. Settle
       // usage first, then inspect all three under the recovery transaction.
-      found = _damagedJournal(error) ||
-          (deferIfLocked && (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED));
+      found = verifyReceipts
+          ? (_recoveringOnOpen || _originalRecoveryFailure != null) &&
+              (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED)
+          : _damagedJournal(error);
     }, (journal) {
       final tables = journal.select("""SELECT name FROM sqlite_master WHERE type='table' AND name IN
         ('shown_screen_lines','completed_chat_replies','confirmed_host_replies')""");
       for (final row in tables) {
         final table = row['name'] as String;
         final messageId = table == 'shown_screen_lines' ? 'source_id' : "'reply:' || source_id || ':' || request_id";
-        for (final receipt in journal.select('SELECT $messageId AS id FROM $table WHERE archive_id=?', [archiveId])) {
-          final id = receipt['id'];
+        final ids = verifyReceipts
+            ? _usageReceiptsForArchive(journal, table, archiveId).where((row) => _verifiedOriginalRow(table, row))
+                .map((row) => table == 'shown_screen_lines' ? row['source_id'] : "reply:${row['source_id']}:${row['request_id']}")
+            : journal.select('SELECT $messageId AS id FROM $table WHERE archive_id=?', [archiveId]).map((row) => row['id']);
+        for (final id in ids) {
           if (table == 'shown_screen_lines' && id != throughId && pendingEarlierScreenIds.contains(id)) continue;
           if (_db.select('''SELECT 1 FROM memory_messages WHERE id=?
             UNION ALL SELECT 1 FROM memory_deleted_messages WHERE id=? LIMIT 1''', [id, id]).isEmpty) {
