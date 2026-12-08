@@ -234,6 +234,7 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
   WhaleIslandCameraPreset _selectedCamera = WhaleIslandCameraPreset.overview;
 
   bool _stageReady = false;
+  bool _loadingFadedOut = false;
   String? _stageError;
   int _stageRun = 0;
 
@@ -537,6 +538,7 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
     setState(() {
       _stageError = null;
       _stageReady = false;
+      _loadingFadedOut = false;
       _stageRun++;
     });
   }
@@ -610,6 +612,7 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
         _controller._ready = false;
         setState(() {
           _stageReady = false;
+          _loadingFadedOut = false;
           _stageError = reason;
         });
       },
@@ -653,12 +656,17 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
           // sitting on panels of its own.
           const Positioned(top: 0, left: 0, right: 0, height: 190, child: _StageScrim(top: true)),
           const Positioned(bottom: 0, left: 0, right: 0, height: 260, child: _StageScrim(top: false)),
-          if (_stageError == null)
+          if (_stageError == null && !_loadingFadedOut)
             IgnorePointer(
               child: AnimatedOpacity(
                 opacity: _stageReady ? 0 : 1,
                 duration: AppMotion.of(context, AppMotion.slow),
                 curve: AppMotion.std,
+                // Taken out of the tree once faded: its progress line animates forever,
+                // and an invisible ticker should not keep the stage awake.
+                onEnd: () {
+                  if (mounted && _stageReady) setState(() => _loadingFadedOut = true);
+                },
                 child: _StageLoadingView(
                   theme: dna.theme,
                   label: l10n.whaleIslandStageLoading,
