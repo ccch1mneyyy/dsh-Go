@@ -1433,6 +1433,18 @@ class CompanionMemoryStore {
     });
   }
 
+  // A damaged storage type can still have the original UTF-8 bytes. Use
+  // them only when an explicit edit needs the preceding revision's wording.
+  String? _textBeforeEdit(Object? stored) {
+    if (stored is String) return stored;
+    if (stored is! Uint8List) return null;
+    try {
+      return utf8.decode(stored);
+    } on FormatException {
+      return null;
+    }
+  }
+
   MemoryRow editMessage({required String id, required int expectedSourceRev, required String text}) {
     _messageText(text);
     return _transaction(() {
@@ -1448,7 +1460,8 @@ class CompanionMemoryStore {
             SELECT 1 FROM memory_events WHERE state='superseded' AND reason='edited_to_excluded'
               AND message_id=? AND source_rev=? LIMIT 1
           ''', [id, expectedSourceRev - 1]).isNotEmpty);
-      final equivalentText = normalizeMemoryText(rows.single['text'] as String) == normalizeMemoryText(text);
+      final oldText = _textBeforeEdit(rows.single['text']);
+      final equivalentText = oldText != null && normalizeMemoryText(oldText) == normalizeMemoryText(text);
       // A completed extraction can still lose its pending daily use on opt-out.
       final screenOptOut = equivalentText && rows.single['extraction_reason'] == 'screen_memory_disabled';
       final retiredAtCutoff = equivalentText && skippedAtCutoff && !pendingRevision;
@@ -1457,6 +1470,7 @@ class CompanionMemoryStore {
         ..remove('extraction_reason')
         ..remove('excluded_facts');
       if (previous['text'] == text) return Map<String, Object?>.from(previous);
+      previous['text'] = oldText;
       final at = _checkedNow();
       final sequence = _sequence();
       _removeSourceGroups(id, expectedSourceRev);
@@ -1671,7 +1685,7 @@ class CompanionMemoryStore {
       ORDER BY first_seq ASC
     ''', [characterId, hostSessionId, prefix, 'screen:$hostSessionId;', length, length + 1,
       characterId, phoneSessionId, phoneAfterSeq]);
-    return [for (final row in rows) Map<String, Object?>.from(row)];
+    return [for (final row in rows) if (row['text'] is String) Map<String, Object?>.from(row)];
   }
 
   /// Model history is scoped before LIMIT. A missing installed character does
@@ -2655,8 +2669,8 @@ class CompanionMemoryStore {
           ..['v19_spans'] = _v19Spans(fact, previous['source_rev'] as int).take(start).toList();
     }
     final oldRanges = _v19Spans(fact, previous['source_rev'] as int);
-    if (oldRanges.isNotEmpty) {
-      final raw = previous['text'] as String;
+    final raw = previous['text'];
+    if (oldRanges.isNotEmpty && raw is String) {
       final old = normalizeMemoryText(raw), edited = normalizeMemoryText(text);
       // The same normalized occurrence can have different UTF-16 offsets
       // after a whitespace-only edit. Keep the new raw offsets on the event.
@@ -2678,7 +2692,9 @@ class CompanionMemoryStore {
         suffix++;
       }
       for (final range in oldRanges) {
-        final span = normalizedSpan(raw, range.first as int, range.last as int);
+        final from = range.first as int, to = range.last as int;
+        if (from < 0 || to <= from || to > raw.length) continue;
+        final span = normalizedSpan(raw, from, to);
         final start = span.start, end = span.end;
         int? at;
         if (end <= prefix) {
@@ -2975,7 +2991,10 @@ class CompanionMemoryStore {
     // A previous version could archive and queue speech made only of format
     // controls. Keep the original editable, but never spend a model turn on it.
     _db.execute('''
-      UPDATE memory_events SET state='skipped',reason='empty_screen_line',batch_id=NULL WHERE seq IN (
+      UPDATE memory_events SET state='skipped',batch_id=NULL,
+        reason=CASE WHEN (SELECT typeof(text) FROM memory_messages WHERE id=memory_events.message_id)='text'
+          THEN 'empty_screen_line' ELSE 'unreadable_screen_text' END
+      WHERE seq IN (
         SELECT e.seq FROM memory_events e JOIN memory_messages m ON m.id=e.message_id AND m.event_seq=e.seq
         WHERE e.state='pending' AND $_screenMessage AND NOT companion_screen_has_text(m.text)
       )
