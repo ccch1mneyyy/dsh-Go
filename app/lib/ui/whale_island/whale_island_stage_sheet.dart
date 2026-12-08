@@ -663,9 +663,14 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
                 duration: AppMotion.of(context, AppMotion.slow),
                 curve: AppMotion.std,
                 // Taken out of the tree once faded: its progress line animates forever,
-                // and an invisible ticker should not keep the stage awake.
+                // and an invisible ticker should not keep the stage awake. With motion
+                // reduced the fade lasts zero and this fires inside the build phase, so
+                // the removal waits for the end of the frame either way.
                 onEnd: () {
-                  if (mounted && _stageReady) setState(() => _loadingFadedOut = true);
+                  if (!_stageReady) return;
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted && _stageReady) setState(() => _loadingFadedOut = true);
+                  });
                 },
                 child: _StageLoadingView(theme: dna.theme, label: l10n.whaleIslandStageLoading),
               ),
