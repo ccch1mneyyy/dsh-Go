@@ -2468,6 +2468,32 @@ void main() {
     });
   }
 
+  test('a live Host settles a notice before replaying the next mixed screen original', () {
+    const model = 'deepseek-flash';
+    final id = store.reserveRequest(category: 'notice', provider: 'deepseek', model: model,
+        inputTokens: 1, outputTokens: 1)!;
+    store.markRequestSent(id);
+    const receipt = {'provider': 'deepseek', 'model': model, 'complete': true, 'terminal': 'complete',
+      'input_uncached': 12, 'output_tokens': 8, 'stop_reason': 'end_turn', 'http_status': 200};
+    expect(store.deferNoticeUsage(requestId: id, model: model, usage: receipt), isTrue);
+    deferScreen('screen::notice-peer');
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    final side = sqlite3.open(path);
+    side.execute('CREATE TABLE host_chat_snapshots(archive_id TEXT)');
+    side.close();
+    damageUsagePage(path, 'host_chat_snapshots');
+
+    database.execute('''CREATE TEMP TABLE at_replay(tokens INTEGER);
+      CREATE TEMP TRIGGER watch_screen AFTER INSERT ON memory_messages WHEN NEW.id='screen::notice-peer'
+      BEGIN INSERT INTO at_replay SELECT output_tokens FROM memory_requests WHERE category='notice'; END;''');
+    store.retryDeferredHostChatUsage();
+    store.retryDeferredHostChatUsage();
+    final row = store.requests().singleWhere((r) => r['id'] == id);
+    expect([row['terminal'], row['output_tokens']], ['complete', 8]);
+    expect(database.select('SELECT tokens FROM at_replay').map((r) => r['tokens']), [8]);
+    expect(store.messages().single['id'], 'screen::notice-peer');
+  });
+
   test('Host recovery of a mixed journal keeps a reply awaiting its readable dispatch before a later screen line', () {
     final question = say('user::lamp', '岸边是什么？', role: 'user', offset: 0);
     final id = store.reserveRequest(category: 'chat', provider: 'local', model: 'model', inputTokens: 3, outputTokens: 3)!;
