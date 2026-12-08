@@ -224,6 +224,72 @@ void main() {
     }, skip: Platform.isLinux ? false : 'Uses Linux process file descriptors');
   }
 
+  for (final table in ['completed_chat_replies', 'confirmed_host_replies']) {
+    test('a failed $table write releases its damaged key for another reply', () {
+      final question = say('question', '岸边有什么？', role: 'user');
+      final control = store.archive['control_revision']! as int;
+      final at = DateTime.fromMillisecondsSinceEpoch(now, isUtc: true);
+      final light = table == 'completed_chat_replies';
+      String request(String name) {
+        if (!light) return name;
+        final id = store.reserveRequest(category: 'chat', provider: 'p', model: 'm', inputTokens: 1, outputTokens: 9)!;
+        store.markRequestSent(id);
+        return id;
+      }
+      final first = request('first'), next = request('next');
+      bool save(String id, String words, int output) => light
+          ? store.deferCompletedChatReply(source: question, requestId: id, controlRevision: control,
+              text: words, saidAt: at, provider: 'p', model: 'm', usage: {'terminal': 'complete', 'output_tokens': output})
+          : store.deferConfirmedHostReply(source: question, requestId: id, controlRevision: control, text: words, saidAt: at);
+
+      expect(save(first, '河边亮着一盏灯。', 5), isTrue);
+      final path = '${store.databasePath}.screen-usage.sqlite';
+      final side = sqlite3.open(path)..execute('BEGIN IMMEDIATE');
+      try {
+        final watch = Stopwatch()..start();
+        expect(save(next, '水面上还有两只鸟。', 7), isFalse);
+        expect(watch.elapsedMilliseconds, lessThan(800), reason: 'a busy side journal is reported without waiting');
+      } finally {
+        side.close();
+      }
+      final index = 'sqlite_autoindex_${table}_1';
+      damageUsagePage(path, index);
+      final probe = sqlite3.open(path, mode: OpenMode.readOnly);
+      try {
+        expect(() => probe.select('SELECT words FROM $table INDEXED BY $index WHERE archive_id=?', [store.archiveId]),
+            throwsA(isA<SqliteException>().having((e) => e.resultCode, 'damaged key', SqlError.SQLITE_CORRUPT)));
+        expect(probe.select('SELECT words FROM $table NOT INDEXED').single['words'], '河边亮着一盏灯。');
+      } finally {
+        probe.close();
+      }
+      const mainTimeout = 3000;
+      database.execute('PRAGMA busy_timeout=$mainTimeout');
+      final main = sqlite3.open(store.databasePath)..execute('BEGIN IMMEDIATE');
+      try {
+        final watch = Stopwatch()..start();
+        expect(save(next, '水面上还有两只鸟。', 7), isFalse);
+        expect(watch.elapsedMilliseconds, lessThan(mainTimeout ~/ 2), reason: 'repair can wait for the next attempt');
+        expect(File(path).existsSync(), isTrue);
+        expect(database.select('PRAGMA busy_timeout').single.values.single, mainTimeout);
+      } finally {
+        main.close();
+      }
+      expect(save(next, '水面上还有两只鸟。', 7), isFalse);
+      expect(save(next, '水面上还有两只鸟。', 7), isTrue);
+      for (var i = 0; i < 2; i++) {
+        store.close();
+        open();
+        expect(store.messages().map((row) => (row['id'], row['text'])), [
+          ('question', '岸边有什么？'), ('reply:question:$first', '河边亮着一盏灯。'), ('reply:question:$next', '水面上还有两只鸟。'),
+        ]);
+        if (light) {
+          final counts = {for (final row in store.requests()) row['id']: row['output_tokens']};
+          expect(counts, {first: 5, next: 7});
+        }
+      }
+    });
+  }
+
   for (final pendingDisplay in [false, true]) {
     test('a failed shown-line write releases its damaged index for the next attempt (pending display: $pendingDisplay)', () {
       deferScreen('screen::first');
