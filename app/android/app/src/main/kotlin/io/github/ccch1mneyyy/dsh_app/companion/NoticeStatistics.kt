@@ -10,13 +10,16 @@ internal class NoticeStatistics(context: Context) {
     private var lastPruned: Long? = null
     private val previousProcess = prefs.all.filterKeys { "/last/" in it }.mapValues { it.value as Long }.toMutableMap()
 
+    // Keep a seven-day window on either side of a clock correction. Only past and present days are shown.
+    private fun retainedDays(day: Long) = day - 6..day + 6
+
     private fun today(): Long {
         val day = LocalDate.now().toEpochDay()
         if (day != lastPruned) {
             val edit = prefs.edit()
             for (key in prefs.all.keys) {
                 val entryDay = key.substringBefore('/').toLong()
-                if (entryDay !in day - 6..day) {
+                if (entryDay !in retainedDays(day)) {
                     edit.remove(key)
                     previousProcess.remove(key)
                 }
@@ -36,7 +39,11 @@ internal class NoticeStatistics(context: Context) {
         val day = java.time.Instant.ofEpochMilli(postedMs).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toEpochDay()
         if (day !in today - 6..today) return
         val last = "$day/last/$pkg"
-        if (replay && postedMs <= (previousProcess[last] ?: Long.MIN_VALUE)) return
+        if (replay) {
+            if (postedMs <= (previousProcess[last] ?: Long.MIN_VALUE)) return
+            // The same system post may have been filed under a different local date in the previous process.
+            if (retainedDays(today).any { previousProcess["$it/last/$pkg"] == postedMs }) return
+        }
         val edit = prefs.edit()
         if (postedMs > prefs.getLong(last, Long.MIN_VALUE)) edit.putLong(last, postedMs)
         increment(edit, "$day/pkg/$pkg", 1)
@@ -58,11 +65,13 @@ internal class NoticeStatistics(context: Context) {
     }
 
     fun recent(): Map<String, Int> {
-        today()
+        val day = today()
         val sums = mutableMapOf<String, Int>()
         for ((key, value) in prefs.all) {
             val pkg = key.substringAfter("/pkg/", "")
-            if (pkg.isNotEmpty()) sums[pkg] = (sums[pkg] ?: 0) + (value as Int)
+            if (pkg.isNotEmpty() && key.substringBefore('/').toLong() in day - 6..day) {
+                sums[pkg] = (sums[pkg] ?: 0) + (value as Int)
+            }
         }
         return sums
     }
