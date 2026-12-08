@@ -682,23 +682,21 @@ class _CollectorPosterCanvas extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 13),
-                  // 3. Who it belongs to, in the same quiet mono. A long handle or an
-                  // English date line shrinks to fit rather than losing its tail.
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      metaLine,
-                      key: const ValueKey('whale-island-poster-plaque'),
-                      textAlign: TextAlign.center,
-                      maxLines: 1,
-                      softWrap: false,
-                      style: AppType.mono(
-                        size: 9.6,
-                        weight: FontWeight.w500,
-                        color: Colors.white.withValues(alpha: lit ? 0.82 : 0.62),
-                        height: 1.25,
-                      ).copyWith(letterSpacing: 0.3),
-                    ),
+                  // 3. Who it belongs to, in the same quiet mono. It breaks at the
+                  // separators rather than shrinking, so a long handle or an English
+                  // date line stays the same size and keeps its tail.
+                  Text(
+                    metaLine,
+                    key: const ValueKey('whale-island-poster-plaque'),
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppType.mono(
+                      size: 9.6,
+                      weight: FontWeight.w500,
+                      color: Colors.white.withValues(alpha: lit ? 0.82 : 0.62),
+                      height: 1.35,
+                    ).copyWith(letterSpacing: 0.3),
                   ),
                   const SizedBox(height: 12),
                   // 4. The traits this room was rolled with.
