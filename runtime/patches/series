@@ -250,6 +250,7 @@ piai-gemini-usage-snapshots.diff
 piai-openai-reported-usage.diff
 piai-responses-completed-disconnect.diff
 piai-interrupted-responses-usage.diff
+piai-responses-completed-text-parts.diff
 piai-anthropic-delta-input.diff
 piai-openai-chat-cache-evidence.diff
 # HarmonyOS-only overlays (pins.json targetSets.ohos), after the whole common chain.
