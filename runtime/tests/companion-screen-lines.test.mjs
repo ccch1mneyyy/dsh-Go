@@ -724,3 +724,107 @@ test('HTTP screen route uses owner admission and validates target before append'
   assert.equal((await response.json()).status, 'appended');
   assert.equal(screenEvents(f.agent.session).length, 1);
 });
+
+
+test('a restored legacy direction accepts only its first visible words and keeps both journal entries', options, async t => {
+  const f = await fixture(t);
+  const marker = line(f.agent.id, '【动作:点头】'), seen = line(f.agent.id, '🚏');
+  // The old phone wrote this before the bridge learned to reject bare directions.
+  assert.equal((await f.agent.dshGoAppendScreenLine(marker)).status, 'appended');
+  assert.equal((await f.screen.append(seen)).status, 'appended');
+  await f.disposeAgent();
+  const { agent } = await f.ctx.agents.resume({ resumeSessionId: marker.sessionId, agentOptions: f.route,
+    setup: async ac => { await f.ctx.agentPresets.mount(ac, 'dsh-go-companion-full'); } });
+  const words = '栈桥的灯变蓝了。', changed = '后来另外收到的字。';
+  const corrected = { ...marker, text: words };
+  assert.equal((await f.screen.append({ ...seen, text: changed })).status, 'duplicate');
+  const results = await Promise.all([f.screen.append(corrected), f.screen.append({ ...marker, text: changed })]);
+  assert.deepEqual(results.map(result => result.status).sort(), ['appended', 'duplicate']);
+  assert.equal((await f.screen.append(corrected)).status, 'duplicate');
+  const matching = screenEvents(agent.session).filter(event => event.data.message.id === marker.id);
+  assert.deepEqual(matching.map(event => event.data.message.content[0].text), [marker.text, words]);
+  await f.send(agent, '刚才说了什么？');
+  const sent = JSON.stringify(f.requests.at(-1).body.messages);
+  assert(sent.includes(words));
+  assert(!sent.includes(marker.text));
+  assert(!sent.includes(changed));
+});
+
+test('a queued legacy correction cannot restore a direction removed while it waited', options, async t => {
+  const f = await fixture(t), marker = line(f.agent.id, '[表情:开心]');
+  assert.equal((await f.agent.dshGoAppendScreenLine(marker)).status, 'appended');
+  await f.disposeAgent();
+  const { agent } = await f.ctx.agents.resume({ resumeSessionId: marker.sessionId, agentOptions: f.route,
+    setup: async ac => { await f.ctx.agentPresets.mount(ac, 'dsh-go-companion-full'); } });
+  const old = screenEvents(agent.session)[0], held = Promise.withResolvers(), release = Promise.withResolvers();
+  const busy = agent.runMaintenance(async () => {
+    held.resolve();
+    await release.promise;
+    agent.session.append('user/message', f.input('只保留新的上下文。'), {
+      surfaceOp: { op: 'replace', startSeq: old.seq, endSeq: old.seq }, sourceEventSeqs: [old.seq],
+    });
+  });
+  await held.promise;
+  let receipt;
+  try { receipt = await f.screen.append({ ...marker, text: '这段不应重新放进对话。' }); }
+  finally { release.resolve(); await busy; }
+  assert.equal(receipt.status, 'queued');
+  await agent.whenIdle();
+  assert.deepEqual(screenEvents(agent.session).map(event => event.data.message.content[0].text), [marker.text]);
+});
+
+test('a legacy direction removed from the active Host history stays removed', options, async t => {
+  const f = await fixture(t), marker = line(f.agent.id, '[表情:开心]');
+  assert.equal((await f.agent.dshGoAppendScreenLine(marker)).status, 'appended');
+  const old = screenEvents(f.agent.session)[0];
+  f.agent.session.append('user/message', f.input('只保留这段新上下文。'), {
+    surfaceOp: { op: 'replace', startSeq: old.seq, endSeq: old.seq }, sourceEventSeqs: [old.seq],
+  });
+  await f.ctx.sessions.flush(f.agent.session);
+  await f.disposeAgent();
+  const { agent } = await f.ctx.agents.resume({ resumeSessionId: marker.sessionId, agentOptions: f.route,
+    setup: async ac => { await f.ctx.agentPresets.mount(ac, 'dsh-go-companion-full'); } });
+  const words = '不要重新放入旧上下文。';
+  assert.equal((await f.screen.append({ ...marker, text: words })).status, 'duplicate');
+  assert.deepEqual(screenEvents(agent.session).map(event => event.data.message.content[0].text), [marker.text]);
+  await f.send(agent, '现在呢？');
+  assert(!JSON.stringify(f.requests.at(-1).body.messages).includes(words));
+});
+
+for (const latestDetail of [true, false]) {
+  test(`screen metadata belongs to the selected legacy or corrected message (new detail: ${latestDetail})`, options, async t => {
+    const f = await fixture(t), old = { ...line(f.agent.id, '[动作:点头]'), saw: '旧窗台上的花。' };
+    assert.equal((await f.agent.dshGoAppendScreenLine(old)).status, 'appended');
+    await f.disposeAgent();
+    const { agent } = await f.ctx.agents.resume({ resumeSessionId: old.sessionId, agentOptions: f.route,
+      setup: async ac => { await f.ctx.agentPresets.mount(ac, 'dsh-go-companion-full'); } });
+    const correction = { ...old, text: '港口的灯亮了。', saidAtUtc: old.saidAtUtc + 321 };
+    if (latestDetail) correction.saw = '新港口的蓝灯。';
+    else delete correction.saw;
+    assert.equal((await f.screen.append(correction)).status, 'appended');
+    const [marker, words] = screenEvents(agent.session).map(event => event.data.message);
+    const select = messages => f.promptContext.forRequest(agent, { sessionId: agent.id, messages }).messages;
+    const oldOnly = select([marker]), newOnly = select([words]);
+    const oldText = JSON.stringify(oldOnly), newText = JSON.stringify(newOnly);
+    assert(oldText.includes(old.saw));
+    assert(oldText.includes(String(old.saidAtUtc)));
+    assert(!oldText.includes(String(correction.saidAtUtc)));
+    assert(!newText.includes(old.saw));
+    assert.equal(newText.includes('新港口的蓝灯。'), latestDetail);
+    assert.equal(newText.includes(String(correction.saidAtUtc)), latestDetail);
+    assert.deepEqual(select([marker, words]), newOnly);
+    assert.deepEqual(select(oldOnly), oldOnly);
+    assert.deepEqual(select(newOnly), newOnly);
+
+    const revised = screenEvents(agent.session)[1];
+    agent.session.append('user/message', f.input('旧消息仍在，移出后来的消息。'), {
+      surfaceOp: { op: 'replace', startSeq: revised.seq, endSeq: revised.seq }, sourceEventSeqs: [revised.seq],
+    });
+    await f.send(agent, '现在的上下文是什么？');
+    const sent = JSON.stringify(f.requests.at(-1).body.messages);
+    assert(sent.includes(old.text));
+    assert(sent.includes(old.saw));
+    assert(!sent.includes(correction.text));
+    assert(!sent.includes('新港口的蓝灯。'));
+  });
+}

@@ -10820,6 +10820,34 @@ void main() {
     }
   }
 
+  test('a legacy direction alone is not a Host receipt for the corrected screen words',
+      () => HttpOverrides.runWithHttpOverrides(() async {
+    const room = 'first-screen-session';
+    final fixture = await _FirstScreenVisit.open();
+    fixture.bindings.binding = const CompanionBinding(room);
+    final store = fixture.visit.memory.store;
+    final stale = fixture.screen(17, _now - 3000, host: room);
+    final visible = fixture.screen(18, _now - 2000, host: room);
+    final id = stale['id']! as String;
+    store.editMessage(id: id, expectedSourceRev: 1, text: '【动作:点头】桥灯亮着。');
+    void receipt(MemoryRow source, String words) => fixture.peer.journal(room, 'assistant/message', {
+      'turn': 1, 'step': 1, 'saidAtUtc': source['said_at_utc'],
+      'message': {'id': source['id'], 'role': 'assistant', 'source': {'kind': 'model'},
+        'content': [{'type': 'text', 'text': words}]},
+    });
+    receipt(stale, '【动作:点头】');
+    receipt(visible, '🚏');
+    await fixture.visit.attachment.submit('刚才看到了什么？');
+    expect(fixture.writes.map((row) => [row['id'], row['text']]), [[id, '桥灯亮着。']]);
+    expect(fixture.peer.prompts, hasLength(1));
+    receipt(stale, '桥灯亮着。');
+    expect(await fixture.visit.container.read(chatProvider(room).notifier).resync(), isTrue);
+    await fixture.visit.attachment.submit('再接着聊。');
+    expect(fixture.writes, hasLength(1));
+    expect(fixture.peer.prompts, hasLength(2));
+    expect(store.messages().singleWhere((row) => row['id'] == id)['text'], '【动作:点头】桥灯亮着。');
+  }, _Loopback()));
+
   test(
     'each full send restores missing bound screen lines before prompting and skips host receipts',
     () => HttpOverrides.runWithHttpOverrides(() async {

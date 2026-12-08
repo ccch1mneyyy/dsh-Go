@@ -242,6 +242,7 @@ piai-anthropic-split-crlf.diff
 phone-task-dispatch-seq.diff
 companion-screen-detail.diff
 companion-screen-line-checkpoint.diff
+companion-screen-line-receipts.diff
 piai-partial-openai-usage.diff
 piai-anthropic-initial-rejection.diff
 piai-anthropic-optional-opening-usage.diff
