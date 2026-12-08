@@ -2985,6 +2985,30 @@ void main() {
       expect(store.retryDeferredHostChatUsage(), isFalse);
     });
 
+    for (final legacy in [false, true]) {
+      for (final target in ['saved journal', 'missing', 'cycle']) {
+        test('cold Host replay handles a link to $target (legacy: $legacy)', () {
+          final regular = File('${store.databasePath}.host-usage.sqlite');
+          final link = Link(legacy ? '${store.databasePath}.screen-usage.sqlite' : regular.path);
+          final hasObservation = legacy || target == 'saved journal';
+          if (hasObservation) {
+            final row = delivery();
+            expect(store.deferHostChatUsage(archiveId: store.archiveId, deliveryId: row['id']! as String,
+                snapshot: hostSnapshot(row, [hostReceipt()]), delivery: row), isTrue);
+          }
+          final destination = File('${directory.path}/other.sqlite');
+          if (target == 'saved journal') regular.renameSync(destination.path);
+          link.createSync(target == 'cycle' ? link.path : destination.path);
+          reopen();
+          expect(store.requests(), hasLength(hasObservation ? 1 : 0));
+          expect(store.hasPendingHostChatUsage, isFalse);
+          expect(store.retryDeferredHostChatUsage(), isFalse);
+          expect(store.hasPendingHostChatUsage, isFalse);
+          expect(link.existsSync(), isTrue);
+        }, skip: Platform.isWindows ? 'Requires POSIX symbolic links' : false);
+      }
+    }
+
     test('cold transcript recovery keeps a readable Host observation in the mixed journal', () {
       final first = delivery();
       expect(store.deferHostChatUsage(archiveId: store.archiveId, deliveryId: first['id']! as String,
