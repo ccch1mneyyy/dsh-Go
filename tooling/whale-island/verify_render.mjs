@@ -319,6 +319,33 @@ const SHOT_PRESETS = [
       },
     },
   },
+  {
+    // Outside look: this is the one angle where a window god-ray that tilts the wrong
+    // way shows up as a beam hanging in the air behind the cabin.
+    file: 'shot_09_rear_exterior_night.png',
+    label: '屋外视角·窗光不得外溢',
+    camera: 'rear360',
+    hud: false,
+    t: 2.4,
+    cfg: {
+      serialNo: 1,
+      handle: 'stargazer',
+      daysTogether: 39,
+      starLit: true,
+      mood: 'night',
+      dna: {
+        theme: 'sunset_amber',
+        layout: 'collector_gallery',
+        windowStyle: 'arched_french',
+        whalePalette: 'honey_butter',
+        whaleAccessory: 'starry_cap',
+        accentPalette: 'terracotta_oat',
+        plantStyle: 'monstera',
+        heroProp: 'vinyl_turntable',
+        defaultMood: 'night',
+      },
+    },
+  },
 ];
 
 async function run() {
@@ -342,6 +369,11 @@ async function run() {
   delete process.env.http_proxy;
   delete process.env.https_proxy;
   delete process.env.ALL_PROXY;
+
+  const onlyIdx = process.argv.indexOf('--only');
+  const only = onlyIdx >= 0 ? process.argv[onlyIdx + 1] : null;
+  const shots = only ? SHOT_PRESETS.filter((s) => s.file.includes(only) || s.label.includes(only)) : SHOT_PRESETS;
+  if (!shots.length) throw new Error(`No shot matches --only ${only}`);
 
   const htmlBuf = fs.readFileSync(HTML_PATH);
   const httpPort = await getFreePort();
@@ -422,7 +454,7 @@ async function run() {
     if (!ready) throw new Error('Timed out waiting for window.__WHALE_API__.ready');
 
     const memSnapshots = [];
-    for (const shot of SHOT_PRESETS) {
+    for (const shot of shots) {
       const state = await cdp.evalAsync(`(async () => {
         const api = window.__WHALE_API__;
         await api.applyConfig(${JSON.stringify({ ...shot.cfg, resetCamera: true })});
