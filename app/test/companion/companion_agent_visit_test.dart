@@ -1555,6 +1555,57 @@ void main() {
     () => SharedPreferences.setMockInitialValues({'companion_mode': 'light', 'companion_initiative_enabled': false}),
   );
 
+  for (final classify in [false, true]) {
+    test('old screen direction marks do not take the eight remembered lines (classify=$classify)', () async {
+      final visit = await _Visit.open([
+        _message(words: classify ? '{"scene":"reading"}' : '山坡上传来一声鸟鸣。'),
+      ]);
+      final resident = _screenStoryResident(visit, _AmbientUi());
+      await resident.openMemory();
+      final store = visit.memory.store;
+      const spoken = [
+        '开场时天空还是灰的。', '灯塔刚亮起来。', '湖面映出月亮。', '修船匠正把缆绳放下。',
+        '桥洞里有只水鸟。', '航天员👩🏽‍🚀挥了挥手。', '白帆正在升起。', '水边下起了小雨。', '两只小船靠岸了。',
+      ];
+      final originals = [...spoken, for (var n = 0; n < 8; n++) '窗边第$n次亮起一盏灯。'];
+      for (final (i, words) in originals.indexed) {
+        expect(await visit.agent.presentScreenQuip(
+          text: words, emotion: 'calm', observedAtMs: _now + i, sampleId: 'reading-$i',
+          source: const ModelSelection(provider: 'screen-provider', model: 'screen-model'),
+        ), isTrue);
+        if (i >= spoken.length) {
+          final row = store.messages().singleWhere((row) => row['text'] == words);
+          store.editMessage(id: row['id']! as String, expectedSourceRev: row['source_rev']! as int,
+            text: i.isEven ? '[表情:开心]' : '[动作:点头]\u2060');
+        }
+      }
+      visit.memory.changed();
+      await pumpEventQueue();
+      final failures = <String>[];
+      final context = <String, Object?>{
+        'type': 'screen_observation', 'observed_at_ms': _now, 'package_name': 'test.reader',
+        'capture_method': 'tree', 'text': '月亮映在江面。',
+      };
+      if (classify) {
+        await visit.agent.classifyScreen(context: context, onFailure: failures.add);
+        expect(visit.requests, hasLength(1), reason: failures.toString());
+        final messages = visit.requests.single['messages'] as List;
+        final input = jsonDecode((messages.single as Map)['content'] as String) as Map;
+        final recent = (input['your_recent_screen_lines'] as List).cast<Map>();
+        expect(recent.map((row) => row['text']), spoken.skip(1));
+      } else {
+        await visit.agent.observeScreen(context: context, isCurrentObservation: () async => true, onFailure: failures.add);
+        expect(visit.requests, hasLength(1), reason: failures.toString());
+        final system = visit.requests.single['system'] as String;
+        expect(system, isNot(contains(spoken.first)));
+        for (final words in spoken.skip(1)) {
+          expect(system, contains(words));
+        }
+        expect(system, isNot(contains('「」（')));
+      }
+    });
+  }
+
   for (final control in ['keep', 'edit', 'delete']) {
     test('a fresh owner recovers only acknowledged screen originals after a locked display ($control)', () async {
       final directory = Directory.systemTemp.createTempSync('shown-original-');

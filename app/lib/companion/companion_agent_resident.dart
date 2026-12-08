@@ -64,7 +64,9 @@ List<MemoryRow> _recentScreenRows(
   for (final row in candidates) {
     if (row['role'] != 'assistant') continue;
     final at = bounds[row['id']] ?? row['said_at_utc']! as int;
-    if (at >= since) lines.add({...row, 'screen_history_at': at});
+    if (at < since) continue;
+    final words = companionScreenLineWords(row['text']! as String);
+    if (words.isNotEmpty) lines.add({...row, 'text': words, 'screen_history_at': at});
   }
   return limit != null && lines.length > limit ? lines.sublist(lines.length - limit) : lines;
 }
@@ -73,13 +75,13 @@ List<CompanionScreenLine> companionScreenLinesLately(
   CompanionMemoryOwner owner, String? role, {required int now, int? limit = 8}
 ) => [
   for (final row in _recentScreenRows(owner, role, now: now, limit: limit))
-    (text: companionScreenLineWords(row['text']! as String), at: row['screen_history_at']! as int),
+    (text: row['text']! as String, at: row['screen_history_at']! as int),
 ];
 
 List<Map<String, Object?>> _recentScreenInput(CompanionMemoryOwner owner, String? role, {required int now}) => [
   for (final row in _recentScreenRows(owner, role, now: now))
     {
-      'text': companionScreenLineWords(row['text']! as String),
+      'text': row['text']! as String,
       'minutes_ago': now > (row['screen_history_at']! as int) ? (now - (row['screen_history_at']! as int)) ~/ 60000 : 0,
       'answered': owner.store.screenMessageAnswered(row['id']! as String),
       if (row['screen_saw'] case final String saw when saw.isNotEmpty) 'saw': saw,
