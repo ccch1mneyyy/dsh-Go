@@ -2526,6 +2526,40 @@ void main() {
     });
   }
 
+  for (final kind in ['extract', 'organize']) {
+    for (final mixed in [false, true]) {
+      test('old silent screen originals do not buy a maintenance turn: $kind mixed=$mixed', () {
+        const hidden = 'screen::old-blank', user = 'user::reply';
+        say(hidden, '\u200b\u2060', offset: 0);
+        if (mixed) say(user, '我看到了。', role: 'user', offset: 0);
+        store.close();
+        open();
+        now += kind == 'organize' ? Duration.millisecondsPerDay : 130000;
+        MemoryRow? poll() => store.nextAgentMaintenance(kind: kind, offsetMinutes: 0, estimateTokens: (s) => s.length);
+        final parent = poll();
+        if (mixed) {
+          expect(parent, isNotNull);
+          for (final role in (parent!['scope_characters']! as List).cast<String?>()) {
+            final turn = begin(parent, role: role);
+            expect((turn['sources']! as List).cast<MemoryRow>().map((r) => r['id']), [user]);
+            expect(store.finishAgentMaintenance(turnId: turn['id']! as String, complete: true), isTrue);
+          }
+        } else {
+          expect(parent, isNull);
+          expect(poll(), isNull);
+        }
+        expect(store.messages().map((r) => r['id']), [hidden, if (mixed) user]);
+        if (kind == 'extract') {
+          expect(store.archive['cursor_seq'], store.messages().last['event_seq']);
+          store.editMessage(id: hidden, expectedSourceRev: 1, text: '灯亮了❤️。');
+          now += 130000;
+          final corrected = begin(poll()!, role: character);
+          expect((corrected['sources']! as List).cast<MemoryRow>().map((r) => r['id']), [hidden]);
+        }
+      });
+    }
+  }
+
   for (final (label, intervening, expected) in [
     ('old invisible screen', 'screen:room:hidden', true),
     ('ordinary assistant', 'assistant:room:aside', false),

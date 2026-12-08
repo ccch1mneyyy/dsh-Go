@@ -2972,6 +2972,15 @@ class CompanionMemoryStore {
     int Function(List<MemoryRow> sources, List<MemoryRow> cards)? estimateInputTokens,
   }) => _transaction(() {
     final at = _checkedNow();
+    // A previous version could archive and queue speech made only of format
+    // controls. Keep the original editable, but never spend a model turn on it.
+    _db.execute('''
+      UPDATE memory_events SET state='skipped',reason='empty_screen_line',batch_id=NULL WHERE seq IN (
+        SELECT e.seq FROM memory_events e JOIN memory_messages m ON m.id=e.message_id AND m.event_seq=e.seq
+        WHERE e.state='pending' AND $_screenMessage AND NOT companion_screen_has_text(m.text)
+      )
+    ''');
+    _advanceCursor();
     for (final claim in _db.select('SELECT * FROM memory_batches')) {
       final restored = _restoreBatch(claim, at);
       if (restored != null &&
@@ -2982,7 +2991,6 @@ class CompanionMemoryStore {
       }
       _dropBatch(claim['id'] as String);
     }
-    _advanceCursor();
     final pending = _db.select('''
       SELECT m.*,e.queued_at_ms,e.format_failures FROM memory_events e JOIN memory_messages m
         ON m.id=e.message_id AND m.source_rev=e.source_rev AND m.event_seq=e.seq

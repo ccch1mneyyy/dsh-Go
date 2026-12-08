@@ -302,7 +302,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
         for (final row in _db.select(
           '''
           SELECT m.*,e.reason AS extraction_reason FROM memory_messages m
-          JOIN memory_events e ON e.seq=m.event_seq WHERE m.scope='real' AND m.first_seq>?
+          JOIN memory_events e ON e.seq=m.event_seq WHERE m.scope='real' AND m.first_seq>? AND $_conversationText
             AND m.said_at_utc+m.offset_minutes*60000>=?
             AND m.said_at_utc+m.offset_minutes*60000<? ORDER BY m.first_seq DESC
         ''',
@@ -1681,7 +1681,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     for (final entry in captured.entries) {
       final rows = _db.select('SELECT m.*,e.reason AS extraction_reason FROM memory_messages m '
           'JOIN memory_events e ON e.seq=m.event_seq '
-          'WHERE m.id=? AND m.source_rev=? AND m.scope=? '
+          'WHERE m.id=? AND m.source_rev=? AND m.scope=? AND $_conversationText '
           'AND (m.first_seq>? OR (?=1 AND e.state=\'pending\'))', [
         entry.key,
         entry.value,
