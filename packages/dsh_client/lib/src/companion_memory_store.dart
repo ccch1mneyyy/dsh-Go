@@ -1535,14 +1535,21 @@ class CompanionMemoryStore {
   List<MemoryRow> messages({String? sessionId, bool forModel = false, int? limit}) =>
       _readMemoryMessages(sessionId: sessionId, forModel: forModel, limit: limit);
 
+  MemoryRow _modelMessage(Row row) => {
+    ...row,
+    if (isCompanionScreenMemorySource(row)) 'text': companionScreenLineWords(row['text']! as String),
+  };
+
   /// The current words for an already selected screen original still in this archive's history.
   String? screenLineTextForDelivery(String id, {required String archiveId}) {
     final rows = _db.select('''
       SELECT m.text FROM memory_messages m JOIN memory_archive a ON a.id=?
       WHERE m.id=? AND m.role='assistant' AND m.scope='real' AND m.first_seq>a.history_after_seq
-        AND companion_screen_has_text(m.text)
     ''', [archiveId, id]);
-    return rows.isEmpty ? null : rows.single['text'] as String;
+    final text = rows.firstOrNull?['text'];
+    if (text is! String) return null;
+    final words = companionScreenLineWords(text);
+    return words.isEmpty ? null : words;
   }
 
   /// The latest eight unbound screen lines before this first Host input, in
@@ -1580,7 +1587,7 @@ class CompanionMemoryStore {
     ''',
       [sessionId, characterId, after, beforeSeq],
     );
-    return [for (final row in rows.reversed) Map<String, Object?>.from(row)];
+    return [for (final row in rows.reversed) _modelMessage(row)];
   }
 
   /// A later user submission in the same recorded conversation bounds the
@@ -1789,7 +1796,10 @@ class CompanionMemoryStore {
     ''',
         [...values, ?count],
       );
-      return [for (final row in count == null ? rows : rows.reversed) Map<String, Object?>.from(row)];
+      return [
+        for (final row in count == null ? rows : rows.reversed)
+          forModel ? _modelMessage(row) : Map<String, Object?>.from(row),
+      ];
     }
 
     if (screenLimit == null) return read(limit);

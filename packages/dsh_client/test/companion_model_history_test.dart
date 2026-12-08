@@ -101,6 +101,37 @@ void main() {
         [...spoken.skip(1), 'screen::lamp-15']);
   });
 
+  for (final reader in ['model history', 'first Host input', 'late delivery']) {
+    test('a mixed screen correction sends its displayed words through $reader', () {
+      const raw = '【动作：点头】栈桥[表情:开心]边的灯。', spoken = '栈桥边的灯。';
+      const id = 'screen::lantern', literal = '字面上写着[动作:旋转]。';
+      say('user::first', role: 'user');
+      store.editMessage(id: 'user::first', expectedSourceRev: 1, text: literal);
+      say('reply::first');
+      store.editMessage(id: 'reply::first', expectedSourceRev: 1, text: raw);
+      say(id);
+      store.editMessage(id: id, expectedSourceRev: 1, text: raw);
+      final after = say('user::after', role: 'user');
+
+      final words = switch (reader) {
+        'model history' => history().singleWhere((row) => row['id'] == id)['text'],
+        'first Host input' => store.unboundScreenMessagesBefore(
+          sessionId: session, characterId: character, beforeSeq: after['first_seq']! as int, saidAtUtc: 1796140800000,
+        ).single['text'],
+        _ => store.screenLineTextForDelivery(id, archiveId: store.archiveId),
+      };
+      expect(words, spoken);
+      final original = store.messages().singleWhere((row) => row['id'] == id);
+      expect([original['text'], original['source_rev']], [raw, 2]);
+      expect(history().singleWhere((row) => row['id'] == 'user::first')['text'], literal);
+      expect(history().singleWhere((row) => row['id'] == 'reply::first')['text'], raw);
+
+      store.editMessage(id: id, expectedSourceRev: 2, text: '【动作:点头】');
+      expect(store.screenLineTextForDelivery(id, archiveId: store.archiveId), isNull);
+      expect(ids(history()), isNot(contains(id)));
+    });
+  }
+
   test('model history keeps a real exchange after twenty-two screen lines', () {
     say('user-before', role: 'user');
     say('reply-before');
