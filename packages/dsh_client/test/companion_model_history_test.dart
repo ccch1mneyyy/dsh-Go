@@ -75,6 +75,32 @@ void main() {
     expect(ids(history(limit: 8, screenLimit: 8)), ['user-before', 'screen::visible']);
   });
 
+  test('direction-only edits leave room for earlier spoken screen history', () {
+    const marks = ['【AcTiOn：nod】', '[表情:开心]\u2060', '[动[emotion:calm]作:点头]'];
+    final user = say('user::before', role: 'user');
+    store.editMessage(id: user['id']! as String, expectedSourceRev: 1, text: marks.first);
+    for (var i = 0; i < 16; i++) {
+      final id = 'screen::lamp-$i';
+      say(id);
+      if (i >= 8) {
+        store.editMessage(id: id, expectedSourceRev: 1, text: marks[i % marks.length]);
+      }
+    }
+    final after = say('user::after', role: 'user');
+    final before = after['first_seq']! as int;
+    final spoken = [for (var i = 0; i < 8; i++) 'screen::lamp-$i'];
+    expect(ids(history(limit: 2)), ['user::before', ...spoken, 'user::after']);
+    expect(ids(store.unboundScreenMessagesBefore(
+      sessionId: session, characterId: character, beforeSeq: before, saidAtUtc: 1796140800000,
+    )), spoken);
+    expect(store.screenLineTextForDelivery('screen::lamp-15', archiveId: store.archiveId), isNull);
+    expect(store.messages().singleWhere((row) => row['id'] == 'screen::lamp-15')['text'], marks.first);
+    expect(history(limit: 2).first['text'], marks.first);
+    store.editMessage(id: 'screen::lamp-15', expectedSourceRev: 2, text: '【表情:开心】灯又亮了。');
+    expect(ids(history()).where((id) => spoken.contains(id) || id == 'screen::lamp-15'),
+        [...spoken.skip(1), 'screen::lamp-15']);
+  });
+
   test('model history keeps a real exchange after twenty-two screen lines', () {
     say('user-before', role: 'user');
     say('reply-before');

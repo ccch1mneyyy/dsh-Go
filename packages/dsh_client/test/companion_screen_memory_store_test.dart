@@ -2813,6 +2813,23 @@ void main() {
     });
   }
 
+  test('direction-only edits keep the answer with the last spoken screen line after restart', () {
+    const screen = 'screen:room:lamp', between = 'screen:room:door', user = 'user:room:answer';
+    say(screen, '门口亮起了蓝灯。', sourceHostKey: 'host:a');
+    say(between, '门打开了。', sourceHostKey: 'host:a');
+    final first = begin(claim(), role: character);
+    store.finishAgentMaintenance(turnId: first['id']! as String, complete: true);
+    store.editMessage(id: between, expectedSourceRev: 1, text: '[动作:点头]');
+    now += 3000;
+    say(user, '门口那盏蓝灯我也看到了。', role: 'user', sourceHostKey: 'host:a');
+    store.close();
+    open();
+    final turn = begin(claim(), role: character);
+    expect((turn['sources']! as List).cast<MemoryRow>().map((row) => row['id']), [screen, user]);
+    expect(store.screenMessageAnswered(screen), isTrue);
+    expect(store.screenMessageAnswered(between), isFalse);
+  });
+
   test('screen response keeps the visible presented line when later receipts carry no text', () {
     const screen = 'screen::lantern', hidden = 'screen::blank', user = 'user::answer';
     for (final (id, words) in [(screen, '桥头亮着红灯。'), (hidden, '\u200d\ufe0f')]) {

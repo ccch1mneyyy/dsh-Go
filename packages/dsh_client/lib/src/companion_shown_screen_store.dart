@@ -6,6 +6,29 @@ final _screenTextContent = RegExp(r'[^\s\p{Cc}\p{Default_Ignorable_Code_Point}]'
 /// line made only of spacing and invisible controls has no screen speech.
 bool companionScreenHasText(String text) => _screenTextContent.hasMatch(text);
 
+/// A complete action or expression in the stored or displayed reply.
+final companionReplyMark = RegExp(r'[\[【]\s*(表情|动作|emotion|action)\s*[:：]\s*([^\]】\n]{1,40}?)\s*[\]】]', caseSensitive: false);
+final _markAndSpace = RegExp('${companionReplyMark.pattern}[ \\t]*', caseSensitive: false);
+
+/// Removes complete marks and their following horizontal space. A streaming
+/// caller can still hold back the incomplete mark at the end.
+String companionStripReplyMarks(String text) => text.replaceAll(_markAndSpace, '');
+
+// Unicode mode matches an isolated UTF-16 surrogate and preserves a valid pair.
+final _unpairedSurrogate = RegExp(r'[\uD800-\uDFFF]', unicode: true);
+
+// Repeat checks, presentation, storage and her history use the same screen
+// line: marks and NUL go, again until nothing changes, so a mark that only
+// forms once an inner one is gone goes too, and a second pass changes nothing.
+String companionScreenLineWords(String text) {
+  var words = text.replaceAll(_unpairedSurrogate, '\uFFFD');
+  for (;;) {
+    final next = companionStripReplyMarks(words).trim().replaceAll('\u0000', '');
+    if (next == words) return companionScreenHasText(next) ? next : '';
+    words = next;
+  }
+}
+
 /// Everything captured by the phone when the display acknowledged this line.
 typedef CompanionShownScreenLine = ({
   ({String id, int cutoff}) history, String id, String sessionId, String? characterId, String? hostKey,

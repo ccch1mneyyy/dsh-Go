@@ -154,7 +154,7 @@ class CompanionMemoryStore {
       _db.createFunction(functionName: 'companion_screen_has_text', argumentCount: const AllowedArgumentCount(1),
           deterministic: true, function: (args) {
             final words = args.single;
-            return words is String && companionScreenHasText(words) ? 1 : 0;
+            return words is String && companionScreenLineWords(words).isNotEmpty ? 1 : 0;
           });
       _db.execute('PRAGMA foreign_keys = ON');
       _db.execute('PRAGMA busy_timeout = 1000');

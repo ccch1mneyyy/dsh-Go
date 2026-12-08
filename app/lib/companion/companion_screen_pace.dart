@@ -1,8 +1,10 @@
-import 'package:dsh_client/companion.dart' show companionGraphemePrefix, companionScalarText, companionScreenHasText;
+import 'package:dsh_client/companion.dart' show companionGraphemePrefix, companionScalarText, companionScreenLineWords;
 import 'package:flutter/widgets.dart' show StringCharacters;
 
 import '../pets/pet_name_alias.dart' show unicodeNfc;
 import 'companion_reply.dart' show companionEmotionName, companionWithoutMarks;
+
+export 'package:dsh_client/companion.dart' show companionScreenLineWords;
 
 /// What each frequency the person picks means, in one place. [glance]: how
 /// often she looks (ms); [aside]: how often she may speak up properly (ms);
@@ -300,21 +302,6 @@ class CompanionScreenPace {
       }
     }
     return null;
-  }
-}
-
-// Unicode mode matches an isolated UTF-16 surrogate and preserves a valid pair.
-final _unpairedSurrogate = RegExp(r'[\uD800-\uDFFF]', unicode: true);
-
-// Repeat checks, presentation, storage and her history use the same screen
-// line: marks and NUL go, again until nothing changes, so a mark that only
-// forms once an inner one is gone goes too, and a second pass changes nothing.
-String companionScreenLineWords(String text) {
-  var words = text.replaceAll(_unpairedSurrogate, '\uFFFD');
-  for (;;) {
-    final next = companionWithoutMarks(words).replaceAll('\u0000', '');
-    if (next == words) return companionScreenHasText(next) ? next : '';
-    words = next;
   }
 }
 
