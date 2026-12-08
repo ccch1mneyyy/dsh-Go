@@ -1761,7 +1761,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
                 ? (source['role'] == 'user' || isCompanionScreenMemorySource(source)) &&
                       (kind == 'organize' ? _agentSourceOnDay(source, localDay!) : source['character_id'] == null)
                 : source['character_id'] == characterId))
-          _memorySourceView(source),
+          if (_memorySourceView(source) case final view when !_hasEmptyExcludedQuotes(view)) view,
     ];
   }
 

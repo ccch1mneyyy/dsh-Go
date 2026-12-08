@@ -2858,6 +2858,62 @@ void main() {
     expect(sources.map((row) => row['id']), ['user:duplicate:latest']);
   });
 
+  for (final (label, rest, visible) in [
+    ('zero-width space', '\u200b', false),
+    ('word joiner', '\u2060', false),
+    ('joiner and selector', '\u200d\ufe0f', false),
+    ('directional isolates', '\u2066\u2069', false),
+    ('emoji', '🏳️‍🌈', true),
+    ('Persian word', 'می‌خواهم', true),
+    ('CJK variation', '葛\u{E0100}', true),
+  ]) {
+    test('only visible evidence survives forgetting screen words after reopen: $label', () {
+      const fact = '鲸鱼', screen = 'screen:host:remainder';
+      final first = say('user:host:seed', fact, role: 'user');
+      final turn = store.beginAgentTurn(
+        messageId: first['id']! as String, expectedSourceRev: 1, shownCardRevisions: const {},
+      );
+      final card = write(turn, 'save-whale', 'remember', {'collection': 'our_story', 'text': fact});
+      expect(card.applied, isTrue);
+      store.closeAgentTurn(turn['id']! as String);
+      say(screen, '鲸鱼，$rest');
+      store.deleteCard(id: card.targetId!, expectedRowRev: 1);
+      store.close();
+      open();
+      say('user:host:survives', '码头上还有一条船。', role: 'user');
+      final sources = (begin(claim(), role: character)['sources']! as List).cast<MemoryRow>();
+      expect(sources.map((row) => row['id']), [if (visible) screen, 'user:host:survives']);
+      if (visible) expect(sources.first['text'], '，$rest');
+      expect(store.messages().singleWhere((row) => row['id'] == screen)['text'], '鲸鱼，$rest');
+    });
+  }
+
+  for (final neighbor in [false, true]) {
+    test('a pending exclusion from an older writer leaves only live sources after reopen: $neighbor', () {
+      final seed = say('user:host:seed', '鲸鱼', role: 'user');
+      final turn = store.beginAgentTurn(
+        messageId: seed['id']! as String, expectedSourceRev: 1, shownCardRevisions: const {},
+      );
+      final card = write(turn, 'remember-whale', 'remember', {'collection': 'our_story', 'text': '鲸鱼'});
+      store.closeAgentTurn(turn['id']! as String);
+      final screen = say('screen:host:old', '鲸鱼，\u2060');
+      store.deleteCard(id: card.targetId!, expectedRowRev: 1);
+      // Earlier writers retained the exclusions but left this event pending.
+      database.execute("UPDATE memory_events SET state='pending', reason=NULL WHERE seq=?", [screen['event_seq']]);
+      store.close();
+      open();
+      if (neighbor) {
+        say('user:host:later', '潮水正在上涨。', role: 'user');
+        final next = begin(claim(), role: character);
+        expect((next['sources'] as List).cast<MemoryRow>().map((s) => s['id']), ['user:host:later']);
+      } else {
+        expect(store.nextBatch(forceTail: true, estimateTokens: (text) => text.length), isNull);
+      }
+      final saved = store.messages().singleWhere((s) => s['id'] == screen['id']);
+      expect([saved['text'], saved['source_rev'], saved['extraction_state']], [screen['text'], 1, 'skipped']);
+    });
+  }
+
   test('screen speech queues once by its existing ID; ordinary assistant speech stays out', () {
     const text = '这么晚还在改代码，我陪你再看一会。';
     say('screen:host:one', text);

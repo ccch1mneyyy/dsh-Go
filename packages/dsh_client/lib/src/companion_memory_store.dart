@@ -2753,7 +2753,7 @@ class CompanionMemoryStore {
     final quotes = <String>[];
     void keep(int start, int end) {
       final quote = text.substring(start, end).trim();
-      if (RegExp(r'[^\p{P}\s]', unicode: true).hasMatch(quote)) quotes.add(quote);
+      if (RegExp(r'[^\p{P}\s\p{Cc}\p{Default_Ignorable_Code_Point}]', unicode: true).hasMatch(quote)) quotes.add(quote);
     }
     var cursor = 0;
     for (final span in spans) {
@@ -2763,6 +2763,8 @@ class CompanionMemoryStore {
     keep(cursor, text.length);
     return quotes;
   }
+
+  bool _hasEmptyExcludedQuotes(MemoryRow source) => (source['quote_parts'] as List?)?.isEmpty == true;
 
   MemoryRow _memorySourceView(MemoryRow source) {
     final excluded = _sourceExcludedFacts(source);
@@ -3046,6 +3048,13 @@ class CompanionMemoryStore {
       final source = _memorySourceView(row)
         ..remove('queued_at_ms')
         ..remove('format_failures');
+      // An older writer may have queued a quotation that now has no evidence.
+      if (_hasEmptyExcludedQuotes(source)) {
+        _db.execute("UPDATE memory_events SET state='skipped',reason='history_cutoff',batch_id=NULL WHERE seq=?", [
+          source['event_seq'],
+        ]);
+        continue;
+      }
       if (size([source], const []) > memoryBatchInputTokens) {
         _db.execute("UPDATE memory_events SET state='skipped',reason='input_too_long' WHERE seq=?", [
           source['event_seq'],
@@ -3094,12 +3103,12 @@ class CompanionMemoryStore {
           row['scope'] != 'real') {
         return null;
       }
-      sources.add(
-        _memorySourceView(row)
-          ..remove('claim_state')
-          ..remove('claim_rev')
-          ..remove('claim_seq'),
-      );
+      final source = _memorySourceView(row)
+        ..remove('claim_state')
+        ..remove('claim_rev')
+        ..remove('claim_seq');
+      if (_hasEmptyExcludedQuotes(source)) return null;
+      sources.add(source);
     }
     return sources;
   }
