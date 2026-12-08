@@ -2606,6 +2606,96 @@ void main() {
       expect(store.requests().map((r) => r['receipt_id']), ['later']);
     });
 
+    test('partial table and key scans preserve sparse Host observations on separate leaves', () {
+      final first = delivery(), middle = delivery(request: 'rpc-middle'), last = delivery(request: 'rpc-last');
+      final path = '${store.databasePath}.host-usage.sqlite';
+      const table = 'observed_host_usage', key = 'sqlite_autoindex_observed_host_usage_1';
+      void observe(MemoryRow row, String id, String request) {
+        expect(store.deferHostChatUsage(archiveId: store.archiveId, deliveryId: row['id']! as String,
+          snapshot: hostSnapshot(row, [hostReceipt(id: id, requestIds: [request])]), delivery: row), isTrue);
+      }
+      void fill(int start, int end) {
+        final db = sqlite3.open(path);
+        try {
+          db.execute('BEGIN');
+          for (var i = start; i <= end; i++) {
+            db.execute('INSERT INTO $table(rowid,checksum,archive_id,delivery_id,snapshot,observed_at_ms) VALUES(?,?,?,?,?,?)',
+                [i * 1000000000000, 'z${'x' * 100}-$i', 'expired', 'old-$i', 'x' * 900, now]);
+          }
+          db.execute('COMMIT');
+        } finally {
+          db.close();
+        }
+      }
+
+      observe(first, 'first-sound', 'rpc-1');
+      fill(1, 60);
+      observe(middle, 'middle-sound', 'rpc-middle');
+      fill(61, 120);
+      observe(last, 'last-sound', 'rpc-last');
+
+      final db = sqlite3.open(path);
+      late int size;
+      late List<int> brokenPages, validSlots;
+      try {
+        size = db.select('PRAGMA page_size').single.values.single as int;
+        List<int> leaves(String name) => db.select(
+          "SELECT pageno FROM dbstat WHERE name=? AND pagetype='leaf' ORDER BY path", [name],
+        ).map((r) => r['pageno'] as int).toList();
+        final data = leaves(table), keys = leaves(key);
+        expect(data.length, greaterThan(8));
+        expect(keys.length, greaterThan(2));
+        brokenPages = [data[data.length ~/ 4], data[3 * data.length ~/ 4], keys[keys.length ~/ 2]];
+        validSlots = db.select('SELECT rowid FROM $table WHERE archive_id=? ORDER BY rowid', [store.archiveId])
+            .map((row) => row['rowid'] as int).toList();
+        expect(validSlots, hasLength(3));
+      } finally {
+        db.close();
+      }
+      final file = File(path).openSync(mode: FileMode.writeOnlyAppend);
+      try {
+        for (final page in brokenPages) {
+          file.setPositionSync((page - 1) * size);
+          file.writeByteSync(0xa5);
+        }
+      } finally {
+        file.closeSync();
+      }
+      final probe = sqlite3.open(path, mode: OpenMode.readOnly);
+      try {
+        // The two physical orders expose different surviving fragments.
+        List<int> partial(String sql) {
+          final statement = probe.prepare(sql);
+          final slots = <int>[];
+          try {
+            final cursor = statement.selectCursor();
+            expect(() {
+              while (cursor.moveNext()) {
+                slots.add(cursor.current['rowid'] as int);
+              }
+            }, throwsA(isA<SqliteException>().having((e) => e.resultCode, 'damaged page', SqlError.SQLITE_CORRUPT)));
+          } finally {
+            statement.close();
+          }
+          return slots;
+        }
+        final forward = partial('SELECT rowid FROM $table NOT INDEXED ORDER BY rowid');
+        final backward = partial('SELECT rowid FROM $table NOT INDEXED ORDER BY rowid DESC');
+        expect(forward.where(validSlots.contains), [validSlots.first]);
+        expect(backward.where(validSlots.contains), [validSlots.last]);
+        expect(partial('SELECT rowid FROM $table INDEXED BY "$key" ORDER BY checksum'), contains(validSlots[1]));
+        for (final slot in validSlots) {
+          expect(probe.select('SELECT snapshot FROM $table WHERE rowid=?', [slot]), hasLength(1));
+        }
+      } finally {
+        probe.close();
+      }
+      for (var retry = 0; retry < 2; retry++) {
+        store.retryDeferredHostChatUsage();
+        expect(store.requests().map((row) => row['receipt_id']), unorderedEquals(['first-sound', 'middle-sound', 'last-sound']));
+      }
+    });
+
     test('a readable Host observation survives a broken overflow page in another observation', () {
       final broken = delivery(), healthy = delivery(request: 'rpc-2');
       final large = hostSnapshot(broken, [

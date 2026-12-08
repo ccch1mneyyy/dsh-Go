@@ -124,28 +124,57 @@ _JournalUsage? _journalUsage(String table, Row row) {
 /// a sibling row whose complete receipt is still retrievable.
 Iterable<Row> _readableUsageRows(Database journal, String table, {bool includeSlot = false}) sync* {
   final columns = includeSlot ? 'rowid AS receipt_slot,*' : '*';
-  try {
-    ResultSet slots;
+  final slots = <int>{};
+  bool scan(String sql) {
+    PreparedStatement? statement;
     try {
-      slots = journal.select('SELECT rowid FROM $table NOT INDEXED ORDER BY rowid');
+      statement = journal.prepare(sql);
+      final cursor = statement.selectCursor();
+      while (cursor.moveNext()) {
+        slots.add(cursor.current.values.single as int);
+      }
+      return true;
     } on SqliteException catch (error) {
       if (!_damagedUsagePage(error)) rethrow;
-      // The primary-key index carries the same rowids in an independent tree.
-      final key = journal.select("SELECT name FROM pragma_index_list(?) WHERE origin='pk'", [table]).firstOrNull;
-      if (key == null) return;
-      final name = (key['name'] as String).replaceAll('"', '""');
-      slots = journal.select('SELECT rowid FROM $table INDEXED BY "$name" ORDER BY rowid');
+      return false;
+    } finally {
+      statement?.close();
     }
-    for (final slot in slots) {
-      try {
-        final rows = journal.select('SELECT $columns FROM $table NOT INDEXED WHERE rowid=?', [slot.values.single]);
-        if (rows.isNotEmpty) yield rows.single;
-      } on SqliteException catch (error) {
-        if (!_damagedUsagePage(error)) rethrow;
+  }
+
+  final tableSlots = 'SELECT rowid FROM $table NOT INDEXED ORDER BY rowid';
+  if (!scan(tableSlots)) {
+    // A leaf can stop a walk before its readable suffix. The key index has
+    // a different physical order; sorting it by rowid in SQL would buffer
+    // all keys and lose even its readable prefix on a later error.
+    scan('$tableSlots DESC');
+    try {
+      final keys = journal.select("SELECT name FROM pragma_index_list(?) WHERE origin IN ('pk','u')", [table]);
+      String quote(String name) => '"${name.replaceAll('"', '""')}"';
+      for (final key in keys) {
+        final name = key['name'] as String;
+        final indexed = 'SELECT rowid FROM $table INDEXED BY ${quote(name)}';
+        if (scan(indexed)) break;
+        final columns = journal.select('SELECT name FROM pragma_index_info(?) ORDER BY seqno', [name]);
+        if (columns.isNotEmpty && columns.every((row) => row['name'] is String)) {
+          final reversed = columns.map((row) => '${quote(row['name'] as String)} DESC').join(',');
+          scan('$indexed ORDER BY $reversed');
+        }
       }
+    } on SqliteException catch (error) {
+      if (!_damagedUsagePage(error)) rethrow;
     }
-  } on SqliteException catch (error) {
-    if (!_damagedUsagePage(error)) rethrow;
+  }
+
+  // Replay proven slots in journal order, regardless of which walk found them.
+  // Never probe the integer distances between unrelated rowids.
+  for (final slot in slots.toList()..sort()) {
+    try {
+      final rows = journal.select('SELECT $columns FROM $table NOT INDEXED WHERE rowid=?', [slot]);
+      if (rows.isNotEmpty) yield rows.single;
+    } on SqliteException catch (error) {
+      if (!_damagedUsagePage(error)) rethrow;
+    }
   }
 }
 
