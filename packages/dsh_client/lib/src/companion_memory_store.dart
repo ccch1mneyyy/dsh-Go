@@ -35,6 +35,9 @@ part 'companion_host_reply_store.dart';
 part 'companion_host_usage_journal.dart';
 part 'companion_usage_journal_recovery.dart';
 
+const _screenMessage = "m.role='assistant' AND substr(m.id,1,7)='screen:'";
+const _conversationText = '(NOT ($_screenMessage) OR companion_screen_has_text(m.text))';
+
 const _memoryEvidenceSelect = '''
   SELECT s.*, m.role, m.scope, m.first_seq, m.said_at_utc, m.offset_minutes, m.edited_at_utc
   FROM memory_card_sources s
@@ -1741,9 +1744,8 @@ class CompanionMemoryStore {
         values.add(characterId);
       }
     }
-    const screen = "m.role='assistant' AND substr(m.id,1,7)='screen:'";
     if (forModel) {
-      where.add("m.scope='real' AND m.first_seq>? AND (NOT ($screen) OR companion_screen_has_text(m.text))");
+      where.add("m.scope='real' AND m.first_seq>? AND $_conversationText");
       values.add(archive['history_after_seq']);
     }
     // The chronological index would scan old chat just to avoid sorting this short time window.
@@ -1763,7 +1765,7 @@ class CompanionMemoryStore {
     }
 
     if (screenLimit == null) return read(limit);
-    return [...read(limit, kind: 'NOT ($screen)'), ...read(screenLimit, kind: screen)]
+    return [...read(limit, kind: 'NOT ($_screenMessage)'), ...read(screenLimit, kind: _screenMessage)]
       ..sort((a, b) => (a['first_seq']! as int).compareTo(b['first_seq']! as int));
   }
 

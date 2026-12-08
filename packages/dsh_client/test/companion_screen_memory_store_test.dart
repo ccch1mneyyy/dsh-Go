@@ -2526,6 +2526,50 @@ void main() {
     });
   }
 
+  for (final (label, intervening, expected) in [
+    ('old invisible screen', 'screen:room:hidden', true),
+    ('ordinary assistant', 'assistant:room:aside', false),
+    ('other visible screen', 'screen:room:other', false),
+  ]) {
+    test('screen response after restart crosses only an old invisible screen: $label', () {
+      const visible = 'screen:room:lamp', user = 'user:room:answer';
+      say(visible, '门口亮起了蓝灯。', sourceHostKey: 'host:a');
+      say(intervening, label == 'other visible screen' ? '另一盏灯。' : '\u2060\u200b', sourceHostKey: 'host:a');
+      final first = begin(claim(), role: character);
+      store.finishAgentMaintenance(turnId: first['id']! as String, complete: true);
+      now += 3000;
+      say(user, '那盏蓝灯我也看到了。', role: 'user', sourceHostKey: 'host:a');
+      store.close();
+      open();
+
+      final turn = begin(claim(), role: character);
+      final ids = (turn['sources']! as List).cast<MemoryRow>().map((r) => r['id']).toList();
+      expect([store.screenMessageAnswered(visible), store.screenMessageAnswered(intervening), ids], [
+        expected, label == 'other visible screen', [if (expected) visible, if (label == 'other visible screen') intervening, user],
+      ]);
+      expect(store.messages().map((r) => r['id']), [visible, intervening, user]);
+    });
+  }
+
+  test('screen response keeps the visible presented line when later receipts carry no text', () {
+    const screen = 'screen::lantern', hidden = 'screen::blank', user = 'user::answer';
+    for (final (id, words) in [(screen, '桥头亮着红灯。'), (hidden, '\u200d\ufe0f')]) {
+      say(id, words);
+      store.recordCompanionPresentation(characterId: character, presentationId: 'ticket-$id',
+          kind: 'assistant', presentedAtMs: now, assistantSourceId: id);
+    }
+    final first = begin(claim(), role: character);
+    store.finishAgentMaintenance(turnId: first['id']! as String, complete: true);
+    now += 3000;
+    say(user, '我也看到了。', role: 'user');
+    store.close();
+    open();
+
+    final turn = begin(claim(), role: character);
+    expect((turn['sources']! as List).cast<MemoryRow>().map((r) => r['id']), [screen, user]);
+    expect((turn['presentations']! as List).cast<MemoryRow>().map((r) => r['id']), ['ticket-$screen']);
+  });
+
   for (final (label, first, second, pairs) in [
     ('same saved host', 'local:one', 'local:one', true),
     ('different saved hosts', 'local:one', 'ssh:two', false),
