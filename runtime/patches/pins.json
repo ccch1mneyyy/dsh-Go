@@ -1108,6 +1108,14 @@
         }
       }
     },
+    "piai-gemini-completed-disconnect.diff": {
+      "0.2.2-rc.1": {
+        "node_modules/@google/genai/dist/node/index.mjs": {
+          "after": "247d405c23c0e2bf85df626048623053e0d2337ce2eb2f64b5a0205aeac798ab",
+          "before": "a5775355f9271057cd1e089dd2bce71c5996a88d49da9cd0ed6f183e5905cdb8"
+        }
+      }
+    },
     "piai-gemini-usage-snapshots.diff": {
       "0.2.2-rc.1": {
         "node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js": {
@@ -3481,6 +3489,7 @@
       "empty-tool-name-replay.diff",
       "piai-dashscope-system-role.diff",
       "piai-google-tool-signature.diff",
+      "piai-gemini-completed-disconnect.diff",
       "companion-phone-memory-request.diff",
       "companion-auxiliary-single-request.diff",
       "companion-chat-usage-receipts.diff",
@@ -3735,6 +3744,7 @@
       "empty-tool-name-replay.diff",
       "piai-dashscope-system-role.diff",
       "piai-google-tool-signature.diff",
+      "piai-gemini-completed-disconnect.diff",
       "companion-phone-memory-request.diff",
       "companion-auxiliary-single-request.diff",
       "companion-chat-usage-receipts.diff",

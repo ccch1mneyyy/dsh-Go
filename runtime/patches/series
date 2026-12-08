@@ -202,6 +202,7 @@ piai-bedrock-usage-evidence.diff
 empty-tool-name-replay.diff
 piai-dashscope-system-role.diff
 piai-google-tool-signature.diff
+piai-gemini-completed-disconnect.diff
 companion-phone-memory-request.diff
 companion-auxiliary-single-request.diff
 companion-chat-usage-receipts.diff
