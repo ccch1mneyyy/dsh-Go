@@ -329,6 +329,7 @@ class CompanionAgentMessage {
 /// after, partial unless message_stop arrived.
 Stream<String> streamCompanionReply({
   required http.Client client,
+  String? model,
   required String apiKey,
   required String system,
   required List<CompanionLine> lines,
@@ -345,6 +346,7 @@ Stream<String> streamCompanionReply({
     client: client,
     apiKey: apiKey,
     system: system,
+    selectedModel: model,
     messages: () => companionRequestMessages(
       [for (final line in lines) (role: line.role, text: line.text)],
       context: context,
