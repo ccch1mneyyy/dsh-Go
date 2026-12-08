@@ -244,7 +244,7 @@ class CompanionMemoryEmbeddings extends ChangeNotifier {
               vector: vectors[i],
             );
           } on SqliteException catch (error) {
-            if (error.resultCode != SqlError.SQLITE_FULL && error.resultCode != SqlError.SQLITE_READONLY) {
+            if (!const [SqlError.SQLITE_BUSY, SqlError.SQLITE_FULL, SqlError.SQLITE_READONLY].contains(error.resultCode)) {
               rethrow;
             }
             // The vectors are optional. The caller can still select from the current character's cards.

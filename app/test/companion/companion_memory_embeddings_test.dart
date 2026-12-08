@@ -287,6 +287,40 @@ void main() {
     store.closeAgentTurn(recallTurn);
   });
 
+  test('recall stays available while another connection holds the archive write lock', () async {
+    const query = 'bookshop';
+    final role = store.ensureCompanionCharacter(sourceKey: 'test:reader')['id']! as String;
+    final other = store.ensureCompanionCharacter(sourceKey: 'test:other')['id']! as String;
+    final match = shared(query);
+    final hidden = story(other, query);
+    final memory = CompanionMemoryOwner(
+      store, CompanionLocal.at(directory, nowMilliseconds: () => now),
+      nowMilliseconds: () => now, embeddings: embeddings,
+    );
+    owner = memory;
+    native = (call) async {
+      if (call.method == 'load') return {'modelKey': 'local-test-model', 'dimensions': 512};
+      final args = call.arguments as Map;
+      return [for (final _ in args['texts'] as List) unit(0)];
+    };
+    Future<MemorySelection> recall() => memory.selectForAgent(
+      query, explicitUserInput: query, characterId: role, offsetMinutes: 0, isCurrent: () => true,
+    );
+    final writer = sqlite3.open(store.databasePath);
+    try {
+      writer.execute('BEGIN IMMEDIATE');
+      expect(store.memoryRetrievalCandidates(characterId: role).map((row) => row['id']), [match['id']]);
+      final result = await recall();
+      expect(result.ids, [match['id']]);
+      expect(result.ids, isNot(contains(hidden['id'])));
+      expect(database.select('SELECT card_id FROM memory_embeddings'), isEmpty);
+    } finally {
+      writer.close();
+    }
+    expect((await recall()).ids, [match['id']]);
+    expect(database.select('SELECT card_id FROM memory_embeddings').single['card_id'], match['id']);
+  });
+
   test('control change during query inference retires the result and stale cache writes lose CAS', () async {
     final card = shared('修改前的事实');
     final control = store.archive['control_revision'];
