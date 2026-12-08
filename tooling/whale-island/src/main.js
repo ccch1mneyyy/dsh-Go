@@ -1161,6 +1161,7 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
         pos: camera.position.clone(),
         target: controls.target.clone(),
         fov: camera.fov,
+        maxDistance: controls.maxDistance,
         tween: camTween,
       }
       : null;
@@ -1196,6 +1197,9 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
       camera.position.copy(restore.pos);
       controls.target.copy(restore.target);
       camera.fov = restore.fov;
+      // applyCamera() sets the zoom-out limit per preset; without this the room
+      // keeps the overview's wider limit after a poster is taken from a close-up.
+      controls.maxDistance = restore.maxDistance;
       camera.updateProjectionMatrix();
       controls.update();
       camTween = restore.tween;
