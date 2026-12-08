@@ -481,6 +481,11 @@ async function run() {
       api.renderAt(4.2, 0.05);
       const syncedState = api.getState();
       const webp = api.captureWebP(640, 460);
+      // A poster taken from the overview must leave the live camera where it was.
+      api.setCamera('plaque', false);
+      api.renderAt(4.4, 0.05);
+      const posterShot = api.captureWebP(640, 460, 'overview');
+      const camAfterCapture = api.getState().camera;
       const rand = await api.randomizePreview();
       api.dispose();
       return {
@@ -489,6 +494,8 @@ async function run() {
         webpHead: webp ? webp.slice(0, 24) : '',
         syncedLit: syncedState.starLit,
         syncedSerial: syncedState.serialNo,
+        posterShotOk: typeof posterShot === 'string' && posterShot.startsWith('data:image/') && posterShot.length > 4000,
+        camAfterCapture,
         randHash: rand?.dnaHash || '',
         disposedReady: api.ready,
       };
@@ -500,6 +507,10 @@ async function run() {
     console.log('[verify] Console errors:', consoleErrors.length);
 
     if (!apiChecks.webpOk) throw new Error(`captureWebP failed: ${JSON.stringify(apiChecks)}`);
+    if (!apiChecks.posterShotOk) throw new Error(`captureWebP(cam) failed: ${JSON.stringify(apiChecks)}`);
+    if (apiChecks.camAfterCapture !== 'plaque') {
+      throw new Error(`captureWebP(cam) left the camera on ${apiChecks.camAfterCapture}, expected plaque`);
+    }
     if (apiChecks.disposedReady !== false) throw new Error('dispose() did not clear api.ready');
     if (externalRequests.length > 0) throw new Error(`Unexpected external requests: ${externalRequests.join(', ')}`);
     if (consoleErrors.length > 0) throw new Error(`Console errors detected: ${consoleErrors.join(' | ')}`);
