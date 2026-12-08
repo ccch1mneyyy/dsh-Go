@@ -479,6 +479,46 @@ void main() {
     });
   }
 
+  for (final sameArchive in [true, false]) {
+    test('a room hears a late Host GET committed after the requesting owner leaves (same archive: $sameArchive)', () async {
+      final dir = Directory.systemTemp.createTempSync('late-host-room-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = '${dir.path}/memory.sqlite';
+      final first = _Fixture(path: path);
+      final delivery = first.delivery();
+      final release = Completer<void>();
+      first.answer = (_) async {
+        await release.future;
+        return _snapshot(delivery);
+      };
+      await first.open();
+      final pulling = first.pull();
+      await first.started.future;
+      first.disposeOwner();
+      expect(first.store.closed.isCompleted, isFalse);
+      final next = _Fixture(path: sameArchive ? path : '${dir.path}/other.sqlite');
+      final seen = <List<Object?>>[];
+      next.owner.addListener(() {
+        seen.add(next.store.requests().map((row) => row['receipt_id']).toList());
+      });
+      try {
+        release.complete();
+        await pulling;
+        await first.store.closed.future;
+        await pumpEventQueue();
+        final saved = next.store.requests();
+        expect(saved, hasLength(sameArchive ? 1 : 0));
+        if (sameArchive) expect(saved.single['delivery_ids'], [delivery['id']]);
+        expect(seen, sameArchive ? [[saved.single['receipt_id']]] : isEmpty);
+        expect(first.methods, ['GET']);
+        expect(next.queries, isEmpty);
+      } finally {
+        next.disposeOwner();
+        await next.store.closed.future;
+      }
+    });
+  }
+
   test('an already open room hears the only Host receipt after its previous owner closes', () async {
     final dir = Directory.systemTemp.createTempSync('host-parked-room-');
     addTearDown(() => dir.deleteSync(recursive: true));
