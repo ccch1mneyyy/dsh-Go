@@ -137,8 +137,8 @@ class CompanionScreenPace {
     unicode: true,
   );
 
-  // 二十分 can be twenty points or two followed by the word 十分. Only
-  // split the score when the other clause identifies the same predicate.
+  // 二十分 can be twenty points or two followed by the word 十分. Retain
+  // the shorter boundary until a tally or the predicate resolves the reading.
   static const _beforeAdverb = r'(?=十分(?!钟|制|之|出(?:胜负|高下|输赢))\p{Script=Han})';
   static final _scoreBoundary = RegExp('$_scoreStart([0-9]+|$_hanSide$_beforeAdverb|$_hanSide)|[0-9]+:[0-9]+', unicode: true);
   static final _followingDegree = RegExp(
@@ -148,32 +148,163 @@ class CompanionScreenPace {
 
   static final _clauseBreak = RegExp(r'[，。！？；!?;\n]|[.,](?![0-9])');
 
-  static ({String text, bool sameWording}) _separateScoreWords(String text, String other) {
-    if (!text.contains('十分')) return (text: text, sameWording: true);
+  static const _tallyVerb = '(?:打进|攻入|进|得到|拿到)了?|得了';
+  static final _tally = RegExp('($_tallyVerb)((?!$_beforeAdverb)$_hanSide|[0-9]+)(球|分(?!钟|之))', unicode: true);
+  static final _tenPoints = RegExp('($_tallyVerb)十分');
+  static final _explicitTenPoints = RegExp('($_tallyVerb)${_scoreSpace}10$_scoreSpace分', unicode: true);
+  static final _team = RegExp('主队|客队');
+  static const _matchPeriod = '(?:全场|整场|全程|本场|这场)(?:比赛)?';
+  static final _wholeMatch = RegExp(_matchPeriod);
+  static const _periodWords = '(?:$_matchPeriod|(?:[上下前后本这首末]|第[一二三四五六七八九十0-9]+)(?:半场|轮|场|节|局|盘))';
+  static final _period = RegExp(_periodWords);
+  static final _scoringTeam = RegExp('($_periodWords)?(主队|客队)($_periodWords)?(?:(?:最终|最后)?以|比分[为是])\$');
+  // Infer a tally from an asserted team clause. Other introductions can be
+  // reports or conditions, so let the two score spellings resolve the reading.
+  static final _teamIntro = RegExp(
+    '^(?:(?:但(?:是)?|却|实际(?:上)?|后来|随后))*'
+    '(?:$_periodWords)?(?:(?:暂时|目前|一度)?(?:落后|领先|受伤)的)?(?:最终|最后)?\$',
+  );
+  static final _finalTotal = RegExp('^(?:$_matchPeriod|最终|最后|一共|总共|合计|总计|共)');
+  static final _sentenceEnd = RegExp(r'[。！？；!?;\n]|[.](?![0-9])');
+  static final _actual = RegExp('^(?:(?:射门[$_scoreNumerals]+次)?(?:但(?:是)?|却|实际(?:上)?|后来|随后))+');
+  static final _totalWords = RegExp(r'^(?:最终|最后|已(?:经)?|一共|总共|共|只|仅|才|合计|总计)*$');
+  static final _missed = RegExp(r'^(?:并|还)?(?:没(?:有)?|未(?:能)?|差(?:一)?点|险些)$');
+
+  // Only an opponent's stated tally for this period can decide between the
+  // two readings. A shot, an unmade goal or another period is not that tally.
+  static bool? _tallyUsesDegree(String text, Match score) {
+    final before = text.substring(0, score.start);
+    final clause = before.split(_clauseBreak).last;
+    final scoring = _scoringTeam.firstMatch(clause);
+    if (scoring == null || !_teamIntro.hasMatch(clause.substring(0, scoring.start).trim())) return null;
+    final scoringTeam = scoring[2];
+    String? period(String? name) => name != null && _wholeMatch.hasMatch(name) ? null : name;
+    final scoringPeriod = period(scoring[3] ?? scoring[1]);
+    final sentence = before.split(_sentenceEnd).last + text.substring(score.start).split(_sentenceEnd).first;
+    final shorter = _scoreValue(score[2]!);
+    final longer = _scoreValue(_number.matchAsPrefix(text, score.start)![2]!);
+    final possible = {shorter, longer};
+    final totals = <String>{};
+    var hasMatchTotal = false;
+    var reported = false;
+    String? side, tallyPeriod, finalTally;
+    for (final clause in sentence.split(_clauseBreak)) {
+      final words = clause.trim();
+      final teams = _team.allMatches(words).toList();
+      final team = teams.singleOrNull;
+      final explicitPeriod = _period.allMatches(words).lastOrNull;
+      final continuedTotal = _finalTotal.hasMatch(words);
+      // An unassigned tally may update the previous team. Retain its subject
+      // long enough to check whether the new clause actually asserts a total.
+      if (teams.isNotEmpty || (!_actual.hasMatch(words) && !continuedTotal && !_tally.hasMatch(words))) {
+        // A reported or hypothetical team total cannot settle the score.
+        side = team?[0];
+        reported = team != null && !_teamIntro.hasMatch(words.substring(0, team.start).trim());
+        tallyPeriod = explicitPeriod?[0];
+      } else if (explicitPeriod != null) {
+        tallyPeriod = explicitPeriod[0];
+      }
+      // 上半场落后的客队 describes the opponent. Its goals have their
+      // own period only when the clause actually assigns one to the tally.
+      if (team != null && explicitPeriod != null && explicitPeriod.end < team.start &&
+          words.substring(explicitPeriod.end, team.start).trimRight().endsWith('的')) {
+        tallyPeriod = null;
+        continue;
+      }
+      if (side == null || side == scoringTeam) continue;
+      final start = team?.end ?? 0;
+      for (final found in _tally.allMatches(words, start)) {
+        // A count followed by a condition or reported speech is not a stated total.
+        final tail = words.substring(found.end).trim();
+        if (tail.isNotEmpty && tail != '了') continue;
+        final intro = words.substring(start, found.start).replaceFirst(_actual, '').replaceFirst(_period, '').trim();
+        if (period(tallyPeriod) != scoringPeriod) {
+          // A running count in one half followed by a whole-match tally does
+          // not establish the final score for the half.
+          if (tallyPeriod != null && _wholeMatch.hasMatch(tallyPeriod)) {
+            hasMatchTotal = true;
+          }
+          continue;
+        }
+        final value = _scoreValue(found[2]!);
+        if (reported) return null;
+        if (_totalWords.hasMatch(intro)) {
+          if (_finalTotal.hasMatch(intro)) finalTally = value;
+          totals.add(value);
+        } else if (_missed.hasMatch(intro)) {
+          possible.remove(value);
+        } else {
+          // An attributed update can supersede the earlier running count.
+          // Leave both score readings open until the final tally is clear.
+          return null;
+        }
+      }
+    }
+    if (finalTally != null) {
+      if (finalTally == shorter) return true;
+      if (finalTally == longer) return false;
+      return null;
+    }
+    if (totals.length == 1 && !hasMatchTotal) possible.retainAll(totals);
+    return possible.length == 1 ? possible.single == shorter : null;
+  }
+
+  static bool _differentScorePeriods(String left, String right) {
+    if (!_period.hasMatch(left) || !_period.hasMatch(right)) return false;
+    String? periodAt(String line, int at) {
+      final clause = line.substring(0, at).split(_clauseBreak).last;
+      final scoring = _scoringTeam.firstMatch(clause);
+      final period = scoring?[3] ?? scoring?[1];
+      return period != null && _wholeMatch.hasMatch(period) ? '全场' : period;
+    }
+
+    final peers = _scoreBoundary.allMatches(right).iterator;
+    for (final score in _scoreBoundary.allMatches(left)) {
+      if (!peers.moveNext()) break;
+      final period = periodAt(left, score.start);
+      final other = periodAt(right, peers.current.start);
+      if (period != null && other != null && period != other) return true;
+    }
+    return false;
+  }
+
+  static String _separateScoreWords(String text, String other) {
+    if (!text.contains('十分')) return text;
     String subject(String line, int at) => _words(line.substring(0, at).split(_clauseBreak).last);
     String predicate(String line, int at) => line.substring(at).split(_clauseBreak).first.trim();
+    // The same clause can resolve 十分 as a tally (拿到10分锁定胜局)
+    // or as a degree (进了非常漂亮的一球), including in short observations.
+    if (other.contains('10') || other.contains('非常')) {
+      final clauses = other
+          .replaceAllMapped(_explicitTenPoints, (match) => '${match[1]}10分')
+          .split(_clauseBreak)
+          .map((clause) => clause.trim())
+          .toSet();
+      text = text.replaceAllMapped(_tenPoints, (match) {
+        final prefix = text.substring(0, match.start).split(_clauseBreak).last.trimLeft();
+        final suffix = predicate(text, match.end);
+        final verb = match[1]!;
+        for (final reading in ['${verb}10分', '$verb非常']) {
+          if (clauses.contains('$prefix$reading$suffix')) return reading;
+        }
+        return match[0]!;
+      });
+    }
     final peers = _scoreBoundary.allMatches(other).iterator;
-    var sameWording = true;
-    final separated = text.replaceAllMapped(_scoreBoundary, (match) {
+    return text.replaceAllMapped(_scoreBoundary, (match) {
       final score = match[0]!;
-      if (!peers.moveNext() || match[1] == null || !text.startsWith('十分', match.end)) return score;
-      final peer = peers.current;
-      if (subject(text, match.start) != subject(other, peer.start)) return score;
+      final peer = peers.moveNext() ? peers.current : null;
+      if (match[1] == null || !text.startsWith('十分', match.end)) return score;
+      // The named opponent's own goals or points can resolve 二十分 before
+      // another line supplies wording for the same team's predicate.
+      final usesDegree = _tallyUsesDegree(text, match);
+      if (usesDegree != null) return usesDegree ? '$score ' : score;
+      if (peer == null || subject(text, match.start) != subject(other, peer.start)) return score;
       final peerScore = _number.matchAsPrefix(other, peer.start)!;
       final degree = _followingDegree.matchAsPrefix(other, peerScore.end);
-      if (degree == null) return score;
-      if (predicate(text, match.end + 2) != predicate(other, degree.end)) return score;
-
-      // Both clauses describe the same team and predicate. If the shorter
-      // score agrees, 十分 is the degree word in front of that predicate.
-      final peerValue = _numbers(peerScore[0]!);
-      if (_numbers(score) == peerValue) return '$score ';
-      // A full score can leave 分胶着, which cannot stand for 很胶着
-      // just because the lines share a long introduction or trailing clause.
-      sameWording = false;
-      return score;
+      if (degree == null || predicate(text, match.end + 2) != predicate(other, degree.end)) return score;
+      return '$score ';
     });
-    return (text: separated, sameWording: sameWording);
   }
 
   // Only a score label licenses dropping display padding or separator spaces.
@@ -252,8 +383,10 @@ class CompanionScreenPace {
       }
       return '${match[1]}${match[2] ?? match[3]}时刻';
     });
-    return withoutClocks.replaceAllMapped(_labeledScore, (match) =>
-        '${match[1]}${match[2]!.replaceFirst(_scorePadding, '')}:${match[3]!.replaceFirst(_scorePadding, '')}');
+    return withoutClocks
+        .replaceAllMapped(_tally, (m) => '${m[1]}${_scoreValue(m[2]!)}${m[3]}')
+        .replaceAllMapped(_labeledScore, (match) =>
+            '${match[1]}${match[2]!.replaceFirst(_scorePadding, '')}:${match[3]!.replaceFirst(_scorePadding, '')}');
   }
 
   /// The words of [text] with every number as one mark, so 18 and 1.8 read alike here.
@@ -384,9 +517,10 @@ class CompanionScreenPace {
       final previous = _withoutClockTimes(old);
       final oldScore = _separateScoreWords(previous, current);
       final newScore = _separateScoreWords(current, previous);
-      var alike = _alike(_words(oldScore.text), newScore.text == current ? words : _words(newScore.text));
+      if (_differentScorePeriods(oldScore, newScore)) continue;
+      var alike = _alike(_words(oldScore), newScore == current ? words : _words(newScore));
       if (controls.states.isNotEmpty) {
-        final past = _controlStates(oldScore.text);
+        final past = _controlStates(oldScore);
         final opposite = past.states.entries.any((state) {
           final now = controls.states[state.key];
           return now != null && state.value != null && now != state.value;
@@ -403,7 +537,7 @@ class CompanionScreenPace {
         }
       }
       if (alike) {
-        return oldScore.sameWording && newScore.sameWording && _numbers(oldScore.text) == _numbers(newScore.text);
+        return _numbers(oldScore) == _numbers(newScore);
       }
     }
     return null;
