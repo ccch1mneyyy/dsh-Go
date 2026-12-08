@@ -201,7 +201,7 @@ class _ShaderProgressiveStrip extends SingleChildRenderObjectWidget {
 
   @override
   _RenderShaderProgressiveStrip createRenderObject(BuildContext context) =>
-      _RenderShaderProgressiveStrip(program: program, direction: direction, maxRadiusPx: maxRadiusPx, dpr: dpr);
+      _RenderShaderProgressiveStrip(program, direction, maxRadiusPx, dpr);
 
   @override
   void updateRenderObject(BuildContext context, _RenderShaderProgressiveStrip renderObject) {
@@ -214,15 +214,7 @@ class _ShaderProgressiveStrip extends SingleChildRenderObjectWidget {
 }
 
 class _RenderShaderProgressiveStrip extends RenderProxyBox {
-  _RenderShaderProgressiveStrip({
-    required ui.FragmentProgram program,
-    required AxisDirection direction,
-    required double maxRadiusPx,
-    required double dpr,
-  }) : _program = program,
-       _direction = direction,
-       _maxRadiusPx = maxRadiusPx,
-       _dpr = dpr;
+  _RenderShaderProgressiveStrip(this._program, this._direction, this._maxRadiusPx, this._dpr);
 
   ui.FragmentProgram _program;
   set program(ui.FragmentProgram value) {
