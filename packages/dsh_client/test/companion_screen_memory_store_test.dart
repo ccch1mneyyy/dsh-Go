@@ -2836,6 +2836,43 @@ void main() {
     }
   }
 
+  for (final cutLabel in [false, true]) {
+    test('maintenance reads displayed screen words and cites contiguous originals: cut=$cutLabel', () {
+      const id = 'screen::dock', left = '栈桥🌉', right = '边的灯。';
+      final card = cutLabel ? saveScreenFact('橙色信封。') : null;
+      final raw = cutLabel ? '$left【动作:抬头。橙色信封。低头】$right' : '【动作:点头】$left[emotion:happy]$right';
+      say(id, '栈桥的另一边。');
+      store.editMessage(id: id, expectedSourceRev: 1, text: raw);
+      if (card != null) {
+        store.deleteCard(id: card, expectedRowRev: 1);
+      }
+      store.close();
+      open();
+      final turn = begin(claim(), role: character);
+      final source = (turn['sources']! as List).cast<MemoryRow>().single;
+      expect([source['id'], source['source_rev'], source['text']], [id, 2, '$left$right']);
+      final saved = write(turn, 'save-dock', 'remember', {
+        'collection': 'our_story', 'text': '栈桥边还有一盏灯。', 'sources': [id],
+      });
+      expect(saved.applied, isTrue);
+      final proof = (store.cards().singleWhere((row) => row['id'] == saved.targetId)['evidence']! as List)
+          .cast<MemoryRow>();
+      expect(proof.map((row) => row['quote']), unorderedEquals([left, right]));
+      expect(proof.map((row) => row['support_group']).toSet(), hasLength(1));
+      expect(store.messages().singleWhere((row) => row['id'] == id)['text'], raw);
+    });
+  }
+
+  test('batch extraction separates literal proof around a screen mark and keeps ordinary user text', () {
+    const raw = '左🌉[动作:点头]右。';
+    say('screen::dock', raw);
+    say('user::literal', raw, role: 'user');
+    final batch = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length)!;
+    final entries = (extractionInput(batch, processedAtUtc: now)['source']! as List).cast<MemoryRow>();
+    expect(entries.singleWhere((row) => row['id'] == 'screen::dock')['quote_parts'], ['左🌉', '右。']);
+    expect(entries.singleWhere((row) => row['id'] == 'user::literal')['text'], raw);
+  });
+
   for (final storage in ['original bytes', 'invalid bytes', 'shorter bytes']) {
     test('a repaired screen source keeps a previously forgotten fact excluded: $storage', () {
       const id = 'screen::damaged', fact = '紫色头盔。';

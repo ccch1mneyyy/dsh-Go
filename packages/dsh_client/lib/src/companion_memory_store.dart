@@ -2796,17 +2796,55 @@ class CompanionMemoryStore {
     ],
   ]..sort((a, b) => a.start.compareTo(b.start));
 
+  static final _quoteContent = RegExp(r'[^\p{P}\s\p{Cc}\p{Default_Ignorable_Code_Point}]', unicode: true);
+
+  // Displayed words may cross a stage mark. A stored proof must be made of
+  // contiguous original units, and neither can cross a forgotten spoken word.
+  ({List<String> lines, List<String> quotes}) _screenSourceParts(
+    MemoryRow source, String raw, Iterable<MemoryRow> excluded, int rev,
+  ) {
+    final lines = <String>[], quotes = <String>[];
+    final units = List<int>.generate(raw.length, (i) => i);
+    final words = _screenLineWords(raw, units);
+    final masks = _excludedSourceRanges(source, raw, excluded, rev);
+    void keep(int start, int end) {
+      final line = words.substring(start, end).trim();
+      if (line.isEmpty || (excluded.isNotEmpty && !_quoteContent.hasMatch(line))) return;
+      lines.add(line);
+      var from = start;
+      for (var i = start + 1; i <= end; i++) {
+        if (i < end && units[i] == units[i - 1] + 1) continue;
+        final quote = raw.substring(units[from], units[i - 1] + 1).trim();
+        if (quote.isNotEmpty) quotes.add(quote);
+        from = i;
+      }
+    }
+
+    var start = 0, mask = 0;
+    for (var i = 0; i < words.length; i++) {
+      while (mask < masks.length && masks[mask].end <= units[i]) {
+        mask++;
+      }
+      if (mask < masks.length && masks[mask].start <= units[i]) {
+        if (start < i) keep(start, i);
+        start = i + 1;
+      }
+    }
+    if (start < words.length) keep(start, words.length);
+    return (lines: lines, quotes: quotes);
+  }
+
   // The retained pieces are contiguous original quotes; their display join is not itself proof.
   List<String> _remainingSourceQuotes(MemoryRow source, String text, Iterable<MemoryRow> excluded, int sourceRev) {
     if (excluded.isEmpty) return [text];
+    if (isCompanionScreenMemorySource(source)) {
+      return _screenSourceParts(source, text, excluded, sourceRev).quotes;
+    }
     final spans = _excludedSourceRanges(source, text, excluded, sourceRev);
     final quotes = <String>[];
     void keep(int start, int end) {
       final quote = text.substring(start, end).trim();
-      final visible = isCompanionScreenMemorySource(source) ? companionScreenLineWords(quote) : quote;
-      if (RegExp(r'[^\p{P}\s\p{Cc}\p{Default_Ignorable_Code_Point}]', unicode: true).hasMatch(visible)) {
-        quotes.add(quote);
-      }
+      if (_quoteContent.hasMatch(quote)) quotes.add(quote);
     }
     var cursor = 0;
     for (final span in spans) {
@@ -2821,12 +2859,23 @@ class CompanionMemoryStore {
 
   MemoryRow _memorySourceView(MemoryRow source) {
     final excluded = _sourceExcludedFacts(source);
-    if (excluded.isEmpty) return Map<String, Object?>.from(source);
-    final raw = _db.select('SELECT text FROM memory_messages WHERE id=? AND source_rev=?', [
-      source['id'], source['source_rev'],
-    ]).single['text'] as String;
-    final quotes = _remainingSourceQuotes(source, raw, excluded, source['source_rev'] as int);
-    final view = {...source, 'text': quotes.join('\n'), 'quote_parts': quotes};
+    final screen = isCompanionScreenMemorySource(source);
+    if (!screen && excluded.isEmpty) return Map.of(source);
+    final rev = source['source_rev'] as int;
+    final raw = excluded.isEmpty ? source['text'] as String : _db.select(
+      'SELECT text FROM memory_messages WHERE id=? AND source_rev=?', [source['id'], rev],
+    ).single['text'] as String;
+    if (excluded.isEmpty && companionScreenLineWords(raw) == raw) return Map.of(source);
+    final view = Map<String, Object?>.from(source);
+    if (screen) {
+      final parts = _screenSourceParts(source, raw, excluded, rev);
+      view['text'] = parts.lines.join('\n');
+      view['quote_parts'] = parts.quotes;
+    } else {
+      final quotes = _remainingSourceQuotes(source, raw, excluded, rev);
+      view['text'] = quotes.join('\n');
+      view['quote_parts'] = quotes;
+    }
     for (final key in ['screen_saw', 'screen_app_label']) {
       final detail = source[key];
       if (detail is String && excluded.any((fact) => _screenDetailHas(detail, fact, stored: true))) view.remove(key);
@@ -2852,20 +2901,7 @@ class CompanionMemoryStore {
       yield companionScreenLineWords(raw);
       return;
     }
-    final units = List<int>.generate(raw.length, (i) => i);
-    final words = _screenLineWords(raw, units);
-    final masks = _excludedSourceRanges(source, raw, excluded, rev);
-    var start = 0, mask = 0;
-    for (var i = 0; i < words.length; i++) {
-      while (mask < masks.length && masks[mask].end <= units[i]) {
-        mask++;
-      }
-      if (mask < masks.length && masks[mask].start <= units[i]) {
-        if (start < i) yield words.substring(start, i);
-        start = i + 1;
-      }
-    }
-    if (start < words.length) yield words.substring(start);
+    yield* _screenSourceParts(source, raw, excluded, rev).lines;
   }
 
   bool _sourcesExcludeFact(String text, Iterable<MemoryRow> sources) {
