@@ -498,10 +498,16 @@ class WhaleIslandCollectorPoster extends StatelessWidget {
       aspectRatio: logicalWidth / logicalHeight,
       child: FittedBox(
         fit: BoxFit.contain,
-        child: SizedBox(
-          width: logicalWidth,
-          height: logicalHeight,
-          child: _CollectorPosterCanvas(data: data),
+        // The poster is one fixed 360x480 artboard that gets exported as an image,
+        // so it must not reflow with the phone's font size: at 2x the title, the
+        // tags and the footer would all break out of a canvas that cannot grow.
+        // The whole card scales with the FittedBox instead.
+        child: MediaQuery.withNoTextScaling(
+          child: SizedBox(
+            width: logicalWidth,
+            height: logicalHeight,
+            child: _CollectorPosterCanvas(data: data),
+          ),
         ),
       ),
     );
