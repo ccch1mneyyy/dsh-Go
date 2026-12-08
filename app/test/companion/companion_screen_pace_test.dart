@@ -436,6 +436,87 @@ void main() {
     }
   });
 
+  for (final (description, before, after, repeats) in [
+    ('an explicit connection label changes',
+      '标题下面这个小按钮写着“未连接”。', '标题下面这个小按钮写着“已连接”。', false),
+    ('a short affirmative label is restated', '按钮写着「已连接」。', '按钮写着「已经连接」。', true),
+    ('a short negative label is restated', '按钮写着“未连接”。', '按钮写着“尚未连接”。', true),
+    ('clickability of a short control is restated', '按钮现在可以点击了。', '按钮现在能点了。', true),
+    ('only the quotation marks change', '按钮写着"已连接"。', '按钮写着「已连接」。', true),
+    ('a count changes beside a short restatement',
+      '按钮写着「已连接」，还剩18项。', '按钮写着「已经连接」，还剩19项。', false),
+    ('the same negative label is restated',
+      '标题下面这个小按钮写着“尚未连接”。', '标题下面这个小按钮写着「未连接」。', true),
+    ('the same positive label is restated',
+      '页面右侧的状态标签显示「已经同步」。', '页面右侧的状态标签显示“已同步”。', true),
+    ('the same control can no longer be clicked',
+      '页面右上角的保存按钮现在可以点击了。', '页面右上角的保存按钮现在不可以点击了。', false),
+    ('an affirmative clickability label stays while the actual button changes',
+      '按钮写着『已可点击』，按钮不能点击，旁边显示着刚刚保存的那一份完整工作记录。',
+      '按钮写着『已可点击』，按钮可以点击，旁边显示着刚刚保存的那一份完整工作记录。', false),
+    ('a negative clickability label stays while the actual button changes',
+      '按钮写着『尚未可点击』，按钮不能点击，旁边显示着刚刚保存的那一份完整工作记录。',
+      '按钮写着『尚未可点击』，按钮可以点击，旁边显示着刚刚保存的那一份完整工作记录。', false),
+    ('the actual button stays while its clickability label changes',
+      '按钮写着「已可点击」，按钮可以点击，旁边显示着刚刚保存的那一份完整工作记录。',
+      '按钮写着「未可点击」，按钮可以点击，旁边显示着刚刚保存的那一份完整工作记录。', false),
+    ('equivalent negative action',
+      '页面右上角的保存按钮现在不能点击了。', '页面右上角的保存按钮现在不可以点击了。', true),
+    ('the tone of a control description changes',
+      '左侧那个小小的保存按钮终于能点了。', '左侧那个小小的保存按钮终于能点了呀。', true),
+    ('a clock advances beside the same label',
+      '时间是12:08，页面右侧的状态标签显示“已同步”。', '时间是12:09，页面右侧的状态标签显示“已同步”。', true),
+    ('a count changes beside the same label',
+      '剩余18项，页面右侧的状态标签显示“已同步”。', '剩余19项，页面右侧的状态标签显示“已同步”。', false),
+    ('a negation occurs in an unrelated comment',
+      '页面右上角的保存按钮还是灰色，留言说还没看到图片。', '页面右上角的保存按钮还是灰色，留言说还没有看到图片。', true),
+    ('the label is not attributed to a control',
+      '标题下面这行评论写着“尚未连接”。', '标题下面这行评论写着“未连接”。', true),
+    ('an example reported by another person',
+      '小李举例说，标题下面这个小按钮写着“未连接”。', '小李举例说，标题下面这个小按钮写着“已连接”。', true),
+    ('a confirmation question leaves clickability unsettled',
+      '右上角保存按钮现在可以点击了，对吗？界面还在加载，请稍候。', '右上角保存按钮现在不可以点击了，对吗？界面还在加载，请稍候。', true),
+    ('a question about loading follows a separate control statement',
+      '右上角保存按钮现在可以点击了。界面还在加载，对吗？', '右上角保存按钮现在不可以点击了。界面还在加载，对吗？', false),
+    ('a control statement ends before a decimal duration',
+      '按钮能点了. 剩余1.5秒。', '按钮不能点了. 剩余1.5秒。', false),
+    ('a conditional example separated by a comma',
+      '假设一种情形，标题下面这个小按钮写着“未连接”。', '假设一种情形，标题下面这个小按钮写着“已连接”。', true),
+    ('a position inside the control name contains punctuation',
+      '页面最上方、进度条下面的保存按钮写着「未保存」，这旁边还有一枚灰色的圆圈。',
+      '页面最上方、进度条下面的保存按钮写着「已保存」，这旁边还有一枚灰色的圆圈。', false),
+    ('two labels change in opposite directions',
+      '左边的状态标签显示“未连接”，右边的状态标签显示“已连接”。',
+      '左边的状态标签显示“已连接”，右边的状态标签显示“未连接”。', false),
+  ]) {
+    test('screen control changes: $description', () {
+      for (final (old, next) in [(before, after), (after, before)]) {
+        expect(companionScreenLineRepeats(next, [(text: old, at: 0)]), repeats);
+        final pace = CompanionScreenPace()..shown(0, reading(quip: old), quip: true);
+        expect(pace.quipIsNew(next, now: 1000), !repeats);
+      }
+    });
+  }
+
+  for (final (initial, changed) in [
+    ('标题下面这个小按钮写着“未连接”。', '标题下面这个小按钮写着“已连接”。'),
+    ('按钮写着“未连接”。', '按钮写着“已连接”。'),
+    ('按钮写着“未连接”.', '按钮写着“已连接”.'),
+    ('按钮能点了.', '按钮不能点了.'),
+  ]) {
+    test('screen control changes use the last matching state of $initial', () {
+      final history = [for (final line in [initial, changed]) (text: line, at: 0)];
+      final pace = CompanionScreenPace();
+      for (final line in history) {
+        pace.shown(line.at, reading(quip: line.text), quip: true);
+      }
+      expect(companionScreenLineRepeats(initial, history), isFalse);
+      expect(pace.quipIsNew(initial, now: 1000), isTrue);
+      expect(companionScreenLineRepeats(changed, history), isTrue);
+      expect(pace.quipIsNew(changed, now: 1000), isFalse);
+    });
+  }
+
   test('generic prefixes do not turn scores or ratios into clock times', () {
     for (final (earlier, line) in [
       ('现在1:10，落后不少。', '现在2:10，落后不少。'),
