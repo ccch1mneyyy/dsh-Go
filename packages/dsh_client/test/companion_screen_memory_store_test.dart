@@ -1910,6 +1910,68 @@ void main() {
     });
   }
 
+  for (final legacy in [false, true]) {
+    for (final change in ['none', 'source', 'controls', 'both']) {
+      test('only a current Host reply holds chat behind full usage (legacy: $legacy, changed: $change)', () {
+        final question = say('user::source', '灯在哪里？', role: 'user');
+        say('user::other', '另一个话题。', role: 'user');
+        final originalControl = store.archive['control_revision']! as int;
+        if (change != 'none') {
+          store.editMessage(id: change == 'controls' ? 'user::other' : 'user::source',
+              expectedSourceRev: 1, text: '改过的问题。');
+        }
+        final currentControl = store.archive['control_revision']! as int;
+        // A late Host callback may hold the old source even after it sees newer controls.
+        final replyControl = change == 'source' ? currentControl : originalControl;
+        final currentSource = store.messages().firstWhere((row) => row['id'] == question['id']);
+        expect(currentSource['source_rev'] == question['source_rev'], change == 'none' || change == 'controls');
+        expect(currentControl == replyControl, change == 'none' || change == 'source');
+
+        final request = store.reserveRequest(category: 'chat', provider: 'local', model: 'm',
+            inputTokens: 2, outputTokens: 2)!;
+        store.markRequestUncertain(request);
+        expect(store.deferConfirmedHostReply(source: question, requestId: 'host', controlRevision: replyControl,
+            text: '灯在岸边。', saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true)), isTrue);
+        expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: request, provider: 'local', model: 'm',
+            usage: {'terminal': 'complete', 'output_tokens': 2}, observedSentAtMs: now), isTrue);
+        if (legacy) {
+          final side = sqlite3.open('${store.databasePath}.screen-usage.sqlite');
+          try {
+            for (final row in side.select("SELECT name FROM sqlite_schema WHERE type='trigger'")) {
+              side.execute("DROP TRIGGER ${row['name']}");
+            }
+            side.execute('DROP TABLE original_receipt_order');
+          } finally {
+            side.close();
+          }
+        }
+
+        database.execute('''CREATE TABLE blocked(id INTEGER PRIMARY KEY AUTOINCREMENT);
+          INSERT INTO blocked VALUES(9223372036854775807);
+          CREATE TEMP TRIGGER full_usage BEFORE UPDATE OF raw_usage ON memory_requests
+          BEGIN INSERT INTO blocked VALUES(NULL); END;''');
+        final full = throwsA(isA<SqliteException>().having((error) => error.resultCode, 'usage write', SqlError.SQLITE_FULL));
+        expect(() => database.execute('UPDATE memory_requests SET raw_usage=raw_usage WHERE id=?', [request]), full);
+        void submit() => say('user::next', '继续。', role: 'user');
+        if (change == 'none') {
+          expect(submit, full);
+          expect(store.messages().map((row) => row['id']), ['user::source', 'user::other']);
+        } else {
+          submit();
+        }
+        expect(store.requests().singleWhere((row) => row['id'] == request)['raw_usage'], isNull);
+        database.execute('DROP TRIGGER full_usage');
+        if (change == 'none') submit();
+        store.close();
+        open();
+        expect(store.messages().map((row) => row['id']), [
+          'user::source', 'user::other', if (change == 'none') 'reply:user::source:host', 'user::next',
+        ]);
+        expect(store.requests().singleWhere((row) => row['id'] == request)['output_tokens'], 2);
+      });
+    }
+  }
+
   test('an archived legacy screen copy does not hold back a reply behind an unreadable index', () {
     final question = say('user::before', '船到哪里了？', role: 'user');
     final control = store.archive['control_revision']! as int;

@@ -632,11 +632,13 @@ class CompanionMemoryStore {
     }, (journal) {
       final tables = journal.select("""SELECT name FROM sqlite_master WHERE type='table' AND name IN
         ('shown_screen_lines','completed_chat_replies','confirmed_host_replies')""");
+      late final current = archive;
       for (final row in tables) {
         final table = row['name'] as String;
         final messageId = table == 'shown_screen_lines' ? 'source_id' : "'reply:' || source_id || ':' || request_id";
         final ids = verifyReceipts
-            ? _usageReceiptsForArchive(journal, table, archiveId).where((row) => _verifiedOriginalRow(table, row))
+            ? _usageReceiptsForArchive(journal, table, archiveId).where((row) =>
+                _verifiedOriginalRow(table, row) && (table != 'confirmed_host_replies' || _hostReplySource(current, row) != null))
                 .map((row) => table == 'shown_screen_lines' ? row['source_id'] : "reply:${row['source_id']}:${row['request_id']}")
             : journal.select('SELECT $messageId AS id FROM $table WHERE archive_id=?', [archiveId]).map((row) => row['id']);
         for (final id in ids) {
