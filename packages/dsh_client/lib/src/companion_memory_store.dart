@@ -1,9 +1,10 @@
 /// The phone owns one memory database. Network work stays outside transactions.
 library;
 
+import 'dart:async' show StreamController, StreamSubscription, Timer;
 import 'dart:convert';
 import 'dart:developer' show log;
-import 'dart:io' show File, FileSystemEntity, FileSystemEntityType, FileSystemException, PathNotFoundException;
+import 'dart:io' show Directory, File, FileSystemEntity, FileSystemEntityType, FileSystemException, Link, PathNotFoundException, Platform;
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -32,6 +33,7 @@ part 'companion_chat_reply_store.dart';
 part 'companion_shown_screen_store.dart';
 part 'companion_host_reply_store.dart';
 part 'companion_host_usage_journal.dart';
+part 'companion_usage_journal_recovery.dart';
 
 const _memoryEvidenceSelect = '''
   SELECT s.*, m.role, m.scope, m.first_seq, m.said_at_utc, m.offset_minutes, m.edited_at_utc
@@ -443,10 +445,27 @@ class CompanionMemoryStore {
           _db.execute('PRAGMA user_version = 24');
         });
       }
+      if (version < 25) {
+        _migrateTo(25, () {
+          _db.execute('''
+            CREATE TABLE IF NOT EXISTS memory_legacy_reads (
+              legacy_store_id TEXT PRIMARY KEY NOT NULL, read_revision INTEGER NOT NULL
+            );
+            INSERT INTO memory_legacy_reads(legacy_store_id,read_revision)
+              SELECT legacy_store_id,MAX(cleanup_read_revision) FROM memory_migrations GROUP BY legacy_store_id
+              ON CONFLICT(legacy_store_id) DO UPDATE SET read_revision=MAX(read_revision,excluded.read_revision);
+            PRAGMA user_version = 25;
+          ''');
+          _installLegacyReadGuards();
+        });
+      }
+      _presenceArchiveId = archive['id']! as String;
       _recoveringOnOpen = true;
       // Read a durable provider verdict before retiring an interrupted scope.
       _retryMaintenanceUsage();
       _transaction(() {
+        // Early v25 archives already have per-source reads but may lack the guards.
+        _installLegacyReadGuards();
         _initializeShownScreenPermission();
         // Chat reads a separate window of screen speech, even when the room has none.
         _db.execute('''CREATE INDEX IF NOT EXISTS memory_messages_screen_history
@@ -567,12 +586,12 @@ class CompanionMemoryStore {
         _db.execute('''CREATE INDEX IF NOT EXISTS memory_request_budget_clock
           ON memory_requests($_latestRequestClock) WHERE $_sharedBudgetRows''');
       });
-      _presenceArchiveId = archive['id']! as String;
       _lastShownScreenGrant = _readShownScreenGrant();
       _retryWordingUsage();
       if (!screenMemoryEnabled) _retireDisabledScreenMemory();
       _retryDeferredScreenUsage(recoverOriginals: true);
       retryDeferredHostChatUsage();
+      _listenForParkedHostUsage();
       _recoveringOnOpen = false;
     } catch (_) {
       _db.close();
@@ -583,10 +602,17 @@ class CompanionMemoryStore {
   // A different writer may have journaled a confirmed line since this owner
   // opened. Only inspect receipts visible now; an unrelated locked journal or
   // a redundant copy of an archived line has no bearing on a new opportunity.
-  bool _hasNewTranscriptOriginal({Set<String> pendingEarlierScreenIds = const {}, String? throughId}) {
+  bool _hasNewTranscriptOriginal({
+    bool deferIfLocked = false, Set<String> pendingEarlierScreenIds = const {}, String? throughId,
+  }) {
     _retrySettledReceiptCleanup();
     var found = false;
-    _withScreenUsageJournal(create: false, waitForLock: false, (journal) {
+    _withScreenUsageJournal(create: false, waitForLock: false, beforeIsolatingOriginals: (_) => false, onFailure: (error) {
+      // A readable catalog may still hold other kinds of confirmations. Settle
+      // usage first, then inspect all three under the recovery transaction.
+      found = _damagedJournal(error) ||
+          (deferIfLocked && (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED));
+    }, (journal) {
       final tables = journal.select("""SELECT name FROM sqlite_master WHERE type='table' AND name IN
         ('shown_screen_lines','completed_chat_replies','confirmed_host_replies')""");
       for (final row in tables) {
@@ -606,13 +632,15 @@ class CompanionMemoryStore {
     return found;
   }
 
-  void _recoverDeferredOriginals({
-    String? throughId, Set<String> pendingEarlierScreenIds = const {},
-  }) {
+  void _recoverDeferredOriginals({String? throughId, Set<String> pendingEarlierScreenIds = const {}}) {
     // A replay calls submitMessage itself. Publish an error only after its
     // pass unwinds, so the current row cannot wait on its own transcript.
     _originalRecoveryFailure = null;
-    _withScreenUsageJournal(create: false, onFailure: (error) {
+    final invalidReplyKeys = <(String, List<Object?>)>[];
+    final replayed = _withScreenUsageJournal(create: false,
+        beforeIsolatingOriginals: (journal) => _replayOriginals(journal, throughId: throughId,
+            pendingEarlierScreenIds: pendingEarlierScreenIds, salvaging: true),
+        onFailure: (error) {
       // Only a lock or a full archive clears up later. A damaged journal must
       // not keep every new message out for good.
       if (const [SqlError.SQLITE_BUSY, SqlError.SQLITE_LOCKED, SqlError.SQLITE_FULL].contains(error.resultCode)) {
@@ -624,54 +652,139 @@ class CompanionMemoryStore {
     }, (journal) {
       journal.execute('PRAGMA secure_delete=ON');
       journal.execute('BEGIN');
-      final current = archive;
-      final tables = journal.select("SELECT name FROM sqlite_master WHERE type='table'").map((r) => r['name']).toSet();
-      final tracked = tables.contains('original_receipt_order');
-      final legacy = <bool Function()>[];
-      final pending = <({int sequence, bool Function() replay})>[];
-      for (final (table, apply) in [
-        ('shown_screen_lines', _replayShownScreenLine),
-        ('completed_chat_replies', _replayCompletedChatReply),
-        ('confirmed_host_replies', _replayHostReply),
-      ]) {
-        if (!tables.contains(table)) continue;
-        final order = tracked ? 'o.rowid' : 'NULL';
-        final join = tracked ? "LEFT JOIN original_receipt_order o ON o.receipt_table='$table' AND o.slot=r.rowid" : '';
-        for (final row in journal.select(
-          'SELECT r.*,$order AS receipt_sequence FROM $table r $join WHERE r.archive_id=? ORDER BY r.rowid',
-          [current['id']],
-        )) {
-          if (table == 'shown_screen_lines' && row['source_id'] != throughId &&
-              pendingEarlierScreenIds.contains(row['source_id'])) {
-            continue;
-          }
-          bool replay() {
-            _replayingTranscript = true;
-            try {
-              // A completed main write stays visible even if its receipt copy cannot be removed yet.
-              apply(journal, current, row, true);
-            } finally {
-              _replayingTranscript = false;
-            }
-            // A live callback may be saving this very receipt. Subsequent
-            // confirmations still belong to their own future opportunity.
-            return throughId != null && throughId == (table == 'shown_screen_lines' ? row['source_id']
-                : "reply:${row['source_id']}:${row['request_id']}");
-          }
-          if (row['receipt_sequence'] case final int sequence) {
-            pending.add((sequence: sequence, replay: replay));
-          } else {
-            // Older files recorded order within each table only.
-            legacy.add(replay);
-          }
+      _replayOriginals(journal, throughId: throughId, pendingEarlierScreenIds: pendingEarlierScreenIds,
+          invalidReplyKeys: invalidReplyKeys);
+      journal.execute('COMMIT');
+    });
+    _retrySettledReceiptCleanup();
+    if (!replayed || invalidReplyKeys.isEmpty) {
+      return;
+    }
+    // A peer can repair the payload without changing its stored checksum.
+    // Read it again under the cleanup write lock before discarding anything.
+    _withScreenUsageJournal(create: false, waitForLock: false, (journal) {
+      journal.execute('PRAGMA secure_delete=ON');
+      journal.execute('BEGIN IMMEDIATE');
+      const where = 'archive_id=? AND request_id=? AND source_id=?';
+      for (final (table, key) in invalidReplyKeys) {
+        final row = journal.select('SELECT * FROM $table WHERE $where', key).firstOrNull;
+        if (row != null && _journalReply(row, host: table == 'confirmed_host_replies') == null) {
+          journal.execute('DELETE FROM $table WHERE $where', key);
         }
-      }
-      pending.sort((a, b) => a.sequence.compareTo(b.sequence));
-      for (final replay in legacy.followedBy(pending.map((receipt) => receipt.replay))) {
-        if (replay()) break;
       }
       journal.execute('COMMIT');
     });
+  }
+
+  // A damaged file stays intact under the isolation lock while readable
+  // confirmations pass through the same authorization and ordering as usual.
+  bool _replayOriginals(Database journal, {
+    String? throughId, bool salvaging = false, Set<String> pendingEarlierScreenIds = const {},
+    List<(String, List<Object?>)>? invalidReplyKeys,
+  }) {
+    final current = archive;
+    final tables = journal.select("SELECT name FROM sqlite_master WHERE type='table'").map((r) => r['name']).toSet();
+    final tracked = tables.contains('original_receipt_order');
+    SqliteException? unreadable;
+    var canIsolate = true;
+    late final recoveredSequences = _readOriginalSequences(journal);
+    final candidates = <({String table, String message, int? sequence, bool Function() replay, bool Function() valid})>[];
+    for (final (table, apply) in [
+      ('shown_screen_lines', _replayShownScreenLine),
+      ('completed_chat_replies', (MemoryRow current, Row row) =>
+          _replayCompletedChatReply(current, row, onMissingDispatch: (since) {
+            // Keep a damaged journal for dispatch evidence within the recovery window.
+            if (_now() - since < Duration.millisecondsPerDay) canIsolate = false;
+          })),
+      ('confirmed_host_replies', _replayHostReply),
+    ]) {
+      if (!tables.contains(table)) continue;
+      final order = tracked ? 'o.rowid' : 'NULL';
+      final join = tracked ? "LEFT JOIN original_receipt_order o ON o.receipt_table='$table' AND o.slot=r.rowid" : '';
+      Iterable<Row> rows;
+      var readBySlot = false;
+      try {
+        rows = journal.select(
+          'SELECT r.*,$order AS receipt_sequence FROM $table r $join WHERE r.archive_id=? ORDER BY r.rowid',
+          [current['id']],
+        );
+      } on SqliteException catch (error) {
+        if (!_damagedJournal(error)) rethrow;
+        unreadable ??= error;
+        // Fetch the receipt directly and recover its order from the separate table.
+        readBySlot = true;
+        rows = _readableUsageRows(journal, table, includeSlot: true).where((row) =>
+            row['archive_id'] == current['id'] && _verifiedOriginalRow(table, row));
+      }
+      for (final row in rows) {
+        bool valid() => readBySlot || _verifiedOriginalRow(table, row);
+        if (table == 'shown_screen_lines' && row['source_id'] != throughId &&
+            pendingEarlierScreenIds.contains(row['source_id'])) {
+          if (valid()) canIsolate = false;
+          continue;
+        }
+        bool replay() {
+          _replayingTranscript = true;
+          try {
+            // A completed main write stays visible even if its receipt copy cannot be removed yet.
+            final settled = apply(current, row);
+            if (settled == null && invalidReplyKeys != null && table != 'shown_screen_lines' &&
+                _journalReply(row, host: table == 'confirmed_host_replies') == null) {
+              invalidReplyKeys.add((table, [current['id'], row['request_id'], row['source_id']]));
+            }
+            if (!salvaging && unreadable == null && settled != null) {
+              _deleteReplayedReceipt(journal, true, settled);
+            }
+          } finally {
+            _replayingTranscript = false;
+          }
+          // A live callback may be saving this very receipt. Subsequent
+          // confirmations still belong to their own future opportunity.
+          return throughId != null && throughId == (table == 'shown_screen_lines' ? row['source_id']
+              : "reply:${row['source_id']}:${row['request_id']}");
+        }
+        final int? sequence;
+        if (readBySlot) {
+          sequence = tracked ? recoveredSequences[(table, row['receipt_slot'] as int)] : null;
+        } else {
+          sequence = row['receipt_sequence'] as int?;
+        }
+        final message = table == 'shown_screen_lines' ? '${row['source_id']}' : "reply:${row['source_id']}:${row['request_id']}";
+        candidates.add((table: table, message: message, sequence: sequence, replay: replay, valid: valid));
+      }
+    }
+    var useTableOrder = false;
+    if (unreadable != null) {
+      candidates.removeWhere((receipt) => !receipt.valid());
+      // A copy whose message is already archived or forgotten appends nothing,
+      // so it cannot make the order of the remaining receipts ambiguous.
+      final unsettled = candidates.where((receipt) => _db.select(
+          'SELECT 1 FROM memory_messages WHERE id=? UNION ALL SELECT 1 FROM memory_deleted_messages WHERE id=?',
+          [receipt.message, receipt.message]).isEmpty).toList();
+      if (unsettled.any((receipt) => receipt.sequence == null)) {
+        // Both the ordinary and fallback queries visit one table in rowid order.
+        // That order has no meaning across two different receipt tables.
+        if (unsettled.any((receipt) => receipt.table != unsettled.first.table)) {
+          if (!salvaging) throw unreadable;
+          return false;
+        }
+        useTableOrder = true;
+      }
+    }
+    final recorded = candidates.where((receipt) => receipt.sequence != null).toList();
+    if (!useTableOrder) recorded.sort((a, b) => a.sequence!.compareTo(b.sequence!));
+    final ordered = (useTableOrder ? candidates :
+        candidates.where((receipt) => receipt.sequence == null).followedBy(recorded)).iterator;
+    while (ordered.moveNext()) {
+      if (ordered.current.replay()) {
+        if (ordered.moveNext()) return false;
+        break;
+      }
+    }
+    // Preserve the read snapshot even when a peer writer prevents isolation.
+    // The exclusive pass checks again for confirmations committed in between.
+    if (unreadable != null && !salvaging) throw unreadable;
+    return canIsolate;
   }
 
   // NULL identifies requests with no dispatch observation. For every other
@@ -681,6 +794,10 @@ class CompanionMemoryStore {
   static const _sharedBudgetRows = "category!='chat' AND state!='released'";
 
   final Database _db;
+  bool _hostUsageAwaitingImport = false;
+  StreamSubscription<(String, String)>? _parkedHostUsageWrites;
+  /// Called when another, already closed store finishes persisting a Host observation.
+  void Function()? onParkedHostChatUsage;
   late final String _mainFile =
       _db.select('PRAGMA database_list').firstWhere((row) => row['name'] == 'main')['file'] as String;
   final String? Function(String archive, String? character, String session, String id)? _legacyScreenHost;
@@ -693,6 +810,8 @@ class CompanionMemoryStore {
   SqliteException? _originalRecoveryFailure;
   bool _replayingTranscript = false;
   final _settledReceiptCleanup = <_ReplayedReceipt>{};
+  // Mixed journals have separate replay passes for Host and phone receipts.
+  final _settledDamagedCopies = <(String, Object?)>{};
   Set<String> Function()? _pendingEarlierPhoneScreens;
 
   /// At publication of a new Full room, leave its earlier phone screens to
@@ -721,6 +840,9 @@ class CompanionMemoryStore {
 
   void close() {
     _pendingEarlierPhoneScreens = null;
+    _parkedHostUsageWrites?.cancel();
+    onParkedHostChatUsage = null;
+    _parkUnwrittenHostUsage();
     invalidateRawErase();
     _controlRevisionQuery?.close();
     _db.close();
@@ -927,11 +1049,47 @@ class CompanionMemoryStore {
     );
   }
 
+  void _installLegacyReadGuards() {
+    // A v24 process may have opened this file before the upgrade. Its original
+    // import creates the card and topic before writing their migration mapping.
+    for (final (name, event) in [('insert', 'INSERT'), ('update', 'UPDATE OF cleanup_read_revision,cleanup_state')]) {
+      _db.execute('''
+        DROP TRIGGER IF EXISTS memory_legacy_read_$name;
+        CREATE TRIGGER IF NOT EXISTS memory_legacy_read_guard_$name BEFORE $event ON memory_migrations
+        WHEN NOT EXISTS (SELECT 1 FROM memory_legacy_reads
+          WHERE legacy_store_id=NEW.legacy_store_id AND read_revision=NEW.cleanup_read_revision)
+        BEGIN
+          SELECT RAISE(ROLLBACK,'Stale complete legacy memory read')
+            WHERE NEW.cleanup_read_revision < (SELECT read_revision FROM memory_legacy_reads
+              WHERE legacy_store_id=NEW.legacy_store_id);
+          INSERT OR REPLACE INTO memory_legacy_reads(legacy_store_id,read_revision)
+            VALUES(NEW.legacy_store_id,NEW.cleanup_read_revision);
+        END
+      ''');
+    }
+  }
+
+  // A complete list also speaks for entries that have never had a mapping.
+  // Record its generation in the same transaction as its import or absence check.
+  bool _acceptLegacyRead(CompanionMigrationSnapshot snapshot) {
+    final prior = _db.select(
+      'SELECT read_revision FROM memory_legacy_reads WHERE legacy_store_id=?',
+      [snapshot.storeId],
+    ).firstOrNull?['read_revision'] as int?;
+    if (prior != null && prior >= snapshot.revision) return prior == snapshot.revision;
+    _db.execute('''
+      INSERT INTO memory_legacy_reads(legacy_store_id,read_revision) VALUES(?,?)
+      ON CONFLICT(legacy_store_id) DO UPDATE SET read_revision=excluded.read_revision
+    ''', [snapshot.storeId, snapshot.revision]);
+    return true;
+  }
+
   /// Returns IDs whose original source fingerprint matches this complete read.
   /// A newer source revision can re-prove unchanged cards after partial cleanup.
   /// Reality needs separate evidence; a legacy manual/pinned label is not it.
   List<String> importLegacy(CompanionMigrationSnapshot snapshot, {Set<String> realityKnownIds = const {}}) =>
       _transaction(() {
+        if (!_acceptLegacyRead(snapshot)) return const <String>[];
         final cleanup = <String>[];
         final realIds = realityKnownIds.map((id) => id.toLowerCase()).toSet();
         var changed = false;
@@ -1031,6 +1189,8 @@ class CompanionMemoryStore {
         LEFT JOIN memory_cards c ON c.id = m.local_card_id
         WHERE m.legacy_store_id = ? AND m.legacy_card_id = ? AND m.cleanup_read_revision = ?
           AND m.cleanup_state = 'pending' AND m.source_fingerprint = ?
+          AND NOT EXISTS (SELECT 1 FROM memory_legacy_reads r
+            WHERE r.legacy_store_id=m.legacy_store_id AND r.read_revision>m.cleanup_read_revision)
       ''',
         [snapshot.storeId, id.toLowerCase(), snapshot.revision, _legacyFingerprint(snapshot.storeId, memory)],
       );
@@ -1053,6 +1213,8 @@ class CompanionMemoryStore {
         UPDATE memory_migrations SET cleanup_state = 'done'
         WHERE legacy_store_id = ? AND legacy_card_id = ? AND cleanup_read_revision = ?
           AND cleanup_state = 'pending' AND source_fingerprint IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM memory_legacy_reads r
+            WHERE r.legacy_store_id=memory_migrations.legacy_store_id AND r.read_revision>memory_migrations.cleanup_read_revision)
       ''',
             [legacyStoreId.toLowerCase(), id.toLowerCase(), expectedReadRevision],
           );
@@ -1062,6 +1224,7 @@ class CompanionMemoryStore {
   /// A complete source read can prove absence even for a pre-v5 mapping without
   /// a fingerprint. An older read cannot erase a more recent pending observation.
   void finishMissingLegacyCleanup(CompanionMigrationSnapshot snapshot) => _transaction(() {
+    if (!_acceptLegacyRead(snapshot)) return;
     final present = snapshot.memories.map((memory) => memory.id.toLowerCase()).toSet();
     final rows = _db.select(
       '''
@@ -4970,7 +5133,7 @@ class CompanionMemoryStore {
 
   int _supportedSchemaVersion() {
     final version = _db.userVersion;
-    if (version > 24) {
+    if (version > 25) {
       throw const DshRemoteException('companion/newer-store', 'This memory store needs a newer app', {'status': 409});
     }
     return version;
