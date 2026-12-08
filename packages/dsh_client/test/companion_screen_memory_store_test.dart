@@ -185,6 +185,45 @@ void main() {
     return () => writeHeader(header);
   }
 
+  for (final access in ['original', 'removed hard link', 'different file']) {
+    test('a damaged journal respects an idle Linux reader: $access', () async {
+      deferScreen('screen::earlier');
+      final path = '${store.databasePath}.screen-usage.sqlite';
+      damageUsagePage(path, 'sqlite_autoindex_shown_screen_lines_1');
+      final other = Directory('${directory.path}/peer')..createSync();
+      final alias = '${other.path}/${File(path).uri.pathSegments.last}';
+      if (access == 'removed hard link') {
+        expect((await Process.run('ln', [path, alias])).exitCode, 0);
+      } else if (access == 'different file') {
+        File(path).copySync(alias);
+      }
+      final sameFile = access != 'different file';
+      final peer = await Process.start(Platform.resolvedExecutable,
+          ['run', 'test/support/idle_journal_reader.dart', access == 'original' ? path : alias]);
+      final diagnostics = peer.stderr.transform(utf8.decoder).join();
+      try {
+        final lines = peer.stdout.transform(utf8.decoder).transform(const LineSplitter());
+        expect(await lines.first.timeout(const Duration(seconds: 20)), 'ready');
+        if (access == 'removed hard link') {
+          File(alias).deleteSync();
+        }
+        expect(store.deferShownScreenOriginal(shownLine('screen::next')), isFalse);
+        expect(File(path).existsSync(), sameFile);
+        expect(directory.listSync().any((file) => file.path.contains('.unreadable-')), !sameFile);
+      } finally {
+        await peer.stdin.close();
+        expect(await peer.exitCode.timeout(const Duration(seconds: 10)), 0, reason: await diagnostics);
+      }
+      if (sameFile) {
+        expect(store.deferShownScreenOriginal(shownLine('screen::next')), isFalse);
+      }
+      expect(store.deferShownScreenOriginal(shownLine('screen::next')), isTrue);
+      store.close();
+      open();
+      expect(store.messages().map((row) => row['id']), ['screen::earlier', 'screen::next']);
+    }, skip: Platform.isLinux ? false : 'Uses Linux process file descriptors');
+  }
+
   for (final pendingDisplay in [false, true]) {
     test('a failed shown-line write releases its damaged index for the next attempt (pending display: $pendingDisplay)', () {
       deferScreen('screen::first');
