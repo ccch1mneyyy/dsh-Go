@@ -1135,7 +1135,7 @@ class _VideoBand extends StatelessWidget {
               : Rect.fromLTWH(0, page.height - band, page.width, band);
           final edge = (feather / band).clamp(0.0, 1.0);
           // The veil's eased ramp, as a mask over the band.
-          const samples = 16;
+          final samples = feather > 16 ? 16 : 8;
           final stops = <double>[];
           final colors = <Color>[];
           for (var i = 0; i <= samples; i++) {
@@ -1232,7 +1232,7 @@ class _VeilPainter extends CustomPainter {
         : Rect.fromLTWH(0, size.height - band, size.width, band);
     final fade = (feather / band).clamp(0.0, 1.0);
     // Eased ramp: a linear one reads as a crease at both ends.
-    const samples = 16;
+    final samples = feather > 16 ? 16 : 8;
     final stops = <double>[];
     final colors = <Color>[];
     if (fromTop) {

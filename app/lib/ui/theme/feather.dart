@@ -13,7 +13,7 @@ LinearGradient featherFade({
   required Color color,
   required double height,
   required double solidUntil,
-  int samples = 16,
+  int samples = 8,
 }) {
   final solid = (solidUntil / height).clamp(0.0, 1.0);
   final colors = <Color>[color, color];
