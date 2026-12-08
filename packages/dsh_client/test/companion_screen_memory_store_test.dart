@@ -1907,6 +1907,38 @@ void main() {
     expect(store.messages().map((row) => row['id']), expected);
   });
 
+  for (final waiting in [false, true]) {
+    test('Host recovery under storage pressure only holds chat for pending originals (originals: $waiting)', () {
+      final id = store.reserveRequest(category: 'chat', provider: 'local', model: 'm', inputTokens: 2, outputTokens: 2)!;
+      store.markRequestUncertain(id);
+      expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: id, provider: 'local', model: 'm',
+        usage: {'terminal': 'complete'}, observedSentAtMs: now), isTrue);
+      if (waiting) deferScreen('screen::earlier');
+      final path = '${store.databasePath}.screen-usage.sqlite';
+      final side = sqlite3.open(path);
+      side.execute('CREATE TABLE host_chat_snapshots(archive_id TEXT)');
+      side.close();
+      damageUsagePage(path, 'host_chat_snapshots');
+      database.execute('''CREATE TABLE blocked(id INTEGER PRIMARY KEY AUTOINCREMENT);
+        INSERT INTO blocked VALUES(9223372036854775807);
+        CREATE TEMP TRIGGER stop_usage BEFORE UPDATE ON memory_requests BEGIN
+          INSERT INTO blocked VALUES(NULL);
+        END;''');
+      final full = throwsA(isA<SqliteException>().having((e) => e.resultCode, 'full', SqlError.SQLITE_FULL));
+      expect(() => database.execute('UPDATE memory_requests SET model=model'), full);
+      store.retryDeferredHostChatUsage();
+      if (waiting) {
+        expect(() => say('user::new', '新消息', role: 'user'), full);
+      } else {
+        expect(say('user::new', '新消息', role: 'user')['id'], 'user::new');
+      }
+      database.execute('DROP TRIGGER stop_usage');
+      store.retryDeferredHostChatUsage();
+      expect(store.requests().singleWhere((row) => row['id'] == id)['sent_at_ms'], now);
+      expect(store.messages().map((r) => r['id']), [if (waiting) 'screen::earlier' else 'user::new']);
+    });
+  }
+
   test('Host recovery of a mixed journal keeps a reply awaiting its readable dispatch before a later screen line', () {
     final question = say('user::lamp', '岸边是什么？', role: 'user', offset: 0);
     final id = store.reserveRequest(category: 'chat', provider: 'local', model: 'model', inputTokens: 3, outputTokens: 3)!;
@@ -1924,6 +1956,8 @@ void main() {
     side.close();
     damageUsagePage(path, 'host_chat_snapshots');
     store.retryDeferredHostChatUsage();
+    expect(store.requests().singleWhere((row) => row['id'] == id)['sent_at_ms'], now);
+    expect(store.messages().map((row) => row['id']), ['user::lamp', 'reply:user::lamp:$id', 'screen::shore']);
     store.close();
     open();
     expect(store.messages().map((row) => row['id']), ['user::lamp', 'reply:user::lamp:$id', 'screen::shore']);

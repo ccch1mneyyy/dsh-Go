@@ -347,13 +347,24 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
     void Function()? onUnavailable,
   }) {
     if (_mainFile.isEmpty) return false;
-    return _accessUsageJournal(path ?? '$_mainFile.host-usage.sqlite', archiveId, action,
+    var needsScreenRecovery = false;
+    final saved = _accessUsageJournal(path ?? '$_mainFile.host-usage.sqlite', archiveId, action,
         create: create, onIsolated: onIsolated, settledCopies: _settledDamagedCopies,
         onUnavailable: onUnavailable, imported: imported,
         beforeMovingMixedJournal: path == '$_mainFile.screen-usage.sqlite'
-            ? (journal) => _originalRecoveryFailure == null && !_awaitsScreenUsage(journal) &&
-                _replayOriginals(journal, salvaging: true,
-                    pendingEarlierScreenIds: _pendingEarlierPhoneScreens?.call() ?? const {}) : null);
+            ? (journal) {
+                needsScreenRecovery = _awaitsScreenUsage(journal);
+                return !needsScreenRecovery && _originalRecoveryFailure == null &&
+                    _replayOriginals(journal, salvaging: true,
+                        pendingEarlierScreenIds: _pendingEarlierPhoneScreens?.call() ?? const {});
+              } : null);
+    // The isolation handle is closed. Settle dispatch evidence and replay the
+    // waiting originals on the live owner, in the same order as a cold open.
+    if (needsScreenRecovery) {
+      _retryDeferredScreenUsage(recoverOriginals: true,
+          pendingEarlierScreenIds: _pendingEarlierPhoneScreens?.call() ?? const {});
+    }
+    return saved;
   }
 
   // The screen pass imports dispatch evidence before it replays originals.
