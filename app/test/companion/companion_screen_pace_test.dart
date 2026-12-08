@@ -577,6 +577,80 @@ void main() {
     });
   }
 
+  for (final (result, repeats) in [
+    ('轻松获胜。这个比分有误。', true),
+    ('轻松获胜。不过，这个比分有误。', true),
+    ('轻松获胜。经核实，这个比分有误。', true),
+    ('轻松获胜。可是该比分有误。', true),
+    ('轻松获胜。这个比分有误吗？', true),
+    ('轻松获胜。不过，看台人数有误。', false),
+    ('轻松获胜。看台人数有误。', false),
+    ('轻松获胜，下一场客队比分为4:1。这个比分有误。', false),
+  ]) {
+    test('a correction in the next sentence refers to the latest score: $result', () {
+      const intro = '客队进了二十球，主队以';
+      final spoken = '$intro三十一比二十分$result';
+      final digits = '${intro}31:2十分$result';
+      for (final (old, next) in [(spoken, digits), (digits, spoken)]) {
+        expect(companionScreenLineRepeats(next, [(text: old, at: 0)]), repeats);
+        final pace = CompanionScreenPace()..shown(0, reading(quip: old), quip: true);
+        expect(pace.quipIsNew(next, now: 1000), !repeats);
+      }
+    });
+  }
+
+  for (final (intro, result, repeated) in [
+    ('', '轻松获胜', false),
+    ('有人误报，', '轻松获胜', true),
+    ('有人误报，', '轻松获胜，球迷仍在看台等着', true),
+    ('', '轻松获胜的说法不实', true),
+    ('', '轻松获胜，但这个比分是误报', true),
+    ('', '轻松获胜，后来证实这是误报', true),
+    ('', '轻松获胜，这一说法并不属实', true),
+    ('', '轻松获胜，球迷仍在看台等着', false),
+    ('', '轻松获胜，但现场人数是误报', false),
+    ('', '轻松获胜，有人误报，下一场比赛因天气取消了', false),
+    ('', '轻松获胜，解说员误报，明天的比赛要延期', false),
+    ('', '轻松获胜，下一场客队比分为4:1，但该比分有误。', false),
+    ('', '轻松获胜，随后另一场客队以四比一获胜，但是该比分有误。', false),
+    ('', '轻松获胜，下一场客队以四比一获胜，这个比分对吗？', false),
+    ('', '轻松获胜，下一场客队比分为4:1，这个比分真的吗？', false),
+    ('', '轻松获胜，看台的时钟显示4:30，但该比分有误。', true),
+    ('', '轻松获胜，但该比分有误，下一场客队比分为4:1。', true),
+    ('', '轻松获胜，但这个比分不是误报', false),
+    ('', '轻松获胜，上一场的比分是误报', false),
+    ('', '轻松获胜是真的吗', true),
+    ('', '轻松获胜？', true),
+    ('', '轻松获胜，对吗？', true),
+    ('', '轻松获胜，下一场比赛几点开始？', false),
+    ('', '轻松获胜，球迷为什么提前离场？', false),
+    ('', '轻松获胜。下一场比赛几点开始？', false),
+  ]) {
+    test('an opponent tally can settle an asserted score: $intro $result', () {
+      final prefix = '客队上半场共进二十球，$intro主队上半场以';
+      final spoken = '$prefix三十一比二十分$result';
+      final digits = '${prefix}31:2十分$result';
+      for (final (old, next) in [(spoken, digits), (digits, spoken)]) {
+        expect(companionScreenLineRepeats(next, [(text: old, at: 0)]), repeated, reason: '$old → $next');
+        final pace = CompanionScreenPace()..shown(0, reading(quip: old), quip: true);
+        expect(pace.quipIsNew(next, now: 1000), !repeated, reason: '$old → $next');
+      }
+    });
+  }
+
+  for (final report in ['有人误报', '据说', '听说', '传闻', '有人说', '媒体称']) {
+    test('a separate attribution does not confirm the following opponent tally: $report', () {
+      final start = '$report，客队上半场共进二十球，主队上半场以';
+      final spoken = '$start三十一比二十分轻松获胜';
+      final digits = '${start}31:2十分轻松获胜';
+      for (final (old, next) in [(spoken, digits), (digits, spoken)]) {
+        expect(companionScreenLineRepeats(next, [(text: old, at: 0)]), isTrue);
+        final pace = CompanionScreenPace()..shown(0, reading(quip: old), quip: true);
+        expect(pace.quipIsNew(next, now: 1000), isFalse);
+      }
+    });
+  }
+
   test('short tally clauses distinguish a degree from a point total', () {
     for (final (before, after, repeats) in [
       ('第三局客队进了十分漂亮的一球', '第三局客队进了非常漂亮的一球', true),
