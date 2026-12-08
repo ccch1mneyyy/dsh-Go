@@ -275,6 +275,126 @@ class CompanionScreenPace {
       .join(' ')
       .replaceAll('−', '-');
 
+  // A direct label or clickability claim can change by a single character.
+  // Compare only claims about the same control and the same property.
+  static const _controlReference =
+      r'(?:(?:页面|屏幕|标题|列表|窗口|这个|那个|左|右|上|下|该)[\p{Script=Han}0-9、]{0,24}|保存|发送)?';
+  static final _labelState = RegExp(
+    '^($_controlReference(?:按钮|状态标签))(?:上)?(?:写着|显示(?:为)?)'
+    r'\s*(“|「|『|")(已经|已|尚未|未)([\p{Script=Han}]+)(”|」|』|")$',
+    unicode: true,
+  );
+  static final _buttonState = RegExp(
+    '^($_controlReference按钮)(?:现在|目前|已经|终于)?'
+    r'(不?)(?:可以|能)点(?:击)?(?:了)?(?:呀|啊)?$',
+    unicode: true,
+  );
+  static const _closingQuote = {'“': '”', '‘': '’', '「': '」', '『': '』', '"': '"', "'": "'"};
+  static const _quoteStart = """[“‘「『"]|(?<![A-Za-z0-9])'""";
+  static final _openingControlQuote = RegExp(_quoteStart);
+  // A confirmation tag belongs to its claim. Keep decimal points and apostrophes inside words.
+  static final _controlPunctuation = RegExp(
+    r"""\\["'\\]|"""
+    """$_quoteStart|[”’」』]|'(?![A-Za-z0-9])|"""
+    r"""[，,]\s*(?:(?:对|是)(?:吗|吧)|是不是|对不对|还是[^“”‘’「」『』"'，,。！？!?；;\n]*)\s*[？?]|"""
+    r'[，,。！？!?；;\n]|\.(?![0-9])',
+  );
+  static final _reportedControl = RegExp(
+    '(?:说(?!明)|问)(?:道|过)?(?:[：:]?\$|(?=(?!按钮|状态标签)$_controlReference(?:按钮|状态标签)))'
+    r'|(?:据说|听说|提示说|通知说)(?=按钮|状态标签)',
+    unicode: true,
+  );
+  static final _conditionalControl = RegExp(
+    r'假[设如若定使]|如[果若]|倘[若使]|一旦|万一|即[使便]|除非|(?<![主需重次首紧])要是'
+    r'|^只要|只要(?!\s*(?:[￥¥$€£0-9零〇一二两三四五六七八九十百千万亿几半]|不到|大约))'
+    r'|举(?:例|(?:一?个)?例子)|[例比譬]如|打(?:一?个)?比方|比方说|(?:以|拿).+为例'
+    r'|^在.+情况下$|^当.+(?:时|时候)$',
+  );
+  static final _spokenOrWrittenWords = RegExp(r'(?:说|写|讲|听|读|录|留下|记下|引用)(?:过|下|出|来|完)?的话$');
+  // Bare 若 can introduce a condition with any subject. A quantity, idiom or
+  // a short name followed by a report of the person's activity is different.
+  static final _factualRuoLead = RegExp(
+    r'^若(?:干|.若.|无其事|有所思|无旁人)|^若(?![我你您他她它])[\p{Script=Han}]'
+    r'(?:(?:今天|今日|刚才|正在|目前|现在).+|(?:已经|已|刚)?(?:上线|在线|演示|签到|到场|发言|回复|出席|报到)(?:了|过|着)?)$',
+    unicode: true,
+  );
+
+  static bool _isConditionalControl(String clause) => _conditionalControl.hasMatch(clause) ||
+      (clause.endsWith('的话') && !_spokenOrWrittenWords.hasMatch(clause)) ||
+      (clause.startsWith('若') && !_factualRuoLead.hasMatch(clause));
+
+  static Iterable<(String, String, String)> _controlClauses(String text) sync* {
+    final quotes = <String>[];
+    final unquoted = StringBuffer();
+    var start = 0, visibleFrom = 0;
+    for (final mark in _controlPunctuation.allMatches(text)) {
+      final symbol = mark[0]!;
+      if (symbol.startsWith(r'\')) continue;
+      if (quotes.isNotEmpty && quotes.last == symbol) {
+        quotes.removeLast();
+        if (quotes.isEmpty) visibleFrom = mark.end;
+      } else if (_closingQuote[symbol] case final close?) {
+        if (symbol != "'" || _openingControlQuote.matchAsPrefix(text, mark.start) != null) {
+          if (quotes.isEmpty) {
+            unquoted.write(text.substring(visibleFrom, mark.start));
+            unquoted.write(' ');
+          }
+          quotes.add(close);
+        }
+      } else if (quotes.isEmpty && !_closingQuote.containsValue(symbol)) {
+        unquoted.write(text.substring(visibleFrom, mark.start));
+        yield (text.substring(start, mark.start).trim(), symbol, unquoted.toString().trim());
+        unquoted.clear();
+        start = visibleFrom = mark.end;
+      }
+    }
+    if (start < text.length) {
+      if (quotes.isEmpty) unquoted.write(text.substring(visibleFrom));
+      yield (text.substring(start).trim(), '', unquoted.toString().trim());
+    }
+  }
+
+  static ({Map<(String, String?), bool?> states, String wording}) _controlStates(String text) {
+    if (!text.contains('按钮') && !text.contains('状态标签')) return (states: const {}, wording: text);
+    final states = <(String, String?), bool?>{};
+    final wording = <String>[];
+    var reported = false, conditional = false;
+    for (final (clause, end, unquoted) in _controlClauses(text)) {
+      final quoteStart = clause.indexOf(_openingControlQuote);
+      final lead = quoteStart < 0 ? clause : clause.substring(0, quoteStart);
+      reported |= _reportedControl.hasMatch(lead);
+      conditional |= _isConditionalControl(unquoted);
+      final indirect = reported || conditional;
+      final comma = end == '，' || end == ',';
+      // A closed quotation ends reported speech, while a quoted value can be part of a condition.
+      reported = reported && comma && quoteStart < 0;
+      conditional = conditional && comma;
+      if (indirect || end.endsWith('？') || end.endsWith('?')) {
+        wording.add(clause);
+        continue;
+      }
+      final label = _labelState.firstMatch(clause);
+      final (String, String?) key;
+      final bool positive;
+      if (label != null && _closingQuote[label[2]] == label[5]) {
+        key = (label[1]!, label[4]!);
+        positive = label[3]!.startsWith('已');
+      } else {
+        final button = _buttonState.firstMatch(clause);
+        if (button == null) {
+          wording.add(clause);
+          continue;
+        }
+        key = (button[1]!, null);
+        positive = button[2]!.isEmpty;
+      }
+      wording.add(key.$2 == null ? '${key.$1}可以点击' : '${key.$1}写着${key.$2}');
+      // Conflicting statements about this control do not establish its state.
+      states.update(key, (old) => old == positive ? positive : null, ifAbsent: () => positive);
+    }
+    return (states: states, wording: wording.join('，'));
+  }
+
   static bool _alike(String left, String right) {
     if (left == right) return true;
     Set<String> pairs(String text) {
@@ -297,12 +417,31 @@ class CompanionScreenPace {
     if (!_hasQuipWords(line)) return null;
     final current = _withoutClockTimes(line);
     final words = _words(current);
+    final controls = _controlStates(current);
     for (final old in earlier.toList().reversed) {
       if (!_hasQuipWords(old)) continue;
       final previous = _withoutClockTimes(old);
       final oldScore = _separateScoreWords(previous, current);
       final newScore = _separateScoreWords(current, previous);
-      if (_alike(_words(oldScore.text), newScore.text == current ? words : _words(newScore.text))) {
+      var alike = _alike(_words(oldScore.text), newScore.text == current ? words : _words(newScore.text));
+      if (controls.states.isNotEmpty) {
+        final past = _controlStates(oldScore.text);
+        final opposite = past.states.entries.any((state) {
+          final now = controls.states[state.key];
+          return now != null && state.value != null && now != state.value;
+        });
+        // A short label may have too few matching bigrams after changing one
+        // character. The shared control and predicate identify its last state.
+        if (opposite) {
+          if (alike || _alike(_words(past.wording), _words(controls.wording))) return false;
+        } else if (!alike && past.states.length == controls.states.length) {
+          // For a short equivalent label, require every control state and all
+          // surrounding words to match. Numeric changes still count below.
+          alike = past.states.entries.every((state) => state.value != null && controls.states[state.key] == state.value)
+              && _words(past.wording) == _words(controls.wording);
+        }
+      }
+      if (alike) {
         return oldScore.sameWording && newScore.sameWording && _numbers(oldScore.text) == _numbers(newScore.text);
       }
     }

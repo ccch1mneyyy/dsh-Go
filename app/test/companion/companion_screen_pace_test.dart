@@ -436,6 +436,140 @@ void main() {
     }
   });
 
+  for (final (description, before, after, repeats) in [
+    for (final (description, sentence, repeats) in [
+      ('quoted correction', '她说：“不对，按钮现在可以点击了。”', true),
+      ('quoted instructions', '提示写着：“加载完成，右上角保存按钮现在可以点击了，请继续。”', true),
+      ('nested quotations', '她提醒：「原话是『稍等，保存按钮现在可以点击了』，请确认。」', true),
+      ('direct statement after a quoted prompt', '提示写着“加载完成”，右上角保存按钮现在可以点击了。', false),
+      ('direct statement after reported speech', '她说：“不对，稍等。”，保存按钮现在可以点击了。', false),
+      ('named save control', '保存按钮现在可以点击了。', false),
+      ('named send control', '发送按钮现在可以点击了。', false),
+      ('reported named control', '她说，保存按钮现在可以点击了。', true),
+      ('unquoted report in the same clause', '页面提示说保存按钮现在可以点击了。', true),
+      for (final report in ['页面上的提示框说', '屏幕右侧的通知说', '页面上的对话框询问', '页面上的说明里说'])
+        ('unquoted report from $report', '$report保存按钮现在可以点击了。', true),
+      ('a direct control is named for asking questions', '页面右侧的提问按钮现在可以点击了。', false),
+      ('unquoted report before a comma', '据说，保存按钮现在可以点击了，旁边还显示着刚保存的工作记录。', true),
+      ('an unquoted report ends at a full stop', '页面提示说请稍等。保存按钮现在可以点击了。', false),
+      ('a control name includes an explanation', '页面右侧的说明按钮现在可以点击了。', false),
+      ('hypothetical named control', '如果界面加载完成，保存按钮现在可以点击了。', true),
+      for (final (lead, repeats) in [
+        ('若网络断开，', true), ('倘若网络断开，', true), ('要是网络断开，', true),
+        ('若尚未加载，', true), ('若系统没有响应，', true),
+        for (final lead in [
+          '若没有网络', '若文件不存在', '若保存失败', '若下载完成', '若明天还能见面',
+          '一旦网络断开', '只要网络断开', '即使网络断开', '即便网络断开', '除非网络恢复',
+          '万一网络断开', '假若网络断开', '如若网络断开', '倘使网络断开', '假定网络断开',
+          '网络要是断开了', '网络一旦断开', '网络断开的话', '在网络断开的情况下', '当网络断开时',
+          '举个例子', '举一个例子', '譬如', '打个比方', '以这次断开为例',
+        ]) ('$lead，', true),
+        ('当晚网络断开了，', false), ('若琳今天上线了，', false), ('若琳正在演示，', false),
+        ('刚才网络断开了，', false), ('现在仅剩一张订单，', false),
+        ('当状态显示“离线”时，', true), ('在标签为“离线”的情况下，', true),
+        ('提示写着“当网络断开时”，', false), ('提示写着「在离线的情况下」，', false),
+        ('留言里是她刚刚写的话，', false), ('这张电影票只要十元，', false),
+        ('这个应用只要三兆空间，', false), ('若琳正在看直播，', false),
+        ('联系人若琳已上线，', false), ('若琳已上线，', false), ('若干条提示已出现，', false),
+        ('主要是网络不稳，', false), ('倘若网络断开，请稍等。', false),
+      ])
+        ('a condition before a control: $lead', '$lead保存按钮现在可以点击了，页面继续显示原来的订单详情。', repeats),
+      ('example of a named control', '比如，发送按钮现在可以点击了。', true),
+      ('curly single-quoted report', '她说：‘再等等呀，保存按钮现在可以点击了，那就点吧！’', true),
+      ('straight single-quoted report', "她说：'再等等呀，保存按钮现在可以点击了，那就点吧！'", true),
+      ('an English contraction before a direct statement', "提示是 Don't wait，保存按钮现在可以点击了。", false),
+      ('quoted value in a condition', '如果选中“初始状态”，保存按钮现在可以点击了。', true),
+      ('quoted value after an example', '举例，页面显示“加载完成”，发送按钮现在可以点击了。', true),
+      ('reported speech explicitly ends', '她说，“稍等，状态刚变化”，保存按钮现在可以点击了。', false),
+      ('a quoted condition has no force outside the notice', '提示写着“如果失败，稍后再试”，保存按钮现在可以点击了。', false),
+      ('a confirmation questions the claim', '保存按钮现在可以点击了，是不是？', true),
+      ('an alternative questions the claim', '保存按钮现在可以点击了，还是得先登录？', true),
+      ('an independent question follows the claim', '保存按钮现在可以点击了，图片呢？', false),
+      ('escaped quotes inside reported speech', r'她说："提示里写着\"稍后，保存按钮现在可以点击了，再等\"就好。"', true),
+      ('question about a named control', '发送按钮现在可以点击了？', true),
+    ])
+      (description, sentence, sentence.replaceFirst('可以', '不可以'), repeats),
+    ('opposite short labels', '按钮写着“已连接”', '按钮写着“未连接”', false),
+    ('an explicit connection label changes',
+      '标题下面这个小按钮写着“未连接”。', '标题下面这个小按钮写着“已连接”。', false),
+    ('a short affirmative label is restated', '按钮写着「已连接」。', '按钮写着「已经连接」。', true),
+    ('a short negative label is restated', '按钮写着“未连接”。', '按钮写着“尚未连接”。', true),
+    ('clickability of a short control is restated', '按钮现在可以点击了。', '按钮现在能点了。', true),
+    ('only the quotation marks change', '按钮写着"已连接"。', '按钮写着「已连接」。', true),
+    ('a count changes beside a short restatement',
+      '按钮写着「已连接」，还剩18项。', '按钮写着「已经连接」，还剩19项。', false),
+    ('the same negative label is restated',
+      '标题下面这个小按钮写着“尚未连接”。', '标题下面这个小按钮写着「未连接」。', true),
+    ('the same positive label is restated',
+      '页面右侧的状态标签显示「已经同步」。', '页面右侧的状态标签显示“已同步”。', true),
+    ('the same control can no longer be clicked',
+      '页面右上角的保存按钮现在可以点击了。', '页面右上角的保存按钮现在不可以点击了。', false),
+    ('an affirmative clickability label stays while the actual button changes',
+      '按钮写着『已可点击』，按钮不能点击，旁边显示着刚刚保存的那一份完整工作记录。',
+      '按钮写着『已可点击』，按钮可以点击，旁边显示着刚刚保存的那一份完整工作记录。', false),
+    ('a negative clickability label stays while the actual button changes',
+      '按钮写着『尚未可点击』，按钮不能点击，旁边显示着刚刚保存的那一份完整工作记录。',
+      '按钮写着『尚未可点击』，按钮可以点击，旁边显示着刚刚保存的那一份完整工作记录。', false),
+    ('the actual button stays while its clickability label changes',
+      '按钮写着「已可点击」，按钮可以点击，旁边显示着刚刚保存的那一份完整工作记录。',
+      '按钮写着「未可点击」，按钮可以点击，旁边显示着刚刚保存的那一份完整工作记录。', false),
+    ('equivalent negative action',
+      '页面右上角的保存按钮现在不能点击了。', '页面右上角的保存按钮现在不可以点击了。', true),
+    ('the tone of a control description changes',
+      '左侧那个小小的保存按钮终于能点了。', '左侧那个小小的保存按钮终于能点了呀。', true),
+    ('a clock advances beside the same label',
+      '时间是12:08，页面右侧的状态标签显示“已同步”。', '时间是12:09，页面右侧的状态标签显示“已同步”。', true),
+    ('a count changes beside the same label',
+      '剩余18项，页面右侧的状态标签显示“已同步”。', '剩余19项，页面右侧的状态标签显示“已同步”。', false),
+    ('a negation occurs in an unrelated comment',
+      '页面右上角的保存按钮还是灰色，留言说还没看到图片。', '页面右上角的保存按钮还是灰色，留言说还没有看到图片。', true),
+    ('the label is not attributed to a control',
+      '标题下面这行评论写着“尚未连接”。', '标题下面这行评论写着“未连接”。', true),
+    ('an example reported by another person',
+      '小李举例说，标题下面这个小按钮写着“未连接”。', '小李举例说，标题下面这个小按钮写着“已连接”。', true),
+    ('a confirmation question leaves clickability unsettled',
+      '右上角保存按钮现在可以点击了，对吗？界面还在加载，请稍候。', '右上角保存按钮现在不可以点击了，对吗？界面还在加载，请稍候。', true),
+    ('a question about loading follows a separate control statement',
+      '右上角保存按钮现在可以点击了。界面还在加载，对吗？', '右上角保存按钮现在不可以点击了。界面还在加载，对吗？', false),
+    ('a control statement ends before a decimal duration',
+      '按钮能点了. 剩余1.5秒。', '按钮不能点了. 剩余1.5秒。', false),
+    ('a conditional example separated by a comma',
+      '假设一种情形，标题下面这个小按钮写着“未连接”。', '假设一种情形，标题下面这个小按钮写着“已连接”。', true),
+    ('a position inside the control name contains punctuation',
+      '页面最上方、进度条下面的保存按钮写着「未保存」，这旁边还有一枚灰色的圆圈。',
+      '页面最上方、进度条下面的保存按钮写着「已保存」，这旁边还有一枚灰色的圆圈。', false),
+    ('two labels change in opposite directions',
+      '左边的状态标签显示“未连接”，右边的状态标签显示“已连接”。',
+      '左边的状态标签显示“已连接”，右边的状态标签显示“未连接”。', false),
+  ]) {
+    test('screen control changes: $description', () {
+      for (final (old, next) in [(before, after), (after, before)]) {
+        expect(companionScreenLineRepeats(next, [(text: old, at: 0)]), repeats);
+        final pace = CompanionScreenPace()..shown(0, reading(quip: old), quip: true);
+        expect(pace.quipIsNew(next, now: 1000), !repeats);
+      }
+    });
+  }
+
+  for (final (initial, changed) in [
+    ('标题下面这个小按钮写着“未连接”。', '标题下面这个小按钮写着“已连接”。'),
+    ('按钮写着“未连接”。', '按钮写着“已连接”。'),
+    ('按钮写着“未连接”.', '按钮写着“已连接”.'),
+    ('按钮能点了.', '按钮不能点了.'),
+  ]) {
+    test('screen control changes use the last matching state of $initial', () {
+      final history = [for (final line in [initial, changed]) (text: line, at: 0)];
+      final pace = CompanionScreenPace();
+      for (final line in history) {
+        pace.shown(line.at, reading(quip: line.text), quip: true);
+      }
+      expect(companionScreenLineRepeats(initial, history), isFalse);
+      expect(pace.quipIsNew(initial, now: 1000), isTrue);
+      expect(companionScreenLineRepeats(changed, history), isTrue);
+      expect(pace.quipIsNew(changed, now: 1000), isFalse);
+    });
+  }
+
   test('generic prefixes do not turn scores or ratios into clock times', () {
     for (final (earlier, line) in [
       ('现在1:10，落后不少。', '现在2:10，落后不少。'),
