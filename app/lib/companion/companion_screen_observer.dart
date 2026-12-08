@@ -751,12 +751,13 @@ class CompanionScreenObserver {
       void presented(String text, String id) {
         outcome = 'shown';
         final scope = _quipHistoryScope;
-        var nextSeq = scope?.nextSeq;
+        int? nextSeq;
         try {
           // A peer can commit while the surface is acknowledging this display.
           if (scope != null) nextSeq = scope.owner.store.archive['next_seq']! as int;
         } on Object {
-          // A failed archive read must still count the line the person saw.
+          // A failed archive read must still count the line the person saw,
+          // with an unknown frontier rather than one read before the display.
         }
         _pace.shown(agent.screenElapsedMs, reading, quip: false, text: text, id: id, nextSeq: nextSeq);
       }
