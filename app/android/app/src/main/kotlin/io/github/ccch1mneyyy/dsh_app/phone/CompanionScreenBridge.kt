@@ -289,8 +289,8 @@ private class ScreenSettings(private val app: Context) {
     private var activities = prefs.getStringSet("activities", emptySet())!!.toSet()
     private var serious = readTimes("serious")
     private var seriousClockCorrectionPending = false
-    private var costDay = prefs.getString("cost_day", "")!!
-    private var costs = runCatching { JSONObject(prefs.getString("costs", "{}")!!) }.getOrElse { JSONObject() }
+    private val costDays = runCatching { JSONObject(prefs.getString("cost_days", "{}")!!) }.getOrElse { JSONObject() }
+    private var costWindowDay: Long? = null
     private var lastObservedAt: Long? = null
     private var lastSilentReason: String? = null
 
@@ -484,8 +484,11 @@ private class ScreenSettings(private val app: Context) {
     }
 
     fun snapshot(): Map<String, Any?> = synchronized(lock) {
-        rollDay()
-        val values = costs.keys().asSequence().map { costs.opt(it) }.toList()
+        val today = LocalDate.now()
+        rollDay(today)
+        prepareCosts(today.toEpochDay())
+        val costs = costDays.optJSONObject(today.toEpochDay().toString())
+        val values = costs?.keys()?.asSequence()?.map { costs.opt(it) }?.toList().orEmpty()
         // A request without a known price leaves the rest counted: the total is then a floor.
         val estimated = values.filterIsInstance<Number>().sumOf { it.toDouble() }
         mapOf("enabled" to enabled, "generation" to generation, "resident_active" to (residentOwner != null),
@@ -500,25 +503,48 @@ private class ScreenSettings(private val app: Context) {
     }
 
     fun cost(id: String, at: Long, amount: Double?) {
-        val today = LocalDate.now().toString()
-        if (Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).toLocalDate().toString() != today) return
         synchronized(lock) {
-            rollDay()
-            // Revisions replace the same request estimate; they are not added twice.
+            val zone = ZoneId.systemDefault()
+            val today = LocalDate.now(zone).toEpochDay()
+            val day = Instant.ofEpochMilli(at).atZone(zone).toLocalDate().toEpochDay()
+            prepareCosts(today)
+            // A late price belongs to the original request, even if a zone change
+            // now assigns its dispatch instant to a different calendar date.
+            val originalDay = costDays.keys().asSequence().firstOrNull { costDays.optJSONObject(it)?.has(id) == true }
+            if (originalDay == null && day !in today - 6..today + 6) return
+            val key = originalDay ?: day.toString()
+            val costs = costDays.optJSONObject(key) ?: JSONObject().also { costDays.put(key, it) }
             costs.put(id, amount ?: JSONObject.NULL)
-            prefs.edit().putString("cost_day", costDay).putString("costs", costs.toString()).apply()
+            prefs.edit().putString("cost_days", costDays.toString()).apply()
         }
         signal()
     }
 
-    /** Drop yesterday's local summary on first access, including after restart. */
-    private fun rollDay() {
-        val today = LocalDate.now().toString()
-        if (day == today && costDay == today) return
-        if (day != today) { day = today; activities = emptySet() }
-        if (costDay != today) { costDay = today; costs = JSONObject() }
-        prefs.edit().putString("activity_day", day).putStringSet("activities", activities)
-            .putString("cost_day", costDay).putString("costs", costs.toString()).apply()
+    private fun prepareCosts(today: Long) {
+        if (costWindowDay == today) return
+        val window = today - 6..today + 6
+        val legacy = prefs.contains("cost_day") || prefs.contains("costs")
+        if (legacy) {
+            val savedDay = runCatching { LocalDate.parse(prefs.getString("cost_day", null)).toEpochDay() }.getOrNull()
+            val saved = runCatching { JSONObject(prefs.getString("costs", "{}")!!) }.getOrNull()
+            if (savedDay != null && savedDay in window && saved != null && saved.length() != 0 && !costDays.has(savedDay.toString())) {
+                costDays.put(savedDay.toString(), saved)
+            }
+        }
+        val expired = costDays.keys().asSequence().filter { it.toLongOrNull() !in window }.toList()
+        expired.forEach { costDays.remove(it) }
+        if (legacy || expired.isNotEmpty()) {
+            prefs.edit().putString("cost_days", costDays.toString()).remove("cost_day").remove("costs").apply()
+        }
+        costWindowDay = today
+    }
+
+    /** Activities remain a summary of the current local day. */
+    private fun rollDay(today: LocalDate = LocalDate.now()) {
+        if (day == today.toString()) return
+        day = today.toString()
+        activities = emptySet()
+        prefs.edit().putString("activity_day", day).putStringSet("activities", activities).apply()
     }
 
     companion object {
