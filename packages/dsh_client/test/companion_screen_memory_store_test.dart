@@ -185,7 +185,7 @@ void main() {
     return () => writeHeader(header);
   }
 
-  for (final access in ['original', 'removed hard link', 'different file']) {
+  for (final access in ['original', 'removed hard link', 'different file', 'deleted name collides']) {
     test('a damaged journal respects an idle Linux reader: $access', () async {
       deferScreen('screen::earlier');
       final path = '${store.databasePath}.screen-usage.sqlite';
@@ -194,18 +194,22 @@ void main() {
       final alias = '${other.path}/${File(path).uri.pathSegments.last}';
       if (access == 'removed hard link') {
         expect((await Process.run('ln', [path, alias])).exitCode, 0);
-      } else if (access == 'different file') {
+      } else if (access == 'different file' || access == 'deleted name collides') {
         File(path).copySync(alias);
       }
-      final sameFile = access != 'different file';
+      final sameFile = access == 'original' || access == 'removed hard link';
       final peer = await Process.start(Platform.resolvedExecutable,
           ['run', 'test/support/idle_journal_reader.dart', access == 'original' ? path : alias]);
       final diagnostics = peer.stderr.transform(utf8.decoder).join();
       try {
         final lines = peer.stdout.transform(utf8.decoder).transform(const LineSplitter());
         expect(await lines.first.timeout(const Duration(seconds: 20)), 'ready');
-        if (access == 'removed hard link') {
+        if (access == 'removed hard link' || access == 'deleted name collides') {
           File(alias).deleteSync();
+          if (access == 'deleted name collides') {
+            // procfs appends this suffix to the unrelated file that the peer still has open.
+            expect((await Process.run('ln', [path, '$alias (deleted)'])).exitCode, 0);
+          }
         }
         expect(store.deferShownScreenOriginal(shownLine('screen::next')), isFalse);
         expect(File(path).existsSync(), sameFile);
