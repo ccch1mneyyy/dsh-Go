@@ -5925,6 +5925,65 @@ void main() {
     }
   });
 
+  for (final aside in [false, true]) {
+    for (final repeats in [false, true]) {
+      test('late screen history is checked before display: aside=$aside, repeats=$repeats', () async {
+        const words = '渡口的小船靠岸了。';
+        final dir = await Directory.systemTemp.createTemp('screen-last-history-');
+        final path = '${dir.path}/memory.sqlite';
+        final visit = await _Visit.open([
+          _message(words: jsonEncode({'scene': 'video', 'mood': 'calm', 'salience': .95, 'busy': false,
+            'quip': aside ? '' : words, 'emotion': 'calm'})),
+          if (aside) _message(words: words),
+        ], memoryPath: path, clock: () => CompanionInitiativeClock(wallMs: _now, monoMs: 0, offsetMinutes: 0));
+        final ui = _AmbientUi();
+        final resident = _screenStoryResident(visit, ui);
+        await resident.openMemory();
+        final peer = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _now);
+        final before = peer.submitMessage(id: 'screen::edited', sessionId: peer.lightSessionId, role: 'assistant',
+          text: '球场上起风了。', saidAtUtc: _now, offsetMinutes: 0, characterId: visit.attachment.characterId);
+        final native = _ScreenSamplePort(frequency: 'normal')..install();
+        final waiting = Completer<void>(), release = Completer<void>();
+        final observer = CompanionScreenObserver(agent: visit.agent, isPresenting: () async {
+          if (native.seriousPermitCalls > 0 && visit.requests.length == (aside ? 2 : 1) && !waiting.isCompleted) {
+            waiting.complete();
+            await release.future;
+          }
+          return false;
+        });
+        try {
+          observer.start();
+          await native.noted.future.timeout(const Duration(seconds: 8));
+          native.releaseNote.complete();
+          await waiting.future.timeout(const Duration(seconds: 8));
+          final latest = repeats ? words : '树梢有一只白鹭。';
+          if (aside) {
+            peer.submitMessage(id: 'screen::other-display', sessionId: peer.lightSessionId, role: 'assistant',
+              text: latest, saidAtUtc: _now, offsetMinutes: 0, characterId: visit.attachment.characterId);
+          } else {
+            peer.editMessage(id: before['id']! as String, expectedSourceRev: 1, text: latest);
+          }
+          release.complete();
+          await _until(() => native.finished.isNotEmpty);
+          expect(ui.presented.map((line) => line.text), repeats ? isEmpty : [words]);
+          expect(native.finished.single['outcome'], repeats ? 'skipped' : 'shown');
+          expect(visit.memory.store.messages().where((r) => r['text'] == words), hasLength(1));
+          expect(visit.requests, hasLength(aside ? 2 : 1));
+        } finally {
+          if (!native.releaseNote.isCompleted) native.releaseNote.complete();
+          if (!release.isCompleted) release.complete();
+          observer.dispose();
+          await pumpEventQueue();
+          native.close();
+          peer.close();
+          resident.close();
+          await visit.close();
+          await dir.delete(recursive: true);
+        }
+      });
+    }
+  }
+
   for (final scenario in ['new lease', 'same lease retry', 'reused token later']) {
     test('the floating chat keeps the presentation identity of each screen quip: $scenario', () async {
       const first = '水壶响起来了。';

@@ -410,8 +410,8 @@ extension CompanionAgentAmbient on CompanionAgent {
       );
       final said = companionScreenLineWords(request.text);
       if (!current() || message == null || message.calls.isNotEmpty || said.isEmpty) return false;
-      if (lineRepeats?.call(said) ?? screenLineRepeats(said)) return false;
       if (!await isCurrentObservation() || !current()) return false;
+      if (lineRepeats?.call(said) ?? screenLineRepeats(said)) return false;
       final origin = visit.screenLineOrigin;
       return await visit.presentScreenLine(origin, (sourceId) async {
         final reply = parseCompanionReply(request.text, emotions: visit.moves.emotionLabels);

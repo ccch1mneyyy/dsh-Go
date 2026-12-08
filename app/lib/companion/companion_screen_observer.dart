@@ -737,10 +737,10 @@ class CompanionScreenObserver {
       }).then(_stateReply());
       if (!_enabled || generation != _generation) return;
       // Check the scope before using cached words. Acknowledging a visible line must not need another archive read.
-      final historyScope = agent.screenHistoryScope;
-      if (!companionScreenHistoryMatches(_quipHistoryScope, historyScope)) _pace.clearQuips();
-      _quipHistoryScope = historyScope;
       bool isNewLine(String text) {
+        final scope = agent.screenHistoryScope;
+        if (!companionScreenHistoryMatches(_quipHistoryScope, scope)) _pace.clearQuips();
+        _quipHistoryScope = scope;
         final words = companionScreenLineWords(text);
         return _pace.quipIsNew(
           words,
@@ -763,6 +763,11 @@ class CompanionScreenObserver {
         if (await isPresenting?.call() ?? false) return;
         if (!await _valid(token, generation, requireIdle: _pace.waitsForIdle(reading))) return;
         if (!_enabled || generation != _generation || agent.running) return;
+        // A second owner may save or correct the same line while the overlay is answering.
+        if (_quipHistoryScope != agent.screenHistoryScope && !isNewLine(reading.quip)) {
+          outcome = 'skipped';
+          return;
+        }
         attemptedQuip = true;
         await agent.presentScreenQuip(
           text: reading.quip,
