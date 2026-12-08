@@ -30,7 +30,7 @@ class CompanionScreenPace {
   int? _seriousAt;
   int? _userAt;
   int _unanswered = 0;
-  final List<CompanionScreenLine> _recentQuips = [];
+  final List<CompanionDisplayedScreenLine> _recentQuips = [];
 
   /// Salience at which she speaks up even while the person is busy.
   static const busySalience = .85;
@@ -80,23 +80,28 @@ class CompanionScreenPace {
   /// Whether her line must find the person idle: only where busy matters.
   bool waitsForIdle(CompanionScreenReading reading) => _tempo.mindsBusy && reading.salience < busySalience;
 
-  bool quipIsNew(String text, {int? now, bool Function()? earlierRepeats}) {
+  bool quipIsNew(String text, {
+    int? now,
+    bool Function()? earlierRepeats,
+    bool Function(List<CompanionDisplayedScreenLine>)? historyRepeats,
+  }) {
     if (now != null) _recentQuips.removeWhere((line) => now - line.at > companionScreenRepeatWindow);
-    return _hasQuipWords(text) &&
-        !(_repeats(text, _recentQuips.map((line) => line.text)) ?? earlierRepeats?.call() ?? false);
+    if (!_hasQuipWords(text)) return false;
+    if (historyRepeats != null) return !historyRepeats(_recentQuips);
+    return !(_repeats(text, _recentQuips.map((line) => line.text)) ?? earlierRepeats?.call() ?? false);
   }
 
   /// A different history retires only its cached words, keeping the real pace.
   void clearQuips() => _recentQuips.clear();
 
   /// Only an actual visible presentation creates an unanswered opportunity.
-  void shown(int now, CompanionScreenReading reading, {required bool quip, String? text}) {
+  void shown(int now, CompanionScreenReading reading, {required bool quip, String? text, String? id, int? nextSeq}) {
     _seriousAt = now;
     _unanswered++;
     _recentQuips.removeWhere((line) => now - line.at > companionScreenRepeatWindow);
     final words = text ?? (quip ? reading.quip : null);
     if (words != null) {
-      _recentQuips.add((text: words, at: now));
+      _recentQuips.add((text: words, at: now, id: id, nextSeq: nextSeq));
     }
   }
 
@@ -308,6 +313,37 @@ class CompanionScreenPace {
 /// A line she said about the screen, kept in the conversation on this phone,
 /// and when she said it (ms on the caller's clock).
 typedef CompanionScreenLine = ({String text, int at});
+
+/// A local display can precede its durable receipt or survive a failed write.
+typedef CompanionDisplayedScreenLine = ({String text, int at, String? id, int? nextSeq});
+
+/// [stored] is in original archive sequence order. Interleave each local display
+/// at the archive frontier it actually observed. A delayed save of the same id
+/// is a receipt for that display, not another time that the person saw it.
+bool companionOrderedScreenLineRepeats(
+  String text,
+  List<CompanionDisplayedScreenLine> displayed,
+  Iterable<({String id, String text, int seq})> stored,
+) {
+  final localIds = {for (final line in displayed) ?line.id};
+  final rows = stored.where((row) => !localIds.contains(row.id)).iterator;
+  Iterable<String> words() sync* {
+    var available = rows.moveNext();
+    for (final line in displayed) {
+      final next = line.nextSeq;
+      while (available && (next == null || rows.current.seq < next)) {
+        yield rows.current.text;
+        available = rows.moveNext();
+      }
+      yield line.text;
+    }
+    while (available) {
+      yield rows.current.text;
+      available = rows.moveNext();
+    }
+  }
+  return CompanionScreenPace._repeats(text, words()) ?? false;
+}
 
 /// Whether [line] says again, in nearly the same words, what she said lately.
 /// The same thing in other words is the model's call: it is shown [earlier].

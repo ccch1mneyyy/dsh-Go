@@ -6509,6 +6509,64 @@ void main() {
     });
   }
 
+  for (final withWeather in [false, true]) {
+    for (final returnsToFirst in [false, true]) {
+      test('a newer committed screen line decides the next count (weather: $withWeather, changed back: $returnsToFirst)', () async {
+        const first = '这一轮测试还剩18个失败。';
+        const next = '这一轮测试还剩1个失败。';
+        const weather = '草坪上停着一只白鹭。';
+        final candidate = returnsToFirst ? first : next;
+        final dir = await Directory.systemTemp.createTemp('screen-history-order-');
+        final path = '${dir.path}/memory.sqlite';
+        var elapsed = 100000;
+        final visit = await _Visit.open([
+          for (final text in [first, if (withWeather) weather, candidate])
+            _message(words: jsonEncode({
+              'scene': 'coding', 'mood': 'calm', 'salience': .99, 'busy': false, 'quip': text, 'emotion': 'calm',
+            })),
+        ], memoryPath: path, clock: () => CompanionInitiativeClock(
+          wallMs: _now + elapsed, monoMs: elapsed, offsetMinutes: 480,
+        ), screenElapsedMilliseconds: () => elapsed);
+        final ui = _AmbientUi();
+        final resident = _screenStoryResident(visit, ui);
+        await resident.openMemory();
+        final native = _ScreenSamplePort(frequency: 'normal')..install();
+        final other = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _now + elapsed);
+        final observer = CompanionScreenObserver(agent: visit.agent);
+        try {
+          observer.start();
+          await native.noted.future.timeout(const Duration(seconds: 8));
+          native.releaseNote.complete();
+          await _until(() => native.finished.length == 1);
+          final archive = other.archive;
+          other.saveShownScreenOriginal((
+            id: 'screen::other-resident',
+            history: (id: archive['id']! as String, cutoff: archive['history_after_seq']! as int),
+            words: next, sessionId: other.lightSessionId, characterId: visit.attachment.characterId,
+            hostKey: null, saidAtUtc: _now + elapsed, offsetMinutes: 480, saw: null, appLabel: null,
+          ));
+          for (var i = 1; i <= (withWeather ? 2 : 1); i++) {
+            elapsed += companionScreenTempos['normal']!.aside;
+            await _until(() => native.finished.length == i + 1);
+          }
+          expect(ui.presented.map((line) => line.text), [first, if (withWeather) weather, if (returnsToFirst) first]);
+          expect(native.finished.last['outcome'], returnsToFirst ? 'shown' : 'skipped');
+          final saved = other.messages().where((r) => (r['id']! as String).startsWith('screen:'));
+          expect(saved.map((r) => r['text']), [first, next, if (withWeather) weather, if (returnsToFirst) first]);
+        } finally {
+          if (!native.releaseNote.isCompleted) native.releaseNote.complete();
+          observer.dispose();
+          await pumpEventQueue();
+          native.close();
+          resident.close();
+          await visit.close();
+          other.close();
+          await dir.delete(recursive: true);
+        }
+      });
+    }
+  }
+
   for (final (asAside, count, modeChanges, change) in [
     for (final asAside in [false, true]) for (final count in [18, 1]) (asAside, count, true, ''),
     for (final change in ['', 'an unrelated pinned memory', 'a corrected screen source', 'an erased screen source'])

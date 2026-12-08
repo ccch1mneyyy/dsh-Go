@@ -736,7 +736,7 @@ class CompanionScreenObserver {
         'op': 'note', 'scene': reading.scene, 'generation': state.value['generation'],
       }).then(_stateReply());
       if (!_enabled || generation != _generation) return;
-      // Check the scope before using cached words. Acknowledging a visible line must not need another archive read.
+      // Check the scope before using cached words.
       bool isNewLine(String text) {
         final scope = agent.screenHistoryScope;
         if (!companionScreenHistoryMatches(_quipHistoryScope, scope)) _pace.clearQuips();
@@ -745,12 +745,20 @@ class CompanionScreenObserver {
         return _pace.quipIsNew(
           words,
           now: agent.screenElapsedMs,
-          earlierRepeats: () => agent.screenLineRepeats(words),
+          historyRepeats: (displayed) => agent.screenLineRepeats(words, displayed: displayed),
         );
       }
-      void presented(String text) {
+      void presented(String text, String id) {
         outcome = 'shown';
-        _pace.shown(agent.screenElapsedMs, reading, quip: false, text: text);
+        final scope = _quipHistoryScope;
+        var nextSeq = scope?.nextSeq;
+        try {
+          // A peer can commit while the surface is acknowledging this display.
+          if (scope != null) nextSeq = scope.owner.store.archive['next_seq']! as int;
+        } on Object {
+          // A failed archive read must still count the line the person saw.
+        }
+        _pace.shown(agent.screenElapsedMs, reading, quip: false, text: text, id: id, nextSeq: nextSeq);
       }
       var attemptedQuip = false;
       if (_pace.quipDue(agent.screenElapsedMs, reading, userBusy: sample['busy'] != false) &&
@@ -778,7 +786,7 @@ class CompanionScreenObserver {
           app: context['app_label'] as String?,
           saw: reading.saw,
           scene: reading.scene,
-          onShown: presented,
+          onShownOriginal: presented,
         );
         if (outcome == 'shown') return;
       }
@@ -807,7 +815,7 @@ class CompanionScreenObserver {
               _enabled &&
               generation == _generation,
           lineRepeats: (text) => repeatedAside = !isNewLine(text),
-          onShown: presented,
+          onShownOriginal: presented,
           onFailure: (reason) {
             failure = reason;
           },

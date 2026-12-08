@@ -125,15 +125,15 @@ extension CompanionAgentAmbient on CompanionAgent {
   }
 
   /// Whether [text] says again what she said about the screen lately.
-  bool screenLineRepeats(String text) {
+  bool screenLineRepeats(String text, {List<CompanionDisplayedScreenLine> displayed = const []}) {
     final visit = _visit;
     final owner = visit?.memory;
-    if (visit == null || owner == null) return false;
-    owner.flushShownScreenLines();
-    return companionScreenLineRepeats(
-      companionScreenLineWords(text),
-      companionScreenLinesLately(owner, visit.characterId, now: visit.screenClock.wallMs, limit: null),
-    );
+    owner?.flushShownScreenLines();
+    return companionOrderedScreenLineRepeats(companionScreenLineWords(text), displayed, [
+      if (visit != null && owner != null)
+        for (final row in _recentScreenRows(owner, visit.characterId, now: visit.screenClock.wallMs, limit: null))
+          (id: row['id']! as String, text: row['text']! as String, seq: row['first_seq']! as int),
+    ]);
   }
 
   /// Said aloud when her voice is on, then kept in her conversation.
@@ -147,6 +147,7 @@ extension CompanionAgentAmbient on CompanionAgent {
     String? scene,
     String? saw,
     void Function(String)? onShown,
+    void Function(String text, String id)? onShownOriginal,
   }) async {
     text = companionScreenLineWords(text);
     final visit = _visit;
@@ -161,7 +162,10 @@ extension CompanionAgentAmbient on CompanionAgent {
     final id = sampleId == null || sampleId.isEmpty ? 'screen-quip:$observedAtMs' : 'screen-quip:$observedAtMs:$sampleId';
     return visit.presentScreenLine(origin, (sourceId) async {
       final shown = await ui.presentLine(id: id, text: text, emotion: emotion, speak: true);
-      if (shown) onShown?.call(text);
+      if (shown) {
+        onShown?.call(text);
+        onShownOriginal?.call(text, sourceId);
+      }
       if (shown && (visit.active || origin.owner != null)) {
         try {
           await visit.rememberScreenLine(text, id: sourceId, origin: origin, source: source, app: app, scene: scene, saw: saw);
@@ -181,6 +185,7 @@ extension CompanionAgentAmbient on CompanionAgent {
     required Future<bool> Function() isCurrentObservation,
     bool Function(String)? lineRepeats,
     void Function(String)? onShown,
+    void Function(String text, String id)? onShownOriginal,
     void Function(String reason)? onFailure,
   }) async {
     final visit = _visit;
@@ -421,7 +426,10 @@ extension CompanionAgentAmbient on CompanionAgent {
           emotion: reply.marks.where((mark) => mark.kind == CompanionMarkKind.emotion).lastOrNull?.name ?? 'calm',
           speak: true,
         );
-        if (shown) onShown?.call(said);
+        if (shown) {
+          onShown?.call(said);
+          onShownOriginal?.call(said, sourceId);
+        }
         if (shown && (visit.active || origin.owner != null)) {
           await visit.rememberScreenLine(
             said,
