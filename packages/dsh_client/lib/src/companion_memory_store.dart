@@ -837,8 +837,10 @@ class CompanionMemoryStore {
               latest[receipt.table] = time;
               times[receipt.position] = time;
             } else if (callbackPositions?.contains(receipt.position) ?? false) {
-              // The live callback has a time, but its unused copy cannot order later receipts.
-              times[receipt.position] = math.max(latest[receipt.table] ?? 0, throughTime!);
+              // A valid live callback orders later receipts in its table. An invalid copy does not.
+              final time = math.max(latest[receipt.table] ?? 0, throughTime!);
+              if (receipt.valid()) latest[receipt.table] = time;
+              times[receipt.position] = time;
             }
           }
           candidates.sort((a, b) {

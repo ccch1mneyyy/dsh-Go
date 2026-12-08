@@ -2017,6 +2017,72 @@ void main() {
     });
   }
 
+  test('a live callback keeps a later legacy reply of its table behind it after the clock went back', () {
+    final first = say('user::one', '灯在哪里？', role: 'user');
+    final second = say('user::two', '船呢？', role: 'user');
+    final third = say('user::three', '帆呢？', role: 'user');
+    store.editMessage(id: 'user::two', expectedSourceRev: 1, text: '船在谁手里？');
+    final revision = store.archive['control_revision'] as int;
+    final start = now;
+    now = start + 10;
+    deferScreen('screen::earlier');
+    now = start + 15;
+    expect(
+      store.deferConfirmedHostReply(
+        source: first,
+        requestId: 'first',
+        controlRevision: revision,
+        text: '蓝灯。',
+        saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true),
+      ),
+      isTrue,
+    );
+    now = start + 20;
+    final at = DateTime.fromMillisecondsSinceEpoch(now, isUtc: true);
+    expect(
+      store.deferConfirmedHostReply(source: second, requestId: 'second', controlRevision: revision, text: '有帆。', saidAt: at),
+      isTrue,
+    );
+    // The wall clock went back before the next reply in the same table was journaled.
+    now = start + 12;
+    expect(
+      store.deferConfirmedHostReply(
+        source: third,
+        requestId: 'third',
+        controlRevision: revision,
+        text: '白帆。',
+        saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true),
+      ),
+      isTrue,
+    );
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    final side = sqlite3.open(path);
+    for (final row in side.select("SELECT name FROM sqlite_schema WHERE type='trigger'")) {
+      side.execute("DROP TRIGGER ${row['name']}");
+    }
+    side.execute('DROP TABLE original_receipt_order');
+    side.close();
+    const id = 'reply:user::two:second';
+    store.submitMessage(
+      id: id,
+      sessionId: 'light:screen',
+      role: 'assistant',
+      text: '有帆。',
+      saidAtUtc: at.millisecondsSinceEpoch,
+      offsetMinutes: 0,
+      characterId: character,
+      expectedControlRevision: revision,
+    );
+    expect(store.messages().map((r) => r['id']), [
+      'user::one', 'user::two', 'user::three', 'screen::earlier', 'reply:user::one:first', id,
+    ]);
+    store.close();
+    open();
+    expect(store.messages().map((r) => r['id']), [
+      'user::one', 'user::two', 'user::three', 'screen::earlier', 'reply:user::one:first', id, 'reply:user::three:third',
+    ]);
+  });
+
   for (final (savedTime, damagedTable) in [
     (20, null), (1000, null), (20, 'shown_screen_lines'), (1000, 'confirmed_host_replies'),
   ]) {
