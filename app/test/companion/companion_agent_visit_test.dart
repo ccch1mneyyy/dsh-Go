@@ -3024,6 +3024,39 @@ void main() {
     });
   }
 
+  test('a changed connection label can be shown after reopening the room', () async {
+    final dir = await Directory.systemTemp.createTemp('screen-control-label-');
+    addTearDown(() => dir.delete(recursive: true));
+    final path = '${dir.path}/memory.sqlite';
+    const off = '标题下面这个小按钮写着“未连接”。';
+    const on = '标题下面这个小按钮写着“已连接”。';
+    var visit = await _Visit.open([], memoryPath: path);
+    var ui = _AmbientUi();
+    var resident = _screenStoryResident(visit, ui);
+    await resident.openMemory();
+    Future<bool> show(String text) {
+      visit.replies.add(_message(words: text));
+      return visit.agent.observeScreen(
+        context: {'type': 'screen_observation', 'observed_at_ms': _now, 'package_name': 'test.reader',
+          'capture_method': 'tree', 'text': '今天的设备连接页面。'},
+        isCurrentObservation: () async => true,
+      );
+    }
+    expect(await show(off), isTrue);
+    expect(ui.presented.map((line) => line.text), [off]);
+    resident.close();
+    await visit.close();
+    visit = await _Visit.open([], memoryPath: path);
+    ui = _AmbientUi();
+    resident = _screenStoryResident(visit, ui);
+    await resident.openMemory();
+    expect(await show(on), isTrue);
+    expect(await show(on), isFalse);
+    expect(await show(off), isTrue);
+    expect(ui.presented.map((line) => line.text), [on, off]);
+    expect(visit.memory.store.messages().map((row) => row['text']), [off, on, off]);
+  });
+
   test('a corrected clock ages previously shown speech after a later conversation and a cold open', () async {
     final dir = await Directory.systemTemp.createTemp('screen-history-clock-');
     addTearDown(() => dir.delete(recursive: true));
