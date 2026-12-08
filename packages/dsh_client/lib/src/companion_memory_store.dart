@@ -142,6 +142,11 @@ class CompanionMemoryStore {
       _createId = createId ?? uuidV4 {
     try {
       setRequestBudget(requestBudget);
+      _db.createFunction(functionName: 'companion_screen_has_text', argumentCount: const AllowedArgumentCount(1),
+          deterministic: true, function: (args) {
+            final words = args.single;
+            return words is String && companionScreenHasText(words) ? 1 : 0;
+          });
       _db.execute('PRAGMA foreign_keys = ON');
       _db.execute('PRAGMA busy_timeout = 1000');
       final version = _supportedSchemaVersion();
@@ -1504,6 +1509,7 @@ class CompanionMemoryStore {
     final rows = _db.select('''
       SELECT m.text FROM memory_messages m JOIN memory_archive a ON a.id=?
       WHERE m.id=? AND m.role='assistant' AND m.scope='real' AND m.first_seq>a.history_after_seq
+        AND companion_screen_has_text(m.text)
     ''', [archiveId, id]);
     return rows.isEmpty ? null : rows.single['text'] as String;
   }
@@ -1538,6 +1544,7 @@ class CompanionMemoryStore {
       WHERE m.session_id=? AND m.character_id=? AND m.scope='real'
         AND m.first_seq>? AND m.first_seq<?
         AND m.role='assistant' AND substr(m.id,1,8)='screen::' AND length(m.id)>8 AND instr(substr(m.id,9),':')=0
+        AND companion_screen_has_text(m.text)
       ORDER BY m.first_seq DESC LIMIT 8
     ''',
       [sessionId, characterId, after, beforeSeq],
@@ -1734,8 +1741,9 @@ class CompanionMemoryStore {
         values.add(characterId);
       }
     }
+    const screen = "m.role='assistant' AND substr(m.id,1,7)='screen:'";
     if (forModel) {
-      where.add("m.scope='real' AND m.first_seq>?");
+      where.add("m.scope='real' AND m.first_seq>? AND (NOT ($screen) OR companion_screen_has_text(m.text))");
       values.add(archive['history_after_seq']);
     }
     // The chronological index would scan old chat just to avoid sorting this short time window.
@@ -1755,7 +1763,6 @@ class CompanionMemoryStore {
     }
 
     if (screenLimit == null) return read(limit);
-    const screen = "m.role='assistant' AND substr(m.id,1,7)='screen:'";
     return [...read(limit, kind: 'NOT ($screen)'), ...read(screenLimit, kind: screen)]
       ..sort((a, b) => (a['first_seq']! as int).compareTo(b['first_seq']! as int));
   }
