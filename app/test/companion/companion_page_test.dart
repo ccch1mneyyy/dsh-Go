@@ -8391,6 +8391,46 @@ void main() {
         await tester.pump(const Duration(seconds: 10));
       });
 
+      for (final (name, count, cluster, ending) in [
+        ('exact UTF-16 limit', 78, '🐋', ''),
+        ('ordinary long reply', 79, '灯', '亮'),
+        ('supplementary character', 78, '🐋', '尾声'),
+        ('combining accent', 78, 'e\u0301', '尾声'),
+        ('joined emoji', 77, '👩‍🚀', '尾声'),
+        ('variation selector', 78, '❤\uFE0F', '尾声'),
+      ]) {
+        testWidgets('the home widget keeps whole characters from a room reply ($name)', (tester) async {
+          final prefix = '海' * count;
+          final words = '$prefix$cluster$ending';
+          final updates = <String>[];
+          const channel = MethodChannel('dsh/companion_widget');
+          final messenger = tester.binding.defaultBinaryMessenger;
+          messenger.setMockMethodCallHandler(channel, (call) async {
+            if (call.arguments case {'line': final String line}) {
+              updates.add(line);
+            }
+            return true;
+          });
+          final client = MockClient((request) async {
+            final body = jsonDecode(request.body) as Map<String, Object?>;
+            return _isChat2(body) ? _reply2(words: words) : http.Response('', 401);
+          });
+          addTearDown(() async {
+            await tester.pumpWidget(const SizedBox());
+            messenger.setMockMethodCallHandler(channel, null);
+            client.close();
+          });
+
+          await openLight(tester, apiKey: 'test-room-key', client: client);
+          await say(tester, '潮声怎么样？');
+          await _until2(tester, () => updates.any((line) => line.startsWith(prefix)));
+          expect(find.text(words), findsOneWidget);
+          final memory = await memoryOf(tester);
+          expect(memory.store.messages().map((row) => row['text']), contains(words));
+          expect(updates.where((line) => line.startsWith(prefix)).last, ending.isEmpty ? words : '$prefix…');
+        });
+      }
+
       testWidgets('with no host she answers straight from the model and keeps the chat here', (tester) async {
         final asked = <Map<String, Object?>>[];
         final client = MockClient.streaming((request, body) async {
