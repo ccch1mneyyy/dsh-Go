@@ -25,6 +25,7 @@ import 'package:dsh_app/companion/companion_pack.dart';
 import 'package:dsh_app/companion/companion_public_lookup.dart';
 import 'package:dsh_app/companion/companion_screen_observer.dart';
 import 'package:dsh_app/companion/companion_screen_pace.dart';
+import 'package:dsh_app/companion/companion_session_tools.dart';
 import 'package:dsh_app/companion/companion_signal_consent.dart';
 import 'package:dsh_app/companion/companion_signals.dart';
 import 'package:dsh_app/companion/companion_state.dart';
@@ -1216,6 +1217,7 @@ class _FakePhone {
 class _NoticeInbox extends FakeCompanionNotices {
   final firstJudged = Completer<void>();
   final firstSaid = Completer<void>();
+  final segmentsByKey = <String, List<CompanionNoticeSegment>>{};
   @override
   Future<CompanionNoticeBatch?> takeBatch(String pkg, List<String> keys, int expected) async {
     final batch = await super.takeBatch(pkg, keys, expected);
@@ -1231,7 +1233,8 @@ class _NoticeInbox extends FakeCompanionNotices {
           (
             key: item.key,
             segments: [
-              for (final segment in item.segments) (text: segment.text, atMs: segment.atMs, personId: 'a' * 64),
+              for (final segment in segmentsByKey[item.key] ?? item.segments)
+                (text: segment.text, atMs: segment.atMs, personId: 'a' * 64),
             ],
           ),
       ],
@@ -1248,11 +1251,11 @@ class _NoticeInbox extends FakeCompanionNotices {
 }
 
 const _offer = '聊天里小石问起周末安排，要我帮你想个回复吗？';
-http.Response _noticeOutput({bool remember = false}) => _message(
+http.Response _noticeOutput({bool remember = false, int segment = 0}) => _message(
   words: jsonEncode([
     {
       'id': 0,
-      'segment': 0,
+      'segment': segment,
       'action': remember ? 'remember' : 'say',
       'person': '小石',
       'text': remember ? '周五有包裹要领。' : _offer,
@@ -7283,6 +7286,180 @@ void main() {
     expect(shown, isFalse);
     expect(delivered, isFalse);
   });
+
+  for (final testCase in [
+    (name: 'unchanged clock', initialAge: 30000, shift: 0, keep: true),
+    (name: 'clock moved backwards across midnight', initialAge: 30000, shift: -86400000, keep: true),
+    (name: 'one millisecond before the published deadline', initialAge: 604759999, shift: 0, keep: true),
+    (name: 'a forward correction crosses the published deadline', initialAge: 604759999, shift: 86400000, keep: null),
+    (name: 'exactly seven days after a backwards correction', initialAge: 604760000, shift: -86400000, keep: false),
+    (name: 'over seven days after a backwards correction', initialAge: 604760001, shift: -86400000, keep: false),
+    (name: 'clear', initialAge: 30000, shift: -86400000, keep: false),
+    (name: 'lock', initialAge: 30000, shift: -86400000, keep: false),
+    (name: 'permission revoked', initialAge: 30000, shift: -86400000, keep: false),
+  ]) {
+    test('a notice classified across a clock correction respects the original lifetime: ${testCase.name}', () async {
+      const week = 7 * 86400000, transit = 40000;
+      final inbox = _NoticeInbox();
+      addTearDown(inbox.events.close);
+      final sent = Completer<void>(), resume = Completer<void>(), returned = Completer<void>();
+      var wall = _now, elapsed = 100000;
+      final posted = wall - testCase.initialAge;
+      inbox.post('a', 'b' * 64, DateTime.fromMillisecondsSinceEpoch(posted), '小石 · 请留意周五送到门房的包裹');
+      final directory = Directory.systemTemp.createTempSync('notice-model-clock-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final path = '${directory.path}/memory.sqlite';
+      final visit = await _Visit.open(
+        [_noticeOutput(remember: true)],
+        notices: inbox,
+        memoryPath: path,
+        clock: () => CompanionInitiativeClock(wallMs: wall, monoMs: elapsed, offsetMinutes: 480),
+        beforeReply: (_) async {
+          sent.complete();
+          await resume.future;
+          returned.complete();
+        },
+      );
+      try {
+        await sent.future.timeout(const Duration(seconds: 5));
+        final siblingAt = _now - 2 * 86400000;
+        final sibling = visit.memory.store.rememberNotice(
+          eventId: '4' * 64, notificationKey: '5' * 64, packageName: 'calendar', appName: '日历',
+          text: '会前要核对新的地点。', observedAtMs: siblingAt,
+          expectedControlRevision: visit.memory.store.archive['control_revision']! as int,
+        )!;
+        elapsed += transit;
+        wall += transit + testCase.shift;
+        if (testCase.name == 'clear') visit.memory.clearNoticeMemories();
+        if (testCase.name == 'lock') inbox.lock();
+        if (testCase.name == 'permission revoked') {
+          inbox.granted = false;
+          inbox.consentEpoch++;
+          inbox.events.add(++inbox.epoch);
+        }
+        resume.complete();
+        await returned.future.timeout(const Duration(seconds: 5));
+        final cancelled = testCase.name == 'clear' || testCase.name == 'lock' || testCase.name == 'permission revoked';
+        if (!cancelled) await inbox.firstJudged.future.timeout(const Duration(seconds: 5));
+        await pumpEventQueue();
+        expect(visit.requests, hasLength(1));
+        expect(inbox.judged, cancelled ? 0 : 1);
+        final cold = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => wall);
+        try {
+          const summary = '周五有包裹要领。';
+          final readers = [visit.memory.store, cold];
+          Future<void> expectVisible(bool visible) async {
+            for (final store in readers) {
+              final context = selectMemoryContext(
+                store.memoryRetrievalCandidates(characterId: null, input: summary),
+                input: summary, nowMs: wall, controlRevision: store.archive['control_revision']! as int,
+              );
+              expect(context.block.contains(summary), visible);
+              final tool = companionRecentNoticesTool(
+                notices: inbox, readSummaries: store.noticeMemories, isCurrent: () => true,
+                now: () => DateTime.fromMillisecondsSinceEpoch(wall),
+              );
+              final result = await tool.execute(
+                CompanionAgentToolCall(id: 'count', name: tool.definition.name, input: const {}),
+              );
+              expect(result.isError, isFalse);
+              expect((jsonDecode(result.content) as Map)['retainedSummaryCount'], visible ? 1 : 0);
+            }
+          }
+          for (final store in readers) {
+            final rows = store.noticeMemories();
+            final summaries = rows.where((row) => row['id'] != sibling['id']).toList();
+            if (testCase.keep == null) {
+              // The wall deadline has passed. An archived management row may still exist.
+              expect(summaries.length, lessThanOrEqualTo(1));
+            } else {
+              expect(summaries, hasLength(testCase.keep == true ? 1 : 0));
+            }
+            if (testCase.name == 'clear') expect(rows, isEmpty);
+            if (summaries.isEmpty) {
+              continue;
+            }
+            final row = summaries.single;
+            expect(row['text'], summary);
+            expect(row['source_at_ms'], posted);
+            expect((row['source']! as Map)['observed_at_ms'], posted);
+            expect(rows.first['id'], posted > siblingAt ? row['id'] : sibling['id']);
+            final expires = posted + week;
+            expect(row['expires_at_ms'], expires);
+            expect(isMemoryContextEligible(row, nowMs: expires - 1), isTrue);
+            expect(isMemoryContextEligible(row, nowMs: expires), isFalse);
+          }
+          if (!cancelled) {
+            await expectVisible(testCase.keep == true);
+          }
+          if (testCase.name == 'one millisecond before the published deadline') {
+            elapsed++;
+            wall++;
+            await expectVisible(false);
+            for (final store in readers) {
+              expect(store.noticeMemories().map((row) => row['text']), contains(summary));
+            }
+          }
+        } finally {
+          cold.close();
+        }
+      } finally {
+        if (!resume.isCompleted) resume.complete();
+      }
+    });
+  }
+
+  for (final sample in [
+    (name: 'old version after rollback', index: 0, secondOffset: -30000, shift: -86400000, keep: false),
+    (name: 'new version after rollback', index: 1, secondOffset: -30000, shift: -86400000, keep: true),
+    (name: 'one millisecond ahead at dispatch', index: 1, secondOffset: 1, shift: 0, keep: true),
+    (name: 'reaches publication time at reply', index: 1, secondOffset: 40000, shift: 0, keep: true),
+    (name: 'still in the future at reply', index: 1, secondOffset: 40001, shift: 0, keep: false),
+  ]) {
+    test('a classified notice uses the selected segment lifetime: ${sample.name}', () async {
+      const week = 7 * 86400000, transit = 40000;
+      final inbox = _NoticeInbox();
+      addTearDown(inbox.events.close);
+      final key = 'b' * 64;
+      final oldAt = _now - 8 * 86400000, newAt = _now + sample.secondOffset;
+      inbox.post('a', key, DateTime.fromMillisecondsSinceEpoch(_now - 120000), '首批到件');
+      inbox.segmentsByKey[key] = [
+        (text: '小石 · 上周行程有调整', atMs: oldAt, personId: null),
+        (text: '小石 · 请留意门房刚到的快件', atMs: newAt, personId: null),
+      ];
+      final entered = Completer<void>(), resume = Completer<void>();
+      var wall = _now, mono = 100000;
+      final visit = await _Visit.open(
+        [_noticeOutput(remember: true, segment: sample.index)],
+        notices: inbox,
+        clock: () => CompanionInitiativeClock(wallMs: wall, monoMs: mono, offsetMinutes: 480),
+        beforeReply: (_) async {
+          entered.complete();
+          await resume.future;
+        },
+      );
+      try {
+        await entered.future.timeout(const Duration(seconds: 5));
+        mono += transit;
+        wall += transit + sample.shift;
+        resume.complete();
+        await inbox.firstJudged.future.timeout(const Duration(seconds: 5));
+        await pumpEventQueue();
+        expect(visit.requests, hasLength(1));
+        expect(inbox.judged, 1);
+        final rows = visit.memory.store.noticeMemories();
+        expect(rows, hasLength(sample.keep ? 1 : 0));
+        if (sample.keep) {
+          final selected = sample.index == 0 ? oldAt : newAt;
+          expect(rows.single['source_at_ms'], selected);
+          expect((rows.single['source']! as Map)['observed_at_ms'], selected);
+          expect(rows.single['expires_at_ms'], selected + week);
+        }
+      } finally {
+        if (!resume.isCompleted) resume.complete();
+      }
+    });
+  }
 
   test('notice visit remembers a 48-hour event and discards a model result after lock', () async {
     final inbox = _NoticeInbox();
