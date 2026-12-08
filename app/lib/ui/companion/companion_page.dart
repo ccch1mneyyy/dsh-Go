@@ -416,7 +416,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
 
   String _rawEraseQuestion(L10n l10n, CompanionPendingRawErase erase) {
     final preview = erase.previewText.trim();
-    final quote = preview.runes.length > 18 ? '${String.fromCharCodes(preview.runes.take(18))}…' : preview;
+    final prefix = companionGraphemePrefix(preview, 18);
+    final quote = prefix.length < preview.length ? '$prefix…' : preview;
     return erase.rawMessageCount > 1
         ? l10n.companionRawEraseAskMany(quote, erase.rawMessageCount)
         : l10n.companionRawEraseAsk(quote);

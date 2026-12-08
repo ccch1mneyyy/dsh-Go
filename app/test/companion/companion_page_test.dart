@@ -3020,6 +3020,37 @@ void main() {
         return settleMixed(tester, container.read(companionMemoryOwnerProvider(root.absolute.path).future));
       }
 
+      const erasePrefix = '我给码头相册新添的封面上原画着一面';
+      for (final (name, source, preview) in [
+        ('split flag', '$erasePrefix🇨🇳', '$erasePrefix…'),
+        ('split accent', '${erasePrefix}e\u0301。', '$erasePrefix…'),
+        ('exact fit', '我给码头相册新添的封面上画着一面🇨🇳', '我给码头相册新添的封面上画着一面🇨🇳'),
+      ]) {
+        testWidgets('the raw erase preview keeps whole characters: $name', (tester) async {
+          _resumeApp(tester);
+          const removal = '忘掉码头相册，连原话也删掉。';
+          late CompanionMemoryOwner memory;
+          final model = _AgentModel.script((said) {
+            if (said == source) {
+              return [('remember', <String, Object?>{'text': source, 'keywords': ['码头相册']})];
+            }
+            final card = memory.store.cards().singleWhere((row) => row['text'] == source);
+            return [('forget', <String, Object?>{'card': card['id'], 'deleteChat': true})];
+          });
+          await openLight(tester, apiKey: 'test-room-key', client: model.client);
+          memory = await memoryOf(tester);
+          await say(tester, source);
+          await _until2(tester, () => memory.store.cards().any((row) => row['text'] == source));
+          await say(tester, removal);
+          final question = find.textContaining('这句原话也一起删掉吗');
+          await _until2(tester, () => question.evaluate().isNotEmpty);
+          expect(tester.widget<Text>(question).data, contains('「$preview」'));
+          expect(memory.store.messages().where((row) => row['text'] == source), hasLength(1));
+          await tester.pumpWidget(const SizedBox());
+          await tester.pump(const Duration(seconds: 16));
+        });
+      }
+
       testWidgets('a trailing hard line break in a streamed room reply speaks before the next words', (tester) async {
         const voice = MethodChannel('dsh/companion_voice');
         final spoken = <String>[];
