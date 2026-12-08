@@ -688,7 +688,7 @@ class CompanionMemoryStore {
     SqliteException? unreadable;
     var canIsolate = true;
     late final recoveredSequences = _readOriginalSequences(journal);
-    final candidates = <({String table, String message, int? sequence, bool Function() replay, bool Function() valid})>[];
+    final candidates = <({String table, String message, int? sequence, int? Function() pendingTime, int position, bool Function() replay, bool Function() valid})>[];
     for (final (table, apply) in [
       ('shown_screen_lines', _replayShownScreenLine),
       ('completed_chat_replies', (MemoryRow current, Row row) =>
@@ -750,7 +750,16 @@ class CompanionMemoryStore {
           sequence = row['receipt_sequence'] as int?;
         }
         final message = table == 'shown_screen_lines' ? '${row['source_id']}' : "reply:${row['source_id']}:${row['request_id']}";
-        candidates.add((table: table, message: message, sequence: sequence, replay: replay, valid: valid));
+        int? pendingTime() {
+          final ready = switch (table) {
+            'confirmed_host_replies' => _hostReplySource(current, row) != null,
+            'completed_chat_replies' => _completedReplySource(current, row)?['sent_at_ms'] != null,
+            _ => row['cutoff'] == current['history_after_seq'] && _hasMemoryCharacter(row['character_id'] as String?),
+          };
+          return ready ? row['said_at'] as int : null;
+        }
+        candidates.add((table: table, message: message, sequence: sequence, pendingTime: pendingTime,
+            position: candidates.length, replay: replay, valid: valid));
       }
     }
     var useTableOrder = false;
@@ -765,8 +774,26 @@ class CompanionMemoryStore {
         // Both the ordinary and fallback queries visit one table in rowid order.
         // That order has no meaning across two different receipt tables.
         if (unsettled.any((receipt) => receipt.table != unsettled.first.table)) {
-          if (!salvaging) throw unreadable;
-          return false;
+          if (tracked) {
+            // Its original sequence may become readable on the next pass.
+            if (!salvaging) throw unreadable;
+            return false;
+          }
+          // Legacy journals only recorded table-local insertion order. Merge by
+          // speech time without reversing that order if the wall clock went back.
+          final latest = <String, int>{};
+          final times = <int, int>{};
+          for (final receipt in unsettled) {
+            final saidAt = receipt.pendingTime();
+            if (saidAt == null) continue;
+            final time = math.max(latest[receipt.table] ?? 0, saidAt);
+            latest[receipt.table] = time;
+            times[receipt.position] = time;
+          }
+          candidates.sort((a, b) {
+            final byTime = (times[a.position] ?? -1).compareTo(times[b.position] ?? -1);
+            return byTime != 0 ? byTime : a.position.compareTo(b.position);
+          });
         }
         useTableOrder = true;
       }
