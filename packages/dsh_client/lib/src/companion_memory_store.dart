@@ -654,12 +654,13 @@ class CompanionMemoryStore {
     return result;
   }
 
-  void _recoverDeferredOriginals({String? throughId, int? throughTime, Set<String> pendingEarlierScreenIds = const {}}) {
+  void _recoverDeferredOriginals({String? throughId, int? throughTime, Set<String> pendingEarlierScreenIds = const {},
+      void Function()? onIsolation}) {
     // A replay calls submitMessage itself. Publish an error only after its
     // pass unwinds, so the current row cannot wait on its own transcript.
     _originalRecoveryFailure = null;
     final invalidReplyKeys = <(String, List<Object?>)>[];
-    final replayed = _withScreenUsageJournal(create: false,
+    final replayed = _withScreenUsageJournal(create: false, onIsolation: onIsolation,
         beforeIsolatingOriginals: (journal) => _replayOriginals(journal, throughId: throughId, throughTime: throughTime,
             pendingEarlierScreenIds: pendingEarlierScreenIds, salvaging: true),
         onFailure: (error) {
@@ -678,13 +679,13 @@ class CompanionMemoryStore {
           invalidReplyKeys: invalidReplyKeys);
       journal.execute('COMMIT');
     });
-    _retrySettledReceiptCleanup();
+    _retrySettledReceiptCleanup(onIsolation: onIsolation);
     if (!replayed || invalidReplyKeys.isEmpty) {
       return;
     }
     // A peer can repair the payload without changing its stored checksum.
     // Read it again under the cleanup write lock before discarding anything.
-    _withScreenUsageJournal(create: false, waitForLock: false, (journal) {
+    _withScreenUsageJournal(create: false, waitForLock: false, onIsolation: onIsolation, (journal) {
       journal.execute('PRAGMA secure_delete=ON');
       journal.execute('BEGIN IMMEDIATE');
       const where = 'archive_id=? AND request_id=? AND source_id=?';
