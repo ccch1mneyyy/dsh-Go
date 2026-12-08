@@ -20,13 +20,39 @@ final _unpairedSurrogate = RegExp(r'[\uD800-\uDFFF]', unicode: true);
 // Repeat checks, presentation, storage and her history use the same screen
 // line: marks and NUL go, again until nothing changes, so a mark that only
 // forms once an inner one is gone goes too, and a second pass changes nothing.
-String companionScreenLineWords(String text) {
+String companionScreenLineWords(String text) => _screenLineWords(text);
+
+String _screenLineWords(String text, [List<int>? originalUnits]) {
   var words = text.replaceAll(_unpairedSurrogate, '\uFFFD');
   for (;;) {
-    final next = companionStripReplyMarks(words).trim().replaceAll('\u0000', '');
+    final stripped = companionStripReplyMarks(words);
+    final trimmed = stripped.trim();
+    final next = trimmed.replaceAll('\u0000', '');
     if (next == words) return companionScreenHasText(next) ? next : '';
+    if (originalUnits != null) {
+      _omitScreenUnits(words, _markAndSpace, originalUnits);
+      final left = stripped.length - stripped.trimLeft().length;
+      originalUnits.removeRange(left + trimmed.length, originalUnits.length);
+      originalUnits.removeRange(0, left);
+      _omitScreenUnits(trimmed, '\u0000', originalUnits);
+    }
     words = next;
   }
+}
+
+// Keep the original UTF-16 position of each surviving unit, including both
+// halves of a non-BMP character. Later passes can expose a nested mark.
+void _omitScreenUnits(String text, Pattern omitted, List<int> units) {
+  var from = 0, kept = 0;
+  for (final match in omitted.allMatches(text)) {
+    final end = kept + match.start - from;
+    units.setRange(kept, end, units, from);
+    kept = end;
+    from = match.end;
+  }
+  final end = kept + text.length - from;
+  units.setRange(kept, end, units, from);
+  units.length = end;
 }
 
 /// Everything captured by the phone when the display acknowledged this line.
