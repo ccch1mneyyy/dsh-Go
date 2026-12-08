@@ -145,14 +145,18 @@ export function validatePromptContext(value) {
 
 const expressionMark = /[\[【]\s*(?:表情|动作|emotion|action)\s*[:：]\s*[^\]】\n]{1,40}?\s*[\]】][ \t]*/gi;
 
-export function hasScreenWords(text) {
-  // Match the phone's complete expression marks. Removing one can expose another.
+// Dart trims NEXT LINE as well as ECMAScript whitespace. Match each edge run once.
+const screenPadding = /^[\s\u0085]+|(?<![\s\u0085])[\s\u0085]+$/g;
+
+function screenWords(text) {
   for (;;) {
-    const words = text.replace(expressionMark, '').replaceAll('\0', '');
-    if (words === text) return /[^\s\p{Cc}\p{Default_Ignorable_Code_Point}]/u.test(words);
+    const words = text.replace(expressionMark, '').replace(screenPadding, '').replaceAll('\0', '');
+    if (words === text) return /[^\s\p{Cc}\p{Default_Ignorable_Code_Point}]/u.test(words) ? words : '';
     text = words;
   }
 }
+
+export function hasScreenWords(text) { return screenWords(text) !== ''; }
 
 export function legacyScreenDirection(message) {
   return message.role === 'assistant' && message.id?.startsWith('screen:') && message.content.length === 1
@@ -191,13 +195,23 @@ function withScreenDetails(session, options) {
   let changed = selected.length !== options.messages.length;
   const messages = selected.map(message => {
     const receipt = receipts.get(message);
-    if (typeof receipt?.saw !== 'string' || !receipt.saw.trim()) return message;
-    const note = `<companion_context>${contextJson({ type: 'screen_utterance', saw: receipt.saw,
-      said_at_utc: receipt.saidAtUtc })}</companion_context>`;
-    if (message.content.some(part => part.type === 'text' && part.text === note)) return message;
+    if (!receipt) return message;
+    let content = message.content;
+    const first = content[0];
+    if (first?.type === 'text' && Number.isSafeInteger(receipt.saidAtUtc)) {
+      const words = screenWords(first.text);
+      if (words && words !== first.text) content = [Object.freeze({ ...first, text: words }), ...content.slice(1)];
+    }
+    if (typeof receipt.saw === 'string' && receipt.saw.trim()) {
+      const note = `<companion_context>${contextJson({ type: 'screen_utterance', saw: receipt.saw,
+        said_at_utc: receipt.saidAtUtc })}</companion_context>`;
+      if (!content.some(part => part.type === 'text' && part.text === note)) {
+        content = [...content, Object.freeze({ type: 'text', text: note })];
+      }
+    }
+    if (content === message.content) return message;
     changed = true;
-    return Object.freeze({ ...message,
-      content: Object.freeze([...message.content, Object.freeze({ type: 'text', text: note })]) });
+    return Object.freeze({ ...message, content: Object.freeze(content) });
   });
   return changed ? Object.freeze({ ...options, messages: Object.freeze(messages) }) : options;
 }

@@ -828,3 +828,30 @@ for (const latestDetail of [true, false]) {
     assert(!sent.includes('新港口的蓝灯。'));
   });
 }
+
+for (const cold of [false, true]) {
+  test(`a model receives the displayed words of stored screen lines (cold=${cold})`, options, async t => {
+    const literal = '普通回答里逐字引用【动作：抬头】。';
+    const f = await fixture(t, { transport: () => textResponse(literal) });
+    await f.send(f.agent, '请读出那串符号。');
+    const first = { ...line(f.agent.id, '  船\0【动作：挥手】 桨划开了水。 '), saw: '渡船从岸边开走' };
+    const second = line(f.agent.id, '巷[act【动作：轻笑】ion:smile]口的黄灯。');
+    for (const item of [first, second]) assert.equal((await f.screen.append(item)).status, 'appended');
+    let agent = f.agent;
+    if (cold) {
+      await f.disposeAgent();
+      ({ agent } = await f.ctx.agents.resume({ resumeSessionId: first.sessionId, agentOptions: f.route,
+        setup: async ctx => { await f.ctx.agentPresets.mount(ctx, 'dsh-go-companion-full'); } }));
+    }
+    const human = '我输入的【动作：挥手】是什么意思？';
+    await f.send(agent, human);
+    const outgoing = f.requests.at(-1).body.messages;
+    const parts = role => outgoing.filter(message => message.role === role).flatMap(message => message.content.map(part => part.text));
+    const spoken = parts('assistant');
+    assert.deepEqual(screenEvents(agent.session).map(event => event.data.message.content[0].text), [first.text, second.text]);
+    assert(spoken.includes(literal) && parts('user').includes(human));
+    assert.equal(spoken.filter(text => text?.includes(first.saw)).length, 1);
+    assert(spoken.includes('船桨划开了水。') && spoken.includes('巷口的黄灯。'));
+    assert(!spoken.includes(first.text) && !spoken.includes(second.text));
+  });
+}
