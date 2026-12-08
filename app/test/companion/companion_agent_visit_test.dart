@@ -328,6 +328,28 @@ class _HeldOrigins extends CompanionScreenOrigins {
   }
 }
 
+class _ContendedOrigins extends CompanionScreenOrigins {
+  bool lockNext = false;
+  int completed = 0;
+
+  @override
+  void prune(CompanionMemoryStore store) {
+    if (lockNext) {
+      lockNext = false;
+      final writer = sqlite3.open(store.databasePath);
+      try {
+        writer.execute('BEGIN EXCLUSIVE');
+        super.prune(store);
+      } finally {
+        writer.close();
+      }
+    } else {
+      super.prune(store);
+    }
+    completed++;
+  }
+}
+
 class _HeldScreenRoutes extends _FirstScreenBinding {
   @override
   // ignore: overridden_fields
@@ -1447,6 +1469,41 @@ class _ScreenSendVisit {
 }
 
 void main() {
+  test('a committed deletion clears the room while its screen source directory is locked', () async {
+    final directory = Directory.systemTemp.createTempSync('room-source-cleanup-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final origins = _ContendedOrigins();
+    final visit = await _Visit.open([], memoryPath: '${directory.path}/memory.sqlite',
+      extra: [companionScreenOriginsProvider.overrideWithValue(origins)]);
+    await origins.ready;
+    final store = visit.memory.store;
+    const id = '00000000-0000-4000-8000-000000000001';
+    store.submitMessage(id: id, sessionId: store.lightSessionId, text: 'Forget this line.',
+      saidAtUtc: _now, offsetMinutes: 0);
+    final controls = visit.ui.controlChanges.length;
+    final completed = origins.completed;
+    final previous = FlutterError.onError;
+    final reported = <FlutterErrorDetails>[];
+    origins.lockNext = true;
+    try {
+      FlutterError.onError = reported.add;
+      store.deleteMessage(id: id, expectedSourceRev: 1);
+      visit.memory.changed();
+    } finally {
+      FlutterError.onError = previous;
+    }
+    expect(store.messages().where((row) => row['id'] == id), isEmpty);
+    expect(reported.map((detail) => detail.exception),
+      [isA<SqliteException>().having((e) => e.resultCode, 'resultCode', SqlError.SQLITE_BUSY)]);
+    expect(visit.ui.controlChanges.skip(controls), [false]);
+    expect(origins.completed, completed);
+    visit.memory.changed();
+    expect(origins.completed, completed + 1);
+    expect(visit.ui.controlChanges.skip(controls), [false]);
+    visit.memory.changed();
+    expect(origins.completed, completed + 1);
+  });
+
   for (final action in ['confirmed chat', 'rejected chat', 'text classifier', 'screen aside']) {
     test('a foreground $action retains its returned usage when the archive becomes read-only', () async {
       final directory = Directory.systemTemp.createTempSync('foreground-readonly-');
