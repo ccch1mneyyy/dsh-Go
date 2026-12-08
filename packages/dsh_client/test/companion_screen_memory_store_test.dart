@@ -78,7 +78,26 @@ class _AppearingUsageJournal implements File {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+Future<int> _finishIdleJournalReader(Process reader, {Duration grace = const Duration(seconds: 10)}) async {
+  await reader.stdin.close();
+  return reader.exitCode.timeout(grace, onTimeout: () {
+    reader.kill(ProcessSignal.sigkill);
+    return reader.exitCode;
+  });
+}
+
 void main() {
+  test('idle journal reader teardown reaps a child that does not react to stdin EOF', () async {
+    final reader = await Process.start('sleep', ['120']);
+    try {
+      expect(await _finishIdleJournalReader(reader, grace: const Duration(milliseconds: 50)), -ProcessSignal.sigkill.signalNumber);
+      expect(reader.kill(ProcessSignal.sigkill), isFalse);
+    } finally {
+      reader.kill(ProcessSignal.sigkill);
+      await reader.exitCode;
+    }
+  }, skip: Platform.isLinux ? false : 'Uses Linux child process exit status');
+
   late Directory directory;
   late Database database;
   late CompanionMemoryStore store;
@@ -215,8 +234,7 @@ void main() {
         expect(File(path).existsSync(), sameFile);
         expect(directory.listSync().any((file) => file.path.contains('.unreadable-')), !sameFile);
       } finally {
-        await peer.stdin.close();
-        expect(await peer.exitCode.timeout(const Duration(seconds: 10)), 0, reason: await diagnostics);
+        expect(await _finishIdleJournalReader(peer), 0, reason: await diagnostics);
       }
       if (sameFile) {
         expect(store.deferShownScreenOriginal(shownLine('screen::next')), isFalse);
