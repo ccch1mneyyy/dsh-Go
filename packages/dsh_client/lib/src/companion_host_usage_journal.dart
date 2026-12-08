@@ -1,21 +1,28 @@
 part of 'companion_memory_store.dart';
 
 typedef _WaitingHostUsage = ({String deliveryId, int at, String snapshot});
+typedef _HostUsageWrite = ({(String, String) archive, CompanionMemoryStore? writer, bool imported});
 
 /// The bridge may retire after a successful GET. Keep the returned observation
 /// on this phone until the original delivery can accept it.
 extension CompanionHostUsageJournal on CompanionMemoryStore {
   static final _waiting = <(String, String), Map<_WaitingHostUsage, MemoryRow>>{};
   static final _parked = <(String, String), Timer>{};
-  static final _parkedWrites = StreamController<(String, String)>.broadcast();
+  static final _hostUsageWrites = StreamController<_HostUsageWrite>.broadcast();
 
-  void _listenForParkedHostUsage() {
+  void _listenForHostUsageWrites() {
     if (_mainFile.isEmpty) return;
     final own = (_mainFile, archiveId);
-    _parkedHostUsageWrites = _parkedWrites.stream.where((key) => key == own).listen((_) {
-      _hostUsageAwaitingImport = true;
-      onParkedHostChatUsage?.call();
-    });
+    _hostUsageSubscription = _hostUsageWrites.stream
+        .where((event) => event.archive == own && !identical(event.writer, this))
+        .listen((event) {
+          if (event.imported) {
+            onHostChatUsageImported?.call();
+          } else {
+            _hostUsageAwaitingImport = true;
+            onParkedHostChatUsage?.call();
+          }
+        });
   }
 
   bool get hasUnwrittenHostChatUsage => _waiting.containsKey((_mainFile, archiveId));
@@ -38,7 +45,10 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
       (journal) => _writeObservation(journal, archiveId, deliveryId, raw, observed),
       create: true,
     );
-    if (saved) _hostUsageAwaitingImport = true;
+    if (saved) {
+      _hostUsageAwaitingImport = true;
+      _hostUsageWrites.add((archive: (_mainFile, archiveId), writer: this, imported: false));
+    }
     return saved;
   }
 
@@ -221,7 +231,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
       } finally {
         main?.close();
       }
-      if (queue.length < before) _parkedWrites.add(key);
+      if (queue.length < before) _hostUsageWrites.add((archive: key, writer: null, imported: false));
       if (queue.isEmpty) {
         _waiting.remove(key);
       } else {
@@ -269,7 +279,11 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
         }
         for (final saved in savedRows) {
           try {
-            if (_importSavedHostUsage(archiveId, saved, timed: table == 'observed_host_usage')) changed = true;
+            if (_importSavedHostUsage(archiveId, saved, timed: table == 'observed_host_usage') && !changed) {
+              changed = true;
+              // One owner wins the replay. Other live rooms can now read the committed receipt.
+              _hostUsageWrites.add((archive: (_mainFile, this.archiveId), writer: this, imported: true));
+            }
             imported.add((table, saved['checksum']));
           } on SqliteException {
             // The main transaction did not finish. Keep this observation available for replay.

@@ -605,7 +605,7 @@ class CompanionMemoryStore {
       if (!screenMemoryEnabled) _retireDisabledScreenMemory();
       _retryDeferredScreenUsage(recoverOriginals: true);
       retryDeferredHostChatUsage();
-      _listenForParkedHostUsage();
+      _listenForHostUsageWrites();
       _recoveringOnOpen = false;
     } catch (_) {
       _db.close();
@@ -844,9 +844,11 @@ class CompanionMemoryStore {
 
   final Database _db;
   bool _hostUsageAwaitingImport = false;
-  StreamSubscription<(String, String)>? _parkedHostUsageWrites;
-  /// Called when another, already closed store finishes persisting a Host observation.
+  StreamSubscription<_HostUsageWrite>? _hostUsageSubscription;
+  /// A sibling persisted a Host observation for this archive's next replay.
   void Function()? onParkedHostChatUsage;
+  /// A sibling replayed Host usage into the shared main archive.
+  void Function()? onHostChatUsageImported;
   late final String _mainFile =
       _db.select('PRAGMA database_list').firstWhere((row) => row['name'] == 'main')['file'] as String;
   final String? Function(String archive, String? character, String session, String id)? _legacyScreenHost;
@@ -889,8 +891,9 @@ class CompanionMemoryStore {
 
   void close() {
     _pendingEarlierPhoneScreens = null;
-    _parkedHostUsageWrites?.cancel();
+    _hostUsageSubscription?.cancel();
     onParkedHostChatUsage = null;
+    onHostChatUsageImported = null;
     _parkUnwrittenHostUsage();
     invalidateRawErase();
     _controlRevisionQuery?.close();
