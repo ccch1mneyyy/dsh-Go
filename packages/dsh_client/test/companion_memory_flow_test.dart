@@ -2355,17 +2355,24 @@ void main() {
         snapshot: hostSnapshot(first, [hostReceipt(id: 'older')]), delivery: first), isTrue);
       final journal = File('${store.databasePath}.host-usage.sqlite');
       final db = sqlite3.open(journal.path);
-      final indexes = db.select("SELECT rootpage FROM sqlite_schema WHERE type='index'").toList();
+      const index = 'sqlite_autoindex_observed_host_usage_1';
+      final indexPage = db.select("SELECT rootpage FROM sqlite_schema WHERE name=?", [index]).single['rootpage'] as int;
       final size = db.select('PRAGMA page_size').single.values.single as int;
       db.close();
-      for (final index in indexes) {
-        final handle = journal.openSync(mode: FileMode.writeOnlyAppend);
-        try {
-          handle.setPositionSync(((index['rootpage'] as int) - 1) * size);
-          handle.writeByteSync(0xa5);
-        } finally {
-          handle.closeSync();
-        }
+      final handle = journal.openSync(mode: FileMode.writeOnlyAppend);
+      try {
+        handle.setPositionSync((indexPage - 1) * size);
+        handle.writeByteSync(0xa5);
+      } finally {
+        handle.closeSync();
+      }
+      final probe = sqlite3.open(journal.path, mode: OpenMode.readOnly);
+      try {
+        expect(() => probe.select('SELECT checksum FROM observed_host_usage INDEXED BY $index'),
+            throwsA(isA<SqliteException>().having((error) => error.resultCode, 'checksum index', SqlError.SQLITE_CORRUPT)));
+        expect(probe.select('SELECT delivery_id FROM observed_host_usage NOT INDEXED').single['delivery_id'], first['id']);
+      } finally {
+        probe.close();
       }
       store.retryDeferredHostChatUsage();
       expect(store.deferHostChatUsage(archiveId: store.archiveId, deliveryId: second['id']! as String,
@@ -3076,6 +3083,11 @@ void main() {
 
     for (final route in ['wording', 'maintenance', 'unsent maintenance']) {
       test('Host recovery leaves the pending $route receipt for its ordinary cold replay', () {
+        final host = delivery();
+        expect(store.deferHostChatUsage(archiveId: store.archiveId, deliveryId: host['id']! as String,
+          snapshot: hostSnapshot(host, [hostReceipt(id: 'before-reopen')]), delivery: host), isTrue);
+        final mixed = File('${store.databasePath}.screen-usage.sqlite');
+        File('${store.databasePath}.host-usage.sqlite').renameSync(mixed.path);
         final unsent = route == 'unsent maintenance';
         final raw = {'terminal': unsent ? 'preflight_error' : 'complete', 'output_tokens': unsent ? 0 : 8};
         late String id;
@@ -3101,13 +3113,24 @@ void main() {
           store.deferAgentMaintenanceUsage(archiveId: store.archiveId, requestId: id, turnId: turn,
             provider: 'p', model: 'm', usage: raw, notSent: unsent);
         }
-        final mixed = File('${store.databasePath}.screen-usage.sqlite');
         final db = sqlite3.open(mixed.path);
         db.execute('CREATE TABLE host_chat_snapshots(archive_id TEXT)');
         db.close();
         damageTable(mixed, 'host_chat_snapshots');
+        expect(store.requests().where((row) => row['receipt_id'] == 'before-reopen'), isEmpty);
         store.retryDeferredHostChatUsage();
+        expect(store.requests().where((row) => row['receipt_id'] == 'before-reopen'), hasLength(1));
+        expect(store.requests().singleWhere((row) => row['id'] == id)['raw_usage'], isNull);
+        final saved = sqlite3.open(mixed.path, mode: OpenMode.readOnly);
+        try {
+          final table = route == 'wording' ? 'wording_receipts' : unsent ? 'maintenance_unsent_receipts' : 'maintenance_receipts';
+          final pending = saved.select('SELECT raw_usage FROM $table WHERE request_id=?', [id]).single;
+          expect(jsonDecode(pending['raw_usage'] as String), raw);
+        } finally {
+          saved.close();
+        }
         reopen();
+        expect(store.requests().where((row) => row['receipt_id'] == 'before-reopen'), hasLength(1));
         final row = store.requests().singleWhere((row) => row['id'] == id);
         expect(row['raw_usage'], raw);
         expect(row['state'], unsent ? 'released' : 'finished');
