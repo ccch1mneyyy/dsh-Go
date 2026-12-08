@@ -2169,7 +2169,7 @@ void main() {
       await _drained(tester, memory);
     });
 
-    testWidgets('她的设定: a new name, what she calls you and her own persona reach her', (tester) async {
+    Future<void> renameInRoom(WidgetTester tester, String name) async {
       tester.view.physicalSize = const Size(1080, 3200);
       tester.view.devicePixelRatio = 2;
       addTearDown(tester.view.reset);
@@ -2206,7 +2206,7 @@ void main() {
       Finder field(String? hint) => find.byWidgetPredicate((w) => w is TextField && w.decoration?.hintText == hint);
       // The persona starts as the default, to edit from.
       expect(find.textContaining('你是鲸鱼娘，一只住在这台手机小屋里'), findsOneWidget);
-      await tester.enterText(field('鲸鱼娘'), '小蓝');
+      await tester.enterText(field('鲸鱼娘'), name);
       await tester.enterText(field('比如 小周'), '阿周');
       await tester.enterText(
         find.byWidgetPredicate((w) => w is TextField && w.maxLines == 24),
@@ -2216,9 +2216,9 @@ void main() {
       Navigator.of(tester.element(find.text('她怎么叫你'))).pop();
       await tester.pumpAndSettle();
       await tester.pump(const Duration(milliseconds: 600));
-      expect(find.text('「小蓝」……好，以后我就叫这个名字啦。'), findsOneWidget);
+      expect(find.text('「$name」……好，以后我就叫这个名字啦。'), findsOneWidget);
       final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getString('companion_name'), '小蓝');
+      expect(prefs.getString('companion_name'), name);
 
       await tester.pump(const Duration(seconds: 10));
       await tester.enterText(find.byType(TextField), '在吗');
@@ -2232,8 +2232,21 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
       }
       final system = chat().single['system']! as String;
-      expect(system, startsWith('你的名字是「小蓝」。\n你是一只爱撒娇的猫娘'));
+      expect(system, startsWith('你的名字是「$name」。\n你是一只爱撒娇的猫娘'));
       expect(system, contains('称呼对方为「阿周」。'));
+      final messages = (chat().single['messages']! as List<Object?>).cast<Map<String, Object?>>();
+      final parts = (messages.last['content']! as List<Object?>).cast<Map<String, Object?>>();
+      const open = '<companion_context>';
+      const close = '</companion_context>';
+      final contextText = parts.map((part) => part['text']).whereType<String>().singleWhere(
+        (text) => text.startsWith(open) && text.endsWith(close),
+      );
+      final payload = contextText.substring(open.length, contextText.length - close.length);
+      final context = jsonDecode(payload) as Map<String, Object?>;
+      final events = (context['events']! as List<Object?>).cast<Map<String, Object?>>();
+      final renamed = events.singleWhere((event) => event['kind'] == 'renamed');
+      final detail = renamed['detail'] as String?;
+      expect((detail ?? '').runes.length, lessThanOrEqualTo(160));
       // The marks her stage reads stay, whatever the persona says; the rest is theirs.
       expect(system, contains('[表情:开心]'));
       expect(system, contains(companionPersonaRules));
@@ -2241,7 +2254,18 @@ void main() {
 
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(seconds: 20));
-    });
+    }
+
+    testWidgets(
+      '她的设定: a new name, what she calls you and her own persona reach her',
+      (tester) => renameInRoom(tester, '小蓝'),
+    );
+
+    for (final length in [148, 149]) {
+      testWidgets('the room keeps a rename with a $length-scalar name', (tester) async {
+        await renameInRoom(tester, List.filled(length, '🐋').join());
+      });
+    }
 
     testWidgets('another conversation finishing: the pill opens it; she says nothing on her own', (tester) async {
       SharedPreferences.setMockInitialValues({'companion_touch_hint_done': true, 'companion_home_hint_done': true});
