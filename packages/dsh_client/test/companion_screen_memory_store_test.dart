@@ -412,6 +412,9 @@ void main() {
         expect(() => peer.select('SELECT name FROM sqlite_schema'), throwsA(isA<SqliteException>()));
         retry();
         expect(broken.readAsBytesSync(), original, reason: 'the peer still owns a handle');
+        if (legacy && Platform.isLinux) {
+          expect(store.hasPendingHostChatUsage, isTrue, reason: 'retry the unreadable header after its local reader closes');
+        }
       } finally {
         peer.close();
       }
@@ -421,6 +424,25 @@ void main() {
       expect(saved.single.readAsBytesSync(), original);
     }, skip: Platform.isWindows || Platform.isLinux ? false : 'Requires Windows delete sharing or Linux descriptor inspection');
   }
+
+  test('an unlinked log leaves an idle reader of a damaged journal visible', () {
+    final journal = File('${store.databasePath}.screen-usage.sqlite')..writeAsBytesSync(List.filled(1024, 0x51));
+    final log = File('${directory.path}/old.log')..writeAsStringSync('old');
+    final logReader = log.openSync();
+    final peer = sqlite3.open(journal.path, mode: OpenMode.readOnly);
+    try {
+      log.deleteSync();
+      store.retryDeferredHostChatUsage();
+      expect(journal.existsSync(), isTrue);
+      expect(store.hasPendingHostChatUsage, isTrue);
+    } finally {
+      peer.close();
+      logReader.closeSync();
+    }
+    store.retryDeferredHostChatUsage();
+    expect(journal.existsSync(), isFalse);
+    expect(store.hasPendingHostChatUsage, isFalse);
+  }, skip: !Platform.isLinux);
 
   for (final host in [false, true]) {
     test('a journal appearing during a presence check keeps its SQLite handles intact (Host: $host)', () {

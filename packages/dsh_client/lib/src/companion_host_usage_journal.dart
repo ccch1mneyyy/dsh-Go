@@ -516,8 +516,11 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
         // A writer can hold RESERVED before its first page write creates a journal.
         if (!locked && !Platform.isWindows) {
           probe?.close();
-          probe = _claimDamagedJournal(path);
-          if (probe == null) return _JournalIsolation.retained;
+          final claim = _claimDamagedJournal(path);
+          probe = claim.probe;
+          if (probe == null) {
+            return claim.otherHandle ? _JournalIsolation.retryAfterRelease : _JournalIsolation.retained;
+          }
         }
       }
       if (usageTables != null && beforeIsolatingOriginals != null && !beforeIsolatingOriginals(probe!)) {
