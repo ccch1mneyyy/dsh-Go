@@ -778,7 +778,7 @@ async function piAiScreenFixture(t, api) {
     },
   });
   const image = { mediaType: 'image/jpeg', width: 1, height: 1, data: '/9j/wAALCAABAAEBAREA/9k=' };
-  return async (name, rows) => {
+  return async (name, rows, checkSaved = false) => {
     wire = rows.map(row => (api === 'anthropic-messages' ? 'event: ' + row.type + '\n' : '')
       + `data: ${JSON.stringify(row)}\n\n`).join('') + (api === 'openai-completions' ? 'data: [DONE]\n\n' : '');
     const before = f.requests.length;
@@ -786,9 +786,59 @@ async function piAiScreenFixture(t, api) {
       kind: 'screen', provider, model, system: 'Describe the picture.', input: 'What changed?', image, maxTokens: 128 }, path + '/screen');
     assert.equal(f.requests.length, before + 1);
     assert.equal(result.status, 200);
+    if (checkSaved) {
+      const saved = await f.http('GET', undefined, path + '/requests/' + name.replaceAll(' ', '-') + '?instanceId=' + f.body.instanceId);
+      assert.equal(saved.status, 200);
+      assert.deepEqual(saved.body.finish.usage.runtime_normalized_usage, result.body.at(-1).usage.runtime_normalized_usage);
+    }
     return result.body;
   };
 }
+
+integration('OpenAI Completions receipts distinguish reported cache counts from missing details', async t => {
+  const send = await piAiScreenFixture(t, 'openai-completions');
+  const packet = { id: 'cache-details', object: 'chat.completion.chunk', created: 1, model: 'chosen-piai-model' };
+  const bill = { prompt_tokens: 11, completion_tokens: 2, total_tokens: 13 };
+  for (const [name, details, reported, split] of [
+    ['omitted', {}, {}, 0],
+    ['empty details', { prompt_tokens_details: {} }, {}, 0],
+    ['explicit zero read', { prompt_tokens_details: { cached_tokens: 0 } }, { cacheReadTokens: 0 }, 0],
+    ['explicit zero write', { prompt_tokens_details: { cache_write_tokens: 0 } }, { cacheWriteTokens: 0 }, 0],
+    ['both zeros', { prompt_tokens_details: { cached_tokens: 0, cache_write_tokens: 0 } }, { cacheReadTokens: 0, cacheWriteTokens: 0 }, 1],
+    ['two known fields', { prompt_tokens_details: { cached_tokens: 7, cache_write_tokens: 1 } }, { cacheReadTokens: 7, cacheWriteTokens: 1 }, 1],
+    ['compatible read', { prompt_cache_hit_tokens: 7 }, { cacheReadTokens: 7 }, 0],
+    ['compatible cached', { cached_tokens: 7 }, { cacheReadTokens: 7 }, 0],
+  ]) await t.test(name, async () => {
+    for (const mode of ['reply', 'empty', 'cut']) {
+      const rows = [{ ...packet, choices: [{ index: 0, delta: mode === 'reply' ? { content: 'A bird.' } : {}, finish_reason: null }],
+        usage: { ...bill, ...details } }];
+      if (mode !== 'cut') rows.push({ ...packet, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] });
+      const frames = await send('cache ' + mode + ' ' + name, rows, true);
+      const finish = frames.at(-1), [usage] = finish.usage.runtime_normalized_usage;
+      assert.equal(finish.terminal, mode === 'reply' ? 'complete' : 'provider_error');
+      assert.deepEqual(frames.find(frame => frame.type === 'runtime-usage').usage, usage);
+      assert.deepEqual(usage.reported, { inputTokens: 11 - (reported.cacheReadTokens ?? 0) - (reported.cacheWriteTokens ?? 0),
+        outputTokens: 2, ...reported });
+      const ledger = createUsage(() => Date.UTC(2026, 11, 7, 12));
+      ledger.pull(true);
+      ledger.observe({ type: 'assistant/message', data: { usage, interrupted: mode !== 'reply' } });
+      const day = ledger.pull(true).days['2026-12-07'];
+      assert.equal(day.values[mode === 'reply' ? 0 : 8], 11);
+      assert.equal(day.values[7], mode === 'reply' ? split : 0);
+    }
+  });
+  for (const [name, early, late, expected] of [
+    ['separate cache observation', { prompt_tokens_details: { cached_tokens: 7 } }, { completion_tokens: 2 }, { cacheReadTokens: 7, outputTokens: 2 }],
+    ['later explicit zero', { cached_tokens: 7 }, { prompt_tokens_details: { cached_tokens: 0 } }, { cacheReadTokens: 0 }],
+    ['null preserves earlier write', { prompt_tokens_details: { cache_write_tokens: 3 } }, { prompt_tokens_details: { cache_write_tokens: null } }, { cacheWriteTokens: 3 }],
+    ['no cache observation', {}, { completion_tokens: 2 }, { outputTokens: 2 }],
+  ]) await t.test(name, async () => {
+    const frames = await send(name, [early, late].map(usage => ({ ...packet, choices: [], usage })), true);
+    const finish = frames.at(-1);
+    assert.equal(finish.terminal, 'provider_error');
+    assert.deepEqual(finish.usage.runtime_normalized_usage[0].reported, expected);
+  });
+});
 
 for (const api of ['openai-completions', 'openai-responses']) {
   integration(api + ' preserves observed screen usage across nullable snapshots', async t => {
