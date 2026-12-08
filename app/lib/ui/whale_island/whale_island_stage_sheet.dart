@@ -667,11 +667,7 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
                 onEnd: () {
                   if (mounted && _stageReady) setState(() => _loadingFadedOut = true);
                 },
-                child: _StageLoadingView(
-                  theme: dna.theme,
-                  label: l10n.whaleIslandStageLoading,
-                  title: title,
-                ),
+                child: _StageLoadingView(theme: dna.theme, label: l10n.whaleIslandStageLoading),
               ),
             ),
           // Title line, and the only two round chrome buttons.
@@ -883,11 +879,10 @@ class _StageScrim extends StatelessWidget {
 
 /// What the stargazer looks at while the room is being built.
 class _StageLoadingView extends StatelessWidget {
-  const _StageLoadingView({required this.theme, required this.label, required this.title});
+  const _StageLoadingView({required this.theme, required this.label});
 
   final WhaleIslandTheme theme;
   final String label;
-  final String title;
 
   @override
   Widget build(BuildContext context) {
@@ -911,15 +906,10 @@ class _StageLoadingView extends StatelessWidget {
             ),
             const SizedBox(height: 16),
             Text(
-              title,
-              style: textTheme.titleSmall?.copyWith(color: Colors.white.withValues(alpha: 0.92)),
-            ),
-            const SizedBox(height: 6),
-            Text(
               label,
-              style: textTheme.labelSmall?.copyWith(color: Colors.white.withValues(alpha: 0.56)),
+              style: textTheme.labelMedium?.copyWith(color: Colors.white.withValues(alpha: 0.62)),
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 16),
             SizedBox(
               width: 92,
               child: ClipRRect(
