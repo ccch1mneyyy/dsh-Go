@@ -1469,6 +1469,35 @@ void main() {
     });
   }
 
+  test('an original seen before a peer locks the journal keeps its place ahead of hot input', () {
+    const earlier = 'screen::earlier';
+    const next = 'user::next';
+    deferScreen(earlier);
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    final peer = sqlite3.open(path);
+    final outer = Zone.current;
+    var opens = 0;
+    try {
+      expect(peer.select('PRAGMA journal_mode=DELETE').single.values.single, 'delete');
+      IOOverrides.runZoned(() {
+        expect(() => say(next, '我看到了。', role: 'user'), throwsA(isA<SqliteException>()
+            .having((error) => error.resultCode, 'journal lock', isIn([SqlError.SQLITE_BUSY, SqlError.SQLITE_LOCKED]))));
+      }, createFile: (candidate) {
+        if (candidate == path && ++opens == 2) peer.execute('BEGIN EXCLUSIVE');
+        return outer.run(() => File(candidate));
+      });
+      expect(opens, greaterThanOrEqualTo(3));
+      expect(store.messages(), isEmpty);
+      expect(() => say(next, '我看到了。', role: 'user'), throwsA(isA<SqliteException>()));
+      expect(store.messages(), isEmpty);
+    } finally {
+      peer.close();
+    }
+    say(next, '我看到了。', role: 'user');
+    say(next, '我看到了。', role: 'user');
+    expect(store.messages().map((row) => row['id']), [earlier, next]);
+  });
+
   for (final lock in ['IMMEDIATE', 'EXCLUSIVE']) {
     test('an already open reader can accept input while only settled screen cleanup is locked ($lock)', () {
       const id = 'screen::settled';

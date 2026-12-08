@@ -38,6 +38,12 @@ part 'companion_usage_journal_recovery.dart';
 const _screenMessage = "m.role='assistant' AND substr(m.id,1,7)='screen:'";
 const _conversationText = '(NOT ($_screenMessage) OR companion_screen_has_text(m.text))';
 
+enum _TranscriptProbe {
+  clear, pending, busy, damaged;
+
+  bool get needsReplay => this == pending || this == damaged;
+}
+
 const _memoryEvidenceSelect = '''
   SELECT s.*, m.role, m.scope, m.first_seq, m.said_at_utc, m.offset_minutes, m.edited_at_utc
   FROM memory_card_sources s
@@ -610,18 +616,19 @@ class CompanionMemoryStore {
   // A different writer may have journaled a confirmed line since this owner
   // opened. Only inspect receipts visible now; an unrelated locked journal or
   // a redundant copy of an archived line has no bearing on a new opportunity.
-  bool _hasNewTranscriptOriginal({
+  _TranscriptProbe _probeTranscriptOriginal({
     bool verifyReceipts = false, Set<String> pendingEarlierScreenIds = const {}, String? throughId,
   }) {
     _retrySettledReceiptCleanup();
-    var found = false;
+    var result = _TranscriptProbe.clear;
     _withScreenUsageJournal(create: false, waitForLock: false, beforeIsolatingOriginals: (_) => false, onFailure: (error) {
       // A readable catalog may still hold other kinds of confirmations. Settle
       // usage first, then inspect all three under the recovery transaction.
-      found = verifyReceipts
-          ? (_recoveringOnOpen || _originalRecoveryFailure != null) &&
-              (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED)
-          : _damagedJournal(error);
+      if (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED) {
+        result = _TranscriptProbe.busy;
+      } else if (_damagedJournal(error)) {
+        result = _TranscriptProbe.damaged;
+      }
     }, (journal) {
       final tables = journal.select("""SELECT name FROM sqlite_master WHERE type='table' AND name IN
         ('shown_screen_lines','completed_chat_replies','confirmed_host_replies')""");
@@ -636,13 +643,13 @@ class CompanionMemoryStore {
           if (table == 'shown_screen_lines' && id != throughId && pendingEarlierScreenIds.contains(id)) continue;
           if (_db.select('''SELECT 1 FROM memory_messages WHERE id=?
             UNION ALL SELECT 1 FROM memory_deleted_messages WHERE id=? LIMIT 1''', [id, id]).isEmpty) {
-            found = true;
+            result = _TranscriptProbe.pending;
             return;
           }
         }
       }
     });
-    return found;
+    return result;
   }
 
   void _recoverDeferredOriginals({String? throughId, Set<String> pendingEarlierScreenIds = const {}}) {
@@ -1351,11 +1358,13 @@ class CompanionMemoryStore {
         id.length > 8 && id.indexOf(':', 8) < 0;
     final pendingEarlier = unboundPhone && !_replayingTranscript
         ? _pendingEarlierPhoneScreens?.call() ?? const <String>{} : const <String>{};
-    if (!_replayingTranscript && (_originalRecoveryFailure != null ||
-        _hasNewTranscriptOriginal(pendingEarlierScreenIds: pendingEarlier, throughId: throughId))) {
+    final probe = _replayingTranscript ? _TranscriptProbe.clear : _originalRecoveryFailure != null
+        ? _TranscriptProbe.pending : _probeTranscriptOriginal(pendingEarlierScreenIds: pendingEarlier, throughId: throughId);
+    if (probe.needsReplay) {
       _pollingRecoveryJournal = true;
       try {
-        _retryDeferredScreenUsage(recoverOriginals: true, throughId: throughId, pendingEarlierScreenIds: pendingEarlier);
+        _retryDeferredScreenUsage(recoverOriginals: true, observedOriginal: probe == _TranscriptProbe.pending,
+            throughId: throughId, pendingEarlierScreenIds: pendingEarlier);
       } finally {
         _pollingRecoveryJournal = false;
       }
