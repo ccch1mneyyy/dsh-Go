@@ -127,7 +127,11 @@ class SafDocuments(
                 if (mode.writable && SafPermissionPolicy.needsContent(path) && !opened.canReadPrefix) {
                     throw FileNotFoundException("Document header cannot be read for executable permission repair")
                 }
-                if (mode.writable && !mode.preserve) opened.truncate(0)
+                if (mode.writable && !mode.preserve) {
+                    val inherited = opened.stat().permissionBits
+                    opened.truncate(0)
+                    if (opened.stat().permissionBits != inherited) opened.chmod(inherited)
+                }
                 return opened
             }
             try {
