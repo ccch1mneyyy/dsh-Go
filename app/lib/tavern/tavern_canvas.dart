@@ -1159,7 +1159,7 @@ $tavernPrepareFontStylesJs
         var t=target.classList&&target.classList.contains('mes_text')?target:target.querySelector&&target.querySelector('.mes_text');
         if(t){
           var shown=chat.contains(t)?owner(t):null;
-          if(shown){sight.unwatch(shown);releaseFronts(shown);}
+          if(shown){delete shown._dshActivation;sight.unwatch(shown);releaseFronts(shown);}
           t.innerHTML=fresh.querySelector('.mes_text').innerHTML;
           [].forEach.call(t.querySelectorAll('script'),function(x){if(!inert(x))x.remove();});
           dshScope(t);

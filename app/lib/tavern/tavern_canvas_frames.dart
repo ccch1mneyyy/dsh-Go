@@ -172,9 +172,15 @@ const tavernCanvasFramesJs = r'''
     if(!runScripts){mount();return Promise.resolve();}
     var scripted=fresh.filter(function(m){return m.querySelector('script');});
     if(!fronts.length&&!scripted.length)return Promise.resolve();
+    // A pending activation belongs to the body accepted in this batch.
+    var ticket={};
+    fronts.concat(scripted).forEach(function(m){m._dshActivation=ticket;});
     if(scripted.length)scripted.forEach(mark);
     if(loaded&&fronts.concat(scripted).some(function(m){return floorOf(m.dataset.node)<0;}))reload();
     function go(){
+      function current(m){return m.parentNode===chat&&m._dshActivation===ticket;}
+      fronts=fronts.filter(current);scripted=scripted.filter(current);
+      if(!fronts.length&&!scripted.length)return;
       mount();
       if(scripted.length)runIn(scripted);
     }
