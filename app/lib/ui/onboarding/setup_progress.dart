@@ -185,7 +185,8 @@ class SetupPercent extends StatelessWidget {
         textBaseline: TextBaseline.alphabetic,
         children: [
           SlidingNumber(
-            (value * 100).floor(),
+            // 0.29 × 100 is 28.999…: that is 29.
+            (value * 100 + 1e-6).floor(),
             style: AppType.display(size: size, color: theme.colorScheme.onSurface),
           ),
           const SizedBox(width: 2),
@@ -499,9 +500,14 @@ class _SetupStatusSheet extends ConsumerWidget {
                 size: 112,
                 strokeWidth: 4,
                 color: failed ? colors.danger : null,
-                child: AnimatedSwitcher(
+                builder: (context, shown, _) => AnimatedSwitcher(
                   duration: AppMotion.of(context, AppMotion.emphasized),
                   child: switch (runtime) {
+                    SetupRuntime.ready when shown < 1 => SetupPercent(
+                      key: const ValueKey('pct'),
+                      value: shown,
+                      size: 30,
+                    ),
                     SetupRuntime.ready => Icon(AppIcons.done, key: const ValueKey('done'), size: 36, color: scheme.primary),
                     SetupRuntime.failed => Icon(
                       AppIcons.attention,
@@ -509,7 +515,7 @@ class _SetupStatusSheet extends ConsumerWidget {
                       size: 34,
                       color: colors.danger,
                     ),
-                    _ when fraction != null => SetupPercent(key: const ValueKey('pct'), value: fraction, size: 30),
+                    _ when fraction != null => SetupPercent(key: const ValueKey('pct'), value: shown, size: 30),
                     _ => const SizedBox.shrink(key: ValueKey('waiting')),
                   },
                 ),

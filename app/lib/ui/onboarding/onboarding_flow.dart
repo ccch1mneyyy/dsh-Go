@@ -39,6 +39,7 @@ class OnboardingFlow extends StatefulWidget {
     this.onAccessDone,
     this.onFinished,
     this.beside = false,
+    this.connected = false,
   });
 
   final OnboardingStep step;
@@ -70,6 +71,11 @@ class OnboardingFlow extends StatefulWidget {
 
   /// The steps run beside an unpack (first run on this phone).
   final bool beside;
+
+  /// Something to talk to already (a key, a custom provider, or 稍后设置):
+  /// after an upgrade or a reset nothing is asked, so the runtime page is the
+  /// only page and shows no step bar.
+  final bool connected;
 
   @override
   State<OnboardingFlow> createState() => _OnboardingFlowState();
@@ -107,9 +113,11 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
     };
     // The step bar counts the questions: where DSH runs, then (on this
     // phone, first run) the look and what DSH Go should do, then the
-    // connection.
+    // connection. An upgrade that asks nothing after it counts nothing.
     final steps = widget.chooseRuntime || widget.beside
         ? const [OnboardingStep.runtime, OnboardingStep.appearance, OnboardingStep.access, OnboardingStep.apiKey]
+        : step == OnboardingStep.runtime && widget.connected
+        ? const <OnboardingStep>[]
         : const [OnboardingStep.runtime, OnboardingStep.apiKey];
     final index = steps.indexOf(step);
     return OnboardingSwitcher(

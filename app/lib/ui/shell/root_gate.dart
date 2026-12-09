@@ -399,6 +399,8 @@ class _RootGateState extends ConsumerState<RootGate> {
           step: step,
           chooseRuntime: _chooseRuntime,
           beside: _beside,
+          // What _afterRuntime goes by.
+          connected: settings.hasModelAccess || prefs.keySkipped,
           onLocal: _chooseRuntime ? _chooseLocal : null,
           onTavern: _chooseRuntime ? _chooseTavern : null,
           onAppearanceDone: _afterAppearance,

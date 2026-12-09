@@ -15,6 +15,7 @@ import 'package:dsh_app/ui/onboarding/access_step.dart';
 import 'package:dsh_app/ui/onboarding/appearance_step.dart';
 import 'package:dsh_app/ui/onboarding/connect_page.dart';
 import 'package:dsh_app/ui/onboarding/onboarding_flow.dart';
+import 'package:dsh_app/ui/onboarding/onboarding_scaffold.dart';
 import 'package:dsh_app/ui/onboarding/runtime_setup_page.dart';
 import 'package:dsh_app/ui/onboarding/setup_progress.dart';
 import 'package:dsh_app/ui/remote/remote_screen.dart';
@@ -486,6 +487,8 @@ void main() {
       );
       expect(find.text('正在更新运行环境'), findsOneWidget);
       expect(find.byKey(_capsule), findsNothing);
+      // Nothing is asked after it: no step bar promising a second step.
+      expect(find.byType(OnboardingStepBar), findsNothing);
       expect(rig.runtime.calls, ['install']);
       rig.runtime.finish();
       await frames(tester, 20);

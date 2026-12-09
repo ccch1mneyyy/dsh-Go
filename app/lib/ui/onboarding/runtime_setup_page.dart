@@ -141,8 +141,8 @@ class _RuntimeSetupPageState extends ConsumerState<RuntimeSetupPage> {
   void _scheduleFinish() {
     if (_finishing) return;
     _finishing = true;
-    // Let the ring fill and the check land before moving on.
-    _finishTimer = Timer(const Duration(milliseconds: 900), () {
+    // Let the ring fill, the check land and its light go out before moving on.
+    _finishTimer = Timer(const Duration(milliseconds: 1200), () {
       if (mounted) widget.onDone();
     });
   }
@@ -225,7 +225,8 @@ class _RuntimeSetupPageState extends ConsumerState<RuntimeSetupPage> {
             size: short ? 128 : 184,
             strokeWidth: 4,
             color: view == _SetupView.failed ? colors.danger : null,
-            child: AnimatedSwitcher(
+            // The percentage reads the ring as drawn, so the two climb together.
+            builder: (context, shown, _) => AnimatedSwitcher(
               duration: AppMotion.of(context, AppMotion.emphasized),
               switchInCurve: AppMotion.enter,
               transitionBuilder: (child, animation) => FadeTransition(
@@ -233,6 +234,8 @@ class _RuntimeSetupPageState extends ConsumerState<RuntimeSetupPage> {
                 child: ScaleTransition(scale: Tween(begin: 0.85, end: 1.0).animate(animation), child: child),
               ),
               child: switch (view) {
+                // The figure rolls on to 100 with the ring, then the check.
+                _SetupView.done when shown < 1 => SetupPercent(key: const ValueKey('pct'), value: shown),
                 _SetupView.done => Icon(AppIcons.done, key: const ValueKey('done'), size: 48, color: scheme.primary),
                 _SetupView.failed => Icon(
                   AppIcons.attention,
@@ -241,7 +244,7 @@ class _RuntimeSetupPageState extends ConsumerState<RuntimeSetupPage> {
                   color: colors.danger,
                 ),
                 _SetupView.waiting || _SetupView.choose => const SizedBox.shrink(key: ValueKey('waiting')),
-                _SetupView.installing => SetupPercent(key: const ValueKey('pct'), value: fraction ?? 0),
+                _SetupView.installing => SetupPercent(key: const ValueKey('pct'), value: shown),
               },
             ),
           ),
