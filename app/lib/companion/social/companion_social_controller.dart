@@ -41,12 +41,20 @@ final socialStoreProvider = FutureProvider<SocialStore>((ref) async {
 }, retry: (_, _) => null);
 
 String _publicFishName(String name) {
+  const limit = 24;
   final text = socialPublicText(name);
-  var remaining = 24;
-  return text.characters.takeWhile((grapheme) {
+  var remaining = limit;
+  final head = text.characters.takeWhile((grapheme) {
     remaining -= grapheme.runes.length;
     return remaining >= 0;
-  }).join();
+  }).toList();
+  // Clipping can expose a phone-like suffix or split an existing redaction mark.
+  while (head.isNotEmpty) {
+    final masked = socialPublicText(head.join());
+    if (masked.runes.length <= limit && socialPublicText(masked) == masked) return masked;
+    head.removeLast();
+  }
+  return '';
 }
 
 class _SocialActionCancelled implements Exception {
