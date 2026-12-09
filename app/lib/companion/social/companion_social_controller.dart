@@ -401,43 +401,47 @@ class RealCompanionSocialController extends CompanionSocialController {
   }, forCurrentCompanion: true);
 
   @override
-  Future<SocialPendingPair?> acceptInvite(String text) => _ordered<SocialPendingPair?>(() async {
-    final epoch = _rosterEpoch;
-    final from = _published();
+  Future<SocialPendingPair?> acceptInvite(String text) async {
     final code = SocialInviteCode.fromText(text);
-    if (code == null) throw const SocialException(SocialFailure.inviteInvalid);
-    if (code.fishId == _self.fishId) throw const SocialException(SocialFailure.ownInvite);
-    if (_db.scannedInviteUsed(code.fishId, code.token)) throw const SocialException(SocialFailure.inviteUsed);
-    if (_db.isBlocked(code.fishId)) throw const SocialException(SocialFailure.neighborGone);
-    if (_db.hasNeighbor(code.fishId)) throw const SocialException(SocialFailure.alreadyNeighbors);
-    final wasPending = _db.hasPendingInvite(code.fishId, code.token);
-    final to = await _client.getCard(code.fishId);
-    _checkLive(epoch);
-    if (to == null) throw const SocialException(SocialFailure.neighborGone);
-    if (to.signingKey != code.signingKey || to.publicKey != code.publicKey) {
-      throw const SocialException(SocialFailure.inviteInvalid);
-    }
-    final now = _now;
-    final frame = sealSocialMail(
-      self: _self,
-      from: from,
-      to: to,
-      kind: 'pair',
-      at: now.millisecondsSinceEpoch,
-      body: {'token': code.token},
-    );
-    final id = _db.stagePair(to.card, to.json, now, frame, token: code.token, requirePending: wasPending);
-    _render();
-    if (id != null) {
-      final pending = _db.pendingMail().where((entry) => entry.id == id).firstOrNull;
-      if (pending == null) return null;
-      await _client.postMail(pending.fishId, pending.frame);
+    final pendingAtInvocation =
+        ref.mounted && state.ready && code != null && _db.hasPendingInvite(code.fishId, code.token);
+    return _ordered<SocialPendingPair?>(() async {
+      final epoch = _rosterEpoch;
+      final from = _published();
+      if (code == null) throw const SocialException(SocialFailure.inviteInvalid);
+      if (code.fishId == _self.fishId) throw const SocialException(SocialFailure.ownInvite);
+      if (_db.scannedInviteUsed(code.fishId, code.token)) throw const SocialException(SocialFailure.inviteUsed);
+      if (_db.isBlocked(code.fishId)) throw const SocialException(SocialFailure.neighborGone);
+      if (_db.hasNeighbor(code.fishId)) throw const SocialException(SocialFailure.alreadyNeighbors);
+      final wasPending = pendingAtInvocation || _db.hasPendingInvite(code.fishId, code.token);
+      final to = await _client.getCard(code.fishId);
       _checkLive(epoch);
-      _db.mailSent(id);
-    }
-    _render();
-    return state.pendingPairs.where((pair) => pair.card.fishId == code.fishId).firstOrNull;
-  }, forCurrentCompanion: true);
+      if (to == null) throw const SocialException(SocialFailure.neighborGone);
+      if (to.signingKey != code.signingKey || to.publicKey != code.publicKey) {
+        throw const SocialException(SocialFailure.inviteInvalid);
+      }
+      final now = _now;
+      final frame = sealSocialMail(
+        self: _self,
+        from: from,
+        to: to,
+        kind: 'pair',
+        at: now.millisecondsSinceEpoch,
+        body: {'token': code.token},
+      );
+      final id = _db.stagePair(to.card, to.json, now, frame, token: code.token, requirePending: wasPending);
+      _render();
+      if (id != null) {
+        final pending = _db.pendingMail().where((entry) => entry.id == id).firstOrNull;
+        if (pending == null) return null;
+        await _client.postMail(pending.fishId, pending.frame);
+        _checkLive(epoch);
+        _db.mailSent(id);
+      }
+      _render();
+      return state.pendingPairs.where((pair) => pair.card.fishId == code.fishId).firstOrNull;
+    }, forCurrentCompanion: true);
+  }
 
   SocialNeighbor _neighbor(String fishId) => state.neighbors.firstWhere(
     (n) => n.card.fishId == fishId,
