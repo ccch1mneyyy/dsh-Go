@@ -117,7 +117,7 @@ const tavernDisplayFormatJs = r'''
         if(!plan.hasReferences)return plan.hasMacros?substitudeMacros(plan.template):plan.template;
         var args=[].slice.call(arguments),groups=typeof args[args.length-1]==='object'?args[args.length-1]:{};
         return substitudeMacros(plan.template.replace(/\$(\d+)|\$<([^>]+)>/g,function(all,n,name){
-          var m=n!==undefined?args[+n]:(groups||{})[name];
+          var m=n!==undefined?args[+n]:(Object.prototype.hasOwnProperty.call(groups||{},name)?groups[name]:undefined);
           return m?trimmed(String(m),x.trimStrings):'';
         }));
       });
