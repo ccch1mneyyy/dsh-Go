@@ -20,7 +20,7 @@ const tavernDisplayFormatJs = r'''
   }
   function noDollar(v){
     if(Array.isArray(v))return v.map(noDollar);
-    if(v&&typeof v==='object'){var o={};for(var k in v)if(k.charAt(0)!=='$')o[k]=noDollar(v[k]);return o;}
+    if(v&&typeof v==='object'){var o=Object.create(null);for(var k in v)if(k.charAt(0)!=='$')o[k]=noDollar(v[k]);return o;}
     return v;
   }
   function yamlScalar(v){
