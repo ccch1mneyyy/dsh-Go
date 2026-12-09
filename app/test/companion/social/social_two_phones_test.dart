@@ -1157,6 +1157,74 @@ void main() {
     );
   });
 
+  test('withdrawing a request while the same-code rescan is queued keeps it withdrawn', () async {
+    final link = (await host.actions.createInvite())!.link.toString();
+    await guest.actions.acceptInvite(link);
+    expect(guest.state.pendingPairs.single.card.fishId, host.id);
+    expect(guest.state.pendingPairs.single.refused, isNull);
+    expect(guest.state.neighbors, isEmpty);
+    expect(worker.mail[host.id], hasLength(1));
+    final store = await guest.container.read(socialStoreProvider.future);
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    const watchdog = Duration(seconds: 5);
+    worker.beforeRequest = (request) async {
+      if (request.method == 'GET' && request.url.path == '/api/fish/v1/${guest.id}/mail' && !entered.isCompleted) {
+        entered.complete();
+        await release.future;
+      }
+    };
+    SocialPendingPair? result;
+    final errors = <Object>[];
+    Future<void>? rescanning;
+    final syncing = guest.actions.sync().catchError(errors.add);
+    try {
+      await entered.future.timeout(watchdog);
+      expect(store.snapshot(worker.now).pendingPairs.single.card.fishId, host.id);
+      rescanning = guest.actions
+          .acceptInvite(link)
+          .then<void>((pending) {
+            result = pending;
+          })
+          .catchError(errors.add);
+      await guest.actions.dismissPendingPair(host.id).timeout(watchdog);
+      expect(guest.state.pendingPairs, isEmpty);
+      expect(store.snapshot(worker.now).pendingPairs, isEmpty);
+      expect(worker.mail[host.id], hasLength(1));
+    } finally {
+      release.complete();
+      try {
+        await syncing.timeout(watchdog);
+        await rescanning?.timeout(watchdog);
+      } finally {
+        worker.beforeRequest = null;
+      }
+    }
+    expect(errors, isEmpty);
+    final afterRescan = (
+      returnedPending: result != null,
+      inboxFrames: worker.mail[host.id]!.length,
+      localPending: store.snapshot(worker.now).pendingPairs.length,
+      visiblePending: guest.state.pendingPairs.length,
+    );
+    // The issuer can still accept the original already-delivered request.
+    await host.actions.sync();
+    expect(host.state.neighbors.single.card.fishId, guest.id);
+    final reply = worker.mail[guest.id]!.single;
+    final mail = await openSocialMail(
+      await SocialIdentity.load(guest.identity),
+      base64Url.decode(base64Url.normalize(reply['body']! as String)),
+    );
+    expect(mail.kind, 'pair_ok');
+    expect(mail.from.card.fishId, host.id);
+    await guest.actions.sync();
+    expect(worker.mail[guest.id], isEmpty);
+    expect(
+      (afterRescan, localNeighbors: guest.state.neighbors.length),
+      ((returnedPending: false, inboxFrames: 1, localPending: 0, visiblePending: 0), localNeighbors: 0),
+    );
+  });
+
   test('a withdrawn issuer keeps the request until an approved card can carry its refusal', () async {
     final invite = (await host.actions.createInvite())!;
     final issuerId = host.id;
