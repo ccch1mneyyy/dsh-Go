@@ -82,6 +82,7 @@ const tavernDisplayFormatJs = r'''
   // way ST runs them for display or for the prompt.
   var placements={user_input:1,ai_output:2,slash_command:3,world_info:5,reasoning:6};
   var regexPlans=new WeakMap();
+  var invalidDisplayGroups={};
   function regexFrom(s){
     var m=/^\/([\s\S]+)\/([dgimsuvy]*)$/.exec(String(s));
     try{return m?new RegExp(m[1],m[2]):new RegExp(String(s));}catch(e){return null;}
@@ -107,7 +108,7 @@ const tavernDisplayFormatJs = r'''
       if(!plan.find)return;
       // Sticky matches keep lastIndex, even without the global flag.
       plan.find.lastIndex=0;
-      out=out.replace(plan.find,function(){
+      try{out=out.replace(plan.find,function(){
         if(plan.template===undefined||plan.source!==x.replaceString){
           plan.source=x.replaceString;
           plan.template=String(x.replaceString||'').replace(/\{\{match\}\}/gi,'$0');
@@ -118,9 +119,10 @@ const tavernDisplayFormatJs = r'''
         var args=[].slice.call(arguments),groups=typeof args[args.length-1]==='object'?args[args.length-1]:{};
         return substitudeMacros(plan.template.replace(/\$(\d+)|\$<([^>]+)>/g,function(all,n,name){
           var m=n!==undefined?args[+n]:(groups||{})[name];
+          if(destination==='display'&&n!==undefined&&m===groups)throw invalidDisplayGroups;
           return m?trimmed(String(m),x.trimStrings):'';
         }));
-      });
+      });}catch(error){if(error!==invalidDisplayGroups)throw error;}
     });
     return out;
   }
