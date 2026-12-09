@@ -244,6 +244,42 @@ class _HostingStore extends SocialStore {
   }
 }
 
+/// Records the frame projection returned to the Dart store by the real SQLite connection.
+class _OutboxReads extends Fake implements Database {
+  _OutboxReads(this.db);
+  final Database db;
+  bool measure = false;
+  int frameRows = 0;
+  int frameBytes = 0;
+
+  @override
+  ResultSet select(String sql, [List<Object?> parameters = const []]) {
+    final result = db.select(sql, parameters);
+    if (measure && sql.contains('FROM outbox') && result.columnNames.contains('frame')) {
+      for (final row in result) {
+        frameRows++;
+        frameBytes += (row['frame'] as List<int>).length;
+      }
+    }
+    return result;
+  }
+
+  @override
+  void execute(String sql, [List<Object?> parameters = const []]) => db.execute(sql, parameters);
+  @override
+  int get userVersion => db.userVersion;
+  @override
+  set userVersion(int value) => db.userVersion = value;
+  @override
+  int get updatedRows => db.updatedRows;
+  @override
+  int get lastInsertRowId => db.lastInsertRowId;
+  @override
+  bool get autocommit => db.autocommit;
+  @override
+  void close() => db.close();
+}
+
 class _Phone {
   _Phone(this.worker, String name, {this.openStore = SocialStore.open})
     : identity = MemorySecretStore(),
@@ -440,6 +476,58 @@ void main() {
     host.restart();
     await host.actions.sync();
     checkJournal();
+  });
+
+  test('rescanning one invite reads only its original queued ciphertext', () async {
+    late _OutboxReads reads;
+    final scanner = _Phone(
+      worker,
+      '海星',
+      openStore: (dir) {
+        reads = _OutboxReads(sqlite3.open('$dir/social.sqlite'));
+        return SocialStore(reads);
+      },
+    );
+    addTearDown(scanner.dispose);
+    await scanner.publish();
+    final other = (await guest.actions.createInvite())!;
+    final target = (await host.actions.createInvite())!;
+    worker.rejectedMailStatus[guest.id] = 429;
+    worker.rejectedMailStatus[host.id] = 429;
+    await expectLater(scanner.actions.acceptInvite(other.link.toString()), _failsWith(SocialFailure.rateLimited));
+    await expectLater(scanner.actions.acceptInvite(target.link.toString()), _failsWith(SocialFailure.rateLimited));
+
+    final store = await scanner.container.read(socialStoreProvider.future);
+    final before = store.pendingMail();
+    expect(before.map((row) => row.fishId), [guest.id, host.id]);
+    final original = before.last;
+    final first = before.first;
+    final posted = <List<int>>[];
+    worker.beforeRequest = (request) async {
+      if (request.method == 'POST') {
+        expect(request.url.path, '/api/fish/v1/${host.id}/mail');
+        posted.add(request.bodyBytes.toList());
+      }
+    };
+    worker.rejectedMailStatus.remove(host.id);
+    worker.advance(const Duration(seconds: 1));
+    reads.measure = true;
+    try {
+      final pending = await scanner.actions.acceptInvite(target.link.toString());
+      expect(pending?.card.fishId, host.id);
+    } finally {
+      reads.measure = false;
+    }
+    expect(posted, hasLength(1));
+    expect(posted.single, orderedEquals(original.frame));
+    final remaining = store.pendingMail().single;
+    expect(remaining.id, first.id);
+    expect(remaining.frame, orderedEquals(first.frame));
+    expect(
+      [reads.frameRows, reads.frameBytes],
+      [1, original.frame.length],
+      reason: 'target ${original.frame.length} bytes, unrelated ${first.frame.length} bytes',
+    );
   });
 
   test('creating or accepting an invitation requires a published local card', () async {
