@@ -36,7 +36,9 @@ final _hostPath = RegExp(
   caseSensitive: false,
 );
 final _hostDot = RegExp(r'[.．｡]');
-final _trailingPunctuation = RegExp(r'[.,!?:;)\]}）】》」』]+$');
+// Avoid retrying the suffix from within the same punctuation run.
+const _trailingPunctuationClass = r'[.,!?:;)\]}）】》」』]';
+final _trailingPunctuation = RegExp('(?<!$_trailingPunctuationClass)$_trailingPunctuationClass+' r'$');
 final _phone = RegExp(
   r'(?<![a-z\d\uFF10-\uFF19])(?:\+?[\d\uFF10-\uFF19][ ().-]*){6,14}[\d\uFF10-\uFF19](?![a-z\d\uFF10-\uFF19])',
   caseSensitive: false,
