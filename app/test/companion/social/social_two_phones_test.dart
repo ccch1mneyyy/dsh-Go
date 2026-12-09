@@ -229,6 +229,7 @@ class _Runner implements VisitRunner {
 class _FinishStore extends SocialStore {
   _FinishStore(super.db);
   final failedWrite = Completer<int>();
+  void Function(VisitPostcard)? afterCommit;
 
   @override
   void finishVisit(VisitPostcard postcard, Uint8List frame) {
@@ -238,6 +239,7 @@ class _FinishStore extends SocialStore {
       failedWrite.complete(error.resultCode);
       rethrow;
     }
+    afterCommit?.call(postcard);
   }
 }
 
@@ -718,6 +720,81 @@ void main() {
     'a room listener can acknowledge one failed visit while the completion database is still locked',
     () => checkLockedCompletion(acknowledge: true),
   );
+
+  test('a committed visit shows its homecoming while another connection holds the next write lock', () async {
+    const watchdog = Duration(seconds: 5);
+    late _FinishStore store;
+    final phone = _Phone(
+      worker,
+      '出门的小鱼',
+      openStore: (path) => store = _FinishStore(sqlite3.open('$path/social.sqlite')),
+    );
+    addTearDown(phone.dispose);
+    await phone.publish();
+    final invite = (await host.actions.createInvite())!;
+    await phone.actions.acceptInvite(invite.link.toString());
+    await host.actions.sync();
+    await phone.actions.sync();
+
+    final actions = phone.actions;
+    final hostId = host.id;
+    await actions.sendVisit(hostId, gift: VisitGift.tea).timeout(watchdog);
+    await phone.waitStarted.future.timeout(watchdog);
+    expect(phone.state.outing?.neighbor.card.fishId, hostId);
+    expect(phone.runner.calls, hasLength(1));
+    final writer = sqlite3.open('${phone.directory.path}/social.sqlite');
+    final committed = Completer<VisitPostcard>();
+    late VisitPostcard postcard;
+    late (String?, String?, SocialFailure?, bool, int) heldState;
+    try {
+      store.afterCommit = (card) {
+        writer.execute('BEGIN IMMEDIATE');
+        committed.complete(card);
+      };
+      phone.finishWait.complete();
+      postcard = await committed.future.timeout(watchdog);
+      // Leave the writer in place through the completion's queued continuations.
+      await Future<void>.delayed(Duration.zero);
+      expect(writer.autocommit, isFalse);
+      final at = postcard.at.millisecondsSinceEpoch;
+      final receipt = writer.select('SELECT id, peer, sent_at FROM receipts').single;
+      expect((receipt['id'], receipt['peer'], receipt['sent_at']), (postcard.id, hostId, at));
+      expect(writer.select('SELECT id FROM postcards').single['id'], postcard.id);
+      expect(writer.select('SELECT fish FROM outbox').single['fish'], hostId);
+      expect(writer.select('SELECT at FROM visit_clock').single['at'], at);
+      expect(worker.mail[hostId], isEmpty);
+      final shown = phone.state;
+      heldState = (
+        shown.outing?.neighbor.card.fishId,
+        shown.homecoming?.id,
+        shown.visitFailure,
+        shown.postcards.any((card) => card.id == postcard.id),
+        shown.neighbors.single.visitsToday,
+      );
+    } finally {
+      store.afterCommit = null;
+      if (!phone.finishWait.isCompleted) phone.finishWait.complete();
+      if (!writer.autocommit) writer.execute('ROLLBACK');
+      writer.close();
+    }
+
+    await actions.sync().timeout(watchdog);
+    expect(phone.state.outing, isNull);
+    expect(phone.state.homecoming?.id, postcard.id);
+    expect(phone.state.postcards.single.id, postcard.id);
+    expect(phone.state.neighbors.single.visitsToday, 1);
+    expect(store.pendingMail(), isEmpty);
+    expect(worker.mail[hostId], hasLength(1));
+    await host.actions.sync().timeout(watchdog);
+    expect(host.state.postcards.single.report, '客人带来了茶。');
+    expect(heldState, (
+      null,
+      postcard.id,
+      null,
+      true,
+      1,
+    ), reason: '(outing destination, homecoming ID, visit failure, postcard present, visits today)');
+  });
 
   test('a failed departure write can retry on the same controller', () async {
     final watching = guest.container.listen(companionSocialProvider, (_, _) {});
