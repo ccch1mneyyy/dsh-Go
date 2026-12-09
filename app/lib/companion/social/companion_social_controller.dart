@@ -798,7 +798,7 @@ class RealCompanionSocialController extends CompanionSocialController {
   });
 
   @override
-  Future<void> setPace(SocialPace pace) => _ordered(() async {
+  Future<void> setPace(SocialPace pace) => _local(() async {
     _db.setPace(pace);
     _render();
   });
