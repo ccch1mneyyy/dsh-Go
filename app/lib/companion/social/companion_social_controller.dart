@@ -641,7 +641,9 @@ class RealCompanionSocialController extends CompanionSocialController {
   Future<void> sendVisit(String fishId, {required VisitGift gift, String? note}) =>
       _ordered(() => _depart(fishId, gift, note), forCurrentCompanion: true);
 
-  Future<void> _depart(String fishId, VisitGift gift, String? note) async {
+  /// [wanted], for an automatic outing, is asked once the lookups are done:
+  /// the pace may have changed while they were out.
+  Future<void> _depart(String fishId, VisitGift gift, String? note, {bool Function()? wanted}) async {
     final epoch = _rosterEpoch;
     _render();
     if (_outing != null) throw const SocialException(SocialFailure.outingUnderway);
@@ -658,6 +660,7 @@ class RealCompanionSocialController extends CompanionSocialController {
     if (wire == null) throw const SocialException(SocialFailure.neighborGone);
     final cached = await _client.codec.verify(wire);
     _checkLive(epoch);
+    if (wanted != null && !wanted()) return;
     _render();
     final visitor = _model(runner);
     final trip = SocialOuting(neighbor: _neighbor(fishId), gift: gift, startedAt: _now);
@@ -757,7 +760,15 @@ class RealCompanionSocialController extends CompanionSocialController {
 
   Future<void> _autoVisit() async {
     if (_outing != null || _own == null) return;
-    final pace = state.pace;
+    // The saved pace: setPace doesn't wait for this, and the view may lag it.
+    final pace = _db.pace;
+    bool unchanged() {
+      final now = _db.pace;
+      return now.pace == pace.pace &&
+          now.customDays == pace.customDays &&
+          now.perNeighborDailyCap == pace.perNeighborDailyCap;
+    }
+
     final days = switch (pace.pace) {
       VisitPace.manual => 0,
       VisitPace.daily => 1,
@@ -787,17 +798,13 @@ class RealCompanionSocialController extends CompanionSocialController {
           );
     for (final peer in peers) {
       try {
-        await _depart(peer.card.fishId, VisitGift.values[Random.secure().nextInt(VisitGift.values.length)], null);
+        final gift = VisitGift.values[Random.secure().nextInt(VisitGift.values.length)];
+        await _depart(peer.card.fishId, gift, null, wanted: unchanged);
         return;
       } on SocialException catch (e) {
         if (e.failure != SocialFailure.neighborGone) rethrow;
       }
-      final current = state.pace;
-      if (current.pace != pace.pace ||
-          current.customDays != pace.customDays ||
-          current.perNeighborDailyCap != pace.perNeighborDailyCap) {
-        return;
-      }
+      if (!unchanged()) return;
     }
   }
 

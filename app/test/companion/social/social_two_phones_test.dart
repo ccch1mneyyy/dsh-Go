@@ -740,6 +740,41 @@ void main() {
     expect(guest.state.outing, isNull);
   });
 
+  test('switching to manual while an automatic outing looks up its host keeps her home', () async {
+    await pair();
+    await guest.actions.setPace(const SocialPace(pace: VisitPace.daily));
+    final card = '/api/fish/v1/${host.id}/card';
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    worker.beforeRequest = (request) async {
+      if (request.method == 'GET' && request.url.path == card && !entered.isCompleted) {
+        entered.complete();
+        await release.future;
+      }
+    };
+    addTearDown(() async {
+      if (!guest.finishWait.isCompleted) guest.finishWait.complete();
+      if (guest.state.outing != null) await guest.until((s) => s.outing == null);
+    });
+
+    final errors = <Object>[];
+    final operations = [guest.actions.sync().catchError(errors.add)];
+    try {
+      await entered.future.timeout(const Duration(seconds: 5));
+      operations.add(guest.actions.setPace(const SocialPace(pace: VisitPace.manual)).catchError(errors.add));
+      await operations.last;
+    } finally {
+      worker.beforeRequest = null;
+      release.complete();
+      await Future.wait(operations);
+    }
+
+    expect(errors, isEmpty);
+    expect(guest.state.pace.pace, VisitPace.manual);
+    expect(guest.runner.calls, isEmpty);
+    expect(guest.state.outing, isNull);
+  });
+
   for (final nextPace in [VisitPace.manual, VisitPace.weekly]) {
     test('switching to ${nextPace.name} during the first lookup prevents trying another neighbor', () async {
       await pair();

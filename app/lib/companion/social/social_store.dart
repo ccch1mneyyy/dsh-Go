@@ -207,6 +207,15 @@ class SocialStore {
 
   int get revision => _db.select('SELECT revision FROM settings').single['revision'] as int;
 
+  SocialPace get pace {
+    final row = _db.select('SELECT pace,days,cap FROM settings').single;
+    return SocialPace(
+      pace: VisitPace.values.byName(row['pace'] as String),
+      customDays: row['days'] as int,
+      perNeighborDailyCap: row['cap'] as int?,
+    );
+  }
+
   ({int revision, int? pendingHosting}) get snapshotMetadata {
     final row = _db
         .select('SELECT revision, CASE WHEN hosting_dirty=1 THEN hosting_revision END AS pending_hosting FROM settings')
