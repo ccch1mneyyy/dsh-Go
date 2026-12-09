@@ -216,7 +216,7 @@ const _js = r'''
     // Global ones live in two places; each keeps its own.
     return Promise.all([call('readTavernRegexesForWrite',{target:{kind:'globalLibrary'}}),
       call('readTavernRegexesForWrite',{target:{kind:'globalInline'}})]).then(function(both){
-      var inLibrary={};both[0].items.forEach(function(i){if(i.raw&&i.raw.id!=null)inLibrary[i.raw.id]=i;});
+      var inLibrary=Object.create(null);both[0].items.forEach(function(i){if(i.raw&&i.raw.id!=null)inLibrary[i.raw.id]=i;});
       var inline={};both[1].items.forEach(function(i){if(i.raw&&i.raw.id!=null)inline[i.raw.id]=i;});
       var library=list.filter(function(h){return inLibrary[h.id];});
       var rest=list.filter(function(h){return !inLibrary[h.id];});
