@@ -205,7 +205,6 @@ class RealCompanionSocialController extends CompanionSocialController {
   }
 
   void _updateState(CompanionSocialState s, {required bool hostingPending}) {
-    if (!ref.mounted) return;
     state = CompanionSocialState(
       ready: true,
       card: s.card,
@@ -784,7 +783,7 @@ class RealCompanionSocialController extends CompanionSocialController {
 
   @override
   void acknowledgeHomecoming() {
-    if (_homecoming == null && _visitFailure == null) return;
+    if (!ref.mounted || (_homecoming == null && _visitFailure == null)) return;
     _homecoming = null;
     _visitFailure = null;
     _updateState(state, hostingPending: state.hostingPending);
