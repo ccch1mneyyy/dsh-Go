@@ -774,6 +774,12 @@ class RealCompanionSocialController extends CompanionSocialController {
       } on SocialException catch (e) {
         if (e.failure != SocialFailure.neighborGone) rethrow;
       }
+      final current = state.pace;
+      if (current.pace != pace.pace ||
+          current.customDays != pace.customDays ||
+          current.perNeighborDailyCap != pace.perNeighborDailyCap) {
+        return;
+      }
     }
   }
 
