@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:dsh_app/companion/companion_float.dart' show companionPackNameProvider;
@@ -220,6 +221,21 @@ class _Runner implements VisitRunner {
       hostGift: '贝壳',
       transcript: [VisitLine(VisitSpeaker.guest, '你好'), VisitLine(VisitSpeaker.host, '欢迎')],
     );
+  }
+}
+
+class _FinishStore extends SocialStore {
+  _FinishStore(super.db);
+  final failedWrite = Completer<int>();
+
+  @override
+  void finishVisit(VisitPostcard postcard, Uint8List frame) {
+    try {
+      super.finishVisit(postcard, frame);
+    } on SqliteException catch (error) {
+      failedWrite.complete(error.resultCode);
+      rethrow;
+    }
   }
 }
 
@@ -622,6 +638,85 @@ void main() {
     }
   });
 
+  Future<void> checkLockedCompletion({required bool acknowledge}) async {
+    const watchdog = Duration(seconds: 5);
+    final uncaught = <(Object, StackTrace)>[];
+    // Riverpod captures its listener error handler when the container is created.
+    final guarded = Zone.current.fork(
+      specification: ZoneSpecification(handleUncaughtError: (_, _, _, error, stack) => uncaught.add((error, stack))),
+    );
+    late _FinishStore store;
+    final phone = guarded.run(
+      () => _Phone(worker, '出门的小鱼', openStore: (path) => store = _FinishStore(sqlite3.open('$path/social.sqlite'))),
+    );
+    addTearDown(phone.dispose);
+    await phone.publish();
+    final invite = (await host.actions.createInvite())!;
+    await phone.actions.acceptInvite(invite.link.toString());
+    await host.actions.sync();
+    await phone.actions.sync();
+    expect(phone.state.neighbors.single.card.fishId, host.id);
+
+    final notices = <SocialFailure>[];
+    if (acknowledge) {
+      final listener = phone.container.listen(companionSocialProvider.select((s) => s.visitFailure), (_, failure) {
+        if (failure == null) return;
+        notices.add(failure);
+        phone.actions.acknowledgeHomecoming();
+      });
+      addTearDown(listener.close);
+    }
+
+    final departed = Completer<void>();
+    guarded.run(() {
+      phone.actions.sendVisit(host.id, gift: VisitGift.tea).then(departed.complete, onError: departed.completeError);
+    });
+    await departed.future.timeout(watchdog);
+    await phone.waitStarted.future.timeout(watchdog);
+    expect(phone.runner.calls, hasLength(1));
+    expect(phone.state.outing?.neighbor.card.fishId, host.id);
+
+    final writer = sqlite3.open('${phone.directory.path}/social.sqlite');
+    try {
+      writer.execute('BEGIN IMMEDIATE');
+      phone.finishWait.complete();
+      expect(await store.failedWrite.future.timeout(watchdog), 5);
+      // Keep the writer through the completion's error handlers and their microtasks.
+      await Future<void>.delayed(Duration.zero);
+      expect(writer.autocommit, isFalse);
+      for (final table in ['receipts', 'postcards', 'outbox', 'visit_clock']) {
+        expect(writer.select('SELECT COUNT(*) AS n FROM $table').single['n'], 0, reason: table);
+      }
+      expect(phone.state.outing, isNull);
+      expect(phone.state.homecoming, isNull);
+      if (acknowledge) expect(notices, [SocialFailure.visitFailed]);
+      expect(phone.state.visitFailure, acknowledge ? isNull : SocialFailure.visitFailed);
+    } finally {
+      if (!phone.finishWait.isCompleted) phone.finishWait.complete();
+      if (!writer.autocommit) writer.execute('ROLLBACK');
+      writer.close();
+    }
+    await phone.actions.sync().timeout(watchdog);
+    expect(phone.state.outing, isNull);
+    expect(phone.state.homecoming, isNull);
+    expect(phone.state.visitFailure, acknowledge ? isNull : SocialFailure.visitFailed);
+    if (acknowledge) expect(notices, [SocialFailure.visitFailed]);
+    expect(phone.state.neighbors.single.visitsToday, 0);
+    expect(phone.state.postcards, isEmpty);
+    expect(worker.mail[host.id], isEmpty);
+    expect(uncaught, isEmpty);
+  }
+
+  test(
+    'a locked visit completion reports one failure without an uncaught background error',
+    () => checkLockedCompletion(acknowledge: false),
+  );
+
+  test(
+    'a room listener can acknowledge one failed visit while the completion database is still locked',
+    () => checkLockedCompletion(acknowledge: true),
+  );
+
   test('a failed departure write can retry on the same controller', () async {
     final watching = guest.container.listen(companionSocialProvider, (_, _) {});
     try {
@@ -662,6 +757,26 @@ void main() {
     } finally {
       watching.close();
     }
+  });
+
+  test('a homecoming acknowledgement retained from a disposed phone leaves the reopened phone alone', () async {
+    await pair();
+    await guest.actions.sendVisit(host.id, gift: VisitGift.tea);
+    worker.advance(await guest.waitStarted.future.timeout(const Duration(seconds: 5)));
+    guest.finishWait.complete();
+    await guest.until((s) => s.homecoming != null);
+    await guest.actions.sync();
+    final postcardId = guest.state.homecoming!.id;
+    final acknowledge = guest.actions.acknowledgeHomecoming;
+
+    guest.restart();
+    await guest.actions.sync();
+    final reopened = guest.state;
+    expect(reopened.ready, isTrue);
+    expect(reopened.homecoming, isNull);
+    expect(reopened.postcards.single.id, postcardId);
+    expect(acknowledge, returnsNormally);
+    expect(guest.state, same(reopened));
   });
 
   test('a failed draft write clears busy state before retry', () async {

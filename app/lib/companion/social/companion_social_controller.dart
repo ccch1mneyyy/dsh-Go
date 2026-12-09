@@ -219,11 +219,14 @@ class RealCompanionSocialController extends CompanionSocialController {
         state.visitFailure == _visitFailure) {
       return;
     }
-    final s = _saved!;
+    _updateState(_saved!, hostingPending: pending);
+  }
+
+  void _updateState(CompanionSocialState s, {required bool hostingPending}) {
     state = CompanionSocialState(
       ready: true,
       card: s.card,
-      hostingPending: pending,
+      hostingPending: hostingPending,
       draft: s.draft,
       neighbors: s.neighbors,
       pendingPairs: s.pendingPairs,
@@ -749,7 +752,8 @@ class RealCompanionSocialController extends CompanionSocialController {
       if (ref.mounted && _outing == trip) {
         _outing = null;
         _visitFailure = e is SocialException ? e.failure : SocialFailure.visitFailed;
-        _render();
+        // Report the failed trip even when the database is still unavailable.
+        _updateState(state, hostingPending: state.hostingPending);
       }
     } finally {
       if (identical(_visitCancel, cancel)) _visitCancel = null;
@@ -815,10 +819,10 @@ class RealCompanionSocialController extends CompanionSocialController {
 
   @override
   void acknowledgeHomecoming() {
-    if (_homecoming == null && _visitFailure == null) return;
+    if (!ref.mounted || (_homecoming == null && _visitFailure == null)) return;
     _homecoming = null;
     _visitFailure = null;
-    _render();
+    _updateState(state, hostingPending: state.hostingPending);
   }
 
   @override
