@@ -71,6 +71,7 @@ class _HeldCardCodec extends SocialCardCodec {
 /// The HTTP boundary stores public cards and opaque mail. It has no phone keys.
 class _Worker {
   final cards = <String, List<int>>{};
+  final cachedCardGets = <String, List<int>>{};
   final mail = <String, List<Map<String, Object?>>>{};
   int nextId = 0;
   DateTime now = DateTime(2026, 12, 9, 12);
@@ -133,7 +134,7 @@ class _Worker {
         cards[fish] = req.bodyBytes.toList();
         return json({});
       case ('GET', 'card'):
-        final card = cards[fish];
+        final card = cachedCardGets.remove(fish) ?? cards[fish];
         return card == null ? json({'error': 'not_found'}, 404) : http.Response.bytes(card, 200);
       case ('DELETE', 'card'):
         cards.remove(fish);
@@ -205,6 +206,7 @@ class _Drafter implements SocialCardDrafter {
 
 class _Runner implements VisitRunner {
   VisitRunner? delegate;
+  SocialCard? lastHost;
   final calls = <({String host, VisitGift gift, String? note})>[];
 
   @override
@@ -215,6 +217,7 @@ class _Runner implements VisitRunner {
     String? note,
     Completer<void>? cancel,
   }) async {
+    lastHost = host;
     calls.add((host: host.fishId, gift: gift, note: note));
     final runner = delegate;
     if (runner != null) return runner.run(guest: guest, host: host, gift: gift, note: note, cancel: cancel);
@@ -481,6 +484,68 @@ void main() {
     expect(gets, 1);
     expect(verified, everyElement(hosted));
     expect(verified.length, 1, reason: 'complete verifications of the same signed host card before departure');
+  });
+
+  Future<SignedSocialCard> hostedCard() => host.codec.verify(jsonDecode(utf8.decode(worker.cards[host.id]!)));
+
+  Future<void> expectDepartureUsesStoredCard({
+    required SignedSocialCard fetched,
+    required SignedSocialCard stored,
+  }) async {
+    final hostId = host.id;
+    final db = await guest.container.read(socialStoreProvider.future);
+    expect(canonicalSocialJson(db.neighborWire(hostId)), stored.canonical);
+    expect(fetched.card.fishName, isNot(stored.card.fishName));
+
+    final verified = <String>[];
+    final codec = _HeldCardCodec();
+    guest.codec = codec;
+    guest.container.invalidate(socialClientProvider);
+    codec.onVerified = (card) {
+      if (card.card.fishId == hostId) verified.add(card.canonical);
+    };
+    try {
+      await guest.actions.sendVisit(hostId, gift: VisitGift.tea);
+    } finally {
+      codec.onVerified = null;
+    }
+    try {
+      worker.advance(await guest.waitStarted.future.timeout(const Duration(seconds: 5)));
+    } finally {
+      guest.finishWait.complete();
+    }
+    await guest.until((state) => state.homecoming != null);
+    await guest.actions.sync();
+    expect(guest.runner.calls.single.host, hostId);
+    expect(guest.runner.lastHost?.fishName, stored.card.fishName);
+    final sent = guest.state.postcards.single;
+    expect(sent.kind, PostcardKind.sent);
+    expect(sent.host.fishName, stored.card.fishName);
+    expect(verified, [fetched.canonical, stored.canonical]);
+  }
+
+  test('a visit verifies and uses the newer stored card after a stale hosted GET', () async {
+    await pair();
+    final first = await hostedCard();
+    await host.actions.publishCard(host.state.card!.copyWith(fishName: '新主人名'));
+    await guest.actions.sync();
+    final newer = await hostedCard();
+    expect(newer.updatedAtMs, greaterThan(first.updatedAtMs));
+    worker.cachedCardGets[host.id] = utf8.encode(first.canonical);
+    await expectDepartureUsesStoredCard(fetched: first, stored: newer);
+  });
+
+  test('a visit verifies and uses the stored card when a different signed GET has the same timestamp', () async {
+    await pair();
+    final stored = await hostedCard();
+    final author = await host.container.read(socialIdentityProvider.future);
+    final different = await host.codec.sign(
+      stored.card.copyWith(fishName: '同刻另一名称'),
+      author,
+      updatedAtMs: stored.updatedAtMs,
+    );
+    await host.container.read(socialClientProvider).putCard(author, different);
+    await expectDepartureUsesStoredCard(fetched: different, stored: stored);
   });
 
   test('keeping a postcard during inbox fetch preserves it when the next postcard arrives', () async {
