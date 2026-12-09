@@ -327,6 +327,11 @@ class CompanionAgent extends ChangeNotifier {
       run.isCurrent() &&
       run.memory.store.hasControlRevision(run.controlRevision);
 
+  /// Her model for one stateless text round outside a turn (the porch's card and visits): Full,
+  /// the bound Host session's model, whichever provider the engine serves it from (a third-party
+  /// one included); otherwise the phone's DeepSeek route. With neither, a [CompanionHostError].
+  Future<CompanionMemoryTransport?> auxiliaryRoute() => _modelTransport(isCurrent: () => !_disposed);
+
   /// Resolve before reserving a physical request. The Session supplies only
   /// the selected model; this stateless route never reads its old transcript
   /// or starts its AgentLoop. Every round uses the phone's current context.

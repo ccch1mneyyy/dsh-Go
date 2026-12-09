@@ -4203,10 +4203,18 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
               tint: 1,
               title: l10n.companionModelTitle,
               subtitle: light ? null : l10n.companionModelFullHint,
-              value: Text(
-                light
-                    ? _lightModelName(l10n, ref.read(settingsProvider).companionLightModel)
-                    : modelShortName(ref.read(chatProvider(_sessionId!)).model, null),
+              // A relay's model name runs long: it keeps to one line and half the row, so the
+              // title and its note beside it never stand one character to a line.
+              value: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: max(88, (MediaQuery.sizeOf(context).width - 160) / 2)),
+                child: Text(
+                  light
+                      ? _lightModelName(l10n, ref.read(settingsProvider).companionLightModel)
+                      : modelShortName(ref.read(chatProvider(_sessionId!)).model, null),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.end,
+                ),
               ),
               onTap: () => run(_chooseModel),
             ),

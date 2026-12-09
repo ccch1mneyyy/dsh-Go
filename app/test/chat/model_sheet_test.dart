@@ -214,6 +214,9 @@ void main() {
     expect(shortModelName('deepseek_v41_flash'), 'V41 Flash');
     expect(shortModelName('GLM-4.6'), 'GLM 4.6');
     expect(shortModelName('DeepSeek'), 'DeepSeek');
+    // A relay's vendor/model id keeps only the model's own name.
+    expect(shortModelName('deepseek/deepseek-v4.1-flash-1017-free'), 'V4.1 Flash 1017 Free');
+    expect(shortModelName('a/'), 'a/');
   });
 
   group('behaviour', () {

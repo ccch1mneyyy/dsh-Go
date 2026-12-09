@@ -31,10 +31,11 @@ import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'composer.dart';
 
-/// 模型名的短写:去掉 "DeepSeek-" 前缀,连字符换空格,首字母大写。
-/// `DeepSeek-V4-Pro` → `V4 Pro`。
+/// 模型名的短写:去掉厂商路径(`deepseek/…`)和 "DeepSeek-" 前缀,连字符换空格,首字母大写。
+/// `DeepSeek-V4-Pro` → `V4 Pro`;`deepseek/deepseek-v4.1-flash` → `V4.1 Flash`。
 String shortModelName(String raw) {
-  final stripped = raw.replaceFirst(RegExp(r'^deepseek[-_ ]?', caseSensitive: false), '');
+  final name = raw.substring(raw.lastIndexOf('/') + 1);
+  final stripped = name.replaceFirst(RegExp(r'^deepseek[-_ ]?', caseSensitive: false), '');
   final words = stripped
       .split(RegExp(r'[-_ ]+'))
       .where((w) => w.isNotEmpty)

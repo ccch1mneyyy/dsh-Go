@@ -20,10 +20,13 @@ import '../../speech/read_aloud.dart';
 import '../../speech/voice_cloud.dart';
 import '../speech/speech_ui.dart';
 import '../../state/connection_state.dart';
+import '../../state/provider_keys.dart';
+import '../../state/providers_state.dart';
 import '../../state/settings_state.dart';
 import '../../state/voice_model_state.dart';
 import '../../state/voice_settings.dart';
 import '../../state/voice_state.dart';
+import '../../tavern/tavern_app_channel.dart';
 import '../../tavern/tavern_backgrounds.dart';
 import '../../tavern/tavern_bookmarks.dart';
 import '../../tavern/tavern_live2d.dart';
@@ -477,10 +480,86 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
     _voice.addListener(_reportVoice);
     _live.addListener(_feedCanvasOnBeat);
     _live.addListener(_feelBeat);
+    _watchAppChannel();
+  }
+
+  /// The app's providers, followed while this tavern needs a key it lacks.
+  ProviderSubscription<AsyncValue<ProvidersSnapshot?>>? _appProviders;
+  bool _adopting = false;
+
+  /// DeepSeek's own channel and no key there: a third-party model the app already talks to takes
+  /// over (as 添加渠道 › 从 App 复制 would), so it is not set up twice. The engine may connect after
+  /// the page opens, so its list is followed until one is taken.
+  void _watchAppChannel() {
+    // Without a connection there are no providers to read (and none is started from here).
+    if (_tavern is TavernPreview || !ref.read(tavernNeedsKeyProvider) || !ref.exists(activeConnectionProvider)) return;
+    _appProviders = ref.listenManual(customProvidersProvider, (_, next) {
+      final providers = next.value?.providers;
+      if (providers != null && providers.isNotEmpty) unawaited(_takeAppChannel(providers));
+    }, fireImmediately: true);
+  }
+
+  Future<void> _takeAppChannel(List<CustomProvider> providers) async {
+    if (_adopting) return;
+    _adopting = true;
+    try {
+      final keys = await ref.read(providerKeyVaultProvider).readAll();
+      if (!mounted || !ref.read(tavernNeedsKeyProvider)) return;
+      final name = await adoptTavernAppChannel(
+        ref.read(tavernSettingsProvider.notifier),
+        ref.read(tavernSettingsProvider),
+        providers,
+        keys,
+      );
+      if (name == null || !mounted) return;
+      _appProviders?.close();
+      _appProviders = null;
+      showBriefNotice(context, context.l10n.tavernChannelFromApp(name));
+    } on Object {
+      // The banner over the box still offers to set one up.
+    } finally {
+      _adopting = false;
+    }
+  }
+
+  /// No model to answer with yet: DeepSeek's own key, or a channel of one's own (the app's
+  /// providers are offered there too). Either one does.
+  Future<void> _openModelSetup() async {
+    final l10n = context.l10n;
+    final route = await showAppSheet<Route<void>>(
+      context,
+      builder: (sheet) => SafeArea(
+        top: false,
+        child: SheetGroup(
+          margin: _sheetMargin,
+          children: [
+            SettingsTile(
+              key: const ValueKey('tavern-setup-deepseek'),
+              icon: AppIcons.apiKey,
+              tinted: false,
+              title: l10n.tavernSetupDeepSeek,
+              onTap: () =>
+                  Navigator.of(sheet).pop(MaterialPageRoute<void>(builder: (_) => const ApiKeyPage(onboarding: false))),
+            ),
+            SettingsTile(
+              key: const ValueKey('tavern-setup-channel'),
+              icon: AppIcons.add,
+              tinted: false,
+              title: l10n.tavernChannelAdd,
+              subtitle: l10n.tavernSetupChannelNote,
+              onTap: () => Navigator.of(sheet).pop(TavernChannelEditPage.route(null)),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (route == null || !mounted) return;
+    await Navigator.of(context).push(route);
   }
 
   @override
   void dispose() {
+    _appProviders?.close();
     unawaited(_changes?.cancel());
     unawaited(_helperWatch?.cancel());
     unawaited(_director?.cancel());
@@ -1030,7 +1109,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
   void _speak(String characterId) {
     if (_running) return;
     if (_tavern is! TavernPreview && ref.read(tavernNeedsKeyProvider)) {
-      _openKeySettings();
+      unawaited(_openModelSetup());
       return;
     }
     Feel.tick();
@@ -1206,7 +1285,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
     }
     // No key yet: the line would only fail. Keep it, and go and add one.
     if (_tavern is! TavernPreview && ref.read(tavernNeedsKeyProvider)) {
-      _openKeySettings();
+      unawaited(_openModelSetup());
       return;
     }
     if (slash != null) {
@@ -2211,7 +2290,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
                 // Each word over the box opens and folds its room as it comes and goes.
                 _Slot(
                   child: !preview && _error == null && ref.watch(tavernNeedsKeyProvider)
-                      ? _KeyMissing(onAdd: _openKeySettings)
+                      ? _KeyMissing(onAdd: () => unawaited(_openModelSetup()))
                       : null,
                 ),
                 // 视觉小说 and the canvas draw no message rows: the newest
