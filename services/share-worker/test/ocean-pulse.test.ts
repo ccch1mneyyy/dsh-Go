@@ -195,3 +195,96 @@ describe('ocean pulse', () => {
     expect(await f.counts()).toEqual({ at: START, today: 0, online: 0 });
   });
 });
+
+describe('single-online heartbeat snapshots', () => {
+  it('reuses the sole live device lookup while preserving refresh, expiry, and cold rebuilding', async () => {
+    const f = setup();
+    const sql = vi.spyOn(f.storage.sql, 'exec');
+    const expiredScans = () => sql.mock.calls.filter(([query]) => query.startsWith('SELECT COUNT(*) AS expired')).length;
+    const fullScans = () => sql.mock.calls.filter(([query]) => query.includes('(SELECT COUNT(*) FROM devices) AS today')).length;
+    const pointReads = () => sql.mock.calls.filter(([query]) => query === 'SELECT last_seen FROM devices WHERE code = ?').length;
+    const beat = async (at: number) => (await f.pulse.fetch(new Request('https://ocean-pulse/', {
+      method: 'POST', headers: { 'X-Pulse-Code': '0', 'X-Pulse-Time': String(at) },
+    }))).json();
+    expect(await beat(START)).toEqual({ at: START, today: 1, online: 1 });
+
+    sql.mockClear();
+    vi.setSystemTime(START + 1);
+    expect(await beat(START + 1)).toEqual({ at: START + 1, today: 1, online: 1 });
+    expect(expiredScans()).toBe(0);
+    expect(pointReads()).toBe(1);
+    expect(f.storage.db.prepare('SELECT last_seen FROM devices WHERE code = ?').get('0')).toEqual({ last_seen: START + 1 });
+
+    sql.mockClear();
+    vi.setSystemTime(START + 2);
+    expect(await beat(START)).toEqual({ at: START + 2, today: 1, online: 1 });
+    expect(expiredScans()).toBe(0);
+    expect(pointReads()).toBe(1);
+    expect(f.storage.db.prepare('SELECT last_seen FROM devices WHERE code = ?').get('0')).toEqual({ last_seen: START + 1 });
+
+    sql.mockClear();
+    vi.setSystemTime(START + 300_001);
+    expect(await beat(START + 1)).toEqual({ at: START + 300_001, today: 1, online: 1 });
+    expect(expiredScans()).toBe(0);
+    expect(pointReads()).toBe(1);
+
+    sql.mockClear();
+    vi.setSystemTime(START + 300_002);
+    expect(await beat(START + 300_002)).toEqual({ at: START + 300_002, today: 1, online: 1 });
+    expect(expiredScans()).toBe(1);
+    expect(pointReads()).toBe(1);
+    expect(f.storage.db.prepare('SELECT last_seen FROM devices WHERE code = ?').get('0')).toEqual({ last_seen: START + 300_002 });
+
+    f.restart();
+    sql.mockClear();
+    expect(await beat(START + 300_002)).toEqual({ at: START + 300_002, today: 1, online: 1 });
+    expect(fullScans()).toBe(1);
+    expect(expiredScans()).toBe(0);
+    expect(pointReads()).toBe(1);
+    expect(f.salts.calls).toBe(0);
+  });
+
+  it('falls back without duplicate lookups for other heartbeat and read paths', async () => {
+    const f = setup();
+    const sql = vi.spyOn(f.storage.sql, 'exec');
+    const expiredScans = () => sql.mock.calls.filter(([query]) => query.startsWith('SELECT COUNT(*) AS expired')).length;
+    const pointReads = () => sql.mock.calls.filter(([query]) => query === 'SELECT last_seen FROM devices WHERE code = ?').length;
+    const counts = async () => (await f.pulse.fetch(new Request('https://ocean-pulse/'))).json();
+    const beat = async (code: string, at: number | string) => (await f.pulse.fetch(new Request('https://ocean-pulse/', {
+      method: 'POST', headers: { 'X-Pulse-Code': code, 'X-Pulse-Time': String(at) },
+    }))).json();
+    expect(await beat('0', START)).toEqual({ at: START, today: 1, online: 1 });
+
+    sql.mockClear();
+    vi.setSystemTime(START + 1);
+    expect(await beat('1', START + 1)).toEqual({ at: START + 1, today: 2, online: 2 });
+    expect(expiredScans()).toBe(1);
+    expect(pointReads()).toBe(1);
+
+    sql.mockClear();
+    vi.setSystemTime(START + 2);
+    expect(await beat('0', START + 2)).toEqual({ at: START + 2, today: 2, online: 2 });
+    expect(expiredScans()).toBe(1);
+    expect(pointReads()).toBe(1);
+
+    sql.mockClear();
+    vi.setSystemTime(START + 3);
+    expect(await counts()).toEqual({ at: START + 3, today: 2, online: 2 });
+    expect(expiredScans()).toBe(1);
+    expect(pointReads()).toBe(0);
+
+    sql.mockClear();
+    vi.setSystemTime(START + 4);
+    expect(await beat('0', START - DAY)).toEqual({ at: START + 4, today: 2, online: 2 });
+    expect(expiredScans()).toBe(1);
+    expect(pointReads()).toBe(0);
+
+    sql.mockClear();
+    vi.setSystemTime(START + 5);
+    expect(await beat('0', 'invalid')).toEqual({ at: START + 5, today: 2, online: 2 });
+    expect(expiredScans()).toBe(1);
+    expect(pointReads()).toBe(0);
+    expect(f.storage.db.prepare('SELECT last_seen FROM devices WHERE code = ?').get('0')).toEqual({ last_seen: START + 2 });
+    expect(f.salts.calls).toBe(0);
+  });
+});
