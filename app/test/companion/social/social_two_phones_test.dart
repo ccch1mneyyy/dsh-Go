@@ -768,8 +768,10 @@ void main() {
       }
     };
 
+    SocialFailure? rejected;
     final departure = guest.actions.sendVisit(host.id, gift: VisitGift.shell).catchError((Object error) {
       if (error is! SocialException || error.failure != SocialFailure.dailyCapReached) throw error;
+      rejected = error.failure;
     });
     try {
       await entered.future.timeout(const Duration(seconds: 5));
@@ -796,6 +798,7 @@ void main() {
     expect(saved.postcards.single.id, first);
     expect(host.state.postcards.single.id, received);
     expect(guest.runner.calls, hasLength(1), reason: 'The first visit already used the new daily cap.');
+    expect(rejected, SocialFailure.dailyCapReached);
   });
 
   test('switching to manual while an automatic outing looks up its host keeps her home', () async {
