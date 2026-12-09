@@ -21,7 +21,8 @@ class SocialReplyUnavailable implements Exception {
 
 const _emailLocal = r"[\p{L}\p{M}\p{N}_.!#$%&'*+/=?^`{|}~-]";
 const _emailTail = r'@[\p{L}\p{M}\p{N}_-]+(?:\.[\p{L}\p{M}\p{N}_-]+)+';
-final _email = RegExp('$_emailLocal+$_emailTail', unicode: true);
+// Keep failed local runs whole instead of searching again from each suffix.
+final _emailScan = RegExp('($_emailLocal+$_emailTail)|$_emailLocal+', unicode: true);
 // One local character is enough to check for a match without retrying a long prefix.
 final _emailMarker = RegExp('$_emailLocal$_emailTail', unicode: true);
 final _urlMarker = RegExp(r'://|\bwww[.．｡]', caseSensitive: false);
@@ -63,7 +64,7 @@ String _maskContacts(String text) {
   var cleaned = text.replaceAll(_privateKey, redactionMark);
   final at = cleaned.indexOf('@');
   if (at >= 0 && cleaned.indexOf('.', at + 1) >= 0 && _emailMarker.hasMatch(cleaned)) {
-    cleaned = cleaned.replaceAll(_email, redactionMark);
+    cleaned = cleaned.replaceAllMapped(_emailScan, (match) => match[1] == null ? match[0]! : redactionMark);
   }
   if (_urlMarker.hasMatch(cleaned)) cleaned = cleaned.replaceAllMapped(_url, _maskWithPunctuation);
   // A host/path link needs a dot before a slash. A local filename may end in .txt.
