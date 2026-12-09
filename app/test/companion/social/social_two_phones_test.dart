@@ -818,6 +818,58 @@ void main() {
     expect(guest.state.neighbors.single.card.fishName, '新伙伴');
   });
 
+  test('opening and keeping a received postcard before inbox fetch completes survives reopening', () async {
+    const limit = Duration(seconds: 5);
+    await pair();
+    try {
+      await guest.actions.sendVisit(host.id, gift: VisitGift.tea);
+      await guest.waitStarted.future.timeout(limit);
+    } finally {
+      if (!guest.finishWait.isCompleted) guest.finishWait.complete();
+    }
+    await guest.until((s) => s.homecoming != null);
+    await guest.actions.sync();
+    await host.actions.sync();
+    final initial = host.state.postcards.single;
+    expect((initial.kind, initial.read, initial.kept, host.state.unread), (PostcardKind.received, false, false, 1));
+
+    final inbox = '/api/fish/v1/${host.id}/mail';
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    worker.beforeRequest = (request) async {
+      if (request.method == 'GET' && request.url.path == inbox && !entered.isCompleted) {
+        entered.complete();
+        await release.future;
+      }
+    };
+    final errors = <Object>[];
+    final operations = <Future<void>>[];
+    late int unreadAfterKeep;
+    late CompanionSocialState reopened;
+    try {
+      operations.add(host.actions.sync().catchError(errors.add));
+      await entered.future.timeout(limit);
+      operations.add(host.actions.markRead(initial.id).catchError(errors.add));
+      final keep = host.actions.keepPostcard(initial.id);
+      operations.add(keep.catchError(errors.add));
+      await keep.timeout(limit);
+      expect(host.state.postcards.single.kept, isTrue);
+      unreadAfterKeep = host.state.unread;
+
+      host.restart();
+      await host.actions.sync().timeout(limit);
+      reopened = host.state;
+    } finally {
+      worker.beforeRequest = null;
+      release.complete();
+      await Future.wait(operations);
+    }
+    expect(errors, isEmpty);
+    final saved = reopened.postcards.single;
+    expect((saved.id, saved.kept), (initial.id, true));
+    expect((unreadAfterKeep, saved.read, reopened.unread), (0, true, 0));
+  });
+
   test('pair, visit, retry delivery and reopen the journal on two independent phones', () async {
     worker.duplicateNextPostFor = host.id;
     final invite = await pair();
