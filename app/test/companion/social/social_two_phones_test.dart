@@ -500,10 +500,17 @@ void main() {
     }
   });
 
-  test('a locked visit completion reports one failure without an uncaught background error', () async {
+  Future<void> checkLockedCompletion({required bool acknowledge}) async {
     const watchdog = Duration(seconds: 5);
+    final uncaught = <(Object, StackTrace)>[];
+    // Riverpod captures its listener error handler when the container is created.
+    final guarded = Zone.current.fork(
+      specification: ZoneSpecification(handleUncaughtError: (_, _, _, error, stack) => uncaught.add((error, stack))),
+    );
     late _FinishStore store;
-    final phone = _Phone(worker, '出门的小鱼', openStore: (path) => store = _FinishStore(sqlite3.open('$path/social.sqlite')));
+    final phone = guarded.run(
+      () => _Phone(worker, '出门的小鱼', openStore: (path) => store = _FinishStore(sqlite3.open('$path/social.sqlite'))),
+    );
     addTearDown(phone.dispose);
     await phone.publish();
     final invite = (await host.actions.createInvite())!;
@@ -512,11 +519,20 @@ void main() {
     await phone.actions.sync();
     expect(phone.state.neighbors.single.card.fishId, host.id);
 
-    final uncaught = <(Object, StackTrace)>[];
+    final notices = <SocialFailure>[];
+    if (acknowledge) {
+      final listener = phone.container.listen(companionSocialProvider.select((s) => s.visitFailure), (_, failure) {
+        if (failure == null) return;
+        notices.add(failure);
+        phone.actions.acknowledgeHomecoming();
+      });
+      addTearDown(listener.close);
+    }
+
     final departed = Completer<void>();
-    runZonedGuarded(() {
+    guarded.run(() {
       phone.actions.sendVisit(host.id, gift: VisitGift.tea).then(departed.complete, onError: departed.completeError);
-    }, (error, stack) => uncaught.add((error, stack)));
+    });
     await departed.future.timeout(watchdog);
     await phone.waitStarted.future.timeout(watchdog);
     expect(phone.runner.calls, hasLength(1));
@@ -533,6 +549,10 @@ void main() {
       for (final table in ['receipts', 'postcards', 'outbox', 'visit_clock']) {
         expect(writer.select('SELECT COUNT(*) AS n FROM $table').single['n'], 0, reason: table);
       }
+      expect(phone.state.outing, isNull);
+      expect(phone.state.homecoming, isNull);
+      if (acknowledge) expect(notices, [SocialFailure.visitFailed]);
+      expect(phone.state.visitFailure, acknowledge ? isNull : SocialFailure.visitFailed);
     } finally {
       if (!phone.finishWait.isCompleted) phone.finishWait.complete();
       if (!writer.autocommit) writer.execute('ROLLBACK');
@@ -541,12 +561,23 @@ void main() {
     await phone.actions.sync().timeout(watchdog);
     expect(phone.state.outing, isNull);
     expect(phone.state.homecoming, isNull);
-    expect(phone.state.visitFailure, SocialFailure.visitFailed);
+    expect(phone.state.visitFailure, acknowledge ? isNull : SocialFailure.visitFailed);
+    if (acknowledge) expect(notices, [SocialFailure.visitFailed]);
     expect(phone.state.neighbors.single.visitsToday, 0);
     expect(phone.state.postcards, isEmpty);
     expect(worker.mail[host.id], isEmpty);
     expect(uncaught, isEmpty);
-  });
+  }
+
+  test(
+    'a locked visit completion reports one failure without an uncaught background error',
+    () => checkLockedCompletion(acknowledge: false),
+  );
+
+  test(
+    'a room listener can acknowledge one failed visit while the completion database is still locked',
+    () => checkLockedCompletion(acknowledge: true),
+  );
 
   test('a failed departure write can retry on the same controller', () async {
     final watching = guest.container.listen(companionSocialProvider, (_, _) {});
