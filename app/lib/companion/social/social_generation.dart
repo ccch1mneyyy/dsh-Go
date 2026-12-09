@@ -24,8 +24,9 @@ const _emailTail = r'@[\p{L}\p{M}\p{N}_-]+(?:\.[\p{L}\p{M}\p{N}_-]+)+';
 final _email = RegExp('$_emailLocal+$_emailTail', unicode: true);
 // One local character is enough to check for a match without retrying a long prefix.
 final _emailMarker = RegExp('$_emailLocal$_emailTail', unicode: true);
-final _urlMarker = RegExp(r'://|www[.．｡]', caseSensitive: false);
-final _url = RegExp(r'''(?:[a-z][\w+.-]*://|\bwww[.．｡])[^\s<>"'，。！？；、]+''', caseSensitive: false);
+const _urlBodyChar = r'''[^\s<>"'，。！？；、]''';
+final _urlMarker = RegExp(r'(?:://|www[.．｡])' '$_urlBodyChar', caseSensitive: false);
+final _url = RegExp(r'(?:[a-z][\w+.-]*://|\bwww[.．｡])' '$_urlBodyChar+', caseSensitive: false);
 // A host and slash together distinguish a written web link from notes.md.
 // Domains can use fullwidth and halfwidth dots as label separators.
 const _domainLabel = r'[\p{L}\p{N}](?:[\p{L}\p{M}\p{N}-]{0,61}[\p{L}\p{M}\p{N}])?';
