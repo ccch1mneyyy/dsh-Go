@@ -273,4 +273,22 @@ class SafFailureRecoveryTest {
         assertEquals(0x1a4, posix.lstat(File(parent, "item"))!!.permissionBits)
         assertEquals(setOf("item"), posix.list(parent).toSet())
     }
+
+    @Test fun aDirectoryDeleteWithAnUnrepresentableChildFailsBeforeUnlinkingSiblings() {
+        val dir = at("project").apply { mkdir() }
+        val notes = File(dir, "a-notes.txt").apply { writeText("keep me") }
+        val colon = File(dir, "build:local")
+        try {
+            colon.writeText("linux colon name")
+        } catch (error: IOException) {
+            org.junit.Assume.assumeNoException("The host filesystem cannot create colon filenames", error)
+        }
+        val kernel = documents()
+        assertThrows(IllegalArgumentException::class.java) {
+            kernel.delete(id("project"), all)
+        }
+        assertTrue(notes.isFile)
+        assertEquals("keep me", notes.readText())
+        assertTrue(colon.isFile)
+    }
 }

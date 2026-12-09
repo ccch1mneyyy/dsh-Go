@@ -29,6 +29,7 @@ const _mountGuide = ValueKey('file-sharing-mount-guide');
 class _TestRuntime extends LocalRuntimeController {
   _TestRuntime({
     RuntimePhase phase = RuntimePhase.running,
+    String? installedVersion,
     bool safShareAvailable = true,
     bool workspaceShareEnabled = false,
     bool rootMaintenanceEnabled = false,
@@ -36,7 +37,10 @@ class _TestRuntime extends LocalRuntimeController {
   }) : wire = {
          'phase': phase.name,
          'bundledVersion': 'test-runtime',
-         if (phase != RuntimePhase.notInstalled) 'installedVersion': 'test-runtime',
+         if (installedVersion != null)
+           'installedVersion': installedVersion
+         else if (phase != RuntimePhase.notInstalled)
+           'installedVersion': 'test-runtime',
          if (phase == RuntimePhase.running) 'baseUrl': 'http://127.0.0.1:3080',
          if (phase == RuntimePhase.running) 'token': 'synthetic-local-token',
          'safShareAvailable': safShareAvailable,
@@ -281,6 +285,31 @@ void main() {
       runtime: _TestRuntime(safShareAvailable: false),
     );
     expect(find.byKey(_workspaceSwitch), findsNothing);
+  });
+
+  testWidgets('FileSharingSettings stays visible before runtime upgrade when an older rootfs is installed', (
+    tester,
+  ) async {
+    await pumpWidget(
+      tester,
+      const FileSharingSettings(),
+      runtime: _TestRuntime(phase: RuntimePhase.notInstalled, installedVersion: 'r1'),
+    );
+    expect(find.byKey(_workspaceSwitch), findsOneWidget);
+    expect(find.byKey(_rootSwitch), findsOneWidget);
+  });
+
+  testWidgets('EngineControl.setWorkspaceRecovery rejects while root maintenance is active', (tester) async {
+    final rt = _TestRuntime(phase: RuntimePhase.installed, rootMaintenanceEnabled: true);
+    final fixture = await pumpWidget(tester, const SizedBox.shrink(), runtime: rt);
+    final container = ProviderScope.containerOf(tester.element(find.byType(SizedBox)));
+
+    await expectLater(
+      () => EngineControl.setWorkspaceRecovery(container, enabled: true),
+      throwsA(isA<PlatformException>().having((e) => e.code, 'code', 'root_maintenance_active')),
+    );
+    expect(fixture.calls, isEmpty);
+    expect(rt.calls, isEmpty);
   });
 
   testWidgets('EngineActions disables start button and shows locked detail while root maintenance is active', (

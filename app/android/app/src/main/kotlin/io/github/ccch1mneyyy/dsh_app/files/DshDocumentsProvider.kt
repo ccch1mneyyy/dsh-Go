@@ -105,6 +105,7 @@ class DshDocumentsProvider : DocumentsProvider() {
 
     override fun queryDocument(documentId: String, projection: Array<out String>?): Cursor = documentCall {
         val info = documents.query(documentId, callerAccess())
+        SafSharePrefs.get(app).rememberDocumentId(info.id.toString())
         MatrixCursor(projection ?: DOCUMENT_COLUMNS).apply {
             addDocument(info)
             setNotificationUri(app.contentResolver, documentUri(documentId))
@@ -113,8 +114,13 @@ class DshDocumentsProvider : DocumentsProvider() {
 
     override fun queryChildDocuments(parentDocumentId: String, projection: Array<out String>?, sortOrder: String?): Cursor = documentCall {
         val children = documents.children(parentDocumentId, callerAccess())
+        val prefs = SafSharePrefs.get(app)
+        prefs.rememberDocumentId(parentDocumentId)
         MatrixCursor(projection ?: DOCUMENT_COLUMNS).apply {
-            for (child in children) addDocument(child)
+            for (child in children) {
+                prefs.rememberDocumentId(child.id.toString())
+                addDocument(child)
+            }
             setNotificationUri(app.contentResolver, DocumentsContract.buildChildDocumentsUri(authority, parentDocumentId))
         }
     }
@@ -128,7 +134,10 @@ class DshDocumentsProvider : DocumentsProvider() {
     }
 
     override fun createDocument(parentDocumentId: String, mimeType: String, displayName: String): String = documentCall {
-        documents.create(parentDocumentId, mimeType, displayName, callerAccess()).also { notifyDocuments(it, parentDocumentId) }
+        documents.create(parentDocumentId, mimeType, displayName, callerAccess()).also {
+            SafSharePrefs.get(app).rememberDocumentId(it)
+            notifyDocuments(it, parentDocumentId)
+        }
     }
 
     override fun deleteDocument(documentId: String) = documentCall {
@@ -138,6 +147,7 @@ class DshDocumentsProvider : DocumentsProvider() {
 
     override fun renameDocument(documentId: String, displayName: String): String? = documentCall {
         val renamed = documents.rename(documentId, displayName, callerAccess())
+        SafSharePrefs.get(app).rememberDocumentId(renamed)
         notifyDocuments(documentId, renamed)
         // The framework transfers the old exact grant before revoking the old ID.
         renamed.takeIf { it != documentId }
@@ -145,12 +155,14 @@ class DshDocumentsProvider : DocumentsProvider() {
 
     override fun moveDocument(sourceDocumentId: String, sourceParentDocumentId: String, targetParentDocumentId: String): String = documentCall {
         documents.move(sourceDocumentId, sourceParentDocumentId, targetParentDocumentId, callerAccess()).also { moved ->
+            SafSharePrefs.get(app).rememberDocumentId(moved)
             notifyDocuments(sourceDocumentId, moved, sourceParentDocumentId, targetParentDocumentId)
         }
     }
 
     override fun copyDocument(sourceDocumentId: String, targetParentDocumentId: String): String = documentCall {
         documents.copy(sourceDocumentId, targetParentDocumentId, callerAccess()).also { copied ->
+            SafSharePrefs.get(app).rememberDocumentId(copied)
             notifyDocuments(copied, targetParentDocumentId)
         }
     }
@@ -161,6 +173,7 @@ class DshDocumentsProvider : DocumentsProvider() {
         val parsedMode = SafOpenMode.parse(mode)
         val storage = app.getSystemService(StorageManager::class.java) ?: throw FileNotFoundException("Document storage unavailable")
         val stream = documents.open(documentId, mode, access) { file, flags, expected -> posix.openRegular(file, flags, expected) }
+        SafSharePrefs.get(app).rememberDocumentId(documentId)
         var descriptor: ParcelFileDescriptor? = null
         try {
             signal?.throwIfCanceled()

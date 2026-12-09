@@ -66,7 +66,10 @@ class _FileSharingSettingsState extends ConsumerState<FileSharingSettings> {
     final status = runtime.status;
     if (!status.safShareAvailable) return const SizedBox.shrink();
     // Hide only before any runtime has ever been unpacked (unless already active).
-    if (status.phase == RuntimePhase.notInstalled && !status.rootMaintenanceEnabled && !status.workspaceShareEnabled) {
+    if (status.phase == RuntimePhase.notInstalled &&
+        status.installedVersion == null &&
+        !status.rootMaintenanceEnabled &&
+        !status.workspaceShareEnabled) {
       return const SizedBox.shrink();
     }
 

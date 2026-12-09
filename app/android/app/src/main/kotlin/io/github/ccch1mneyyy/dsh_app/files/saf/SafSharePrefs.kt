@@ -9,6 +9,7 @@ import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /** Android persistence and URI grants; policy and callback serialization live in [state]. */
 class SafSharePrefs private constructor(private val app: Context) {
@@ -17,12 +18,55 @@ class SafSharePrefs private constructor(private val app: Context) {
         prefs.getBoolean("safWorkspaceShare", false),
         prefs.getBoolean("safRootMaintenance", false),
     )
+    private val trackedIds = mapOf(
+        "workspace" to ConcurrentHashMap.newKeySet<String>(),
+        "rootfs" to ConcurrentHashMap.newKeySet<String>(),
+    )
+    private val trackedOverflow = ConcurrentHashMap<String, Boolean>()
+
+    fun rememberDocumentId(documentId: String) {
+        val scope = when {
+            documentId.startsWith("workspace:/") -> "workspace"
+            documentId.startsWith("rootfs:/") -> "rootfs"
+            else -> return
+        }
+        if (documentId == "$scope:/") return
+        val ids = trackedIds[scope] ?: return
+        if (trackedOverflow[scope] == true) return
+        if (ids.size >= MAX_TRACKED_IDS) {
+            trackedOverflow[scope] = true
+            ids.clear()
+        } else {
+            ids += documentId
+        }
+    }
+
+    private fun drainTrackedIds(scope: String): Pair<Set<String>, Boolean> {
+        val overflow = trackedOverflow.remove(scope) == true
+        val ids = trackedIds[scope] ?: return emptySet<String>() to overflow
+        val drained = LinkedHashSet<String>()
+        val iterator = ids.iterator()
+        while (iterator.hasNext()) {
+            val id = iterator.next()
+            drained += id
+            iterator.remove()
+        }
+        return drained to overflow
+    }
+
+    private fun clearTrackedIds() {
+        trackedIds.values.forEach { it.clear() }
+        trackedOverflow.clear()
+    }
 
     fun setWorkspace(enabled: Boolean) = state.setWorkspace(
         enabled,
         persist = { prefs.edit().putBoolean("safWorkspaceShare", it).commit() },
         prepare = { ensureWorkspace(app) },
-        revoke = { revokeScopePermissions(app, "workspace") },
+        revoke = {
+            val (ids, overflow) = drainTrackedIds("workspace")
+            revokeScopePermissions(app, "workspace", ids, forceAll = overflow || !state.rootMaintenanceEnabled)
+        },
         changed = { notifyRootsChanged(app) },
     )
 
@@ -30,13 +74,19 @@ class SafSharePrefs private constructor(private val app: Context) {
         enabled,
         checkStopped = checkStopped,
         persist = { prefs.edit().putBoolean("safRootMaintenance", it).commit() },
-        revoke = { revokeScopePermissions(app, "rootfs") },
+        revoke = {
+            val (ids, overflow) = drainTrackedIds("rootfs")
+            revokeScopePermissions(app, "rootfs", ids, forceAll = overflow || !state.workspaceEnabled)
+        },
         changed = {}, // RuntimeController publishes after releasing its admission barrier.
         onEnabled = onEnabled,
     )
 
     fun <T> withRootMutation(action: () -> T): T = state.withRootMutation(
-        revoke = { revokeAllDocumentPermissions(app) },
+        revoke = {
+            clearTrackedIds()
+            revokeAllDocumentPermissions(app)
+        },
         changed = { notifyRootsChanged(app) },
         action = action,
     )
@@ -60,14 +110,31 @@ class SafSharePrefs private constructor(private val app: Context) {
             context.revokeUriPermission(root, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         }
 
-        fun revokeScopePermissions(context: Context, scope: String) {
+        private const val MAX_TRACKED_IDS = 4096
+
+        fun revokeScopePermissions(
+            context: Context,
+            scope: String,
+            trackedDocumentIds: Set<String> = emptySet(),
+            forceAll: Boolean = false,
+        ) {
             require(scope == "workspace" || scope == "rootfs")
+            if (forceAll) {
+                revokeAllDocumentPermissions(context)
+                return
+            }
             val authority = authority(context)
             val rootId = "$scope:/"
             val uris = linkedSetOf(
                 DocumentsContract.buildTreeDocumentUri(authority, rootId),
                 DocumentsContract.buildDocumentUri(authority, rootId),
             )
+            for (id in trackedDocumentIds) {
+                if (id.startsWith(rootId)) {
+                    uris += DocumentsContract.buildDocumentUri(authority, id)
+                    uris += DocumentsContract.buildTreeDocumentUri(authority, id)
+                }
+            }
             // A document ID is one encoded URI segment: revoking the root document
             // alone does not match a separately persisted child document or child tree.
             var failure: Exception? = null

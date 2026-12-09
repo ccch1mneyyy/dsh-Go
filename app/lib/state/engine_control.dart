@@ -60,6 +60,9 @@ abstract final class EngineControl {
   /// Changes the local index mode only after stopping, then requests a start
   /// in the existing normal/safe profile. A rejected stop or write cannot start.
   static Future<void> setWorkspaceRecovery(ProviderContainer container, {required bool enabled}) async {
+    if (container.read(localRuntimeProvider).status.rootMaintenanceEnabled) {
+      throw PlatformException(code: 'root_maintenance_active');
+    }
     if (!await _stopAndWait(container)) throw PlatformException(code: 'runtime_not_stopped');
     await container.read(runtimeBridgeProvider).setWorkspaceRecovery(enabled);
     if (!await _restart(container)) {

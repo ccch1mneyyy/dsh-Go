@@ -30,11 +30,6 @@ object SafDocumentsUi {
             openRoot = { candidate ->
                 launch(Intent(view).setComponent(ComponentName(candidate.packageName, candidate.className)))
             },
-            openTree = {
-                launch(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).putExtra(
-                    DocumentsContract.EXTRA_INITIAL_URI, DocumentsContract.buildDocumentUri(authority, "$scope:/"),
-                ))
-            },
         )
     }
 }

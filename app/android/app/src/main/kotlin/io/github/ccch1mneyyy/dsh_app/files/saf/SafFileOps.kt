@@ -21,7 +21,21 @@ class SafFileOps(
     fun delete(id: SafDocumentId) {
         val entry = resolver.requireMutableEntry(id)
         checkEntry(entry, write = true)
+        preflightDelete(id, entry, entry.file)
         deleteEntry(id, entry, entry.file)
+    }
+
+    /** Verify the entire subtree has representable, mutable entries before unlinking any sibling. */
+    private fun preflightDelete(id: SafDocumentId, entry: SafEntry, boundary: File) {
+        checkActive()
+        requireWithin(entry.file, boundary)
+        val stat = entry.stat ?: throw FileNotFoundException(id.toString())
+        if (stat.kind == SafNodeKind.DIRECTORY) {
+            for (name in posix.list(entry.file)) {
+                val child = id.child(name)
+                preflightDelete(child, resolver.requireMutableEntry(child), boundary)
+            }
+        }
     }
 
     private fun deleteEntry(id: SafDocumentId, entry: SafEntry, boundary: File) {
