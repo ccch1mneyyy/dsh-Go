@@ -50,7 +50,13 @@ const tavernDisplayFormatJs = r'''
     return lines;
   }
   function toYaml(v){var flat=yamlValue(v);return (flat!==null?flat:yamlLines(v,'').join('\n')).replace(/\s+$/,'');}
-  function substitudeMacros(text){
+  function substitudeMacros(text){return expandMacrosWithTables(text);}
+  function macroVariables(tables,type){
+    if(!tables)return getVariables({type:type});
+    if(tables[type]===undefined)tables[type]=getVariables({type:type});
+    return tables[type];
+  }
+  function expandMacrosWithTables(text,tables){
     var chat=null,global=null;
     return String(text).replace(/\{\{([^{}]*)\}\}/g,function(all,inner){
       var at=inner.indexOf('::'),name=(at<0?inner:inner.slice(0,at)).trim().toLowerCase(),arg=at<0?'':inner.slice(at+2);
@@ -58,11 +64,11 @@ const tavernDisplayFormatJs = r'''
       if(name==='char')return getCurrentCharacterName()||'';
       if(name==='lastmessageid')return String(getLastMessageId());
       if(name==='getvar'){
-        if(!chat)chat=getVariables({type:'chat'});
+        if(!chat)chat=macroVariables(tables,'chat');
         var c=chat[arg.trim()];return c===undefined?'':typeof c==='object'?JSON.stringify(c):String(c);
       }
       if(name==='getglobalvar'){
-        if(!global)global=getVariables({type:'global'});
+        if(!global)global=macroVariables(tables,'global');
         var g=global[arg.trim()];return g===undefined?'':typeof g==='object'?JSON.stringify(g):String(g);
       }
       if(name==='get_message_variable'||name==='format_message_variable'){
@@ -107,6 +113,7 @@ const tavernDisplayFormatJs = r'''
       if(!plan.find)return;
       // Sticky matches keep lastIndex, even without the global flag.
       plan.find.lastIndex=0;
+      var macroTables=null;
       out=out.replace(plan.find,function(){
         if(plan.template===undefined||plan.source!==x.replaceString){
           plan.source=x.replaceString;
@@ -116,10 +123,10 @@ const tavernDisplayFormatJs = r'''
         }
         if(!plan.hasReferences)return plan.hasMacros?substitudeMacros(plan.template):plan.template;
         var args=[].slice.call(arguments),groups=typeof args[args.length-1]==='object'?args[args.length-1]:{};
-        return substitudeMacros(plan.template.replace(/\$(\d+)|\$<([^>]+)>/g,function(all,n,name){
+        return expandMacrosWithTables(plan.template.replace(/\$(\d+)|\$<([^>]+)>/g,function(all,n,name){
           var m=n!==undefined?args[+n]:(groups||{})[name];
           return m?trimmed(String(m),x.trimStrings):'';
-        }));
+        }),macroTables||(macroTables=Object.create(null)));
       });
     });
     return out;
