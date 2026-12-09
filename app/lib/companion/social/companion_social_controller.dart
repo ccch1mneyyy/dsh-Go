@@ -3,7 +3,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:flutter/widgets.dart' show AppLifecycleListener;
+import 'package:flutter/widgets.dart' show AppLifecycleListener, StringCharacters;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show ProviderException;
 import 'package:path_provider/path_provider.dart';
@@ -39,6 +39,15 @@ final socialStoreProvider = FutureProvider<SocialStore>((ref) async {
   ref.onDispose(store.close);
   return store;
 }, retry: (_, _) => null);
+
+String _publicFishName(String name) {
+  final text = socialPublicText(name);
+  var remaining = 24;
+  return text.characters.takeWhile((grapheme) {
+    remaining -= grapheme.runes.length;
+    return remaining >= 0;
+  }).join();
+}
 
 class _SocialActionCancelled implements Exception {
   const _SocialActionCancelled();
@@ -286,7 +295,7 @@ class RealCompanionSocialController extends CompanionSocialController {
       _db.saveDraft(
         SocialCard(
           fishId: base.fishId,
-          fishName: socialPublicText(name.isEmpty ? card.fishName : name),
+          fishName: _publicFishName(name.isEmpty ? card.fishName : name),
           ownerAlias: socialPublicText(card.ownerAlias),
           githubLogin: alias,
           publicPersona: socialPublicText(card.publicPersona),
