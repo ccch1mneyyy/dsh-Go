@@ -107,6 +107,7 @@ const tavernDisplayFormatJs = r'''
       if(!plan.find)return;
       // Sticky matches keep lastIndex, even without the global flag.
       plan.find.lastIndex=0;
+      var replacement;
       out=out.replace(plan.find,function(){
         if(plan.template===undefined||plan.source!==x.replaceString){
           plan.source=x.replaceString;
@@ -114,7 +115,11 @@ const tavernDisplayFormatJs = r'''
           plan.hasReferences=/\$\d+|\$<[^>]+>/.test(plan.template);
           plan.hasMacros=plan.template.indexOf('{{')>=0;
         }
-        if(!plan.hasReferences)return plan.hasMacros?substitudeMacros(plan.template):plan.template;
+        if(!plan.hasReferences){
+          if(!plan.hasMacros)return plan.template;
+          if(replacement===undefined)replacement=substitudeMacros(plan.template);
+          return replacement;
+        }
         var args=[].slice.call(arguments),groups=typeof args[args.length-1]==='object'?args[args.length-1]:{};
         return substitudeMacros(plan.template.replace(/\$(\d+)|\$<([^>]+)>/g,function(all,n,name){
           var m=n!==undefined?args[+n]:(groups||{})[name];
