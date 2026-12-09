@@ -291,7 +291,7 @@ class RealCompanionSocialController extends CompanionSocialController {
         SocialCard(
           fishId: base.fishId,
           fishName: socialPublicName(name.isEmpty ? card.fishName : name),
-          ownerAlias: alias == null ? socialPublicText(card.ownerAlias) : socialPublicName(card.ownerAlias),
+          ownerAlias: socialPublicName(card.ownerAlias),
           githubLogin: alias,
           publicPersona: socialPublicText(card.publicPersona),
           tags: card.tags.map(socialPublicText).toList(),
