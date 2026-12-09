@@ -775,6 +775,12 @@ class RealCompanionSocialController extends CompanionSocialController {
       } on SocialException catch (e) {
         if (e.failure != SocialFailure.neighborGone) rethrow;
       }
+      final current = state.pace;
+      if (current.pace != pace.pace ||
+          current.customDays != pace.customDays ||
+          current.perNeighborDailyCap != pace.perNeighborDailyCap) {
+        return;
+      }
     }
   }
 
@@ -799,7 +805,7 @@ class RealCompanionSocialController extends CompanionSocialController {
   });
 
   @override
-  Future<void> setPace(SocialPace pace) => _ordered(() async {
+  Future<void> setPace(SocialPace pace) => _local(() async {
     _db.setPace(pace);
     _render();
   });
