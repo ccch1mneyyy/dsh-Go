@@ -1271,18 +1271,14 @@ class _VeilPainter extends CustomPainter {
       colors.add(Colors.black);
     }
 
-    final cushion = feather > 0 ? edgeCushion : 0.0;
-    final layerRect = fromTop
-        ? Rect.fromLTRB(0, 0, size.width, math.min(size.height, rect.bottom + cushion))
-        : Rect.fromLTRB(0, math.max(0.0, rect.top - cushion), size.width, size.height);
-
-    canvas.saveLayer(layerRect, Paint());
-    canvas.clipRect(layerRect, doAntiAlias: false);
+    canvas.saveLayer(rect, Paint());
+    if (feather <= 0) canvas.clipRect(rect);
     // The whole backdrop from the page's top, so the band lines up with it.
     backdrop.paint(canvas, size);
     // Cover the entire subpass (including any rounded-out fractional edge) with
     // the clamped gradient anchored to [rect] so every pixel beyond the feather
-    // boundary multiplies strictly to alpha == 0.
+    // boundary multiplies strictly to alpha == 0 while keeping [saveLayer] at
+    // [rect]'s exact origin (preserving dither phase).
     canvas.drawPaint(
       Paint()
         ..blendMode = BlendMode.dstIn
