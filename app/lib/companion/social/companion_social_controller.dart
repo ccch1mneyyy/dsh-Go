@@ -817,7 +817,7 @@ class RealCompanionSocialController extends CompanionSocialController {
   });
 
   @override
-  Future<void> dismissPendingPair(String fishId) => _ordered(() async {
+  Future<void> dismissPendingPair(String fishId) => _local(() async {
     _db.dismissPendingPair(fishId);
     _render();
   });
