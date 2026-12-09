@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -7,6 +8,7 @@ import 'package:dsh_app/ui/community/community_page.dart';
 import 'package:dsh_app/ui/plugins/market_tab.dart';
 import 'package:dsh_app/ui/plugins/plugin_detail_sheet.dart';
 import 'package:dsh_app/ui/plugins/plugins_screen.dart';
+import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -209,6 +211,87 @@ void main() {
         cache: brokenCache,
       );
       expect(catalog.entries, hasLength(2));
+    });
+
+    test('corrupt cached body heals both inside freshness window and after 304 on refresh', () async {
+      final tmpDir = Directory.systemTemp.createTempSync('dsh_market_corrupt_');
+      addTearDown(() => tmpDir.deleteSync(recursive: true));
+      final cache = FileCommunityMarketCache(rootDir: () async => tmpDir);
+      final validJson = jsonEncode(_proSampleIndex());
+      final url = CommunityMarketSource.dshfind.canonicalUrl;
+      final now = DateTime.utc(2026, 6, 1, 12);
+
+      // Case 1: corrupt body within freshness window — must drop stale ETag and fetch fresh 200.
+      await cache.write(
+        CommunityMarketSourceId.dshfind,
+        (text: '{truncated', etag: '"v1"', mirrorUrl: url.toString(), at: now),
+      );
+      final freshTags = <String?>[];
+      final healedFresh = await fetchCommunityMarket(
+        CommunityMarketSource.dshfind,
+        cache: cache,
+        now: () => now.add(const Duration(minutes: 10)),
+        get: (u, {etag}) async {
+          freshTags.add(etag);
+          if (etag == '"v1"') return (text: null, etag: '"v1"');
+          return (text: validJson, etag: '"v2"');
+        },
+      );
+      expect(freshTags, [null]);
+      expect(healedFresh.entries, hasLength(2));
+      expect((await cache.read(CommunityMarketSourceId.dshfind))?.etag, '"v2"');
+
+      // Case 2: corrupt body on explicit refresh where server answers 304 to the stale ETag —
+      // must immediately refetch without ETag and overwrite the corrupt copy on disk.
+      await cache.write(
+        CommunityMarketSourceId.dshfind,
+        (text: '{corrupt-after-304', etag: '"v2"', mirrorUrl: url.toString(), at: now),
+      );
+      final refreshTags = <String?>[];
+      final healed304 = await fetchCommunityMarket(
+        CommunityMarketSource.dshfind,
+        cache: cache,
+        refresh: true,
+        now: () => now.add(const Duration(hours: 8)),
+        get: (u, {etag}) async {
+          refreshTags.add(etag);
+          if (etag == '"v2"') return (text: null, etag: '"v2"');
+          return (text: validJson, etag: '"v3"');
+        },
+      );
+      expect(refreshTags, ['"v2"', null]);
+      expect(healed304.entries, hasLength(2));
+      final repaired = await cache.read(CommunityMarketSourceId.dshfind);
+      expect(repaired?.etag, '"v3"');
+      expect(repaired?.text, validJson);
+    });
+
+    test('FileCommunityMarketCache serializes concurrent writes per source without tmp races or mismatch', () async {
+      final tmpDir = Directory.systemTemp.createTempSync('dsh_market_concurrent_');
+      addTearDown(() => tmpDir.deleteSync(recursive: true));
+      final cache = FileCommunityMarketCache(rootDir: () async => tmpDir);
+      final baseTime = DateTime.utc(2026, 6, 1, 12);
+
+      await Future.wait([
+        for (var i = 0; i < 12; i++)
+          cache.write(
+            CommunityMarketSourceId.dshMarketPro,
+            (
+              text: '{"seq":$i,"pad":"${'x' * (1024 + i * 37)}"}',
+              etag: '"etag-$i"',
+              mirrorUrl: 'https://mirror-$i.example/index.json',
+              at: baseTime.add(Duration(seconds: i)),
+            ),
+          ),
+      ]);
+
+      final finalCopy = await cache.read(CommunityMarketSourceId.dshMarketPro);
+      expect(finalCopy, isNotNull);
+      expect(finalCopy!.etag, '"etag-11"');
+      expect(finalCopy.mirrorUrl, 'https://mirror-11.example/index.json');
+      expect((jsonDecode(finalCopy.text) as Map<String, Object?>)['seq'], 11);
+      final leftovers = tmpDir.listSync().where((e) => e.path.contains('.tmp')).toList();
+      expect(leftovers, isEmpty);
     });
   });
 
@@ -434,6 +517,63 @@ void main() {
       expect(find.text('官方媒体插件'), findsOneWidget);
       expect(find.text('社区 MCP 桥接'), findsOneWidget);
       expect(find.text('插件信息来自 DSH Market Pro'), findsOneWidget);
+    });
+
+    testWidgets('PluginsScreen refresh only awaits active view and never blocks on slow inactive source', (
+      tester,
+    ) async {
+      usePhoneView(tester);
+      var officialCalls = 0;
+      var communityCalls = 0;
+      final hangCommunity = Completer<MarketIndex>();
+      var hangOfficial = false;
+      final officialHang = Completer<MarketCatalog>();
+
+      await tester.pumpWidget(
+        testApp(
+          const PluginsScreen(initialTab: PluginsTab.market),
+          overrides: pluginOverrides(
+            fakeHost(client),
+            official: () {
+              officialCalls++;
+              if (hangOfficial) return officialHang.future;
+              return Future.value(officialFixtureMarket());
+            },
+            fetchIndex: (url) {
+              communityCalls++;
+              if (communityCalls == 1) return hangCommunity.future;
+              return Future.value(parseMarketIndex(_proSampleIndex(), url));
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(officialCalls, 1);
+      expect(communityCalls, 0);
+
+      // Refresh on DSH Go Market: refreshes official only, never fetches or blocks on community.
+      await tester.tap(find.byIcon(AppIcons.refresh));
+      await tester.pumpAndSettle();
+      expect(officialCalls, 2);
+      expect(communityCalls, 0);
+
+      // Switch to 社区目录 (satisfy initial community load), then make official hang on refresh:
+      // refreshing in 社区目录 completes immediately via community without waiting for official.
+      hangCommunity.complete(parseMarketIndex(sampleIndex, Uri.parse(dshMarketProIndexUrl)));
+      await tester.tap(find.text('社区目录'));
+      await tester.pumpAndSettle();
+      expect(communityCalls, 1);
+      expect(find.widgetWithText(MarketCard, 'novel-writer'), findsOneWidget);
+
+      hangOfficial = true;
+      await tester.tap(find.byIcon(AppIcons.refresh));
+      await tester.pumpAndSettle();
+      expect(communityCalls, 2);
+      expect(find.widgetWithText(MarketCard, 'MCP 桥接'), findsOneWidget);
+
+      // Complete pending official future cleanly before teardown.
+      officialHang.complete(officialFixtureMarket());
+      await tester.pumpAndSettle();
     });
   });
 }

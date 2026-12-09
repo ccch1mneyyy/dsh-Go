@@ -28,7 +28,7 @@ import 'plugin_actions.dart';
 enum PluginsTab { installed, market }
 
 /// 插件: what is installed on the active host (switch, remove) and the
-/// market (dshfind's format-1 index) to install from.
+/// market (DSH Go's official market and community format-1 indexes) to install from.
 ///
 /// Installs go to the host picked in the host switcher, into the `web`
 /// profile its `dsh web` runs with. Over the relay only switching works;
@@ -82,22 +82,24 @@ class _PluginsScreenState extends ConsumerState<PluginsScreen> {
     final messenger = ScaffoldMessenger.maybeOf(context);
     setState(() => _refreshing = true);
     try {
-      // Installed entries use this catalogue for update and withdrawal notices.
-      ref.invalidate(officialMarketProvider);
       if (_tab == PluginsTab.installed) {
+        // Installed entries use the official catalog for update and withdrawal notices.
+        ref.invalidate(officialMarketProvider);
         rereadNativeContributions(ref);
         await ref.read(installedPluginsProvider.notifier).refresh();
       } else {
-        ref.invalidate(marketCatalogProvider);
-        // Refresh official and community catalogs independently so a failure in
-        // one never blocks the other; surface the active view's error only.
         final view = ref.read(marketBrowseProvider).view;
-        final errors = await Future.wait<Object?>([
-          ref.read(officialMarketProvider.future).then<Object?>((_) => null, onError: (Object error) => error),
-          ref.read(marketCatalogProvider.future).then<Object?>((_) => null, onError: (Object error) => error),
-        ]);
-        final activeError = view == MarketView.official ? errors[0] : errors[1];
-        if (activeError != null) throw activeError;
+        ref.invalidate(officialMarketProvider);
+        if (view == MarketView.official) {
+          // Only refresh the active official view; don't fetch or block on
+          // multi-megabyte community mirrors while browsing DSH Go Market.
+          await ref.read(officialMarketProvider.future);
+        } else {
+          // Refresh the active community source and let official overlays
+          // refresh asynchronously via marketAllProvider without blocking here.
+          ref.invalidate(marketCatalogProvider);
+          await ref.read(marketCatalogProvider.future);
+        }
       }
     } on Object catch (error) {
       final text = error is MarketFetchException ? error.message : describePluginError(error).message;

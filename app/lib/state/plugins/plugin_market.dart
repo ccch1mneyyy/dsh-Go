@@ -10,7 +10,6 @@ class CommunityMarketSource {
   const CommunityMarketSource({
     required this.id,
     required this.storageKey,
-    required this.name,
     required this.urls,
   });
 
@@ -18,9 +17,6 @@ class CommunityMarketSource {
 
   /// Stable id persisted in SharedPreferences and used for cache filenames.
   final String storageKey;
-
-  /// Display name shown in the source switcher and attribution lines.
-  final String name;
 
   /// Primary index URL followed by mirrors tried in order on failure.
   final List<Uri> urls;
@@ -32,7 +28,6 @@ class CommunityMarketSource {
   static final dshMarketPro = CommunityMarketSource(
     id: CommunityMarketSourceId.dshMarketPro,
     storageKey: 'dsh-market-pro',
-    name: 'DSH Market Pro',
     urls: [
       Uri.parse(dshMarketProIndexUrl),
       Uri.parse('https://fastly.jsdelivr.net/gh/bruc3van/awesome-dsh-plugin-pro@main/data/dsh-market-index.json'),
@@ -44,7 +39,6 @@ class CommunityMarketSource {
   static final dshfind = CommunityMarketSource(
     id: CommunityMarketSourceId.dshfind,
     storageKey: 'dshfind',
-    name: 'dshfind',
     urls: [Uri.parse(dshfindIndexUrl)],
   );
 
@@ -201,6 +195,8 @@ class FileCommunityMarketCache implements CommunityMarketCache {
   FileCommunityMarketCache({this.rootDir});
 
   final Future<Directory> Function()? rootDir;
+  final Map<CommunityMarketSourceId, Future<void>> _writeQueues = {};
+  int _writeSeq = 0;
 
   Future<Directory> _dir() async {
     final override = rootDir;
@@ -232,22 +228,44 @@ class FileCommunityMarketCache implements CommunityMarketCache {
   }
 
   @override
-  Future<void> write(CommunityMarketSourceId id, CommunityMarketCopy copy) async {
+  Future<void> write(CommunityMarketSourceId id, CommunityMarketCopy copy) {
+    final previous = _writeQueues[id] ?? Future<void>.value();
+    final current = previous.then((_) => _writeSerialized(id, copy));
+    _writeQueues[id] = current;
+    current.whenComplete(() {
+      if (identical(_writeQueues[id], current)) _writeQueues.remove(id);
+    });
+    return current;
+  }
+
+  Future<void> _writeSerialized(CommunityMarketSourceId id, CommunityMarketCopy copy) async {
+    File? bodyTmp;
+    File? metaTmp;
     try {
       final dir = await _dir();
       await dir.create(recursive: true);
+      final seq = ++_writeSeq;
       final bodyTarget = _bodyFile(dir, id);
-      final bodyTmp = File('${bodyTarget.path}.tmp');
+      bodyTmp = File('${bodyTarget.path}.tmp.$seq');
       await bodyTmp.writeAsString(copy.text);
       await bodyTmp.rename(bodyTarget.path);
+      bodyTmp = null;
+
       final metaTarget = _metaFile(dir, id);
-      final metaTmp = File('${metaTarget.path}.tmp');
+      metaTmp = File('${metaTarget.path}.tmp.$seq');
       await metaTmp.writeAsString(
         jsonEncode({'etag': copy.etag, 'mirrorUrl': copy.mirrorUrl, 'at': copy.at.toUtc().toIso8601String()}),
       );
       await metaTmp.rename(metaTarget.path);
+      metaTmp = null;
     } catch (_) {
-      // Missing plugin or disk failure: the next session asks the network again.
+      // Missing plugin or disk failure: clean up temp files and let the next
+      // session ask the network again.
+      for (final tmp in [?bodyTmp, ?metaTmp]) {
+        try {
+          if (await tmp.exists()) await tmp.delete();
+        } catch (_) {}
+      }
     }
   }
 }
@@ -267,7 +285,7 @@ Future<MarketCatalog> fetchCommunityMarket(
   DateTime Function()? now,
 }) async {
   final clock = now ?? DateTime.now;
-  final copy = await cache?.read(source.id);
+  var cached = await cache?.read(source.id);
 
   Future<MarketCatalog> parse(String text, Uri url) async =>
       MarketCatalog(await Isolate.run(() => parseMarketIndexText(text, url)));
@@ -275,30 +293,52 @@ Future<MarketCatalog> fetchCommunityMarket(
   Uri originFor(CommunityMarketCopy c) =>
       c.mirrorUrl == null ? source.canonicalUrl : (Uri.tryParse(c.mirrorUrl!) ?? source.canonicalUrl);
 
-  if (copy != null && !refresh && clock().difference(copy.at) < communityMarketFresh) {
+  if (cached != null && !refresh && clock().difference(cached.at) < communityMarketFresh) {
     try {
-      return await parse(copy.text, originFor(copy));
+      return await parse(cached.text, originFor(cached));
     } on MarketIndexException {
-      // Corrupt cached body: fall through to network.
+      // Corrupt cached body: drop it so we don't send its ETag and receive 304.
+      cached = null;
     }
   }
 
   Object? failure;
   for (final url in source.urls) {
     try {
-      final tag = copy != null && (copy.mirrorUrl == null || copy.mirrorUrl == url.toString()) ? copy.etag : null;
-      final file = await get(url, etag: tag);
-      final text = file.text ?? copy!.text;
-      final catalog = await parse(text, url);
+      final tag = cached != null && (cached.mirrorUrl == null || cached.mirrorUrl == url.toString())
+          ? cached.etag
+          : null;
+      var file = await get(url, etag: tag);
+      String text;
+      MarketCatalog catalog;
+      if (file.text == null) {
+        try {
+          text = cached!.text;
+          catalog = await parse(text, url);
+        } on MarketIndexException {
+          // 304 pointed at a corrupt local body: refetch unconditionally once.
+          cached = null;
+          file = await get(url);
+          final freshText = file.text;
+          if (freshText == null) {
+            throw MarketFetchException(appL10n.stateMarketUnreachable);
+          }
+          text = freshText;
+          catalog = await parse(text, url);
+        }
+      } else {
+        text = file.text!;
+        catalog = await parse(text, url);
+      }
       await cache?.write(source.id, (text: text, etag: file.etag, mirrorUrl: url.toString(), at: clock()));
       return catalog;
     } on Object catch (error) {
       failure = error;
     }
   }
-  if (copy != null) {
+  if (cached != null) {
     try {
-      return await parse(copy.text, originFor(copy));
+      return await parse(cached.text, originFor(cached));
     } on MarketIndexException {
       // Fall through to network failure.
     }

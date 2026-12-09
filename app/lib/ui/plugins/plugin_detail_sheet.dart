@@ -152,7 +152,7 @@ class MarketPluginSheet extends ConsumerWidget {
                   plugin,
                   card: entry,
                   // The official market's page for it (§6); the share-code
-                  // link for plugins only dshfind lists.
+                  // link for plugins only the community directory lists.
                   webLink: listing == null ? null : marketPluginLink(plugin.name),
                 ),
               ),
