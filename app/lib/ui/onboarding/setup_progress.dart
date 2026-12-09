@@ -222,20 +222,33 @@ class _SetupFigureState extends State<SetupFigure> {
   Timer? _hold;
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _settle();
+  }
+
+  @override
   void didUpdateWidget(SetupFigure oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _settle();
+  }
+
+  void _settle() {
     if (!widget.done) {
       _hold?.cancel();
       _hold = null;
       _landed = false;
       return;
     }
-    if (_landed || _hold != null || widget.value < 1) return;
+    if (_landed || widget.value < 1) return;
+    // Reduced motion, even mid-hold: the check now, no timer left behind.
     if (AppMotion.reduced(context)) {
+      _hold?.cancel();
+      _hold = null;
       _landed = true;
       return;
     }
-    _hold = Timer(SetupFigure.hold, () {
+    _hold ??= Timer(SetupFigure.hold, () {
       if (mounted) setState(() => _landed = true);
     });
   }

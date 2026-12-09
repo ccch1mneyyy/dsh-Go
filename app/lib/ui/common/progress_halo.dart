@@ -310,13 +310,15 @@ class _HaloPainter extends CustomPainter {
     const turn = 2 * math.pi;
     final whole = Curves.easeIn.transform(((sweep / turn - 0.93) / 0.07).clamp(0.0, 1.0));
     Shader along(double head, double pad) {
-      final from = pad / turn;
+      // Never more than half the gap between head and tail, so the place
+      // where the gradient wraps round stays in the gap, off the arc.
+      final from = math.min(pad, (turn - sweep) / 2) / turn;
       final length = math.max(sweep, 0.05 * turn) / turn;
       final tail = color.withValues(alpha: head * whole);
       return SweepGradient(
         colors: [tail, tail, color.withValues(alpha: head * (0.6 + 0.4 * whole)), color.withValues(alpha: head)],
         stops: [0, from, math.min(from + 0.3 * length, 1), math.min(from + length, 1)],
-        transform: GradientRotation(start - pad),
+        transform: GradientRotation(start - from * turn),
       ).createShader(ring);
     }
 
