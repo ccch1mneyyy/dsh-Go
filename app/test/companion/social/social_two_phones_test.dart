@@ -471,6 +471,46 @@ void main() {
     }
   });
 
+  test('switching to manual during inbox fetch prevents a new automatic outing', () async {
+    await pair();
+    await guest.actions.setPace(const SocialPace(pace: VisitPace.daily));
+    final store = await guest.container.read(socialStoreProvider.future);
+    final inbox = '/api/fish/v1/${guest.id}/mail';
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    worker.beforeRequest = (request) async {
+      if (request.method == 'GET' && request.url.path == inbox && !entered.isCompleted) {
+        entered.complete();
+        await release.future;
+      }
+    };
+    addTearDown(() async {
+      guest.finishWait.complete();
+      if (guest.state.outing != null) await guest.until((s) => s.outing == null);
+    });
+
+    final errors = <Object>[];
+    final operations = [guest.actions.sync().catchError(errors.add)];
+    try {
+      await entered.future.timeout(const Duration(seconds: 5));
+      expect(guest.state.pace.pace, VisitPace.daily);
+      expect(guest.state.outing, isNull);
+      expect(guest.runner.calls, isEmpty);
+      operations.add(guest.actions.setPace(const SocialPace(pace: VisitPace.manual)).catchError(errors.add));
+      await host.actions.sync();
+    } finally {
+      worker.beforeRequest = null;
+      release.complete();
+      await Future.wait(operations);
+    }
+
+    expect(errors, isEmpty);
+    expect(store.snapshot(worker.now).pace.pace, VisitPace.manual);
+    expect(guest.state.pace.pace, VisitPace.manual);
+    expect(guest.runner.calls, isEmpty);
+    expect(guest.state.outing, isNull);
+  });
+
   test('pace persists typed settings without a second range check inside the controller', () async {
     await guest.actions.setPace(const SocialPace(customDays: 0, perNeighborDailyCap: 0));
     guest.restart();
