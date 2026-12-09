@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:dsh_app/companion/social/companion_social_controller.dart';
@@ -27,7 +26,6 @@ void main() {
     const post = 'POST /api/ocean/v1/pulse';
     final requests = <String>[];
     final counts = <int?>[];
-    final refreshed = Completer<void>();
     final store = SocialStore(sqlite3.openInMemory());
     final client = MockClient((request) async {
       requests.add('${request.method} ${request.url.path}');
@@ -44,22 +42,17 @@ void main() {
       ],
     );
     final room = phone.listen(_feed, (_, next) {
-      if (next case AsyncData(:final value)) {
-        counts.add(value?.online);
-        if (counts.length == 2) refreshed.complete();
-      }
+      if (next case AsyncData(:final value)) counts.add(value?.online);
     });
     try {
-      final first = phone.read(_feed.future);
       await tester.pump(Duration.zero);
-      expect((await first)?.online, 1);
       expect(requests, [post]);
+      expect(counts, [1]);
 
       await tester.pump(SocialStore.pulseInterval - const Duration(milliseconds: 1));
       expect(requests, [post]);
       await tester.pump(const Duration(milliseconds: 1));
       expect(requests, [post, post]);
-      await refreshed.future;
       expect(counts, [1, 2]);
 
       room.close();
