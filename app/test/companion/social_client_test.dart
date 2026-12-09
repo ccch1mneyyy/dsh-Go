@@ -132,6 +132,23 @@ void main() {
     expect(frames.last.body, [255]);
   });
 
+  for (final (status, contentType, body, failure) in [
+    (429, 'text/plain', 'Too many requests', SocialFailure.rateLimited),
+    (503, 'text/html', '<html>Service unavailable</html>', SocialFailure.offline),
+  ]) {
+    test('mail fetch preserves HTTP $status when the error response is not JSON', () async {
+      final api = client((_) async => http.Response(body, status, headers: {'content-type': contentType}));
+      await expectLater(
+        api.fetchMail(self),
+        throwsA(
+          isA<SocialClientException>()
+              .having((e) => e.code, 'code', 'http_$status')
+              .having((e) => e.failure, 'failure', failure),
+        ),
+      );
+    });
+  }
+
   test('maps Worker and network failures while retaining the Worker error code', () async {
     for (final (status, code, failure) in [
       (413, 'mailbox_full', SocialFailure.rateLimited),
