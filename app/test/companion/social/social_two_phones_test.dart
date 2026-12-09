@@ -241,6 +241,22 @@ class _FinishStore extends SocialStore {
   }
 }
 
+class _DraftSaveStore extends SocialStore {
+  _DraftSaveStore(super.db);
+
+  SqliteException? saveFailure;
+
+  @override
+  void saveDraft(SocialCard card) {
+    try {
+      super.saveDraft(card);
+    } on SqliteException catch (error) {
+      saveFailure = error;
+      rethrow;
+    }
+  }
+}
+
 class _HostingStore extends SocialStore {
   _HostingStore(super.db);
 
@@ -815,6 +831,66 @@ void main() {
     } finally {
       watching.close();
     }
+  });
+
+  test('a failed draft save preserves its error and clears the published busy state', () async {
+    late _DraftSaveStore store;
+    final phone = _Phone(
+      worker,
+      '海边邻居',
+      openStore: (directory) => store = _DraftSaveStore(sqlite3.open('$directory/social.sqlite')),
+    );
+    addTearDown(phone.dispose);
+    final watching = phone.container.listen(companionSocialProvider, (_, _) {});
+    addTearDown(watching.close);
+    await phone.publish();
+    final actions = phone.actions;
+    final publishedPersona = phone.state.card!.publicPersona;
+    const previousDraft = '上一次留下的草稿';
+    phone.drafter.nextPersona = previousDraft;
+    await actions.draftCard();
+    expect(phone.state.draft?.publicPersona, previousDraft);
+
+    final writes = <String>[];
+    final entered = phone.drafter.started = Completer<void>();
+    final release = phone.drafter.parked = Completer<void>();
+    phone.drafter.nextPersona = '未能保存的草稿';
+    final writer = sqlite3.open('${phone.directory.path}/social.sqlite');
+    worker.beforeRequest = (request) async {
+      if (request.method != 'GET') writes.add(request.method);
+    };
+    final attempt = actions.draftCard().then<Object?>((_) => null, onError: (Object error) => error);
+    late (bool, bool) outcomeWhileLocked;
+    try {
+      await entered.future.timeout(const Duration(seconds: 5));
+      expect(phone.state.drafting, isTrue);
+      writer.execute('BEGIN IMMEDIATE');
+      release.complete();
+      final failure = await attempt.timeout(const Duration(seconds: 5));
+      expect(store.saveFailure, isA<SqliteException>().having((e) => e.resultCode, 'SQLITE_BUSY', 5));
+      outcomeWhileLocked = (identical(failure, store.saveFailure), phone.state.drafting);
+      final saved = store.snapshot(worker.now);
+      for (final view in [saved, phone.state]) {
+        expect(view.draft?.publicPersona, previousDraft);
+        expect(view.card?.publicPersona, publishedPersona);
+      }
+      expect(writes, isEmpty);
+    } finally {
+      worker.beforeRequest = null;
+      phone.drafter.started = null;
+      phone.drafter.parked = null;
+      if (!release.isCompleted) release.complete();
+      if (!writer.autocommit) writer.execute('ROLLBACK');
+      writer.close();
+      await attempt.timeout(const Duration(seconds: 5));
+    }
+
+    await actions.sync();
+    phone.drafter.nextPersona = '恢复后重新草拟';
+    await actions.draftCard();
+    expect(phone.state.draft?.publicPersona, '恢复后重新草拟');
+    expect(phone.state.drafting, isFalse);
+    expect(outcomeWhileLocked, (true, false), reason: '(original save error returned, drafting while locked)');
   });
 
   test('switching to manual during inbox fetch prevents a new automatic outing', () async {
