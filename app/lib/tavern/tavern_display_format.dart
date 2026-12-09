@@ -59,11 +59,11 @@ const tavernDisplayFormatJs = r'''
       if(name==='lastmessageid')return String(getLastMessageId());
       if(name==='getvar'){
         if(!chat)chat=getVariables({type:'chat'});
-        var c=chat[arg.trim()];return c===undefined?'':typeof c==='object'?JSON.stringify(c):String(c);
+        var key=arg.trim(),c=Object.prototype.hasOwnProperty.call(chat,key)?chat[key]:undefined;return c===undefined?'':typeof c==='object'?JSON.stringify(c):String(c);
       }
       if(name==='getglobalvar'){
         if(!global)global=getVariables({type:'global'});
-        var g=global[arg.trim()];return g===undefined?'':typeof g==='object'?JSON.stringify(g):String(g);
+        var key=arg.trim(),g=Object.prototype.hasOwnProperty.call(global,key)?global[key]:undefined;return g===undefined?'':typeof g==='object'?JSON.stringify(g):String(g);
       }
       if(name==='get_message_variable'||name==='format_message_variable'){
         var v=dig(displayFloor===null?messageVariables():getVariables({type:'message',message_id:displayFloor}),macroPath(arg));
