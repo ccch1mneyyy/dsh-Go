@@ -459,6 +459,16 @@ void main() {
   for (final (description, roomName, publicName) in [
     ('a generated outfit for a long room name can be worn without editing it', '月' * 23 + '晚风', '月' * 23 + '晚'),
     ('a generated outfit keeps a multi-code-point character whole at the name limit', '月' * 22 + '👩‍🔬海', '月' * 22),
+    (
+      'a generated outfit masks a phone-like suffix exposed by shortening the room name',
+      '月' * 17 + '1234567Z',
+      '月' * 17 + '•••',
+    ),
+    (
+      'a generated outfit preserves the visible room name when shortening splits a redaction mark',
+      '月' * 14 + 'password=x',
+      startsWith('月' * 14),
+    ),
   ]) {
     test(description, () async {
       const persona = '下雨时在窗台看水滴。';
@@ -487,6 +497,7 @@ void main() {
       final hosted = jsonDecode(utf8.decode(worker.cards[draft.fishId]!)) as Map;
       expect(hosted['fishName'], draft.fishName);
       expect(draft.fishName, publicName);
+      expect(draft.fishName.runes.length, lessThanOrEqualTo(24));
       expect(phone.container.read(companionNameProvider), roomName);
       expect(phone.state.draft, isNull);
     });
