@@ -290,6 +290,7 @@ class RealCompanionSocialController extends CompanionSocialController {
       _checkLive(epoch);
       final name = ref.read(companionNameProvider) ?? await ref.read(companionPackNameProvider.future) ?? '';
       _checkLive(epoch);
+      if (ticket != _draftTicket) return;
       final alias = ref.read(workshopAccountProvider).login;
       final base = SocialCard(
         fishId: _self.fishId,
