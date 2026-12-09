@@ -1074,6 +1074,24 @@ void main() {
     expect(guest.state.neighbors, isEmpty);
   });
 
+  test('a new scan of the same invite after withdrawal can pair normally', () async {
+    final invite = (await host.actions.createInvite())!;
+    final link = invite.link.toString();
+    await guest.actions.acceptInvite(link);
+    expect(worker.mail[host.id], hasLength(1));
+    await guest.actions.dismissPendingPair(host.id);
+    expect(guest.state.pendingPairs, isEmpty);
+
+    final pending = await guest.actions.acceptInvite(link);
+    expect(pending?.card.fishId, host.id);
+    expect(worker.mail[host.id], hasLength(2));
+    await host.actions.sync();
+    await guest.actions.sync();
+    expect(guest.state.pendingPairs, isEmpty);
+    expect(guest.state.neighbors.single.card.fishId, host.id);
+    expect(host.state.neighbors.single.card.fishId, guest.id);
+  });
+
   test('withdrawing an existing request during a rescan of the same code keeps it withdrawn', () async {
     final link = (await host.actions.createInvite())!.link.toString();
     await guest.actions.acceptInvite(link);
