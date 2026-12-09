@@ -651,7 +651,7 @@ class RealCompanionSocialController extends CompanionSocialController {
     _db.updateNeighbor(hosted.card, hosted.json);
     final wire = _db.neighborWire(fishId);
     if (wire == null) throw const SocialException(SocialFailure.neighborGone);
-    final cached = await _client.codec.verify(wire);
+    final cached = canonicalSocialJson(wire) == hosted.canonical ? hosted : await _client.codec.verify(wire);
     _checkLive(epoch);
     if (wanted != null && !wanted()) return;
     _render();
