@@ -1,0 +1,27 @@
+{
+  "name": "dsh-go-codearts",
+  "version": "1.6.0",
+  "title": {
+    "zh": "码道",
+    "en": "CodeArts"
+  },
+  "summary": {
+    "zh": "在 dsh-go 手机原生界面里用华为云 CodeArts：输入框上方一条积分胶囊，一个签到胶囊，另有「码道账号」原生面板，查看剩余积分、今日请求与 token、按小时柱状图、签到奖励和账号列表。provider 随包自带，装这一个包就够，不用另外装 dsh-codearts；provider 依赖的宿主模块在安装时自动补链。登录走 provider 流程，不保存密码，凭据写在本机账号文件；多账号点一下就切，积分、签到、用量都跟着换。今天的请求和 token 从账本里按账号读取，不再一直是零；柱状图也按当前账号分开画。账号名在本地为空时会自动向上游查真实名字并缓存，不再显示一串 id。「已用」是套餐累计消耗，不是今天用的；CodeArts 上游用量只给 token 不给积分金额，所以今日消耗只显示 token 和次数，不假装算了积分。今日获得显示签到奖励，各项数值都带单位。",
+    "en": "Huawei Cloud CodeArts natively in dsh-go: a credits pill, a check-in pill, and a panel with remaining credits, today's requests and tokens, an hourly chart, check-in rewards and the account list. The provider ships inside the package; host peer modules are linked automatically. Login uses the provider flow and stores no password. Tapping an account row switches it and all usage follows. Today's requests and tokens are read per account from the ledger instead of always showing zero, and the hourly chart is split by account. Empty local account names are filled from upstream once and cached. \"Used\" is cumulative package usage; CodeArts upstream reports only tokens, so today's spend shows tokens and counts rather than an invented credit figure."
+  },
+  "category": "models",
+  "tags": [
+    "provider",
+    "quota",
+    "android"
+  ],
+  "keywords": [
+    "华为云",
+    "码道",
+    "CodeArts",
+    "签到",
+    "积分"
+  ],
+  "screenshots": [],
+  "homepage": "https://github.com/aploses/dsh-go-codearts"
+}
