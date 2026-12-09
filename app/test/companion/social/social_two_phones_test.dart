@@ -621,6 +621,26 @@ void main() {
     }
   });
 
+  test('a homecoming acknowledgement retained from a disposed phone leaves the reopened phone alone', () async {
+    await pair();
+    await guest.actions.sendVisit(host.id, gift: VisitGift.tea);
+    worker.advance(await guest.waitStarted.future.timeout(const Duration(seconds: 5)));
+    guest.finishWait.complete();
+    await guest.until((s) => s.homecoming != null);
+    await guest.actions.sync();
+    final postcardId = guest.state.homecoming!.id;
+    final acknowledge = guest.actions.acknowledgeHomecoming;
+
+    guest.restart();
+    await guest.actions.sync();
+    final reopened = guest.state;
+    expect(reopened.ready, isTrue);
+    expect(reopened.homecoming, isNull);
+    expect(reopened.postcards.single.id, postcardId);
+    expect(acknowledge, returnsNormally);
+    expect(guest.state, same(reopened));
+  });
+
   test('a failed draft write clears busy state before retry', () async {
     final watching = guest.container.listen(companionSocialProvider, (_, _) {});
     try {
