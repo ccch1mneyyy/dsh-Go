@@ -19,8 +19,10 @@ abstract final class EngineControl {
   static Future<bool> restart(ProviderContainer container, {EngineMode? mode}) => _restart(container, mode: mode);
 
   static Future<bool> _restart(ProviderContainer container, {EngineMode? mode}) async {
+    final status = container.read(localRuntimeProvider).status;
+    if (status.rootMaintenanceEnabled) return false;
     final runtime = container.read(localRuntimeProvider.notifier);
-    final phase = container.read(localRuntimeProvider).status.phase;
+    final phase = status.phase;
     if (phase == RuntimePhase.running || phase == RuntimePhase.starting || phase == RuntimePhase.stopping) {
       if (!await _stopAndWait(container)) return false;
     }
@@ -30,6 +32,29 @@ abstract final class EngineControl {
       await runtime.startIn(mode);
     }
     return true;
+  }
+
+  /// Toggles SAF workspace sharing; allowed while the engine is running.
+  static Future<void> setWorkspaceShare(ProviderContainer container, {required bool enabled}) =>
+      container.read(runtimeBridgeProvider).setWorkspaceShare(enabled);
+
+  /// Toggles Ubuntu rootfs maintenance mode.
+  /// Enabling first stops the engine cleanly and waits for exit; disabling can
+  /// optionally request a fresh start right after the lock clears.
+  static Future<void> setRootMaintenance(
+    ProviderContainer container, {
+    required bool enabled,
+    bool restartAfterDisable = false,
+  }) async {
+    if (enabled) {
+      if (!await _stopAndWait(container)) throw PlatformException(code: 'runtime_not_stopped');
+      await container.read(runtimeBridgeProvider).setRootMaintenance(true);
+      return;
+    }
+    await container.read(runtimeBridgeProvider).setRootMaintenance(false);
+    if (restartAfterDisable) {
+      await container.read(localRuntimeProvider.notifier).start();
+    }
   }
 
   /// Changes the local index mode only after stopping, then requests a start
@@ -42,9 +67,12 @@ abstract final class EngineControl {
     }
   }
 
-  /// Starts the engine unless it is already starting or running.
+  /// Starts the engine unless it is already starting, running, or locked by
+  /// rootfs maintenance mode.
   static Future<void> ensureStarted(ProviderContainer container) async {
-    final phase = container.read(localRuntimeProvider).status.phase;
+    final status = container.read(localRuntimeProvider).status;
+    if (status.rootMaintenanceEnabled) return;
+    final phase = status.phase;
     if (phase == RuntimePhase.installed || phase == RuntimePhase.error) {
       await container.read(localRuntimeProvider.notifier).start();
     }
@@ -52,9 +80,9 @@ abstract final class EngineControl {
 
   /// Whether the launch-time auto start should run. After two failures in a row with
   /// automatic safe mode turned off, the failure card waits for the user instead.
-  /// In every other case `start()` itself picks the right mode, so callers need
-  /// nothing else.
+  /// Rootfs maintenance mode also holds launch-time auto start until turned off.
   static bool shouldAutoStart(RuntimeStatus status) =>
+      !status.rootMaintenanceEnabled &&
       !(status.safeState == SafeModeState.off && !status.autoSafe && status.strikes >= 2);
 
   /// What the launch-time start goes by. A run that merely didn't end cleanly
