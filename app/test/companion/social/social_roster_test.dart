@@ -55,7 +55,7 @@ class _HandoffDisk extends InMemorySharedPreferencesStore {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('adoption restores the right settings and changes the durable binding on A → B → A', (tester) async {
+  testWidgets('adoption restores a returning companion but clears a forgotten companion name', (tester) async {
     SharedPreferences.setMockInitialValues({'companion_name': '阿蓝'});
     late WidgetRef ref;
     await tester.pumpWidget(
@@ -81,6 +81,10 @@ void main() {
     expect(ref.read(socialRosterChangeProvider), version);
     await companionForgetIdentity(ref, 'B');
     expect(ref.read(socialRosterChangeProvider), version);
+    expect(await companionAdoptIdentity(ref, 'B'), isTrue);
+    expect(ref.read(companionNameProvider), isNull);
+    expect(await companionAdoptIdentity(ref, 'A'), isTrue);
+    expect(ref.read(companionNameProvider), '阿蓝');
     await companionForgetIdentity(ref, 'A');
     expect(await currentSocialRosterOwner(), isNull);
   });
