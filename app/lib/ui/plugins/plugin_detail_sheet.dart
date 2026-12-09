@@ -131,6 +131,14 @@ class MarketPluginSheet extends ConsumerWidget {
 
     final stars = plugin.sortKeys['stars'];
     final source = _sourceText(latest);
+    final displayTags = [
+      for (final tag in entry.visibleLabels)
+        if (tag.id != 'featured') tag.title.resolve(locale),
+    ];
+    final features = [
+      if (listing != null)
+        for (final feature in listing.features) marketFeatureText(l10n, feature),
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -165,6 +173,7 @@ class MarketPluginSheet extends ConsumerWidget {
                     PluginBadge(l10n.marketUpdateAvailable, tone: PluginBadgeTone.official),
                   if (entry.featured) PluginBadge(l10n.hubPluginFeatured, tone: PluginBadgeTone.featured),
                   if (entry.webOnly) PluginBadge(l10n.hubPluginWebOnly),
+                  if (entry.isGitSource) PluginBadge(l10n.marketGitBadge),
                 ],
               ),
               const SizedBox(height: 20),
@@ -193,6 +202,14 @@ class MarketPluginSheet extends ConsumerWidget {
               if (description != null) ...[
                 const SizedBox(height: 16),
                 SelectableText(description, style: theme.textTheme.bodyMedium?.copyWith(height: 1.7)),
+              ],
+              if (features.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                MarketMetaChips(title: l10n.marketFeaturesTitle, labels: features, tone: PluginBadgeTone.official),
+              ],
+              if (displayTags.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                MarketMetaChips(title: l10n.marketTagsTitle, labels: displayTags),
               ],
               if (listing != null) ...[const SizedBox(height: 24), MarketRiskCard(listing: listing)],
               const SizedBox(height: 20),
@@ -235,6 +252,16 @@ class MarketPluginSheet extends ConsumerWidget {
                     ),
                 ],
               ),
+              if (entry.isGitSource) ...[
+                const SizedBox(height: 10),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Text(
+                    l10n.marketGitInstallNote,
+                    style: theme.textTheme.bodySmall?.copyWith(color: DshColors.of(context).textTertiary, height: 1.55),
+                  ),
+                ),
+              ],
               const SizedBox(height: 16),
               PluginTrustNote(local: host?.isLocal ?? true, thirdParty: true),
             ],
@@ -439,9 +466,11 @@ class BundleSheet extends ConsumerWidget {
 
     // Local installs can't be shared; a market entry adds the picture card.
     final shareable = !gone && sharedPluginFromBundle(bundle) != null;
-    final market = shareable ? ref.watch(marketCatalogProvider.select((c) => c.value?.byName[bundle.name])) : null;
     // The official market's entry: a newer pinned version, or this one withdrawn.
     final listed = gone ? null : ref.watch(officialMarketProvider.select((c) => c.value?.byName[bundle.name]));
+    final market = shareable
+        ? (listed ?? ref.watch(marketCatalogProvider.select((c) => c.value?.byName[bundle.name])))
+        : null;
     final update = listed != null && marketInstallStatus(listed.plugin, [bundle]) == MarketInstallStatus.updateAvailable
         ? listed
         : null;

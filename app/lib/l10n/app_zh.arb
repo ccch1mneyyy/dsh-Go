@@ -1765,7 +1765,14 @@
   "botsPluginCatalogFailed": "插件目录没打开",
   "botsTapRetry": "点一下重试",
   "botsFeaturedPlugins": "精选插件",
-  "botsPluginSource": "插件信息来自 dshfind",
+  "botsPluginSource": "插件信息来自 {source}",
+  "@botsPluginSource": {
+    "placeholders": {
+      "source": {
+        "type": "String"
+      }
+    }
+  },
   "botsPromptIdeas": "玩法",
   "botsUpdates": "更新动态",
   "botsLink": "链接",
@@ -6573,7 +6580,7 @@
   "hubSettingsOrApiKey": "或填写 API Key",
   "hubPluginShare": "分享插件",
   "hubPluginDetails": "插件详情",
-  "hubPluginFeatured": "dshfind 推荐",
+  "hubPluginFeatured": "编辑推荐",
   "hubPluginWebOnly": "仅网页版",
   "hubPluginStars": "星标",
   "hubPluginSource": "来源",
@@ -7522,6 +7529,25 @@
       }
     }
   },
+  "marketViewOfficial": "DSH Go 市场",
+  "marketViewCommunity": "社区目录",
+  "marketAllCategories": "全部分类",
+  "marketResetFilters": "重置筛选",
+  "marketNoFilteredPlugins": "没有符合筛选条件的插件",
+  "marketSourcePro": "DSH Market Pro",
+  "marketSourceDshfind": "dshfind",
+  "marketSwitchSource": "切换数据源",
+  "marketSourceNotePro": "第三方社区目录由 Bruce Van 以 MIT 协议维护，非 DSH Go 官方服务，收录不代表安全审查。",
+  "marketSourceNoteDshfind": "第三方社区目录来自 dshfind，非 DSH Go 官方服务，收录不代表安全审查。",
+  "marketOfficialEmpty": "官方目录暂时没有插件",
+  "marketTagsTitle": "标签",
+  "marketFeaturesTitle": "适配能力",
+  "marketFeatureNativeSlots": "原生入口",
+  "marketFeatureNativeCards": "原生卡片",
+  "marketFeatureMedia": "媒体生成",
+  "marketFeatureSettingsPage": "原生设置页",
+  "marketGitBadge": "Git",
+  "marketGitInstallNote": "此插件来自 Git 仓库，安装时需要连接 GitHub。",
   "mediaGenerateTile": "生成",
   "mediaAiGenerated": "AI 生成",
   "mediaCostEstimate": "约 {amount}",
@@ -9658,11 +9684,14 @@
   "pluginsMarketLoadFailed": "插件目录没打开",
   "pluginsMarketInvalid": "目录格式有误",
   "pluginsAll": "全部",
-  "pluginsMarketCount": "{count} 个插件 · 来自 dshfind",
+  "pluginsMarketCount": "{count} 个插件 · 来自 {source}",
   "@pluginsMarketCount": {
     "placeholders": {
       "count": {
         "type": "int"
+      },
+      "source": {
+        "type": "String"
       }
     }
   },

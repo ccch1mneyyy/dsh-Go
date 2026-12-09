@@ -108,8 +108,8 @@ class _Overview extends StatelessWidget {
   }
 }
 
-/// 精选插件: the picks found in the market index, each opening the market's
-/// detail sheet.
+/// 精选插件: the picks found in the official or community market index, each
+/// opening the market's detail sheet.
 class _Plugins extends ConsumerWidget {
   const _Plugins({required this.picks});
 
@@ -118,25 +118,62 @@ class _Plugins extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
-    final catalog = ref.watch(marketCatalogProvider);
-    final rows = catalog.when<List<Widget>>(
-      skipLoadingOnRefresh: false,
-      loading: () => [for (final pick in picks) CommunityPluginRow(pick: pick, entry: null)],
-      error: (_, _) => [
-        ListPageRow(
-          icon: AppIcons.refresh,
-          title: l10n.botsPluginCatalogFailed,
-          subtitle: l10n.botsTapRetry,
-          onTap: () => ref.invalidate(marketCatalogProvider),
-        ),
-      ],
-      data: (catalog) => [
+    final official = ref.watch(officialMarketProvider);
+    final community = ref.watch(marketCatalogProvider);
+    final source = ref.watch(communityMarketSourceProvider);
+    final officialCatalog = official.value;
+    final communityCatalog = community.value;
+
+    final List<Widget> rows;
+    if (officialCatalog == null && communityCatalog == null) {
+      if (official.isLoading || community.isLoading) {
+        rows = [for (final pick in picks) CommunityPluginRow(pick: pick, entry: null)];
+      } else {
+        rows = [
+          ListPageRow(
+            icon: AppIcons.refresh,
+            title: l10n.botsPluginCatalogFailed,
+            subtitle: l10n.botsTapRetry,
+            onTap: () {
+              ref.invalidate(officialMarketProvider);
+              ref.invalidate(marketCatalogProvider);
+            },
+          ),
+        ];
+      }
+    } else {
+      final matched = [
         for (final pick in picks)
-          if (catalog.byName[pick.name] case final entry?) CommunityPluginRow(pick: pick, entry: entry),
-      ],
-    );
+          if ((officialCatalog?.byName[pick.name] ?? communityCatalog?.byName[pick.name]) case final entry?)
+            CommunityPluginRow(pick: pick, entry: entry),
+      ];
+      if (matched.isEmpty && (official.isLoading || community.isLoading)) {
+        rows = [for (final pick in picks) CommunityPluginRow(pick: pick, entry: null)];
+      } else if (matched.isEmpty && (official.hasError || community.hasError)) {
+        rows = [
+          ListPageRow(
+            icon: AppIcons.refresh,
+            title: l10n.botsPluginCatalogFailed,
+            subtitle: l10n.botsTapRetry,
+            onTap: () {
+              ref.invalidate(officialMarketProvider);
+              ref.invalidate(marketCatalogProvider);
+            },
+          ),
+        ];
+      } else {
+        rows = matched;
+      }
+    }
     if (rows.isEmpty) return const SizedBox.shrink();
-    return SettingsSection(title: l10n.botsFeaturedPlugins, footer: Text(l10n.botsPluginSource), children: rows);
+    final sourceName = source.id == CommunityMarketSourceId.dshMarketPro
+        ? l10n.marketSourcePro
+        : l10n.marketSourceDshfind;
+    return SettingsSection(
+      title: l10n.botsFeaturedPlugins,
+      footer: Text(l10n.botsPluginSource(sourceName)),
+      children: rows,
+    );
   }
 }
 

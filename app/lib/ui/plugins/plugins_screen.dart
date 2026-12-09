@@ -89,8 +89,15 @@ class _PluginsScreenState extends ConsumerState<PluginsScreen> {
         await ref.read(installedPluginsProvider.notifier).refresh();
       } else {
         ref.invalidate(marketCatalogProvider);
-        // The official sections show their own failure; a pull reports dshfind's.
-        await ref.read(marketCatalogProvider.future);
+        // Refresh official and community catalogs independently so a failure in
+        // one never blocks the other; surface the active view's error only.
+        final view = ref.read(marketBrowseProvider).view;
+        final errors = await Future.wait<Object?>([
+          ref.read(officialMarketProvider.future).then<Object?>((_) => null, onError: (Object error) => error),
+          ref.read(marketCatalogProvider.future).then<Object?>((_) => null, onError: (Object error) => error),
+        ]);
+        final activeError = view == MarketView.official ? errors[0] : errors[1];
+        if (activeError != null) throw activeError;
       }
     } on Object catch (error) {
       final text = error is MarketFetchException ? error.message : describePluginError(error).message;

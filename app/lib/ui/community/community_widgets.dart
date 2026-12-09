@@ -93,10 +93,11 @@ class CommunityPluginRow extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final entry = this.entry;
     final plugin = entry?.plugin;
+    final locale = Localizations.localeOf(context).languageCode;
     final bundles = ref.watch(installedPluginsProvider.select((s) => s.value));
     final job = plugin == null ? null : ref.watch(pluginInstallsProvider.select((jobs) => jobs[plugin.name]));
-    final title = plugin?.displayTitle() ?? pick.name;
-    final subtitle = pick.note ?? plugin?.displayDescription() ?? plugin?.author;
+    final title = entry?.title(locale) ?? pick.name;
+    final subtitle = pick.note ?? entry?.summary(locale) ?? plugin?.author;
     void open() => unawaited(showMarketPluginSheet(context, entry!));
     return ListPageRow(
       leading: PluginAvatar(name: pick.name, title: title, icon: plugin?.icon),

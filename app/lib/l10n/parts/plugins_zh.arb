@@ -156,11 +156,14 @@
   "pluginsMarketLoadFailed": "插件目录没打开",
   "pluginsMarketInvalid": "目录格式有误",
   "pluginsAll": "全部",
-  "pluginsMarketCount": "{count} 个插件 · 来自 dshfind",
+  "pluginsMarketCount": "{count} 个插件 · 来自 {source}",
   "@pluginsMarketCount": {
     "placeholders": {
       "count": {
         "type": "int"
+      },
+      "source": {
+        "type": "String"
       }
     }
   },

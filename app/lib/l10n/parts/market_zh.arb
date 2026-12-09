@@ -107,5 +107,24 @@
         "type": "int"
       }
     }
-  }
+  },
+  "marketViewOfficial": "DSH Go 市场",
+  "marketViewCommunity": "社区目录",
+  "marketAllCategories": "全部分类",
+  "marketResetFilters": "重置筛选",
+  "marketNoFilteredPlugins": "没有符合筛选条件的插件",
+  "marketSourcePro": "DSH Market Pro",
+  "marketSourceDshfind": "dshfind",
+  "marketSwitchSource": "切换数据源",
+  "marketSourceNotePro": "第三方社区目录由 Bruce Van 以 MIT 协议维护，非 DSH Go 官方服务，收录不代表安全审查。",
+  "marketSourceNoteDshfind": "第三方社区目录来自 dshfind，非 DSH Go 官方服务，收录不代表安全审查。",
+  "marketOfficialEmpty": "官方目录暂时没有插件",
+  "marketTagsTitle": "标签",
+  "marketFeaturesTitle": "适配能力",
+  "marketFeatureNativeSlots": "原生入口",
+  "marketFeatureNativeCards": "原生卡片",
+  "marketFeatureMedia": "媒体生成",
+  "marketFeatureSettingsPage": "原生设置页",
+  "marketGitBadge": "Git",
+  "marketGitInstallNote": "此插件来自 Git 仓库，安装时需要连接 GitHub。"
 }

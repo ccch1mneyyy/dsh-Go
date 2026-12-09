@@ -139,6 +139,7 @@ class _SelectedHost extends ActiveHostController {
 List<Override> pluginOverrides(
   HostConnection? host, {
   Map<String, Object?>? index,
+  MarketIndexFetcher? fetchIndex,
   OfficialMarketFetcher? official,
   NpmIntegrityReader? npmIntegrity,
   bool safeMode = false,
@@ -152,7 +153,9 @@ List<Override> pluginOverrides(
   readListIdentityProvider.overrideWithValue(null),
   localSafeModeProvider.overrideWithValue(safeMode),
   if (bypassMarketDisclaimer) marketDisclaimerProvider.overrideWithBuild((ref, notifier) => true),
-  marketIndexFetcherProvider.overrideWithValue((url) async => parseMarketIndex(index ?? sampleIndex, url)),
+  marketIndexFetcherProvider.overrideWithValue(
+    fetchIndex ?? (url) async => parseMarketIndex(index ?? sampleIndex, url),
+  ),
   officialMarketFetcherProvider.overrideWithValue(official ?? () async => emptyOfficialMarket),
   npmIntegrityProvider.overrideWithValue(npmIntegrity ?? (_, _) async => null),
 ];
