@@ -918,7 +918,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
               error: _failureText(kind, detail, toolFailureCode),
               action: switch (kind) {
                 // Trying again cannot help until the key is there.
-                TavernFailure.noKey ||
+                TavernFailure.noKey => (label: l10n.commonSettings, onPressed: _openMissingKey),
                 TavernFailure.badKey => (label: l10n.commonSettings, onPressed: _openKeySettings),
                 // Nothing stored: the line is back in the composer, send it
                 // again. Half a reply: write that reply again.
@@ -1076,7 +1076,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
                 _finish(
                   error: _failureText(kind, detail, code),
                   action: switch (kind) {
-                    TavernFailure.noKey ||
+                    TavernFailure.noKey => (label: l10n.commonSettings, onPressed: _openMissingKey),
                     TavernFailure.badKey => (label: l10n.commonSettings, onPressed: _openKeySettings),
                     // Kept: the group goes on from it. Not kept: send it again.
                     _ => (
@@ -1595,7 +1595,8 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
       };
       _action = switch (failure?.$1) {
         null => null,
-        TavernFailure.noKey || TavernFailure.badKey => (label: l10n.commonSettings, onPressed: _openKeySettings),
+        TavernFailure.noKey => (label: l10n.commonSettings, onPressed: _openMissingKey),
+        TavernFailure.badKey => (label: l10n.commonSettings, onPressed: _openKeySettings),
         _ => (label: l10n.commonRetry, onPressed: _impersonate),
       };
     });
@@ -1605,6 +1606,11 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
   /// Where the DeepSeek key is set (as 酒馆设置 opens it); the line waits in
   /// the composer.
   /// Where the key in use is set: the app's DeepSeek key, or the channel's own.
+  /// A key that isn't there: on DeepSeek's own channel, a key or a channel of one's own; on an
+  /// added channel, that channel's page.
+  void _openMissingKey() =>
+      ref.read(tavernSettingsProvider).activeChannel == null ? unawaited(_openModelSetup()) : _openKeySettings();
+
   void _openKeySettings() => unawaited(
     Navigator.of(context).push(switch (ref.read(tavernSettingsProvider).activeChannel) {
       final channel? => TavernChannelEditPage.route(channel),
