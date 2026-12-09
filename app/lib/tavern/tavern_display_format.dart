@@ -86,8 +86,12 @@ const tavernDisplayFormatJs = r'''
     var m=/^\/([\s\S]+)\/([dgimsuvy]*)$/.exec(String(s));
     try{return m?new RegExp(m[1],m[2]):new RegExp(String(s));}catch(e){return null;}
   }
-  function trimmed(s,trims){
-    [].concat(trims||[]).forEach(function(t){if(t)s=s.split(substitudeMacros(t)).join('');});
+  function trimmed(s,trims,cache){
+    [].concat(trims||[]).forEach(function(t,i){
+      if(!t)return;
+      if(cache[i]===undefined)cache[i]=substitudeMacros(t);
+      s=s.split(cache[i]).join('');
+    });
     return s;
   }
   function formatAsTavernRegexedString(text,source,destination,o){
@@ -107,6 +111,7 @@ const tavernDisplayFormatJs = r'''
       if(!plan.find)return;
       // Sticky matches keep lastIndex, even without the global flag.
       plan.find.lastIndex=0;
+      var trimCache;
       out=out.replace(plan.find,function(){
         if(plan.template===undefined||plan.source!==x.replaceString){
           plan.source=x.replaceString;
@@ -118,7 +123,7 @@ const tavernDisplayFormatJs = r'''
         var args=[].slice.call(arguments),groups=typeof args[args.length-1]==='object'?args[args.length-1]:{};
         return substitudeMacros(plan.template.replace(/\$(\d+)|\$<([^>]+)>/g,function(all,n,name){
           var m=n!==undefined?args[+n]:(groups||{})[name];
-          return m?trimmed(String(m),x.trimStrings):'';
+          return m?trimmed(String(m),x.trimStrings,trimCache||(trimCache=Object.create(null))):'';
         }));
       });
     });
