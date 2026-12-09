@@ -299,6 +299,37 @@ test('native adaptation uses existing v1 schema including newer surfaces and act
     }).dshGo.adapted,
     false,
   );
+  // Contribution IDs are shared across all 10 surfaces, including media/micro/overlays.
+  for (const [resourceSurface, resourceItem] of [
+    ['media', { id: 'shared' }],
+    ['micro', { id: 'shared' }],
+    ['overlays', { id: 'shared', text: 'status' }],
+  ]) {
+    assert.equal(
+      scan(new Map(), {
+        dshGo: {
+          v: 1,
+          contributes: {
+            'composer.tools': [{ id: 'shared', label: 'Tool' }],
+            [resourceSurface]: [resourceItem],
+          },
+        },
+      }).dshGo.adapted,
+      false,
+      resourceSurface,
+    );
+    const distinct = scan(new Map(), {
+      dshGo: {
+        v: 1,
+        contributes: {
+          'composer.tools': [{ id: 'tool-id', label: 'Tool' }],
+          [resourceSurface]: [resourceItem],
+        },
+      },
+    });
+    assert.equal(distinct.dshGo.adapted, true, resourceSurface);
+    assert.deepEqual(distinct.dshGo.features, ['native-slots']);
+  }
   const out = scan(files, { dshGo: { v: 1, minApp: '1.0.3', contributes: {} } });
   assert(out.dshGo.adapted);
   assert.equal(out.dshGo.minApp, '1.0.3');

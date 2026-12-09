@@ -23,6 +23,7 @@ export const NATIVE_SURFACES = [
   'session.actions',
   'turn.note',
 ];
+export const CONTRIBUTION_SURFACES = [...NATIVE_SURFACES, 'media', 'micro', 'overlays'];
 export const LEVELS = {
   'install-scripts': 'high',
   'native-code': 'high',
@@ -233,11 +234,14 @@ export function scan(files, pkg) {
   }
   const manifest = pkg.dshGo;
   let manifestOk = !!manifest && Buffer.byteLength(JSON.stringify(manifest)) <= 16384 && nativeValidate(manifest);
-  const items = manifestOk
+  const slotItems = manifestOk
     ? NATIVE_SURFACES.flatMap((surface) => manifest.contributes[surface] ?? [])
     : [];
-  if (new Set(items.map((item) => item.id)).size !== items.length) manifestOk = false;
-  const slots = manifestOk && items.length > 0;
+  const allItems = manifestOk
+    ? CONTRIBUTION_SURFACES.flatMap((surface) => manifest.contributes[surface] ?? [])
+    : [];
+  if (new Set(allItems.map((item) => item.id)).size !== allItems.length) manifestOk = false;
+  const slots = manifestOk && slotItems.length > 0;
   const adapted = !!manifestOk && !!(slots || media || card);
   const features = adapted
     ? [
