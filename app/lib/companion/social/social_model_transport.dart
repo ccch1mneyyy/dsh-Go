@@ -47,7 +47,9 @@ SocialModel socialModel(Ref ref) {
       }
       return reply.text;
     } on CompanionAuxiliaryError catch (error) {
-      if (status == 429 || rejection != null) throw const SocialException(SocialFailure.rateLimited);
+      if (error.code == 'RATE_LIMIT' || status == 429 || rejection != null) {
+        throw const SocialException(SocialFailure.rateLimited);
+      }
       if (status == 413) throw const SocialReplyUnavailable();
       throw SocialException(error.configuration ? SocialFailure.noModel : SocialFailure.offline);
     }
