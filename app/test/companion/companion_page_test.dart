@@ -2972,8 +2972,13 @@ void main() {
         List<Override> extra = const [],
         HostConnection? connection,
         Override? connectionOverride,
+        Map<String, Object> prefs = const {},
       }) async {
-        SharedPreferences.setMockInitialValues({'companion_touch_hint_done': true, 'companion_home_hint_done': true});
+        SharedPreferences.setMockInitialValues({
+          'companion_touch_hint_done': true,
+          'companion_home_hint_done': true,
+          ...prefs,
+        });
         final commands = <(String, Map<String, Object?>)>[];
         CompanionStageEvents? stageEvents;
         await tester.pumpWidget(
@@ -8770,6 +8775,64 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(CompanionLog), findsNothing);
         expect(find.byType(CompanionPage), findsOneWidget);
+
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 20));
+      });
+
+      testWidgets('her room opens in the view last chosen: the full log, the half one or her stage', (tester) async {
+        final client = MockClient.streaming(
+          (_, _) async => http.StreamedResponse(Stream.value(utf8.encode(_sse(['你来啦。']))), 200),
+        );
+        final commands = await openLight(
+          tester,
+          apiKey: 'sk-test',
+          client: client,
+          prefs: {'companion_room_view': 'chat'},
+        );
+        await tester.runAsync(() => CompanionLightHistory.at(root).load());
+        await tester.pumpAndSettle();
+        CompanionLog log() => tester.widget<CompanionLog>(find.byType(CompanionLog));
+        Map<String, Object?> placed() => commands.lastWhere((command) => command.$1 == 'place').$2;
+        // Read on the real event loop: a tap made there (the log loads real files)
+        // wrote there too.
+        Future<String?> view() async =>
+            (await tester.runAsync<String?>(() async => (await SharedPreferences.getInstance()).getString('companion_room_view')));
+        expect(log().layout, CompanionLogLayout.full);
+        // She is in the ball at its top, and the room's own bar gives way to the log's.
+        expect(placed()['mode'], 'portrait');
+        expect(find.byIcon(AppIcons.history), findsNothing);
+
+        await tester.tap(find.bySemanticsLabel('半屏看记录'));
+        await tester.pumpAndSettle();
+        expect(log().layout, CompanionLogLayout.half);
+        expect(placed()['mode'], 'top');
+        expect(await view(), 'half');
+
+        // Back puts the log away; the view it was in stays the room's.
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.byType(CompanionLog), findsNothing);
+        expect(await view(), 'half');
+
+        // Her one key on the bar: the full log.
+        await tester.runAsync(() async {
+          await tester.tap(find.byIcon(AppIcons.history));
+          await CompanionLightHistory.at(root).load();
+        });
+        await tester.pumpAndSettle();
+        expect(log().layout, CompanionLogLayout.full);
+        expect(await view(), 'chat');
+
+        // A double tap on her in the ball: her stage, from now on.
+        final ball = Offset((placed()['cx']! as num).toDouble(), (placed()['cy']! as num).toDouble());
+        await tester.tapAt(ball);
+        await tester.pump(const Duration(milliseconds: 60));
+        await tester.tapAt(ball);
+        await tester.pumpAndSettle();
+        expect(find.byType(CompanionLog), findsNothing);
+        expect(placed()['mode'], 'room');
+        expect(await view(), isNull);
 
         await tester.pumpWidget(const SizedBox());
         await tester.pump(const Duration(seconds: 20));
