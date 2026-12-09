@@ -792,7 +792,7 @@ class RealCompanionSocialController extends CompanionSocialController {
   });
 
   @override
-  Future<void> keepPostcard(String postcardId) => _ordered(() async {
+  Future<void> keepPostcard(String postcardId) => _local(() async {
     _db.keepPostcard(postcardId);
     _render();
   });
