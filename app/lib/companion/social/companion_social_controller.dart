@@ -654,6 +654,8 @@ class RealCompanionSocialController extends CompanionSocialController {
     if (wire == null) throw const SocialException(SocialFailure.neighborGone);
     final cached = await _client.codec.verify(wire);
     _checkLive(epoch);
+    // Reconciliation may withdraw the card without advancing the notifier epoch.
+    if (_own != from) return;
     if (wanted != null && !wanted()) return;
     _render();
     final visitor = _model(runner);
