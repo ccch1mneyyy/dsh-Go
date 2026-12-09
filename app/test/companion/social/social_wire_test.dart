@@ -53,7 +53,10 @@ ProviderContainer _phone(_Usage usage, MockClientHandler reply, {String key = 'f
       companionLightClientProvider.overrideWithValue(() => MockClient(reply)),
       usageStatsProvider.overrideWith(() => usage),
       // The phone's own wire: no Host session to take her route through.
-      companionSocialRouteProvider.overrideWith((ref) => () async => ref.read(companionAgentMemoryTransportProvider)),
+      companionSocialRouteProvider.overrideWith(
+        (ref) =>
+            () async => ref.read(companionAgentMemoryTransportProvider),
+      ),
     ],
   );
   addTearDown(phone.dispose);
