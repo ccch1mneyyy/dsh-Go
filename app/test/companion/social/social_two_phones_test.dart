@@ -511,6 +511,66 @@ void main() {
     expect(guest.state.outing, isNull);
   });
 
+  test('switching to manual during the first lookup prevents trying another neighbor', () async {
+    await pair();
+    await host.actions.setHidden(true);
+    worker.advance(const Duration(minutes: 1));
+    final other = _Phone(worker, '小螺');
+    addTearDown(other.dispose);
+    await other.publish();
+    final invite = (await other.actions.createInvite())!;
+    await guest.actions.acceptInvite(invite.link.toString());
+    await other.actions.sync();
+    await guest.actions.sync();
+    expect(guest.state.neighbors.map((p) => p.card.fishId), unorderedEquals([host.id, other.id]));
+    expect(worker.cards.containsKey(host.id), isFalse);
+    expect(worker.cards.containsKey(other.id), isTrue);
+    await guest.actions.setPace(const SocialPace(pace: VisitPace.daily));
+
+    final firstCard = '/api/fish/v1/${host.id}/card';
+    final secondCard = '/api/fish/v1/${other.id}/card';
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    final lookups = <String>[];
+    worker.beforeRequest = (request) async {
+      final path = request.url.path;
+      if (request.method != 'GET' || (path != firstCard && path != secondCard)) return;
+      lookups.add(path);
+      if (path == firstCard && !entered.isCompleted) {
+        entered.complete();
+        await release.future;
+      }
+    };
+    addTearDown(() async {
+      guest.finishWait.complete();
+      if (guest.state.outing != null) await guest.until((s) => s.outing == null);
+    });
+
+    final errors = <Object>[];
+    final operations = [guest.actions.sync().catchError(errors.add)];
+    try {
+      await entered.future.timeout(const Duration(seconds: 5));
+      expect(lookups, [firstCard]);
+      expect(guest.state.outing, isNull);
+      expect(guest.runner.calls, isEmpty);
+      operations.add(guest.actions.setPace(const SocialPace(pace: VisitPace.manual)).catchError(errors.add));
+      await other.actions.sync();
+    } finally {
+      release.complete();
+      try {
+        await Future.wait(operations);
+      } finally {
+        worker.beforeRequest = null;
+      }
+    }
+
+    expect(errors, isEmpty);
+    expect(guest.state.pace.pace, VisitPace.manual);
+    expect(lookups, [firstCard], reason: 'Outings started: ${guest.runner.calls.map((call) => call.host).toList()}');
+    expect(guest.runner.calls, isEmpty);
+    expect(guest.state.outing, isNull);
+  });
+
   test('pace persists typed settings without a second range check inside the controller', () async {
     await guest.actions.setPace(const SocialPace(customDays: 0, perNeighborDailyCap: 0));
     guest.restart();
