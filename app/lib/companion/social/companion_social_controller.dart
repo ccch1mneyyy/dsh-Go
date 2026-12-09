@@ -147,6 +147,7 @@ class RealCompanionSocialController extends CompanionSocialController {
     if (_db.reconcileRoster(key)) {
       _own = null;
       _cancelVisit();
+      _cancelDraft();
       _homecoming = null;
       _visitFailure = null;
       _render();
