@@ -832,6 +832,106 @@ void main() {
     expect(closed, 2);
   });
 
+  testWidgets('a long press on her ball and she can be moved in it: a finger moves her, two grow her, reset puts her back', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var frame = CompanionOrbFrame.none;
+    final moves = <(CompanionOrbFrame, bool)>[];
+    var closed = 0;
+    var shrunk = 0;
+    (Offset, double)? portrait;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildDarkTheme(),
+        localizationsDelegates: L10n.localizationsDelegates,
+        supportedLocales: L10n.supportedLocales,
+        locale: const Locale('zh'),
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) => CompanionLog(
+              entries: const [CompanionLogEntry.you('在吗'), CompanionLogEntry.her('在呀。')],
+              name: '小鲸',
+              onClose: () => closed++,
+              onShrink: () => shrunk++,
+              layout: CompanionLogLayout.full,
+              onPortrait: (center, radius) => portrait = (center, radius),
+              orbFrame: frame,
+              onOrbFrame: (next, {required settled}) {
+                moves.add((next, settled));
+                setState(() => frame = next);
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final (center, radius) = portrait!;
+    const hint = '拖动挪她，双指缩放';
+    expect(find.text(hint), findsNothing);
+
+    // Held, then moved without letting go: she follows at once.
+    final hold = await tester.startGesture(center);
+    await tester.pump(const Duration(milliseconds: 550));
+    expect(find.text(hint), findsOneWidget);
+    await hold.moveBy(Offset(radius / 2, 0));
+    await tester.pump();
+    expect(frame.dx, moreOrLessEquals(0.5, epsilon: 0.01));
+    expect(moves.last.$2, isFalse);
+    await hold.up();
+    await tester.pumpAndSettle();
+    expect(moves.last, (frame, true), reason: 'kept once the finger is up');
+
+    // Her ball's stretch moves her now, not the log down to half.
+    await tester.dragFrom(tester.getCenter(find.text('小鲸').first), Offset(0, radius));
+    await tester.pumpAndSettle();
+    expect(shrunk, 0);
+    expect(frame.dy, greaterThan(0.3));
+    expect(frame.dx, moreOrLessEquals(0.5, epsilon: 0.01));
+    // Two fingers spread: she grows.
+    final a = await tester.startGesture(center - const Offset(20, 0), pointer: 7);
+    final b = await tester.startGesture(center + const Offset(20, 0), pointer: 8);
+    for (var i = 0; i < 3; i++) {
+      await a.moveBy(const Offset(-20, 0));
+      await b.moveBy(const Offset(20, 0));
+      await tester.pump();
+    }
+    await a.up();
+    await b.up();
+    await tester.pumpAndSettle();
+    expect(frame.zoom, greaterThan(1.2));
+    // A double tap on her doesn't leave while she's being moved.
+    await tester.tapAt(center);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tapAt(center);
+    await tester.pumpAndSettle();
+    expect(closed, 0);
+
+    await tester.tap(find.text('复位'));
+    await tester.pumpAndSettle();
+    expect(moves.last, (CompanionOrbFrame.none, true));
+    expect(frame, CompanionOrbFrame.none);
+    await tester.tap(find.text('完成'));
+    await tester.pumpAndSettle();
+    expect(find.text(hint), findsNothing);
+    expect(find.text('全部'), findsOneWidget);
+    await tester.dragFrom(tester.getCenter(find.text('小鲸').first), const Offset(0, 90));
+    await tester.pumpAndSettle();
+    expect(shrunk, 1);
+  });
+
+  test("her place in the ball reads back as written, and nothing else does", () {
+    const frame = CompanionOrbFrame(dx: 0.25, dy: -1, zoom: 1.5);
+    expect(CompanionOrbFrame.decode(frame.encode()), frame);
+    expect(CompanionOrbFrame.decode('9,0,1'), const CompanionOrbFrame(dx: 1.5));
+    for (final raw in [null, '', '1,2', 'a,b,c', '0,0,0', '0,NaN,1']) {
+      expect(CompanionOrbFrame.decode(raw), isNull, reason: '$raw');
+    }
+  });
+
   testWidgets('the half log shows everything the full one narrowed, and the full log narrows again', (tester) async {
     const entries = [
       CompanionLogEntry.you('在吗'),

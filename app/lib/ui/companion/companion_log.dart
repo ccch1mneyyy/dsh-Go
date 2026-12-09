@@ -15,7 +15,9 @@ import 'dart:math' show max, min, pi;
 import 'dart:ui' show ImageFilter;
 
 import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/gestures.dart' show DeviceGestureSettings;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show HapticFeedback;
 
 import '../../companion/companion_light.dart';
 import '../../companion/companion_reply.dart';
@@ -381,6 +383,8 @@ class CompanionLog extends StatefulWidget {
     this.bottomInset = 0,
     this.halfTop = companionLogHalfTop,
     this.onPortrait,
+    this.orbFrame = CompanionOrbFrame.none,
+    this.onOrbFrame,
     this.onLeave,
     this.onShrink,
   });
@@ -426,6 +430,12 @@ class CompanionLog extends StatefulWidget {
   /// her stage is to put her head.
   final void Function(Offset center, double radius)? onPortrait;
 
+  /// Where the person has moved her in that window, and how to move her: a
+  /// long press on the ball, then a finger to move her and two to grow or
+  /// shrink her. [settled] once a move is over (or put back), to keep.
+  final CompanionOrbFrame orbFrame;
+  final void Function(CompanionOrbFrame frame, {required bool settled})? onOrbFrame;
+
   /// Out of her room altogether, from the full log (it is a view of the room,
   /// not something over it); null: the full log only puts itself away.
   final VoidCallback? onLeave;
@@ -440,6 +450,41 @@ class CompanionLog extends StatefulWidget {
 
 /// Where the half drawer starts: she has the screen above it.
 const companionLogHalfTop = 0.42;
+
+/// Where the person has put her in the full log's ball, from her own framing:
+/// moved [dx], [dy] of its radius (right, down) and grown [zoom] times.
+@immutable
+class CompanionOrbFrame {
+  const CompanionOrbFrame({this.dx = 0, this.dy = 0, this.zoom = 1});
+
+  static const none = CompanionOrbFrame();
+
+  final double dx;
+  final double dy;
+  final double zoom;
+
+  /// Kept to where some of her is still in the ball.
+  CompanionOrbFrame clamped() =>
+      CompanionOrbFrame(dx: dx.clamp(-1.5, 1.5), dy: dy.clamp(-1.5, 1.5), zoom: zoom.clamp(0.6, 2.5));
+
+  String encode() => '$dx,$dy,$zoom';
+
+  /// Null for anything [encode] didn't write.
+  static CompanionOrbFrame? decode(String? raw) {
+    final parts = raw?.split(',');
+    if (parts == null || parts.length != 3) return null;
+    final [dx, dy, zoom] = [for (final part in parts) double.tryParse(part)];
+    if (dx == null || dy == null || zoom == null || !dx.isFinite || !dy.isFinite || !(zoom > 0)) return null;
+    return CompanionOrbFrame(dx: dx, dy: dy, zoom: zoom).clamped();
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is CompanionOrbFrame && other.dx == dx && other.dy == dy && other.zoom == zoom;
+
+  @override
+  int get hashCode => Object.hash(dx, dy, zoom);
+}
 
 /// The full log's glass ball for her: its size, and how far under the status
 /// bar it sits (centred across the top).
@@ -471,6 +516,51 @@ class _CompanionLogState extends State<CompanionLog> {
 
   /// How far the full log's top has been pulled.
   double _pull = 0;
+
+  /// Moving her in her ball (a long press on it): where she was as the
+  /// fingers came down, where they came down, and where she was last moved
+  /// (the log may not have been rebuilt with it before the fingers lift).
+  bool _framing = false;
+  CompanionOrbFrame _frameFrom = CompanionOrbFrame.none;
+  Offset _frameFocal = Offset.zero;
+  late CompanionOrbFrame _frameLast = widget.orbFrame;
+
+  void _startFraming() {
+    if (widget.onOrbFrame == null) return;
+    unawaited(HapticFeedback.selectionClick());
+    setState(() {
+      _framing = true;
+      _searching = false;
+      _search.clear();
+      _query = '';
+    });
+  }
+
+  void _frameStart(Offset focal) {
+    _frameFrom = _frameLast;
+    _frameFocal = focal;
+  }
+
+  void _frameTo(Offset focal, double scale) {
+    const radius = _orbSize / 2;
+    final moved = focal - _frameFocal;
+    _frameLast = CompanionOrbFrame(
+      dx: _frameFrom.dx + moved.dx / radius,
+      dy: _frameFrom.dy + moved.dy / radius,
+      zoom: _frameFrom.zoom * scale,
+    ).clamped();
+    widget.onOrbFrame?.call(_frameLast, settled: false);
+  }
+
+  void _frameEnd() => widget.onOrbFrame?.call(_frameLast, settled: true);
+
+  @override
+  void didUpdateWidget(CompanionLog old) {
+    super.didUpdateWidget(old);
+    if (widget.orbFrame != old.orbFrame) _frameLast = widget.orbFrame;
+    // Her ball is the full log's alone.
+    if (widget.layout != CompanionLogLayout.full || widget.onOrbFrame == null) _framing = false;
+  }
 
   Future<void> _load() async {
     final load = widget.onLoadOlder;
@@ -854,7 +944,8 @@ class _CompanionLogState extends State<CompanionLog> {
     final theme = Theme.of(context);
     final colors = DshColors.of(context);
     final surfaces = DshSurfaces.of(context);
-    final padding = MediaQuery.paddingOf(context);
+    final media = MediaQuery.of(context);
+    final padding = media.padding;
     final activity = widget.activity;
     const radius = _orbSize / 2;
     return LayoutBuilder(
@@ -888,132 +979,160 @@ class _CompanionLogState extends State<CompanionLog> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   // Her ball and name pulled down: the half drawer, she above it.
-                  GestureDetector(
-                    behavior: HitTestBehavior.translucent,
-                    onVerticalDragStart: widget.onShrink == null ? null : (_) => _pull = 0,
-                    onVerticalDragUpdate: widget.onShrink == null ? null : (details) => _pull += details.delta.dy,
-                    onVerticalDragEnd: widget.onShrink == null
-                        ? null
-                        : (details) {
-                            if (_pull > 40 || (details.primaryVelocity ?? 0) > 400) widget.onShrink!();
-                          },
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Padding(
-                          padding: EdgeInsets.fromLTRB(companionEdge, padding.top + _orbTop, companionEdge, 0),
-                          child: SizedBox(
-                            height: _orbSize,
-                            child: Stack(
-                              alignment: Alignment.center,
-                              children: [
-                                Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: GlassOverNativeView(
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        if (widget.onLeave case final leave?)
+                  // Moving her in the ball, the same stretch moves her: a
+                  // finger to move her, two to grow or shrink her, from the
+                  // first few pixels (a drag's usual slop would leave her
+                  // behind the finger).
+                  MediaQuery(
+                    data: _framing ? media.copyWith(gestureSettings: const DeviceGestureSettings(touchSlop: 6)) : media,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onVerticalDragStart: _framing || widget.onShrink == null ? null : (_) => _pull = 0,
+                      onVerticalDragUpdate: _framing || widget.onShrink == null
+                          ? null
+                          : (details) => _pull += details.delta.dy,
+                      onVerticalDragEnd: _framing || widget.onShrink == null
+                          ? null
+                          : (details) {
+                              if (_pull > 40 || (details.primaryVelocity ?? 0) > 400) widget.onShrink!();
+                            },
+                      onScaleStart: _framing ? (details) => _frameStart(details.focalPoint) : null,
+                      onScaleUpdate: _framing ? (details) => _frameTo(details.focalPoint, details.scale) : null,
+                      onScaleEnd: _framing ? (_) => _frameEnd() : null,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Padding(
+                            padding: EdgeInsets.fromLTRB(companionEdge, padding.top + _orbTop, companionEdge, 0),
+                            child: SizedBox(
+                              height: _orbSize,
+                              child: Stack(
+                                alignment: Alignment.center,
+                                children: [
+                                  Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: GlassOverNativeView(
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          if (widget.onLeave case final leave?)
+                                            CompanionRoundButton(
+                                              icon: AppIcons.back,
+                                              label: MaterialLocalizations.of(context).backButtonTooltip,
+                                              onTap: leave,
+                                            ),
+                                          if (widget.onLeave != null && widget.onOpenChat != null)
+                                            const SizedBox(width: 8),
+                                          if (widget.onOpenChat case final open?)
+                                            CompanionRoundButton(
+                                              icon: AppIcons.conversations,
+                                              label: l10n.companionLogOpenChat,
+                                              onTap: open,
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  // Her ball: a double tap on her and she comes back out into
+                                  // her room; a long press and she can be moved in it (a
+                                  // finger kept down moves her at once).
+                                  Semantics(
+                                    button: true,
+                                    label: l10n.companionLogCollapse,
+                                    onTap: widget.onClose,
+                                    onLongPress: widget.onOrbFrame == null || _framing ? null : _startFraming,
+                                    child: GestureDetector(
+                                      behavior: HitTestBehavior.opaque,
+                                      onDoubleTap: _framing ? null : widget.onClose,
+                                      onLongPressStart: widget.onOrbFrame == null
+                                          ? null
+                                          : (details) {
+                                              if (!_framing) _startFraming();
+                                              _frameStart(details.globalPosition);
+                                            },
+                                      onLongPressMoveUpdate: widget.onOrbFrame == null
+                                          ? null
+                                          : (details) => _frameTo(details.globalPosition, 1),
+                                      onLongPressEnd: widget.onOrbFrame == null ? null : (_) => _frameEnd(),
+                                      child: _Orb(speaking: activity == CompanionActivity.speaking, framing: _framing),
+                                    ),
+                                  ),
+                                  Align(
+                                    alignment: Alignment.centerRight,
+                                    child: GlassOverNativeView(
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
                                           CompanionRoundButton(
-                                            icon: AppIcons.back,
-                                            label: MaterialLocalizations.of(context).backButtonTooltip,
-                                            onTap: leave,
+                                            icon: AppIcons.search,
+                                            label: l10n.companionLogSearch,
+                                            onTap: () => setState(() {
+                                              _searching = !_searching;
+                                              if (!_searching) {
+                                                _search.clear();
+                                                _query = '';
+                                              }
+                                            }),
                                           ),
-                                        if (widget.onLeave != null && widget.onOpenChat != null) const SizedBox(width: 8),
-                                        if (widget.onOpenChat case final open?)
+                                          const SizedBox(width: 8),
                                           CompanionRoundButton(
-                                            icon: AppIcons.conversations,
-                                            label: l10n.companionLogOpenChat,
-                                            onTap: open,
+                                            icon: AppIcons.keyDown,
+                                            label: widget.onShrink == null
+                                                ? l10n.companionLogCollapse
+                                                : l10n.companionLogHalf,
+                                            onTap: widget.onShrink ?? widget.onClose,
                                           ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                                // Her ball: a double tap on her and she comes back out into her room.
-                                Semantics(
-                                  button: true,
-                                  label: l10n.companionLogCollapse,
-                                  onTap: widget.onClose,
-                                  child: GestureDetector(
-                                    behavior: HitTestBehavior.opaque,
-                                    onDoubleTap: widget.onClose,
-                                    child: _Orb(speaking: activity == CompanionActivity.speaking),
-                                  ),
-                                ),
-                                Align(
-                                  alignment: Alignment.centerRight,
-                                  child: GlassOverNativeView(
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        CompanionRoundButton(
-                                          icon: AppIcons.search,
-                                          label: l10n.companionLogSearch,
-                                          onTap: () => setState(() {
-                                            _searching = !_searching;
-                                            if (!_searching) {
-                                              _search.clear();
-                                              _query = '';
-                                            }
-                                          }),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        CompanionRoundButton(
-                                          icon: AppIcons.keyDown,
-                                          label: widget.onShrink == null ? l10n.companionLogCollapse : l10n.companionLogHalf,
-                                          onTap: widget.onShrink ?? widget.onClose,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        // Her name, and what she's doing beside it, under her ball.
-                        Semantics(
-                          header: true,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 72),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    widget.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
-                                  ),
-                                ),
-                                if (activity != null) ...[
-                                  const SizedBox(width: 8),
-                                  Container(
-                                    width: 6,
-                                    height: 6,
-                                    decoration: BoxDecoration(
-                                      color: companionActivityDot(context, activity),
-                                      shape: BoxShape.circle,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 5),
-                                  Flexible(
-                                    child: Text(
-                                      companionActivityLabel(context, activity),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: theme.textTheme.labelMedium?.copyWith(color: colors.textTertiary),
+                                        ],
+                                      ),
                                     ),
                                   ),
                                 ],
-                              ],
+                              ),
                             ),
                           ),
-                        ),
-                      ],
+                          const SizedBox(height: 6),
+                          // Her name, and what she's doing beside it, under her ball.
+                          Semantics(
+                            header: true,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 72),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      widget.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                                    ),
+                                  ),
+                                  if (activity != null) ...[
+                                    const SizedBox(width: 8),
+                                    Container(
+                                      width: 6,
+                                      height: 6,
+                                      decoration: BoxDecoration(
+                                        color: companionActivityDot(context, activity),
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Flexible(
+                                      child: Text(
+                                        companionActivityLabel(context, activity),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.labelMedium?.copyWith(color: colors.textTertiary),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -1021,7 +1140,11 @@ class _CompanionLogState extends State<CompanionLog> {
                     height: 36,
                     child: AnimatedSwitcher(
                       duration: AppMotion.of(context, AppMotion.quick),
-                      child: _searching ? _searchField(context) : _filters(context),
+                      child: _framing
+                          ? _frameBar(context)
+                          : _searching
+                          ? _searchField(context)
+                          : _filters(context),
                     ),
                   ),
                   Expanded(
@@ -1038,6 +1161,37 @@ class _CompanionLogState extends State<CompanionLog> {
           ),
         );
       },
+    );
+  }
+
+  /// While she's being moved in her ball: how, putting her back, and done.
+  Widget _frameBar(BuildContext context) {
+    final l10n = context.l10n;
+    final theme = Theme.of(context);
+    final colors = DshColors.of(context);
+    return Padding(
+      key: const ValueKey('frame'),
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              l10n.companionOrbFrameHint,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelMedium?.copyWith(color: colors.textTertiary),
+            ),
+          ),
+          const SizedBox(width: 8),
+          _Chip(
+            label: l10n.companionOrbFrameReset,
+            selected: false,
+            onTap: () => widget.onOrbFrame?.call(CompanionOrbFrame.none, settled: true),
+          ),
+          const SizedBox(width: 8),
+          _Chip(label: l10n.companionOrbFrameDone, selected: true, onTap: () => setState(() => _framing = false)),
+        ],
+      ),
     );
   }
 
@@ -1132,9 +1286,12 @@ class _Hole extends CustomClipper<Path> {
 /// Her ball in the full log: glass she shows through, lit from above, that
 /// glows a little in the room's colour while she speaks.
 class _Orb extends StatelessWidget {
-  const _Orb({required this.speaking});
+  const _Orb({required this.speaking, this.framing = false});
 
   final bool speaking;
+
+  /// Being moved in it: its rim lit, steady.
+  final bool framing;
 
   @override
   Widget build(BuildContext context) {
@@ -1148,6 +1305,7 @@ class _Orb extends StatelessWidget {
           size: const Size.square(_orbSize),
           painter: _OrbPainter(
             voice: voice,
+            rim: framing ? 1 : voice,
             glow: theme.colorScheme.primary,
             dark: theme.brightness == Brightness.dark,
           ),
@@ -1158,10 +1316,13 @@ class _Orb extends StatelessWidget {
 }
 
 class _OrbPainter extends CustomPainter {
-  const _OrbPainter({required this.voice, required this.glow, required this.dark});
+  const _OrbPainter({required this.voice, required this.rim, required this.glow, required this.dark});
 
   /// How far into speaking she is, 0–1.
   final double voice;
+
+  /// How lit its rim is, 0–1: as she speaks, or all of it while she's moved.
+  final double rim;
   final Color glow;
   final bool dark;
 
@@ -1187,11 +1348,11 @@ class _OrbPainter extends CustomPainter {
       radius - 0.6,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.2 + voice
+        ..strokeWidth = 1.2 + rim
         ..shader = LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [Color.lerp(light, glow, voice)!, Color.lerp(shade, glow.withValues(alpha: 0.55), voice)!],
+          colors: [Color.lerp(light, glow, rim)!, Color.lerp(shade, glow.withValues(alpha: 0.55), rim)!],
         ).createShader(ball),
     );
     // A sheen across the top of the glass.
@@ -1210,7 +1371,8 @@ class _OrbPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_OrbPainter old) => old.voice != voice || old.glow != glow || old.dark != dark;
+  bool shouldRepaint(_OrbPainter old) =>
+      old.voice != voice || old.rim != rim || old.glow != glow || old.dark != dark;
 }
 
 /// The half drawer's grip: up opens it all the way, down puts it away.
