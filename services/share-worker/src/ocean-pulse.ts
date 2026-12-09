@@ -45,6 +45,15 @@ export class OceanPulse {
     if (schedule) this.clearOldDays(midnight);
 
     const cutoff = at - ONLINE_MS;
+    // Only the outer Worker supplies these headers. The timestamp belongs to
+    // the salt that produced the code, even if the RPC arrived after midnight.
+    const code = request.headers.get('X-Pulse-Code');
+    const observed = Number(request.headers.get('X-Pulse-Time'));
+    const heartbeat = code && nextDayStart(observed) === midnight;
+    const prior = heartbeat
+      ? sql.exec<{ last_seen: number }>('SELECT last_seen FROM devices WHERE code = ?', code).toArray()[0]
+      : undefined;
+
     const previous = this.counts;
     let counts: { today: number; online: number };
     if (schedule || !previous) {
@@ -53,21 +62,16 @@ export class OceanPulse {
         cutoff,
       ).one();
     } else {
-      // Only devices in this interval left the online set since the last snapshot.
-      const { expired } = sql.exec<{ expired: number }>(
+      // A surviving sole online row leaves nothing in the expired interval.
+      const expired = previous.online === 1 && prior && prior.last_seen >= cutoff ? 0 : sql.exec<{ expired: number }>(
         'SELECT COUNT(*) AS expired FROM devices WHERE last_seen >= ? AND last_seen < ?',
         previous.at - ONLINE_MS, cutoff,
-      ).one();
+      ).one().expired;
       counts = { today: previous.today, online: previous.online - expired };
     }
 
-    // Only the outer Worker supplies these headers. The timestamp belongs to
-    // the salt that produced the code, even if the RPC arrived after midnight.
-    const code = request.headers.get('X-Pulse-Code');
-    const observed = Number(request.headers.get('X-Pulse-Time'));
-    if (code && nextDayStart(observed) === midnight) {
+    if (heartbeat) {
       const seen = Math.min(observed, at);
-      const prior = sql.exec<{ last_seen: number }>('SELECT last_seen FROM devices WHERE code = ?', code).toArray()[0];
       if (!prior || seen > prior.last_seen) {
         sql.exec(
           'INSERT INTO devices (code, last_seen) VALUES (?, ?) ON CONFLICT(code) DO UPDATE SET last_seen = excluded.last_seen',
