@@ -428,7 +428,7 @@ class RealCompanionSocialController extends CompanionSocialController {
     final id = _db.stagePair(to.card, to.json, now, frame, token: code.token);
     _render();
     if (id != null) {
-      final pending = _db.pendingMail().where((entry) => entry.id == id).firstOrNull;
+      final pending = _db.pendingMailById(id);
       if (pending == null) return null;
       await _client.postMail(pending.fishId, pending.frame);
       _checkLive(epoch);

@@ -534,6 +534,11 @@ class SocialStore {
       ),
   ];
 
+  ({String fishId, Uint8List frame})? pendingMailById(int id) {
+    final row = _db.select('SELECT fish,frame FROM outbox WHERE id=?', [id]).firstOrNull;
+    return row == null ? null : (fishId: row['fish'] as String, frame: row['frame'] as Uint8List);
+  }
+
   bool hasPendingMail(int id) => _db.select('SELECT 1 FROM outbox WHERE id=?', [id]).isNotEmpty;
 
   bool confirmStagedPair(SocialCard card, Map<String, dynamic> wire, {required String token, required DateTime now}) =>
