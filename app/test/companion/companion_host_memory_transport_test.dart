@@ -797,6 +797,7 @@ void main() {
       probe.call(transport),
       throwsA(
         isA<CompanionAuxiliaryError>()
+            .having((e) => e.code, 'code', 'INVALID_CREDENTIAL')
             .having((e) => e.configuration, 'configuration', true)
             .having((e) => e.notSent, 'notSent', true),
       ),
