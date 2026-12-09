@@ -266,6 +266,10 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   bool _phoneLog = false;
   bool _viewRestored = false;
 
+  /// Moves with every view the person (or the phone's assistant) picks: a view
+  /// still on its way (the saved one, history loading) gives way to it.
+  int _viewEpoch = 0;
+
   /// A picture or file she sent, open over her room (a page of the chat's in
   /// a card of its own), so she stays in sight.
   Widget? _preview;
@@ -870,9 +874,11 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   /// Back in the view her room was left in. Not when the phone's assistant
   /// brought the person here: that is a word with her, on her stage.
   Future<void> _restoreView() async {
+    final epoch = _viewEpoch;
     final prefs = await SharedPreferences.getInstance();
     final view = prefs.getString(_roomViewKey);
-    if (!mounted || _logOpen || widget.assistantEntry != null || (view != 'chat' && view != 'half')) return;
+    if (!mounted || epoch != _viewEpoch || _logOpen || widget.assistantEntry != null) return;
+    if (view != 'chat' && view != 'half') return;
     await _openLog(full: view == 'chat', remember: false);
   }
 
@@ -2749,14 +2755,16 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   /// [full]: straight into the full log, the room's view for getting things done.
   /// This phone's own log ([phone]) is a look over her room, never its view.
   Future<void> _openLog({bool phone = false, bool full = false, bool remember = true}) async {
+    // The saved view (remember: false) opens only if nothing was picked since.
+    final epoch = remember ? ++_viewEpoch : _viewEpoch;
     _notesForegroundEpoch++;
     _mapHandoff.close();
-    _acted();
+    if (remember) _acted();
     if (_store != null) {
       final history = _lightHistory ??= CompanionLightHistory.at(_store!.root);
       await history.load();
     }
-    if (!mounted) return;
+    if (!mounted || epoch != _viewEpoch) return;
     _focus.unfocus();
     setState(() {
       _phoneLog = phone;
@@ -2789,6 +2797,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   /// Back to her stage. Put away by the person, her stage is the view her room
   /// opens in again; not when back or something else closed it.
   void _closeLog({bool remember = true}) {
+    _viewEpoch++;
     if (!mounted || !_logOpen) return;
     if (remember && !_phoneLog) _rememberView(null);
     setState(() {
@@ -3034,7 +3043,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       onClose: _closeLog,
       // The log of this phone, opened from her menu, is something over her room.
       onLeave: _phoneLog ? null : _leaveRoom,
-      onShrink: _shrinkLog,
+      onShrink: _phoneLog ? null : _shrinkLog,
       onOpenChat: id == null ? null : _openFullChat,
       layout: layout,
       onExpand: _expandLog,
@@ -4422,7 +4431,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       _ => null,
     };
     // Her question about erasing original words, while her room is what's on screen.
-    final rawErase = showStage && _stageReady && _routeShown && !_logOpen && _attachment.isAttached
+    final rawErase = showStage && _stageReady && _routeShown && _attachment.isAttached
         ? _attachment.pendingRawErase
         : null;
     if (rawErase != null && _rawEraseOffered != rawErase.id) _offerRawErase(rawErase.id);
@@ -4529,6 +4538,19 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       ),
       null => null,
     };
+    // Erasing original words waits for the person's own tap, over the log too:
+    // the full log can be the room's view for as long as she's open.
+    Widget rawEraseCard({required bool shown}) => CompanionInvite(
+      ticket: rawErase == null || !shown ? null : 'raw-erase-${rawErase.id}',
+      mark: const Icon(AppIcons.delete, size: 20, color: Color(0xFFFFB4A8)),
+      text: rawErase == null ? '' : _rawEraseQuestion(l10n, rawErase),
+      accept: l10n.companionRawEraseYes,
+      decline: l10n.companionRawEraseNo,
+      remaining: rawEraseLeft,
+      total: const Duration(minutes: 5),
+      onAccept: () => _answerRawErase(rawErase, erase: true),
+      onDecline: () => _answerRawErase(rawErase, erase: false),
+    );
     final links = <Widget>[
       if (_homecomingId case final id? when _bubble != null && _bubble == _homecomingLine)
         CompanionPill(
@@ -4715,18 +4737,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
                           ),
                         ),
                         if (!_logOpen) ...links,
-                        // Erasing original words waits for the person's own tap.
-                        CompanionInvite(
-                          ticket: rawErase == null ? null : 'raw-erase-${rawErase.id}',
-                          mark: const Icon(AppIcons.delete, size: 20, color: Color(0xFFFFB4A8)),
-                          text: rawErase == null ? '' : _rawEraseQuestion(l10n, rawErase),
-                          accept: l10n.companionRawEraseYes,
-                          decline: l10n.companionRawEraseNo,
-                          remaining: rawEraseLeft,
-                          total: const Duration(minutes: 5),
-                          onAccept: () => _answerRawErase(rawErase, erase: true),
-                          onDecline: () => _answerRawErase(rawErase, erase: false),
-                        ),
+                        rawEraseCard(shown: !_logOpen),
                         CompanionInvite(
                           ticket: _adaptOffer == null || inviting || rawErase != null
                               ? null
@@ -4752,7 +4763,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
                       ],
                     ),
                   ),
-                  if (_logOpen) ...[?agentPill, ...links],
+                  if (_logOpen) ...[?agentPill, ...links, rawEraseCard(shown: true)],
                   // Her host asking for a go-ahead or an answer stays in reach over the
                   // open log: the turn waits on it.
                   if (_logOpen && !_light && chatId != null) CompanionAsk(key: ValueKey(chatId), sessionId: chatId),

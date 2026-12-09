@@ -832,6 +832,30 @@ void main() {
     expect(closed, 2);
   });
 
+  testWidgets('the half log shows everything the full one narrowed, and the full log narrows again', (tester) async {
+    const entries = [
+      CompanionLogEntry.you('在吗'),
+      CompanionLogEntry.her('在呀。'),
+      CompanionLogEntry.her('这家火锅看着好辣', screen: true),
+    ];
+    await tester.pumpWidget(room(entries, layout: CompanionLogLayout.full));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('她看屏说的'));
+    await tester.pumpAndSettle();
+    expect(find.text('在呀。'), findsNothing);
+
+    // The same log, pulled down: no filter in sight, none applied.
+    await tester.pumpWidget(room(entries));
+    await tester.pumpAndSettle();
+    expect(find.text('在呀。'), findsOneWidget);
+    expect(find.text('这家火锅看着好辣'), findsOneWidget);
+
+    await tester.pumpWidget(room(entries, layout: CompanionLogLayout.full));
+    await tester.pumpAndSettle();
+    expect(find.text('在呀。'), findsNothing);
+    expect(find.text('这家火锅看着好辣'), findsOneWidget);
+  });
+
   testWidgets('the full log narrows to what she said about the screen, and to what is searched', (tester) async {
     await tester.pumpWidget(
       room(const [

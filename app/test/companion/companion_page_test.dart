@@ -3056,6 +3056,35 @@ void main() {
         });
       }
 
+      testWidgets('erasing original words is asked and answered over the full log, the room left in it', (tester) async {
+        _resumeApp(tester);
+        const source = '码头相册的封面换成了灯塔。';
+        late CompanionMemoryOwner memory;
+        final model = _AgentModel.script((said) {
+          if (said == source) {
+            return [('remember', <String, Object?>{'text': source, 'keywords': ['码头相册']})];
+          }
+          final card = memory.store.cards().singleWhere((row) => row['text'] == source);
+          return [('forget', <String, Object?>{'card': card['id'], 'deleteChat': true})];
+        });
+        await openLight(tester, apiKey: 'test-room-key', client: model.client, prefs: {'companion_room_view': 'chat'});
+        await tester.runAsync(() => CompanionLightHistory.at(root).load());
+        await _settle(tester);
+        expect(tester.widget<CompanionLog>(find.byType(CompanionLog)).layout, CompanionLogLayout.full);
+        memory = await memoryOf(tester);
+        await say(tester, source);
+        await _until2(tester, () => memory.store.cards().any((row) => row['text'] == source));
+        await say(tester, '忘掉码头相册，连原话也删掉。');
+        final question = find.textContaining('这句原话也一起删掉吗');
+        await _until2(tester, () => question.evaluate().isNotEmpty);
+        expect(find.byType(CompanionLog), findsOneWidget);
+        await tester.tap(find.text('删掉'));
+        await _until2(tester, () => memory.store.messages().every((row) => row['text'] != source));
+        expect(tester.widget<CompanionLog>(find.byType(CompanionLog)).layout, CompanionLogLayout.full);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 16));
+      });
+
       testWidgets('a trailing hard line break in a streamed room reply speaks before the next words', (tester) async {
         const voice = MethodChannel('dsh/companion_voice');
         final spoken = <String>[];

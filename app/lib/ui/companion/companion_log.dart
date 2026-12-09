@@ -522,12 +522,15 @@ class _CompanionLogState extends State<CompanionLog> {
 
   /// A filter or a search is on: earlier history comes a page per tap, not on
   /// its own (a rare match would otherwise fetch the whole conversation).
-  bool get _narrowed => _filter != CompanionLogFilter.all || _query.trim().isNotEmpty;
+  /// Only in the full log, where they can be seen and changed; the half log
+  /// shows everything, and they are back when it opens up again.
+  bool get _narrowed =>
+      widget.layout == CompanionLogLayout.full && (_filter != CompanionLogFilter.all || _query.trim().isNotEmpty);
 
   /// What the filter and the search leave; the entries themselves when neither is on.
   List<CompanionLogEntry> get _shown {
+    if (!_narrowed) return widget.entries;
     final query = _query.trim().toLowerCase();
-    if (_filter == CompanionLogFilter.all && query.isEmpty) return widget.entries;
     return [
       for (final entry in widget.entries)
         if (switch (_filter) {
@@ -1139,12 +1142,15 @@ class _Orb extends StatelessWidget {
     return TweenAnimationBuilder<double>(
       tween: Tween(end: speaking ? 1 : 0),
       duration: AppMotion.of(context, AppMotion.standard),
-      builder: (context, voice, _) => CustomPaint(
-        size: const Size.square(_orbSize),
-        painter: _OrbPainter(
-          voice: voice,
-          glow: theme.colorScheme.primary,
-          dark: theme.brightness == Brightness.dark,
+      // Its glow repaints the ball alone, not the log around it.
+      builder: (context, voice, _) => RepaintBoundary(
+        child: CustomPaint(
+          size: const Size.square(_orbSize),
+          painter: _OrbPainter(
+            voice: voice,
+            glow: theme.colorScheme.primary,
+            dark: theme.brightness == Brightness.dark,
+          ),
         ),
       ),
     );
