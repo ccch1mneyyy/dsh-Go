@@ -300,22 +300,28 @@ class _HaloPainter extends CustomPainter {
       sweep = math.pi / 2;
     }
     if (sweep <= 0) return;
-    // Faint at the tail, full at the head: the arc and its glow alike. Over
+    // Clear at the tail, full at the head, the arc and its glow alike: the
+    // arc comes up out of the track, with no lit edge where it starts. The
+    // gradient begins [pad] radians before the arc, so the round end and the
+    // glow that reach back past the start are clear too (a gradient that
+    // began at the start would wrap round to the head's colour there). Over
     // the last stretch the tail comes up to the head, so a full ring is even
-    // all round, with no seam at the top.
-    final whole = Curves.easeIn.transform(((sweep / (2 * math.pi) - 0.85) / 0.15).clamp(0.0, 1.0));
-    Shader along(double tail, double head) => SweepGradient(
-      startAngle: 0,
-      endAngle: 2 * math.pi,
-      colors: [
-        color.withValues(alpha: tail + (head - tail) * whole),
-        color.withValues(alpha: head),
-      ],
-      stops: [0, (sweep / (2 * math.pi)).clamp(0.05, 1.0)],
-      transform: GradientRotation(start),
-    ).createShader(ring);
+    // all round.
+    const turn = 2 * math.pi;
+    final whole = Curves.easeIn.transform(((sweep / turn - 0.93) / 0.07).clamp(0.0, 1.0));
+    Shader along(double head, double pad) {
+      final from = pad / turn;
+      final length = math.max(sweep, 0.05 * turn) / turn;
+      final tail = color.withValues(alpha: head * whole);
+      return SweepGradient(
+        colors: [tail, tail, color.withValues(alpha: head * (0.6 + 0.4 * whole)), color.withValues(alpha: head)],
+        stops: [0, from, math.min(from + 0.3 * length, 1), math.min(from + length, 1)],
+        transform: GradientRotation(start - pad),
+      ).createShader(ring);
+    }
 
     // 弧自己的柔光,随呼吸明暗。
+    final blur = strokeWidth * 1.4 + 1.5 * breath;
     canvas.drawArc(
       ring,
       start,
@@ -325,8 +331,8 @@ class _HaloPainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = strokeWidth * 2
         ..strokeCap = StrokeCap.round
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, strokeWidth * 1.4 + 1.5 * breath)
-        ..shader = along(0, 0.18 + 0.16 * breath),
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, blur)
+        ..shader = along(0.18 + 0.16 * breath, (strokeWidth + 3 * blur) / radius),
     );
     canvas.drawArc(
       ring,
@@ -337,7 +343,7 @@ class _HaloPainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = strokeWidth
         ..strokeCap = StrokeCap.round
-        ..shader = along(0.35, 1),
+        ..shader = along(1, strokeWidth / radius),
     );
 
     // 弧头的光:随呼吸胀缩、明暗,像彗星的头。环满了就不要了。

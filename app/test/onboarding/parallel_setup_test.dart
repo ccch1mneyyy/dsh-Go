@@ -496,10 +496,10 @@ void main() {
       expect(rig.prefs.setupStep, isNull);
     });
 
-    testWidgets('installed without a key: just 连接 DeepSeek, step 2 of 2, no capsule', (tester) async {
+    testWidgets('installed without a key: just 连接 DeepSeek, no step bar, no capsule', (tester) async {
       await pumpGate(tester, runtime: const LocalRuntimeState(loaded: true, status: stoppedStatus));
       expect(find.byType(ConnectPage), findsOneWidget);
-      expect(find.bySemanticsLabel('第 2 步，共 2 步'), findsOneWidget);
+      expect(find.byType(OnboardingStepBar), findsNothing);
       expect(find.byKey(_capsule), findsNothing);
     });
   });

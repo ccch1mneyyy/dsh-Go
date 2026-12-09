@@ -31,8 +31,8 @@ void main() {
 
   goldenBoth(
     'setup_40',
-    // Inside the flow: step 1 of 2 in the top bar.
-    () => OnboardingProgress(step: 1, steps: 2, child: RuntimeSetupPage(onDone: () {})),
+    // An upgrade, a reset or a resumed unpack: the page alone, no step bar.
+    () => RuntimeSetupPage(onDone: () {}),
     overrides: () => [
       localRuntimeProvider.overrideWith(
         () => FakeRuntime(
@@ -48,8 +48,8 @@ void main() {
 
   goldenBoth(
     'setup_error',
-    // Inside the flow: step 1 of 2 in the top bar.
-    () => OnboardingProgress(step: 1, steps: 2, child: RuntimeSetupPage(onDone: () {})),
+    // An upgrade, a reset or a resumed unpack: the page alone, no step bar.
+    () => RuntimeSetupPage(onDone: () {}),
     overrides: () => [
       localRuntimeProvider.overrideWith(
         () => FakeRuntime(
