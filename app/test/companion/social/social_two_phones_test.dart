@@ -511,65 +511,80 @@ void main() {
     expect(guest.state.outing, isNull);
   });
 
-  test('switching to manual during the first lookup prevents trying another neighbor', () async {
-    await pair();
-    await host.actions.setHidden(true);
-    worker.advance(const Duration(minutes: 1));
-    final other = _Phone(worker, '小螺');
-    addTearDown(other.dispose);
-    await other.publish();
-    final invite = (await other.actions.createInvite())!;
-    await guest.actions.acceptInvite(invite.link.toString());
-    await other.actions.sync();
-    await guest.actions.sync();
-    expect(guest.state.neighbors.map((p) => p.card.fishId), unorderedEquals([host.id, other.id]));
-    expect(worker.cards.containsKey(host.id), isFalse);
-    expect(worker.cards.containsKey(other.id), isTrue);
-    await guest.actions.setPace(const SocialPace(pace: VisitPace.daily));
-
-    final firstCard = '/api/fish/v1/${host.id}/card';
-    final secondCard = '/api/fish/v1/${other.id}/card';
-    final entered = Completer<void>();
-    final release = Completer<void>();
-    final lookups = <String>[];
-    worker.beforeRequest = (request) async {
-      final path = request.url.path;
-      if (request.method != 'GET' || (path != firstCard && path != secondCard)) return;
-      lookups.add(path);
-      if (path == firstCard && !entered.isCompleted) {
-        entered.complete();
-        await release.future;
-      }
-    };
-    addTearDown(() async {
-      guest.finishWait.complete();
-      if (guest.state.outing != null) await guest.until((s) => s.outing == null);
-    });
-
-    final errors = <Object>[];
-    final operations = [guest.actions.sync().catchError(errors.add)];
-    try {
-      await entered.future.timeout(const Duration(seconds: 5));
-      expect(lookups, [firstCard]);
-      expect(guest.state.outing, isNull);
-      expect(guest.runner.calls, isEmpty);
-      operations.add(guest.actions.setPace(const SocialPace(pace: VisitPace.manual)).catchError(errors.add));
+  for (final nextPace in [VisitPace.manual, VisitPace.weekly]) {
+    test('switching to ${nextPace.name} during the first lookup prevents trying another neighbor', () async {
+      await pair();
+      await host.actions.setHidden(true);
+      worker.advance(const Duration(minutes: 1));
+      final other = _Phone(worker, '小螺');
+      addTearDown(other.dispose);
+      await other.publish();
+      final invite = (await other.actions.createInvite())!;
+      await guest.actions.acceptInvite(invite.link.toString());
       await other.actions.sync();
-    } finally {
-      release.complete();
-      try {
-        await Future.wait(operations);
-      } finally {
-        worker.beforeRequest = null;
+      await guest.actions.sync();
+      expect(guest.state.neighbors.map((p) => p.card.fishId), unorderedEquals([host.id, other.id]));
+      expect(worker.cards.containsKey(host.id), isFalse);
+      expect(worker.cards.containsKey(other.id), isTrue);
+      addTearDown(() async {
+        if (!guest.finishWait.isCompleted) guest.finishWait.complete();
+        if (guest.state.outing != null) await guest.until((s) => s.outing == null);
+      });
+      if (nextPace == VisitPace.weekly) {
+        await guest.actions.sendVisit(other.id, gift: VisitGift.tea);
+        await guest.waitStarted.future.timeout(const Duration(seconds: 5));
+        guest.finishWait.complete();
+        await guest.until((s) => s.homecoming?.host.fishId == other.id);
+        guest.waitStarted = Completer();
+        guest.finishWait = Completer();
+        worker.advance(const Duration(days: 1));
       }
-    }
+      final previousHosts = [if (nextPace == VisitPace.weekly) other.id];
+      await guest.actions.setPace(const SocialPace(pace: VisitPace.daily));
 
-    expect(errors, isEmpty);
-    expect(guest.state.pace.pace, VisitPace.manual);
-    expect(lookups, [firstCard], reason: 'Outings started: ${guest.runner.calls.map((call) => call.host).toList()}');
-    expect(guest.runner.calls, isEmpty);
-    expect(guest.state.outing, isNull);
-  });
+      final store = await guest.container.read(socialStoreProvider.future);
+      final firstCard = '/api/fish/v1/${host.id}/card';
+      final secondCard = '/api/fish/v1/${other.id}/card';
+      final entered = Completer<void>();
+      final release = Completer<void>();
+      final lookups = <String>[];
+      worker.beforeRequest = (request) async {
+        final path = request.url.path;
+        if (request.method != 'GET' || (path != firstCard && path != secondCard)) return;
+        lookups.add(path);
+        if (path == firstCard && !entered.isCompleted) {
+          entered.complete();
+          await release.future;
+        }
+      };
+
+      final errors = <Object>[];
+      final operations = [guest.actions.sync().catchError(errors.add)];
+      try {
+        await entered.future.timeout(const Duration(seconds: 5));
+        expect(lookups, [firstCard]);
+        expect(guest.state.outing, isNull);
+        expect(guest.runner.calls.map((call) => call.host), previousHosts);
+        operations.add(guest.actions.setPace(SocialPace(pace: nextPace)).catchError(errors.add));
+        await other.actions.sync();
+        expect(guest.state.pace.pace, nextPace);
+        expect(store.snapshot(worker.now).pace.pace, nextPace);
+      } finally {
+        release.complete();
+        try {
+          await Future.wait(operations);
+        } finally {
+          worker.beforeRequest = null;
+        }
+      }
+
+      expect(errors, isEmpty);
+      expect(guest.state.pace.pace, nextPace);
+      expect(lookups, [firstCard], reason: 'New outings: ${guest.runner.calls.skip(previousHosts.length).toList()}');
+      expect(guest.runner.calls.map((call) => call.host), previousHosts);
+      expect(guest.state.outing, isNull);
+    });
+  }
 
   test('pace persists typed settings without a second range check inside the controller', () async {
     await guest.actions.setPace(const SocialPace(customDays: 0, perNeighborDailyCap: 0));
