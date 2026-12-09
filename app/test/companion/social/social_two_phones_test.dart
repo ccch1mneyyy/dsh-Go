@@ -2354,6 +2354,17 @@ void main() {
     expect(guest.state.pendingPairs, isEmpty);
   });
 
+  test('friends pair by pasting an invitation in ASCII square brackets', () async {
+    final invite = (await host.actions.createInvite())!;
+    final pending = await guest.actions.acceptInvite('结契码：[${invite.link}]');
+    expect(pending?.card.fishId, host.id);
+    await host.actions.sync();
+    await guest.actions.sync();
+    expect(host.state.neighbors.single.card.fishId, guest.id);
+    expect(guest.state.neighbors.single.card.fishId, host.id);
+    expect(guest.state.pendingPairs, isEmpty);
+  });
+
   test('an accepted pair POST with a lost response recovers after a restart', () async {
     final invite = (await host.actions.createInvite())!;
     worker.loseNextPostResponseFor = host.id;
