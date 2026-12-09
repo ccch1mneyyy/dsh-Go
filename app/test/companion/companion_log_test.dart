@@ -885,12 +885,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(moves.last, (frame, true), reason: 'kept once the finger is up');
 
-    // Her ball's stretch moves her now, not the log down to half.
-    await tester.dragFrom(tester.getCenter(find.text('小鲸').first), Offset(0, radius));
+    // Her ball's stretch moves her now, not the log down to half, and from
+    // where the finger came down: all of a short drag moves her.
+    await tester.dragFrom(tester.getCenter(find.text('小鲸').first), Offset(0, radius / 4));
     await tester.pumpAndSettle();
     expect(shrunk, 0);
-    expect(frame.dy, greaterThan(0.3));
+    expect(frame.dy, moreOrLessEquals(0.25, epsilon: 0.01));
     expect(frame.dx, moreOrLessEquals(0.5, epsilon: 0.01));
+    // While she's moved, her ball doesn't offer to leave.
+    expect(find.bySemanticsLabel('回到小屋'), findsNothing);
     // Two fingers spread: she grows.
     final a = await tester.startGesture(center - const Offset(20, 0), pointer: 7);
     final b = await tester.startGesture(center + const Offset(20, 0), pointer: 8);
@@ -918,15 +921,109 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(hint), findsNothing);
     expect(find.text('全部'), findsOneWidget);
+    expect(find.bySemanticsLabel('回到小屋'), findsOneWidget);
     await tester.dragFrom(tester.getCenter(find.text('小鲸').first), const Offset(0, 90));
     await tester.pumpAndSettle();
     expect(shrunk, 1);
   });
 
+  testWidgets('moving her in her ball: a hold that moves nothing keeps nothing, a taken finger puts her back, and Done ends it', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var frame = const CompanionOrbFrame(dx: 0.2);
+    final moves = <(CompanionOrbFrame, bool)>[];
+    (Offset, double)? portrait;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildDarkTheme(),
+        localizationsDelegates: L10n.localizationsDelegates,
+        supportedLocales: L10n.supportedLocales,
+        locale: const Locale('zh'),
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) => CompanionLog(
+              entries: const [CompanionLogEntry.her('在呀。')],
+              name: '小鲸',
+              onClose: () {},
+              onShrink: () {},
+              layout: CompanionLogLayout.full,
+              onPortrait: (center, radius) => portrait = (center, radius),
+              orbFrame: frame,
+              onOrbFrame: (next, {required settled}) {
+                moves.add((next, settled));
+                setState(() => frame = next);
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final (center, radius) = portrait!;
+    const hint = '拖动挪她，双指缩放';
+
+    // Held still: moving her starts, nothing is kept.
+    final still = await tester.startGesture(center);
+    await tester.pump(const Duration(milliseconds: 550));
+    await still.up();
+    await tester.pumpAndSettle();
+    expect(find.text(hint), findsOneWidget);
+    expect(moves, isEmpty);
+
+    // Moved, then the finger taken by the system: back where she was, unkept.
+    final taken = await tester.startGesture(center);
+    await tester.pump(const Duration(milliseconds: 550));
+    await taken.moveBy(Offset(radius / 2, 0));
+    await tester.pump();
+    expect(frame.dx, moreOrLessEquals(0.7, epsilon: 0.01));
+    await taken.cancel();
+    await tester.pumpAndSettle();
+    expect(frame, const CompanionOrbFrame(dx: 0.2));
+    expect(moves.where((move) => move.$2), isEmpty);
+    final again = await tester.startGesture(center);
+    await tester.pump(const Duration(milliseconds: 550));
+    await again.up();
+    await tester.pumpAndSettle();
+    expect(moves.where((move) => move.$2), isEmpty, reason: 'a hold after it keeps nothing either');
+
+    // Done with the finger still on her: kept as it was then, and the
+    // finger moves her no more.
+    final held = await tester.startGesture(center);
+    await tester.pump(const Duration(milliseconds: 550));
+    await held.moveBy(Offset(0, radius / 2));
+    await tester.pump();
+    await tester.tap(find.text('完成'));
+    await tester.pumpAndSettle();
+    expect(find.text(hint), findsNothing);
+    expect(moves.last, (const CompanionOrbFrame(dx: 0.2, dy: 0.5), true));
+    final count = moves.length;
+    await held.moveBy(Offset(0, radius));
+    await held.up();
+    await tester.pumpAndSettle();
+    expect(moves.length, count);
+    expect(frame, const CompanionOrbFrame(dx: 0.2, dy: 0.5));
+
+    // Search while she's moved: the search, and moving her is over.
+    final hold = await tester.startGesture(center);
+    await tester.pump(const Duration(milliseconds: 550));
+    await hold.up();
+    await tester.pumpAndSettle();
+    expect(find.text(hint), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('搜索聊天记录'));
+    await tester.pumpAndSettle();
+    expect(find.text(hint), findsNothing);
+    expect(find.byType(TextField), findsOneWidget);
+  });
+
   test("her place in the ball reads back as written, and nothing else does", () {
     const frame = CompanionOrbFrame(dx: 0.25, dy: -1, zoom: 1.5);
     expect(CompanionOrbFrame.decode(frame.encode()), frame);
-    expect(CompanionOrbFrame.decode('9,0,1'), const CompanionOrbFrame(dx: 1.5));
+    // Moved no further than she has grown.
+    expect(CompanionOrbFrame.decode('9,0,1'), const CompanionOrbFrame(dx: 1));
+    expect(CompanionOrbFrame.decode('9,-9,0.2'), const CompanionOrbFrame(dx: 0.6, dy: -0.6, zoom: 0.6));
     for (final raw in [null, '', '1,2', 'a,b,c', '0,0,0', '0,NaN,1']) {
       expect(CompanionOrbFrame.decode(raw), isNull, reason: '$raw');
     }

@@ -17,10 +17,10 @@ import 'dart:ui' show ImageFilter;
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/gestures.dart' show DeviceGestureSettings;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show HapticFeedback;
 
 import '../../companion/companion_light.dart';
 import '../../companion/companion_reply.dart';
+import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/app_notes.dart';
 import '../../state/artifacts.dart' show TurnArtifacts;
@@ -463,9 +463,12 @@ class CompanionOrbFrame {
   final double dy;
   final double zoom;
 
-  /// Kept to where some of her is still in the ball.
-  CompanionOrbFrame clamped() =>
-      CompanionOrbFrame(dx: dx.clamp(-1.5, 1.5), dy: dy.clamp(-1.5, 1.5), zoom: zoom.clamp(0.6, 2.5));
+  /// Kept to where some of her is still in the ball: her framing fills it, so
+  /// moved no further than she has grown, she still reaches its middle.
+  CompanionOrbFrame clamped() {
+    final grown = zoom.clamp(0.6, 2.5);
+    return CompanionOrbFrame(dx: dx.clamp(-grown, grown), dy: dy.clamp(-grown, grown), zoom: grown);
+  }
 
   String encode() => '$dx,$dy,$zoom';
 
@@ -520,14 +523,21 @@ class _CompanionLogState extends State<CompanionLog> {
   /// Moving her in her ball (a long press on it): where she was as the
   /// fingers came down, where they came down, and where she was last moved
   /// (the log may not have been rebuilt with it before the fingers lift).
+  /// [_frameMoving] while a gesture is moving her: its end keeps her there.
   bool _framing = false;
+  bool _frameMoving = false;
   CompanionOrbFrame _frameFrom = CompanionOrbFrame.none;
   Offset _frameFocal = Offset.zero;
   late CompanionOrbFrame _frameLast = widget.orbFrame;
 
+  /// Where one finger came down on her ball's stretch, until a move of it
+  /// starts there: what it moved before it counted as a move moves her too.
+  Offset? _frameDown;
+  int _frameFingers = 0;
+
   void _startFraming() {
     if (widget.onOrbFrame == null) return;
-    unawaited(HapticFeedback.selectionClick());
+    Feel.press();
     setState(() {
       _framing = true;
       _searching = false;
@@ -536,12 +546,15 @@ class _CompanionLogState extends State<CompanionLog> {
     });
   }
 
-  void _frameStart(Offset focal) {
+  void _frameStart(Offset focal, {int fingers = 1}) {
+    _frameMoving = true;
     _frameFrom = _frameLast;
-    _frameFocal = focal;
+    _frameFocal = fingers == 1 ? _frameDown ?? focal : focal;
+    _frameDown = null;
   }
 
   void _frameTo(Offset focal, double scale) {
+    if (!_frameMoving) return;
     const radius = _orbSize / 2;
     final moved = focal - _frameFocal;
     _frameLast = CompanionOrbFrame(
@@ -552,12 +565,30 @@ class _CompanionLogState extends State<CompanionLog> {
     widget.onOrbFrame?.call(_frameLast, settled: false);
   }
 
-  void _frameEnd() => widget.onOrbFrame?.call(_frameLast, settled: true);
+  /// Kept where it left her, if it moved her.
+  void _frameEnd() {
+    if (!_frameMoving) return;
+    _frameMoving = false;
+    if (_frameLast != _frameFrom) widget.onOrbFrame?.call(_frameLast, settled: true);
+  }
+
+  /// Taken from the finger (the system's): back where she was before it.
+  void _frameCancel() {
+    if (!_frameMoving) return;
+    _frameMoving = false;
+    _frameLast = _frameFrom;
+    widget.onOrbFrame?.call(_frameFrom, settled: false);
+  }
+
+  void _stopFraming() {
+    _frameEnd();
+    setState(() => _framing = false);
+  }
 
   @override
   void didUpdateWidget(CompanionLog old) {
     super.didUpdateWidget(old);
-    if (widget.orbFrame != old.orbFrame) _frameLast = widget.orbFrame;
+    if (!_frameMoving && widget.orbFrame != old.orbFrame) _frameLast = widget.orbFrame;
     // Her ball is the full log's alone.
     if (widget.layout != CompanionLogLayout.full || widget.onOrbFrame == null) _framing = false;
   }
@@ -959,6 +990,10 @@ class _CompanionLogState extends State<CompanionLog> {
         }
         return Listener(
           behavior: HitTestBehavior.opaque,
+          // Where a lone finger came down, for moving her from there.
+          onPointerDown: (event) => _frameDown = _frameFingers++ == 0 ? event.position : null,
+          onPointerUp: (_) => _frameFingers = max(0, _frameFingers - 1),
+          onPointerCancel: (_) => _frameFingers = max(0, _frameFingers - 1),
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -996,7 +1031,9 @@ class _CompanionLogState extends State<CompanionLog> {
                           : (details) {
                               if (_pull > 40 || (details.primaryVelocity ?? 0) > 400) widget.onShrink!();
                             },
-                      onScaleStart: _framing ? (details) => _frameStart(details.focalPoint) : null,
+                      onScaleStart: _framing
+                          ? (details) => _frameStart(details.focalPoint, fingers: details.pointerCount)
+                          : null,
                       onScaleUpdate: _framing ? (details) => _frameTo(details.focalPoint, details.scale) : null,
                       onScaleEnd: _framing ? (_) => _frameEnd() : null,
                       child: Column(
@@ -1038,8 +1075,8 @@ class _CompanionLogState extends State<CompanionLog> {
                                   // finger kept down moves her at once).
                                   Semantics(
                                     button: true,
-                                    label: l10n.companionLogCollapse,
-                                    onTap: widget.onClose,
+                                    label: _framing ? l10n.companionOrbFrameHint : l10n.companionLogCollapse,
+                                    onTap: _framing ? null : widget.onClose,
                                     onLongPress: widget.onOrbFrame == null || _framing ? null : _startFraming,
                                     child: GestureDetector(
                                       behavior: HitTestBehavior.opaque,
@@ -1048,12 +1085,14 @@ class _CompanionLogState extends State<CompanionLog> {
                                           ? null
                                           : (details) {
                                               if (!_framing) _startFraming();
+                                              _frameDown = null;
                                               _frameStart(details.globalPosition);
                                             },
                                       onLongPressMoveUpdate: widget.onOrbFrame == null
                                           ? null
                                           : (details) => _frameTo(details.globalPosition, 1),
                                       onLongPressEnd: widget.onOrbFrame == null ? null : (_) => _frameEnd(),
+                                      onLongPressCancel: widget.onOrbFrame == null ? null : _frameCancel,
                                       child: _Orb(speaking: activity == CompanionActivity.speaking, framing: _framing),
                                     ),
                                   ),
@@ -1067,6 +1106,7 @@ class _CompanionLogState extends State<CompanionLog> {
                                             icon: AppIcons.search,
                                             label: l10n.companionLogSearch,
                                             onTap: () => setState(() {
+                                              _framing = false;
                                               _searching = !_searching;
                                               if (!_searching) {
                                                 _search.clear();
@@ -1189,7 +1229,7 @@ class _CompanionLogState extends State<CompanionLog> {
             onTap: () => widget.onOrbFrame?.call(CompanionOrbFrame.none, settled: true),
           ),
           const SizedBox(width: 8),
-          _Chip(label: l10n.companionOrbFrameDone, selected: true, onTap: () => setState(() => _framing = false)),
+          _Chip(label: l10n.companionOrbFrameDone, selected: true, onTap: _stopFraming),
         ],
       ),
     );

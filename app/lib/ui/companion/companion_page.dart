@@ -1589,7 +1589,11 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       if (model) _orbFrame = CompanionOrbFrame.none;
       _rebaseMarks();
     });
-    if (model) unawaited(_loadOrbFrame(key));
+    if (model) {
+      // Another model: her own framing until this one's is read, not the last one's.
+      if (_logOpen && _logFull) _placeForLog();
+      unawaited(_loadOrbFrame(key));
+    }
     _attachment.updateCharacter(_character, _moves, sourceKey: _characterSourceKey);
   }
 
