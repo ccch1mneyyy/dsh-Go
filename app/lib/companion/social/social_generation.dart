@@ -23,7 +23,7 @@ final _email = RegExp(
   r"[\p{L}\p{M}\p{N}_.!#$%&'*+/=?^`{|}~-]+@[\p{L}\p{M}\p{N}_-]+(?:\.[\p{L}\p{M}\p{N}_-]+)+",
   unicode: true,
 );
-final _urlMarker = RegExp(r'://|www[.．｡]', caseSensitive: false);
+final _urlMarker = RegExp(r'://|\bwww[.．｡]', caseSensitive: false);
 final _url = RegExp(r'''(?:[a-z][\w+.-]*://|\bwww[.．｡])[^\s<>"'，。！？；、]+''', caseSensitive: false);
 // A host and slash together distinguish a written web link from notes.md.
 // Domains can use fullwidth and halfwidth dots as label separators.
