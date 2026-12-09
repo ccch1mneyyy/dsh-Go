@@ -69,7 +69,7 @@ void main() {
 
   goldenBoth(
     'api_key',
-    () => OnboardingProgress(step: 2, steps: 2, child: ApiKeyPage(onDone: () {})),
+    () => OnboardingProgress(step: 4, steps: 4, child: ApiKeyPage(onDone: () {})),
     overrides: () => [settingsProvider.overrideWith(() => FakeSettings(const AppSettings(loaded: true)))],
   );
 
