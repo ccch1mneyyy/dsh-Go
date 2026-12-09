@@ -1009,10 +1009,10 @@ $tavernPrepareFontStylesJs
   // if the engine refused. The page leaves merge depth open; here objects
   // merge all the way down and arrays and other values are replaced whole.
   function plain(v){return v!==null&&typeof v==='object'&&!Array.isArray(v);}
-  function assignDeep(into,from){
+  function assignDeep(into,from,owned){
     Object.keys(from).forEach(function(k){
-      if(Object.prototype.hasOwnProperty.call(into,k)&&plain(into[k])&&plain(from[k]))assignDeep(into[k],from[k]);
-      else Object.defineProperty(into,k,{value:clone(from[k]),enumerable:true,writable:true,configurable:true});
+      if(Object.prototype.hasOwnProperty.call(into,k)&&plain(into[k])&&plain(from[k]))assignDeep(into[k],from[k],owned);
+      else Object.defineProperty(into,k,{value:owned?from[k]:clone(from[k]),enumerable:true,writable:true,configurable:true});
     });
     return into;
   }
@@ -2070,9 +2070,9 @@ $tavernCanvasHostJs
     var id=activeFront?getCurrentMessageId():getLastMessageId();
     if(!activeFront){var m=callerMessage();if(m)id=floorOf(m.dataset.node);}
     var all=getVariables({type:'global'});
-    assignDeep(all,getVariables({type:'character'}));
-    assignDeep(all,getVariables({type:'chat'}));
-    if(id>=0)assignDeep(all,getVariables({type:'message',message_id:id}));
+    assignDeep(all,getVariables({type:'character'}),true);
+    assignDeep(all,getVariables({type:'chat'}),true);
+    if(id>=0)assignDeep(all,getVariables({type:'message',message_id:id}),true);
     return all;
   }
   share('getAllVariables',getAllVariables);
