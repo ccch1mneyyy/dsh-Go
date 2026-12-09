@@ -19,6 +19,7 @@ import 'package:dsh_app/companion/social/social_store.dart';
 import 'package:dsh_app/remote/secret_store.dart';
 import 'package:dsh_app/state/easter_egg_state.dart';
 import 'package:dsh_app/state/workshop_account_state.dart';
+import 'package:dsh_app/state/workshop_dependencies.dart';
 import 'package:dsh_app/whale_island/whale_island_client.dart';
 import 'package:dsh_app/whale_island/whale_island_dna.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState, SizedBox;
@@ -30,6 +31,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import '../../workshop/support.dart' show FakeWorkshopHttp, workshopCaps, workshopJsonResponse, workshopTestOrigin;
 import 'delayed_visit_model.dart';
 
 class _HandoffDisk extends InMemorySharedPreferencesStore {
@@ -1189,6 +1191,70 @@ void main() {
     await guest.actions.setHidden(false);
     expect(worker.cards.containsKey(guest.id), isTrue);
   });
+
+  for (final (login, publicAlias) in const [
+    ('littlecoralresearchkeeper', 'littlecoralresearchkeepe'),
+    ('coralobservatory-1234567z', 'coralobservatory-•••'),
+  ]) {
+    test('a signed-in owner can publish the generated outfit for $login', () async {
+      const persona = '在窗台看雨。';
+      SharedPreferences.setMockInitialValues({'companion_name': '小鱼'});
+      final drafter = ModelSocialCardDrafter(
+        ({required system, required input, required maxTokens, cancelled}) async => jsonEncode({
+          'publicPersona': persona,
+          'greetingLine': '来坐坐吧。',
+          'tags': ['雨天'],
+        }),
+        () => 'zh',
+      );
+      final phone = _Phone(worker, '小鱼', cardDrafter: drafter);
+      addTearDown(phone.dispose);
+      final signIn = ProviderContainer(
+        overrides: [
+          workshopAccountStoreProvider.overrideWithValue(phone.account),
+          workshopOriginProvider.overrideWithValue(workshopTestOrigin),
+          workshopDirectoryProvider.overrideWithValue(() async => phone.directory),
+          workshopAccountWaitProvider.overrideWithValue((_) async {}),
+          workshopHttpFactoryProvider.overrideWithValue(
+            (_) => FakeWorkshopHttp((method, url, headers, body) {
+              final reply = switch ((method, url.path)) {
+                ('GET', '/api/workshop/v1/capabilities') => workshopCaps(),
+                ('POST', '/login/device/code') => {
+                  'device_code': 'test-device-code',
+                  'user_code': 'TEST-CODE',
+                  'verification_uri': 'https://github.com/login/device',
+                  'expires_in': 900,
+                },
+                ('POST', '/login/oauth/access_token') => {'access_token': 'fixtureOnly'},
+                ('GET', '/user') => {'id': 23, 'login': login},
+                _ => throw StateError('Unexpected login request $method ${url.path}'),
+              };
+              return workshopJsonResponse(reply);
+            }),
+          ),
+        ],
+      );
+      addTearDown(signIn.dispose);
+      final account = signIn.read(workshopAccountProvider.notifier);
+      await account.ready;
+      await account.startSignIn();
+      expect(signIn.read(workshopAccountProvider).phase, WorkshopAccountPhase.signedIn);
+
+      await phone.actions.sync();
+      await phone.actions.draftCard();
+      final draft = phone.state.draft!;
+      expect((draft.fishName, draft.githubLogin, draft.publicPersona), ('小鱼', login, persona));
+      expect(worker.cards.containsKey(draft.fishId), isFalse);
+      await phone.actions.publishCard(draft);
+
+      final hosted = await phone.codec.verify(jsonDecode(utf8.decode(worker.cards[draft.fishId]!)));
+      expect(hosted.card.ownerAlias, draft.ownerAlias);
+      expect(draft.ownerAlias, publicAlias);
+      expect(draft.ownerAlias.runes.length, lessThanOrEqualTo(24));
+      expect(hosted.card.githubLogin, login);
+      expect(phone.container.read(workshopAccountProvider).login, login);
+    });
+  }
 
   test('cold-start drafts use restored settings and claim only the matching signed-in account', () async {
     final issuer = await SocialIdentity.load(MemorySecretStore());
