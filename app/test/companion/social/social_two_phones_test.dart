@@ -5,9 +5,11 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:dsh_app/companion/companion_float.dart' show companionPackNameProvider;
 import 'package:dsh_app/companion/companion_roster.dart';
+import 'package:dsh_app/companion/companion_state.dart' show companionNameProvider;
 import 'package:dsh_app/companion/social/companion_social_controller.dart';
 import 'package:dsh_app/companion/social/companion_social_roster.dart';
 import 'package:dsh_app/companion/social/social_card_codec.dart';
+import 'package:dsh_app/companion/social/social_card_drafter.dart';
 import 'package:dsh_app/companion/social/social_client.dart';
 import 'package:dsh_app/companion/social/social_identity.dart';
 import 'package:dsh_app/companion/social/social_mail.dart';
@@ -245,7 +247,7 @@ class _HostingStore extends SocialStore {
 }
 
 class _Phone {
-  _Phone(this.worker, String name, {this.openStore = SocialStore.open})
+  _Phone(this.worker, String name, {this.openStore = SocialStore.open, this.cardDrafter})
     : identity = MemorySecretStore(),
       directory = Directory.systemTemp.createTempSync('dsh-social-phone-'),
       drafter = _Drafter(name) {
@@ -256,6 +258,7 @@ class _Phone {
   final Directory directory;
   final MemorySecretStore identity;
   final _Drafter drafter;
+  final SocialCardDrafter? cardDrafter;
   final SocialStore Function(String) openStore;
   final runner = _Runner();
   final account = MemorySecretStore();
@@ -303,7 +306,7 @@ class _Phone {
           beforeRunnerBuild?.call();
           return runner;
         }),
-        socialCardDrafterProvider.overrideWithValue(drafter),
+        socialCardDrafterProvider.overrideWithValue(cardDrafter ?? drafter),
       ],
     );
   }
@@ -452,6 +455,42 @@ void main() {
     expect(newcomer.state.neighbors, isEmpty);
     expect(worker.mail[host.id], isEmpty);
   });
+
+  for (final (description, roomName, publicName) in [
+    ('a generated outfit for a long room name can be worn without editing it', '月' * 23 + '晚风', '月' * 23 + '晚'),
+    ('a generated outfit keeps a multi-code-point character whole at the name limit', '月' * 22 + '👩‍🔬海', '月' * 22),
+  ]) {
+    test(description, () async {
+      const persona = '下雨时在窗台看水滴。';
+      final drafter = ModelSocialCardDrafter(
+        ({required system, required input, required maxTokens, cancelled}) async => jsonEncode({
+          'ownerAlias': '屋主',
+          'publicPersona': persona,
+          'greetingLine': '来坐坐吧。',
+          'tags': ['雨天'],
+        }),
+        () => 'zh',
+      );
+      final phone = _Phone(worker, '小鱼', cardDrafter: drafter);
+      addTearDown(phone.dispose);
+      final names = phone.container.read(companionNameProvider.notifier);
+      await names.ready;
+      await names.set(roomName);
+
+      await phone.actions.sync();
+      await phone.actions.draftCard();
+      final draft = phone.state.draft!;
+      expect(draft.publicPersona, persona);
+      expect(worker.cards.containsKey(draft.fishId), isFalse);
+      await phone.actions.publishCard(draft);
+
+      final hosted = jsonDecode(utf8.decode(worker.cards[draft.fishId]!)) as Map;
+      expect(hosted['fishName'], draft.fishName);
+      expect(draft.fishName, publicName);
+      expect(phone.container.read(companionNameProvider), roomName);
+      expect(phone.state.draft, isNull);
+    });
+  }
 
   test('draft errors preserve their source and only transport failures report offline', () async {
     for (final error in [const FormatException('draft format'), Exception('local projection'), StateError('draft')]) {
