@@ -934,6 +934,8 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     var frame = const CompanionOrbFrame(dx: 0.2);
+    var layout = CompanionLogLayout.full;
+    late StateSetter rebuild;
     final moves = <(CompanionOrbFrame, bool)>[];
     (Offset, double)? portrait;
     await tester.pumpWidget(
@@ -944,19 +946,22 @@ void main() {
         locale: const Locale('zh'),
         home: Scaffold(
           body: StatefulBuilder(
-            builder: (context, setState) => CompanionLog(
-              entries: const [CompanionLogEntry.her('在呀。')],
-              name: '小鲸',
-              onClose: () {},
-              onShrink: () {},
-              layout: CompanionLogLayout.full,
-              onPortrait: (center, radius) => portrait = (center, radius),
-              orbFrame: frame,
-              onOrbFrame: (next, {required settled}) {
-                moves.add((next, settled));
-                setState(() => frame = next);
-              },
-            ),
+            builder: (context, setState) {
+              rebuild = setState;
+              return CompanionLog(
+                entries: const [CompanionLogEntry.her('在呀。')],
+                name: '小鲸',
+                onClose: () {},
+                onShrink: () => setState(() => layout = CompanionLogLayout.half),
+                layout: layout,
+                onPortrait: (center, radius) => portrait = (center, radius),
+                orbFrame: frame,
+                onOrbFrame: (next, {required settled}) {
+                  moves.add((next, settled));
+                  setState(() => frame = next);
+                },
+              );
+            },
           ),
         ),
       ),
@@ -1066,6 +1071,29 @@ void main() {
     await tester.pumpAndSettle();
     expect(moves.length, count2);
     expect(frame, const CompanionOrbFrame(dx: 0.5, dy: 0.5));
+    expect(layout, CompanionLogLayout.half);
+
+    // The log put to half by the room itself while a finger moves her: back
+    // in full, a pointer the system takes doesn't bring her back to where
+    // that move started.
+    rebuild(() => layout = CompanionLogLayout.full);
+    await tester.pumpAndSettle();
+    final away = await tester.startGesture(center);
+    await tester.pump(const Duration(milliseconds: 550));
+    await away.moveBy(Offset(radius / 2, 0));
+    await tester.pump();
+    expect(frame, const CompanionOrbFrame(dx: 1, dy: 0.5));
+    rebuild(() => layout = CompanionLogLayout.half);
+    await tester.pumpAndSettle();
+    rebuild(() => layout = CompanionLogLayout.full);
+    await tester.pumpAndSettle();
+    final count3 = moves.length;
+    final taken2 = await tester.startGesture(tester.getCenter(find.text('在呀。')));
+    await taken2.cancel();
+    await away.up();
+    await tester.pumpAndSettle();
+    expect(moves.length, count3);
+    expect(frame, const CompanionOrbFrame(dx: 1, dy: 0.5));
   });
 
   test("her place in the ball reads back as written, and nothing else does", () {
