@@ -786,7 +786,7 @@ class RealCompanionSocialController extends CompanionSocialController {
   }
 
   @override
-  Future<void> markRead(String postcardId) => _ordered(() async {
+  Future<void> markRead(String postcardId) => _local(() async {
     _db.markRead(postcardId);
     _render();
   });
