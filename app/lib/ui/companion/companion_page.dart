@@ -604,6 +604,9 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     if (_leaving || !_attachment.isAttached || ModalRoute.of(context)?.isCurrent != true) return false;
     _selectTab(_CompanionTab.room);
     _closeLog(remember: false);
+    // A word with her on her stage: no saved view opens over it this visit,
+    // even one still waiting for her stage to be ready.
+    _viewRestored = true;
     setState(() {
       _assistantPage = entry.page;
       _assistantReturnToApp = entry.returnToApp;
