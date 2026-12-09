@@ -857,6 +857,67 @@ void main() {
     expect(guest.state.outing, isNull);
   });
 
+  test('a tighter daily cap during a manual host lookup prevents another model run', () async {
+    await pair();
+    await guest.actions.setPace(const SocialPace(pace: VisitPace.manual, perNeighborDailyCap: null));
+    await guest.actions.sendVisit(host.id, gift: VisitGift.tea);
+    await guest.waitStarted.future.timeout(const Duration(seconds: 5));
+    guest.finishWait.complete();
+    await guest.until((s) => s.homecoming != null);
+    await guest.actions.sync();
+    await host.actions.sync();
+    final first = guest.state.postcards.single.id;
+    final received = host.state.postcards.single.id;
+    expect(guest.runner.calls, hasLength(1));
+    expect(guest.state.neighbors.single.visitsToday, 1);
+    guest.actions.acknowledgeHomecoming();
+    guest.waitStarted = Completer();
+    guest.finishWait = Completer();
+
+    final store = await guest.container.read(socialStoreProvider.future);
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    final card = '/api/fish/v1/${host.id}/card';
+    worker.beforeRequest = (request) async {
+      if (request.method == 'GET' && request.url.path == card && !entered.isCompleted) {
+        entered.complete();
+        await release.future;
+      }
+    };
+
+    SocialFailure? rejected;
+    final departure = guest.actions.sendVisit(host.id, gift: VisitGift.shell).catchError((Object error) {
+      if (error is! SocialException || error.failure != SocialFailure.dailyCapReached) throw error;
+      rejected = error.failure;
+    });
+    try {
+      await entered.future.timeout(const Duration(seconds: 5));
+      expect(guest.state.outing, isNull);
+      expect(guest.runner.calls, hasLength(1));
+      expect(store.pace.perNeighborDailyCap, isNull);
+      await guest.actions
+          .setPace(const SocialPace(pace: VisitPace.manual, perNeighborDailyCap: 1))
+          .timeout(const Duration(seconds: 5));
+      expect(guest.state.pace.perNeighborDailyCap, 1);
+      expect(store.pace.perNeighborDailyCap, 1);
+    } finally {
+      worker.beforeRequest = null;
+      release.complete();
+      guest.finishWait.complete();
+      await departure.timeout(const Duration(seconds: 5));
+      if (guest.state.outing != null) await guest.until((s) => s.outing == null);
+    }
+
+    await guest.actions.sync();
+    await host.actions.sync();
+    final saved = store.snapshot(worker.now);
+    expect(saved.neighbors.single.visitsToday, 1);
+    expect(saved.postcards.single.id, first);
+    expect(host.state.postcards.single.id, received);
+    expect(guest.runner.calls, hasLength(1), reason: 'The first visit already used the new daily cap.');
+    expect(rejected, SocialFailure.dailyCapReached);
+  });
+
   test('switching to manual while an automatic outing looks up its host keeps her home', () async {
     await pair();
     await guest.actions.setPace(const SocialPace(pace: VisitPace.daily));
