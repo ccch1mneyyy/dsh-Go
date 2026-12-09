@@ -51,6 +51,21 @@ class ReportTest(unittest.TestCase):
         self.assertEqual((row["output_coverage"], row["model_coverage"]), (0.666667, 0.333333))
         self.assertEqual((row["tokens_out_total"], row["max_sample_interval"]), (9, 2))
 
+        # The same chat-only packages do not expect these sources.
+        for source in ("tavern", "companion", "engine"):
+            with self.subTest(source=source):
+                unavailable = report.summarize_daily(
+                    D0, self.query(report.daily_query(D0, D0, 30, source)), TODAY
+                )
+                self.assertEqual(unavailable["incomplete_install_days"], 0)
+                self.assertEqual(
+                    (unavailable["install_days_seen"], unavailable["dau"],
+                     unavailable["complete_install_days"], unavailable["daily_only_install_days"],
+                     unavailable["unavailable_install_days"]),
+                    (3, 3, 0, 1, 2),
+                )
+                self.assertIsNone(unavailable["tokens_out_total"])
+
     def test_retention_uses_exact_return_day_and_requires_maturity_and_unobserved_sampling(self):
         for device in ("a", "b"):
             self.point("2026-11-01", device, "base", [1, 1, 3])
