@@ -38,6 +38,7 @@ import '../../tavern/tavern_canvas.dart';
 import '../../tavern/tavern_canvas_calls.dart';
 import '../../tavern/tavern_canvas_host.dart' show tavernHostButtonPrefix;
 import '../../tavern/tavern_card_scripts.dart';
+import '../../tavern/tavern_channels.dart' show tavernChannelKeysProvider;
 import '../../tavern/tavern_script_wire.dart' show tavernScriptKey;
 import '../../tavern/tavern_components.dart' show tavernComponentTagsOut;
 import '../../tavern/tavern_jump.dart';
@@ -483,42 +484,81 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
     _watchAppChannel();
   }
 
-  /// The app's providers, followed while this tavern needs a key it lacks.
+  /// The on-device engine's providers, followed while this tavern has no model.
   ProviderSubscription<AsyncValue<ProvidersSnapshot?>>? _appProviders;
+  ProvidersSnapshot? _appSnapshot;
+  final _appWatch = <ProviderSubscription<Object?>>[];
   bool _adopting = false;
+  bool _adoptAgain = false;
 
   /// DeepSeek's own channel and no key there: a third-party model the app already talks to takes
-  /// over (as 添加渠道 › 从 App 复制 would), so it is not set up twice. The engine may connect after
-  /// the page opens, so its list is followed until one is taken.
+  /// over (as 添加渠道 › 从 App 复制 would), so it is not set up twice. Followed for as long as the
+  /// page is open: the engine may connect, the settings read back or the channel change later.
   void _watchAppChannel() {
-    // Without a connection there are no providers to read (and none is started from here).
-    if (_tavern is TavernPreview || !ref.read(tavernNeedsKeyProvider) || !ref.exists(activeConnectionProvider)) return;
-    _appProviders = ref.listenManual(customProvidersProvider, (_, next) {
-      final providers = next.value?.providers;
-      if (providers != null && providers.isNotEmpty) unawaited(_takeAppChannel(providers));
-    }, fireImmediately: true);
+    if (_tavern is TavernPreview) return;
+    void check() => unawaited(_takeAppChannel());
+    _appWatch.addAll([
+      ref.listenManual(tavernNeedsKeyProvider, (_, _) => check()),
+      ref.listenManual(tavernSettingsProvider.select((s) => s.loaded), (_, _) => check()),
+      ref.listenManual(settingsProvider.select((s) => s.loaded), (_, _) => check()),
+    ]);
+    check();
   }
 
-  Future<void> _takeAppChannel(List<CustomProvider> providers) async {
-    if (_adopting) return;
+  /// No model at all: both settings read back (before that an empty channel list and no key only
+  /// mean "not loaded yet"), DeepSeek's own channel, and no key for it.
+  bool get _noModel =>
+      ref.read(tavernSettingsProvider).loaded && ref.read(settingsProvider).loaded && ref.read(tavernNeedsKeyProvider);
+
+  Future<void> _takeAppChannel() async {
+    if (!mounted) return;
+    // Without a connection there are no providers to read (and none is started from here).
+    if (!_noModel || !ref.exists(activeConnectionProvider)) {
+      _appProviders?.close();
+      _appProviders = null;
+      _appSnapshot = null;
+      return;
+    }
+    if (_appProviders == null) {
+      _appProviders = ref.listenManual(customProvidersProvider, (_, next) {
+        _appSnapshot = next.value;
+        unawaited(_takeAppChannel());
+      });
+      _appSnapshot = _appProviders!.read().value;
+    }
+    final snapshot = _appSnapshot;
+    // Only the phone's own engine: its providers' keys are the ones the phone keeps, by id. A
+    // remote host's provider of the same id may point somewhere else entirely.
+    if (snapshot == null || !snapshot.local || snapshot.providers.isEmpty) return;
+    if (_adopting) {
+      _adoptAgain = true;
+      return;
+    }
     _adopting = true;
     try {
       final keys = await ref.read(providerKeyVaultProvider).readAll();
-      if (!mounted || !ref.read(tavernNeedsKeyProvider)) return;
+      if (!mounted || !_noModel || !identical(snapshot, _appSnapshot)) {
+        _adoptAgain = true;
+        return;
+      }
+      final stored = ref.read(tavernChannelKeysProvider);
       final name = await adoptTavernAppChannel(
         ref.read(tavernSettingsProvider.notifier),
         ref.read(tavernSettingsProvider),
-        providers,
+        snapshot.providers,
         keys,
+        storedKey: stored.read,
       );
       if (name == null || !mounted) return;
-      _appProviders?.close();
-      _appProviders = null;
       showBriefNotice(context, context.l10n.tavernChannelFromApp(name));
     } on Object {
       // The banner over the box still offers to set one up.
     } finally {
       _adopting = false;
+      if (_adoptAgain && mounted) {
+        _adoptAgain = false;
+        unawaited(_takeAppChannel());
+      }
     }
   }
 
@@ -560,6 +600,9 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
   @override
   void dispose() {
     _appProviders?.close();
+    for (final watch in _appWatch) {
+      watch.close();
+    }
     unawaited(_changes?.cancel());
     unawaited(_helperWatch?.cancel());
     unawaited(_director?.cancel());

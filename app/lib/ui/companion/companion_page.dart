@@ -85,6 +85,7 @@ import '../modes/mode_switch.dart';
 import '../settings/appearance/appearance_page.dart' show AccentDot;
 import '../settings/settings_widgets.dart';
 import '../theme/app_icons.dart';
+import '../theme/shapes.dart' show AppSpace;
 import '../theme/app_theme.dart';
 import '../theme/glass.dart';
 import '../theme/semantic_colors.dart';
@@ -4206,7 +4207,9 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
               // A relay's model name runs long: it keeps to one line and half the row, so the
               // title and its note beside it never stand one character to a line.
               value: ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: max(88, (MediaQuery.sizeOf(context).width - 160) / 2)),
+                constraints: BoxConstraints(
+                  maxWidth: max(88, (min(MediaQuery.sizeOf(context).width, AppSpace.readingWidth) - 160) / 2),
+                ),
                 child: Text(
                   light
                       ? _lightModelName(l10n, ref.read(settingsProvider).companionLightModel)

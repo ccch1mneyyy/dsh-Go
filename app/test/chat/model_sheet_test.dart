@@ -216,7 +216,8 @@ void main() {
     expect(shortModelName('DeepSeek'), 'DeepSeek');
     // A relay's vendor/model id keeps only the model's own name.
     expect(shortModelName('deepseek/deepseek-v4.1-flash-1017-free'), 'V4.1 Flash 1017 Free');
-    expect(shortModelName('a/'), 'a/');
+    // Another vendor's path stays: two vendors' same-named models still read apart.
+    expect(shortModelName('vendor-a/shared'), isNot(shortModelName('vendor-b/shared')));
   });
 
   group('behaviour', () {

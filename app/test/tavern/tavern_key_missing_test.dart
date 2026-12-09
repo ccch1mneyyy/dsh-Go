@@ -26,6 +26,7 @@ Future<ProviderContainer> _open(
   bool preview = false,
   List<CustomProvider>? appProviders,
   Map<String, String> providerKeys = const {},
+  bool local = true,
 }) async {
   SharedPreferences.setMockInitialValues({});
   FlutterSecureStorage.setMockInitialValues({
@@ -44,7 +45,7 @@ Future<ProviderContainer> _open(
       if (appProviders != null) ...[
         activeConnectionProvider.overrideWithValue(const AsyncData(null)),
         customProvidersProvider.overrideWith(
-          (ref) async => ProvidersSnapshot(supported: true, providers: appProviders),
+          (ref) async => ProvidersSnapshot(supported: true, providers: appProviders, local: local),
         ),
       ],
     ],
@@ -112,6 +113,18 @@ void main() {
     expect(channel?.model, 'deepseek/deepseek-v4.1-flash');
     expect(find.byKey(const ValueKey('tavern-key-missing')), findsNothing);
     expect(find.text('酒馆改用 App 里的「中转」'), findsOneWidget);
+  });
+
+  testWidgets("a remote host's provider never gets the phone's key of the same id", (tester) async {
+    final container = await _open(
+      tester,
+      key: false,
+      appProviders: const [_relay],
+      providerKeys: const {'custom-relay': 'sk-relay'},
+      local: false,
+    );
+    expect(container.read(tavernSettingsProvider).activeChannel, isNull);
+    expect(find.byKey(const ValueKey('tavern-key-missing')), findsOneWidget);
   });
 
   testWidgets('a provider whose key only the engine has is left alone', (tester) async {
