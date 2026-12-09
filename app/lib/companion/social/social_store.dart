@@ -160,7 +160,7 @@ class SocialStore {
   void close() => _db.close();
 
   CompanionSocialState snapshot(DateTime now) => _transaction(() {
-    final prefs = _db.select('SELECT * FROM settings').single;
+    final prefs = _db.select('SELECT card,draft,pace,days,cap,hidden,pulse FROM settings').single;
     final (start, end) = localDay(now);
     final peers = _db.select(
       '''
