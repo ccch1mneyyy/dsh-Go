@@ -1046,6 +1046,26 @@ void main() {
     await hold.up();
     await tester.pumpAndSettle();
     expect(frame, const CompanionOrbFrame(dx: 0.5));
+
+    // Half with the finger still moving her: kept as it was then, and that
+    // finger, or another the system takes later, moves her no more.
+    await tester.tap(find.bySemanticsLabel('搜索聊天记录').first);
+    await tester.pumpAndSettle();
+    final last = await tester.startGesture(center);
+    await tester.pump(const Duration(milliseconds: 550));
+    await last.moveBy(Offset(0, radius / 2));
+    await tester.pump();
+    await tester.tap(find.bySemanticsLabel('半屏看记录'));
+    await tester.pumpAndSettle();
+    expect(moves.last, (const CompanionOrbFrame(dx: 0.5, dy: 0.5), true));
+    final count2 = moves.length;
+    await last.moveBy(Offset(0, radius));
+    await last.up();
+    final other = await tester.startGesture(tester.getCenter(find.text('在呀。')));
+    await other.cancel();
+    await tester.pumpAndSettle();
+    expect(moves.length, count2);
+    expect(frame, const CompanionOrbFrame(dx: 0.5, dy: 0.5));
   });
 
   test("her place in the ball reads back as written, and nothing else does", () {

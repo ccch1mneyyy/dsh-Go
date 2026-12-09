@@ -598,8 +598,8 @@ class _CompanionLogState extends State<CompanionLog> {
   void didUpdateWidget(CompanionLog old) {
     super.didUpdateWidget(old);
     if (!_frameMoving && widget.orbFrame != old.orbFrame) _frameLast = widget.orbFrame;
-    // Her ball is the full log's alone.
-    if (widget.layout != CompanionLogLayout.full || widget.onOrbFrame == null) _framing = false;
+    // Her ball is the full log's alone: a finger still on it moves her no more.
+    if (widget.layout != CompanionLogLayout.full || widget.onOrbFrame == null) _framing = _frameMoving = false;
   }
 
   Future<void> _load() async {
@@ -1137,7 +1137,10 @@ class _CompanionLogState extends State<CompanionLog> {
                                             label: widget.onShrink == null
                                                 ? l10n.companionLogCollapse
                                                 : l10n.companionLogHalf,
-                                            onTap: widget.onShrink ?? widget.onClose,
+                                            onTap: () {
+                                              _frameEnd();
+                                              (widget.onShrink ?? widget.onClose)();
+                                            },
                                           ),
                                         ],
                                       ),
