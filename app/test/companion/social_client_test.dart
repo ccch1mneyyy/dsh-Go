@@ -114,6 +114,26 @@ void main() {
     expect((await api.pulse(heartbeat: true)).today, 3);
   });
 
+  test('fetchMail reports offline when the response body is interrupted', () async {
+    Stream<List<int>> interruptedBody() async* {
+      yield utf8.encode('{"frames":[');
+      throw http.ClientException('Connection closed while receiving data');
+    }
+
+    final api = SocialClient(
+      origin: origin,
+      httpClient: MockClient.streaming((_, _) async => http.StreamedResponse(interruptedBody(), 200)),
+    );
+    await expectLater(
+      api.fetchMail(self),
+      throwsA(
+        isA<SocialClientException>()
+            .having((e) => e.code, 'code', 'offline')
+            .having((e) => e.failure, 'failure', SocialFailure.offline),
+      ),
+    );
+  });
+
   test('one corrupt entry retains its ack ID and does not starve later mail', () async {
     final api = client(
       (_) async => http.Response(
