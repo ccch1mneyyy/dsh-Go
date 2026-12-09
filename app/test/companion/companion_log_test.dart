@@ -1006,16 +1006,46 @@ void main() {
     expect(moves.length, count);
     expect(frame, const CompanionOrbFrame(dx: 0.2, dy: 0.5));
 
-    // Search while she's moved: the search, and moving her is over.
+    // Reset with the finger still on her: her own framing, and the finger's
+    // lift doesn't bring its move back.
+    final moving = await tester.startGesture(center);
+    await tester.pump(const Duration(milliseconds: 550));
+    await moving.moveBy(Offset(radius / 2, 0));
+    await tester.pump();
+    await tester.tap(find.text('复位'));
+    await tester.pumpAndSettle();
+    expect(frame, CompanionOrbFrame.none);
+    await moving.up();
+    await tester.pumpAndSettle();
+    expect(frame, CompanionOrbFrame.none);
+    expect(moves.last, (CompanionOrbFrame.none, true));
+
+    // A drag from her name the system takes: back where she was, unkept.
+    final settledBefore = moves.where((move) => move.$2).length;
+    final drag = await tester.startGesture(tester.getCenter(find.text('小鲸').first));
+    await drag.moveBy(const Offset(0, 20));
+    await tester.pump();
+    expect(frame.dy, moreOrLessEquals(20 / radius, epsilon: 0.01));
+    await drag.cancel();
+    await tester.pumpAndSettle();
+    expect(frame, CompanionOrbFrame.none);
+    expect(moves.where((move) => move.$2).length, settledBefore);
+
+    // Search with the finger still moving her: kept as it was then, moving
+    // her is over, and the finger moves her no more.
     final hold = await tester.startGesture(center);
     await tester.pump(const Duration(milliseconds: 550));
-    await hold.up();
-    await tester.pumpAndSettle();
-    expect(find.text(hint), findsOneWidget);
+    await hold.moveBy(Offset(radius / 2, 0));
+    await tester.pump();
     await tester.tap(find.bySemanticsLabel('搜索聊天记录'));
     await tester.pumpAndSettle();
     expect(find.text(hint), findsNothing);
     expect(find.byType(TextField), findsOneWidget);
+    expect(moves.last, (const CompanionOrbFrame(dx: 0.5), true));
+    await hold.moveBy(Offset(radius, 0));
+    await hold.up();
+    await tester.pumpAndSettle();
+    expect(frame, const CompanionOrbFrame(dx: 0.5));
   });
 
   test("her place in the ball reads back as written, and nothing else does", () {
@@ -1024,6 +1054,8 @@ void main() {
     // Moved no further than she has grown.
     expect(CompanionOrbFrame.decode('9,0,1'), const CompanionOrbFrame(dx: 1));
     expect(CompanionOrbFrame.decode('9,-9,0.2'), const CompanionOrbFrame(dx: 0.6, dy: -0.6, zoom: 0.6));
+    // And no further than her stage moves her.
+    expect(CompanionOrbFrame.decode('9,0,9'), const CompanionOrbFrame(dx: 2, zoom: 2.5));
     for (final raw in [null, '', '1,2', 'a,b,c', '0,0,0', '0,NaN,1']) {
       expect(CompanionOrbFrame.decode(raw), isNull, reason: '$raw');
     }

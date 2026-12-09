@@ -464,10 +464,12 @@ class CompanionOrbFrame {
   final double zoom;
 
   /// Kept to where some of her is still in the ball: her framing fills it, so
-  /// moved no further than she has grown, she still reaches its middle.
+  /// moved no further than she has grown, she still reaches its middle. Two
+  /// radii at most, as far as her stage moves her.
   CompanionOrbFrame clamped() {
     final grown = zoom.clamp(0.6, 2.5);
-    return CompanionOrbFrame(dx: dx.clamp(-grown, grown), dy: dy.clamp(-grown, grown), zoom: grown);
+    final reach = min(grown, 2.0);
+    return CompanionOrbFrame(dx: dx.clamp(-reach, reach), dy: dy.clamp(-reach, reach), zoom: grown);
   }
 
   String encode() => '$dx,$dy,$zoom';
@@ -583,6 +585,13 @@ class _CompanionLogState extends State<CompanionLog> {
   void _stopFraming() {
     _frameEnd();
     setState(() => _framing = false);
+  }
+
+  /// Her own framing again: a finger still moving her moves her no more.
+  void _resetFrame() {
+    _frameMoving = false;
+    _frameLast = CompanionOrbFrame.none;
+    widget.onOrbFrame?.call(CompanionOrbFrame.none, settled: true);
   }
 
   @override
@@ -993,7 +1002,12 @@ class _CompanionLogState extends State<CompanionLog> {
           // Where a lone finger came down, for moving her from there.
           onPointerDown: (event) => _frameDown = _frameFingers++ == 0 ? event.position : null,
           onPointerUp: (_) => _frameFingers = max(0, _frameFingers - 1),
-          onPointerCancel: (_) => _frameFingers = max(0, _frameFingers - 1),
+          // Before the gestures hear of it (they end a move the same way a
+          // lift does): a finger the system takes doesn't keep her move.
+          onPointerCancel: (_) {
+            _frameFingers = max(0, _frameFingers - 1);
+            _frameCancel();
+          },
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -1105,14 +1119,17 @@ class _CompanionLogState extends State<CompanionLog> {
                                           CompanionRoundButton(
                                             icon: AppIcons.search,
                                             label: l10n.companionLogSearch,
-                                            onTap: () => setState(() {
-                                              _framing = false;
-                                              _searching = !_searching;
-                                              if (!_searching) {
-                                                _search.clear();
-                                                _query = '';
-                                              }
-                                            }),
+                                            onTap: () {
+                                              _frameEnd();
+                                              setState(() {
+                                                _framing = false;
+                                                _searching = !_searching;
+                                                if (!_searching) {
+                                                  _search.clear();
+                                                  _query = '';
+                                                }
+                                              });
+                                            },
                                           ),
                                           const SizedBox(width: 8),
                                           CompanionRoundButton(
@@ -1226,7 +1243,7 @@ class _CompanionLogState extends State<CompanionLog> {
           _Chip(
             label: l10n.companionOrbFrameReset,
             selected: false,
-            onTap: () => widget.onOrbFrame?.call(CompanionOrbFrame.none, settled: true),
+            onTap: _resetFrame,
           ),
           const SizedBox(width: 8),
           _Chip(label: l10n.companionOrbFrameDone, selected: true, onTap: _stopFraming),
