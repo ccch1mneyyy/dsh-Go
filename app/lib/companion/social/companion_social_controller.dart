@@ -410,6 +410,7 @@ class RealCompanionSocialController extends CompanionSocialController {
     if (_db.scannedInviteUsed(code.fishId, code.token)) throw const SocialException(SocialFailure.inviteUsed);
     if (_db.isBlocked(code.fishId)) throw const SocialException(SocialFailure.neighborGone);
     if (_db.hasNeighbor(code.fishId)) throw const SocialException(SocialFailure.alreadyNeighbors);
+    final wasPending = _db.hasPendingInvite(code.fishId, code.token);
     final to = await _client.getCard(code.fishId);
     _checkLive(epoch);
     if (to == null) throw const SocialException(SocialFailure.neighborGone);
@@ -425,7 +426,7 @@ class RealCompanionSocialController extends CompanionSocialController {
       at: now.millisecondsSinceEpoch,
       body: {'token': code.token},
     );
-    final id = _db.stagePair(to.card, to.json, now, frame, token: code.token);
+    final id = _db.stagePair(to.card, to.json, now, frame, token: code.token, requirePending: wasPending);
     _render();
     if (id != null) {
       final pending = _db.pendingMail().where((entry) => entry.id == id).firstOrNull;
