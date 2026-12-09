@@ -53,10 +53,12 @@ class _HeldCardCodec extends SocialCardCodec {
   final entered = Completer<void>();
   final release = Completer<void>();
   String? from;
+  void Function(SignedSocialCard)? onVerified;
 
   @override
   Future<SignedSocialCard> verify(Object? wire) async {
     final card = await super.verify(wire);
+    onVerified?.call(card);
     if (from == card.card.fishId) {
       from = null;
       entered.complete();
@@ -431,6 +433,55 @@ void main() {
     expect(host.state.neighbors.single.card.fishId, guest.id);
     return invite;
   }
+
+  test('a visit verifies the unchanged hosted neighbor card once before departure', () async {
+    await pair();
+    final hostId = host.id;
+    final guestId = guest.id;
+    final hosted = canonicalSocialJson(jsonDecode(utf8.decode(worker.cards[hostId]!)));
+    final verified = <String>[];
+    final codec = _HeldCardCodec();
+    guest.codec = codec;
+    guest.container.invalidate(socialClientProvider);
+    codec.onVerified = (card) {
+      if (card.card.fishId == hostId) verified.add(card.canonical);
+    };
+    var gets = 0;
+    worker.beforeRequest = (request) async {
+      if (request.method == 'GET' && request.url.path == '/api/fish/v1/$hostId/card') gets++;
+    };
+    try {
+      await guest.actions.sendVisit(hostId, gift: VisitGift.tea);
+    } finally {
+      codec.onVerified = null;
+      worker.beforeRequest = null;
+    }
+
+    try {
+      final delay = await guest.waitStarted.future.timeout(const Duration(seconds: 5));
+      expect(delay, greaterThan(Duration.zero));
+      expect(delay, lessThanOrEqualTo(const Duration(minutes: 1)));
+      worker.advance(delay);
+    } finally {
+      guest.finishWait.complete();
+    }
+    await guest.until((state) => state.homecoming != null);
+    await guest.actions.sync();
+    await host.actions.sync();
+    final sent = guest.state.postcards.single;
+    final received = host.state.postcards.single;
+    expect(sent.kind, PostcardKind.sent);
+    expect(received.kind, PostcardKind.received);
+    expect(received.id, 'received.$guestId.${sent.id}');
+    expect(received.report, '客人带来了茶。');
+    expect(host.state.unread, 1);
+    expect(guest.state.neighbors.single.visitsToday, 1);
+    expect(host.state.neighbors.single.visitsToday, 0);
+    expect(guest.runner.calls.single.host, hostId);
+    expect(gets, 1);
+    expect(verified, everyElement(hosted));
+    expect(verified.length, 1, reason: 'complete verifications of the same signed host card before departure');
+  });
 
   test('keeping a postcard during inbox fetch preserves it when the next postcard arrives', () async {
     await pair();
