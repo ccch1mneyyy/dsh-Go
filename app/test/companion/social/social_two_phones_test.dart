@@ -221,8 +221,31 @@ class _Runner implements VisitRunner {
   }
 }
 
+class _HostingStore extends SocialStore {
+  _HostingStore(super.db);
+
+  void Function()? afterSetHidden;
+  final failedHostingVersions = <int>[];
+
+  @override
+  void setHidden(bool on) {
+    super.setHidden(on);
+    afterSetHidden?.call();
+  }
+
+  @override
+  void hostingApplied(int revision) {
+    try {
+      super.hostingApplied(revision);
+    } on SqliteException {
+      failedHostingVersions.add(revision);
+      rethrow;
+    }
+  }
+}
+
 class _Phone {
-  _Phone(this.worker, String name)
+  _Phone(this.worker, String name, {this.openStore = SocialStore.open})
     : identity = MemorySecretStore(),
       directory = Directory.systemTemp.createTempSync('dsh-social-phone-'),
       drafter = _Drafter(name) {
@@ -233,6 +256,7 @@ class _Phone {
   final Directory directory;
   final MemorySecretStore identity;
   final _Drafter drafter;
+  final SocialStore Function(String) openStore;
   final runner = _Runner();
   final account = MemorySecretStore();
   DateTime Function()? currentTime;
@@ -247,7 +271,7 @@ class _Phone {
     container = ProviderContainer(
       overrides: [
         socialStoreProvider.overrideWith((ref) async {
-          final db = SocialStore.open(directory.path);
+          final db = openStore(directory.path);
           ref.onDispose(db.close);
           return db;
         }),
@@ -477,6 +501,79 @@ void main() {
     await guest.actions.sync();
     expect(guest.state.pace.customDays, 0);
     expect(guest.state.pace.perNeighborDailyCap, 0);
+  });
+
+  test('queued hosting uses the persisted hidden choice after a failed refresh', () async {
+    late _HostingStore store;
+    final phone = _Phone(
+      worker,
+      '海边邻居',
+      openStore: (directory) => store = _HostingStore(sqlite3.open('$directory/social.sqlite')),
+    );
+    addTearDown(phone.dispose);
+    final watching = phone.container.listen(companionSocialProvider, (_, _) {});
+    await phone.publish();
+    final actions = phone.actions;
+    await actions.sync();
+    final id = phone.id;
+    final writer = sqlite3.open('${phone.directory.path}/social.sqlite');
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    final methods = <String>[];
+    worker.beforeRequest = (request) async {
+      if (request.url.path != '/api/fish/v1/$id/card' || !['PUT', 'DELETE'].contains(request.method)) return;
+      methods.add(request.method);
+      if (methods.length == 1) {
+        entered.complete();
+        await release.future;
+      } else if (methods.length == 2) {
+        writer.execute('ROLLBACK');
+      }
+    };
+    final first = actions.setHidden(true).then<Object?>((_) => null, onError: (Object error) => error);
+    Future<Object?>? second;
+    try {
+      await entered.future.timeout(const Duration(seconds: 5));
+      expect(methods, ['DELETE']);
+      final firstRevision = store.pendingHosting;
+      second = actions.setHidden(false).then<Object?>((_) => null, onError: (Object error) => error);
+      await phone.until((state) => !state.hidden);
+      store.afterSetHidden = () {
+        store.afterSetHidden = null;
+        // Keep the committed choice, but prevent the following UI refresh
+        // and the in-flight request's local confirmation from writing.
+        writer.execute('BEGIN IMMEDIATE');
+      };
+      await expectLater(
+        actions.setHidden(true),
+        throwsA(isA<SqliteException>().having((error) => error.resultCode, 'SQLITE_BUSY', 5)),
+      );
+      expect(writer.autocommit, isFalse);
+      expect(store.snapshot(worker.now).hidden, isTrue);
+      expect(store.pendingHosting, greaterThan(firstRevision!));
+      expect(phone.state.hidden, isFalse);
+      release.complete();
+
+      expect(await first, isA<SqliteException>().having((error) => error.resultCode, 'SQLITE_BUSY', 5));
+      expect(await second, isNull);
+      expect(store.failedHostingVersions, [firstRevision]);
+      expect(phone.actions, same(actions));
+      expect(store.snapshot(worker.now).hidden, isTrue);
+      expect(store.pendingHosting, isNull);
+      expect(phone.state.hidden, isTrue);
+      expect(phone.state.hostingPending, isFalse);
+      expect(worker.cards.containsKey(id), isFalse, reason: 'Card requests were $methods.');
+      expect(methods, ['DELETE', 'DELETE']);
+    } finally {
+      store.afterSetHidden = null;
+      worker.beforeRequest = null;
+      if (!release.isCompleted) release.complete();
+      if (!writer.autocommit) writer.execute('ROLLBACK');
+      await first;
+      if (second != null) await second;
+      watching.close();
+      writer.close();
+    }
   });
 
   test('a superseded draft finishes quietly and leaves the later draft in place', () async {
