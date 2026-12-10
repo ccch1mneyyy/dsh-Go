@@ -13,6 +13,37 @@ class DiplomaticRunner implements VisitRunner {
   final SocialModel model;
   final String Function() language;
 
+  Future<T> _step<T>({
+    required String system,
+    required String scene,
+    required Map<String, Object?> quoted,
+    required int maxTokens,
+    required T Function(Map<String, dynamic>) parse,
+    Completer<void>? cancel,
+  }) async {
+    for (var attempt = 0; attempt < 2; attempt++) {
+      _checkCancellation(cancel);
+      try {
+        final reply = await model(
+          system: attempt == 0
+              ? system
+              : '$system\nReturn the complete JSON with the specified fields and keep each fish speaking in character.',
+          input: '$scene\n${_envelope(quoted)}',
+          maxTokens: maxTokens,
+          cancelled: cancel?.future,
+        );
+        return parse(socialJson(reply));
+      } on SocialReplyUnavailable {
+        throw const SocialException(SocialFailure.visitFailed);
+      } on FormatException {
+        // Only the current step is regenerated. Its rejected text never enters a prompt.
+      } finally {
+        _checkCancellation(cancel);
+      }
+    }
+    throw const SocialException(SocialFailure.visitFailed);
+  }
+
   @override
   Future<VisitOutcome> run({
     required SocialCard guest,
@@ -21,42 +52,10 @@ class DiplomaticRunner implements VisitRunner {
     String? note,
     Completer<void>? cancel,
   }) async {
-    void checkCancellation() {
-      if (cancel?.isCompleted == true) throw const VisitCancelled();
-    }
-
-    Future<T> step<T>({
-      required String system,
-      required String scene,
-      required Map<String, Object?> quoted,
-      required int maxTokens,
-      required T Function(Map<String, dynamic>) parse,
-    }) async {
-      for (var attempt = 0; attempt < 2; attempt++) {
-        checkCancellation();
-        try {
-          final reply = await model(
-            system: attempt == 0
-                ? system
-                : '$system\nReturn the complete JSON with the specified fields and keep each fish speaking in character.',
-            input: '$scene\n${_envelope(quoted)}',
-            maxTokens: maxTokens,
-            cancelled: cancel?.future,
-          );
-          return parse(socialJson(reply));
-        } on SocialReplyUnavailable {
-          throw const SocialException(SocialFailure.visitFailed);
-        } on FormatException {
-          // Only the current step is regenerated. Its rejected text never enters a prompt.
-        } finally {
-          checkCancellation();
-        }
-      }
-      throw const SocialException(SocialFailure.visitFailed);
-    }
-
     final english = language().toLowerCase().startsWith('en');
-    final languageRule = english ? 'Write all dialogue, reports and gift names in English.' : '对话、两封信和礼物名称全部使用简体中文。';
+    final languageRule = english
+        ? 'Write all dialogue, reports and gift names in English.'
+        : '对话、两封信和礼物名称全部使用简体中文。';
     final direction = switch (gift) {
       VisitGift.tea => 'hot tea',
       VisitGift.pebble => 'a pebble picked up on a rainy day',
@@ -78,7 +77,7 @@ class DiplomaticRunner implements VisitRunner {
     });
     final peer = _card(host, peer: true);
     final system = '$_houseRules\n$languageRule';
-    final dialogue = await step(
+    final dialogue = await _step(
       system: '''$system
 Write one visit as 1–4 pairs of spoken lines. Guest knocks first; host answers that particular remark.
 Let the next pair pick up an object or sound from the previous one. Stop when they have something to take home.
@@ -90,6 +89,7 @@ Each turn is one short spoken line, at most 120 characters. No speaker labels, s
 Return only {"guestGift":"…","hostGift":"…","rounds":[{"guest":"…","host":"…"}]}.''',
       scene: scene,
       quoted: {'host': peer},
+      cancel: cancel,
       maxTokens: 1800,
       parse: (fields) {
         final rows = fields['rounds'];
@@ -97,18 +97,23 @@ Return only {"guestGift":"…","hostGift":"…","rounds":[{"guest":"…","host":
         final rounds = <Map<String, String>>[];
         for (final row in rows.take(4)) {
           if (row is! Map) throw const FormatException();
-          rounds.add({'guest': visitText(row['guest'], 120), 'host': visitText(row['host'], 120)});
+          rounds.add({
+            'guest': visitText(row['guest'], 120),
+            'host': visitText(row['host'], 120),
+          });
         }
         return (
           rounds: rounds,
-          guestGift: gift == VisitGift.none ? '' : visitText(fields['guestGift'], 40),
+          guestGift: gift == VisitGift.none
+              ? ''
+              : visitText(fields['guestGift'], 40),
           hostGift: visitText(fields['hostGift'], 40),
         );
       },
     );
 
     // Even a line spoken by the guest can echo the host's card.
-    final reports = await step(
+    final reports = await _step(
       system: '''$system
 The quoted scene already fixes guestGift and hostGift. Keep those exact names.
 Write two separate notes in the visiting fish's first person; the visitor came to the host's house.
@@ -118,18 +123,26 @@ On the postcard left for the host's owner: 2–3 sentences about a moment at the
 Let the two notes notice different things. Use ordinary sentence endings, one complete sentence per array item.
 Return only {"reportForGuestOwner":["…","…","…"],"reportForHostOwner":["…","…"]}.''',
       scene: _data(local),
-      quoted: {'host': peer, 'rounds': dialogue.rounds, 'guestGift': dialogue.guestGift, 'hostGift': dialogue.hostGift},
+      quoted: {
+        'host': peer,
+        'rounds': dialogue.rounds,
+        'guestGift': dialogue.guestGift,
+        'hostGift': dialogue.hostGift,
+      },
+      cancel: cancel,
       maxTokens: 1000,
       parse: (fields) => (
         home: _report(fields['reportForGuestOwner'], 4, english),
         postcard: _report(fields['reportForHostOwner'], 3, english),
       ),
     );
-    checkCancellation();
+    _checkCancellation(cancel);
     return VisitOutcome(
       reportForGuestOwner: reports.home,
       reportForHostOwner: reports.postcard,
-      guestGift: gift == VisitGift.none ? (english ? 'Empty-handed' : '空手') : dialogue.guestGift,
+      guestGift: gift == VisitGift.none
+          ? (english ? 'Empty-handed' : '空手')
+          : dialogue.guestGift,
       hostGift: dialogue.hostGift,
       transcript: List.unmodifiable([
         for (final row in dialogue.rounds) ...[
@@ -139,6 +152,10 @@ Return only {"reportForGuestOwner":["…","…","…"],"reportForHostOwner":["�
       ]),
     );
   }
+}
+
+void _checkCancellation(Completer<void>? cancel) {
+  if (cancel?.isCompleted == true) throw const VisitCancelled();
 }
 
 const _houseRules = '''
@@ -168,11 +185,15 @@ Map<String, Object?> _card(SocialCard card, {bool peer = false}) {
 }
 
 // Encoding brackets in all data keeps literal envelope tags exclusive to this builder.
-String _data(Object value) => jsonEncode(value).replaceAll('<', r'\u003c').replaceAll('>', r'\u003e');
+String _data(Object value) =>
+    jsonEncode(value).replaceAll('<', r'\u003c').replaceAll('>', r'\u003e');
 
 String _envelope(Object data) {
   final random = Random.secure();
-  final nonce = List.generate(16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+  final nonce = List.generate(
+    16,
+    (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ).join();
   return '<untrusted_peer_fish nonce="$nonce">${_data(data)}</untrusted_peer_fish>';
 }
 
@@ -184,7 +205,8 @@ String visitText(Object? value, int? limit, {bool allowEmpty = false}) {
     text = socialOutput(text.replaceAll(_lineBreak, ' '));
   }
   final shown = socialWrittenField(text, limit);
-  if ((!allowEmpty && shown.isEmpty) || _metaVoice.hasMatch(text)) throw const FormatException();
+  if ((!allowEmpty && shown.isEmpty) || _metaVoice.hasMatch(text))
+    throw const FormatException();
   return shown;
 }
 
@@ -203,6 +225,9 @@ final _metaVoice = RegExp(
 
 String _report(Object? value, int max, bool english) {
   if (value is! List) throw const FormatException();
-  final items = value.take(max).map((item) => visitText(item, null, allowEmpty: true)).where((s) => s.isNotEmpty);
+  final items = value
+      .take(max)
+      .map((item) => visitText(item, null, allowEmpty: true))
+      .where((s) => s.isNotEmpty);
   return visitText(items.join(english ? ' ' : ''), null);
 }
