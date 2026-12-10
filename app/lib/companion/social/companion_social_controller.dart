@@ -282,6 +282,7 @@ class RealCompanionSocialController extends CompanionSocialController {
       ]);
       _checkLive(epoch);
       final name = ref.read(companionNameProvider) ?? await ref.read(companionPackNameProvider.future) ?? '';
+      await _reconcileRoster();
       _checkLive(epoch);
       if (ticket != _draftTicket) return;
       final login = ref.read(workshopAccountProvider).login;
@@ -295,6 +296,7 @@ class RealCompanionSocialController extends CompanionSocialController {
       );
       final persona = socialPublicText(ref.read(companionPersonaProvider).custom);
       final card = await _model(drafter).draft(base: base, persona: persona, variant: _db.nextDraftVariant());
+      await _reconcileRoster();
       _checkLive(epoch);
       if (ticket != _draftTicket) return;
       _db.saveDraft(
