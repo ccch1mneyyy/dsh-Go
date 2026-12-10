@@ -520,11 +520,14 @@ export const PAGE_SCRIPT = `'use strict';
     });
   }
   function show(body) {
+    var previous = release.querySelector('input[name="via"]:checked');
     expiresAt = body.expiresAt;
     release.innerHTML = body.card;
     lock.hidden = true;
     release.hidden = false;
-    var checked = release.querySelector('input[name="via"]:checked');
+    var checked = previous && release.querySelector('input[name="via"][value="' + previous.value + '"]');
+    if (checked) checked.checked = true;
+    else checked = release.querySelector('input[name="via"]:checked');
     var button = release.querySelector(checked ? '.p' + checked.id.slice(4) + ' .btn' : '.pane .btn');
     if (button) button.focus({ preventScroll: true });
   }
@@ -560,7 +563,7 @@ export const PAGE_SCRIPT = `'use strict';
     link.setAttribute('aria-disabled', 'true');
     unlock().then(function (r) {
       if (r.status === 200 && r.body && r.body.url) {
-        expiresAt = r.body.expiresAt;
+        show(r.body);
         link.href = r.body.url;
         location.href = r.body.url;
       } else {
