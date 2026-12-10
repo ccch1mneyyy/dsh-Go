@@ -269,3 +269,44 @@ describe('zero-online snapshots', () => {
     expect(f.salts.calls).toBe(0);
   });
 });
+
+describe('unchanged-cutoff snapshots', () => {
+  it('skips unchanged-cutoff scans while preserving heartbeat updates and cold rebuilding', async () => {
+    const f = setup();
+    const sql = vi.spyOn(f.storage.sql, 'exec');
+    const expiredScans = () => sql.mock.calls.filter(([query]) => query.startsWith('SELECT COUNT(*) AS expired')).length;
+    const fullScans = () => sql.mock.calls.filter(([query]) => query.includes('(SELECT COUNT(*) FROM devices) AS today')).length;
+    const counts = async () => (await f.pulse.fetch(new Request('https://ocean-pulse/'))).json();
+    const beat = async (code: string, at: number) => (await f.pulse.fetch(new Request('https://ocean-pulse/', {
+      method: 'POST', headers: { 'X-Pulse-Code': code, 'X-Pulse-Time': String(at) },
+    }))).json();
+    expect(await beat('0', START)).toEqual({ at: START, today: 1, online: 1 });
+
+    sql.mockClear();
+    expect(await counts()).toEqual({ at: START, today: 1, online: 1 });
+    expect(expiredScans()).toBe(0);
+    expect(await beat('1', START - 300_001)).toEqual({ at: START, today: 2, online: 1 });
+    expect(expiredScans()).toBe(0);
+    expect(await beat('1', START - 1)).toEqual({ at: START, today: 2, online: 2 });
+    expect(expiredScans()).toBe(0);
+    expect(await beat('1', START - 2)).toEqual({ at: START, today: 2, online: 2 });
+    expect(expiredScans()).toBe(0);
+    expect(f.storage.db.prepare('SELECT code, last_seen FROM devices ORDER BY code').all()).toEqual([
+      { code: '0', last_seen: START }, { code: '1', last_seen: START - 1 },
+    ]);
+
+    vi.setSystemTime(START - 1);
+    expect(await counts()).toEqual({ at: START, today: 2, online: 2 });
+    expect(expiredScans()).toBe(0);
+    vi.setSystemTime(START + 300_000);
+    expect(await counts()).toEqual({ at: START + 300_000, today: 2, online: 1 });
+    expect(expiredScans()).toBe(1);
+
+    f.restart();
+    sql.mockClear();
+    expect(await counts()).toEqual({ at: START + 300_000, today: 2, online: 1 });
+    expect(fullScans()).toBe(1);
+    expect(expiredScans()).toBe(0);
+    expect(f.salts.calls).toBe(0);
+  });
+});

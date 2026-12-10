@@ -53,8 +53,8 @@ export class OceanPulse {
         cutoff,
       ).one();
     } else {
-      // Only previously online devices can expire; an empty set needs no scan.
-      const expired = previous.online === 0 ? 0 : sql.exec<{ expired: number }>(
+      // Nothing can expire from an empty online set or before the cutoff moves.
+      const expired = previous.online === 0 || previous.at === at ? 0 : sql.exec<{ expired: number }>(
         'SELECT COUNT(*) AS expired FROM devices WHERE last_seen >= ? AND last_seen < ?',
         previous.at - ONLINE_MS, cutoff,
       ).one().expired;
