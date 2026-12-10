@@ -5,6 +5,9 @@
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../companion/social/companion_social_controller.dart' show socialStoreProvider;
+import '../companion/social/social_identity.dart';
+import '../companion/social/social_models.dart' show companionSocialProvider;
 import '../forum/forum_auth.dart';
 import '../secrets/secure_storage.dart';
 import '../share_hosted/hosted_links_state.dart';
@@ -46,14 +49,29 @@ class CredentialRecovery {
   /// vault is cleared, so nothing can write old values into the new one, and read
   /// again after. The stores themselves cache nothing, and saved SSH hosts keep
   /// only their configuration here.
+  /// Social actions keep their signing identity and its database together; their
+  /// old controller stays retired even if a watching room immediately reopens.
   Future<void> recover() async {
-    _release();
-    await _ref.read(credentialStorageProvider).recover(confirmed: true);
+    await SocialIdentity.recoverStorage(
+      _ref.read(socialIdentityStoreProvider),
+      retire: _releaseSocial,
+      clear: () async {
+        _release();
+        await _ref.read(credentialStorageProvider).recover(confirmed: true);
+      },
+    );
     _release();
     _ref.invalidate(credentialsUnreadableProvider);
     // As signing out does: a relay host can't be connected to any more.
     await _ref.read(activeHostProvider.notifier).forget((host) => host.kind == HostKind.relay);
     await _ref.read(settingsProvider.notifier).reloadCredentials();
+  }
+
+  void _releaseSocial() {
+    _ref
+      ..invalidate(companionSocialProvider)
+      ..invalidate(socialStoreProvider)
+      ..invalidate(socialIdentityProvider);
   }
 
   void _release() {

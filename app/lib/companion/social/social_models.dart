@@ -8,6 +8,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/legacy.dart' show StateNotifierProvider;
 
 import '../../state/slim_mode_state.dart';
 import 'companion_social_controller.dart';
@@ -27,8 +28,8 @@ final socialCardDrafterProvider = Provider<SocialCardDrafter>(
 final visitRunnerProvider = Provider<VisitRunner>((ref) => DiplomaticRunner(socialModel(ref), socialLanguage));
 
 /// The room reads this provider and calls its notifier for social actions.
-final companionSocialProvider = NotifierProvider<CompanionSocialController, CompanionSocialState>(
-  () => RealCompanionSocialController(socialCardDrafterProvider, visitRunnerProvider),
+final companionSocialProvider = StateNotifierProvider<CompanionSocialController, CompanionSocialState>(
+  (ref) => RealCompanionSocialController(ref, socialCardDrafterProvider, visitRunnerProvider),
 );
 
 /// Called from the startup link host. First-time users create keys only when
@@ -51,7 +52,7 @@ Future<void> resumeExistingSocial(WidgetRef ref) async {
 
 // Keep the porch's mail timer running when the person changes pulse sharing.
 final _porchMailProvider = Provider.autoDispose<void Function()>((ref) {
-  final controller = ref.read(companionSocialProvider.notifier);
+  final controller = ref.watch(companionSocialProvider.notifier);
   void sync() => unawaited(controller.sync().catchError((Object _) {}));
   scheduleMicrotask(() {
     if (ref.mounted) sync();

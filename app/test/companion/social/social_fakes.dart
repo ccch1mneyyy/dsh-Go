@@ -5,13 +5,10 @@ import 'package:dsh_app/companion/social/social_models.dart';
 import 'package:dsh_app/whale_island/whale_island_dna.dart';
 
 class FakeSocialController extends CompanionSocialController {
-  FakeSocialController(this.initial);
+  FakeSocialController(this.initial) : super(initial);
 
   final CompanionSocialState initial;
   final calls = <String>[];
-
-  @override
-  CompanionSocialState build() => initial;
 
   CompanionSocialState _with({
     SocialCard? card,

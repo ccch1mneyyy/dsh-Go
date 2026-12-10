@@ -13,7 +13,7 @@ void main() {
       testApp(
         const Scaffold(body: PorchPage(herName: '鲸鱼娘')),
         overrides: [
-          companionSocialProvider.overrideWith(() => social),
+          companionSocialProvider.overrideWith((_) => social),
           oceanPulseProvider.overrideWith((ref) => Stream.value(const OceanPulse(online: 3, today: 12))),
         ],
       ),

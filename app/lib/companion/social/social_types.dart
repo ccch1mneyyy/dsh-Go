@@ -7,7 +7,7 @@
 
 import 'dart:async';
 
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/legacy.dart' show StateNotifier;
 
 import '../../whale_island/whale_island_dna.dart';
 
@@ -309,7 +309,9 @@ class SocialException implements Exception {
 }
 
 /// Expected user-facing failures carry a [SocialException].
-abstract class CompanionSocialController extends Notifier<CompanionSocialState> {
+abstract class CompanionSocialController extends StateNotifier<CompanionSocialState> {
+  CompanionSocialController(super.state);
+
   /// Fetch waiting mail and retry pending delivery when the room opens or resumes.
   Future<void> sync() async {}
 

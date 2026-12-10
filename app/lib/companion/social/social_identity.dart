@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
@@ -64,10 +65,59 @@ class SocialIdentity {
 
   static final _loading = Expando<Future<SocialIdentity>>();
   static final _publicationWrites = Expando<Future<void>>();
+  static final _recovering = Expando<Future<void>>();
 
   // A second startup/reader must wait until both keys are durably written.
-  static Future<SocialIdentity> load(SecretStore store) =>
-      _loading[store] ??= _load(store).whenComplete(() => _loading[store] = null);
+  static Future<SocialIdentity> load(SecretStore store) {
+    final recovery = _recovering[store];
+    if (recovery != null) {
+      // A native failure may follow unlinking. Read the actual slot afterwards;
+      // waiting readers are not part of the old load that recovery drains.
+      return recovery.then<void>((_) {}, onError: (Object _) {}).then((_) => load(store));
+    }
+    return _loading[store] ??= _load(store).whenComplete(() => _loading[store] = null);
+  }
+
+  /// Retire social work before clearing its vault. Only local credential writes
+  /// already in progress are drained; mailbox and model work may never finish.
+  static Future<void> recoverStorage(
+    SecretStore store, {
+    required void Function() retire,
+    required Future<void> Function() clear,
+  }) {
+    final pending = _recovering[store];
+    if (pending != null) return pending;
+    final done = Completer<void>();
+    _recovering[store] = done.future;
+    final loading = _loading[store];
+    final writes = _publicationWrites[store];
+    Future<void> recover() async {
+      try {
+        retire();
+        if (loading != null) {
+          // Unreadable keys are the reason to recover, not a reason to block it.
+          await loading.then<void>((_) {}, onError: (Object _) {});
+        }
+        if (writes != null) await writes;
+        await clear();
+      } finally {
+        try {
+          // Watchers may have opened replacement readers behind the gate.
+          retire();
+        } finally {
+          _recovering[store] = null;
+        }
+      }
+    }
+
+    unawaited(
+      recover().then<void>(
+        (_) => done.complete(),
+        onError: (Object error, StackTrace trace) => done.completeError(error, trace),
+      ),
+    );
+    return done.future;
+  }
 
   static Future<SocialIdentity> _load(SecretStore store) async {
     final saved = await store.read(socialIdentityKey);

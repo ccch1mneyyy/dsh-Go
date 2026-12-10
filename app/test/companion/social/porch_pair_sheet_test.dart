@@ -37,7 +37,7 @@ Future<void> _openIncoming(WidgetTester tester, FakeSocialController social) asy
           ),
         ),
       ),
-      overrides: [companionSocialProvider.overrideWith(() => social)],
+      overrides: [companionSocialProvider.overrideWith((_) => social)],
     ),
   );
   await tester.tap(find.text('open'));
@@ -56,7 +56,7 @@ void main() {
             ),
           ),
         ),
-        overrides: [companionSocialProvider.overrideWith(() => social)],
+        overrides: [companionSocialProvider.overrideWith((_) => social)],
       ),
     );
     await tester.tap(find.text('open'));
@@ -77,7 +77,7 @@ void main() {
             ),
           ),
         ),
-        overrides: [companionSocialProvider.overrideWith(() => social)],
+        overrides: [companionSocialProvider.overrideWith((_) => social)],
       ),
     );
     await tester.tap(find.text('open'));
@@ -130,7 +130,7 @@ void main() {
             ),
           ),
         ),
-        overrides: [companionSocialProvider.overrideWith(() => social)],
+        overrides: [companionSocialProvider.overrideWith((_) => social)],
       ),
     );
     await tester.tap(find.text('open'));

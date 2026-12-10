@@ -102,7 +102,7 @@ Future<GlobalKey> _room(
         overrides: [
           activeConnectionProvider.overrideWithValue(const AsyncData<HostConnection?>(null)),
           companionPhoneKeeperProvider.overrideWithValue((_) => FakePhoneKeeper()),
-          companionSocialProvider.overrideWith(() => FakeSocialController(social)),
+          companionSocialProvider.overrideWith((_) => FakeSocialController(social)),
           oceanPulseProvider.overrideWith((ref) => Stream.value(const OceanPulse(online: 128, today: 1024))),
           pairingScannerProvider.overrideWithValue(
             (context, onCode) => const ColoredBox(color: Color(0xFF1C2430), child: SizedBox.expand()),
@@ -158,7 +158,7 @@ Future<GlobalKey> _porch(
       key: shot,
       child: ProviderScope(
         overrides: [
-          companionSocialProvider.overrideWith(() => controller ?? FakeSocialController(social)),
+          companionSocialProvider.overrideWith((_) => controller ?? FakeSocialController(social)),
           oceanPulseProvider.overrideWith((ref) => Stream.value(const OceanPulse(online: 128, today: 1024))),
           pairingScannerProvider.overrideWithValue(
             (context, onCode) => const ColoredBox(color: Color(0xFF1C2430), child: SizedBox.expand()),

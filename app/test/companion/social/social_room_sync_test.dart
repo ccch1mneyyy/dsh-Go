@@ -22,7 +22,7 @@ import 'social_fakes.dart';
 /// Wait for the poll that production code actually requested. Waiting never
 /// starts a poll on behalf of the room.
 class _ObservedController extends RealCompanionSocialController {
-  _ObservedController() : super(socialCardDrafterProvider, visitRunnerProvider);
+  _ObservedController(Ref ref) : super(ref, socialCardDrafterProvider, visitRunnerProvider);
 
   Future<void> lastSync = Future.value();
 
@@ -46,9 +46,9 @@ class _CountingController extends FakeSocialController {
   }
 }
 
-ProviderContainer _roomContainer(CompanionSocialController controller, http.Client httpClient) => ProviderContainer(
+ProviderContainer _roomContainer(CompanionSocialController Function(Ref) create, http.Client httpClient) => ProviderContainer(
   overrides: [
-    companionSocialProvider.overrideWith(() => controller),
+    companionSocialProvider.overrideWith(create),
     socialIdentityStoreProvider.overrideWithValue(MemorySecretStore()),
     socialPulseCadenceProvider.overrideWithValue(SocialPulseCadence(() => Duration.zero)),
     socialStoreProvider.overrideWith((ref) async {
@@ -103,10 +103,10 @@ void main() {
       return http.Response('{"frames":[]}', 200);
     });
     addTearDown(httpClient.close);
-    final controller = _ObservedController();
+    late _ObservedController controller;
     final container = ProviderContainer(
       overrides: [
-        companionSocialProvider.overrideWith(() => controller),
+        companionSocialProvider.overrideWith((ref) => controller = _ObservedController(ref)),
         socialIdentityStoreProvider.overrideWithValue(MemorySecretStore()),
         socialStoreProvider.overrideWith((_) async => store),
         workshopAccountStoreProvider.overrideWithValue(MemorySecretStore()),
@@ -169,8 +169,8 @@ void main() {
       return http.Response('{"frames":[]}', 200);
     });
     addTearDown(httpClient.close);
-    final controller = _ObservedController();
-    final container = _roomContainer(controller, httpClient);
+    late _ObservedController controller;
+    final container = _roomContainer((ref) => controller = _ObservedController(ref), httpClient);
     addTearDown(container.dispose);
     final room = container.listen(companionSocialProvider, (_, _) {});
     addTearDown(room.close);
@@ -201,7 +201,7 @@ void main() {
   testWidgets('the porch keeps its mail tick across a sharing change and stops it on disposal', (tester) async {
     final controller = _CountingController();
     final httpClient = MockClient((_) async => http.Response('{"online":2,"today":3,"at":1}', 200));
-    final container = _roomContainer(controller, httpClient);
+    final container = _roomContainer((_) => controller, httpClient);
     final room = container.listen(companionSocialProvider, (_, _) {});
     final porch = container.listen(oceanPulseProvider, (_, _) {});
     try {
@@ -242,8 +242,8 @@ void main() {
       return http.Response('{"frames":[]}', 200);
     });
     addTearDown(httpClient.close);
-    final controller = _ObservedController();
-    final container = _roomContainer(controller, httpClient);
+    late _ObservedController controller;
+    final container = _roomContainer((ref) => controller = _ObservedController(ref), httpClient);
     addTearDown(container.dispose);
 
     // The home shell has initialized the controller; no room is mounted.

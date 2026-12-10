@@ -24,7 +24,7 @@ import '../chat/support/harness.dart' show FixedSession, testApp;
 
 /// Observe completion of production syncs without asking for one from the test.
 class _ObservedSocial extends RealCompanionSocialController {
-  _ObservedSocial() : super(socialCardDrafterProvider, visitRunnerProvider);
+  _ObservedSocial(Ref ref) : super(ref, socialCardDrafterProvider, visitRunnerProvider);
 
   var pending = 0;
 
@@ -75,7 +75,7 @@ void main() {
       final db = SocialStore(sqlite3.openInMemory());
       addTearDown(db.close);
       if (!fresh) db.addNeighbor(neighbor.card, neighbor.json, DateTime(2026, 12, 9));
-      final controller = _ObservedSocial();
+      _ObservedSocial? controller;
       final requests = <String>[];
       final ackIds = <Object?>[];
       var delivered = false;
@@ -111,7 +111,7 @@ void main() {
           overrides: [
             currentSessionProvider.overrideWith(() => FixedSession(null)),
             socialIdentityStoreProvider.overrideWithValue(secrets),
-            companionSocialProvider.overrideWith(() => controller),
+            companionSocialProvider.overrideWith((ref) => controller = _ObservedSocial(ref)),
             socialStoreProvider.overrideWith((_) async => db),
             socialClientProvider.overrideWithValue(
               SocialClient(origin: Uri.parse('https://worker.invalid'), httpClient: transport),
@@ -121,7 +121,7 @@ void main() {
       );
       Future<void> settle() async {
         await tester.pumpAndSettle();
-        expect(controller.pending, 0, reason: 'the previous poll must complete before sampling or switching');
+        expect(controller?.pending ?? 0, 0, reason: 'the previous poll must complete before sampling or switching');
       }
 
       await settle();
