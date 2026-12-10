@@ -54,92 +54,117 @@ export async function run(base, { adminKey = null, log = console.log } = {}) {
   const post = (body, ttl = '7d', type = 'application/octet-stream') =>
     fetch(`${base}/api/v1/c?ttl=${ttl}`, { method: 'POST', body, headers: { 'Content-Type': type } });
 
-  const bad = new Uint8Array(blob);
-  bad[0] = 0x7b;
-  assert.equal((await post(bad)).status, 400, 'bad magic');
-  assert.equal((await post(blob, '7d', 'text/html')).status, 415, 'bad content type');
-  step('refuses a blob that is not DSG1 or not octet-stream');
+  const pending = new Map();
+  const remember = ({ id, deleteToken }) => {
+    if (typeof id === 'string' && id && typeof deleteToken === 'string' && deleteToken) pending.set(id, deleteToken);
+  };
 
-  const res = await post(blob);
-  assert.equal(res.status, 201, `upload: ${res.status} ${await res.clone().text()}`);
-  const { id, deleteToken, expiresAt } = await res.json();
-  assert.match(id, /^[0-9A-J][0-9A-Za-z]{9}$/, 'a 7d id');
-  assert.ok(deleteToken && expiresAt);
-  const days = (Date.parse(expiresAt) - Date.now()) / 86_400_000;
-  assert.ok(days > 6.9 && days < 7.1, `expires in ${days} days`);
-  step(`upload → ${id} (expires ${expiresAt})`);
+  try {
+    const bad = new Uint8Array(blob);
+    bad[0] = 0x7b;
+    assert.equal((await post(bad)).status, 400, 'bad magic');
+    assert.equal((await post(blob, '7d', 'text/html')).status, 415, 'bad content type');
+    step('refuses a blob that is not DSG1 or not octet-stream');
 
-  const got = await fetch(`${base}/api/v1/c/${id}`);
-  assert.equal(got.status, 200);
-  assert.equal(got.headers.get('content-type'), 'application/octet-stream');
-  assert.equal(got.headers.get('x-content-type-options'), 'nosniff');
-  const bytes = new Uint8Array(await got.arrayBuffer());
-  assert.deepEqual(bytes, blob);
-  step(`fetch: ${bytes.length} bytes, octet-stream + nosniff`);
+    const res = await post(blob);
+    assert.equal(res.status, 201, `upload: ${res.status} ${await res.clone().text()}`);
+    const { id, deleteToken, expiresAt } = await res.json();
+    remember({ id, deleteToken });
+    assert.match(id, /^[0-9A-J][0-9A-Za-z]{9}$/, 'a 7d id');
+    assert.ok(deleteToken && expiresAt);
+    const days = (Date.parse(expiresAt) - Date.now()) / 86_400_000;
+    assert.ok(days > 6.9 && days < 7.1, `expires in ${days} days`);
+    step(`upload → ${id} (expires ${expiresAt})`);
 
-  assert.equal(await open(bytes, rawKey), text);
-  step('decrypt with node WebCrypto');
+    const got = await fetch(`${base}/api/v1/c/${id}`);
+    assert.equal(got.status, 200);
+    assert.equal(got.headers.get('content-type'), 'application/octet-stream');
+    assert.equal(got.headers.get('x-content-type-options'), 'nosniff');
+    const bytes = new Uint8Array(await got.arrayBuffer());
+    assert.deepEqual(bytes, blob);
+    step(`fetch: ${bytes.length} bytes, octet-stream + nosniff`);
 
-  const viewerPath = join(repo, 'site/share/viewer.js');
-  if (existsSync(viewerPath)) {
-    await import(viewerPath);
-    const V = globalThis.DshgoViewer;
-    if (V?.decryptHosted) {
-      assert.equal(await V.decryptHosted(bytes.buffer, b64url(rawKey)), text);
-      const opened = await V.openFile(await V.decryptHosted(bytes.buffer, b64url(rawKey)));
-      step(`decrypt + open with the share page's viewer.js: 「${opened.conversation.title}」, ${opened.conversation.entries.length} entries`);
+    assert.equal(await open(bytes, rawKey), text);
+    step('decrypt with node WebCrypto');
+
+    const viewerPath = join(repo, 'site/share/viewer.js');
+    if (existsSync(viewerPath)) {
+      await import(viewerPath);
+      const V = globalThis.DshgoViewer;
+      if (V?.decryptHosted) {
+        assert.equal(await V.decryptHosted(bytes.buffer, b64url(rawKey)), text);
+        const opened = await V.openFile(await V.decryptHosted(bytes.buffer, b64url(rawKey)));
+        step(`decrypt + open with the share page's viewer.js: 「${opened.conversation.title}」, ${opened.conversation.entries.length} entries`);
+      }
+    }
+
+    const page = await fetch(`${base}/c/${id}`);
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get('content-type') ?? '', /text\/html/);
+    const csp = page.headers.get('content-security-policy') ?? '';
+    assert.match(csp, /default-src 'none'/);
+    assert.match(csp, /connect-src 'self'/);
+    assert.match(csp, /frame-ancestors 'none'/);
+    assert.match(await page.text(), /dv-root/);
+    step('/c/<id> serves the viewer with a strict CSP');
+
+    const landing = await fetch(`${base}/share/`);
+    assert.equal(landing.status, 200);
+    assert.match(await landing.text(), /share\.js/);
+    assert.equal((await fetch(`${base}/share/share.js`)).status, 200);
+    step('/share/ is up');
+
+    const home = await fetch(`${base}/`);
+    assert.equal(home.status, 200);
+    const homeCsp = home.headers.get('content-security-policy') ?? '';
+    assert.match(homeCsp, /default-src 'none'/);
+    assert.match(homeCsp, /frame-ancestors 'none'/);
+    assert.doesNotMatch(homeCsp, /unsafe-eval/);
+    assert.match(await home.text(), /<title>DSH Go/);
+    const shot = await fetch(`${base}/assets/features/01-local-engine.webp`);
+    assert.equal(shot.status, 200);
+    assert.equal(shot.headers.get('content-type'), 'image/webp');
+    assert.equal(shot.headers.get('cache-control'), 'public, max-age=3600');
+    await shot.arrayBuffer();
+    assert.match((await fetch(`${base}/app.js`)).headers.get('content-type') ?? '', /javascript/);
+    step('/ is the home page, with its own CSP; its files are served at their own paths');
+
+    const wrong = await fetch(`${base}/api/v1/c/${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${b64url(rawKey)}` } });
+    assert.equal(wrong.status, 403);
+    const del = await fetch(`${base}/api/v1/c/${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${deleteToken}` } });
+    assert.equal(del.status, 204);
+    pending.delete(id);
+    assert.equal((await fetch(`${base}/api/v1/c/${id}`)).status, 404);
+    step('delete with the token → 404');
+
+    if (adminKey) {
+      const res2 = await post(blob, 'forever');
+      assert.equal(res2.status, 201);
+      const second = await res2.json();
+      remember(second);
+      assert.equal(second.expiresAt, null);
+      const admin = await fetch(`${base}/api/v1/c/${second.id}`, { method: 'DELETE', headers: { 'X-Admin-Key': adminKey } });
+      assert.equal(admin.status, 204);
+      pending.delete(second.id);
+      assert.equal((await fetch(`${base}/api/v1/c/${second.id}`)).status, 404);
+      step('admin delete → 404');
+    }
+    return { id };
+  } finally {
+    // An acknowledged upload is still ours when a later smoke check fails.
+    // Cleanup must neither use admin authority nor replace that check's error.
+    for (const [id, deleteToken] of pending) {
+      try {
+        const removed = await fetch(`${base}/api/v1/c/${encodeURIComponent(id)}`, {
+          method: 'DELETE', headers: { Authorization: `Bearer ${deleteToken}` }, signal: AbortSignal.timeout(10_000),
+        });
+        await removed.body?.cancel();
+        if (removed.status !== 204 && removed.status !== 404) throw new Error('cleanup rejected');
+      } catch {
+        console.error(`e2e: cleanup failed for ${id}`);
+      }
     }
   }
-
-  const page = await fetch(`${base}/c/${id}`);
-  assert.equal(page.status, 200);
-  assert.match(page.headers.get('content-type') ?? '', /text\/html/);
-  const csp = page.headers.get('content-security-policy') ?? '';
-  assert.match(csp, /default-src 'none'/);
-  assert.match(csp, /connect-src 'self'/);
-  assert.match(csp, /frame-ancestors 'none'/);
-  assert.match(await page.text(), /dv-root/);
-  step('/c/<id> serves the viewer with a strict CSP');
-
-  const landing = await fetch(`${base}/share/`);
-  assert.equal(landing.status, 200);
-  assert.match(await landing.text(), /share\.js/);
-  assert.equal((await fetch(`${base}/share/share.js`)).status, 200);
-  step('/share/ is up');
-
-  const home = await fetch(`${base}/`);
-  assert.equal(home.status, 200);
-  const homeCsp = home.headers.get('content-security-policy') ?? '';
-  assert.match(homeCsp, /default-src 'none'/);
-  assert.match(homeCsp, /frame-ancestors 'none'/);
-  assert.doesNotMatch(homeCsp, /unsafe-eval/);
-  assert.match(await home.text(), /<title>DSH Go/);
-  const shot = await fetch(`${base}/assets/features/01-local-engine.webp`);
-  assert.equal(shot.status, 200);
-  assert.equal(shot.headers.get('content-type'), 'image/webp');
-  assert.equal(shot.headers.get('cache-control'), 'public, max-age=3600');
-  await shot.arrayBuffer();
-  assert.match((await fetch(`${base}/app.js`)).headers.get('content-type') ?? '', /javascript/);
-  step('/ is the home page, with its own CSP; its files are served at their own paths');
-
-  const wrong = await fetch(`${base}/api/v1/c/${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${b64url(rawKey)}` } });
-  assert.equal(wrong.status, 403);
-  const del = await fetch(`${base}/api/v1/c/${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${deleteToken}` } });
-  assert.equal(del.status, 204);
-  assert.equal((await fetch(`${base}/api/v1/c/${id}`)).status, 404);
-  step('delete with the token → 404');
-
-  if (adminKey) {
-    const res2 = await post(blob, 'forever');
-    assert.equal(res2.status, 201);
-    const second = await res2.json();
-    assert.equal(second.expiresAt, null);
-    const admin = await fetch(`${base}/api/v1/c/${second.id}`, { method: 'DELETE', headers: { 'X-Admin-Key': adminKey } });
-    assert.equal(admin.status, 204);
-    assert.equal((await fetch(`${base}/api/v1/c/${second.id}`)).status, 404);
-    step('admin delete → 404');
-  }
-  return { id };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
