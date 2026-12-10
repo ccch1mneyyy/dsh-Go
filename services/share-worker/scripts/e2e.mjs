@@ -12,7 +12,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -82,7 +82,7 @@ export async function run(base, { adminKey = null, log = console.log } = {}) {
 
   const viewerPath = join(repo, 'site/share/viewer.js');
   if (existsSync(viewerPath)) {
-    await import(viewerPath);
+    await import(pathToFileURL(viewerPath).href);
     const V = globalThis.DshgoViewer;
     if (V?.decryptHosted) {
       assert.equal(await V.decryptHosted(bytes.buffer, b64url(rawKey)), text);
