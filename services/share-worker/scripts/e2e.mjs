@@ -142,7 +142,7 @@ export async function run(base, { adminKey = null, log = console.log } = {}) {
   return { id };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const base = process.argv[2];
   if (!base) {
     console.error('usage: node scripts/e2e.mjs <base-url> [--admin-key-file <file>]');
