@@ -1758,6 +1758,7 @@ void main() {
 
       configured = true;
       await phone.actions.retryVisit(visitId: 'another-visit');
+      expect(phone.state.hasRetryableVisits, isTrue);
       expect(runner.calls, [firstStep]);
       await phone.actions.retryVisit(visitId: visitId);
       await worker.untilMailPosts(peer.id, postsBefore + 1);
