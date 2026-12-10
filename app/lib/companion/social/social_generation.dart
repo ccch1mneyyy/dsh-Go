@@ -27,7 +27,8 @@ final _emailScan = RegExp('($_emailLocal+$_emailTail)|$_emailLocal+', unicode: t
 final _emailMarker = RegExp('$_emailLocal$_emailTail', unicode: true);
 const _urlBodyChar = r'''[^\s<>"'，。！？；、]''';
 final _urlMarker = RegExp(r'(?:://|\bwww[.．｡])' '$_urlBodyChar', caseSensitive: false);
-final _url = RegExp(r'(?:[a-z][\w+.-]*://|\bwww[.．｡])' '$_urlBodyChar+', caseSensitive: false);
+// Keep failed word runs whole without skipping later URLs.
+final _urlScan = RegExp(r'((?:[a-z][\w+.-]*://|\bwww[.．｡])' '$_urlBodyChar+)' r'|[a-z]\w*', caseSensitive: false);
 // A host and slash together distinguish a written web link from notes.md.
 // Domains can use fullwidth and halfwidth dots as label separators.
 const _domainLabel = r'[\p{L}\p{N}](?:[\p{L}\p{M}\p{N}-]{0,61}[\p{L}\p{M}\p{N}])?';
@@ -69,7 +70,12 @@ String _maskContacts(String text) {
   if (at >= 0 && cleaned.indexOf('.', at + 1) >= 0 && _emailMarker.hasMatch(cleaned)) {
     cleaned = cleaned.replaceAllMapped(_emailScan, (match) => match[1] == null ? match[0]! : redactionMark);
   }
-  if (_urlMarker.hasMatch(cleaned)) cleaned = cleaned.replaceAllMapped(_url, _maskWithPunctuation);
+  if (_urlMarker.hasMatch(cleaned)) {
+    cleaned = cleaned.replaceAllMapped(
+      _urlScan,
+      (match) => match[1] == null ? match[0]! : _maskWithPunctuation(match),
+    );
+  }
   // A host/path link needs a dot before a slash. A local filename may end in .txt.
   final dot = cleaned.indexOf(_hostDot);
   if (dot >= 0 && cleaned.indexOf('/', dot + 1) >= 0) {
