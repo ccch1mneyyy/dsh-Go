@@ -11,20 +11,17 @@ const _peer = SocialCard(fishId: 'friend', fishName: '小鲸', ownerAlias: '屋�
 final _at = DateTime(2026, 12, 10, 10);
 const _first = 'received.friend.visit-0';
 
-VisitPostcard _post(int number, {bool kept = true, String report = '原来的回忆。'}) => VisitPostcard(
+VisitPostcard _post(int number, {bool kept = true, String report = '原来的回忆。', DateTime? at}) => VisitPostcard(
   id: 'visit-$number',
   kind: PostcardKind.received,
   guest: _peer,
   host: _own,
-  at: _at.add(Duration(seconds: number)),
+  at: at ?? _at.add(Duration(seconds: number)),
   report: report,
   guestGift: '茶',
   hostGift: '石子',
   kept: kept,
-  transcript: const [
-    VisitLine(VisitSpeaker.guest, '来喝杯茶吧。'),
-    VisitLine(VisitSpeaker.host, '窗边的云很漂亮。'),
-  ],
+  transcript: const [VisitLine(VisitSpeaker.guest, '来喝杯茶吧。'), VisitLine(VisitSpeaker.host, '窗边的云很漂亮。')],
 );
 
 // Counts bytes in actual returned data cells, not inferred query text. Missing
@@ -103,13 +100,7 @@ List<Object> _projection(CompanionSocialState state) {
 }
 
 List<Object> get _old => [false, '原来的回忆。', false, false, _at.millisecondsSinceEpoch];
-List<Object> get _new => [
-  true,
-  '外部连接写入的新回忆。',
-  true,
-  true,
-  _at.add(const Duration(days: 1)).millisecondsSinceEpoch,
-];
+List<Object> get _new => [true, '外部连接写入的新回忆。', true, true, _at.add(const Duration(days: 1)).millisecondsSinceEpoch];
 
 void main() {
   test('warm journal changes return no unchanged postcard body bytes', () {
@@ -188,7 +179,8 @@ void main() {
       };
       counted.afterSelect = (result) {
         if (phase == 'version' && result.columnNames.contains('data_version')) change();
-        if (phase == 'settings' && result.columnNames.contains('pace') && result.columnNames.contains('pulse')) change();
+        if (phase == 'settings' && result.columnNames.contains('pace') && result.columnNames.contains('pulse'))
+          change();
       };
       try {
         final current = _projection(store.snapshot(_at));
@@ -235,6 +227,104 @@ void main() {
       expect(afterRestore.postcards.single.read, isFalse);
     } finally {
       restored.close();
+      writer.close();
+      store.close();
+      folder.deleteSync(recursive: true);
+    }
+  });
+
+  test('a warm journal batches over 999 new keeps and preserves historical cards and tie order', () {
+    const addedCount = 1005;
+    final counted = _ObservedDatabase(sqlite3.openInMemory());
+    final store = SocialStore(counted);
+    addTearDown(store.close);
+    store.bindIdentity(_own.fishId);
+    store.savePublished(_own, {'updatedAtMs': 1});
+    expect(store.reconcileRoster('first'), isFalse);
+    store.addNeighbor(_peer, {'updatedAtMs': 1}, _at);
+    store.receivePostcard(_post(0));
+    expect(store.snapshot(_at).postcards.single.host.fishName, _own.fishName);
+
+    for (var i = 1; i <= addedCount; i++) {
+      expect(store.receivePostcard(_post(i, at: _at)), isTrue);
+    }
+    expect(store.reconcileRoster('second'), isTrue);
+    store.savePublished(_own.copyWith(fishName: '后来换住的新伙伴'), {'updatedAtMs': 2});
+    expect(store.updateNeighbor(_peer.copyWith(fishName: '后来改名的邻居'), {'updatedAtMs': 2}), isTrue);
+    counted.resetCounts();
+
+    final shown = store.snapshot(_at);
+    expect(shown.card!.fishName, '后来换住的新伙伴');
+    expect(shown.neighbors.single.card.fishName, '后来改名的邻居');
+    expect(shown.postcards.map((card) => card.id), [for (var i = addedCount; i >= 0; i--) 'received.friend.visit-$i']);
+    expect(shown.postcards.every((card) => card.kept && card.at == _at), isTrue);
+    expect(shown.postcards.every((card) => card.guest.fishName == _peer.fishName), isTrue);
+    expect(shown.postcards.every((card) => card.host.fishName == _own.fishName), isTrue);
+    expect(counted.bodyRows, addedCount);
+    expect(counted.bodyReads, inExclusiveRange(0, addedCount), reason: 'Missing bodies must be loaded in batches.');
+  });
+
+  test('a warm journal trims by arrival and cannot revive a trimmed or kept duplicate', () {
+    final store = SocialStore(sqlite3.openInMemory());
+    addTearDown(store.close);
+    store.addNeighbor(_peer, {'updatedAtMs': 1}, _at);
+    store.receivePostcard(_post(0));
+    store.markRead(_first);
+    store.receivePostcard(_post(1, kept: false));
+    expect(store.snapshot(_at).postcards, hasLength(2));
+
+    for (var i = 2; i <= SocialStore.recentPostcards + 2; i++) {
+      // A newly arrived postcard can have an older peer clock. Retention uses
+      // arrival order, while the visible journal still sorts by event time.
+      store.receivePostcard(_post(i, kept: false, at: _at.subtract(Duration(days: i))));
+    }
+    final trimmed = store.snapshot(_at).postcards;
+    expect(trimmed, hasLength(SocialStore.recentPostcards + 1));
+    expect(trimmed.map((card) => card.id), [
+      _first,
+      for (var i = 3; i <= SocialStore.recentPostcards + 2; i++) 'received.friend.visit-$i',
+    ]);
+    expect(store.receivePostcard(_post(1, report: '重投不能重新出现。')), isFalse);
+    expect(store.receivePostcard(_post(0, kept: false, report: '重投不能改写已收藏内容。')), isFalse);
+
+    final afterDuplicate = store.snapshot(_at).postcards;
+    expect(afterDuplicate.map((card) => card.id), trimmed.map((card) => card.id));
+    final kept = afterDuplicate.singleWhere((card) => card.id == _first);
+    expect((kept.report, kept.read, kept.kept), ('原来的回忆。', true, true));
+  });
+
+  test('corrupt external postcard bodies keep failing until repaired instead of reusing old content', () {
+    final folder = Directory.systemTemp.createTempSync('social-journal-corrupt-');
+    final store = SocialStore.open(folder.path);
+    final writer = sqlite3.open('${folder.path}/social.sqlite');
+    try {
+      store.addNeighbor(_peer, {'updatedAtMs': 1}, _at);
+      store.receivePostcard(_post(0));
+      store.receivePostcard(_post(1));
+      expect(store.snapshot(_at).postcards, hasLength(2));
+      final original = writer.select('SELECT data FROM postcards WHERE id=?', [_first]).single['data'] as String;
+      const otherId = 'received.friend.visit-1';
+      final other = jsonDecode(
+        writer.select('SELECT data FROM postcards WHERE id=?', [otherId]).single['data'] as String,
+      ) as Map<String, dynamic>;
+      other['report'] = '同次提交中有效的更新。';
+      writer.execute('BEGIN IMMEDIATE');
+      writer.execute('UPDATE postcards SET data=? WHERE id=?', [jsonEncode(other), otherId]);
+      writer.execute('UPDATE postcards SET data=? WHERE id=?', ['{', _first]);
+      writer.execute('COMMIT');
+
+      for (var attempt = 0; attempt < 3; attempt++) {
+        expect(() => store.snapshot(_at), throwsFormatException);
+      }
+      final repaired = jsonDecode(original) as Map<String, dynamic>;
+      repaired['report'] = '修复后的回忆。';
+      writer.execute('UPDATE postcards SET data=? WHERE id=?', [jsonEncode(repaired), _first]);
+
+      final recovered = store.snapshot(_at).postcards;
+      expect(recovered, hasLength(2));
+      expect(recovered.singleWhere((card) => card.id == _first).report, '修复后的回忆。');
+      expect(recovered.singleWhere((card) => card.id == otherId).report, '同次提交中有效的更新。');
+    } finally {
       writer.close();
       store.close();
       folder.deleteSync(recursive: true);
