@@ -1,8 +1,12 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:dsh_app/companion/social/social_card_codec.dart';
+import 'package:dsh_app/companion/social/social_identity.dart';
 import 'package:dsh_app/companion/social/social_store.dart';
 import 'package:dsh_app/companion/social/social_types.dart';
+import 'package:dsh_app/remote/secret_store.dart';
 import 'package:dsh_app/whale_island/whale_island_dna.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -76,6 +80,48 @@ void main() {
     expect(store.pendingHosting, hide);
     store.hostingApplied(hide);
     expect(store.pendingHosting, isNull);
+  });
+
+  test('a snapshot reads the public settings without loading the signed hosting copy', () async {
+    final identity = await SocialIdentity.load(MemorySecretStore());
+    final card = SocialCard(fishId: identity.fishId, fishName: '小蓝', ownerAlias: '岛主');
+    final signed = await const SocialCardCodec().sign(card, identity, updatedAtMs: _at.millisecondsSinceEpoch);
+    store.savePublished(card, signed.json);
+    store.saveDraft(card.copyWith(fishName: '新草稿'));
+    store.setPace(const SocialPace(pace: VisitPace.custom, customDays: 5, perNeighborDailyCap: 2));
+    store.setSharePulse(false);
+    store.setHidden(true);
+
+    final db = sqlite3.open('${root.path}/social.sqlite');
+    final reader = SocialStore(db);
+    addTearDown(reader.close);
+    final settingsReads = <String>[];
+    final readsSettings = RegExp(r'\bFROM\s+settings\b', caseSensitive: false);
+    db.trace = SqliteTraceCallback(
+      (event) {
+        final sql = event is SqliteTraceStatement ? event.sql : null;
+        if (sql != null && readsSettings.hasMatch(sql)) settingsReads.add(sql);
+        return 0;
+      },
+      row: false,
+      profile: false,
+    );
+    late CompanionSocialState shown;
+    try {
+      shown = reader.snapshot(_at);
+    } finally {
+      db.trace = null;
+    }
+
+    expect(shown.card?.fishName, '小蓝');
+    expect(shown.draft?.fishName, '新草稿');
+    expect((shown.pace.pace, shown.pace.customDays, shown.pace.perNeighborDailyCap), (VisitPace.custom, 5, 2));
+    expect((shown.hidden, shown.sharePulse), (true, false));
+    expect(reader.ownWire, signed.json);
+    // Replay the actual snapshot query on the same, unchanged database.
+    final result = db.select(settingsReads.single);
+    final wireBytes = result.single.values.contains(signed.canonical) ? utf8.encode(signed.canonical).length : 0;
+    expect(wireBytes, 0, reason: 'Signed card bytes returned among ${result.columnNames.length} settings columns');
   });
 
   test('published updates coalesce, stop when hidden and cannot be cleared by late acknowledgements', () {
