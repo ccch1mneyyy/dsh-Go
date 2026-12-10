@@ -105,7 +105,8 @@ void main() {
       expect(before, greaterThan(_headerBottom(tester) + 200));
 
       container.read(chatRevealProvider.notifier).reveal('s1', promptSeq: _prompt(28).seq, toTurn: true);
-      await tester.pump();
+      await tester.pump(); // Found; the glide starts after this frame.
+      await tester.pump(); // Its first tick is its start: nothing has moved yet.
       await tester.pump(const Duration(milliseconds: 120));
       final midway = _top(tester, 'Prompt 28');
       expect(midway, lessThan(before), reason: 'moving, not a cut');
