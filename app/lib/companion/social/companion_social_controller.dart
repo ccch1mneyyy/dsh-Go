@@ -74,7 +74,7 @@ class RealCompanionSocialController extends CompanionSocialController {
 
   /// Withdrawals per neighbor: a scan that began before one doesn't stage.
   final _withdrawals = <String, int>{};
-  Future<void>? _pendingDraft;
+  Future<void>? _draftAttempt;
   SocialOuting? _outing;
   SocialOuting? _dialogueOuting;
   Future<void>? _dialogues;
@@ -283,19 +283,29 @@ class RealCompanionSocialController extends CompanionSocialController {
 
   void _cancelDraft() {
     _draftTicket++;
-    _pendingDraft = null;
+    _draftAttempt = null;
     _drafting = false;
   }
 
   Future<void> _startDraft() {
     final ticket = ++_draftTicket;
-    return _pendingDraft = _draft(ticket).whenComplete(() {
-      if (_draftTicket == ticket) _pendingDraft = null;
-    });
+    var unavailable = false;
+    return _draftAttempt = _draft(ticket)
+        .catchError((Object error, StackTrace trace) {
+          unavailable =
+              error is SocialException &&
+              (error.failure == SocialFailure.noModel || error.failure == SocialFailure.privateText);
+          Error.throwWithStackTrace(error, trace);
+        })
+        .whenComplete(() {
+          if (_draftTicket == ticket && !unavailable) _draftAttempt = null;
+        });
   }
 
   Future<void> _draftRosterIfNeeded() async {
-    if (_rosterKey != null && _db.needsRosterDraft) await (_pendingDraft ?? _startDraft());
+    if (_rosterKey != null && _db.needsRosterDraft && (_draftAttempt == null || _drafting)) {
+      await (_draftAttempt ?? _startDraft());
+    }
   }
 
   Future<void> _draft(int ticket) async {

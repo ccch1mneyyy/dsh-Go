@@ -7,6 +7,7 @@ import 'package:dsh_app/companion/companion_roster.dart';
 import 'package:dsh_app/companion/companion_state.dart';
 import 'package:dsh_app/companion/social/companion_social_controller.dart';
 import 'package:dsh_app/companion/social/companion_social_roster.dart';
+import 'package:dsh_app/companion/social/social_card_drafter.dart';
 import 'package:dsh_app/companion/social/social_client.dart';
 import 'package:dsh_app/companion/social/social_identity.dart';
 import 'package:dsh_app/companion/social/social_models.dart';
@@ -55,8 +56,265 @@ class _HandoffDisk extends InMemorySharedPreferencesStore {
   }
 }
 
+class _DraftReplies {
+  bool malformed = false;
+  String publicPersona = '会在雨后沿着窗边慢慢散步。';
+  Object? failure;
+  final calls = <({String name, bool correction, int maxTokens})>[];
+
+  Future<String> call({
+    required String system,
+    required String input,
+    required int maxTokens,
+    Future<void>? cancelled,
+  }) async {
+    calls.add((
+      name: (jsonDecode(input) as Map)['fishName'] as String,
+      correction: system.contains('Return the complete JSON object with the specified field types.'),
+      maxTokens: maxTokens,
+    ));
+    if (failure case final error?) throw error;
+    if (malformed) return '{';
+    return jsonEncode({
+      'ownerAlias': '岛主',
+      'publicPersona': publicPersona,
+      'tags': ['散步'],
+      'greetingLine': '来窗边坐一会吧。',
+    });
+  }
+}
+
+class _AutomaticDraftPhone {
+  _AutomaticDraftPhone() : root = Directory.systemTemp.createTempSync('social-auto-draft-') {
+    _start();
+  }
+
+  final Directory root;
+  final secrets = MemorySecretStore();
+  final replies = _DraftReplies();
+  String name = '阿蓝';
+  int handoff = 0;
+  int inboxGets = 0;
+  late ProviderContainer container;
+  late SocialStore store;
+
+  void _start() {
+    container = ProviderContainer(
+      overrides: [
+        socialStoreProvider.overrideWith((ref) async {
+          final current = store = SocialStore.open(root.path);
+          ref.onDispose(current.close);
+          return current;
+        }),
+        socialIdentityStoreProvider.overrideWithValue(secrets),
+        workshopAccountStoreProvider.overrideWithValue(MemorySecretStore()),
+        companionPackNameProvider.overrideWith((_) async => name),
+        socialCardDrafterProvider.overrideWithValue(ModelSocialCardDrafter(replies.call, () => 'zh')),
+        socialClientProvider.overrideWith((ref) {
+          final client = MockClient((request) async {
+            expect(request.method, 'GET');
+            expect(request.url.path, endsWith('/mail'));
+            inboxGets++;
+            return http.Response('{"frames":[]}', 200);
+          });
+          ref.onDispose(client.close);
+          return SocialClient(origin: Uri.parse('https://relay.invalid'), httpClient: client);
+        }),
+      ],
+    );
+  }
+
+  CompanionSocialController get actions => container.read(companionSocialProvider.notifier);
+  CompanionSocialState get state => container.read(companionSocialProvider);
+
+  Future<void> prepare() async {
+    await actions.sync();
+    await actions.draftCard();
+    expect(state.draft?.fishName, '阿蓝');
+    expect(replies.calls, hasLength(1));
+  }
+
+  // Let sync reconcile the durable owner change without testing handoff itself.
+  Future<void> select(String key, String nextName) async {
+    name = nextName;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('companion_identity_handoff_v1', jsonEncode([++handoff, key]));
+    await prefs.setString('companion_identity_owner', key);
+    container.invalidate(companionPackNameProvider);
+  }
+
+  void restart() {
+    container.dispose();
+    _start();
+  }
+
+  void dispose() {
+    container.dispose();
+    root.deleteSync(recursive: true);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  for (final recovery in ['manual retry', 'restart', 'another companion']) {
+    test('an unusable automatic roster draft waits for $recovery', () async {
+      SharedPreferences.setMockInitialValues({'companion_identity_owner': 'A'});
+      final phone = _AutomaticDraftPhone();
+      addTearDown(phone.dispose);
+      await phone.prepare();
+      phone.replies.malformed = true;
+      await phone.select('B', '阿白');
+      await expectLater(
+        phone.actions.sync(),
+        throwsA(isA<SocialException>().having((error) => error.failure, 'failure', SocialFailure.noModel)),
+      );
+      expect(phone.replies.calls, hasLength(3));
+      expect(phone.replies.calls.skip(1).map((call) => call.name), ['阿白', '阿白']);
+      expect(phone.replies.calls.skip(1).map((call) => call.correction), [false, true]);
+      expect(phone.replies.calls.skip(1).map((call) => call.maxTokens), [384, 384]);
+      expect(phone.store.needsRosterDraft, isTrue);
+      expect(phone.state.draft, isNull);
+      expect(phone.state.drafting, isFalse);
+
+      final totals = [phone.replies.calls.length];
+      final pollErrors = <Object?>[];
+      for (var poll = 0; poll < 2; poll++) {
+        final gets = phone.inboxGets;
+        pollErrors.add(await phone.actions.sync().then<Object?>((_) => null, onError: (Object error) => error));
+        totals.add(phone.replies.calls.length);
+        expect(phone.inboxGets, gets + 1);
+      }
+      expect(
+        totals,
+        [3, 3, 3],
+        reason:
+            'Later sync failures: ${pollErrors.map((error) => error is SocialException ? error.failure.name : error?.runtimeType).toList()}',
+      );
+      expect(pollErrors, everyElement(isNull));
+
+      phone.replies.malformed = false;
+      switch (recovery) {
+        case 'manual retry':
+          await phone.actions.draftCard();
+        case 'restart':
+          phone.restart();
+          await phone.actions.sync();
+        case 'another companion':
+          await phone.select('C', '阿橙');
+          await phone.actions.sync();
+      }
+      final expectedName = recovery == 'another companion' ? '阿橙' : '阿白';
+      expect(phone.replies.calls, hasLength(4));
+      expect(phone.replies.calls.last.name, expectedName);
+      expect(phone.state.draft?.fishName, expectedName);
+      expect(phone.state.card, isNull);
+      expect(phone.state.drafting, isFalse);
+      expect(phone.store.needsRosterDraft, isFalse);
+      await phone.actions.sync();
+      expect(phone.replies.calls, hasLength(4));
+    });
+  }
+
+  test('a private automatic roster draft waits for a manual retry', () async {
+    SharedPreferences.setMockInitialValues({'companion_identity_owner': 'A'});
+    final phone = _AutomaticDraftPhone();
+    addTearDown(phone.dispose);
+    await phone.prepare();
+    // The existing card-visible tests use this synthetic credential-only field.
+    phone.replies.publicPersona = 'sk-${'s' * 20}7';
+    await phone.select('B', '阿白');
+    await expectLater(
+      phone.actions.sync(),
+      throwsA(isA<SocialException>().having((error) => error.failure, 'failure', SocialFailure.privateText)),
+    );
+    expect(phone.replies.calls, hasLength(2));
+    expect(phone.replies.calls.last.name, '阿白');
+    expect(phone.replies.calls.last.correction, isFalse);
+    expect(phone.store.needsRosterDraft, isTrue);
+    expect(phone.state.draft, isNull);
+    expect(phone.state.drafting, isFalse);
+    final totals = [phone.replies.calls.length];
+    final pollErrors = <Object?>[];
+    for (var poll = 0; poll < 2; poll++) {
+      final gets = phone.inboxGets;
+      pollErrors.add(await phone.actions.sync().then<Object?>((_) => null, onError: (Object error) => error));
+      totals.add(phone.replies.calls.length);
+      expect(phone.inboxGets, gets + 1);
+    }
+    expect(
+      totals,
+      [2, 2, 2],
+      reason:
+          'Later sync failures: ${pollErrors.map((error) => error is SocialException ? error.failure.name : error?.runtimeType).toList()}',
+    );
+    expect(pollErrors, everyElement(isNull));
+    phone.replies.publicPersona = '会在雨后沿着窗边慢慢散步。';
+    await phone.actions.draftCard();
+    expect(phone.replies.calls, hasLength(3));
+    expect(phone.state.draft?.fishName, '阿白');
+    expect(phone.state.draft?.publicPersona, phone.replies.publicPersona);
+    expect(phone.state.card, isNull);
+    expect(phone.state.drafting, isFalse);
+    expect(phone.store.needsRosterDraft, isFalse);
+    await phone.actions.sync();
+    expect(phone.replies.calls, hasLength(3));
+  });
+
+  test('an offline automatic roster draft still retries on the next sync', () async {
+    SharedPreferences.setMockInitialValues({'companion_identity_owner': 'A'});
+    final phone = _AutomaticDraftPhone();
+    addTearDown(phone.dispose);
+    await phone.prepare();
+    phone.replies.failure = const SocketException('fixture disconnected');
+    await phone.select('B', '阿白');
+    await expectLater(
+      phone.actions.sync(),
+      throwsA(isA<SocialException>().having((error) => error.failure, 'failure', SocialFailure.offline)),
+    );
+    expect(phone.replies.calls, hasLength(2));
+    expect(phone.store.needsRosterDraft, isTrue);
+    expect(phone.state.drafting, isFalse);
+    phone.replies.failure = null;
+    await phone.actions.sync();
+    expect(phone.replies.calls, hasLength(3));
+    expect(phone.state.draft?.fishName, '阿白');
+    expect(phone.store.needsRosterDraft, isFalse);
+  });
+
+  test('a failed automatic roster draft save still retries on the next sync', () async {
+    SharedPreferences.setMockInitialValues({'companion_identity_owner': 'A'});
+    final phone = _AutomaticDraftPhone();
+    addTearDown(phone.dispose);
+    await phone.prepare();
+    final writer = sqlite3.open('${phone.root.path}/social.sqlite');
+    addTearDown(writer.close);
+    writer.execute('''
+      CREATE TRIGGER fail_automatic_draft_save BEFORE UPDATE OF draft ON settings
+      WHEN NEW.draft IS NOT NULL
+      BEGIN SELECT RAISE(ABORT,'automatic_draft_save_unavailable'); END;
+    ''');
+    await phone.select('B', '阿白');
+    await expectLater(
+      phone.actions.sync(),
+      throwsA(
+        isA<SqliteException>().having(
+          (error) => error.toString(),
+          'cause',
+          contains('automatic_draft_save_unavailable'),
+        ),
+      ),
+    );
+    expect(phone.replies.calls, hasLength(2));
+    expect(phone.store.needsRosterDraft, isTrue);
+    expect(phone.state.draft, isNull);
+    expect(phone.state.drafting, isFalse);
+    writer.execute('DROP TRIGGER fail_automatic_draft_save');
+    await phone.actions.sync();
+    expect(phone.replies.calls, hasLength(3));
+    expect(phone.state.draft?.fishName, '阿白');
+    expect(phone.store.needsRosterDraft, isFalse);
+  });
 
   testWidgets('adoption restores the right settings and changes the durable binding on A → B → A', (tester) async {
     SharedPreferences.setMockInitialValues({'companion_name': '阿蓝'});
