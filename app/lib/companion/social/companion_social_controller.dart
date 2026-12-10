@@ -371,6 +371,10 @@ class RealCompanionSocialController extends CompanionSocialController {
         );
       }
     }
+    // A failed handoff can persist without a completed-change notification.
+    await _reconcileRoster();
+    _checkLive(epoch);
+    if (_db.rosterGeneration != generation) return;
     _db.savePublished(signed.card, signed.json, updates: updates);
     _cancelDraft();
     _own = signed;
