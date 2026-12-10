@@ -148,6 +148,7 @@ Matcher _failure(SocialFailure value) =>
 void main() {
   for (final (code, notSent, terminal, failure) in [
     ('companion/auxiliary-busy', true, 'preflight_error', SocialFailure.rateLimited),
+    ('RATE_LIMIT', false, 'provider_error', SocialFailure.rateLimited),
     ('companion/auxiliary-request-used', false, 'http_error', SocialFailure.offline),
   ]) {
     test('the social component maps $code without retrying or inventing provider usage', () async {
