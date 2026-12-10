@@ -393,6 +393,7 @@ class _VisitMemory implements SocialVisitMemory {
   int rememberCalls = 0;
   bool current = true;
   String recentText = '一起在院子里看过一场雨。';
+  Future<void> Function()? beforeCapture;
   Future<void> Function()? afterRemember;
   final events = <String, ({DateTime at, String text})>{};
   final written = Completer<void>();
@@ -400,6 +401,9 @@ class _VisitMemory implements SocialVisitMemory {
   @override
   Future<String?> capture({required String? rosterKey}) async {
     captures++;
+    if (beforeCapture case final hook?) {
+      await hook();
+    }
     return scope;
   }
 
@@ -752,6 +756,39 @@ void main() {
     expect(guest.state.visitFailure, isNull);
     expect(guest.runner.calls, isEmpty);
     expect(host.runner.calls, isEmpty);
+  });
+
+  test('switching to manual during asynchronous memory capture keeps her home', () async {
+    final (guestRunner, hostRunner, guestMemory, _) = await enableDialogues();
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    guestMemory.beforeCapture = () async {
+      entered.complete();
+      await release.future;
+    };
+    await guest.actions.setPace(const SocialPace(pace: VisitPace.daily));
+    final postsBefore = worker.mailPosts[host.id] ?? 0;
+    final errors = <Object>[];
+    final automatic = guest.actions.sync().catchError(errors.add);
+    try {
+      await entered.future.timeout(const Duration(seconds: 5));
+      expect(guest.state.outing, isNull);
+      expect(guestRunner.calls, isEmpty);
+      await guest.actions.setPace(const SocialPace(pace: VisitPace.manual));
+      expect(guest.state.pace.pace, VisitPace.manual);
+      expect((await phoneStore(guest)).pace.pace, VisitPace.manual);
+    } finally {
+      guestMemory.beforeCapture = null;
+      if (!release.isCompleted) release.complete();
+      await automatic;
+    }
+
+    expect(errors, isEmpty);
+    expect((await phoneStore(guest)).pendingVisits(), isEmpty);
+    expect(guest.state.outing, isNull);
+    expect(guestRunner.calls, isEmpty);
+    expect(hostRunner.calls, isEmpty);
+    expect(worker.mailPosts[host.id] ?? 0, postsBefore);
   });
 
   test('asynchronous host format failure waits for an explicit retry', () async {
@@ -2444,6 +2481,82 @@ void main() {
       expect(worker.mail[hostId], isEmpty);
     });
   }
+
+  testWidgets('an asynchronous visit cannot leave after its card was withdrawn during memory capture', (tester) async {
+    final previous = SharedPreferencesStorePlatform.instance;
+    final disk = _HandoffDisk({...await previous.getAll(), 'flutter.companion_identity_owner': 'A'});
+    SharedPreferencesStorePlatform.instance = disk;
+    SharedPreferences.resetStatic();
+    addTearDown(() {
+      SharedPreferences.resetStatic();
+      SharedPreferencesStorePlatform.instance = previous;
+    });
+    final runner = _DialogueRunner(VisitSpeaker.guest);
+    final memory = _VisitMemory('guest-scope');
+    guest.visitModel = runner;
+    guest.visitMemory = memory;
+    guest.restart();
+    late WidgetRef room;
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: guest.container,
+        child: Consumer(
+          builder: (context, ref, _) {
+            room = ref;
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+    await tester.runAsync(() async {
+      await guest.publish();
+      await host.publish();
+      await pair();
+      final hostId = host.id;
+      final actions = guest.actions;
+      final store = await phoneStore(guest);
+      final generation = store.rosterGeneration;
+      final epoch = room.read(socialRosterChangeProvider);
+      final postsBefore = worker.mailPosts[hostId] ?? 0;
+      const watchdog = Duration(seconds: 5);
+      final entered = Completer<void>();
+      final release = Completer<void>();
+      memory.beforeCapture = () async {
+        entered.complete();
+        await release.future;
+      };
+      final errors = <Object>[];
+      final attempt = actions.sendVisit(hostId, gift: VisitGift.tea).catchError(errors.add);
+      try {
+        await entered.future.timeout(watchdog);
+        expect(guest.state.card, isNotNull);
+        expect(store.pendingVisits(), isEmpty);
+        disk.rejectNameRemoval = true;
+        expect(await companionAdoptIdentity(room, 'B').timeout(watchdog), isFalse);
+        expect(disk.rejectNameRemoval, isFalse);
+        expect(await currentSocialRosterOwner(), isNull);
+        expect(room.read(socialRosterChangeProvider), epoch);
+        await actions.setSharePulse(!guest.state.sharePulse).timeout(watchdog);
+        expect(store.rosterGeneration, generation + 1);
+        expect(store.ownWire, isNull);
+        expect(guest.state.card, isNull);
+        expect(guest.state.neighbors.single.card.fishId, hostId);
+        release.complete();
+        await attempt.timeout(watchdog);
+
+        expect(errors, isEmpty);
+        expect(store.pendingVisits(), isEmpty);
+        expect(guest.state.outing, isNull);
+        expect(runner.calls, isEmpty);
+        expect(worker.mailPosts[hostId] ?? 0, postsBefore);
+      } finally {
+        memory.beforeCapture = null;
+        if (!release.isCompleted) release.complete();
+        await attempt.timeout(watchdog);
+        if (guest.state.outing != null) await actions.removeNeighbor(hostId).timeout(watchdog);
+      }
+    });
+  });
 
   testWidgets('a manual visit cannot leave after its card was withdrawn during the host lookup', (tester) async {
     final previous = SharedPreferencesStorePlatform.instance;
