@@ -3285,6 +3285,9 @@
   "companionLogExpand": "展开聊天记录",
   "companionLogCollapse": "回到小屋",
   "companionLogHalf": "半屏看记录",
+  "companionOrbFrameHint": "拖动挪她，双指缩放",
+  "companionOrbFrameReset": "复位",
+  "companionOrbFrameDone": "完成",
   "companionMenuHistory": "查看聊天记录",
   "companionMenuRestart": "清空对话",
   "companionMenuRestartHint": "开始一段新对话",
@@ -3423,7 +3426,7 @@
   "companionModeFull": "完整",
   "companionModeFullHint": "主机上的 DSH 引擎，带工具和手机操控",
   "companionModelTitle": "她的模型",
-  "companionModelFullHint": "她这个会话的模型，看屏吐槽和整理记忆也跟着用",
+  "companionModelFullHint": "看屏吐槽、整理记忆也用它",
   "companionModelFlash": "DeepSeek Flash",
   "companionModelFlashHint": "快，也省",
   "companionModelPro": "DeepSeek V4 Pro",
@@ -6980,7 +6983,7 @@
   "whaleIslandMoodMorning": "清晨",
   "whaleIslandCamOverview": "全览",
   "whaleIslandCamWhale": "小鲸鱼",
-  "whaleIslandCamPlaque": "浮雕铭牌",
+  "whaleIslandCamPlaque": "铭牌",
   "whaleIslandSyncNumber": "同步鲸屿编号",
   "whaleIslandSyncingNumber": "正在领取全球鲸屿编号…",
   "whaleIslandClaimSyncError": "Star 已核验成功！鲸屿发号服务暂时未连上，可随时轻点「同步鲸屿编号」补领全球顺号。",
@@ -7021,22 +7024,21 @@
   "whaleIslandStarPromptCardTitle": "点亮 Star，领走你的全球唯一 3D 小屋",
   "whaleIslandStarPromptCardSub": "829,440 种绝版组合 · 专属金属浮雕编号铭牌",
   "whaleIslandStarPromptPreviewBtn": "先逛 3D 小屋",
-  "whaleIslandPosterBtn": "海报",
-  "whaleIslandPosterTitle": "鲸屿藏品海报",
+  "whaleIslandPosterBtn": "卡片",
+  "whaleIslandPosterTitle": "鲸屿卡片",
   "whaleIslandPosterSave": "保存到相册",
-  "whaleIslandPosterShare": "分享藏品卡片",
-  "whaleIslandPosterSaved": "已保存藏品海报到相册",
+  "whaleIslandPosterShare": "分享卡片",
+  "whaleIslandPosterSaved": "已保存到相册",
   "whaleIslandPosterSaveFailed": "保存失败，可改用系统分享",
-  "whaleIslandPosterSubtitle": "829,440 种绝版基因 · 全球唯一顺号藏品",
-  "whaleIslandPosterUnlitHint": "未点星预览版 · 点亮 GitHub Star 刻上专属编号",
-  "whaleIslandGithubIdTag": "ID #{id}",
-  "@whaleIslandGithubIdTag": {
-    "placeholders": {
-      "id": {
-        "type": "int"
-      }
-    }
-  },
+  "whaleIslandPosterUnlitHint": "点亮 Star，领取你的编号",
+  "whaleIslandCardUnnumbered": "鲸屿 · 待编号",
+  "whaleIslandCardPalette": "卡片配色",
+  "whaleIslandCardVerseCreamStudio": "午后的光落在画布上，\n什么都不急。",
+  "whaleIslandCardVerseMidnightGalaxy": "夜很深的时候，\n星星和灯都还醒着。",
+  "whaleIslandCardVerseForestLetter": "信写到一半，\n窗外的树又绿了一些。",
+  "whaleIslandCardVerseSunsetAmber": "太阳落下去的时候，\n屋子亮了起来。",
+  "whaleIslandCardVerseDeepseaCabin": "舱外是很深的海，\n舱里是很暖的灯。",
+  "whaleIslandCardVerseSakuraLoft": "茶凉了一半，\n花还在落。",
   "iosSaveToFiles": "存到「文件」",
   "iosFilesFolderHint": "文件 App 的 DSH Go 文件夹",
   "iosSavingToFiles": "正在存到「文件」…",
@@ -14556,9 +14558,9 @@
   "tavernDeleteFrom": "删除这条及以后",
   "tavernPrevious": "上一个回答",
   "tavernNext": "下一个回答",
-  "tavernErrorNoKey": "先在设置里填 DeepSeek API Key",
-  "tavernKeyMissing": "还没填 DeepSeek API Key",
-  "tavernKeyMissingAction": "去填写",
+  "tavernErrorNoKey": "先在酒馆设置里配好模型：填 DeepSeek API Key，或加一个渠道",
+  "tavernKeyMissing": "还没配模型：填 DeepSeek Key，或加一个渠道",
+  "tavernKeyMissingAction": "去配置",
   "tavernErrorBadKey": "API Key 不对，去设置里检查一下",
   "tavernErrorBusy": "模型现在有点忙，稍后再试",
   "tavernErrorNetwork": "连不上，检查网络后重试",
@@ -15724,7 +15726,7 @@
       }
     }
   },
-  "tavernComposerNoKey": "填好 Key 就能开始",
+  "tavernComposerNoKey": "配好模型就能开始",
   "tavernWriteOwn": "自己写一个角色",
   "tavernWriteOwnSubtitle": "从一张空白卡开始",
   "tavernNewCharacterName": "新角色",
@@ -16424,6 +16426,16 @@
   },
   "tavernChannelDeleteMessage": "它的 Key 也会一起删掉。正在用它的话，换回 DeepSeek 官方。",
   "tavernChannelCopyFromApp": "从 App 的渠道复制",
+  "tavernSetupDeepSeek": "填 DeepSeek API Key",
+  "tavernSetupChannelNote": "第三方、中转站或自己电脑上的模型",
+  "tavernChannelFromApp": "酒馆改用 App 里的「{name}」",
+  "@tavernChannelFromApp": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "tavernModelName": "模型名",
   "tavernNumberCustom": "自定义",
   "tavernNumberType": "输入数值",
@@ -18546,6 +18558,52 @@
   "viewAudioBack": "后退 15 秒",
   "viewAudioForward": "前进 15 秒",
   "viewPlaybackSpeed": "播放速度",
+  "visitCalendarTitle": "来过的日子",
+  "visitStreakLabel": "连续来了",
+  "visitDaysUnit": "{count, plural, other{天}}",
+  "@visitDaysUnit": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "visitThisMonth": "本月",
+  "visitInAll": "一共",
+  "visitMonthPrevious": "上个月",
+  "visitMonthNext": "下个月",
+  "visitDayCame": "{date}，来过",
+  "@visitDayCame": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "visitMilestoneFirst": "第一个泡泡，欢迎来海边",
+  "visitMilestone3": "连续 3 天，鲸鱼记住你了",
+  "visitMilestone7": "整整一周，海边多了张熟面孔",
+  "visitMilestone14": "两周没断，浪都认得你了",
+  "visitMilestone30": "连续 30 天，攒满一个月的泡泡",
+  "visitMilestone100": "100 天了，这片海有你一份",
+  "visitMilestone365": "一整年，谢谢你每天都来",
+  "visitTopLine": "来过 {count} 天",
+  "@visitTopLine": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "visitStarsLine": "{stars} 人在 GitHub 点了 Star",
+  "@visitStarsLine": {
+    "placeholders": {
+      "stars": {
+        "type": "int",
+        "format": "decimalPattern"
+      }
+    }
+  },
   "voiceSettingsTitle": "语音",
   "voiceModeAuto": "自动",
   "voiceModeSystem": "系统",

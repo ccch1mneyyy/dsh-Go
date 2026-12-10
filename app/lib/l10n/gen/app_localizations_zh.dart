@@ -5374,6 +5374,15 @@ class L10nZh extends L10n {
   String get companionLogHalf => '半屏看记录';
 
   @override
+  String get companionOrbFrameHint => '拖动挪她，双指缩放';
+
+  @override
+  String get companionOrbFrameReset => '复位';
+
+  @override
+  String get companionOrbFrameDone => '完成';
+
+  @override
   String get companionMenuHistory => '查看聊天记录';
 
   @override
@@ -5716,7 +5725,7 @@ class L10nZh extends L10n {
   String get companionModelTitle => '她的模型';
 
   @override
-  String get companionModelFullHint => '她这个会话的模型，看屏吐槽和整理记忆也跟着用';
+  String get companionModelFullHint => '看屏吐槽、整理记忆也用它';
 
   @override
   String get companionModelFlash => 'DeepSeek Flash';
@@ -11891,7 +11900,7 @@ class L10nZh extends L10n {
   String get whaleIslandCamWhale => '小鲸鱼';
 
   @override
-  String get whaleIslandCamPlaque => '浮雕铭牌';
+  String get whaleIslandCamPlaque => '铭牌';
 
   @override
   String get whaleIslandSyncNumber => '同步鲸屿编号';
@@ -11949,33 +11958,49 @@ class L10nZh extends L10n {
   String get whaleIslandStarPromptPreviewBtn => '先逛 3D 小屋';
 
   @override
-  String get whaleIslandPosterBtn => '海报';
+  String get whaleIslandPosterBtn => '卡片';
 
   @override
-  String get whaleIslandPosterTitle => '鲸屿藏品海报';
+  String get whaleIslandPosterTitle => '鲸屿卡片';
 
   @override
   String get whaleIslandPosterSave => '保存到相册';
 
   @override
-  String get whaleIslandPosterShare => '分享藏品卡片';
+  String get whaleIslandPosterShare => '分享卡片';
 
   @override
-  String get whaleIslandPosterSaved => '已保存藏品海报到相册';
+  String get whaleIslandPosterSaved => '已保存到相册';
 
   @override
   String get whaleIslandPosterSaveFailed => '保存失败，可改用系统分享';
 
   @override
-  String get whaleIslandPosterSubtitle => '829,440 种绝版基因 · 全球唯一顺号藏品';
+  String get whaleIslandPosterUnlitHint => '点亮 Star，领取你的编号';
 
   @override
-  String get whaleIslandPosterUnlitHint => '未点星预览版 · 点亮 GitHub Star 刻上专属编号';
+  String get whaleIslandCardUnnumbered => '鲸屿 · 待编号';
 
   @override
-  String whaleIslandGithubIdTag(int id) {
-    return 'ID #$id';
-  }
+  String get whaleIslandCardPalette => '卡片配色';
+
+  @override
+  String get whaleIslandCardVerseCreamStudio => '午后的光落在画布上，\n什么都不急。';
+
+  @override
+  String get whaleIslandCardVerseMidnightGalaxy => '夜很深的时候，\n星星和灯都还醒着。';
+
+  @override
+  String get whaleIslandCardVerseForestLetter => '信写到一半，\n窗外的树又绿了一些。';
+
+  @override
+  String get whaleIslandCardVerseSunsetAmber => '太阳落下去的时候，\n屋子亮了起来。';
+
+  @override
+  String get whaleIslandCardVerseDeepseaCabin => '舱外是很深的海，\n舱里是很暖的灯。';
+
+  @override
+  String get whaleIslandCardVerseSakuraLoft => '茶凉了一半，\n花还在落。';
 
   @override
   String get iosSaveToFiles => '存到「文件」';
@@ -24695,13 +24720,13 @@ class L10nZh extends L10n {
   String get tavernNext => '下一个回答';
 
   @override
-  String get tavernErrorNoKey => '先在设置里填 DeepSeek API Key';
+  String get tavernErrorNoKey => '先在酒馆设置里配好模型：填 DeepSeek API Key，或加一个渠道';
 
   @override
-  String get tavernKeyMissing => '还没填 DeepSeek API Key';
+  String get tavernKeyMissing => '还没配模型：填 DeepSeek Key，或加一个渠道';
 
   @override
-  String get tavernKeyMissingAction => '去填写';
+  String get tavernKeyMissingAction => '去配置';
 
   @override
   String get tavernErrorBadKey => 'API Key 不对，去设置里检查一下';
@@ -26554,7 +26579,7 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get tavernComposerNoKey => '填好 Key 就能开始';
+  String get tavernComposerNoKey => '配好模型就能开始';
 
   @override
   String get tavernWriteOwn => '自己写一个角色';
@@ -27668,6 +27693,17 @@ class L10nZh extends L10n {
 
   @override
   String get tavernChannelCopyFromApp => '从 App 的渠道复制';
+
+  @override
+  String get tavernSetupDeepSeek => '填 DeepSeek API Key';
+
+  @override
+  String get tavernSetupChannelNote => '第三方、中转站或自己电脑上的模型';
+
+  @override
+  String tavernChannelFromApp(String name) {
+    return '酒馆改用 App 里的「$name」';
+  }
 
   @override
   String get tavernModelName => '模型名';
@@ -30253,6 +30289,74 @@ class L10nZh extends L10n {
 
   @override
   String get viewPlaybackSpeed => '播放速度';
+
+  @override
+  String get visitCalendarTitle => '来过的日子';
+
+  @override
+  String get visitStreakLabel => '连续来了';
+
+  @override
+  String visitDaysUnit(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '天',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get visitThisMonth => '本月';
+
+  @override
+  String get visitInAll => '一共';
+
+  @override
+  String get visitMonthPrevious => '上个月';
+
+  @override
+  String get visitMonthNext => '下个月';
+
+  @override
+  String visitDayCame(String date) {
+    return '$date，来过';
+  }
+
+  @override
+  String get visitMilestoneFirst => '第一个泡泡，欢迎来海边';
+
+  @override
+  String get visitMilestone3 => '连续 3 天，鲸鱼记住你了';
+
+  @override
+  String get visitMilestone7 => '整整一周，海边多了张熟面孔';
+
+  @override
+  String get visitMilestone14 => '两周没断，浪都认得你了';
+
+  @override
+  String get visitMilestone30 => '连续 30 天，攒满一个月的泡泡';
+
+  @override
+  String get visitMilestone100 => '100 天了，这片海有你一份';
+
+  @override
+  String get visitMilestone365 => '一整年，谢谢你每天都来';
+
+  @override
+  String visitTopLine(int count) {
+    return '来过 $count 天';
+  }
+
+  @override
+  String visitStarsLine(int stars) {
+    final intl.NumberFormat starsNumberFormat =
+        intl.NumberFormat.decimalPattern(localeName);
+    final String starsString = starsNumberFormat.format(stars);
+
+    return '$starsString 人在 GitHub 点了 Star';
+  }
 
   @override
   String get voiceSettingsTitle => '语音';
