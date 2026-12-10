@@ -4928,6 +4928,119 @@ void main() {
     expect(guest.state.neighbors, isEmpty);
   });
 
+  test('pair confirmation shares the approved scanner card once and keeps its draft private', () async {
+    final guestId = guest.id;
+    final hostId = host.id;
+    final invite = (await host.actions.createInvite())!;
+    await guest.actions.acceptInvite(invite.link.toString());
+    expect(guest.state.neighbors, isEmpty);
+    await guest.actions.publishCard(guest.state.card!.copyWith(fishName: '等回应时的新名字'));
+    final guestStore = await phoneStore(guest);
+    final approved = await guest.codec.verify(guestStore.ownWire!);
+    const draftText = '这份草稿还没有确认';
+    guest.drafter.nextPersona = draftText;
+    await guest.actions.draftCard();
+    expect(guest.state.draft!.publicPersona, draftText);
+    expect(guestStore.pendingMail(), isEmpty);
+
+    await host.actions.sync();
+    expect(host.state.neighbors.single.card.fishName, isNot(approved.card.fishName));
+    final postsBeforeConfirmation = worker.mailPosts[hostId] ?? 0;
+    worker.preserveNextAckFor = guestId;
+    await guest.actions.sync();
+    final updates = List<Map<String, Object?>>.of(worker.mail[hostId]!);
+    await host.actions.sync();
+    expect(host.state.neighbors.single.card.fishName, approved.card.fishName);
+    expect(host.state.neighbors.single.card.publicPersona, approved.card.publicPersona);
+    expect((await phoneStore(host)).neighborWire(guestId), approved.json);
+    expect(worker.mailPosts[hostId], postsBeforeConfirmation + 1);
+    expect(updates, hasLength(1));
+    final update = await openSocialMail(
+      await host.container.read(socialIdentityProvider.future),
+      base64Url.decode(base64Url.normalize(updates.single['body']! as String)),
+    );
+    expect(update.kind, 'card');
+    expect(update.body, isEmpty);
+    expect(update.from.json, approved.json);
+    expect(guest.state.draft!.publicPersona, draftText);
+    expect(guest.state.pendingPairs, isEmpty);
+
+    // The relay retained the first pair_ok after its ACK. A repeated successful
+    // receipt cannot enqueue another card or publish the still-unapproved draft.
+    expect(worker.mail[guestId], hasLength(1));
+    await guest.actions.sync();
+    expect(worker.mailPosts[hostId], postsBeforeConfirmation + 1);
+    expect(worker.mail[hostId], isEmpty);
+    expect(worker.mail[guestId], isEmpty);
+    expect(guestStore.pendingMail(), isEmpty);
+    expect(guest.state.draft!.publicPersona, draftText);
+  });
+
+  test('pair confirmation sends one scanner card even without a pending edit', () async {
+    final guestId = guest.id;
+    final hostId = host.id;
+    final invite = (await host.actions.createInvite())!;
+    await guest.actions.acceptInvite(invite.link.toString());
+    await host.actions.sync();
+    final postsBeforeConfirmation = worker.mailPosts[hostId] ?? 0;
+    await guest.actions.sync();
+    expect(worker.mailPosts[hostId], postsBeforeConfirmation + 1);
+    expect(worker.mail[hostId], hasLength(1));
+    final update = await openSocialMail(
+      await host.container.read(socialIdentityProvider.future),
+      base64Url.decode(base64Url.normalize(worker.mail[hostId]!.single['body']! as String)),
+    );
+    expect(update.kind, 'card');
+    expect(update.from.json, (await phoneStore(guest)).ownWire);
+    await host.actions.sync();
+    expect(worker.mail[hostId], isEmpty);
+    expect(host.state.neighbors.single.card.fishId, guestId);
+    expect(guest.state.neighbors.single.card.fishId, hostId);
+  });
+
+  test('pair confirmation card is withdrawn when the scanner hides before delivery', () async {
+    final guestId = guest.id;
+    final hostId = host.id;
+    final invite = (await host.actions.createInvite())!;
+    await guest.actions.acceptInvite(invite.link.toString());
+    await host.actions.sync();
+    final store = await phoneStore(guest);
+    final postsBeforeConfirmation = worker.mailPosts[hostId] ?? 0;
+    final acknowledging = Completer<void>();
+    final release = Completer<void>();
+    worker.beforeRequest = (request) async {
+      if (request.method == 'POST' && request.url.path == '/api/fish/v1/$guestId/mail/ack' &&
+          !acknowledging.isCompleted) {
+        acknowledging.complete();
+        await release.future;
+      }
+    };
+    final polling = guest.actions.sync();
+    try {
+      await acknowledging.future.timeout(const Duration(seconds: 5));
+      expect(guest.state.pendingPairs, isEmpty);
+      expect(guest.state.neighbors.single.card.fishId, hostId);
+      final queued = store.pendingMail();
+      expect(queued, hasLength(1));
+      final update = await openSocialMail(
+        await host.container.read(socialIdentityProvider.future),
+        queued.single.frame,
+      );
+      expect(update.kind, 'card');
+      await guest.actions.setHidden(true);
+      expect(store.pendingMail(), isEmpty);
+      expect(worker.cards.containsKey(guestId), isFalse);
+    } finally {
+      worker.beforeRequest = null;
+      release.complete();
+      await polling;
+    }
+    expect(guest.state.hidden, isTrue);
+    expect(worker.mailPosts[hostId], postsBeforeConfirmation);
+    expect(worker.mail[hostId], isEmpty);
+    expect(worker.mail[guestId], isEmpty);
+  });
+
   test('an old confirmation cannot complete a replacement request to the same neighbor', () async {
     final old = (await host.actions.createInvite())!;
     await guest.actions.acceptInvite(old.link.toString());
