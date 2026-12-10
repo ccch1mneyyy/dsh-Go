@@ -642,6 +642,7 @@ class _Phone {
   final runner = _Runner();
   final account = MemorySecretStore();
   DateTime Function()? currentTime;
+  Duration? Function(int, Object)? retry;
   void Function()? beforeRunnerBuild;
   SocialCardCodec codec = const SocialCardCodec();
   late ProviderContainer container;
@@ -653,6 +654,7 @@ class _Phone {
     final committed = visitCommitted;
     final remembered = memoryAcknowledged;
     container = ProviderContainer(
+      retry: retry,
       overrides: [
         socialStoreProvider.overrideWith((ref) async {
           final db = realVisitMemory
@@ -1325,6 +1327,9 @@ void main() {
       final (_, hostRunner) = await enableRealVisitMemory();
       await host.openMemory();
       if (coldMemory) {
+        // Observe the terminal storage error without provider backoff. The
+        // production retry delay and wake-up policy are outside this test.
+        host.retry = (_, _) => null;
         worker.advance(const Duration(seconds: 1));
         host.restart();
         await host.actions.sync();
