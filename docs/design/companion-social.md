@@ -45,6 +45,18 @@
 
 `pair`（`{token}`）、`pair_ok`（`{token}`）、`pair_no`（`{token, reason: expired|used|invalid}`）、`card`（新名片在 `from`）、`postcard`（`reportForHostOwner`/`guestGift`/`hostGift`/`transcript`/`at`/`id`）。Worker 不解析明文。
 
+### 异步串门（互聊）
+
+只有已结契邻居的帧能推进；会话 `id` 为 16 字节随机值（无填充 base64url），后续帧须匹配会话里双方名片的 fishId 与两把公钥。四句严格按 G0、H0、G1、H1 交替，每句 ≤120 个 grapheme，礼物名与附言 ≤40。
+
+| kind | body | 含义 |
+|---|---|---|
+| `visit_open` | `id, startedAt, hostStamp, gift, note, guestGift, text` | 访客的 G0；`hostStamp` 等于接待方当前名片的 `updatedAtMs` |
+| `visit_reply` | `id, turn, text, giftName` | turn 1/2/3 = H0/G1/H1，每封一句；`giftName` 只在 turn 1 非空 |
+| `visit_end` | `id, at, realCount, guestGift, hostGift, transcript, reportForHostOwner` | 访客锁定的四句与真实前缀长度（0–4）；`realCount=4` 时报告为 null |
+
+字段必须齐全、不收多余字段。对方是旧版本、关了接待、隐身或 24 小时未回时，访客本机补完剩余回合，并同事务排入 `visit_end` 和同 id 的旧式 `postcard`（旧客户端忽略未知 kind）。接待默认开（`receiveGuests`），聊起近况默认关（`shareVisitMemories`）。结束后双方各在本角色记忆写一条 `episode`/`our_story`，来源 `social_visit`，对方的话只作引用；稳定事件 ID 加收据表保证重试不重复、删掉的不复活。
+
 ### 限额与错误码
 
 - **限额**：来源按 IPv4 地址或 IPv6 /64 分组。脉搏 `120/60s`、认领 `5/60s`、投信 `20/60s`；投信滚动小时 `128 次 / 256 KiB`，同来源跨收件人共用；单来源单箱未确认 `8 帧 / 16 KiB`，全箱 `64 KiB`。

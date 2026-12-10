@@ -175,11 +175,21 @@ class SocialPace {
 
 /// A trip under way. The room shows her away until it ends.
 class SocialOuting {
-  const SocialOuting({required this.neighbor, required this.gift, required this.startedAt});
+  const SocialOuting({
+    required this.neighbor,
+    required this.gift,
+    required this.startedAt,
+    this.visitId,
+    this.transcript = const [],
+    this.waitingForReply = false,
+  });
 
   final SocialNeighbor neighbor;
   final VisitGift gift;
   final DateTime startedAt;
+  final String? visitId;
+  final List<VisitLine> transcript;
+  final bool waitingForReply;
 }
 
 /// The pairing code shown as a QR and as text to copy.
@@ -217,6 +227,9 @@ class CompanionSocialState {
     this.pace = const SocialPace(),
     this.sharePulse = true,
     this.hidden = false,
+    this.receiveGuests = true,
+    this.shareVisitMemories = false,
+    this.hasRetryableVisits = false,
   });
 
   /// False until this phone's social identity is loaded.
@@ -251,6 +264,15 @@ class CompanionSocialState {
 
   /// 深潜隐身: the hosted card is withdrawn and no heartbeats go out.
   final bool hidden;
+
+  /// Whether this companion may generate replies to visiting neighbors.
+  final bool receiveGuests;
+
+  /// Whether the controller may offer a short redacted local memory to a visit.
+  final bool shareVisitMemories;
+
+  /// A local guest or host generation is paused until an explicit retry.
+  final bool hasRetryableVisits;
 
   int get unread => postcards.where((p) => !p.read).length;
 }
@@ -308,12 +330,18 @@ abstract class CompanionSocialController extends Notifier<CompanionSocialState> 
 
   /// Starts a trip; returns once she has left. [note] is「顺便带句话」.
   Future<void> sendVisit(String fishId, {required VisitGift gift, String? note});
+
+  /// Explicit permission to retry a failed local generation. Background sync
+  /// and acknowledging an error do not retry a rejected model answer.
+  Future<void> retryVisit({String? visitId}) async {}
   void acknowledgeHomecoming();
   Future<void> markRead(String postcardId);
   Future<void> keepPostcard(String postcardId);
   Future<void> setPace(SocialPace pace);
   Future<void> setSharePulse(bool on);
   Future<void> setHidden(bool on);
+  Future<void> setReceiveGuests(bool on) async {}
+  Future<void> setShareVisitMemories(bool on) async {}
   Future<void> removeNeighbor(String fishId, {bool block = false});
   Future<void> setPinned(String fishId, {required bool pinned});
 }
