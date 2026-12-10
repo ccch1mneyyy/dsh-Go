@@ -7,7 +7,7 @@ import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show ProviderException;
 import 'package:path_provider/path_provider.dart';
-import 'package:sqlite3/sqlite3.dart' show SqliteException;
+import 'package:sqlite3/sqlite3.dart' show SqlError, SqliteException;
 
 import '../../state/easter_egg_state.dart';
 import '../../state/workshop_account_state.dart';
@@ -747,7 +747,7 @@ class RealCompanionSocialController extends CompanionSocialController {
           _render();
         } on SqliteException catch (error) {
           // The committed result can still be read while another writer holds a reservation.
-          if (error.resultCode == 5 && ref.mounted) {
+          if (error.resultCode == SqlError.SQLITE_BUSY && ref.mounted) {
             _updateState(_db.snapshot(_now), hostingPending: _db.pendingHosting != null);
           }
           rethrow;
