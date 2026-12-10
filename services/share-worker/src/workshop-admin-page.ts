@@ -378,6 +378,7 @@ const adminLogic = (() => {
     L.text(byId('public-preview-caption'), ''); notice('public-preview-status', '');
   }
   function closeConfirmation() {
+    next('confirmation', null);
     offered = null; byId('confirm').hidden = true;
     if (focusBeforeConfirmation && focusBeforeConfirmation.isConnected) focusBeforeConfirmation.focus();
     focusBeforeConfirmation = null;
@@ -744,6 +745,7 @@ const adminLogic = (() => {
   }
   async function offerAction(operation, decision) {
     if (!connected || mutation) return;
+    const offerTicket = next('confirmation', null);
     let params, title, impact, target, readTicket, view, id;
     if (operation === 'rework') {
       if (activeView !== 'submissions' || !submissionDetail || submissionLoading || submissionError) return;
@@ -751,9 +753,10 @@ const adminLogic = (() => {
       if (!item.submittedAt) return;
       const nextVersion = byId('rework-version').value.trim();
       readTicket = submissionTicket;
-      let preview;
-      try { preview = await previewFile(); } catch (error) { notice('global-notice', errorText(error), true); return; }
-      if (!current(readTicket, item.submissionId) || activeView !== 'submissions' || mutation) return;
+      let preview, previewError = null;
+      try { preview = await previewFile(); } catch (error) { previewError = error; }
+      if (!current(offerTicket, null) || !current(readTicket, item.submissionId) || activeView !== 'submissions' || mutation) return;
+      if (previewError) { notice('global-notice', errorText(previewError), true); return; }
       id = item.submissionId; target = 'submission:' + id; view = 'submissions';
       params = { id, reason: byId('review-reason').value, ...(nextVersion ? { version: nextVersion } : {}), ...(preview ? { preview } : {}) };
       title = item.metadata.title.zh + ' · ' + item.metadata.kind + ' / ' + item.metadata.id + ' / ' + item.metadata.version + '\n投稿 ' + id
