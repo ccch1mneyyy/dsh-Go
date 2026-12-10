@@ -568,7 +568,11 @@ export const PAGE_SCRIPT = `'use strict';
         lock.hidden = false;
         showError(failure(r.status));
       }
-    }, function () {}).then(function () { link.removeAttribute('aria-disabled'); });
+    }, function () {
+      release.hidden = true;
+      lock.hidden = false;
+      showError(d.offline);
+    }).then(function () { link.removeAttribute('aria-disabled'); });
   });
 })();
 `;
