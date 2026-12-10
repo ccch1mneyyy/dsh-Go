@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart' show SqlError, SqliteException;
 
 import '../../state/easter_egg_state.dart';
+import '../../state/slim_mode_state.dart';
 import '../../state/workshop_account_state.dart';
 import '../../whale_island/whale_island_client.dart';
 import '../companion_roster.dart' show currentSocialRosterOwner;
@@ -121,7 +122,7 @@ class RealCompanionSocialController extends CompanionSocialController {
   }
 
   void _backgroundSync() {
-    if (ref.mounted) unawaited(sync().catchError((Object _) {}));
+    if (_isCurrent(null)) unawaited(sync().catchError((Object _) {}));
   }
 
   Future<void> _ready() => _opening ??= _open().catchError((Object e, StackTrace trace) {
@@ -174,7 +175,10 @@ class RealCompanionSocialController extends CompanionSocialController {
     }
   }
 
-  bool _isCurrent(int? epoch) => ref.mounted && (epoch == null || epoch == _rosterEpoch);
+  bool _isCurrent(int? epoch) =>
+      ref.mounted &&
+      ref.read(slimModeProvider).shows(SlimFeature.companion) &&
+      (epoch == null || epoch == _rosterEpoch);
 
   void _checkLive([int? epoch]) {
     if (!_isCurrent(epoch)) throw const _SocialActionCancelled();
@@ -189,6 +193,8 @@ class RealCompanionSocialController extends CompanionSocialController {
 
   Future<T?> _local<T>(Future<T> Function() action, {int? epoch}) async {
     try {
+      _checkLive(epoch);
+      await ref.read(slimModeProvider.notifier).ready;
       _checkLive(epoch);
       await _ready();
       _checkLive(epoch);
@@ -205,7 +211,7 @@ class RealCompanionSocialController extends CompanionSocialController {
   }
 
   void _render() {
-    if (!ref.mounted) return;
+    if (!_isCurrent(null)) return;
     final now = _now.toLocal();
     _db.expirePendingPairs(now);
     final day = SocialStore.localDay(now);
@@ -232,7 +238,8 @@ class RealCompanionSocialController extends CompanionSocialController {
             );
       _revision = revision;
       _day = day;
-    } else if (state.hostingPending == pending &&
+    } else if (state.ready &&
+        state.hostingPending == pending &&
         state.drafting == _drafting &&
         state.outing == (_outing ?? _dialogueOuting) &&
         state.homecoming == _homecoming &&
@@ -563,6 +570,7 @@ class RealCompanionSocialController extends CompanionSocialController {
       _checkLive();
       if (await _receive(mail, arrivedAt: DateTime.fromMillisecondsSinceEpoch(item.at))) ack.add(item.id);
     }
+    _checkLive();
     _expireDialogues();
     _render();
     await _client.ackMail(_self, ack);
@@ -1038,7 +1046,7 @@ class RealCompanionSocialController extends CompanionSocialController {
   }
 
   void _resumeDialogues() {
-    if (!ref.mounted) return;
+    if (!_isCurrent(null)) return;
     if (_dialogues != null) {
       _resumeAgain = true;
       return;
@@ -1078,7 +1086,7 @@ class RealCompanionSocialController extends CompanionSocialController {
   Future<void> _runDialogues() async {
     await _local(() async {
       final tried = <(String, int)>{};
-      while (ref.mounted) {
+      while (_isCurrent(null)) {
         final pending = _db.pendingVisits();
         final revisions = {for (final value in pending) (value.localKey, value.revision)};
         _failedDialogueTurns.removeWhere((turn) => !revisions.contains(turn));
@@ -1090,7 +1098,7 @@ class RealCompanionSocialController extends CompanionSocialController {
         try {
           await _workDialogue(visit);
         } catch (error) {
-          if (!ref.mounted) return;
+          if (!_isCurrent(null)) return;
           // Background sync is not permission to keep paying for an unusable
           // answer. Explicit retry or a new accepted revision can resume it.
           if ((error is FormatException ||
@@ -1110,7 +1118,7 @@ class RealCompanionSocialController extends CompanionSocialController {
       }
       _render();
       for (final visit in _db.pendingVisitMemories()) {
-        if (!ref.mounted) return;
+        if (!_isCurrent(null)) return;
         try {
           await _rememberDialogue(visit);
         } catch (_) {
