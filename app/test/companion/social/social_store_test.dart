@@ -343,6 +343,108 @@ void main() {
     expect(store.neighborWire('friend'), confirmed);
   });
 
+  test('confirming a newer card writes the neighbor once', () async {
+    final identity = await SocialIdentity.load(MemorySecretStore());
+    final peer = SocialCard(fishId: identity.fishId, fishName: '扫码时名片', ownerAlias: '');
+    final expected = await const SocialCardCodec().sign(peer, identity, updatedAtMs: 7);
+    final incoming = await const SocialCardCodec().sign(peer.copyWith(fishName: '确认时新名片'), identity, updatedAtMs: 8);
+    final token = encodeSocialBase64(List<int>.filled(16, 1));
+    final request = store.stagePair(expected.card, expected.json, _at, _frame, token: token)!;
+    store.saveDraft(_me);
+    final draft = store.snapshot(_at).draft;
+
+    final db = sqlite3.open('${root.path}/social.sqlite');
+    final confirmer = SocialStore(db);
+    addTearDown(confirmer.close);
+    final writes = <SqliteUpdateKind>[];
+    final updates = db.updatesSync.listen((event) {
+      if (event.tableName == 'neighbors') writes.add(event.kind);
+    });
+    try {
+      expect(
+        confirmer.confirmStagedPair(
+          incoming.card,
+          incoming.json,
+          token: token,
+          now: _at.add(const Duration(minutes: 2)),
+        ),
+        isTrue,
+      );
+    } finally {
+      await updates.cancel();
+    }
+
+    expect(store.neighborWire(identity.fishId), incoming.json);
+    final state = store.snapshot(_at);
+    expect(state.neighbors.single.card.fishName, incoming.card.fishName);
+    expect(state.neighbors.single.pairedAt, _at);
+    expect(state.pendingPairs, isEmpty);
+    expect(store.scannedInviteUsed(identity.fishId, token), isTrue);
+    expect(store.hasPendingMail(request), isFalse);
+    expect(store.pendingMail(), isEmpty);
+    expect(state.draft, same(draft));
+    confirmer.saveDraft(_me);
+    expect(store.snapshot(_at).draft, isNot(same(draft)));
+    expect(writes, [SqliteUpdateKind.insert]);
+  });
+
+  test('confirmation keeps the first card at the newest revision and the original pairing time', () async {
+    final identity = await SocialIdentity.load(MemorySecretStore());
+    final peer = SocialCard(fishId: identity.fishId, fishName: '扫码时名片', ownerAlias: '');
+    final cases = <({int expected, int incoming, int? existing, String winner})>[
+      (expected: 8, incoming: 7, existing: null, winner: 'expected'),
+      (expected: 8, incoming: 8, existing: null, winner: 'expected'),
+      (expected: 7, incoming: 8, existing: 9, winner: 'existing'),
+      (expected: 7, incoming: 8, existing: 8, winner: 'existing'),
+      (expected: 7, incoming: 8, existing: 6, winner: 'incoming'),
+    ];
+    for (var index = 0; index < cases.length; index++) {
+      final item = cases[index];
+      final expected = await const SocialCardCodec().sign(peer, identity, updatedAtMs: item.expected);
+      final incoming = await const SocialCardCodec().sign(
+        peer.copyWith(fishName: '回函名片'),
+        identity,
+        updatedAtMs: item.incoming,
+      );
+      final existing = item.existing == null
+          ? null
+          : await const SocialCardCodec().sign(
+              peer.copyWith(fishName: '已经结识的名片'),
+              identity,
+              updatedAtMs: item.existing!,
+            );
+      final token = encodeSocialBase64(List<int>.filled(16, index + 1));
+      final request = store.stagePair(expected.card, expected.json, _at, _frame, token: token)!;
+      final pairedAt = _at.add(const Duration(minutes: 1));
+      if (existing != null) {
+        final ownToken = encodeSocialBase64(List<int>.filled(16, index + 16));
+        store.issueInvite(ownToken, _at.add(SocialStore.inviteLifetime));
+        expect(
+          store.redeemInvite(ownToken, existing.card, existing.json, pairedAt, _frame, rejection: _rejection),
+          isTrue,
+        );
+      }
+      expect(
+        store.confirmStagedPair(incoming.card, incoming.json, token: token, now: _at.add(const Duration(minutes: 2))),
+        isTrue,
+      );
+      final winner = switch (item.winner) {
+        'expected' => expected,
+        'existing' => existing!,
+        _ => incoming,
+      };
+      expect(store.neighborWire(identity.fishId), winner.json, reason: '$item');
+      final state = store.snapshot(_at);
+      expect(state.neighbors.single.card.fishName, winner.card.fishName, reason: '$item');
+      expect(state.neighbors.single.pairedAt, existing == null ? _at : pairedAt, reason: '$item');
+      expect(state.pendingPairs, isEmpty);
+      expect(store.scannedInviteUsed(identity.fishId, token), isTrue);
+      expect(store.hasPendingMail(request), isFalse);
+      expect(store.pendingMail(), hasLength(existing == null ? 0 : 1));
+      store.removeNeighbor(identity.fishId);
+    }
+  });
+
   test('refusal remains visible until dismissal or a new code and stops retries', () {
     final id = store.stagePair(_friend, _wire, _at, _frame, token: 'expired')!;
     expect(
