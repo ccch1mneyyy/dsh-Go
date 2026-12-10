@@ -55,7 +55,7 @@ whenToUse: The user wants to add something of their own to the dsh-go phone app 
    node "${DSH_HOME:-$HOME/.dsh}/skills/dsh-go-plugin/kit/bin/check.mjs" "$P" --load
    ```
    `--load` 会在隔离环境里加载你的代码：查处理函数在不在、视图函数画出来的视图 App 能不能画。
-   `--json` 给机器读；`--lang zh` 指定语言；`--budget toolCard|panel|strip` 按工具卡、面板或状态条检查视图预算；`--app <版本>` 按目标 App 版本判断 `minApp`（不写时按 999.0.0 判断，`minApp` 不会被拦截，检查目标版本时必须写出）；面板位置等较新字段不按版本检查。
+   退出码：`0` 没有阻断项（提示可以有）、`1` 有部分不适用、`2` 原生部分或视图整块不能用、`3` 文件读不了——脚本里按它判。`--json` 给机器读；`--lang zh` 指定语言；`--budget toolCard|panel|strip` 按工具卡、面板或状态条检查视图预算；`--app <版本>` 按目标 App 版本判断 `minApp`（不写时按 999.0.0 判断，`minApp` 不会被拦截，检查目标版本时必须写出）；面板位置等较新字段不按版本检查。
 6. **安装**（装上即生效，不用重启）：
    ```sh
    dsh plugin --profile web add "$P"
@@ -91,12 +91,14 @@ whenToUse: The user wants to add something of their own to the dsh-go phone app 
 | `composer.actions` | 2 | `label` 10 字 | `id` `label` `icon?` `effect?` | 有 `effect`：App 直接执行，不写代码；否则调 `on(id)` |
 | `message.actions` | 2 | `label` 12 字 | 同上 | 同上 |
 | `composer.strip` | 1 | `text` 24 字 | `id` `icon?` `text?` `panel?` | `panel` → 打开该面板；否则 `on(id)` |
-| `panels` | 4 | `title` 16 字 | `id` `title` `icon?` `placement?` `presentation?` `view?` | 视图里的按钮 / 行 / 选项 → `actions` |
+| `panels` | 4 | `title` 16 字 | `id` `title` `icon?` `placement?` `presentation?` `view?` `micro?` | 视图里的按钮 / 行 / 选项 → `actions` |
 | `composer.tools` | 2 | `label` 8 字 | `id` `label` `icon?` `effect?` `panel?` `requires?` | `panel` / `effect` App 直接执行（两者只写一个）；否则 `on(id)` |
 | `session.actions` | 2 | `label` 12 字 | `id` `label` `icon?` `effect?` `requires?` | 同胶囊 |
 | `turn.note` | 1 | 每段 16 字 | `id` | 不能点；`turnNote(id, (scope, emit) => …)` 里 `emit({ 回合序号: { text, tone? } })` |
 
 App 另有全局上限：输入框上方胶囊合计 8 个、加号面板工具合计 8 个、回合尾注同时 2 个、note feed 8 条；超过的不显示。面板按钮 pending 状态的 label 不超过 16 字。
+
+`panels[].view` 不是视图函数，是**包内一个 `.json` 文件**的路径（静态视图，≤ 32 KiB），和 `panel(id)` 注册二选一；两者都没有时桥报 `no-handler`。
 
 - `title`、`label`、`text` 写字符串或 `{ "zh": "…", "en": "…" }`；中英文都不能超上限。插件名 `title` ≤ 24 字。
 - `id`：字母数字开头，字母数字和 `_ . -`，≤ 40 字；**整个插件内不能重复**（跨插槽也算）。
@@ -105,11 +107,12 @@ App 另有全局上限：输入框上方胶囊合计 8 个、加号面板工具�
 - `presentation`：`page`（推整页，缺省）或 `sheet`（弹层）；较新 App 才认，老 App 忽略，仍按页打开。
 - 视图函数按 `caps.surfaces` 判断 App 能不能画（`hasSurface(caps, 'chat.panel')` 之类），判断不到时退回 `session.tab`。
 - 静态 `effect` 只能用 `insert` `command` `open` `link` `toast` `copy`。
+- `assets`：可选，包内图片目录（如 `"assets"`），给视图里的 `image` / `gallery` 用 `asset:<相对路径>` 引用。必须是个真存在的目录，不能跑出包外。
+- `minApp`：可选，最低 App 版本（如 `"1.0.16"`）。App 版本低于它时原生部分不显示，并提示用户更新 App（桥报 `needs-app` 态）。
+- `capabilities`：可选能力清单。`files` 表示要用系统选择器选文件/图片（见下文「选择文件与图片」）；旧 App、旧桥不协商时普通面板仍能打开。
 - `icon`：bolt star sparkle heart flag bookmark pin bell clock alarm calendar todo note document folder search code terminal globe chart lightbulb book puzzle robot chat mail translate image camera mic link summary wrench bug travel school home play refresh archive team wallet palette coin money speaker read copy quote share edit write save paste add remove delete clear fork regenerate reply select-text qr download downloads external info warning check done success error question pending running tip list table panel sidebar menu more expand collapse file folder-open workspace storage pdf zip slides article text diff gallery audio music video video-file play-video pause stop replay generate-image generate-video diagram plugin bot agent skill model tool workflow goal plan job automation command trajectory web web-search browser history time today timezone schedule repeat reminder user account group chats mention invite announcement reaction poll notification send community forum feedback wechat qq telegram discord phone computer cloud server power restart retry theme color text-size pet featured badge favorite settings
 
 不认识的图标会画成默认图标，不报错。不要用锁、钥匙、盾牌这类图标表达安全/私密：App 不保证这些语义，容易误导。
-- `minApp`：可选，最低 App 版本（如 `"1.0.16"`）。App 版本低于它时原生部分不显示，并提示用户更新 App。
-- `capabilities`：可选能力清单。`files` 表示要用系统选择器选文件/图片（见下文「选择文件与图片」）；旧 App、旧桥不协商时普通面板仍能打开。
 
 ## 处理（`ctx.dshGo`）
 
@@ -145,7 +148,7 @@ export function apply(ctx) {
 |---|---|
 | `scope` | `{ sessionId?, turnId?, messageId?, callId? }`；点按时另有声明过的 `clipboard` / `draft` / `message` |
 | `event` | `{ surface, id, action?, value?, locale }`；面板点按：`action` 是视图里的动作 id，`value` 是 args（`options` → `{ value }`，`confirm` → `{ confirmed }`） |
-| `caps` | 视图函数：`{ protocol, app, locale, surfaces, components }`；数据函数：`{ protocol, locale }` |
+| `caps` | 视图函数：`{ protocol, app, locale, surfaces, components, features }`；数据函数：`{ protocol, locale }`。`features` 是 App 协商到的可选能力（`audio` `voice` `micro` `overlay` `files`），`surfaces` 里还有 `plugin` / `chat.panel` 这类较新插槽 |
 
 **返回的效果**（一次 ≤ 4 个，点按后 3 秒内返回才执行）：
 
@@ -157,8 +160,10 @@ export function apply(ctx) {
 | `{ link: 'https://…' }` | 用户确认后浏览器打开，只收 https |
 | `{ open: 'panel:stats' }` / `{ open: '页面 id' }` | 打开本插件面板或 App 页面 |
 | `{ command: 'compact' }` | 在当前对话执行斜杠命令 |
-| `{ refresh: true }` / `{ patch: {…} }` | 面板重取视图 / 合并数据 |
+| `{ refresh: true }` / `{ patch: {…} }` | 面板重取视图 / 合并数据（**只能在面板点按时用**；胶囊 / 菜单 / 状态条点按时必须写成完整形式 `{ type: 'refresh', id: '面板id' }`、`{ type: 'patch', id: '面板id', data: {…} }`，否则整个效果被丢掉并记违规） |
 | 多个键写在一个对象里 | 按顺序都执行，例如 `{ copy: md, toast: '已复制' }` |
+
+简写只展开**顶层键名**：`{ patch: X }` 变成 `{ type: 'patch', data: X }`，`id` 是并列字段，**不能塞进 `patch` 里**。写成 `patch: { id: 'p', data: {…} }` 的结果是给面板合并 `{ id, data: {…} }` 这么个嵌套对象，绑定 `{$: 'data.accounts'}` 取不到值、显示「—」。要带 id 就用完整形式。
 
 **慢活（调模型、联网）用延后效果**：先回 `pending`，App 显示等待；结果 ≤ 60 秒到，只能是 `insert` `copy` `toast` `patch`；每插件同时最多 2 个；`signal` 在取消 / 超时 / 断开时触发，收到就停。
 
@@ -200,9 +205,13 @@ ctx.dshGo.on('translate', (scope) => ({
 | `actions` | `items: [{ label, action, icon?, style?: primary\|plain }]`（≤ 4，至多一个 primary） |
 | `options` | `id` `options: [{ label, value? }]` `multi?` `selected?` |
 | `confirm` | `id` `confirmLabel?` `cancelLabel?` |
-| `image` | `src`：`/dsh-go/v1/…` 同源路径或 ≤ 64 KiB 的 `data:image/…`；`alt?` `aspect?` |
+| `image` | `src`：`asset:<清单 assets 目录里的相对路径>`（png / jpg / webp / gif）或 ≤ 64 KiB 的 `data:image/…;base64,…`；`alt?` `aspect?`（宽 / 高，0.25–4）`caption?` |
 
-`action` 写动作 id 字符串，或 `{ "id": "open", "args": { … } }`（args ≤ 1 KiB）。上限：面板 32 KiB / 120 个组件 / 8 层；工具卡 8 KiB / 40 个 / 6 层，第 0 期不能点。
+`action` 写动作 id 字符串，或 `{ "id": "open", "args": { … } }`（args ≤ 1 KiB）。上限：面板 32 KiB / 120 个组件 / 8 层；工具卡 8 KiB / 40 个 / 6 层，第 0 期不能点；状态条 2 KiB / 8 个 / 3 层。
+
+`image` 的 `src` **只认 `asset:` 和 `data:`**：写 `/dsh-go/v1/…` 或 http 地址不报错，但只画占位。要用图片就在清单里加 `"assets": "assets"`（指向包内目录，相对路径），图片放进去，视图里写 `"src": "asset:icons/a.png"`（相对 `assets` 目录）。`data:` 另有单边 ≤ 4096、总像素 ≤ 400 万的上限。
+
+其余会在运行时咬人的数：数据推送 ≤ 32 KiB、合并补丁 ≤ 16 KiB、**每秒最多 4 次**（多了丢弃）；首帧数据 1 秒内不到就先画占位；点按处理 3 秒内要返回；`link` ≤ 2048 字；连续 5 次违规后桥会把整个插件降级（`degraded`），原生部分不再显示。
 
 工具卡：
 
