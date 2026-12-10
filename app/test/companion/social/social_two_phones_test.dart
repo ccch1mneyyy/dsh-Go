@@ -1906,6 +1906,13 @@ void main() {
                 posts: 0,
                 delivered: 0,
               ));
+              expect(store.ownWire, isNull);
+              expect(guest.state.card, isNull);
+              expect(store.pendingHosting, isNotNull);
+              expect(worker.cards.containsKey(guestId), isTrue);
+              await actions.sync().timeout(watchdog);
+              expect(store.pendingHosting, isNull);
+              expect(worker.cards.containsKey(guestId), isFalse);
             } else if (creating) {
               expect(observed, (
                 returned: true,

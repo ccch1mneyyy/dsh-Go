@@ -405,7 +405,7 @@ class RealCompanionSocialController extends CompanionSocialController {
   }
 
   @override
-  Future<SocialInvite?> createInvite() => _ordered(() async {
+  Future<SocialInvite?> createInvite() => _ordered<SocialInvite?>(() async {
     final epoch = _rosterEpoch;
     final generation = _db.rosterGeneration;
     _published();
