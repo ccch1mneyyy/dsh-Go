@@ -94,10 +94,14 @@ host_state() {
 }
 
 HOST=
+HOST_STATE=
 for h in "${CANDIDATES[@]}"; do
   state=$(host_state "$h")
   echo "  $h: $state"
-  if [[ -z "$HOST" && ( "$state" == free || "$state" == ours ) ]]; then HOST=$h; fi
+  if [[ ( "$state" == ours && "$HOST_STATE" != ours ) || ( -z "$HOST" && "$state" == free ) ]]; then
+    HOST=$h
+    HOST_STATE=$state
+  fi
 done
 wildcard=$(cf GET "/zones/$ZONE/dns_records?name=*.$ZONE_NAME")
 if ok "$wildcard" && [[ $(jq '.result | length' <<<"$wildcard") != 0 ]]; then
