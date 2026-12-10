@@ -140,6 +140,7 @@ class RealCompanionSocialController extends CompanionSocialController {
         throw StateError('The stored card belongs to another identity.');
       }
     }
+    await _self.preservePublicationTime(_db.lastPublishedAtMs);
     _checkLive();
     _render();
   }
@@ -351,7 +352,8 @@ class RealCompanionSocialController extends CompanionSocialController {
         island = claim.toJson();
       }
     }
-    final stamp = max(_now.millisecondsSinceEpoch, (_db.lastPublishedAtMs ?? -1) + 1);
+    final stamp = await _self.nextPublicationTime(_now.millisecondsSinceEpoch, after: _db.lastPublishedAtMs);
+    _checkLive(epoch);
     final signed = await _client.codec.sign(card, _self, updatedAtMs: stamp, whaleIsland: island);
     _checkLive(epoch);
     final updates = <String, Uint8List>{};
