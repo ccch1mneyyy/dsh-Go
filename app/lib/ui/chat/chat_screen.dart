@@ -27,6 +27,7 @@ import '../../runtime/runtime_state.dart' show localRuntimeProvider;
 import '../../speech/read_aloud.dart';
 import '../../speech/voice_cloud.dart';
 import '../../state/android_features.dart';
+import '../../state/chat_reveal.dart';
 import '../../state/account_state.dart';
 import '../speech/voice_call_page.dart';
 import '../../state/streaming_asr_state.dart';
@@ -1859,6 +1860,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     // one fix rather than a blank list.
     final idleBlank =
         idle != null && sessionId != null && ref.watch(chatProvider(sessionId).select((s) => s.items.isEmpty));
+    // A turn picked to read here (对话详情's trajectory, wherever it was
+    // opened from, 全部功能 included): what covers the chat steps back.
+    ref.listen(chatRevealProvider, (_, reveal) {
+      if (reveal == null || !reveal.toTurn || reveal.sessionId != sessionId) return;
+      final route = ModalRoute.of(context);
+      if (route == null || route.isCurrent) return;
+      Navigator.of(context).popUntil((r) => r == route);
+    });
 
     // 只盯顶栏 / 输入条需要的几个字段:流式增量不重建整页。
     final chat = sessionId == null
