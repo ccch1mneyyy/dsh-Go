@@ -67,7 +67,7 @@ SocialModel socialModel(Ref ref) {
       if (const {'companion/auxiliary-busy', 'RATE_LIMIT'}.contains(error.code) || status == 429 || rejection != null) {
         throw const SocialException(SocialFailure.rateLimited);
       }
-      if (status == 413) throw const SocialReplyUnavailable();
+      if (status == 413 || error.code == 'request-limit') throw const SocialReplyUnavailable();
       throw SocialException(error.configuration ? SocialFailure.noModel : SocialFailure.offline);
     }
   };
