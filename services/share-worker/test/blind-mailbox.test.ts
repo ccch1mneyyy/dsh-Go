@@ -337,6 +337,55 @@ describe('mail frame alarm scans', () => {
         } finally { f.close(); }
       });
     });
+    it('keeps a rejected mailbox minimum warm but scans after restart', async () => {
+      const signedAt = START + 120_000;
+      const expectedAlarm = signedAt + FIVE_MIN + 1;
+      const f = frameBox(() => START);
+      try {
+        const signed = signedMail(f);
+        vi.setSystemTime(signedAt);
+        const capture = async (response: Response) => ({
+          ...f.observe(response),
+          body: await response.json(),
+          cache: response.headers.get('Cache-Control'),
+          seen: f.storage.db.prepare('SELECT sig, until FROM seen ORDER BY sig').all(),
+          sources: f.storage.db.prepare('SELECT id FROM frame_sources ORDER BY id').all(),
+          lookups: f.sql.mock.calls
+            .filter(([query]) => query === 'SELECT 1 FROM seen WHERE sig = ?')
+            .map(([, sig]) => sig),
+        });
+
+        const first = await capture(await signed());
+        expect(first).toEqual({
+          status: 200, alarm: expectedAlarm, minScans: 1, expiryScans: 2,
+          frames: [], body: { frames: [] }, cache: 'no-store',
+          seen: [{ sig: expect.any(String), until: expectedAlarm }],
+          sources: [], lookups: [first.seen[0]?.sig],
+        });
+
+        f.sql.mockClear();
+        const replay = await capture(await signed());
+        expect(replay).toEqual({
+          ...first,
+          status: 401,
+          body: { error: 'bad_signature' },
+          minScans: 0,
+          expiryScans: 0,
+        });
+
+        f.boxes.restart(fixture.fishId);
+        f.sql.mockClear();
+        const coldReplay = await capture(await signed());
+        expect(coldReplay).toEqual({
+          ...first,
+          status: 401,
+          body: { error: 'bad_signature' },
+          minScans: 1,
+          expiryScans: 2,
+        });
+      } finally { f.close(); }
+    });
+
   });
 
   it('skips the warm anonymous MIN scan without changing frames or the alarm', async () => {

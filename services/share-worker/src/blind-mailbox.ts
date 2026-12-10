@@ -248,7 +248,7 @@ export class BlindMailbox {
       }
       return done();
     });
-    await this.schedule(removedMinimum ? undefined : now, minLifetime);
+    await this.schedule(removedMinimum ? undefined : now, result.ok ? minLifetime : Infinity);
     return result;
   }
 }
