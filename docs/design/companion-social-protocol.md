@@ -96,7 +96,7 @@ App 的 CompanionSocialState.pendingPairs 使用 List<SocialPendingPair>，每�
 | `visit_reply` | `id, turn, text, giftName` | turn 为 1、2、3，依次是 H0、G1、H1；每封只携带下一句 |
 | `visit_end` | `id, at, realCount, guestGift, hostGift, transcript, reportForHostOwner` | 访客锁定的完整四句及其真实前缀长度 |
 
-所有字段都必须存在，不接收附加字段。note 可以为 null；giftName 只在 turn=1 时是非空回礼名，其余回合必须为 null。gift 是 VisitGift 的枚举名，空手 `none` 的 guestGift 固定为空字符串；其他伴手礼在 G0、回礼在 H0 确定，随后不能更改。文本每句至多 120 个 grapheme，礼物名和附言至多 40 个 grapheme，并通过公开文字脱敏边界。时间字段是 0 至 8640000000000000 的整数毫秒；接待方的配额日期和记忆事件时间取本机接纳时刻，不采用对方自述时间。
+所有字段都必须存在，不接收附加字段。note 可以为 null；giftName 只在 turn=1 时是非空回礼名，其余回合必须为 null。gift 是 VisitGift 的枚举名，空手 `none` 的 guestGift 固定为空字符串；其他伴手礼在 G0、回礼在 H0 确定，随后不能更改。文本每句至多 120 个 grapheme，礼物名和附言至多 40 个 grapheme，并通过公开文字脱敏边界。时间字段是 0 至 8640000000000000 的整数毫秒；接待方按本机接纳开场的 admittedAt 计配额，按本机接纳终局的 finishedAt 记回忆事件时间，不采用对方自述时间。重试总结或写记忆不刷新原 finishedAt。
 
 transcript 恰有四个 `{speaker,text}`，speaker 严格为 guest、host、guest、host。realCount 是 0 至 4 的整数，表示终局前缀中已被双方确认的真实对白。realCount=4 时 reportForHostOwner 必须为 null；其余情况必须是非空的兼容留言。接收端不从模型自述推断来源。
 
@@ -112,7 +112,11 @@ grapheme 上限不能单独保证 8 KiB 上限。控制器在接纳每个新前�
 
 App 的 receiveGuests 默认 true，shareVisitMemories 默认 false。关闭接待或隐身会暂停接待生成与未发送的接待回合；恢复后沿用已经提交的回复。换伙伴或移除邻居取消旧会话。已明确失败的模型结果在当前控制器实例内按会话 revision 暂停，hasRetryableVisits 向界面暴露这一状态，后台 sync 与 acknowledgeHomecoming 不自动重复付费；主人明确调用 retryVisit 可重试。模型回答与本地落库之间进程崩溃仍可能重复模型请求，不提供供应商侧 exactly-once 保证。
 
-回忆写入通过独立 SocialVisitMemory 接口，使用原始角色/档案/删除边界与稳定事件 ID。双方台词仅作为引用，来源分别为 local、peer、simulated；本机选中的近况仅在 shareVisitMemories 开启时读取、脱敏后交给生成器。该接口需要由真实记忆所有者接线；默认空实现不写入，也不冒用屏幕、通知或手工记忆事件。
+回忆写入通过独立 SocialVisitMemory 接口，默认连接与小屋共用的 companionMemoryOwnerProvider，按绝对 support/companion 目录惰性开库。接纳会话时捕获原 archive、control revision、character ID 和包含交接序号的完整角色归属；结束后用稳定事件 ID 写本角色的 episode / our_story，来源为 social_visit。双方台词仅作为引用，来源分别为 local、peer、simulated，不写 memory_messages，不触发主人指令抽取，也不冒用屏幕、通知或手工事件。
+
+SocialStore 的 memory_pending 保留原 scope、结束时间和已格式化正文；真实记忆库的 memory_social_visit_receipts 与卡片同事务落库。完成写入后才清 pending；两步之间崩溃可安全重试。删除卡片使收据 card_id 置空，旧事件不能重建；发生忘记、角色交接或档案替换后，旧任务不得重取新授权。临时开库或写锁失败保留待写；重启时未开库不等于授权撤回。未接纳本机开场的兼容 postcard 只进既有手账，不将来信的模拟台词补造成一次本机接待回忆。
+
+本机近况仅在 shareVisitMemories 开启时从 memoryRetrievalCandidates 挑选当前角色可召回的一条，不以对方话语作为 explicitUserInput；控制器脱敏后最多传 120 个 grapheme，回包采用前仍核对原 scope 和开关。普通聊天的召回另受原有整块长度预算约束，过长社交原话仍完整保存在记忆页和候选中，不保证每次聊天都选入。
 
 ## 计数、限额与错误
 

@@ -891,9 +891,10 @@ class RealCompanionSocialController extends CompanionSocialController {
         return;
       }
       final epoch = _rosterEpoch;
+      final generation = _db.rosterGeneration;
       final scope = await ref.read(socialVisitMemoryProvider)?.capture(rosterKey: _rosterKey);
       _checkLive(epoch);
-      if (_own != self) return;
+      if (_own != self || _db.rosterGeneration != generation) return;
       final now = _now;
       final visit = SocialVisit(
         id: id,
@@ -903,7 +904,7 @@ class RealCompanionSocialController extends CompanionSocialController {
         host: self.card,
         guestWire: mail.from.canonical,
         hostWire: self.canonical,
-        rosterGeneration: _db.rosterGeneration,
+        rosterGeneration: generation,
         admittedAt: now,
         startedAt: DateTime.fromMillisecondsSinceEpoch(body['startedAt']! as int),
         deadline: now.add(const Duration(hours: 24)),
@@ -1142,7 +1143,8 @@ class RealCompanionSocialController extends CompanionSocialController {
       if (!current()) return;
       final persona = ref.read(companionPersonaProvider).custom;
       String? recent;
-      if (_db.shareVisitMemories && memory != null && scope != null && memory.isCurrent(scope)) {
+      if (_db.shareVisitMemories && memory != null && scope != null) {
+        // A resumed visit may not have opened its memory owner in this process.
         final selected = await memory.recentContext(scope);
         if (!current()) return;
         if (_db.shareVisitMemories && memory.isCurrent(scope) && selected != null) {
@@ -1302,7 +1304,8 @@ class RealCompanionSocialController extends CompanionSocialController {
     if (!current()) return;
     final memory = ref.read(socialVisitMemoryProvider);
     final scope = visit.memoryScope;
-    final remember = memory != null && scope != null && memory.isCurrent(scope);
+    // Preserve the captured scope; the async writer opens and validates it.
+    final remember = memory != null && scope != null;
     final text = remember
         ? visitMemoryText(
             selfRole: visit.selfRole,
@@ -1356,14 +1359,12 @@ class RealCompanionSocialController extends CompanionSocialController {
     final memory = ref.read(socialVisitMemoryProvider);
     final scope = visit.memoryScope;
     if (memory == null || scope == null) return;
-    if (memory.isCurrent(scope)) {
-      await memory.remember(
-        scope: scope,
-        eventId: 'social.visit.${_self.fishId}.${visit.localKey}',
-        at: visit.finishedAt!,
-        text: visit.memoryText!,
-      );
-    }
+    await memory.remember(
+      scope: scope,
+      eventId: 'social.visit.${_self.fishId}.${visit.localKey}',
+      at: visit.finishedAt!,
+      text: visit.memoryText!,
+    );
     _checkLive();
     _db.markVisitRemembered(visit.localKey);
   }

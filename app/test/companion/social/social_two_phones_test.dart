@@ -5,6 +5,8 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:dsh_app/companion/companion_float.dart' show companionPackNameProvider;
+import 'package:dsh_app/companion/companion_local.dart';
+import 'package:dsh_app/companion/companion_memory.dart';
 import 'package:dsh_app/companion/companion_roster.dart';
 import 'package:dsh_app/companion/companion_state.dart' show companionNameProvider;
 import 'package:dsh_app/companion/social/companion_social_controller.dart';
@@ -25,7 +27,10 @@ import 'package:dsh_app/state/workshop_account_state.dart';
 import 'package:dsh_app/state/workshop_dependencies.dart';
 import 'package:dsh_app/whale_island/whale_island_client.dart';
 import 'package:dsh_app/whale_island/whale_island_dna.dart';
-import 'package:flutter/widgets.dart' show AppLifecycleState, SizedBox;
+import 'package:dsh_client/companion.dart'
+    show CompanionMemory, CompanionMemoryScopeStore, CompanionMemoryStore, MemoryRow;
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState, SizedBox, StringCharacters;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -432,6 +437,41 @@ class _VisitMemory implements SocialVisitMemory {
   }
 }
 
+class _MemoryObservedStore extends SocialStore {
+  _MemoryObservedStore(super.db, this.committed, this.remembered);
+  final Completer<SocialVisit> committed;
+  final Completer<String> remembered;
+
+  @override
+  bool completeVisit(
+    SocialVisit value, {
+    required VisitPostcard postcard,
+    required bool memoryPending,
+    String? memoryText,
+    List<Uint8List> frames = const [],
+  }) {
+    final changed = super.completeVisit(
+      value,
+      postcard: postcard,
+      memoryPending: memoryPending,
+      memoryText: memoryText,
+      frames: frames,
+    );
+    if (changed && !committed.isCompleted) committed.complete(visit(value.localKey)!);
+    return changed;
+  }
+
+  @override
+  void markVisitRemembered(String localKey) {
+    super.markVisitRemembered(localKey);
+    if (!remembered.isCompleted) remembered.complete(localKey);
+  }
+}
+
+const _memorySupportPath = '/dsh-social-memory-test';
+const _memoryProviderPath = '$_memorySupportPath/companion';
+const _memorySourceKey = 'installed:social-visit';
+
 class _FinishStore extends SocialStore {
   _FinishStore(super.db);
   final failedWrite = Completer<int>();
@@ -539,6 +579,11 @@ class _Phone {
   final SocialCardDrafter? cardDrafter;
   VisitRunner? visitModel;
   SocialVisitMemory? visitMemory;
+  bool realVisitMemory = false;
+  int memoryOpenCount = 0;
+  CompanionMemoryOwner? memoryOwner;
+  Completer<SocialVisit> visitCommitted = Completer();
+  Completer<String> memoryAcknowledged = Completer();
   final SocialStore Function(String) openStore;
   final runner = _Runner();
   final account = MemorySecretStore();
@@ -551,13 +596,38 @@ class _Phone {
 
   void _start() {
     final httpClient = MockClient(worker.handle);
+    final committed = visitCommitted;
+    final remembered = memoryAcknowledged;
     container = ProviderContainer(
       overrides: [
         socialStoreProvider.overrideWith((ref) async {
-          final db = openStore(directory.path);
+          final db = realVisitMemory
+              ? _MemoryObservedStore(sqlite3.open('${directory.path}/social.sqlite'), committed, remembered)
+              : openStore(directory.path);
           ref.onDispose(db.close);
           return db;
         }),
+        if (realVisitMemory)
+          companionMemoryOwnerProvider.overrideWith((ref, _) async {
+            final root = Directory('${directory.path}/companion');
+            await root.create(recursive: true);
+            if (!ref.mounted) throw StateError('The phone closed while opening memory.');
+            final owner = CompanionMemoryOwner(
+              CompanionMemoryStore(
+                sqlite3.open('${root.path}/memory.sqlite'),
+                nowMilliseconds: () => worker.now.millisecondsSinceEpoch,
+              ),
+              CompanionLocal.at(root),
+              nowMilliseconds: () => worker.now.millisecondsSinceEpoch,
+            );
+            memoryOpenCount++;
+            memoryOwner = owner;
+            ref.onDispose(() {
+              if (identical(memoryOwner, owner)) memoryOwner = null;
+              owner.dispose();
+            });
+            return owner;
+          }),
         companionPackNameProvider.overrideWith((ref) async => null),
         socialIdentityStoreProvider.overrideWithValue(identity),
         workshopAccountStoreProvider.overrideWithValue(account),
@@ -586,7 +656,7 @@ class _Phone {
           beforeRunnerBuild?.call();
           return visitModel ?? runner;
         }),
-        socialVisitMemoryProvider.overrideWithValue(visitMemory),
+        if (!realVisitMemory) socialVisitMemoryProvider.overrideWithValue(visitMemory),
         socialCardDrafterProvider.overrideWithValue(cardDrafter ?? drafter),
       ],
     );
@@ -610,10 +680,14 @@ class _Phone {
     return complete.future.timeout(const Duration(seconds: 10)).whenComplete(listener.close);
   }
 
+  Future<CompanionMemoryOwner> openMemory() => container.read(companionMemoryOwnerProvider(_memoryProviderPath).future);
+
   void restart() {
     container.dispose();
     waitStarted = Completer();
     finishWait = Completer();
+    visitCommitted = Completer();
+    memoryAcknowledged = Completer();
     _start();
   }
 
@@ -674,6 +748,46 @@ void main() {
     await host.actions.sync();
     await pair();
     return (guestRunner, hostRunner, guestMemory, hostMemory);
+  }
+
+  Future<(_DialogueRunner, _DialogueRunner)> enableRealVisitMemory() async {
+    const paths = MethodChannel('plugins.flutter.io/path_provider');
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(paths, (call) async {
+      if (call.method == 'getApplicationSupportDirectory') return _memorySupportPath;
+      throw StateError('Unexpected path method ${call.method}');
+    });
+    addTearDown(() => binding.defaultBinaryMessenger.setMockMethodCallHandler(paths, null));
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('companion_identity_owner', _memorySourceKey);
+    final guestRunner = _DialogueRunner(VisitSpeaker.guest);
+    final hostRunner = _DialogueRunner(VisitSpeaker.host);
+    guest.visitModel = guestRunner;
+    host.visitModel = hostRunner;
+    guest.realVisitMemory = true;
+    host.realVisitMemory = true;
+    guest.restart();
+    host.restart();
+    await guest.publish();
+    await host.publish();
+    await pair();
+    expect(guest.memoryOpenCount + host.memoryOpenCount, 0);
+    return (guestRunner, hostRunner);
+  }
+
+  Future<MemoryRow> seedPrivateMemory(_Phone phone, String text) async {
+    final owner = await phone.openMemory();
+    owner.store.saveManual(
+      CompanionMemory(id: '11111111-1111-4111-8111-111111111111', text: text, kind: 'episode'),
+      expectedRowRev: null,
+      currentValueChange: true,
+      realityKnown: true,
+    );
+    owner.changed();
+    return owner.store.cards().single;
+  }
+
+  Future<void> awaitMemoryAcknowledgement(_Phone phone) async {
+    await phone.memoryAcknowledged.future.timeout(const Duration(seconds: 10));
   }
 
   Future<void> syncReply(_Phone sender, _Phone receiver) async {
@@ -758,6 +872,189 @@ void main() {
     expect(host.runner.calls, isEmpty);
   });
 
+  test('real visit memory records both phones once with sharing off and no chat originals', () async {
+    final (guestRunner, hostRunner) = await enableRealVisitMemory();
+    expect(guest.state.shareVisitMemories, isFalse);
+    expect(host.state.shareVisitMemories, isFalse);
+    await openDialogue();
+    await syncReply(host, guest);
+    await syncReply(guest, host);
+    await syncReply(host, guest);
+    await syncReply(guest, host);
+    await host.actions.sync();
+    await awaitMemoryAcknowledgement(guest);
+    await awaitMemoryAcknowledgement(host);
+    expect(guest.memoryOwner!.store.archiveId, isNot(host.memoryOwner!.store.archiveId));
+    for (final phone in [guest, host]) {
+      final store = phone.memoryOwner!.store;
+      final card = store.cards().single;
+      expect(phone.memoryOpenCount, 1);
+      expect(card['source'], {'kind': 'social_visit'});
+      expect(card['kind'], 'episode');
+      expect(card['collection'], 'our_story');
+      final character = card['character_id']! as String;
+      expect(store.companionCharacter(character)!['source_key'], _memorySourceKey);
+      expect(store.memoryRetrievalCandidates(characterId: character).single['id'], card['id']);
+      expect(store.memoryRetrievalCandidates(characterId: null), isEmpty);
+      expect(store.messages(), isEmpty);
+      expect(card['text'], contains(_dialogueLines.first.text));
+      expect(card['text'], contains(_dialogueLines.last.text));
+      expect((await phoneStore(phone)).pendingVisitMemories(), isEmpty);
+      expect(phone.state.postcards.single.transcript.map((line) => line.text), _dialogueLines.map((line) => line.text));
+      expect((phone.state.postcards.single.guestGift, phone.state.postcards.single.hostGift), ('桂花茶', '海边石子'));
+    }
+    expect(guestRunner.calls, ['reply:0', 'reply:2', 'summary']);
+    expect(hostRunner.calls, ['reply:1', 'reply:3', 'summary']);
+    expect([...guestRunner.contexts, ...hostRunner.contexts], everyElement(isNull));
+    expect(guestRunner.oldRunCalls + hostRunner.oldRunCalls, 0);
+  });
+
+  for (final forget in [false, true]) {
+    test(
+      'real visit memory ${forget ? 'honors forgetting' : 'resumes a pending write'} after a cold done restart',
+      () async {
+        final (guestRunner, hostRunner) = await enableRealVisitMemory();
+        final seed = forget ? await seedPrivateMemory(guest, '曾经一起在院子里听过雨。') : null;
+        await openDialogue();
+        await syncReply(host, guest);
+        await syncReply(guest, host);
+        await syncReply(host, guest);
+
+        final entered = Completer<void>();
+        final release = Completer<void>();
+        var hold = true;
+        worker.beforeRequest = (request) async {
+          if (hold && request.method == 'POST' && request.url.path == '/api/fish/v1/${host.id}/mail') {
+            hold = false;
+            entered.complete();
+            await release.future;
+          }
+        };
+        addTearDown(() {
+          if (!release.isCompleted) release.complete();
+        });
+        await guest.actions.sync();
+        await entered.future.timeout(const Duration(seconds: 10));
+        final committed = await guest.visitCommitted.future.timeout(const Duration(seconds: 10));
+        expect(committed.phase, SocialVisitPhase.done);
+        expect(committed.memoryPending, isTrue);
+        expect(committed.memoryText, isNotEmpty);
+        final scope = committed.memoryScope!;
+        expect(guest.memoryOwner!.store.cards(), hasLength(forget ? 1 : 0));
+        if (seed != null) {
+          guest.memoryOwner!.store.deleteCard(id: seed['id']! as String, expectedRowRev: seed['row_rev']! as int);
+        }
+
+        worker.advance(const Duration(hours: 1));
+        guest.restart();
+        expect(guest.memoryOwner, isNull);
+        expect(guest.container.read(socialVisitMemoryProvider)!.isCurrent(scope), isFalse);
+        expect((await phoneStore(guest)).visit(committed.localKey)!.memoryScope, scope);
+        await guest.actions.sync();
+        await awaitMemoryAcknowledgement(guest);
+        final restored = (await phoneStore(guest)).visit(committed.localKey)!;
+        expect(restored.memoryPending, isFalse);
+        expect(restored.memoryText, isNull);
+        expect(restored.memoryScope, scope);
+        final memory = (await guest.openMemory()).store;
+        if (forget) {
+          expect(
+            memory.cards(),
+            isEmpty,
+            reason: 'The old event must not capture a fresh permission after forgetting.',
+          );
+        } else {
+          final card = memory.cards().single;
+          expect(card['text'], committed.memoryText);
+          expect(card['source'], {'kind': 'social_visit'});
+          expect(card['source_at_ms'], committed.finishedAt!.millisecondsSinceEpoch);
+        }
+        expect(memory.messages(), isEmpty);
+        expect(guestRunner.calls, ['reply:0', 'reply:2', 'summary']);
+        expect(guest.state.postcards.single.at, committed.finishedAt);
+        release.complete();
+        await host.actions.sync();
+        await awaitMemoryAcknowledgement(host);
+        expect(hostRunner.calls, ['reply:1', 'reply:3', 'summary']);
+      },
+    );
+  }
+
+  test('real visit memory survives a cold closed summary with sharing off', () async {
+    final (guestRunner, _) = await enableRealVisitMemory();
+    var fail = true;
+    guestRunner.beforeStep = (step) async {
+      if (step == 'summary' && fail) {
+        fail = false;
+        throw const FormatException('The summary was interrupted before it could be saved.');
+      }
+    };
+    await openDialogue();
+    await syncReply(host, guest);
+    await syncReply(guest, host);
+    await syncReply(host, guest);
+    await guest.actions.sync();
+    await guest.until((state) => state.visitFailure == SocialFailure.visitFailed);
+    final visit = (await phoneStore(guest)).visit(guest.state.outing!.visitId!)!;
+    expect(visit.phase, SocialVisitPhase.closed);
+    expect(visit.memoryScope, isNotNull);
+    expect(guest.memoryOwner!.store.cards(), isEmpty);
+    worker.advance(const Duration(hours: 1));
+    guest.restart();
+    expect(guest.memoryOwner, isNull);
+    expect(guest.container.read(socialVisitMemoryProvider)!.isCurrent(visit.memoryScope!), isFalse);
+    await guest.actions.sync();
+    final committed = await guest.visitCommitted.future.timeout(const Duration(seconds: 10));
+    expect(committed.memoryPending, isTrue, reason: 'An unopened memory owner has not withdrawn the captured scope.');
+    await awaitMemoryAcknowledgement(guest);
+    final card = guest.memoryOwner!.store.cards().single;
+    expect(card['source'], {'kind': 'social_visit'});
+    expect(card['source_at_ms'], visit.finishedAt!.millisecondsSinceEpoch);
+    expect(card['text'], contains(_dialogueLines.first.text));
+    expect(card['text'], contains(_dialogueLines.last.text));
+    expect(guest.state.shareVisitMemories, isFalse);
+    expect(guestRunner.contexts, everyElement(isNull));
+    expect(guestRunner.calls, ['reply:0', 'reply:2', 'summary', 'summary']);
+    await host.actions.sync();
+    await awaitMemoryAcknowledgement(host);
+  });
+
+  test(
+    'real visit memory supplies a redacted bounded excerpt after a cold active restart only when sharing is on',
+    () async {
+      final (guestRunner, hostRunner) = await enableRealVisitMemory();
+      final text = '一起在院子看雨，联系邮箱 owner@example.com。${List.filled(90, '海风').join()}这里不应进入上下文。';
+      await seedPrivateMemory(guest, text);
+      await guest.actions.setShareVisitMemories(true);
+      await openDialogue();
+      final visit = (await phoneStore(guest)).visit(guest.state.outing!.visitId!)!;
+      expect(visit.prefix, hasLength(1));
+      expect(guestRunner.contexts.single, contains('一起在院子看雨'));
+      expect(guestRunner.contexts.single, isNot(contains('owner@example.com')));
+      expect(guestRunner.contexts.single!.characters.length, 120);
+      guest.restart();
+      expect(guest.memoryOwner, isNull);
+      expect(guest.container.read(socialVisitMemoryProvider)!.isCurrent(visit.memoryScope!), isFalse);
+      await guest.actions.sync();
+      await syncReply(host, guest);
+      await syncReply(guest, host);
+      expect(guestRunner.calls, ['reply:0', 'reply:2']);
+      final resumed = guestRunner.contexts.last;
+      expect(resumed, isNotNull, reason: 'A cold owner must be opened before validating the saved sharing scope.');
+      expect(resumed, contains('一起在院子看雨'));
+      expect(resumed, isNot(contains('owner@example.com')));
+      expect(resumed, isNot(contains('这里不应进入上下文')));
+      expect(resumed!.characters.length, 120);
+      await syncReply(host, guest);
+      await syncReply(guest, host);
+      await host.actions.sync();
+      await awaitMemoryAcknowledgement(guest);
+      await awaitMemoryAcknowledgement(host);
+      expect(hostRunner.contexts, everyElement(isNull));
+      expect(guest.memoryOwner!.store.messages(), isEmpty);
+    },
+  );
+
   test('switching to manual during asynchronous memory capture keeps her home', () async {
     final (guestRunner, hostRunner, guestMemory, _) = await enableDialogues();
     final entered = Completer<void>();
@@ -789,6 +1086,42 @@ void main() {
     expect(guestRunner.calls, isEmpty);
     expect(hostRunner.calls, isEmpty);
     expect(worker.mailPosts[host.id] ?? 0, postsBefore);
+  });
+
+  test('a host capture cannot admit an old card under a newer durable roster generation', () async {
+    final (_, hostRunner, _, hostMemory) = await enableDialogues();
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    hostMemory.beforeCapture = () async {
+      entered.complete();
+      await release.future;
+    };
+    await openDialogue();
+    final store = await phoneStore(host);
+    final generation = store.rosterGeneration;
+    final errors = <Object>[];
+    final receiving = host.actions.sync().catchError(errors.add);
+    try {
+      await entered.future.timeout(const Duration(seconds: 5));
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('companion_identity_owner', 'installed:another');
+      await prefs.setString('companion_identity_handoff_v1', '[1,"installed:another"]');
+      final otherConnection = SocialStore.open(host.directory.path);
+      try {
+        expect(otherConnection.reconcileRoster('[1,"installed:another"]'), isTrue);
+      } finally {
+        otherConnection.close();
+      }
+      expect(store.rosterGeneration, generation + 1);
+      expect(store.ownWire, isNull);
+    } finally {
+      hostMemory.beforeCapture = null;
+      if (!release.isCompleted) release.complete();
+      await receiving;
+    }
+    expect(errors, isEmpty);
+    expect(store.pendingVisits(), isEmpty);
+    expect(hostRunner.calls, isEmpty);
   });
 
   test('asynchronous host format failure waits for an explicit retry', () async {
