@@ -1364,6 +1364,56 @@ void main() {
     expect(guest.state.pace.perNeighborDailyCap, 0);
   });
 
+  test('a delayed publication cannot undo a completed hide after restart', () async {
+    final id = guest.id;
+    final previous = guest.actions;
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    final mutations = <String>[];
+    worker.beforeRequest = (request) async {
+      if (request.url.path != '/api/fish/v1/$id/card' || !['PUT', 'DELETE'].contains(request.method)) return;
+      mutations.add(request.method);
+      if (request.method == 'PUT' && !entered.isCompleted) {
+        entered.complete();
+        await release.future;
+      }
+    };
+    final errors = <Object>[];
+    final publishing = previous
+        .publishCard(guest.state.card!.copyWith(greetingLine: '门前有一阵海风。'))
+        .catchError(errors.add);
+    Future<void>? hiding;
+    try {
+      await entered.future.timeout(const Duration(seconds: 5));
+      hiding = previous.setHidden(true).catchError(errors.add);
+      await guest.until((state) => state.hidden);
+      guest.restart();
+      await guest.actions.sync().timeout(const Duration(seconds: 5));
+      expect(guest.state.hidden, isTrue);
+      expect(guest.state.hostingPending, isFalse);
+      expect(worker.cards.containsKey(id), isFalse);
+    } finally {
+      if (!release.isCompleted) release.complete();
+      try {
+        await publishing;
+        if (hiding != null) await hiding;
+      } finally {
+        worker.beforeRequest = null;
+      }
+    }
+
+    expect(errors, isEmpty);
+    await guest.actions.sync();
+    expect(guest.state.hidden, isTrue);
+    expect(guest.state.hostingPending, isFalse);
+    final hosted = await host.container.read(socialClientProvider).getCard(id);
+    expect(
+      hosted?.card.fishId,
+      isNull,
+      reason: 'The earlier PUT arrived after a completed DELETE; card requests: $mutations.',
+    );
+  });
+
   test('queued hosting uses the persisted hidden choice after a failed refresh', () async {
     late _HostingStore store;
     final phone = _Phone(
