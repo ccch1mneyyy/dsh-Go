@@ -1759,7 +1759,7 @@ void main() {
     final visitId = guest.state.outing!.visitId!;
     await guest.actions.setShareVisitMemories(false);
     releaseReply.complete();
-    await guest.actions.sync();
+    // Closing sharing itself resumes the visit without an extra sync.
     await worker.untilMailPosts(host.id, posts);
     expect(guestRunner.calls, ['reply:0', 'reply:0']);
     expect(guestRunner.contexts.last, isNull);

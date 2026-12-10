@@ -77,6 +77,7 @@ class RealCompanionSocialController extends CompanionSocialController {
   SocialOuting? _dialogueOuting;
   Future<void>? _dialogues;
   Completer<void>? _dialogueCancel;
+  Completer<void>? _sharedMemoryCancel;
   SocialVisit? _workingDialogue;
   bool _resumeAgain = false;
   final _failedDialogueTurns = <(String, int)>{};
@@ -1150,6 +1151,7 @@ class RealCompanionSocialController extends CompanionSocialController {
         if (_db.shareVisitMemories && memory.isCurrent(scope) && selected != null) {
           recent = socialPublicText(selected).characters.take(120).toString().trim();
           shared = recent.isNotEmpty;
+          if (shared) _sharedMemoryCancel = cancel;
         }
       }
       if (visit.phase == SocialVisitPhase.closed) {
@@ -1235,6 +1237,7 @@ class RealCompanionSocialController extends CompanionSocialController {
     } finally {
       if (identical(_dialogueCancel, cancel)) {
         _dialogueCancel = null;
+        _sharedMemoryCancel = null;
         _workingDialogue = null;
       }
     }
@@ -1494,6 +1497,11 @@ class RealCompanionSocialController extends CompanionSocialController {
   @override
   Future<void> setShareVisitMemories(bool on) => _local(() async {
     _db.setShareVisitMemories(on);
+    final cancel = _sharedMemoryCancel;
+    if (!on && cancel != null) {
+      if (!cancel.isCompleted) cancel.complete();
+      _resumeDialogues();
+    }
     _render();
   });
 
