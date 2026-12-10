@@ -171,6 +171,8 @@ async function unlock(request: Request, env: Env, ctx: Ctx): Promise<Response> {
 
   const body = await readBody(request);
   const grant = await lookupKey(env, body.key ?? null);
+  // An unreadable grant still denies access, but is not a wrong-key attempt.
+  if (grant === undefined) return json(403, { error: 'invalid_key' });
   if (!grantActive(grant)) {
     // Five wrong keys, then ten minutes of nothing (src/beta-guard.ts).
     const counted = await guard(env, ip, 'fail');
