@@ -97,8 +97,12 @@ void main() {
     testWidgets('a turn on screen: the list glides it up', (tester) async {
       await _pump(tester, ChatState(items: _turns(0, 30), loading: false));
       final container = _container(tester);
+      // Read back a little: the prompt sits low on the screen, room above it.
+      await tester.drag(find.text('Prompt 28'), const Offset(0, 300));
+      await pumpFrames(tester);
       expect(find.text('Prompt 28').hitTestable(), findsOneWidget);
       final before = _top(tester, 'Prompt 28');
+      expect(before, greaterThan(_headerBottom(tester) + 200));
 
       container.read(chatRevealProvider.notifier).reveal('s1', promptSeq: _prompt(28).seq, toTurn: true);
       await tester.pump();
@@ -108,6 +112,7 @@ void main() {
       await pumpFrames(tester, 8);
 
       expect(_top(tester, 'Prompt 28'), lessThan(midway));
+      expect(_top(tester, 'Prompt 28'), lessThan(_headerBottom(tester) + 60));
       expect(find.text('Prompt 28').hitTestable(), findsOneWidget);
     });
 
