@@ -105,21 +105,28 @@ class OutfitCard extends StatelessWidget {
               OutfitField.persona,
               Text(card.publicPersona, style: theme.textTheme.bodyLarge?.copyWith(height: 1.6, letterSpacing: 0.1)),
             ),
-          if (!drafting && card.tags.isNotEmpty) ...[
+          if (!drafting && (card.tags.isNotEmpty || onEdit != null)) ...[
             const SizedBox(height: 14),
             field(
               OutfitField.tags,
-              Wrap(spacing: 6, runSpacing: 6, children: [for (final tag in card.tags) _Tag(tag)]),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  if (card.tags.isEmpty) _Tag(l10n.porchEditTags),
+                  for (final tag in card.tags) _Tag(tag),
+                ],
+              ),
             ),
           ],
-          if (!drafting && card.greetingLine.isNotEmpty) ...[
+          if (!drafting && (card.greetingLine.isNotEmpty || onEdit != null)) ...[
             const SizedBox(height: 18),
             const DashedRule(),
             const SizedBox(height: 14),
             field(
               OutfitField.greeting,
               Text(
-                '“${card.greetingLine}”',
+                card.greetingLine.isEmpty ? l10n.porchEditGreeting : '“${card.greetingLine}”',
                 style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant, height: 1.5),
               ),
             ),
