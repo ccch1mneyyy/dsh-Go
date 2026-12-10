@@ -53,7 +53,7 @@ cf() { # METHOD PATH [JSON]
 ok() { jq -e '.success == true' >/dev/null <<<"$1"; }
 
 # ── Read-only discovery ──────────────────────────────────────────────────
-zone_json=$(cf GET "/zones?name=$ZONE_NAME")
+zone_json=$(cf GET "/zones?name=$ZONE_NAME&account.id=$ACCOUNT")
 ok "$zone_json" || die "zone lookup failed: $(jq -c '.errors' <<<"$zone_json")"
 ZONE=$(jq -r '.result[0].id // empty' <<<"$zone_json")
 [[ -n "$ZONE" ]] || die "zone $ZONE_NAME is not on this account"
