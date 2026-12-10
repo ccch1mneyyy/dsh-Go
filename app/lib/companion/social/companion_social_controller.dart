@@ -270,6 +270,7 @@ class RealCompanionSocialController extends CompanionSocialController {
       _drafting = false;
       rethrow;
     }
+    var saved = false;
     try {
       await Future.wait([
         ref.read(companionNameProvider.notifier).ready,
@@ -302,6 +303,7 @@ class RealCompanionSocialController extends CompanionSocialController {
           greetingLine: socialPublicText(card.greetingLine),
         ),
       );
+      saved = true;
     } catch (error) {
       if (ticket != _draftTicket || !_isCurrent(epoch)) return;
       if (error is UnimplementedError) throw const SocialException(SocialFailure.noModel);
@@ -309,7 +311,11 @@ class RealCompanionSocialController extends CompanionSocialController {
     } finally {
       if (ticket == _draftTicket) {
         _drafting = false;
-        _render();
+        if (saved) {
+          _render();
+        } else if (ref.mounted) {
+          _updateState(state, hostingPending: state.hostingPending);
+        }
       }
     }
   }
