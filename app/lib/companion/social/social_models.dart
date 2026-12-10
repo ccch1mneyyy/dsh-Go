@@ -39,7 +39,9 @@ Future<void> resumeExistingSocial(WidgetRef ref) async {
     await ref.read(slimModeProvider.notifier).ready;
     if (!ref.context.mounted || !ref.read(slimModeProvider).shows(SlimFeature.companion)) return;
     final storage = ref.read(socialIdentityStoreProvider);
-    if (await storage.read(socialIdentityKey) != null && ref.context.mounted) {
+    final identity = await storage.read(socialIdentityKey);
+    // Put away while that was read: leave it be.
+    if (identity != null && ref.context.mounted && ref.read(slimModeProvider).shows(SlimFeature.companion)) {
       ref.read(companionSocialProvider.notifier);
     }
   } on Exception {

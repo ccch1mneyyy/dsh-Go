@@ -73,6 +73,10 @@ class InterfacePage extends ConsumerWidget {
                 title: l10n.modeStartup,
                 segments: [for (final m in modes) PillSegment(m, appModeShortLabel(l10n, m))],
                 selected: modes.contains(startup) ? startup : AppMode.work,
+                // 工作 stands in for a mode put away: tapping it makes it the choice.
+                onReselect: modes.contains(startup)
+                    ? null
+                    : (m) => unawaited(ref.read(appModeProvider.notifier).setStartup(m)),
                 onChanged: (m) => unawaited(ref.read(appModeProvider.notifier).setStartup(m)),
               ),
             ],

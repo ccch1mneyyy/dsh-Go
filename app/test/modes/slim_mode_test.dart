@@ -160,6 +160,13 @@ void main() {
       final startup = find.byKey(const ValueKey('mode-startup'));
       expect(find.descendant(of: startup, matching: find.text('酒馆')), findsNothing);
       expect(find.descendant(of: startup, matching: find.text('伙伴')), findsOneWidget);
+
+      // 工作 only stands in for 酒馆; tapping it makes 工作 the choice, so
+      // bringing 酒馆 back doesn't bring back launching into it.
+      expect((await SharedPreferences.getInstance()).getString(AppModeController.key), 'tavern');
+      await tester.tap(find.descendant(of: startup, matching: find.text('工作')));
+      await tester.pumpAndSettle();
+      expect((await SharedPreferences.getInstance()).getString(AppModeController.key), 'work');
     });
   });
 

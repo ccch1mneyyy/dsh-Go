@@ -54,9 +54,6 @@ enum SpotCondition {
   /// Only while 精简模式 hasn't put 社区 away.
   communityShown;
 
-  /// Put away by 精简模式: search leads to its switches instead.
-  bool get slim => this == petsShown || this == communityShown;
-
   String label(L10n l10n) => switch (this) {
     localHost => l10n.searchNeedsLocal,
     phoneControlOn => l10n.searchNeedsPhoneControl,

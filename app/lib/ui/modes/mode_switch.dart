@@ -171,6 +171,10 @@ class ModeSheet extends ConsumerWidget {
                         tinted: false,
                         segments: [for (final mode in modes) PillSegment(mode, appModeShortLabel(l10n, mode))],
                         selected: modes.contains(startup) ? startup : AppMode.work,
+                        // 工作 stands in for a mode put away: tapping it makes it the choice.
+                        onReselect: modes.contains(startup)
+                            ? null
+                            : (m) => unawaited(ref.read(appModeProvider.notifier).setStartup(m)),
                         onChanged: (mode) => unawaited(ref.read(appModeProvider.notifier).setStartup(mode)),
                       ),
                     ],
@@ -239,11 +243,11 @@ class _ModeLaunchState extends ConsumerState<ModeLaunch> {
     final mode = ref.watch(appModeProvider);
     final launched = ref.watch(modeLaunchedProvider);
     if (launched) return widget.child;
-    if (!mode.loaded) return const AppBackdrop(child: SizedBox.expand());
-    // A mode put away by 精简模式 opens 工作 instead (the choice stays for when it is back).
-    final slim = mode.startup == AppMode.work ? null : ref.watch(slimModeProvider);
-    if (slim?.loaded == false) return const AppBackdrop(child: SizedBox.expand());
-    final startup = slim == null || slim.showsMode(mode.startup) ? mode.startup : AppMode.work;
+    // 精简模式 too, so nothing put away shows for a frame.
+    final slim = ref.watch(slimModeProvider);
+    if (!mode.loaded || !slim.loaded) return const AppBackdrop(child: SizedBox.expand());
+    // A mode put away opens 工作 instead (the choice stays for when it is back).
+    final startup = slim.showsMode(mode.startup) ? mode.startup : AppMode.work;
     if (startup == AppMode.work) {
       WidgetsBinding.instance.addPostFrameCallback((_) => ref.read(modeLaunchedProvider.notifier).mark());
       return widget.child;

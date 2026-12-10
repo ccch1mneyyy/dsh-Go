@@ -137,8 +137,13 @@ class _SettingsSearchPageState extends ConsumerState<SettingsSearchPage> {
       return;
     }
     // Put away by 精简模式: its switches, where it comes back.
-    final pageCondition = spot.isEntry ? null : SettingsIndex.page(spot.page).condition;
-    if (spot.condition?.slim == true || pageCondition?.slim == true) {
+    final slim = ref.read(slimModeProvider);
+    bool putAway(SpotCondition? condition) => switch (condition) {
+      SpotCondition.petsShown => !slim.shows(SlimFeature.pets),
+      SpotCondition.communityShown => !slim.shows(SlimFeature.community),
+      _ => false,
+    };
+    if (putAway(spot.condition) || (!spot.isEntry && putAway(SettingsIndex.page(spot.page).condition))) {
       unawaited(openSpot(context, Spots.slimMode, sessionId: session));
       return;
     }
