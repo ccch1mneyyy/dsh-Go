@@ -2329,6 +2329,30 @@ void main() {
     expect(restored.neighbors.map((peer) => peer.card.fishId), before.neighbors.map((peer) => peer.card.fishId));
   });
 
+  test('showing her again syncs a room that stayed open while she was put away', () async {
+    await pair();
+    final slim = guest.container.read(slimModeProvider.notifier);
+    await slim.ready;
+    final room = guest.container.listen(companionSocialProvider.select((state) => state.ready), (_, _) {});
+    addTearDown(room.close);
+    await guest.actions.sync();
+    final guestId = guest.id;
+    await slim.show(SlimFeature.companion, false);
+    await guest.container.pump();
+    final read = Completer<void>();
+    worker.beforeRequest = (request) async {
+      if (request.method == 'GET' && request.url.path == '/api/fish/v1/$guestId/mail' && !read.isCompleted) {
+        read.complete();
+      }
+    };
+    addTearDown(() => worker.beforeRequest = null);
+    await guest.container.pump();
+    expect(read.isCompleted, isFalse);
+
+    await slim.show(SlimFeature.companion, true);
+    await read.future.timeout(const Duration(seconds: 10));
+  });
+
   test('a snapshot started before the deadline preserves an on-time reply received later', () async {
     const watchdog = Duration(seconds: 10);
     final (guestRunner, hostRunner) = await enableRealVisitMemory();
