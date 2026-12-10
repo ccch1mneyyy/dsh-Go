@@ -67,9 +67,10 @@ class _PorchPageState extends ConsumerState<PorchPage> {
     final l10n = context.l10n;
     final id = neighbor.card.fishId;
     await runPorchAction(context, () => ref.read(companionSocialProvider.notifier).setPinned(id, pinned: !neighbor.pinned));
+    if (!mounted) return;
     // A companion switch can cancel the write: say only what the list now shows.
     final after = ref.read(companionSocialProvider).neighbors.where((n) => n.card.fishId == id).firstOrNull;
-    if (!mounted || after == null || after.pinned == neighbor.pinned) return;
+    if (after == null || after.pinned == neighbor.pinned) return;
     showBriefNotice(context, after.pinned ? l10n.porchNeighborPinned : l10n.porchNeighborUnpinned);
   }
 
