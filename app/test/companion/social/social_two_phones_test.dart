@@ -542,6 +542,76 @@ void main() {
     await expectLater(host.actions.acceptInvite(renewed.link.toString()), _failsWith(SocialFailure.inviteUsed));
   });
 
+  for (final clockRollsBack in [false, true]) {
+    test(
+      'neighbor repair restores the republished profile after reinstall with '
+      '${clockRollsBack ? 'a two-minute clock rollback' : 'time moving forward'}',
+      () async {
+        await pair();
+        final guestId = guest.id;
+        final hostId = host.id;
+        final savedKeys = guest.identity.values[socialIdentityKey]!;
+        final firstStore = await guest.container.read(socialStoreProvider.future);
+        final firstStamp = firstStore.lastPublishedAtMs!;
+        const oldName = '重装前的名字';
+        const newName = '重装后的新名字';
+        await guest.actions.publishCard(guest.state.card!.copyWith(fishName: oldName));
+        await host.actions.sync();
+        final hostStore = await host.container.read(socialStoreProvider.future);
+        final priorWire = hostStore.neighborWire(guestId)!;
+        final priorStamp = priorWire['updatedAtMs']! as int;
+        expect(priorStamp, greaterThan(firstStamp));
+        expect(host.state.neighbors.single.card.fishName, oldName);
+        final pairedAt = host.state.neighbors.single.pairedAt;
+
+        guest.restart(loseDatabase: true);
+        if (clockRollsBack) {
+          // This clock feeds card publication; request authentication keeps
+          // using worker.now in the existing HTTP fixture.
+          guest.currentTime = () => worker.now.subtract(const Duration(minutes: 2));
+        } else {
+          worker.advance(const Duration(minutes: 2));
+        }
+        await guest.actions.sync();
+        expect(guest.state.ready, isTrue);
+        expect(guest.state.card, isNull);
+        expect(guest.state.neighbors, isEmpty);
+        expect(guest.identity.values[socialIdentityKey] == savedKeys, isTrue);
+        await guest.actions.draftCard();
+        await guest.actions.publishCard(guest.state.draft!.copyWith(fishName: newName));
+        expect(guest.id, guestId);
+        final published = await guest.codec.verify(jsonDecode(utf8.decode(worker.cards[guestId]!)));
+        expect(published.card.fishName, newName);
+        expect(published.signingKey, priorWire['signingKey']);
+        expect(published.publicKey, priorWire['publicKey']);
+
+        final renewed = (await guest.actions.createInvite())!;
+        final pending = await host.actions.acceptInvite(renewed.link.toString());
+        expect(pending!.card.fishName, newName);
+        expect(host.state.pendingPairs.single.card.fishName, newName);
+        expect(host.state.neighbors.single.card.fishName, oldName);
+        await guest.actions.sync();
+        await host.actions.sync();
+        expect(guest.state.neighbors.single.card.fishId, hostId);
+        expect(host.state.pendingPairs, isEmpty);
+        expect(host.state.neighbors.single.pairedAt, pairedAt);
+        expect(worker.mail[guestId], isEmpty);
+        expect(worker.mail[hostId], isEmpty);
+        final restoredWire = hostStore.neighborWire(guestId)!;
+        expect(
+          (
+            host.state.neighbors.single.card.fishName,
+            restoredWire['fishName'],
+            restoredWire['updatedAtMs'],
+          ),
+          (newName, newName, published.updatedAtMs),
+          reason: 'The fresh confirmed invitation must restore the current profile. '
+              'Previously saved revision: $priorStamp; newly published revision: ${published.updatedAtMs}.',
+        );
+      },
+    );
+  }
+
   Future<SocialInvite> restartGuestForRepair() async {
     await pair();
     final id = guest.id;
