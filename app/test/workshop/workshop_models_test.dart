@@ -210,7 +210,14 @@ void main() {
     expect(entry.metadata.category, 'minimal');
     expect(entry.publishedAt, DateTime.utc(2026, 12, 1, 8, 0));
     expect(entry.updatedAt, DateTime.utc(2026, 12, 9, 12, 30));
-    expect(entry.effectiveUpdatedAt, DateTime.utc(2026, 12, 9, 12, 30));
+    // Prefer publishedAt so metadata-only patch-meta bumps do not flatten timelines.
+    expect(entry.effectiveUpdatedAt, DateTime.utc(2026, 12, 1, 8, 0));
+    // Fall back to updatedAt when publishedAt is absent.
+    final updatedOnly = WorkshopEntry.fromJson({
+      ...workshopEntryJson(metadata: withMeta),
+      'updatedAt': '2026-12-09T12:30:00.000Z',
+    });
+    expect(updatedOnly.effectiveUpdatedAt, DateTime.utc(2026, 12, 9, 12, 30));
     final restored = WorkshopEntry.fromJson(entry.toJson());
     expect(restored.metadata.category, 'minimal');
     expect(restored.publishedAt, entry.publishedAt);

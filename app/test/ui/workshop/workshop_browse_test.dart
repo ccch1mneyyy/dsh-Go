@@ -16,6 +16,7 @@ import 'package:dsh_app/state/workshop_catalog_state.dart';
 import 'package:dsh_app/state/workshop_dependencies.dart';
 import 'package:dsh_app/state/workshop_install_state.dart';
 import 'package:dsh_app/state/workshop_preferences.dart';
+import 'package:dsh_app/ui/common/empty_view.dart';
 import 'package:dsh_app/ui/common/side_insets.dart';
 import 'package:dsh_app/ui/plugins/engagement_widgets.dart';
 import 'package:dsh_app/ui/settings/appearance/theme_studio_preview.dart';
@@ -593,6 +594,94 @@ void main() {
     }
     expect(container.read(themePreviewOverrideProvider), isNull);
     expect(createdSession.disposed, isTrue);
+    expect(tempDir.existsSync(), isFalse);
+  });
+
+  testWidgets('theme detail preview exit does not flash error view while animating out after app-wide preview', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final tempDir = Directory.systemTemp.createTempSync('workshop-ui-preview-anim-');
+    addTearDown(() {
+      if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+    });
+    final repo = _FakePreviewRepository((requested) async {
+      final pack = ThemePack.parse({
+        'schema': 1,
+        'id': requested.metadata.id,
+        'name': 'Cobalt Codex',
+        'palette': {'seed': '#1C3B8F'},
+        'surfaces': {'preset': 'paper'},
+      }, folderPath: tempDir.path);
+      return WorkshopThemePreviewSession(
+        pack: pack,
+        fonts: const {},
+        tempFontId: 'preview-ui-anim',
+        tempDir: tempDir,
+      );
+    });
+
+    final themeEntry = entry(kind: 'theme', id: 'cobalt-codex', zh: '钴蓝手稿', en: 'Cobalt Codex', category: 'minimal');
+    tester.view.devicePixelRatio = 2;
+    tester.view.physicalSize = const Size(390 * 2, 844 * 2);
+    addTearDown(tester.view.reset);
+
+    // Mirror app.dart: root MaterialApp watches themePreviewOverrideProvider with real animations enabled.
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          workshopCatalogProvider.overrideWith(() => FixedCatalog(catalog([WorkshopItemState(entry: themeEntry)]))),
+          workshopInstallProvider.overrideWith(() => FixedInstall(const WorkshopInstallState())),
+          marketStatsProvider.overrideWith((ref) async => MarketStatsSnapshot.empty),
+          workshopRepositoryProvider.overrideWith((ref) async => repo),
+        ],
+        child: Consumer(
+          builder: (context, ref, _) {
+            final preview = ref.watch(themePreviewOverrideProvider);
+            final theme = withTestFonts(
+              preview == null
+                  ? buildLightTheme()
+                  : buildLightTheme(
+                      accent: AppAccent.fromThemePack(preview.pack),
+                      themePack: preview.pack,
+                      loadedFonts: preview.fonts,
+                    ),
+            );
+            return MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: theme,
+              locale: const Locale('zh', 'CN'),
+              supportedLocales: L10n.supportedLocales,
+              localizationsDelegates: L10n.localizationsDelegates,
+              builder: (context, child) => MirroredSideInsets(child: child!),
+              home: const WorkshopScreen(),
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('钴蓝手稿'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('workshop-theme-preview-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('workshop-theme-preview-apply-switch')));
+    await tester.pumpAndSettle();
+
+    // Stop preview and pump mid-exit animation frames: root theme rebuilds must NEVER flash EmptyView / retry.
+    await tester.tap(find.byKey(const ValueKey('workshop-theme-preview-stop')));
+    await tester.pump();
+    expect(find.byType(EmptyView), findsNothing);
+    expect(find.text('重试'), findsNothing);
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(find.byType(EmptyView), findsNothing);
+    expect(find.text('重试'), findsNothing);
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 20 && tempDir.existsSync(); i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      await tester.pump();
+    }
     expect(tempDir.existsSync(), isFalse);
   });
 }

@@ -147,6 +147,7 @@ List<Override> pluginOverrides(
   OfficialMarketFetcher? official,
   NpmIntegrityReader? npmIntegrity,
   MarketStatsSnapshot? marketStats,
+  Future<MarketStatsSnapshot> Function()? fetchMarketStats,
   SecretStore? voterStore,
   http.Client? marketApiHttp,
   bool safeMode = false,
@@ -165,7 +166,10 @@ List<Override> pluginOverrides(
   ),
   officialMarketFetcherProvider.overrideWithValue(official ?? () async => emptyOfficialMarket),
   npmIntegrityProvider.overrideWithValue(npmIntegrity ?? (_, _) async => null),
-  marketStatsProvider.overrideWithValue(AsyncData(marketStats ?? MarketStatsSnapshot.empty)),
+  if (fetchMarketStats != null)
+    marketStatsFetcherProvider.overrideWithValue(fetchMarketStats)
+  else
+    marketStatsProvider.overrideWithValue(AsyncData(marketStats ?? MarketStatsSnapshot.empty)),
   marketVoterIdentityStoreProvider.overrideWithValue(voterStore ?? MemorySecretStore()),
   marketApiHttpClientProvider.overrideWithValue(
     marketApiHttp ??

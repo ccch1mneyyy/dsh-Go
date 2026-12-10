@@ -149,6 +149,7 @@ class _WorkshopThemePreviewSheetState extends ConsumerState<WorkshopThemePreview
   }
 
   Future<void> _prepare() async {
+    if (_cleaned) return;
     _cancel.cancel();
     _cancel = CancelToken();
     final token = _cancel;
@@ -235,6 +236,7 @@ class _WorkshopThemePreviewSheetState extends ConsumerState<WorkshopThemePreview
 
   @override
   Widget build(BuildContext context) {
+    if (_cleaned) return const SizedBox.shrink();
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;

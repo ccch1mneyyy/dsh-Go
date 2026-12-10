@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../l10n/l10n.dart';
 import '../state/android_features.dart';
 import '../state/connection_state.dart';
+import '../state/market_stats.dart';
 import '../state/plugins_state.dart';
 import '../state/runtime_capabilities_state.dart';
 import '../state/workshop_catalog_state.dart';
@@ -191,7 +192,18 @@ class DefaultWorkshopRunner implements ImportWorkshopRunner {
   Future<PluginStepOutcome> install(WorkshopEntry entry) async {
     try {
       final repo = await container.read(workshopRepositoryProvider.future);
-      await repo.install(entry);
+      final installed = await repo.install(entry);
+      unawaited(
+        container
+            .read(marketEngagementProvider.notifier)
+            .reportInstall(workshopStatsTarget(entry.metadata.kind, entry.metadata.id))
+            .catchError((Object _) {}),
+      );
+      try {
+        await container.read(workshopPackageChangedProvider)(installed, removed: false);
+      } on Object {
+        // Keep the install outcome even if a live listener could not reload immediately.
+      }
       unawaited(container.read(workshopCatalogProvider.notifier).reloadLocal());
       unawaited(container.read(workshopInstalledProvider.notifier).refresh());
       return const PluginStepOutcome.ok();

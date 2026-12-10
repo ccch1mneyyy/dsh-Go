@@ -6,6 +6,7 @@ import 'package:dsh_app/share_code/share_codec.dart';
 import 'package:dsh_app/share_code/share_import.dart';
 import 'package:dsh_app/share_code/share_link.dart';
 import 'package:dsh_app/share_code/share_models.dart';
+import 'package:dsh_app/state/market_stats.dart';
 import 'package:dsh_app/ui/share_code/import_sheet.dart';
 import 'package:dsh_app/ui/share_code/profile_share_sheet.dart';
 import 'package:dsh_app/workshop/workshop_models.dart';
@@ -13,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../shell/golden_harness.dart';
+import '../state/workshop_state_support.dart';
 import 'support/sheet_support.dart';
 
 WorkshopEntry _catalogEntry({
@@ -35,6 +37,18 @@ WorkshopEntry _catalogEntry({
   'url': '/market/workshop/$kind/$id/$version/${'a' * 64}.zip',
   'blockedVersions': <String>[],
 });
+
+class _SpyMarketEngagement extends MarketEngagementController {
+  final reported = <String>[];
+
+  @override
+  MarketEngagementState build() => const MarketEngagementState(loaded: true);
+
+  @override
+  Future<void> reportInstall(String target) async {
+    reported.add(target);
+  }
+}
 
 class _FakeWorkshopRunner implements ImportWorkshopRunner {
   _FakeWorkshopRunner(this.states, {this.failIds = const {}});
@@ -207,6 +221,31 @@ void main() {
       expect(res2.done, 1);
       expect(res2.statuses['workshop:pet/dafeiyu']?.state, ImportStepState.failed);
       expect(res2.statuses['workshop:companion/chtholly']?.state, ImportStepState.done);
+    });
+
+    test('DefaultWorkshopRunner.install triggers workshopPackageChangedProvider and reports install telemetry', () async {
+      final packages = StatePackages();
+      final client = StateClient();
+      final repo = StateRepository(client, packages);
+      final engagement = _SpyMarketEngagement();
+      final changed = <(String identity, bool removed)>[];
+      final container = stateContainer(
+        packages: packages,
+        sources: [StateSource(client, repo)],
+        changed: (item, {required removed}) async => changed.add((item.receipt.identity, removed)),
+        extraOverrides: [
+          marketEngagementProvider.overrideWith(() => engagement),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final petEntry = _catalogEntry(kind: 'pet', id: 'dafeiyu', version: '1.0.6', zh: '大肥鱼');
+      final outcome = await DefaultWorkshopRunner(container).install(petEntry);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(outcome.ok, isTrue);
+      expect(changed, [('pet/dafeiyu', false)]);
+      expect(engagement.reported, ['workshop:pet/dafeiyu']);
     });
   });
 

@@ -11,6 +11,7 @@ import '../../runtime/runtime_state.dart';
 import '../../share_code/guest_fs.dart';
 import '../../state/android_features.dart';
 import '../../state/hosts_state.dart';
+import '../../state/market_stats.dart';
 import '../../state/plugins/local_plugin_archive.dart';
 import '../../state/plugins_state.dart';
 import '../common/app_dialog.dart';
@@ -90,6 +91,7 @@ class _PluginsScreenState extends ConsumerState<PluginsScreen> {
       } else {
         final view = ref.read(marketBrowseProvider).view;
         ref.invalidate(officialMarketProvider);
+        ref.invalidate(marketStatsProvider);
         if (view == MarketView.official) {
           // Only refresh the active official view; don't fetch or block on
           // multi-megabyte community mirrors while browsing DSH Go Market.

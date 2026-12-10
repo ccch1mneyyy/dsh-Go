@@ -269,7 +269,10 @@ class WorkshopEntry {
   final WorkshopPreview? preview;
   final DateTime? publishedAt;
   final DateTime? updatedAt;
-  DateTime? get effectiveUpdatedAt => updatedAt ?? publishedAt;
+  /// Prefer [publishedAt] (release approval timestamp) so metadata-only
+  /// backfills or edits (`patch-meta`) that bump [updatedAt] never flatten
+  /// the newest sort timeline; fall back to [updatedAt] for older fixtures.
+  DateTime? get effectiveUpdatedAt => publishedAt ?? updatedAt;
   Map<String, Object?> toJson() => {
     ...metadata.toJson(submission: false),
     'url': metadata.archivePath,

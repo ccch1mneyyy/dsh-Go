@@ -358,7 +358,8 @@ void main() {
       required String kind,
       required String id,
       required int size,
-      required String updatedAt,
+      required String publishedAt,
+      String updatedAt = '2026-12-10T12:00:00.000Z',
     }) => {
       'kind': kind,
       'id': id,
@@ -372,7 +373,8 @@ void main() {
       'size': size,
       'url': '/market/workshop/$kind/$id/1.0.0/$hash.zip',
       'blockedVersions': <String>[],
-      'publishedAt': updatedAt,
+      'publishedAt': publishedAt,
+      // Simulate bulk patch-meta backfill bumping updatedAt to the same timestamp.
       'updatedAt': updatedAt,
     };
 
@@ -381,11 +383,11 @@ void main() {
       'generatedAt': '2026-12-10T00:00:00.000Z',
       'features': {'uploads': true, 'companion': true},
       'entries': [
-        makeJson(kind: 'pet', id: 'small-alpha', size: 1024, updatedAt: '2026-12-01T00:00:00.000Z'),
-        makeJson(kind: 'theme', id: 'small-beta', size: 2048, updatedAt: '2026-12-05T00:00:00.000Z'),
+        makeJson(kind: 'pet', id: 'small-alpha', size: 1024, publishedAt: '2026-12-01T00:00:00.000Z'),
+        makeJson(kind: 'theme', id: 'small-beta', size: 2048, publishedAt: '2026-12-05T00:00:00.000Z'),
       ],
       'largeEntries': [
-        makeJson(kind: 'companion', id: 'big-star', size: 32 * 1024 * 1024, updatedAt: '2026-12-09T00:00:00.000Z'),
+        makeJson(kind: 'companion', id: 'big-star', size: 32 * 1024 * 1024, publishedAt: '2026-12-09T00:00:00.000Z'),
       ],
       'withdrawn': <Object?>[],
     };
