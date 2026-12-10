@@ -1,6 +1,6 @@
 # DSH Go 插件市场
 
-> 初版 2026-10-30，2026-12 更新（解耦双视图、10 分类 + 18 标签规范、DSH Market Pro 默认社区源、chimneys.ai 域名）。App 市场状态在 `app/lib/state/plugins_state.dart` 与 `app/lib/state/plugins/plugin_market.dart`，界面在 `app/lib/ui/plugins/market_tab.dart`。生图生视频插件见 [media-generation.md](media-generation.md)。
+> 初版 2026-10-30，2026-12 更新（解耦双视图、10 分类 + 18 标签规范、DSH Market Pro 默认社区源、chimneys.ai 域名、`MarketStats` 互动热度 / 免登录点赞 / 口碑短签 / 4 种排序）。App 市场状态在 `app/lib/state/plugins_state.dart`、`app/lib/state/plugins/plugin_market.dart` 与 `app/lib/state/market_stats.dart`，界面在 `app/lib/ui/plugins/market_tab.dart` 与 `app/lib/ui/plugins/engagement_widgets.dart`。生图生视频插件见 [media-generation.md](media-generation.md)。
 
 ## 1. 已定的事（owner，10-30）
 
@@ -55,7 +55,8 @@ GitHub Pages（publish.yml，约每 10 分钟定时构建/发布）
 
 - `https://dl.chimneys.ai/market/index.json`（后备 `https://go.chimneys.ai/market/index.json`）：**格式 1**，必须通过 DSH 官方校验器（`@deepseek-ai/dsh-plugin-market-index`）。DSH 网页版、dsh-TUI 也能直接添加这个地址。每个插件**只列锁定的那一个版本**；顶层 `metadata.categories` 声明使用到的 10 大双语分类，`metadata.labels` 声明使用到的 18 个受控双语标签，插件条目 `metadata` 携带 `category`、`labels`（来自 `tags`）、`keywords` 与 `platforms.ohos`。
 - `https://dl.chimneys.ai/market/dsh-go.json`（后备 `https://go.chimneys.ai/market/dsh-go.json`）：格式 1 装不下的 DSH Go 扩展字段，App 用，保持 `schema: 1` 与原有 7 项 `risk.flags` 白名单以确保对已发布客户端向后兼容。
-- 两个文件在 CDN 上各自缓存，目录变化后的 5 分钟内可能拿到新旧不配套的一对：App 照常显示（版本对不上的 sidecar 条目不用），但不存下来，下次再取（§6）。
+- `https://dl.chimneys.ai/market/stats.json`（后备 `https://go.chimneys.ai/market/stats.json`）：同一 10 分钟 Cron 由 `MarketStats` SQLite DO 导出的互动热度静态快照（`schema: 1`、`Cache-Control: public, max-age=300`、CORS `*`、ETag / 304），汇总插件与创意工坊作品的安装数、点赞数、14 天趋势分、口碑短签计数及工坊作者鲸屿编号，详述见 §7。
+- 两个目录文件在 CDN 上各自缓存，目录变化后的 5 分钟内可能拿到新旧不配套的一对：App 照常显示（版本对不上的 sidecar 条目不用），但不存下来，下次再取（§6）。`stats.json` 独立异步加载，缺失或失败时静默降级，不阻塞目录展示。
 - **向后兼容约束**：所有语言键必须全小写（`zh`/`en`）；分类 id 与英文标题避开旧版客户端判定网页专用插件的词（`ui`/`theme`/`skin`/`panel`/`client`/`appearance`）；官方受控标签不使用 `featured`（避免旧版客户端误显示为第三方推荐）。
 
 ```jsonc
@@ -154,10 +155,12 @@ scripts/build.mjs                         生成 index.json + dsh-go.json + audi
   - **社区目录**：展示当前第三方源并与官方索引合并，顶部展示数据源切换与动态归属说明；支持搜索、分类与标签筛选（自动过滤第三方源中的 `stars-*` 数值桶及 `npm`/`git` 等噪声标签），加载失败时提供「重试」与「切换数据源」。
 - **读官方索引**（`app/lib/state/plugins/plugin_market.dart`）：先 `https://dl.chimneys.ai/market/`，不行再 `https://go.chimneys.ai/market/`。最近一份读得通且每个插件都有锁定版本 listing 的目录，连同两个文件的 ETag 存在手机上（SharedPreferences `market.official`）：6 小时内直接用；过了 6 小时带 `If-None-Match` 重新验证（304 续期）；下拉刷新和「重试」总是重新验证；两个地址都连不上时回退本地缓存（不论多旧）。手机上没有时，404 视为空市场，其余报错误。
 - **读第三方社区源**：默认读 **DSH Market Pro**（按主地址 → Fastly jsDelivr → cdn jsDelivr → `bruc3van.com` 顺序回退），可一键切换至 **dshfind**，选择持久化在 SharedPreferences。因第三方目录体积达 4.6–6.3 MiB，**不写入 SharedPreferences**，改为存放在应用支持目录的独立 JSON + ETag 元数据文件中，同样支持 6 小时新鲜度、`If-None-Match` 304 与离线兜底；下拉刷新同时触发官方与社区源重新验证且互不阻塞。
+- **读互动热度快照**（`app/lib/state/market_stats.dart`）：`marketStatsProvider` 优先读 `https://dl.chimneys.ai/market/stats.json`，回退 `https://go.chimneys.ai/market/stats.json`。快照轻量缓存在 SharedPreferences（`market.stats.v1`，上限 2 MiB）：10 分钟内直接复用，过期后带 `If-None-Match` 304 续期，双源失败回退本地旧副本或静默降级为 `MarketStatsSnapshot.empty`，不阻塞市场渲染。
+- **4 种排序（加默认共 5 项）**：两个视图顶栏均集成 `MarketSortBar`（`app/lib/ui/plugins/engagement_widgets.dart`），除**默认**外支持按**热门**（14 天指数衰减趋势分 `t` → 点赞数 `l` → 安装数 `d`）、**最多安装**、**最多赞**、**最新**（最新版本号发布时间降序）稳定排序（`sortByEngagement`），同分回退原顺序。社区精选页同样结合 `stats.json` 按**热门**重排或补充热门榜单。
 - **搜索索引**：`MarketEntry` 搜索覆盖包名、双语标题与简介、作者、`keywords`、分类双语名、标签双语名/id 以及 `dshGo.features`。
-- **卡片**：分级标记（官方 / 适配 DSH Go）、风险标签（low 不显示，medium 黄色，high 红色）、通用推荐标记，以及精简上下文信息（分类或 Git 来源提示）。
-- **详情页**：截图、双语介绍、**标签（`labels`）**、**原生适配能力（`dshGo.features`：原生入口 / 原生卡片 / 媒体生成 / 原生设置页）**、风险逐条解释、版本、来源链接；Git 仓库来源条目明确标示 GitHub 来源并提示安装需连接 GitHub。
-- **安装与更新**：装到当前主机，官方条目使用索引锁定版本（`name@version`），装前核对 integrity；medium / high 先弹确认，列出风险。已装官方条目有新版时显示「有更新」，命中 `blockedVersions` 时显示警告和卸载入口。
+- **卡片**：分级标记（官方 / 适配 DSH Go）、风险标签（low 不显示，medium 黄色，high 红色）、通用推荐标记、精简上下文信息（分类或 Git 来源提示），以及非零时展示的 `EngagementInlineRow`（累计安装量与点赞数，冷启动 0 值自动隐藏）。
+- **详情页**：顶栏右侧集成免登录 `EngagementLikeButton`（带触感与红心高亮，乐观更新并在服务端响应后校准，失败回滚，429 轻提示）；指标区优先显示累计安装量，并展示截图、双语介绍、**标签（`labels`）**、**原生适配能力（`dshGo.features`：原生入口 / 原生卡片 / 媒体生成 / 原生设置页）**、风险逐条解释、中部 `EngagementReactionsSection`（**大家怎么看** 6 枚双语口碑短签，最多选 2 枚）、版本与来源链接；Git 仓库来源条目明确标示 GitHub 来源并提示安装需连接 GitHub。
+- **安装与更新**：装到当前主机，官方条目使用索引锁定版本（`name@version`），装前核对 integrity；medium / high 先弹确认，列出风险。已装官方条目有新版时显示「有更新」，命中 `blockedVersions` 时显示警告和卸载入口。安装成功后以 fire-and-forget 调用 `reportInstall(pluginStatsTarget(name))` 上报去重安装数（遵守「发送匿名使用统计」开关，异常静默不阻断安装流程）。
 - **社区页与深链**：社区精选插件兼容官方索引与当前社区源并动态显示来源署名；插件分享链接 `https://go.chimneys.ai/p/<包名>` 优先匹配官方目录再回退社区源。
 - **生图生视频**：当前主机没装媒体插件、但官方索引里有时，「生成」入口照常显示，点开是「在此主机上安装」（`MediaPluginState.installable`），不再整个隐藏。
 
@@ -167,9 +170,77 @@ App 在删除旧版本或开始安装之前，通过现有 `ShareNet.npmFacts` �
 
 这只能核对**注册表的版本元数据**。现有 `pluginManager/inspect`、`installBundle` 参数和返回值都不支持传递预期 integrity 或回报实际下载包的摘要；主机端 pnpm 依据其使用的注册表验证 tarball，App 不能证明那份 tarball 与市场检查过的包一致。要闭合端到端校验，需要宿主安装 API 接受并强制校验预期 integrity。sidecar 缺失、损坏或版本不匹配时不显示其检查标记；这些条目使用原有安装路径，不声称完成市场校验。
 
-插件分享沿用已有 `dshgo://` scheme：网页把 `https://go.chimneys.ai/p/<编码包名>` 通过 `dshgo://` 交接给 App 打开详情（同时兼容旧版客户端所识别的 `dshgo://` 历史主机名）。App 内打开同路径 HTTPS 链接也可解析；Android 系统直接接管 HTTPS 仍取决于后端的 App Links 验证配置。
+插件分享沿用已有 `dshgo://` scheme：网页把 `https://go.chimneys.ai/p/<编码包名>` 通过 `dshgo://` 交接给 App 打开详情（同时兼容旧版客户端所识别的 `dshgo://` 历史主机名）。App 内打开同路径 HTTPS 链接也可解析；Android 系统直接接管 HTTPS 仍取决于后端的 App Links 验证配置。`/p/<包名>` 落地页（`services/share-worker/src/market.ts`）通过 `loadCachedMarketStats(env)`（isolate 内存 5 分钟 TTL 读公开桶 `market/stats.json`）在累计安装数或点赞数大于 0 时优雅展示热度徽章；无统计或读取失败时不阻塞页面，也不渲染空项。
 
-## 7. 分工
+## 7. 互动统计、免登录点赞与口碑短签（MarketStats）
+
+为避免引入账号体系或第三方评论系统，插件市场与创意工坊共用同一套轻量互动底座（`services/share-worker/src/market-stats.ts` + `app/lib/state/market_stats.dart`）。
+
+### Durable Object 与表结构
+
+- **绑定与迁移**：`MARKET_STATS`（`class_name: "MarketStats"`，`wrangler.jsonc` migration `v6`，SQLite-backed DO，全局单实例名 `global`），配合独立限流器 `MARKET_STATS_LIMIT`（`namespace_id: "42006"`，每 IP 30 次 / 60s）。
+- **目标键（`target`）**：插件为 `plugin:<pkg>`，创意工坊为 `workshop:<kind>/<id>`（`kind` 限 `pet | companion | theme`）。总追踪条目硬上限 `MAX_ITEMS = 10,000`，触顶后对新 target 返回 `503 / capacity_exceeded`。
+- **SQLite 表（7 张业务表 + `meta`）**：
+  - `item_counters(item_key, downloads, likes, updated_at)`：累计安装数与当前赞数。
+  - `item_installs(item_key, device_hash, day)`：按设备哈希对单作品去重计次。
+  - `item_likes(item_key, voter_hash, day)`：幂等点赞状态。
+  - `item_reactions(item_key, voter_hash, tag)` 与 `item_reaction_counts(item_key, tag, count)`：口碑短签明细与聚合计数。
+  - `item_daily(item_key, day, downloads, likes_delta)`：近 30 天按日增量（用于计算 14 天趋势分）。
+  - `ip_guard(day, ip_hash, scope, count)`：按日单 IP 防刷计数。
+  - `meta(key, value)`：记录修订号 `rev` 与上次发布签名 `published_sig`。
+- **自动清理**：首次写入后设置午夜 Alarm（`nextDayStart`），到期删除 `< today` 的 `ip_guard` 行及超过 30 天的 `item_daily` 行。
+
+### Ed25519 免登录身份与隐私边界
+
+- **设备密钥隔离**：App 首次互动时在系统安全存储（`AppSecureStorage`）的独立槽位 `market.voter.identity.v1` 自动生成 Ed25519 密钥对（与飞鱼社交 `companion.social.identity.v1` 完全隔离），无需登录任何账号。
+- **请求验签**：所有 `/api/market/v1/*` 请求携带 `X-Market-Key`（32B 无填充 base64url 公钥）、`X-Market-Time`（Unix 秒，允许 ±300s 偏差，超窗返回 `401 / stale_request`）、`X-Market-Sig`（64B 无填充 base64url 签名），对 `dsh.market.req.v1\n${METHOD}\n${PATH}\n${TIME}\n${BODY_SHA256_HEX}` 验签；写请求体上限 2048 字节。
+- **不落盘原始公钥与 IP**：Worker 使用秘密环境变量 `USAGE_SECRET` 做 HMAC-SHA256 截断 16 字节十六进制哈希（设备安装 `mi`、投票者 `ml`、按日 IP `mip`、工坊被动下载 `mpd`）。缺少 `USAGE_SECRET` 或 `MARKET_STATS` 时失败关闭，返回 `503 / stats_unavailable`。
+
+### 写/查 API 与单 IP 防刷配额
+
+| 端点（`https://go.chimneys.ai`） | 请求 / 响应 | 单 IP 日配额（UTC 日） |
+|---|---|---|
+| `POST /api/market/v1/install` | `{target}` → `{target, downloads, likes, counted}`（同设备同作品重复上报幂等 `counted: false`） | 总计 ≤ 100 / 单作品 ≤ 5 |
+| `PUT /api/market/v1/like` | `{target, liked}` → `{target, liked, downloads, likes}`（幂等切换） | 点赞总计 ≤ 60 / 单作品 ≤ 3；**取消赞不扣配额** |
+| `PUT /api/market/v1/reactions` | `{target, tags}`（0..2 枚去重白名单短签）→ `{target, tags, reactions}` | 新增短签总计 ≤ 120 / 单作品 ≤ 6；**移除/清空不扣配额** |
+| `GET /api/market/v1/me` | 无正文 → `{likes: string[], reactions: Record<string, string[]>}`（低频按需同步，本地镜像存 `market.engagement.me.v1`） | 仅受入口突发限流约束 |
+
+### 6 枚口碑短签白名单
+
+插件市场与创意工坊共享同一服务端白名单，每人每作品最多选 2 枚（点选第 3 枚时轻提示上限），界面按场景调整优先排序：
+
+| ID | 中文 | English |
+|---|---|---|
+| `stable` | 稳定省心 | Reliable |
+| `adapted` | 适配极佳 | Well adapted |
+| `useful` | 实用高效 | Useful |
+| `cute` | 颜值在线 | Great look |
+| `polished` | 细节精致 | Polished |
+| `fun` | 好玩有趣 | Fun |
+
+- 插件详情顺序：`stable, adapted, useful, polished, fun, cute`。
+- 创意工坊详情顺序：`cute, polished, fun, adapted, stable, useful`。
+
+### 静态快照发布（`dl.chimneys.ai/market/stats.json`）
+
+- 10 分钟 Cron（`wrangler.jsonc` `*/10 * * * *`）并行执行 `publishMarketStats(env)`：读取近 14 天 `item_daily` 计算指数衰减趋势分 `t = round(Σ (downloads + max(0, likes_delta) × 3) × e^(-0.15 × ageDays))`，并合并工坊创作者鲸屿顺号 `is`（见 [workshop-worker.md](workshop-worker.md)）。
+- 导出前做脏检查：签名 `rev:today:workshopRev:islandCount` 未变且 R2 `market/stats.json` 已存在时直接跳过写入；变化时以 `Cache-Control: public, max-age=300` 写入公开桶 `DL`（`dl.chimneys.ai/market/stats.json`）。Worker 的 `GET|HEAD /market/stats.json` 提供带 CORS `*` 与强 ETag / 304 的后备读取（R2 缺失时降级直出 DO 快照）。
+
+```jsonc
+// https://dl.chimneys.ai/market/stats.json (schema 1)
+{
+  "schema": 1,
+  "generatedAt": "2026-12-10T12:00:00.000Z",
+  "plugins": {
+    "@ccch1mneyyy/dsh-media": { "d": 420, "l": 58, "t": 96, "r": { "useful": 24, "adapted": 19 } }
+  },
+  "workshop": {
+    "pet/sample": { "d": 180, "l": 31, "t": 44, "r": { "cute": 18 }, "is": 42 }
+  }
+}
+```
+
+## 8. 分工
 
 | 部分 | 谁做 |
 |---|---|
