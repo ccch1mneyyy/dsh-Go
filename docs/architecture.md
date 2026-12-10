@@ -253,7 +253,6 @@ flowchart LR
 - **伙伴、社交、酒馆与桌宠**：
   - [`docs/design/companion.md`](design/companion.md) — 伙伴小屋、记忆、通知留意、常驻与适配契约
   - [`docs/design/companion-social.md`](design/companion-social.md) — 伙伴门廊社交、盲信箱与串门协议
-  - [`docs/design/companion-social-protocol.md`](design/companion-social-protocol.md) — 名片托管与隐身的请求顺序边界
   - [`docs/design/whale-island.md`](design/whale-island.md) — 鲸屿 3D 盒庭与认领机制
   - [`docs/design/roleplay.md`](design/roleplay.md) — 酒馆 Roleplay 兼容、代理与界面规格
   - [`docs/design/pets.md`](design/pets.md) — 桌宠精灵包格式、动作与悬浮交互

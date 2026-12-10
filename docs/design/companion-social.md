@@ -34,6 +34,8 @@
 | `GET /api/island/v1/attest-key` | 公开 | 返回 `{"keyId":"island-v1","publicKey"}`（未配置 404） |
 | `GET` / `HEAD /f` | 公开 | 双语落地页，前端将 URL 片段拼为 App 深链 |
 
+隐身只撤下当时的名片；仍在五分钟有效窗内且首次迟到执行的旧 `PUT` 可重新托管，客户端撤卡成功后会清除待同步标记，后续普通同步不保证再次撤卡。
+
 ### 信箱明文帧 `kind`
 
 `pair`（`{token}`）、`pair_ok`（`{token}`）、`pair_no`（`{token, reason: expired|used|invalid}`）、`card`（新名片在 `from`）、`postcard`（`reportForHostOwner`/`guestGift`/`hostGift`/`transcript`/`at`/`id`）。
