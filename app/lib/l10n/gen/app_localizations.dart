@@ -62,7 +62,8 @@ import 'app_localizations_zh.dart';
 /// be consistent with the languages listed in the L10n.supportedLocales
 /// property.
 abstract class L10n {
-  L10n(String locale) : localeName = intl.Intl.canonicalizedLocale(locale.toString());
+  L10n(String locale)
+    : localeName = intl.Intl.canonicalizedLocale(locale.toString());
 
   final String localeName;
 
@@ -82,15 +83,19 @@ abstract class L10n {
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
   /// of delegates is preferred or required.
-  static const List<LocalizationsDelegate<dynamic>> localizationsDelegates = <LocalizationsDelegate<dynamic>>[
-    delegate,
-    GlobalMaterialLocalizations.delegate,
-    GlobalCupertinoLocalizations.delegate,
-    GlobalWidgetsLocalizations.delegate,
-  ];
+  static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
+      <LocalizationsDelegate<dynamic>>[
+        delegate,
+        GlobalMaterialLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+      ];
 
   /// A list of this localizations delegate's supported locales.
-  static const List<Locale> supportedLocales = <Locale>[Locale('en'), Locale('zh')];
+  static const List<Locale> supportedLocales = <Locale>[
+    Locale('en'),
+    Locale('zh'),
+  ];
 
   /// No description provided for @a11yRestoreTitle.
   ///
@@ -2766,7 +2771,11 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'{title} {detail}，用时 {duration}'**
-  String activityTraceSpanSemantics(String title, String detail, String duration);
+  String activityTraceSpanSemantics(
+    String title,
+    String detail,
+    String duration,
+  );
 
   /// No description provided for @activityTraceGroupSemantics.
   ///
@@ -8556,7 +8565,13 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'{title}\n{objective}\n{status} · 第 {rounds}/{max} 轮'**
-  String chatCommandGoalSummary(String title, String objective, String status, int rounds, int max);
+  String chatCommandGoalSummary(
+    String title,
+    String objective,
+    String status,
+    int rounds,
+    int max,
+  );
 
   /// No description provided for @chatCommandFailed.
   ///
@@ -10057,6 +10072,30 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'哇，看到你给 DSH Go 点亮的那颗星星啦！有你在前面打光，深海一点都不黑了。'**
   String get companionGreetStargazer;
+
+  /// No description provided for @companionGreetWorkshopLikes.
+  ///
+  /// In zh, this message translates to:
+  /// **'好消息呀！你的工坊作品已经收获 {total} 个喜欢啦，大家都挺喜欢的呢。'**
+  String companionGreetWorkshopLikes(int total);
+
+  /// No description provided for @companionGreetWorkshopLikesWork.
+  ///
+  /// In zh, this message translates to:
+  /// **'好消息呀！你的「{title}」已经收获 {total} 个喜欢啦，大家都挺喜欢的呢。'**
+  String companionGreetWorkshopLikesWork(String title, int total);
+
+  /// No description provided for @companionGreetWorkshopDownloads.
+  ///
+  /// In zh, this message translates to:
+  /// **'哇，你的工坊作品已经被大家装了 {total} 次啦，真厉害！'**
+  String companionGreetWorkshopDownloads(int total);
+
+  /// No description provided for @companionGreetWorkshopDownloadsWork.
+  ///
+  /// In zh, this message translates to:
+  /// **'哇，你的「{title}」已经被大家装了 {total} 次啦，真厉害！'**
+  String companionGreetWorkshopDownloadsWork(String title, int total);
 
   /// No description provided for @companionWake.
   ///
@@ -13023,7 +13062,11 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'查看了 {entries} 项，其中 {supported} 份是所选格式，找到 {matches} 份符合日期的稿件。'**
-  String companionFindCoverage(String entries, String supported, String matches);
+  String companionFindCoverage(
+    String entries,
+    String supported,
+    String matches,
+  );
 
   /// No description provided for @companionFindEnumerationComplete.
   ///
@@ -13437,7 +13480,12 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'修改这次对稿：{deadline}；{exit}；{queue}；{inputs}。两个原文件都别动。'**
-  String companionCompareAmendSource(String deadline, String exit, String queue, String inputs);
+  String companionCompareAmendSource(
+    String deadline,
+    String exit,
+    String queue,
+    String inputs,
+  );
 
   /// No description provided for @companionCompareChooseAgain.
   ///
@@ -18136,13 +18184,21 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'每月 {days} 日且{weekdays}{months}'**
-  String featuresCronMonthDaysAndWeekdays(String days, String weekdays, String months);
+  String featuresCronMonthDaysAndWeekdays(
+    String days,
+    String weekdays,
+    String months,
+  );
 
   /// No description provided for @featuresCronMonthDaysOrWeekdays.
   ///
   /// In zh, this message translates to:
   /// **'每月 {days} 日或{weekdays}{months}'**
-  String featuresCronMonthDaysOrWeekdays(String days, String weekdays, String months);
+  String featuresCronMonthDaysOrWeekdays(
+    String days,
+    String weekdays,
+    String months,
+  );
 
   /// No description provided for @featuresCronHourRange.
   ///
@@ -19360,7 +19416,12 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'更新 Agent 预设「{name}」（{id}）：在工作区写下这两个文件（内容原样），用 plugin_manager 先移除组合包 `{replacing}`，再用 install_bundle 安装 `{directory}` 目录。只做这些。\n\n'**
-  String featuresPresetUpdateRequest(String name, String id, String replacing, String directory);
+  String featuresPresetUpdateRequest(
+    String name,
+    String id,
+    String replacing,
+    String directory,
+  );
 
   /// No description provided for @featuresZoneThisPhone.
   ///
@@ -21569,6 +21630,24 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'线索：点开上方 chimneys.ai 逛逛，或连接一台远程主机'**
   String get easterEggBadgeVoyagerHint;
+
+  /// No description provided for @easterEggBadgeWorkshopTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'工坊创作者'**
+  String get easterEggBadgeWorkshopTitle;
+
+  /// No description provided for @easterEggBadgeWorkshopDesc.
+  ///
+  /// In zh, this message translates to:
+  /// **'你的创意工坊作品已上架，分享给更多船长了'**
+  String get easterEggBadgeWorkshopDesc;
+
+  /// No description provided for @easterEggBadgeWorkshopHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'线索：在「创意工坊」投稿并通过审核，点亮创作者印记'**
+  String get easterEggBadgeWorkshopHint;
 
   /// No description provided for @stargazerBadgeTitle.
   ///
@@ -31918,7 +31997,10 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'需要 DSH {requiredVersion}，当前 {currentVersion}，未加载'**
-  String pluginsRequiresDshVersion(String requiredVersion, String currentVersion);
+  String pluginsRequiresDshVersion(
+    String requiredVersion,
+    String currentVersion,
+  );
 
   /// No description provided for @pluginsLoadFailure.
   ///
@@ -33126,6 +33208,78 @@ abstract class L10n {
   /// **'请在这台主机上查看引擎日志。'**
   String get pluginsLoadRemoteLogs;
 
+  /// No description provided for @pluginsWorkshopSection.
+  ///
+  /// In zh, this message translates to:
+  /// **'创意工坊作品'**
+  String get pluginsWorkshopSection;
+
+  /// No description provided for @pluginsWorkshopCount.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 件工坊作品'**
+  String pluginsWorkshopCount(int count);
+
+  /// No description provided for @pluginsWorkshopNotFound.
+  ///
+  /// In zh, this message translates to:
+  /// **'工坊目录中未找到'**
+  String get pluginsWorkshopNotFound;
+
+  /// No description provided for @pluginsWorkshopUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前无法从工坊安装'**
+  String get pluginsWorkshopUnavailable;
+
+  /// No description provided for @pluginsWorkshopNeedHostForPlugins.
+  ///
+  /// In zh, this message translates to:
+  /// **'需要连接可安装插件的主机'**
+  String get pluginsWorkshopNeedHostForPlugins;
+
+  /// No description provided for @pluginsWorkshopShareTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'分享桌搭'**
+  String get pluginsWorkshopShareTitle;
+
+  /// No description provided for @pluginsWorkshopShareDefaultName.
+  ///
+  /// In zh, this message translates to:
+  /// **'我的桌搭'**
+  String get pluginsWorkshopShareDefaultName;
+
+  /// No description provided for @pluginsWorkshopShareNameHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'合集名称（选填）'**
+  String get pluginsWorkshopShareNameHint;
+
+  /// No description provided for @pluginsWorkshopKindPet.
+  ///
+  /// In zh, this message translates to:
+  /// **'像素宠物'**
+  String get pluginsWorkshopKindPet;
+
+  /// No description provided for @pluginsWorkshopKindCompanion.
+  ///
+  /// In zh, this message translates to:
+  /// **'伙伴'**
+  String get pluginsWorkshopKindCompanion;
+
+  /// No description provided for @pluginsWorkshopKindTheme.
+  ///
+  /// In zh, this message translates to:
+  /// **'主题包'**
+  String get pluginsWorkshopKindTheme;
+
+  /// No description provided for @pluginsWorkshopInstallFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没能从工坊安装'**
+  String get pluginsWorkshopInstallFailed;
+
   /// No description provided for @plugslotsSurfaceComposerTools.
   ///
   /// In zh, this message translates to:
@@ -33868,7 +34022,12 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'{mode}：{before} 已校正为 {after}，对比度至少 {minimum}:1'**
-  String plugViewContrastAdjusted(String mode, String before, String after, String minimum);
+  String plugViewContrastAdjusted(
+    String mode,
+    String before,
+    String after,
+    String minimum,
+  );
 
   /// No description provided for @plugViewRichLimit.
   ///
@@ -36634,7 +36793,11 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'确认主机重装或更换后，可在主机设置中重置指纹。\n已记住：{saved}\n这次收到：{received}（{type}）'**
-  String remoteHostKeyMismatchDetail(String saved, String received, String type);
+  String remoteHostKeyMismatchDetail(
+    String saved,
+    String received,
+    String type,
+  );
 
   /// No description provided for @remoteForumCompactReplies.
   ///
@@ -44254,7 +44417,11 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'改用「{registry}」下载（第 {attempt}/{attempts} 个源）'**
-  String statePluginRegistryProgress(String registry, int attempt, int attempts);
+  String statePluginRegistryProgress(
+    String registry,
+    int attempt,
+    int attempts,
+  );
 
   /// No description provided for @stateProviderServiceUnavailable.
   ///
@@ -57916,7 +58083,8 @@ class _L10nDelegate extends LocalizationsDelegate<L10n> {
   }
 
   @override
-  bool isSupported(Locale locale) => <String>['en', 'zh'].contains(locale.languageCode);
+  bool isSupported(Locale locale) =>
+      <String>['en', 'zh'].contains(locale.languageCode);
 
   @override
   bool shouldReload(_L10nDelegate old) => false;
