@@ -16,7 +16,7 @@ import 'package:dsh_app/ui/chat/empty_state.dart';
 import 'package:dsh_app/ui/chat/widgets/live_clock.dart';
 import 'package:dsh_app/ui/session/session_detail_page.dart';
 import 'package:dsh_app/ui/session/workspace_files.dart';
-import 'package:dsh_client/dsh_client.dart' show JobInfo;
+import 'package:dsh_client/dsh_client.dart' show JobInfo, UserChatItem;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
@@ -157,6 +157,50 @@ void main() {
       tester.semantics.tap(find.semantics.byLabel('轨迹'));
       await pumpFrames(tester, 8);
       expect(find.text('第 2 轮'), findsOneWidget);
+      semantics.dispose();
+    });
+
+    testWidgets('a turn tapped in 轨迹: the page steps back, the chat lands on its prompt', (tester) async {
+      usePhoneView(tester);
+      final harness = ChatHarness(
+        session: 's1',
+        states: {'s1': runInfoState(finished: true)},
+        usage: const {'s1': _usage},
+      );
+      await tester.pumpWidget(testApp(const ChatScreen(), overrides: _overrides(harness)));
+      await pumpFrames(tester, 6);
+      final first = harness.controllers['s1']!.state.items.whereType<UserChatItem>().first;
+      await tester.tap(find.text('修复登录重复提交'));
+      await pumpFrames(tester, 8);
+      await tester.scrollUntilVisible(
+        find.text('第 1 轮'),
+        200,
+        scrollable: find.descendant(of: find.byType(TrajectoryTab), matching: find.byType(Scrollable)).first,
+      );
+
+      await tester.tap(find.text('第 1 轮'));
+      await pumpFrames(tester, 10);
+
+      expect(find.byType(SessionDetailPage), findsNothing);
+      final prompt = find.textContaining(first.text.trim().split('\n').first);
+      expect(prompt.hitTestable(), findsWidgets);
+    });
+
+    testWidgets('a turn card\'s chevron strip opens its steps instead', (tester) async {
+      await _pumpPage(tester, finished: true);
+      final collapsed = find.text('第 1 轮');
+      await tester.scrollUntilVisible(
+        collapsed,
+        200,
+        scrollable: find.descendant(of: find.byType(TrajectoryTab), matching: find.byType(Scrollable)).first,
+      );
+      final semantics = tester.ensureSemantics();
+      final strips = find.semantics.byLabel('查看步骤');
+      expect(strips, findsOneWidget, reason: 'the newest turn starts open; the older one offers its steps');
+      tester.semantics.tap(strips);
+      await pumpFrames(tester, 6);
+      expect(find.semantics.byLabel('查看步骤'), findsNothing);
+      expect(find.byType(SessionDetailPage), findsOneWidget, reason: 'stays on the page');
       semantics.dispose();
     });
 
