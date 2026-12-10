@@ -333,15 +333,15 @@ abstract class CompanionSocialController extends Notifier<CompanionSocialState> 
 
   /// Explicit permission to retry a failed local generation. Background sync
   /// and acknowledging an error do not retry a rejected model answer.
-  Future<void> retryVisit({String? visitId}) async {}
+  Future<void> retryVisit({String? visitId});
   void acknowledgeHomecoming();
   Future<void> markRead(String postcardId);
   Future<void> keepPostcard(String postcardId);
   Future<void> setPace(SocialPace pace);
   Future<void> setSharePulse(bool on);
   Future<void> setHidden(bool on);
-  Future<void> setReceiveGuests(bool on) async {}
-  Future<void> setShareVisitMemories(bool on) async {}
+  Future<void> setReceiveGuests(bool on);
+  Future<void> setShareVisitMemories(bool on);
   Future<void> removeNeighbor(String fishId, {bool block = false});
   Future<void> setPinned(String fishId, {required bool pinned});
 }

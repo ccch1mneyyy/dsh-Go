@@ -528,7 +528,8 @@ class RealCompanionSocialController extends CompanionSocialController {
   Future<void> sync() => _syncing ??= _ordered(_poll)
       .whenComplete(() {
         _syncing = null;
-        if (ref.mounted) _resumeDialogues();
+        // A porch that failed to open is retried by the caller's next sync, not behind its back.
+        if (ref.mounted && _opening != null) _resumeDialogues();
       })
       .then((_) async {
         if (ref.mounted) await _local(_draftRosterIfNeeded);
