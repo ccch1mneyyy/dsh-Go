@@ -2,6 +2,7 @@
 // calling card. The porch shows it for confirming a draft, the neighbor sheet
 // shows a neighbor's. Tapping a line of one's own opens a one-field editor.
 
+import 'package:dsh_client/companion.dart' show companionGraphemePrefix;
 import 'package:flutter/material.dart';
 
 import '../../../companion/social/social_models.dart';
@@ -193,7 +194,12 @@ class _FieldEditorState extends State<_FieldEditor> {
       OutfitField.ownerAlias => card.copyWith(ownerAlias: value),
       OutfitField.persona => card.copyWith(publicPersona: value),
       OutfitField.tags => card.copyWith(
-        tags: value.split(RegExp(r'[\s,，、]+')).where((t) => t.isNotEmpty).take(3).toList(),
+        tags: value
+            .split(RegExp(r'[\s,，、]+'))
+            .map((tag) => companionGraphemePrefix(tag, 12))
+            .where((t) => t.isNotEmpty)
+            .take(3)
+            .toList(),
       ),
       OutfitField.greeting => card.copyWith(greetingLine: value),
     });

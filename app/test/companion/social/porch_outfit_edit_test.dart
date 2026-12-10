@@ -7,7 +7,11 @@ import '../../chat/support/harness.dart';
 import 'social_fakes.dart';
 
 void main() {
-  Future<FakeSocialController> openWornPersona(WidgetTester tester) async {
+  Future<FakeSocialController> openWornField(
+    WidgetTester tester, {
+    String? fieldText,
+    String input = '晴天也听黑胶的慢热小鲸鱼。',
+  }) async {
     final social = FakeSocialController(sampleSocialState());
     await tester.pumpWidget(
       testApp(
@@ -19,10 +23,12 @@ void main() {
       ),
     );
     await tester.pump(const Duration(milliseconds: 500));
-    await tester.tap(find.text(sampleMyCard.publicPersona).first);
+    final field = find.text(fieldText ?? sampleMyCard.publicPersona).first;
+    await tester.ensureVisible(field);
+    await tester.tap(field);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
-    await tester.enterText(find.byType(TextField).last, '晴天也听黑胶的慢热小鲸鱼。');
+    await tester.enterText(find.byType(TextField).last, input);
     return social;
   }
 
@@ -33,16 +39,27 @@ void main() {
   }
 
   testWidgets('an edit to the worn outfit is published', (tester) async {
-    final social = await openWornPersona(tester);
+    final social = await openWornField(tester);
     await saveEdit(tester);
     expect(social.calls, contains('publish'));
   });
 
   testWidgets('a draft that arrives while the worn outfit is being edited is kept', (tester) async {
-    final social = await openWornPersona(tester);
+    final social = await openWornField(tester);
     await social.draftCard();
     await saveEdit(tester);
     expect(social.calls, isNot(contains('publish')));
     expect(social.calls, contains('draft'));
+  });
+
+  testWidgets('editing outfit tags preserves whole graphemes within the card budget', (tester) async {
+    final social = await openWornField(
+      tester,
+      fieldText: sampleMyCard.tags.first,
+      input: 'coffeeandmilk gardeners👩🏽‍🌾 jazz',
+    );
+    await saveEdit(tester);
+    expect(social.calls, contains('publish'));
+    expect(social.state.card!.tags, ['coffeeandmil', 'gardeners', 'jazz']);
   });
 }
