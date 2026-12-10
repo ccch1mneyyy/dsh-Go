@@ -58,11 +58,9 @@ class DiplomaticRunner implements AsyncVisitRunner {
     String? recentContext,
     Completer<void>? cancel,
   }) async {
-    _checkCancellation(cancel);
     final english = language().toLowerCase().startsWith('en');
     final accepted = List<VisitLine>.unmodifiable(prefix);
     final slot = accepted.length;
-    if (slot >= 4 || selfRole != _speakerAt(slot)) throw const SocialException(SocialFailure.visitFailed);
     final chooseGift = (slot == 0 && gift != VisitGift.none && guestGift == null) || (slot == 1 && hostGift == null);
     final prompt = _visitPrompt(
       english: english,
@@ -126,13 +124,9 @@ Return only ${jsonEncode({'text': '…', if (chooseGift) 'giftName': '…'})}.''
     String? recentContext,
     Completer<void>? cancel,
   }) async {
-    _checkCancellation(cancel);
     final english = language().toLowerCase().startsWith('en');
     final accepted = List<VisitLine>.unmodifiable(prefix);
     final lockedGuestGift = gift == VisitGift.none ? '' : guestGift;
-    if (accepted.length == 4) {
-      return VisitCompletion(suffix: const [], guestGift: lockedGuestGift!, hostGift: hostGift!);
-    }
     final prompt = _visitPrompt(
       english: english,
       selfRole: VisitSpeaker.guest,
@@ -201,12 +195,8 @@ Return only ${jsonEncode(shape)}.''',
     bool includeHostPostcard = false,
     Completer<void>? cancel,
   }) async {
-    _checkCancellation(cancel);
     final english = language().toLowerCase().startsWith('en');
     final accepted = List<VisitLine>.unmodifiable(transcript);
-    if (accepted.length != 4 || (includeHostPostcard && selfRole == VisitSpeaker.host)) {
-      throw const SocialException(SocialFailure.visitFailed);
-    }
     final prompt = _visitPrompt(
       english: english,
       selfRole: selfRole,

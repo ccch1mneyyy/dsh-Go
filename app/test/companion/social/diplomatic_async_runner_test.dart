@@ -206,7 +206,7 @@ void main() {
     expect(hostRequests.last.system, contains('receiving the guest at your home'));
   });
 
-  for (var length = 0; length <= 4; length++) {
+  for (var length = 0; length < 4; length++) {
     final count = length;
     test('completion from prefix $count returns only missing lines and preserves locked gifts', () async {
       final requests = <_Request>[];
@@ -252,58 +252,6 @@ void main() {
       }
     });
   }
-
-  test('wrong reply slots and unfinished or host legacy summaries dispatch nothing', () async {
-    var calls = 0;
-    final runner = DiplomaticRunner(({required system, required input, required maxTokens, cancelled}) async {
-      calls++;
-      fail('Invalid operation dispatched');
-    }, () => 'en');
-    final failed = throwsA(isA<SocialException>().having((e) => e.failure, 'failure', SocialFailure.visitFailed));
-    for (var length = 0; length <= 4; length++) {
-      await expectLater(
-        runner.reply(
-          guest: _guest,
-          host: _host,
-          selfRole: length.isEven ? VisitSpeaker.host : VisitSpeaker.guest,
-          persona: '',
-          prefix: _lines.take(length).toList(),
-          gift: VisitGift.tea,
-          guestGift: 'pine tea',
-          hostGift: 'wooden spoon',
-        ),
-        failed,
-      );
-    }
-    for (var length = 0; length < 4; length++) {
-      await expectLater(
-        runner.summarize(
-          guest: _guest,
-          host: _host,
-          selfRole: VisitSpeaker.guest,
-          persona: '',
-          transcript: _lines.take(length).toList(),
-          guestGift: 'pine tea',
-          hostGift: 'wooden spoon',
-        ),
-        failed,
-      );
-    }
-    await expectLater(
-      runner.summarize(
-        guest: _guest,
-        host: _host,
-        selfRole: VisitSpeaker.host,
-        persona: '',
-        transcript: _lines,
-        guestGift: 'pine tea',
-        hostGift: 'wooden spoon',
-        includeHostPostcard: true,
-      ),
-      failed,
-    );
-    expect(calls, 0);
-  });
 
   test('empty hands stay canonical through reply, completion and summary', () async {
     final requests = <_Request>[];

@@ -441,7 +441,7 @@ abstract interface class AsyncVisitRunner implements VisitRunner {
   });
 
   /// The visiting phone fills only missing slots. An empty string means empty
-  /// hands; null means an as-yet unchosen gift. A complete prefix makes no call.
+  /// hands; null means an as-yet unchosen gift.
   Future<VisitCompletion> completeRemaining({
     required SocialCard guest,
     required SocialCard host,

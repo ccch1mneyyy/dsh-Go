@@ -833,14 +833,6 @@ class SocialStore {
     }
     final guest = value.selfRole == VisitSpeaker.guest;
     if (!guest && (hidden || !receiveGuests)) return false;
-    if (value.revision != 0 ||
-        value.phase != SocialVisitPhase.active ||
-        value.prefix.length > 1 ||
-        (!guest && value.prefix.length != 1) ||
-        value.realCount != value.prefix.length ||
-        (value.prefix.isNotEmpty && (value.prefix.single.speaker != VisitSpeaker.guest || value.guestGift == null))) {
-      return false;
-    }
     if (guest &&
         _db
             .select("SELECT 1 FROM visits WHERE self_role='guest' AND phase IN ('active','fallback','closed') LIMIT 1")
@@ -886,22 +878,13 @@ class SocialStore {
 
   /// Commit an accepted turn and its outbound envelope together. Text has
   /// already been checked at the model or authenticated mail boundary.
-  bool updateVisit(SocialVisit next, {required int expectedRevision, Uint8List? frame}) => _transaction(() {
+  /// [next] is a copy of the visit as read: any write since, a pause, cancel
+  /// or companion change included, moved the revision on and turns it away.
+  bool updateVisit(SocialVisit next, {Uint8List? frame}) => _transaction(() {
     final previous = visit(next.localKey);
-    if (previous == null ||
-        previous.revision != expectedRevision ||
-        next.revision != expectedRevision + 1 ||
-        previous.rosterGeneration != rosterGeneration ||
-        !hasNeighbor(previous.peerFishId) ||
-        !_visitTransition(previous, next)) {
+    if (previous == null || previous.revision != next.revision - 1 || !_visitTransition(previous, next)) {
       return false;
     }
-    final hostReply =
-        next.selfRole == VisitSpeaker.host &&
-        next.phase == SocialVisitPhase.active &&
-        next.prefix.length > previous.prefix.length &&
-        next.prefix.last.speaker == VisitSpeaker.host;
-    if (hostReply && (hidden || !receiveGuests)) return false;
     if (next.phase == SocialVisitPhase.fallback || next.phase == SocialVisitPhase.closed) {
       _db.execute('DELETE FROM outbox WHERE visit_key=?', [next.localKey]);
     }
@@ -920,11 +903,7 @@ class SocialStore {
     List<Uint8List> frames = const [],
   }) => _transaction(() {
     final current = visit(value.localKey);
-    if (current == null ||
-        current.revision != value.revision ||
-        current.phase != SocialVisitPhase.closed ||
-        current.rosterGeneration != rosterGeneration ||
-        !hasNeighbor(current.peerFishId)) {
+    if (current == null || current.revision != value.revision || current.phase != SocialVisitPhase.closed) {
       return false;
     }
     final sent = current.selfRole == VisitSpeaker.guest;

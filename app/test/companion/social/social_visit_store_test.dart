@@ -55,7 +55,7 @@ SocialVisit _append(SocialStore store, SocialVisit value, {Uint8List? frame}) {
     phase: guest && count == 4 ? SocialVisitPhase.closed : SocialVisitPhase.active,
     finishedAt: guest && count == 4 ? _at : null,
   );
-  expect(store.updateVisit(next, expectedRevision: value.revision, frame: frame), isTrue);
+  expect(store.updateVisit(next, frame: frame), isTrue);
   return store.visit(value.localKey)!;
 }
 
@@ -102,12 +102,12 @@ void main() {
     addTearDown(competing.close);
     final next = initial.copyWith(prefix: [_lines.first], guestGift: '茶', realCount: 1);
     writer.execute("CREATE TRIGGER fail_visit_mail BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT,'fixture'); END");
-    expect(() => store.updateVisit(next, expectedRevision: 0, frame: _frame), throwsA(isA<SqliteException>()));
+    expect(() => store.updateVisit(next, frame: _frame), throwsA(isA<SqliteException>()));
     expect(store.visit('trip')!.prefix, isEmpty);
     expect(store.pendingMail(), isEmpty);
     writer.execute('DROP TRIGGER fail_visit_mail');
-    expect(store.updateVisit(next, expectedRevision: 0, frame: _frame), isTrue);
-    expect(competing.updateVisit(next, expectedRevision: 0, frame: _frame), isFalse);
+    expect(store.updateVisit(next, frame: _frame), isTrue);
+    expect(competing.updateVisit(next, frame: _frame), isFalse);
     reopen();
     final saved = store.visit('trip')!;
     expect(saved.prefix.single.text, _lines.first.text);
@@ -161,8 +161,8 @@ void main() {
     value = _append(store, value, frame: _frame);
     final lateReply = value.copyWith(prefix: _lines.take(2).toList(), hostGift: '石子', realCount: 2);
     final fallback = value.copyWith(phase: SocialVisitPhase.fallback);
-    expect(store.updateVisit(fallback, expectedRevision: value.revision), isTrue);
-    expect(store.updateVisit(lateReply, expectedRevision: value.revision), isFalse);
+    expect(store.updateVisit(fallback), isTrue);
+    expect(store.updateVisit(lateReply), isFalse);
     expect(store.pendingMail(), isEmpty);
     final wrong = fallback.copyWith(
       phase: SocialVisitPhase.closed,
@@ -170,11 +170,11 @@ void main() {
       prefix: [const VisitLine(VisitSpeaker.guest, '改写旧话。'), ..._lines.skip(1)],
       hostGift: '石子',
     );
-    expect(store.updateVisit(wrong, expectedRevision: fallback.revision), isFalse);
+    expect(store.updateVisit(wrong), isFalse);
     final closed = fallback.copyWith(phase: SocialVisitPhase.closed, finishedAt: _at, prefix: _lines, hostGift: '石子');
-    expect(store.updateVisit(closed, expectedRevision: fallback.revision), isTrue);
+    expect(store.updateVisit(closed), isTrue);
     expect(
-      store.updateVisit(closed.copyWith(prefix: [..._lines.reversed]), expectedRevision: closed.revision),
+      store.updateVisit(closed.copyWith(prefix: [..._lines.reversed])),
       isFalse,
     );
     expect(store.visit('trip')!.realCount, 1);
@@ -198,10 +198,10 @@ void main() {
         prefix: finalLines,
         hostGift: count == 2 ? '贝壳' : '石子',
       );
-      expect(store.updateVisit(closed, expectedRevision: value.revision), isTrue);
+      expect(store.updateVisit(closed), isTrue);
       expect(store.pendingMail(), isEmpty);
       expect(store.visit(value.localKey)!.prefix.last.text, '补完第 3 句。');
-      expect(store.updateVisit(closed.copyWith(prefix: _lines), expectedRevision: closed.revision), isFalse);
+      expect(store.updateVisit(closed.copyWith(prefix: _lines)), isFalse);
     });
   }
 
@@ -215,7 +215,7 @@ void main() {
       hostGift: '石子',
       realCount: 4,
     );
-    expect(store.updateVisit(forged, expectedRevision: value.revision), isFalse);
+    expect(store.updateVisit(forged), isFalse);
     expect(store.visit(value.localKey)!.prefix, hasLength(1));
   });
 
@@ -225,7 +225,7 @@ void main() {
     final late = value.copyWith(prefix: _lines.take(2).toList(), hostGift: '石子');
     store.setReceiveGuests(false);
     store.setReceiveGuests(true);
-    expect(store.updateVisit(late, expectedRevision: value.revision, frame: _frame), isFalse);
+    expect(store.updateVisit(late, frame: _frame), isFalse);
     value = _append(store, store.visit(value.localKey)!, frame: _frame);
     final queued = store.pendingMail().single.id;
     for (final hidden in [false, true]) {
@@ -249,7 +249,7 @@ void main() {
     store.setReceiveGuests(false);
     value = store.visit(value.localKey)!;
     final closed = value.copyWith(phase: SocialVisitPhase.closed, finishedAt: _at, prefix: _lines, hostGift: '贝壳');
-    expect(store.updateVisit(closed, expectedRevision: value.revision), isTrue);
+    expect(store.updateVisit(closed), isTrue);
     expect(store.completeVisit(closed, postcard: _postcard(closed), memoryPending: false), isTrue);
     expect(store.snapshot(_at).postcards.single.kind, PostcardKind.received);
     expect(store.pendingMail(), isEmpty);
@@ -320,7 +320,6 @@ void main() {
     expect(
       store.updateVisit(
         value.copyWith(prefix: _lines.take(2).toList(), hostGift: '石子', realCount: 2),
-        expectedRevision: value.revision,
       ),
       isFalse,
     );

@@ -894,7 +894,7 @@ class RealCompanionSocialController extends CompanionSocialController {
     if (!_db.startVisit(visit)) return;
     if (fallback) {
       final next = visit.copyWith(phase: SocialVisitPhase.fallback);
-      _db.updateVisit(next, expectedRevision: visit.revision);
+      _db.updateVisit(next);
     }
     _homecoming = null;
     _visitFailure = null;
@@ -968,7 +968,7 @@ class RealCompanionSocialController extends CompanionSocialController {
       finishedAt: closed ? _now : null,
     );
     if (!_dialogueFits(next)) return;
-    _db.updateVisit(next, expectedRevision: visit.revision);
+    _db.updateVisit(next);
   }
 
   bool _dialogueSender(SocialVisit visit, SignedSocialCard from) {
@@ -995,7 +995,6 @@ class RealCompanionSocialController extends CompanionSocialController {
         finishedAt: _now,
         report: body['reportForHostOwner'] as String?,
       ),
-      expectedRevision: visit.revision,
     );
     if (changed && _workingDialogue?.localKey == visit.localKey) _cancelDialogue();
   }
@@ -1033,7 +1032,7 @@ class RealCompanionSocialController extends CompanionSocialController {
           _now.isBefore(visit.deadline)) {
         continue;
       }
-      if (_db.updateVisit(visit.copyWith(phase: SocialVisitPhase.fallback), expectedRevision: visit.revision)) {
+      if (_db.updateVisit(visit.copyWith(phase: SocialVisitPhase.fallback))) {
         changed = true;
         if (_workingDialogue?.localKey == visit.localKey) _cancelDialogue();
       }
@@ -1129,7 +1128,7 @@ class RealCompanionSocialController extends CompanionSocialController {
         visit.selfRole == VisitSpeaker.guest &&
         !_now.isBefore(visit.deadline)) {
       await _ordered(() async {
-        _db.updateVisit(visit.copyWith(phase: SocialVisitPhase.fallback), expectedRevision: visit.revision);
+        _db.updateVisit(visit.copyWith(phase: SocialVisitPhase.fallback));
         _render();
       });
       return;
@@ -1148,16 +1147,8 @@ class RealCompanionSocialController extends CompanionSocialController {
           !_now.isBefore(visit.deadline)) {
         _expireDialogues();
       }
-      if (cancel.isCompleted ||
-          _db.visit(visit.localKey)?.revision != visit.revision ||
-          visit.rosterGeneration != _db.rosterGeneration) {
-        return false;
-      }
-      if (visit.selfRole == VisitSpeaker.host &&
-          visit.phase == SocialVisitPhase.active &&
-          (_db.hidden || !_db.receiveGuests)) {
-        return false;
-      }
+      // A pause, cancel or companion change moves the stored revision on.
+      if (cancel.isCompleted || _db.visit(visit.localKey)?.revision != visit.revision) return false;
       if (shared && (!_db.shareVisitMemories || memory == null || scope == null || !memory.isCurrent(scope))) {
         return false;
       }
@@ -1210,7 +1201,7 @@ class RealCompanionSocialController extends CompanionSocialController {
         if (!_dialogueFits(next)) throw const SocialException(SocialFailure.visitFailed);
         await _ordered(() async {
           if (!current()) return;
-          _db.updateVisit(next, expectedRevision: visit.revision);
+          _db.updateVisit(next);
           _render();
         });
         return;
@@ -1253,7 +1244,7 @@ class RealCompanionSocialController extends CompanionSocialController {
       if (!current()) return;
       await _ordered(() async {
         if (!current()) return;
-        if (!_db.updateVisit(next, expectedRevision: visit.revision, frame: frame)) {
+        if (!_db.updateVisit(next, frame: frame)) {
           return;
         }
         _render();
