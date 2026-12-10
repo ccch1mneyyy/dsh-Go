@@ -399,6 +399,64 @@ describe('same delivered script with controlled DOM and fetch', () => {
       expect(f.byId('submissions-rows').textContent).not.toContain(SID);
     } finally { await f.cleanup(); }
   });
+  it.each(['draft', 'pending', 'rejected', 'approved'])('withdraws a %s submission only after explicit confirmation and refreshes its terminal state', async initialStatus => {
+    const before = detail(SID, initialStatus), reason = '结束这条投稿：' + special;
+    if (initialStatus === 'draft') {
+      delete before.submission.submittedAt; delete before.submission.validation;
+      before.inspection = { status: 'not_uploaded', validator: 'synthetic-validator', summary: null, checks: [], files: [], nextFileCursor: null };
+    } else if (initialStatus === 'approved' || initialStatus === 'rejected') {
+      before.submission.review = { at: before.submission.updatedAt, decision: initialStatus === 'approved' ? 'approve' : 'reject', reason: 'Synthetic review' };
+    }
+    const after = structuredClone(before);
+    after.submission.status = 'withdrawn'; after.submission.updatedAt = '2026-11-12T00:03:00.000Z';
+    after.submission.withdrawal = { at: after.submission.updatedAt, reason }; after.current = false;
+    let stopped = false;
+    const f = browser((path, init) => {
+      if (init.method === 'POST') { stopped = true; return response({ submission: after.submission }); }
+      const value = stopped ? after : before;
+      return response(path.includes('?status=')
+        ? { submissions: new URL(path, 'https://worker.example').searchParams.get('status') === value.submission.status ? [value.submission] : [], nextCursor: null }
+        : value);
+    });
+    try {
+      await f.login();
+      if (initialStatus !== 'pending') { f.byId('submission-status').value = initialStatus; await f.byId('submission-status').fire('change'); }
+      await f.open();
+      expect(f.byId('withdraw').hidden).toBe(false); expect(f.byId('withdraw').disabled).toBe(false);
+      f.byId('review-reason').value = reason;
+      await f.byId('withdraw').fire('click');
+      expect(f.calls.filter(call => call.init.method === 'POST')).toHaveLength(0);
+      expect(f.byId('confirm').hidden).toBe(false); expect(f.byId('confirm-target').textContent).toContain(SID);
+      expect(f.byId('confirm-reason').textContent).toBe(reason);
+      const impact = f.byId('confirm-impact').textContent;
+      expect(impact).toContain('全部已批准记录'); expect(impact).toContain('停止公开分发'); expect(impact).toContain('不会自动回退到旧版本');
+      if (initialStatus !== 'approved') {
+        expect(impact).toContain('若服务器处理时这条投稿已获批准');
+        expect(impact).toContain('否则只终止该记录，不影响其他发布');
+      }
+      await f.byId('confirm-send').fire('click');
+      const posts = f.calls.filter(call => call.init.method === 'POST');
+      expect(posts).toHaveLength(1); expect(posts[0]!.path).toBe(`/api/workshop/v1/admin/submissions/${SID}/withdraw`);
+      expect(JSON.parse(posts[0]!.init.body)).toEqual({ reason });
+      expect(f.calls.at(-1)!.path).toBe(`/api/workshop/v1/admin/submissions/${SID}?filesLimit=50`);
+      expect(f.byId('submission-summary').textContent).toContain('已撤回');
+      expect(f.byId('withdraw').hidden).toBe(true); expect(f.byId('withdraw').disabled).toBe(true);
+      await f.byId('withdraw').fire('click');
+      expect(f.calls.filter(call => call.init.method === 'POST')).toHaveLength(1);
+      expect(f.document.lookupErrors).toEqual([]);
+    } finally { await f.cleanup(); }
+  });
+  it('keeps already withdrawn submissions unavailable for another withdrawal', async () => {
+    const value = detail(SID, 'withdrawn');
+    value.submission.withdrawal = { at: value.submission.updatedAt, reason: 'Already stopped' };
+    const f = browser(path => response(path.includes('?status=') ? { submissions: [value.submission], nextCursor: null } : value));
+    try {
+      await f.login(); f.byId('submission-status').value = 'withdrawn'; await f.byId('submission-status').fire('change'); await f.open();
+      expect(f.byId('withdraw').hidden).toBe(true); expect(f.byId('withdraw').disabled).toBe(true);
+      f.byId('review-reason').value = special; await f.byId('withdraw').fire('click');
+      expect(f.byId('confirm').hidden).toBe(true); expect(f.calls.filter(call => call.init.method === 'POST')).toHaveLength(0);
+    } finally { await f.cleanup(); }
+  });
   it('does not retry an unknown write and requires a target read without claiming previous success', async () => {
     let posts = 0, detailReads = 0;
     const f = browser((path, init) => {
