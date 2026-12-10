@@ -7,6 +7,21 @@
 #   (the plugin market's files to the public bucket, below).
 # Discovery and redirect setup read account/zone metadata, including shared
 # resource listings and rules.
+#
+#   CF_TOKEN_FILE=<file> scripts/provision.sh check    read-only: what exists, which domain
+#   CF_TOKEN_FILE=<file> scripts/provision.sh apply    create what's missing, deploy, e2e
+#   CF_TOKEN_FILE=<file> scripts/provision.sh deploy   redeploy the code only (+ the redirect rule)
+#   … apply|deploy --no-analytics   without the Analytics Engine datasets (wrangler.jsonc), for
+#                                   an account that hasn't enabled it; DSH_ANALYTICS=0 does the same
+#
+# Works from the public tree: the account id and the KV namespace id come from
+# the environment or files outside it (scripts/cloudflare.sh; apply writes the
+# KV id's file), are checked against the account, and only go into a temporary
+# copy of wrangler.jsonc that wrangler deploys with. The tracked file never changes.
+#
+# The token is only ever passed as `$(cat "$CF_TOKEN_FILE")` straight into
+# curl / wrangler: never echoed, stored or put in a URL. Don't add `set -x`.
+set -euo pipefail
 
 cd "$(dirname "$0")/.."
 die() { echo "provision: $*" >&2; exit 1; }
