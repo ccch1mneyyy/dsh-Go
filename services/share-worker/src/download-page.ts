@@ -507,7 +507,7 @@ export const PAGE_SCRIPT = `'use strict';
     error.hidden = !text;
     input.setAttribute('aria-invalid', text ? 'true' : 'false');
   }
-  function failure(status) { return status === 429 ? d.busy : status === 404 ? d.none : d.invalid; }
+  function failure(status) { return status === 429 ? d.busy : status === 404 ? d.none : status === 403 ? d.invalid : d.offline; }
   function unlock() {
     return fetch('/beta/api/unlock', {
       method: 'POST',
