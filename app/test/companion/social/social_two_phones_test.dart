@@ -790,6 +790,8 @@ void main() {
     await host.actions.sync();
     expect(guest.state.neighbors, isEmpty);
     await guest.actions.sync();
+    // Confirmation sends the scanner's approved card back to the issuer.
+    await host.actions.sync();
     expect(guest.state.neighbors.single.card.fishId, host.id);
     expect(guest.state.pendingPairs, isEmpty);
     expect(host.state.neighbors.single.card.fishId, guest.id);
