@@ -68,17 +68,23 @@ void main() {
     const code = 'https://go.chimneys.ai/f#invite';
     await tester.enterText(find.byType(TextField), code);
     await tester.tap(find.byType(FilledButton));
-    await tester.pump();
-    expect(find.text('先让她穿好外出名片，邻居才认得她。'), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: find.byKey(const ValueKey('code')), matching: find.text('先让她穿好外出名片，邻居才认得她。')),
+      findsOneWidget,
+    );
     expect(social.state.card, isNull);
     expect(social.state.draft, sampleMyCard);
     expect(social.state.pendingPairs, isEmpty);
     expect(find.byKey(const ValueKey('waiting')), findsNothing);
-    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, code);
-    expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed, isNotNull);
+    expect(find.byType(TextField), findsNothing);
 
     await social.publishCard(sampleMyCard);
-    await tester.pump();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('扫一扫'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, code);
+    expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed, isNotNull);
     await tester.tap(find.byType(FilledButton));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
