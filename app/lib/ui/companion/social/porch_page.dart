@@ -63,13 +63,15 @@ class _PorchPageState extends ConsumerState<PorchPage> {
         ].any((text) => text.toLowerCase().contains(query));
   }
 
-  void _togglePin(SocialNeighbor neighbor) {
+  Future<void> _togglePin(SocialNeighbor neighbor) async {
     final l10n = context.l10n;
-    porchAction(
-      context,
-      () => ref.read(companionSocialProvider.notifier).setPinned(neighbor.card.fishId, pinned: !neighbor.pinned),
-    );
-    showBriefNotice(context, neighbor.pinned ? l10n.porchNeighborUnpinned : l10n.porchNeighborPinned);
+    final done = await runPorchAction(context, () async {
+      await ref.read(companionSocialProvider.notifier).setPinned(neighbor.card.fishId, pinned: !neighbor.pinned);
+      return true;
+    });
+    if (done == true && mounted) {
+      showBriefNotice(context, neighbor.pinned ? l10n.porchNeighborUnpinned : l10n.porchNeighborPinned);
+    }
   }
 
   /// Edits to a draft stay on this page until「就穿这件出门」; a new draft
@@ -205,7 +207,7 @@ class _PorchPageState extends ConsumerState<PorchPage> {
               canVisit: state.outing == null,
               onOpen: () => unawaited(showNeighborSheet(context, neighbor)),
               onVisit: () => unawaited(showVisitSendSheet(context, neighbor)),
-              onPin: () => _togglePin(neighbor),
+              onPin: () => unawaited(_togglePin(neighbor)),
             ),
           for (final pair in pendingPairs)
             _PendingRow(
@@ -426,7 +428,7 @@ class _NeighborRow extends StatelessWidget {
       onTap: onOpen,
       onLongPress: onPin,
       scale: 0.99,
-      semanticLabel: card.fishName,
+      semanticLabel: [card.fishName, if (neighbor.pinned) l10n.porchNeighborPinned].join(', '),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
         child: Row(
@@ -453,7 +455,7 @@ class _NeighborRow extends StatelessWidget {
                       ],
                       if (neighbor.pinned) ...[
                         const SizedBox(width: 6),
-                        Icon(AppIcons.pinActive, size: 13, color: colors.textTertiary, semanticLabel: l10n.porchNeighborPinned),
+                        Icon(AppIcons.pinActive, size: 13, color: colors.textTertiary),
                       ],
                     ],
                   ),

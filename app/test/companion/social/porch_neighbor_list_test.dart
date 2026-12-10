@@ -69,7 +69,8 @@ void main() {
     await tester.pump();
     expect(social.calls, contains('pin ${last.fishId}'));
     expect(social.state.neighbors.first.card.fishId, last.fishId);
-    await tester.pump(const Duration(milliseconds: 500));
-    expect(find.bySemanticsLabel('已置顶'), findsWidgets);
+    expect(find.text('已置顶'), findsOneWidget);
+    // The row itself says so, apart from the passing notice.
+    expect(find.bySemanticsLabel('${last.fishName}, 已置顶'), findsOneWidget);
   });
 }
