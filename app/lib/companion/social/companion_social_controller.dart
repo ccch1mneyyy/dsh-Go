@@ -1154,6 +1154,7 @@ class RealCompanionSocialController extends CompanionSocialController {
       if (_db.shareVisitMemories && memory != null && scope != null) {
         // A resumed visit may not have opened its memory owner in this process.
         final selected = await memory.recentContext(scope);
+        await _reconcileRoster();
         if (!current()) return;
         if (_db.shareVisitMemories && memory.isCurrent(scope) && selected != null) {
           recent = socialPublicText(selected).characters.take(120).toString().trim();

@@ -1558,6 +1558,106 @@ void main() {
     },
   );
 
+  testWidgets('a cold shared excerpt cannot start an old reply after a failed handoff', (tester) async {
+    final previous = SharedPreferencesStorePlatform.instance;
+    final disk = _HandoffDisk({...await previous.getAll()});
+    SharedPreferencesStorePlatform.instance = disk;
+    SharedPreferences.resetStatic();
+    addTearDown(() {
+      SharedPreferences.resetStatic();
+      SharedPreferencesStorePlatform.instance = previous;
+    });
+    late _DialogueRunner guestRunner;
+    late String visitId;
+    late String hostId;
+    await tester.runAsync(() async {
+      final runners = await enableRealVisitMemory();
+      guestRunner = runners.$1;
+      await seedPrivateMemory(guest, '一起在院子里听过屋檐的雨。');
+      await guest.actions.setShareVisitMemories(true);
+      await openDialogue();
+      visitId = guest.state.outing!.visitId!;
+      hostId = host.id;
+      await syncReply(host, guest);
+      guest.restart();
+      expect(guest.memoryOwner, isNull);
+    });
+    late WidgetRef room;
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: guest.container,
+        child: Consumer(
+          builder: (context, ref, _) {
+            room = ref;
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+    await tester.runAsync(() async {
+      const paths = MethodChannel('plugins.flutter.io/path_provider');
+      const watchdog = Duration(seconds: 10);
+      final entered = Completer<void>();
+      final release = Completer<void>();
+      var hold = true;
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(paths, (call) async {
+        if (call.method != 'getApplicationSupportDirectory') {
+          throw StateError('Unexpected path method ${call.method}');
+        }
+        if (hold) {
+          hold = false;
+          entered.complete();
+          await release.future;
+        }
+        return _memorySupportPath;
+      });
+      // Subscribe before starting the receive, so observing completion cannot
+      // itself resume the provider and reconcile the handoff ahead of the model.
+      final reconciled = Completer<void>();
+      final listener = guest.container.listen(companionSocialProvider, (_, state) {
+        if (state.ready && state.card == null && state.outing == null && !reconciled.isCompleted) {
+          reconciled.complete();
+        }
+      });
+      final receiving = guest.actions.sync();
+      try {
+        await entered.future.timeout(watchdog);
+        await receiving.timeout(watchdog);
+        final store = await phoneStore(guest);
+        final generation = store.rosterGeneration;
+        final epoch = room.read(socialRosterChangeProvider);
+        final posts = worker.mailPosts[hostId] ?? 0;
+        expect(store.visit(visitId)!.prefix, hasLength(2));
+        expect(store.visit(visitId)!.memoryScope, isNotNull);
+        expect(guestRunner.calls, ['reply:0']);
+        expect(guest.memoryOwner, isNull);
+
+        disk.rejectNameRemoval = true;
+        expect(await companionAdoptIdentity(room, 'installed:another').timeout(watchdog), isFalse);
+        expect(disk.rejectNameRemoval, isFalse);
+        expect(await currentSocialRosterOwner(), isNull);
+        expect(room.read(socialRosterChangeProvider), epoch);
+        expect(store.rosterGeneration, generation);
+        expect(store.ownWire, isNotNull);
+
+        release.complete();
+        await reconciled.future.timeout(watchdog);
+        expect(guestRunner.calls, ['reply:0'], reason: 'A withdrawn companion must not spend a model call on G1.');
+        expect(worker.mailPosts[hostId] ?? 0, posts);
+        expect(store.visit(visitId)!.phase, SocialVisitPhase.cancelled);
+        expect(guest.state.outing, isNull);
+      } finally {
+        if (!release.isCompleted) release.complete();
+        await receiving.timeout(watchdog);
+        listener.close();
+        binding.defaultBinaryMessenger.setMockMethodCallHandler(paths, (call) async {
+          if (call.method == 'getApplicationSupportDirectory') return _memorySupportPath;
+          throw StateError('Unexpected path method ${call.method}');
+        });
+      }
+    });
+  });
+
   test('switching to manual during asynchronous memory capture keeps her home', () async {
     final (guestRunner, hostRunner, guestMemory, _) = await enableDialogues();
     final entered = Completer<void>();
