@@ -113,7 +113,7 @@ class OutfitCard extends StatelessWidget {
                 spacing: 6,
                 runSpacing: 6,
                 children: [
-                  if (card.tags.isEmpty) _Tag(l10n.porchEditTags),
+                  if (card.tags.isEmpty) _AddField(l10n.porchEditTags),
                   for (final tag in card.tags) _Tag(tag),
                 ],
               ),
@@ -125,12 +125,37 @@ class OutfitCard extends StatelessWidget {
             const SizedBox(height: 14),
             field(
               OutfitField.greeting,
-              Text(
-                card.greetingLine.isEmpty ? l10n.porchEditGreeting : '“${card.greetingLine}”',
-                style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant, height: 1.5),
-              ),
+              card.greetingLine.isEmpty
+                  ? _AddField(l10n.porchEditGreeting)
+                  : Text(
+                      '“${card.greetingLine}”',
+                      style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant, height: 1.5),
+                    ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+/// An empty line of her own card: a faint way in, not something on the card.
+class _AddField extends StatelessWidget {
+  const _AddField(this.label);
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = DshColors.of(context).textTertiary;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(AppIcons.add, size: 14, color: color),
+          const SizedBox(width: 4),
+          Text(label, style: Theme.of(context).textTheme.labelMedium?.copyWith(color: color)),
         ],
       ),
     );

@@ -2058,88 +2058,6 @@ void main() {
     expect(host.state.postcards.single.transcript, hasLength(4));
   });
 
-  test('a snapshot started before the deadline preserves an on-time reply received later', () async {
-    const watchdog = Duration(seconds: 10);
-    final (guestRunner, hostRunner) = await enableRealVisitMemory();
-    await openDialogue();
-    await syncReply(host, guest);
-    await syncReply(guest, host);
-    final guestId = guest.id;
-    final store = await phoneStore(guest);
-    final visitId = guest.state.outing!.visitId!;
-    final deadline = store.visit(visitId)!.deadline;
-    worker.advance(deadline.subtract(const Duration(seconds: 5)).difference(worker.now));
-
-    final snapshotMade = Completer<void>();
-    final releaseSnapshot = Completer<void>();
-    final releaseCompletion = Completer<void>();
-    var mailReads = 0;
-    guest.afterResponse = (request, response) async {
-      if (request.method != 'GET' || request.url.path != '/api/fish/v1/$guestId/mail') return;
-      mailReads++;
-      if (mailReads != 1) return;
-      // The worker has already encoded an empty snapshot. Mail posted while
-      // this response is in transit cannot appear in its response bytes.
-      expect((jsonDecode(response.body) as Map)['frames'], isEmpty);
-      snapshotMade.complete();
-      await releaseSnapshot.future;
-    };
-    guestRunner.beforeStep = (step) async {
-      if (step == 'complete:3') await releaseCompletion.future;
-    };
-    addTearDown(() {
-      guest.afterResponse = null;
-      guestRunner.beforeStep = null;
-      if (!releaseSnapshot.isCompleted) releaseSnapshot.complete();
-      if (!releaseCompletion.isCompleted) releaseCompletion.complete();
-    });
-
-    final firstRead = guest.actions.sync();
-    await snapshotMade.future.timeout(watchdog);
-    worker.advance(const Duration(seconds: 4));
-    await syncReply(host, guest);
-    final frame = worker.mail[guestId]!.single;
-    expect(frame['at'], deadline.subtract(const Duration(seconds: 1)).millisecondsSinceEpoch);
-    final identity = await guest.container.read(socialIdentityProvider.future);
-    final reply = await openSocialMail(identity, base64Url.decode(base64Url.normalize(frame['body']! as String)));
-    expect(reply.kind, 'visit_reply');
-    expect(reply.body['turn'], 3);
-    expect(reply.body['text'], _dialogueLines.last.text);
-
-    final terminalPosts = (worker.mailPosts[host.id] ?? 0) + 1;
-    worker.advance(const Duration(seconds: 2));
-    releaseSnapshot.complete();
-    await firstRead.timeout(watchdog);
-    // A second explicit read sees the relay's on-time H1. If completion was
-    // wrongly started, hold it until this read has had a chance to admit H1.
-    await guest.actions.sync().timeout(watchdog);
-    releaseCompletion.complete();
-    await worker.untilMailPosts(host.id, terminalPosts);
-    await awaitMemoryAcknowledgement(guest);
-    await host.actions.sync();
-    await awaitMemoryAcknowledgement(host);
-
-    final visits = [store.visit(visitId)!, (await phoneStore(host)).visit('received.$guestId.$visitId')!];
-    expect(mailReads, 2, reason: 'Each explicit sync performs one inbox read.');
-    expect(visits.map((visit) => visit.phase), everyElement(SocialVisitPhase.done));
-    expect(visits.map((visit) => visit.realCount), [4, 4]);
-    for (final visit in visits) {
-      expect(visit.prefix.map((line) => line.text), _dialogueLines.map((line) => line.text));
-    }
-    expect(guestRunner.calls, ['reply:0', 'reply:2', 'summary']);
-    expect(hostRunner.calls, ['reply:1', 'reply:3', 'summary']);
-    for (final phone in [guest, host]) {
-      final memory = phone.memoryOwner!.store;
-      expect(memory.cards(), hasLength(1));
-      expect(memory.cards().single['source'], {'kind': 'social_visit'});
-      expect(memory.cards().single['text'], contains(_dialogueLines.last.text));
-      expect(memory.messages(), isEmpty);
-      expect((await phoneStore(phone)).pendingVisitMemories(), isEmpty);
-      expect(phone.state.postcards, hasLength(1));
-      expect(phone.state.postcards.single.transcript.map((line) => line.text), _dialogueLines.map((line) => line.text));
-    }
-    expect(worker.mail[guestId], isEmpty);
-
   for (final listening in [false, true]) {
     for (final boundary in ['mail', 'model']) {
       test('putting away the room pauses $boundary work with ${listening ? 'a listener' : 'no listener'} and reopening resumes it', () async {
@@ -2409,6 +2327,89 @@ void main() {
     expect(restored.ready, isTrue);
     expect(restored.card?.fishId, before.card!.fishId);
     expect(restored.neighbors.map((peer) => peer.card.fishId), before.neighbors.map((peer) => peer.card.fishId));
+  });
+
+  test('a snapshot started before the deadline preserves an on-time reply received later', () async {
+    const watchdog = Duration(seconds: 10);
+    final (guestRunner, hostRunner) = await enableRealVisitMemory();
+    await openDialogue();
+    await syncReply(host, guest);
+    await syncReply(guest, host);
+    final guestId = guest.id;
+    final store = await phoneStore(guest);
+    final visitId = guest.state.outing!.visitId!;
+    final deadline = store.visit(visitId)!.deadline;
+    worker.advance(deadline.subtract(const Duration(seconds: 5)).difference(worker.now));
+
+    final snapshotMade = Completer<void>();
+    final releaseSnapshot = Completer<void>();
+    final releaseCompletion = Completer<void>();
+    var mailReads = 0;
+    guest.afterResponse = (request, response) async {
+      if (request.method != 'GET' || request.url.path != '/api/fish/v1/$guestId/mail') return;
+      mailReads++;
+      if (mailReads != 1) return;
+      // The worker has already encoded an empty snapshot. Mail posted while
+      // this response is in transit cannot appear in its response bytes.
+      expect((jsonDecode(response.body) as Map)['frames'], isEmpty);
+      snapshotMade.complete();
+      await releaseSnapshot.future;
+    };
+    guestRunner.beforeStep = (step) async {
+      if (step == 'complete:3') await releaseCompletion.future;
+    };
+    addTearDown(() {
+      guest.afterResponse = null;
+      guestRunner.beforeStep = null;
+      if (!releaseSnapshot.isCompleted) releaseSnapshot.complete();
+      if (!releaseCompletion.isCompleted) releaseCompletion.complete();
+    });
+
+    final firstRead = guest.actions.sync();
+    await snapshotMade.future.timeout(watchdog);
+    worker.advance(const Duration(seconds: 4));
+    await syncReply(host, guest);
+    final frame = worker.mail[guestId]!.single;
+    expect(frame['at'], deadline.subtract(const Duration(seconds: 1)).millisecondsSinceEpoch);
+    final identity = await guest.container.read(socialIdentityProvider.future);
+    final reply = await openSocialMail(identity, base64Url.decode(base64Url.normalize(frame['body']! as String)));
+    expect(reply.kind, 'visit_reply');
+    expect(reply.body['turn'], 3);
+    expect(reply.body['text'], _dialogueLines.last.text);
+
+    final terminalPosts = (worker.mailPosts[host.id] ?? 0) + 1;
+    worker.advance(const Duration(seconds: 2));
+    releaseSnapshot.complete();
+    await firstRead.timeout(watchdog);
+    // A second explicit read sees the relay's on-time H1. If completion was
+    // wrongly started, hold it until this read has had a chance to admit H1.
+    await guest.actions.sync().timeout(watchdog);
+    releaseCompletion.complete();
+    await worker.untilMailPosts(host.id, terminalPosts);
+    await awaitMemoryAcknowledgement(guest);
+    await host.actions.sync();
+    await awaitMemoryAcknowledgement(host);
+
+    final visits = [store.visit(visitId)!, (await phoneStore(host)).visit('received.$guestId.$visitId')!];
+    expect(mailReads, 2, reason: 'Each explicit sync performs one inbox read.');
+    expect(visits.map((visit) => visit.phase), everyElement(SocialVisitPhase.done));
+    expect(visits.map((visit) => visit.realCount), [4, 4]);
+    for (final visit in visits) {
+      expect(visit.prefix.map((line) => line.text), _dialogueLines.map((line) => line.text));
+    }
+    expect(guestRunner.calls, ['reply:0', 'reply:2', 'summary']);
+    expect(hostRunner.calls, ['reply:1', 'reply:3', 'summary']);
+    for (final phone in [guest, host]) {
+      final memory = phone.memoryOwner!.store;
+      expect(memory.cards(), hasLength(1));
+      expect(memory.cards().single['source'], {'kind': 'social_visit'});
+      expect(memory.cards().single['text'], contains(_dialogueLines.last.text));
+      expect(memory.messages(), isEmpty);
+      expect((await phoneStore(phone)).pendingVisitMemories(), isEmpty);
+      expect(phone.state.postcards, hasLength(1));
+      expect(phone.state.postcards.single.transcript.map((line) => line.text), _dialogueLines.map((line) => line.text));
+    }
+    expect(worker.mail[guestId], isEmpty);
   });
 
   test('a reply that reached the relay in time counts when the guest reopens after the deadline', () async {
