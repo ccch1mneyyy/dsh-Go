@@ -5,11 +5,15 @@
 // A missing card is healthy. This does not exercise signed writes or Noise mail.
 
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 
 const defaults = ['https://go.chimneys.ai', 'https://go.dshtui.com'];
 // Reuse one lookup instead of opening a new mailbox object on every run.
 const fishId = '00000000000000000000';
 const check = (ok, message) => { if (!ok) throw new Error(message); };
+// Cards whose island proof doesn't verify against the app's pinned key lose their island.
+const islandKey = readFileSync(new URL('../../../app/lib/companion/social/social_card_codec.dart', import.meta.url), 'utf8')
+  .match(/socialIslandPublicKey = '([A-Za-z0-9_-]{43})'/)[1];
 const integer = value => Number.isSafeInteger(value) && value >= 0;
 async function json(response) {
   check((response.headers.get('content-type') ?? '').includes('application/json'), 'expected JSON content type');
@@ -45,9 +49,8 @@ const checks = [
   ['/api/island/v1/attest-key', async response => {
     status(response);
     const value = await json(response);
-    check(value?.keyId === 'island-v1' && typeof value.publicKey === 'string'
-      && /^[A-Za-z0-9_-]{43}$/.test(value.publicKey)
-      && Buffer.from(value.publicKey, 'base64url').toString('base64url') === value.publicKey, 'invalid island public key');
+    check(value?.keyId === 'island-v1', 'invalid island key id');
+    check(value.publicKey === islandKey, 'island public key differs from the one pinned in the app');
   }],
   ['/api/github/stars', async response => {
     status(response);

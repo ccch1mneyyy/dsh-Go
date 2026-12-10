@@ -1,11 +1,14 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 
 const cli = fileURLToPath(new URL('../scripts/social-smoke.mjs', import.meta.url));
 const fishId = '00000000000000000000';
+const islandKey = readFileSync(new URL('../../../app/lib/companion/social/social_card_codec.dart', import.meta.url), 'utf8')
+  .match(/socialIslandPublicKey = '([A-Za-z0-9_-]{43})'/)![1];
 const script = 'document.body.dataset.ready = "yes";';
 const hash = createHash('sha256').update(script).digest('base64');
 const paths = ['/api/workshop/v1/capabilities', '/api/ocean/v1/pulse',
@@ -47,7 +50,7 @@ async function run(mode: 'healthy' | 'failed' | 'bad-json-and-redirect') {
       : path === paths[1] ? { online: 1, today: 2, at: 1800000000000 }
       : path === paths[2] ? round === 0 ? { error: 'not_found' } : { schema: 'dsh.fish.card.v2', fishId }
       : path === paths[3] ? { error: 'bad_signature' }
-      : path === paths[4] ? { keyId: 'island-v1', publicKey: Buffer.alloc(32, 1).toString('base64url') }
+      : path === paths[4] ? { keyId: 'island-v1', publicKey: mode === 'failed' && round === 0 ? Buffer.alloc(32, 1).toString('base64url') : islandKey }
       : path === paths[5] ? { stars: 123 }
       : { error: 'unexpected' };
     if (path === paths[1]) response.setHeader('Cache-Control', 'public, max-age=15');
@@ -80,10 +83,11 @@ it('checks both origins with only unsigned GETs and accepts missing or present c
   expect(result.requests).toEqual([...paths, ...paths].map(path => ({ path, method: 'GET', authorization: false, body: 0 })));
 });
 
-it('reports an unavailable star count and a mismatched CSP script without hiding later checks', async () => {
+it('reports an unavailable star count, a rotated island key and a mismatched CSP script without hiding later checks', async () => {
   const result = await run('failed');
   expect(result.code).toBe(1);
-  expect(result.stdout).toContain('social smoke: 2/14 checks failed');
+  expect(result.stdout).toContain('social smoke: 3/14 checks failed');
+  expect(result.stderr).toContain('island public key differs from the one pinned in the app');
   expect(result.requests.map(request => request.path)).toEqual([...paths, ...paths]);
   expect(result.stderr).toContain('expected HTTP 200, got 503');
   expect(result.stderr).toContain('invitation script does not match CSP hash');
