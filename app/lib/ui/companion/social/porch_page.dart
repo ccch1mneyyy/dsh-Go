@@ -65,13 +65,12 @@ class _PorchPageState extends ConsumerState<PorchPage> {
 
   Future<void> _togglePin(SocialNeighbor neighbor) async {
     final l10n = context.l10n;
-    final done = await runPorchAction(context, () async {
-      await ref.read(companionSocialProvider.notifier).setPinned(neighbor.card.fishId, pinned: !neighbor.pinned);
-      return true;
-    });
-    if (done == true && mounted) {
-      showBriefNotice(context, neighbor.pinned ? l10n.porchNeighborUnpinned : l10n.porchNeighborPinned);
-    }
+    final id = neighbor.card.fishId;
+    await runPorchAction(context, () => ref.read(companionSocialProvider.notifier).setPinned(id, pinned: !neighbor.pinned));
+    // A companion switch can cancel the write: say only what the list now shows.
+    final after = ref.read(companionSocialProvider).neighbors.where((n) => n.card.fishId == id).firstOrNull;
+    if (!mounted || after == null || after.pinned == neighbor.pinned) return;
+    showBriefNotice(context, after.pinned ? l10n.porchNeighborPinned : l10n.porchNeighborUnpinned);
   }
 
   /// Edits to a draft stay on this page until「就穿这件出门」; a new draft
