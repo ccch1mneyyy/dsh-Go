@@ -13,6 +13,7 @@ import 'dart:ui' as ui;
 
 import 'package:dsh_app/runtime/runtime_state.dart';
 import 'package:dsh_app/share_code/conversation_share.dart';
+import 'package:dsh_app/share_code/share_codec.dart';
 import 'package:dsh_app/state/artifacts.dart' show FilesChannel;
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
@@ -783,7 +784,23 @@ void main() {
     expect(panel.links.uploads, isEmpty);
   });
 
-  // ── 图片 ──────────────────────────────────────────────────────────────────
+  test('a conversation whose text inflates past what readers open is too large to share', () {
+    final text = '汉' * 100000;
+    ShareBuild build(int count) => ShareBuild(
+      ConversationShare(
+        title: '长会话',
+        start: t0,
+        entries: [
+          for (var i = 0; i < count; i++) i.isEven ? UserEntry(t: i, text: text) : ReplyEntry(t: i, text: text),
+        ],
+      ),
+      (text: '', bytes: 0),
+    );
+    expect(build(55).tooLarge, isFalse);
+    final over = build(56);
+    expect(over.tooLarge, isTrue);
+    expect(over.sizeLimit, maxConversationBodyBytes);
+  });
 
   testWidgets('图片: templates and toggles drive the card, and the first page keeps them', (tester) async {
     await _open(tester);
