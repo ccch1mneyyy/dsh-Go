@@ -43,8 +43,11 @@ void checkSocialVisitContent(String kind, Map<String, Object?> body) {
       if (body.length != 7 ||
           !body.containsKey('reportForHostOwner') ||
           !_timestamp(body['at']) ||
-          realCount is! int || realCount < 0 || realCount > 4 ||
-          transcript is! List || transcript.length != 4) {
+          realCount is! int ||
+          realCount < 0 ||
+          realCount > 4 ||
+          transcript is! List ||
+          transcript.length != 4) {
         throw const FormatException('Invalid visit ending');
       }
       _text(body['guestGift'], 40, empty: true);

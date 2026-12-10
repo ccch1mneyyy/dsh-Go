@@ -19,7 +19,9 @@ final _at = DateTime(2026, 12, 10, 12);
 final _frame = Uint8List.fromList([1, 2, 3]);
 const _wire = {'updatedAtMs': 1};
 
-SocialVisit _visit(SocialStore store, String id, {
+SocialVisit _visit(
+  SocialStore store,
+  String id, {
   VisitSpeaker role = VisitSpeaker.guest,
   DateTime? admittedAt,
   DateTime? startedAt,
@@ -70,9 +72,8 @@ VisitPostcard _postcard(SocialVisit value, {DateTime? at}) => VisitPostcard(
   read: value.selfRole == VisitSpeaker.guest,
 );
 
-Matcher _failure(SocialFailure failure) => throwsA(
-  isA<SocialException>().having((error) => error.failure, 'failure', failure),
-);
+Matcher _failure(SocialFailure failure) =>
+    throwsA(isA<SocialException>().having((error) => error.failure, 'failure', failure));
 
 void main() {
   late Directory root;
@@ -126,8 +127,16 @@ void main() {
     final end = Uint8List.fromList([4]);
     final compatible = Uint8List.fromList([5]);
     final postcard = _postcard(value);
-    expect(store.completeVisit(value, postcard: postcard, memoryPending: true,
-      memoryText: 'A quoted public visit.', frames: [end, compatible]), isTrue);
+    expect(
+      store.completeVisit(
+        value,
+        postcard: postcard,
+        memoryPending: true,
+        memoryText: 'A quoted public visit.',
+        frames: [end, compatible],
+      ),
+      isTrue,
+    );
     expect(store.completeVisit(value, postcard: postcard, memoryPending: true, frames: [end, compatible]), isFalse);
     reopen();
     expect(store.pendingVisits(), isEmpty);
@@ -164,7 +173,10 @@ void main() {
     expect(store.updateVisit(wrong, expectedRevision: fallback.revision), isFalse);
     final closed = fallback.copyWith(phase: SocialVisitPhase.closed, finishedAt: _at, prefix: _lines, hostGift: '石子');
     expect(store.updateVisit(closed, expectedRevision: fallback.revision), isTrue);
-    expect(store.updateVisit(closed.copyWith(prefix: [..._lines.reversed]), expectedRevision: closed.revision), isFalse);
+    expect(
+      store.updateVisit(closed.copyWith(prefix: [..._lines.reversed]), expectedRevision: closed.revision),
+      isFalse,
+    );
     expect(store.visit('trip')!.realCount, 1);
   });
 
@@ -178,11 +190,14 @@ void main() {
       expect(value.realCount, count - 1);
       final finalLines = [
         ..._lines.take(count - 1),
-        for (var i = count - 1; i < 4; i++)
-          VisitLine(i.isEven ? VisitSpeaker.guest : VisitSpeaker.host, '补完第 $i 句。'),
+        for (var i = count - 1; i < 4; i++) VisitLine(i.isEven ? VisitSpeaker.guest : VisitSpeaker.host, '补完第 $i 句。'),
       ];
-      final closed = value.copyWith(phase: SocialVisitPhase.closed, finishedAt: _at, prefix: finalLines,
-        hostGift: count == 2 ? '贝壳' : '石子');
+      final closed = value.copyWith(
+        phase: SocialVisitPhase.closed,
+        finishedAt: _at,
+        prefix: finalLines,
+        hostGift: count == 2 ? '贝壳' : '石子',
+      );
       expect(store.updateVisit(closed, expectedRevision: value.revision), isTrue);
       expect(store.pendingMail(), isEmpty);
       expect(store.visit(value.localKey)!.prefix.last.text, '补完第 3 句。');
@@ -193,7 +208,13 @@ void main() {
   test('an end cannot label a never-generated host reply as real', () {
     final value = _visit(store, 'trip', role: VisitSpeaker.host);
     expect(store.startVisit(value), isTrue);
-    final forged = value.copyWith(phase: SocialVisitPhase.closed, finishedAt: _at, prefix: _lines, hostGift: '石子', realCount: 4);
+    final forged = value.copyWith(
+      phase: SocialVisitPhase.closed,
+      finishedAt: _at,
+      prefix: _lines,
+      hostGift: '石子',
+      realCount: 4,
+    );
     expect(store.updateVisit(forged, expectedRevision: value.revision), isFalse);
     expect(store.visit(value.localKey)!.prefix, hasLength(1));
   });
@@ -238,8 +259,17 @@ void main() {
     final pending = _visit(store, 'trip');
     expect(store.startVisit(pending), isTrue);
     expect(store.snapshot(_at).neighbors.firstWhere((peer) => peer.card.fishId == 'host').visitsToday, 1);
-    final legacy = VisitPostcard(id: 'legacy', kind: PostcardKind.sent, guest: _guest, host: _host, at: _at,
-      report: '回来了。', guestGift: '茶', hostGift: '石子', transcript: _lines);
+    final legacy = VisitPostcard(
+      id: 'legacy',
+      kind: PostcardKind.sent,
+      guest: _guest,
+      host: _host,
+      at: _at,
+      report: '回来了。',
+      guestGift: '茶',
+      hostGift: '石子',
+      transcript: _lines,
+    );
     expect(() => store.finishVisit(legacy, _frame), _failure(SocialFailure.dailyCapReached));
     store.cancelVisit(pending.localKey);
     expect(store.snapshot(_at).neighbors.firstWhere((peer) => peer.card.fishId == 'host').visitsToday, 0);
@@ -249,8 +279,18 @@ void main() {
   test('host admission uses local arrival dates, not a peer-controlled start date', () {
     expect(store.startVisit(_visit(store, 'first', role: VisitSpeaker.host, startedAt: DateTime(2000))), isTrue);
     expect(store.startVisit(_visit(store, 'second', role: VisitSpeaker.host, startedAt: DateTime(2100))), isFalse);
-    expect(store.startVisit(_visit(store, 'tomorrow', role: VisitSpeaker.host,
-      admittedAt: _at.add(const Duration(days: 1)), startedAt: DateTime(2000))), isTrue);
+    expect(
+      store.startVisit(
+        _visit(
+          store,
+          'tomorrow',
+          role: VisitSpeaker.host,
+          admittedAt: _at.add(const Duration(days: 1)),
+          startedAt: DateTime(2000),
+        ),
+      ),
+      isTrue,
+    );
   });
 
   test('a delayed return charges its departure day but schedules from its finish', () {
@@ -262,7 +302,8 @@ void main() {
     }
     expect(store.completeVisit(value, postcard: _postcard(value), memoryPending: false), isTrue);
     reopen();
-    int visitsAt(DateTime at) => store.snapshot(at).neighbors.firstWhere((peer) => peer.card.fishId == 'host').visitsToday;
+    int visitsAt(DateTime at) =>
+        store.snapshot(at).neighbors.firstWhere((peer) => peer.card.fishId == 'host').visitsToday;
     expect(visitsAt(departure), 1);
     expect(visitsAt(_at), 0);
     expect(store.autoVisitAnchor(_at), value.finishedAt);
@@ -276,8 +317,13 @@ void main() {
     expect(store.reconcileRoster('second'), isTrue);
     expect(store.visit(value.localKey)!.phase, SocialVisitPhase.cancelled);
     expect(store.pendingMail(), isEmpty);
-    expect(store.updateVisit(value.copyWith(prefix: _lines.take(2).toList(), hostGift: '石子', realCount: 2),
-      expectedRevision: value.revision), isFalse);
+    expect(
+      store.updateVisit(
+        value.copyWith(prefix: _lines.take(2).toList(), hostGift: '石子', realCount: 2),
+        expectedRevision: value.revision,
+      ),
+      isFalse,
+    );
     var next = _visit(store, 'next');
     expect(store.startVisit(next), isTrue);
     next = _append(store, next, frame: _frame);

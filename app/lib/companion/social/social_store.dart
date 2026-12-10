@@ -183,7 +183,9 @@ class SocialStore {
   void close() => _db.close();
 
   CompanionSocialState snapshot(DateTime now) => _transaction(() {
-    final prefs = _db.select('SELECT card,draft,pace,days,cap,hidden,pulse,receive_guests,share_visit_memories FROM settings').single;
+    final prefs = _db
+        .select('SELECT card,draft,pace,days,cap,hidden,pulse,receive_guests,share_visit_memories FROM settings')
+        .single;
     final (start, end) = localDay(now);
     final peers = _db.select(
       '''
@@ -257,7 +259,8 @@ class SocialStore {
 
   bool get hidden => _db.select('SELECT hidden FROM settings').single['hidden'] == 1;
   bool get receiveGuests => _db.select('SELECT receive_guests FROM settings').single['receive_guests'] == 1;
-  bool get shareVisitMemories => _db.select('SELECT share_visit_memories FROM settings').single['share_visit_memories'] == 1;
+  bool get shareVisitMemories =>
+      _db.select('SELECT share_visit_memories FROM settings').single['share_visit_memories'] == 1;
 
   void hostingApplied(int revision) =>
       _db.execute('UPDATE settings SET hosting_dirty=0 WHERE hosting_revision=? AND hosting_dirty=1', [revision]);
@@ -405,8 +408,7 @@ class SocialStore {
     _db.execute('UPDATE settings SET receive_guests=?', [on ? 1 : 0]);
     if (!on) _pauseGuests();
   });
-  void setShareVisitMemories(bool on) =>
-      _db.execute('UPDATE settings SET share_visit_memories=?', [on ? 1 : 0]);
+  void setShareVisitMemories(bool on) => _db.execute('UPDATE settings SET share_visit_memories=?', [on ? 1 : 0]);
   void setHidden(bool on) => _transaction(() {
     _db.execute('UPDATE settings SET hidden=?, hosting_dirty=1, hosting_revision=hosting_revision+1 WHERE hidden!=?', [
       on ? 1 : 0,
@@ -679,17 +681,25 @@ class SocialStore {
   ];
 
   List<SocialVisit> pendingVisitMemories() => [
-    for (final row in _db.select("SELECT * FROM visits WHERE phase='done' AND memory_pending=1 ORDER BY admitted_at,local_key"))
+    for (final row in _db.select(
+      "SELECT * FROM visits WHERE phase='done' AND memory_pending=1 ORDER BY admitted_at,local_key",
+    ))
       _readVisit(row),
   ];
 
   int _guestVisitsToday(String peer, DateTime at) {
     final (start, end) = localDay(at);
-    return _db.select('''
+    return _db
+            .select(
+              '''
       SELECT (SELECT COUNT(*) FROM receipts WHERE peer=? AND sent_at>=? AND sent_at<?) +
         (SELECT COUNT(*) FROM visits WHERE peer=? AND self_role='guest'
           AND phase IN ('active','fallback','closed') AND admitted_at>=? AND admitted_at<?) AS n
-    ''', [peer, start, end, peer, start, end]).single['n'] as int;
+    ''',
+              [peer, start, end, peer, start, end],
+            )
+            .single['n']
+        as int;
   }
 
   /// Reserve this phone's quota before a model call or network write.
@@ -697,35 +707,58 @@ class SocialStore {
     if (visit(value.localKey) != null ||
         hasVisitReceipt(value.localKey) ||
         value.rosterGeneration != rosterGeneration ||
-        !hasNeighbor(value.peerFishId)) return false;
+        !hasNeighbor(value.peerFishId)) {
+      return false;
+    }
     final guest = value.selfRole == VisitSpeaker.guest;
     if (!guest && (hidden || !receiveGuests)) return false;
-    if (value.revision != 0 || value.phase != SocialVisitPhase.active ||
-        value.prefix.length > 1 || (!guest && value.prefix.length != 1) ||
+    if (value.revision != 0 ||
+        value.phase != SocialVisitPhase.active ||
+        value.prefix.length > 1 ||
+        (!guest && value.prefix.length != 1) ||
         value.realCount != value.prefix.length ||
-        (value.prefix.isNotEmpty &&
-            (value.prefix.single.speaker != VisitSpeaker.guest || value.guestGift == null))) return false;
-    if (guest && _db.select(
-      "SELECT 1 FROM visits WHERE self_role='guest' AND phase IN ('active','fallback','closed') LIMIT 1",
-    ).isNotEmpty) throw const SocialException(SocialFailure.outingUnderway);
+        (value.prefix.isNotEmpty && (value.prefix.single.speaker != VisitSpeaker.guest || value.guestGift == null))) {
+      return false;
+    }
+    if (guest &&
+        _db
+            .select("SELECT 1 FROM visits WHERE self_role='guest' AND phase IN ('active','fallback','closed') LIMIT 1")
+            .isNotEmpty) {
+      throw const SocialException(SocialFailure.outingUnderway);
+    }
     final cap = pace.perNeighborDailyCap;
     if (cap != null) {
       final (start, end) = localDay(value.admittedAt);
-      final used = guest ? _guestVisitsToday(value.peerFishId, value.admittedAt) : _db.select(
-        "SELECT COUNT(*) AS n FROM visits WHERE self_role='host' AND peer=? AND phase!='cancelled' "
-        'AND admitted_at>=? AND admitted_at<?',
-        [value.peerFishId, start, end],
-      ).single['n'] as int;
+      final used = guest
+          ? _guestVisitsToday(value.peerFishId, value.admittedAt)
+          : _db.select(
+                  "SELECT COUNT(*) AS n FROM visits WHERE self_role='host' AND peer=? AND phase!='cancelled' "
+                  'AND admitted_at>=? AND admitted_at<?',
+                  [value.peerFishId, start, end],
+                ).single['n']
+                as int;
       if (used >= cap) {
         if (guest) throw const SocialException(SocialFailure.dailyCapReached);
         return false;
       }
     }
-    _db.execute('''
+    _db.execute(
+      '''
       INSERT INTO visits(local_key,peer,self_role,admitted_at,generation,revision,phase,data,memory_pending)
       VALUES (?,?,?,?,?,?,?,?,?)
-    ''', [value.localKey, value.peerFishId, value.selfRole.name, value.admittedAt.millisecondsSinceEpoch,
-      value.rosterGeneration, value.revision, value.phase.name, jsonEncode(_visitJson(value)), value.memoryPending ? 1 : 0]);
+    ''',
+      [
+        value.localKey,
+        value.peerFishId,
+        value.selfRole.name,
+        value.admittedAt.millisecondsSinceEpoch,
+        value.rosterGeneration,
+        value.revision,
+        value.phase.name,
+        jsonEncode(_visitJson(value)),
+        value.memoryPending ? 1 : 0,
+      ],
+    );
     if (frame != null) _queueVisitMail(value, frame);
     return true;
   });
@@ -734,11 +767,19 @@ class SocialStore {
   /// already been checked at the model or authenticated mail boundary.
   bool updateVisit(SocialVisit next, {required int expectedRevision, Uint8List? frame}) => _transaction(() {
     final previous = visit(next.localKey);
-    if (previous == null || previous.revision != expectedRevision || next.revision != expectedRevision + 1 ||
-        previous.rosterGeneration != rosterGeneration || !hasNeighbor(previous.peerFishId) ||
-        !_visitTransition(previous, next)) return false;
-    final hostReply = next.selfRole == VisitSpeaker.host && next.phase == SocialVisitPhase.active &&
-        next.prefix.length > previous.prefix.length && next.prefix.last.speaker == VisitSpeaker.host;
+    if (previous == null ||
+        previous.revision != expectedRevision ||
+        next.revision != expectedRevision + 1 ||
+        previous.rosterGeneration != rosterGeneration ||
+        !hasNeighbor(previous.peerFishId) ||
+        !_visitTransition(previous, next)) {
+      return false;
+    }
+    final hostReply =
+        next.selfRole == VisitSpeaker.host &&
+        next.phase == SocialVisitPhase.active &&
+        next.prefix.length > previous.prefix.length &&
+        next.prefix.last.speaker == VisitSpeaker.host;
     if (hostReply && (hidden || !receiveGuests)) return false;
     if (next.phase == SocialVisitPhase.fallback || next.phase == SocialVisitPhase.closed) {
       _db.execute('DELETE FROM outbox WHERE visit_key=?', [next.localKey]);
@@ -758,22 +799,34 @@ class SocialStore {
     List<Uint8List> frames = const [],
   }) => _transaction(() {
     final current = visit(value.localKey);
-    if (current == null || current.revision != value.revision || current.phase != SocialVisitPhase.closed ||
-        current.rosterGeneration != rosterGeneration || !hasNeighbor(current.peerFishId)) return false;
+    if (current == null ||
+        current.revision != value.revision ||
+        current.phase != SocialVisitPhase.closed ||
+        current.rosterGeneration != rosterGeneration ||
+        !hasNeighbor(current.peerFishId)) {
+      return false;
+    }
     final sent = current.selfRole == VisitSpeaker.guest;
-    _db.execute('INSERT OR IGNORE INTO receipts(id,peer,sent_at) VALUES (?,?,?)',
-      [current.localKey, current.peerFishId, sent ? current.admittedAt.millisecondsSinceEpoch : null]);
+    _db.execute('INSERT OR IGNORE INTO receipts(id,peer,sent_at) VALUES (?,?,?)', [
+      current.localKey,
+      current.peerFishId,
+      sent ? current.admittedAt.millisecondsSinceEpoch : null,
+    ]);
     if (_db.updatedRows != 0) _savePostcard(postcard, current.localKey);
     if (sent) {
       _db.execute('INSERT OR REPLACE INTO visit_clock VALUES (1,?)', [current.finishedAt!.millisecondsSinceEpoch]);
     }
-    _writeVisit(current.copyWith(
-      phase: SocialVisitPhase.done,
-      report: postcard.report,
-      memoryPending: memoryPending,
-      memoryText: memoryText,
-    ));
-    for (final frame in frames) _queueVisitMail(current, frame);
+    _writeVisit(
+      current.copyWith(
+        phase: SocialVisitPhase.done,
+        report: postcard.report,
+        memoryPending: memoryPending,
+        memoryText: memoryText,
+      ),
+    );
+    for (final frame in frames) {
+      _queueVisitMail(current, frame);
+    }
     return true;
   });
 
@@ -781,8 +834,10 @@ class SocialStore {
     final value = visit(localKey);
     if (value == null || (!value.memoryPending && value.memoryText == null)) return;
     final data = _visitJson(value)..remove('memoryText');
-    _db.execute('UPDATE visits SET memory_pending=0,revision=revision+1,data=? WHERE local_key=?',
-      [jsonEncode(data), localKey]);
+    _db.execute('UPDATE visits SET memory_pending=0,revision=revision+1,data=? WHERE local_key=?', [
+      jsonEncode(data),
+      localKey,
+    ]);
   });
 
   void cancelVisit(String localKey) => _transaction(() => _cancelVisitsWhere('local_key=?', [localKey]));
@@ -790,7 +845,10 @@ class SocialStore {
   void _cancelVisitsWhere(String where, [List<Object?> parameters = const []]) {
     final condition = "phase IN ('active','fallback','closed') AND ($where)";
     _db.execute('DELETE FROM outbox WHERE visit_key IN (SELECT local_key FROM visits WHERE $condition)', parameters);
-    _db.execute("UPDATE visits SET phase='cancelled',revision=revision+1,memory_pending=0 WHERE $condition", parameters);
+    _db.execute(
+      "UPDATE visits SET phase='cancelled',revision=revision+1,memory_pending=0 WHERE $condition",
+      parameters,
+    );
   }
 
   void _pauseGuests() {
@@ -803,9 +861,8 @@ class SocialStore {
     [value.revision, value.phase.name, jsonEncode(_visitJson(value)), value.memoryPending ? 1 : 0, value.localKey],
   );
 
-  void _queueVisitMail(SocialVisit value, Uint8List frame) => _db.execute(
-    'INSERT INTO outbox(fish,frame,visit_key) VALUES (?,?,?)', [value.peerFishId, frame, value.localKey],
-  );
+  void _queueVisitMail(SocialVisit value, Uint8List frame) =>
+      _db.execute('INSERT INTO outbox(fish,frame,visit_key) VALUES (?,?,?)', [value.peerFishId, frame, value.localKey]);
 
   bool receivePostcard(VisitPostcard postcard) => _transaction(() {
     final peer = postcard.guest.fishId;
@@ -910,11 +967,14 @@ bool _visitTransition(SocialVisit before, SocialVisit after) {
   for (var i = 0; i < count; i++) {
     if (after.prefix[i].speaker != (i.isEven ? VisitSpeaker.guest : VisitSpeaker.host)) return false;
     if (i < protected &&
-        (after.prefix[i].speaker != before.prefix[i].speaker || after.prefix[i].text != before.prefix[i].text)) return false;
+        (after.prefix[i].speaker != before.prefix[i].speaker || after.prefix[i].text != before.prefix[i].text)) {
+      return false;
+    }
   }
   if (count >= 1 && after.guestGift == null || count >= 2 && after.hostGift == null) return false;
   if (before.guestGift != null && after.guestGift != before.guestGift) return false;
-  final lockedHostGift = guest || before.realCount >= 2 || after.realCount >= 2 || after.phase == SocialVisitPhase.active;
+  final lockedHostGift =
+      guest || before.realCount >= 2 || after.realCount >= 2 || after.phase == SocialVisitPhase.active;
   if (lockedHostGift && before.hostGift != null && after.hostGift != before.hostGift) return false;
   return true;
 }
@@ -930,7 +990,9 @@ Map<String, Object?> _visitJson(SocialVisit value) => {
   'finishedAt': value.finishedAt?.millisecondsSinceEpoch,
   'gift': value.gift.name,
   'note': value.note,
-  'prefix': [for (final line in value.prefix) [line.speaker.name, line.text]],
+  'prefix': [
+    for (final line in value.prefix) [line.speaker.name, line.text],
+  ],
   'guestGift': value.guestGift,
   'hostGift': value.hostGift,
   'realCount': value.realCount,
@@ -956,8 +1018,10 @@ SocialVisit _readVisit(Row row) {
     finishedAt: data['finishedAt'] == null ? null : _date(data['finishedAt'] as int),
     gift: VisitGift.values.byName(data['gift'] as String),
     note: data['note'] as String?,
-    prefix: [for (final line in data['prefix'] as List)
-      VisitLine(VisitSpeaker.values.byName(line[0] as String), line[1] as String)],
+    prefix: [
+      for (final line in data['prefix'] as List)
+        VisitLine(VisitSpeaker.values.byName(line[0] as String), line[1] as String),
+    ],
     guestGift: data['guestGift'] as String?,
     hostGift: data['hostGift'] as String?,
     revision: row['revision'] as int,

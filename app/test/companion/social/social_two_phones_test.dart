@@ -17,6 +17,8 @@ import 'package:dsh_app/companion/social/social_mail.dart';
 import 'package:dsh_app/companion/social/social_models.dart';
 import 'package:dsh_app/companion/social/social_pulse_cadence.dart';
 import 'package:dsh_app/companion/social/social_store.dart';
+import 'package:dsh_app/companion/social/social_visit.dart';
+import 'package:dsh_app/companion/social/social_visit_memory.dart';
 import 'package:dsh_app/remote/secret_store.dart';
 import 'package:dsh_app/state/easter_egg_state.dart';
 import 'package:dsh_app/state/workshop_account_state.dart';
@@ -87,6 +89,15 @@ class _Worker {
   WhaleIslandClaimResult? claim;
   final claimHeaders = <String?>[];
   final claimedFishIds = <String>[];
+  final mailPosts = <String, int>{};
+  final _postWaiters = <({String fishId, int count, Completer<void> done})>[];
+
+  Future<void> untilMailPosts(String fishId, int count) {
+    if ((mailPosts[fishId] ?? 0) >= count) return Future.value();
+    final waiter = (fishId: fishId, count: count, done: Completer<void>());
+    _postWaiters.add(waiter);
+    return waiter.done.future.timeout(const Duration(seconds: 10)).whenComplete(() => _postWaiters.remove(waiter));
+  }
 
   void advance(Duration interval) {
     now = now.add(interval);
@@ -143,11 +154,17 @@ class _Worker {
         if (rejectedMailStatus[fish] case final status?) {
           return json({'error': status == 429 ? 'mailbox_full' : 'unavailable'}, status);
         }
-        void deliver() => inbox.add({
-          'id': 'm${nextId++}',
-          'at': now.millisecondsSinceEpoch,
-          'body': encodeSocialBase64(req.bodyBytes),
-        });
+        void deliver() {
+          inbox.add({
+            'id': 'm${nextId++}',
+            'at': now.millisecondsSinceEpoch,
+            'body': encodeSocialBase64(req.bodyBytes),
+          });
+          final count = mailPosts.update(fish, (count) => count + 1, ifAbsent: () => 1);
+          for (final waiter in _postWaiters) {
+            if (waiter.fishId == fish && count >= waiter.count && !waiter.done.isCompleted) waiter.done.complete();
+          }
+        }
         deliver();
         if (duplicateNextPostFor == fish) {
           duplicateNextPostFor = null;
@@ -228,6 +245,186 @@ class _Runner implements VisitRunner {
       hostGift: '贝壳',
       transcript: [VisitLine(VisitSpeaker.guest, '你好'), VisitLine(VisitSpeaker.host, '欢迎')],
     );
+  }
+}
+
+const _dialogueLines = [
+  VisitLine(VisitSpeaker.guest, '我带了桂花茶，来看看你。'),
+  VisitLine(VisitSpeaker.host, '杯子放在窗台上，坐这边。'),
+  VisitLine(VisitSpeaker.guest, '风把茶香吹到了小院里。'),
+  VisitLine(VisitSpeaker.host, '下次再带你看看新开的花。'),
+];
+
+class _DialogueRunner implements AsyncVisitRunner {
+  _DialogueRunner(this.role);
+  final VisitSpeaker role;
+  final replyLines = List<VisitLine>.of(_dialogueLines);
+  String guestGiftName = '桂花茶';
+  String hostGiftName = '海边石子';
+  final calls = <String>[];
+  final contexts = <String?>[];
+  final replyPrefixes = <List<VisitLine>>[];
+  final completionPrefixes = <List<VisitLine>>[];
+  final summaryTranscripts = <List<VisitLine>>[];
+  final cancellations = <String, List<Completer<void>>>{};
+  final _stepWaiters = <({String step, int count, Completer<void> done})>[];
+  Future<void> Function(String step)? beforeStep;
+  int oldRunCalls = 0;
+
+  Future<void> untilStep(String step, [int count = 1]) {
+    if (calls.where((value) => value == step).length >= count) return Future.value();
+    final waiter = (step: step, count: count, done: Completer<void>());
+    _stepWaiters.add(waiter);
+    return waiter.done.future.timeout(const Duration(seconds: 10)).whenComplete(() => _stepWaiters.remove(waiter));
+  }
+
+  Future<void> _step(String step, String? recentContext, Completer<void>? cancel) async {
+    calls.add(step);
+    contexts.add(recentContext);
+    if (cancel != null) cancellations.putIfAbsent(step, () => []).add(cancel);
+    for (final waiter in _stepWaiters) {
+      if (waiter.step == step &&
+          calls.where((value) => value == step).length >= waiter.count &&
+          !waiter.done.isCompleted) {
+        waiter.done.complete();
+      }
+    }
+    await beforeStep?.call(step);
+  }
+
+  @override
+  Future<VisitOutcome> run({
+    required SocialCard guest,
+    required SocialCard host,
+    required VisitGift gift,
+    String? note,
+    Completer<void>? cancel,
+  }) async {
+    oldRunCalls++;
+    throw StateError('An asynchronous dialogue must not call run.');
+  }
+
+  @override
+  Future<VisitReply> reply({
+    required SocialCard guest,
+    required SocialCard host,
+    required VisitSpeaker selfRole,
+    required String persona,
+    required List<VisitLine> prefix,
+    required VisitGift gift,
+    String? guestGift,
+    String? hostGift,
+    String? visitorNote,
+    String? recentContext,
+    Completer<void>? cancel,
+  }) async {
+    expect(selfRole, role);
+    expect(prefix.length.isEven ? VisitSpeaker.guest : VisitSpeaker.host, role);
+    replyPrefixes.add(List.of(prefix));
+    await _step('reply:${prefix.length}', recentContext, cancel);
+    return VisitReply(
+      line: prefix.isEmpty && gift == VisitGift.none
+          ? const VisitLine(VisitSpeaker.guest, '今天来看看你。')
+          : replyLines[prefix.length],
+      giftName: prefix.isEmpty
+          ? (gift == VisitGift.none ? null : guestGiftName)
+          : prefix.length == 1
+          ? hostGiftName
+          : null,
+    );
+  }
+
+  @override
+  Future<VisitCompletion> completeRemaining({
+    required SocialCard guest,
+    required SocialCard host,
+    required String persona,
+    required List<VisitLine> prefix,
+    required VisitGift gift,
+    String? guestGift,
+    String? hostGift,
+    String? visitorNote,
+    String? recentContext,
+    Completer<void>? cancel,
+  }) async {
+    expect(role, VisitSpeaker.guest);
+    completionPrefixes.add(List.of(prefix));
+    await _step('complete:${prefix.length}', recentContext, cancel);
+    return VisitCompletion(
+      suffix: [
+        for (var i = prefix.length; i < 4; i++)
+          VisitLine(i.isEven ? VisitSpeaker.guest : VisitSpeaker.host, '补完的第 $i 句话。'),
+      ],
+      guestGift: gift == VisitGift.none ? '' : guestGift ?? guestGiftName,
+      hostGift: hostGift ?? hostGiftName,
+    );
+  }
+
+  @override
+  Future<VisitSummary> summarize({
+    required SocialCard guest,
+    required SocialCard host,
+    required VisitSpeaker selfRole,
+    required String persona,
+    required List<VisitLine> transcript,
+    required String guestGift,
+    required String hostGift,
+    String? visitorNote,
+    String? recentContext,
+    bool includeHostPostcard = false,
+    Completer<void>? cancel,
+  }) async {
+    expect(selfRole, role);
+    summaryTranscripts.add(List.of(transcript));
+    await _step('summary', recentContext, cancel);
+    return VisitSummary(
+      reportForOwner: role == VisitSpeaker.guest ? '我带茶去她家，在窗边坐了一会儿。' : '她带着茶来，我们坐在窗边说了会儿话。',
+      memoryIndices: const [0, 3],
+      reportForHostOwner: includeHostPostcard ? '我来过啦，谢谢窗边的座位。' : null,
+    );
+  }
+}
+
+class _VisitMemory implements SocialVisitMemory {
+  _VisitMemory(this.scope);
+  final String scope;
+  int captures = 0;
+  int recentReads = 0;
+  int rememberCalls = 0;
+  bool current = true;
+  String recentText = '一起在院子里看过一场雨。';
+  Future<void> Function()? afterRemember;
+  final events = <String, ({DateTime at, String text})>{};
+  final written = Completer<void>();
+
+  @override
+  Future<String?> capture({required String? rosterKey}) async {
+    captures++;
+    return scope;
+  }
+
+  @override
+  bool isCurrent(String scope) => current && scope == this.scope;
+
+  @override
+  Future<String?> recentContext(String scope) async {
+    recentReads++;
+    return recentText;
+  }
+
+  @override
+  Future<bool> remember({
+    required String scope,
+    required String eventId,
+    required DateTime at,
+    required String text,
+  }) async {
+    rememberCalls++;
+    if (!isCurrent(scope)) return false;
+    events.putIfAbsent(eventId, () => (at: at, text: text));
+    if (!written.isCompleted) written.complete();
+    await afterRemember?.call();
+    return true;
   }
 }
 
@@ -336,6 +533,8 @@ class _Phone {
   final MemorySecretStore identity;
   final _Drafter drafter;
   final SocialCardDrafter? cardDrafter;
+  VisitRunner? visitModel;
+  SocialVisitMemory? visitMemory;
   final SocialStore Function(String) openStore;
   final runner = _Runner();
   final account = MemorySecretStore();
@@ -381,8 +580,9 @@ class _Phone {
         }),
         visitRunnerProvider.overrideWith((_) {
           beforeRunnerBuild?.call();
-          return runner;
+          return visitModel ?? runner;
         }),
+        socialVisitMemoryProvider.overrideWithValue(visitMemory),
         socialCardDrafterProvider.overrideWithValue(cardDrafter ?? drafter),
       ],
     );
@@ -454,6 +654,755 @@ void main() {
     expect(host.state.neighbors.single.card.fishId, guest.id);
     return invite;
   }
+
+  Future<(_DialogueRunner, _DialogueRunner, _VisitMemory, _VisitMemory)> enableDialogues() async {
+    final guestRunner = _DialogueRunner(VisitSpeaker.guest);
+    final hostRunner = _DialogueRunner(VisitSpeaker.host);
+    final guestMemory = _VisitMemory('guest-scope');
+    final hostMemory = _VisitMemory('host-scope');
+    guest.visitModel = guestRunner;
+    host.visitModel = hostRunner;
+    guest.visitMemory = guestMemory;
+    host.visitMemory = hostMemory;
+    guest.restart();
+    host.restart();
+    await guest.actions.sync();
+    await host.actions.sync();
+    await pair();
+    return (guestRunner, hostRunner, guestMemory, hostMemory);
+  }
+
+  Future<void> syncReply(_Phone sender, _Phone receiver) async {
+    final posts = (worker.mailPosts[receiver.id] ?? 0) + 1;
+    await sender.actions.sync();
+    await worker.untilMailPosts(receiver.id, posts);
+  }
+
+  Future<void> openDialogue({VisitGift gift = VisitGift.tea}) async {
+    final posts = (worker.mailPosts[host.id] ?? 0) + 1;
+    await guest.actions.sendVisit(host.id, gift: gift);
+    await worker.untilMailPosts(host.id, posts);
+  }
+
+  Future<SocialStore> phoneStore(_Phone phone) => phone.container.read(socialStoreProvider.future);
+
+  Future<Uint8List> injectDialogueFrame(
+    String kind,
+    Map<String, Object?> body, {
+    _Phone? sender,
+    _Phone? receiver,
+  }) async {
+    final sending = sender ?? guest;
+    final receiving = receiver ?? host;
+    final identity = await sending.container.read(socialIdentityProvider.future);
+    final from = await const SocialCardCodec().verify((await phoneStore(sending)).ownWire!);
+    final to = await const SocialCardCodec().verify((await phoneStore(receiving)).ownWire!);
+    final frame = sealSocialMail(
+      self: identity,
+      from: from,
+      to: to,
+      kind: kind,
+      at: worker.now.millisecondsSinceEpoch,
+      body: body,
+    );
+    await sending.container.read(socialClientProvider).postMail(receiving.id, frame);
+    return frame;
+  }
+
+  test('asynchronous neighbors each speak twice and remember one matching visit', () async {
+    final (guestRunner, hostRunner, guestMemory, hostMemory) = await enableDialogues();
+    await openDialogue();
+    await syncReply(host, guest);
+    await syncReply(guest, host);
+    await syncReply(host, guest);
+    await syncReply(guest, host);
+    await host.actions.sync();
+    await guest.until((state) => state.homecoming != null);
+    await host.until((state) => state.postcards.isNotEmpty);
+    await guestMemory.written.future.timeout(const Duration(seconds: 10));
+    await hostMemory.written.future.timeout(const Duration(seconds: 10));
+
+    final sent = guest.state.postcards.single;
+    final received = host.state.postcards.single;
+    expect(received.id, 'received.${guest.id}.${sent.id}');
+    for (final postcard in [sent, received]) {
+      expect(
+        postcard.transcript.map((line) => (line.speaker, line.text)),
+        _dialogueLines.map((line) => (line.speaker, line.text)),
+      );
+      expect((postcard.guestGift, postcard.hostGift), ('桂花茶', '海边石子'));
+      expect(postcard.at, worker.now);
+    }
+    expect(sent.report, startsWith('我带茶'));
+    expect(received.report, startsWith('她带着茶'));
+    expect(guestRunner.calls, ['reply:0', 'reply:2', 'summary']);
+    expect(hostRunner.calls, ['reply:1', 'reply:3', 'summary']);
+    expect(guestRunner.oldRunCalls + hostRunner.oldRunCalls, 0);
+    expect([...guestRunner.contexts, ...hostRunner.contexts], everyElement(isNull));
+    for (final memory in [guestMemory, hostMemory]) {
+      expect(memory.captures, 1);
+      expect(memory.recentReads, 0);
+      expect(memory.rememberCalls, 1);
+      expect(memory.events, hasLength(1));
+      expect(memory.events.values.single.text, contains(_dialogueLines.first.text));
+      expect(memory.events.values.single.text, contains(_dialogueLines.last.text));
+      expect(memory.events.values.single.at, worker.now);
+    }
+    expect(guest.state.outing, isNull);
+    expect(guest.state.visitFailure, isNull);
+    expect(guest.runner.calls, isEmpty);
+    expect(host.runner.calls, isEmpty);
+  });
+
+  test('asynchronous host format failure waits for an explicit retry', () async {
+    final (guestRunner, hostRunner, _, _) = await enableDialogues();
+    var failReply = true;
+    hostRunner.beforeStep = (step) async {
+      if (step == 'reply:1' && failReply) {
+        failReply = false;
+        throw const FormatException('The host reply could not be read.');
+      }
+    };
+    await openDialogue();
+    final visitId = guest.state.outing!.visitId!;
+    final postsBefore = worker.mailPosts[guest.id];
+    await host.actions.sync();
+    await hostRunner.untilStep('reply:1');
+    for (var i = 0; i < 3; i++) {
+      await host.actions.sync();
+    }
+    await host.actions.retryVisit(visitId: 'another-visit');
+    await host.actions.sync();
+    expect(hostRunner.calls, ['reply:1']);
+    expect(worker.mailPosts[guest.id], postsBefore);
+    final paused = (await phoneStore(host)).visit('received.${guest.id}.$visitId')!;
+    expect(paused.phase, SocialVisitPhase.active);
+    expect(paused.prefix, hasLength(1));
+
+    final retriedPost = (worker.mailPosts[guest.id] ?? 0) + 1;
+    await host.actions.retryVisit(visitId: visitId);
+    await worker.untilMailPosts(guest.id, retriedPost);
+    await syncReply(guest, host);
+    await syncReply(host, guest);
+    await syncReply(guest, host);
+    await host.actions.sync();
+    await host.until((state) => state.postcards.isNotEmpty);
+    expect(hostRunner.calls, ['reply:1', 'reply:1', 'reply:3', 'summary']);
+    expect(guestRunner.calls, ['reply:0', 'reply:2', 'summary']);
+    expect(
+      hostRunner.replyPrefixes.take(2).map((prefix) => prefix.single.text),
+      everyElement(_dialogueLines.first.text),
+    );
+    expect(host.state.postcards.single.transcript, hasLength(4));
+  });
+
+  test('asynchronous closed summary survives empty sync and needs explicit retry', () async {
+    final (guestRunner, hostRunner, guestMemory, _) = await enableDialogues();
+    var failSummary = true;
+    guestRunner.beforeStep = (step) async {
+      if (step == 'summary' && failSummary) {
+        failSummary = false;
+        throw const FormatException('The visit summary could not be read.');
+      }
+    };
+    await openDialogue();
+    await syncReply(host, guest);
+    await syncReply(guest, host);
+    await syncReply(host, guest);
+    final finishedAt = worker.now;
+    await guest.actions.sync();
+    await guest.until((state) => state.visitFailure == SocialFailure.visitFailed);
+    final visitId = guest.state.outing!.visitId!;
+    final closed = (await phoneStore(guest)).visit(visitId)!;
+    expect(closed.phase, SocialVisitPhase.closed);
+    expect(closed.prefix.map((line) => line.text), _dialogueLines.map((line) => line.text));
+    expect(closed.finishedAt, finishedAt);
+    expect(guest.state.postcards, isEmpty);
+    expect(hostRunner.calls, ['reply:1', 'reply:3']);
+
+    // The room acknowledges an error bubble automatically; that does not
+    // authorize another model call against the same committed transcript.
+    guest.actions.acknowledgeHomecoming();
+    for (var i = 0; i < 3; i++) {
+      await guest.actions.sync();
+    }
+    expect(guestRunner.calls, ['reply:0', 'reply:2', 'summary']);
+    expect(guest.state.visitFailure, isNull);
+    expect(guest.state.outing!.transcript, hasLength(4));
+
+    worker.advance(const Duration(hours: 2));
+    final ending = (worker.mailPosts[host.id] ?? 0) + 1;
+    await guest.actions.retryVisit(visitId: visitId);
+    await worker.untilMailPosts(host.id, ending);
+    await host.actions.sync();
+    await host.until((state) => state.postcards.isNotEmpty);
+    await guestMemory.written.future.timeout(const Duration(seconds: 10));
+    expect(guestRunner.calls, ['reply:0', 'reply:2', 'summary', 'summary']);
+    expect(
+      guestRunner.summaryTranscripts.map((lines) => lines.map((line) => line.text).toList()),
+      everyElement(_dialogueLines.map((line) => line.text).toList()),
+    );
+    expect(guest.state.postcards.single.at, finishedAt);
+    expect(host.state.postcards.single.at, worker.now);
+    expect(guestMemory.events.values.single.at, finishedAt);
+    expect(guest.state.outing, isNull);
+  });
+
+  test('asynchronous committed turns survive restart and duplicate delivery after a lost POST response', () async {
+    final (guestRunner, hostRunner, guestMemory, hostMemory) = await enableDialogues();
+    worker.loseNextPostResponseFor = host.id;
+    await openDialogue();
+    final opening = Map<String, Object?>.of(worker.mail[host.id]!.single);
+    final guestBeforeRestart = await phoneStore(guest);
+    expect(guestBeforeRestart.pendingMail(), hasLength(1));
+    expect(guestBeforeRestart.pendingVisits().single.prefix, hasLength(1));
+    expect(guestRunner.calls, ['reply:0']);
+
+    final replay = (worker.mailPosts[host.id] ?? 0) + 1;
+    guest.restart();
+    await guest.actions.sync();
+    await worker.untilMailPosts(host.id, replay);
+    expect(worker.mail[host.id], hasLength(2));
+    expect(worker.mail[host.id]!.map((entry) => entry['body']), everyElement(opening['body']));
+    expect(guestRunner.calls, ['reply:0']);
+    expect((await phoneStore(guest)).pendingMail(), isEmpty);
+
+    worker.preserveNextAckFor = host.id;
+    await syncReply(host, guest);
+    expect(worker.mail[host.id], hasLength(2));
+    host.restart();
+    await host.actions.sync();
+    expect(worker.mail[host.id], isEmpty);
+    expect(hostRunner.calls, ['reply:1']);
+    expect(hostMemory.captures, 1);
+    await syncReply(guest, host);
+    await syncReply(host, guest);
+    worker.duplicateNextPostFor = host.id;
+    await syncReply(guest, host);
+    expect(worker.mail[host.id], hasLength(2));
+    worker.preserveNextAckFor = host.id;
+    await host.actions.sync();
+    await host.until((state) => state.postcards.isNotEmpty);
+    await guestMemory.written.future.timeout(const Duration(seconds: 10));
+    await hostMemory.written.future.timeout(const Duration(seconds: 10));
+
+    final sentId = guest.state.postcards.single.id;
+    guest.restart();
+    host.restart();
+    await guest.actions.sync();
+    await host.actions.sync();
+    await guest.actions.sync();
+    await host.actions.sync();
+    expect(worker.mail[host.id], isEmpty);
+    expect(guest.state.postcards.single.id, sentId);
+    expect(host.state.postcards.single.id, 'received.${guest.id}.$sentId');
+    expect(guestRunner.calls, ['reply:0', 'reply:2', 'summary']);
+    expect(hostRunner.calls, ['reply:1', 'reply:3', 'summary']);
+    expect(guestMemory.events, hasLength(1));
+    expect(hostMemory.events, hasLength(1));
+    // A restart may also cross the independent memory-store acknowledgement.
+    // The event key, not the number of writer attempts, prevents duplication.
+    expect(guestMemory.rememberCalls, inInclusiveRange(1, 2));
+    expect(hostMemory.rememberCalls, inInclusiveRange(1, 2));
+    expect(guest.state.neighbors.single.visitsToday, 1);
+    expect((await phoneStore(guest)).pendingVisits(), isEmpty);
+    expect((await phoneStore(host)).pendingVisits(), isEmpty);
+  });
+
+  for (final legacyFirst in [false, true]) {
+    test('asynchronous fallback freezes real lines with ${legacyFirst ? 'legacy postcard' : 'ending'} first', () async {
+      final (guestRunner, hostRunner, guestMemory, hostMemory) = await enableDialogues();
+      await openDialogue();
+      await syncReply(host, guest);
+      await syncReply(guest, host);
+      await syncReply(host, guest);
+      final lateReply = Map<String, Object?>.of(worker.mail[guest.id]!.single);
+      worker.mail[guest.id]!.clear();
+      final visitId = guest.state.outing!.visitId!;
+      final releaseCompletion = Completer<void>();
+      addTearDown(() {
+        if (!releaseCompletion.isCompleted) releaseCompletion.complete();
+      });
+      guestRunner.beforeStep = (step) async {
+        if (step == 'complete:3') await releaseCompletion.future;
+      };
+      worker.advance(const Duration(hours: 24));
+      await guest.actions.sync();
+      await guestRunner.untilStep('complete:3');
+      final frozen = (await phoneStore(guest)).visit(visitId)!;
+      expect(frozen.phase, SocialVisitPhase.fallback);
+      expect(frozen.realCount, 3);
+      expect(frozen.prefix.map((line) => line.text), _dialogueLines.take(3).map((line) => line.text));
+      expect(guest.state.outing!.waitingForReply, isFalse);
+
+      // A valid, authenticated H1 may arrive after the deadline and while the
+      // local completion is still waiting. It cannot replace the frozen suffix.
+      worker.mail[guest.id]!.add({...lateReply, 'id': 'late-before-completion'});
+      await guest.actions.sync();
+      expect((await phoneStore(guest)).visit(visitId)!.prefix, hasLength(3));
+      expect(worker.mail[guest.id], isEmpty);
+      await host.actions.setReceiveGuests(false);
+      final terminalPosts = (worker.mailPosts[host.id] ?? 0) + 2;
+      if (legacyFirst) {
+        // Only an uncommitted model call is retried after a process restart.
+        guestRunner.beforeStep = null;
+        guest.restart();
+        await guest.actions.sync();
+        await worker.untilMailPosts(host.id, terminalPosts);
+        releaseCompletion.complete();
+      } else {
+        releaseCompletion.complete();
+        await worker.untilMailPosts(host.id, terminalPosts);
+      }
+      final finishedAt = worker.now;
+      await guestMemory.written.future.timeout(const Duration(seconds: 10));
+      final terminalFrames = [for (final frame in worker.mail[host.id]!) Map<String, Object?>.of(frame)];
+      expect(terminalFrames, hasLength(2));
+      final recipient = await SocialIdentity.load(host.identity);
+      final terminals = [
+        for (final frame in terminalFrames)
+          await openSocialMail(recipient, base64Url.decode(base64Url.normalize(frame['body']! as String))),
+      ];
+      expect(terminals.map((mail) => mail.kind), ['visit_end', 'postcard']);
+      expect(terminals.map((mail) => mail.body['id']), everyElement(visitId));
+      if (legacyFirst) {
+        worker.mail[host.id]!
+          ..clear()
+          ..addAll(terminalFrames.reversed);
+      }
+      await host.actions.sync();
+      await host.until((state) => state.postcards.isNotEmpty);
+      await hostMemory.written.future.timeout(const Duration(seconds: 10));
+      final sent = guest.state.postcards.single;
+      final received = host.state.postcards.single;
+      for (final postcard in [sent, received]) {
+        expect(postcard.transcript.take(3).map((line) => line.text), _dialogueLines.take(3).map((line) => line.text));
+        expect(postcard.transcript.last.text, '补完的第 3 句话。');
+        expect(postcard.at, finishedAt);
+        expect((postcard.guestGift, postcard.hostGift), ('桂花茶', '海边石子'));
+      }
+      expect(received.report, '我来过啦，谢谢窗边的座位。');
+      expect(received.id, 'received.${guest.id}.$visitId');
+      expect(hostRunner.calls, ['reply:1', 'reply:3']);
+      expect(guestRunner.calls, ['reply:0', 'reply:2', 'complete:3', if (legacyFirst) 'complete:3', 'summary']);
+      expect(
+        guestRunner.completionPrefixes.map((prefix) => prefix.map((line) => line.text).toList()),
+        everyElement(_dialogueLines.take(3).map((line) => line.text).toList()),
+      );
+      for (final memory in [guestMemory, hostMemory]) {
+        expect(memory.events, hasLength(1));
+        expect(memory.events.values.single.text, contains('"origin":"simulated"'));
+      }
+
+      worker.mail[guest.id]!.add({...lateReply, 'id': 'late-after-completion'});
+      worker.mail[host.id]!.addAll([
+        for (var i = 0; i < terminalFrames.length; i++) {...terminalFrames[i], 'id': 'terminal-replay-$i'},
+      ]);
+      await guest.actions.sync();
+      host.restart();
+      await host.actions.sync();
+      expect(guest.state.postcards.single.transcript.last.text, '补完的第 3 句话。');
+      expect(host.state.postcards, hasLength(1));
+      expect(hostRunner.calls, ['reply:1', 'reply:3']);
+      expect(hostMemory.events, hasLength(1));
+      expect((await phoneStore(guest)).visit(visitId)!.realCount, 3);
+      expect((await phoneStore(host)).visit(received.id)!.realCount, 3);
+    });
+  }
+
+  test('asynchronous empty handed visit rejects contradictory gifts in authenticated terminal frames', () async {
+    final (_, hostRunner, _, hostMemory) = await enableDialogues();
+    await openDialogue(gift: VisitGift.none);
+    await syncReply(host, guest);
+    await syncReply(guest, host);
+    await syncReply(host, guest);
+    final visitId = guest.state.outing!.visitId!;
+    final key = 'received.${guest.id}.$visitId';
+    final before = (await phoneStore(host)).visit(key)!;
+    expect(before.guestGift, '');
+    expect(before.prefix, hasLength(4));
+    final body = <String, Object?>{
+      'id': visitId,
+      'at': worker.now.millisecondsSinceEpoch,
+      'realCount': 4,
+      'transcript': [
+        for (final line in before.prefix) {'speaker': line.speaker.name, 'text': line.text},
+      ],
+      'guestGift': '一包未经约定的茶',
+      'hostGift': before.hostGift,
+      'reportForHostOwner': null,
+    };
+    await injectDialogueFrame('visit_end', body);
+    await host.actions.sync();
+    final afterEnd = (await phoneStore(host)).visit(key)!;
+    expect(afterEnd.phase, SocialVisitPhase.active);
+    expect(afterEnd.revision, before.revision);
+    expect(host.state.postcards, isEmpty);
+    expect(hostRunner.calls, ['reply:1', 'reply:3']);
+
+    final legacy = {...body, 'reportForHostOwner': '今天来坐了一会儿。'}..remove('realCount');
+    await injectDialogueFrame('postcard', legacy);
+    await host.actions.sync();
+    expect((await phoneStore(host)).visit(key)!.revision, before.revision);
+    expect(host.state.postcards, isEmpty);
+    expect(hostMemory.events, isEmpty);
+
+    await syncReply(guest, host);
+    await host.actions.sync();
+    await host.until((state) => state.postcards.isNotEmpty);
+    expect(guest.state.postcards.single.guestGift, '');
+    expect(host.state.postcards.single.guestGift, '');
+    expect(hostRunner.calls, ['reply:1', 'reply:3', 'summary']);
+  });
+
+  test('asynchronous fallback ending cancels a host reply that is still waiting', () async {
+    final (guestRunner, hostRunner, _, _) = await enableDialogues();
+    final releaseReply = Completer<void>();
+    addTearDown(() {
+      if (!releaseReply.isCompleted) releaseReply.complete();
+    });
+    hostRunner.beforeStep = (step) async {
+      if (step == 'reply:3') {
+        final cancel = hostRunner.cancellations[step]!.last;
+        await Future.any([cancel.future, releaseReply.future]);
+        if (cancel.isCompleted) throw const VisitCancelled();
+      }
+    };
+    await openDialogue();
+    await syncReply(host, guest);
+    await syncReply(guest, host);
+    await host.actions.sync();
+    await hostRunner.untilStep('reply:3');
+    final visitId = guest.state.outing!.visitId!;
+    final key = 'received.${guest.id}.$visitId';
+    final pending = (await phoneStore(host)).visit(key)!;
+    expect(pending.prefix, hasLength(3));
+    final cancel = hostRunner.cancellations['reply:3']!.single;
+    final replies = worker.mailPosts[guest.id];
+    worker.advance(const Duration(hours: 24));
+    final endings = (worker.mailPosts[host.id] ?? 0) + 2;
+    await guest.actions.sync();
+    await worker.untilMailPosts(host.id, endings);
+    expect(cancel.isCompleted, isFalse);
+    await host.actions.sync();
+    await cancel.future.timeout(const Duration(seconds: 10));
+    await host.until((state) => state.postcards.isNotEmpty);
+    expect(worker.mailPosts[guest.id], replies);
+    expect(host.state.postcards.single.transcript.last.text, '补完的第 3 句话。');
+    expect((await phoneStore(host)).visit(key)!.phase, SocialVisitPhase.done);
+    expect(guestRunner.calls, ['reply:0', 'reply:2', 'complete:3', 'summary']);
+    expect(hostRunner.calls, ['reply:1', 'reply:3', 'summary']);
+  });
+
+  test('asynchronous deadline persists fallback and cancels an unfinished guest reply', () async {
+    final (guestRunner, hostRunner, _, _) = await enableDialogues();
+    final releaseReply = Completer<void>();
+    final releaseCompletion = Completer<void>();
+    addTearDown(() {
+      if (!releaseReply.isCompleted) releaseReply.complete();
+      if (!releaseCompletion.isCompleted) releaseCompletion.complete();
+    });
+    guestRunner.beforeStep = (step) async {
+      if (step == 'reply:2') {
+        final cancel = guestRunner.cancellations[step]!.last;
+        await Future.any([cancel.future, releaseReply.future]);
+        if (cancel.isCompleted) throw const VisitCancelled();
+      }
+      if (step == 'complete:2') await releaseCompletion.future;
+    };
+    await openDialogue();
+    await syncReply(host, guest);
+    await guest.actions.sync();
+    await guestRunner.untilStep('reply:2');
+    final visitId = guest.state.outing!.visitId!;
+    final cancel = guestRunner.cancellations['reply:2']!.single;
+    final before = (await phoneStore(guest)).visit(visitId)!;
+    expect(before.phase, SocialVisitPhase.active);
+    expect(before.prefix, hasLength(2));
+    worker.advance(const Duration(hours: 24));
+    await guest.actions.sync();
+    await cancel.future.timeout(const Duration(seconds: 10));
+    await guestRunner.untilStep('complete:2');
+    final reopened = SocialStore.open(guest.directory.path);
+    try {
+      final frozen = reopened.visit(visitId)!;
+      expect(frozen.phase, SocialVisitPhase.fallback);
+      expect(frozen.realCount, 2);
+      expect(frozen.prefix.map((line) => line.text), _dialogueLines.take(2).map((line) => line.text));
+    } finally {
+      reopened.close();
+    }
+    expect(guest.state.outing!.waitingForReply, isFalse);
+    final endings = (worker.mailPosts[host.id] ?? 0) + 2;
+    releaseCompletion.complete();
+    await worker.untilMailPosts(host.id, endings);
+    await host.actions.sync();
+    await host.until((state) => state.postcards.isNotEmpty);
+    for (final postcard in [guest.state.postcards.single, host.state.postcards.single]) {
+      expect(postcard.transcript.take(2).map((line) => line.text), _dialogueLines.take(2).map((line) => line.text));
+      expect(postcard.transcript.skip(2).map((line) => line.text), ['补完的第 2 句话。', '补完的第 3 句话。']);
+    }
+    expect(guestRunner.calls, ['reply:0', 'reply:2', 'complete:2', 'summary']);
+    expect(hostRunner.calls, ['reply:1', 'summary']);
+  });
+
+  test('asynchronous large peer reply cannot close a transcript whose terminal exceeds the mail budget', () async {
+    final (guestRunner, hostRunner, _, _) = await enableDialogues();
+    final whales = List.filled(120, '🐋').join();
+    final families = List.filled(120, '👨‍👩‍👧‍👦').join();
+    final largeGift = List.filled(40, '👨‍👩‍👧‍👦').join();
+    guestRunner.replyLines[0] = VisitLine(VisitSpeaker.guest, whales);
+    guestRunner.replyLines[2] = VisitLine(VisitSpeaker.guest, whales);
+    hostRunner.replyLines[1] = VisitLine(VisitSpeaker.host, families);
+    hostRunner.hostGiftName = largeGift;
+    int storedFrameBytes(_Phone recipient) =>
+        base64Url.decode(base64Url.normalize(worker.mail[recipient.id]!.single['body']! as String)).length;
+    await openDialogue();
+    final openingBytes = storedFrameBytes(host);
+    await syncReply(host, guest);
+    final firstReplyBytes = storedFrameBytes(guest);
+    await syncReply(guest, host);
+    final secondReplyBytes = storedFrameBytes(host);
+    final visitId = guest.state.outing!.visitId!;
+    final before = (await phoneStore(guest)).visit(visitId)!;
+    expect(before.prefix.map((line) => line.text), [whales, families, whales]);
+    expect(before.hostGift, largeGift);
+
+    // This envelope is independently valid. A peer running an older client
+    // need not implement the local complete-transcript admission check.
+    final lastReply = await injectDialogueFrame(
+      'visit_reply',
+      {'id': visitId, 'turn': 3, 'text': families, 'giftName': null},
+      sender: host,
+      receiver: guest,
+    );
+    expect([openingBytes, firstReplyBytes, secondReplyBytes, lastReply.length], everyElement(lessThan(8192)));
+    final oversizedTerminal = <String, Object?>{
+      'id': visitId,
+      'at': worker.now.millisecondsSinceEpoch,
+      'realCount': 4,
+      'guestGift': before.guestGift,
+      'hostGift': largeGift,
+      'reportForHostOwner': null,
+      'transcript': [
+        for (final line in [...before.prefix, VisitLine(VisitSpeaker.host, families)])
+          {'speaker': line.speaker.name, 'text': line.text},
+      ],
+    };
+    expect(
+      socialMailByteLength(
+        from: (await phoneStore(guest)).ownWire!,
+        kind: 'visit_end',
+        at: worker.now.millisecondsSinceEpoch,
+        body: oversizedTerminal,
+      ),
+      greaterThan(8192),
+    );
+    await guest.actions.sync();
+    final stillWaiting = (await phoneStore(guest)).visit(visitId)!;
+    expect(stillWaiting.phase, SocialVisitPhase.active);
+    expect(stillWaiting.prefix.map((line) => line.text), [whales, families, whales]);
+    expect(guest.state.postcards, isEmpty);
+    expect(guestRunner.calls, ['reply:0', 'reply:2']);
+
+    worker.advance(const Duration(hours: 24));
+    final endings = (worker.mailPosts[host.id] ?? 0) + 2;
+    await guest.actions.sync();
+    await worker.untilMailPosts(host.id, endings);
+    await host.actions.sync();
+    await host.until((state) => state.postcards.isNotEmpty);
+    for (final postcard in [guest.state.postcards.single, host.state.postcards.single]) {
+      expect(postcard.transcript.take(3).map((line) => line.text), [whales, families, whales]);
+      expect(postcard.transcript.last.text, '补完的第 3 句话。');
+      expect(postcard.hostGift, largeGift);
+    }
+    expect(guestRunner.calls, ['reply:0', 'reply:2', 'complete:3', 'summary']);
+    expect(hostRunner.calls, ['reply:1', 'summary']);
+  });
+
+  for (final hidden in [false, true]) {
+    final setting = hidden ? 'hiding' : 'closing reception';
+    test('asynchronous host $setting invalidates a waiting reply and resumes after restart', () async {
+      final (_, hostRunner, _, _) = await enableDialogues();
+      Future<void> pause(bool on) => hidden ? host.actions.setHidden(on) : host.actions.setReceiveGuests(!on);
+      final releaseReply = Completer<void>();
+      addTearDown(() {
+        if (!releaseReply.isCompleted) releaseReply.complete();
+      });
+      var holdFirst = true;
+      hostRunner.beforeStep = (step) async {
+        if (step == 'reply:1' && holdFirst) {
+          holdFirst = false;
+          await releaseReply.future;
+        }
+      };
+      await openDialogue();
+      final visitId = guest.state.outing!.visitId!;
+      final key = 'received.${guest.id}.$visitId';
+      final delivered = worker.mailPosts[guest.id];
+      await host.actions.sync();
+      await hostRunner.untilStep('reply:1');
+      final before = (await phoneStore(host)).visit(key)!;
+      await pause(true);
+      final paused = (await phoneStore(host)).visit(key)!;
+      expect(paused.revision, before.revision + 1);
+      expect(paused.prefix, hasLength(1));
+      releaseReply.complete();
+      await host.actions.sync();
+      host.restart();
+      await host.actions.sync();
+      expect((await phoneStore(host)).visit(key)!.prefix, hasLength(1));
+      expect(worker.mailPosts[guest.id], delivered);
+      expect(hostRunner.calls, ['reply:1']);
+      expect(hidden ? host.state.hidden : !host.state.receiveGuests, isTrue);
+
+      final resumed = (worker.mailPosts[guest.id] ?? 0) + 1;
+      await pause(false);
+      await worker.untilMailPosts(guest.id, resumed);
+      await syncReply(guest, host);
+      await syncReply(host, guest);
+      await syncReply(guest, host);
+      await host.actions.sync();
+      await host.until((state) => state.postcards.isNotEmpty);
+      expect(hostRunner.calls, ['reply:1', 'reply:1', 'reply:3', 'summary']);
+      expect(host.state.postcards.single.transcript.map((line) => line.text), _dialogueLines.map((line) => line.text));
+    });
+
+    test('asynchronous host $setting preserves a committed unsent reply verbatim', () async {
+      final (_, hostRunner, _, _) = await enableDialogues();
+      Future<void> pause(bool on) => hidden ? host.actions.setHidden(on) : host.actions.setReceiveGuests(!on);
+      final guestId = guest.id;
+      final attempted = Completer<void>();
+      worker.rejectedMailStatus[guestId] = 503;
+      worker.beforeRequest = (request) async {
+        if (request.method == 'POST' && request.url.path == '/api/fish/v1/$guestId/mail' && !attempted.isCompleted) {
+          attempted.complete();
+        }
+      };
+      await openDialogue();
+      final visitId = guest.state.outing!.visitId!;
+      final key = 'received.${guest.id}.$visitId';
+      await host.actions.sync();
+      await attempted.future.timeout(const Duration(seconds: 10));
+      final pending = (await phoneStore(host)).pendingMail().single;
+      expect((await phoneStore(host)).visit(key)!.prefix, hasLength(2));
+      final delivered = worker.mailPosts[guest.id];
+      await pause(true);
+      worker.rejectedMailStatus.remove(guestId);
+      worker.beforeRequest = null;
+      await host.actions.sync();
+      host.restart();
+      await host.actions.sync();
+      expect((await phoneStore(host)).pendingMail(), isEmpty);
+      expect(worker.mailPosts[guest.id], delivered);
+      expect(hostRunner.calls, ['reply:1']);
+
+      final resumed = (worker.mailPosts[guest.id] ?? 0) + 1;
+      await pause(false);
+      await host.actions.sync();
+      await worker.untilMailPosts(guest.id, resumed);
+      expect(worker.mail[guest.id]!.single['body'], encodeSocialBase64(pending.frame));
+      expect(hostRunner.calls, ['reply:1']);
+      await syncReply(guest, host);
+      await syncReply(host, guest);
+      await syncReply(guest, host);
+      await host.actions.sync();
+      await host.until((state) => state.postcards.isNotEmpty);
+      expect(hostRunner.calls, ['reply:1', 'reply:3', 'summary']);
+      expect(host.state.postcards.single.transcript.map((line) => line.text), _dialogueLines.map((line) => line.text));
+    });
+  }
+
+  test('asynchronous memory acknowledgement loss reuses the committed event after restart', () async {
+    final (guestRunner, hostRunner, guestMemory, hostMemory) = await enableDialogues();
+    final releaseAcknowledgement = Completer<void>();
+    final retriedMemory = Completer<void>();
+    addTearDown(() {
+      if (!releaseAcknowledgement.isCompleted) releaseAcknowledgement.complete();
+    });
+    guestMemory.afterRemember = () async {
+      if (guestMemory.rememberCalls == 1) {
+        await releaseAcknowledgement.future;
+        throw StateError('The event was written before the acknowledgement was lost.');
+      }
+      if (!retriedMemory.isCompleted) retriedMemory.complete();
+    };
+    await openDialogue();
+    await syncReply(host, guest);
+    await syncReply(guest, host);
+    await syncReply(host, guest);
+    await syncReply(guest, host);
+    await guestMemory.written.future.timeout(const Duration(seconds: 10));
+    final visitId = guest.state.postcards.single.id;
+    final firstEvent = guestMemory.events.entries.single;
+    final beforeRestart = (await phoneStore(guest)).visit(visitId)!;
+    expect(beforeRestart.phase, SocialVisitPhase.done);
+    expect(beforeRestart.memoryPending, isTrue);
+    expect(beforeRestart.memoryText, firstEvent.value.text);
+    await host.actions.sync();
+    await hostMemory.written.future.timeout(const Duration(seconds: 10));
+
+    worker.advance(const Duration(hours: 1));
+    guest.restart();
+    await guest.actions.sync();
+    await retriedMemory.future.timeout(const Duration(seconds: 10));
+    releaseAcknowledgement.complete();
+    await guest.actions.sync();
+    final remembered = (await phoneStore(guest)).visit(visitId)!;
+    expect(remembered.memoryPending, isFalse);
+    expect(remembered.memoryText, isNull);
+    expect(guestMemory.rememberCalls, 2);
+    expect(guestMemory.events, hasLength(1));
+    expect(guestMemory.events.keys.single, firstEvent.key);
+    expect(guestMemory.events.values.single, firstEvent.value);
+    expect(guestRunner.calls, ['reply:0', 'reply:2', 'summary']);
+    expect(hostRunner.calls, ['reply:1', 'reply:3', 'summary']);
+    expect(guest.state.postcards.single.at, firstEvent.value.at);
+    expect(host.state.postcards, hasLength(1));
+  });
+
+  test('asynchronous withdrawal of shared memories discards the in flight reply', () async {
+    final (guestRunner, hostRunner, guestMemory, _) = await enableDialogues();
+    guestMemory.recentText = '在院子看雨，联系地址 owner@example.com。';
+    await guest.actions.setShareVisitMemories(true);
+    final releaseReply = Completer<void>();
+    addTearDown(() {
+      if (!releaseReply.isCompleted) releaseReply.complete();
+    });
+    var holdFirst = true;
+    guestRunner.beforeStep = (step) async {
+      if (step == 'reply:0' && holdFirst) {
+        holdFirst = false;
+        await releaseReply.future;
+      }
+    };
+    final posts = (worker.mailPosts[host.id] ?? 0) + 1;
+    await guest.actions.sendVisit(host.id, gift: VisitGift.tea);
+    await guestRunner.untilStep('reply:0');
+    expect(guestRunner.contexts.single, contains('在院子看雨'));
+    expect(guestRunner.contexts.single, isNot(contains('owner@example.com')));
+    final visitId = guest.state.outing!.visitId!;
+    await guest.actions.setShareVisitMemories(false);
+    releaseReply.complete();
+    await guest.actions.sync();
+    await worker.untilMailPosts(host.id, posts);
+    expect(guestRunner.calls, ['reply:0', 'reply:0']);
+    expect(guestRunner.contexts.last, isNull);
+    expect((await phoneStore(guest)).visit(visitId)!.prefix, hasLength(1));
+    expect(guestMemory.recentReads, 1);
+    await syncReply(host, guest);
+    await syncReply(guest, host);
+    await syncReply(host, guest);
+    await syncReply(guest, host);
+    await host.actions.sync();
+    await host.until((state) => state.postcards.isNotEmpty);
+    await guestMemory.written.future.timeout(const Duration(seconds: 10));
+    expect(guestRunner.calls, ['reply:0', 'reply:0', 'reply:2', 'summary']);
+    expect(hostRunner.calls, ['reply:1', 'reply:3', 'summary']);
+    expect(guestMemory.events, hasLength(1));
+    expect(guestMemory.events.values.single.text, isNot(contains('owner@example.com')));
+    expect(guestMemory.events.values.single.text, isNot(contains('在院子看雨')));
+  });
 
   Future<String> hostUnusableExchangeKey() async {
     final identity = await host.container.read(socialIdentityProvider.future);

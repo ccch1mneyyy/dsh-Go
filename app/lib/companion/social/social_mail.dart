@@ -15,6 +15,18 @@ typedef SocialMail = ({String kind, SignedSocialCard from, int at, Map<String, O
 
 List<int> _prologue(String fishId) => utf8.encode('dsh.fish.mail.v1\n$fishId');
 
+/// Size of the complete encrypted envelope, without performing a handshake.
+/// Validation remains at the send/receive boundary.
+int socialMailByteLength({
+  required Map<String, Object?> from,
+  required String kind,
+  required int at,
+  required Map<String, Object?> body,
+}) => _mailPayload(from, kind, at, body).length + _firstMessageOverhead;
+
+List<int> _mailPayload(Map<String, Object?> from, String kind, int at, Map<String, Object?> body) =>
+    utf8.encode(jsonEncode({'v': 1, 'kind': kind, 'from': from, 'at': at, 'body': body}));
+
 Uint8List sealSocialMail({
   required SocialIdentity self,
   required SignedSocialCard from,
@@ -27,7 +39,7 @@ Uint8List sealSocialMail({
     throw const FormatException('Mail sender and card do not match');
   }
   _checkContent(kind, at, body);
-  final payload = utf8.encode(jsonEncode({'v': 1, 'kind': kind, 'from': from.json, 'at': at, 'body': body}));
+  final payload = _mailPayload(from.json, kind, at, body);
   if (payload.length + _firstMessageOverhead > maxSocialMailBytes) {
     throw const FormatException('Mail frame exceeds 8 KiB');
   }
