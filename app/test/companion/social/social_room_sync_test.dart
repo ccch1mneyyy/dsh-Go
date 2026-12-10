@@ -204,8 +204,9 @@ void main() {
     ) async {
       TestWidgetsFlutterBinding.ensureInitialized().handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       final methods = <String>[];
+      final paths = <String>[];
       final httpClient = MockClient((request) async {
-        expect(request.url.path, '/api/ocean/v1/pulse');
+        paths.add(request.url.path);
         methods.add(request.method);
         return http.Response('{"online":2,"today":${methods.length},"at":1}', 200);
       });
@@ -223,6 +224,7 @@ void main() {
         await tester.pump(Duration.zero);
         expect(tester.takeException(), isNull);
         expect(methods, closeOnResume ? ['POST'] : ['POST', 'GET']);
+        expect(paths, everyElement('/api/ocean/v1/pulse'));
         if (!closeOnResume) expect(container.read(oceanPulseProvider).value?.today, 2);
       } finally {
         if (!closeOnResume) porch.close();
