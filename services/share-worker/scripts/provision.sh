@@ -88,7 +88,7 @@ host_state() {
   fi
   local route
   route=$(jq -r --arg h "$host" '[.result[] | .pattern | select(
-      (split("/")[0]) as $p | $p == $h or ($p | startswith("*") and ($h | endswith($p[1:]))))] | first // empty' <<<"$routes")
+      (sub("^https?://"; "") | split("/")[0]) as $p | $p == $h or ($p | startswith("*") and ($h | endswith($p[1:]))))] | first // empty' <<<"$routes")
   [[ -n "$route" ]] && { echo "taken (route $route)"; return; }
   echo free
 }
