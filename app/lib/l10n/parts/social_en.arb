@@ -92,6 +92,8 @@
   "porchPairMine": "My code",
   "porchPairScan": "Scan",
   "porchPairExpiry": "Valid for {minutes} min · share it with several friends",
+  "porchPairArrived": "New neighbors: {names}",
+  "@porchPairArrived": {"placeholders": {"names": {"type": "String"}}},
   "@porchPairExpiry": {"placeholders": {"minutes": {"type": "int"}}},
   "porchPairCopy": "Copy link",
   "porchPairCopied": "Copied — send it to a friend",

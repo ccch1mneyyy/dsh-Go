@@ -23660,6 +23660,11 @@ class L10nEn extends L10n {
   }
 
   @override
+  String porchPairArrived(String names) {
+    return 'New neighbors: $names';
+  }
+
+  @override
   String get porchPairCopy => 'Copy link';
 
   @override

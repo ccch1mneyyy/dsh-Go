@@ -63,13 +63,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('好几位朋友'), findsOneWidget);
 
-    for (final friend in sampleStrangers.take(2)) {
-      social.arrive(friend);
-      await tester.pump();
-      expect(find.text('和 ${friend.fishName} 成了邻居'), findsOneWidget);
-      expect(find.byKey(const ValueKey('code')), findsOneWidget);
-      await tester.pumpAndSettle(const Duration(seconds: 5));
-    }
+    final [first, second] = sampleStrangers.take(2).toList();
+    // Two friends fetched in one poll are both listed.
+    social
+      ..arrive(first)
+      ..arrive(second);
+    await tester.pumpAndSettle();
+    expect(find.text('刚结成邻居：${first.fishName}、${second.fishName}'), findsOneWidget);
+    expect(find.byKey(const ValueKey('code')), findsOneWidget);
   });
 
   testWidgets('rescanning a saved neighbor waits for their answer instead of showing them as paired', (tester) async {

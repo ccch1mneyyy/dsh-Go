@@ -392,23 +392,34 @@ class _PairSheetState extends ConsumerState<_PairSheet> {
   }
 }
 
-class _CodePane extends ConsumerWidget {
+class _CodePane extends ConsumerStatefulWidget {
   const _CodePane({super.key, required this.invite});
 
   final Future<SocialInvite?> Function() invite;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_CodePane> createState() => _CodePaneState();
+}
+
+class _CodePaneState extends ConsumerState<_CodePane> {
+  /// Neighbors from before the code went up: the code takes several friends,
+  /// and the rest are listed under it as they arrive.
+  late final _before = {for (final n in ref.read(companionSocialProvider).neighbors) n.card.fishId};
+
+  @override
+  Widget build(BuildContext context) {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final colors = DshColors.of(context);
     final card = ref.watch(companionSocialProvider.select((s) => s.card));
-    // The code takes several friends while it lasts: say who just arrived.
-    ref.listen(companionSocialProvider.select((s) => s.neighbors), (before, after) {
-      final known = {for (final n in before ?? const <SocialNeighbor>[]) n.card.fishId};
-      final arrived = after.where((n) => !known.contains(n.card.fishId)).lastOrNull;
-      if (arrived != null) showBriefNotice(context, l10n.porchPairDone(arrived.card.fishName));
-    });
+    final arrived = ref.watch(
+      companionSocialProvider.select(
+        (s) => [
+          for (final n in s.neighbors)
+            if (!_before.contains(n.card.fishId)) n.card.fishName,
+        ].join('、'),
+      ),
+    );
     if (card == null) {
       return Padding(
         padding: const EdgeInsets.fromLTRB(kSheetGutter + 8, 8, kSheetGutter + 8, 8),
@@ -420,7 +431,7 @@ class _CodePane extends ConsumerWidget {
       );
     }
     return FutureBuilder<SocialInvite?>(
-      future: invite(),
+      future: widget.invite(),
       builder: (context, snap) {
         final invite = snap.data;
         final minutes = invite == null ? 0 : (invite.expiresAt.difference(DateTime.now()).inSeconds / 60).ceil();
@@ -457,6 +468,20 @@ class _CodePane extends ConsumerWidget {
             Text(
               invite == null ? ' ' : l10n.porchPairExpiry(minutes),
               style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
+            ),
+            AnimatedSize(
+              duration: AppMotion.of(context, AppMotion.standard),
+              curve: AppMotion.collapseCurve,
+              child: arrived.isEmpty
+                  ? const SizedBox(width: double.infinity)
+                  : Padding(
+                      padding: const EdgeInsets.fromLTRB(kSheetGutter, 6, kSheetGutter, 0),
+                      child: Text(
+                        l10n.porchPairArrived(arrived),
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                      ),
+                    ),
             ),
             const SizedBox(height: 16),
             FilledButton.tonalIcon(

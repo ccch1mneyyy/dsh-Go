@@ -441,10 +441,11 @@ class SocialStore {
     final invite = rows.isEmpty ? null : rows.single;
     final guest = _db.select('SELECT 1 FROM invite_guests WHERE digest=? AND fish=?', [digest, card.fishId]).isNotEmpty;
     SocialFailure? failure;
-    if (invite == null) {
+    if (guest) {
+      // A duplicate of an accepted request converges on the same answer, even
+      // after a clock correction dropped the code.
+    } else if (invite == null) {
       failure = SocialFailure.inviteInvalid;
-    } else if (guest) {
-      // A duplicate of an accepted request converges on the same answer.
     } else if (invite['expired'] == 1 || (invite['expires'] as int) <= at) {
       _db.execute('UPDATE invites SET expired=1 WHERE digest=? AND expired=0', [digest]);
       failure = SocialFailure.inviteExpired;

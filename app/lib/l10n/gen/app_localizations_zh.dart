@@ -22444,6 +22444,11 @@ class L10nZh extends L10n {
   }
 
   @override
+  String porchPairArrived(String names) {
+    return '刚结成邻居：$names';
+  }
+
+  @override
   String get porchPairCopy => '复制口令';
 
   @override

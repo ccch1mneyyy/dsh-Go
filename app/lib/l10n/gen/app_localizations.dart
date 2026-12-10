@@ -41238,6 +41238,12 @@ abstract class L10n {
   /// **'{minutes} 分钟内有效 · 可以发给好几位朋友'**
   String porchPairExpiry(int minutes);
 
+  /// No description provided for @porchPairArrived.
+  ///
+  /// In zh, this message translates to:
+  /// **'刚结成邻居：{names}'**
+  String porchPairArrived(String names);
+
   /// No description provided for @porchPairCopy.
   ///
   /// In zh, this message translates to:

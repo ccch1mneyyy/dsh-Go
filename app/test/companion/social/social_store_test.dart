@@ -581,6 +581,17 @@ void main() {
     expect(store.snapshot(_at).neighbors, hasLength(2));
   });
 
+  test('a clock correction drops a code, not the friends it already took', () {
+    const early = SocialCard(fishId: 'early', fishName: '早到', ownerAlias: '');
+    store.issueInvite('code', _at.add(SocialStore.inviteLifetime));
+    expect(store.redeemInvite('code', _friend, _wire, _at, _frame, rejection: _rejection), isTrue);
+    final before = _at.subtract(const Duration(milliseconds: 1));
+    expect(store.redeemInvite('code', early, _wire, before, _frame, rejection: _rejection), isFalse);
+    expect(store.pendingMail().last.frame, orderedEquals(_rejection(SocialFailure.inviteInvalid)));
+    expect(store.redeemInvite('code', _friend, _wire, _at, _frame, rejection: _rejection), isTrue);
+    expect(store.pendingMail().last.frame, orderedEquals(_frame));
+  });
+
   test('visit completion charges once; local-midnight cap survives removal and clock rollback', () {
     final morning = DateTime(2026, 12, 9);
     final before = DateTime(2026, 12, 8, 23, 59, 59, 999);

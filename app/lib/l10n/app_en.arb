@@ -6854,6 +6854,7 @@
   "porchPairMine": "My code",
   "porchPairScan": "Scan",
   "porchPairExpiry": "Valid for {minutes} min · share it with several friends",
+  "porchPairArrived": "New neighbors: {names}",
   "porchPairCopy": "Copy link",
   "porchPairCopied": "Copied — send it to a friend",
   "porchPairPasteHint": "Or paste a link a friend sent",
