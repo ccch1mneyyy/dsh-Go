@@ -519,13 +519,12 @@ export const PAGE_SCRIPT = `'use strict';
       return res.json().catch(function () { return {}; }).then(function (body) { return { status: res.status, body: body }; });
     });
   }
-  function show(body) {
-    var previous = release.querySelector('input[name="via"]:checked');
+  function show(body, selectedRoute) {
     expiresAt = body.expiresAt;
     release.innerHTML = body.card;
     lock.hidden = true;
     release.hidden = false;
-    var checked = previous && release.querySelector('input[name="via"][value="' + previous.value + '"]');
+    var checked = selectedRoute && release.querySelector('input[name="via"][value="' + selectedRoute + '"]');
     if (checked) checked.checked = true;
     else checked = release.querySelector('input[name="via"]:checked');
     var button = release.querySelector(checked ? '.p' + checked.id.slice(4) + ' .btn' : '.pane .btn');
@@ -563,7 +562,7 @@ export const PAGE_SCRIPT = `'use strict';
     link.setAttribute('aria-disabled', 'true');
     unlock().then(function (r) {
       if (r.status === 200 && r.body && r.body.url) {
-        show(r.body);
+        show(r.body, 'global');
         link.href = r.body.url;
         location.href = r.body.url;
       } else {

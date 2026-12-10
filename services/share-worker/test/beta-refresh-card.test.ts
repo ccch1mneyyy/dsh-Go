@@ -9,7 +9,10 @@ import { makeCtx, makeEnv } from './fakes';
 
 afterEach(() => { resetBetaCache(); vi.restoreAllMocks(); });
 
-it('refreshes displayed release details with the download and retains a chosen route', async () => {
+it.each([
+  { from: 'multiple routes', initialRoutes: ['cn', 'global', 'github'], nextRoutes: ['cn', 'global', 'github'] },
+  { from: 'Global alone', initialRoutes: ['global'], nextRoutes: ['cn', 'global'] },
+])('refreshes release details and retains Global when starting from $from', async ({ initialRoutes, nextRoutes }) => {
   let now = 1_800_000_000_000;
   vi.spyOn(Date, 'now').mockImplementation(() => now);
   vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -17,12 +20,12 @@ it('refreshes displayed release details with the download and retains a chosen r
   const secret = 'synthetic-beta-secret-0123456789abcdef', key = 'dsh-k7m3x9qp';
   const { env, bucket, kv } = makeEnv({ BETA_SECRET: secret, CN_BASE_URL: 'https://synthetic.invalid/' });
   kv.values.set(KEY_PREFIX + await keyId(secret, key), JSON.stringify({ label: 'synthetic' }));
-  const publish = (version: string, sha: string) => bucket.objects.set('beta/update.json', {
-    bytes: new TextEncoder().encode(JSON.stringify({ version, routes: ['cn', 'global', 'github'],
+  const publish = (version: string, sha: string, routes: string[]) => bucket.objects.set('beta/update.json', {
+    bytes: new TextEncoder().encode(JSON.stringify({ version, routes,
       assets: { arm64: { name: `dsh-go-${version}-arm64.apk`, size: 1234, sha256: sha } } })),
     uploaded: new Date(now), customMetadata: {},
   });
-  publish('1.0.0', 'ab'.repeat(32));
+  publish('1.0.0', 'ab'.repeat(32), initialRoutes);
 
   // Only the DOM members used by the delivered script are supplied. Reset
   // radio state from the real response markup when it replaces the card.
@@ -30,8 +33,7 @@ it('refreshes displayed release details with the download and retains a chosen r
   let click!: (event: { preventDefault(): void; target: unknown }) => void;
   let markup = '', selected: string | undefined, focused: string | undefined;
   const routes = ['cn', 'global', 'github'];
-  const radios = routes.map((value, i) => ({ id: `via-${i}`, value,
-    get checked() { return selected === value; }, set checked(on: boolean) { if (on) selected = value; } }));
+  let radios: { id: string; value: string; checked: boolean }[] = [];
   const buttons = routes.map(value => {
     const attributes = new Map<string, string>();
     return { href: '', focus() { focused = value; },
@@ -42,13 +44,21 @@ it('refreshes displayed release details with the download and retains a chosen r
   const release = {
     hidden: true,
     get innerHTML() { return markup; },
-    set innerHTML(value: string) { markup = value; selected = /value="([a-z]+)" checked/.exec(value)?.[1]; },
+    set innerHTML(value: string) {
+      markup = value;
+      selected = /value="([a-z]+)" checked/.exec(value)?.[1];
+      radios = Array.from(value.matchAll(/id="(via-\d+)" value="([a-z]+)"/g), ([, id, route]) => ({
+        id: id!, value: route!, get checked() { return selected === route; },
+        set checked(on: boolean) { if (on) selected = route; },
+      }));
+    },
     querySelector(selector: string) {
       if (selector.includes(':checked')) return radios.find(radio => radio.checked) ?? null;
       const value = /\[value="([a-z]+)"\]/.exec(selector)?.[1];
       if (value) return radios.find(radio => radio.value === value) ?? null;
       const index = /\.p([0-9]+)/.exec(selector)?.[1];
-      return buttons[Number(index ?? 0)];
+      const panes = Array.from(markup.matchAll(/data-route="([a-z]+)"/g), match => match[1]);
+      return buttons[routes.indexOf(panes[Number(index ?? 0)]!)] ?? null;
     },
     addEventListener: (_event: string, callback: typeof click) => { click = callback; },
   };
@@ -73,10 +83,12 @@ it('refreshes displayed release details with the download and retains a chosen r
   submit({ preventDefault() {} });
   await pending; await nextTurn();
   expect(release.innerHTML).toBe(replies[0]!.card);
-  expect(selected).toBe('cn');
-  expect(focused).toBe('cn');
-  radios[1]!.checked = true; // The visitor chooses Global over the country default.
-  publish('1.0.1', 'cd'.repeat(32));
+  expect(radios).toHaveLength(initialRoutes.length > 1 ? initialRoutes.length : 0);
+  expect(selected).toBe(initialRoutes.length > 1 ? 'cn' : undefined);
+  expect(focused).toBe(initialRoutes.length > 1 ? 'cn' : 'global');
+  const globalRadio = radios.find(radio => radio.value === 'global');
+  if (globalRadio) globalRadio.checked = true; // Choose Global over the country default when a choice exists.
+  publish('1.0.1', 'cd'.repeat(32), nextRoutes);
   now += 600_001;
   click({ preventDefault() {}, target: { closest: () => buttons[1] } });
   await pending; await nextTurn();
