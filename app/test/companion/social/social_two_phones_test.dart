@@ -1944,8 +1944,8 @@ void main() {
         await polling.timeout(watchdog);
         if (boundary == 'model') await modelReturned.future.timeout(watchdog);
         await guest.container.pump();
-        // The captured action is a silent fence while the real setting is off.
-        // No fresh social read or listener is needed to observe settled work.
+        // A captured sync must also stay quiet while the real setting is off.
+        // It does not wait for the separate dialogue task to finish.
         await actions.sync();
         await guest.container.pump();
 
@@ -2095,6 +2095,38 @@ void main() {
       }
     });
   }
+
+  test('an idle paired room restores its saved state after being put away and shown again', () async {
+    await pair();
+    final slim = guest.container.read(slimModeProvider.notifier);
+    await slim.ready;
+    final actions = guest.actions;
+    final room = guest.container.listen(companionSocialProvider.select((state) => state.visitFailure), (_, _) {});
+    addTearDown(room.close);
+    await guest.container.pump();
+    await actions.sync();
+    final before = guest.state;
+    final store = await phoneStore(guest);
+    final revision = store.revision;
+    expect(before.ready, isTrue);
+    expect(before.outing, isNull);
+    expect(before.neighbors, hasLength(1));
+
+    await slim.show(SlimFeature.companion, false);
+    await guest.container.pump();
+    await actions.sync();
+    await guest.container.pump();
+    expect(store.snapshot(worker.now).neighbors, hasLength(1));
+    await slim.show(SlimFeature.companion, true);
+    await actions.sync();
+    await guest.container.pump();
+
+    final restored = guest.state;
+    expect(store.revision, revision, reason: 'Showing the room does not need to rewrite its saved data.');
+    expect(restored.ready, isTrue);
+    expect(restored.card?.fishId, before.card!.fishId);
+    expect(restored.neighbors.map((peer) => peer.card.fishId), before.neighbors.map((peer) => peer.card.fishId));
+  });
 
   test('a reply that reached the relay in time counts when the guest reopens after the deadline', () async {
     final (guestRunner, _, _, _) = await enableDialogues();
