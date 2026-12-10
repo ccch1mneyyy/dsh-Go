@@ -547,6 +547,7 @@ class RealCompanionSocialController extends CompanionSocialController {
     final delayed = <String>{};
     // Read before anything expires: a reply the relay took in time still
     // counts when she reopens the app after the visit's deadline.
+    final readStartedAt = _now;
     final frames = await _client.fetchMail(_self);
     final ack = <String>[];
     for (final item in frames) {
@@ -563,7 +564,7 @@ class RealCompanionSocialController extends CompanionSocialController {
       _checkLive();
       if (await _receive(mail, arrivedAt: DateTime.fromMillisecondsSinceEpoch(item.at))) ack.add(item.id);
     }
-    _expireDialogues();
+    _expireDialogues(readStartedAt);
     _render();
     await _client.ackMail(_self, ack);
     _checkLive();
@@ -1027,12 +1028,13 @@ class RealCompanionSocialController extends CompanionSocialController {
         maxSocialMailBytes;
   }
 
-  void _expireDialogues() {
+  void _expireDialogues(DateTime readStartedAt) {
     var changed = false;
     for (final visit in _db.pendingVisits()) {
       if (visit.selfRole != VisitSpeaker.guest ||
           visit.phase != SocialVisitPhase.active ||
-          _now.isBefore(visit.deadline)) {
+          _now.isBefore(visit.deadline) ||
+          readStartedAt.isBefore(visit.deadline)) {
         continue;
       }
       if (_db.updateVisit(visit.copyWith(phase: SocialVisitPhase.fallback))) {
