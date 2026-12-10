@@ -41244,6 +41244,42 @@ abstract class L10n {
   /// **'刚结成邻居：{names}'**
   String porchPairArrived(String names);
 
+  /// No description provided for @porchNeighborSearch.
+  ///
+  /// In zh, this message translates to:
+  /// **'找邻居：名字、称呼或标签'**
+  String get porchNeighborSearch;
+
+  /// No description provided for @porchNeighborSearchEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有对得上「{query}」的邻居'**
+  String porchNeighborSearchEmpty(String query);
+
+  /// No description provided for @porchNeighborPin.
+  ///
+  /// In zh, this message translates to:
+  /// **'置顶'**
+  String get porchNeighborPin;
+
+  /// No description provided for @porchNeighborUnpin.
+  ///
+  /// In zh, this message translates to:
+  /// **'取消置顶'**
+  String get porchNeighborUnpin;
+
+  /// No description provided for @porchNeighborPinned.
+  ///
+  /// In zh, this message translates to:
+  /// **'已置顶'**
+  String get porchNeighborPinned;
+
+  /// No description provided for @porchNeighborUnpinned.
+  ///
+  /// In zh, this message translates to:
+  /// **'已取消置顶'**
+  String get porchNeighborUnpinned;
+
   /// No description provided for @porchPairCopy.
   ///
   /// In zh, this message translates to:

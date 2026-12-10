@@ -45,6 +45,27 @@ Future<void> _openIncoming(WidgetTester tester, FakeSocialController social) asy
 }
 
 void main() {
+  testWidgets('her first friend through the code is listed under it', (tester) async {
+    final social = FakeSocialController(sampleSocialState(empty: true));
+    await tester.pumpWidget(
+      testApp(
+        Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: TextButton(onPressed: () => showPairSheet(context), child: const Text('open')),
+            ),
+          ),
+        ),
+        overrides: [companionSocialProvider.overrideWith(() => social)],
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    social.arrive(sampleStrangers.first);
+    await tester.pumpAndSettle();
+    expect(find.text('刚结成邻居：${sampleStrangers.first.fishName}'), findsOneWidget);
+  });
+
   testWidgets('her code stays up and says who arrived as friends pair through it', (tester) async {
     final social = FakeSocialController(sampleSocialState());
     await tester.pumpWidget(

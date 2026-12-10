@@ -592,6 +592,28 @@ void main() {
     expect(store.pendingMail().last.frame, orderedEquals(_frame));
   });
 
+  test('pinned neighbors lead the list, latest pin first, and a removal drops the pin', () {
+    const other = SocialCard(fishId: 'other', fishName: '客人', ownerAlias: '');
+    const third = SocialCard(fishId: 'third', fishName: '三号', ownerAlias: '');
+    store.addNeighbor(_friend, _wire, _at);
+    store.addNeighbor(other, _wire, _at.add(const Duration(minutes: 1)));
+    store.addNeighbor(third, _wire, _at.add(const Duration(minutes: 2)));
+    List<String> order() => [for (final n in store.snapshot(_at).neighbors) n.card.fishId];
+    final revision = store.revision;
+    store.setPinned('third', pinned: true, now: _at);
+    store.setPinned('other', pinned: true, now: _at.add(const Duration(seconds: 1)));
+    expect(store.revision, greaterThan(revision));
+    reopen();
+    expect(order(), ['other', 'third', 'friend']);
+    expect([for (final n in store.snapshot(_at).neighbors) n.pinned], [true, true, false]);
+    store.setPinned('other', pinned: false, now: _at);
+    expect(order(), ['third', 'friend', 'other']);
+    store.setPinned('gone', pinned: true, now: _at);
+    store.removeNeighbor('third');
+    store.addNeighbor(third, _wire, _at.add(const Duration(minutes: 3)));
+    expect(order(), ['friend', 'other', 'third']);
+  });
+
   test('visit completion charges once; local-midnight cap survives removal and clock rollback', () {
     final morning = DateTime(2026, 12, 9);
     final before = DateTime(2026, 12, 8, 23, 59, 59, 999);

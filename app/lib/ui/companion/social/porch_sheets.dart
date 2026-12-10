@@ -404,7 +404,13 @@ class _CodePane extends ConsumerStatefulWidget {
 class _CodePaneState extends ConsumerState<_CodePane> {
   /// Neighbors from before the code went up: the code takes several friends,
   /// and the rest are listed under it as they arrive.
-  late final _before = {for (final n in ref.read(companionSocialProvider).neighbors) n.card.fishId};
+  late final Set<String> _before;
+
+  @override
+  void initState() {
+    super.initState();
+    _before = {for (final n in ref.read(companionSocialProvider).neighbors) n.card.fishId};
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -752,10 +758,26 @@ class _NeighborSheet extends ConsumerWidget {
               ],
             ),
             const SizedBox(height: 6),
-            TextButton(
-              style: TextButton.styleFrom(foregroundColor: colors.danger),
-              onPressed: () => unawaited(_remove(context, ref, neighbor)),
-              child: Text(l10n.porchNeighborRemove),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              spacing: 8,
+              children: [
+                TextButton.icon(
+                  onPressed: () => porchAction(
+                    context,
+                    () => ref
+                        .read(companionSocialProvider.notifier)
+                        .setPinned(fishId, pinned: !neighbor.pinned),
+                  ),
+                  icon: Icon(neighbor.pinned ? AppIcons.pinActive : AppIcons.pin, size: 16),
+                  label: Text(neighbor.pinned ? l10n.porchNeighborUnpin : l10n.porchNeighborPin),
+                ),
+                TextButton(
+                  style: TextButton.styleFrom(foregroundColor: colors.danger),
+                  onPressed: () => unawaited(_remove(context, ref, neighbor)),
+                  child: Text(l10n.porchNeighborRemove),
+                ),
+              ],
             ),
           ],
         ),
