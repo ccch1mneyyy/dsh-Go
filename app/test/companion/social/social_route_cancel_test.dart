@@ -40,7 +40,7 @@ class _Usage extends UsageStatsController {
 // MockClient normally ignores close. Reject a new send after close, while
 // allowing an already-started fixture response to settle and report its usage.
 class _Client extends MockClient {
-  _Client(MockClientHandler handler) : super(handler);
+  _Client(super.handler);
 
   bool closed = false;
   int sendAttempts = 0;
