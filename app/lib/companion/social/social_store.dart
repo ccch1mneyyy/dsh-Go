@@ -705,27 +705,38 @@ class SocialStore {
 
   bool hasPendingMail(int id) => _db.select('SELECT 1 FROM outbox WHERE id=? AND $_sendableMail', [id]).isNotEmpty;
 
-  bool confirmStagedPair(SocialCard card, Map<String, dynamic> wire, {required String token, required DateTime now}) =>
-      _transaction(() {
-        _expirePendingPairs(now);
-        final rows = _db.select('SELECT * FROM pending_pairs WHERE fish=? AND token_digest=? AND refused IS NULL', [
-          card.fishId,
-          _digest('${card.fishId}\n$token'),
-        ]);
-        if (rows.isEmpty) return false;
-        final row = rows.single;
-        final expected = _map(row['wire'] as String);
-        if (expected['signingKey'] != wire['signingKey'] || expected['publicKey'] != wire['publicKey']) return false;
-        _db.execute('INSERT OR IGNORE INTO scanned VALUES (?)', [row['token_digest']]);
-        final newer = (wire['updatedAtMs'] as int) > (expected['updatedAtMs'] as int);
-        _insertNeighbor(
-          newer ? card : _readCard(_map(row['card'] as String)),
-          newer ? wire : expected,
-          _date(row['sent_at'] as int),
-        );
-        _dismissPendingPair(card.fishId);
-        return true;
-      });
+  bool confirmStagedPair(
+    SocialCard card,
+    Map<String, dynamic> wire, {
+    required String token,
+    required DateTime now,
+    Uint8List Function()? cardUpdate,
+  }) => _transaction(() {
+    _expirePendingPairs(now);
+    final rows = _db.select('SELECT * FROM pending_pairs WHERE fish=? AND token_digest=? AND refused IS NULL', [
+      card.fishId,
+      _digest('${card.fishId}\n$token'),
+    ]);
+    if (rows.isEmpty) return false;
+    final row = rows.single;
+    final expected = _map(row['wire'] as String);
+    if (expected['signingKey'] != wire['signingKey'] || expected['publicKey'] != wire['publicKey']) return false;
+    _db.execute('INSERT OR IGNORE INTO scanned VALUES (?)', [row['token_digest']]);
+    final newer = (wire['updatedAtMs'] as int) > (expected['updatedAtMs'] as int);
+    _insertNeighbor(
+      newer ? card : _readCard(_map(row['card'] as String)),
+      newer ? wire : expected,
+      _date(row['sent_at'] as int),
+    );
+    _dismissPendingPair(card.fishId);
+    if (cardUpdate != null && !hidden) {
+      // The scanner may have published while this peer was still pending.
+      final frame = cardUpdate();
+      _db.execute('DELETE FROM outbox WHERE fish=? AND card_update=1', [card.fishId]);
+      _db.execute('INSERT INTO outbox(fish,frame,card_update) VALUES (?,?,1)', [card.fishId, frame]);
+    }
+    return true;
+  });
 
   bool refuseStagedPair(
     SocialCard card,

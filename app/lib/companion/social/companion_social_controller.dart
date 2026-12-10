@@ -685,7 +685,22 @@ class RealCompanionSocialController extends CompanionSocialController {
       return true;
     }
     if (mail.kind == 'pair_ok') {
-      _db.confirmStagedPair(from.card, from.json, token: mail.body['token']! as String, now: _now);
+      _db.confirmStagedPair(
+        from.card,
+        from.json,
+        token: mail.body['token']! as String,
+        now: _now,
+        cardUpdate: self == null
+            ? null
+            : () => sealSocialMail(
+                self: _self,
+                from: self,
+                to: from,
+                kind: 'card',
+                at: _now.millisecondsSinceEpoch,
+                body: const {},
+              ),
+      );
       return true;
     }
     if (mail.kind == 'pair_no') {
