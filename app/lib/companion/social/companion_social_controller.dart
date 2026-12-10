@@ -731,7 +731,7 @@ class RealCompanionSocialController extends CompanionSocialController {
     if (wanted != null && !wanted()) return;
     _render();
     if (visitor is AsyncVisitRunner) {
-      await _beginDialogue(from, cached, gift, note, fallback: hosted == null);
+      await _beginDialogue(from, cached, gift, note, fallback: hosted == null, wanted: wanted);
       return;
     }
     final trip = SocialOuting(neighbor: _visitNeighbor(fishId), gift: gift, startedAt: _now);
@@ -837,12 +837,15 @@ class RealCompanionSocialController extends CompanionSocialController {
     VisitGift gift,
     String? note, {
     required bool fallback,
+    bool Function()? wanted,
   }) async {
     if (note != null && note.characters.length > 40) throw const SocialException(SocialFailure.visitFailed);
     final epoch = _rosterEpoch;
+    final generation = _db.rosterGeneration;
     final memory = ref.read(socialVisitMemoryProvider);
     final scope = await memory?.capture(rosterKey: _rosterKey);
     _checkLive(epoch);
+    if (_own != guest || _db.rosterGeneration != generation || (wanted != null && !wanted())) return;
     final now = _now;
     final id = randomSocialId();
     final visit = SocialVisit(
@@ -853,7 +856,7 @@ class RealCompanionSocialController extends CompanionSocialController {
       host: host.card,
       guestWire: guest.canonical,
       hostWire: host.canonical,
-      rosterGeneration: _db.rosterGeneration,
+      rosterGeneration: generation,
       admittedAt: now,
       startedAt: now,
       deadline: now.add(const Duration(hours: 24)),
