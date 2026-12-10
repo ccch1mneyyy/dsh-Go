@@ -1,7 +1,7 @@
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
 import { expect, it, vi } from 'vitest';
-import { PAGE_SCRIPT } from '../src/download-page';
+import { PAGE_SCRIPT, releaseCard } from '../src/download-page';
 
 it('shows a failed expired-link refresh and lets the same key retry', async () => {
   // Run the delivered script with only its used DOM members. This checks
@@ -27,16 +27,22 @@ it('shows a failed expired-link refresh and lets the same key retry', async () =
   const lock = { hidden: false };
   const release = {
     hidden: true, innerHTML: '',
-    querySelector: (selector: string) => selector.includes(':checked') ? null : link,
+    querySelector: (selector: string) => selector.startsWith('input[') ? null : link,
     addEventListener: (_event: string, callback: typeof click) => { click = callback; },
   };
   const elements: Record<string, unknown> = { form, key: input, error, submit: button, lock, release };
   const location = { href: '' };
+  const freshUrl = '/beta/1.0.0/app.apk?fresh';
+  const freshCard = releaseCard('en', {
+    build: { version: '1.0.0', build: null, name: 'app.apk', size: 1234, sha256: 'ab'.repeat(32),
+      publishedAt: null, notes: { zh: '', en: '' }, routeIds: ['global'], onDl: false },
+    routes: [{ id: 'global', url: freshUrl }], selected: 'global',
+  });
   const fetch = vi.fn()
     .mockResolvedValueOnce(Response.json({ card: '<p>Original release</p>', expiresAt: now + 600_000 }))
     .mockRejectedValueOnce(new TypeError('synthetic offline'))
     .mockResolvedValueOnce(Response.json({ card: '<p>Retry release</p>', expiresAt: now + 1_200_000 }))
-    .mockResolvedValueOnce(Response.json({ url: '/beta/1.0.0/app.apk?fresh', expiresAt: now + 1_800_000 }));
+    .mockResolvedValueOnce(Response.json({ card: freshCard, url: freshUrl, expiresAt: now + 1_800_000 }));
   runInNewContext(PAGE_SCRIPT, { document: { getElementById: (id: string) => elements[id] },
     fetch, location, Date: { now: () => now } });
 
