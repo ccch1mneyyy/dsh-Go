@@ -621,7 +621,12 @@ Future<CompanionAuxiliaryResult> _postAuxiliary(
     if (response.statusCode != 200) {
       final bytes = await _boundedBytes(response.body, 16384);
       if (response.contentType == 'application/json') {
-        final map = _map(jsonDecode(utf8.decode(bytes)));
+        Map<String, Object?>? map;
+        try {
+          map = _map(jsonDecode(utf8.decode(bytes)));
+        } on FormatException {
+          // Malformed metadata cannot prove dispatch or erase the observed HTTP status.
+        }
         final error = _map(map?['error']);
         final code = error?['code'];
         // These refer to an earlier request/generation. Even a malformed
