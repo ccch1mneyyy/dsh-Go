@@ -134,4 +134,61 @@ void main() {
     expect(store.values[_clockKey(first)], '500');
     expect(store.values[_clockKey(replacement)], '100');
   });
+  for (final fails in [false, true]) {
+    test('recovery drains queued publication writes${fails ? ' including failures' : ''}', () async {
+      final store = _ClockStore();
+      final identity = await SocialIdentity.load(store);
+      final started = store.writeStarted = Completer<void>();
+      final release = store.releaseWrite = Completer<void>();
+      final clearEntered = Completer<void>();
+      final clearRelease = Completer<void>();
+      addTearDown(() {
+        if (!release.isCompleted) release.complete();
+        if (!clearRelease.isCompleted) clearRelease.complete();
+      });
+      store.failWrite = fails;
+      final first = expectLater(identity.nextPublicationTime(1000), fails ? throwsStateError : completion(1000));
+      await started.future.timeout(const Duration(seconds: 5));
+      final second = expectLater(identity.nextPublicationTime(1000), fails ? throwsStateError : completion(1001));
+      var retired = 0;
+      var loaded = false;
+      late Future<SocialIdentity> replacement;
+      final recovery = SocialIdentity.recoverStorage(
+        store,
+        retire: () {
+          if (++retired == 1) {
+            replacement = SocialIdentity.load(store).then((identity) {
+              loaded = true;
+              return identity;
+            });
+          }
+        },
+        clear: () async {
+          // The second reservation was queued before recovery began. Native
+          // clear cannot overtake either it or an unsuccessful first write.
+          expect((store.reads, store.writes), (2, 2));
+          expect(store.values[_clockKey(identity)], fails ? isNull : '1001');
+          store.values.clear();
+          store.failWrite = false;
+          clearEntered.complete();
+          await clearRelease.future;
+        },
+      );
+      final completed = expectLater(recovery, completes);
+      expect(clearEntered.isCompleted, isFalse);
+      release.complete();
+      await Future.wait([first, second]);
+      await clearEntered.future.timeout(const Duration(seconds: 5));
+      expect(loaded, isFalse);
+      expect(store.values, isEmpty);
+      clearRelease.complete();
+      await completed.timeout(const Duration(seconds: 5));
+      final next = await replacement.timeout(const Duration(seconds: 5));
+      expect(next.fishId, isNot(identity.fishId));
+      expect(retired, 2);
+      expect(await next.nextPublicationTime(50), 50);
+      expect(store.values[_clockKey(identity)], isNull);
+      expect(store.values[_clockKey(next)], '50');
+    });
+  }
 }

@@ -24,19 +24,31 @@ final class _ReadUnavailable implements Exception {
 }
 
 final class _IdentityStore extends MemorySecretStore {
-  _IdentityStore()
-    : super({
-        socialIdentityKey: jsonEncode({
-          'ed25519': encodeSocialBase64(List.generate(32, (i) => i)),
-          'x25519': encodeSocialBase64(List.generate(32, (i) => i + 32)),
-        }),
-      });
+  _IdentityStore({bool empty = false})
+    : super(
+        empty
+            ? null
+            : {
+                socialIdentityKey: jsonEncode({
+                  'ed25519': encodeSocialBase64(List.generate(32, (i) => i)),
+                  'x25519': encodeSocialBase64(List.generate(32, (i) => i + 32)),
+                }),
+              },
+      );
 
   bool unavailable = true;
-  int writes = 0, deletes = 0;
+  int reads = 0, writes = 0, deletes = 0;
+  Completer<void>? readStarted, releaseRead, writeStarted, releaseWrite;
 
   @override
   Future<String?> read(String key) async {
+    reads++;
+    final started = readStarted;
+    if (started != null) {
+      readStarted = null;
+      started.complete();
+      await releaseRead!.future;
+    }
     if (unavailable) {
       throw const _ReadUnavailable();
     }
@@ -46,6 +58,12 @@ final class _IdentityStore extends MemorySecretStore {
   @override
   Future<void> write(String key, String value) async {
     writes++;
+    final started = writeStarted;
+    if (started != null) {
+      writeStarted = null;
+      started.complete();
+      await releaseWrite!.future;
+    }
     await super.write(key, value);
   }
 
@@ -232,5 +250,107 @@ void main() {
       container.dispose();
       httpClient.close();
     }
+  });
+  for (final boundary in ['read', 'write']) {
+    test('recovery drains an in-flight identity $boundary before admitting new readers', () async {
+      final source = _IdentityStore(empty: true)..unavailable = false;
+      final entered = Completer<void>();
+      final release = Completer<void>();
+      final clearEntered = Completer<void>();
+      final clearRelease = Completer<void>();
+      if (boundary == 'read') {
+        source.readStarted = entered;
+        source.releaseRead = release;
+      } else {
+        source.writeStarted = entered;
+        source.releaseWrite = release;
+      }
+      addTearDown(() {
+        if (!release.isCompleted) release.complete();
+        if (!clearRelease.isCompleted) clearRelease.complete();
+      });
+      final original = SocialIdentity.load(source);
+      await entered.future.timeout(const Duration(seconds: 5));
+      var retired = 0;
+      var joinedDone = false;
+      late Future<SocialIdentity> joined;
+      final recovery = SocialIdentity.recoverStorage(
+        source,
+        retire: () {
+          retired++;
+          if (retired == 1) {
+            // A watching provider can rebuild during retirement. This load
+            // must wait outside the old load that recovery is draining.
+            joined = SocialIdentity.load(source).then((identity) {
+              joinedDone = true;
+              return identity;
+            });
+          }
+        },
+        clear: () async {
+          expect(source.values[socialIdentityKey], isNotNull);
+          expect(source.writes, 1);
+          clearEntered.complete();
+          await clearRelease.future;
+          source.values.clear();
+        },
+      );
+      final completed = expectLater(recovery, completes);
+      var laterDone = false;
+      final later = SocialIdentity.load(source).then((identity) {
+        laterDone = true;
+        return identity;
+      });
+      expect(retired, 1);
+      expect(clearEntered.isCompleted, isFalse);
+      release.complete();
+      final old = await original.timeout(const Duration(seconds: 5));
+      await clearEntered.future.timeout(const Duration(seconds: 5));
+      expect((source.reads, source.writes), (1, 1));
+      expect((joinedDone, laterDone), (false, false));
+      clearRelease.complete();
+      await completed.timeout(const Duration(seconds: 5));
+      final readers = await Future.wait([joined, later]).timeout(const Duration(seconds: 5));
+      expect(readers[0].fishId, isNot(old.fishId));
+      expect(readers[1].fishId, readers[0].fishId);
+      expect((source.reads, source.writes, retired), (2, 2, 2));
+      expect((await SocialIdentity.load(source)).fishId, readers[0].fishId);
+    });
+  }
+
+  test('an old unreadable load reports its error without preventing recovery', () async {
+    final source = _IdentityStore();
+    final entered = source.readStarted = Completer<void>();
+    final release = source.releaseRead = Completer<void>();
+    addTearDown(() {
+      if (!release.isCompleted) release.complete();
+    });
+    final original = SocialIdentity.load(source);
+    final originalError = expectLater(original, throwsA(isA<_ReadUnavailable>()));
+    await entered.future.timeout(const Duration(seconds: 5));
+    var retired = 0;
+    late Future<SocialIdentity> joined;
+    final clearEntered = Completer<void>();
+    final recovery = SocialIdentity.recoverStorage(
+      source,
+      retire: () {
+        if (++retired == 1) joined = SocialIdentity.load(source);
+      },
+      clear: () async {
+        expect(source.writes, 0);
+        source.values.clear();
+        source.unavailable = false;
+        clearEntered.complete();
+      },
+    );
+    final completed = expectLater(recovery, completes);
+    release.complete();
+    await originalError;
+    await clearEntered.future.timeout(const Duration(seconds: 5));
+    await completed.timeout(const Duration(seconds: 5));
+    final next = await joined.timeout(const Duration(seconds: 5));
+    expect(next.fishId, isNot(_fishId));
+    expect((source.reads, source.writes, retired), (2, 1, 2));
+    expect((await SocialIdentity.load(source)).fishId, next.fishId);
   });
 }
