@@ -289,7 +289,7 @@ class _PairSheetState extends ConsumerState<_PairSheet> {
   Future<void> _accept(String text) async {
     if (_busy || text.trim().isEmpty) return;
     if (ref.read(companionSocialProvider).card == null) {
-      showBriefNotice(context, context.l10n.porchPairNeedsCard);
+      setState(() => _scan = false);
       return;
     }
     setState(() => _busy = true);
