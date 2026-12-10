@@ -1776,6 +1776,36 @@ void main() {
     expect((await phoneStore(host)).pendingVisits(), isEmpty);
   });
 
+  test("a host with no model of her own still gets the guest's report", () async {
+    final (_, hostRunner, _, _) = await enableDialogues();
+    hostRunner.beforeStep = (_) async => throw const SocialException(SocialFailure.noModel);
+    await openDialogue();
+    await host.actions.sync();
+    worker.advance(const Duration(hours: 24));
+    final endings = (worker.mailPosts[host.id] ?? 0) + 2;
+    await guest.actions.sync();
+    await worker.untilMailPosts(host.id, endings);
+    await host.actions.sync();
+    await host.until((state) => state.postcards.isNotEmpty);
+    expect(host.state.postcards.single.transcript, hasLength(4));
+  });
+
+  test('a reply that reached the relay in time counts when the guest reopens after the deadline', () async {
+    final (guestRunner, _, _, _) = await enableDialogues();
+    await openDialogue();
+    await syncReply(host, guest);
+    await syncReply(guest, host);
+    await syncReply(host, guest);
+    final visitId = guest.state.outing!.visitId!;
+    worker.advance(const Duration(hours: 25));
+    guest.restart();
+    await guest.actions.sync();
+    final visit = (await phoneStore(guest)).visit(visitId)!;
+    expect(visit.realCount, 4);
+    expect(visit.prefix.map((line) => line.text), _dialogueLines.map((line) => line.text));
+    expect(guestRunner.calls, isNot(contains('complete:3')));
+  });
+
   for (final legacyFirst in [false, true]) {
     test('asynchronous fallback freezes real lines with ${legacyFirst ? 'legacy postcard' : 'ending'} first', () async {
       final (guestRunner, hostRunner, guestMemory, hostMemory) = await enableDialogues();

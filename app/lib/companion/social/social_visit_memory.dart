@@ -106,8 +106,11 @@ class _PhoneVisitMemory implements SocialVisitMemory {
     _checkOwner(owner);
     if (!_matches(captured, owner)) return null;
     // No peer wording is treated as an explicit invitation to a private topic.
-    final candidates = owner.store.memoryRetrievalCandidates(characterId: captured.character)
-      ..sort((a, b) {
+    // A past visit's record opens with fixed headings, not a moment of their own.
+    final candidates = [
+      for (final card in owner.store.memoryRetrievalCandidates(characterId: captured.character))
+        if ((card['source'] as Map?)?['kind'] != 'social_visit') card,
+    ]..sort((a, b) {
         final order = (b['source_at_ms']! as int).compareTo(a['source_at_ms']! as int);
         return order != 0 ? order : (a['id']! as String).compareTo(b['id']! as String);
       });

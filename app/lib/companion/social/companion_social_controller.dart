@@ -536,7 +536,6 @@ class RealCompanionSocialController extends CompanionSocialController {
       });
 
   Future<void> _poll() async {
-    _expireDialogues();
     _render();
     // A full outbound mailbox must not prevent this phone from receiving.
     SocialException? pending;
@@ -546,8 +545,8 @@ class RealCompanionSocialController extends CompanionSocialController {
       pending = e;
     }
     final delayed = <String>{};
-    final first = await _drainOutbox(delayed: delayed);
-    pending ??= first;
+    // Read before anything expires: a reply the relay took in time still
+    // counts when she reopens the app after the visit's deadline.
     final frames = await _client.fetchMail(_self);
     final ack = <String>[];
     for (final item in frames) {
@@ -562,15 +561,13 @@ class RealCompanionSocialController extends CompanionSocialController {
       // A handoff may have persisted while the frame was being authenticated.
       await _reconcileRoster();
       _checkLive();
-      if (await _receive(mail)) ack.add(item.id);
+      if (await _receive(mail, arrivedAt: DateTime.fromMillisecondsSinceEpoch(item.at))) ack.add(item.id);
     }
+    _expireDialogues();
     _render();
     await _client.ackMail(_self, ack);
     _checkLive();
-    if (frames.isNotEmpty) {
-      final next = await _drainOutbox(delayed: delayed);
-      pending ??= next;
-    }
+    pending ??= await _drainOutbox(delayed: delayed);
     if (pending != null) throw pending;
     await _autoVisit();
   }
@@ -621,7 +618,7 @@ class RealCompanionSocialController extends CompanionSocialController {
     return first;
   }
 
-  Future<bool> _receive(SocialMail mail) async {
+  Future<bool> _receive(SocialMail mail, {required DateTime arrivedAt}) async {
     final from = mail.from;
     final id = from.card.fishId;
     final self = _own;
@@ -683,7 +680,7 @@ class RealCompanionSocialController extends CompanionSocialController {
     if (!_db.hasNeighbor(id)) return true;
     _db.updateNeighbor(from.card, from.json);
     if (mail.kind.startsWith('visit_')) {
-      await _receiveDialogue(mail);
+      await _receiveDialogue(mail, arrivedAt);
       return true;
     }
     if (mail.kind != 'postcard') return true;
@@ -902,7 +899,7 @@ class RealCompanionSocialController extends CompanionSocialController {
     _resumeDialogues();
   }
 
-  Future<void> _receiveDialogue(SocialMail mail) async {
+  Future<void> _receiveDialogue(SocialMail mail, DateTime arrivedAt) async {
     final body = mail.body;
     final id = body['id']! as String;
     if (mail.kind == 'visit_open') {
@@ -954,7 +951,7 @@ class RealCompanionSocialController extends CompanionSocialController {
     }
     final turn = body['turn']! as int;
     if (visit.prefix.length != turn) return;
-    if (visit.selfRole == VisitSpeaker.guest && !_now.isBefore(visit.deadline)) return;
+    if (visit.selfRole == VisitSpeaker.guest && !arrivedAt.isBefore(visit.deadline)) return;
     final prefix = [
       ...visit.prefix,
       VisitLine(turn.isEven ? VisitSpeaker.guest : VisitSpeaker.host, body['text']! as String),
@@ -1282,25 +1279,35 @@ class RealCompanionSocialController extends CompanionSocialController {
   ) async {
     final guest = visit.selfRole == VisitSpeaker.guest;
     final fallback = visit.realCount < 4;
+    // The guest's phone wrote a report for a host who didn't answer; it serves
+    // when she isn't hosting, and when there's no model of her own to write one.
+    final guestReport = !guest && fallback
+        ? VisitSummary(reportForOwner: visit.report!, memoryIndices: const [2, 3])
+        : null;
     VisitSummary summary;
-    if (!guest && fallback && (_db.hidden || !_db.receiveGuests)) {
-      summary = VisitSummary(reportForOwner: visit.report!, memoryIndices: const [2, 3]);
+    if (guestReport != null && (_db.hidden || !_db.receiveGuests)) {
+      summary = guestReport;
     } else {
       final visitor = _model(runner);
       if (visitor is! AsyncVisitRunner) return;
-      summary = await visitor.summarize(
-        guest: visit.guest,
-        host: visit.host,
-        selfRole: visit.selfRole,
-        persona: persona,
-        transcript: visit.prefix,
-        guestGift: visit.guestGift!,
-        hostGift: visit.hostGift!,
-        visitorNote: visit.note,
-        recentContext: recent,
-        includeHostPostcard: guest && fallback,
-        cancel: cancel,
-      );
+      try {
+        summary = await visitor.summarize(
+          guest: visit.guest,
+          host: visit.host,
+          selfRole: visit.selfRole,
+          persona: persona,
+          transcript: visit.prefix,
+          guestGift: visit.guestGift!,
+          hostGift: visit.hostGift!,
+          visitorNote: visit.note,
+          recentContext: recent,
+          includeHostPostcard: guest && fallback,
+          cancel: cancel,
+        );
+      } on SocialException catch (e) {
+        if (guestReport == null || e.failure != SocialFailure.noModel) rethrow;
+        summary = guestReport;
+      }
     }
     if (!current()) return;
     final at = visit.finishedAt!;

@@ -271,7 +271,8 @@ class CompanionSocialState {
   /// Whether the controller may offer a short redacted local memory to a visit.
   final bool shareVisitMemories;
 
-  /// A local guest or host generation is paused until an explicit retry.
+  /// A local guest or host generation is paused until an explicit retry or
+  /// the next app start, so a bad answer isn't sent back to the model in a loop.
   final bool hasRetryableVisits;
 
   int get unread => postcards.where((p) => !p.read).length;

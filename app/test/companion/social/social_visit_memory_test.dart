@@ -160,11 +160,30 @@ void main() {
     expect((await owner()).store.cards(), hasLength(1));
   });
 
-  test('optional context uses eligible role candidates without inviting a never topic', () async {
-    var scope = await capture();
-    expect(await remember(scope, event: 'allowed', text: '一起听过屋檐的雨。'), isTrue);
-    expect(await remember(scope, event: 'never', text: '潮汐灯塔。'), isTrue);
+  test('optional context uses eligible role candidates, not a never topic or a past visit', () async {
     final store = (await owner()).store;
+    for (final (id, text) in [
+      ('1743837a-e591-42b1-883c-878173fa63b5', '一起听过屋檐的雨。'),
+      ('2743837a-e591-42b1-883c-878173fa63b5', '潮汐灯塔。'),
+    ]) {
+      store.saveManual(
+        CompanionMemory(id: id, text: text),
+        expectedRowRev: null,
+        currentValueChange: true,
+        realityKnown: true,
+      );
+    }
+    var scope = await capture();
+    // A past visit opens with fixed headings, not a moment worth bringing along.
+    expect(
+      await port().remember(
+        scope: scope,
+        eventId: 'social.visit.fish.later',
+        at: DateTime.now().add(const Duration(days: 1)),
+        text: '上次去小汐家喝了茶。',
+      ),
+      isTrue,
+    );
     final never = store.cards().singleWhere((card) => card['text'] == '潮汐灯塔。');
     store.applyControl(topicIds: [never['topic_id']! as String], kind: 'never');
     final other = store.ensureCompanionCharacter(sourceKey: 'installed:forest')['id']! as String;
