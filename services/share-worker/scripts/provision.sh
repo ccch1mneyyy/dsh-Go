@@ -1,27 +1,12 @@
 #!/usr/bin/env bash
-# Provisions and deploys dshgo-share on our Cloudflare account. Touches only
-# its own resources:
+# Provisions and deploys dshgo-share; intended write targets are listed below.
 #   R2 bucket dshgo-share (+ its lifecycle rules), KV namespace
 #   dshgo-share-quota, Worker dshgo-share (+ its ADMIN_KEY secret and its
 #   cron), one Workers Custom Domain (go.<zone>, else s.<zone>), which creates
 #   its own DNS record, and one zone Redirect Rule, found by its description
-#   (the plugin market's files to the public bucket, below). Never reads or
-#   changes other Workers, DNS records, rules or zone settings.
-#
-#   CF_TOKEN_FILE=<file> scripts/provision.sh check    read-only: what exists, which domain
-#   CF_TOKEN_FILE=<file> scripts/provision.sh apply    create what's missing, deploy, e2e
-#   CF_TOKEN_FILE=<file> scripts/provision.sh deploy   redeploy the code only (+ the redirect rule)
-#   … apply|deploy --no-analytics   without the Analytics Engine datasets (wrangler.jsonc), for
-#                                   an account that hasn't enabled it; DSH_ANALYTICS=0 does the same
-#
-# Works from the public tree: the account id and the KV namespace id come from
-# the environment or files outside it (scripts/cloudflare.sh; apply writes the
-# KV id's file), are checked against the account, and only go into a temporary
-# copy of wrangler.jsonc that wrangler deploys with. The tracked file never changes.
-#
-# The token is only ever passed as `$(cat "$CF_TOKEN_FILE")` straight into
-# curl / wrangler: never echoed, stored or put in a URL. Don't add `set -x`.
-set -euo pipefail
+#   (the plugin market's files to the public bucket, below).
+# Discovery and redirect setup read account/zone metadata, including shared
+# resource listings and rules.
 
 cd "$(dirname "$0")/.."
 die() { echo "provision: $*" >&2; exit 1; }
