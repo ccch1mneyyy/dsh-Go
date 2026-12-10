@@ -406,8 +406,17 @@ class _Phone {
     return complete.future.timeout(const Duration(seconds: 10)).whenComplete(listener.close);
   }
 
-  void restart() {
+  void restart({bool loseDatabase = false, bool loseIdentity = false}) {
     container.dispose();
+    // Simulate independent platform restoration only after the old process's
+    // SQLite connection has closed. Production recovery must not rename a live database.
+    if (loseDatabase) {
+      for (final suffix in ['', '-wal', '-shm', '-journal']) {
+        final file = File('${directory.path}/social.sqlite$suffix');
+        if (file.existsSync()) file.deleteSync();
+      }
+    }
+    if (loseIdentity) identity.values.remove(socialIdentityKey);
     waitStarted = Completer();
     finishWait = Completer();
     _start();
@@ -454,6 +463,125 @@ void main() {
     expect(host.state.neighbors.single.card.fishId, guest.id);
     return invite;
   }
+
+  test('reinstall with retained keys restores both visit directions when the reinstalled phone scans a fresh code', () async {
+    await pair();
+    final guestId = guest.id;
+    final savedKeys = guest.identity.values[socialIdentityKey]!;
+    await guest.actions.sendVisit(host.id, gift: VisitGift.tea);
+    worker.advance(await guest.waitStarted.future);
+    guest.finishWait.complete();
+    await guest.until((state) => state.homecoming != null);
+    await guest.actions.sync();
+    await host.actions.sync();
+    final beforeReinstall = host.state.postcards.single.id;
+
+    guest.restart(loseDatabase: true);
+    await guest.actions.sync();
+    expect(guest.state.ready, isTrue);
+    expect(guest.state.card, isNull);
+    expect(guest.state.neighbors, isEmpty);
+    expect(guest.state.postcards, isEmpty);
+    expect(guest.identity.values[socialIdentityKey] == savedKeys, isTrue);
+    expect(host.state.neighbors.single.card.fishId, guestId);
+    await guest.publish();
+    expect(guest.id, guestId);
+
+    final renewed = (await host.actions.createInvite())!;
+    await guest.actions.acceptInvite(renewed.link.toString());
+    await host.actions.sync();
+    await guest.actions.sync();
+    expect(guest.state.neighbors.single.card.fishId, host.id);
+    expect(host.state.neighbors.single.card.fishId, guestId);
+    expect(host.state.postcards.single.id, beforeReinstall);
+
+    await host.actions.sendVisit(guestId, gift: VisitGift.shell);
+    worker.advance(await host.waitStarted.future);
+    host.finishWait.complete();
+    await host.until((state) => state.homecoming != null);
+    await host.actions.sync();
+    await guest.actions.sync();
+    expect(guest.state.postcards.single.kind, PostcardKind.received);
+    final returnVisit = host.state.postcards.singleWhere((card) => card.kind == PostcardKind.sent);
+    expect(guest.state.postcards.single.id, 'received.${host.id}.${returnVisit.id}');
+
+    await guest.actions.sendVisit(host.id, gift: VisitGift.tea);
+    worker.advance(await guest.waitStarted.future);
+    guest.finishWait.complete();
+    await guest.until((state) => state.homecoming != null);
+    await guest.actions.sync();
+    await host.actions.sync();
+    expect(guest.state.postcards, hasLength(2));
+    expect(host.state.postcards, hasLength(3));
+    expect(guest.state.postcards.where((card) => card.kind == PostcardKind.sent), hasLength(1));
+    expect(host.state.postcards.where((card) => card.kind == PostcardKind.received), hasLength(2));
+    expect(guest.identity.values[socialIdentityKey] == savedKeys, isTrue);
+  });
+
+  test('reinstall with retained keys also repairs pairing when the old neighbor scans the fresh code', () async {
+    await pair();
+    final guestId = guest.id;
+    guest.restart(loseDatabase: true);
+    await guest.publish();
+    expect(guest.id, guestId);
+    expect(guest.state.neighbors, isEmpty);
+    expect(host.state.neighbors.single.card.fishId, guestId);
+
+    final renewed = (await guest.actions.createInvite())!;
+    await host.actions.acceptInvite(renewed.link.toString());
+    await guest.actions.sync();
+    await host.actions.sync();
+    expect(guest.state.neighbors.single.card.fishId, host.id);
+    expect(host.state.neighbors.single.card.fishId, guestId);
+  });
+
+  test('reinstall with only the old database cannot open under a replacement identity', () async {
+    await pair();
+    final guestId = guest.id;
+    final savedKeys = guest.identity.values[socialIdentityKey]!;
+    await guest.actions.sendVisit(host.id, gift: VisitGift.tea);
+    worker.advance(await guest.waitStarted.future);
+    guest.finishWait.complete();
+    await guest.until((state) => state.homecoming != null);
+    await guest.actions.sync();
+    await host.actions.sync();
+    final savedPostcard = guest.state.postcards.single.id;
+    final savedWire = (await guest.container.read(socialStoreProvider.future)).ownWire;
+    guest.restart(loseIdentity: true);
+    final mismatch = throwsA(isA<StateError>().having(
+      (error) => error.message, 'message', 'The social database belongs to another identity.',
+    ));
+    await expectLater(guest.actions.sync(), mismatch);
+    final replacement = await guest.container.read(socialIdentityProvider.future);
+    expect(replacement.fishId, isNot(guestId));
+    expect(guest.state.ready, isFalse);
+    expect(guest.state.card, isNull);
+    expect(guest.state.postcards, isEmpty);
+    final replacementKeys = guest.identity.values[socialIdentityKey]!;
+    final stored = await guest.container.read(socialStoreProvider.future);
+    expect(stored.ownWire, savedWire);
+    expect(stored.snapshot(worker.now).postcards.single.id, savedPostcard);
+    expect(stored.snapshot(worker.now).neighbors.single.card.fishId, host.id);
+
+    await expectLater(guest.actions.sync(), mismatch);
+    await expectLater(guest.actions.draftCard(), mismatch);
+    await expectLater(guest.actions.createInvite(), mismatch);
+    expect(guest.identity.values[socialIdentityKey] == replacementKeys, isTrue);
+    guest.restart();
+    await expectLater(guest.actions.sync(), mismatch);
+    expect(guest.state.ready, isFalse);
+    expect(guest.identity.values[socialIdentityKey] == replacementKeys, isTrue);
+
+    // Restoring the exact original keys is a valid control case. It does not
+    // give an unrelated replacement identity access to this journal.
+    await guest.identity.write(socialIdentityKey, savedKeys);
+    guest.restart();
+    await guest.actions.sync();
+    expect(guest.state.ready, isTrue);
+    expect(guest.id, guestId);
+    expect(guest.state.postcards.single.id, savedPostcard);
+    expect(guest.state.neighbors.single.card.fishId, host.id);
+  });
 
   Future<String> hostUnusableExchangeKey() async {
     final identity = await host.container.read(socialIdentityProvider.future);
