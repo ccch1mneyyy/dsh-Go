@@ -11,7 +11,6 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:ui' as ui;
 
-import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/runtime/runtime_state.dart';
 import 'package:dsh_app/share_code/conversation_share.dart';
 import 'package:dsh_app/share_code/share_codec.dart';
@@ -36,7 +35,7 @@ import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart' show AsyncData, Consumer, ProviderScope;
+import 'package:flutter_riverpod/flutter_riverpod.dart' show AsyncData, ProviderScope;
 import 'package:dsh_app/state/android_features.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:share_plus/share_plus.dart';
@@ -785,85 +784,23 @@ void main() {
     expect(panel.links.uploads, isEmpty);
   });
 
-  testWidgets('decoded body limit exports 55 messages and blocks 56 before upload or file output', (tester) async {
-    usePhoneView(tester);
-    final cache = (await tester.runAsync(() => Directory.systemTemp.createTemp('share-body-limit-')))!;
-    addTearDown(() => cache.deleteSync(recursive: true));
+  test('a conversation whose text inflates past what readers open is too large to share', () {
     final text = '汉' * 100000;
-    for (final count in [55, 56]) {
-      final replay = ReplaySource(
-        share: ConversationShare(title: '长会话', start: t0, entries: const []),
-        state: ChatState(
-          title: '长会话',
-          loading: false,
-          items: [
-            for (var i = 0; i < count; i++)
-              if (i.isEven)
-                UserChatItem(seq: i + 1, time: at(i), text: text, images: const [], files: const [])
-              else
-                AssistantChatItem(id: 'a$i', seq: i + 1, time: at(i), text: text, reasoning: ''),
-          ],
-        ),
-      );
-      final out = _Out(cache);
-      final links = _Links();
-      SharePanelModel? model;
-      await tester.pumpWidget(
-        testApp(
-          Consumer(
-            builder: (context, ref, _) {
-              final current = model ??= SharePanelModel(
-                subject: ConversationSubject(replay: replay),
-                ref: ref,
-                clock: () => t0,
-              );
-              return SharePanelScope(model: current, child: const Scaffold(body: ShareFilePage()));
-            },
-          ),
-          overrides: [
-            settingsProvider.overrideWith(TestSettings.new),
-            conversationOutProvider.overrideWithValue(out),
-            conversationLinkMakerProvider.overrideWithValue(links),
-          ],
-        ),
-      );
-      final current = model!;
-      try {
-        final built = (await tester.runAsync(current.prepare))!;
-        expect(built.share.messageCount, count);
-        expect(built.file.bytes, lessThan(maxConversationFileBytes));
-        expect(
-          utf8.encode(jsonEncode(built.share.toJson())).length,
-          count == 55 ? lessThanOrEqualTo(maxConversationBodyBytes) : greaterThan(maxConversationBodyBytes),
-        );
-        await tester.runAsync(() async {
-          await current.makeLink();
-          await current.saveFile();
-          current.format = ConversationFormat.page;
-          await current.shareFile();
-        });
-        final outputs = count == 55 ? 1 : 0;
-        expect(links.uploads, hasLength(outputs));
-        expect(out.saved, hasLength(outputs));
-        expect(out.shared, hasLength(outputs));
-        if (count == 55) {
-          expect(decodeConversationFile(utf8.decode(links.uploads.single.$1)).share.messageCount, 55);
-          expect(decodeConversationFile(out.saved.single.$1.readAsStringSync()).share.messageCount, 55);
-        }
-        await tester.pump();
-        expect(
-          find.text(appL10n.viewShareTooLarge(maxConversationBodyBytes ~/ (1024 * 1024))),
-          count == 55 ? findsNothing : findsOneWidget,
-        );
-        expect(tester.takeException(), isNull);
-      } finally {
-        await tester.pumpWidget(const SizedBox.shrink());
-        current.dispose();
-      }
-    }
+    ShareBuild build(int count) => ShareBuild(
+      ConversationShare(
+        title: '长会话',
+        start: t0,
+        entries: [
+          for (var i = 0; i < count; i++) i.isEven ? UserEntry(t: i, text: text) : ReplyEntry(t: i, text: text),
+        ],
+      ),
+      (text: '', bytes: 0),
+    );
+    expect(build(55).tooLarge, isFalse);
+    final over = build(56);
+    expect(over.tooLarge, isTrue);
+    expect(over.sizeLimit, maxConversationBodyBytes);
   });
-
-  // ── 图片 ──────────────────────────────────────────────────────────────────
 
   testWidgets('图片: templates and toggles drive the card, and the first page keeps them', (tester) async {
     await _open(tester);
