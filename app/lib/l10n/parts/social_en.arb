@@ -91,7 +91,7 @@
   "porchPairTitle": "Pair",
   "porchPairMine": "My code",
   "porchPairScan": "Scan",
-  "porchPairExpiry": "Valid for {minutes} min · works once",
+  "porchPairExpiry": "Valid for {minutes} min · share it with several friends",
   "@porchPairExpiry": {"placeholders": {"minutes": {"type": "int"}}},
   "porchPairCopy": "Copy link",
   "porchPairCopied": "Copied — send it to a friend",

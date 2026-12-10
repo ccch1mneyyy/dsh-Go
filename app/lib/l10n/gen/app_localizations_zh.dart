@@ -22440,7 +22440,7 @@ class L10nZh extends L10n {
 
   @override
   String porchPairExpiry(int minutes) {
-    return '$minutes 分钟内有效 · 用一次就失效';
+    return '$minutes 分钟内有效 · 可以发给好几位朋友';
   }
 
   @override

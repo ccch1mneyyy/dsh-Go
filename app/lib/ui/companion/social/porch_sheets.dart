@@ -403,6 +403,12 @@ class _CodePane extends ConsumerWidget {
     final theme = Theme.of(context);
     final colors = DshColors.of(context);
     final card = ref.watch(companionSocialProvider.select((s) => s.card));
+    // The code takes several friends while it lasts: say who just arrived.
+    ref.listen(companionSocialProvider.select((s) => s.neighbors), (before, after) {
+      final known = {for (final n in before ?? const <SocialNeighbor>[]) n.card.fishId};
+      final arrived = after.where((n) => !known.contains(n.card.fishId)).lastOrNull;
+      if (arrived != null) showBriefNotice(context, l10n.porchPairDone(arrived.card.fishName));
+    });
     if (card == null) {
       return Padding(
         padding: const EdgeInsets.fromLTRB(kSheetGutter + 8, 8, kSheetGutter + 8, 8),

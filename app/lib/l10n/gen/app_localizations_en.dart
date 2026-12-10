@@ -23656,7 +23656,7 @@ class L10nEn extends L10n {
 
   @override
   String porchPairExpiry(int minutes) {
-    return 'Valid for $minutes min · works once';
+    return 'Valid for $minutes min · share it with several friends';
   }
 
   @override

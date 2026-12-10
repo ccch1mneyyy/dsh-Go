@@ -41235,7 +41235,7 @@ abstract class L10n {
   /// No description provided for @porchPairExpiry.
   ///
   /// In zh, this message translates to:
-  /// **'{minutes} 分钟内有效 · 用一次就失效'**
+  /// **'{minutes} 分钟内有效 · 可以发给好几位朋友'**
   String porchPairExpiry(int minutes);
 
   /// No description provided for @porchPairCopy.

@@ -28,6 +28,8 @@ class SocialStore {
       CREATE TABLE IF NOT EXISTS invites (
         digest TEXT PRIMARY KEY, expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0
       );
+      -- Everyone a code paired: it takes several friends until it expires.
+      CREATE TABLE IF NOT EXISTS invite_guests (digest TEXT NOT NULL, fish TEXT NOT NULL, PRIMARY KEY (digest, fish));
       CREATE TABLE IF NOT EXISTS scanned (digest TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS pending_pairs (
         fish TEXT PRIMARY KEY, card TEXT NOT NULL, wire TEXT NOT NULL,
@@ -88,6 +90,9 @@ class SocialStore {
         _db.execute('ALTER TABLE outbox ADD COLUMN pair_token TEXT');
         _db.userVersion = 4;
       }
+      // Codes once took a single friend, kept on the invite itself.
+      _db.execute('INSERT OR IGNORE INTO invite_guests SELECT digest,accepted_by FROM invites WHERE accepted_by IS NOT NULL');
+      _db.execute('UPDATE invites SET accepted_by=NULL WHERE accepted_by IS NOT NULL');
     });
     _db.execute('''
       CREATE TRIGGER IF NOT EXISTS changed_settings AFTER UPDATE OF card,wire,draft,pace,days,cap,pulse,hidden ON settings
@@ -301,6 +306,7 @@ class SocialStore {
         [published ? 1 : 0, published ? 1 : 0],
       );
       _db.execute('DELETE FROM invites');
+      _db.execute('DELETE FROM invite_guests');
       _db.execute('DELETE FROM pending_pairs');
       _db.execute(
         'DELETE FROM outbox WHERE card_update=1 OR pair_card IS NOT NULL OR (pair_reply=1 AND pair_token IS NULL)',
@@ -406,7 +412,7 @@ class SocialStore {
   bool isBlocked(String fishId) => _db.select('SELECT 1 FROM blocked WHERE fish=?', [fishId]).isNotEmpty;
 
   void issueInvite(String token, DateTime expiresAt) => _transaction(() {
-    _db.execute('UPDATE invites SET expired=1 WHERE used=0 AND expired=0 AND expires<=?', [
+    _db.execute('UPDATE invites SET expired=1 WHERE expired=0 AND expires<=?', [
       expiresAt.subtract(inviteLifetime).millisecondsSinceEpoch,
     ]);
     _db.execute('INSERT INTO invites(digest,expires) VALUES (?,?)', [_digest(token), expiresAt.millisecondsSinceEpoch]);
@@ -431,13 +437,14 @@ class SocialStore {
       _queuePairReply(card.fishId, digest, confirmation, token: token);
       return true;
     }
-    final rows = _db.select('SELECT expires,used,expired,accepted_by FROM invites WHERE digest=?', [digest]);
+    final rows = _db.select('SELECT expires,expired FROM invites WHERE digest=?', [digest]);
     final invite = rows.isEmpty ? null : rows.single;
+    final guest = _db.select('SELECT 1 FROM invite_guests WHERE digest=? AND fish=?', [digest, card.fishId]).isNotEmpty;
     SocialFailure? failure;
     if (invite == null) {
       failure = SocialFailure.inviteInvalid;
-    } else if (invite['used'] == 1) {
-      if (invite['accepted_by'] != card.fishId) failure = SocialFailure.inviteUsed;
+    } else if (guest) {
+      // A duplicate of an accepted request converges on the same answer.
     } else if (invite['expired'] == 1 || (invite['expires'] as int) <= at) {
       _db.execute('UPDATE invites SET expired=1 WHERE digest=? AND expired=0', [digest]);
       failure = SocialFailure.inviteExpired;
@@ -451,8 +458,8 @@ class SocialStore {
       _queuePairReply(card.fishId, digest, rejection(failure));
       return false;
     }
-    if (invite!['used'] == 0) {
-      _db.execute('UPDATE invites SET used=1,accepted_by=? WHERE digest=?', [card.fishId, digest]);
+    if (!guest) {
+      _db.execute('INSERT INTO invite_guests VALUES (?,?)', [digest, card.fishId]);
       _insertNeighbor(card, wire, now);
     }
     _queuePairReply(card.fishId, digest, confirmation, token: token);

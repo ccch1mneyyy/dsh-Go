@@ -13458,7 +13458,7 @@
   "porchPairTitle": "结契",
   "porchPairMine": "我的结契码",
   "porchPairScan": "扫一扫",
-  "porchPairExpiry": "{minutes} 分钟内有效 · 用一次就失效",
+  "porchPairExpiry": "{minutes} 分钟内有效 · 可以发给好几位朋友",
   "@porchPairExpiry": {
     "placeholders": {
       "minutes": {

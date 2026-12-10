@@ -84,6 +84,10 @@ class FakeSocialController extends CompanionSocialController {
     ],
   );
 
+  /// A friend paired through her code.
+  void arrive(SocialCard card) =>
+      state = _with(neighbors: [...state.neighbors, SocialNeighbor(card: card, pairedAt: DateTime(2026, 12, 9, 15))]);
+
   @override
   Future<void> dismissPendingPair(String fishId) async {
     state = _with(pendingPairs: state.pendingPairs.where((p) => p.card.fishId != fishId).toList());
