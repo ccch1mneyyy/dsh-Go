@@ -503,6 +503,8 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
     composer.addPass(new OutputPass());
   }
   buildComposer(w0, h0);
+  // Bloom size onResize set, or null while the composer's own sizing stands.
+  let liveBloomSize = null;
 
   // Soft ground shadow below the wood diorama base
   const gShadowCan = document.createElement('canvas');
@@ -1094,7 +1096,8 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
     outerAtmos.mat.uniforms.uPixelRatio.value = nextPr;
     renderer.setSize(w, h);
     composer.setSize(w, h);
-    bloomPass?.setSize(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5)));
+    liveBloomSize = [Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5))];
+    bloomPass?.setSize(...liveBloomSize);
     const wasPortrait = lastAppliedAspect < 0.85;
     const nowPortrait = nextAspect < 0.85;
     if (wasPortrait !== nowPortrait || (nowPortrait && Math.abs(nextAspect - lastAppliedAspect) > 0.04)) {
@@ -1250,6 +1253,9 @@ export async function mountWhaleIsland(container, initialConfig = {}) {
     renderer.setSize(prev.size.x, prev.size.y, false);
     composer.setPixelRatio(prev.pr);
     composer.setSize(prev.size.x, prev.size.y);
+    // composer.setSize resizes bloom with it; put back the smaller buffers a
+    // resize had chosen, so the live room does not keep the larger ones.
+    if (liveBloomSize) bloomPass?.setSize(...liveBloomSize);
     camera.aspect = prev.aspect;
     camera.fov = prev.fov;
     camera.position.copy(prev.pos);
