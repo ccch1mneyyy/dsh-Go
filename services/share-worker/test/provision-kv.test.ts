@@ -42,7 +42,7 @@ if [[ "$path" == "$namespace?"* ]]; then
         have_size=1
         ;;
       page)
-        [[ $have_page == 0 && ( "$value" == 1 || "$value" == 2 ) ]] || deny
+        [[ $have_page == 0 && "$value" =~ ^[1-9][0-9]*$ ]] || deny
         have_page=1
         page=$value
         ;;
@@ -64,7 +64,8 @@ cat "$TEST_RESPONSES/$file"
 `;
 
 describe('provision.sh check', () => {
-  it('finds a configured quota namespace on a later page', async () => {
+  it.each(['later page', 'first page', 'missing', 'failed page', 'omitted metadata'])(
+    'handles quota discovery with %s', async scenario => {
     // The locator is clean too: Bash must not read a caller's BASH_ENV.
     const clean = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
       ['PATH', 'HOME', 'SystemRoot', 'WINDIR'].includes(name)));
@@ -103,15 +104,16 @@ describe('provision.sh check', () => {
         title: `a-${String(i + 1).padStart(3, '0')}`,
         supports_url_encoding: true,
       }));
-      response('kv-1.json', {
-        success: true, errors: [], messages: [], result: earlier,
-        result_info: { count: 100, page: 1, per_page: 100, total_count: 101 },
+      const target = { id: account, title: 'dshgo-share-quota', supports_url_encoding: true };
+      const page = (number: number, result: unknown[]) => ({ success: true, result,
+        ...(scenario === 'omitted metadata' ? {} : {
+          result_info: { count: result.length, page: number, per_page: 100, total_count: 101 },
+        }),
       });
-      response('kv-2.json', {
-        success: true, errors: [], messages: [],
-        result: [{ id: account, title: 'dshgo-share-quota', supports_url_encoding: true }],
-        result_info: { count: 1, page: 2, per_page: 100, total_count: 101 },
-      });
+      response('kv-1.json', page(1, scenario === 'first page' ? [target] : earlier));
+      response('kv-2.json', scenario === 'failed page' ? { success: false, errors: [{ code: 10000, message: 'unavailable' }] }
+        : page(2, scenario === 'later page' ? [target] : [{ id: 'f'.repeat(32), title: 'unrelated' }]));
+      response('kv-3.json', page(3, []));
 
       const result = await new Promise<{ code: number | null; signal: string | null; stdout: string; stderr: string }>(done => {
         execFile(paths[0], ['--noprofile', '--norc', join(worker, 'scripts/provision.sh'), 'check'], {
@@ -141,9 +143,12 @@ describe('provision.sh check', () => {
       };
       const detail = `${result.stdout}\n${result.stderr}\nFake curl calls: ${JSON.stringify(requests)}`;
       expect({ code: observed.code, signal: observed.signal, forbidden: observed.forbidden, unknown: observed.unknown }, detail)
-        .toEqual({ code: 0, signal: null, forbidden: [], unknown: [] });
-      expect(observed.kv, detail).toEqual([`kv dshgo-share-quota: ${account}`]);
-      expect(observed.pages, detail).toEqual([1, 2]);
+        .toEqual({ code: scenario === 'failed page' ? 1 : 0, signal: null, forbidden: [], unknown: [] });
+      const found = scenario === 'first page' || scenario === 'later page';
+      expect(observed.kv, detail).toEqual(scenario === 'failed page' ? [] : [`kv dshgo-share-quota: ${found ? account : 'missing'}`]);
+      expect(observed.pages, detail).toEqual(scenario === 'first page' ? [1]
+        : scenario === 'omitted metadata' ? [1, 2, 3] : [1, 2]);
+      if (scenario === 'failed page') expect(result.stderr).toContain('listing KV namespaces failed');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
