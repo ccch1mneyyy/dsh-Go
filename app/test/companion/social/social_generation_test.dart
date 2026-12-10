@@ -33,7 +33,11 @@ void main() {
     ('explanation after a fence', (s) => '```json\n$s\n```\nAll done.', 1),
     ('explanations around a fence', (s) => 'Here it is.\n```json\n$s\n```\nAll done.', 1),
     ('leading thought with its own JSON example', (s) => '<think>{"draft":"discard me"}</think>\n$s', 1),
-    ('leading thought before an explained fence', (s) => '<think>Choose a detail.</think>\nHere it is.\n```json\n$s\n```', 1),
+    (
+      'leading thought before an explained fence',
+      (s) => '<think>Choose a detail.</think>\nHere it is.\n```json\n$s\n```',
+      1,
+    ),
     ('uppercase thought tags', (s) => '<THINK>Choose a detail.</THINK>\n$s', 1),
     ('two JSON objects', (s) => '$s\n$s', 2),
     ('two fenced objects', (s) => '```json\n$s\n```\n```json\n$s\n```', 2),
