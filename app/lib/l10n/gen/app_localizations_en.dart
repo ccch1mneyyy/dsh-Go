@@ -23170,7 +23170,7 @@ class L10nEn extends L10n {
   String get slimPetsDetail => 'The little pet keeping you company in chats';
 
   @override
-  String get slimWhaleIslandDetail => 'A little 3D island with a whale';
+  String get slimWhaleIslandDetail => 'A one-of-a-kind 3D island, just yours';
 
   @override
   String get slimCommunityDetail => 'The forum and the groups';

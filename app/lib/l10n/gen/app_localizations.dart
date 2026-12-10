@@ -40389,7 +40389,7 @@ abstract class L10n {
   /// No description provided for @slimWhaleIslandDetail.
   ///
   /// In zh, this message translates to:
-  /// **'有只小鲸鱼的 3D 小岛'**
+  /// **'独一无二、只属于你的 3D 小岛'**
   String get slimWhaleIslandDetail;
 
   /// No description provided for @slimCommunityDetail.
