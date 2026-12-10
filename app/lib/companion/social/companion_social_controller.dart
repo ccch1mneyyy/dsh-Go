@@ -34,10 +34,11 @@ final socialWaitProvider = Provider<Future<void> Function(Duration)>(
       (delay) => Future<void>.delayed(delay),
 );
 final socialStoreProvider = FutureProvider<SocialStore>((ref) async {
+  final identity = await ref.read(socialIdentityProvider.future);
   final root = Directory('${(await getApplicationSupportDirectory()).path}/companion');
   await root.create(recursive: true);
   if (!ref.mounted) throw const _SocialActionCancelled();
-  final store = SocialStore.open(root.path);
+  final store = SocialStore.openForIdentity(root.path, identity.fishId);
   ref.onDispose(store.close);
   return store;
 }, retry: (_, _) => null);

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -113,10 +114,61 @@ class SocialStore {
     }
   }
 
-  factory SocialStore.open(String companionDir) {
-    final db = sqlite3.open('$companionDir/social.sqlite');
+  factory SocialStore.open(String companionDir) => _openFile('$companionDir/social.sqlite');
+
+  /// Keep an old journal in place when secure storage was lost or restored
+  /// separately. Restoring those keys can still reopen their original file.
+  factory SocialStore.openForIdentity(String companionDir, String fishId) {
+    if (!_fishIdPattern.hasMatch(fishId)) throw ArgumentError('Invalid social identity');
+    final legacy = '$companionDir/social.sqlite';
+    final separate = '$companionDir/social-$fishId.sqlite';
+    if (File(separate).existsSync()) return _openFile(separate, fishId: fishId);
+    final owner = _fileOwner(legacy);
+    if (owner != null && owner != fishId) return _openFile(separate, fishId: fishId);
     try {
-      return SocialStore(db);
+      return _openFile(legacy, fishId: fishId);
+    } on _IdentityMismatch {
+      // Another opener may have claimed an unbound file after the read above.
+      return _openFile(separate, fishId: fishId);
+    }
+  }
+
+  static String? _fileOwner(String path) {
+    if (!File(path).existsSync()) return null;
+    final db = sqlite3.open(path, mode: OpenMode.readOnly);
+    try {
+      final tables = db.select("SELECT name FROM sqlite_master WHERE type='table'").map((r) => r['name']).toSet();
+      if (tables.contains('roster')) {
+        final rows = db.select('SELECT owner_fish FROM roster');
+        final owner = rows.isEmpty ? null : rows.single['owner_fish'] as String?;
+        if (owner != null) return _savedOwner(owner);
+      }
+      if (tables.contains('settings')) {
+        final rows = db.select('SELECT wire FROM settings');
+        final wire = rows.isEmpty ? null : rows.single['wire'] as String?;
+        if (wire != null) return _savedOwner(_map(wire)['fishId']);
+      }
+      return null;
+    } finally {
+      db.close();
+    }
+  }
+
+  static final _fishIdPattern = RegExp(r'^[0-9a-f]{20}$');
+
+  static String _savedOwner(Object? value) {
+    if (value is! String || !_fishIdPattern.hasMatch(value)) {
+      throw const FormatException('Invalid saved social identity');
+    }
+    return value;
+  }
+
+  static SocialStore _openFile(String path, {String? fishId}) {
+    final db = sqlite3.open(path);
+    try {
+      final store = SocialStore(db);
+      if (fishId != null) store.bindIdentity(fishId);
+      return store;
     } catch (_) {
       db.close();
       rethrow;
@@ -271,7 +323,7 @@ class SocialStore {
   void bindIdentity(String fishId) => _transaction(() {
     final owner = _db.select('SELECT owner_fish FROM roster').single['owner_fish'] as String?;
     final existing = owner ?? ownWire?['fishId'];
-    if (existing != null && existing != fishId) throw StateError('The social database belongs to another identity.');
+    if (existing != null && existing != fishId) throw _IdentityMismatch();
     if (owner == null) _db.execute('UPDATE roster SET owner_fish=?', [fishId]);
   });
 
@@ -715,6 +767,10 @@ class SocialStore {
 
   void markRead(String id) => _db.execute('UPDATE postcards SET seen=1 WHERE id=? AND seen=0', [id]);
   void keepPostcard(String id) => _db.execute('UPDATE postcards SET kept=1 WHERE id=? AND kept=0', [id]);
+}
+
+class _IdentityMismatch extends StateError {
+  _IdentityMismatch() : super('The social database belongs to another identity.');
 }
 
 String _digest(String token) => sha256.convert(utf8.encode(token)).toString();
