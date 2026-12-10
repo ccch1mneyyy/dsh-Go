@@ -579,10 +579,16 @@ class RealCompanionSocialController extends CompanionSocialController {
       _checkLive();
       // A preceding request may have completed after a persisted handoff.
       await _reconcileRoster();
-      // A preceding hosting or mail request may have crossed this deadline.
-      _expireDialogues();
       _db.expirePendingPairs(_now);
       if (delayed.contains(item.fishId) || !_db.hasPendingMail(item.id)) continue;
+      if (item.visitKey case final key?) {
+        final visit = _db.visit(key)!;
+        if (visit.selfRole == VisitSpeaker.guest &&
+            visit.phase == SocialVisitPhase.active &&
+            !_now.isBefore(visit.deadline)) {
+          continue;
+        }
+      }
       var frame = item.frame;
       if (item.pairToken case final token?) {
         final wire = _db.neighborWire(item.fishId);
@@ -1057,20 +1063,13 @@ class RealCompanionSocialController extends CompanionSocialController {
   }
 
   bool _dialogueHasWork(SocialVisit visit) {
-    // Expiry must still freeze the real prefix after a failed local turn.
-    if (visit.phase == SocialVisitPhase.active &&
-        visit.selfRole == VisitSpeaker.guest &&
-        !_now.isBefore(visit.deadline)) {
-      return true;
-    }
     if (_failedDialogueTurns.contains((visit.localKey, visit.revision))) return false;
     if (visit.phase == SocialVisitPhase.closed) {
       return visit.selfRole == VisitSpeaker.guest || visit.report != null || (!_db.hidden && _db.receiveGuests);
     }
     if (visit.phase == SocialVisitPhase.fallback) return true;
-    if (visit.selfRole == VisitSpeaker.host && (_db.hidden || !_db.receiveGuests || !_now.isBefore(visit.deadline))) {
-      return false;
-    }
+    if (!_now.isBefore(visit.deadline)) return false;
+    if (visit.selfRole == VisitSpeaker.host && (_db.hidden || !_db.receiveGuests)) return false;
     final next = visit.prefix.length.isEven ? VisitSpeaker.guest : VisitSpeaker.host;
     return visit.prefix.length < 4 && next == visit.selfRole;
   }
@@ -1121,15 +1120,6 @@ class RealCompanionSocialController extends CompanionSocialController {
   }
 
   Future<void> _workDialogue(SocialVisit visit) async {
-    if (visit.phase == SocialVisitPhase.active &&
-        visit.selfRole == VisitSpeaker.guest &&
-        !_now.isBefore(visit.deadline)) {
-      await _ordered(() async {
-        _db.updateVisit(visit.copyWith(phase: SocialVisitPhase.fallback));
-        _render();
-      });
-      return;
-    }
     final epoch = _rosterEpoch;
     final cancel = Completer<void>();
     _dialogueCancel = cancel;
@@ -1142,7 +1132,7 @@ class RealCompanionSocialController extends CompanionSocialController {
       if (visit.selfRole == VisitSpeaker.guest &&
           visit.phase == SocialVisitPhase.active &&
           !_now.isBefore(visit.deadline)) {
-        _expireDialogues();
+        return false;
       }
       // A pause, cancel or companion change moves the stored revision on.
       if (cancel.isCompleted || _db.visit(visit.localKey)?.revision != visit.revision) return false;
