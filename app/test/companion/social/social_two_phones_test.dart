@@ -2239,11 +2239,17 @@ void main() {
               ));
               expect(store.ownWire, isNull);
               expect(guest.state.card, isNull);
-              expect(store.pendingHosting, isNotNull);
-              expect(worker.cards.containsKey(guestId), isTrue);
-              await actions.sync().timeout(watchdog);
-              expect(store.pendingHosting, isNull);
-              expect(worker.cards.containsKey(guestId), isFalse);
+              if (creating) {
+                // Making the code withdraws the card the held PUT hosted.
+                expect(store.pendingHosting, isNull);
+                expect(worker.cards.containsKey(guestId), isFalse);
+              } else {
+                expect(store.pendingHosting, isNotNull);
+                expect(worker.cards.containsKey(guestId), isTrue);
+                await actions.sync().timeout(watchdog);
+                expect(store.pendingHosting, isNull);
+                expect(worker.cards.containsKey(guestId), isFalse);
+              }
             } else if (creating) {
               expect(observed, (
                 returned: true,

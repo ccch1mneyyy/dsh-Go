@@ -135,7 +135,8 @@ class SocialStore {
 
   static String? _fileOwner(String path) {
     if (!File(path).existsSync()) return null;
-    final db = sqlite3.open(path, mode: OpenMode.readOnly);
+    // Writable, so SQLite can roll back a write the app was killed in.
+    final db = sqlite3.open(path, mode: OpenMode.readWrite);
     try {
       final tables = db.select("SELECT name FROM sqlite_master WHERE type='table'").map((r) => r['name']).toSet();
       if (tables.contains('roster')) {

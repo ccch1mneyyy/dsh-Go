@@ -141,8 +141,8 @@ class RealCompanionSocialController extends CompanionSocialController {
         throw StateError('The stored card belongs to another identity.');
       }
     }
-    await _self.preservePublicationTime(_db.lastPublishedAtMs);
-    _checkLive();
+    // Best effort: publishing also starts from the database's own floor.
+    unawaited(_self.preservePublicationTime(_db.lastPublishedAtMs).catchError((Object _) {}));
     _render();
   }
 
@@ -396,6 +396,8 @@ class RealCompanionSocialController extends CompanionSocialController {
   }
 
   Future<void> _writeHosting() async {
+    // A handoff that failed unnoticed must not let the old card go out.
+    await _reconcileRoster();
     _checkLive();
     final rev = _db.pendingHosting;
     if (rev == null) return;
@@ -422,7 +424,11 @@ class RealCompanionSocialController extends CompanionSocialController {
     await _applyHosting();
     await _reconcileRoster();
     _checkLive(epoch);
-    if (_db.rosterGeneration != generation) return null;
+    if (_db.rosterGeneration != generation) {
+      // Withdraw a card a PUT already in flight may have hosted for her.
+      await _applyHosting();
+      return null;
+    }
     if (state.hidden) throw const SocialException(SocialFailure.neighborGone);
     final code = SocialInviteCode.create(_self);
     final until = _now.add(SocialStore.inviteLifetime);
