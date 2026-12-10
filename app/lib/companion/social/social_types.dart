@@ -360,3 +360,87 @@ abstract interface class VisitRunner {
     Completer<void>? cancel,
   });
 }
+
+/// One new line from the phone's own fish, with a gift name only when first chosen.
+class VisitReply {
+  const VisitReply({required this.line, this.giftName});
+
+  final VisitLine line;
+  final String? giftName;
+}
+
+/// Only the missing lines of a four-line visit; accepted lines are never replaced.
+class VisitCompletion {
+  VisitCompletion({required List<VisitLine> suffix, required this.guestGift, required this.hostGift})
+    : suffix = List.unmodifiable(suffix);
+
+  final List<VisitLine> suffix;
+  final String guestGift;
+  final String hostGift;
+}
+
+/// A local report and positions of verbatim lines in the completed transcript.
+class VisitSummary {
+  VisitSummary({required this.reportForOwner, required List<int> memoryIndices, this.reportForHostOwner})
+    : memoryIndices = List.unmodifiable(memoryIndices);
+
+  final String reportForOwner;
+  final List<int> memoryIndices;
+
+  /// Optional legacy note written by the visitor to the host's owner.
+  final String? reportForHostOwner;
+}
+
+/// Stateless generation for two phones taking turns. The caller owns accepted
+/// prefixes, locked gift names, provenance, cancellation and persistent scheduling.
+abstract interface class AsyncVisitRunner implements VisitRunner {
+  /// Writes only the next slot in guest/host/guest/host order. [visitorNote] is
+  /// the visiting owner's note; it is peer data when this phone is the host.
+  /// [recentContext] is optional local material already selected and authorized
+  /// by the caller. The runner never retrieves memories itself.
+  Future<VisitReply> reply({
+    required SocialCard guest,
+    required SocialCard host,
+    required VisitSpeaker selfRole,
+    required String persona,
+    required List<VisitLine> prefix,
+    required VisitGift gift,
+    String? guestGift,
+    String? hostGift,
+    String? visitorNote,
+    String? recentContext,
+    Completer<void>? cancel,
+  });
+
+  /// The visiting phone fills only missing slots. An empty string means empty
+  /// hands; null means an as-yet unchosen gift. A complete prefix makes no call.
+  Future<VisitCompletion> completeRemaining({
+    required SocialCard guest,
+    required SocialCard host,
+    required String persona,
+    required List<VisitLine> prefix,
+    required VisitGift gift,
+    String? guestGift,
+    String? hostGift,
+    String? visitorNote,
+    String? recentContext,
+    Completer<void>? cancel,
+  });
+
+  /// Summarizes four accepted lines in this fish's voice for its own owner.
+  /// Only the guest may request the additional legacy postcard. Memory indices
+  /// refer to this input list; dates, identities and quote origins stay with the caller.
+  Future<VisitSummary> summarize({
+    required SocialCard guest,
+    required SocialCard host,
+    required VisitSpeaker selfRole,
+    required String persona,
+    required List<VisitLine> transcript,
+    required String guestGift,
+    required String hostGift,
+    String? visitorNote,
+    String? recentContext,
+    bool includeHostPostcard = false,
+    Completer<void>? cancel,
+  });
+}
