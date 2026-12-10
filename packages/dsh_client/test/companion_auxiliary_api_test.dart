@@ -1010,11 +1010,16 @@ void main() {
     expect(host.paths, hasLength(2));
   });
 
-  for (final (name, body) in [
-    ('truncated-object', '{'),
-    ('truncated-preflight', '{"error":{"code":"companion/auxiliary-busy"},"dispatched":false'),
+  for (final (name, contentType, body) in [
+    ('truncated-object', ContentType.json, '{'),
+    (
+      'truncated-preflight',
+      ContentType.json,
+      '{"error":{"code":"companion/auxiliary-busy"},"dispatched":false',
+    ),
+    ('oversized-html', ContentType.html, '<html>${'x' * 16384}</html>'),
   ]) {
-    test('HTTP 429 keeps status for $name JSON without dispatch proof', () async {
+    test('HTTP 429 keeps status for $name error metadata without dispatch proof', () async {
       final cap = (await client.readCompanionAuxiliaryCapability(_session))!;
       final probe = _Probe();
       final methods = <String>[];
@@ -1022,9 +1027,9 @@ void main() {
       host.answer = (request) async {
         request.response
           ..statusCode = 429
-          ..headers.contentType = ContentType.json
+          ..headers.contentType = contentType
           ..write(body);
-        // Normal EOF with incomplete JSON, not a disconnected HTTP stream.
+        // The error body is deliberate; the server closes the response normally.
         await request.response.close();
       };
       await expectLater(
