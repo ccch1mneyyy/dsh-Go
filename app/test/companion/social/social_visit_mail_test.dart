@@ -98,6 +98,12 @@ void main() {
     }
   });
 
+  test('runner character limits preserve combining characters without rewriting an accepted line', () async {
+    final text = 'e\u0301' * 120;
+    final body = {...opening(), 'text': text, 'guestGift': 'e\u0301' * 40};
+    expect((await openSocialMail(host, seal('visit_open', body))).body['text'], text);
+  });
+
   test('a terminal frame carries exactly four ordered lines and a real prefix length', () async {
     for (final realCount in [0, 1, 2, 3, 4]) {
       final body = ending(realCount: realCount);
@@ -109,6 +115,7 @@ void main() {
   test('authenticated but invalid visit bodies are discarded in both directions', () async {
     final malformed = <(String, Map<String, Object?>)>[
       ('visit_open', {...opening(), 'extra': 'private'}),
+      ('visit_open', {...opening()..remove('note'), 'extra': 'private'}),
       ('visit_open', {...opening(), 'id': 'not-a-session'}),
       ('visit_open', {...opening(), 'startedAt': -1}),
       ('visit_open', {...opening(), 'hostStamp': 1.5}),
@@ -123,7 +130,9 @@ void main() {
       ('visit_reply', {'id': id, 'turn': 4, 'text': '第五句', 'giftName': null}),
       ('visit_reply', {'id': id, 'turn': 1, 'text': '欢迎', 'giftName': null}),
       ('visit_reply', {'id': id, 'turn': 2, 'text': '谢谢', 'giftName': '改礼物'}),
+      ('visit_reply', {'id': id, 'turn': 2, 'text': '谢谢', 'extra': 'private'}),
       ('visit_end', {...ending(), 'realCount': 5}),
+      ('visit_end', {...ending()..remove('reportForHostOwner'), 'extra': 'private'}),
       ('visit_end', {...ending(), 'realCount': true}),
       ('visit_end', {...ending(), 'reportForHostOwner': '多余报告'}),
       ('visit_end', {...ending(realCount: 1), 'reportForHostOwner': null}),

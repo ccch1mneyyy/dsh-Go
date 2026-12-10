@@ -5,6 +5,7 @@ import 'package:dsh_remote/dsh_remote.dart' show NoiseIkSession, NoiseRole, Nois
 
 import 'social_card_codec.dart';
 import 'social_identity.dart';
+import 'social_visit_mail.dart';
 
 const maxSocialMailBytes = 8192;
 // IK message one has a 32-byte ephemeral, a 48-byte sealed static and a 16-byte payload tag.
@@ -101,6 +102,11 @@ void _checkContent(String kind, int at, Map<String, Object?> body) {
       return;
     case 'card':
       if (body.isNotEmpty) throw const FormatException('Unexpected mail body fields');
+      return;
+    case 'visit_open':
+    case 'visit_reply':
+    case 'visit_end':
+      checkSocialVisitContent(kind, body);
       return;
     case 'postcard':
       final id = body['id'];
