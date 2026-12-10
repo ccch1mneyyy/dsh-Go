@@ -306,8 +306,7 @@ export class MarketStats {
     }
   }
 
-  private handleInstall(itemKey: string, deviceHash: string, ipHash: string): { status: number; body: Record<string, unknown>; mutated: boolean } {
-    const nowMs = this.now();
+  private handleInstall(itemKey: string, deviceHash: string, ipHash: string, nowMs: number): { status: number; body: Record<string, unknown>; mutated: boolean } {
     const today = statsDay(nowMs);
     const sql = this.state.storage.sql;
     return this.state.storage.transactionSync(() => {
@@ -344,8 +343,7 @@ export class MarketStats {
     });
   }
 
-  private handleLike(itemKey: string, voterHash: string, ipHash: string, liked: boolean): { status: number; body: Record<string, unknown>; mutated: boolean } {
-    const nowMs = this.now();
+  private handleLike(itemKey: string, voterHash: string, ipHash: string, liked: boolean, nowMs: number): { status: number; body: Record<string, unknown>; mutated: boolean } {
     const today = statsDay(nowMs);
     const sql = this.state.storage.sql;
     return this.state.storage.transactionSync(() => {
@@ -404,8 +402,8 @@ export class MarketStats {
     voterHash: string,
     ipHash: string,
     tags: MarketReactionTag[],
+    nowMs: number,
   ): { status: number; body: Record<string, unknown>; mutated: boolean } {
-    const nowMs = this.now();
     const today = statsDay(nowMs);
     const sql = this.state.storage.sql;
     return this.state.storage.transactionSync(() => {
@@ -538,28 +536,42 @@ export class MarketStats {
     };
   }
 
+  private checkIpDay(ipDay: string, nowMs: number): Response | null {
+    const today = statsDay(nowMs);
+    return ipDay === today ? null : new Response(null, { status: 409, headers: { 'X-Market-Day': today } });
+  }
+
   async fetch(request: Request): Promise<Response> {
     this.ensureSchema();
     const pathname = new URL(request.url).pathname;
 
     if (request.method === 'POST' && pathname === '/install') {
-      const body = (await request.json()) as { itemKey: string; deviceHash: string; ipHash: string };
-      const res = this.handleInstall(body.itemKey, body.deviceHash, body.ipHash);
-      if (res.mutated) await this.ensureCleanupAlarm(this.now());
+      const body = (await request.json()) as { itemKey: string; deviceHash: string; ipHash: string; ipDay: string };
+      const nowMs = this.now();
+      const mismatch = this.checkIpDay(body.ipDay, nowMs);
+      if (mismatch) return mismatch;
+      const res = this.handleInstall(body.itemKey, body.deviceHash, body.ipHash, nowMs);
+      if (res.mutated) await this.ensureCleanupAlarm(nowMs);
       return Response.json(res.body, { status: res.status });
     }
 
     if (request.method === 'PUT' && pathname === '/like') {
-      const body = (await request.json()) as { itemKey: string; voterHash: string; ipHash: string; liked: boolean };
-      const res = this.handleLike(body.itemKey, body.voterHash, body.ipHash, body.liked);
-      if (res.mutated) await this.ensureCleanupAlarm(this.now());
+      const body = (await request.json()) as { itemKey: string; voterHash: string; ipHash: string; ipDay: string; liked: boolean };
+      const nowMs = this.now();
+      const mismatch = this.checkIpDay(body.ipDay, nowMs);
+      if (mismatch) return mismatch;
+      const res = this.handleLike(body.itemKey, body.voterHash, body.ipHash, body.liked, nowMs);
+      if (res.mutated) await this.ensureCleanupAlarm(nowMs);
       return Response.json(res.body, { status: res.status });
     }
 
     if (request.method === 'PUT' && pathname === '/reactions') {
-      const body = (await request.json()) as { itemKey: string; voterHash: string; ipHash: string; tags: MarketReactionTag[] };
-      const res = this.handleReactions(body.itemKey, body.voterHash, body.ipHash, body.tags);
-      if (res.mutated) await this.ensureCleanupAlarm(this.now());
+      const body = (await request.json()) as { itemKey: string; voterHash: string; ipHash: string; ipDay: string; tags: MarketReactionTag[] };
+      const nowMs = this.now();
+      const mismatch = this.checkIpDay(body.ipDay, nowMs);
+      if (mismatch) return mismatch;
+      const res = this.handleReactions(body.itemKey, body.voterHash, body.ipHash, body.tags, nowMs);
+      if (res.mutated) await this.ensureCleanupAlarm(nowMs);
       return Response.json(res.body, { status: res.status });
     }
 
@@ -747,7 +759,7 @@ export async function recordPassiveWorkshopDownload(
     await stub.fetch('https://market-stats/install', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ itemKey: target.key, deviceHash, ipHash }),
+      body: JSON.stringify({ itemKey: target.key, deviceHash, ipHash, ipDay: today }),
     });
   } catch {
     // Passive counting never interferes with ZIP downloads.
@@ -755,6 +767,30 @@ export async function recordPassiveWorkshopDownload(
 }
 
 // ── Public HTTP Router ───────────────────────────────────────────────────
+
+async function writeMarketEvent(
+  stub: DurableObjectStub,
+  secret: string,
+  client: string,
+  method: 'POST' | 'PUT',
+  path: string,
+  fields: Record<string, unknown>,
+): Promise<Response> {
+  let ipDay = statsDay();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const ipHash = await hmacHex(secret, `mip\n${ipDay}\n${client}`, 16);
+    const res = await stub.fetch(`https://market-stats${path}`, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...fields, ipHash, ipDay }),
+    });
+    const requiredDay = res.headers.get('X-Market-Day');
+    // A day mismatch is rejected before any write; never retry other failures.
+    if (res.status !== 409 || !requiredDay) return res;
+    ipDay = requiredDay;
+  }
+  return json(503, { error: 'stats_unavailable' });
+}
 
 const STATS_PUBLIC_HEADERS: Record<string, string> = {
   ...COMMON,
@@ -845,7 +881,6 @@ export async function marketStats(request: Request, env: Env, _ctx: Ctx): Promis
   if (verified instanceof Response) return verified;
 
   const stub = env.MARKET_STATS.get(env.MARKET_STATS.idFromName(MARKET_STATS_OBJECT_NAME));
-  const today = statsDay();
 
   if (action === '/me') {
     const voterHash = await hmacHex(env.USAGE_SECRET, `ml\n${verified.pubKeyText}`, 16);
@@ -862,15 +897,11 @@ export async function marketStats(request: Request, env: Env, _ctx: Ctx): Promis
   const target = parseMarketTarget(body.target);
   if (!target) return json(400, { error: 'bad_request' });
 
-  const ipHash = await hmacHex(env.USAGE_SECRET, `mip\n${today}\n${client}`, 16);
-
   if (action === '/install') {
     if (Object.keys(body).length !== 1) return json(400, { error: 'bad_request' });
     const deviceHash = await hmacHex(env.USAGE_SECRET, `mi\n${verified.pubKeyText}`, 16);
-    const res = await stub.fetch('https://market-stats/install', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ itemKey: target.key, deviceHash, ipHash }),
+    const res = await writeMarketEvent(stub, env.USAGE_SECRET, client, 'POST', '/install', {
+      itemKey: target.key, deviceHash,
     });
     return json(res.status, await res.json());
   }
@@ -881,10 +912,8 @@ export async function marketStats(request: Request, env: Env, _ctx: Ctx): Promis
     if (Object.keys(body).length !== 2 || typeof body.liked !== 'boolean') {
       return json(400, { error: 'bad_request' });
     }
-    const res = await stub.fetch('https://market-stats/like', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ itemKey: target.key, voterHash, ipHash, liked: body.liked }),
+    const res = await writeMarketEvent(stub, env.USAGE_SECRET, client, 'PUT', '/like', {
+      itemKey: target.key, voterHash, liked: body.liked,
     });
     return json(res.status, await res.json());
   }
@@ -899,10 +928,8 @@ export async function marketStats(request: Request, env: Env, _ctx: Ctx): Promis
   ) {
     return json(400, { error: 'bad_request' });
   }
-  const res = await stub.fetch('https://market-stats/reactions', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ itemKey: target.key, voterHash, ipHash, tags: body.tags }),
+  const res = await writeMarketEvent(stub, env.USAGE_SECRET, client, 'PUT', '/reactions', {
+    itemKey: target.key, voterHash, tags: body.tags,
   });
   return json(res.status, await res.json());
 }
