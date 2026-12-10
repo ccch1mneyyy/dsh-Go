@@ -272,7 +272,7 @@ function loadedPublicImage(f: ReturnType<typeof browser>, width = 1, height = 1)
 function browser(handler: (path: string, init: any) => Promise<any> | any) {
   const document = new FakeDocument(), windowEvents = new Map<string, Listener>(), calls: { path: string; init: any }[] = [];
   const tasks: Promise<unknown>[] = [], timers = new Map<number, () => void>(), urls: string[] = [], revoked: string[] = [];
-  const fileReads: { result: string; onload: null | (() => void) }[] = [];
+  const fileReads: { result: string; onload: null | (() => void); onerror: null | (() => void) }[] = [];
   // Include numbered HTML headings (especially h2#confirm-title). The fixture
   // maps this fixed document; it is not a general-purpose HTML parser.
   for (const match of WORKSHOP_ADMIN_HTML.matchAll(/<([a-z][a-z0-9]*)\b([^>]*\bid="([^"]+)"[^>]*)>/g)) {
@@ -306,6 +306,85 @@ function browser(handler: (path: string, init: any) => Promise<any> | any) {
 }
 
 describe('same delivered script with controlled DOM and fetch', () => {
+  it.each(['rework', 'approve'])('keeps the newer %s confirmation when an older preview read finishes last', async action => {
+    const f = browser((path, init) => response(init.method === 'POST'
+      ? { submission: submission() }
+      : path.includes('?status=') ? { submissions: [submission()], nextCursor: null } : detail()));
+    let first: Promise<void> | undefined, second: Promise<void> | undefined;
+    try {
+      await f.login(); await f.open();
+      f.byId('review-reason').value = 'Use the selected replacement image';
+      f.byId('rework-version').value = '1.0.1';
+      f.byId('rework-preview').files = [{ type: 'image/png', size: publicPng.length }];
+      first = f.byId('rework').fire('click');
+      if (action === 'rework') {
+        f.byId('rework-preview').files = [{ type: 'image/png', size: densityPng.length }];
+        second = f.byId('rework').fire('click');
+        expect(f.fileReads).toHaveLength(2);
+        f.fileReads[1]!.result = 'data:image/png;base64,' + Buffer.from(densityPng).toString('base64');
+        f.fileReads[1]!.onload!(); await second;
+      } else await f.byId('approve').fire('click');
+      expect(f.byId('confirm').hidden).toBe(false);
+      const shown = ['confirm-title', 'confirm-target', 'confirm-impact', 'confirm-reason'].map(id => f.byId(id).textContent);
+      f.fileReads[0]!.result = 'data:image/png;base64,' + Buffer.from(publicPng).toString('base64');
+      f.fileReads[0]!.onload!(); await first;
+      const after = ['confirm-title', 'confirm-target', 'confirm-impact', 'confirm-reason'].map(id => f.byId(id).textContent);
+      await f.byId('confirm-send').fire('click');
+      const writes = f.calls.filter(call => call.init.method === 'POST');
+      expect(writes).toHaveLength(1);
+      expect(writes[0]!.path).toBe(`/api/workshop/v1/admin/submissions/${SID}/${action === 'rework' ? 'rework' : 'review'}`);
+      expect(JSON.parse(writes[0]!.init.body)).toEqual(action === 'rework'
+        ? { reason: 'Use the selected replacement image', version: '1.0.1', preview: Buffer.from(densityPng).toString('base64') }
+        : { reason: 'Use the selected replacement image', decision: 'approve' });
+      expect(after).toEqual(shown);
+    } finally {
+      for (const reader of f.fileReads) if (!reader.result) {
+        reader.result = 'data:image/png;base64,' + Buffer.from(publicPng).toString('base64'); reader.onload!();
+      }
+      await Promise.allSettled([first, second]); await f.cleanup();
+    }
+  });
+  it('does not reopen a pending rework confirmation after leaving and returning to submissions', async () => {
+    const f = browser(path => response(path.includes('/audit?') ? { events: [], nextCursor: null }
+      : path.includes('?status=') ? { submissions: [submission()], nextCursor: null } : detail()));
+    let pending: Promise<void> | undefined;
+    try {
+      await f.login(); await f.open();
+      f.byId('review-reason').value = 'Replace the preview';
+      f.byId('rework-preview').files = [{ type: 'image/png', size: publicPng.length }];
+      pending = f.byId('rework').fire('click');
+      await f.byId('tab-audit').fire('click'); await f.byId('tab-submissions').fire('click');
+      f.fileReads[0]!.result = 'data:image/png;base64,' + Buffer.from(publicPng).toString('base64');
+      f.fileReads[0]!.onload!(); await pending;
+      expect(f.byId('confirm').hidden).toBe(true);
+      expect(f.calls.filter(call => call.init.method === 'POST')).toHaveLength(0);
+    } finally {
+      for (const reader of f.fileReads) if (!reader.result) reader.onerror!();
+      await pending; await f.cleanup();
+    }
+  });
+  it('ignores an older preview read error without hiding a current read failure', async () => {
+    const f = browser(path => response(path.includes('?status=') ? { submissions: [submission()], nextCursor: null } : detail()));
+    let pending: Promise<void> | undefined;
+    try {
+      await f.login(); await f.open();
+      f.byId('review-reason').value = 'Approve this submission';
+      f.byId('rework-preview').files = [{ type: 'image/png', size: publicPng.length }];
+      pending = f.byId('rework').fire('click'); await f.byId('approve').fire('click');
+      const notice = f.byId('global-notice').textContent;
+      f.fileReads[0]!.onerror!(); await pending;
+      expect(f.byId('global-notice').textContent).toBe(notice);
+      expect(f.byId('confirm').hidden).toBe(false);
+      await f.byId('confirm-cancel').fire('click');
+      pending = f.byId('rework').fire('click'); f.fileReads[1]!.onerror!(); await pending;
+      expect(f.byId('global-notice').textContent).toContain('console_bad_preview');
+      expect(f.byId('confirm').hidden).toBe(true);
+      expect(f.calls.filter(call => call.init.method === 'POST')).toHaveLength(0);
+    } finally {
+      for (const reader of f.fileReads) reader.onerror!();
+      await pending; await f.cleanup();
+    }
+  });
   it.each(['refresh', 'reconnect'])('drops a rework preview read after %s of the same submission', async change => {
     const f = browser((path, init) => response(init.method === 'POST'
       ? { submission: submission() }
