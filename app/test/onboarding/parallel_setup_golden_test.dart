@@ -63,7 +63,9 @@ Future<void> _pickSlim(WidgetTester tester) async {
   for (final feature in ['tavern', 'community']) {
     await tester.tap(find.byKey(ValueKey('slim-feature-$feature')));
   }
-  await tester.pump(const Duration(milliseconds: 300));
+  // The button turns on: let its colours finish.
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 600));
 }
 
 Future<void> _signIn(WidgetTester tester) async {
