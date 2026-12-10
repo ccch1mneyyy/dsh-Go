@@ -1320,6 +1320,174 @@ void main() {
     return frame;
   }
 
+  for (final coldMemory in [false, true]) {
+    test('a failed ${coldMemory ? 'cold' : 'warm'} visit admission lets an unrelated pair finish', () async {
+      final (_, hostRunner) = await enableRealVisitMemory();
+      await host.openMemory();
+      if (coldMemory) {
+        worker.advance(const Duration(seconds: 1));
+        host.restart();
+        await host.actions.sync();
+        expect(host.memoryOwner, isNull);
+      }
+      final newcomer = _Phone(worker, '新邻居');
+      addTearDown(newcomer.dispose);
+      await newcomer.publish();
+      final invite = (await host.actions.createInvite())!;
+      await openDialogue();
+      final openingId = worker.mail[host.id]!.single['id'];
+      final key = 'received.${guest.id}.${guest.state.outing!.visitId}';
+      await newcomer.actions.acceptInvite(invite.link.toString());
+      expect(worker.mail[host.id], hasLength(2));
+      final store = await phoneStore(host);
+      final writer = sqlite3.open('${host.directory.path}/companion/memory.sqlite');
+      try {
+        writer.execute('BEGIN IMMEDIATE');
+        await expectLater(
+          host.actions.sync(),
+          throwsA(isA<SqliteException>().having((error) => error.resultCode, 'SQLITE_BUSY', 5)),
+        );
+        expect(writer.autocommit, isFalse);
+        expect(store.hasNeighbor(newcomer.id), isTrue);
+        expect(worker.mailPosts[newcomer.id], 1);
+        expect(worker.mail[host.id]!.map((item) => item['id']), [openingId]);
+        expect(store.visit(key), isNull);
+        expect(store.hasVisitReceipt(key), isFalse);
+        expect(hostRunner.calls, isEmpty);
+        await newcomer.actions.sync();
+        expect(newcomer.state.neighbors.single.card.fishId, host.id);
+      } finally {
+        if (!writer.autocommit) writer.execute('ROLLBACK');
+        writer.close();
+      }
+
+      final replyPosts = (worker.mailPosts[guest.id] ?? 0) + 1;
+      await host.actions.sync();
+      await worker.untilMailPosts(guest.id, replyPosts);
+      final admitted = store.visit(key)!;
+      expect(admitted.memoryScope, isNotNull);
+      expect(admitted.prefix, hasLength(2));
+      expect(hostRunner.calls, ['reply:1']);
+      expect(worker.mail[host.id], isEmpty);
+      expect(worker.mailPosts[newcomer.id], 1);
+    });
+  }
+
+  test('a failed visit admission retains its ending and postcard while another pair finishes', () async {
+    final (_, hostRunner) = await enableRealVisitMemory();
+    await openDialogue();
+    final key = 'received.${guest.id}.${guest.state.outing!.visitId}';
+    worker.advance(const Duration(hours: 24));
+    await guest.actions.sync();
+    await guest.until((state) => state.homecoming != null);
+    await guest.actions.sync();
+    final originalIds = worker.mail[host.id]!.map((item) => item['id']).toList();
+    expect(originalIds, hasLength(3));
+    final hostIdentity = await host.container.read(socialIdentityProvider.future);
+    final kinds = <String>[];
+    for (final item in worker.mail[host.id]!) {
+      final frame = base64Url.decode(base64Url.normalize(item['body']! as String));
+      kinds.add((await openSocialMail(hostIdentity, frame)).kind);
+    }
+    expect(kinds, ['visit_open', 'visit_end', 'postcard']);
+
+    final newcomer = _Phone(worker, '新邻居');
+    addTearDown(newcomer.dispose);
+    await newcomer.publish();
+    final invite = (await host.actions.createInvite())!;
+    await newcomer.actions.acceptInvite(invite.link.toString());
+    await host.openMemory();
+    final store = await phoneStore(host);
+    final writer = sqlite3.open('${host.directory.path}/companion/memory.sqlite');
+    try {
+      writer.execute('BEGIN IMMEDIATE');
+      await expectLater(
+        host.actions.sync(),
+        throwsA(isA<SqliteException>().having((error) => error.resultCode, 'SQLITE_BUSY', 5)),
+      );
+      expect(store.hasNeighbor(newcomer.id), isTrue);
+      expect(worker.mail[host.id]!.map((item) => item['id']), originalIds);
+      expect(store.visit(key), isNull);
+      expect(store.hasVisitReceipt(key), isFalse);
+      expect(host.state.postcards, isEmpty);
+      expect(hostRunner.calls, isEmpty);
+      await newcomer.actions.sync();
+      expect(newcomer.state.neighbors.single.card.fishId, host.id);
+    } finally {
+      if (!writer.autocommit) writer.execute('ROLLBACK');
+      writer.close();
+    }
+
+    await host.actions.sync();
+    await awaitMemoryAcknowledgement(host);
+    final restored = store.visit(key)!;
+    expect(restored.phase, SocialVisitPhase.done);
+    expect(restored.memoryScope, isNotNull);
+    expect(restored.realCount, 1);
+    expect(restored.prefix, hasLength(4));
+    expect(host.state.postcards.single.id, key);
+    expect(host.memoryOwner!.store.cards(), hasLength(1));
+    expect(worker.mail[host.id], isEmpty);
+    await host.actions.sync();
+    expect(host.memoryOwner!.store.cards(), hasLength(1));
+    expect(worker.mailPosts[newcomer.id], 1);
+  });
+
+  test('a failed visit admission does not hide the same peer final reply with the same id', () async {
+    final (guestRunner, _) = await enableRealVisitMemory();
+    await openDialogue();
+    await syncReply(host, guest);
+    await syncReply(guest, host);
+    final store = await phoneStore(guest);
+    final visitId = guest.state.outing!.visitId!;
+    expect(store.visit(visitId)!.prefix, hasLength(3));
+    worker.advance(const Duration(hours: 23, minutes: 59));
+    // The peer may choose the same id for its own, opposite-direction visit.
+    // Its opening arrives before the timely final reply to our existing trip.
+    await injectDialogueFrame('visit_open', {
+      'id': visitId,
+      'startedAt': worker.now.millisecondsSinceEpoch,
+      'hostStamp': store.ownWire!['updatedAtMs'],
+      'gift': VisitGift.shell.name,
+      'note': null,
+      'guestGift': '海边石子',
+      'text': '我也来你的小院看看。',
+    }, sender: host, receiver: guest);
+    final openingId = worker.mail[guest.id]!.single['id'];
+    await syncReply(host, guest);
+    expect(worker.mail[guest.id], hasLength(2));
+    worker.advance(const Duration(minutes: 2));
+    final oppositeKey = 'received.${host.id}.$visitId';
+    final writer = sqlite3.open('${guest.directory.path}/companion/memory.sqlite');
+    try {
+      writer.execute('BEGIN IMMEDIATE');
+      await expectLater(
+        guest.actions.sync(),
+        throwsA(isA<SqliteException>().having((error) => error.resultCode, 'SQLITE_BUSY', 5)),
+      );
+      final completed = await guest.visitCommitted.future.timeout(const Duration(seconds: 10));
+      expect(completed.id, visitId);
+      expect(completed.realCount, 4);
+      expect(completed.prefix.map((line) => line.text), _dialogueLines.map((line) => line.text));
+      expect(guestRunner.calls, ['reply:0', 'reply:2', 'summary']);
+      expect(store.visit(oppositeKey), isNull);
+      expect(store.hasVisitReceipt(oppositeKey), isFalse);
+      expect(worker.mail[guest.id]!.map((item) => item['id']), [openingId]);
+    } finally {
+      if (!writer.autocommit) writer.execute('ROLLBACK');
+      writer.close();
+    }
+    // Finish the original memory retry without admitting another visit in a
+    // fixture whose runner intentionally speaks only this phone's guest role.
+    await guest.actions.setReceiveGuests(false);
+    await guest.actions.sync();
+    await awaitMemoryAcknowledgement(guest);
+    expect(store.visit(visitId)!.realCount, 4);
+    expect(guest.memoryOwner!.store.cards(), hasLength(1));
+    expect(worker.mail[guest.id], isEmpty);
+  });
+
+
   test('asynchronous neighbors each speak twice and remember one matching visit', () async {
     final (guestRunner, hostRunner, guestMemory, hostMemory) = await enableDialogues();
     await openDialogue();
