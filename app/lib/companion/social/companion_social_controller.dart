@@ -1091,11 +1091,13 @@ class RealCompanionSocialController extends CompanionSocialController {
           await _workDialogue(visit);
         } catch (error) {
           if (!ref.mounted) return;
-          // Background sync is not permission to keep paying for an unusable
-          // answer. Explicit retry or a new accepted revision can resume it.
+          // A missing model or unusable answer needs a local correction.
+          // Explicit retry or a new accepted revision can resume the turn.
           if ((error is FormatException ||
                   error is SocialException &&
-                      (error.failure == SocialFailure.visitFailed || error.failure == SocialFailure.privateText)) &&
+                      (error.failure == SocialFailure.noModel ||
+                          error.failure == SocialFailure.visitFailed ||
+                          error.failure == SocialFailure.privateText)) &&
               _db.visit(visit.localKey)?.revision == visit.revision) {
             _failedDialogueTurns.add((visit.localKey, visit.revision));
           }

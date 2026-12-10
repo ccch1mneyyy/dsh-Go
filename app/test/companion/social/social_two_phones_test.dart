@@ -1617,6 +1617,56 @@ void main() {
     expect(hostRunner.calls, isEmpty);
   });
 
+  for (final role in VisitSpeaker.values) {
+    test('asynchronous ${role.name} missing model waits for an explicit retry', () async {
+      final (guestRunner, hostRunner, _, _) = await enableDialogues();
+      final phone = role == VisitSpeaker.guest ? guest : host;
+      final peer = role == VisitSpeaker.guest ? host : guest;
+      final runner = role == VisitSpeaker.guest ? guestRunner : hostRunner;
+      final firstStep = role == VisitSpeaker.guest ? 'reply:0' : 'reply:1';
+      var configured = false;
+      runner.beforeStep = (_) async {
+        if (!configured) throw const SocialException(SocialFailure.noModel);
+      };
+      final postsBefore = worker.mailPosts[peer.id] ?? 0;
+      if (role == VisitSpeaker.guest) {
+        await guest.actions.sendVisit(host.id, gift: VisitGift.tea);
+        await guest.until((state) => state.visitFailure == SocialFailure.noModel);
+      } else {
+        await openDialogue();
+        await host.actions.sync();
+        await hostRunner.untilStep(firstStep);
+      }
+      final visitId = guest.state.outing!.visitId!;
+      for (var i = 0; i < 3; i++) {
+        await phone.actions.sync();
+      }
+      expect(phone.state.hasRetryableVisits, isTrue);
+      expect(runner.calls, [firstStep]);
+      expect(worker.mailPosts[peer.id] ?? 0, postsBefore);
+      expect(guest.state.outing!.transcript, hasLength(role == VisitSpeaker.guest ? 0 : 1));
+
+      configured = true;
+      await phone.actions.retryVisit(visitId: 'another-visit');
+      expect(runner.calls, [firstStep]);
+      await phone.actions.retryVisit(visitId: visitId);
+      await worker.untilMailPosts(peer.id, postsBefore + 1);
+      if (role == VisitSpeaker.guest) await syncReply(host, guest);
+      await syncReply(guest, host);
+      await syncReply(host, guest);
+      await syncReply(guest, host);
+      await host.actions.sync();
+      await guest.until((state) => state.homecoming != null);
+      await host.until((state) => state.postcards.isNotEmpty);
+      expect(phone.state.hasRetryableVisits, isFalse);
+      expect(runner.calls, [firstStep, firstStep, role == VisitSpeaker.guest ? 'reply:2' : 'reply:3', 'summary']);
+      expect(guest.state.postcards, hasLength(1));
+      expect(host.state.postcards, hasLength(1));
+      expect(guest.state.postcards.single.transcript.map((line) => line.text), _dialogueLines.map((line) => line.text));
+      expect(host.state.postcards.single.transcript.map((line) => line.text), _dialogueLines.map((line) => line.text));
+    });
+  }
+
   test('asynchronous host format failure waits for an explicit retry', () async {
     final (guestRunner, hostRunner, _, _) = await enableDialogues();
     var failReply = true;
