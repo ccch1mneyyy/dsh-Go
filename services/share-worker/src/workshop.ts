@@ -203,10 +203,7 @@ async function publicRoute(request: Request, env: Env, ctx: Ctx, url: URL): Prom
   if (picture) {
     const state = snapshot.state, byId = new Map(state.submissions.map(s => [s.submissionId, s]));
     const submission = state.current.map(sid => byId.get(sid)).find(s => s?.preview?.path === url.pathname);
-    need(submission?.status === 'approved' && submission.preview, 'not_found', 404);
-    const key = releaseId(submission.metadata), release = state.releases.find(r => releaseId(r) === key);
-    need(release && release.sha256 === submission.metadata.sha256 && release.size === submission.metadata.size &&
-      !state.withdrawn.some(w => releaseId(w) === key), 'not_found', 404);
+    need(submission?.preview, 'not_found', 404);
     return servePreview(request, env, submission.preview);
   }
   const match = /^\/market\/workshop\/(pet|companion|theme)\/([^/]+)\/([^/]+)\/([a-f0-9]{64})\.zip$/.exec(url.pathname);
