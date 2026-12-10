@@ -69,6 +69,26 @@ class _HeldCardCodec extends SocialCardCodec {
   }
 }
 
+class _HeldSigningCodec extends SocialCardCodec {
+  final entered = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  Future<SignedSocialCard> sign(
+    SocialCard card,
+    SocialIdentity identity, {
+    required int updatedAtMs,
+    Map<String, dynamic>? whaleIsland,
+  }) async {
+    final signed = await super.sign(card, identity, updatedAtMs: updatedAtMs, whaleIsland: whaleIsland);
+    if (!entered.isCompleted) {
+      entered.complete();
+      await release.future;
+    }
+    return signed;
+  }
+}
+
 /// The HTTP boundary stores public cards and opaque mail. It has no phone keys.
 class _Worker {
   final cards = <String, List<int>>{};
@@ -1753,6 +1773,109 @@ void main() {
       await guest.actions.sync();
       expect(guest.state.neighbors, isEmpty);
       expect(worker.mail[hostId], isEmpty);
+    });
+  }
+
+  for (final (outcome, interrupted, reconcileBeforeRelease, afterPeerVerification) in [
+    ('can finish for the same companion', false, true, false),
+    ('cannot outlive a failed handoff', true, true, false),
+    ('checks an unreconciled handoff before committing', true, false, false),
+    ('rechecks a failed handoff after peer verification', true, false, true),
+  ]) {
+    testWidgets('a paused card publication $outcome', (tester) async {
+      final previous = SharedPreferencesStorePlatform.instance;
+      final disk = _HandoffDisk({...await previous.getAll(), 'flutter.companion_identity_owner': 'A'});
+      SharedPreferencesStorePlatform.instance = disk;
+      SharedPreferences.resetStatic();
+      addTearDown(() {
+        SharedPreferences.resetStatic();
+        SharedPreferencesStorePlatform.instance = previous;
+      });
+      late WidgetRef room;
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: guest.container,
+          child: Consumer(
+            builder: (context, ref, _) {
+              room = ref;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      await tester.runAsync(() async {
+        await guest.publish();
+        if (afterPeerVerification) {
+          await host.publish();
+          await pair();
+        }
+        final guestId = guest.id;
+        final actions = guest.actions;
+        final store = await guest.container.read(socialStoreProvider.future);
+        final generation = store.rosterGeneration;
+        final epoch = room.read(socialRosterChangeProvider);
+        const nextName = '正在确认的新名片';
+        final proposed = guest.state.card!.copyWith(fishName: nextName);
+        final codec = _HeldSigningCodec();
+        final peerCodec = _HeldCardCodec()..from = host.id;
+        guest.codec = afterPeerVerification ? peerCodec : codec;
+        final entered = afterPeerVerification ? peerCodec.entered : codec.entered;
+        final release = afterPeerVerification ? peerCodec.release : codec.release;
+        guest.container.invalidate(socialClientProvider);
+        final puts = <String>[];
+        worker.beforeRequest = (request) async {
+          if (request.method == 'PUT' && request.url.path == '/api/fish/v1/$guestId/card') {
+            puts.add(request.body);
+          }
+        };
+        final attempt = actions.publishCard(proposed).then<Object?>((_) => null, onError: (Object error) => error);
+        const watchdog = Duration(seconds: 5);
+        try {
+          await entered.future.timeout(watchdog);
+          expect(puts, isEmpty);
+          if (interrupted) {
+            disk.rejectNameRemoval = true;
+            expect(await companionAdoptIdentity(room, 'B').timeout(watchdog), isFalse);
+            expect(disk.rejectNameRemoval, isFalse);
+            expect(await currentSocialRosterOwner(), isNull);
+            expect(room.read(socialRosterChangeProvider), epoch);
+          }
+          // This is a real concurrent local action: it reconciles any durable
+          // handoff even when no completed-handoff notification was emitted.
+          if (reconcileBeforeRelease) {
+            await actions.setSharePulse(!guest.state.sharePulse).timeout(watchdog);
+            expect(store.rosterGeneration, generation + (interrupted ? 1 : 0));
+            if (interrupted) {
+              expect(store.ownWire, isNull);
+              expect(guest.state.card, isNull);
+            }
+          }
+          release.complete();
+          expect(await attempt.timeout(watchdog), isNull);
+          if (interrupted) {
+            expect(store.ownWire, isNull);
+            expect(guest.state.card, isNull);
+            expect(puts, isEmpty);
+          }
+          await actions.sync().timeout(watchdog);
+          expect(store.rosterGeneration, generation + (interrupted ? 1 : 0));
+          if (interrupted) {
+            expect(store.ownWire, isNull);
+            expect(guest.state.card, isNull);
+            expect(puts, isEmpty);
+            expect(worker.cards.containsKey(guestId), isFalse);
+          } else {
+            expect(store.ownWire!['fishName'], nextName);
+            expect(guest.state.card!.fishName, nextName);
+            expect(puts, hasLength(1));
+            expect((jsonDecode(utf8.decode(worker.cards[guestId]!)) as Map)['fishName'], nextName);
+          }
+        } finally {
+          worker.beforeRequest = null;
+          if (!release.isCompleted) release.complete();
+          await attempt.timeout(watchdog);
+        }
+      });
     });
   }
 
