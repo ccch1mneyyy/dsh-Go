@@ -21969,7 +21969,7 @@ class L10nZh extends L10n {
   String get slimPetsDetail => '聊天页里陪你干活的小宠物';
 
   @override
-  String get slimWhaleIslandDetail => '点个 Star 领一座 3D 小岛';
+  String get slimWhaleIslandDetail => '有只小鲸鱼的 3D 小岛';
 
   @override
   String get slimCommunityDetail => '论坛和交流群';
