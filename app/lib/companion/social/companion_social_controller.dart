@@ -1279,13 +1279,13 @@ class RealCompanionSocialController extends CompanionSocialController {
   ) async {
     final guest = visit.selfRole == VisitSpeaker.guest;
     final fallback = visit.realCount < 4;
-    // The guest's phone wrote a report for a host who didn't answer; it serves
-    // when she isn't hosting, and when there's no model of her own to write one.
+    // The guest's report serves hosts with no confirmed line of their own,
+    // or when they cannot write a local summary.
     final guestReport = !guest && fallback
         ? VisitSummary(reportForOwner: visit.report!, memoryIndices: const [2, 3])
         : null;
     VisitSummary summary;
-    if (guestReport != null && (_db.hidden || !_db.receiveGuests)) {
+    if (guestReport != null && (visit.realCount < 2 || _db.hidden || !_db.receiveGuests)) {
       summary = guestReport;
     } else {
       final visitor = _model(runner);
