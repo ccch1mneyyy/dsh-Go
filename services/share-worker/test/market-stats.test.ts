@@ -229,6 +229,118 @@ describe('MarketStats installs, likes, reactions, me, and IP anti-abuse', () => 
     expect(await otherIp.json()).toMatchObject({ downloads: MAX_DAILY_INSTALLS_PER_IP_ITEM + 1, counted: true });
   });
 
+  it('keeps one per-IP daily like quota when a signed request crosses midnight before DO admission', async () => {
+    const beforeMidnight = Date.parse('2026-12-10T15:59:59.999Z');
+    const afterMidnight = beforeMidnight + 2;
+    vi.setSystemTime(beforeMidnight);
+    const f = setup();
+    const target = 'plugin:@dsh-go/demo';
+    const namespace = f.env.MARKET_STATS!;
+    const transitions: { from: number; to: number }[] = [];
+    let internalCalls = 0;
+
+    // Keep the real signed router and MarketStats handler. Only let the first
+    // asynchronous namespace handoff span the UTC+8 day boundary.
+    f.env.MARKET_STATS = {
+      idFromName: (name: string) => namespace.idFromName(name),
+      get: (id: DurableObjectId) => {
+        const stub = namespace.get(id);
+        return {
+          fetch: async (url: string, init?: RequestInit) => {
+            if (new URL(url).pathname === '/like') {
+              internalCalls++;
+              if (transitions.length === 0) {
+                transitions.push({ from: Date.now(), to: afterMidnight });
+                vi.setSystemTime(afterMidnight);
+              }
+            }
+            return stub.fetch(url, init);
+          },
+        };
+      },
+    } as unknown as DurableObjectNamespace;
+
+    const responses: { status: number; body: unknown; signedAt: string | null }[] = [];
+    const callsPerRequest: number[] = [];
+    for (let i = 0; i < MAX_DAILY_LIKES_PER_IP_ITEM + 1; i++) {
+      const request = await signedRequest(makeIdentity(), 'PUT', '/api/market/v1/like', { target, liked: true });
+      const signedAt = request.headers.get('X-Market-Time');
+      const callsBefore = internalCalls;
+      const response = await worker.fetch(request, f.env, makeCtx().ctx);
+      callsPerRequest.push(internalCalls - callsBefore);
+      responses.push({ status: response.status, body: await response.json(), signedAt });
+    }
+    const daily = f.statsDo.storage.sql.exec<{ day: string; likes_delta: number }>(
+      'SELECT day, likes_delta FROM item_daily WHERE item_key = ? ORDER BY day', target,
+    ).toArray();
+    const guards = f.statsDo.storage.sql.exec<{ day: string; count: number; buckets: number }>(
+      'SELECT day, SUM(count) AS count, COUNT(*) AS buckets FROM ip_guard WHERE scope = ? GROUP BY day ORDER BY day',
+      `like:${target}`,
+    ).toArray();
+    console.info('MARKET_DAY_BOUNDARY_OBSERVATION', JSON.stringify({ transitions, responses, callsPerRequest, daily, guards }));
+
+    expect(transitions).toEqual([{ from: beforeMidnight, to: afterMidnight }]);
+    expect.soft(responses.map((response) => response.status)).toEqual([200, 200, 200, 429]);
+    expect.soft(callsPerRequest).toEqual([2, 1, 1, 1]);
+    expect.soft(daily).toEqual([{ day: '2026-12-11', likes_delta: MAX_DAILY_LIKES_PER_IP_ITEM }]);
+    expect.soft(guards).toEqual([{ day: '2026-12-11', count: MAX_DAILY_LIKES_PER_IP_ITEM, buckets: 1 }]);
+  });
+
+  it('stops after one daily-guard retry if the second DO admission crosses another midnight', async () => {
+    const beforeMidnight = Date.parse('2026-12-10T15:59:59.999Z');
+    const afterMidnight = beforeMidnight + 2;
+    vi.setSystemTime(beforeMidnight);
+    const f = setup();
+    const namespace = f.env.MARKET_STATS!;
+    let internalCalls = 0;
+    const transitions: { from: number; to: number }[] = [];
+    const admissions: { status: number; day: string | null }[] = [];
+
+    // The public request is really signed and verified at the initial time.
+    // Two controlled internal handoff delays exercise the retry bound; the
+    // second advances a whole day and does not model ordinary network latency.
+    f.env.MARKET_STATS = {
+      idFromName: (name: string) => namespace.idFromName(name),
+      get: (id: DurableObjectId) => {
+        const stub = namespace.get(id);
+        return {
+          fetch: async (url: string, init?: RequestInit) => {
+            if (new URL(url).pathname === '/like') {
+              internalCalls++;
+              if (internalCalls <= 2) {
+                const to = afterMidnight + (internalCalls - 1) * DAY_MS;
+                transitions.push({ from: Date.now(), to });
+                vi.setSystemTime(to);
+              }
+            }
+            const response = await stub.fetch(url, init);
+            admissions.push({ status: response.status, day: response.headers.get('X-Market-Day') });
+            return response;
+          },
+        };
+      },
+    } as unknown as DurableObjectNamespace;
+
+    const request = await signedRequest(makeIdentity(), 'PUT', '/api/market/v1/like', {
+      target: 'plugin:@dsh-go/demo', liked: true,
+    });
+    const response = await worker.fetch(request, f.env, makeCtx().ctx);
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: 'stats_unavailable' });
+    expect(internalCalls).toBe(2);
+    expect(transitions).toEqual([
+      { from: beforeMidnight, to: afterMidnight },
+      { from: afterMidnight, to: afterMidnight + DAY_MS },
+    ]);
+    expect(admissions).toEqual([
+      { status: 409, day: '2026-12-11' },
+      { status: 409, day: '2026-12-12' },
+    ]);
+    for (const table of ['item_counters', 'item_likes', 'item_daily', 'ip_guard']) {
+      expect(f.statsDo.storage.sql.exec<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table}`).one().count).toBe(0);
+    }
+  });
+
   it('supports idempotent likes/unlikes and never blocks unlikes under IP guard', async () => {
     const f = setup();
     const voters = Array.from({ length: MAX_DAILY_LIKES_PER_IP_ITEM + 1 }, () => makeIdentity());
