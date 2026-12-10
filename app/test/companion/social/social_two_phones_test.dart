@@ -29,7 +29,7 @@ import 'package:dsh_app/whale_island/whale_island_client.dart';
 import 'package:dsh_app/whale_island/whale_island_dna.dart';
 import 'package:dsh_client/companion.dart'
     show CompanionMemory, CompanionMemoryScopeStore, CompanionMemoryStore, MemoryRow;
-import 'package:flutter/services.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter/widgets.dart' show AppLifecycleState, SizedBox, StringCharacters;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
