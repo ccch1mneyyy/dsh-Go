@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -9,7 +9,8 @@ const source = new URL('../scripts/e2e.mjs', import.meta.url);
 const usage = 'usage: node scripts/e2e.mjs <base-url> [--admin-key-file <file>]\n';
 let root: string;
 
-beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'dshgo-e2e-cli-')); });
+// Keep platform temp-directory symlinks separate from URL-encoding coverage.
+beforeEach(() => { root = realpathSync(mkdtempSync(join(tmpdir(), 'dshgo-e2e-cli-'))); });
 afterEach(() => { rmSync(root, { recursive: true, force: true }); });
 
 it.each(['plain', 'with space', '鲸屿'])('reports missing arguments when run from %s', directory => {
