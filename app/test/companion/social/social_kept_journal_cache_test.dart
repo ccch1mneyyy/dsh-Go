@@ -117,7 +117,6 @@ void main() {
     expect(counted.bodyRows, 128);
     expect(counted.bodyReads, 1, reason: 'Cold loading must remain a batch operation.');
     expect(counted.bodyBytes, greaterThan(0));
-    final coldBytes = counted.bodyBytes;
 
     counted.resetCounts();
     store.markRead(_first);
@@ -127,7 +126,6 @@ void main() {
     final changed = warm.postcards.singleWhere((card) => card.id == _first);
     expect(warm.postcards.map((card) => card.id), cold.postcards.map((card) => card.id));
     expect((changed.read, changed.kept, warm.sharePulse), (true, true, false));
-    print(jsonEncode({'cold_body_bytes': coldBytes, 'warm_body_bytes': counted.bodyBytes}));
     expect(counted.bodyRows, 0);
     expect(counted.bodyBytes, 0);
 
@@ -179,8 +177,9 @@ void main() {
       };
       counted.afterSelect = (result) {
         if (phase == 'version' && result.columnNames.contains('data_version')) change();
-        if (phase == 'settings' && result.columnNames.contains('pace') && result.columnNames.contains('pulse'))
+        if (phase == 'settings' && result.columnNames.contains('pace') && result.columnNames.contains('pulse')) {
           change();
+        }
       };
       try {
         final current = _projection(store.snapshot(_at));
