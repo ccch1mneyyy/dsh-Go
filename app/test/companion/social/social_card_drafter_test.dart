@@ -84,7 +84,10 @@ void main() {
     final inputs = <String>[];
     final draft = await ModelSocialCardDrafter(
       _replies([
-        jsonEncode({..._reply, 'tags': ['', null]}),
+        jsonEncode({
+          ..._reply,
+          'tags': ['', null],
+        }),
         jsonEncode(_reply),
       ], inputs),
       () => 'en',
