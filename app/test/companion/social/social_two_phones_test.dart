@@ -11,6 +11,7 @@ import 'package:dsh_app/companion/companion_roster.dart';
 import 'package:dsh_app/companion/companion_state.dart' show companionNameProvider;
 import 'package:dsh_app/companion/social/companion_social_controller.dart';
 import 'package:dsh_app/companion/social/companion_social_roster.dart';
+import 'package:dsh_app/companion/social/diplomatic_runner.dart';
 import 'package:dsh_app/companion/social/social_card_codec.dart';
 import 'package:dsh_app/companion/social/social_card_drafter.dart';
 import 'package:dsh_app/companion/social/social_client.dart';
@@ -1777,6 +1778,94 @@ void main() {
     expect(guestMemory.events.values.single.text, isNot(contains('owner@example.com')));
     expect(guestMemory.events.values.single.text, isNot(contains('在院子看雨')));
   });
+
+  for (final sharesRecent in [true, false]) {
+    test(
+      sharesRecent
+          ? 'disabling shared memories cancels the pending model before its format correction'
+          : 'disabling empty shared memories preserves the pending model and its correction',
+      () async {
+        const watchdog = Duration(seconds: 10);
+        const recent = '窗台上的薄荷今天长了新叶。';
+        final (_, _, guestMemory, _) = await enableDialogues();
+        guestMemory.recentText = sharesRecent ? recent : '';
+        final entered = Completer<void>();
+        final release = Completer<void>();
+        final inputs = <String>[];
+        final cancelSignals = <Future<void>>[];
+        final cancelledCalls = <int>{};
+        addTearDown(() {
+          if (!release.isCompleted) release.complete();
+        });
+        guest.visitModel = DiplomaticRunner(
+          ({required system, required input, required maxTokens, cancelled}) async {
+            final call = inputs.length;
+            inputs.add(input);
+            expect(cancelled, isNotNull);
+            final signal = cancelled!;
+            cancelSignals.add(signal);
+            unawaited(signal.then<void>((_) {
+              cancelledCalls.add(call);
+            }));
+            if (call == 0) {
+              entered.complete();
+              // Keep the physical model call pending until the owner's change
+              // and a new sync finish. Cancellation still has to drain it.
+              await release.future;
+              // A complete ordinary reply missing the opening gift name.
+              return jsonEncode({'text': '门口的风很轻。'});
+            }
+            return jsonEncode({'text': '我带着桂花茶来坐一会。', 'giftName': '桂花茶'});
+          },
+          () => 'zh',
+        );
+        guest.restart();
+        await guest.actions.sync();
+        await guest.actions.setShareVisitMemories(true);
+        final hostId = host.id;
+        final posts = (worker.mailPosts[hostId] ?? 0) + 1;
+        await guest.actions.sendVisit(hostId, gift: VisitGift.tea);
+        await entered.future.timeout(watchdog);
+        expect(inputs, hasLength(1));
+        expect(inputs.single.contains(recent), sharesRecent);
+        expect(inputs.single.contains('"recentContext"'), sharesRecent);
+        final visitId = guest.state.outing!.visitId!;
+        final store = await phoneStore(guest);
+        expect(store.visit(visitId)!.prefix, isEmpty);
+
+        await guest.actions.setShareVisitMemories(false);
+        // Ask for recovery while the first call still owns the lane. Neither
+        // scenario may launch an overlapping physical model call.
+        await guest.actions.sync().timeout(watchdog);
+        await Future<void>.value();
+        final cancelledBeforeReply = cancelledCalls.contains(0);
+        final callsBeforeReply = inputs.length;
+        release.complete();
+        await worker.untilMailPosts(hostId, posts).timeout(watchdog);
+
+        expect(inputs.last, isNot(contains(recent)));
+        expect(inputs.last, isNot(contains('"recentContext"')));
+        expect(guestMemory.recentReads, 1);
+        expect(store.visit(visitId)!.prefix, hasLength(1));
+        expect(worker.mailPosts[hostId], posts);
+        expect(
+          (
+            cancelledBeforeReply,
+            callsBeforeReply,
+            inputs.where((input) => input.contains(recent)).length,
+            inputs.length,
+          ),
+          (sharesRecent, 1, sharesRecent ? 1 : 0, 2),
+          reason: '(cancelled before held reply, calls before reply, shared-context calls, total model calls)',
+        );
+        expect(cancelledCalls, sharesRecent ? <int>{0} : <int>{});
+        // The empty excerpt keeps the same live request and its normal
+        // correction. A cancelled shared request recovers under a new signal.
+        expect(cancelSignals.last, sharesRecent ? isNot(same(cancelSignals.first)) : same(cancelSignals.first));
+      },
+    );
+  }
+
 
   Future<String> hostUnusableExchangeKey() async {
     final identity = await host.container.read(socialIdentityProvider.future);
