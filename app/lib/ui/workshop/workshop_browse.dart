@@ -1,6 +1,6 @@
 // 「发现」: the public catalogue as an app-store list (search, kind chips,
 // rows), with the cached content up first and a refresh that never takes the
-// old rows away (docs/design/workshop-app.md).
+// old rows away (docs/design/workshop.md).
 
 import 'dart:async';
 

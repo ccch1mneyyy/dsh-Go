@@ -44,7 +44,7 @@ A web page, an npm release, a market index entry and an installable app are four
 |---|---|
 | Published on npm | `npm view … --json` |
 | In the dshfind index | query dshfind's format-1 index `https://api.dshfind.com/market/dsh-index.json` by exact name (see the from-zero example); it feeds the **all** section |
-| In the official market index | query the official market's format-1 index `https://go.dshtui.com/market/index.json` by exact name; it feeds the **official** and **adapted for DSH Go** sections |
+| In the official market index | query the official market's format-1 index `https://go.chimneys.ai/market/index.json` by exact name; it feeds the **official** and **adapted for DSH Go** sections |
 | Visible in the app | search the app, check version, source and section filter |
 | Installs and runs | install on the target host and make one real tool call |
 

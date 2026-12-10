@@ -1,8 +1,8 @@
 # DSH Go 插件市场
 
-这是待拆出到公开仓库 `ccch1mneyyy/dsh-go-market` 的完整目录。安装入口是 DSH Go 的插件市场；本仓库只维护锁定版本的目录与静态检查结果，不托管或执行插件代码。
+公开插件市场目录 `ccch1mneyyy/dsh-go-market` 的维护源码。本目录只维护锁定版本的插件条目与静态检查器，不托管或执行插件代码。
 
-发布产物：`index.json` 使用 DSH 格式 1，`dsh-go.json` 使用 DSH Go sidecar schema 1，`audit.json` 保留本次结构化扫描证据。Worker 对外提供 `https://go.dshtui.com/market/`，分享页为 `https://go.dshtui.com/p/<encodeURIComponent(包名)>`。
+发布产物：`index.json` 使用 DSH 格式 1，`dsh-go.json` 使用 DSH Go sidecar schema 1，`audit.json` 保留本次结构化扫描证据。Worker 对外提供 `https://go.chimneys.ai/market/`，分享页为 `https://go.chimneys.ai/p/<encodeURIComponent(包名)>`。
 
 ## 提交插件
 
@@ -82,4 +82,4 @@ npm run watch                 # 查 dist-tags.latest 并检查新版，输出 re
 - 每日 `watch.yml` 为通过扫描的新版创建只改一个条目的 PR，并显式调用 `workflow_dispatch` 复用完整检查。GitHub 的 GITHUB_TOKEN 不会递归触发普通 PR/push 事件；发布工作流另有每十分钟定时补偿（GitHub 排程可能延迟），手动 dispatch 也可立即发布。相关行为见 [GitHub 官方事件文档](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)。
 - Worker 默认上游是 `https://ccch1mneyyy.github.io/dsh-go-market/`；可用 `MARKET_SOURCE_URL` 改为另一个 HTTPS 发布根地址。复用已有 QUOTA KV 存整组成功副本，不设过期，十分钟刷新；上游失败继续返回旧副本并带 `X-Market-Stale: true`，未有成功副本时返回 503。缓存不等于永久在线保证，KV 写入失败时仅当前 isolate 内存可保留新副本。
 
-首批候选及不能上架的实际原因见 `candidates/README.md`。媒体包发布后再移入 plugins，不占用空包、不生成虚假的审核数据。
+暂未收录的候选条目放在 `candidates/`，不参与正式索引生成；待满足全部检查条件后再移入 `plugins/`。

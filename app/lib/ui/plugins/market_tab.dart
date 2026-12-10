@@ -18,8 +18,8 @@ import 'plugin_detail_sheet.dart';
 import 'plugin_widgets.dart';
 import 'plugins_screen.dart';
 
-/// 「插件市场」: search, then three sections (docs/design/plugin-market.md
-/// §2) — 官方 and 适配 DSH Go from the official index, 全部 (dshfind's
+/// 「插件市场」: search, then three sections (docs/design/plugin-seams.md)
+/// — 官方 and 适配 DSH Go from the official index, 全部 (dshfind's
 /// catalogue with the official entries in place, category chips) as cards —
 /// and 提交插件 at the bottom.
 class MarketSliver extends ConsumerStatefulWidget {

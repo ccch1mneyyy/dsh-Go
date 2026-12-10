@@ -10,9 +10,8 @@ import 'welcome_page.dart';
 /// First-run pages. [apiKey] is the "connect DeepSeek" step: account sign-in
 /// first, API key as the alternative.
 ///
-/// On this phone, first run sets up while the runtime unpacks
-/// (docs/design/onboarding-parallel-setup.md): [runtime] asks where DSH runs,
-/// [appearance], [access] (what DSH Go should do, and the permissions for it)
+/// On this phone, first run sets up while the runtime unpacks: [runtime] asks
+/// where DSH runs, [appearance], [access] (what DSH Go should do, and the permissions for it)
 /// and [apiKey] follow while it unpacks, and [finishing] waits for whatever
 /// is left of it. Upgrades, resets and a phone that only needs a key go
 /// [runtime] (the unpack itself) → [apiKey].

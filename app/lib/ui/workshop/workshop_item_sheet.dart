@@ -1,5 +1,5 @@
 // One workshop item: what it is, who made it, and the one button that
-// installs or updates it (docs/design/workshop-app.md).
+// installs or updates it (docs/design/workshop.md).
 //
 // The sheet follows the item by identity, not by the entry it was opened
 // with: a refresh may bring a new version while it is open. Installing goes

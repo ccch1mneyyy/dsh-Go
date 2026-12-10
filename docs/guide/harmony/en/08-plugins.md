@@ -75,6 +75,6 @@ Share a plugin page from its details. Opening a shared link leads to the matchin
 The Official section now includes Images and video, with no npm package name to enter. Connect to and select the target Host, then open the card to install.
 
 <!-- nav: commonSettings,mediaSettingsTitle -->
-`Settings › Images and video`
+`Settings › Images and video` · [Open](dshgo://open/media)
 
 When the plugin is missing, this page also offers installation on the current Host. Configure the provider and key on that page afterwards. Over DSH Remote, in Safe mode or when this engine can't install, the page explains why direct installation is unavailable.

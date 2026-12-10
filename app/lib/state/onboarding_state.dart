@@ -45,8 +45,7 @@ class OnboardingPrefs {
   );
 }
 
-/// The first-run pages that run while the runtime unpacks
-/// (docs/design/onboarding-parallel-setup.md), in order.
+/// The first-run pages that run while the runtime unpacks, in order.
 enum SetupStep {
   /// 选择外观.
   appearance,
