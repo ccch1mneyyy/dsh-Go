@@ -185,15 +185,20 @@ class _MessageSelectionState extends State<MessageSelection> with AutomaticKeepA
       child: Builder(
         builder: (inner) {
           _watch(SelectableRegionSelectionStatusScope.maybeOf(inner));
-          return Listener(
-            onPointerDown: (event) {
-              _down = event;
-              _hadSelection = _selected.isNotEmpty;
-              _tapUp = false;
-            },
-            onPointerUp: _onPointerUp,
-            onPointerCancel: (_) => _down = null,
-            child: widget.child,
+          final onTap = widget.onTap;
+          return Semantics(
+            // A screen reader's activation sends no pointer: the same tap.
+            onTap: onTap == null ? null : () => _selected.isEmpty ? onTap() : null,
+            child: Listener(
+              onPointerDown: (event) {
+                _down = event;
+                _hadSelection = _selected.isNotEmpty;
+                _tapUp = false;
+              },
+              onPointerUp: _onPointerUp,
+              onPointerCancel: (_) => _down = null,
+              child: widget.child,
+            ),
           );
         },
       ),

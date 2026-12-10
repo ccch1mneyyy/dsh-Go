@@ -977,7 +977,15 @@ class _TurnCardState extends State<_TurnCard> {
               Expanded(
                 child: Row(
                   children: [
-                    Text(l10n.hubSessionTurn(trace.turn), style: label),
+                    Flexible(
+                      child: Text(
+                        l10n.hubSessionTurn(trace.turn),
+                        style: label,
+                        maxLines: 1,
+                        softWrap: false,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
                     Flexible(
                       child: Text(
                         ' · ${formatWhen(trace.start, now: runClock())}',
