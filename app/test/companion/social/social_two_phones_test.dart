@@ -774,6 +774,7 @@ void main() {
     await host.actions.retryVisit(visitId: 'another-visit');
     await host.actions.sync();
     expect(hostRunner.calls, ['reply:1']);
+    expect(host.state.hasRetryableVisits, isTrue);
     expect(worker.mailPosts[guest.id], postsBefore);
     final paused = (await phoneStore(host)).visit('received.${guest.id}.$visitId')!;
     expect(paused.phase, SocialVisitPhase.active);
@@ -794,6 +795,7 @@ void main() {
       everyElement(_dialogueLines.first.text),
     );
     expect(host.state.postcards.single.transcript, hasLength(4));
+    expect(host.state.hasRetryableVisits, isFalse);
   });
 
   test('asynchronous closed summary survives empty sync and needs explicit retry', () async {
@@ -829,6 +831,7 @@ void main() {
     expect(guestRunner.calls, ['reply:0', 'reply:2', 'summary']);
     expect(guest.state.visitFailure, isNull);
     expect(guest.state.outing!.transcript, hasLength(4));
+    expect(guest.state.hasRetryableVisits, isTrue);
 
     worker.advance(const Duration(hours: 2));
     final ending = (worker.mailPosts[host.id] ?? 0) + 1;
@@ -845,6 +848,7 @@ void main() {
     expect(guest.state.postcards.single.at, finishedAt);
     expect(host.state.postcards.single.at, worker.now);
     expect(guestMemory.events.values.single.at, finishedAt);
+    expect(guest.state.hasRetryableVisits, isFalse);
     expect(guest.state.outing, isNull);
   });
 

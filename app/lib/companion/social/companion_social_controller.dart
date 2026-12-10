@@ -209,7 +209,10 @@ class RealCompanionSocialController extends CompanionSocialController {
     final pending = hosting != null;
     if (_revision != revision || day != _day) {
       _saved = _db.snapshot(now);
-      final trip = _db.pendingVisits().where((visit) => visit.selfRole == VisitSpeaker.guest).firstOrNull;
+      final visits = _db.pendingVisits();
+      final revisions = {for (final visit in visits) (visit.localKey, visit.revision)};
+      _failedDialogueTurns.removeWhere((turn) => !revisions.contains(turn));
+      final trip = visits.where((visit) => visit.selfRole == VisitSpeaker.guest).firstOrNull;
       final peer = trip == null
           ? null
           : _saved!.neighbors.where((neighbor) => neighbor.card.fishId == trip.peerFishId).firstOrNull;
@@ -229,6 +232,7 @@ class RealCompanionSocialController extends CompanionSocialController {
         state.drafting == _drafting &&
         state.outing == (_outing ?? _dialogueOuting) &&
         state.homecoming == _homecoming &&
+        state.hasRetryableVisits == _failedDialogueTurns.isNotEmpty &&
         state.visitFailure == _visitFailure) {
       return;
     }
@@ -249,6 +253,7 @@ class RealCompanionSocialController extends CompanionSocialController {
       sharePulse: s.sharePulse,
       receiveGuests: s.receiveGuests,
       shareVisitMemories: s.shareVisitMemories,
+      hasRetryableVisits: _failedDialogueTurns.isNotEmpty,
       drafting: _drafting,
       outing: _outing ?? _dialogueOuting,
       homecoming: _homecoming,
@@ -1077,6 +1082,7 @@ class RealCompanionSocialController extends CompanionSocialController {
           }
         }
       }
+      _render();
       for (final visit in _db.pendingVisitMemories()) {
         if (!ref.mounted) return;
         try {

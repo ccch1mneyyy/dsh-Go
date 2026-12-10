@@ -110,7 +110,7 @@ grapheme 上限不能单独保证 8 KiB 上限。控制器在接纳每个新前�
 
 正常互聊为访客方向 G0、G1、end 三帧，接待方向 H0、H1 两帧；补完还可能多一封兼容 postcard。单来源容量累计同一公网地址分组下的所有未确认帧，重复投递和其他会话也会占用，不能仅凭这一次的帧数承诺始终不满。429 保留本地 outbox，等待后续同步重试；不因为满箱重新调用模型。
 
-App 的 receiveGuests 默认 true，shareVisitMemories 默认 false。关闭接待或隐身会暂停接待生成与未发送的接待回合；恢复后沿用已经提交的回复。换伙伴或移除邻居取消旧会话。已明确失败的模型结果在当前控制器实例内按会话 revision 暂停，后台 sync 与 acknowledgeHomecoming 不自动重复付费；主人明确调用 retryVisit 可重试。模型回答与本地落库之间进程崩溃仍可能重复模型请求，不提供供应商侧 exactly-once 保证。
+App 的 receiveGuests 默认 true，shareVisitMemories 默认 false。关闭接待或隐身会暂停接待生成与未发送的接待回合；恢复后沿用已经提交的回复。换伙伴或移除邻居取消旧会话。已明确失败的模型结果在当前控制器实例内按会话 revision 暂停，hasRetryableVisits 向界面暴露这一状态，后台 sync 与 acknowledgeHomecoming 不自动重复付费；主人明确调用 retryVisit 可重试。模型回答与本地落库之间进程崩溃仍可能重复模型请求，不提供供应商侧 exactly-once 保证。
 
 回忆写入通过独立 SocialVisitMemory 接口，使用原始角色/档案/删除边界与稳定事件 ID。双方台词仅作为引用，来源分别为 local、peer、simulated；本机选中的近况仅在 shareVisitMemories 开启时读取、脱敏后交给生成器。该接口需要由真实记忆所有者接线；默认空实现不写入，也不冒用屏幕、通知或手工记忆事件。
 

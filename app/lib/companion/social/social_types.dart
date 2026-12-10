@@ -220,6 +220,7 @@ class CompanionSocialState {
     this.hidden = false,
     this.receiveGuests = true,
     this.shareVisitMemories = false,
+    this.hasRetryableVisits = false,
   });
 
   /// False until this phone's social identity is loaded.
@@ -260,6 +261,9 @@ class CompanionSocialState {
 
   /// Whether the controller may offer a short redacted local memory to a visit.
   final bool shareVisitMemories;
+
+  /// A local guest or host generation is paused until an explicit retry.
+  final bool hasRetryableVisits;
 
   int get unread => postcards.where((p) => !p.read).length;
 }
