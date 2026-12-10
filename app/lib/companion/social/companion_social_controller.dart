@@ -549,6 +549,8 @@ class RealCompanionSocialController extends CompanionSocialController {
     // counts when she reopens the app after the visit's deadline.
     final frames = await _client.fetchMail(_self);
     final ack = <String>[];
+    final delayedOpenings = <(String, String)>{};
+    (Object, StackTrace)? admissionFailure;
     for (final item in frames) {
       _checkLive();
       SocialMail mail;
@@ -561,7 +563,20 @@ class RealCompanionSocialController extends CompanionSocialController {
       // A handoff may have persisted while the frame was being authenticated.
       await _reconcileRoster();
       _checkLive();
-      if (await _receive(mail, arrivedAt: DateTime.fromMillisecondsSinceEpoch(item.at))) ack.add(item.id);
+      final hostEvent = mail.kind == 'visit_open' ||
+          mail.kind == 'visit_end' ||
+          mail.kind == 'postcard' ||
+          mail.kind == 'visit_reply' && mail.body['turn'] == 2;
+      if (hostEvent && delayedOpenings.contains((mail.from.card.fishId, mail.body['id']! as String))) continue;
+      try {
+        if (await _receive(mail, arrivedAt: DateTime.fromMillisecondsSinceEpoch(item.at))) ack.add(item.id);
+      } on SqliteException catch (error, trace) {
+        if (mail.kind != 'visit_open') rethrow;
+        // Keep this opening and its ending together until local admission can
+        // capture its scope. Other visits and invitations can still progress.
+        delayedOpenings.add((mail.from.card.fishId, mail.body['id']! as String));
+        admissionFailure ??= (error, trace);
+      }
     }
     _expireDialogues();
     _render();
@@ -569,6 +584,7 @@ class RealCompanionSocialController extends CompanionSocialController {
     _checkLive();
     pending ??= await _drainOutbox(delayed: delayed);
     if (pending != null) throw pending;
+    if (admissionFailure case final (error, trace)?) Error.throwWithStackTrace(error, trace);
     await _autoVisit();
   }
 
