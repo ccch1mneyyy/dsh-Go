@@ -62,8 +62,7 @@ import 'app_localizations_zh.dart';
 /// be consistent with the languages listed in the L10n.supportedLocales
 /// property.
 abstract class L10n {
-  L10n(String locale)
-    : localeName = intl.Intl.canonicalizedLocale(locale.toString());
+  L10n(String locale) : localeName = intl.Intl.canonicalizedLocale(locale.toString());
 
   final String localeName;
 
@@ -83,19 +82,15 @@ abstract class L10n {
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
   /// of delegates is preferred or required.
-  static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
-      <LocalizationsDelegate<dynamic>>[
-        delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
-      ];
+  static const List<LocalizationsDelegate<dynamic>> localizationsDelegates = <LocalizationsDelegate<dynamic>>[
+    delegate,
+    GlobalMaterialLocalizations.delegate,
+    GlobalCupertinoLocalizations.delegate,
+    GlobalWidgetsLocalizations.delegate,
+  ];
 
   /// A list of this localizations delegate's supported locales.
-  static const List<Locale> supportedLocales = <Locale>[
-    Locale('en'),
-    Locale('zh'),
-  ];
+  static const List<Locale> supportedLocales = <Locale>[Locale('en'), Locale('zh')];
 
   /// No description provided for @a11yRestoreTitle.
   ///
@@ -2771,11 +2766,7 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'{title} {detail}，用时 {duration}'**
-  String activityTraceSpanSemantics(
-    String title,
-    String detail,
-    String duration,
-  );
+  String activityTraceSpanSemantics(String title, String detail, String duration);
 
   /// No description provided for @activityTraceGroupSemantics.
   ///
@@ -8565,13 +8556,7 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'{title}\n{objective}\n{status} · 第 {rounds}/{max} 轮'**
-  String chatCommandGoalSummary(
-    String title,
-    String objective,
-    String status,
-    int rounds,
-    int max,
-  );
+  String chatCommandGoalSummary(String title, String objective, String status, int rounds, int max);
 
   /// No description provided for @chatCommandFailed.
   ///
@@ -13038,11 +13023,7 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'查看了 {entries} 项，其中 {supported} 份是所选格式，找到 {matches} 份符合日期的稿件。'**
-  String companionFindCoverage(
-    String entries,
-    String supported,
-    String matches,
-  );
+  String companionFindCoverage(String entries, String supported, String matches);
 
   /// No description provided for @companionFindEnumerationComplete.
   ///
@@ -13456,12 +13437,7 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'修改这次对稿：{deadline}；{exit}；{queue}；{inputs}。两个原文件都别动。'**
-  String companionCompareAmendSource(
-    String deadline,
-    String exit,
-    String queue,
-    String inputs,
-  );
+  String companionCompareAmendSource(String deadline, String exit, String queue, String inputs);
 
   /// No description provided for @companionCompareChooseAgain.
   ///
@@ -18160,21 +18136,13 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'每月 {days} 日且{weekdays}{months}'**
-  String featuresCronMonthDaysAndWeekdays(
-    String days,
-    String weekdays,
-    String months,
-  );
+  String featuresCronMonthDaysAndWeekdays(String days, String weekdays, String months);
 
   /// No description provided for @featuresCronMonthDaysOrWeekdays.
   ///
   /// In zh, this message translates to:
   /// **'每月 {days} 日或{weekdays}{months}'**
-  String featuresCronMonthDaysOrWeekdays(
-    String days,
-    String weekdays,
-    String months,
-  );
+  String featuresCronMonthDaysOrWeekdays(String days, String weekdays, String months);
 
   /// No description provided for @featuresCronHourRange.
   ///
@@ -19392,12 +19360,7 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'更新 Agent 预设「{name}」（{id}）：在工作区写下这两个文件（内容原样），用 plugin_manager 先移除组合包 `{replacing}`，再用 install_bundle 安装 `{directory}` 目录。只做这些。\n\n'**
-  String featuresPresetUpdateRequest(
-    String name,
-    String id,
-    String replacing,
-    String directory,
-  );
+  String featuresPresetUpdateRequest(String name, String id, String replacing, String directory);
 
   /// No description provided for @featuresZoneThisPhone.
   ///
@@ -24168,6 +24131,132 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'此插件来自 Git 仓库，安装时需要连接 GitHub。'**
   String get marketGitInstallNote;
+
+  /// No description provided for @marketSortLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'排序'**
+  String get marketSortLabel;
+
+  /// No description provided for @marketSortDefault.
+  ///
+  /// In zh, this message translates to:
+  /// **'默认'**
+  String get marketSortDefault;
+
+  /// No description provided for @marketSortTrending.
+  ///
+  /// In zh, this message translates to:
+  /// **'热门'**
+  String get marketSortTrending;
+
+  /// No description provided for @marketSortDownloads.
+  ///
+  /// In zh, this message translates to:
+  /// **'最多安装'**
+  String get marketSortDownloads;
+
+  /// No description provided for @marketSortLikes.
+  ///
+  /// In zh, this message translates to:
+  /// **'最多赞'**
+  String get marketSortLikes;
+
+  /// No description provided for @marketSortNewest.
+  ///
+  /// In zh, this message translates to:
+  /// **'最新'**
+  String get marketSortNewest;
+
+  /// No description provided for @marketStatsDownloads.
+  ///
+  /// In zh, this message translates to:
+  /// **'安装'**
+  String get marketStatsDownloads;
+
+  /// No description provided for @marketStatsLikes.
+  ///
+  /// In zh, this message translates to:
+  /// **'赞'**
+  String get marketStatsLikes;
+
+  /// No description provided for @marketLikeAction.
+  ///
+  /// In zh, this message translates to:
+  /// **'赞'**
+  String get marketLikeAction;
+
+  /// No description provided for @marketLikedAction.
+  ///
+  /// In zh, this message translates to:
+  /// **'已赞'**
+  String get marketLikedAction;
+
+  /// No description provided for @marketLikeRateLimited.
+  ///
+  /// In zh, this message translates to:
+  /// **'操作太频繁，请稍后再试'**
+  String get marketLikeRateLimited;
+
+  /// No description provided for @marketLikeFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'未能保存，请稍后再试'**
+  String get marketLikeFailed;
+
+  /// No description provided for @marketReactionsTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'大家怎么看'**
+  String get marketReactionsTitle;
+
+  /// No description provided for @marketReactionsHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'最多选 2 个'**
+  String get marketReactionsHint;
+
+  /// No description provided for @marketReactionsLimitNotice.
+  ///
+  /// In zh, this message translates to:
+  /// **'最多选择 2 个口碑标签'**
+  String get marketReactionsLimitNotice;
+
+  /// No description provided for @marketReactionStable.
+  ///
+  /// In zh, this message translates to:
+  /// **'稳定省心'**
+  String get marketReactionStable;
+
+  /// No description provided for @marketReactionAdapted.
+  ///
+  /// In zh, this message translates to:
+  /// **'适配极佳'**
+  String get marketReactionAdapted;
+
+  /// No description provided for @marketReactionUseful.
+  ///
+  /// In zh, this message translates to:
+  /// **'实用高效'**
+  String get marketReactionUseful;
+
+  /// No description provided for @marketReactionCute.
+  ///
+  /// In zh, this message translates to:
+  /// **'颜值在线'**
+  String get marketReactionCute;
+
+  /// No description provided for @marketReactionPolished.
+  ///
+  /// In zh, this message translates to:
+  /// **'细节精致'**
+  String get marketReactionPolished;
+
+  /// No description provided for @marketReactionFun.
+  ///
+  /// In zh, this message translates to:
+  /// **'好玩有趣'**
+  String get marketReactionFun;
 
   /// No description provided for @mediaGenerateTile.
   ///
@@ -31829,10 +31918,7 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'需要 DSH {requiredVersion}，当前 {currentVersion}，未加载'**
-  String pluginsRequiresDshVersion(
-    String requiredVersion,
-    String currentVersion,
-  );
+  String pluginsRequiresDshVersion(String requiredVersion, String currentVersion);
 
   /// No description provided for @pluginsLoadFailure.
   ///
@@ -33782,12 +33868,7 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'{mode}：{before} 已校正为 {after}，对比度至少 {minimum}:1'**
-  String plugViewContrastAdjusted(
-    String mode,
-    String before,
-    String after,
-    String minimum,
-  );
+  String plugViewContrastAdjusted(String mode, String before, String after, String minimum);
 
   /// No description provided for @plugViewRichLimit.
   ///
@@ -36553,11 +36634,7 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'确认主机重装或更换后，可在主机设置中重置指纹。\n已记住：{saved}\n这次收到：{received}（{type}）'**
-  String remoteHostKeyMismatchDetail(
-    String saved,
-    String received,
-    String type,
-  );
+  String remoteHostKeyMismatchDetail(String saved, String received, String type);
 
   /// No description provided for @remoteForumCompactReplies.
   ///
@@ -44177,11 +44254,7 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'改用「{registry}」下载（第 {attempt}/{attempts} 个源）'**
-  String statePluginRegistryProgress(
-    String registry,
-    int attempt,
-    int attempts,
-  );
+  String statePluginRegistryProgress(String registry, int attempt, int attempts);
 
   /// No description provided for @stateProviderServiceUnavailable.
   ///
@@ -57843,8 +57916,7 @@ class _L10nDelegate extends LocalizationsDelegate<L10n> {
   }
 
   @override
-  bool isSupported(Locale locale) =>
-      <String>['en', 'zh'].contains(locale.languageCode);
+  bool isSupported(Locale locale) => <String>['en', 'zh'].contains(locale.languageCode);
 
   @override
   bool shouldReload(_L10nDelegate old) => false;

@@ -2,14 +2,18 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:dsh_app/remote/secret_store.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
+import 'package:dsh_app/state/market_stats.dart';
 import 'package:dsh_app/state/plugins_state.dart';
 import 'package:dsh_app/state/read_list_identity.dart';
 import 'package:dsh_app/ui/plugins/market_disclaimer.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 /// `PluginsApi` is an extension on [DshClient], so fakes sit one level down:
 /// a [DshCarrier] answering `pluginManager/*` from [handlers] and a mux link
@@ -142,6 +146,9 @@ List<Override> pluginOverrides(
   MarketIndexFetcher? fetchIndex,
   OfficialMarketFetcher? official,
   NpmIntegrityReader? npmIntegrity,
+  MarketStatsSnapshot? marketStats,
+  SecretStore? voterStore,
+  http.Client? marketApiHttp,
   bool safeMode = false,
   bool selectHost = true,
   bool bypassMarketDisclaimer = true,
@@ -158,6 +165,12 @@ List<Override> pluginOverrides(
   ),
   officialMarketFetcherProvider.overrideWithValue(official ?? () async => emptyOfficialMarket),
   npmIntegrityProvider.overrideWithValue(npmIntegrity ?? (_, _) async => null),
+  marketStatsProvider.overrideWithValue(AsyncData(marketStats ?? MarketStatsSnapshot.empty)),
+  marketVoterIdentityStoreProvider.overrideWithValue(voterStore ?? MemorySecretStore()),
+  marketApiHttpClientProvider.overrideWithValue(
+    marketApiHttp ??
+        MockClient((request) async => http.Response('{"error":"offline"}', 503)),
+  ),
 ];
 
 /// The official market before anything is published (index.json is a 404).

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/market_stats.dart';
 import '../../state/plugins_state.dart';
 import '../common/capsule_chip.dart';
 import '../common/list_page_row.dart';
@@ -13,6 +14,7 @@ import '../common/segmented_pill.dart';
 import '../features/feature_kit.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'engagement_widgets.dart';
 import 'market_widgets.dart';
 import 'plugin_detail_sheet.dart';
 import 'plugin_widgets.dart';
@@ -94,6 +96,8 @@ class _MarketSliverState extends ConsumerState<MarketSliver> {
     final colors = DshColors.of(context);
     final locale = Localizations.localeOf(context).languageCode;
     final official = ref.watch(officialMarketProvider);
+    final stats = ref.watch(marketStatsProvider).value;
+    final engagement = ref.watch(marketEngagementProvider);
     final controller = ref.read(marketBrowseProvider.notifier);
 
     return official.when<List<Widget>>(
@@ -135,22 +139,33 @@ class _MarketSliverState extends ConsumerState<MarketSliver> {
             ? scopedEntries
             : scopedEntries.where((e) => e.plugin.category == filter.category);
         final tags = marketTagsFor(catalog, categoryEntries, selected: filter.tags);
-        final results = filterOfficialMarket(catalog, filter);
+        final results = filterOfficialMarket(catalog, filter, stats: stats, engagement: engagement);
 
         return [
           SliverToBoxAdapter(
-            child: _ChipBar(
+            child: Row(
               children: [
-                for (final (scope, label) in [
-                  (OfficialMarketScope.all, l10n.marketSectionAll),
-                  (OfficialMarketScope.official, l10n.marketSectionOfficial),
-                  (OfficialMarketScope.adapted, l10n.marketSectionAdapted),
-                ])
-                  _FilterChip(
-                    label: label,
-                    selected: filter.scope == scope,
-                    onSelected: () => controller.setScope(scope),
+                Expanded(
+                  child: _ChipBar(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+                    children: [
+                      for (final (scope, label) in [
+                        (OfficialMarketScope.all, l10n.marketSectionAll),
+                        (OfficialMarketScope.official, l10n.marketSectionOfficial),
+                        (OfficialMarketScope.adapted, l10n.marketSectionAdapted),
+                      ])
+                        _FilterChip(
+                          label: label,
+                          selected: filter.scope == scope,
+                          onSelected: () => controller.setScope(scope),
+                        ),
+                    ],
                   ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(right: 16),
+                  child: MarketSortBar(selected: filter.sort, onSelected: controller.setSort),
+                ),
               ],
             ),
           ),
@@ -193,6 +208,8 @@ class _MarketSliverState extends ConsumerState<MarketSliver> {
                   Expanded(
                     child: Text(
                       l10n.marketCombinedCount(results.length),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: AppType.tabular(theme.textTheme.bodySmall!.copyWith(color: colors.textTertiary)),
                     ),
                   ),
@@ -237,20 +254,33 @@ class _MarketSliverState extends ConsumerState<MarketSliver> {
     final locale = Localizations.localeOf(context).languageCode;
     final source = ref.watch(communityMarketSourceProvider);
     final catalog = ref.watch(marketAllProvider);
+    final stats = ref.watch(marketStatsProvider).value;
+    final engagement = ref.watch(marketEngagementProvider);
     final controller = ref.read(marketBrowseProvider.notifier);
 
     String sourceLabel(CommunityMarketSource s) =>
         s.id == CommunityMarketSourceId.dshMarketPro ? l10n.marketSourcePro : l10n.marketSourceDshfind;
 
     final sourceBar = SliverToBoxAdapter(
-      child: _ChipBar(
+      child: Row(
         children: [
-          for (final preset in CommunityMarketSource.presets)
-            _FilterChip(
-              label: sourceLabel(preset),
-              selected: source.id == preset.id,
-              onSelected: () => unawaited(ref.read(communityMarketSourceProvider.notifier).select(preset)),
+          Expanded(
+            child: _ChipBar(
+              padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+              children: [
+                for (final preset in CommunityMarketSource.presets)
+                  _FilterChip(
+                    label: sourceLabel(preset),
+                    selected: source.id == preset.id,
+                    onSelected: () => unawaited(ref.read(communityMarketSourceProvider.notifier).select(preset)),
+                  ),
+              ],
             ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(right: 16),
+            child: MarketSortBar(selected: filter.sort, onSelected: controller.setSort),
+          ),
         ],
       ),
     );
@@ -293,7 +323,7 @@ class _MarketSliverState extends ConsumerState<MarketSliver> {
         ),
       ],
       data: (catalog) {
-        final results = filterMarket(catalog, filter);
+        final results = filterMarket(catalog, filter, stats: stats, engagement: engagement);
         final hidden = hiddenWebOnlyCount(catalog, filter);
         final categories = marketCategoriesFor(
           catalog,
@@ -355,6 +385,8 @@ class _MarketSliverState extends ConsumerState<MarketSliver> {
                   Expanded(
                     child: Text(
                       l10n.pluginsMarketCount(results.length, sourceLabel(source)),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: AppType.tabular(theme.textTheme.bodySmall!.copyWith(color: colors.textTertiary)),
                     ),
                   ),
@@ -480,9 +512,13 @@ class _SubmitPlugin extends StatelessWidget {
 }
 
 class _ChipBar extends StatelessWidget {
-  const _ChipBar({required this.children});
+  const _ChipBar({
+    required this.children,
+    this.padding = const EdgeInsets.fromLTRB(16, 4, 16, 4),
+  });
 
   final List<Widget> children;
+  final EdgeInsetsGeometry padding;
 
   @override
   Widget build(BuildContext context) {
@@ -492,7 +528,7 @@ class _ChipBar extends StatelessWidget {
       height: height,
       child: ListView(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+        padding: padding,
         children: children,
       ),
     );
@@ -581,6 +617,9 @@ class MarketCard extends ConsumerWidget {
     final plugin = entry.plugin;
     final bundles = ref.watch(installedPluginsProvider.select((s) => s.value));
     final job = ref.watch(pluginInstallsProvider.select((jobs) => jobs[plugin.name]));
+    final target = pluginStatsTarget(plugin.name);
+    final itemStats = ref.watch(marketItemStatsProvider(target));
+    final liked = ref.watch(marketEngagementProvider.select((e) => e.isLiked(target)));
     final status = marketInstallStatus(plugin, bundles);
     final title = entry.title(locale);
     final description = entry.summary(locale);
@@ -596,9 +635,10 @@ class MarketCard extends ConsumerWidget {
     ];
     void open() => unawaited(showMarketPluginSheet(context, entry));
 
-    // Entries with multiple badges or official metadata place badges on their
-    // own wrapping row so translated labels never squeeze out the plugin name.
-    if (entry.listing != null || badges.length > 1) {
+    // Entries with multiple badges, official metadata, or engagement counts
+    // place their meta strip below the summary so translated labels never
+    // squeeze out the plugin name.
+    if (entry.listing != null || badges.length > 1 || itemStats.hasCounts) {
       return InkWell(
         onTap: open,
         child: Padding(
@@ -623,9 +663,22 @@ class MarketCard extends ConsumerWidget {
                             ?.copyWith(color: failed != null ? colors.danger : colors.textTertiary),
                       ),
                     ],
-                    if (badges.isNotEmpty) ...[
+                    if (badges.isNotEmpty || itemStats.hasCounts) ...[
                       const SizedBox(height: 6),
-                      Wrap(spacing: 4, runSpacing: 4, children: badges),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (badges.isNotEmpty) Wrap(spacing: 4, runSpacing: 4, children: badges),
+                          if (itemStats.hasCounts)
+                            EngagementInlineRow(
+                              downloads: itemStats.downloads,
+                              likes: itemStats.likes,
+                              liked: liked,
+                            ),
+                        ],
+                      ),
                     ],
                   ],
                 ),

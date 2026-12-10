@@ -12,6 +12,7 @@ import '../../plugins/seams/seams.dart' show PluginSeat, SeatPlacement, Slots, s
 import '../../share_code/plugin_share.dart' show sharedPluginFromBundle;
 import '../../state/plugin_config/plugin_config_state.dart';
 import '../../links/plugin_links.dart' show marketPluginLink;
+import '../../state/market_stats.dart';
 import '../../state/plugins_state.dart';
 import '../../state/runtime_capabilities_state.dart';
 import '../../update/version.dart';
@@ -23,6 +24,7 @@ import '../share_code/plugin_share_sheet.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'config/plugin_config_entries.dart';
+import 'engagement_widgets.dart';
 import 'market_disclaimer.dart';
 import 'market_widgets.dart';
 import 'plugin_reload_action.dart';
@@ -117,6 +119,8 @@ class MarketPluginSheet extends ConsumerWidget {
     final blocked = marketBlockedInstall(entry, installed);
     final title = entry.title(locale);
     final description = entry.summary(locale);
+    final target = pluginStatsTarget(plugin.name);
+    final itemStats = ref.watch(marketItemStatsProvider(target));
 
     Widget? jobView;
     if (job != null && job.isActive) {
@@ -145,6 +149,10 @@ class MarketPluginSheet extends ConsumerWidget {
         SheetHeader(
           l10n.hubPluginDetails,
           actions: [
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: EngagementLikeButton(target: target, stats: itemStats, compact: true),
+            ),
             _ShareKey(
               onPressed: () => unawaited(
                 shareMarketPlugin(
@@ -178,7 +186,9 @@ class MarketPluginSheet extends ConsumerWidget {
               ),
               const SizedBox(height: 20),
               PluginStats([
-                if (stars != null)
+                if (itemStats.downloads > 0)
+                  (formatCompactCount(itemStats.downloads, locale: locale), l10n.marketStatsDownloads)
+                else if (stars != null)
                   ('${stars.round()}', l10n.hubPluginStars)
                 else
                   (source.split(' · ').first, l10n.hubPluginSource),
@@ -212,6 +222,8 @@ class MarketPluginSheet extends ConsumerWidget {
                 MarketMetaChips(title: l10n.marketTagsTitle, labels: displayTags),
               ],
               if (listing != null) ...[const SizedBox(height: 24), MarketRiskCard(listing: listing)],
+              const SizedBox(height: 20),
+              EngagementReactionsSection(target: target, stats: itemStats, isWorkshop: false),
               const SizedBox(height: 20),
               ListPageCard(
                 margin: EdgeInsets.zero,

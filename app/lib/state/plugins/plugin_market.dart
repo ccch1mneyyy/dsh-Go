@@ -702,14 +702,21 @@ final marketAllProvider = Provider<AsyncValue<MarketCatalog>>((ref) {
       .whenData((all) => official == null ? all : MarketCatalog.merged(all, official));
 });
 
-/// [section]'s entries passing [filter], in index order.
-List<MarketEntry> marketSection(MarketCatalog official, MarketSection section, MarketFilter filter) =>
-    filterOfficialMarket(
-      official,
-      filter.copyWith(
-        scope: section == MarketSection.official ? OfficialMarketScope.official : OfficialMarketScope.adapted,
-      ),
-    );
+/// [section]'s entries passing [filter], in index or [filter.sort] order.
+List<MarketEntry> marketSection(
+  MarketCatalog official,
+  MarketSection section,
+  MarketFilter filter, {
+  MarketStatsSnapshot? stats,
+  MarketEngagementState? engagement,
+}) => filterOfficialMarket(
+  official,
+  filter.copyWith(
+    scope: section == MarketSection.official ? OfficialMarketScope.official : OfficialMarketScope.adapted,
+  ),
+  stats: stats,
+  engagement: engagement,
+);
 
 /// The app's own version, for `dshGo.minApp`.
 final appVersionProvider = Provider<AppVersion>((ref) => AppVersion.tryParse(AppInfo.version)!);
@@ -797,7 +804,7 @@ enum MarketView { official, community }
 /// Scope filter inside 「DSH Go 市场」.
 enum OfficialMarketScope { all, official, adapted }
 
-/// Search box, scope, category chip, multi-select tags and web-only switch.
+/// Search box, scope, category chip, multi-select tags, sort order and web-only switch.
 class MarketFilter {
   const MarketFilter({
     this.query = '',
@@ -805,6 +812,7 @@ class MarketFilter {
     this.tags = const {},
     this.showWebOnly = false,
     this.scope = OfficialMarketScope.all,
+    this.sort = MarketSort.defaultOrder,
   });
 
   final String query;
@@ -820,6 +828,9 @@ class MarketFilter {
   /// Scope within the official market view.
   final OfficialMarketScope scope;
 
+  /// Sort order for the active view.
+  final MarketSort sort;
+
   bool get hasActiveFilters => category != null || tags.isNotEmpty || scope != OfficialMarketScope.all;
 
   List<String> get terms =>
@@ -831,12 +842,14 @@ class MarketFilter {
     Set<String>? tags,
     bool? showWebOnly,
     OfficialMarketScope? scope,
+    MarketSort? sort,
   }) => MarketFilter(
     query: query ?? this.query,
     category: category == null ? this.category : category(),
     tags: tags ?? this.tags,
     showWebOnly: showWebOnly ?? this.showWebOnly,
     scope: scope ?? this.scope,
+    sort: sort ?? this.sort,
   );
 }
 
@@ -913,6 +926,8 @@ class MarketBrowseController extends Notifier<MarketBrowseState> {
   void setShowWebOnly(bool show) =>
       state = state.copyWith(community: state.community.copyWith(showWebOnly: show));
 
+  void setSort(MarketSort sort) => _updateActive((f) => f.copyWith(sort: sort));
+
   void resetFilters() => _updateActive(
     (f) => f.copyWith(category: () => null, tags: const {}, scope: OfficialMarketScope.all),
   );
@@ -923,14 +938,39 @@ final marketBrowseProvider = NotifierProvider<MarketBrowseController, MarketBrow
 /// The active view's effective [MarketFilter] (with the shared search query).
 final marketFilterProvider = Provider<MarketFilter>((ref) => ref.watch(marketBrowseProvider).active);
 
-/// Official-market entries passing [filter], in index order.
+List<MarketEntry> _sortMarketEntries(
+  List<MarketEntry> entries,
+  MarketSort sort, {
+  MarketStatsSnapshot? stats,
+  MarketEngagementState? engagement,
+}) => sortByEngagement<MarketEntry>(
+  entries,
+  sort,
+  statsOf: (entry) {
+    final base = stats?.pluginStats(entry.name);
+    if (engagement == null) return base;
+    return engagement.resolve(
+      pluginStatsTarget(entry.name),
+      base,
+      snapshotGeneratedAt: stats?.generatedAt,
+    );
+  },
+  dateOf: (entry) => entry.plugin.latest.published,
+);
+
+/// Official-market entries passing [filter], ordered by [filter.sort].
 /// Includes all listed packages under [OfficialMarketScope.all], or narrows to
 /// 「官方」 / 「适配 DSH Go」.
-List<MarketEntry> filterOfficialMarket(MarketCatalog official, MarketFilter filter) {
+List<MarketEntry> filterOfficialMarket(
+  MarketCatalog official,
+  MarketFilter filter, {
+  MarketStatsSnapshot? stats,
+  MarketEngagementState? engagement,
+}) {
   final terms = filter.terms;
   final category = filter.category;
   final tags = filter.tags;
-  return [
+  final matched = [
     for (final entry in official.entries)
       if (_matchesScope(entry, filter.scope) &&
           (category == null || entry.plugin.category == category) &&
@@ -938,6 +978,7 @@ List<MarketEntry> filterOfficialMarket(MarketCatalog official, MarketFilter filt
           (terms.isEmpty || entry.matches(terms)))
         entry,
   ];
+  return _sortMarketEntries(matched, filter.sort, stats: stats, engagement: engagement);
 }
 
 bool _matchesScope(MarketEntry entry, OfficialMarketScope scope) => switch (scope) {
@@ -946,12 +987,17 @@ bool _matchesScope(MarketEntry entry, OfficialMarketScope scope) => switch (scop
   OfficialMarketScope.adapted => entry.section == MarketSection.adapted,
 };
 
-/// Community entries passing [filter], in index order. Pure for testing.
-List<MarketEntry> filterMarket(MarketCatalog catalog, MarketFilter filter) {
+/// Community entries passing [filter], ordered by [filter.sort]. Pure for testing.
+List<MarketEntry> filterMarket(
+  MarketCatalog catalog,
+  MarketFilter filter, {
+  MarketStatsSnapshot? stats,
+  MarketEngagementState? engagement,
+}) {
   final terms = filter.terms;
   final category = filter.category;
   final tags = filter.tags;
-  return [
+  final matched = [
     for (final entry in catalog.entries)
       if ((filter.showWebOnly || !entry.webOnly || category != null && entry.plugin.category == category) &&
           (category == null || entry.plugin.category == category) &&
@@ -959,6 +1005,7 @@ List<MarketEntry> filterMarket(MarketCatalog catalog, MarketFilter filter) {
           (terms.isEmpty || entry.matches(terms)))
         entry,
   ];
+  return _sortMarketEntries(matched, filter.sort, stats: stats, engagement: engagement);
 }
 
 /// How many entries the web-only switch hides for the current filter.
