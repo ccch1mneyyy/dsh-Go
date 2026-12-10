@@ -19,7 +19,7 @@ deny() { printf '%s\\n' 'unexpected curl invocation' >>"$FAKE_CURL_UNKNOWN"; exi
 path=\${4#"$CF_API"}
 printf 'GET %s\\n' "$path" >>"$FAKE_CURL_LOG"
 case "$path" in
-  "/zones?name=chimneys.ai") file=zone.json ;;
+  "/zones?name=chimneys.ai"|"/zones?name=chimneys.ai&account.id=$CF_ACCOUNT_ID") file=zone.json ;;
   "/accounts/$CF_ACCOUNT_ID/workers/scripts") file=scripts.json ;;
   "/accounts/$CF_ACCOUNT_ID/workers/domains?zone_id=$CF_ACCOUNT_ID") file=domains.json ;;
   "/zones/$CF_ACCOUNT_ID/workers/routes") file=routes.json ;;
