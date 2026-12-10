@@ -550,7 +550,7 @@ class RealCompanionSocialController extends CompanionSocialController {
     final frames = await _client.fetchMail(_self);
     final ack = <String>[];
     final delayedOpenings = <(String, String)>{};
-    (Object, StackTrace)? admissionFailure;
+    (SqliteException, StackTrace)? admissionFailure;
     for (final item in frames) {
       _checkLive();
       SocialMail mail;
@@ -584,7 +584,9 @@ class RealCompanionSocialController extends CompanionSocialController {
     _checkLive();
     pending ??= await _drainOutbox(delayed: delayed);
     if (pending != null) throw pending;
-    if (admissionFailure case final (error, trace)?) Error.throwWithStackTrace(error, trace);
+    if (admissionFailure != null) {
+      Error.throwWithStackTrace(admissionFailure.$1, admissionFailure.$2);
+    }
     await _autoVisit();
   }
 
