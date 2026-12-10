@@ -1826,6 +1826,46 @@ void main() {
     expect((await phoneStore(host)).pendingVisits(), isEmpty);
   });
 
+  test('a host opening after fallback keeps the guest report without another model call', () async {
+    final (guestRunner, hostRunner, guestMemory, hostMemory) = await enableDialogues();
+    final guestId = guest.id;
+    final hostId = host.id;
+    host.restart();
+    // Keep the host container unopened until all three letters have arrived.
+    final opening = (worker.mailPosts[hostId] ?? 0) + 1;
+    await guest.actions.sendVisit(hostId, gift: VisitGift.tea);
+    await worker.untilMailPosts(hostId, opening);
+    final visitId = guest.state.outing!.visitId!;
+    worker.advance(const Duration(hours: 25));
+    final endings = (worker.mailPosts[hostId] ?? 0) + 2;
+    await guest.actions.sync();
+    await worker.untilMailPosts(hostId, endings);
+    await guestMemory.written.future.timeout(const Duration(seconds: 10));
+    expect(hostRunner.calls, isEmpty);
+    expect(worker.mail[hostId], hasLength(3));
+
+    await host.actions.sync();
+    await hostMemory.written.future.timeout(const Duration(seconds: 10));
+
+    final visit = (await phoneStore(host)).visit('received.$guestId.$visitId')!;
+    final sent = guest.state.postcards.single;
+    final received = host.state.postcards.single;
+    expect(visit.phase, SocialVisitPhase.done);
+    expect(visit.realCount, 1);
+    expect(received.report, '我来过啦，谢谢窗边的座位。');
+    expect(received.transcript.map((line) => (line.speaker, line.text)),
+        sent.transcript.map((line) => (line.speaker, line.text)));
+    expect(hostRunner.calls, isEmpty);
+    expect(guestRunner.calls, ['reply:0', 'complete:1', 'summary']);
+    expect(hostMemory.events, hasLength(1));
+    final remembered = hostMemory.events.values.single.text;
+    expect(remembered, contains('补完的第 2 句话。'));
+    expect(remembered, contains('补完的第 3 句话。'));
+    final quoted = jsonDecode(remembered.split('\n')[2]) as Map;
+    expect((quoted['quotes'] as List).map((line) => (line as Map)['origin']), everyElement('simulated'));
+    expect(worker.mail[hostId], isEmpty);
+  });
+
   test("a host with no model of her own still gets the guest's report", () async {
     final (_, hostRunner, _, _) = await enableDialogues();
     hostRunner.beforeStep = (_) async => throw const SocialException(SocialFailure.noModel);
