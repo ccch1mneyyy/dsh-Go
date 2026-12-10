@@ -111,9 +111,15 @@ bucket=$(cf GET "/accounts/$ACCOUNT/r2/buckets/$BUCKET")
 BUCKET_EXISTS=$(ok "$bucket" && echo 1 || echo 0)
 echo "bucket $BUCKET exists: $([[ $BUCKET_EXISTS == 1 ]] && echo yes || echo no)"
 
-kv_list=$(cf GET "/accounts/$ACCOUNT/storage/kv/namespaces?per_page=100")
-ok "$kv_list" || die "listing KV namespaces failed"
-FOUND_KV=$(jq -r --arg t "$KV_TITLE" '[.result[] | select(.title == $t) | .id] | first // empty' <<<"$kv_list")
+FOUND_KV=
+for ((kv_page=1; ; kv_page++)); do
+  kv_list=$(cf GET "/accounts/$ACCOUNT/storage/kv/namespaces?per_page=100&page=$kv_page")
+  ok "$kv_list" || die "listing KV namespaces failed"
+  FOUND_KV=$(jq -r --arg t "$KV_TITLE" '[.result[] | select(.title == $t) | .id] | first // empty' <<<"$kv_list")
+  [[ -n "$FOUND_KV" || "$(jq '.result | length' <<<"$kv_list")" == 0 ]] && break
+  # Pagination metadata is optional; an empty page also ends discovery.
+  if jq -e '.result_info | select(.page and .per_page and .total_count) | .page * .per_page >= .total_count' <<<"$kv_list" >/dev/null; then break; fi
+done
 echo "kv $KV_TITLE: ${FOUND_KV:-missing}$([[ -n "$KV_ID" ]] || echo " (no id in CF_KV_QUOTA_ID / $KV_ID_FILE yet)")"
 [[ -z "$KV_ID" || -z "$FOUND_KV" || "$KV_ID" == "$FOUND_KV" ]] || die "$KV_TITLE is $FOUND_KV, not $KV_ID (CF_KV_QUOTA_ID / $KV_ID_FILE)"
 
