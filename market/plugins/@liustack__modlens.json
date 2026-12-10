@@ -1,6 +1,6 @@
 {
   "name": "@liustack/modlens",
-  "version": "3.27.6",
+  "version": "3.28.1",
   "title": {
     "zh": "图片理解",
     "en": "Vision"
