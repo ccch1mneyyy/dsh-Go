@@ -197,7 +197,7 @@ void main() {
         200,
         scrollable: find.descendant(of: find.byType(TrajectoryTab), matching: find.byType(Scrollable)).first,
       );
-      // The newest turn starts open; the older one's steps are folded.
+      // Finished turns start folded.
       final steps = find.byType(TrajectoryList);
       final open = tester.widgetList(steps).length;
       final card = tester.getRect(find.ancestor(of: collapsed, matching: find.byType(Material)).first);

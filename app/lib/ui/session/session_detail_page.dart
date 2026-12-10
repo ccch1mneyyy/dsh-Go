@@ -865,7 +865,10 @@ class TrajectoryTab extends ConsumerWidget {
                   onOpen: prompt == null ? null : () => open(prompt),
                   tools: tools,
                   skew: skew,
-                  initiallyExpanded: i == 0,
+                  // A list of turns to pick from: finished ones start folded,
+                  // so the older ones are a short scroll away. One still
+                  // running starts open, its steps arriving live.
+                  initiallyExpanded: trace.running,
                 ),
               },
             ),
