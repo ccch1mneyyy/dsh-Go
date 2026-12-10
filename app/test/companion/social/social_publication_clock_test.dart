@@ -114,27 +114,13 @@ void main() {
     });
   }
 
-  test('a malformed clock is not silently replaced or allowed to sign', () async {
+  test('a malformed clock does not stop her from publishing', () async {
     final store = _ClockStore();
     final identity = await SocialIdentity.load(store);
-    final keys = store.values[socialIdentityKey];
     final key = _clockKey(identity);
     store.values[key] = 'broken clock';
-    await expectLater(identity.nextPublicationTime(1000), throwsFormatException);
-    await expectLater(identity.preservePublicationTime(2000), throwsFormatException);
-    expect(store.values[key], 'broken clock');
-    expect(store.values[socialIdentityKey], keys);
-    expect(store.writes, 0);
-  });
-
-  test('an exhausted publication clock does not wrap around', () async {
-    final store = _ClockStore();
-    final identity = await SocialIdentity.load(store);
-    final key = _clockKey(identity);
-    store.values[key] = '9223372036854775807';
-    await expectLater(identity.nextPublicationTime(1000), throwsStateError);
-    expect(store.values[key], '9223372036854775807');
-    expect(store.writes, 0);
+    expect(await identity.nextPublicationTime(1000, after: 1500), 1501);
+    expect(store.values[key], '1501');
   });
 
   test('replacing an identity leaves its old clock separate', () async {

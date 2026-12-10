@@ -111,12 +111,9 @@ class SocialIdentity {
     // Sequential loads can produce separate identities backed by the same store.
     final next = (_publicationWrites[_store] ?? Future<void>.value()).then((_) async {
       final key = 'companion.social.publication.v1.$fishId';
-      final saved = await _store.read(key);
-      final previous = saved == null ? null : int.tryParse(saved);
-      if (saved != null && previous == null) throw const FormatException('Invalid saved social publication clock');
+      final previous = int.tryParse(await _store.read(key) ?? '');
       final floor = max(previous ?? -1, after ?? -1);
       final stamp = max(minimum, advance ? floor + 1 : floor);
-      if (advance && stamp <= floor) throw StateError('Social publication clock exhausted');
       if (stamp != previous) await _store.write(key, stamp.toString());
       return stamp;
     });

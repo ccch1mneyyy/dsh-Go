@@ -231,44 +231,35 @@ class SocialStore {
       _postcardBodies.clear();
       _postcardDataVersion = version;
     }
-    final cold = _postcardBodies.isEmpty;
-    final rows = _db.select('SELECT ${cold ? '*' : 'id,at,seen,kept'} FROM postcards ORDER BY at DESC, rowid DESC');
+    final rows = _db.select('SELECT id,at,seen,kept FROM postcards ORDER BY at DESC, rowid DESC');
     final ids = {for (final row in rows) row['id'] as String};
-    if (cold) {
-      for (final row in rows) {
+    final missing = ids.where((id) => !_postcardBodies.containsKey(id)).toList();
+    if (missing.isNotEmpty) {
+      for (final row in _db.select(
+        'SELECT * FROM postcards WHERE id IN (${List.filled(missing.length, '?').join(',')})',
+        missing,
+      )) {
         _postcardBodies[row['id'] as String] = _readPostcard(row);
-      }
-    } else {
-      final missing = ids.where((id) => !_postcardBodies.containsKey(id)).toList();
-      // Stay within SQLite's original 999 bound-parameter limit.
-      for (var start = 0; start < missing.length; start += 999) {
-        final batch = missing.skip(start).take(999).toList();
-        for (final row in _db.select(
-          'SELECT * FROM postcards WHERE id IN (${List.filled(batch.length, '?').join(',')})',
-          batch,
-        )) {
-          _postcardBodies[row['id'] as String] = _readPostcard(row);
-        }
       }
     }
     _postcardBodies.removeWhere((id, _) => !ids.contains(id));
-    return rows.map((row) {
-      final body = _postcardBodies[row['id']]!;
-      // Snapshot lists remain writable without exposing the cached lists.
-      return VisitPostcard(
-        id: row['id'] as String,
-        kind: body.kind,
-        guest: body.guest.copyWith(tags: List.of(body.guest.tags)),
-        host: body.host.copyWith(tags: List.of(body.host.tags)),
-        at: _date(row['at'] as int),
-        report: body.report,
-        guestGift: body.guestGift,
-        hostGift: body.hostGift,
-        transcript: List.of(body.transcript),
-        read: row['seen'] == 1,
-        kept: row['kept'] == 1,
-      );
-    }).toList();
+    return [
+      for (final row in rows)
+        if (_postcardBodies[row['id']]! case final body)
+          VisitPostcard(
+            id: body.id,
+            kind: body.kind,
+            guest: body.guest,
+            host: body.host,
+            at: body.at,
+            report: body.report,
+            guestGift: body.guestGift,
+            hostGift: body.hostGift,
+            transcript: body.transcript,
+            read: row['seen'] == 1,
+            kept: row['kept'] == 1,
+          ),
+    ];
   }
 
   CompanionSocialState snapshot(DateTime now) => _transaction(() {

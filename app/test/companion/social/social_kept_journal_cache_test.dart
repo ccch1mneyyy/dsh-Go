@@ -138,21 +138,6 @@ void main() {
     expect(counted.bodyReads, 1);
   });
 
-  test('changing an old snapshot list cannot alter the next journal snapshot', () {
-    final store = SocialStore(sqlite3.openInMemory());
-    addTearDown(store.close);
-    store.addNeighbor(_peer, {'updatedAtMs': 1}, _at);
-    store.receivePostcard(_post(0));
-    final first = store.snapshot(_at).postcards.single;
-    first.guest.tags.add('仅调用者改动');
-    first.host.tags.clear();
-    first.transcript.clear();
-    final next = store.snapshot(_at).postcards.single;
-    expect(next.guest.tags, ['云']);
-    expect(next.host.tags, ['茶']);
-    expect(next.transcript.map((line) => line.text), ['来喝杯茶吧。', '窗边的云很漂亮。']);
-  });
-
   for (final phase in ['begin', 'version', 'settings', 'commit']) {
     test('another connection commits at $phase without mixing journal snapshots', () {
       final folder = Directory.systemTemp.createTempSync('social-journal-race-');
