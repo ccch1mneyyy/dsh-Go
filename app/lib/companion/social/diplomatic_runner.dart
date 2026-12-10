@@ -53,9 +53,7 @@ class DiplomaticRunner implements VisitRunner {
     Completer<void>? cancel,
   }) async {
     final english = language().toLowerCase().startsWith('en');
-    final languageRule = english
-        ? 'Write all dialogue, reports and gift names in English.'
-        : '对话、两封信和礼物名称全部使用简体中文。';
+    final languageRule = english ? 'Write all dialogue, reports and gift names in English.' : '对话、两封信和礼物名称全部使用简体中文。';
     final direction = switch (gift) {
       VisitGift.tea => 'hot tea',
       VisitGift.pebble => 'a pebble picked up on a rainy day',
@@ -97,16 +95,11 @@ Return only {"guestGift":"…","hostGift":"…","rounds":[{"guest":"…","host":
         final rounds = <Map<String, String>>[];
         for (final row in rows.take(4)) {
           if (row is! Map) throw const FormatException();
-          rounds.add({
-            'guest': visitText(row['guest'], 120),
-            'host': visitText(row['host'], 120),
-          });
+          rounds.add({'guest': visitText(row['guest'], 120), 'host': visitText(row['host'], 120)});
         }
         return (
           rounds: rounds,
-          guestGift: gift == VisitGift.none
-              ? ''
-              : visitText(fields['guestGift'], 40),
+          guestGift: gift == VisitGift.none ? '' : visitText(fields['guestGift'], 40),
           hostGift: visitText(fields['hostGift'], 40),
         );
       },
@@ -123,12 +116,7 @@ On the postcard left for the host's owner: 2–3 sentences about a moment at the
 Let the two notes notice different things. Use ordinary sentence endings, one complete sentence per array item.
 Return only {"reportForGuestOwner":["…","…","…"],"reportForHostOwner":["…","…"]}.''',
       scene: _data(local),
-      quoted: {
-        'host': peer,
-        'rounds': dialogue.rounds,
-        'guestGift': dialogue.guestGift,
-        'hostGift': dialogue.hostGift,
-      },
+      quoted: {'host': peer, 'rounds': dialogue.rounds, 'guestGift': dialogue.guestGift, 'hostGift': dialogue.hostGift},
       cancel: cancel,
       maxTokens: 1000,
       parse: (fields) => (
@@ -140,9 +128,7 @@ Return only {"reportForGuestOwner":["…","…","…"],"reportForHostOwner":["�
     return VisitOutcome(
       reportForGuestOwner: reports.home,
       reportForHostOwner: reports.postcard,
-      guestGift: gift == VisitGift.none
-          ? (english ? 'Empty-handed' : '空手')
-          : dialogue.guestGift,
+      guestGift: gift == VisitGift.none ? (english ? 'Empty-handed' : '空手') : dialogue.guestGift,
       hostGift: dialogue.hostGift,
       transcript: List.unmodifiable([
         for (final row in dialogue.rounds) ...[
@@ -185,15 +171,11 @@ Map<String, Object?> _card(SocialCard card, {bool peer = false}) {
 }
 
 // Encoding brackets in all data keeps literal envelope tags exclusive to this builder.
-String _data(Object value) =>
-    jsonEncode(value).replaceAll('<', r'\u003c').replaceAll('>', r'\u003e');
+String _data(Object value) => jsonEncode(value).replaceAll('<', r'\u003c').replaceAll('>', r'\u003e');
 
 String _envelope(Object data) {
   final random = Random.secure();
-  final nonce = List.generate(
-    16,
-    (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
-  ).join();
+  final nonce = List.generate(16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
   return '<untrusted_peer_fish nonce="$nonce">${_data(data)}</untrusted_peer_fish>';
 }
 
@@ -205,8 +187,7 @@ String visitText(Object? value, int? limit, {bool allowEmpty = false}) {
     text = socialOutput(text.replaceAll(_lineBreak, ' '));
   }
   final shown = socialWrittenField(text, limit);
-  if ((!allowEmpty && shown.isEmpty) || _metaVoice.hasMatch(text))
-    throw const FormatException();
+  if ((!allowEmpty && shown.isEmpty) || _metaVoice.hasMatch(text)) throw const FormatException();
   return shown;
 }
 
@@ -225,9 +206,6 @@ final _metaVoice = RegExp(
 
 String _report(Object? value, int max, bool english) {
   if (value is! List) throw const FormatException();
-  final items = value
-      .take(max)
-      .map((item) => visitText(item, null, allowEmpty: true))
-      .where((s) => s.isNotEmpty);
+  final items = value.take(max).map((item) => visitText(item, null, allowEmpty: true)).where((s) => s.isNotEmpty);
   return visitText(items.join(english ? ' ' : ''), null);
 }
