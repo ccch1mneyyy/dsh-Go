@@ -407,10 +407,13 @@ class RealCompanionSocialController extends CompanionSocialController {
   @override
   Future<SocialInvite?> createInvite() => _ordered(() async {
     final epoch = _rosterEpoch;
+    final generation = _db.rosterGeneration;
     _published();
     if (state.hidden) throw const SocialException(SocialFailure.neighborGone);
     await _applyHosting();
+    await _reconcileRoster();
     _checkLive(epoch);
+    if (_db.rosterGeneration != generation) return null;
     if (state.hidden) throw const SocialException(SocialFailure.neighborGone);
     final code = SocialInviteCode.create(_self);
     final until = _now.add(SocialStore.inviteLifetime);
@@ -424,13 +427,16 @@ class RealCompanionSocialController extends CompanionSocialController {
     final withdrawals = _withdrawals[code?.fishId] ?? 0;
     return _ordered<SocialPendingPair?>(() async {
       final epoch = _rosterEpoch;
+      final generation = _db.rosterGeneration;
       final from = _published();
       if (code == null) throw const SocialException(SocialFailure.inviteInvalid);
       if (code.fishId == _self.fishId) throw const SocialException(SocialFailure.ownInvite);
       if (_db.scannedInviteUsed(code.fishId, code.token)) throw const SocialException(SocialFailure.inviteUsed);
       if (_db.isBlocked(code.fishId)) throw const SocialException(SocialFailure.neighborGone);
       final to = await _client.getCard(code.fishId);
+      await _reconcileRoster();
       _checkLive(epoch);
+      if (_db.rosterGeneration != generation) return null;
       if (to == null) throw const SocialException(SocialFailure.neighborGone);
       if (to.signingKey != code.signingKey || to.publicKey != code.publicKey) {
         throw const SocialException(SocialFailure.inviteInvalid);
