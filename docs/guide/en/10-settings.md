@@ -41,6 +41,7 @@ Below the top card, **Whale Island · 3D Diorama** opens the offline 360° 3D ca
 ## General
 
 - **Interface** ([Open](dshgo://open/interface)):
+  - **Simple mode**: at the top of Interface settings to put away features you don't use; see below.
   - **Mode** and home: set **Open on launch** (Work, Companion or Tavern), choose **Native** or **Web** as home, and adjust DSH Web options; see [Web mode](05-web.md).
   - Chat and shortcuts: toggle new-chat **Chat suggestions**, **Send with hardware Enter**, **Table tint**, and configure **Swipe-left shortcuts** (see [Chat](01-chat.md)).
   - **Sounds & haptics**: **Haptic feedback**, **Haptics while replying**, **UI sounds** and **Launch sound** are all on by default. Completion, approval prompts, questions and errors each have distinct rhythms and cues. Sounds follow media volume on Android and ringer volume on iPhone, and stay silent on silent or vibrate. Turning off system touch vibration usually turns off app haptics too.
@@ -52,9 +53,20 @@ Below the top card, **Whale Island · 3D Diorama** opens the offline 360° 3D ca
 - **System permissions** ([Open](dshgo://open/system-permissions)): review the system permissions each feature uses.
 - **Privacy and sharing** ([Open](dshgo://open/privacy)):
   - **My shared links** ([Open](dshgo://open/shared-links)): see [Sharing and replay](07-sharing.md).
-  - **Share configuration**: select the current host's settings, plugins, skills and personal preferences to share as a link, QR code or file.
+  - **Share configuration**: select the current host's settings, plugins, Workshop items, skills and personal preferences to share as a link, QR code or file (installed Workshop items on this phone can also be shared as a setup even when no host is connected).
   - **Send anonymous usage stats** ([Open](dshgo://open/usage-stats)): on by default, off anytime; see [Troubleshooting](11-faq.md).
   - **Upload chat logs to DeepSeek**: shown when the current host provides it.
+
+## Simple mode
+
+<!-- nav: commonSettings,hubSettingsInterface,slimTitle -->
+`Settings › Interface › Simple mode` · [Open](dshgo://open/slim-mode)
+
+Put away what you won't use: **Companion room**, **Tavern**, **Pet**, **Whale Island card** (the one atop Settings) and **Community**. Turn one off and it leaves the drawer, Mode, Settings, All features and the tips; in a settings search, Pet and Community settings that are put away are marked **Put away in Simple mode**, and tapping one brings you back here. Its data stays, and it comes back when you turn it on.
+
+- On first launch, after you pick **This phone** or **Remote host**, the app asks once: **Keep it simple?** **Everything** changes nothing; **Simple mode** goes on to **What won't you use?**, then **Put these away**.
+- Putting the **Companion room** away also turns off **Stay with me**; her memories and chats stay. Once the room is back, turn it on again in the room if you want it.
+- With both the Companion room and the Tavern put away, the drawer drops its Mode button and Web is switched on the Interface page; if the mode you open on launch is put away, the app opens in Work.
 
 ## Hosts
 

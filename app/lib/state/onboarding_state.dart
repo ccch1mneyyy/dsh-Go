@@ -47,6 +47,9 @@ class OnboardingPrefs {
 
 /// The first-run pages that run while the runtime unpacks, in order.
 enum SetupStep {
+  /// 要精简一点吗 (精简模式).
+  slim,
+
   /// 选择外观.
   appearance,
 

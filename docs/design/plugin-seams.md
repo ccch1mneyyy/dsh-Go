@@ -27,11 +27,12 @@
 
 - 只允许声明（显隐、排序、快捷项等），**不可执行任意代码**；配合内置技能 `dsh-go-ui` 供用户通过自然语言微调原生界面。
 
-## 3. 插件市场（索引、分区与风险标记）
+## 3. 插件市场（解耦双视图、分类/标签与互动统计）
 
-- **索引地址**：官方市场 format-1 索引位于 `https://go.chimneys.ai/market/index.json`（Worker Cron 每 10 分钟同步至公开桶 `dl.chimneys.ai/market/`，经 zone Redirect Rule 跳转）。
-- **三个分区**：`官方`（`tier: official`，如 `@ccch1mneyyy/dsh-media`，不预装进运行时，按需一键安装）、`适配 DSH Go`（`tier: community`，通过原生协议检查）、`全部`（dshfind format-1 全量索引）。
-- **自动上架与风控**：通过 GitHub 提交与自动校验后合并上架，自动检查产生的风险标志（`flag`）在卡片与详情中显式标给用户。鸿蒙本机拒绝 pnpm 安装/更新/卸载（见 `docs/design/harmonyos/runtime-architecture.md`）。
+- **解耦双视图**：**DSH Go 市场**（默认，`officialMarketProvider`，支持全部 / 官方 / 适配 DSH Go 筛选）与 **社区目录**（默认 **DSH Market Pro** `https://dsh-market-pro.com/index.json` + jsDelivr 镜像回退，页内一键切 **dshfind** `https://api.dshfind.com/market/dsh-index.json`）；两视图独立加载、互不阻塞，同名包命中官方索引时沿用官方标记、锁定版本与风险标志。
+- **官方索引地址与同步**：GitHub Pages 生成 `index.json`（format-1）、`dsh-go.json`（sidecar schema 1）与 `audit.json`；Worker Cron 每 10 分钟校验同步至公开桶 `dl.chimneys.ai/market/`（Worker 后备 `go.chimneys.ai/market/`）。
+- **分类/标签与互动统计**：10 个受控分类 + 18 个推荐标签规范；`MarketStats` SQLite DO（`app/lib/state/market_stats.dart`、`app/lib/ui/plugins/engagement_widgets.dart`）提供免登录点赞、口碑短签、匿名去重安装计数与 4 种排序（默认/热门/最多安装/最多赞）。
+- **风控与平台限制**：自动检查产生的风险标志（`flag`）在卡片与详情中显式展示；社区目录非官方审查源。鸿蒙本机拒绝 pnpm 安装/更新/卸载（见 `docs/design/harmonyos/runtime-architecture.md`）。
 
 ## 最小验证命令
 

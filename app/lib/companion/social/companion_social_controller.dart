@@ -18,6 +18,7 @@ import '../companion_float.dart' show companionPackNameProvider;
 import '../companion_state.dart' show companionNameProvider, companionPersonaProvider;
 import 'social_card_codec.dart';
 import 'social_client.dart';
+import 'social_generation.dart' show socialInput;
 import 'social_identity.dart';
 import 'social_invite_code.dart';
 import 'social_mail.dart';
@@ -282,11 +283,13 @@ class RealCompanionSocialController extends CompanionSocialController {
       final name = ref.read(companionNameProvider) ?? await ref.read(companionPackNameProvider.future) ?? '';
       _checkLive(epoch);
       if (ticket != _draftTicket) return;
-      final alias = ref.read(workshopAccountProvider).login;
+      final login = ref.read(workshopAccountProvider).login;
+      // Account handles are only a default: keep redacted ones off the public card.
+      final alias = login != null && socialInput(socialPublicText(login)) == login ? login : null;
       final base = SocialCard(
         fishId: _self.fishId,
         fishName: socialPublicText(name),
-        ownerAlias: socialPublicText(alias ?? ''),
+        ownerAlias: alias ?? '',
         githubLogin: alias,
       );
       final persona = socialPublicText(ref.read(companionPersonaProvider).custom);
@@ -426,7 +429,6 @@ class RealCompanionSocialController extends CompanionSocialController {
       if (code.fishId == _self.fishId) throw const SocialException(SocialFailure.ownInvite);
       if (_db.scannedInviteUsed(code.fishId, code.token)) throw const SocialException(SocialFailure.inviteUsed);
       if (_db.isBlocked(code.fishId)) throw const SocialException(SocialFailure.neighborGone);
-      if (_db.hasNeighbor(code.fishId)) throw const SocialException(SocialFailure.alreadyNeighbors);
       final to = await _client.getCard(code.fishId);
       _checkLive(epoch);
       if (to == null) throw const SocialException(SocialFailure.neighborGone);
@@ -872,9 +874,12 @@ class RealCompanionSocialController extends CompanionSocialController {
   }
 
   @override
-  Future<void> removeNeighbor(String fishId, {bool block = false}) => _local(() async {
-    _db.removeNeighbor(fishId, block: block);
-    if (_outing?.neighbor.card.fishId == fishId) _cancelVisit();
-    _render();
-  });
+  Future<void> removeNeighbor(String fishId, {bool block = false}) {
+    _withdrawals.update(fishId, (n) => n + 1, ifAbsent: () => 1);
+    return _local(() async {
+      _db.removeNeighbor(fishId, block: block);
+      if (_outing?.neighbor.card.fishId == fishId) _cancelVisit();
+      _render();
+    });
+  }
 }

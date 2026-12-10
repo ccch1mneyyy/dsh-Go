@@ -19,7 +19,7 @@ Adjust light and dark, colors, icons, the launch screen, wallpaper, theme packs 
 At the bottom of Theme settings under "Theme Packs & Workshop", switch between built-in presets, import or export `.zip` theme packs, or open Theme Studio to build your own:
 
 - Customize backdrop gradients and patterns, elevated surfaces, gradient user bubbles, glass assistant cards, fade dividers and max bubble width, with undo, templates, randomizer and harmonize tools.
-- Open **Workshop** to browse and install community theme packs or upload your own; see [Pets and Workshop](06-pets.md#workshop).
+- Open **Workshop** to browse, **Preview theme** (supports **Try across the app**, automatically restoring without saving settings or temporary files when you close or tap **Exit preview**, or tap **Install now**) and install community theme packs, or upload your own; see [Pets and Workshop](06-pets.md#workshop).
 
 ## Reading chats
 

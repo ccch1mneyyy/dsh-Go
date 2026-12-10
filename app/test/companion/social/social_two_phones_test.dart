@@ -13,6 +13,7 @@ import 'package:dsh_app/companion/social/social_card_codec.dart';
 import 'package:dsh_app/companion/social/social_card_drafter.dart';
 import 'package:dsh_app/companion/social/social_client.dart';
 import 'package:dsh_app/companion/social/social_identity.dart';
+import 'package:dsh_app/companion/social/social_invite_code.dart';
 import 'package:dsh_app/companion/social/social_mail.dart';
 import 'package:dsh_app/companion/social/social_models.dart';
 import 'package:dsh_app/companion/social/social_pulse_cadence.dart';
@@ -406,8 +407,16 @@ class _Phone {
     return complete.future.timeout(const Duration(seconds: 10)).whenComplete(listener.close);
   }
 
-  void restart() {
+  void restart({bool loseDatabase = false}) {
     container.dispose();
+    // Simulate independent platform restoration only after the old process's
+    // SQLite connection has closed. Production recovery must not rename a live database.
+    if (loseDatabase) {
+      for (final suffix in ['', '-wal', '-shm', '-journal']) {
+        final file = File('${directory.path}/social.sqlite$suffix');
+        if (file.existsSync()) file.deleteSync();
+      }
+    }
     waitStarted = Completer();
     finishWait = Completer();
     _start();
@@ -454,6 +463,320 @@ void main() {
     expect(host.state.neighbors.single.card.fishId, guest.id);
     return invite;
   }
+
+  test('reinstall with retained keys restores both visit directions when the reinstalled phone scans a fresh code', () async {
+    await pair();
+    final guestId = guest.id;
+    final savedKeys = guest.identity.values[socialIdentityKey]!;
+    await guest.actions.sendVisit(host.id, gift: VisitGift.tea);
+    worker.advance(await guest.waitStarted.future);
+    guest.finishWait.complete();
+    await guest.until((state) => state.homecoming != null);
+    await guest.actions.sync();
+    await host.actions.sync();
+    final beforeReinstall = host.state.postcards.single.id;
+
+    guest.restart(loseDatabase: true);
+    await guest.actions.sync();
+    expect(guest.state.ready, isTrue);
+    expect(guest.state.card, isNull);
+    expect(guest.state.neighbors, isEmpty);
+    expect(guest.state.postcards, isEmpty);
+    expect(guest.identity.values[socialIdentityKey] == savedKeys, isTrue);
+    expect(host.state.neighbors.single.card.fishId, guestId);
+    await guest.publish();
+    expect(guest.id, guestId);
+
+    final renewed = (await host.actions.createInvite())!;
+    await guest.actions.acceptInvite(renewed.link.toString());
+    await host.actions.sync();
+    await guest.actions.sync();
+    expect(guest.state.neighbors.single.card.fishId, host.id);
+    expect(host.state.neighbors.single.card.fishId, guestId);
+    expect(host.state.postcards.single.id, beforeReinstall);
+
+    await host.actions.sendVisit(guestId, gift: VisitGift.shell);
+    worker.advance(await host.waitStarted.future);
+    host.finishWait.complete();
+    await host.until((state) => state.homecoming != null);
+    await host.actions.sync();
+    await guest.actions.sync();
+    expect(guest.state.postcards.single.kind, PostcardKind.received);
+    final returnVisit = host.state.postcards.singleWhere((card) => card.kind == PostcardKind.sent);
+    expect(guest.state.postcards.single.id, 'received.${host.id}.${returnVisit.id}');
+
+    await guest.actions.sendVisit(host.id, gift: VisitGift.tea);
+    worker.advance(await guest.waitStarted.future);
+    guest.finishWait.complete();
+    await guest.until((state) => state.homecoming != null);
+    await guest.actions.sync();
+    await host.actions.sync();
+    expect(guest.state.postcards, hasLength(2));
+    expect(host.state.postcards, hasLength(3));
+    expect(guest.state.postcards.where((card) => card.kind == PostcardKind.sent), hasLength(1));
+    expect(host.state.postcards.where((card) => card.kind == PostcardKind.received), hasLength(2));
+    expect(guest.identity.values[socialIdentityKey] == savedKeys, isTrue);
+  });
+
+  test('reinstall with retained keys also repairs pairing when the old neighbor scans the fresh code', () async {
+    await pair();
+    final guestId = guest.id;
+    guest.restart(loseDatabase: true);
+    await guest.publish();
+    expect(guest.id, guestId);
+    expect(guest.state.neighbors, isEmpty);
+    expect(host.state.neighbors.single.card.fishId, guestId);
+    final pairedAt = host.state.neighbors.single.pairedAt;
+
+    final renewed = (await guest.actions.createInvite())!;
+    final pending = await host.actions.acceptInvite(renewed.link.toString());
+    expect(pending!.card.fishId, guestId);
+    expect(host.state.pendingPairs.single.card.fishId, guestId);
+    expect(host.state.neighbors.single.pairedAt, pairedAt);
+    await guest.actions.sync();
+    await host.actions.sync();
+    expect(guest.state.neighbors.single.card.fishId, host.id);
+    expect(host.state.neighbors.single.card.fishId, guestId);
+    expect(host.state.neighbors.single.pairedAt, pairedAt);
+    expect(host.state.pendingPairs, isEmpty);
+    await expectLater(host.actions.acceptInvite(renewed.link.toString()), _failsWith(SocialFailure.inviteUsed));
+  });
+
+  Future<SocialInvite> restartGuestForRepair() async {
+    await pair();
+    final id = guest.id;
+    guest.restart(loseDatabase: true);
+    await guest.publish();
+    expect(guest.id, id);
+    expect(guest.state.neighbors, isEmpty);
+    expect(host.state.neighbors.single.card.fishId, id);
+    return (await guest.actions.createInvite())!;
+  }
+
+  for (final expired in [false, true]) {
+    test('neighbor repair ${expired ? 'expired' : 'invalid'} code preserves the confirmed relationship', () async {
+      final renewed = await restartGuestForRepair();
+      final confirmed = host.state.neighbors.single;
+      var link = renewed.link;
+      if (!expired) {
+        final fields = link.fragment.split('.');
+        final token = base64Url.decode(base64Url.normalize(fields[4]));
+        token[0] ^= 1;
+        fields[4] = encodeSocialBase64(token);
+        link = link.replace(fragment: fields.join('.'));
+      }
+      await host.actions.acceptInvite(link.toString());
+      expect(host.state.pendingPairs.single.refused, isNull);
+      expect(host.state.neighbors.single.pairedAt, confirmed.pairedAt);
+      if (expired) worker.advance(const Duration(minutes: 30));
+      await guest.actions.sync();
+      await host.actions.sync();
+      expect(host.state.pendingPairs.single.refused,
+        expired ? SocialFailure.inviteExpired : SocialFailure.inviteInvalid);
+      expect(host.state.neighbors.single.card.fishId, confirmed.card.fishId);
+      expect(host.state.neighbors.single.pairedAt, confirmed.pairedAt);
+      expect(guest.state.neighbors, isEmpty);
+
+      host.restart();
+      await host.actions.sync();
+      expect(host.state.pendingPairs.single.refused,
+        expired ? SocialFailure.inviteExpired : SocialFailure.inviteInvalid);
+      expect(host.state.neighbors.single.pairedAt, confirmed.pairedAt);
+      await host.actions.dismissPendingPair(guest.id);
+      expect(host.state.pendingPairs, isEmpty);
+      expect(host.state.neighbors.single.card.fishId, confirmed.card.fishId);
+    });
+  }
+
+  for (final expires in [false, true]) {
+    test('neighbor repair ${expires ? '24 hour expiry' : 'withdrawal'} keeps the old friend after a late confirmation', () async {
+      final renewed = await restartGuestForRepair();
+      final confirmed = host.state.neighbors.single;
+      await host.actions.acceptInvite(renewed.link.toString());
+      await guest.actions.sync();
+      expect(worker.mail[host.id], hasLength(1));
+      if (expires) {
+        worker.advance(const Duration(hours: 24));
+      } else {
+        await host.actions.dismissPendingPair(guest.id);
+      }
+      await host.actions.sync();
+      expect(host.state.pendingPairs, isEmpty);
+      expect(host.state.neighbors.single.card.fishId, confirmed.card.fishId);
+      expect(host.state.neighbors.single.pairedAt, confirmed.pairedAt);
+      host.restart();
+      await host.actions.sync();
+      expect(host.state.pendingPairs, isEmpty);
+      expect(host.state.neighbors.single.pairedAt, confirmed.pairedAt);
+    });
+  }
+
+  test('neighbor repair keeps history and quota through a lost POST response and duplicate ACK delivery', () async {
+    await pair();
+    final guestId = guest.id;
+    final pairedAt = host.state.neighbors.single.pairedAt;
+    await host.actions.sendVisit(guestId, gift: VisitGift.shell);
+    worker.advance(await host.waitStarted.future);
+    host.finishWait.complete();
+    await host.until((state) => state.homecoming != null);
+    await host.actions.sync();
+    await guest.actions.sync();
+    final postcardId = host.state.postcards.single.id;
+    await host.actions.keepPostcard(postcardId);
+    guest.restart(loseDatabase: true);
+    await guest.publish();
+    final renewed = (await guest.actions.createInvite())!;
+    worker.loseNextPostResponseFor = guestId;
+    await expectLater(host.actions.acceptInvite(renewed.link.toString()), _failsWith(SocialFailure.offline));
+    expect(host.state.neighbors.single.pairedAt, pairedAt);
+    expect(host.state.pendingPairs.single.card.fishId, guestId);
+    final originalFrame = worker.mail[guestId]!.single['body'];
+
+    host.restart();
+    await host.actions.sync();
+    expect(worker.mail[guestId], hasLength(2));
+    expect(worker.mail[guestId]!.map((frame) => frame['body']), everyElement(originalFrame));
+    expect(host.state.neighbors.single.visitsToday, 1);
+    await expectLater(host.actions.sendVisit(guestId, gift: VisitGift.tea), _failsWith(SocialFailure.dailyCapReached));
+    worker.preserveNextAckFor = guestId;
+    await guest.actions.sync();
+    expect(worker.mail[guestId], hasLength(2));
+    worker.preserveNextAckFor = host.id;
+    await host.actions.sync();
+    expect(host.state.pendingPairs, isEmpty);
+    expect(host.state.neighbors.single.pairedAt, pairedAt);
+    expect(host.state.neighbors.single.visitsToday, 1);
+    expect(host.state.postcards.single.id, postcardId);
+    expect(host.state.postcards.single.kept, isTrue);
+
+    guest.restart();
+    host.restart();
+    await guest.actions.sync();
+    await host.actions.sync();
+    expect(worker.mail[guestId], isEmpty);
+    expect(worker.mail[host.id], isEmpty);
+    expect(host.state.pendingPairs, isEmpty);
+    expect(host.state.neighbors.single.pairedAt, pairedAt);
+    expect(host.state.postcards.single.id, postcardId);
+    expect(host.state.postcards.single.kept, isTrue);
+    expect(guest.state.neighbors.single.card.fishId, host.id);
+    expect((await host.container.read(socialStoreProvider.future)).isBlocked(guestId), isFalse);
+  });
+
+  test('neighbor repair cannot silently replace a confirmed exchange key', () async {
+    await pair();
+    final previous = (await host.container.read(socialStoreProvider.future)).neighborWire(guest.id);
+    final original = jsonDecode(guest.identity.values[socialIdentityKey]!) as Map<String, dynamic>;
+    final fresh = MemorySecretStore();
+    await SocialIdentity.load(fresh);
+    final replacement = jsonDecode(fresh.values[socialIdentityKey]!) as Map<String, dynamic>;
+    final changed = await SocialIdentity.load(MemorySecretStore({
+      socialIdentityKey: jsonEncode({'ed25519': original['ed25519'], 'x25519': replacement['x25519']}),
+    }));
+    expect(changed.fishId, guest.id);
+    final signed = await const SocialCardCodec().sign(
+      guest.state.card!, changed, updatedAtMs: worker.now.millisecondsSinceEpoch + 1,
+    );
+    worker.cards[guest.id] = utf8.encode(signed.canonical);
+    final code = SocialInviteCode.create(changed);
+    await expectLater(host.actions.acceptInvite(code.link.toString()), _failsWith(SocialFailure.inviteInvalid));
+    expect(host.state.pendingPairs, isEmpty);
+    expect(host.state.neighbors.single.card.fishId, guest.id);
+    expect((await host.container.read(socialStoreProvider.future)).neighborWire(guest.id), previous);
+    expect(worker.mail[guest.id], isEmpty);
+  });
+
+  for (final alreadySent in [false, true]) {
+    test('neighbor repair cannot revive an ordinary removal during card fetch${alreadySent ? ' with a reply pending' : ''}', () async {
+      final renewed = await restartGuestForRepair();
+      final guestId = guest.id;
+      if (alreadySent) await host.actions.acceptInvite(renewed.link.toString());
+      final entered = Completer<void>();
+      final release = Completer<void>();
+      worker.beforeRequest = (request) async {
+        if (request.method == 'GET' && request.url.path == '/api/fish/v1/$guestId/card' && !entered.isCompleted) {
+          entered.complete();
+          await release.future;
+        }
+      };
+      final accepting = host.actions.acceptInvite(renewed.link.toString());
+      try {
+        await entered.future.timeout(const Duration(seconds: 5));
+        await host.actions.removeNeighbor(guestId);
+      } finally {
+        release.complete();
+      }
+      expect(await accepting, isNull);
+      worker.beforeRequest = null;
+      expect(host.state.neighbors, isEmpty);
+      expect(host.state.pendingPairs, isEmpty);
+      expect(worker.mail[guestId], hasLength(alreadySent ? 1 : 0));
+      await guest.actions.sync();
+      await host.actions.sync();
+      expect(host.state.neighbors, isEmpty);
+      expect(host.state.pendingPairs, isEmpty);
+      expect((await host.container.read(socialStoreProvider.future)).isBlocked(guestId), isFalse);
+    });
+  }
+
+  Future<String> hostUnusableExchangeKey() async {
+    final identity = await host.container.read(socialIdentityProvider.future);
+    final wire = jsonDecode(utf8.decode(worker.cards[host.id]!)) as Map<String, dynamic>;
+    wire.remove('signature');
+    final publicKey = encodeSocialBase64(Uint8List(32));
+    wire['publicKey'] = publicKey;
+    wire['updatedAtMs'] = (wire['updatedAtMs'] as int) + 1;
+    final payload = utf8.encode(canonicalSocialJson(wire));
+    final signature = await identity.sign(payload);
+    expect(await SocialIdentity.verify(payload, signature: signature, signingKey: identity.signingKey), isTrue);
+    wire['signature'] = signature;
+    worker.cards[host.id] = utf8.encode(canonicalSocialJson(wire));
+    return publicKey;
+  }
+
+  test('a signed but unusable exchange key is rejected before staging a pair', () async {
+    final invite = (await host.actions.createInvite())!;
+    final original = worker.cards[host.id]!;
+    final publicKey = await hostUnusableExchangeKey();
+    final fields = invite.link.fragment.split('.')..[2] = publicKey;
+    final link = invite.link.replace(fragment: fields.join('.'));
+    await expectLater(guest.actions.acceptInvite(link.toString()), _failsWith(SocialFailure.neighborGone));
+    final store = await guest.container.read(socialStoreProvider.future);
+    expect(guest.state.pendingPairs, isEmpty);
+    expect(guest.state.neighbors, isEmpty);
+    expect(store.pendingMail(), isEmpty);
+    expect(worker.mail[host.id], isEmpty);
+
+    worker.cards[host.id] = original;
+    await guest.actions.acceptInvite(invite.link.toString());
+    await host.actions.sync();
+    await guest.actions.sync();
+    expect(guest.state.neighbors.single.card.fishId, host.id);
+  });
+
+  test('a signed but unusable exchange key cannot replace a neighbor during a visit', () async {
+    await pair();
+    final store = await guest.container.read(socialStoreProvider.future);
+    final original = canonicalSocialJson(store.neighborWire(host.id));
+    await hostUnusableExchangeKey();
+    Object? failure;
+    try {
+      await guest.actions.sendVisit(host.id, gift: VisitGift.tea);
+    } catch (error) {
+      failure = error;
+    }
+    expect(canonicalSocialJson(store.neighborWire(host.id)), original);
+    expect(failure, isA<SocialException>().having((e) => e.failure, 'failure', SocialFailure.neighborGone));
+    expect(guest.runner.calls, isEmpty);
+    expect(guest.state.outing, isNull);
+    expect(guest.state.neighbors.single.visitsToday, 0);
+
+    await guest.actions.publishCard(guest.state.card!.copyWith(fishName: '小鱼的新名片'));
+    final published = await guest.codec.verify(jsonDecode(utf8.decode(worker.cards[guest.id]!)));
+    expect(published.card.fishName, '小鱼的新名片');
+    await host.actions.sync();
+    expect(host.state.neighbors.single.card.fishName, '小鱼的新名片');
+  });
 
   test('a visit verifies the unchanged hosted neighbor card once before departure', () async {
     await pair();
@@ -1680,7 +2003,14 @@ void main() {
     expect(host.state.neighbors, hasLength(1));
     await expectLater(host.actions.acceptInvite(invite.link.toString()), _failsWith(SocialFailure.ownInvite));
     final fresh = (await host.actions.createInvite())!;
-    await expectLater(guest.actions.acceptInvite(fresh.link.toString()), _failsWith(SocialFailure.alreadyNeighbors));
+    final pairedAt = guest.state.neighbors.single.pairedAt;
+    await guest.actions.acceptInvite(fresh.link.toString());
+    expect(guest.state.pendingPairs.single.card.fishId, host.id);
+    expect(guest.state.neighbors.single.pairedAt, pairedAt);
+    await host.actions.sync();
+    await guest.actions.sync();
+    expect(guest.state.pendingPairs, isEmpty);
+    expect(guest.state.neighbors.single.pairedAt, pairedAt);
 
     await guest.actions.setHidden(true);
     expect(worker.cards.containsKey(guest.id), isFalse);
@@ -1758,19 +2088,26 @@ void main() {
     expect(worker.cards.containsKey(guest.id), isTrue);
   });
 
-  for (final (login, publicAlias) in const [
-    ('littlecoralresearchkeeper', 'littlecoralresearchkeepe'),
-    ('coralobservatory-1234567z', 'coralobservatory-•••'),
+  for (final (login, publicAlias, publicLogin) in const [
+    ('littlecoralresearchkeeper', 'littlecoralresearchkeepe', 'littlecoralresearchkeeper'),
+    ('coralobservatory-1234567z', 'coralobservatory-•••', 'coralobservatory-1234567z'),
+    ('12345678', '屋主', null),
+    ('01234567', '屋主', null),
   ]) {
     test('a signed-in owner can publish the generated outfit for $login', () async {
       const persona = '在窗台看雨。';
       SharedPreferences.setMockInitialValues({'companion_name': '小鱼'});
+      final inputs = <Map<String, dynamic>>[];
       final drafter = ModelSocialCardDrafter(
-        ({required system, required input, required maxTokens, cancelled}) async => jsonEncode({
-          'publicPersona': persona,
-          'greetingLine': '来坐坐吧。',
-          'tags': ['雨天'],
-        }),
+        ({required system, required input, required maxTokens, cancelled}) async {
+          inputs.add(jsonDecode(input) as Map<String, dynamic>);
+          return jsonEncode({
+            'ownerAlias': '屋主',
+            'publicPersona': persona,
+            'greetingLine': '来坐坐吧。',
+            'tags': ['雨天'],
+          });
+        },
         () => 'zh',
       );
       final phone = _Phone(worker, '小鱼', cardDrafter: drafter);
@@ -1809,7 +2146,12 @@ void main() {
       await phone.actions.sync();
       await phone.actions.draftCard();
       final draft = phone.state.draft!;
-      expect((draft.fishName, draft.githubLogin, draft.publicPersona), ('小鱼', login, persona));
+      expect((draft.fishName, draft.githubLogin, draft.publicPersona), ('小鱼', publicLogin, persona));
+      expect(inputs, hasLength(1));
+      if (publicLogin == null) {
+        expect(inputs.single['ownerAlias'], isEmpty);
+        expect(inputs.single.containsKey('githubLogin'), isFalse);
+      }
       expect(worker.cards.containsKey(draft.fishId), isFalse);
       await phone.actions.publishCard(draft);
 
@@ -1817,10 +2159,43 @@ void main() {
       expect(hosted.card.ownerAlias, draft.ownerAlias);
       expect(draft.ownerAlias, publicAlias);
       expect(draft.ownerAlias.runes.length, lessThanOrEqualTo(24));
-      expect(hosted.card.githubLogin, login);
+      expect(hosted.card.githubLogin, publicLogin);
       expect(phone.container.read(workshopAccountProvider).login, login);
     });
   }
+
+  test('a redacted account login stays local when the owner has a claimed island', () async {
+    const login = '12345678';
+    const dna = WhaleIslandDna.defaultPreview;
+    SharedPreferences.setMockInitialValues({
+      easterEggStorageKey: jsonEncode({
+        'stargazer': {
+          'githubId': 23,
+          'login': login,
+          'starredAtMs': 1,
+          'verifiedAtMs': 2,
+          'serialNo': 17,
+          'islandDna': dna.toJson(),
+        },
+      }),
+    });
+    await guest.account.write(workshopAccountKey, jsonEncode({'token': 'fixtureOnly', 'id': 23, 'login': login}));
+    guest.restart();
+    await guest.actions.draftCard();
+    // A readable alias must not bypass the separate handle privacy check.
+    await guest.actions.publishCard(guest.state.draft!.copyWith(ownerAlias: '屋主'));
+    final hosted = await guest.codec.verify(jsonDecode(utf8.decode(worker.cards[guest.id]!)));
+    expect(hosted.card.ownerAlias, '屋主');
+    expect(hosted.card.githubLogin, isNull);
+    expect(hosted.card.island, isNull);
+    expect(worker.claimHeaders, isEmpty);
+    expect(guest.container.read(workshopAccountProvider).login, login);
+    expect(guest.container.read(easterEggProvider).stargazer!.login, login);
+    await expectLater(
+      guest.actions.publishCard(guest.state.card!.copyWith(ownerAlias: login)),
+      _failsWith(SocialFailure.privateText),
+    );
+  });
 
   test('cold-start drafts use restored settings and claim only the matching signed-in account', () async {
     final issuer = await SocialIdentity.load(MemorySecretStore());
