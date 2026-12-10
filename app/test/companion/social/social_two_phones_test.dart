@@ -926,6 +926,7 @@ void main() {
         expect(host.state.neighbors.single.card.fishName, oldName);
         await guest.actions.sync();
         await host.actions.sync();
+        await guest.actions.sync();
         expect(guest.state.neighbors.single.card.fishId, hostId);
         expect(host.state.pendingPairs, isEmpty);
         expect(host.state.neighbors.single.pairedAt, pairedAt);
@@ -2786,6 +2787,7 @@ void main() {
     await phone.actions.acceptInvite(invite.link.toString());
     await host.actions.sync();
     await phone.actions.sync();
+    await host.actions.sync();
     expect(phone.state.neighbors.single.card.fishId, host.id);
 
     final notices = <SocialFailure>[];
@@ -2862,6 +2864,7 @@ void main() {
     await phone.actions.acceptInvite(invite.link.toString());
     await host.actions.sync();
     await phone.actions.sync();
+    await host.actions.sync();
 
     final actions = phone.actions;
     final hostId = host.id;
