@@ -54,7 +54,7 @@ if [[ "$path" == "$namespace?"* ]]; then
   exit 0
 fi
 case "$path" in
-  "/zones?name=$ZONE_NAME") file=zone.json ;;
+  "/zones?name=$ZONE_NAME"|"/zones?name=$ZONE_NAME&account.id=$CF_ACCOUNT_ID") file=zone.json ;;
   "/accounts/$CF_ACCOUNT_ID/workers/scripts"|"/accounts/$CF_ACCOUNT_ID/workers/domains?zone_id=$TEST_ZONE"|"/zones/$TEST_ZONE/workers/routes") file=empty-list.json ;;
   "/zones/$TEST_ZONE/dns_records?name=go.$ZONE_NAME"|"/zones/$TEST_ZONE/dns_records?name=s.$ZONE_NAME"|"/zones/$TEST_ZONE/dns_records?name=*.$ZONE_NAME") file=empty-list.json ;;
   "/accounts/$CF_ACCOUNT_ID/r2/buckets/dshgo-share") file=bucket.json ;;
