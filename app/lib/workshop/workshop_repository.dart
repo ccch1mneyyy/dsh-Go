@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import '../companion/companion_pack.dart';
 import '../pets/pet_library.dart';
 import '../pets/pet_pack_validator.dart' show PetArchive, PetValidationException;
+import '../state/market_stats.dart' show marketClientTelemetryHeader;
 import '../themes/theme_library.dart';
 import '../themes/theme_pack.dart';
 import '../themes/theme_pack_validator.dart';
@@ -201,6 +202,7 @@ class WorkshopPublication {
   String get author => _value.author;
   String get license => _value.license;
   String get source => _value.source;
+  String? get category => _value.category;
   String? get previewSource => _value.previewSource;
   WorkshopMetadata withArchive(String sha256, int size) => WorkshopMetadata.fromJson({..._value.toJson(), 'sha256': sha256, 'size': size});
 }
@@ -773,7 +775,11 @@ class _WorkshopDownloadHttp implements UpdateHttp {
   @override
   Future<UpdateHttpResponse> get(Uri requested, {Map<String, String> headers = const {}, Duration timeout = const Duration(seconds: 15)}) async {
     if (requested != url) _fail('workshop_untrusted_origin');
-    final response = await inner.get(requested, headers: headers, timeout: timeout);
+    final response = await inner.get(
+      requested,
+      headers: {...headers, marketClientTelemetryHeader: '1'},
+      timeout: timeout,
+    );
     if (response.status != 200 && response.status != 206 && response.status != 416) {
       failure = await workshopResponseError(response);
       throw failure!;
