@@ -542,7 +542,7 @@ void main() {
         _script([
           {
             'reportForOwner': ['We shared tea.'],
-            if (indices != null) 'memoryIndices': indices,
+            'memoryIndices': ?indices,
           },
         ], requests),
         () => 'en',
