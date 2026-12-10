@@ -687,13 +687,14 @@ class SocialStore {
   bool scannedInviteUsed(String fishId, String token) =>
       _db.select('SELECT 1 FROM scanned WHERE digest=?', [_digest('$fishId\n$token')]).isNotEmpty;
 
-  List<({int id, String fishId, Uint8List frame, String? pairToken})> pendingMail() => [
-    for (final row in _db.select('SELECT id,fish,frame,pair_token FROM outbox WHERE $_sendableMail ORDER BY id'))
+  List<({int id, String fishId, Uint8List frame, String? pairToken, String? visitKey})> pendingMail() => [
+    for (final row in _db.select('SELECT id,fish,frame,pair_token,visit_key FROM outbox WHERE $_sendableMail ORDER BY id'))
       (
         id: row['id'] as int,
         fishId: row['fish'] as String,
         frame: row['frame'] as Uint8List,
         pairToken: row['pair_token'] as String?,
+        visitKey: row['visit_key'] as String?,
       ),
   ];
 

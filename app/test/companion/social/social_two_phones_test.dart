@@ -138,6 +138,7 @@ class _Worker {
   String? preserveNextAckFor;
   String? duplicateNextPostFor;
   String? loseNextPostResponseFor;
+  String? failNextMailGetFor;
   final rejectedMailStatus = <String, int>{};
   Future<void> Function(http.Request)? beforeRequest;
   final pulseMethods = <String>[];
@@ -232,6 +233,10 @@ class _Worker {
         }
         return json({}, 202);
       case ('GET', 'mail'):
+        if (failNextMailGetFor == fish) {
+          failNextMailGetFor = null;
+          return json({'error': 'internal'}, 503);
+        }
         return json({'frames': inbox});
       case ('POST', 'mail/ack'):
         if (preserveNextAckFor == fish) {
@@ -643,13 +648,18 @@ class _Phone {
   final account = MemorySecretStore();
   DateTime Function()? currentTime;
   void Function()? beforeRunnerBuild;
+  Future<void> Function(http.Request, http.Response)? afterResponse;
   SocialCardCodec codec = const SocialCardCodec();
   late ProviderContainer container;
   Completer<Duration> waitStarted = Completer();
   Completer<void> finishWait = Completer();
 
   void _start() {
-    final httpClient = MockClient(worker.handle);
+    final httpClient = MockClient((request) async {
+      final response = await worker.handle(request);
+      await afterResponse?.call(request, response);
+      return response;
+    });
     final committed = visitCommitted;
     final remembered = memoryAcknowledged;
     container = ProviderContainer(
@@ -1880,6 +1890,89 @@ void main() {
     expect(host.state.postcards.single.transcript, hasLength(4));
   });
 
+  test('a snapshot started before the deadline preserves an on-time reply received later', () async {
+    const watchdog = Duration(seconds: 10);
+    final (guestRunner, hostRunner) = await enableRealVisitMemory();
+    await openDialogue();
+    await syncReply(host, guest);
+    await syncReply(guest, host);
+    final guestId = guest.id;
+    final store = await phoneStore(guest);
+    final visitId = guest.state.outing!.visitId!;
+    final deadline = store.visit(visitId)!.deadline;
+    worker.advance(deadline.subtract(const Duration(seconds: 5)).difference(worker.now));
+
+    final snapshotMade = Completer<void>();
+    final releaseSnapshot = Completer<void>();
+    final releaseCompletion = Completer<void>();
+    var mailReads = 0;
+    guest.afterResponse = (request, response) async {
+      if (request.method != 'GET' || request.url.path != '/api/fish/v1/$guestId/mail') return;
+      mailReads++;
+      if (mailReads != 1) return;
+      // The worker has already encoded an empty snapshot. Mail posted while
+      // this response is in transit cannot appear in its response bytes.
+      expect((jsonDecode(response.body) as Map)['frames'], isEmpty);
+      snapshotMade.complete();
+      await releaseSnapshot.future;
+    };
+    guestRunner.beforeStep = (step) async {
+      if (step == 'complete:3') await releaseCompletion.future;
+    };
+    addTearDown(() {
+      guest.afterResponse = null;
+      guestRunner.beforeStep = null;
+      if (!releaseSnapshot.isCompleted) releaseSnapshot.complete();
+      if (!releaseCompletion.isCompleted) releaseCompletion.complete();
+    });
+
+    final firstRead = guest.actions.sync();
+    await snapshotMade.future.timeout(watchdog);
+    worker.advance(const Duration(seconds: 4));
+    await syncReply(host, guest);
+    final frame = worker.mail[guestId]!.single;
+    expect(frame['at'], deadline.subtract(const Duration(seconds: 1)).millisecondsSinceEpoch);
+    final identity = await guest.container.read(socialIdentityProvider.future);
+    final reply = await openSocialMail(identity, base64Url.decode(base64Url.normalize(frame['body']! as String)));
+    expect(reply.kind, 'visit_reply');
+    expect(reply.body['turn'], 3);
+    expect(reply.body['text'], _dialogueLines.last.text);
+
+    final terminalPosts = (worker.mailPosts[host.id] ?? 0) + 1;
+    worker.advance(const Duration(seconds: 2));
+    releaseSnapshot.complete();
+    await firstRead.timeout(watchdog);
+    // A second explicit read sees the relay's on-time H1. If completion was
+    // wrongly started, hold it until this read has had a chance to admit H1.
+    await guest.actions.sync().timeout(watchdog);
+    releaseCompletion.complete();
+    await worker.untilMailPosts(host.id, terminalPosts);
+    await awaitMemoryAcknowledgement(guest);
+    await host.actions.sync();
+    await awaitMemoryAcknowledgement(host);
+
+    final visits = [store.visit(visitId)!, (await phoneStore(host)).visit('received.$guestId.$visitId')!];
+    expect(mailReads, 2, reason: 'Each explicit sync performs one inbox read.');
+    expect(visits.map((visit) => visit.phase), everyElement(SocialVisitPhase.done));
+    expect(visits.map((visit) => visit.realCount), [4, 4]);
+    for (final visit in visits) {
+      expect(visit.prefix.map((line) => line.text), _dialogueLines.map((line) => line.text));
+    }
+    expect(guestRunner.calls, ['reply:0', 'reply:2', 'summary']);
+    expect(hostRunner.calls, ['reply:1', 'reply:3', 'summary']);
+    for (final phone in [guest, host]) {
+      final memory = phone.memoryOwner!.store;
+      expect(memory.cards(), hasLength(1));
+      expect(memory.cards().single['source'], {'kind': 'social_visit'});
+      expect(memory.cards().single['text'], contains(_dialogueLines.last.text));
+      expect(memory.messages(), isEmpty);
+      expect((await phoneStore(phone)).pendingVisitMemories(), isEmpty);
+      expect(phone.state.postcards, hasLength(1));
+      expect(phone.state.postcards.single.transcript.map((line) => line.text), _dialogueLines.map((line) => line.text));
+    }
+    expect(worker.mail[guestId], isEmpty);
+  });
+
   test('a reply that reached the relay in time counts when the guest reopens after the deadline', () async {
     final (guestRunner, _, _, _) = await enableDialogues();
     await openDialogue();
@@ -1894,6 +1987,67 @@ void main() {
     expect(visit.realCount, 4);
     expect(visit.prefix.map((line) => line.text), _dialogueLines.map((line) => line.text));
     expect(guestRunner.calls, isNot(contains('complete:3')));
+  });
+
+  test('an on-time reply survives a failed first inbox read after the deadline', () async {
+    final (guestRunner, _, _, _) = await enableDialogues();
+    await openDialogue();
+    await syncReply(host, guest);
+    await syncReply(guest, host);
+    await syncReply(host, guest);
+    final guestId = guest.id;
+    final visitId = guest.state.outing!.visitId!;
+    final reply = Map<String, Object?>.of(worker.mail[guestId]!.single);
+    worker.advance(const Duration(hours: 25));
+    worker.failNextMailGetFor = guestId;
+    guest.restart();
+
+    await expectLater(guest.actions.sync(), _failsWith(SocialFailure.offline));
+    // The failed poll still schedules dialogue recovery. Let that work run
+    // before retrying; otherwise the successful GET can hide the bad fallback.
+    await pumpEventQueue();
+    expect(worker.mail[guestId], [reply]);
+    await guest.actions.sync();
+    await guestRunner.untilStep('summary');
+
+    final visit = (await phoneStore(guest)).visit(visitId)!;
+    expect(visit.realCount, 4);
+    expect(visit.prefix.map((line) => line.text), _dialogueLines.map((line) => line.text));
+    expect(guestRunner.calls, ['reply:0', 'reply:2', 'summary']);
+    expect(worker.mail[guestId], isEmpty);
+  });
+
+  test('publishing a card leaves an expired unsent opening for the next successful inbox read', () async {
+    final (guestRunner, _, _, _) = await enableDialogues();
+    final hostId = host.id;
+    final attempted = Completer<void>();
+    worker.rejectedMailStatus[hostId] = 503;
+    worker.beforeRequest = (request) async {
+      if (request.method == 'POST' && request.url.path == '/api/fish/v1/$hostId/mail' && !attempted.isCompleted) {
+        attempted.complete();
+      }
+    };
+    await guest.actions.sendVisit(hostId, gift: VisitGift.tea);
+    await attempted.future.timeout(const Duration(seconds: 10));
+    await pumpEventQueue();
+    final store = await phoneStore(guest);
+    final visitId = guest.state.outing!.visitId!;
+    final opening = store.pendingMail().single.id;
+    worker.beforeRequest = null;
+    worker.rejectedMailStatus.remove(hostId);
+    worker.advance(const Duration(hours: 25));
+
+    await guest.actions.publishCard(guest.state.card!.copyWith(greetingLine: '窗边的位置还留着。'));
+
+    final visit = store.visit(visitId)!;
+    expect(visit.phase, SocialVisitPhase.active);
+    expect(visit.prefix, hasLength(1));
+    expect(store.pendingMail().single.id, opening);
+    expect(guestRunner.calls, ['reply:0']);
+    final recipient = await SocialIdentity.load(host.identity);
+    final frame = worker.mail[hostId]!.single;
+    final mail = await openSocialMail(recipient, base64Url.decode(base64Url.normalize(frame['body']! as String)));
+    expect(mail.kind, 'card');
   });
 
   for (final legacyFirst in [false, true]) {
