@@ -183,4 +183,64 @@ void main() {
       writer.close();
     }
   });
+
+  test('a legacy journal without a roster binding still belongs to its signed card', () async {
+    final db = sqlite3.open(legacy.path);
+    db.execute('DROP TABLE roster');
+    db.close();
+    final original = legacy.readAsBytesSync();
+    var container = open(MemorySecretStore());
+    try {
+      await container.read(companionSocialProvider.notifier).sync();
+      expect(container.read(companionSocialProvider).card, isNull);
+      expect(container.read(companionSocialProvider).postcards, isEmpty);
+      expect(legacy.readAsBytesSync(), original);
+      container.dispose();
+      container = open(oldKeys);
+      await container.read(companionSocialProvider.notifier).sync();
+      expect(container.read(companionSocialProvider).card!.fishId, oldIdentity.fishId);
+      expect(container.read(companionSocialProvider).postcards.single.id, 'saved-visit');
+    } finally {
+      container.dispose();
+    }
+  });
+
+  test('a damaged database is reported without silently opening an empty replacement', () async {
+    legacy.writeAsStringSync('damaged local database');
+    final original = legacy.readAsBytesSync();
+    final container = open(MemorySecretStore());
+    try {
+      await expectLater(container.read(companionSocialProvider.notifier).sync(), throwsA(isA<SqliteException>()));
+      expect(container.read(companionSocialProvider).ready, isFalse);
+      expect(requests, isEmpty);
+      expect(legacy.readAsBytesSync(), original);
+      expect(legacy.parent.listSync().whereType<File>().map((f) => f.uri.pathSegments.last), ['social.sqlite']);
+    } finally {
+      container.dispose();
+    }
+  });
+
+  for (final field in ['owner_fish', 'wire']) {
+    test('invalid stored $field cannot claim or bypass an existing journal', () async {
+      final db = sqlite3.open(legacy.path);
+      if (field == 'owner_fish') {
+        db.execute("UPDATE roster SET owner_fish='invalid-owner'");
+      } else {
+        db.execute('UPDATE roster SET owner_fish=NULL');
+        db.execute("UPDATE settings SET wire='{}'");
+      }
+      db.close();
+      final original = legacy.readAsBytesSync();
+      final container = open(MemorySecretStore());
+      try {
+        await expectLater(container.read(companionSocialProvider.notifier).sync(), throwsFormatException);
+        expect(container.read(companionSocialProvider).ready, isFalse);
+        expect(requests, isEmpty);
+        expect(legacy.readAsBytesSync(), original);
+        expect(legacy.parent.listSync().whereType<File>().map((f) => f.uri.pathSegments.last), ['social.sqlite']);
+      } finally {
+        container.dispose();
+      }
+    });
+  }
 }
