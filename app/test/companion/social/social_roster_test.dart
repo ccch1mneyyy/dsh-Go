@@ -134,7 +134,7 @@ class _AutomaticDraftPhone {
     expect(replies.calls, hasLength(1));
   }
 
-  // A durable handoff can be observed by sync before its notifier is emitted.
+  // Let sync reconcile the durable owner change without testing handoff itself.
   Future<void> select(String key, String nextName) async {
     name = nextName;
     final prefs = await SharedPreferences.getInstance();
