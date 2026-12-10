@@ -1756,6 +1756,191 @@ void main() {
     });
   }
 
+  for (final creating in [true, false]) {
+    for (final scenario in ['sharing', 'unreconciled', 'reconciled']) {
+      final outcome = switch (scenario) {
+        'sharing' => 'survives a sharing change',
+        'unreconciled' => 'stops after an unreconciled handoff',
+        _ => 'stops after a reconciled handoff',
+      };
+      testWidgets('a paused ${creating ? 'create' : 'accept'} invitation $outcome', (tester) async {
+        final previous = SharedPreferencesStorePlatform.instance;
+        final disk = _HandoffDisk({...await previous.getAll(), 'flutter.companion_identity_owner': 'A'});
+        SharedPreferencesStorePlatform.instance = disk;
+        SharedPreferences.resetStatic();
+        addTearDown(() {
+          SharedPreferences.resetStatic();
+          SharedPreferencesStorePlatform.instance = previous;
+        });
+        late WidgetRef room;
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: guest.container,
+            child: Consumer(
+              builder: (context, ref, _) {
+                room = ref;
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        );
+
+        await tester.runAsync(() async {
+          const watchdog = Duration(seconds: 5);
+          await room.read(companionNameProvider.notifier).set('阿蓝');
+          await guest.publish();
+          await host.publish();
+          expect(await currentSocialRosterOwner(), isNotNull);
+          final guestId = guest.id;
+          final hostId = host.id;
+          final actions = guest.actions;
+          final store = await guest.container.read(socialStoreProvider.future);
+          final reader = sqlite3.open('${guest.directory.path}/social.sqlite', mode: OpenMode.readOnly);
+          addTearDown(reader.close);
+          int issuedInvites() => reader.select('SELECT COUNT(*) AS n FROM invites').single['n'] as int;
+          expect(issuedInvites(), 0);
+          expect(store.pendingMail(), isEmpty);
+          expect(guest.state.pendingPairs, isEmpty);
+          expect(guest.state.sharePulse, isTrue);
+          SocialInvite? invite;
+          if (creating) {
+            await actions.setHidden(true).timeout(watchdog);
+            expect(worker.cards.containsKey(guestId), isFalse);
+            worker.beforeRequest = (request) async {
+              if (request.method == 'PUT' && request.url.path == '/api/fish/v1/$guestId/card') {
+                throw http.ClientException('Publication unavailable');
+              }
+            };
+            try {
+              await expectLater(actions.setHidden(false), _failsWith(SocialFailure.offline));
+            } finally {
+              worker.beforeRequest = null;
+            }
+            // The user has unhidden the card, but its real PUT still needs retry.
+            expect(guest.state.hidden, isFalse);
+            expect(guest.state.hostingPending, isTrue);
+            expect(store.pendingHosting, isNotNull);
+            expect(store.ownWire?['fishId'], guestId);
+            expect(worker.cards.containsKey(guestId), isFalse);
+          } else {
+            invite = (await host.actions.createInvite())!;
+          }
+
+          final generation = store.rosterGeneration;
+          final epoch = room.read(socialRosterChangeProvider);
+          final entered = Completer<void>();
+          final release = Completer<void>();
+          var postsToHost = 0;
+          worker.beforeRequest = (request) async {
+            if (request.method == 'POST' && request.url.path == '/api/fish/v1/$hostId/mail') postsToHost++;
+            final target = creating ? guestId : hostId;
+            final method = creating ? 'PUT' : 'GET';
+            if (request.method == method && request.url.path == '/api/fish/v1/$target/card' && !entered.isCompleted) {
+              entered.complete();
+              await release.future;
+            }
+          };
+          final Future<Object?> pending = creating
+              ? actions.createInvite()
+              : actions.acceptInvite(invite!.link.toString());
+          final errors = <Object>[];
+          final attempt = pending.then<Object?>(
+            (value) => value,
+            onError: (Object error) {
+              errors.add(error);
+              return null;
+            },
+          );
+          try {
+            await entered.future.timeout(watchdog);
+            expect(postsToHost, 0);
+            expect(issuedInvites(), 0);
+            expect(store.pendingMail(), isEmpty);
+            expect(guest.state.pendingPairs, isEmpty);
+            expect((guest.state.card?.fishId, store.rosterGeneration), (guestId, generation));
+            if (scenario != 'sharing') {
+              disk.rejectNameRemoval = true;
+              expect(await companionAdoptIdentity(room, 'B').timeout(watchdog), isFalse);
+              expect(disk.rejectNameRemoval, isFalse);
+              expect(await currentSocialRosterOwner(), isNull);
+              expect(room.read(socialRosterChangeProvider), epoch);
+              expect(store.rosterGeneration, generation);
+            }
+            if (scenario != 'unreconciled') {
+              await actions.setSharePulse(false).timeout(watchdog);
+              expect(guest.state.sharePulse, isFalse);
+            }
+            // Capture the actual binding before the held HTTP operation returns.
+            expect(
+              (
+                fishId: store.ownWire?['fishId'],
+                epoch: room.read(socialRosterChangeProvider),
+                generation: store.rosterGeneration,
+              ),
+              (
+                fishId: scenario == 'reconciled' ? null : guestId,
+                epoch: epoch,
+                generation: generation + (scenario == 'reconciled' ? 1 : 0),
+              ),
+            );
+            release.complete();
+            final result = await attempt.timeout(watchdog);
+            expect(errors, isEmpty);
+            // Do not sync first: that would erase the forbidden staged result.
+            final observed = (
+              returned: result != null,
+              savedPending: store.snapshot(worker.now).pendingPairs.length,
+              visiblePending: guest.state.pendingPairs.length,
+              outbox: store.pendingMail().length,
+              invites: issuedInvites(),
+              posts: postsToHost,
+              delivered: worker.mail[hostId]!.length,
+            );
+            if (scenario != 'sharing') {
+              expect(observed, (
+                returned: false,
+                savedPending: 0,
+                visiblePending: 0,
+                outbox: 0,
+                invites: 0,
+                posts: 0,
+                delivered: 0,
+              ));
+            } else if (creating) {
+              expect(observed, (
+                returned: true,
+                savedPending: 0,
+                visiblePending: 0,
+                outbox: 0,
+                invites: 1,
+                posts: 0,
+                delivered: 0,
+              ));
+              expect(result, isA<SocialInvite>());
+              expect(SocialInviteCode.fromText((result as SocialInvite).link.toString())?.fishId, guestId);
+            } else {
+              expect(observed, (
+                returned: true,
+                savedPending: 1,
+                visiblePending: 1,
+                outbox: 0,
+                invites: 0,
+                posts: 1,
+                delivered: 1,
+              ));
+              expect(result, isA<SocialPendingPair>());
+              expect((result as SocialPendingPair).card.fishId, hostId);
+            }
+          } finally {
+            worker.beforeRequest = null;
+            if (!release.isCompleted) release.complete();
+            await attempt.timeout(watchdog);
+          }
+        });
+      });
+    }
+  }
+
   testWidgets('a manual visit cannot leave after its card was withdrawn during the host lookup', (tester) async {
     final previous = SharedPreferencesStorePlatform.instance;
     final disk = _HandoffDisk({...await previous.getAll(), 'flutter.companion_identity_owner': 'A'});
