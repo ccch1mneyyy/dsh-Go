@@ -235,6 +235,51 @@ describe('public page (DOWNLOAD_ACCESS=public)', () => {
     expect(zh).toContain('下载安装包');
   });
 
+  it('keeps an explicit language when an old download card returns to the new release', async () => {
+    for (const [lang, browserLanguage, htmlLang] of [['en', 'zh-CN', 'en'], ['zh', 'en-US', 'zh-CN']] as const) {
+      const { env, put, downloads } = await pub();
+      const run = async (path: string) => {
+        const { ctx, settle } = makeCtx();
+        const res = await worker.fetch(req(path, { headers: { 'Accept-Language': browserLanguage }, country: 'CN' }), env, ctx);
+        await settle();
+        return res;
+      };
+      const oldHtml = await (await run(`/download?lang=${lang}&via=github`)).text();
+      expect(oldHtml).toContain(`<html lang="${htmlLang}">`);
+      expect(picker(oldHtml).checked).toBe('github');
+      const oldButton = picker(oldHtml).links.find((r) => r.id === 'github')!;
+      expect(new URL(oldButton.url, ORIGIN).searchParams.get('v')).toBe(VERSION);
+
+      const nextVersion = '0.9.9';
+      const nextName = `dsh-go-${nextVersion}-arm64.apk`;
+      const nextRelease = manifest();
+      nextRelease.version = `${nextVersion}+10301001`;
+      nextRelease.tag = `v${nextVersion}`;
+      nextRelease.assets.arm64.name = nextName;
+      nextRelease.assets.arm64.url = `${ORIGIN}/beta/${nextVersion}/${nextName}`;
+      put('beta/update.json', new TextEncoder().encode(JSON.stringify(nextRelease)));
+      // The next request observes the newly published manifest, beyond the old memo.
+      resetBetaCache();
+
+      const stale = await run(oldButton.url);
+      expect(stale.status).toBe(302);
+      expect(downloads.points).toHaveLength(0);
+      const back = stale.headers.get('Location')!;
+      expect(new URL(back, ORIGIN).pathname).toBe('/download');
+      expect(new URL(back, ORIGIN).searchParams.get('via')).toBe('github');
+      const freshHtml = await (await run(back)).text();
+      expect(freshHtml).toContain(`<span>${nextVersion} (10301001)</span>`);
+      expect.soft(freshHtml, `explicit ${lang} after following the stale button`).toContain(`<html lang="${htmlLang}">`);
+      expect(picker(freshHtml).checked).toBe('github');
+      const freshButton = picker(freshHtml).links.find((r) => r.id === 'github')!;
+      expect(new URL(freshButton.url, ORIGIN).searchParams.get('v')).toBe(nextVersion);
+      const download = await run(freshButton.url);
+      expect(download.status).toBe(302);
+      expect(download.headers.get('Location')).toBe(`https://github.com/ccch1mneyyy/dsh-go/releases/download/v${nextVersion}/${nextName}`);
+      expect(downloads.points.map((p) => p.blobs.slice(1, 3))).toEqual([['github', nextVersion]]);
+    }
+  });
+
   it('says to open a browser inside WeChat / QQ, and when nothing is out yet', async () => {
     const { env } = await pub();
     const wechat = await (await fetchWorker(env, req('/download', { headers: { 'User-Agent': 'Mozilla/5.0 MicroMessenger/8.0.50' } }))).text();
