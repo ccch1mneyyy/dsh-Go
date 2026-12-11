@@ -15,9 +15,12 @@ it.each([
   { from: 'a slow browser clock', initialRoutes: ['global'], nextRoutes: ['cn', 'global'], offset: -120_000, delay: 0 },
   { from: 'a fast browser clock', initialRoutes: ['global'], nextRoutes: ['cn', 'global'], offset: 120_000, delay: 0 },
   { from: 'a delayed unlock response', initialRoutes: ['global'], nextRoutes: ['cn', 'global'], offset: 0, delay: 120_000 },
-])('refreshes release details and retains Global when starting from $from', async ({ initialRoutes, nextRoutes, offset, delay }) => {
+  { from: 'a paused steady clock', initialRoutes: ['global'], nextRoutes: ['cn', 'global'], offset: 0, delay: 0, pause: true },
+  { from: 'a wall clock moved backward', initialRoutes: ['global'], nextRoutes: ['cn', 'global'], offset: 0, delay: 0, rewind: 3_600_000 },
+])('refreshes release details and retains Global when starting from $from', async ({ initialRoutes, nextRoutes, offset, delay, pause, rewind }) => {
   const start = 1_800_000_000_000;
   let now = start;
+  let pausedAt: number | undefined, wallAdjustment = 0;
   vi.spyOn(Date, 'now').mockImplementation(() => now);
   vi.spyOn(console, 'log').mockImplementation(() => {});
   resetBetaCache();
@@ -83,10 +86,11 @@ it.each([
     if (replies.length === 1) now += delay;
     return response;
   })();
-  // Keep the browser's clock separate from the server's, including time spent
-  // waiting for the response. No actual wait is needed for these boundaries.
+  // Wall-clock offsets and corrections are independent of steady elapsed time;
+  // either clock can keep advancing while the other does not.
   runInNewContext(PAGE_SCRIPT, { document: { getElementById: (id: string) => elements[id] },
-    fetch, location, Date: { now: () => now + offset } });
+    fetch, location, performance: { now: () => pausedAt ?? now - start },
+    Date: { now: () => now + offset + wallAdjustment } });
 
   submit({ preventDefault() {} });
   await pending; await nextTurn();
@@ -105,6 +109,8 @@ it.each([
   expect(replies).toHaveLength(1);
 
   publish('1.0.1', 'cd'.repeat(32), nextRoutes);
+  if (pause) pausedAt = now - start;
+  wallAdjustment = -(rewind ?? 0);
   now = start + 600_001;
   click({ preventDefault() {}, target: { closest: () => buttons[1] } });
   await pending; await nextTurn();
