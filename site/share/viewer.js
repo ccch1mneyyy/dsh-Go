@@ -764,13 +764,13 @@
     css: 'important',
     yaml: 'true false null yes no on off'
   };
-  var LIT = { 'true': 1, 'false': 1, 'null': 1, 'undefined': 1, 'None': 1, 'True': 1, 'False': 1, 'nil': 1 };
-  var ALIAS = {
+  var LIT = Object.assign(Object.create(null), { 'true': 1, 'false': 1, 'null': 1, 'undefined': 1, 'None': 1, 'True': 1, 'False': 1, 'nil': 1 });
+  var ALIAS = Object.assign(Object.create(null), {
     javascript: 'js', jsx: 'js', ts: 'js', typescript: 'js', tsx: 'js', mjs: 'js', cjs: 'js', json: 'js', jsonc: 'js',
     python: 'py', py3: 'py', bash: 'sh', shell: 'sh', zsh: 'sh', console: 'sh', sh: 'sh', fish: 'sh', ps1: 'sh', powershell: 'sh',
     golang: 'go', rs: 'rust', cpp: 'c', 'c++': 'c', h: 'c', hpp: 'c', cs: 'c', csharp: 'c', java: 'c', kotlin: 'c', kt: 'c', swift: 'c', scala: 'c', php: 'c',
     yml: 'yaml', scss: 'css', less: 'css', postgres: 'sql', mysql: 'sql', sqlite: 'sql', dart: 'dart', go: 'go', rust: 'rust', c: 'c', sql: 'sql', css: 'css', yaml: 'yaml', js: 'js'
-  };
+  });
 
   function highlight(code, lang, parent) {
     var family = ALIAS[lang] || null;
@@ -785,7 +785,7 @@
     if (!family || code.length > 60000) { parent.textContent = code; return; }
     var hash = family === 'py' || family === 'sh' || family === 'yaml';
     var slash = family !== 'py' && family !== 'sh' && family !== 'yaml' && family !== 'sql';
-    var words = {};
+    var words = Object.create(null);
     (KW[family] || '').split(' ').forEach(function (w) { words[w] = 1; });
     var ci = family === 'sql';
     var re = new RegExp([
