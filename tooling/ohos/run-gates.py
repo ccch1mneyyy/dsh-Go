@@ -1214,7 +1214,7 @@ def main():
         g.node_tests('plugin-archive-' + mode, [rt + 'plugin-archive.test.mjs'], mode=mode, needs=('prepared-inputs',))
     for filename in ['test.sh', 'test-integration.sh', 'test-proxy-env.sh', 'test-dispatcher-errors.sh']:
         g.run('net-' + filename[:-3], lambda f=filename: ['bash', s / 'runtime/ohos/net' / f], needs=('prepared-inputs', *(['network-interface-tools'] if filename == 'test-proxy-env.sh' else [])), env=lambda f=filename: {**g.common(), **({'NODE': str(p('fetch_node'))} if f == 'test.sh' else {})}, timeout=300)
-    g.node_tests('net-bootstrap', [rt + 'net-bootstrap.test.mjs'], needs=('prepared-inputs',))
+    g.node_tests('net-bootstrap', [rt + 'net-bootstrap.test.mjs', rt + 'net-bootstrap-upgrade.test.mjs'], needs=('prepared-inputs',))
     for web_converter_mode in ('plain', 'jitless'):
         g.run('web-converter-lazy-' + web_converter_mode,
               lambda m=web_converter_mode: g.py(rt + 'web-converter-entry.py',

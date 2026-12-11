@@ -24,6 +24,8 @@
   "dshRemovePackages": {
     "@deepseek-ai/libreoffice-kit": "Office 转换在鸿蒙明确 unavailable；保留原文档与 PDF 打开/下载",
     "@deepseek-ai/libreoffice-kit-*": "两端没有可加载的 LibreOffice 原生库；保留 Office 服务返回 unavailable 与原文档/PDF 操作",
+    "@deepseek-ai/dsh-cua-macos": "macOS 桌面辅助进程不适用于同进程移动端；保留 CUA 服务接口与远程能力",
+    "@deepseek-ai/dsh-cua-windows": "Windows 桌面辅助进程不适用于同进程移动端；保留 CUA 服务接口与远程能力",
     "@deepseek-ai/node-addon-system-*": "系统原生 addon 使用两个固定 HAP libs，不携其他平台包",
     "@img/*": "没有已核的鸿蒙图像 codec；删除其他平台 native/wasm 产物",
     "sharp": "图像解码/重编码在鸿蒙明确拒绝，用户可连接电脑处理",
