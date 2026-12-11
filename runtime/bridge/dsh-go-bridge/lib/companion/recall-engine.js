@@ -197,9 +197,10 @@ export async function createRecallEngineAdapter(ctx, { contexts } = {}) {
       const { agent } = target;
       const state = projection.stateOf(agent.session);
       const history = agent.session.toolHistory();
+      // A claimed input already committed inbox/turn events and lost eligibility.
       return state.sessionId === agent.id && state.eligible && !agent.session.dshGoRecallHistory
         && agent.status === 'idle' && agent.phase.kind === 'idle' && agent.session.inheritedEventCount === 0
-        && agent.inbox.nextTurn.length === 0 && agent.inbox.nextStep.length === 0 && agent.inbox.claimed.length === 0
+        && agent.inbox.nextTurn.length === 0 && agent.inbox.nextStep.length === 0
         && agent.session.requestHeader() === undefined && history.tools.length === 0 && history.updates.length === 0;
     } catch { return false; }
   }
@@ -238,8 +239,7 @@ export async function createRecallEngineAdapter(ctx, { contexts } = {}) {
       }
       return { agent, scope: agent };
     },
-    // The existing loop gate retains assembly-object provenance until its own
-    // package is migrated; SystemPrompt itself needs only the public waterfall.
+    // The loop retains assembly-object provenance; SystemPrompt uses its public waterfall.
     assemblySection(context) {
       if (closed) throw unavailable();
       return engine.dshGoRecall.section(context);

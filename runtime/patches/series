@@ -152,7 +152,6 @@ zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-credentials-record-own-key.diff
 zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-piai-credential-wait-cancel.diff
 piai-discovery-response-cancel.diff
 attachment-direct-boundary.diff
-zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-companion-recall-gates.diff
 zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-phone-caller.diff
 tool-author-annotation-keys.diff
 zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-phone-run-end.diff
@@ -291,3 +290,4 @@ companion/dsh-tool-bash.diff
 companion/dsh-compaction-basic.diff
 companion/dsh-session-title-llm.diff
 companion/dsh-llm-deepseek.diff
+companion/dsh-agent-loop.diff
