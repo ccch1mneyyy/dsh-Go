@@ -1,0 +1,84 @@
+# Resolve repeated developer tool additions without repeated scans: 0.3 still searches every time; piai-developer-tools.test.mjs.
+# Cancel rejected discovery response bodies before returning: 0.3 leaves stalled bodies open; piai-developer-tools.test.mjs.
+# Check cancellation after entering the real credential queue: 0.3 can commit a cancelled login later; credential-login-queue.test.mjs.
+# Start with an empty public Models collection: 0.3 registers then clears all builtins and retains unrelated refresh state; piai-developer-tools.test.mjs.
+--- a/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
+@@ -8,7 +8,8 @@
+ import { extractTextContent, requestImageBudgetFailure, uniqueRequestImageRefs } from "@deepseek-ai/dsh-llm/message";
+ import { requestImageDimensions } from "@deepseek-ai/dsh-attachment";
+ import z from "@deepseek-ai/schemastery";
+-import { builtinModels, builtinProviders, getAllBuiltinModels, getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
++import { createModels } from "@earendil-works/pi-ai/models";
++import { builtinProviders, getAllBuiltinModels, getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
+ import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
+ import { googleGenerativeAIApi } from "@earendil-works/pi-ai/api/google-generative-ai.lazy";
+ import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
+@@ -779,17 +780,6 @@
+ }
+ //#endregion
+ //#region lib/types/models.js
+-/** pi-ai model helpers assembled from public narrow entry points. */
+-/**
+-* Create an empty pi-ai collection without importing its aggregate entry point.
+-* @param options - credential storage and ambient authentication integrations.
+-* @returns a mutable collection with no registered providers.
+-*/
+-function createModels(options) {
+-	const models = builtinModels(options);
+-	models.clearProviders();
+-	return models;
+-}
+ /**
+ * Create the static, single-protocol provider used by configured custom routes.
+ * @param input - provider identity, models, authentication, and protocol implementation.
+@@ -1353,13 +1343,24 @@
+ }
+ /** Keep one developer event in one system update, resolving its projected tool declarations. */
+ function appendDeveloper(message, options, messages) {
++	let toolsByName;
++	let toolCursor = 0;
+ 	const content = systemText(message.content);
+ 	const toolsAdded = [];
+ 	const toolsRemoved = [];
+ 	for (const block of message.content) switch (block.type) {
+ 		case "text": break;
+ 		case "tool-addition": {
+-			const tool = options.tools?.find((tool) => tool.name === block.toolName);
++			let tool;
++			if (toolsAdded.length === 0) tool = options.tools?.find((tool) => tool.name === block.toolName);
++			else {
++				toolsByName ??= /* @__PURE__ */ new Map();
++				while (!toolsByName.has(block.toolName) && toolCursor < options.tools.length) {
++					const candidate = options.tools[toolCursor++];
++					if (!toolsByName.has(candidate.name)) toolsByName.set(candidate.name, candidate);
++				}
++				tool = toolsByName.get(block.toolName);
++			}
+ 			if (tool === void 0) throw new LlmError(`pi-ai tool update references undeclared tool "${block.toolName}"`, "INVALID_REQUEST");
+ 			toolsAdded.push(piTool(tool));
+ 			break;
+@@ -2497,9 +2498,10 @@
+ 			}
+ 			return mine;
+ 		},
+-		async modify(providerId, mutate) {
++		async modify(providerId, mutate, options) {
+ 			if (!isCredentialKeySegment(providerId)) throw new LlmError(`llm-pi-ai: provider id "${providerId}" cannot address a stored credential record (a record id is a lowercase hyphenated identifier); authenticate this route through apiKeyEnv instead of a stored credential`, "UNSTORABLE_PROVIDER_ID");
+ 			return toPiCredential(await writableStore(ctx).modifyRecord(recordKeyFor(providerId), async (current) => {
++				options?.signal?.throwIfAborted();
+ 				const next = await mutate(toPiCredential(current));
+ 				return next === void 0 ? void 0 : toRecord(next);
+ 			}));
+@@ -2800,7 +2802,10 @@
+ 		if (request.signal?.aborted) throw new LlmError("model discovery aborted by caller", "ABORTED", { cause: error });
+ 		throw new LlmError(`could not reach ${url}`, "DISCOVERY_FAILED", { cause: error });
+ 	}
+-	if (!response.ok) throw new LlmError(`${url} answered ${response.status}${response.status === 401 || response.status === 403 ? "; check the API key" : ""}`, "DISCOVERY_FAILED");
++	if (!response.ok) {
++		await response.body?.cancel().catch(() => {});
++		throw new LlmError(`${url} answered ${response.status}${response.status === 401 || response.status === 403 ? "; check the API key" : ""}`, "DISCOVERY_FAILED");
++	}
+ 	let text;
+ 	try {
+ 		text = await readBounded(response, url);
