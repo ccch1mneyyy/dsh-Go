@@ -11235,6 +11235,86 @@ void main() {
     }, _Loopback()),
   );
 
+  test(
+    'a cold phone restores repaired Full reply text from the confirmed Host journal',
+    () => HttpOverrides.runWithHttpOverrides(() async {
+      const room = 'first-screen-session', question = '刚才船边的是鲸吗？';
+      const raw = '甲\uD800鲸🐋乙\uDC00。e\u0301\u200B';
+      const saved = '甲\uFFFD鲸🐋乙\uFFFD。e\u0301\u200B\n里面有三行。';
+      final directory = Directory.systemTemp.createTempSync('full-reply-unicode-journal-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final cold = Directory('${directory.path}/cold')..createSync();
+      final path = '${directory.path}/memory.sqlite';
+      final fixture = await _FirstScreenVisit.open(memoryPath: path);
+      final visit = fixture.visit, peer = fixture.peer;
+      fixture.bindings.binding = const CompanionBinding(room);
+      final writer = sqlite3.open(path);
+      addTearDown(writer.close);
+      visit.database.execute('PRAGMA busy_timeout=0');
+      final commit = peer.releaseCommit = Completer<void>();
+      peer.scriptedWords[question] = raw;
+      final pending = visit.attachment.submit(question);
+      var locked = false, captured = false;
+      try {
+        await peer.firstPrompt.future.timeout(const Duration(seconds: 5));
+        await _until(() => visit.attachment.text == raw);
+        final source = visit.userSource, requestId = peer.prompts.single.requestId;
+        writer.execute('BEGIN IMMEDIATE');
+        locked = true;
+        visit.database.trace = SqliteTraceCallback(
+          (event) {
+            if (!captured && event is SqliteTraceStatement && event.sql?.trim().startsWith('BEGIN') == true) {
+              captured = true;
+              scheduleMicrotask(() {
+                writer.execute('ROLLBACK');
+                locked = false;
+                // Copy committed files before the live owner's queued write can resume.
+                for (final file in directory.listSync().whereType<File>()) {
+                  file.copySync('${cold.path}/${file.uri.pathSegments.last}');
+                }
+              });
+            }
+            return 0;
+          },
+          row: false,
+          profile: false,
+        );
+        commit.complete();
+        await pending;
+        expect(captured, isTrue);
+        expect(peer.prompts, hasLength(1));
+        expect(visit.requests, isEmpty);
+        final sidePath = '${cold.path}/memory.sqlite.screen-usage.sqlite';
+        expect(File(sidePath).existsSync(), isTrue);
+        final side = sqlite3.open(sidePath, mode: OpenMode.readOnly);
+        try {
+          final reply = side.select('SELECT source_id, request_id, words FROM confirmed_host_replies').single;
+          expect([reply['source_id'], reply['request_id'], reply['words']], [source['id'], requestId, saved]);
+        } finally {
+          side.close();
+        }
+        for (var opening = 0; opening < 2; opening++) {
+          final store = CompanionMemoryStore(sqlite3.open('${cold.path}/memory.sqlite'), nowMilliseconds: () => _now);
+          try {
+            final history = store.messages();
+            expect(history.map((row) => row['text']), [question, saved]);
+            expect(
+              [history.last['id'], history.last['session_id'], history.last['character_id']],
+              ['reply:${source['id']}:$requestId', source['session_id'], source['character_id']],
+            );
+          } finally {
+            store.close();
+          }
+        }
+      } finally {
+        if (locked) writer.execute('ROLLBACK');
+        visit.database.trace = null;
+        if (!commit.isCompleted) commit.complete();
+        await pending;
+      }
+    }, _Loopback()),
+  );
+
   for (final locked in [false, true]) {
     test('a committed Full session reply reaches phone history after a brief write lock (locked: $locked)',
         () => HttpOverrides.runWithHttpOverrides(() async {
