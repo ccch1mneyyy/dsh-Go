@@ -67,6 +67,7 @@ class _VisitSendSheetState extends ConsumerState<_VisitSendSheet> {
   }
 
   Future<void> _go() async {
+    if (ref.read(companionSocialProvider).card == null) return;
     setState(() => _leaving = true);
     final note = _note.text.trim();
     final left = await runPorchAction(context, () async {
@@ -88,6 +89,7 @@ class _VisitSendSheetState extends ConsumerState<_VisitSendSheet> {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final colors = DshColors.of(context);
+    final needsCard = ref.watch(companionSocialProvider.select((s) => s.card == null));
     final card = widget.neighbor.card;
     final owner = card.ownerAlias.trim().isEmpty ? card.fishName : card.ownerAlias.trim();
     return SafeArea(
@@ -154,14 +156,16 @@ class _VisitSendSheetState extends ConsumerState<_VisitSendSheet> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(kSheetGutter, 20, kSheetGutter, 10),
                 child: FilledButton(
-                  onPressed: _leaving ? null : () => unawaited(_go()),
+                  onPressed: _leaving || needsCard ? null : () => unawaited(_go()),
                   child: Text(l10n.porchVisitGo),
                 ),
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(kSheetGutter + 8, 0, kSheetGutter + 8, 16),
                 child: Text(
-                  l10n.porchVisitCost,
+                  needsCard
+                      ? '${l10n.porchPairNeedsCard}\n${l10n.porchVisitCost}'
+                      : l10n.porchVisitCost,
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary, height: 1.5),
                 ),
