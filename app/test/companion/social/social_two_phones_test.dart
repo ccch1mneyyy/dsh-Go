@@ -2065,6 +2065,24 @@ void main() {
     expect(worker.mail[host.id], isEmpty);
   });
 
+  test('a numeric unit decline completes the waiting visit and is acknowledged', () async {
+    final (guestRunner, hostRunner, guestMemory, _) = await enableDialogues();
+    await openDialogue();
+    final visitId = guest.state.outing!.visitId!;
+    await injectDialogueFrame('visit_decline', {'id': visitId, 'turn': 1.0}, sender: host, receiver: guest);
+
+    await guest.actions.sync();
+    await guest.until((state) => state.homecoming != null);
+    await guestMemory.written.future.timeout(const Duration(seconds: 10));
+    final completed = (await phoneStore(guest)).visit(visitId)!;
+    expect(completed.phase, SocialVisitPhase.done);
+    expect(completed.realCount, 1);
+    expect(guest.state.outing, isNull);
+    expect(guestRunner.calls, ['reply:0', 'complete:1', 'summary']);
+    expect(hostRunner.calls, isEmpty);
+    expect(worker.mail[guest.id], isEmpty);
+  });
+
   test('a declined opening retries after response loss without repeating the local completion', () async {
     final (guestRunner, hostRunner, _, hostMemory) = await enableDialogues();
     await host.actions.setReceiveGuests(false);

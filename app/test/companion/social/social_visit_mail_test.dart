@@ -89,13 +89,15 @@ void main() {
   });
 
   test('a decline contains only its visit identity and the first host turn', () async {
-    final body = <String, Object?>{'id': id, 'turn': 1};
-    final frame = seal('visit_decline', body, hostSends: true);
-    final opened = await openSocialMail(guest, frame);
-    expect(opened.kind, 'visit_decline');
-    expect(opened.body, body);
-    expect(opened.from.canonical, hostCard.canonical);
-    expect(frame.length, lessThanOrEqualTo(maxSocialMailBytes));
+    for (final turn in <num>[1, 1.0]) {
+      final body = <String, Object?>{'id': id, 'turn': turn};
+      final frame = seal('visit_decline', body, hostSends: true);
+      final opened = await openSocialMail(guest, frame);
+      expect(opened.kind, 'visit_decline');
+      expect(opened.body, body);
+      expect(opened.from.canonical, hostCard.canonical);
+      expect(frame.length, lessThanOrEqualTo(maxSocialMailBytes));
+    }
   });
 
   test('the remaining three slots carry only their newly selected gift', () async {
@@ -137,7 +139,7 @@ void main() {
       ('visit_open', {...opening(emptyHanded: true), 'guestGift': '擅自带礼物'}),
       ('visit_open', {...opening(), 'text': '邮箱 river@example.org'}),
       ('visit_decline', {'id': id}),
-      ('visit_decline', {'id': id, 'turn': 1.0}),
+      ('visit_decline', {'id': id, 'turn': '1'}),
       ('visit_decline', {'id': id, 'turn': 3}),
       ('visit_decline', {'id': id, 'turn': 1, 'reason': 'private'}),
       ('visit_decline', {'id': 'not-a-session', 'turn': 1}),

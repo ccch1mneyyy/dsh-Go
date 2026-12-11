@@ -1009,7 +1009,7 @@ class RealCompanionSocialController extends CompanionSocialController {
       _closeDialogue(visit, body);
       return;
     }
-    final turn = body['turn']! as int;
+    final turn = mail.kind == 'visit_decline' ? 1 : body['turn']! as int;
     if (visit.prefix.length != turn) return;
     if (mail.kind == 'visit_decline') {
       _db.updateVisit(visit.copyWith(phase: SocialVisitPhase.fallback));
