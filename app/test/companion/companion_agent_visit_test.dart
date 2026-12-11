@@ -11196,6 +11196,45 @@ void main() {
     }, _Loopback()));
   }
 
+  test(
+    'a Full session stores repaired model text without changing the live reply',
+    () => HttpOverrides.runWithHttpOverrides(() async {
+      const room = 'first-screen-session', question = '刚才船边的是鲸吗？';
+      const raw = '甲\uD800鲸🐋乙\uDC00。e\u0301\u200B';
+      const saved = '甲\uFFFD鲸🐋乙\uFFFD。e\u0301\u200B';
+      final directory = Directory.systemTemp.createTempSync('full-reply-unicode-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final path = '${directory.path}/memory.sqlite';
+      final fixture = await _FirstScreenVisit.open(memoryPath: path);
+      final visit = fixture.visit, peer = fixture.peer;
+      fixture.bindings.binding = const CompanionBinding(room);
+      peer.scriptedWords[question] = raw;
+
+      await visit.attachment.submit(question);
+
+      expect(visit.attachment.text, raw);
+      expect(visit.attachment.error, isNull);
+      expect(visit.ui.failures, isEmpty);
+      expect(peer.prompts, hasLength(1));
+      expect(visit.requests, isEmpty, reason: 'the Full session must not fall back to a Light request');
+      final source = visit.userSource;
+      final requestId = peer.prompts.single.requestId;
+      expect(visit.memory.store.messages().map((row) => row['text']), [question, saved]);
+      await visit.close();
+      final reopened = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _now);
+      try {
+        final history = reopened.messages();
+        expect(history.map((row) => row['text']), [question, saved]);
+        expect(
+          [history.last['id'], history.last['session_id'], history.last['character_id']],
+          ['reply:${source['id']}:$requestId', source['session_id'], source['character_id']],
+        );
+      } finally {
+        reopened.close();
+      }
+    }, _Loopback()),
+  );
+
   for (final locked in [false, true]) {
     test('a committed Full session reply reaches phone history after a brief write lock (locked: $locked)',
         () => HttpOverrides.runWithHttpOverrides(() async {
