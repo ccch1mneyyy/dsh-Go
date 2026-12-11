@@ -293,3 +293,5 @@ companion/dsh-session-data-persisted.diff
 companion/dsh-subagent.diff
 companion/dsh-tools.diff
 companion/dsh-tool-bash.diff
+companion/dsh-compaction-basic.diff
+companion/dsh-session-title-llm.diff

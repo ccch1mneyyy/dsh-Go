@@ -149,22 +149,6 @@
  					const closers = interruptedTurnClosers(persisted);
  					if (closers.length > 0) await handle.append(closers);
  					preparation = SessionPreparation.create(this.runtime.ctx.sessions.prepare(id, {
---- a/node_modules/@deepseek-ai/dsh-compaction-basic/lib/index.js
-+++ b/node_modules/@deepseek-ai/dsh-compaction-basic/lib/index.js
-@@ -1,3 +1,5 @@
-+import { dshGoRecall } from "@deepseek-ai/dsh-llm";
-+export const dshGoRecallVersion = 1;
- import z from "@deepseek-ai/schemastery";
- import { CompactionEngine, CompactionId, ManualCompactionError, compactCheckpointSource, toolPairingBalancedAfter, toolPairingBalancedBefore } from "@deepseek-ai/dsh-compaction";
- import { BlockAssembler, CONTEXT_WINDOW_EXCEEDED_CODE, LlmError, contentHasImage, createUserMessage, errorChain } from "@deepseek-ai/dsh-llm";
-@@ -290,6 +292,7 @@
- * @returns safe text-only summary blocks and the exact call envelope and output.
- */
- async function summarizeWithLlm(ctx, config, input, agent, signal) {
-+	dshGoRecall.denyAuxiliary(ctx, agent.session);
- 	const latest = agent.session.requestHeader()?.config;
- 	const configured = config.summarizationProvider.length === 0 ? void 0 : {
- 		provider: config.summarizationProvider,
 --- a/node_modules/@deepseek-ai/dsh-llm-deepseek/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-llm-deepseek/lib/index.js
 @@ -1,7 +1,7 @@
@@ -195,19 +179,3 @@
  				const response = await fetch(`${messagesApiRoot(connection.baseURL)}/messages`, {
  					method: "POST",
  					signal,
---- a/node_modules/@deepseek-ai/dsh-session-title-llm/lib/index.js
-+++ b/node_modules/@deepseek-ai/dsh-session-title-llm/lib/index.js
-@@ -1,3 +1,5 @@
-+import { dshGoRecall } from "@deepseek-ai/dsh-llm";
-+export const dshGoRecallVersion = 1;
- import z from "@deepseek-ai/schemastery";
- import { BlockAssembler, createUserMessage } from "@deepseek-ai/dsh-llm";
- import { MAX_TIMER_DELAY_MS, deadline } from "@deepseek-ai/dsh-timeout";
-@@ -158,6 +160,7 @@
- * @throws {Error} when input bounds, route preparation, the deadline, cancellation, or an operational finish failure occurs.
- */
- async function executeSessionTitleLlm(ctx, config, request, titleProvider, prepared) {
-+	dshGoRecall.denyAuxiliary(ctx, request.session);
- 	const env_1 = {
- 		stack: [],
- 		error: void 0,

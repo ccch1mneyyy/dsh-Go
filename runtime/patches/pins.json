@@ -236,6 +236,14 @@
         }
       }
     },
+    "companion/dsh-compaction-basic.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-compaction-basic/lib/index.js": {
+          "after": "398f218acecea03655dff96d0bd6e34bea81d14c96cb6fb0dcd0d79cb18567ac",
+          "before": "c140eb3624e511c3bae341312a90047511db31628e18a1a33ec428e7fa881e7c"
+        }
+      }
+    },
     "companion/dsh-fs-local.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-fs-local/lib/index.js": {
@@ -273,6 +281,14 @@
         "node_modules/@deepseek-ai/dsh-session-store/lib/index.js": {
           "after": "8599125f5cf92da96722768458fa0371c2aa3d67df3deb9157804b7dabafc5cf",
           "before": "38f111e172b6cd403808462ee049be051b4a830f91070207002e509200f64451"
+        }
+      }
+    },
+    "companion/dsh-session-title-llm.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-session-title-llm/lib/index.js": {
+          "after": "a072960b662bb7e31ca88629125023fe98d5833184e363bb874839843bda5088",
+          "before": "5a4b2862aa53a16b9ff6cd02a833667b13eb970a74c6acefc758451c1b248b2d"
         }
       }
     },
@@ -3152,17 +3168,9 @@
           "after": "bd6312f32ed51becac225e349061817c4c27ca0cf587124f923ce0fa860e94b1",
           "before": "b0dd32851e8800694d0f18280538ad29727da7c167f7a23f325c73b31516024e"
         },
-        "node_modules/@deepseek-ai/dsh-compaction-basic/lib/index.js": {
-          "after": "50f2ad189f66e5828f3953acd631f42be7b078de9c85d0bc8f4e8bb339805f70",
-          "before": "eafe4adbccc2b87377e4839f1a6093ebe1a0858caadc6c3dbffef19cb1dbc54b"
-        },
         "node_modules/@deepseek-ai/dsh-llm-deepseek/lib/index.js": {
           "after": "2e265c0bb1b759035682f65a8243ac8c9a33d7c6e793530fa290b48b0c55605f",
           "before": "955dc7bc7ca6c857ff4a7e373b87c143b96a4c43fc80325b67dc0982600dcc75"
-        },
-        "node_modules/@deepseek-ai/dsh-session-title-llm/lib/index.js": {
-          "after": "00621f421b1dffb0062e6e63cc482016221a8f768c64bc02f18cf7734eb3cf11",
-          "before": "5a4b2862aa53a16b9ff6cd02a833667b13eb970a74c6acefc758451c1b248b2d"
         }
       }
     },
@@ -3499,7 +3507,9 @@
       "companion/dsh-session-data-persisted.diff",
       "companion/dsh-subagent.diff",
       "companion/dsh-tools.diff",
-      "companion/dsh-tool-bash.diff"
+      "companion/dsh-tool-bash.diff",
+      "companion/dsh-compaction-basic.diff",
+      "companion/dsh-session-title-llm.diff"
     ],
     "ohos": [
       "cordis-effect-dispose-completion.diff",
@@ -3792,7 +3802,9 @@
       "companion/dsh-session-data-persisted.diff",
       "companion/dsh-subagent.diff",
       "companion/dsh-tools.diff",
-      "companion/dsh-tool-bash.diff"
+      "companion/dsh-tool-bash.diff",
+      "companion/dsh-compaction-basic.diff",
+      "companion/dsh-session-title-llm.diff"
     ]
   }
 }
