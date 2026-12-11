@@ -148,4 +148,19 @@ await test('profile with workshop renders singular/plural English labels', async
   assert.deepEqual(rows, [['Cobalt Codex', 'Theme · FaustXL']]);
 });
 
+await test('custom settings namespaces keep their names when they match object properties', async () => {
+  const settings = JSON.parse('{"locale":{"language":"zh"},"custom-settings":{"level":1},"constructor":{"level":1},"toString":{"level":1},"__proto__":{"level":1}}');
+  for (const [language, knownLabel, count] of [['zh-CN', '语言', '1 项'], ['en-US', 'Language', '1 item']]) {
+    const { nodes } = await runSharePage({ v: 1, kind: 'profile', name: 'Custom settings', settings }, language);
+    const rows = nodes.groups.children[0].children[1].children;
+    assert.deepEqual(rows.map((li) => [li.children[0].textContent, li.children[0].className, li.children[1].textContent]), [
+      [knownLabel, '', count],
+      ['custom-settings', 'mono', count],
+      ['constructor', 'mono', count],
+      ['toString', 'mono', count],
+      ['__proto__', 'mono', count],
+    ]);
+  }
+});
+
 console.log(`${passed} passed`);
