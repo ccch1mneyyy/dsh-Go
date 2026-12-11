@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
+import { legacyLlmSourcePins } from './companion-legacy-llm-pins.mjs';
 
 function between(source, start, end) {
   const from = source.indexOf(start); assert(from >= 0, start);
@@ -28,8 +29,9 @@ export async function loadAuxiliarySource(root, fetch) {
   ]);
   for (const [name, value] of [['dsh-llm', llm], ['dsh-llm-deepseek', deepseek]]) {
     assert.equal(createHash('sha256').update(value).digest('hex'),
-      pins.patches[name === 'dsh-llm' ? 'companion-screen-piai-image.diff' : 'companion-initial-provider-rejection.diff']
-        ['0.2.2-rc.1'][`node_modules/@deepseek-ai/${name}/lib/index.js`].after);
+      name === 'dsh-llm' ? legacyLlmSourcePins['index.auxiliary.js']
+        : pins.patches['companion-initial-provider-rejection.diff']
+          ['0.2.2-rc.1'][`node_modules/@deepseek-ai/${name}/lib/index.js`].after);
   }
   const globals = { ...values, ...timeouts, ...sse, fetch, createHash,
     createRequire: () => createRequire(pathToFileURL(join(root, 'dsh-llm/lib/index.js'))),

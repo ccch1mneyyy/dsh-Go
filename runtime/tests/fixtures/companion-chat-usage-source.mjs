@@ -12,6 +12,7 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { createCompanionPromptContext } from '../../bridge/dsh-go-bridge/lib/companion/prompt-context.js';
 import { auxiliarySse, piAiSourceFixture } from './companion-auxiliary-source.mjs';
+import { legacyLlmSourcePins } from './companion-legacy-llm-pins.mjs';
 
 export { auxiliarySse, piAiSourceFixture };
 const between = (source, start, end) => {
@@ -43,7 +44,8 @@ export async function loadChatSource(root, fetch, lookupWindow = false) {
   for (const [name, value] of [['dsh-llm', llm], ['dsh-llm-deepseek', deepseek]]) {
     const file = `node_modules/@deepseek-ai/${name}/lib/index.js`;
     assert.equal(createHash('sha256').update(value).digest('hex'),
-      lookupWindow ? chainEnd(file) : pins.patches['companion-chat-usage-receipts.diff']['0.2.2-rc.1'][file].after);
+      name === 'dsh-llm' ? legacyLlmSourcePins[sourceFile]
+        : lookupWindow ? chainEnd(file) : pins.patches['companion-chat-usage-receipts.diff']['0.2.2-rc.1'][file].after);
   }
   // The original lock package provenance is recorded in A03-upstream-provenance.
   assert.equal(createHash('sha256').update(agent).digest('hex'), '8673b5cfadfbb6e6ce0bcb341d0ea2877adc2986eab1c2b6c8baf32726534c92');

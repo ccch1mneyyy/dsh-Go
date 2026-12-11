@@ -203,7 +203,6 @@ empty-tool-name-replay.diff
 piai-dashscope-system-role.diff
 piai-google-tool-signature.diff
 piai-gemini-completed-disconnect.diff
-companion-phone-memory-request.diff
 companion-auxiliary-single-request.diff
 companion-chat-usage-receipts.diff
 # Fixed Companion work belongs to the shared Android prefix.
@@ -214,11 +213,9 @@ companion-task-storage.diff
 companion-public-lookup-observer.diff
 companion-lookup-answer-window.diff
 ohos-api-gateway-idle.diff
-companion-compare-output-window.diff
 companion-screen-image.diff
 companion-initial-provider-rejection.diff
 companion-screen-piai-image.diff
-companion-agent-model-call.diff
 office-parent-font-import.diff
 web-table-pipes.diff
 ohos-web-converter-lazy.diff
@@ -290,3 +287,4 @@ ohos-piai-text-preabort.diff
 ohos-inspector-unavailable.diff
 companion/dsh-fs-local.diff
 companion/dsh-fs-sandbox.diff
+companion/dsh-llm.diff
