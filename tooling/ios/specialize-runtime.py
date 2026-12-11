@@ -84,9 +84,6 @@ DIAGNOSTIC_EDITS = {
     'node_modules/proxy-agent-negotiate/dist/index.js': (
         ('鸿蒙不提供 Kerberos 原生认证', 'iOS 不提供 Kerberos 原生认证'),
     ),
-    'node_modules/@deepseek-ai/dsh-office-to-pdf/lib/index.js': (
-        ('鸿蒙本机不支持 Office 转换', 'iOS 本机不支持 Office 转换'),
-    ),
     'node_modules/@deepseek-ai/dsh-tool-fs-search/lib/index.js': (
         ('鸿蒙搜索需要提供受限执行票据的 subprocess 后端', 'iOS 搜索需要提供受限执行票据的 subprocess 后端'),
         ('鸿蒙本机不读取全局 gitignore 或 core.excludesFile', 'iOS 本机不读取全局 gitignore 或 core.excludesFile'),
@@ -100,9 +97,6 @@ DIAGNOSTIC_EDITS = {
     ),
     'node_modules/@deepseek-ai/dsh-tool-bash/lib/index.js': (
         ('鸿蒙本机使用虚拟 shell', 'iOS 本机使用虚拟 shell'),
-    ),
-    'node_modules/@deepseek-ai/dsh-skill-office/lib/index.js': (
-        ('鸿蒙本机不提供 LibreOffice 转换、重算或渲染运行时', 'iOS 本机不提供 LibreOffice 转换、重算或渲染运行时'),
     ),
     'node_modules/@deepseek-ai/dsh-experimental-speech-to-text-sensevoice/lib/index.js': (
         ('鸿蒙本机不提供 Sherpa 语音模型', 'iOS 本机不提供 Sherpa 语音模型'),
@@ -263,7 +257,7 @@ def specialize(expanded, out, composer):
             raise ValueError('iOS guest owner input differs from shared manifest: ' + name)
         for anchor in anchors:
             if data.count(anchor.encode()) != 1:
-                raise ValueError('iOS guest cleanup owner API differs from pinned source: ' + name)
+                raise ValueError('iOS guest input API differs from pinned source: ' + name)
     guest_overrides = {}
     guest_mapping = {}
     for name in guest.EDITS:

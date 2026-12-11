@@ -24,25 +24,17 @@ EDITS = {'runtime/ohos/process/index.mjs': (('  get temporaryRoot() { return thi
                                                          '\t\t...exec.agent === void 0 ? {} : { iosGuestWorkspaceRoot: '
                                                          'exec.agent.session.header.cwd },\n'
                                                          '\t\tsignal: exec.signal'),),
- 'node_modules/@deepseek-ai/dsh-fs-local/lib/index.js': (('import { FileSystem, FsError, fsErrorFromErrno } from '
+ 'node_modules/@deepseek-ai/dsh-fs-local/lib/index.js': (('import { FileSystem, FsError, FsTargetKey, FsVersion, fsErrorFromErrno } from '
                                                           '"@deepseek-ai/dsh-fs";',
-                                                          'import { FileSystem, FsError, fsErrorFromErrno } from '
+                                                          'import { FileSystem, FsError, FsTargetKey, FsVersion, fsErrorFromErrno } from '
                                                           '"@deepseek-ai/dsh-fs";\n'
                                                           'const guestFilePath = (...args) => '
                                                           "globalThis[Symbol.for('dsh.go.ios.guest.owner')]?.filePath?.(...args) "
                                                           '?? args[0];'),
-                                                         ('\tresolve(path, opts) {\n'
-                                                          '\t\treturn this.files.resolve(path, opts);',
-                                                          '\tasync resolve(path, opts) {\n'
-                                                          '\t\tif (opts?.signal?.aborted) throw new FsError("resolve '
-                                                          'aborted", "FS_ABORTED");\n'
+                                                         ('\t\treturn this.files.resolve(path, opts);',
                                                           '\t\treturn this.files.resolve(guestFilePath(path, opts, '
                                                           'this.ctx.get("subprocess")), opts);'),
-                                                         ('\tlstat(path, opts, signal) {\n'
-                                                          '\t\treturn this.files.lstat(path, opts, signal);',
-                                                          '\tasync lstat(path, opts, signal) {\n'
-                                                          '\t\tif (signal?.aborted) throw new FsError("lstat aborted", '
-                                                          '"FS_ABORTED");\n'
+                                                         ('\t\treturn this.files.lstat(path, opts, signal);',
                                                           '\t\treturn this.files.lstat(guestFilePath(path, opts, '
                                                           'this.ctx.get("subprocess"), { followFinalLink: false }), opts, signal);')),
  'node_modules/@deepseek-ai/dsh-tool-fs-search/lib/index.js': (('import { isAbsolute, relative, sep } '
@@ -226,7 +218,12 @@ EDITS['runtime/ohos/process/runtime.mjs'] += (
     ('      policy = prepared.policy;', '      policy = prepared.policy;\n      rootPermission = this.#guestOwner?.activateRootGrant(prepared.rootGrant, argv, policy, realpathSync(resolve(spec.cwd)), spec.signal);'),
     ('state.guestContext = { argv: [name, ...argv.slice(1)], cwd, policy, env,', 'state.guestContext = { argv: [name, ...argv.slice(1)], cwd, policy, rootPermission, env,'),
 )
-INPUT_GUARDS = {'runtime/ohos/lifecycle/budget.mjs': ('export class ActiveBudgetClock {', '  constructor(bootId, onPendingChange = () => {}) {'),
+INPUT_GUARDS = {
+ 'node_modules/@deepseek-ai/dsh-fs-local/lib/index.js': (
+     '\tasync resolve(path, opts) {\n\t\tthrowIfAborted(opts?.signal, "resolve");',
+     '\tasync lstat(path, opts, signal) {\n\t\tthrowIfAborted(signal, "lstat");',
+ ),
+ 'runtime/ohos/lifecycle/budget.mjs': ('export class ActiveBudgetClock {', '  constructor(bootId, onPendingChange = () => {}) {'),
  'runtime/ohos/lifecycle/coordinator.mjs': ("import { ActiveBudgetClock } from './budget.mjs';",
                                             '    this.bootId = bootId;\n'
                                             '    this.clock = new ActiveBudgetClock(bootId, () => this.#updateNativePolling());'),
