@@ -316,6 +316,23 @@ void main() {
       }
     });
 
+    test('fence indentation keeps pictures on the correct side of the block', () {
+      const image = '![keep](diagram.png)';
+      const outside = '![outside](https://example.test/image.png)';
+      for (final (open, close) in [('```', '   ```'), ('\t```', '\t```'), ('\t```', '    ```')]) {
+        final code = '$open\n$image\n$close';
+        expect(markdownWithoutImages('$code\n$outside'), '$code\n〔outside〕');
+      }
+      for (final (open, deeper, close) in [
+        ('````markdown', '    ````', '````'),
+        ('   ```', '    ```', '   ```'),
+        ('~~~', '\t~~~', '~~~'),
+      ]) {
+        final code = '$open\n$deeper\n$image\n$close';
+        expect(markdownWithoutImages('$code\n$outside'), '$code\n〔outside〕');
+      }
+    });
+
     test('pictures stay protected until a complete matching fence', () {
       for (final line in ['~~~', '```~~~', '``` text']) {
         final code = '```\n$line\n![keep](diagram.png)\n```` \t';
