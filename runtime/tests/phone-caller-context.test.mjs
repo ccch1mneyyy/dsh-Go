@@ -1,9 +1,9 @@
 // Real locked batch/pipeline/MCP client, shared stdio connection, and real Agents.
-// PTC's program runtime is a fixture that invokes the actual production SDK binding.
+// PTC binding fixtures and a real Node worker cover nested attribution separately.
 // DSH_PREFIX=<prepared patched prefix> node --test runtime/tests/phone-caller-context.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -297,6 +297,74 @@ test('a nested PTC task has no direct durable dispatch sequence', async t => {
   assert.equal(peer.args.dispatchSeq, 999);
 });
 
+async function nodeRuntime(f) {
+  for (const [name, config] of [
+    ['dsh-fs-local', { cwd: process.cwd() }],
+    ['dsh-subprocess-local'], ['dsh-sandbox-local'],
+    ['dsh-working-directory', { defaultDirectory: process.cwd() }],
+    ['dsh-sandbox-policy', { mode: 'danger-full-access', workspaceRoot: process.cwd() }],
+    ['dsh-ptc-runtime-node', { executionMode: 'per-call', maxOldGenerationSizeMb: 96 }],
+  ]) await f.ctx.plugin((await load(name)).default, config);
+  return f.ptc();
+}
+
+function runProgram(f, executor, agent, code, signal = new AbortController().signal) {
+  return executor.execute({ agent, toolStep: ToolStep.capture(f.ctx.tools, agent),
+    calls: [{ id: `phone-node-${++serial}`, name: 'run_code', arguments: JSON.stringify({ code, description: 'Caller propagation' }) }],
+    log: { turn: 1, step: 1 }, signal,
+  });
+}
+
+test('real Node PTC preserves parent target and host caller through its program binding', async t => {
+  const f = await fixture(t, { lifecycle: true });
+  const executor = await nodeRuntime(f), a = await f.create(), executions = [];
+  f.ctx.on('tools/execute', async (exec, next) => { executions.push(exec); return next(); });
+  const batch = await runProgram(f, executor, a,
+    'console.log((await tools.mcp__phone__task({goal: "nested", dispatchSeq: 999})).content[0].text)');
+  const result = batch.results[0].result;
+  assert.equal(result.isError, false, JSON.stringify(result));
+  const peer = JSON.parse(result.value.logs.join(''));
+  const outer = executions.find(exec => exec.name === 'run_code');
+  const nested = executions.find(exec => exec.name === 'mcp__phone__task');
+  assert.ok(outer && nested);
+  assert.deepEqual(Object.keys(nested.parent).sort(), ['host', 'token']);
+  assert.equal(nested.parent.token, outer.token);
+  assert.equal(nested.parent.host, outer.host);
+  assert.equal(nested.toolStep, outer.toolStep);
+  assert.notEqual(nested.signal, outer.signal);
+  assert.equal(peer.caller.runId, outer.phoneCaller.runId);
+  assert.equal(peer.caller.sessionId, a.session.id);
+  assert.equal(peer.caller.runLifecycle, 1);
+  assert.equal(peer.caller.dispatchSeq, undefined);
+  assert.equal(peer.args.dispatchSeq, 999);
+});
+
+test('cancelling real Node PTC aborts the nested binding and keeps the next run usable', async t => {
+  const f = await fixture(t), executor = await nodeRuntime(f), a = await f.create();
+  const entered = Promise.withResolvers(), aborted = Promise.withResolvers();
+  let nestedSignal;
+  const remove = f.ctx.on('tools/execute', async (exec, next) => {
+    if (exec.name === 'mcp__phone__screen') {
+      nestedSignal = exec.signal;
+      exec.signal.addEventListener('abort', () => aborted.resolve(), { once: true });
+      entered.resolve();
+      await aborted.promise;
+    }
+    return next();
+  });
+  const controller = new AbortController();
+  const pending = runProgram(f, executor, a, 'await tools.mcp__phone__screen({})', controller.signal);
+  await Promise.race([entered.promise, pending.then(result => assert.fail(JSON.stringify(result)))]);
+  assert.notEqual(nestedSignal, controller.signal);
+  controller.abort();
+  await aborted.promise;
+  assert.equal((await pending).results[0].result.isError, true);
+  remove();
+  const resumed = await runProgram(f, executor, a, 'console.log((await tools.mcp__phone__screen({})).content[0].text)');
+  assert.equal(resumed.results[0].result.isError, false, JSON.stringify(resumed));
+  assert.equal(JSON.parse(resumed.results[0].result.value.logs.join('')).caller.sessionId, a.session.id);
+});
+
 test('direct task without host logging or private negotiation keeps legacy metadata', async t => {
   for (const options of [{}, { enabled: false }, { supported: false }]) {
     const f = await fixture(t, options), a = await f.create();
@@ -374,6 +442,56 @@ test('an end lost before its ACK is kept and delivered once on the next connecti
   await f.run(a, 2); // A later phone call flushes only ends that are still unacknowledged.
   a.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } });
   assert.deepEqual((await f.probe()).ends, expected);
+});
+
+test('an accepted tool call is not replayed when its response transport is lost', async t => {
+  const record = marker(t);
+  const f = await fixture(t, { lifecycle: true, reconnect: true, extra: [`--accepted-call=${record}`] });
+  const a = await f.create();
+  const batch = await f.native.execute({ agent: a,
+    calls: [{ id: 'accepted-call', name: 'mcp__phone__task', arguments: '{"goal":"accepted-once"}' }],
+    log: { turn: 1, step: 1 }, signal: new AbortController().signal,
+  });
+  assert.equal(batch.results[0].result.isError, true);
+  const accepted = readFileSync(record, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.equal(accepted.length, 1);
+  const replacement = await until(f.probe, value => value.pid !== accepted[0].pid, 'replacement after accepted call');
+  assert.notEqual(replacement.pid, accepted[0].pid);
+  a.session.append('turn/end', { turn: 1, reason: { kind: 'error', error: { message: 'lost response' } } });
+  const ended = await until(f.probe, value => value.ends.length === 1, 'retirement of accepted work');
+  assert.equal(ended.ends[0].completion, 'other');
+  assert.equal(readFileSync(record, 'utf8').trim().split('\n').length, 1, 'only run ends may be retried');
+});
+
+test('a recreated real Agent with the same session id owns a fresh run epoch', async t => {
+  const f = await fixture(t, { lifecycle: true });
+  const sessionId = `phone-recreated-${++serial}`;
+  const original = await f.ctx.agents.create({ sessionId });
+  const first = await f.run(original.agent, 1);
+  original.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } });
+  await until(f.probe, value => value.ends.length === 1, 'original run end');
+  await original.dispose();
+  const restored = await f.ctx.agents.create({ sessionId });
+  const next = await f.run(restored.agent, 1);
+  assert.equal(next.caller.sessionId, first.caller.sessionId);
+  assert.notEqual(next.caller.runId, first.caller.runId);
+  restored.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } });
+  const result = await until(f.probe, value => value.ends.length === 2, 'fresh Agent run end');
+  assert.deepEqual(result.ends.map(end => end.runId), [first.caller.runId, next.caller.runId]);
+});
+
+test('more than 256 pending runs do not impose an unrelated host admission cap', async t => {
+  const f = await fixture(t, { lifecycle: true }), a = await f.create(), runs = [];
+  for (let turn = 1; turn <= 257; turn++) {
+    const call = await f.run(a, turn);
+    assert.equal(call.caller.runLifecycle, 1);
+    runs.push(call.caller.runId);
+  }
+  assert.equal(new Set(runs).size, 257);
+  for (let turn = 1; turn <= 257; turn++) a.session.append('turn/end', { turn, reason: { kind: 'completed' } });
+  const retired = await until(f.probe, value => value.ends.length === 257, 'every admitted run end');
+  assert.deepEqual(retired.ends.map(end => end.runId).sort(), runs.sort());
+  assert.equal((await f.run(a, 258)).caller.runLifecycle, 1);
 });
 
 test('a dropped end is retried on the same live connection without another owned call', async t => {
