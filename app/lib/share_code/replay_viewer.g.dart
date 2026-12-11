@@ -11,7 +11,7 @@ const replayViewerPage = r'''<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-J+x+TOmN77zyOeIBEDGsHPDAX5q0HsStR0GAUQMOK78='; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-w84XJZNpgsJoMEGOefnINfJLZKZDvE2ghpSXAax8hbE='; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>__DSHGO_TITLE__</title>
 <style>/* dsh-go conversation viewer (viewer.js). Shared by the landing page and the
@@ -850,9 +850,11 @@ const replayViewerPage = r'''<!doctype html>
   function paragraph(lines, parent) {
     var p = el('p');
     lines.forEach(function (l, i) {
-      if (i > 0) p.appendChild(/ {2,}$|\\$/.test(lines[i - 1]) ? el('br') : document.createTextNode('\n'));
+      if (i > 0) p.appendChild(/ {2}$|\\$/.test(lines[i - 1]) ? el('br') : document.createTextNode('\n'));
       if (i + 1 < lines.length) l = l.replace(/\\$/, '');
-      inline(l.replace(/ {2,}$/, ''), p);
+      var end = l.length;
+      while (end > 0 && l.charAt(end - 1) === ' ') end--;
+      inline(l.length - end > 1 ? l.slice(0, end) : l, p);
     });
     parent.appendChild(p);
   }
@@ -937,6 +939,13 @@ const replayViewerPage = r'''<!doctype html>
     return k === 0 || /\s/.test(t.charAt(k - 1)) ? t.slice(0, k).trim() : t;
   }
 
+  function tableSeparator(line) {
+    var s = line.trim();
+    if (s.charAt(0) === '|') s = s.slice(1);
+    if (s.charAt(s.length - 1) === '|') s = s.slice(0, -1);
+    return s.split('|').every(function (cell) { return /^:?-{2,}:?$/.test(cell.trim()); });
+  }
+
   function markdown(src, parent) {
     var lines = String(src).replace(/\r\n?/g, '\n').split('\n');
     var i = 0;
@@ -984,9 +993,10 @@ const replayViewerPage = r'''<!doctype html>
         parent.appendChild(bq);
         continue;
       }
-      if (/^\s*\|.*\|\s*$/.test(l) && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(lines[i + 1])) {
+      if (/^\s*\|.*\|\s*$/.test(l) && i + 1 < lines.length && tableSeparator(lines[i + 1])) {
         flush();
-        var rows = [];
+        var rows = [l, lines[i + 1]];
+        i += 2;
         while (i < lines.length && /^\s*\|.*\|?\s*$/.test(lines[i]) && lines[i].trim()) { rows.push(lines[i]); i++; }
         table(rows, parent);
         continue;
@@ -1974,4 +1984,4 @@ DshgoViewer.boot();
 ''';
 
 /// What the page was built from (test/share_code/replay_viewer_sync_test.dart).
-const replayViewerSourceHash = '9f2ecae88db6bc61a1972137cee74ea430b37a056fb972e4e103f8c7e71a27dc';
+const replayViewerSourceHash = 'dcc064053311110c6ea71539fc14ac2ab574bb0b61d0e650df98383203449345';
