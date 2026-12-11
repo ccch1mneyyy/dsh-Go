@@ -14,7 +14,7 @@ A web-only DSH plugin: one draggable, tap-to-count button and three common long-
 |---|---|---|
 | `shell.overlay` | Drag button; tap to count, keyboard activation supported | Chat-content overlay after explicit opt-in in details |
 | `sidebar.footer.action` | Sidebar footer counter button | Details → Sidebar entry, single-package page island |
-| `settings.section` | Settings section with a counter | Details → Plugin settings page, single-package page island |
+| `settings.section` | Settings section with a counter | Settings → Engine & extensions → Plugins, single-package page island |
 | `plugins.detail.section` | This package's detail section, filtered by `subject.pkg.name` | Details → Plugin detail extension, single-package page island |
 
 0.3 removed `settings.plugins.tab`. The example uses `settings.section`, which both old and new hosts declare; registration against a missing owner would never activate the settings entry.
@@ -39,7 +39,7 @@ Manual acceptance checks:
 
 1. No overlay before opt-in. After opt-in, only this package's cells show; disabled packages must not appear alongside them.
 2. Tap increments; dragging does not. Empty space passes through to chat. Drag to an edge, then rotate / open the keyboard: the overlay viewport should shrink with the native chat-content area, keeping the button inside its available area. It reads host insets via `calc(var(--dsh-go-island-top, 0px) + 16px)` / `calc(var(--dsh-go-island-bottom, 0px) + 16px)`. These variables may be `0` because native header / composer space is already reserved; do not subtract native chrome heights again.
-3. Open each of the three long-tail entries from details. Verify its title, counter, selected package and cell, and the selected settings section. Missing targets must fall back to the web, not report guessed success.
+3. Open the sidebar entry and plugin detail extension from details. Open the settings section from **Settings → Engine & extensions → Plugins**. Verify each title, counter, selected package and cell. Missing targets must fall back to the web, not report guessed success.
 4. The overlay is strictly clipped between the native header and composer without covering native chrome, the drawer, right detail pane or modals. Pending approvals / unanswered questions stop it; it is absent outside chat. Disabling removes it; switching hosts keeps choices independent, with explicit `ui.json` values still taking precedence.
 5. Remounting after component unmount resets local count and position. Plugin unloading / reloading leaves no listeners or elements behind. A merely hidden or cached island is not an unmounted component.
 
