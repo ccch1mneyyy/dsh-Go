@@ -164,6 +164,8 @@ class _DshUiPlotViewState extends State<DshUiPlotView> with TickerProviderStateM
                       behavior: HitTestBehavior.opaque,
                       onTapDown: (d) => read(d.localPosition),
                       onTapUp: (_) => leave(),
+                      // A scroll that wins over the touch takes the readout away too.
+                      onTapCancel: leave,
                       onHorizontalDragStart: (d) => read(d.localPosition),
                       onHorizontalDragUpdate: (d) => read(d.localPosition),
                       onHorizontalDragEnd: (_) => leave(),
@@ -317,9 +319,11 @@ final class _Frame {
     );
   }
 
-  double xAt(int sample) => xMin + (xMax - xMin) * sample / (dshUiPlotSamples - 1);
+  double xAt(int sample) => dshUiPlotX(xMin, xMax, sample);
 
-  /// Curve [i] at [x], read between its samples; null in a gap.
+  /// Curve [i] at [x], read between its samples; null in a gap. Across a
+  /// break the painter leaves (an asymptote) it takes the nearer sample
+  /// instead of a value from the jump.
   double? yAt(int i, double x) {
     final ys = curves[i];
     final at = (x - xMin) / (xMax - xMin) * (dshUiPlotSamples - 1);
@@ -327,7 +331,8 @@ final class _Frame {
     final s = at.floor().clamp(0, dshUiPlotSamples - 2);
     final a = ys[s];
     final b = ys[s + 1];
-    if (a == null || b == null) return (at - s) < 0.5 ? a : b;
+    final near = (at - s) < 0.5 ? a : b;
+    if (a == null || b == null || (b - a).abs() > (yMax - yMin) * dshUiPlotBreak) return near;
     return a + (b - a) * (at - s);
   }
 }
@@ -425,6 +430,8 @@ class _PlotPainter extends CustomPainter {
       final x = geo.xOf(geo.xTicks[i]);
       canvas.drawLine(Offset(x, plot.top), Offset(x, plot.bottom), grid);
       final label = geo.xLabels[i];
+      // A label wider than the whole plot (huge text scale) is left out.
+      if (label.width > size.width) continue;
       final left = (x - label.width / 2).clamp(0.0, size.width - label.width);
       // Labels that would touch the one before are left out.
       if (left < lastRight + 6) continue;
@@ -464,7 +471,7 @@ class _PlotPainter extends CustomPainter {
         }
         // A jump far off the chart (an asymptote): break the line rather
         // than draw a wall from top to bottom.
-        if (previous != null && (sample - previous).abs() > span * 4) open = false;
+        if (previous != null && (sample - previous).abs() > span * dshUiPlotBreak) open = false;
         previous = sample;
         var y = sample;
         var x = frame.xAt(s);

@@ -137,7 +137,8 @@ class _Formula {
   int depth = 0;
   static final _number = RegExp(r'(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?');
   static final _path = RegExp(r'data(?:\.[A-Za-z_][A-Za-z0-9_]*|\[[0-9]{1,6}\])+');
-  static final _name = RegExp(r'[A-Za-z][A-Za-z0-9]*');
+  // A function, constant or (in a live card) a data name such as unit_price.
+  static final _name = RegExp(r'[A-Za-z_][A-Za-z0-9_]*');
 
   void token() {
     if (++tokens > dshUiFormulaTokens) _fail();

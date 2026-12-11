@@ -3,11 +3,13 @@
 // quiz, and on the phone: edits redraw the card without the model, survive a
 // rebuild, a form answers as `[dsh-ui reply]` and then locks.
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dsh_app/ui/chat/dsh_ui/dsh_ui.dart';
 import 'package:dsh_app/ui/chat/dsh_ui/dsh_ui_chart.dart' show dshUiChartsAlign, dshUiLerpChart;
 import 'package:dsh_app/ui/chat/dsh_ui/dsh_ui_live.dart' show resetDshUiLiveMemory;
+import 'package:dsh_app/ui/chat/dsh_ui/dsh_ui_live_controls.dart' show dshUiLiveNumber;
 import 'package:dsh_app/ui/chat/dsh_ui/dsh_ui_plugin_formula.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -120,6 +122,7 @@ void main() {
       expect(evaluateDshUiFormula('price * 2', {'price': 3}), isNull);
       expect(evaluateDshUiFormula('price * 2', {'price': 3}, live: true), 6);
       expect(evaluateDshUiFormula('sin(2)', null, live: true), closeTo(0.909, 1e-3));
+      expect(evaluateDshUiFormula('unit_price * 2', {'unit_price': 5}, live: true), 10);
       expect(compileDshUiFormula('x^2')?.evaluate(null), isNull);
       expect(compileDshUiFormula('x^2 + k', variable: 'x', live: true)?.evaluate({'k': 1}, x: 3), 10);
     });
@@ -217,6 +220,53 @@ void main() {
       expect(text.value, '007');
     });
 
+    test('untouched controls are in the data; private bindings avoid taken names', () {
+      final view = live({
+        'v': 2,
+        'type': 'stack',
+        'calc': {'fee': 'if(kids, 10, 20)'},
+        'children': [
+          {'type': 'toggle', 'label': 'kids', 'bind': 'kids'},
+          {
+            'type': 'stepper',
+            'label': 'n',
+            'value': {'=': '2+3'},
+          },
+          {'type': 'slider', 'label': 'free', 'bind': '_input0', 'min': 4, 'max': 9},
+          {
+            'type': 'metric',
+            'label': 'fee',
+            'value': {'=': 'fee', 'digits': 0},
+          },
+        ],
+      });
+      final [toggle, stepper, slider] = view.nodes.whereType<DshUiInput>().toList();
+      expect(toggle.value, false);
+      expect(only<DshUiMetric>(view).value, '20');
+      expect(stepper.value, 5);
+      expect(stepper.bind, 'data._input1');
+      expect((slider.bind, slider.value), ('data._input0', 4));
+      expect(view.issues, isEmpty);
+    });
+
+    test('a slider says what it shows, to its step', () {
+      final slider = only<DshUiInput>(
+        live({
+          'v': 2,
+          'type': 'slider',
+          'label': 'w',
+          'bind': 'w',
+          'min': 100,
+          'max': 101,
+          'step': 0.25,
+          'unit': 'kg',
+          'data': {'w': 100.25},
+        }),
+      );
+      expect(dshUiLiveNumber(slider, 100.25), '100.25 kg');
+      expect(dshUiLiveNumber(slider, 100), '100 kg');
+    });
+
     test('a plot samples its curves over x, each within its own domain', () {
       final view = live({
         'v': 2,
@@ -246,6 +296,9 @@ void main() {
       expect(plot.yMin, lessThan(0));
       expect(plot.yMax, greaterThan(25));
       expect(view.issues.map((i) => i.path), contains('view.fn[2]'));
+      // A flat curve far from 0 still gets a y range of its own.
+      final flat = live({'v': 2, 'type': 'plot', 'fn': '1e20'}).root as DshUiPlot;
+      expect(flat.yMax, greaterThan(flat.yMin));
     });
 
     test('a quiz names its answer by index or by text', () {
@@ -259,6 +312,29 @@ void main() {
       expect((quiz(1) as DshUiQuiz).answers, {1});
       expect((quiz('C') as DshUiQuiz).answers, {2});
       expect((quiz([0, 'B']) as DshUiQuiz).multi, isTrue);
+      // An empty option dropped from the list does not shift a numeric answer.
+      final gappy =
+          live({
+                'v': 2,
+                'type': 'quiz',
+                'question': 'Q',
+                'options': ['A', '', 'B', 'C'],
+                'answer': 2,
+              }).root
+              as DshUiQuiz;
+      expect(gappy.options[gappy.answers.single], 'B');
+      // A long option is matched in full, then clipped for show.
+      final long = 'x' * 250;
+      final clipped =
+          live({
+                'v': 2,
+                'type': 'quiz',
+                'question': 'Q',
+                'options': ['A', long],
+                'answer': long,
+              }).root
+              as DshUiQuiz;
+      expect(clipped.answers, {1});
       expect(
         parseDshUiUncached(
           jsonEncode({
@@ -286,7 +362,9 @@ void main() {
         ],
       );
       expect(dshUiChartsAlign(chart, b), isTrue);
-      expect(dshUiLerpChart(chart, b, 0.5).series.single.values, [2, null]);
+      // A point going away holds its value until the glide ends.
+      expect(dshUiLerpChart(chart, b, 0.5).series.single.values, [2, 2]);
+      expect(dshUiLerpChart(chart, b, 1).series.single.values, [3, null]);
     });
   });
 
@@ -358,6 +436,32 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('stepper-up:view.children[1]')));
       await pumpFrames(tester);
       expect(find.text('3 天'), findsOneWidget);
+    });
+
+    testWidgets('while a form is sending its fields hold still', (tester) async {
+      final sent = <String>[];
+      final reply = Completer<bool>();
+      await pumpCard(
+        tester,
+        DshUiScope(
+          sessionId: 's1',
+          messageId: 'a4',
+          state: DshUiState.live,
+          onReply: (text) {
+            sent.add(text);
+            return reply.future;
+          },
+          child: SingleChildScrollView(child: DshUiBlock(source: jsonEncode(trip))),
+        ),
+      );
+      await tester.tap(find.text('生成行程'));
+      await pumpFrames(tester);
+      await tester.tap(find.byKey(const ValueKey('stepper-up:view.children[1]')));
+      await pumpFrames(tester);
+      expect(find.text('3 天'), findsOneWidget);
+      reply.complete(true);
+      await pumpFrames(tester, 20);
+      expect(sent.single, contains('天数=3 天'));
     });
 
     testWidgets('while the turn runs a form waits', (tester) async {

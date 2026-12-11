@@ -58,6 +58,8 @@ class _DshUiQuizViewState extends State<DshUiQuizView> {
   }
 
   void _check(DshUiQuizState? shared, Set<int> picked) {
+    // A Check still on screen while its panel folds away does nothing.
+    if (picked.isEmpty) return;
     final right = _same(picked, widget.node.answers);
     right ? Feel.moment(Haptic.success) : Feel.moment(Haptic.toolFail);
     _set(shared, DshUiQuizPick(picked, checked: true));
@@ -210,18 +212,18 @@ class _QuizRowState extends State<_QuizRow> with SingleTickerProviderStateMixin 
         ),
       ),
     };
+    // Pressable carries the label with its tap action, so a screen reader can
+    // pick the option; once checked it reads the verdict and takes no action.
     final row = Semantics(
-      button: widget.onTap != null,
       selected: state == _RowState.picked,
-      label: switch (state) {
-        _RowState.right => '${widget.label}, ${context.l10n.viewUiQuizCorrect}',
-        _RowState.wrong => '${widget.label}, ${context.l10n.viewUiQuizWrong}',
-        _ => widget.label,
-      },
-      excludeSemantics: true,
       child: Pressable(
         enabled: widget.onTap != null,
         onTap: widget.onTap,
+        semanticLabel: switch (state) {
+          _RowState.right => '${widget.label}, ${context.l10n.viewUiQuizCorrect}',
+          _RowState.wrong => '${widget.label}, ${context.l10n.viewUiQuizWrong}',
+          _ => widget.label,
+        },
         haptic: false,
         child: AnimatedOpacity(
           opacity: state == _RowState.settled ? 0.55 : 1,
@@ -339,7 +341,7 @@ class _Verdict extends StatelessWidget {
             if (explain case final text? when text.trim().isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(left: 26, right: 8),
-                child: MarkdownBody(text: text, selectable: false, secondary: true),
+                child: MarkdownBody(text: dshUiNoNestedViews(text), selectable: false, secondary: true),
               ),
           ],
         ),

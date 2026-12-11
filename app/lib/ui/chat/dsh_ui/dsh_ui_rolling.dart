@@ -44,7 +44,9 @@ class _DshUiRollingValueState extends State<DshUiRollingValue> with SingleTicker
     final now = clock.now();
     final quick = _changedAt != null && now.difference(_changedAt!) < DshUiRollingValue.steady;
     _changedAt = now;
-    if (quick || AppMotion.reduced(context)) {
+    // Only one-line text of single code units rolls character by character;
+    // a line break or an emoji (a surrogate pair) just changes.
+    if (quick || AppMotion.reduced(context) || !_rolls(old.text) || !_rolls(widget.text)) {
       _roll.stop();
       _from = null;
       return;
@@ -131,6 +133,8 @@ class _DshUiRollingValueState extends State<DshUiRollingValue> with SingleTicker
     return [for (var i = 0; i < text.length; i++) i >= match.start && i < match.end ? number : widget.unit];
   }
 }
+
+bool _rolls(String text) => !text.codeUnits.any((u) => u == 0x0A || u == 0x0D || (u >= 0xD800 && u <= 0xDFFF));
 
 final _numberPattern = RegExp(r'[-+−]?\d[\d,]*(?:\.\d+)?');
 final _digit = RegExp(r'\d');

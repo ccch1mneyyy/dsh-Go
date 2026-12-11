@@ -1170,6 +1170,11 @@ String formatDshUiValue(double value) {
   return value.abs() >= 10000 ? _group(fixed) : fixed;
 }
 
+/// Markdown inside a card with any ```dsh-ui fence turned into plain JSON
+/// code: a card never draws another card (which could answer the chat).
+String dshUiNoNestedViews(String text) =>
+    text.replaceAllMapped(RegExp(r'^(\s{0,3}(?:`{3,}|~{3,}))\s*dsh-ui\b', multiLine: true), (m) => '${m.group(1)}json');
+
 /// [value] with exactly [digits] decimals, grouped by thousands from 1,000
 /// (`formatDshUiFixed(8000, 0)` → `8,000`). A formula's `digits` uses it.
 String formatDshUiFixed(double value, int digits) {

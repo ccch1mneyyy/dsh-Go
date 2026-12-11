@@ -82,10 +82,36 @@ DshUiParse parseDshUiLiveSource(Map<String, Object?> json, {int bytes = 0, List<
   if (template is! Map<String, Object?>) {
     return DshUiInvalid(DshUiIssue('view', appL10n.viewUiExpectedObject));
   }
+  // Names already used, so a private binding never lands on one.
+  final taken = <String>{for (final key in data.keys) 'data.$key'};
+  void collect(Object? v, int depth) {
+    if (depth > DshUiProfile.jsonNesting) return;
+    if (v is List) {
+      for (final item in v) {
+        collect(item, depth + 1);
+      }
+    } else if (v is Map) {
+      if (v['bind'] case final String bind) taken.add(bind.startsWith('data.') ? bind : 'data.$bind');
+      for (final item in v.values) {
+        collect(item, depth + 1);
+      }
+    }
+  }
+
+  collect(template, 0);
   var unnamed = 0;
+  String private() {
+    while (true) {
+      final bind = 'data._input${unnamed++}';
+      if (taken.add(bind)) return bind;
+    }
+  }
+
   // Every input gets a binding (`price` is `data.price`; none at all gets a
   // private one) and seeds the data with its own `value` if the model put it
-  // there instead.
+  // there instead, or else with what the control shows untouched (a switch
+  // is off, a slider at its start), so formulas over it work from the first
+  // frame.
   Object? bindInputs(Object? v, int depth) {
     if (depth > DshUiProfile.jsonNesting) return v;
     if (v is List) return [for (final item in v) bindInputs(item, depth + 1)];
@@ -94,12 +120,17 @@ DshUiParse parseDshUiLiveSource(Map<String, Object?> json, {int bytes = 0, List<
     if (!dshUiPluginInputTypes.contains(out['type'])) return out;
     var bind = out['bind'];
     if (bind is String && !bind.startsWith('data.')) bind = 'data.$bind';
-    if (bind is! String || dshUiInputPath(bind) == null) bind = 'data._input${unnamed++}';
+    if (bind is! String || dshUiInputPath(bind) == null) bind = private();
     out['bind'] = bind;
     final path = dshUiInputPath(bind)!;
-    final seed = out['value'];
-    if (seed != null && seed is! Map && dshUiLookup(data, path) is DshUiMissing) {
-      _writeData(data, path, seed);
+    if (dshUiLookup(data, path) is DshUiMissing) {
+      final seed = switch (out['value']) {
+        {'=': final String source} => evaluateDshUiFormula(source, data, live: true),
+        final Map<Object?, Object?> _ => null,
+        final other => other,
+      };
+      final fallback = seed ?? _untouched(out);
+      if (fallback != null) _writeData(data, path, fallback);
     }
     // Choices are text; a model writes `"value": 2` and `"data": {"n": 2}`
     // as often as not. Both become "2", which formulas still read as 2.
@@ -131,6 +162,22 @@ DshUiParse parseDshUiLiveSource(Map<String, Object?> json, {int bytes = 0, List<
     List.unmodifiable(notes),
   );
   return parseDshUiLive(live, live.data);
+}
+
+/// What a control shows before anyone touches it, for those that show a
+/// value then: a switch is off, a slider at its start, a stepper at 0 (or
+/// the nearest end).
+Object? _untouched(Map<String, Object?> input) {
+  num? n(Object? v) => v is num && v.isFinite ? v : null;
+  final lo = n(input['min']);
+  final hi = n(input['max']);
+  if (lo != null && hi != null && lo > hi) return null;
+  return switch (input['type']) {
+    'toggle' => false,
+    'slider' when input['range'] != true => lo ?? 0,
+    'stepper' => (0 as num).clamp(lo ?? -1e9, hi ?? 1e9),
+    _ => null,
+  };
 }
 
 String _numberText(num n) => n.isFinite && n == n.roundToDouble() && n.abs() < 1e15 ? '${n.round()}' : '$n';

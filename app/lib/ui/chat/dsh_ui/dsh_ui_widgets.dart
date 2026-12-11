@@ -352,9 +352,6 @@ class _RowView extends StatelessWidget {
 // ───────────────────────── 展示 ─────────────────────────
 
 /// 文字里的 dsh-ui 围栏不再当视图画（防递归），按 JSON 代码显示。
-String _noNestedViews(String text) =>
-    text.replaceAllMapped(RegExp(r'^(\s{0,3}(?:`{3,}|~{3,}))\s*dsh-ui\b', multiLine: true), (m) => '${m.group(1)}json');
-
 class _TextView extends StatelessWidget {
   const _TextView({required this.node});
 
@@ -362,7 +359,7 @@ class _TextView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MarkdownBody(text: _noNestedViews(node.text), selectable: false, secondary: node.muted);
+    return MarkdownBody(text: dshUiNoNestedViews(node.text), selectable: false, secondary: node.muted);
   }
 }
 
@@ -852,7 +849,7 @@ class _CalloutView extends StatelessWidget {
             Expanded(
               child: node.restricted
                   ? DshUiPlainText(node.text, muted: true)
-                  : MarkdownBody(text: _noNestedViews(node.text), selectable: false, secondary: true),
+                  : MarkdownBody(text: dshUiNoNestedViews(node.text), selectable: false, secondary: true),
             ),
           ],
         ),

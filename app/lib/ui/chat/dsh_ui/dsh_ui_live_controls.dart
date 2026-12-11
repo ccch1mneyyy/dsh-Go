@@ -5,6 +5,8 @@
 // (`PluginDraftController`); only the drawing differs. A plugin view never
 // reaches this file.
 
+import 'dart:math' as math;
+
 import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 
@@ -113,7 +115,7 @@ class _LiveSliderState extends State<_LiveSlider> {
     final dark = theme.brightness == Brightness.dark;
     final value = widget.value.clamp(node.min, node.max);
     final divisions = ((node.max - node.min) / node.step).round().clamp(1, 1000);
-    final shown = dshUiInputShown(node, formatDshUiNumber(value));
+    final shown = dshUiLiveNumber(node, value);
     final duration = AppMotion.of(context, AppMotion.quick);
     final edge = theme.textTheme.labelSmall!.copyWith(color: dsh.textTertiary, fontSize: 11);
     return Semantics(
@@ -171,7 +173,7 @@ class _LiveSliderState extends State<_LiveSlider> {
               max: node.max,
               divisions: divisions,
               padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 14),
-              semanticFormatterCallback: (v) => '${node.label}: ${dshUiInputShown(node, formatDshUiNumber(v))}',
+              semanticFormatterCallback: (v) => '${node.label}: ${dshUiLiveNumber(node, v)}',
               onChangeStart: (_) => setState(() => _held = true),
               onChangeEnd: (_) => setState(() => _held = false),
               onChanged: widget.onChanged == null
@@ -187,9 +189,9 @@ class _LiveSliderState extends State<_LiveSlider> {
             padding: const EdgeInsets.symmetric(horizontal: 4),
             child: Row(
               children: [
-                Text(dshUiInputShown(node, formatDshUiNumber(node.min)), style: AppType.tabular(edge)),
+                Text(dshUiLiveNumber(node, node.min), style: AppType.tabular(edge)),
                 const Spacer(),
-                Text(dshUiInputShown(node, formatDshUiNumber(node.max)), style: AppType.tabular(edge)),
+                Text(dshUiLiveNumber(node, node.max), style: AppType.tabular(edge)),
               ],
             ),
           ),
@@ -241,6 +243,24 @@ class _SoftThumb extends SliderComponentShape {
   }
 }
 
+/// A slider's or stepper's [value] as the card shows it and a form sends it:
+/// as many decimals as its step and start need (a 0.25 step shows 100.25,
+/// not 100), with its prefix and unit.
+String dshUiLiveNumber(DshUiInput input, double value) {
+  int decimals(double n) {
+    final text = n.toString();
+    if (text.contains('e')) return 6;
+    final dot = text.indexOf('.');
+    return dot < 0 || text.endsWith('.0') ? 0 : text.length - dot - 1;
+  }
+
+  final places = math.max(decimals(input.step), decimals(input.min)).clamp(0, 6);
+  if (places == 0 || !value.isFinite || value.abs() >= 1e15) return dshUiInputShown(input, formatDshUiNumber(value));
+  var fixed = formatDshUiFixed(value, places);
+  if (fixed.contains('.')) fixed = fixed.replaceFirst(RegExp(r'\.?0+$'), '');
+  return dshUiInputShown(input, fixed);
+}
+
 // ───────────────────────── stepper ─────────────────────────
 
 class _LiveStepper extends StatelessWidget {
@@ -251,8 +271,12 @@ class _LiveStepper extends StatelessWidget {
   final ValueChanged<Object?>? onChanged;
 
   double _step(double from, double by) {
-    final next = ((from + by - node.min) / node.step).round() * node.step + node.min;
-    return double.parse(next.clamp(node.min, node.max).toStringAsPrecision(12));
+    final steps = ((from + by - node.min) / node.step).round();
+    // Round away float noise at the step's own scale (0.1 + 0.2), never at the
+    // value's: a 0.01 step from 100000000000 still moves.
+    final decimals = node.step >= 1 ? 0 : (-math.log(node.step) / math.ln10).ceil() + 2;
+    final next = double.parse((steps * node.step + node.min).toStringAsFixed(decimals.clamp(0, 12)));
+    return next.clamp(node.min, node.max);
   }
 
   @override
@@ -297,17 +321,13 @@ class _LiveStepper extends StatelessWidget {
                 ConstrainedBox(
                   constraints: const BoxConstraints(minWidth: 52),
                   child: Semantics(
-                    value: dshUiInputShown(node, formatDshUiNumber(current)),
+                    value: dshUiLiveNumber(node, current),
                     liveRegion: true,
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 6),
                       child: Center(
                         widthFactor: 1,
-                        child: DshUiRollingValue(
-                          dshUiInputShown(node, formatDshUiNumber(current)),
-                          number: number,
-                          unit: unit,
-                        ),
+                        child: DshUiRollingValue(dshUiLiveNumber(node, current), number: number, unit: unit),
                       ),
                     ),
                   ),
@@ -335,30 +355,27 @@ class _RoundButton extends StatelessWidget {
     final colors = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
     final on = onTap != null;
-    return Semantics(
-      button: true,
+    // Pressable carries the label with its tap action, so a screen reader
+    // can press it.
+    return Pressable(
       enabled: on,
-      label: semanticLabel,
-      excludeSemantics: true,
-      child: Pressable(
-        enabled: on,
-        onTap: onTap,
-        haptic: false,
-        behavior: HitTestBehavior.opaque,
-        child: AnimatedContainer(
-          duration: AppMotion.of(context, AppMotion.quick),
-          width: 36,
-          height: 36,
-          decoration: ShapeDecoration(
-            // The live button stands up from the well a little.
-            color: on ? (dark ? colors.onSurface.withValues(alpha: 0.1) : Colors.white) : Colors.transparent,
-            shape: const CircleBorder(),
-            shadows: on && !dark
-                ? [BoxShadow(color: Colors.black.withValues(alpha: 0.06), blurRadius: 3, offset: const Offset(0, 1))]
-                : const [],
-          ),
-          child: Icon(icon, size: 16, color: on ? colors.onSurface : colors.onSurface.withValues(alpha: 0.28)),
+      onTap: onTap,
+      semanticLabel: semanticLabel,
+      haptic: false,
+      behavior: HitTestBehavior.opaque,
+      child: AnimatedContainer(
+        duration: AppMotion.of(context, AppMotion.quick),
+        width: 36,
+        height: 36,
+        decoration: ShapeDecoration(
+          // The live button stands up from the well a little.
+          color: on ? (dark ? colors.onSurface.withValues(alpha: 0.1) : Colors.white) : Colors.transparent,
+          shape: const CircleBorder(),
+          shadows: on && !dark
+              ? [BoxShadow(color: Colors.black.withValues(alpha: 0.06), blurRadius: 3, offset: const Offset(0, 1))]
+              : const [],
         ),
+        child: Icon(icon, size: 16, color: on ? colors.onSurface : colors.onSurface.withValues(alpha: 0.28)),
       ),
     );
   }
@@ -537,11 +554,15 @@ class _LiveChips extends StatelessWidget {
                                     )
                                   : const SizedBox.shrink(),
                             ),
-                            Text(
-                              option.label,
-                              style: theme.textTheme.labelLarge?.copyWith(
-                                color: on ? colors.primary : colors.onSurface,
-                                fontWeight: on ? FontWeight.w600 : FontWeight.w500,
+                            Flexible(
+                              child: Text(
+                                option.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelLarge?.copyWith(
+                                  color: on ? colors.primary : colors.onSurface,
+                                  fontWeight: on ? FontWeight.w600 : FontWeight.w500,
+                                ),
                               ),
                             ),
                           ],

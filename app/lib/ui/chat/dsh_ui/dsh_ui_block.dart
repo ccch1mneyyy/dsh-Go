@@ -93,7 +93,8 @@ class _DshUiBlockState extends State<DshUiBlock> {
             key: ValueKey(source),
             view: view,
             animate: _sawStreaming,
-            memoryKey: scope == null ? null : '${scope.sessionId}/${scope.messageId}/${source.hashCode}',
+            // The whole source, not its hash: a revised card never picks up another's edits.
+            memoryKey: scope == null ? null : '${scope.sessionId}/${scope.messageId}/$source',
           );
         case DshUiInvalid(dialect: _?):
           // Another plugin's format that maps to nothing here: fine where it

@@ -8,6 +8,16 @@ part of 'dsh_ui_model.dart';
 /// every slider step.
 const dshUiPlotSamples = 161;
 
+/// Where sample [s] of [dshUiPlotSamples] falls between [min] and [max]. The
+/// fraction comes first, so a wide finite span does not overflow; the painter
+/// uses the same to read the curve back.
+double dshUiPlotX(double min, double max, int s) => min + (max - min) * (s / (dshUiPlotSamples - 1));
+
+/// Two samples farther apart than this many times the visible y span are
+/// not joined (an asymptote): the painter breaks the line, the readout
+/// does not read across it.
+const dshUiPlotBreak = 4.0;
+
 abstract final class DshUiPlotLimits {
   static const curves = 4;
   static const points = 200;
@@ -62,13 +72,13 @@ final class DshUiPlot extends DshUiNode {
   final String? yLabel;
   final String? caption;
 
-  double xAt(int sample) => xMin + (xMax - xMin) * sample / (dshUiPlotSamples - 1);
+  double xAt(int sample) => dshUiPlotX(xMin, xMax, sample);
 }
 
 (double, double)? _range(Object? raw) {
   if (raw is! List || raw.length != 2) return null;
   final [a, b] = raw;
-  if (a is! num || b is! num || !a.isFinite || !b.isFinite || a >= b) return null;
+  if (a is! num || b is! num || !a.isFinite || !b.isFinite || a >= b || !(b - a).isFinite) return null;
   return (a.toDouble(), b.toDouble());
 }
 
@@ -102,10 +112,7 @@ DshUiNode _plot(Map<String, Object?> raw, String path, _Ctx ctx) {
     final (lo, hi) = (item is Map ? _range(item['x'] ?? item['domain']) : null) ?? (xMin, xMax);
     final ys = [
       for (var s = 0; s < dshUiPlotSamples; s++)
-        if (xMin + (xMax - xMin) * s / (dshUiPlotSamples - 1) case final x when x >= lo && x <= hi)
-          formula.evaluate(ctx.data, x: x)
-        else
-          null,
+        if (dshUiPlotX(xMin, xMax, s) case final x when x >= lo && x <= hi) formula.evaluate(ctx.data, x: x) else null,
     ];
     curves.add(DshUiPlotCurve(name: item is Map ? _clip(_string(item['name']), 40) : null, ys: List.unmodifiable(ys)));
   }
@@ -128,6 +135,9 @@ DshUiNode _plot(Map<String, Object?> raw, String path, _Ctx ctx) {
   final marks = <DshUiPlotMark>[];
   final rawMarks = raw['marks'];
   if (rawMarks is List) {
+    if (rawMarks.length > DshUiPlotLimits.marks) {
+      ctx.note('$path.marks', appL10n.viewUiItemLimit(rawMarks.length, DshUiPlotLimits.marks));
+    }
     for (final m in rawMarks.take(DshUiPlotLimits.marks)) {
       if (m is! Map) continue;
       final x = _finiteNumber(m['x']);
@@ -177,7 +187,11 @@ DshUiNode _plot(Map<String, Object?> raw, String path, _Ctx ctx) {
     final inner = innerHi - innerLo;
     if (inner > 0 && hi - lo > inner * 4) (lo, hi) = (innerLo, innerHi);
   }
-  if (hi == lo) return (lo - 1, hi + 1);
+  // A flat curve gets room in proportion to its height (1e20 ± 1 is 1e20).
+  if (hi == lo) {
+    final room = math.max(lo.abs() * 0.1, 1.0);
+    return (lo - room, hi + room);
+  }
   final pad = (hi - lo) * 0.08;
   return (lo - pad, hi + pad);
 }
@@ -209,26 +223,32 @@ DshUiNode _quiz(Map<String, Object?> raw, String path, _Ctx ctx) {
     return ctx.broken('$path.question', appL10n.viewUiExpectedString, type: 'quiz');
   }
   final rawOptions = raw['options'];
-  final options = <String>[];
+  // Kept options by their full text, and where each came from in the source:
+  // an empty option dropped from the list does not shift a numeric answer.
+  final kept = <String>[];
+  final fromSource = <int, int>{};
   if (rawOptions is List) {
-    for (final o in rawOptions.take(DshUiLimits.options)) {
+    for (final (i, o) in rawOptions.take(DshUiLimits.options).indexed) {
       final label = o is Map ? _string(o['label']) : _string(o);
-      if (label != null && label.trim().isNotEmpty) options.add(_clip(label.trim(), DshUiLimits.label)!);
+      if (label == null || label.trim().isEmpty) continue;
+      fromSource[i] = kept.length;
+      kept.add(label.trim());
     }
   }
-  if (options.length < 2) {
+  if (kept.length < 2) {
     return ctx.broken('$path.options', appL10n.viewUiNoOptions, type: 'quiz');
   }
   final answers = <int>{};
   final rawAnswer = raw['answer'] ?? raw['answers'] ?? raw['correct'];
   for (final a in rawAnswer is List ? rawAnswer : [rawAnswer]) {
     final index = switch (a) {
-      final int i when i >= 0 && i < options.length => i,
-      final String label => options.indexOf(label.trim()),
+      final int i => fromSource[i] ?? -1,
+      final String label => kept.indexOf(label.trim()),
       _ => -1,
     };
     if (index >= 0) answers.add(index);
   }
+  final options = [for (final label in kept) _clip(label, DshUiLimits.label)!];
   if (answers.isEmpty) {
     return ctx.broken('$path.answer', appL10n.viewUiQuizAnswer, type: 'quiz');
   }

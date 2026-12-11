@@ -446,7 +446,7 @@ class _DshUiInputViewState extends State<DshUiInputView> {
             // The range track already insets by the (thumb-sized) overlay.
             padding: EdgeInsets.symmetric(vertical: _sliderPadding.vertical / 2),
             labels: RangeLabels(formatDshUiNumber(a), formatDshUiNumber(b)),
-            semanticFormatterCallback: (v) => '${node.label}: ${formatDshUiNumber(v)}',
+            semanticFormatterCallback: (v) => '${node.label}: ${dshUiInputShown(node, formatDshUiNumber(v))}',
             onChanged: enabled ? (v) => change([v.start, v.end]) : null,
           );
         } else {

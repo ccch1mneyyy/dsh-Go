@@ -110,6 +110,7 @@ class DshUiLiveHost extends StatefulWidget {
 class _DshUiLiveHostState extends State<DshUiLiveHost> {
   late final DshUiLive _live = widget.view.live!;
   late final PluginDraftController _drafts = PluginDraftController(data: _live.data)
+    ..holdFormsWhileSending = true
     ..handler = _act
     ..restoreDrafts(_recall(widget.memoryKey)?.drafts ?? const {})
     ..addListener(_edited);
@@ -135,6 +136,8 @@ class _DshUiLiveHostState extends State<DshUiLiveHost> {
     if (send == null) return false;
     // The submit itself notified (the form is busy): draw the latest edits now.
     final view = _current ??= _draw();
+    // The form's fields are held still from its checks until now
+    // (holdFormsWhileSending): the drafts are what passed them.
     return send(dshUiFormReply(view, action.path, _drafts));
   }
 
@@ -193,10 +196,12 @@ String dshUiShownValue(DshUiInput input, Object? value) {
     final String s when s.trim().isEmpty => dshUiMissingText,
     final bool b => b ? appL10n.viewUiYes : appL10n.viewUiNo,
     final num n when input.kind == 'rating' => '${n.round()}/${input.max.round()}',
+    // A slider or stepper says what it shows; a typed number keeps its digits.
+    final num n when input.kind == 'slider' || input.kind == 'stepper' => dshUiLiveNumber(input, n.toDouble()),
     final num n => dshUiInputShown(input, formatDshUiValue(n.toDouble())),
     final List<Object?> list when input.range && list.length == 2 => dshUiInputShown(
       input,
-      list.map((v) => v is num ? formatDshUiValue(v.toDouble()) : '$v').join('–'),
+      list.map((v) => v is num ? formatDshUiNumber(v.toDouble()) : '$v').join(' – '),
     ),
     final List<Object?> list => list.map(label).join('、'), // l10n:keep reply selection protocol delimiter
     final String s when input.options.isNotEmpty => label(s),

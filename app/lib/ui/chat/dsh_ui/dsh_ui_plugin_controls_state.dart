@@ -64,7 +64,12 @@ class PluginDraftController extends ChangeNotifier {
   /// Said under a form that cannot be sent (「回复结束后可以提交」, 「已提交」).
   String? submitNote;
 
-  bool editable(DshUiInput input) => enabled && !input.readOnly && (formsOpen || !input.inForm);
+  /// A live chat card sends one form at a time and holds its fields still
+  /// meanwhile, so the locked form shows what was sent.
+  bool holdFormsWhileSending = false;
+
+  bool editable(DshUiInput input) =>
+      enabled && !input.readOnly && (!input.inForm || (formsOpen && !(holdFormsWhileSending && _busy.isNotEmpty)));
 
   bool busy(String path) => _busy.contains(path);
 
@@ -182,6 +187,7 @@ class PluginDraftController extends ChangeNotifier {
     if (!enabled || !submits || _busy.contains(form.path) || form.submit == null) {
       return false;
     }
+    if (holdFormsWhileSending && _busy.isNotEmpty) return false;
     final inputs = form.inputs.where((i) => i.bind != null && !i.readOnly).toList();
     final values = <String, Object?>{};
     var valid = true;

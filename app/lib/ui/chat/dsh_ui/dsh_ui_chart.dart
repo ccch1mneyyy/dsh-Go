@@ -78,8 +78,9 @@ bool dshUiChartsAlign(DshUiChart a, DshUiChart b) =>
     a.categories.length == b.categories.length &&
     [for (var i = 0; i < a.categories.length; i++) a.categories[i] == b.categories[i]].every((same) => same);
 
-/// [a] moved [t] of the way to [b] (which [dshUiChartsAlign] with it). A gap
-/// on either side is the other side's value: a point fades in, not from 0.
+/// [a] moved [t] of the way to [b] (which [dshUiChartsAlign] with it). A
+/// point that appears comes in at its value, not from 0; one that goes away
+/// holds its value until the glide ends.
 DshUiChart dshUiLerpChart(DshUiChart a, DshUiChart b, double t) => DshUiChart(
   path: b.path,
   kind: b.kind,
@@ -94,7 +95,10 @@ DshUiChart dshUiLerpChart(DshUiChart a, DshUiChart b, double t) => DshUiChart(
         values: [
           for (var i = 0; i < b.series[s].values.length; i++)
             switch ((a.series[s].values[i], b.series[s].values[i])) {
-              (final from?, final to?) => from + (to - from) * t,
+              // Weighted, not from + (to - from) * t: opposite huge values
+              // stay finite, and the ends are exact.
+              (final from?, final to?) => t <= 0 ? from : (t >= 1 ? to : from * (1 - t) + to * t),
+              (final from?, null) => t >= 1 ? null : from,
               (_, final to) => to,
             },
         ],
