@@ -84,18 +84,6 @@
         }
       }
     },
-    "companion-screen-empty-piai.diff": {
-      "0.2.2-rc.1": {
-        "node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js": {
-          "after": "2a5fba56b560024b812890fb3290e975f58b3b91adeea06554565cb513f2e792",
-          "before": "b7e849023dcc8a6c278e5de11fcc18cdfc570d4d1f0585eb3aa4c25c27772fd9"
-        },
-        "node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.js": {
-          "after": "7d4529944f162f9b827a816f0a998f2a2df04158c98e6f0f98628b54fdc57c48",
-          "before": "ace2054cd46ed48685302943df1296fe7aa495762d6c4c050cf7ec0311c7ada8"
-        }
-      }
-    },
     "companion-screen-line-checkpoint.diff": {
       "0.2.2-rc.1": {
         "node_modules/@deepseek-ai/dsh-agent-loop/lib/index.js": {
@@ -141,14 +129,6 @@
         "node_modules/@deepseek-ai/dsh-agent-loop/lib/index.js": {
           "after": "fd2b3b3da70e731cd074a21b24f723c00a4b769a7e4691c988eee8cf47ad31f2",
           "before": "3f24d26d55bfd18bb091b6b1c5bd7a702261d06f25d6ce67d3d5ea67b2df753d"
-        }
-      }
-    },
-    "companion-screen-piai-image.diff": {
-      "0.2.2-rc.1": {
-        "node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js": {
-          "after": "c8072bf4b2f636c53524a1cb57e7c28f820a99a324dee8e1ba6644fd41471d32",
-          "before": "8fe83590a9b92beaac3bae171c979822f1373502182ada51a0bd53799ade0200"
         }
       }
     },
@@ -213,6 +193,14 @@
         "node_modules/@deepseek-ai/dsh-llm-deepseek/lib/index.js": {
           "after": "0a05e3f3566a64a3cc176a693ae0894f624b944ce2649da87d46ff4f935865ac",
           "before": "345685cade987b5155cd071d9d0e86d56beab71e5f312876f94540398e6fbc63"
+        }
+      }
+    },
+    "companion/dsh-llm-pi-ai.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js": {
+          "after": "5d69b309bd45c0195a1998c5a7eb532eec6d3013182b6a2f558ee3eadb880578",
+          "before": "011301df5830a408d9fedd07f91789d59b085c7dfa3e7afaff9a077cb656f189"
         }
       }
     },
@@ -3427,7 +3415,6 @@
       "companion-task-approval-turn.diff",
       "companion-task-approval-cause.diff",
       "ohos-api-gateway-idle.diff",
-      "companion-screen-piai-image.diff",
       "office-parent-font-import.diff",
       "web-table-pipes.diff",
       "ohos-web-converter-lazy.diff",
@@ -3443,7 +3430,6 @@
       "companion-screen-lines-rpc.diff",
       "phone-task-call-run-id.diff",
       "phone-model-minimum-reasoning.diff",
-      "companion-screen-empty-piai.diff",
       "piai-anthropic-split-crlf.diff",
       "phone-task-dispatch-seq.diff",
       "companion-screen-detail.diff",
@@ -3474,7 +3460,8 @@
       "companion/dsh-agent-loop.diff",
       "companion/dsh-storage-domain.diff",
       "companion/dsh-storage-json.diff",
-      "companion/dsh-web-deepseek-api.diff"
+      "companion/dsh-web-deepseek-api.diff",
+      "companion/dsh-llm-pi-ai.diff"
     ],
     "ohos": [
       "cordis-effect-dispose-completion.diff",
@@ -3682,7 +3669,6 @@
       "companion-task-approval-turn.diff",
       "companion-task-approval-cause.diff",
       "ohos-api-gateway-idle.diff",
-      "companion-screen-piai-image.diff",
       "office-parent-font-import.diff",
       "web-table-pipes.diff",
       "ohos-web-converter-lazy.diff",
@@ -3698,7 +3684,6 @@
       "companion-screen-lines-rpc.diff",
       "phone-task-call-run-id.diff",
       "phone-model-minimum-reasoning.diff",
-      "companion-screen-empty-piai.diff",
       "piai-anthropic-split-crlf.diff",
       "phone-task-dispatch-seq.diff",
       "companion-screen-detail.diff",
@@ -3766,7 +3751,8 @@
       "companion/dsh-agent-loop.diff",
       "companion/dsh-storage-domain.diff",
       "companion/dsh-storage-json.diff",
-      "companion/dsh-web-deepseek-api.diff"
+      "companion/dsh-web-deepseek-api.diff",
+      "companion/dsh-llm-pi-ai.diff"
     ]
   }
 }
