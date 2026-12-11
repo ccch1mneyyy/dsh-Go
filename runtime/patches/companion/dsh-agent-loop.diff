@@ -1,84 +1,167 @@
 # Recall admission: bind each real loop attempt and assembled context to its active owner; upstream has no companion retirement boundary (companion-recall-engine).
 # Cold lifecycle: reject protected seeds and transferred data before persistence/publication; interrupted-read fencing lives in SessionData (companion-recall-engine).
+# Fixed task turns: preserve durable audit boundaries and wake latching without a model request; runMaintenance opens no turn (companion-task-approval-engine).
 --- a/node_modules/@deepseek-ai/dsh-agent-loop/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-agent-loop/lib/index.js
-@@ -4,3 +4,3 @@
+@@ -3,5 +3,5 @@
+ import { AgentModel, agentEvents, assembleContextFor, modelSelectionProjectionDefinition } from "@deepseek-ai/dsh-agent";
  import { SessionPreparation, canonicalHeader, headerEquals } from "@deepseek-ai/dsh-session-store";
 -import { AssistantStreamAccumulator, BlockAssembler, LlmError, createAssistantMessage, createDeveloperMessage, createUserMessage, errorChain, markAgentLoopRequest } from "@deepseek-ai/dsh-llm";
 +import { dshGoRecall, AssistantStreamAccumulator, BlockAssembler, LlmError, createAssistantMessage, createDeveloperMessage, createUserMessage, errorChain, markAgentLoopRequest } from "@deepseek-ai/dsh-llm";
  import { assertNever, deepEqualJson, deepFreeze } from "@deepseek-ai/dsh-util-values";
-@@ -587,2 +587,3 @@
+ import { createScope } from "@deepseek-ai/dsh-scope";
+@@ -586,4 +586,5 @@
+ 		};
  		this.runtimeContext = new RuntimeContextProjection(this.ctx, session);
 +		dshGoRecall.registerDriver(this, loopCtx);
  	}
-@@ -600,2 +601,3 @@
+ 	get status() {
+@@ -599,4 +600,5 @@
+ 	send(message, target, wakeup) {
  		const wakingAfterAbort = wakeup && this.phase.kind !== "idle" && this.phase.abort.signal.aborted;
 +		dshGoRecall.guardSession(this.loopCtx, { sessionId: this.id, agent: this, operation: "send" });
  		const resolvedTarget = wakingAfterAbort ? "next-turn" : target;
-@@ -657,2 +659,3 @@
+ 		this.inbox.splice(resolvedTarget, Infinity, 0, [message]);
+@@ -646,4 +648,46 @@
+ 		})();
+ 	}
++	/** Fixed Companion work owns a real turn, without claiming inbox or inventing a model step. */
++	dshGoRunTaskTurn(job) {
++		dshGoRecall.guardSession(this.loopCtx, { sessionId: this.id, agent: this, operation: "wake" });
++		if (this.dshGoDeleting) throw new Error("session is being deleted");
++		this.loopCtx.get("sessionPersistence")?.dshGoDeletion?.assertAdmit(this.id);
++		if (this.phase.kind !== "idle") throw new Error(`agent "${this.id}" already has active work`);
++		const done = Promise.withResolvers();
++		const phase = { kind: "companion-task", abort: new AbortController(), lastTurn: this.phase.lastTurn, wakeRequested: false };
++		this.activityDone = done.promise;
++		this.setPhase(phase);
++		return (async () => {
++			try {
++				return await this.loopCtx.agents.withInitiator(this, async () => {
++					const { signal } = phase.abort;
++					signal.throwIfAborted();
++					const turn = phase.lastTurn + 1;
++					this.session.append("turn/start", { turn });
++					phase.lastTurn = turn;
++					let reason = { kind: "completed" };
++					try {
++						if (!await this.loopCtx.sessions.flush(this.session)) throw new Error("Companion task requires durable Session storage");
++						signal.throwIfAborted();
++						const value = await job(signal);
++						signal.throwIfAborted();
++						return value;
++					} catch (error) {
++						const cause = abortedCancelCause(signal);
++						reason = cause === void 0 ? { kind: "error", error: { message: errorChain(error), code: "UNKNOWN" } } : { kind: "aborted", reason: cause };
++						throw error;
++					} finally {
++						this.session.append("turn/end", { turn, reason });
++						if (!await this.loopCtx.sessions.flush(this.session)) throw new Error("Companion task turn was not durably flushed");
++					}
++				});
++			} finally {
++				try {
++					this.setPhase({ kind: "idle", lastTurn: phase.lastTurn });
++					if (abortedCancelCause(phase.abort.signal)?.kind !== "disposed" && phase.wakeRequested && this.inbox.hasPending) this.wakeDriver();
++				} finally { done.resolve(); }
++			}
++		})();
++	}
+ 	/**
+ 	* Start one driver, or latch its wake behind maintenance or an aborted
+@@ -656,6 +700,7 @@
+ 	wakeDriver(wakeAfterAbort = false) {
  		if (this.lifetimeSignal.aborted) return;
 +		dshGoRecall.guardSession(this.loopCtx, { sessionId: this.id, agent: this, operation: "wake" });
  		if (this.phase.kind !== "idle") {
-@@ -709,2 +712,3 @@
+-			if (abortedCancelCause(this.phase.abort.signal)?.kind !== "disposed" && (this.phase.kind === "maintenance" || wakeAfterAbort)) this.phase.wakeRequested = true;
++			if (abortedCancelCause(this.phase.abort.signal)?.kind !== "disposed" && (this.phase.kind === "maintenance" || this.phase.kind === "companion-task" || wakeAfterAbort)) this.phase.wakeRequested = true;
+ 			return;
+ 		}
+@@ -708,12 +753,14 @@
+ 		const signal = this.phase.abort.signal;
  		const claimed = this.inbox.claim(target, position.turn);
 +		const recall = await dshGoRecall.prepare(this.loopCtx, this, position, claimed, signal);
  		const selection = this.model.current();
-@@ -712,3 +716,3 @@
+ 		if (selection === void 0) throw new Error(`agent "${this.id}" has no provider/model: set AgentOptions.provider and AgentOptions.model or record a model selection`);
  		const toolStep = ToolStep.capture(this.loopCtx.tools, this);
 -		const assembly = await this.loopCtx.systemPrompt.assemble({
 +		const assembly = await this.loopCtx.systemPrompt.assemble(dshGoRecall.assemblyContext({
  			...assembleContextFor(this, signal),
-@@ -716,3 +720,4 @@
+ 			modelSelection: selection,
  			toolStep
 -		});
 +		}, recall));
 +		dshGoRecall.verifyAssembly(recall, assembly);
  		signal.throwIfAborted();
-@@ -735,2 +740,3 @@
+ 		const decision = await this.dispatch.waterfall("agent/pre-step", {
+@@ -734,4 +781,5 @@
+ 		return {
  			...decision,
 +			recall,
  			assembly,
-@@ -742,2 +748,3 @@
+ 			selection,
+@@ -741,4 +789,5 @@
+ 	/** Open one turn before claiming its first proposed step. */
  	async turn() {
 +		dshGoRecall.guardSession(this.loopCtx, { sessionId: this.id, agent: this, operation: "wake" });
  		if (this.phase.kind !== "running") this.throwError(/* @__PURE__ */ new Error(`agent "${this.id}": turn without driver reservation`));
-@@ -856,3 +863,4 @@
+ 		const phase = this.phase;
+@@ -855,5 +904,6 @@
+ 		let firstAttempt = true;
  		while (true) {
 -			const { config, preparedCall } = await this.prepareRequest(turn, step, decision.selection, signal);
 +			const recallOrigin = await dshGoRecall.admitLoop(this.loopCtx, this, decision.recall, signal);
 +			const { config, preparedCall } = await this.prepareRequest(turn, step, decision.selection, signal, recallOrigin);
  			const sections = renderContextSections(this.loopCtx.systemPrompt.refreshContext(assembly, {
-@@ -882,2 +890,3 @@
+ 				...assembleContextFor(this, signal),
+@@ -881,4 +931,5 @@
+ 				step
  			}, startsRequestSeries, signal);
 +			dshGoRecall.bindRequest(request, recallOrigin);
  			const live = new AssistantStreamAttempt(this.session.id, ++this.assistantAttemptCounter, () => ++this.assistantStreamRevision, turn, step, (frame) => {
-@@ -996,3 +1005,3 @@
+ 				this.dispatch.emit("agent/assistant-stream", { frame });
+@@ -995,5 +1046,5 @@
+ 	}
  	/** Resolve request config for the step's selection and bind its adapter before admitting model-visible input. */
 -	async prepareRequest(turn, step, selection, signal) {
 +	async prepareRequest(turn, step, selection, signal, recallOrigin) {
  		const { session } = this;
-@@ -1015,3 +1024,3 @@
+ 		const maxTokens = this.options.maxTokens;
+@@ -1014,5 +1065,5 @@
+ 		let preparedCall;
  		try {
 -			preparedCall = await this.loopCtx.llm.prepareCall(proposedConfig, signal);
 +			preparedCall = await this.loopCtx.llm.prepareCall(proposedConfig, signal, void 0, recallOrigin);
  			config = preparedCall.config;
-@@ -1372,2 +1381,3 @@
+ 		} catch (error) {
+@@ -1371,4 +1422,5 @@
+ 		try {
  			assertAgentOptions(agentOptions);
 +			dshGoRecall.guardSession(loopCtx, { sessionId: id, operation: source === "resume" ? "resume" : "create", recallHistory: session.dshGoRecallHistory });
  			ownerCtx.fiber.assertActive();
-@@ -1480,2 +1490,3 @@
+ 			/* v8 ignore next -- unreachable backstop for factory ownership */
+@@ -1479,4 +1531,5 @@
+ 	*/
  	createStoredSession(id, meta, options = {}) {
 +		dshGoRecall.guardSession(this.runtime.ctx, { sessionId: id, operation: "create", recallHistory: dshGoRecall.hasHistory(options.seed) });
  		return this.runtime.ctx.sessionData.create(id, meta, options);
-@@ -1552,2 +1563,3 @@
+ 	}
+@@ -1551,4 +1604,5 @@
+ 				try {
  					session = this.runtime.ctx.sessions.prepare(data, { mode: options.mode });
 +					dshGoRecall.guardSession(this.runtime.ctx, { sessionId: session.id, operation: options.mode === "restore" ? "resume" : "create", recallHistory: session.dshGoRecallHistory });
  					if (options.mode === "restore" && options.signal?.aborted !== true) await this.appendUnstoredSuffix(data);
-@@ -1589,2 +1601,3 @@
+ 				} catch (error) {
+@@ -1588,4 +1642,5 @@
+ 	resumeWith(ownerCtx, options) {
  		const id = options.resumeSessionId;
 +		dshGoRecall.guardSession(this.runtime.ctx, { sessionId: id, operation: "resume" });
  		const published = (async () => {
-@@ -1610,2 +1623,3 @@
+ 			const ownerAbort = new AbortController();
+@@ -1609,4 +1664,5 @@
+ 					});
  					preparation = SessionPreparation.create(this.runtime.ctx.sessions.prepare(data, { mode: "restore" }));
 +					dshGoRecall.guardSession(this.runtime.ctx, { sessionId: id, operation: "resume", recallHistory: preparation.session.dshGoRecallHistory });
  					await this.appendUnstoredSuffix(data);
+ 				} finally {

@@ -1,0 +1,393 @@
+// Actual 0.3 Agent/Session/JSONL/ApprovalService/API Remotes/Gateway.
+// Peer identities and (in the first probe) task binding files are explicit fixture boundaries;
+// no copied pending map, event scheduler, model call or external network.
+import assert from 'node:assert/strict';
+import { mkdtemp, open, readFile, realpath, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import test from 'node:test';
+import { createFixture } from './fixtures/companion-recall-engine.mjs';
+import { openCompanionTaskStore } from '../bridge/dsh-go-bridge/lib/companion/task-store.js';
+import { createNotesExecutionOwner } from '../bridge/dsh-go-bridge/lib/companion/task-execution.js';
+
+const prefix = process.env.DSH_PREFIX;
+const integration = (name, run) => test(name, { skip: !prefix, timeout: 15000, concurrency: false }, run);
+const tick = () => new Promise(resolve => setImmediate(resolve));
+const deferred = () => Promise.withResolvers();
+
+async function fixture(t, { model = false, home } = {}) {
+  const f = await createFixture({ prefix, withRecall: false, home });
+  const clients = [], owned = [];
+  t.after(async () => {
+    for (const client of clients) client.abort.abort();
+    await Promise.allSettled(clients.map(client => client.finished));
+    for (const dispose of owned.reverse()) await dispose();
+    await f.dispose();
+  });
+  const mount = async (name, config = {}) => {
+    const id = await f.ctx.loader.create({ id: 'task-' + name,
+      name: pathToFileURL(join(f.engine.base, name, 'lib/index.js')).href, config });
+    await f.ctx.loader.resolve(id).fiber.await();
+  };
+  await mount('dsh-session-persistence-jsonl', { root: join(f.home, 'sessions'), compression: 'none' });
+  await mount('dsh-typert-registry');
+  await mount('dsh-api-remote-access');
+  await mount('dsh-user-approval');
+  await mount('dsh-api-gateway');
+  await mount('dsh-api-remotes');
+  const { agent } = await f.createAgent('task-approval-real', { preset: 'ordinary', options: model ? f.route : {} });
+  const gateway = f.ctx.get('typertGateway'), approval = agent.ctx.get('approval');
+  const require = createRequire(new URL('../bridge/dsh-go-bridge/lib/companion/task-execution.js', import.meta.url));
+  const gatewayPath = require.resolve('@deepseek-ai/dsh-api-gateway');
+  assert.equal(await realpath(gatewayPath), await realpath(join(f.engine.base, 'dsh-api-gateway/lib/index.js')));
+  const { dshGoBindTaskDelivery } = await import(pathToFileURL(gatewayPath));
+  const bindingFile = join(f.home, 'task-binding.json');
+  async function persist(binding) {
+    const handle = await open(bindingFile, 'w', 0o600);
+    try { await handle.writeFile(JSON.stringify(binding)); await handle.sync(); }
+    finally { await handle.close(); }
+  }
+  async function client(kind = 'owner') {
+    const abort = new AbortController();
+    const peer = { ctx: f.ctx, signal: abort.signal, principal: { kind }, interactions: 'answer' };
+    const source = await gateway.wireStream.open('$events', { args: {} }, undefined, peer, abort.signal);
+    const iterator = source[Symbol.asyncIterator]();
+    const first = await iterator.next();
+    assert.equal(first.value.type, 'ready');
+    const c = { abort, peer, id: first.value.clientId, frames: [], iterator, firstFrame: deferred() };
+    c.finished = (async () => { for (;;) {
+      const next = await iterator.next();
+      if (next.done) return;
+      c.frames.push(next.value);
+      c.firstFrame.resolve(next.value);
+    } })();
+    clients.push(c); return c;
+  }
+  async function answer(c, eventId, outcome = 'allowed-once') {
+    return gateway.dispatchRpc('$events/result', { args: { clientId: c.id, eventId,
+      outcome: { kind: 'result', value: outcome } } }, c.abort.signal, c.peer);
+  }
+  return { ...f, agent, gateway, approval, dshGoBindTaskDelivery, gatewayPath,
+    bindingFile, persist, client, answer, mount, cleanup: dispose => owned.push(dispose) };
+}
+
+integration('actual task audit A and transport E are persisted before initial and reconnect cards', async t => {
+  const f = await fixture(t);
+  const first = await f.client();
+  const asked = deferred(), flushAllowed = deferred(), savedA = deferred(), dispatchAllowed = deferred();
+  const seenE = deferred(), persistEAllowed = deferred(), delivered = deferred();
+  let binding, taskResult;
+  const running = f.agent.dshGoRunTaskTurn(async signal => {
+    const request = { agent: f.agent, toolName: 'companion.notes.writePage', reason: 'fixture fixed work', signal };
+    const release = f.dshGoBindTaskDelivery(request, async ({ eventId, agentId }) => {
+      assert.equal(agentId, f.agent.id);
+      assert(binding?.approvalId);
+      seenE.resolve(eventId);
+      await persistEAllowed.promise;
+      binding = { ...binding, eventId };
+      await f.persist(binding);
+      delivered.resolve();
+    });
+    try {
+      taskResult = await f.approval.dshGoRequestTask(request, { asked: async ({ approvalId }) => {
+        asked.resolve(approvalId);
+        await flushAllowed.promise;
+        assert.equal(await f.ctx.sessions.flush(f.agent.session), true);
+        binding = { approvalId, eventId: null };
+        await f.persist(binding);
+        savedA.resolve();
+        await dispatchAllowed.promise;
+      } });
+      return taskResult;
+    } finally { release(); }
+  });
+  const approvalId = await asked.promise;
+  assert.equal(f.agent.status, 'running');
+  await tick();
+  assert.equal(f.gateway.getPendingRemoteEvents().length, 0);
+  assert.equal(first.frames.length, 0);
+  const whileAsked = await f.client();
+  await tick(); assert.equal(whileAsked.frames.length, 0);
+  flushAllowed.resolve(); await savedA.promise;
+  assert.deepEqual(JSON.parse(await readFile(f.bindingFile, 'utf8')), { approvalId, eventId: null });
+  assert.equal(f.gateway.getPendingRemoteEvents().length, 0);
+  dispatchAllowed.resolve();
+  const eventId = await seenE.promise;
+  assert.notEqual(eventId, approvalId);
+  assert.equal(f.gateway.getPendingRemoteEvents().length, 1);
+  const whileE = await f.client();
+  await tick();
+  for (const c of [first, whileAsked, whileE]) assert.equal(c.frames.length, 0);
+  persistEAllowed.resolve(); await delivered.promise; await tick();
+  for (const c of [first, whileAsked, whileE]) {
+    assert.equal(c.frames.length, 1);
+    assert.equal(c.frames[0].eventId, eventId);
+    assert.equal(c.frames[0].agentId, f.agent.id);
+    assert.deepEqual(Object.keys(c.frames[0].request).sort(), ['reason', 'toolName']);
+  }
+  assert.deepEqual(JSON.parse(await readFile(f.bindingFile, 'utf8')), { approvalId, eventId });
+  assert.equal((await f.answer(first, eventId)).ok, true);
+  const result = await running;
+  assert.equal(result.approvalId, approvalId);
+  assert.equal(result.outcome, 'allowed-once');
+  assert.equal(result.signalCancellation, null);
+  assert.equal(f.gateway.getPendingRemoteEvents().length, 0);
+  assert.equal(f.agent.status, 'idle');
+  const types = (await f.agent.session.readEvents()).map(event => event.type);
+  assert.deepEqual(types.filter(type => type.startsWith('turn/') || type.startsWith('approval/')),
+    ['turn/start', 'approval/asked', 'approval/decided', 'turn/end']);
+  assert.equal(f.requests.length, 0, 'fixed work must not issue a model request');
+});
+
+integration('actual cancellation while E is held cannot revive delivery on late completion or reconnect', async t => {
+  const f = await fixture(t), first = await f.client();
+  const entered = deferred(), release = deferred();
+  let result;
+  const running = f.agent.dshGoRunTaskTurn(async signal => {
+    const request = { agent: f.agent, toolName: 'companion.notes.writePage', signal };
+    const unbind = f.dshGoBindTaskDelivery(request, async () => {
+      entered.resolve(); await release.promise;
+    });
+    try {
+      result = await f.approval.dshGoRequestTask(request, {
+        asked: async () => assert.equal(await f.ctx.sessions.flush(f.agent.session), true),
+      });
+      return result;
+    } finally { unbind(); }
+  });
+  const rejected = assert.rejects(running);
+  await entered.promise;
+  f.agent.cancel({ kind: 'user' });
+  await rejected;
+  assert.equal(result.outcome, 'cancelled');
+  assert.deepEqual(result.signalCancellation.reason, { kind: 'user' });
+  assert.equal(f.gateway.getPendingRemoteEvents().length, 0);
+  release.resolve(); await tick();
+  const reconnected = await f.client(); await tick();
+  assert.equal(first.frames.length, 0);
+  assert.equal(reconnected.frames.length, 0);
+  assert.equal(f.gateway.getPendingRemoteEvents().length, 0);
+  const events = await f.agent.session.readEvents();
+  assert.equal(events.find(event => event.type === 'approval/decided').data.outcome, 'cancelled');
+  assert.deepEqual(events.at(-1).data.reason, { kind: 'aborted', reason: { kind: 'user' } });
+});
+
+integration('actual transport cancellation wins before a later foreground signal without claiming that signal', async t => {
+  const f = await fixture(t), client = await f.client();
+  const ready = deferred(), abort = new AbortController();
+  const reason = Object.assign(new Error('synthetic foreground closed'), { notesReason: 'foreground_withdrawn' });
+  // Public post-commit observer changes foreground lifetime after the decision won.
+  f.ctx.on('session/event', (session, event) => {
+    if (session === f.agent.session && event.type === 'approval/decided') abort.abort(reason);
+  });
+  const running = f.agent.dshGoRunTaskTurn(async turnSignal => {
+    const request = { agent: f.agent, toolName: 'companion.notes.writePage',
+      signal: AbortSignal.any([turnSignal, abort.signal]) };
+    const release = f.dshGoBindTaskDelivery(request, async () => { ready.resolve(); });
+    try { return await f.approval.dshGoRequestTask(request, {
+      asked: async () => assert.equal(await f.ctx.sessions.flush(f.agent.session), true),
+    }); } finally { release(); }
+  });
+  await ready.promise; await tick();
+  const card = client.frames.find(frame => frame.type === 'waterfall');
+  assert(card);
+  // 'cancelled' is a legal transport result; this does not claim a UI cancelled button.
+  assert.equal((await f.answer(client, card.eventId, 'cancelled')).ok, true);
+  const result = await running;
+  assert.equal(result.outcome, 'cancelled');
+  assert.equal(abort.signal.aborted, true);
+  assert.equal(result.signalCancellation, null);
+});
+
+integration('actual foreground signal wins before a late transport answer and keeps its exact reason', async t => {
+  const f = await fixture(t), client = await f.client();
+  const ready = deferred(), abort = new AbortController();
+  const reason = Object.assign(new Error('synthetic task owner stopping'), { notesReason: 'task_owner_stopping' });
+  const running = f.agent.dshGoRunTaskTurn(async turnSignal => {
+    const request = { agent: f.agent, toolName: 'companion.notes.writePage',
+      signal: AbortSignal.any([turnSignal, abort.signal]) };
+    const release = f.dshGoBindTaskDelivery(request, async () => { ready.resolve(); });
+    try { return await f.approval.dshGoRequestTask(request, {
+      asked: async () => assert.equal(await f.ctx.sessions.flush(f.agent.session), true),
+    }); } finally { release(); }
+  });
+  await ready.promise; await tick();
+  const card = client.frames.find(frame => frame.type === 'waterfall');
+  assert(card);
+  abort.abort(reason);
+  assert.equal((await f.answer(client, card.eventId, 'allowed-once')).ok, true);
+  const result = await running;
+  assert.equal(result.outcome, 'cancelled');
+  assert.equal(result.signalCancellation.reason, reason);
+  assert.equal(f.gateway.getPendingRemoteEvents().length, 0);
+});
+
+integration('actual maintenance rejects a fixed turn and a queued followup wakes once after fixed work', async t => {
+  const f = await fixture(t, { model: true });
+  const gate = deferred();
+  const maintenance = f.agent.runMaintenance(() => gate.promise);
+  assert.equal(f.agent.status, 'idle');
+  assert.throws(() => f.agent.dshGoRunTaskTurn(() => assert.fail('busy task must not start')), /active work/);
+  gate.resolve(); await maintenance;
+  const taskGate = deferred(), started = deferred();
+  const running = f.agent.dshGoRunTaskTurn(async () => { started.resolve(); await taskGate.promise; });
+  await started.promise;
+  f.agent.followup(f.input('Queued behind fixed work'));
+  assert.equal(f.requests.length, 0);
+  taskGate.resolve(); await running; await f.agent.whenIdle();
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.agent.status, 'idle');
+  const events = await f.agent.session.readEvents();
+  const starts = events.filter(event => event.type === 'turn/start');
+  const ends = events.filter(event => event.type === 'turn/end');
+  assert.equal(starts.length, 2); assert.equal(ends.length, 2);
+  assert.equal(starts[1].data.turn, starts[0].data.turn + 1);
+});
+
+integration('actual bridge execution persists TaskStore identities and resumes the same approval from JSONL', async t => {
+  // The JSON backend intentionally rejects tmpfs. Select a real host filesystem
+  // explicitly in ephemeral CI; never stub its statfs/lock/identity checks.
+  const home = await mkdtemp(join(process.env.DSH_TASK_FS_ROOT ?? process.cwd(), 'task-approval-host-'));
+  const f = await fixture(t, { home });
+  await f.mount('dsh-storage');
+  await f.mount('dsh-storage-json', { root: join(home, 'storage') });
+  await f.mount('dsh-storage-domain', { backend: 'json' });
+  await f.mount('dsh-sandbox-policy', { mode: 'read-only', workspaceRoot: home });
+  await f.mount('dsh-fs-sandbox', { cwd: home });
+  const facility = f.ctx.get('storageDomain'), fs = f.ctx.get('fs');
+  let store = await openCompanionTaskStore({ facility, fs });
+  f.cleanup(() => store.close());
+  const identity = { v: 1, hostStoreId: store.hostStoreId };
+  const { folderRef } = await store.bindFolder({ ...identity, path: home });
+  const inputs = [];
+  for (let index = 0; index < 4; index++) {
+    const name = 'synthetic-receipt-' + index + '.txt';
+    await writeFile(join(home, name), 'Synthetic receipt ' + index + '\nTotal: 1.00\n');
+    const input = await store.bindInput({ ...identity, kind: 'host.receipts_to_sheet', folderRef, name });
+    inputs.push({ sourceRef: input.sourceRef, version: input.version });
+  }
+  const taskId = 'approval-store-real';
+  await store.create({ ...identity, taskId, taskRev: 1, kind: 'host.receipts_to_sheet',
+    origin: { sourceSessionId: 'light:synthetic-room', messageId: 'synthetic-message', itemNo: 0 },
+    hostSessionId: null, deadlineAtMs: null, afterExit: 'continue', allowQueue: true,
+    args: { inputs, outputDirRef: folderRef, outputName: 'synthetic-receipts.xlsx', writeMode: 'createNew' },
+  });
+  const execution = createNotesExecutionOwner(f.ctx, store);
+  f.cleanup(() => execution.close());
+  const opened = await execution.openExecution(store.read(taskId), undefined, { requireModel: false });
+  const first = await f.client();
+  const eReached = deferred(), saveEAllowed = deferred();
+  const saveApproval = store.saveApproval.bind(store);
+  const gate = t.mock.method(store, 'saveApproval', async (id, rev, binding) => {
+    if (binding.eventId && binding.outcome === null) {
+      eReached.resolve(binding.eventId);
+      await saveEAllowed.promise;
+    }
+    return saveApproval(id, rev, binding);
+  });
+  const approval = opened.approve('writeSheet', {
+    requestedMode: 'workspace-write', justification: 'Write the explicitly selected synthetic receipt sheet',
+  });
+  f.cleanup(async () => {
+    saveEAllowed.resolve();
+    opened.agent.cancel({ kind: 'user' });
+    await approval.catch(() => {});
+  });
+  const eventId = await eReached.promise;
+  const pendingA = store.read(taskId).notes['1'].approval;
+  assert(pendingA.approvalId);
+  assert.equal(pendingA.eventId, null);
+  assert.equal(pendingA.agentId, opened.agent.id);
+  assert.equal(f.gateway.getPendingRemoteEvents().length, 1);
+  const reconnected = await f.client();
+  await tick();
+  assert.equal(first.frames.length, 0);
+  assert.equal(reconnected.frames.length, 0);
+  saveEAllowed.resolve();
+  await Promise.all([first.firstFrame.promise, reconnected.firstFrame.promise]);
+  assert.equal(first.frames.length, 1);
+  assert.equal(reconnected.frames.length, 1);
+  const persistedE = store.snapshot(taskId).approval;
+  assert.equal(persistedE.eventId, eventId);
+  assert.equal(persistedE.approvalId, pendingA.approvalId);
+  assert.equal(persistedE.callId, null);
+  assert.equal(first.frames[0].request.toolName, 'companion.receipts.writeSheet');
+  assert.equal(Object.hasOwn(first.frames[0].request, 'callId'), false);
+  assert.equal((await f.answer(first, eventId)).ok, true);
+  const policy = await approval;
+  gate.mock.restore();
+  assert.equal(policy.mode, 'workspace-write');
+  const completed = store.read(taskId);
+  assert.equal(completed.notes['1'].approval.outcome, 'allowed-once');
+  assert.equal(completed.notes['1'].approval.approvalId, pendingA.approvalId);
+  assert.equal(completed.notes['1'].approval.eventId, eventId);
+  assert.equal(completed.approval, null);
+  assert.equal(f.requests.length, 0);
+  await execution.close();
+  assert.equal(f.ctx.get('agents').get(opened.agent.id), undefined);
+  await store.close();
+  store = await openCompanionTaskStore({ facility, fs });
+  assert.deepEqual(store.read(taskId).notes['1'].approval, completed.notes['1'].approval);
+  const resumedExecution = createNotesExecutionOwner(f.ctx, store);
+  f.cleanup(() => resumedExecution.close());
+  const resumed = await resumedExecution.openExecution(store.read(taskId), undefined, { requireModel: false });
+  assert.equal(resumed.agent.id, opened.agent.id);
+  const before = first.frames.length;
+  const restoredPolicy = await resumed.approve('writeSheet', {
+    requestedMode: 'workspace-write', justification: 'Resume the original explicit task',
+  });
+  assert.equal(restoredPolicy.mode, 'workspace-write');
+  await tick();
+  assert.equal(first.frames.length, before);
+  assert.equal(f.gateway.getPendingRemoteEvents().length, 0);
+  const events = await resumed.agent.session.readEvents();
+  assert.equal(events.filter(event => event.type === 'approval/asked').length, 1);
+  assert.equal(events.filter(event => event.type === 'approval/decided').length, 1);
+  assert.equal(f.requests.length, 0);
+});
+
+integration('ordinary readonly approval retains its upstream path without a task delivery observer', async t => {
+  const f = await fixture(t), client = await f.client();
+  await assert.rejects(f.approval.request({ agent: f.agent, toolName: 'synthetic.ordinary' }), /outside an open turn/);
+  let request;
+  const running = f.agent.dshGoRunTaskTurn(signal => {
+    request = Object.freeze({ agent: f.agent, toolName: 'synthetic.ordinary', signal });
+    return f.approval.request(request);
+  });
+  const card = await client.firstFrame.promise;
+  assert.equal(card.request.toolName, 'synthetic.ordinary');
+  assert.equal(f.gateway.getPendingRemoteEvents().length, 1);
+  assert.equal((await f.answer(client, card.eventId)).ok, true);
+  assert.equal(await running, 'allowed-once');
+  assert.equal(Object.isFrozen(request), true);
+  assert.deepEqual(Object.keys(request).sort(), ['agent', 'signal', 'toolName']);
+  assert.equal(f.gateway.getPendingRemoteEvents().length, 0);
+});
+
+integration('real A and E persistence observer failures fail closed without a card or an orphaned audit', async t => {
+  const f = await fixture(t), client = await f.client();
+  const aFailure = new Error('Synthetic A storage failure');
+  await assert.rejects(f.agent.dshGoRunTaskTurn(signal => f.approval.dshGoRequestTask({
+    agent: f.agent, toolName: 'synthetic.task', signal,
+  }, { asked: async () => { throw aFailure; } })), error => error === aFailure);
+  assert.equal(client.frames.length, 0);
+  assert.equal(f.gateway.getPendingRemoteEvents().length, 0);
+  const result = await f.agent.dshGoRunTaskTurn(async signal => {
+    const request = { agent: f.agent, toolName: 'synthetic.task', signal };
+    const release = f.dshGoBindTaskDelivery(request, async () => { throw new Error('Synthetic E storage failure'); });
+    try { return await f.approval.dshGoRequestTask(request, {
+      asked: async () => assert.equal(await f.ctx.sessions.flush(f.agent.session), true),
+    }); } finally { release(); }
+  });
+  assert.equal(result.outcome, 'unavailable');
+  await tick();
+  assert.equal(client.frames.length, 0);
+  assert.equal(f.gateway.getPendingRemoteEvents().length, 0);
+  const events = await f.agent.session.readEvents();
+  const asks = events.filter(event => event.type === 'approval/asked');
+  const decisions = events.filter(event => event.type === 'approval/decided');
+  assert.equal(asks.length, 2); assert.equal(decisions.length, 2);
+  assert.deepEqual(decisions.map(event => event.data.id), asks.map(event => event.data.id));
+  assert.deepEqual(decisions.map(event => event.data.outcome), ['unavailable', 'unavailable']);
+});
