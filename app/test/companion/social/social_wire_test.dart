@@ -400,6 +400,98 @@ void main() {
     expect(usage.receipts.single.counts, isEmpty);
   });
 
+  for (final (name, space) in [('tabs', '\t'), ('non-breaking spaces', '\u00a0')]) {
+    test('redacts phones separated by $name at draft and visit boundaries', () async {
+      final usage = _Usage();
+      final bodies = <Map<String, dynamic>>[];
+      final phone = _phone(usage, (request) async {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        bodies.add(body);
+        return _response(switch (body['max_tokens']) {
+          1024 => _draft,
+          512 => {'text': '纸条上写着 202${space}555${space}0147。', 'giftName': '一小束${space}百里香'},
+          1800 => {
+            'lines': ['我把纸条压在小碟下面。', '这阵雨也带来了薄荷味。', '回去时带上这块布吧。'],
+            'hostGift': '布签 202${space}555${space}0182',
+          },
+          1000 => {
+            'reportForOwner': ['布签背面写着 202${space}555${space}0147。'],
+            'reportForHostOwner': ['窗台上多了一小束${space}百里香。'],
+            'memoryIndices': [0, 1],
+          },
+          _ => fail('Unexpected visit stage'),
+        }, bodies.length * 10);
+      });
+      final persona = 'Keeps paper notes. 202${space}555${space}0147';
+      final host = _host.copyWith(publicPersona: 'Leaves a tag: 202${space}555${space}0182');
+      final guest = await phone.read(socialCardDrafterProvider).draft(base: _guest, persona: persona, variant: 0);
+      final runner = phone.read(visitRunnerProvider) as AsyncVisitRunner;
+      final opening = await runner.reply(
+        guest: guest,
+        host: host,
+        selfRole: VisitSpeaker.guest,
+        persona: persona,
+        prefix: [],
+        gift: VisitGift.tea,
+      );
+      final completion = await runner.completeRemaining(
+        guest: guest,
+        host: host,
+        persona: persona,
+        prefix: [opening.line],
+        gift: VisitGift.tea,
+        guestGift: opening.giftName,
+      );
+      final summary = await runner.summarize(
+        guest: guest,
+        host: host,
+        selfRole: VisitSpeaker.guest,
+        persona: persona,
+        transcript: [opening.line, ...completion.suffix],
+        guestGift: completion.guestGift,
+        hostGift: completion.hostGift,
+        includeHostPostcard: true,
+      );
+      expect(bodies.map((body) => body['max_tokens']), [1024, 512, 1800, 1000]);
+      expect(usage.receipts, hasLength(4));
+      expect(usage.receipts.map((receipt) => receipt.partial), everyElement(false));
+      final inputs = [for (final body in bodies) ((body['messages'] as List).single as Map)['content'] as String];
+      final visitPersonas = <Object?>[];
+      final peerSketches = <Object?>[];
+      for (final input in inputs.skip(1)) {
+        final open = RegExp(r'<untrusted_peer_fish nonce="[a-f0-9]{32}">').firstMatch(input)!;
+        final scene = jsonDecode(input.substring(0, open.start).trim()) as Map;
+        final quoted = jsonDecode(input.substring(open.end, input.indexOf('</untrusted_peer_fish>'))) as Map;
+        visitPersonas.add(scene['persona']);
+        peerSketches.add((quoted['peer'] as Map)['publicPersona']);
+      }
+      expect(
+        {
+          'generated': [
+            opening.line.text,
+            opening.giftName,
+            completion.hostGift,
+            summary.reportForOwner,
+            summary.reportForHostOwner,
+          ],
+          'draftPersona': (jsonDecode(inputs.first) as Map)['persona'],
+          'visitPersonas': visitPersonas,
+          'peerSketches': peerSketches,
+        },
+        {
+          'generated': ['纸条上写着 •••。', '一小束${space}百里香', '布签 •••', '布签背面写着 •••。', '窗台上多了一小束${space}百里香。'],
+          'draftPersona': 'Keeps paper notes. •••',
+          'visitPersonas': List.filled(3, 'Keeps paper notes. •••'),
+          'peerSketches': List.filled(3, 'Leaves a tag: •••'),
+        },
+      );
+      for (final body in bodies.skip(1)) {
+        final input = ((body['messages'] as List).single as Map)['content'] as String;
+        expect(input, isNot(contains('202')));
+      }
+    });
+  }
+
   test('gift line breaks fold before the closing scene without repeating the dialogue', () async {
     final calls = <List<int>>[];
     final failures = <SocialFailure>[];

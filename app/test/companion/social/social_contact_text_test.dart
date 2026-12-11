@@ -29,4 +29,43 @@ void main() {
       }
     }
   });
+
+  test('phone masking accepts horizontal whitespace without rewriting ordinary prose', () {
+    for (final space in [
+      '\t',
+      '\u00a0',
+      '\u1680',
+      '\u2000',
+      '\u2007',
+      '\u2009',
+      '\u202f',
+      '\u205f',
+      '\u3000',
+      '\ufeff',
+      ' \t\u00a0',
+    ]) {
+      for (final (raw, expected) in [
+        ('Hi 202${space}555${space}0147.', 'Hi •••.'),
+        ('Hi +１${space}(２０２)${space}555${space}0147.', 'Hi •••.'),
+        ('Hi 555${space}0147.', 'Hi •••.'),
+        ('Hi 555${space}014.', 'Hi 555${space}014.'),
+        ('ID555${space}0147', 'ID555${space}0147'),
+        ('555${space}0147ID', '555${space}0147ID'),
+        ('Two${space}cups, three${space}chairs.', 'Two${space}cups, three${space}chairs.'),
+      ]) {
+        for (final clean in [socialInput, socialOutput]) {
+          expect(clean(raw), expected, reason: raw);
+        }
+      }
+    }
+  });
+
+  test('phone masking does not join separate lines into a phone number', () {
+    for (final lineBreak in ['\r', '\n', '\r\n', '\u000b', '\u000c', '\u0085', '\u2028', '\u2029']) {
+      final text = 'Notes: 202${lineBreak}555${lineBreak}0147.';
+      for (final clean in [socialInput, socialOutput]) {
+        expect(clean(text), text);
+      }
+    }
+  });
 }
