@@ -1,6 +1,8 @@
 /// The Host's device directory, issuer logout outcomes and live presence.
 library;
 
+import 'dart:async';
+
 import 'endpoint_compat.dart';
 import 'errors.dart';
 import 'json.dart';
@@ -219,20 +221,39 @@ extension DeviceHubApi on DshClient {
 
   /// One presence stream. Transport loss remains visible to its owner, which
   /// can reopen using the Host's poll interval.
-  Stream<DeviceHubPresence> watchDevicePresence() async* {
-    final stream = mux.open('deviceHub/presence', const {});
-    try {
-      await for (final item in stream.items) {
-        yield DeviceHubPresence.fromJson(item);
+  Stream<DeviceHubPresence> watchDevicePresence() {
+    final controller = StreamController<DeviceHubPresence>();
+    controller.onListen = () {
+      try {
+        final subscription = mux
+            .open('deviceHub/presence', const {})
+            .items
+            .map(DeviceHubPresence.fromJson)
+            .listen(
+              controller.add,
+              onError: (Object error, StackTrace stack) {
+                controller.addError(error, stack);
+                unawaited(controller.close());
+              },
+              onDone: controller.close,
+              cancelOnError: true,
+            );
+        // Cancellation must reach MuxStream even while no item is arriving.
+        // An async* await-for can remain suspended before its finally block.
+        controller
+          ..onPause = subscription.pause
+          ..onResume = subscription.resume
+          ..onCancel = subscription.cancel;
+      } on Object catch (error, stack) {
+        controller.addError(error, stack);
+        unawaited(controller.close());
       }
-    } finally {
-      await stream.cancel();
-    }
+    };
+    return controller.stream;
   }
 }
 
-JsonMap _deviceObject(Object? value) =>
-    asMap(value) ?? (throw const DshProtocolException('deviceHub: invalid object'));
+JsonMap _deviceObject(Object? value) => asMap(value) ?? (throw const DshProtocolException('deviceHub: invalid object'));
 
 String _deviceString(JsonMap json, String key) =>
     asString(json[key]) ?? (throw DshProtocolException('deviceHub: invalid $key'));

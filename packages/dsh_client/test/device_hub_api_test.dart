@@ -105,7 +105,7 @@ void main() {
     ('gateway/service-unavailable', 'deviceHub/list'),
     ('gateway/invocation-unavailable', 'other/list'),
   ]) {
-    test('list does not hide ' + failure.$1 + ' at ' + failure.$2, () async {
+    test('list does not hide ${failure.$1} at ${failure.$2}', () async {
       final host = await _host();
       host.handlers['deviceHub/list'] = (_) => _error(failure.$1, failure.$2);
       await expectLater(
@@ -193,10 +193,7 @@ void main() {
   test('unknown logout status does not imply success', () async {
     final host = await _host();
     host.handlers['deviceHub/requestLogout'] = (_) => _ok({'status': 'new-status'});
-    await expectLater(
-      (await _client(host)).requestDeviceLogout('other-device'),
-      throwsA(isA<DshProtocolException>()),
-    );
+    await expectLater((await _client(host)).requestDeviceLogout('other-device'), throwsA(isA<DshProtocolException>()));
   });
 
   test('presence receives changes and cancelling closes its logical stream', () async {
@@ -237,10 +234,7 @@ void main() {
     };
     await expectLater(
       (await _client(host)).watchDevicePresence(),
-      emitsInOrder([
-        emitsError(isA<DshRemoteException>()),
-        emitsDone,
-      ]),
+      emitsInOrder([emitsError(isA<DshRemoteException>()), emitsDone]),
     );
     expect(opens, 1);
   });
@@ -271,5 +265,64 @@ void main() {
     await client.mux.ready(timeout: const Duration(seconds: 2));
     await pumpEventQueue();
     expect(presenceOpens, 0);
+  });
+
+  test('presence does not open a transport until it is listened to', () async {
+    final host = await _host();
+    final opened = Completer<String>();
+    host.onOpen = (_, id, endpoint, payload) => opened.complete(id);
+    final stream = (await _client(host)).watchDevicePresence();
+    await pumpEventQueue();
+    expect(host.sockets, isEmpty);
+    final subscription = stream.listen((_) {});
+    await opened.future.timeout(const Duration(seconds: 2));
+    await subscription.cancel().timeout(const Duration(seconds: 2));
+  });
+
+  test('presence on a closed client emits the failure and terminates', () async {
+    final host = await _host();
+    final client = await _client(host);
+    await client.close();
+    await expectLater(client.watchDevicePresence(), emitsInOrder([emitsError(isA<DshClosedException>()), emitsDone]));
+    expect(host.sockets, isEmpty);
+  });
+
+  test('malformed presence terminates and cancels its logical stream', () async {
+    final host = await _host();
+    String? opened;
+    host.onOpen = (socket, id, endpoint, payload) {
+      opened = id;
+      socket.item(id, {'hostId': 1, 'recognition': null});
+      socket.item(id, {'hostId': 'late', 'recognition': null});
+    };
+    await expectLater(
+      (await _client(host)).watchDevicePresence(),
+      emitsInOrder([emitsError(isA<DshProtocolException>()), emitsDone]),
+    );
+    await wire.eventually(
+      () => host.sockets.single.received.any((frame) => frame['type'] == 'cancel' && frame['streamId'] == opened),
+    );
+  });
+
+  test('paused presence cancels promptly and discards queued items', () async {
+    final host = await _host();
+    final opened = Completer<String>();
+    host.onOpen = (_, id, endpoint, payload) => opened.complete(id);
+    final values = <DeviceHubPresence>[];
+    final subscription = (await _client(host)).watchDevicePresence().listen(values.add);
+    final id = await opened.future.timeout(const Duration(seconds: 2));
+    subscription.pause();
+    host.sockets.single.item(id, {'hostId': 'queued', 'recognition': null});
+    await pumpEventQueue();
+    expect(values, isEmpty);
+    await subscription.cancel().timeout(const Duration(seconds: 2));
+    await wire.eventually(
+      () => host.sockets.single.received.any((frame) => frame['type'] == 'cancel' && frame['streamId'] == id),
+    );
+    expect(values, isEmpty);
+    expect(
+      host.sockets.single.received.where((frame) => frame['type'] == 'cancel' && frame['streamId'] == id),
+      hasLength(1),
+    );
   });
 }
