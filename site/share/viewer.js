@@ -749,7 +749,8 @@
       }
       if (/^\s*\|.*\|\s*$/.test(l) && i + 1 < lines.length && tableSeparator(lines[i + 1])) {
         flush();
-        var rows = [];
+        var rows = [l, lines[i + 1]];
+        i += 2;
         while (i < lines.length && /^\s*\|.*\|?\s*$/.test(lines[i]) && lines[i].trim()) { rows.push(lines[i]); i++; }
         table(rows, parent);
         continue;
