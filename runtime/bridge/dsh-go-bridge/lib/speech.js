@@ -26,6 +26,9 @@ class SpeechError extends Error {
 const rejected = (message) => new SpeechError(400, "speech/rejected", message);
 const protocolError = () => new SpeechError(502, "speech/upstream-unreachable", "DeepSeek returned an invalid speech response");
 const noCredential = () => new SpeechError(401, "speech/no-credential", "Sign in to DeepSeek or configure a host DeepSeek API key");
+const withdrawn = (credential) => new SpeechError(401,
+  credential.kind === "account" ? "speech/sign-in-required" : "speech/unauthorized",
+  "The DeepSeek speech credential is no longer available");
 const interrupted = () => new Error("Speech request interrupted");
 
 // Race host credential lookups as well as I/O against the request lifetime. A
@@ -49,12 +52,12 @@ function credentialValue(value) {
     ? value : undefined;
 }
 
-async function credentialFor(ctx, account, url, apiKeyEnv, signal) {
+async function legacyCredentialFor(ctx, account, url, apiKeyEnv, signal) {
   try {
     const token = credentialValue(await abortable(Promise.resolve().then(() => {
       if (!signal.aborted) return account?.resolveToken?.(url);
     }), signal));
-    if (token) return { kind: "account", secret: token, headers: { "x-dsh-auth-token": token } };
+    if (token) return { kind: "account", secrets: [token], headers: { "x-dsh-auth-token": token } };
   } catch {
     if (signal.aborted) throw interrupted();
   }
@@ -64,11 +67,68 @@ async function credentialFor(ctx, account, url, apiKeyEnv, signal) {
       if (!signal.aborted) return ctx.get("credentials")?.resolve(apiKeyEnv);
     }), signal);
     const key = credentialValue(hit?.value);
-    if (key) return { kind: "api-key", secret: key, headers: { authorization: `Bearer ${key}` } };
+    if (key) return { kind: "api-key", secrets: [key], headers: { authorization: `Bearer ${key}` } };
   } catch {
     if (signal.aborted) throw interrupted();
   }
   return undefined;
+}
+
+async function publicCredentialFor(auth, destination, keyRef, signal) {
+  // The bridge has always preferred the account. Public auth's auto billing
+  // prefers a key outside a model route, so select each kind explicitly.
+  for (const kind of ["account", "api-key"]) {
+    if (kind === "api-key" && !keyRef) continue;
+    let request = { consumer: "dsh-go-bridge", accepts: [kind], billing: kind, destination };
+    let [candidate] = auth.candidates(request);
+    if (!candidate) continue;
+    if ("unresolved" in candidate) throw protocolError();
+    if (kind === "api-key") {
+      // Discover the deployment without reading its model-route key. Bind the
+      // bridge's own key reference through the public connection override.
+      request = { ...request, connections: { "api-key": {
+        baseURL: new URL(candidate.endpoint).origin, reference: keyRef,
+      } } };
+      [candidate] = auth.candidates(request);
+      if (!candidate) continue;
+      if ("unresolved" in candidate) throw protocolError();
+    }
+    let authorization;
+    try {
+      authorization = await abortable(Promise.resolve().then(() => {
+        if (!signal.aborted) return candidate.resolve(signal);
+      }), signal);
+    } catch {
+      if (signal.aborted) throw interrupted();
+      // Preserve the bridge's credential-store failure fallback, without
+      // treating an unresolved deployment above as an absent credential.
+      continue;
+    }
+    if (!authorization) continue;
+    if (authorization.kind !== kind) throw protocolError();
+    const secrets = new Set();
+    for (const value of Object.values(authorization.credentialHeaders ?? authorization.headers)) {
+      if (typeof value !== "string" || !value) continue;
+      secrets.add(value);
+      const bearer = /^Bearer\s+(.+)$/i.exec(value);
+      if (bearer) secrets.add(bearer[1]);
+    }
+    return { ...authorization, secrets: [...secrets],
+      reject: authorization.reject ? () => authorization.reject() : undefined };
+  }
+}
+
+function authorizedSignal(signal, revoked) {
+  if (!revoked) return { signal, dispose() {} };
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  signal.addEventListener("abort", abort, { once: true });
+  revoked.addEventListener("abort", abort, { once: true });
+  if (signal.aborted || revoked.aborted) abort();
+  return { signal: controller.signal, dispose() {
+    signal.removeEventListener("abort", abort);
+    revoked.removeEventListener("abort", abort);
+  } };
 }
 
 function endpointFor(account, operation) {
@@ -147,7 +207,7 @@ function secretForms(secret) {
     Buffer.from(secret).toString("base64"), Buffer.from(secret).toString("base64url")]);
 }
 
-function safeReason(bytes, secret) {
+function safeReason(bytes, secrets) {
   if (!bytes) return "";
   let message = bytes.toString("utf8");
   try {
@@ -157,7 +217,7 @@ function safeReason(bytes, secret) {
   if (typeof message !== "string") return "";
   // Redact before clipping. JSON decoding above also catches escaped credentials;
   // these encodings cover common plain-text upstream diagnostics.
-  for (const value of secretForms(secret)) {
+  for (const secret of secrets) for (const value of secretForms(secret)) {
     message = message.split(value).join("[redacted]");
   }
   message = message.replace(/\bBearer\s+[^\s,;"'<>]+/gi, "Bearer [redacted]")
@@ -166,7 +226,7 @@ function safeReason(bytes, secret) {
   return message.slice(0, 1000);
 }
 
-async function upstreamError(response, credential, signal) {
+async function upstreamError(response, credential, signal, lifetime = signal) {
   const status = response.status;
   let code, mapped = status;
   if (status === 401) code = credential.kind === "account" ? "speech/sign-in-required" : "speech/unauthorized";
@@ -176,9 +236,13 @@ async function upstreamError(response, credential, signal) {
   else if (status >= 500 && status <= 599) code = "speech/busy";
   else if (status >= 400 && status <= 499) { mapped = 400; code = "speech/rejected"; }
   else { mapped = 502; code = "speech/upstream-unreachable"; }
+  if (status === 401 && credential.reject) {
+    try { await abortable(Promise.resolve().then(() => credential.reject()), lifetime); }
+    catch { if (lifetime.aborted) throw interrupted(); }
+  }
   let reason = "";
-  try { reason = safeReason(await boundedBody(response.body, ERROR_LIMIT, signal), credential.secret); }
-  catch { if (signal.aborted) throw interrupted(); }
+  try { reason = safeReason(await boundedBody(response.body, ERROR_LIMIT, signal), credential.secrets); }
+  catch { if (lifetime.aborted || status !== 401 && signal.aborted) throw interrupted(); }
   return new SpeechError(mapped, code, `DeepSeek speech request failed (HTTP ${status})${reason ? `: ${reason}` : ""}`);
 }
 
@@ -212,8 +276,23 @@ async function relayPcm(response, res, signal) {
 export function createSpeechRoutes(ctx, { send, fetch: fetchImpl = globalThis.fetch, apiKeyEnv = "DEEPSEEK_API_KEY" }) {
   const active = new Set();
   let disposed = false;
+  let publicAuthSeen = false;
   // Fail closed on malformed host configuration; never guess another secret.
   const keyRef = typeof apiKeyEnv === "string" && apiKeyEnv.trim() ? apiKeyEnv.trim() : undefined;
+  const credentialFor = async (operation, signal) => {
+    const auth = ctx.get("deepseekAuth"), account = ctx.get("deepseekAccount");
+    publicAuthSeen ||= !!auth || typeof account?.resolveRequestCredential === "function";
+    if (publicAuthSeen) {
+      // A modern account without its auth service is not a legacy host. In
+      // particular, public refusal must never unlock a private-token fallback.
+      if (!auth) return undefined;
+      return publicCredentialFor(auth, operation ? { path: `/v1/tools/${operation}` }
+        : { url: STATUS_URL }, keyRef, signal);
+    }
+    const endpoint = operation ? endpointFor(account, operation) : STATUS_URL;
+    const credential = await legacyCredentialFor(ctx, account, endpoint, keyRef, signal);
+    return credential ? { ...credential, endpoint } : undefined;
+  };
   return {
     dispose() {
       disposed = true;
@@ -224,6 +303,7 @@ export function createSpeechRoutes(ctx, { send, fetch: fetchImpl = globalThis.fe
       if (path !== ROOT && path !== `${ROOT}/tts` && path !== `${ROOT}/asr`) return false;
       const controller = new AbortController();
       const { signal } = controller;
+      let credential, authorization;
       const request = { controller, res };
       const abort = () => controller.abort();
       const requestClose = () => { if (!req.complete) abort(); };
@@ -247,13 +327,13 @@ export function createSpeechRoutes(ctx, { send, fetch: fetchImpl = globalThis.fe
         if (req.method !== (statusOnly ? "GET" : "POST")) {
           throw new SpeechError(405, "method-not-allowed", "Method not allowed");
         }
-        const account = ctx.get("deepseekAccount");
         if (statusOnly) {
           req.resume();
           // Contract #1 deliberately specifies this canonical URL, even when a
           // host's inferenceOrigin is different (see speech1-notes.md).
-          const credential = await credentialFor(ctx, account, STATUS_URL, keyRef, signal);
-          if (!signal.aborted) send(res, 200, { v: 1, credential: credential?.kind ?? null });
+          credential = await credentialFor(undefined, signal);
+          if (!signal.aborted) send(res, 200, { v: 1,
+            credential: credential?.revoked?.aborted ? null : credential?.kind ?? null });
           return true;
         }
         const tts = path === `${ROOT}/tts`;
@@ -269,24 +349,27 @@ export function createSpeechRoutes(ctx, { send, fetch: fetchImpl = globalThis.fe
           body = new FormData();
           body.append("file", new Blob([bytes], { type }), type === "audio/wav" ? "speech.wav" : "speech.ogg");
         }
-        const endpoint = endpointFor(account, tts ? "tts" : "asr");
-        const credential = await credentialFor(ctx, account, endpoint, keyRef, signal);
+        credential = await credentialFor(tts ? "tts" : "asr", signal);
         if (signal.aborted) return true;
         if (!credential) throw noCredential();
-        const response = await fetchImpl(endpoint, {
-          method: "POST", body, signal, redirect: "manual",
+        authorization = authorizedSignal(signal, credential.revoked);
+        const ioSignal = authorization.signal;
+        if (credential.revoked?.aborted) throw withdrawn(credential);
+        const response = await abortable(fetchImpl(credential.endpoint, {
+          method: "POST", body, signal: ioSignal, redirect: "manual",
           headers: { ...credential.headers, ...(tts ? { "content-type": "application/json" } : {}) },
-        });
-        if (!response.ok) throw await upstreamError(response, credential, signal);
+        }), ioSignal);
+        if (!response.ok) throw await upstreamError(response, credential, ioSignal, signal);
         if (tts) {
           const type = (response.headers.get("content-type") ?? "").split(";", 1)[0].trim().toLowerCase();
           // Do not relay a JSON/text error (including an echoed credential) as
           // audio just because a gateway mistakenly returned a success status.
-          if (type && !PCM_TYPES.has(type)) throw await upstreamError(response, credential, signal);
-          await relayPcm(response, res, signal);
+          if (type && !PCM_TYPES.has(type)) throw await upstreamError(response, credential, ioSignal, signal);
+          await relayPcm(response, res, ioSignal);
         }
         else {
-          const result = await boundedBody(response.body, RESULT_LIMIT, signal);
+          const result = await boundedBody(response.body, RESULT_LIMIT, ioSignal);
+          if (ioSignal.aborted) throw interrupted();
           let value;
           try { value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(result)); }
           catch { throw protocolError(); }
@@ -294,19 +377,23 @@ export function createSpeechRoutes(ctx, { send, fetch: fetchImpl = globalThis.fe
               !Number.isFinite(value.duration_ms) || value.duration_ms < 0) throw protocolError();
           // A malformed upstream must not smuggle our request credential back
           // through an otherwise valid transcript. Preserve real text verbatim.
-          if ([...secretForms(credential.secret)].some(secret => value.text.includes(secret))) throw protocolError();
+          if (credential.secrets.some(secret => [...secretForms(secret)].some(valuePart => value.text.includes(valuePart)))) {
+            throw protocolError();
+          }
           if (!signal.aborted) send(res, 200, { text: value.text, duration_ms: value.duration_ms });
         }
       } catch (error) {
         if (!res.destroyed && !signal.aborted) {
           if (res.headersSent) res.destroy(); // A partial PCM stream must fail, never end normally or append JSON.
           else {
-            const failure = error instanceof SpeechError ? error : new SpeechError(502,
+            const failure = error instanceof SpeechError ? error : credential?.revoked?.aborted
+              ? withdrawn(credential) : new SpeechError(502,
               "speech/upstream-unreachable", "Unable to reach the DeepSeek speech service");
             send(res, failure.status, { error: { code: failure.code, message: failure.message } });
           }
         }
       } finally {
+        authorization?.dispose();
         controller.abort();
         active.delete(request);
         req.off("aborted", requestAborted);
