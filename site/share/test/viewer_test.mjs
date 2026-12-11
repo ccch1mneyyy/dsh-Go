@@ -102,10 +102,28 @@ await test('hosted links: wrong key, missing blob, network, bad magic', async ()
   const bad = blob.slice();
   bad[0] = 0x58;
   await assert.rejects(V.decryptHosted(bad.buffer, b64url(raw)), /format/);
+  await assert.rejects(V.openHosted('a1B2c3D4e5', b64url(raw), async () => new Response(bad)), /format/);
   await assert.rejects(V.openHosted('a1B2c3D4e5', b64url(raw), async () => new Response('', { status: 404 })), /gone/);
   await assert.rejects(V.openHosted('a1B2c3D4e5', b64url(raw), async () => { throw new TypeError('offline'); }), /network/);
   assert.equal(V.errorText(new Error('gone')), '链接已过期或被删除');
   assert.equal(V.errorText(new Error('key')), '链接不完整');
+});
+
+await test('hosted links: body read failure is a network error', async () => {
+  let pulls = 0;
+  const body = new ReadableStream({
+    pull(controller) {
+      if (++pulls === 1) controller.enqueue(Uint8Array.of(0x44, 0x53, 0x47, 0x31));
+      else controller.error(new TypeError('connection reset'));
+    },
+  }, { highWaterMark: 0 });
+  await assert.rejects(V.openHosted('a1B2c3D4e5', b64url(new Uint8Array(32)), async () =>
+    new Response(body, { status: 200 })), (error) => {
+    assert.equal(V.errorText(error), '没能打开，检查网络后重试');
+    assert.equal(error.message, 'network');
+    return true;
+  });
+  assert.equal(pulls, 2);
 });
 
 await test('newer files ask for an update', async () => {
