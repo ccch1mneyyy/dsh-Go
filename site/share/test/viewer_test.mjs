@@ -229,6 +229,8 @@ await test('thinking preview keeps complete Unicode pairs and the full body', ()
     assert.ok(preview.length <= 160);
     assert.equal(row.children[1].children[0].textContent, text);
   }
+});
+
 await test('only the latest file selection may deliver a result', async () => {
   const source = readFileSync(join(here, '..', 'viewer.js'), 'utf8');
   const mount = '  function mount(host, conv, opts) {';
@@ -274,6 +276,9 @@ await test('only the latest file selection may deliver a result', async () => {
     },
     { mounts: [], titles: [], detached: [], error: '文件太大' },
     { mounts: [], titles: [], detached: [], error: '文件太大' },
+  ]);
+});
+
 await test('fenced code highlights only registered languages and tokens', () => {
   function element(tag, text = '') {
     const children = [];
@@ -311,6 +316,8 @@ await test('fenced code highlights only registered languages and tokens', () => 
     { language: 'js', tokens: known },
     { language: 'javascript', tokens: known },
   ]);
+});
+
 await test('code fences close only with the same marker and sufficient length', () => {
   function node(tag, text = '') {
     return {

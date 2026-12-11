@@ -214,6 +214,9 @@ await test('custom settings namespaces keep their names when they match object p
       ['toString', 'mono', count],
       ['__proto__', 'mono', count],
     ]);
+  }
+});
+
 const gistId = '1234567890abcdef1234567890abcdef';
 
 await test('Gist request failures use the existing Gist message in both languages', async () => {
