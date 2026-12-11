@@ -8,7 +8,7 @@ import {apply} from '../bridge/dsh-go-bridge/lib/index.js';
 
 async function fixture(t, {modern, late = false}) {
   const dispose = [], consumers = [], provided = new Map();
-  const peer = {principal: {kind: 'owner'}};
+  const peer = {principal: {kind: 'owner'}, signal: new AbortController().signal};
   let available = !late, server;
   const admit = req => req.headers.authorization === 'Bearer fixture' ? {peer} : {rejection: 401};
   const connection = modern ? {admit} : {requestRejection: req => admit(req).rejection};

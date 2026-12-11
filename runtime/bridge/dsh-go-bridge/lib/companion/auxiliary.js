@@ -1,3 +1,4 @@
+import { requestAdmission } from './request-admission.js';
 // Owner-only, process-local transport. The phone owns proposals and the durable
 // budget ledger. No prompt, output, Session history or credential is persisted.
 import { createHash, randomUUID } from 'node:crypto';
@@ -192,9 +193,8 @@ export function createCompanionAuxiliaryRoutes({ ctx, send, readJson, instanceId
   let closed = false, active;
 
   function admit(req) {
-    const connection = ctx?.get('connection');
-    if (closed || typeof connection?.admit !== 'function') throw failure(503, 'unavailable', 'Companion auxiliary transport is unavailable');
-    const admission = connection.admit(req);
+    const admission = closed ? undefined : requestAdmission(ctx, req);
+    if (admission === undefined) throw failure(503, 'unavailable', 'Companion auxiliary transport is unavailable');
     if (admission?.peer?.principal?.kind !== 'owner') throw failure(admission?.rejection ?? 403, 'forbidden', 'Companion auxiliary transport requires the host owner');
   }
 

@@ -10,10 +10,9 @@
 //                               native plugin protocol v1 (docs/design/native-plugins-protocol.md),
 //                               backed by the `dshGo` service plugins get with ctx.inject(['dshGo'])
 //
-// All routes require what /api requires (Connection's Host/Origin fence plus the browser cookie
-// or an API credential), checked here as well as by the patched webserver. On a host whose
-// webserver lacks the dsh-app route guard (a remote host that installed this package) it wraps
-// every registered route with the same check, unless `guardRoutes: false`.
+// Private bridge routes require the owner admitted by WebServer. Older hosts use
+// Connection's Host/Origin and credential check; without the dsh-app route guard,
+// the bridge also guards registered routes unless `guardRoutes: false`.
 //
 // Zero dependencies: the dsh-app runtime loads this file by absolute path, where no
 // @deepseek-ai package resolves.
@@ -23,6 +22,7 @@ import { join } from "node:path";
 import { STATUS_CODES, get as httpGet } from "node:http";
 import { get as httpsGet } from "node:https";
 import { injectPromiseWithResolvers } from "./web-promise.js";
+import { requestAdmission } from "./companion/request-admission.js";
 import { createUsage } from "./usage.js";
 import { createCompanionScreenLines } from "./companion/screen-lines.js";
 import { createCompanionPromptContext, FULL_PRESET } from './companion/prompt-context.js';
@@ -203,11 +203,14 @@ function send(res, status, body) {
   res.end(text);
 }
 
-/** Connection's verdict for one request: undefined (admit), 401, 403, or 503 while it is absent. */
-function rejectionOf(ctx, req) {
+/** Owner admission for bridge routes, retaining the legacy Connection verdict. */
+function rejectionOf(ctx, req, peer) {
+  const admission = requestAdmission(ctx, req, peer);
+  if (admission !== undefined) {
+    return admission.rejection ?? (admission.peer.principal.kind === "owner" ? undefined : 403);
+  }
   const connection = ctx.get("connection");
   if (connection === undefined) return 503;
-  if (typeof connection.admit === "function") return connection.admit(req).rejection;
   return connection.requestRejection(req);
 }
 
@@ -522,8 +525,8 @@ export function apply(ctx, config) {
     webCtx.effect(() => () => nativeRoutes.dispose(), "dsh-go-bridge: native routes");
     webCtx.effect(() => webCtx.webServer.registerUpgrade({
       path: STREAM_PATH,
-      handler: (req, socket, head) => {
-        const rejection = rejectionOf(webCtx, req);
+      handler: (req, socket, head, peer) => {
+        const rejection = rejectionOf(webCtx, req, peer);
         if (rejection !== undefined) {
           socket.end(`HTTP/1.1 ${rejection} ${STATUS_CODES[rejection]}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
           return;
@@ -532,8 +535,8 @@ export function apply(ctx, config) {
       },
     }), "dsh-go-bridge: native stream");
 
-    const handler = async (req, res) => {
-      const rejection = rejectionOf(webCtx, req);
+    const handler = async (req, res, peer) => {
+      const rejection = rejectionOf(webCtx, req, peer);
       if (rejection !== undefined) return send(res, rejection, rejection === 503 && (sessionDeletionUnavailable(req) || pluginConfigUnavailable(req)) || STATUS_CODES[rejection]);
       const url = new URL(req.url ?? "/", "http://dsh-go.invalid");
       const path = url.pathname;

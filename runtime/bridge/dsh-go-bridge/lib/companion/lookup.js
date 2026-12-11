@@ -1,3 +1,4 @@
+import { requestAdmission } from './request-admission.js';
 // The phone owns durable task/revision/attempts. This bridge keeps only this
 // process's receipt metadata and received fences; it never owns a second task DB.
 import { createHash, randomUUID } from 'node:crypto';
@@ -53,9 +54,8 @@ export function createCompanionLookupRoutes({ ctx, send, readJson, resolve, inst
   const receipts = new Map(), fences = new Map();
   let closed = false, active;
   function admit(req) {
-    const connection = ctx?.get('connection');
-    if (closed || typeof connection?.admit !== 'function') throw failure(503, 'unavailable', 'Public lookup is unavailable');
-    const admission = connection.admit(req);
+    const admission = closed ? undefined : requestAdmission(ctx, req);
+    if (admission === undefined) throw failure(503, 'unavailable', 'Public lookup is unavailable');
     if (admission?.peer?.principal?.kind !== 'owner') throw failure(admission?.rejection ?? 403, 'forbidden', 'Public lookup requires the host owner');
   }
   function instance(value) {
