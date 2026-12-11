@@ -96,6 +96,16 @@ class _MediaVideoViewerPageState extends State<MediaVideoViewerPage> with Widget
     }
   }
 
+  Future<void> _play(int texture, {bool userInitiated = false}) async {
+    try {
+      await widget.video.play(texture, userInitiated: userInitiated);
+    } on PlatformException catch (error) {
+      // The native app can lose focus before Flutter sees the lifecycle change.
+      // Keep the prepared player paused, as in the audio preview.
+      if (error.code != 'background') rethrow;
+    }
+  }
+
   Future<void> _load() async {
     final generation = ++_generation;
     _poller?.cancel();
@@ -135,7 +145,7 @@ class _MediaVideoViewerPageState extends State<MediaVideoViewerPage> with Widget
         // A new player starts at normal speed.
         _speed = 1;
       });
-      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) await widget.video.play(handle.texture);
+      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) await _play(handle.texture);
       if (!mounted || generation != _generation) return;
       await _poll();
       if (!mounted || generation != _generation || !identical(_handle, handle)) return;
@@ -266,7 +276,7 @@ class _MediaVideoViewerPageState extends State<MediaVideoViewerPage> with Widget
                   await widget.video.pause(texture);
                 } else {
                   if (state.positionMs >= state.durationMs) await widget.video.seek(texture, 0);
-                  await widget.video.play(texture);
+                  await _play(texture, userInitiated: true);
                 }
               }),
         icon: Icon(state.playing ? AppIcons.mediaPause : AppIcons.mediaPlay),

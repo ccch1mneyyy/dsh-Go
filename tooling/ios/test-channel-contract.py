@@ -26,7 +26,7 @@ class SpeechChannelContract(unittest.TestCase):
         # These are reviewed in CHANNEL_COVERAGE.md. Some are OHOS/Android-only;
         # unresolved iOS capabilities remain visible there until implemented.
         exceptions = {
-            'dsh/attachment-files', 'dsh/authorized-workspaces', 'dsh/dynamic_color', 'dsh/media_video',
+            'dsh/attachment-files', 'dsh/authorized-workspaces', 'dsh/dynamic_color',
             'dsh/paste', 'dsh/phone/preview', 'dsh/phone/operator', 'dsh/picture_shortcut',
             'dsh/secrets', 'dsh/streaming_asr', 'dsh/update', 'dsh/web-files', 'dsh/companion_reminders', 'dsh/companion_maps', 'dsh/companion_embeddings',
             'dsh/companion/always_on', 'dsh/companion_screen/state', 'dsh/companion', 'dsh/phone/trace',
@@ -49,6 +49,19 @@ class SpeechChannelContract(unittest.TestCase):
         ios_methods = set(re.findall(r'case "([A-Za-z]+)"', native))
         self.assertTrue({'open', 'write', 'callStart'} <= dart_methods)
         self.assertFalse(dart_methods - ios_methods, sorted(dart_methods - ios_methods))
+
+    def test_attachment_viewer_methods_are_implemented_on_android_and_ios(self):
+        dart = (ROOT / 'app/lib/media/video.dart').read_text().split('class MediaVideoHandle', 1)[0]
+        swift = (ROOT / 'app/ios/Runner/MediaVideoChannel.swift').read_text().split('private func attachmentError', 1)[0]
+        kotlin = next((ROOT / 'app/android').rglob('MediaVideoPlugin.kt')).read_text()
+        methods = set(re.findall(r"invoke(?:Map)?Method<[^>]+>\('([^']+)'", dart))
+        self.assertEqual(methods, {'open', 'close', 'play', 'pause', 'seek', 'speed', 'state', 'poster'})
+        for method in methods:
+            self.assertIn(f'"{method}"', kotlin)
+            self.assertIn(f'"{method}"', swift)
+        self.assertIn('FlutterMethodChannel(name: "dsh/media_video"', swift)
+        plugin = (ROOT / 'app/ios/Runner/DshPlugin.swift').read_text()
+        self.assertIn('IOSMediaVideoChannel(messenger: messenger, textures: registrar.textures())', plugin)
 
     def test_gallery_video_save_has_a_native_handler(self):
         dart = (ROOT / 'app/lib/media/gallery.dart').read_text()

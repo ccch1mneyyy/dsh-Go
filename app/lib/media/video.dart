@@ -58,7 +58,8 @@ class MediaVideoChannel {
     return request;
   }
 
-  Future<void> play(int texture) => channel.invokeMethod<void>('play', {'texture': texture});
+  Future<void> play(int texture, {bool userInitiated = false}) =>
+      channel.invokeMethod<void>('play', {'texture': texture, if (userInitiated) 'userInitiated': true});
   Future<void> pause(int texture) => channel.invokeMethod<void>('pause', {'texture': texture});
   Future<void> seek(int texture, int positionMs) =>
       channel.invokeMethod<void>('seek', {'texture': texture, 'positionMs': positionMs});

@@ -517,7 +517,7 @@ class _AudioPreviewState extends ConsumerState<_AudioPreview> with WidgetsBindin
         if (state.playing) {
           await _player.pause(texture);
         } else {
-          await _player.play(texture);
+          await _player.play(texture, userInitiated: true);
         }
       }),
     );

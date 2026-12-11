@@ -50,6 +50,8 @@ class _Files extends ArtifactFiles {
 class _Video extends MediaVideoChannel {
   int posters = 0;
   int plays = 0;
+  String? playFailure;
+  final playRequests = <bool>[];
   int pauses = 0;
   int closes = 0;
   int opens = 0;
@@ -74,8 +76,10 @@ class _Video extends MediaVideoChannel {
   }
 
   @override
-  Future<void> play(int texture) async {
+  Future<void> play(int texture, {bool userInitiated = false}) async {
     plays++;
+    playRequests.add(userInitiated);
+    if (playFailure case final code?) throw PlatformException(code: code);
     playing = true;
   }
 
@@ -165,8 +169,11 @@ void main() {
     await video.seek(handle.texture, 1200);
     expect((await video.state(handle.texture)).positionMs, 1200);
     await video.pause(handle.texture);
+    await video.play(handle.texture, userInitiated: true);
     await video.close(handle.texture);
-    expect(calls.map((c) => c.method), ['open', 'play', 'seek', 'state', 'pause', 'close']);
+    expect(calls.map((c) => c.method), ['open', 'play', 'seek', 'state', 'pause', 'play', 'close']);
+    expect(calls[1].arguments, {'texture': 17});
+    expect(calls[5].arguments, {'texture': 17, 'userInitiated': true});
     expect(calls[2].arguments, {'texture': 17, 'positionMs': 1200});
   });
 
@@ -392,6 +399,48 @@ void main() {
     expect(video.playing, isTrue);
     await tester.pumpWidget(const SizedBox.shrink());
     expect([playbackBuilds, dragBuilds], [0, 0]);
+  });
+
+  testWidgets('native background veto keeps autoplay paused and the same texture ready for a tap', (tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final video = _Video()..playFailure = 'background';
+    await _pumpViewer(tester, _Files(), video);
+    expect(video.playRequests, [false]);
+    expect(video.closes, 0);
+    expect(find.byType(Texture), findsOneWidget);
+    expect(find.byIcon(AppIcons.mediaPlay), findsOneWidget);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(video.playRequests, [false]);
+    video.playFailure = null;
+    await tester.tap(find.byIcon(AppIcons.mediaPlay));
+    await tester.pump();
+    expect(video.playRequests, [false, true]);
+    expect(video.opens, 1);
+    expect(video.playing, isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(video.closes, 1);
+  });
+
+  testWidgets('a native background veto on a play tap is not a decoder failure', (tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final video = _Video();
+    await _pumpViewer(tester, _Files(), video);
+    await tester.tap(find.byIcon(AppIcons.mediaPause));
+    await tester.pump();
+    video.playFailure = 'background';
+    await tester.tap(find.byIcon(AppIcons.mediaPlay));
+    await tester.pump();
+    expect(video.playRequests, [false, true]);
+    expect(video.closes, 0);
+    expect(find.byIcon(AppIcons.mediaPlay), findsOneWidget);
+    // A real error from the next attempt must still tear down the decoder.
+    video.playFailure = 'playback';
+    await tester.tap(find.byIcon(AppIcons.mediaPlay));
+    await tester.pump();
+    expect(video.closes, 1);
+    expect(find.text(appL10n.mediaVideoCannotPlay), findsOneWidget);
   });
 
   testWidgets('background transition pauses and disposal releases playback', (tester) async {

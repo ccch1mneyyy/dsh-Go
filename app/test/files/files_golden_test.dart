@@ -51,7 +51,7 @@ class _Player extends MediaVideoChannel {
       const MediaVideoState(positionMs: 42000, durationMs: 195000, playing: true);
 
   @override
-  Future<void> play(int texture) async {}
+  Future<void> play(int texture, {bool userInitiated = false}) async {}
 
   @override
   Future<void> pause(int texture) async {}
