@@ -4,6 +4,7 @@
 //     written by app/test/replay/replay_timeline_test.dart);
 //   - it decrypts a hosted blob in the agreed format (DSG1 + IV + AES-GCM of gzip);
 //   - broken or tampered input fails with the right short message.
+// The opener check records async delivery at mount; it does not render a page.
 //
 //   node site/share/test/viewer_test.mjs
 
@@ -152,6 +153,54 @@ await test('export filename keeps complete Unicode pairs after existing cleaning
   assert.equal(fileName(' / ' + 'a'.repeat(39) + '😀x'), 'a'.repeat(39) + '.dshgo');
   assert.equal(fileName(' /:*?"<>| '), '对话.dshgo');
   assert.ok(fileName('a'.repeat(39) + '😀x').isWellFormed());
+});
+
+await test('only the latest file selection may deliver a result', async () => {
+  const source = readFileSync(join(here, '..', 'viewer.js'), 'utf8');
+  const mount = '  function mount(host, conv, opts) {';
+  const end = "    document.addEventListener('drop', drop);\n  }";
+  assert.equal(source.split(mount).length, 2);
+  assert.equal(source.split(end).length, 2);
+  // Keep the real take/openFile; only expose its promise and record mount's inputs.
+  const bridged = source
+    .replace(mount, mount + '\n    host.mounts.push({ conv: conv, assets: opts.assets, fileText: opts.fileText }); return;')
+    .replace(end, "    document.addEventListener('drop', drop);\n    return take;\n  }");
+  const code = JSON.parse(fixture.file).code;
+  const results = [];
+  for (const [lateText, tooLarge] of [[code, false], ['{"hello":1}', true], [code, true]]) {
+    const nodes = [], titles = [], detached = [];
+    const node = () => ({ appendChild() {}, addEventListener() {} });
+    const document = {
+      createElement() { const n = node(); nodes.push(n); return n; },
+      addEventListener() {},
+      removeEventListener(type) { detached.push(type); },
+      set title(value) { titles.push(value); },
+    };
+    const context = { document, Blob, DecompressionStream, TextDecoder, crypto, atob, btoa };
+    runInNewContext(bridged, context);
+    const host = { ...node(), mounts: [] };
+    const take = context.DshgoViewer.opener(host);
+    const error = nodes.find((n) => n.className === 'dv-error');
+    let release;
+    const old = take({ size: code.length, text: () => new Promise((resolve) => { release = resolve; }) });
+    await take({ size: tooLarge ? 32 * 1024 * 1024 + 1 : fixture.file.length, text: async () => fixture.file });
+    release(lateText);
+    await old; // Observe the old completion, not just the instant B finishes.
+    results.push({
+      mounts: host.mounts.map(({ conv, assets, fileText }) => ({
+        title: conv.title, entries: conv.entries.length, images: Object.keys(assets).length, latestText: fileText === fixture.file,
+      })),
+      titles, detached, error: error.hidden ? null : error.textContent,
+    });
+  }
+  assert.deepEqual(results, [
+    {
+      mounts: [{ title: '修复登录重复提交', entries: 14, images: 1, latestText: true }],
+      titles: ['修复登录重复提交 · dsh-go'], detached: ['dragenter', 'dragover', 'dragleave', 'drop'], error: null,
+    },
+    { mounts: [], titles: [], detached: [], error: '文件太大' },
+    { mounts: [], titles: [], detached: [], error: '文件太大' },
+  ]);
 });
 
 console.log(`${passed} passed`);
