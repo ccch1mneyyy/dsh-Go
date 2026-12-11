@@ -159,6 +159,7 @@ class _Worker {
   String? loseNextPostResponseFor;
   String? failNextMailGetFor;
   final rejectedMailStatus = <String, int>{};
+  final mailRetryAfter = <String, String>{};
   Future<void> Function(http.Request)? beforeRequest;
   final pulseMethods = <String>[];
   bool offlinePulse = false;
@@ -228,7 +229,11 @@ class _Worker {
         return json({});
       case ('POST', 'mail'):
         if (rejectedMailStatus[fish] case final status?) {
-          return json({'error': status == 429 ? 'mailbox_full' : 'unavailable'}, status);
+          return http.Response.bytes(
+            utf8.encode(jsonEncode({'error': status == 429 ? 'mailbox_full' : 'unavailable'})),
+            status,
+            headers: {if (mailRetryAfter[fish] case final seconds?) 'retry-after': seconds},
+          );
         }
         void deliver() {
           inbox.add({
@@ -2526,6 +2531,167 @@ void main() {
     expect(hostRunner.calls, isEmpty);
     expect(hostMemory.captures, 0);
     expect(guest.state.postcards, hasLength(1));
+  });
+
+  test('Retry-After pauses all queued mail while inbox reads and acknowledgements continue', () async {
+    await pair();
+    final other = _Phone(worker, '新邻居');
+    addTearDown(other.dispose);
+    await other.publish();
+    final invite = (await guest.actions.createInvite())!;
+    await other.actions.acceptInvite(invite.link.toString());
+    await guest.actions.sync();
+    await other.actions.sync();
+    await guest.actions.sync();
+    final guestId = guest.id;
+    final targets = guest.state.neighbors.map((neighbor) => neighbor.card.fishId).toList();
+    expect(targets, hasLength(2));
+    final store = await phoneStore(guest);
+    final attempts = <String>[];
+    var reads = 0;
+    var acknowledgements = 0;
+    worker.beforeRequest = (request) async {
+      final path = request.url.path;
+      if (request.method == 'POST' && path.endsWith('/mail') && targets.contains(request.url.pathSegments[3])) {
+        attempts.add(request.url.pathSegments[3]);
+      }
+      if (request.method == 'GET' && path == '/api/fish/v1/$guestId/mail') reads++;
+      if (request.method == 'POST' && path == '/api/fish/v1/$guestId/mail/ack') {
+        expect((jsonDecode(request.body) as Map)['ids'], isNotEmpty);
+        acknowledgements++;
+      }
+    };
+    addTearDown(() => worker.beforeRequest = null);
+    worker.rejectedMailStatus[targets.first] = 429;
+    worker.mailRetryAfter[targets.first] = '60';
+    await guest.actions.publishCard(guest.state.card!.copyWith(greetingLine: '我把茶放在窗边。'));
+    expect(attempts, [targets.first]);
+    expect(store.pendingMail(), hasLength(2));
+    worker.rejectedMailStatus.remove(targets.first);
+
+    // A peer's incoming update must still be read and ACKed during the pause.
+    await host.actions.publishCard(host.state.card!.copyWith(greetingLine: '窗边的位置还留着。'));
+    expect(worker.mail[guestId], hasLength(1));
+    worker.advance(const Duration(seconds: 59));
+    await guest.actions.sync();
+    await guest.actions.sync();
+    expect(reads, 2);
+    expect(acknowledgements, 1);
+    expect(worker.mail[guestId], isEmpty);
+    expect(attempts, [targets.first]);
+    expect(store.pendingMail(), hasLength(2));
+    for (final target in targets) {
+      expect(worker.mail[target], isEmpty);
+    }
+
+    worker.advance(const Duration(seconds: 1));
+    await guest.actions.sync();
+    expect(reads, 3);
+    expect(attempts, [targets.first, targets.first, targets.last]);
+    expect(store.pendingMail(), isEmpty);
+    for (final receiver in [host, other]) {
+      expect(worker.mail[receiver.id], hasLength(1));
+      await receiver.actions.sync();
+      expect(receiver.state.neighbors.single.card.greetingLine, '我把茶放在窗边。');
+    }
+  });
+
+  test('Retry-After keeps an unanswered opening until the decline can be sent', () async {
+    final (guestRunner, hostRunner, _, hostMemory) = await enableDialogues();
+    await host.actions.setReceiveGuests(false);
+    await openDialogue();
+    await guest.actions.sync();
+    final guestId = guest.id;
+    final hostId = host.id;
+    final opening = Map<String, Object?>.of(worker.mail[hostId]!.single);
+    final visitId = guest.state.outing!.visitId!;
+    var attempts = 0;
+    var reads = 0;
+    var acknowledgements = 0;
+    worker.beforeRequest = (request) async {
+      final path = request.url.path;
+      if (request.method == 'POST' && path == '/api/fish/v1/$guestId/mail') attempts++;
+      if (request.method == 'GET' && path == '/api/fish/v1/$hostId/mail') reads++;
+      if (request.method == 'POST' && path == '/api/fish/v1/$hostId/mail/ack') {
+        expect((jsonDecode(request.body) as Map)['ids'], isNotEmpty);
+        acknowledgements++;
+      }
+    };
+    addTearDown(() => worker.beforeRequest = null);
+    worker.rejectedMailStatus[guestId] = 429;
+    worker.mailRetryAfter[guestId] = '60';
+    await expectLater(host.actions.sync(), _failsWith(SocialFailure.rateLimited));
+    expect(attempts, 1);
+    expect(worker.mail[hostId], [opening]);
+    worker.rejectedMailStatus.remove(guestId);
+
+    await guest.actions.publishCard(guest.state.card!.copyWith(greetingLine: '我把茶放在窗边。'));
+    expect(worker.mail[hostId], hasLength(2));
+    worker.advance(const Duration(seconds: 59));
+    await host.actions.sync();
+    await host.actions.sync();
+    expect(reads, 3);
+    expect(acknowledgements, 1);
+    expect(attempts, 1);
+    expect(worker.mail[hostId], [opening]);
+
+    worker.advance(const Duration(seconds: 1));
+    await host.actions.sync();
+    expect(reads, 4);
+    expect(acknowledgements, 2);
+    expect(attempts, 2);
+    expect(worker.mail[hostId], isEmpty);
+    final recipient = await SocialIdentity.load(guest.identity);
+    final delivered = worker.mail[guestId]!.single;
+    final mail = await openSocialMail(
+      recipient,
+      base64Url.decode(base64Url.normalize(delivered['body']! as String)),
+    );
+    expect(mail.kind, 'visit_decline');
+    expect(mail.body, {'id': visitId, 'turn': 1});
+    expect((await phoneStore(host)).pendingVisits(), isEmpty);
+    expect(hostRunner.calls, isEmpty);
+    expect(hostRunner.oldRunCalls, 0);
+    expect(hostMemory.captures, 0);
+    expect(hostMemory.rememberCalls, 0);
+    expect(guestRunner.calls, ['reply:0']);
+  });
+
+  test('foreground pairing still posts during backoff without shortening an earlier deadline', () async {
+    await pair();
+    final hostId = host.id;
+    final attempts = <String>[];
+    worker.beforeRequest = (request) async {
+      if (request.method == 'POST' && request.url.path == '/api/fish/v1/$hostId/mail') {
+        attempts.add(request.url.path);
+      }
+    };
+    addTearDown(() => worker.beforeRequest = null);
+    worker.rejectedMailStatus[hostId] = 429;
+    worker.mailRetryAfter[hostId] = '3600';
+    await guest.actions.publishCard(guest.state.card!.copyWith(greetingLine: '我把茶放在窗边。'));
+    expect(attempts, hasLength(1));
+
+    final invite = (await host.actions.createInvite())!;
+    worker.mailRetryAfter[hostId] = '60';
+    await expectLater(guest.actions.acceptInvite(invite.link.toString()), _failsWith(SocialFailure.rateLimited));
+    expect(attempts, hasLength(2));
+    final store = await phoneStore(guest);
+    expect(store.pendingMail(), hasLength(2));
+    expect(guest.state.pendingPairs.single.card.fishId, hostId);
+    worker.rejectedMailStatus.remove(hostId);
+
+    worker.advance(const Duration(seconds: 60));
+    await guest.actions.sync();
+    expect(attempts, hasLength(2));
+    expect(store.pendingMail(), hasLength(2));
+    expect(worker.mail[hostId], isEmpty);
+
+    worker.advance(const Duration(seconds: 3540));
+    await guest.actions.sync();
+    expect(attempts, hasLength(4));
+    expect(store.pendingMail(), isEmpty);
+    expect(worker.mail[hostId], hasLength(2));
   });
 
   for (final status in [429, 503]) {
