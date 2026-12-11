@@ -149,33 +149,3 @@
  					const closers = interruptedTurnClosers(persisted);
  					if (closers.length > 0) await handle.append(closers);
  					preparation = SessionPreparation.create(this.runtime.ctx.sessions.prepare(id, {
---- a/node_modules/@deepseek-ai/dsh-llm-deepseek/lib/index.js
-+++ b/node_modules/@deepseek-ai/dsh-llm-deepseek/lib/index.js
-@@ -1,7 +1,7 @@
- import z from "@deepseek-ai/schemastery";
- import { isVolatile } from "@deepseek-ai/cosmokit";
- import { assertNever, deepEqualJson } from "@deepseek-ai/dsh-util-values";
--import { APP_IDENTITY, IMAGE_OFFLOAD_REQUIRED_CODE, LlmAdapter, LlmError, ProviderRequestId, ReasoningEffortId, RetryPolicySchema, ToolCallId, attributionHeaders, contentHasImage, errorChain, isContextWindowExceededError, isQuotaExceededError, offloadedImageText, projectOffloadedImages, requestImageHandleText, requiredImageOffload, resolveImageAttachmentAccess, resolveRetryPolicy, textOnlyImageText } from "@deepseek-ai/dsh-llm";
-+import { dshGoRecall, APP_IDENTITY, IMAGE_OFFLOAD_REQUIRED_CODE, LlmAdapter, LlmError, ProviderRequestId, ReasoningEffortId, RetryPolicySchema, ToolCallId, attributionHeaders, contentHasImage, errorChain, isContextWindowExceededError, isQuotaExceededError, offloadedImageText, projectOffloadedImages, requestImageHandleText, requiredImageOffload, resolveImageAttachmentAccess, resolveRetryPolicy, textOnlyImageText } from "@deepseek-ai/dsh-llm";
- import { MAX_TIMER_DELAY_MS, deadline, idleWatchdog, timeoutOf } from "@deepseek-ai/dsh-timeout";
- import { ImageVariantId, longEdgeDimensions, requestImageDimensions } from "@deepseek-ai/dsh-attachment";
- import { createHash } from "node:crypto";
-@@ -2094,6 +2094,7 @@
- });
- /** DeepSeek provider using Messages content and native thinking replay. */
- var DeepSeekAdapter = class extends LlmAdapter {
-+	dshGoRecallVersion = 1;
- 	dependencies;
- 	files;
- 	imageAccess = (ref) => {
-@@ -2228,6 +2229,10 @@
- 				});
- 				signal.throwIfAborted();
- 				const betas = [...fileIds !== void 0 && fileIds.size > 0 ? [MESSAGES_FILES_BETA] : [], ...body.messages.some((message) => message.content.some((block) => block.type === "tool_addition" || block.type === "tool_removal")) ? [MESSAGES_TOOL_CHANGES_BETA] : []];
-+				// Includes every stale-file retry; no SDK hides additional model POSTs.
-+				await dshGoRecall.beforeFetch(options);
-+				signal.throwIfAborted();
-+				dshGoRecall.guardFetch(options);
- 				const response = await fetch(`${messagesApiRoot(connection.baseURL)}/messages`, {
- 					method: "POST",
- 					signal,

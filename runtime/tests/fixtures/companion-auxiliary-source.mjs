@@ -10,6 +10,7 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 import { legacyLlmSourcePins } from './companion-legacy-llm-pins.mjs';
+import { legacyDeepseekSourcePins } from './companion-legacy-deepseek-pins.mjs';
 
 function between(source, start, end) {
   const from = source.indexOf(start); assert(from >= 0, start);
@@ -19,10 +20,9 @@ function between(source, start, end) {
 const region = (source, name) => between(source, `//#region lib/types/${name}.js`, '//#endregion');
 
 export async function loadAuxiliarySource(root, fetch) {
-  const [llm, deepseek, pins, values, timeouts, sse] = await Promise.all([
+  const [llm, deepseek, values, timeouts, sse] = await Promise.all([
     readFile(join(root, 'dsh-llm/index.auxiliary.js'), 'utf8'),
     readFile(join(root, 'dsh-llm-deepseek/index.auxiliary.js'), 'utf8'),
-    readFile(new URL('../../patches/pins.json', import.meta.url), 'utf8').then(JSON.parse),
     import(pathToFileURL(join(root, 'dsh-util-values/lib/index.js')).href),
     import(pathToFileURL(join(root, 'dsh-timeout/lib/index.js')).href),
     import(pathToFileURL(join(root, 'eventsource-parser/dist/stream.js')).href),
@@ -30,8 +30,7 @@ export async function loadAuxiliarySource(root, fetch) {
   for (const [name, value] of [['dsh-llm', llm], ['dsh-llm-deepseek', deepseek]]) {
     assert.equal(createHash('sha256').update(value).digest('hex'),
       name === 'dsh-llm' ? legacyLlmSourcePins['index.auxiliary.js']
-        : pins.patches['companion-initial-provider-rejection.diff']
-          ['0.2.2-rc.1'][`node_modules/@deepseek-ai/${name}/lib/index.js`].after);
+        : legacyDeepseekSourcePins['index.auxiliary.js']);
   }
   const globals = { ...values, ...timeouts, ...sse, fetch, createHash,
     createRequire: () => createRequire(pathToFileURL(join(root, 'dsh-llm/lib/index.js'))),

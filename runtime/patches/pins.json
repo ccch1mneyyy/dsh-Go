@@ -64,38 +64,6 @@
         }
       }
     },
-    "companion-auxiliary-single-request.diff": {
-      "0.2.2-rc.1": {
-        "node_modules/@deepseek-ai/dsh-llm-deepseek/lib/index.js": {
-          "after": "ae6f429c694ac374b1721d7f7ececd0be429635b3fc46098377a0f6bc2bf4cb0",
-          "before": "be4a61018e474c03a1d5c7cca7d95369a0c9cbf5cc31ec5a198a98a1e97b59db"
-        }
-      }
-    },
-    "companion-chat-usage-receipts.diff": {
-      "0.2.2-rc.1": {
-        "node_modules/@deepseek-ai/dsh-llm-deepseek/lib/index.js": {
-          "after": "467c6fe08886bb032315ee7783ba972b56c1fd1e8d303d767b7e362abb27c846",
-          "before": "ae6f429c694ac374b1721d7f7ececd0be429635b3fc46098377a0f6bc2bf4cb0"
-        }
-      }
-    },
-    "companion-initial-provider-rejection.diff": {
-      "0.2.2-rc.1": {
-        "node_modules/@deepseek-ai/dsh-llm-deepseek/lib/index.js": {
-          "after": "617b099af94acb3ce27943b5a63dfd6f8c65281d08f320910b0d74df325b8a2f",
-          "before": "4bb17cac3768f19be0f9ea303cfdfb0ce78424003a12ab5a3179ee41b4aa0feb"
-        }
-      }
-    },
-    "companion-lookup-answer-window.diff": {
-      "0.2.2-rc.1": {
-        "node_modules/@deepseek-ai/dsh-llm-deepseek/lib/index.js": {
-          "after": "ecc4935b23db523a1f6bbd8c901bdf9fc36bc2da498f354fca7dd44485b42dee",
-          "before": "467c6fe08886bb032315ee7783ba972b56c1fd1e8d303d767b7e362abb27c846"
-        }
-      }
-    },
     "companion-public-lookup-observer.diff": {
       "0.2.2-rc.1": {
         "node_modules/@deepseek-ai/dsh-web-deepseek-api/lib/index.js": {
@@ -133,14 +101,6 @@
         "node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.js": {
           "after": "7d4529944f162f9b827a816f0a998f2a2df04158c98e6f0f98628b54fdc57c48",
           "before": "ace2054cd46ed48685302943df1296fe7aa495762d6c4c050cf7ec0311c7ada8"
-        }
-      }
-    },
-    "companion-screen-image.diff": {
-      "0.2.2-rc.1": {
-        "node_modules/@deepseek-ai/dsh-llm-deepseek/lib/index.js": {
-          "after": "4bb17cac3768f19be0f9ea303cfdfb0ce78424003a12ab5a3179ee41b4aa0feb",
-          "before": "ecc4935b23db523a1f6bbd8c901bdf9fc36bc2da498f354fca7dd44485b42dee"
         }
       }
     },
@@ -257,6 +217,14 @@
         "node_modules/@deepseek-ai/dsh-fs-sandbox/lib/index.js": {
           "after": "ade29c2f48e94b3c74656c73017413dafa4fe35f4ad84315f30230fc70a467e9",
           "before": "e0a22cbb4cbd04c10f2b2ca6b223c9956afcd32fdfe0d0b83959a34de8c6841a"
+        }
+      }
+    },
+    "companion/dsh-llm-deepseek.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-llm-deepseek/lib/index.js": {
+          "after": "b9d767af70594e3491dbb6a9af7a375d264b51c69361d83e2e607d5bf0ab8a6a",
+          "before": "345685cade987b5155cd071d9d0e86d56beab71e5f312876f94540398e6fbc63"
         }
       }
     },
@@ -3167,10 +3135,6 @@
         "node_modules/@deepseek-ai/dsh-agent-loop/lib/index.js": {
           "after": "bd6312f32ed51becac225e349061817c4c27ca0cf587124f923ce0fa860e94b1",
           "before": "b0dd32851e8800694d0f18280538ad29727da7c167f7a23f325c73b31516024e"
-        },
-        "node_modules/@deepseek-ai/dsh-llm-deepseek/lib/index.js": {
-          "after": "2e265c0bb1b759035682f65a8243ac8c9a33d7c6e793530fa290b48b0c55605f",
-          "before": "955dc7bc7ca6c857ff4a7e373b87c143b96a4c43fc80325b67dc0982600dcc75"
         }
       }
     },
@@ -3457,16 +3421,11 @@
       "piai-dashscope-system-role.diff",
       "piai-google-tool-signature.diff",
       "piai-gemini-completed-disconnect.diff",
-      "companion-auxiliary-single-request.diff",
-      "companion-chat-usage-receipts.diff",
       "companion-task-approval-turn.diff",
       "companion-task-approval-cause.diff",
       "companion-task-storage.diff",
       "companion-public-lookup-observer.diff",
-      "companion-lookup-answer-window.diff",
       "ohos-api-gateway-idle.diff",
-      "companion-screen-image.diff",
-      "companion-initial-provider-rejection.diff",
       "companion-screen-piai-image.diff",
       "office-parent-font-import.diff",
       "web-table-pipes.diff",
@@ -3509,7 +3468,8 @@
       "companion/dsh-tools.diff",
       "companion/dsh-tool-bash.diff",
       "companion/dsh-compaction-basic.diff",
-      "companion/dsh-session-title-llm.diff"
+      "companion/dsh-session-title-llm.diff",
+      "companion/dsh-llm-deepseek.diff"
     ],
     "ohos": [
       "cordis-effect-dispose-completion.diff",
@@ -3715,16 +3675,11 @@
       "piai-dashscope-system-role.diff",
       "piai-google-tool-signature.diff",
       "piai-gemini-completed-disconnect.diff",
-      "companion-auxiliary-single-request.diff",
-      "companion-chat-usage-receipts.diff",
       "companion-task-approval-turn.diff",
       "companion-task-approval-cause.diff",
       "companion-task-storage.diff",
       "companion-public-lookup-observer.diff",
-      "companion-lookup-answer-window.diff",
       "ohos-api-gateway-idle.diff",
-      "companion-screen-image.diff",
-      "companion-initial-provider-rejection.diff",
       "companion-screen-piai-image.diff",
       "office-parent-font-import.diff",
       "web-table-pipes.diff",
@@ -3804,7 +3759,8 @@
       "companion/dsh-tools.diff",
       "companion/dsh-tool-bash.diff",
       "companion/dsh-compaction-basic.diff",
-      "companion/dsh-session-title-llm.diff"
+      "companion/dsh-session-title-llm.diff",
+      "companion/dsh-llm-deepseek.diff"
     ]
   }
 }

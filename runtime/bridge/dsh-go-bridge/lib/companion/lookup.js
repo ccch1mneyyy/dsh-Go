@@ -199,12 +199,12 @@ export function createCompanionLookupRoutes({ ctx, send, readJson, resolve, inst
           }
         }
         if (!record.rawUsageAvailable) {
-          record.complete = ['stop', 'max-tokens'].includes(finish?.kind) || ['REFUSAL', 'EMPTY_RESPONSE'].includes(finish?.failure?.code);
+          record.complete = ['stop', 'max-tokens'].includes(finish?.kind) || ['REFUSAL', 'CONTENT_REFUSED', 'EMPTY_RESPONSE'].includes(finish?.failure?.code);
           record.runtimeFinishKind = finish?.kind ?? null;
         }
         if (record.complete && finish?.kind === 'stop') record.terminal = 'complete';
         else if (record.complete && finish?.kind === 'max-tokens') record.terminal = 'max_tokens';
-        else if (record.stopReason === 'refusal' || finish?.failure?.code === 'REFUSAL') record.terminal = 'refusal';
+        else if (record.stopReason === 'refusal' || ['REFUSAL', 'CONTENT_REFUSED'].includes(finish?.failure?.code)) record.terminal = 'refusal';
         else if (finish?.kind === 'aborted') record.terminal = 'cancelled';
         else if (finish?.kind === 'error') { record.terminal = 'provider_error'; failureCode = errorCode(finish.failure); }
         record.result = { text: record.text };
@@ -215,7 +215,8 @@ export function createCompanionLookupRoutes({ ctx, send, readJson, resolve, inst
       record.terminal = controller.signal.aborted ? 'cancelled' : record.dispatched === false ? 'preflight_error'
         : record.httpStatus >= 400 ? 'http_error'
           : body.kind !== 'answer' && (record.complete || error.cause instanceof SyntaxError) ? 'invalid_response'
-            : failureCode === 'STREAM_CLOSED' ? 'incomplete' : 'network_error';
+            : failureCode === 'STREAM_CLOSED' ? 'incomplete'
+              : failureCode === 'CONTENT_REFUSED' ? 'refusal' : 'network_error';
       if (body.kind === 'answer') record.result = { text: record.text };
     } finally {
       clearTimeout(timer); req.off('aborted', abort); res.off('close', abort); controller.abort();
