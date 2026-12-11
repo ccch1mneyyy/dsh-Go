@@ -116,6 +116,7 @@ void _checkContent(String kind, int at, Map<String, Object?> body) {
       if (body.isNotEmpty) throw const FormatException('Unexpected mail body fields');
       return;
     case 'visit_open':
+    case 'visit_decline':
     case 'visit_reply':
     case 'visit_end':
       checkSocialVisitContent(kind, body);

@@ -579,14 +579,21 @@ class RealCompanionSocialController extends CompanionSocialController {
       // A handoff may have persisted while the frame was being authenticated.
       await _reconcileRoster();
       _checkLive();
-      if (await _receive(mail, arrivedAt: DateTime.fromMillisecondsSinceEpoch(item.at))) ack.add(item.id);
+      if (mail.kind == 'visit_open' && delayed.contains(mail.from.card.fishId)) continue;
+      try {
+        if (await _receive(mail, arrivedAt: DateTime.fromMillisecondsSinceEpoch(item.at))) ack.add(item.id);
+      } on SocialException catch (e) {
+        delayed.add(mail.from.card.fishId);
+        pending ??= e;
+      }
     }
     _checkLive();
     _expireDialogues(readStartedAt);
     _render();
     await _client.ackMail(_self, ack);
     _checkLive();
-    pending ??= await _drainOutbox(delayed: delayed);
+    final delivery = await _drainOutbox(delayed: delayed);
+    pending ??= delivery;
     if (pending != null) throw pending;
     await _autoVisit();
   }
@@ -947,10 +954,23 @@ class RealCompanionSocialController extends CompanionSocialController {
       final key = 'received.${mail.from.card.fishId}.$id';
       if (self == null ||
           _db.hidden ||
-          !_db.receiveGuests ||
           self.json['updatedAtMs'] != body['hostStamp'] ||
           _db.visit(key) != null ||
           _db.hasVisitReceipt(key)) {
+        return;
+      }
+      if (!_db.receiveGuests) {
+        // Keep the opening unacknowledged if this reply cannot be delivered.
+        final frame = sealSocialMail(
+          self: _self,
+          from: self,
+          to: mail.from,
+          kind: 'visit_decline',
+          at: _now.millisecondsSinceEpoch,
+          body: {'id': id, 'turn': 1},
+        );
+        await _client.postMail(mail.from.card.fishId, frame);
+        _checkLive();
         return;
       }
       final epoch = _rosterEpoch;
@@ -991,6 +1011,10 @@ class RealCompanionSocialController extends CompanionSocialController {
     }
     final turn = body['turn']! as int;
     if (visit.prefix.length != turn) return;
+    if (mail.kind == 'visit_decline') {
+      _db.updateVisit(visit.copyWith(phase: SocialVisitPhase.fallback));
+      return;
+    }
     if (visit.selfRole == VisitSpeaker.guest && !arrivedAt.isBefore(visit.deadline)) return;
     final prefix = [
       ...visit.prefix,

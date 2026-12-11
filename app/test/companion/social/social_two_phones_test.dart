@@ -2007,6 +2007,178 @@ void main() {
     expect((await phoneStore(host)).pendingVisits(), isEmpty);
   });
 
+  test('closed reception brings the guest home after one inbox round trip without host model calls', () async {
+    final (guestRunner, hostRunner, guestMemory, hostMemory) = await enableDialogues();
+    final guestRoom = guest.container.listen(companionSocialProvider, (_, _) {});
+    final hostRoom = host.container.listen(companionSocialProvider, (_, _) {});
+    addTearDown(guestRoom.close);
+    addTearDown(hostRoom.close);
+    await guest.actions.sync();
+    await host.actions.sync();
+    await host.actions.setReceiveGuests(false);
+    await openDialogue();
+    final visitId = guest.state.outing!.visitId!;
+    final startedAt = worker.now;
+    final terminalPosts = (worker.mailPosts[host.id] ?? 0) + 2;
+
+    final guestId = guest.id;
+    final hostId = host.id;
+    final reads = <String, int>{};
+    worker.beforeRequest = (request) async {
+      for (final id in [guestId, hostId]) {
+        if (request.method == 'GET' && request.url.path == '/api/fish/v1/$id/mail') {
+          reads.update(id, (count) => count + 1, ifAbsent: () => 1);
+        }
+      }
+    };
+
+    await host.actions.sync();
+    final refusal = await openSocialMail(
+      await guest.container.read(socialIdentityProvider.future),
+      base64Url.decode(base64Url.normalize(worker.mail[guest.id]!.single['body']! as String)),
+    );
+    expect(refusal.kind, 'visit_decline');
+    expect(refusal.body, {'id': visitId, 'turn': 1});
+    expect(hostRunner.calls, isEmpty);
+    expect(hostMemory.captures, 0);
+
+    await guest.actions.sync();
+    await guest.until((state) => state.homecoming != null);
+    await worker.untilMailPosts(host.id, terminalPosts);
+    await guestMemory.written.future.timeout(const Duration(seconds: 10));
+    expect(reads, {hostId: 1, guestId: 1});
+    final completed = (await phoneStore(guest)).visit(visitId)!;
+    expect(completed.phase, SocialVisitPhase.done);
+    expect(completed.realCount, 1);
+    expect(completed.prefix.first.text, _dialogueLines.first.text);
+    expect(guest.state.outing, isNull);
+    expect(guest.state.postcards.single.at, startedAt);
+    expect(guestRunner.calls, ['reply:0', 'complete:1', 'summary']);
+
+    await host.actions.sync();
+    expect(reads, {hostId: 2, guestId: 1});
+    expect(host.state.postcards, hasLength(1));
+    expect(hostRunner.calls, isEmpty);
+    expect(hostMemory.captures, 0);
+    expect(hostMemory.events, isEmpty);
+    expect(worker.mail[guest.id], isEmpty);
+    expect(worker.mail[host.id], isEmpty);
+  });
+
+  test('a declined opening retries after response loss without repeating the local completion', () async {
+    final (guestRunner, hostRunner, _, hostMemory) = await enableDialogues();
+    await host.actions.setReceiveGuests(false);
+    await openDialogue();
+    final visitId = guest.state.outing!.visitId!;
+    worker.loseNextPostResponseFor = guest.id;
+    await expectLater(host.actions.sync(), _failsWith(SocialFailure.offline));
+    expect(worker.mail[host.id], hasLength(1));
+
+    host.restart();
+    await host.actions.sync();
+    expect(worker.mail[host.id], isEmpty);
+    expect(worker.mail[guest.id], hasLength(2));
+    await guest.actions.sync();
+    await guest.until((state) => state.homecoming != null);
+    expect((await phoneStore(guest)).visit(visitId)!.realCount, 1);
+    expect(guestRunner.calls, ['reply:0', 'complete:1', 'summary']);
+    expect(hostRunner.calls, isEmpty);
+    expect(hostMemory.captures, 0);
+    expect(guest.state.postcards, hasLength(1));
+  });
+
+  for (final status in [429, 503]) {
+    test('a declined visitor blocked by HTTP $status does not block another neighbor pairing', () async {
+      final (guestRunner, hostRunner, _, _) = await enableDialogues();
+      await host.actions.setReceiveGuests(false);
+      await openDialogue();
+      final inbox = worker.mail[host.id]!;
+      inbox.add({...inbox.single, 'id': 'repeated-refused-opening'});
+      final other = _Phone(worker, '新邻居');
+      addTearDown(other.dispose);
+      await other.publish();
+      final invite = (await host.actions.createInvite())!;
+      await other.actions.acceptInvite(invite.link.toString());
+
+      final attempts = <String, int>{};
+      worker.beforeRequest = (request) async {
+        if (request.method == 'POST' && request.url.path.endsWith('/mail')) {
+          final recipient = request.url.pathSegments[3];
+          attempts.update(recipient, (count) => count + 1, ifAbsent: () => 1);
+        }
+      };
+      worker.rejectedMailStatus[guest.id] = status;
+      final failure = status == 429 ? SocialFailure.rateLimited : SocialFailure.offline;
+      await expectLater(host.actions.sync(), _failsWith(failure));
+      expect(attempts[guest.id], 1);
+      expect(attempts[other.id], 1);
+      expect(inbox, hasLength(2));
+      await other.actions.sync();
+      expect(other.state.neighbors.single.card.fishId, host.id);
+      expect(host.state.neighbors.map((neighbor) => neighbor.card.fishId), contains(other.id));
+
+      await expectLater(host.actions.sync(), _failsWith(failure));
+      expect(attempts[guest.id], 2);
+      expect(attempts[other.id], 1);
+      expect(inbox, hasLength(2));
+      expect(hostRunner.calls, isEmpty);
+
+      worker.rejectedMailStatus.remove(guest.id);
+      await host.actions.sync();
+      expect(inbox, isEmpty);
+      final terminalPosts = (worker.mailPosts[host.id] ?? 0) + 2;
+      await guest.actions.sync();
+      await guest.until((state) => state.homecoming != null);
+      await worker.untilMailPosts(host.id, terminalPosts);
+      await host.actions.sync();
+      expect(guestRunner.calls, ['reply:0', 'complete:1', 'summary']);
+      expect(hostRunner.calls, isEmpty);
+      expect(guest.state.postcards, hasLength(1));
+      expect(host.state.postcards, hasLength(1));
+    });
+  }
+
+  test('hidden reception silently acknowledges an opening without a decline', () async {
+    final (guestRunner, hostRunner, _, hostMemory) = await enableDialogues();
+    await host.actions.setReceiveGuests(false);
+    await openDialogue();
+    await host.actions.setHidden(true);
+    final before = worker.mailPosts[guest.id];
+    await host.actions.sync();
+    await guest.actions.sync();
+    expect(worker.mailPosts[guest.id], before);
+    expect(worker.mail[host.id], isEmpty);
+    expect(guest.state.outing!.waitingForReply, isTrue);
+    expect(guestRunner.calls, ['reply:0']);
+    expect(hostRunner.calls, isEmpty);
+    expect(hostMemory.captures, 0);
+  });
+
+  test('closing accepted reception and a late decline preserve the advanced dialogue', () async {
+    final (guestRunner, hostRunner, _, _) = await enableDialogues();
+    await openDialogue();
+    final visitId = guest.state.outing!.visitId!;
+    final opening = Map<String, Object?>.of(worker.mail[host.id]!.single);
+    await syncReply(host, guest);
+    await host.actions.setReceiveGuests(false);
+    worker.mail[host.id]!.add({...opening, 'id': 'repeated-accepted-opening'});
+    final before = worker.mailPosts[guest.id];
+    await host.actions.sync();
+    expect(worker.mailPosts[guest.id], before);
+    expect(hostRunner.calls, ['reply:1']);
+
+    await syncReply(guest, host);
+    await injectDialogueFrame('visit_decline', {'id': visitId, 'turn': 1}, sender: host, receiver: guest);
+    await guest.actions.sync();
+    final active = (await phoneStore(guest)).visit(visitId)!;
+    expect(active.phase, SocialVisitPhase.active);
+    expect(active.realCount, 3);
+    expect(active.prefix.map((line) => line.text), _dialogueLines.take(3).map((line) => line.text));
+    expect(guestRunner.calls, ['reply:0', 'reply:2']);
+    expect(guest.state.outing!.waitingForReply, isTrue);
+    expect(worker.mail[guest.id], isEmpty);
+  });
+
   test('a host opening after fallback keeps the guest report without another model call', () async {
     final (guestRunner, hostRunner, guestMemory, hostMemory) = await enableDialogues();
     final guestId = guest.id;
