@@ -1013,6 +1013,7 @@
     var now = 0;
     var speed = 1;
     var playing = false;
+    var autoplayTimer = 0;
     var raf = 0;
     var lastTick = 0;
     var follow = true;
@@ -1442,6 +1443,8 @@
     }
 
     function play() {
+      clearTimeout(autoplayTimer);
+      autoplayTimer = 0;
       if (now >= duration) { now = 0; follow = true; window.scrollTo(0, 0); }
       playing = true;
       lastTick = 0;
@@ -1450,6 +1453,8 @@
     }
 
     function pause() {
+      clearTimeout(autoplayTimer);
+      autoplayTimer = 0;
       playing = false;
       if (raf) cancelAnimationFrame(raf);
       raf = 0;
@@ -1489,7 +1494,7 @@
 
     setPlayIcon();
     render();
-    if (opts.autoplay !== false && duration > 0) setTimeout(play, 500);
+    if (opts.autoplay !== false && duration > 0) autoplayTimer = setTimeout(play, 500);
     else if (duration <= 0) showAll();
 
     return {
