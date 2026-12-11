@@ -1502,7 +1502,11 @@
       speed = speed === 1 ? 2 : speed === 2 ? 4 : 1;
       speedBtn.textContent = speed + '×';
     });
-    seek.addEventListener('input', function () { follow = true; seekTo(Number(seek.value)); });
+    seek.addEventListener('input', function () {
+      follow = true;
+      var value = Number(seek.value);
+      seekTo(value === Number(seek.max) ? duration : value);
+    });
     allBtn.addEventListener('click', function () { showAll(); window.scrollTo(0, 0); });
     window.addEventListener('scroll', function () {
       var gapPx = document.documentElement.scrollHeight - (window.scrollY + window.innerHeight);

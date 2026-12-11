@@ -93,10 +93,15 @@ await test('completed turns keep trailing commands visible in order', async () =
     const rows = list.children.map((n) => n.textContent);
     control.seek(beforeTime);
     const rewind = commands();
+    const seek = walk(host).find((n) => n.className === 'dv-seek');
+    seek.value = seek.max;
+    seek.listeners.input();
+    const atEnd = { time: control.time, rows: list.children.map((n) => n.textContent) };
     control.showAll();
     const again = commands();
+    const duration = control.duration;
     control.destroy();
-    return { before, full, rows, rewind, again };
+    return { before, full, rows, rewind, again, atEnd, duration };
   }
   const examples = [false, true].map((work) => viewer.readConversation(conversation({ entries: [
     { type: 'turn', t: 0, d: 1000, end: 'completed' },
@@ -120,6 +125,9 @@ await test('completed turns keep trailing commands visible in order', async () =
   for (const result of results) {
     assert.deepEqual(result.rewind, []);
     assert.deepEqual(result.again, result.full);
+  }
+  for (const result of results) {
+    assert.deepEqual(result.atEnd, { time: result.duration, rows: result.rows });
   }
 });
 
