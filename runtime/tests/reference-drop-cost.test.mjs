@@ -53,12 +53,23 @@ test('checkpoints and newest message survive eviction; protected long entries st
   assert.equal(stats.omittedMessages, 2);
   assert.equal(stats.omittedBytes, 400);
   const protectedOnly = await setup(t, [{ checkpoint: true, text: 'C'.repeat(1000) }, 'N'.repeat(1000)], 512);
-  const short = await protectedOnly.prepare(), preview = preparedData(short)[0];
+  const measured = await serializedDuring(protectedOnly.prepare);
+  const short = measured.result, preview = preparedData(short)[0];
   assert.equal(preview.conversation.length, 2);
+  assert.deepEqual(preview.conversation, [
+    { role: 'user', text: '' },
+    { role: 'user', text: 'N'.repeat(309) + '\n[… omitted 691 UTF-8 bytes …]' },
+  ]);
   assert.ok(jsonBytes(preview) <= 512);
   assert.equal(short.additionalContext.source.references[0].omittedMessages, 0);
+  assert.equal(short.additionalContext.source.references[0].omittedBytes, 1691);
   assert.equal(short.additionalContext.source.references[0].compacted, true);
   assert.equal(short.additionalContext.source.references[0].truncated, true);
+  assert.deepEqual((await protectedOnly.query.readSurface(protectedOnly.source.id)).events.map(e => e.data.content[0].text),
+    ['C'.repeat(1000), 'N'.repeat(1000)]);
+  t.diagnostic(JSON.stringify({ protectedText: true, ...measured.counts }));
+  assert.ok(measured.counts.fullCalls <= 4, 'truncation must not rescan the full preview for every guard and overflow check');
+  assert.equal(measured.counts.itemCalls, 0);
 });
 
 test('actual full transcript spill retains every source message after inline eviction', async t => {
