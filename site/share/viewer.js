@@ -661,10 +661,23 @@
     });
   }
 
-  /** What closes the code fence [line] opens (same marker, at least as long), or null. */
+  function indentWidth(line) {
+    var width = 0;
+    for (var i = 0; i < line.length; i++) {
+      if (line.charAt(i) === ' ') width++;
+      else if (line.charAt(i) === '\t') width += 4;
+      else break;
+    }
+    return width;
+  }
+
+  /** What closes the code fence [line] opens (marker, length and indentation), or null. */
   function fenceCloser(line) {
     var fence = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
-    return fence && new RegExp('^' + fence[1].charAt(0) + '{' + fence[1].length + ',}$');
+    if (!fence) return null;
+    var closing = new RegExp('^' + fence[1].charAt(0) + '{' + fence[1].length + ',}$');
+    var maxIndent = Math.max(3, indentWidth(line));
+    return function (candidate) { return closing.test(candidate.trim()) && indentWidth(candidate) <= maxIndent; };
   }
 
   /** A heading's text without its closing run of #s, which needs a space before it. */
@@ -688,7 +701,7 @@
         var lang = (fence[2] || '').toLowerCase();
         var body = [];
         i++;
-        while (i < lines.length && !closing.test(lines[i].trim())) {
+        while (i < lines.length && !closing(lines[i])) {
           body.push(lines[i]);
           i++;
         }
@@ -756,7 +769,7 @@
     var lines = text.split('\n');
     var closing = null;
     lines.forEach(function (l) {
-      if (closing) { if (closing.test(l.trim())) closing = null; } else closing = fenceCloser(l);
+      if (closing) { if (closing(l)) closing = null; } else closing = fenceCloser(l);
     });
     if (closing) return text; // inside a code block: shown as code already
     var last = lines[lines.length - 1];
