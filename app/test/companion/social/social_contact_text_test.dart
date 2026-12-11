@@ -46,7 +46,7 @@ void main() {
     ]) {
       for (final (raw, expected) in [
         ('Hi 202${space}555${space}0147.', 'Hi •••.'),
-        ('Hi +１${space}(２０２)${space}555${space}0147.', 'Hi •••.'),
+        ('Hi +１$space(２０２)${space}555${space}0147.', 'Hi •••.'),
         ('Hi 555${space}0147.', 'Hi •••.'),
         ('Hi 555${space}014.', 'Hi 555${space}014.'),
         ('ID555${space}0147', 'ID555${space}0147'),

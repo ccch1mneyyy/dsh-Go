@@ -409,14 +409,14 @@ void main() {
         bodies.add(body);
         return _response(switch (body['max_tokens']) {
           1024 => _draft,
-          512 => {'text': '纸条上写着 202${space}555${space}0147。', 'giftName': '一小束${space}百里香'},
+          512 => {'text': '纸条上写着 202${space}555${space}0147。', 'giftName': '一小束$space百里香'},
           1800 => {
             'lines': ['我把纸条压在小碟下面。', '这阵雨也带来了薄荷味。', '回去时带上这块布吧。'],
             'hostGift': '布签 202${space}555${space}0182',
           },
           1000 => {
             'reportForOwner': ['布签背面写着 202${space}555${space}0147。'],
-            'reportForHostOwner': ['窗台上多了一小束${space}百里香。'],
+            'reportForHostOwner': ['窗台上多了一小束$space百里香。'],
             'memoryIndices': [0, 1],
           },
           _ => fail('Unexpected visit stage'),
@@ -481,7 +481,7 @@ void main() {
           'peerSketches': peerSketches,
         },
         {
-          'generated': ['纸条上写着 •••。', '一小束${space}百里香', '布签 •••', '布签背面写着 •••。', '窗台上多了一小束${space}百里香。'],
+          'generated': ['纸条上写着 •••。', '一小束$space百里香', '布签 •••', '布签背面写着 •••。', '窗台上多了一小束$space百里香。'],
           'draftPersona': 'Keeps paper notes. •••',
           'visitPersonas': List.filled(3, 'Keeps paper notes. •••'),
           'peerSketches': List.filled(3, 'Leaves a tag: •••'),
