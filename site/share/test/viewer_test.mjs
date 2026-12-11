@@ -352,4 +352,12 @@ await test('code fences close only with the same marker and sufficient length', 
   ]));
 });
 
+await test('streaming repair treats fences the way the renderer does', () => {
+  // A shorter fence inside a longer one is code, so its text is left alone.
+  assert.equal(V.repairStream('````text\n```\nvalue **'), '````text\n```\nvalue **');
+  assert.equal(V.repairStream('```text\n~~~\nvalue **'), '```text\n~~~\nvalue **');
+  // Once the block is closed, an unfinished bold run outside it is completed.
+  assert.equal(V.repairStream('````text\n```\n````\nvalue **'), '````text\n```\n````\nvalue ****');
+});
+
 console.log(`${passed} passed`);
