@@ -189,6 +189,37 @@ await test('bounded conversation strings preserve Unicode pairs and their existi
   assert.equal(V.readConversation(conversation({ entries: [{ type: 'turn', end: 'a'.repeat(33) }] })).entries[0].end, 'a'.repeat(32) + '…');
 });
 
+await test('paragraph-ending backslashes remain literal while hard breaks still render', () => {
+  function node(tag, text = '') {
+    return {
+      tag, children: [], ownText: text,
+      appendChild(child) { this.children.push(child); return child; },
+      set textContent(value) { this.ownText = value; this.children = []; },
+      get textContent() { return this.ownText + this.children.map((c) => c.textContent).join(''); },
+    };
+  }
+  const context = { document: { createElement: (tag) => node(tag), createTextNode: (text) => node('#text', text) } };
+  // The public renderer runs unchanged; nodes record text and explicit line breaks.
+  runInNewContext(readFileSync(join(here, '..', 'viewer.js'), 'utf8'), context);
+  const cases = [
+    { source: 'Path C:\\', blocks: [['p', 'Path C:\\', 0]] },
+    { source: 'First line\nPath C:\\', blocks: [['p', 'First line\nPath C:\\', 0]] },
+    { source: 'Path C:\\\n\nNext', blocks: [['p', 'Path C:\\', 0], ['p', 'Next', 0]] },
+    { source: 'Path C:\\\n# Next', blocks: [['p', 'Path C:\\', 0], ['h1', 'Next', 0]] },
+    { source: 'First\\\nNext', blocks: [['p', 'FirstNext', 1]] },
+    { source: 'First  \nNext', blocks: [['p', 'FirstNext', 1]] },
+    { source: 'First\nNext', blocks: [['p', 'First\nNext', 0]] },
+  ];
+  const actual = cases.map(({ source }) => {
+    const reply = context.DshgoViewer.readConversation(conversation({ entries: [{ type: 'reply', text: source }] })).entries[0];
+    assert.equal(reply.text, source);
+    const parent = node('root');
+    context.DshgoViewer.markdown(reply.text, parent);
+    return parent.children.map((block) => [block.tag, block.textContent, block.children.filter((c) => c.tag === 'br').length]);
+  });
+  assert.deepEqual(actual, cases.map(({ blocks }) => blocks));
+});
+
 await test('export filename keeps complete Unicode pairs after existing cleaning', () => {
   // Expose the actual private function only in this VM, without a product API change.
   const source = readFileSync(join(here, '..', 'viewer.js'), 'utf8');

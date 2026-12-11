@@ -599,7 +599,8 @@
     var p = el('p');
     lines.forEach(function (l, i) {
       if (i > 0) p.appendChild(/ {2,}$|\\$/.test(lines[i - 1]) ? el('br') : document.createTextNode('\n'));
-      inline(l.replace(/\\$/, '').replace(/ {2,}$/, ''), p);
+      if (i + 1 < lines.length) l = l.replace(/\\$/, '');
+      inline(l.replace(/ {2,}$/, ''), p);
     });
     parent.appendChild(p);
   }
