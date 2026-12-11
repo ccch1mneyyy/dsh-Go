@@ -154,4 +154,43 @@ await test('export filename keeps complete Unicode pairs after existing cleaning
   assert.ok(fileName('a'.repeat(39) + '😀x').isWellFormed());
 });
 
+await test('fenced code highlights only registered languages and tokens', () => {
+  function element(tag, text = '') {
+    const children = [];
+    return {
+      tag, children, className: '',
+      appendChild(child) { children.push(child); return child; },
+      addEventListener() {},
+      set textContent(value) { text = String(value); children.length = 0; },
+      get textContent() { return text + children.map((child) => child.textContent).join(''); },
+    };
+  }
+  const context = {
+    document: {
+      createElement: (tag) => element(tag),
+      createTextNode: (text) => element('#text', text),
+    },
+  };
+  runInNewContext(readFileSync(join(here, '..', 'viewer.js'), 'utf8'), context);
+  const code = 'constructor toString __proto__ hasOwnProperty valueOf ordinary const true 42';
+  const languages = ['unknown-language', 'constructor', '__proto__', 'toString', 'js', 'javascript'];
+  const actual = languages.map((language) => {
+    const host = element('div');
+    context.DshgoViewer.markdown('```' + language + '\n' + code + '\n```', host);
+    const rendered = host.children[0].children[1].children[0];
+    assert.equal(rendered.tag, 'code');
+    assert.equal(rendered.textContent, code);
+    return { language, tokens: rendered.children.filter((child) => child.className).map((child) => [child.textContent, child.className]) };
+  });
+  const known = [['const', 'dv-k'], ['true', 'dv-n'], ['42', 'dv-n']];
+  assert.deepEqual(actual, [
+    { language: 'unknown-language', tokens: [] },
+    { language: 'constructor', tokens: [] },
+    { language: '__proto__', tokens: [] },
+    { language: 'toString', tokens: [] },
+    { language: 'js', tokens: known },
+    { language: 'javascript', tokens: known },
+  ]);
+});
+
 console.log(`${passed} passed`);
