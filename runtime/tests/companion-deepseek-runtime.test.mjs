@@ -316,14 +316,21 @@ integration('0.3 DeepSeek transient JPEG stays inline without attachment or File
   assert.equal(f.requests[0].headers['anthropic-beta'], undefined);
 });
 
-integration('0.3 DeepSeek transient image verifies encoded dimensions and model byte limits before POST', async t => {
+integration('0.3 DeepSeek transient image honors the model byte target before POST', async t => {
   const f = await fixture(t, { vision: true, model: { imageTargetBytes: 4 } });
   assert.equal(f.connection.models[0].imageTargetBytes, 4);
   assert.throws(() => f.provider.resolveAdapterOptions({ models: [{ id: 'obsolete-config', inputModalities: ['image'], imageMaxBytes: 4 }] }),
     /replace model imageMaxBytes with imageTargetBytes/);
   await assert.rejects(f.auxiliary({ screenImage: jpeg }), { code: 'UNSUPPORTED_CONTENT' });
-  await assert.rejects(f.auxiliary({ screenImage: { ...jpeg, width: 2 } }), { code: 'UNSUPPORTED_CONTENT' });
   assert.equal(f.authCalls.length, 0); assert.equal(f.fetches.length, 0);
+});
+
+integration('0.3 DeepSeek transient image rejects dimensions that disagree with an otherwise accepted JPEG', async t => {
+  const f = await fixture(t, { vision: true });
+  await f.auxiliary({ screenImage: jpeg });
+  assert.equal(f.authCalls.length, 1); assert.equal(f.fetches.length, 1); assert.equal(f.requests.length, 1);
+  await assert.rejects(f.auxiliary({ screenImage: { ...jpeg, width: 2 } }), { code: 'UNSUPPORTED_CONTENT' });
+  assert.equal(f.authCalls.length, 1); assert.equal(f.fetches.length, 1); assert.equal(f.requests.length, 1);
 });
 
 integration('0.3 DeepSeek auxiliary Files rejection cannot enter the ordinary retry path', async t => {
