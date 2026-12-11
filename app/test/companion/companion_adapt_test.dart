@@ -319,7 +319,7 @@ void main() {
         const answer =
             r'{"params":{"ParamEyeLOpen":{"id":"EyeOpenL"}},'
             r'"notes":"  对齐 \ud800 和 \udc00，保留 \ud83d\udc0b。  "}';
-        return http.Response(sse(answer), 200);
+        return http.Response.bytes(utf8.encode(sse(answer)), 200);
       });
       addTearDown(client.close);
       final adapter = await companionAdaptAsk(client: client, apiKey: 'local', probe: probe());
