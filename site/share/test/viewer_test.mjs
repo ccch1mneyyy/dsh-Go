@@ -38,32 +38,34 @@ await test('opens the file the app wrote', async () => {
   assert.ok(assets[ids[0]].startsWith('data:image/png;base64,'));
 });
 
+function mountNode(tag, text = '') {
+  const n = {
+    tagName: tag.toUpperCase(), children: [], ownText: text, attrs: {}, listeners: {}, dataset: {},
+    style: { setProperty() {} },
+    appendChild(child) { return this.insertBefore(child, null); },
+    insertBefore(child, next) {
+      if (child.parentNode) child.parentNode.removeChild(child);
+      const at = this.children.indexOf(next);
+      this.children.splice(at < 0 ? this.children.length : at, 0, child);
+      child.parentNode = this;
+      return child;
+    },
+    removeChild(child) { this.children.splice(this.children.indexOf(child), 1); child.parentNode = null; },
+    replaceChild(child, old) { this.insertBefore(child, old); this.removeChild(old); },
+    setAttribute(key, value) { this.attrs[key] = String(value); },
+    addEventListener(type, listener) { this.listeners[type] = listener; },
+    get childNodes() { return this.children; },
+    get firstChild() { return this.children[0] || null; },
+    get nextSibling() { return this.parentNode?.children[this.parentNode.children.indexOf(this) + 1] || null; },
+    set textContent(value) { this.ownText = String(value); this.children = []; },
+    get textContent() { return this.ownText + this.children.map((c) => c.textContent).join(''); },
+  };
+  n.classList = { add() {}, contains: (name) => (n.className || '').split(' ').includes(name) };
+  return n;
+}
+
 await test('completed turns keep trailing commands visible in order', async () => {
-  function node(tag, text = '') {
-    const n = {
-      tagName: tag.toUpperCase(), children: [], ownText: text, attrs: {}, listeners: {}, dataset: {},
-      style: { setProperty() {} },
-      appendChild(child) { return this.insertBefore(child, null); },
-      insertBefore(child, next) {
-        if (child.parentNode) child.parentNode.removeChild(child);
-        const at = this.children.indexOf(next);
-        this.children.splice(at < 0 ? this.children.length : at, 0, child);
-        child.parentNode = this;
-        return child;
-      },
-      removeChild(child) { this.children.splice(this.children.indexOf(child), 1); child.parentNode = null; },
-      replaceChild(child, old) { this.insertBefore(child, old); this.removeChild(old); },
-      setAttribute(key, value) { this.attrs[key] = String(value); },
-      addEventListener(type, listener) { this.listeners[type] = listener; },
-      get childNodes() { return this.children; },
-      get firstChild() { return this.children[0] || null; },
-      get nextSibling() { return this.parentNode?.children[this.parentNode.children.indexOf(this) + 1] || null; },
-      set textContent(value) { this.ownText = String(value); this.children = []; },
-      get textContent() { return this.ownText + this.children.map((c) => c.textContent).join(''); },
-    };
-    n.classList = { add() {}, contains: (name) => (n.className || '').split(' ').includes(name) };
-    return n;
-  }
+  const node = mountNode;
   const context = {
     document: {
       documentElement: { scrollHeight: 0 },
@@ -119,6 +121,55 @@ await test('completed turns keep trailing commands visible in order', async () =
     assert.deepEqual(result.rewind, []);
     assert.deepEqual(result.again, result.full);
   }
+});
+
+await test('replay prefixes retain code-point units for thinking and plain text', () => {
+  const node = mountNode;
+  const context = {
+    document: {
+      documentElement: { scrollHeight: 0 },
+      createElement: (tag) => node(tag), createElementNS: (_, tag) => node(tag),
+      createTextNode: (text) => node('#text', text), addEventListener() {}, removeEventListener() {},
+    },
+    window: { addEventListener() {}, scrollTo() {} }, clearTimeout() {},
+  };
+  // Public read/mount/seek with explicit code-point units, not grapheme clusters.
+  // Nodes record rendered text; they do not model browser layout or frame timing.
+  runInNewContext(readFileSync(join(here, '..', 'viewer.js'), 'utf8'), context);
+  const viewer = context.window.DshgoViewer;
+  const units = ['A', '😀', '\ud800', 'x', '\udc00', 'e', '\u0301', '👩', '\u200d', '💻', 'Z'];
+  const shown = units.join('');
+  const conv = viewer.readConversation(conversation({ entries: [
+    { type: 'reply', t: 0, d: 1400, text: 'raw', plain: shown, think: shown },
+  ] }));
+  assert.equal(conv.entries[0].plain, shown);
+  assert.equal(conv.entries[0].think, shown);
+  const plan = JSON.parse(JSON.stringify(viewer.timeline(conv.entries)));
+  // Three source code points and eleven thinking units determine the existing schedule.
+  assert.deepEqual(plan, { beats: [{ start: 0, think: 1100, end: 1400 }], turnEnds: {}, duration: 1400 });
+  const host = node('div');
+  const control = viewer.mount(host, conv, { download: false, autoplay: false });
+  const walk = (n) => [n, ...n.children.flatMap(walk)];
+  const content = (name) => walk(host).find((n) => n.className === name)?.textContent || '';
+  assert.equal(control.duration, 1400);
+  for (const [start, span, name] of [[0, 1100, 'dv-think'], [1100, 300, 'dv-md']]) {
+    for (let i = 0; i <= units.length; i++) {
+      const fraction = i === 0 ? 0 : i === units.length ? 1 : (i + 0.5) / units.length;
+      const time = start + span * fraction;
+      control.seek(time);
+      const expected = units.slice(0, i).join('');
+      assert.equal(control.time, time);
+      assert.equal(content(name), expected, `${name} at ${i} units`);
+      if (name === 'dv-think') assert.equal(content('dv-detail'), expected);
+    }
+  }
+  control.seek(550);
+  assert.equal(content('dv-think'), units.slice(0, 5).join(''));
+  assert.equal(content('dv-md'), '');
+  control.showAll();
+  assert.equal(content('dv-md'), shown);
+  assert.equal(content('dv-think'), shown);
+  control.destroy();
 });
 
 await test('replay schedule matches the app', async () => {
