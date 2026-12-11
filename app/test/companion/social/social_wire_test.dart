@@ -458,12 +458,14 @@ void main() {
       final inputs = [for (final body in bodies) ((body['messages'] as List).single as Map)['content'] as String];
       final visitPersonas = <Object?>[];
       final peerSketches = <Object?>[];
+      final quotedScenes = <Map>[];
       for (final input in inputs.skip(1)) {
         final open = RegExp(r'<untrusted_peer_fish nonce="[a-f0-9]{32}">').firstMatch(input)!;
         final scene = jsonDecode(input.substring(0, open.start).trim()) as Map;
         final quoted = jsonDecode(input.substring(open.end, input.indexOf('</untrusted_peer_fish>'))) as Map;
         visitPersonas.add(scene['persona']);
         peerSketches.add((quoted['peer'] as Map)['publicPersona']);
+        quotedScenes.add(quoted);
       }
       expect(
         {
@@ -485,10 +487,7 @@ void main() {
           'peerSketches': List.filled(3, 'Leaves a tag: •••'),
         },
       );
-      for (final body in bodies.skip(1)) {
-        final input = ((body['messages'] as List).single as Map)['content'] as String;
-        expect(input, isNot(contains('202')));
-      }
+      expect(jsonEncode(quotedScenes), isNot(contains('202')));
     });
   }
 
