@@ -38,7 +38,7 @@ function makeEl(tag) {
   };
 }
 
-async function runSharePage(payload, language) {
+async function runSharePage(payload, language, globals = {}) {
   const code = encodeShareCode(payload);
   const nodes = {
     tile: makeEl('div'),
@@ -74,6 +74,7 @@ async function runSharePage(payload, language) {
     atob,
     btoa,
     fetch: () => { throw new Error('unexpected fetch'); },
+    ...globals,
   };
   runInNewContext(shareSource, sandbox);
   // Allow async decode() microtasks/streams to flush.
@@ -146,6 +147,51 @@ await test('profile with workshop renders singular/plural English labels', async
   assert.equal(wsGroup.children[0].textContent, 'Workshop');
   const rows = wsGroup.children[1].children.map((li) => [li.children[0].textContent, li.children[1].textContent]);
   assert.deepEqual(rows, [['Cobalt Codex', 'Theme · FaustXL']]);
+});
+
+const gistId = '1234567890abcdef1234567890abcdef';
+
+await test('Gist request failures use the existing Gist message in both languages', async () => {
+  for (const [language, message] of [
+    ['zh-CN', '没能读取这个 Gist'],
+    ['en-US', 'Couldn’t read this Gist'],
+  ]) {
+    for (const mode of ['http', 'network']) {
+      const calls = [];
+      const { nodes } = await runSharePage({}, language, {
+        location: { hash: `#gist=${gistId}&c=AbCdEf12` },
+        fetch: async (url) => {
+          calls.push(url);
+          if (mode === 'network') throw new TypeError('offline');
+          return new Response(null, { status: 503 });
+        },
+      });
+      assert.deepEqual(calls, [`https://api.github.com/gists/${gistId}`]);
+      assert.equal(nodes.title.textContent, message, `${language}: ${mode}`);
+      assert.equal(nodes.open.hidden, true);
+      assert.equal(nodes.open.href, `dshgo://share/profile?gist=${gistId}&c=AbCdEf12`);
+    }
+  }
+});
+
+await test('retrieved Gist codes keep their checksum and version classifications', async () => {
+  const payload = { v: 1, kind: 'profile', name: 'Gist profile' };
+  const valid = encodeShareCode(payload);
+  const bad = valid.slice(0, -1) + (valid.endsWith('A') ? 'B' : 'A');
+  for (const [code, title, hidden] of [
+    [valid, 'Gist profile', false],
+    [bad, 'This share code is incomplete or damaged', true],
+    [encodeShareCode({ ...payload, v: 2 }), 'Update dsh-go to open this', true],
+  ]) {
+    const { nodes } = await runSharePage({}, 'en-US', {
+      location: { hash: `#gist=${gistId}&c=${code.split('.')[1]}` },
+      fetch: async () => Response.json({ files: {
+        'share.dshgo': { filename: 'share.dshgo', content: JSON.stringify({ dshgo: 1, code }) },
+      } }),
+    });
+    assert.equal(nodes.title.textContent, title);
+    assert.equal(nodes.open.hidden, hidden);
+  }
 });
 
 console.log(`${passed} passed`);
