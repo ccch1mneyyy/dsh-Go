@@ -23,7 +23,7 @@ Below the top card, **Whale Island · 3D Diorama** opens the offline 360° 3D ca
 - **Permissions** ([Open](dshgo://open/permission)): control how chats run commands and edit files; see Permissions below.
 - **Personalization** ([Open](dshgo://open/personalization)):
   - **Personal preferences** (local engine only): standing instructions for new chats; clear and save to remove them.
-  - **Visual replies** (local engine only): on by default, letting the AI reply with charts, comparison cards and tappable options. Tap **Restart now** after changing it.
+  - **Visual replies** (local engine only): on by default, letting the AI reply with charts, function plots, comparison cards and tappable options, or hand you a small calculator or quiz you can drag and tap that works out results on the spot. Tap **Restart now** after changing it.
   - **Agent presets** ([Open](dshgo://open/agent-presets)): pick the default working preset for new chats, or create, copy and edit presets. Coding presets such as **Standard mode** and **PTC mode** include `bash`, `run_code` and other command tools; pure persona presets may carry no tools at all.
 
 ## Capabilities

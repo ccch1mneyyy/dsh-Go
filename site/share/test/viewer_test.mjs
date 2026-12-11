@@ -580,6 +580,32 @@ await test('paragraph-ending backslashes remain literal while hard breaks still 
   assert.deepEqual(actual, cases.map(({ blocks }) => blocks));
 });
 
+await test('paragraph spaces preserve hard-break ordering and long plain text', () => {
+  const node = mountNode;
+  const context = { document: { createElement: (tag) => node(tag), createTextNode: (text) => node('#text', text) } };
+  runInNewContext(readFileSync(join(here, '..', 'viewer.js'), 'utf8'), context);
+  const cases = [
+    { source: 'A \nB', blocks: [['P', 'A \nB', 0]] },
+    { source: 'A  \t\nB', blocks: [['P', 'A  \t\nB', 0]] },
+    { source: 'A  \u00a0\nB', blocks: [['P', 'A  \u00a0\nB', 0]] },
+    { source: 'A  \\\nB', blocks: [['P', 'AB', 1]] },
+    { source: 'A \\\nB', blocks: [['P', 'A B', 1]] },
+    { source: 'A\\  \nB', blocks: [['P', 'A\\B', 1]] },
+    { source: 'A  \n# B', blocks: [['P', 'A', 0], ['H1', 'B', 0]] },
+  ];
+  const long = 'alpha' + ' '.repeat(16384) + 'x\nnext';
+  cases.push({ source: long, blocks: [['P', long, 0]] });
+  for (const { source, blocks } of cases) {
+    const reply = context.DshgoViewer.readConversation(conversation({ entries: [{ type: 'reply', text: source }] })).entries[0];
+    assert.equal(reply.text, source);
+    const host = node('div');
+    context.DshgoViewer.markdown(reply.text, host);
+    assert.deepEqual(host.children.map((block) => [
+      block.tagName, block.textContent, block.children.filter((child) => child.tagName === 'BR').length,
+    ]), blocks);
+  }
+});
+
 await test('markdown headings keep literal trailing hashes', () => {
   const node = mountNode;
   const context = { document: { createElement: (tag) => node(tag), createTextNode: (text) => node('#text', text) } };
@@ -606,6 +632,36 @@ await test('markdown headings keep literal trailing hashes', () => {
   const long = node('div');
   context.DshgoViewer.markdown('# ' + ' '.repeat(200000) + 'x', long);
   assert.deepEqual(long.children.map((block) => [block.tagName, block.textContent]), [['H1', 'x']]);
+});
+
+await test('table separators retain their grammar with long whitespace', () => {
+  const node = mountNode;
+  const context = { document: { createElement: (tag) => node(tag), createTextNode: (text) => node('#text', text) } };
+  runInNewContext(readFileSync(join(here, '..', 'viewer.js'), 'utf8'), context);
+  function render(source) {
+    const reply = context.DshgoViewer.readConversation(conversation({ entries: [{ type: 'reply', text: source }] })).entries[0];
+    assert.equal(reply.text, source);
+    const host = node('div');
+    context.DshgoViewer.markdown(reply.text, host);
+    return host;
+  }
+  const accepted = ['--', '|--', '--|', '|--|', ' :-- | --: | :---: ', '\t|\u00a0:--:\u2003|\ufeff'];
+  const rejected = ['', '|', '||', '| -- || -- |', '| - |', '| : -- |', '| -- : |', '| -- x |', '| --\\|-- |', '| `--` |'];
+  for (const [separators, count] of [[accepted, 1], [rejected, 0]]) {
+    for (const separator of separators) {
+      const host = render('| A | B |\n' + separator);
+      const tables = host.children.filter((block) => block.tagName === 'TABLE');
+      assert.equal(tables.length, count, JSON.stringify(separator));
+      if (count) assert.deepEqual(tables[0].children[0].children[0].children.map((cell) => cell.textContent), ['A', 'B']);
+    }
+  }
+  const header = '--' + ' '.repeat(16384) + 'x';
+  const host = render('| 名称 |\n| ' + header + ' |\n| -- |');
+  assert.deepEqual(host.children.map((block) => block.tagName), ['P', 'TABLE']);
+  assert.equal(host.children[0].textContent, '| 名称 |');
+  const table = host.children[1];
+  assert.equal(table.children[0].children[0].children[0].textContent, header);
+  assert.equal(table.children[1].children.length, 0);
 });
 
 await test('markdown preserves underscore boundaries and escaped table separators', () => {
@@ -900,6 +956,23 @@ await test('inline code at the start of a line does not open a fence', () => {
     assert.deepEqual(render(first + '\n\noutside'), [['P', indent + code, [code]], ['P', 'outside', []]]);
     const prefix = first + '\n\nvalue **';
     assert.equal(context.DshgoViewer.repairStream(prefix), prefix + '**');
+  }
+});
+
+await test('table separators are consumed with or without edge pipes', () => {
+  const node = mountNode;
+  const context = { document: { createElement: (tag) => node(tag), createTextNode: (text) => node('#text', text) } };
+  runInNewContext(readFileSync(join(here, '..', 'viewer.js'), 'utf8'), context);
+  const rows = (section) => section.children.map((row) => row.children.map((cell) => cell.textContent));
+  for (const separator of ['| -- | -- |', '-- | --', '-- | -- |', '| -- | --']) {
+    const source = ['| A | B |', separator, '| a | b |', 'after'].join('\n');
+    const reply = context.DshgoViewer.readConversation(conversation({ entries: [{ type: 'reply', text: source }] })).entries[0];
+    assert.equal(reply.text, source);
+    const host = node('div');
+    context.DshgoViewer.markdown(reply.text, host);
+    assert.deepEqual(host.children.map((block) => block.tagName === 'TABLE'
+      ? ['TABLE', rows(block.children[0]), rows(block.children[1])]
+      : [block.tagName, block.textContent]), [['TABLE', [['A', 'B']], [['a', 'b']]], ['P', 'after']]);
   }
 });
 

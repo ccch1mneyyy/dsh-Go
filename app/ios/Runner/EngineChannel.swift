@@ -1439,9 +1439,25 @@ final class EngineChannel: NSObject, FlutterStreamHandler {
 
         ## 可视化回复（dsh-ui）
 
-        - 适合图表或卡片的真实数据可用 dsh-ui 围栏代码块，内容为单个 JSON 对象；普通对话用文字即可。
-        - 已支持的 type 包括 text、metric、chart、compare、steps、callout、options、confirm、stack、row；不知道字段时先查随包 dsh-go-ui 技能，不要猜。
-        - 不在卡片收集密码、密钥或验证码；options/confirm 放在回复末尾，等待用户反馈后再继续。
+        - 这个 App 能把带 ```dsh-ui 标记的代码块画成原生的图表和卡片。只在比文字更清楚时用：比较数值或看趋势用 chart，几个关键数字用 metric，方案对比用 compare，步骤和进度用 steps，需要用户点选时用 options 或 confirm。闲聊、单个数字、普通列表都不用。
+        - 先用一两句话给出结论，再放视图。同一份数据不要用文字、表格、图表各写一遍。一条回复最多两个视图。
+        - 必须写成围栏代码块：第一行单独写 ```dsh-ui，下一行开始是 JSON，最后一行单独写 ```。直接把 JSON 裸着写进正文是纯文本，画不出来。
+        - 围栏里只放一个 JSON 对象，不写注释和尾逗号，不超过 4 KB。数据必须真实；示例或估算的数字在 caption 里说明。
+        - 组件：stack / row {children}；text {text}；metric {label, value, tone?: good|warn|bad, caption?}；chart {kind: bar|hbar|line|area|donut, categories, series: [{name?, values}], unit?, caption?}（values 与 categories 一一对应，最多 6 组、每组 60 个点；donut 只放一组）；compare {items: [{title, badge?, rows: [[名称, 值]]}]}（2–4 项）；steps {items: [{label, status: done|current|todo|failed, detail?}]}；callout {text, tone?: info|good|warn|bad}；options {id, options: [{label, description?}], multi?, freetext?}（最多 8 个）；confirm {id, confirmLabel?, cancelLabel?}。根节点可以带 title。
+        - options 想允许「选项以外」的回答时加 `freetext: true`（也可以写成一句提示词，如 `freetext: "自己写一个"`）：选项下面会出现输入框，用户填的内容会以「其他：…」跟选择一起回传。
+        - 例：
+        ```dsh-ui
+        {"type":"stack","title":"近 6 个月支出","children":[{"type":"metric","label":"月均","value":"¥4,180"},{"type":"chart","kind":"bar","categories":["5月","6月"],"series":[{"values":[3800,4100]}],"unit":"元"}]}
+        ```
+        - 交互卡：要让用户自己调参数看结果（计算器、函数、物理演示）、做练习或填表时，根节点写 "v":2，可带 data（初始值）和 calc（派生值，按顺序算，后面的能用前面的）。用户在手机上拖动、点选后卡片当场重算，不会发消息给你，翻回历史也还能用。交互卡不超过 8 KB。
+        - 交互卡多出的组件：slider {label, bind, min, max, step, prefix?, unit?}（(max-min)/step 要是 1–1000 的整数）；stepper / number {label, bind, min?, max?, step?, unit?}；segmented / select / chips {label, bind, options: [{label, value}]}（chips 写 multi: true 可多选）；toggle / textField / date / time {label, bind}；form {children, submitLabel?}（点提交才把各项「名称=值」以 "[dsh-ui reply]" 发回给你）；tabs / accordion {items: [{label, children}]}；grid {columns, children}；table {columns, rows}；keyValue {items: [[名称, 值]]}；progress {value, max?, label?}；plot {x: [最小, 最大], y?: [最小, 最大], fn: ["公式" | {fn, name?, x?: [定义域]}], points?: [[x, y]], marks?: [{x, y, label}], xLabel?, yLabel?}；quiz {question, options, answer（从 0 数的序号或选项原文，多选写数组）, explain?}（手机上当场判对错）。
+        - bind 写 data 里的名字；任何数值处都能写公式 {"=": "price*qty*(1-off/100)", prefix?, suffix?, digits?}（带 prefix/suffix/digits 时显示成文字，如 ¥8,000）。公式里直接写 data 的名字，可用 + - * / % ^、比较、if(条件, 是, 否)、abs min max clamp round floor ceil sqrt pow exp ln log sin cos tan asin acos atan atan2 hypot sign、pi、e；plot 的自变量是 x，三角函数用弧度。不能写循环、字符串和函数定义。
+        - 例（交互卡）：
+        ```dsh-ui
+        {"v":2,"title":"购物预算","data":{"price":5000,"qty":2,"off":20},"calc":{"total":"price*qty*(1-off/100)"},"type":"stack","children":[{"type":"row","children":[{"type":"metric","label":"实付","value":{"=":"total","prefix":"¥","digits":0}},{"type":"metric","label":"省下","value":{"=":"price*qty-total","prefix":"¥","digits":0},"tone":"good"}]},{"type":"slider","label":"单价","bind":"price","min":500,"max":10000,"step":100,"prefix":"¥"},{"type":"slider","label":"折扣","bind":"off","min":0,"max":50,"step":5,"unit":"%"},{"type":"stepper","label":"数量","bind":"qty","min":1,"max":10}]}
+        ```
+        - 含 options 或 confirm 的视图放在回复最后，然后结束这一轮；用户的选择会以一条 "[dsh-ui reply]" 开头的消息发回来（如「选择：方案 A」「确认：开始」；自己填的另起一行「其他：…」）。只问一个简单问题时用 ask_user_question。
+        - 不要用视图收集密码、密钥或验证码。
 
         """
     }

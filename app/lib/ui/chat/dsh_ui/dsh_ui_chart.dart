@@ -70,6 +70,42 @@ String dshUiWithUnit(double? value, String? unit) {
   return unit == '%' ? '$n%' : '$n $unit';
 }
 
+/// Two charts one can glide into the other: same kind, same categories,
+/// same number of series.
+bool dshUiChartsAlign(DshUiChart a, DshUiChart b) =>
+    a.kind == b.kind &&
+    a.series.length == b.series.length &&
+    a.categories.length == b.categories.length &&
+    [for (var i = 0; i < a.categories.length; i++) a.categories[i] == b.categories[i]].every((same) => same);
+
+/// [a] moved [t] of the way to [b] (which [dshUiChartsAlign] with it). A
+/// point that appears comes in at its value, not from 0; one that goes away
+/// holds its value until the glide ends.
+DshUiChart dshUiLerpChart(DshUiChart a, DshUiChart b, double t) => DshUiChart(
+  path: b.path,
+  kind: b.kind,
+  categories: b.categories,
+  unit: b.unit,
+  caption: b.caption,
+  truncation: b.truncation,
+  series: [
+    for (var s = 0; s < b.series.length; s++)
+      DshUiSeries(
+        name: b.series[s].name,
+        values: [
+          for (var i = 0; i < b.series[s].values.length; i++)
+            switch ((a.series[s].values[i], b.series[s].values[i])) {
+              // Weighted, not from + (to - from) * t: opposite huge values
+              // stay finite, and the ends are exact.
+              (final from?, final to?) => t <= 0 ? from : (t >= 1 ? to : from * (1 - t) + to * t),
+              (final from?, null) => t >= 1 ? null : from,
+              (_, final to) => to,
+            },
+        ],
+      ),
+  ],
+);
+
 /// `chart` 组件。
 class DshUiChartView extends StatefulWidget {
   const DshUiChartView({super.key, required this.chart, this.animate = false});
@@ -83,7 +119,7 @@ class DshUiChartView extends StatefulWidget {
   State<DshUiChartView> createState() => _DshUiChartViewState();
 }
 
-class _DshUiChartViewState extends State<DshUiChartView> with SingleTickerProviderStateMixin {
+class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStateMixin {
   late final AnimationController _grow = AnimationController(
     vsync: this,
     duration: AppMotion.collapse,
@@ -91,6 +127,18 @@ class _DshUiChartViewState extends State<DshUiChartView> with SingleTickerProvid
   );
   late final Animation<double> _t = CurvedAnimation(parent: _grow, curve: AppMotion.enter);
   int? _active;
+
+  /// A live card changed the numbers: the chart glides from [_from] to them.
+  late final AnimationController _morph = AnimationController(vsync: this, duration: AppMotion.standard, value: 1);
+  late final Animation<double> _morphed = CurvedAnimation(parent: _morph, curve: AppMotion.glide);
+  DshUiChart? _from;
+
+  /// What is drawn now: the chart, or a point of a glide to it.
+  DshUiChart get _chart {
+    final from = _from;
+    if (from == null || _morph.isCompleted) return widget.chart;
+    return dshUiLerpChart(from, widget.chart, _morphed.value);
+  }
 
   @override
   void didChangeDependencies() {
@@ -106,12 +154,22 @@ class _DshUiChartViewState extends State<DshUiChartView> with SingleTickerProvid
   @override
   void didUpdateWidget(DshUiChartView old) {
     super.didUpdateWidget(old);
-    if (old.chart != widget.chart) _active = null;
+    if (identical(old.chart, widget.chart)) return;
+    _active = null;
+    if (!AppMotion.reduced(context) && dshUiChartsAlign(old.chart, widget.chart)) {
+      // Interruptible: on from wherever the last glide had got to.
+      final from = _from;
+      _from = from == null || _morph.isCompleted ? old.chart : dshUiLerpChart(from, old.chart, _morphed.value);
+      _morph.forward(from: 0);
+    } else {
+      _from = null;
+    }
   }
 
   @override
   void dispose() {
     _grow.dispose();
+    _morph.dispose();
     super.dispose();
   }
 
@@ -125,10 +183,12 @@ class _DshUiChartViewState extends State<DshUiChartView> with SingleTickerProvid
   });
 
   @override
-  Widget build(BuildContext context) {
-    final chart = widget.chart;
+  Widget build(BuildContext context) => AnimatedBuilder(animation: _morph, builder: (context, _) => _frame(context));
+
+  Widget _frame(BuildContext context) {
+    final chart = _chart;
     final body = switch (chart.kind) {
-      DshUiChartKind.bar || DshUiChartKind.line => _xy(context),
+      DshUiChartKind.bar || DshUiChartKind.line || DshUiChartKind.area => _xy(context),
       DshUiChartKind.hbar => _hbar(context),
       DshUiChartKind.donut => _donut(context),
     };
@@ -149,7 +209,7 @@ class _DshUiChartViewState extends State<DshUiChartView> with SingleTickerProvid
 
   /// 图例（≥ 2 组）+ 单位。环形图的图例在图旁边。
   Widget? _header(BuildContext context) {
-    final chart = widget.chart;
+    final chart = _chart;
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
     final palette = DshUiPalette.of(context);
@@ -176,7 +236,7 @@ class _DshUiChartViewState extends State<DshUiChartView> with SingleTickerProvid
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    _Key(color: palette[i % palette.length], line: chart.kind == DshUiChartKind.line),
+                    _Key(color: palette[i % palette.length], line: chart.kind != DshUiChartKind.bar),
                     const SizedBox(width: 6),
                     Text(chart.series[i].name ?? context.l10n.viewChartSeries(i + 1), style: label),
                   ],
@@ -216,7 +276,7 @@ class _DshUiChartViewState extends State<DshUiChartView> with SingleTickerProvid
       height: DshUiMetrics.chartHeight,
       child: LayoutBuilder(
         builder: (context, box) {
-          final geo = _XYGeometry(widget.chart, box.biggest, styles);
+          final geo = _XYGeometry(_chart, box.biggest, styles);
           int? hit(Offset p) => geo.indexAt(p.dx);
           return GestureDetector(
             behavior: HitTestBehavior.opaque,
@@ -251,7 +311,7 @@ class _DshUiChartViewState extends State<DshUiChartView> with SingleTickerProvid
 
   Widget _hbar(BuildContext context) {
     final styles = _styles(context);
-    final chart = widget.chart;
+    final chart = _chart;
     final rowHeight = math.max(DshUiMetrics.hbarRow, chart.series.length * 10.0 + 14);
     return SizedBox(
       height: rowHeight * chart.categories.length,
@@ -291,10 +351,10 @@ class _DshUiChartViewState extends State<DshUiChartView> with SingleTickerProvid
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
     final styles = _styles(context);
-    final slices = _DonutSlices.of(widget.chart, styles.palette, DshUiPalette.other(context));
+    final slices = _DonutSlices.of(_chart, styles.palette, DshUiPalette.other(context));
     final total = slices.total;
     final active = _active == null || _active! >= slices.items.length ? null : slices.items[_active!];
-    final unit = widget.chart.unit;
+    final unit = _chart.unit;
 
     final center = Column(
       mainAxisSize: MainAxisSize.min,
@@ -393,7 +453,7 @@ class _DshUiChartViewState extends State<DshUiChartView> with SingleTickerProvid
     required double width,
     required int index,
   }) {
-    final chart = widget.chart;
+    final chart = _chart;
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
     final palette = DshUiPalette.of(context);
@@ -462,6 +522,7 @@ class _DshUiChartViewState extends State<DshUiChartView> with SingleTickerProvid
       DshUiChartKind.bar => appL10n.viewChartBar,
       DshUiChartKind.hbar => appL10n.viewChartHorizontalBar,
       DshUiChartKind.line => appL10n.viewChartLine,
+      DshUiChartKind.area => appL10n.viewChartArea,
       DshUiChartKind.donut => appL10n.viewChartDonut,
     };
     final parts = <String>[];
@@ -582,7 +643,8 @@ class _XYGeometry {
       for (final s in chart.series)
         for (final v in s.values) ?v,
     ];
-    ticks = dshUiValueAxis(values, zero: chart.kind == DshUiChartKind.bar);
+    // Bars and areas stand on zero.
+    ticks = dshUiValueAxis(values, zero: chart.kind != DshUiChartKind.line);
     lo = ticks.first;
     hi = ticks.last;
     tickLabels = [for (final t in ticks) styles.text(formatDshUiCompact(t), styles.tick)];
@@ -737,19 +799,67 @@ class _XYPainter extends CustomPainter {
           ..strokeWidth = 1,
       );
     }
+    final area = geo.chart.kind == DshUiChartKind.area;
     for (var s = 0; s < series.length; s++) {
       final color = styles.series(s);
       final path = Path();
       var open = false;
+      // Each unbroken run of an area is filled down to the baseline.
+      final fills = <Path>[];
+      Path? fill;
+      double? runStart;
+      double? runEnd;
+      void closeRun() {
+        final run = fill;
+        final start = runStart;
+        final end = runEnd;
+        if (run != null && start != null && end != null) {
+          fills.add(
+            run
+              ..lineTo(end, base)
+              ..lineTo(start, base)
+              ..close(),
+          );
+        }
+        fill = null;
+      }
+
       for (var i = 0; i < n; i++) {
         final v = series[s].values[i];
         if (v == null) {
           open = false;
+          closeRun();
           continue;
         }
         final p = Offset(geo.x(i), yOf(v));
-        open ? path.lineTo(p.dx, p.dy) : path.moveTo(p.dx, p.dy);
+        if (open) {
+          path.lineTo(p.dx, p.dy);
+          fill?.lineTo(p.dx, p.dy);
+        } else {
+          path.moveTo(p.dx, p.dy);
+          if (area) {
+            fill = Path()..moveTo(p.dx, p.dy);
+            runStart = p.dx;
+          }
+        }
+        runEnd = p.dx;
         open = true;
+      }
+      closeRun();
+      if (fills.isNotEmpty) {
+        // Several series overlap: each a little fainter, so lower ones show.
+        final top = series.length > 1 ? 0.16 : 0.24;
+        final shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            color.withValues(alpha: top),
+            color.withValues(alpha: 0.02),
+          ],
+        ).createShader(Rect.fromLTRB(geo.plot.left, geo.plot.top, geo.plot.right, base));
+        for (final f in fills) {
+          canvas.drawPath(f, Paint()..shader = shader);
+        }
       }
       canvas.drawPath(
         path,
