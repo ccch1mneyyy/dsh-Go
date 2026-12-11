@@ -510,8 +510,9 @@ export const PAGE_SCRIPT = `'use strict';
   }
   function failure(status) { return status === 429 ? d.busy : status === 404 ? d.none : status === 403 ? d.invalid : d.offline; }
   function unlock() {
-    // Compare times from this browser, including time spent awaiting the response.
-    var expiresAt = Date.now() + ${LINK_TTL_SECONDS * 1000};
+    // Count from this page's own steady clock, including time spent awaiting
+    // the response; a wall clock that is off, or corrected later, doesn't matter.
+    var expiresAt = performance.now() + ${LINK_TTL_SECONDS * 1000};
     return fetch('/beta/api/unlock', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -560,7 +561,7 @@ export const PAGE_SCRIPT = `'use strict';
   // fetch a fresh one with the same key.
   release.addEventListener('click', function (e) {
     var link = e.target.closest ? e.target.closest('a[data-route="global"]') : null;
-    if (!link || Date.now() < expiresAt - 60000) return;
+    if (!link || performance.now() < expiresAt - 60000) return;
     e.preventDefault();
     if (link.getAttribute('aria-disabled') === 'true') return;
     link.setAttribute('aria-disabled', 'true');

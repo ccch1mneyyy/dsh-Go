@@ -85,8 +85,9 @@ it.each([
   })();
   // Keep the browser's clock separate from the server's, including time spent
   // waiting for the response. No actual wait is needed for these boundaries.
+  // Its wall clock is an hour behind and never moves: only the steady clock counts.
   runInNewContext(PAGE_SCRIPT, { document: { getElementById: (id: string) => elements[id] },
-    fetch, location, Date: { now: () => now + offset } });
+    fetch, location, performance: { now: () => now + offset }, Date: { now: () => start - 3_600_000 } });
 
   submit({ preventDefault() {} });
   await pending; await nextTurn();
