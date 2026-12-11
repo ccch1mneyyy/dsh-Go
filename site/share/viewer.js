@@ -965,11 +965,6 @@
     var plan = timeline(entries);
     var duration = plan.duration;
 
-    // Turn index of every entry (-1 before the first turn); a turn's parts.
-    var turnOf = [];
-    var current = -1;
-    entries.forEach(function (e, i) { if (e.type === 'turn') current = i; turnOf.push(current); });
-
     host.textContent = '';
     var page = el('div', 'dv');
     var bar = el('header', 'dv-bar');
