@@ -556,13 +556,15 @@ test('a proven recall assembly still requires its prepared identities, signal an
   const context = { agent: f.first, scope: f.first, session: f.first.session, signal: control.signal };
   const proofs = new WeakMap();
   f.adapter.assemblySection = (candidate) => proofs.get(candidate);
+  proofs.set(context, { ...value.section, order: 100 });
+  assert.deepEqual(f.coordinator.sectionForAssembly(context), { ...value.section, order: 100 });
   for (const change of [
     { agent: f.agent('UNBOUND') }, { scope: {} }, { session: { id: f.first.id } },
     { signal: new AbortController().signal },
   ]) {
     const candidate = { ...context, ...change };
     proofs.set(candidate, { ...value.section, order: 100 });
-    assert.throws(() => f.coordinator.sectionForAssembly(candidate));
+    assert.throws(() => f.coordinator.sectionForAssembly(candidate), code('recall-retired'));
   }
   for (const change of [
     { name: 'other' }, { text: 'unprepared text' }, { interpolate: true }, { order: 99 },
@@ -584,12 +586,14 @@ for (const cause of ['revoke', 'memory', 'provider', 'dispose']) {
     const value = await f.coordinator.prepare({ ...prep(f.first), signal });
     const context = { agent: f.first, scope: f.first, session: f.first.session, signal };
     f.adapter.assemblySection = (candidate) => candidate === context ? { ...value.section, order: 100 } : undefined;
+    assert.deepEqual(f.coordinator.sectionForAssembly(context), { ...value.section, order: 100 });
     if (cause === 'revoke') {
       await f.coordinator.revoke({ v: 1, operationId: randomUUID(), bindingId: binding.bindingId, reason: 'user-off' });
     } else if (cause === 'memory') {
       await f.coordinator.mutateMemory('clearMemories', version(await f.baseStore.getSnapshot()));
     } else if (cause === 'provider') f.first.supported = false;
     else f.coordinator.dispose();
-    assert.throws(() => f.coordinator.sectionForAssembly(context));
+    assert.throws(() => f.coordinator.sectionForAssembly(context),
+      code(cause === 'provider' ? 'recall-adapter-unavailable' : 'recall-retired'));
   });
 }
