@@ -1071,6 +1071,7 @@
     var rows = {};       // key → {el, sig}
     var openKeys = {};   // keys the reader opened
     var closedKeys = {}; // keys the reader closed (live groups)
+    var imageClosers = new Set();
     var todoOpen = false;
     var animate = false;
 
@@ -1093,6 +1094,20 @@
     }
 
     // ── Rows ──
+    function lightbox(url) {
+      var box = el('div', 'dv-lightbox');
+      var im = el('img');
+      im.src = url;
+      im.alt = '';
+      box.appendChild(im);
+      function close() { box.remove(); document.removeEventListener('keydown', esc); imageClosers.delete(close); }
+      function esc(ev) { if (ev.key === 'Escape') close(); }
+      imageClosers.add(close);
+      box.addEventListener('click', close);
+      document.addEventListener('keydown', esc);
+      page.appendChild(box);
+    }
+
     function bubbleRow(e) {
       var row = el('div', 'dv-row dv-user');
       if (e.source && e.source !== 'user') row.appendChild(el('div', 'dv-source', e.source === 'goal' ? tr('goalResume') : e.source === 'schedule' ? tr('schedule') : tr('auto')));
@@ -1577,23 +1592,14 @@
     return {
       play: play, pause: pause, seek: seekTo, showAll: showAll,
       get time() { return now; }, get duration() { return duration; },
-      destroy: function () { pause(); document.removeEventListener('keydown', onKey); host.textContent = ''; }
+      destroy: function () {
+        pause();
+        imageClosers.forEach(function (close) { close(); });
+        document.removeEventListener('keydown', onKey);
+        host.textContent = '';
+      }
     };
   }
-
-  function lightbox(url) {
-    var box = el('div', 'dv-lightbox');
-    var im = el('img');
-    im.src = url;
-    im.alt = '';
-    box.appendChild(im);
-    function close() { box.remove(); document.removeEventListener('keydown', esc); }
-    function esc(ev) { if (ev.key === 'Escape') close(); }
-    box.addEventListener('click', close);
-    document.addEventListener('keydown', esc);
-    (document.querySelector('.dv') || document.body).appendChild(box);
-  }
-
 
   function fileName(title) {
     var base = textPrefix(String(title || tr('chat')).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').trim(), 40) || tr('chat');
