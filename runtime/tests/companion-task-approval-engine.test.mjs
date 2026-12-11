@@ -391,3 +391,109 @@ integration('real A and E persistence observer failures fail closed without a ca
   assert.deepEqual(decisions.map(event => event.data.id), asks.map(event => event.data.id));
   assert.deepEqual(decisions.map(event => event.data.outcome), ['unavailable', 'unavailable']);
 });
+
+// Original-session notes policy and model ownership use real projections.
+// The notes runner and HTTP authentication remain outside this fixture.
+integration('real full-origin public context, model selection and policy overrides own notes task snapshots', async t => {
+  const home = await mkdtemp(join(process.env.DSH_TASK_FS_ROOT, 'task-full-origin-'));
+  const f = await fixture(t, { home });
+  await f.mount('dsh-storage');
+  await f.mount('dsh-storage-json', { root: join(home, 'storage') });
+  await f.mount('dsh-storage-domain', { backend: 'json' });
+  await f.mount('dsh-sandbox-policy', { mode: 'read-only', workspaceRoot: home });
+  await f.mount('dsh-fs-sandbox', { cwd: home });
+  const handle = await f.createAgent('real-full-notes-origin');
+  f.cleanup(() => handle.dispose());
+  const origin = handle.agent;
+  assert.equal(f.ctx.agentPresets.presetForSession(origin.session), 'dsh-go-companion-full');
+  const { setApprovalPolicy } = await f.engine.load('dsh-user-approval');
+  const { setSandboxMode } = await f.engine.load('dsh-sandbox-policy');
+  const originApproval = origin.ctx.get('approval');
+  assert.equal(originApproval.overrideOf(origin.session), undefined);
+  assert.equal(originApproval.config.policy, 'ask');
+
+  const store = await openCompanionTaskStore({ facility: f.ctx.get('storageDomain'), fs: f.ctx.get('fs') });
+  f.cleanup(() => store.close());
+  const identity = { v: 1, hostStoreId: store.hostStoreId };
+  const { folderRef } = await store.bindFolder({ ...identity, path: home });
+  const taskId = 'real-full-origin-notes';
+  await store.create({ ...identity, taskId, taskRev: 1, kind: 'host.notes_to_todo',
+    origin: { sourceSessionId: 'full:real-full-notes-origin', messageId: 'synthetic-origin-message', itemNo: 0 },
+    hostSessionId: origin.id, deadlineAtMs: null, afterExit: 'continue', allowQueue: true,
+    args: { folderRef, outputDirRef: folderRef, localDate: '2026-12-11', timeZone: 'Asia/Singapore',
+      dateBy: 'modified', outputName: 'synthetic-todo.md', writeMode: 'createNew' },
+  });
+  const execution = createNotesExecutionOwner(f.ctx, store);
+  f.cleanup(() => execution.close());
+  const originalSelection = origin.model.current();
+  const model = await execution.openModel(store.read(taskId));
+  assert.equal(model.origin, origin);
+  assert.equal(model.scope, origin.ctx);
+  assert.deepEqual(model.selected, originalSelection);
+  assert.equal(model.capturedApprovalPolicy, 'ask');
+  assert.equal(model.policy.mode, 'read-only');
+  model.guard();
+  const opened = await execution.openExecution(store.read(taskId));
+  assert.equal(opened.scope, opened.agent.ctx);
+  assert.deepEqual(opened.selected, originalSelection);
+  assert.equal(opened.standingPolicy.workspaceRoot, home);
+  assert.equal(opened.agent.ctx.get('approval').overrideOf(opened.agent.session), 'ask');
+
+  const client = await f.client();
+  const grant = opened.approve('writePage', { requestedMode: 'workspace-write', justification: 'Synthetic notes approval' });
+  f.cleanup(async () => { opened.agent.cancel({ kind: 'user' }); await grant.catch(() => {}); });
+  const frame = await client.firstFrame.promise;
+  assert.equal(frame.request.toolName, 'companion.notes.writePage');
+  assert.equal((await f.answer(client, frame.eventId)).ok, true);
+  assert.equal((await grant).mode, 'workspace-write');
+  assert.equal(store.read(taskId).notes['1'].approval.outcome, 'allowed-once');
+
+  // Keep the real asynchronous history read; hold its return boundary and
+  // change the actual source projection before an old grant can be published.
+  const reading = Promise.withResolvers(), releaseRead = Promise.withResolvers();
+  const actualRead = opened.agent.session.readEvents.bind(opened.agent.session);
+  const historyGate = t.mock.method(opened.agent.session, 'readEvents', async (...args) => {
+    reading.resolve(); await releaseRead.promise; return actualRead(...args);
+  });
+  const publication = t.mock.method(store, 'saveApproval');
+  const replay = opened.approve('writePage', { requestedMode: 'workspace-write', justification: 'Synthetic resumed grant' });
+  const rejectedReplay = assert.rejects(replay, /changed/);
+  f.cleanup(() => { releaseRead.resolve(); });
+  await reading.promise;
+  origin.model.select({ ...originalSelection, model: 'changed-during-real-history-read' });
+  releaseRead.resolve();
+  await rejectedReplay;
+  assert.equal(publication.mock.callCount(), 0, 'stale source must be rejected before writing the old approval again');
+  historyGate.mock.restore(); publication.mock.restore();
+  origin.model.select(originalSelection);
+  model.guard();
+
+  setApprovalPolicy(origin.session, 'never');
+  assert.throws(model.guard, /changed/);
+  assert.throws(opened.guard, /changed/);
+  const stricter = await execution.openExecution(store.read(taskId));
+  assert.equal(stricter.agent.id, opened.agent.id);
+  assert.equal(stricter.agent.ctx.get('approval').overrideOf(stricter.agent.session), 'never');
+  const beforeFrames = client.frames.length;
+  await assert.rejects(stricter.approve('writePage', { requestedMode: 'workspace-write', justification: 'No cached grant after policy change' }));
+  await tick();
+  assert.equal(client.frames.length, beforeFrames);
+  assert.equal(store.read(taskId).notes['1'].approval.outcome, 'rejected');
+  const events = await stricter.agent.session.readEvents();
+  assert.deepEqual(events.filter(e => e.type === 'approval/decided').map(e => e.data.outcome), ['allowed-once', 'rejected']);
+
+  setApprovalPolicy(origin.session, 'ask');
+  model.guard();
+  origin.model.select({ ...originalSelection, model: 'different-synthetic-model' });
+  assert.throws(model.guard, /changed/);
+  origin.model.select(originalSelection);
+  model.guard();
+  setSandboxMode(origin.session, 'workspace-write');
+  assert.throws(model.guard, /changed/);
+  setSandboxMode(origin.session, 'read-only');
+  model.guard();
+  await handle.dispose();
+  assert.throws(model.guard, /changed/);
+  assert.equal(f.requests.length, 0);
+  assert.equal(f.gateway.getPendingRemoteEvents().length, 0);
+});
