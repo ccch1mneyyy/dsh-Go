@@ -11,7 +11,7 @@ const replayViewerPage = r'''<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-GMFlHN1/1TpH6U1NLfolYNiaHoUWL6FR0eWf+24qln0='; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-tREuH4sHUVhNGqFzZLMUTxPGBk+80QHGLF8EjcNy968='; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>__DSHGO_TITLE__</title>
 <style>/* dsh-go conversation viewer (viewer.js). Shared by the landing page and the
@@ -1211,11 +1211,6 @@ const replayViewerPage = r'''<!doctype html>
     var plan = timeline(entries);
     var duration = plan.duration;
 
-    // Turn index of every entry (-1 before the first turn); a turn's parts.
-    var turnOf = [];
-    var current = -1;
-    entries.forEach(function (e, i) { if (e.type === 'turn') current = i; turnOf.push(current); });
-
     host.textContent = '';
     var page = el('div', 'dv');
     var bar = el('header', 'dv-bar');
@@ -1992,4 +1987,4 @@ DshgoViewer.boot();
 ''';
 
 /// What the page was built from (test/share_code/replay_viewer_sync_test.dart).
-const replayViewerSourceHash = '687832c33117e6326725c07a57a56441f98ad649b5d2175eb95741926720f9d0';
+const replayViewerSourceHash = 'c8577527652fd25dbe112802d5e6fe5c0b18b42e92051373882f3716a9dac11c';
