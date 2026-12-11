@@ -812,6 +812,7 @@ class _Phone {
             httpClient: httpClient,
             codec: codec,
             now: () => worker.now,
+            retryNowMilliseconds: () => worker.elapsed.inMilliseconds,
           );
         }),
         socialNowProvider.overrideWithValue(() => currentTime?.call() ?? worker.now),
