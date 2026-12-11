@@ -467,5 +467,7 @@
   document.querySelectorAll('[data-i18n]').forEach(function (node) {
     node.textContent = tr(node.getAttribute('data-i18n'));
   });
+  // A fresh document keeps pending decodes from overwriting the next share.
+  window.addEventListener('hashchange', function () { location.reload(); });
   main();
 })();
