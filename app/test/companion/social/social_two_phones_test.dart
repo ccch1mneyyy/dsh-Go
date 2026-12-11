@@ -4571,6 +4571,67 @@ void main() {
     expect(guest.state.pace.perNeighborDailyCap, 0);
   });
 
+  test('hiding stays after an in-flight card update when the room is rebuilt', () async {
+    const watchdog = Duration(seconds: 5);
+    final slim = guest.container.read(slimModeProvider.notifier);
+    await slim.ready;
+    final actions = guest.actions;
+    final room = guest.container.listen(companionSocialProvider, (_, _) {});
+    addTearDown(room.close);
+    await actions.sync();
+    final id = guest.id;
+    final store = await phoneStore(guest);
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    final methods = <String>[];
+    worker.beforeRequest = (request) async {
+      if (request.url.path != '/api/fish/v1/$id/card' || !['PUT', 'DELETE'].contains(request.method)) return;
+      methods.add(request.method);
+      if (request.method == 'PUT' && !entered.isCompleted) {
+        entered.complete();
+        await release.future;
+      }
+    };
+    final errors = <Object>[];
+    final operations = <Future<void>>[
+      actions.publishCard(guest.state.card!.copyWith(greetingLine: '门前的花开了')).catchError(errors.add),
+    ];
+    try {
+      await entered.future.timeout(watchdog);
+      operations.add(actions.setHidden(true).catchError(errors.add));
+      await guest.until((state) => state.hidden).timeout(watchdog);
+      expect(store.hidden, isTrue);
+
+      await slim.show(SlimFeature.companion, false);
+      await guest.container.pump();
+      await actions.sync().timeout(watchdog);
+      await slim.show(SlimFeature.companion, true);
+      operations.add(guest.actions.sync().catchError(errors.add));
+      await guest.until((state) => state.ready && state.hidden).timeout(watchdog);
+      await guest.container.pump();
+      // The rebuilt room can finish its local reads, but its withdrawal must
+      // still wait for the old request already handed to the HTTP client.
+      await Future<void>.delayed(Duration.zero);
+      expect(methods, ['PUT']);
+      expect(store.pendingHosting, isNotNull);
+    } finally {
+      release.complete();
+      try {
+        await Future.wait(operations).timeout(watchdog);
+      } catch (error) {
+        errors.add(error);
+      } finally {
+        worker.beforeRequest = null;
+      }
+    }
+    expect(errors, isEmpty);
+    expect(guest.state.hidden, isTrue);
+    expect(guest.state.hostingPending, isFalse);
+    expect(store.pendingHosting, isNull);
+    expect(methods, ['PUT', 'DELETE']);
+    expect(worker.cards.containsKey(id), isFalse);
+  });
+
   test('queued hosting uses the persisted hidden choice after a failed refresh', () async {
     late _HostingStore store;
     final phone = _Phone(
