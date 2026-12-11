@@ -2975,6 +2975,105 @@ void main() {
     });
   }
 
+  test('a read-only Light archive journals repaired completed reply text for a cold reopen', () async {
+    const question = '刚才船边的是鲸吗？';
+    const raw = '甲\uD800鲸🐋乙\uDC00。e\u0301\u200B';
+    const saved = '甲\uFFFD鲸🐋乙\uFFFD。e\u0301\u200B';
+    final directory = Directory.systemTemp.createTempSync('light-reply-unicode-readonly-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final path = '${directory.path}/memory.sqlite';
+    late final _Visit visit;
+    late final MemoryRow source;
+    late final String requestId;
+    late final String model;
+    int? primaryError;
+    final parent = Zone.current;
+    final opened = Completer<_Visit>();
+    var closing = false;
+    final shutdownErrors = <SqliteException>[];
+    runZonedGuarded(
+      () {
+        _Visit.open(
+          [_message(words: raw)],
+          memoryPath: path,
+          beforeReply: (body) async {
+            final sent = visit.memory.store.requests().single;
+            expect(sent['sent_at_ms'], _now);
+            source = visit.userSource;
+            requestId = sent['id']! as String;
+            model = body['model']! as String;
+            visit.database.execute('PRAGMA query_only=ON');
+            try {
+              visit.database.execute('UPDATE memory_requests SET state=state WHERE id=?', [requestId]);
+            } on SqliteException catch (error) {
+              primaryError = error.resultCode;
+            }
+          },
+        ).then(opened.complete, onError: opened.completeError);
+      },
+      (error, stack) {
+        if (closing && error is SqliteException && error.resultCode == SqlError.SQLITE_READONLY) {
+          shutdownErrors.add(error);
+        } else {
+          parent.handleUncaughtError(error, stack);
+        }
+      },
+    );
+    visit = await opened.future;
+    try {
+      await visit.attachment.submit(question);
+      expect(visit.attachment.error, isNotNull, reason: 'repairing text must not hide the SQLite write failure');
+    } on SqliteException catch (error) {
+      expect(error.resultCode, SqlError.SQLITE_READONLY);
+    } finally {
+      closing = true;
+      try {
+        await visit.close();
+      } on SqliteException catch (error) {
+        expect(error.resultCode, SqlError.SQLITE_READONLY);
+      }
+    }
+    expect(primaryError, SqlError.SQLITE_READONLY);
+    expect(visit.requests, hasLength(1));
+    expect(visit.settlements, hasLength(1));
+    expect(visit.settlements.single.partial, isFalse);
+    final sidePath = '$path.screen-usage.sqlite';
+    expect(File(sidePath).existsSync(), isTrue);
+    final side = sqlite3.open(sidePath, mode: OpenMode.readOnly);
+    try {
+      final reply = side.select('SELECT source_id, request_id, words FROM completed_chat_replies').single;
+      expect([reply['source_id'], reply['request_id'], reply['words']], [source['id'], requestId, saved]);
+      final receipt = side.select('SELECT request_id, provider, model FROM receipts').single;
+      expect([receipt['request_id'], receipt['provider'], receipt['model']], [requestId, 'deepseek', model]);
+    } finally {
+      side.close();
+    }
+    for (var opening = 0; opening < 2; opening++) {
+      final store = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _now);
+      try {
+        final history = store.messages();
+        expect(history.map((row) => row['text']), [question, saved]);
+        expect(
+          [history.last['id'], history.last['session_id'], history.last['character_id']],
+          ['reply:${source['id']}:$requestId', source['session_id'], source['character_id']],
+        );
+        final receipt = store.requests().single;
+        expect(
+          [
+            receipt['id'],
+            receipt['sent_at_ms'],
+            receipt['terminal'],
+            receipt['input_uncached'],
+            receipt['output_tokens'],
+          ],
+          [requestId, _now, 'complete', 12, 8],
+        );
+      } finally {
+        store.close();
+      }
+    }
+  });
+
   for (final change in ['keep', 'correct', 'delete', 'account after words', 'lock after billing']) {
     test('a cold chat restores only a completed reply that still has its original source ($change)', () async {
       final room = Directory.systemTemp.createTempSync('completed-chat-');
