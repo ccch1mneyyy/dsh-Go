@@ -2,8 +2,8 @@
 // calling card. The porch shows it for confirming a draft, the neighbor sheet
 // shows a neighbor's. Tapping a line of one's own opens a one-field editor.
 
-import 'package:dsh_client/companion.dart' show companionGraphemePrefix;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../companion/social/social_models.dart';
 import '../../../companion/social/social_public_text.dart';
@@ -236,7 +236,7 @@ class _FieldEditorState extends State<_FieldEditor> {
             .split(RegExp(r'[\s,，、]+'))
             // A clipped address or number no longer looks private: only public
             // tags are clipped, the rest go whole to the publish check.
-            .map((tag) => socialPublicText(tag) == tag ? companionGraphemePrefix(tag, 12) : tag)
+            .map((tag) => socialPublicText(tag) == tag ? _runePrefix(tag, 12) : tag)
             .where((t) => t.isNotEmpty)
             .take(3)
             .toList(),
@@ -270,6 +270,7 @@ class _FieldEditorState extends State<_FieldEditor> {
                 controller: _text,
                 autofocus: true,
                 maxLength: max,
+                inputFormatters: [_RuneBudget(max)],
                 minLines: 1,
                 maxLines: lines,
                 textInputAction: lines == 1 ? TextInputAction.done : TextInputAction.newline,
@@ -285,6 +286,25 @@ class _FieldEditorState extends State<_FieldEditor> {
         ),
       ),
     );
+  }
+}
+
+/// The longest whole-character prefix within a card field's budget, which the
+/// card counts in code points: an emoji with a skin tone is two.
+String _runePrefix(String text, int max) {
+  var runes = 0;
+  return text.characters.takeWhile((c) => (runes += c.runes.length) <= max).string;
+}
+
+class _RuneBudget extends TextInputFormatter {
+  const _RuneBudget(this.max);
+  final int max;
+
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    if (newValue.text.runes.length <= max) return newValue;
+    final text = _runePrefix(newValue.text, max);
+    return TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
   }
 }
 

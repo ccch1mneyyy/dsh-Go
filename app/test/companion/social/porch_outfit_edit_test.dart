@@ -99,6 +99,27 @@ void main() {
     expect(social.state.card!.greetingLine, '进来坐。');
   });
 
+  testWidgets('a rejected edit is dropped so the next edit can go out', (tester) async {
+    final social = await openWornField(tester, input: '晴天也听黑胶的慢热小鲸鱼。');
+    social.publishFailure = const SocialException(SocialFailure.privateText);
+    await saveEdit(tester);
+    expect(find.text('晴天也听黑胶的慢热小鲸鱼。'), findsNothing);
+
+    await tester.tap(find.text('“${sampleMyCard.greetingLine}”'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.enterText(find.byType(TextField).last, '进来坐。');
+    await saveEdit(tester);
+    expect(social.state.card!.publicPersona, sampleMyCard.publicPersona);
+    expect(social.state.card!.greetingLine, '进来坐。');
+  });
+
+  testWidgets('a name of skin-toned emoji stops at what the card can carry', (tester) async {
+    final social = await openWornField(tester, fieldText: sampleMyCard.fishName, input: '👍🏽' * 13);
+    await saveEdit(tester);
+    expect(social.state.card!.fishName, '👍🏽' * 12);
+  });
+
   testWidgets('wearing a new outfit drops an edit that never went out', (tester) async {
     final social = await openWornField(tester, input: '晴天也听黑胶的慢热小鲸鱼。');
     social.publishFailure = const SocialException(SocialFailure.offline);
