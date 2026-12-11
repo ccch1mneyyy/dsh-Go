@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 const worker = resolve(__dirname, '..');
 const directories: string[] = [];
 const previous = 'A'.repeat(43);
-const commands = ['bash', 'python3', 'cat', 'dirname', 'mkdir', 'chmod', 'stat', 'uname', 'rm', 'date'];
+const commands = ['bash', 'python3', 'cat', 'dirname', 'mkdir', 'mktemp', 'chmod', 'stat', 'uname', 'rm', 'date'];
 const clean = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
   ['PATH', 'HOME', 'SystemRoot', 'WINDIR'].includes(name)));
 
