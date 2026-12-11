@@ -240,7 +240,9 @@ class RealCompanionSocialController extends CompanionSocialController {
       return await action();
     } catch (error) {
       if (error is _SocialActionCancelled || !_isCurrent(epoch)) return null;
-      if (error is SocketException || error is TimeoutException) {
+      if (error is SocketException ||
+          error is TimeoutException ||
+          error is WhaleIslandClaimException && error.error == WhaleIslandClaimError.networkError) {
         throw const SocialException(SocialFailure.offline);
       }
       rethrow;
