@@ -579,14 +579,21 @@ class RealCompanionSocialController extends CompanionSocialController {
       // A handoff may have persisted while the frame was being authenticated.
       await _reconcileRoster();
       _checkLive();
-      if (await _receive(mail, arrivedAt: DateTime.fromMillisecondsSinceEpoch(item.at))) ack.add(item.id);
+      if (mail.kind == 'visit_open' && delayed.contains(mail.from.card.fishId)) continue;
+      try {
+        if (await _receive(mail, arrivedAt: DateTime.fromMillisecondsSinceEpoch(item.at))) ack.add(item.id);
+      } on SocialException catch (e) {
+        delayed.add(mail.from.card.fishId);
+        pending ??= e;
+      }
     }
     _checkLive();
     _expireDialogues(readStartedAt);
     _render();
     await _client.ackMail(_self, ack);
     _checkLive();
-    pending ??= await _drainOutbox(delayed: delayed);
+    final delivery = await _drainOutbox(delayed: delayed);
+    pending ??= delivery;
     if (pending != null) throw pending;
     await _autoVisit();
   }
