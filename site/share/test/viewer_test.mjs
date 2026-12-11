@@ -161,16 +161,20 @@ await test('initial autoplay respects full-text and pause choices', () => {
         set textContent(value) { this.ownText = String(value); this.children = []; },
         get textContent() { return this.ownText + this.children.map((c) => c.textContent).join(''); },
       };
-      n.classList = { add() {}, contains: (name) => (n.className || '').split(' ').includes(name) };
+      n.classList = {
+        add() {}, contains: (name) => (n.className || '').split(' ').includes(name),
+        toggle(name, force) { n.className = (n.className || '').split(' ').filter((c) => c !== name).concat(force ? [name] : []).join(' '); },
+      };
       return n;
     }
     const timers = new Map(), frames = new Map();
-    let nextId = 1;
+    let nextId = 1, documentKeydown;
     const context = {
       document: {
         documentElement: { scrollHeight: 0 },
         createElement: (tag) => node(tag), createElementNS: (_, tag) => node(tag),
-        createTextNode: (text) => node('#text', text), addEventListener() {}, removeEventListener() {},
+        createTextNode: (text) => node('#text', text), removeEventListener() {},
+        addEventListener(type, listener) { if (type === 'keydown') documentKeydown = listener; },
       },
       window: { addEventListener() {}, scrollTo() {} },
       setTimeout: (fn) => { const id = nextId++; timers.set(id, fn); return id; },
@@ -178,30 +182,54 @@ await test('initial autoplay respects full-text and pause choices', () => {
       requestAnimationFrame: (fn) => { const id = nextId++; frames.set(id, fn); return id; },
       cancelAnimationFrame: (id) => frames.delete(id),
     };
-    // The real mount and click listeners run; timers only control event order, not elapsed time or layout.
+    // Real mount/click/key handlers; controlled order is not browser dispatch, elapsed time, or layout.
     runInNewContext(readFileSync(join(here, '..', 'viewer.js'), 'utf8'), context);
     const viewer = context.window.DshgoViewer;
     const conv = viewer.readConversation(conversation({ entries: [
       { type: 'turn', t: 0, d: 500, end: 'completed' },
       { type: 'user', t: 0, text: 'Hello' },
-      { type: 'reply', t: 100, d: 400, text: 'Ready' },
+      { type: 'reply', t: 100, d: 400, text: 'Ready', think: action === 'disclosure' ? 'Check' : null },
     ] }));
     const host = node('div');
     const control = viewer.mount(host, conv, { download: false, autoplay: action !== 'disabled' });
     const walk = (n) => [n, ...n.children.flatMap(walk)];
-    if (action === 'full') walk(host).find((n) => n.tagName === 'BUTTON' && n.textContent === '全文').click();
+    if (action === 'full' || action === 'disclosure') walk(host).find((n) => n.tagName === 'BUTTON' && n.textContent === '全文').click();
     if (action === 'paused') {
       const play = walk(host).find((n) => n.className === 'dv-key');
       play.click();
       play.click();
     }
+    function space(target) {
+      const event = new Event('keydown', { bubbles: true, cancelable: true });
+      Object.defineProperties(event, { key: { value: ' ' }, target: { value: target } });
+      return event;
+    }
+    let keyboard;
+    if (action === 'disclosure') {
+      const line = walk(host).find((n) => n.attrs.role === 'button' && n.listeners.keydown);
+      const body = line.parentNode.children.find((n) => n.className === 'dv-body');
+      assert.equal(control.time, control.duration);
+      assert.equal(body.hidden, true);
+      const event = space(line);
+      line.listeners.keydown(event);
+      documentKeydown(event); // Same native Event, in target-then-document bubbling order.
+      keyboard = { hidden: body.hidden, prevented: event.defaultPrevented, time: control.time, frames: frames.size };
+    }
+    if (action === 'shortcut') {
+      keyboard = [];
+      for (let i = 0; i < 2; i++) {
+        const event = space(host);
+        documentKeydown(event);
+        keyboard.push([event.defaultPrevented, frames.size]);
+      }
+    }
     const before = control.time;
     for (const [id, callback] of [...timers]) if (timers.delete(id)) callback();
-    const result = { before, after: control.time, duration: control.duration, frames: frames.size };
+    const result = { before, after: control.time, duration: control.duration, frames: frames.size, keyboard };
     control.destroy();
     return result;
   }
-  const [full, paused, automatic, disabled] = ['full', 'paused', 'automatic', 'disabled'].map(exercise);
+  const [full, paused, automatic, disabled, disclosure, shortcut] = ['full', 'paused', 'automatic', 'disabled', 'disclosure', 'shortcut'].map(exercise);
   assert.ok(full.duration > 0);
   assert.equal(full.before, full.duration);
   assert.equal(full.after, full.duration);
@@ -210,6 +238,9 @@ await test('initial autoplay respects full-text and pause choices', () => {
   assert.equal(paused.frames, 0);
   assert.equal(automatic.frames, 1);
   assert.equal(disabled.frames, 0);
+  assert.deepEqual(shortcut.keyboard, [[true, 1], [true, 0]]);
+  assert.deepEqual(disclosure.keyboard, { hidden: false, prevented: true, time: disclosure.duration, frames: 0 },
+    'disclosure Space must not restart playback');
 });
 
 await test('a tampered file or picture is refused', async () => {
