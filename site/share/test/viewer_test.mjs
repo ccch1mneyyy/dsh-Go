@@ -62,6 +62,12 @@ await test('a tampered file or picture is refused', async () => {
   const { assets } = await V.openFile(JSON.stringify(swapped));
   assert.deepEqual(assets, {});
   await assert.rejects(V.openFile('{"hello":1}'), /format/);
+  // A reserved DEFLATE block type fails after the stream was constructed.
+  await assert.rejects(V.decodeCode('Bw.AAAAAAAA'), (error) => {
+    assert.equal(error.message, 'format');
+    assert.equal(V.errorText(error), '这个文件不完整或已损坏');
+    return true;
+  });
 });
 
 async function encrypt(text, rawKey) {
@@ -76,6 +82,32 @@ async function encrypt(text, rawKey) {
 }
 
 const b64url = (bytes) => Buffer.from(bytes).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+await test('unsupported raw decompression asks for a newer browser', async () => {
+  const NativeDecompressionStream = globalThis.DecompressionStream;
+  const raw = crypto.getRandomValues(new Uint8Array(32));
+  const blob = await encrypt(fixture.file, raw);
+  const browserError = (error) => {
+    assert.equal(V.errorText(error), '这个浏览器打不开，换个新版浏览器试试');
+    assert.equal(error.message, 'browser');
+    return true;
+  };
+  try {
+    globalThis.DecompressionStream = undefined;
+    await assert.rejects(V.openFile(fixture.file), browserError);
+    // Model an API that supports gzip/deflate but rejects deflate-raw.
+    globalThis.DecompressionStream = class {
+      constructor(format) {
+        if (format === 'deflate-raw') throw new TypeError('Unsupported compression format');
+        return new NativeDecompressionStream(format);
+      }
+    };
+    assert.equal(await V.decryptHosted(blob.buffer, b64url(raw)), fixture.file);
+    await assert.rejects(V.openFile(fixture.file), browserError);
+  } finally {
+    globalThis.DecompressionStream = NativeDecompressionStream;
+  }
+});
 
 await test('hosted links: fetch, decrypt with the key after #, open', async () => {
   const raw = crypto.getRandomValues(new Uint8Array(32));

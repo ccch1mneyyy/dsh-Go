@@ -203,7 +203,9 @@
   }
 
   async function inflate(bytes, limit) {
-    var stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+    var decoder;
+    try { decoder = new DecompressionStream('deflate-raw'); } catch (e) { throw new Error('browser'); }
+    var stream = new Blob([bytes]).stream().pipeThrough(decoder);
     var reader = stream.getReader();
     var chunks = [];
     var total = 0;
