@@ -1,7 +1,15 @@
-# Canonicalize Direct writable workspace roots in the local execution world; 0.3 realpath otherwise targets the host root; test: direct-runtime-boundaries.test.mjs.
+# Canonicalize Direct workspace and additional writable roots in the local execution world; 0.3 realpath otherwise targets the host root; test: direct-runtime-boundaries.test.mjs.
 --- a/node_modules/@deepseek-ai/dsh-sandbox/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-sandbox/lib/index.js
-@@ -268,6 +268,7 @@
+@@ -245,6 +245,7 @@
+ };
+ /** Resolve existing directories, rejecting aliases that differ under the host's path comparison. */
+ function additionalRoot(path) {
++	path = globalThis[Symbol.for("dsh.go.direct")]?.toHost(path) ?? path;
+ 	let physical;
+ 	let directory;
+ 	try {
+@@ -268,6 +269,7 @@
  *   outcome; inventing a fallback would grant a path the caller never named).
  */
  function canonicalPath(path) {

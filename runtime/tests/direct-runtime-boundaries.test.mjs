@@ -30,7 +30,8 @@ async function harness(t, { direct = true, sessions = false, mounts = false } = 
   const work = join(rootfs, 'work');
   const storage = join(root, 'mounted-storage');
   await Promise.all([mkdir(work, { recursive: true }), mkdir(storage), mkdir(join(rootfs, 'root/.l2s'), { recursive: true })]);
-  const paths = createPaths(rootfs, mounts ? [{ guest: '/storage', host: storage }] : []);
+  // PhoneStorage.binds supplies both the friendly alias and an identity mount.
+  const paths = createPaths(rootfs, mounts ? [{ guest: '/storage', host: storage }, { guest: storage, host: storage }] : []);
   const previous = globalThis[directKey];
   if (direct) globalThis[directKey] = paths;
   else delete globalThis[directKey];
@@ -131,6 +132,15 @@ test('mounted storage reads use the selected execution world', async (t) => {
   assert.equal(await ctx.fs.readText(target), 'mounted');
 });
 
+test('a physical mounted path remains readable after being returned by the file provider', async (t) => {
+  const { ctx, storage } = await harness(t, { mounts: true });
+  await writeFile(join(storage, 'again.txt'), 'mount roundtrip');
+  const first = await ctx.fs.resolve('/storage/again.txt');
+  const again = await ctx.fs.resolve(ctx.fs.processPath(first));
+  assert.equal(ctx.fs.processPath(again), join(storage, 'again.txt'));
+  assert.equal(await ctx.fs.readText(again), 'mount roundtrip');
+});
+
 test('session directory preparation preserves physical traversal and refuses escapes', async (t) => {
   const { paths, root, work } = await harness(t);
   await mkdir(join(work, 'actual/sub'), { recursive: true });
@@ -190,6 +200,15 @@ test('sandbox roots follow Direct local paths with and without a Session', async
   assert.deepEqual(workspaceWritableRoots({ workspaceRoot: '/work', mode: 'read-only' }), []);
 });
 
+test('additional local writable roots use Direct paths and retain native symlink refusal', async (t) => {
+  const { rootfs, work } = await harness(t);
+  await mkdir(join(rootfs, 'extra'));
+  const roots = workspaceWritableRoots({ workspaceRoot: '/work', mode: 'workspace-write', additionalWritableRoots: ['/extra'] });
+  assert.deepEqual(roots, [work, join(rootfs, 'extra')]);
+  await symlink('extra', join(rootfs, 'extra-link'));
+  assert.throws(() => workspaceWritableRoots({ workspaceRoot: '/work', mode: 'workspace-write', additionalWritableRoots: ['/extra-link'] }), (error) => error.code === 'SANDBOX_INVALID_ROOT' && /symlinked grants/.test(error.message));
+});
+
 test('remote sandbox policies keep their selected host directory', async (t) => {
   await harness(t);
   const policy = await remoteSandboxPolicy({ mode: 'workspace-write', workspaceRoot: '/local', additionalWritableRoots: ['/local-extra'] }, '/remote/project');
@@ -229,4 +248,22 @@ test('custom and bundled skills are discovered and loaded from Direct roots', as
     assert.match(skill.content, new RegExp(`Body ${candidate.name}`));
     assert.ok(skill.path.startsWith(rootfs + '/'));
   }
+});
+
+test('project skill discovery starts in the Direct project checkout', async (t) => {
+  const { ctx, rootfs, work, cleanup } = await harness(t);
+  await mkdir(join(work, '.git'));
+  await mkdir(join(work, '.dsh/skills/project-direct'), { recursive: true });
+  await writeFile(join(work, '.dsh/skills/project-direct/SKILL.md'), '---\nname: project-direct\ndescription: Project fixture\n---\nLocal project body\n');
+  const abort = new AbortController();
+  const provider = new FileSystemSkillProvider(ctx, { signal: abort.signal, invalidate() {} }, {
+    includeDefaultRoots: true, watch: false, dshHome: '/root/.dsh', agentsHome: '/root/.agents',
+  });
+  cleanup.push(async () => { abort.abort(); await provider.dispose(); });
+  const result = await provider.list({ cwd: '/work' });
+  const candidates = Array.isArray(result) ? result : result.candidates;
+  const candidate = candidates.find((item) => item.name === 'project-direct');
+  assert.ok(candidate, 'project skill must be discovered');
+  assert.ok(candidate.locator.path.startsWith(rootfs + '/'));
+  assert.match((await provider.get(candidate, {})).content, /Local project body/);
 });
