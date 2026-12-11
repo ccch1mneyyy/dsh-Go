@@ -136,6 +136,23 @@ void main() {
       ('visit_open', {...opening(), 'guestGift': ''}),
       ('visit_open', {...opening(emptyHanded: true), 'guestGift': '擅自带礼物'}),
       ('visit_open', {...opening(), 'text': '邮箱 river@example.org'}),
+      for (final invalid in ['Tea\uD800', 'Tea\uDC00']) ...[
+        for (final field in ['text', 'note', 'guestGift']) ('visit_open', {...opening(), field: invalid}),
+        for (final field in ['text', 'giftName'])
+          ('visit_reply', {'id': id, 'turn': 1, 'text': '欢迎', 'giftName': '茶', field: invalid}),
+        for (final field in ['guestGift', 'hostGift', 'reportForHostOwner'])
+          ('visit_end', {...ending(realCount: 1), field: invalid}),
+        (
+          'visit_end',
+          {
+            ...ending(),
+            'transcript': [
+              for (var i = 0; i < 4; i++)
+                {'speaker': i.isEven ? 'guest' : 'host', 'text': i == 3 ? invalid : '听雨。'},
+            ],
+          },
+        ),
+      ],
       ('visit_decline', {'id': id}),
       ('visit_decline', {'id': id, 'turn': 1.0}),
       ('visit_decline', {'id': id, 'turn': 3}),

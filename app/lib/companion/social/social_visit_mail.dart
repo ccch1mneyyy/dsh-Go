@@ -79,6 +79,7 @@ void _text(Object? value, int? limit, {bool empty = false}) {
   if (value is! String || (!empty && value.trim().isEmpty) || (limit != null && value.characters.length > limit)) {
     throw const FormatException('Invalid public visit text');
   }
+  checkSocialTextEncoding(value);
   try {
     requirePublicText([value]);
   } on SocialException {
