@@ -2009,11 +2009,28 @@ void main() {
 
   test('closed reception brings the guest home after one inbox round trip without host model calls', () async {
     final (guestRunner, hostRunner, guestMemory, hostMemory) = await enableDialogues();
+    final guestRoom = guest.container.listen(companionSocialProvider, (_, _) {});
+    final hostRoom = host.container.listen(companionSocialProvider, (_, _) {});
+    addTearDown(guestRoom.close);
+    addTearDown(hostRoom.close);
+    await guest.actions.sync();
+    await host.actions.sync();
     await host.actions.setReceiveGuests(false);
     await openDialogue();
     final visitId = guest.state.outing!.visitId!;
     final startedAt = worker.now;
     final terminalPosts = (worker.mailPosts[host.id] ?? 0) + 2;
+
+    final guestId = guest.id;
+    final hostId = host.id;
+    final reads = <String, int>{};
+    worker.beforeRequest = (request) async {
+      for (final id in [guestId, hostId]) {
+        if (request.method == 'GET' && request.url.path == '/api/fish/v1/$id/mail') {
+          reads.update(id, (count) => count + 1, ifAbsent: () => 1);
+        }
+      }
+    };
 
     await host.actions.sync();
     final refusal = await openSocialMail(
@@ -2029,6 +2046,7 @@ void main() {
     await guest.until((state) => state.homecoming != null);
     await worker.untilMailPosts(host.id, terminalPosts);
     await guestMemory.written.future.timeout(const Duration(seconds: 10));
+    expect(reads, {hostId: 1, guestId: 1});
     final completed = (await phoneStore(guest)).visit(visitId)!;
     expect(completed.phase, SocialVisitPhase.done);
     expect(completed.realCount, 1);
@@ -2038,6 +2056,7 @@ void main() {
     expect(guestRunner.calls, ['reply:0', 'complete:1', 'summary']);
 
     await host.actions.sync();
+    expect(reads, {hostId: 2, guestId: 1});
     expect(host.state.postcards, hasLength(1));
     expect(hostRunner.calls, isEmpty);
     expect(hostMemory.captures, 0);
