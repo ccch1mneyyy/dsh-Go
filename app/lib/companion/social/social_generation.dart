@@ -44,7 +44,9 @@ final _hostDot = RegExp(r'[.．｡]');
 const _trailingPunctuationClass = r'[.,!?:;)\]}）】》」』]';
 final _trailingPunctuation = RegExp('(?<!$_trailingPunctuationClass)$_trailingPunctuationClass+' r'$');
 final _phone = RegExp(
-  r'(?<![a-z\d\uFF10-\uFF19])(?:\+?[\d\uFF10-\uFF19][ ().-]*){6,14}[\d\uFF10-\uFF19](?![a-z\d\uFF10-\uFF19])',
+  r'(?<![a-z\d\uFF10-\uFF19])'
+  r'(?:\+?[\d\uFF10-\uFF19](?:[().\u2011\u2013-]|[^\S\r\n\u000b\u000c\u0085\u2028\u2029])*){6,14}'
+  r'[\d\uFF10-\uFF19](?![a-z\d\uFF10-\uFF19])',
   caseSensitive: false,
 );
 // A bare slash can join Unicode words; multiple segments remain path candidates.
