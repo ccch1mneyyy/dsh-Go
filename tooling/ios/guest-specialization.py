@@ -24,32 +24,30 @@ EDITS = {'runtime/ohos/process/index.mjs': (('  get temporaryRoot() { return thi
                                                          '\t\t...exec.agent === void 0 ? {} : { iosGuestWorkspaceRoot: '
                                                          'exec.agent.session.header.cwd },\n'
                                                          '\t\tsignal: exec.signal'),),
- 'node_modules/@deepseek-ai/dsh-fs-local/lib/index.js': (('import { FileSystem, FsError, FsTargetKey, FsVersion } from '
+ 'node_modules/@deepseek-ai/dsh-fs-local/lib/index.js': (('import { FileSystem, FsError, fsErrorFromErrno } from '
                                                           '"@deepseek-ai/dsh-fs";',
-                                                          'import { FileSystem, FsError, FsTargetKey, FsVersion } from '
+                                                          'import { FileSystem, FsError, fsErrorFromErrno } from '
                                                           '"@deepseek-ai/dsh-fs";\n'
                                                           'const guestFilePath = (...args) => '
                                                           "globalThis[Symbol.for('dsh.go.ios.guest.owner')]?.filePath?.(...args) "
                                                           '?? args[0];'),
-                                                         ('\tasync resolve(path, opts) {\n'
-                                                          '\t\tif (opts?.signal?.aborted) throw new FsError("resolve '
-                                                          'aborted", "FS_ABORTED");',
+                                                         ('\tresolve(path, opts) {\n'
+                                                          '\t\treturn this.files.resolve(path, opts);',
                                                           '\tasync resolve(path, opts) {\n'
                                                           '\t\tif (opts?.signal?.aborted) throw new FsError("resolve '
                                                           'aborted", "FS_ABORTED");\n'
-                                                          '\t\tpath = guestFilePath(path, opts, '
-                                                          'this.ctx.get("subprocess"));'),
-                                                         ('\tasync lstat(path, opts, signal) {\n'
-                                                          '\t\tif (signal?.aborted) throw new FsError("lstat aborted", '
-                                                          '"FS_ABORTED");',
+                                                          '\t\treturn this.files.resolve(guestFilePath(path, opts, '
+                                                          'this.ctx.get("subprocess")), opts);'),
+                                                         ('\tlstat(path, opts, signal) {\n'
+                                                          '\t\treturn this.files.lstat(path, opts, signal);',
                                                           '\tasync lstat(path, opts, signal) {\n'
                                                           '\t\tif (signal?.aborted) throw new FsError("lstat aborted", '
                                                           '"FS_ABORTED");\n'
-                                                          '\t\tpath = guestFilePath(path, opts, '
-                                                          'this.ctx.get("subprocess"), { followFinalLink: false });')),
- 'node_modules/@deepseek-ai/dsh-tool-fs-search/lib/index.js': (('import { isAbsolute, join, parse, relative, sep } '
+                                                          '\t\treturn this.files.lstat(guestFilePath(path, opts, '
+                                                          'this.ctx.get("subprocess"), { followFinalLink: false }), opts, signal);')),
+ 'node_modules/@deepseek-ai/dsh-tool-fs-search/lib/index.js': (('import { isAbsolute, relative, sep } '
                                                                 'from "node:path";',
-                                                                'import { isAbsolute, join, parse, relative, sep } '
+                                                                'import { isAbsolute, relative, sep } '
                                                                 'from "node:path";\n'
                                                                 'const guestFilePath = (...args) => '
                                                                 "globalThis[Symbol.for('dsh.go.ios.guest.owner')]?.filePath?.(...args) "
