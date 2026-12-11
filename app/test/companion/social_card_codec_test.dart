@@ -110,6 +110,41 @@ void main() {
     await expectLater(codec.verify(await padded(8193)), throwsFormatException);
   });
 
+  test('signed display text rejects unpaired UTF-16 and preserves valid Unicode', () async {
+    final identity = await SocialIdentity.load(MemorySecretStore());
+    const text = 'Cafe\u0301 👩🏽‍🌾';
+    final signed = await codec.sign(
+      SocialCard(
+        fishId: identity.fishId,
+        fishName: text,
+        ownerAlias: text,
+        publicPersona: text,
+        greetingLine: text,
+        tags: [text],
+        githubLogin: 'neighbor',
+      ),
+      identity,
+      updatedAtMs: 1,
+    );
+    final decoded = await codec.verify(signed.json);
+    expect(decoded.canonical, signed.canonical);
+    expect([
+      decoded.card.fishName,
+      decoded.card.ownerAlias,
+      decoded.card.publicPersona,
+      decoded.card.greetingLine,
+      decoded.card.tags.single,
+    ], List.filled(5, text));
+    for (final invalid in ['Tea\uD800', 'Tea\uDC00']) {
+      for (final field in ['fishName', 'ownerAlias', 'publicPersona', 'greetingLine', 'tags', 'githubLogin']) {
+        final wire = signed.json..[field] = field == 'tags' ? [invalid] : invalid;
+        wire.remove('signature');
+        wire['signature'] = await identity.sign(utf8.encode(canonicalSocialJson(wire)));
+        await expectLater(codec.verify(wire), throwsFormatException, reason: field);
+      }
+    }
+  });
+
   test('island needs a v2 signature bound to this fish and the supplied DNA', () async {
     final issuer = await SocialIdentity.load(MemorySecretStore());
     final signer = await SocialIdentity.load(MemorySecretStore());
@@ -155,6 +190,8 @@ void main() {
     expect(renewed.card.island?.dna, signed.card.island?.dna);
     expect((await codec.verify(signed.json)).card.island, isNull);
     for (final invalid in [
+      {...island, 'handle': 'neighbor\uD800'},
+      {...island, 'handle': 'neighbor\uDC00'},
       {...island, 'serialNo': 43},
       {...island, 'githubId': 25},
       {...island, 'dnaHash': 'wrong'},
@@ -165,6 +202,7 @@ void main() {
       final ordinary = await pinned.sign(base, signer, updatedAtMs: 1, whaleIsland: invalid);
       expect(ordinary.card.island, isNull);
       expect(ordinary.card.fishName, base.fishName);
+      expect((ordinary.json['whaleIsland'] as Map)['handle'], invalid['handle']);
     }
     final malformed = signed.json..['whaleIsland'] = 'invalid';
     malformed.remove('signature');
