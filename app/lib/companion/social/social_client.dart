@@ -86,7 +86,11 @@ class SocialClient {
       // A corrupt, identified entry should be discarded and acknowledged on its
       // own. Preserve the other frames even if this one's encoding is invalid.
       Uint8List bytes = Uint8List(0);
-      if (at is int && body is String && body.length <= (maxSocialMailBytes * 4 + 2) ~/ 3) {
+      if (at is int &&
+          at >= 0 &&
+          at <= 8640000000000000 &&
+          body is String &&
+          body.length <= (maxSocialMailBytes * 4 + 2) ~/ 3) {
         try {
           final decoded = base64Url.decode(base64Url.normalize(body));
           if (encodeSocialBase64(decoded) == body) bytes = decoded;
