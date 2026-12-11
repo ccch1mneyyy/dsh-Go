@@ -209,21 +209,17 @@ companion-chat-usage-receipts.diff
 # Fixed Companion work belongs to the shared Android prefix.
 companion-task-approval-turn.diff
 companion-task-approval-cause.diff
-companion-notes-files.diff
 companion-task-storage.diff
 # Public lookup: direct observation and complete-input answer estimate.
 companion-public-lookup-observer.diff
 companion-lookup-answer-window.diff
 ohos-api-gateway-idle.diff
-companion-find-drafts-files.diff
-companion-read-file-capacity.diff
 companion-compare-output-window.diff
 companion-screen-image.diff
 companion-initial-provider-rejection.diff
 companion-screen-piai-image.diff
 companion-agent-model-call.diff
 office-parent-font-import.diff
-companion-receipt-file-bytes.diff
 web-table-pipes.diff
 ohos-web-converter-lazy.diff
 office-converter-lazy.diff
@@ -292,3 +288,5 @@ ohos-mcp-start-close.diff
 ohos-jobs-active.diff
 ohos-piai-text-preabort.diff
 ohos-inspector-unavailable.diff
+companion/dsh-fs-local.diff
+companion/dsh-fs-sandbox.diff
