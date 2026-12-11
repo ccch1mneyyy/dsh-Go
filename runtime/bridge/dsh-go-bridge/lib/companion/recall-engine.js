@@ -30,6 +30,7 @@ async function loadEngine(ctx) {
   if (typeof session.Session !== 'function' || typeof session.appendPluginRecord !== 'function'
     || typeof scope.scopeOf !== 'function' || typeof scope.scopeChainOf !== 'function'
     || llm.dshGoRecall?.version !== 1 || typeof llm.dshGoRecall.isDriver !== 'function'
+    || typeof llm.dshGoRecall.section !== 'function'
     || typeof deepseek.DeepSeekAdapter !== 'function' || typeof native.NativeToolExecutor !== 'function'
     || typeof pipeline.ToolExecutionPipeline !== 'function' || typeof permissions.AUTO_PRESET !== 'string'
     || !cordis.symbols?.original || [title, compaction, fork].some((module) => module.dshGoRecallVersion !== 1)) throw unavailable();
@@ -108,8 +109,11 @@ export async function createRecallEngineAdapter(ctx, { contexts } = {}) {
   function baseCapability(from = ctx) {
     if (closed || !liveFiber(ctx.fiber) || !projection) return denied('adapter-unavailable');
     const service = services(from);
-    if (['agentLoop', 'llm', 'systemPrompt'].some((name) => service[name]?.dshGoRecallVersion !== 1
-      || !liveFiber(raw(service[name])?.ctx?.fiber))) return denied('engine-unpatched');
+    if (['agentLoop', 'llm'].some((name) => service[name]?.dshGoRecallVersion !== 1)
+      || ['agentLoop', 'llm', 'systemPrompt'].some((name) => !liveFiber(raw(service[name])?.ctx?.fiber))) {
+      return denied('engine-unpatched');
+    }
+    if (typeof service.systemPrompt?.assemble !== 'function') return denied('engine-unavailable');
     if (typeof service.agents?.get !== 'function' || typeof service.sessions?.get !== 'function'
       || typeof service.agentPresets?.presetForSession !== 'function' || typeof service.agentPresets?.composedPreset !== 'function'
       || typeof service.tools?.selectExecutor !== 'function' || typeof service.llm?.registration !== 'function'
@@ -208,6 +212,12 @@ export async function createRecallEngineAdapter(ctx, { contexts } = {}) {
         records.set(agent, record); sessionOwners.set(agent.session, record);
       }
       return { agent, scope: agent };
+    },
+    // The existing loop gate retains assembly-object provenance until its own
+    // package is migrated; SystemPrompt itself needs only the public waterfall.
+    assemblySection(context) {
+      if (closed) throw unavailable();
+      return engine.dshGoRecall.section(context);
     },
     isCurrent: current,
     isClean: clean,

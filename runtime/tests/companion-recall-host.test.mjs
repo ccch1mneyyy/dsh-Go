@@ -77,6 +77,9 @@ integration('real HTTP binding reaches only its actual full Agent and retains th
   assert.equal(diagnostic.sections.filter((section) => section.name === 'dsh-go:confirmed-memory').length, 0);
   assert.equal(f.requests.length, 0, 'Diagnostic assembly neither prepares memory nor starts a model');
   await f.send(bound.agent, 'synthetic user turn');
+  const afterPreparation = await f.assemble(bound.agent);
+  assert.equal(afterPreparation.sections.filter((section) => section.name === 'dsh-go:confirmed-memory').length, 0,
+    'Diagnostic assembly cannot borrow an already prepared turn');
   await f.send(samePreset.agent, 'ordinary full-preset user turn');
   await f.send(ordinary.agent, 'ordinary user turn');
   assert.equal(f.requests.length, 3);
