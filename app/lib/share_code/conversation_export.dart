@@ -138,10 +138,14 @@ class ConversationExport {
     final times = <int, DateTime>{for (final e in source.events) e.seq: e.time};
     final modelSpans = <int, TraceSpan>{};
     final toolSpans = <String, TraceSpan>{};
+    final phoneToolSpans = <int, TraceSpan>{};
     for (final trace in source.turns) {
       for (final span in trace.spans) {
         if (span.kind == TraceKind.model && span.seq >= 0) modelSpans[span.seq] = span;
-        if (span.kind == TraceKind.tool && span.callId != null) toolSpans[span.callId!] = span;
+        if (span.kind == TraceKind.tool && span.callId != null) {
+          toolSpans[span.callId!] = span;
+          if (span.toolName == 'mcp__phone__task') phoneToolSpans[span.seq] = span;
+        }
       }
     }
 
@@ -225,7 +229,8 @@ class ConversationExport {
           ));
         case ToolChatItem(:final seq?) when tools && workInRange(seq):
           if (item.status == ToolStatus.streaming) continue;
-          final span = toolSpans[item.callId];
+          // Phone tasks expose their dispatch sequence even when call IDs repeat.
+          final span = item.name == 'mcp__phone__task' ? phoneToolSpans[seq] : toolSpans[item.callId];
           final at = span?.start ?? times[seq];
           if (at == null) continue;
           final view = ToolView.of(item);
