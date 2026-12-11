@@ -1,8 +1,4 @@
-# DSH 0.3.0-alpha.1: bounded UTF-8 terminal read tails.
-# Fix: select the bounded suffix without expanding a whole long line into a character array;
-# preserve surrogate pairs and copy only the returned suffix so it does not retain the source.
-# Regression: terminal-tail.test.mjs uses the real BashTerminalBackend and xterm emulator,
-# counts whole-line Array.from calls, and checks byte budgets plus public read metadata.
+# Select and copy a bounded UTF-8 suffix with intact surrogate pairs; 0.3 expands the whole long line into a character array before retaining a small tail; test: terminal-tail.test.mjs (real BashTerminalBackend/xterm, Array.from counts, byte budgets and read metadata).
 --- a/node_modules/@deepseek-ai/dsh-terminal-bash/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-terminal-bash/lib/index.js
 @@ -247,17 +247,25 @@
