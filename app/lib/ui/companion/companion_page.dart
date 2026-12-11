@@ -2223,15 +2223,15 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       _installing = true;
       _installError = null;
       _stageReady = false;
-      // A report still waiting is the one leaving's: never told under the next one's name.
-      _homecomingId = ref.read(companionSocialProvider).homecoming?.id ?? _homecomingId;
-      _homecomingLine = null;
     });
     try {
       await store.activate(entry.key);
       final identity = await store.characterIdentity();
       if (!mounted) return;
       setState(() {
+        // A report still waiting is the one who left's: never told under the next one's name.
+        _homecomingId = ref.read(companionSocialProvider).homecoming?.id ?? _homecomingId;
+        _homecomingLine = null;
         _setCharacter(identity.character, identity.key);
         _failure = null;
         _stageRun++;
