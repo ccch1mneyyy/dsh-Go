@@ -164,13 +164,18 @@ Stream<DeepSeekImportEvent> _import(Future<DshHttpStreamResponse> Function(DshHt
   final abort = DshHttpAbort();
   DshHttpStreamResponse? response;
   StreamSubscription<DeepSeekImportEvent>? reader;
+  StreamIterator<String>? chunks;
   var cancelled = false;
   late final StreamController<DeepSeekImportEvent> controller;
 
   Future<void> cancel() async {
     cancelled = true;
     abort.abort();
-    await reader?.cancel();
+    // Stop event delivery before waking an async parser waiting for body bytes.
+    // Cancelling an async* subscription alone does not interrupt its pending await.
+    final readerCancellation = reader?.cancel();
+    await chunks?.cancel();
+    await readerCancellation;
     await response?.cancel();
   }
 
@@ -188,7 +193,8 @@ Stream<DeepSeekImportEvent> _import(Future<DshHttpStreamResponse> Function(DshHt
       if (opened.contentType != 'application/x-ndjson') {
         throw const DshProtocolException('DeepSeek import: expected application/x-ndjson');
       }
-      reader = _readEvents(opened.body.cast<List<int>>()).listen(
+      chunks = StreamIterator(opened.body.cast<List<int>>().transform(utf8.decoder));
+      reader = _readEvents(chunks!, () => cancelled).listen(
         controller.add,
         onError: (Object error, StackTrace stack) {
           if (!cancelled) controller.addError(error, stack);
@@ -216,10 +222,15 @@ Stream<DeepSeekImportEvent> _import(Future<DshHttpStreamResponse> Function(DshHt
   return controller.stream;
 }
 
-Stream<DeepSeekImportEvent> _readEvents(Stream<List<int>> body) async* {
+Stream<DeepSeekImportEvent> _readEvents(
+  StreamIterator<String> chunks,
+  bool Function() isCancelled,
+) async* {
   final pending = StringBuffer();
   try {
-    await for (final text in body.transform(utf8.decoder)) {
+    while (await chunks.moveNext()) {
+      if (isCancelled()) return;
+      final text = chunks.current;
       var start = 0;
       for (;;) {
         final end = text.indexOf('\n', start);
@@ -237,6 +248,7 @@ Stream<DeepSeekImportEvent> _readEvents(Stream<List<int>> body) async* {
         if (event is DeepSeekImportDone || event is DeepSeekImportFailed) return;
       }
     }
+    if (isCancelled()) return;
     // Accept a complete final JSON outcome without a newline, but a torn final
     // line is an interrupted response, not an empty successful import.
     final last = pending.toString();
@@ -251,12 +263,14 @@ Stream<DeepSeekImportEvent> _readEvents(Stream<List<int>> body) async* {
       yield event;
       if (event is DeepSeekImportDone || event is DeepSeekImportFailed) return;
     }
-  } on DshProtocolException {
-    rethrow;
-  } on DeepSeekImportInterrupted {
-    rethrow;
   } catch (error) {
+    if (isCancelled()) return;
+    if (error is DshProtocolException || error is DeepSeekImportInterrupted) {
+      rethrow;
+    }
     throw DeepSeekImportInterrupted(error);
+  } finally {
+    await chunks.cancel();
   }
   throw const DeepSeekImportInterrupted();
 }
