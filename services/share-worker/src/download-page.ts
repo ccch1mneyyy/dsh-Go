@@ -263,7 +263,7 @@ export function releaseCard(lang: Lang, data: CardData): string {
   }`;
 }
 
-function page(lang: Lang, mode: Mode, body: string, options: { script?: boolean; inApp?: boolean } = {}): string {
+function page(lang: Lang, mode: Mode, body: string, options: { script?: boolean; inApp?: boolean; via?: RouteId } = {}): string {
   const t = TEXT[lang];
   const self = mode === 'public' ? '/download' : '/beta';
   return `<!doctype html>
@@ -287,7 +287,7 @@ ${body}
     <p class="privacy">${t.privacy}</p>
     <p class="line">
       <span>${t.footer}</span>
-      <a href="${self}?lang=${t.other.lang}" hreflang="${t.other.lang}" lang="${TEXT[t.other.lang].htmlLang}">${t.other.label}</a>
+      <a href="${self}?lang=${t.other.lang}${options.via ? `&amp;via=${options.via}` : ''}" hreflang="${t.other.lang}" lang="${TEXT[t.other.lang].htmlLang}">${t.other.label}</a>
     </p>
   </footer>
 </main>${options.script ? '\n<script src="/beta/beta.js"></script>' : ''}
@@ -325,10 +325,10 @@ export function lockPage(lang: Lang, inApp: boolean): string {
 }
 
 /** /download: the release, or a hint in WeChat / QQ, or "nothing yet". */
-export function publicPage(lang: Lang, inApp: boolean, data: CardData | null): string {
+export function publicPage(lang: Lang, inApp: boolean, data: CardData | null, via?: RouteId): string {
   const t = TEXT[lang];
   if (inApp) return page(lang, 'public', hint(t.openInBrowser), { inApp });
-  return page(lang, 'public', data ? releaseCard(lang, data) : hint(t.none));
+  return page(lang, 'public', data ? releaseCard(lang, data) : hint(t.none), { via });
 }
 
 export const PAGE_CSP =

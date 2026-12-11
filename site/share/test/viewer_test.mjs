@@ -1,9 +1,10 @@
-// Checks the web viewer's non-DOM half against the app:
+// Checks the web viewer against the app, with small node stubs for display helpers:
 //   - it opens a conversation file the app wrote (checksum, schema, pictures);
 //   - its replay schedule equals the app's (app/test/replay/fixtures/timeline.json,
 //     written by app/test/replay/replay_timeline_test.dart);
 //   - it decrypts a hosted blob in the agreed format (DSG1 + IV + AES-GCM of gzip);
 //   - broken or tampered input fails with the right short message.
+// The opener check records async delivery at mount; it does not render a page.
 //
 //   node site/share/test/viewer_test.mjs
 
@@ -62,6 +63,12 @@ await test('a tampered file or picture is refused', async () => {
   const { assets } = await V.openFile(JSON.stringify(swapped));
   assert.deepEqual(assets, {});
   await assert.rejects(V.openFile('{"hello":1}'), /format/);
+  // A reserved DEFLATE block type fails after the stream was constructed.
+  await assert.rejects(V.decodeCode('Bw.AAAAAAAA'), (error) => {
+    assert.equal(error.message, 'format');
+    assert.equal(V.errorText(error), '这个文件不完整或已损坏');
+    return true;
+  });
 });
 
 async function encrypt(text, rawKey) {
@@ -76,6 +83,32 @@ async function encrypt(text, rawKey) {
 }
 
 const b64url = (bytes) => Buffer.from(bytes).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+await test('unsupported raw decompression asks for a newer browser', async () => {
+  const NativeDecompressionStream = globalThis.DecompressionStream;
+  const raw = crypto.getRandomValues(new Uint8Array(32));
+  const blob = await encrypt(fixture.file, raw);
+  const browserError = (error) => {
+    assert.equal(V.errorText(error), '这个浏览器打不开，换个新版浏览器试试');
+    assert.equal(error.message, 'browser');
+    return true;
+  };
+  try {
+    globalThis.DecompressionStream = undefined;
+    await assert.rejects(V.openFile(fixture.file), browserError);
+    // Model an API that supports gzip/deflate but rejects deflate-raw.
+    globalThis.DecompressionStream = class {
+      constructor(format) {
+        if (format === 'deflate-raw') throw new TypeError('Unsupported compression format');
+        return new NativeDecompressionStream(format);
+      }
+    };
+    assert.equal(await V.decryptHosted(blob.buffer, b64url(raw)), fixture.file);
+    await assert.rejects(V.openFile(fixture.file), browserError);
+  } finally {
+    globalThis.DecompressionStream = NativeDecompressionStream;
+  }
+});
 
 await test('hosted links: fetch, decrypt with the key after #, open', async () => {
   const raw = crypto.getRandomValues(new Uint8Array(32));
@@ -102,10 +135,28 @@ await test('hosted links: wrong key, missing blob, network, bad magic', async ()
   const bad = blob.slice();
   bad[0] = 0x58;
   await assert.rejects(V.decryptHosted(bad.buffer, b64url(raw)), /format/);
+  await assert.rejects(V.openHosted('a1B2c3D4e5', b64url(raw), async () => new Response(bad)), /format/);
   await assert.rejects(V.openHosted('a1B2c3D4e5', b64url(raw), async () => new Response('', { status: 404 })), /gone/);
   await assert.rejects(V.openHosted('a1B2c3D4e5', b64url(raw), async () => { throw new TypeError('offline'); }), /network/);
   assert.equal(V.errorText(new Error('gone')), '链接已过期或被删除');
   assert.equal(V.errorText(new Error('key')), '链接不完整');
+});
+
+await test('hosted links: body read failure is a network error', async () => {
+  let pulls = 0;
+  const body = new ReadableStream({
+    pull(controller) {
+      if (++pulls === 1) controller.enqueue(Uint8Array.of(0x44, 0x53, 0x47, 0x31));
+      else controller.error(new TypeError('connection reset'));
+    },
+  }, { highWaterMark: 0 });
+  await assert.rejects(V.openHosted('a1B2c3D4e5', b64url(new Uint8Array(32)), async () =>
+    new Response(body, { status: 200 })), (error) => {
+    assert.equal(V.errorText(error), '没能打开，检查网络后重试');
+    assert.equal(error.message, 'network');
+    return true;
+  });
+  assert.equal(pulls, 2);
 });
 
 await test('newer files ask for an update', async () => {
@@ -152,6 +203,161 @@ await test('export filename keeps complete Unicode pairs after existing cleaning
   assert.equal(fileName(' / ' + 'a'.repeat(39) + '😀x'), 'a'.repeat(39) + '.dshgo');
   assert.equal(fileName(' /:*?"<>| '), '对话.dshgo');
   assert.ok(fileName('a'.repeat(39) + '😀x').isWellFormed());
+});
+
+await test('thinking preview keeps complete Unicode pairs and the full body', () => {
+  const source = readFileSync(join(here, '..', 'viewer.js'), 'utf8');
+  const anchor = '  function mount(host, conv, opts) {';
+  assert.equal(source.split(anchor).length, 2);
+  function node() {
+    return { children: [], style: {}, setAttribute() {}, addEventListener() {},
+      appendChild(child) { this.children.push(child); return child; } };
+  }
+  const context = { document: { documentElement: {}, createElement: node, createElementNS: node } };
+  // Enter the real nested renderer in this VM without mounting the replay controls.
+  runInNewContext(source.replace(anchor, anchor + '\n var openKeys = {}; return thinkRow("preview", opts.text, false, 0);'), context);
+  for (const [text, expected] of [
+    ['a'.repeat(161), 'a'.repeat(160)],
+    ['a'.repeat(158) + '😀x', 'a'.repeat(158) + '😀'],
+    ['a'.repeat(159) + '😀x', 'a'.repeat(159)],
+  ]) {
+    const thought = context.DshgoViewer.readConversation(conversation({ entries: [{ type: 'reply', think: text }] })).entries[0].think;
+    const row = context.DshgoViewer.mount(null, null, { text: thought });
+    const preview = row.children[0].children.find((child) => child.className === 'dv-detail').textContent;
+    assert.equal(preview, expected);
+    assert.ok(preview.isWellFormed());
+    assert.ok(preview.length <= 160);
+    assert.equal(row.children[1].children[0].textContent, text);
+  }
+});
+
+await test('only the latest file selection may deliver a result', async () => {
+  const source = readFileSync(join(here, '..', 'viewer.js'), 'utf8');
+  const mount = '  function mount(host, conv, opts) {';
+  const end = "    document.addEventListener('drop', drop);\n  }";
+  assert.equal(source.split(mount).length, 2);
+  assert.equal(source.split(end).length, 2);
+  // Keep the real take/openFile; only expose its promise and record mount's inputs.
+  const bridged = source
+    .replace(mount, mount + '\n    host.mounts.push({ conv: conv, assets: opts.assets, fileText: opts.fileText }); return;')
+    .replace(end, "    document.addEventListener('drop', drop);\n    return take;\n  }");
+  const code = JSON.parse(fixture.file).code;
+  const results = [];
+  for (const [lateText, tooLarge] of [[code, false], ['{"hello":1}', true], [code, true]]) {
+    const nodes = [], titles = [], detached = [];
+    const node = () => ({ appendChild() {}, addEventListener() {} });
+    const document = {
+      createElement() { const n = node(); nodes.push(n); return n; },
+      addEventListener() {},
+      removeEventListener(type) { detached.push(type); },
+      set title(value) { titles.push(value); },
+    };
+    const context = { document, Blob, DecompressionStream, TextDecoder, crypto, atob, btoa };
+    runInNewContext(bridged, context);
+    const host = { ...node(), mounts: [] };
+    const take = context.DshgoViewer.opener(host);
+    const error = nodes.find((n) => n.className === 'dv-error');
+    let release;
+    const old = take({ size: code.length, text: () => new Promise((resolve) => { release = resolve; }) });
+    await take({ size: tooLarge ? 32 * 1024 * 1024 + 1 : fixture.file.length, text: async () => fixture.file });
+    release(lateText);
+    await old; // Observe the old completion, not just the instant B finishes.
+    results.push({
+      mounts: host.mounts.map(({ conv, assets, fileText }) => ({
+        title: conv.title, entries: conv.entries.length, images: Object.keys(assets).length, latestText: fileText === fixture.file,
+      })),
+      titles, detached, error: error.hidden ? null : error.textContent,
+    });
+  }
+  assert.deepEqual(results, [
+    {
+      mounts: [{ title: '修复登录重复提交', entries: 14, images: 1, latestText: true }],
+      titles: ['修复登录重复提交 · dsh-go'], detached: ['dragenter', 'dragover', 'dragleave', 'drop'], error: null,
+    },
+    { mounts: [], titles: [], detached: [], error: '文件太大' },
+    { mounts: [], titles: [], detached: [], error: '文件太大' },
+  ]);
+});
+
+await test('fenced code highlights only registered languages and tokens', () => {
+  function element(tag, text = '') {
+    const children = [];
+    return {
+      tag, children, className: '',
+      appendChild(child) { children.push(child); return child; },
+      addEventListener() {},
+      set textContent(value) { text = String(value); children.length = 0; },
+      get textContent() { return text + children.map((child) => child.textContent).join(''); },
+    };
+  }
+  const context = {
+    document: {
+      createElement: (tag) => element(tag),
+      createTextNode: (text) => element('#text', text),
+    },
+  };
+  runInNewContext(readFileSync(join(here, '..', 'viewer.js'), 'utf8'), context);
+  const code = 'constructor toString __proto__ hasOwnProperty valueOf ordinary const true 42';
+  const languages = ['unknown-language', 'constructor', '__proto__', 'toString', 'js', 'javascript'];
+  const actual = languages.map((language) => {
+    const host = element('div');
+    context.DshgoViewer.markdown('```' + language + '\n' + code + '\n```', host);
+    const rendered = host.children[0].children[1].children[0];
+    assert.equal(rendered.tag, 'code');
+    assert.equal(rendered.textContent, code);
+    return { language, tokens: rendered.children.filter((child) => child.className).map((child) => [child.textContent, child.className]) };
+  });
+  const known = [['const', 'dv-k'], ['true', 'dv-n'], ['42', 'dv-n']];
+  assert.deepEqual(actual, [
+    { language: 'unknown-language', tokens: [] },
+    { language: 'constructor', tokens: [] },
+    { language: '__proto__', tokens: [] },
+    { language: 'toString', tokens: [] },
+    { language: 'js', tokens: known },
+    { language: 'javascript', tokens: known },
+  ]);
+});
+
+await test('code fences close only with the same marker and sufficient length', () => {
+  function node(tag, text = '') {
+    return {
+      tag, children: [], ownText: text,
+      appendChild(child) { this.children.push(child); return child; },
+      addEventListener() {},
+      set textContent(value) { this.ownText = value; this.children = []; },
+      get textContent() { return this.ownText + this.children.map((c) => c.textContent).join(''); },
+    };
+  }
+  const context = { document: { createElement: (tag) => node(tag), createTextNode: (text) => node('#text', text) } };
+  // Real markdown/codeBlock run unchanged; nodes record text and block membership, not layout.
+  runInNewContext(readFileSync(join(here, '..', 'viewer.js'), 'utf8'), context);
+  const cases = [
+    { lines: ['```text', 'alpha', '```', 'outside'], language: 'text', body: 'alpha' },
+    { lines: ['~~~text', 'alpha', '~~~~~', 'outside'], language: 'text', body: 'alpha' },
+    {
+      lines: ['````markdown', '```js', "console.log('hi');", '```', '````', 'outside'],
+      language: 'markdown', body: "```js\nconsole.log('hi');\n```",
+    },
+    { lines: ['```text', 'before', '```~~~', 'after', '```', 'outside'], language: 'text', body: 'before\n```~~~\nafter' },
+  ];
+  const actual = cases.map(({ lines }) => {
+    const parent = node('root');
+    context.DshgoViewer.markdown(lines.join('\n'), parent);
+    return parent.children.map((child) => child.className === 'dv-code'
+      ? { kind: 'code', language: child.children[0].children[0].textContent, text: child.children[1].children[0].textContent }
+      : { kind: child.tag, text: child.textContent });
+  });
+  assert.deepEqual(actual, cases.map(({ language, body }) => [
+    { kind: 'code', language, text: body }, { kind: 'p', text: 'outside' },
+  ]));
+});
+
+await test('streaming repair treats fences the way the renderer does', () => {
+  // A shorter fence inside a longer one is code, so its text is left alone.
+  assert.equal(V.repairStream('````text\n```\nvalue **'), '````text\n```\nvalue **');
+  assert.equal(V.repairStream('```text\n~~~\nvalue **'), '```text\n~~~\nvalue **');
+  // Once the block is closed, an unfinished bold run outside it is completed.
+  assert.equal(V.repairStream('````text\n```\n````\nvalue **'), '````text\n```\n````\nvalue ****');
 });
 
 console.log(`${passed} passed`);

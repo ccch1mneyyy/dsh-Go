@@ -11,7 +11,7 @@ const replayViewerPage = r'''<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-0X3iAnMJqb0FKsQo71/1PUtsBzXFAZEP71iwrzI2GYc='; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ICFPovzgfBu4aL38N3SNEeJJds2auo3KbfpspNXvkt4='; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>__DSHGO_TITLE__</title>
 <style>/* dsh-go conversation viewer (viewer.js). Shared by the landing page and the
@@ -449,7 +449,9 @@ const replayViewerPage = r'''<!doctype html>
   }
 
   async function inflate(bytes, limit) {
-    var stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+    var decoder;
+    try { decoder = new DecompressionStream('deflate-raw'); } catch (e) { throw new Error('browser'); }
+    var stream = new Blob([bytes]).stream().pipeThrough(decoder);
     var reader = stream.getReader();
     var chunks = [];
     var total = 0;
@@ -668,7 +670,9 @@ const replayViewerPage = r'''<!doctype html>
     }
     if (res.status === 404 || res.status === 410) throw new Error('gone');
     if (!res.ok) throw new Error('network');
-    var text = await decryptHosted(await res.arrayBuffer(), keyText);
+    var bytes;
+    try { bytes = await res.arrayBuffer(); } catch (e) { throw new Error('network'); }
+    var text = await decryptHosted(bytes, keyText);
     var opened = await openFile(text);
     opened.fileText = text;
     return opened;
@@ -888,6 +892,12 @@ const replayViewerPage = r'''<!doctype html>
     });
   }
 
+  /** What closes the code fence [line] opens (same marker, at least as long), or null. */
+  function fenceCloser(line) {
+    var fence = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
+    return fence && new RegExp('^' + fence[1].charAt(0) + '{' + fence[1].length + ',}$');
+  }
+
   function markdown(src, parent) {
     var lines = String(src).replace(/\r\n?/g, '\n').split('\n');
     var i = 0;
@@ -898,11 +908,11 @@ const replayViewerPage = r'''<!doctype html>
       var fence = /^\s{0,3}(`{3,}|~{3,})\s*([^`\s]*)?.*$/.exec(l);
       if (fence) {
         flush();
-        var mark = fence[1];
+        var closing = fenceCloser(l);
         var lang = (fence[2] || '').toLowerCase();
         var body = [];
         i++;
-        while (i < lines.length && !(lines[i].trim().indexOf(mark.charAt(0) === '`' ? '```' : '~~~') === 0 && lines[i].trim().replace(/[`~]/g, '') === '')) {
+        while (i < lines.length && !closing.test(lines[i].trim())) {
           body.push(lines[i]);
           i++;
         }
@@ -968,9 +978,11 @@ const replayViewerPage = r'''<!doctype html>
   /** Text cut mid-stream, closed for display: an open code span or bold. */
   function repairStream(text) {
     var lines = text.split('\n');
-    var fences = 0;
-    lines.forEach(function (l) { if (/^\s{0,3}(```|~~~)/.test(l)) fences++; });
-    if (fences % 2) return text; // inside a code block: shown as code already
+    var closing = null;
+    lines.forEach(function (l) {
+      if (closing) { if (closing.test(l.trim())) closing = null; } else closing = fenceCloser(l);
+    });
+    if (closing) return text; // inside a code block: shown as code already
     var last = lines[lines.length - 1];
     var ticks = (last.match(/`/g) || []).length;
     if (ticks % 2) last += '`';
@@ -1006,13 +1018,13 @@ const replayViewerPage = r'''<!doctype html>
     css: 'important',
     yaml: 'true false null yes no on off'
   };
-  var LIT = { 'true': 1, 'false': 1, 'null': 1, 'undefined': 1, 'None': 1, 'True': 1, 'False': 1, 'nil': 1 };
-  var ALIAS = {
+  var LIT = Object.assign(Object.create(null), { 'true': 1, 'false': 1, 'null': 1, 'undefined': 1, 'None': 1, 'True': 1, 'False': 1, 'nil': 1 });
+  var ALIAS = Object.assign(Object.create(null), {
     javascript: 'js', jsx: 'js', ts: 'js', typescript: 'js', tsx: 'js', mjs: 'js', cjs: 'js', json: 'js', jsonc: 'js',
     python: 'py', py3: 'py', bash: 'sh', shell: 'sh', zsh: 'sh', console: 'sh', sh: 'sh', fish: 'sh', ps1: 'sh', powershell: 'sh',
     golang: 'go', rs: 'rust', cpp: 'c', 'c++': 'c', h: 'c', hpp: 'c', cs: 'c', csharp: 'c', java: 'c', kotlin: 'c', kt: 'c', swift: 'c', scala: 'c', php: 'c',
     yml: 'yaml', scss: 'css', less: 'css', postgres: 'sql', mysql: 'sql', sqlite: 'sql', dart: 'dart', go: 'go', rust: 'rust', c: 'c', sql: 'sql', css: 'css', yaml: 'yaml', js: 'js'
-  };
+  });
 
   function highlight(code, lang, parent) {
     var family = ALIAS[lang] || null;
@@ -1027,7 +1039,7 @@ const replayViewerPage = r'''<!doctype html>
     if (!family || code.length > 60000) { parent.textContent = code; return; }
     var hash = family === 'py' || family === 'sh' || family === 'yaml';
     var slash = family !== 'py' && family !== 'sh' && family !== 'yaml' && family !== 'sql';
-    var words = {};
+    var words = Object.create(null);
     (KW[family] || '').split(' ').forEach(function (w) { words[w] = 1; });
     var ci = family === 'sql';
     var re = new RegExp([
@@ -1319,7 +1331,7 @@ const replayViewerPage = r'''<!doctype html>
       g.appendChild(icon('think'));
       ln.appendChild(g);
       ln.appendChild(el('span', 'dv-label', active ? tr('thinkingActive') : tr('thinking')));
-      ln.appendChild(el('span', 'dv-detail', text.replace(/\s+/g, ' ').slice(0, 160)));
+      ln.appendChild(el('span', 'dv-detail', textPrefix(text.replace(/\s+/g, ' '), 160)));
       if (active) ln.appendChild(el('span', 'dv-spin'));
       ln.appendChild(icon('chevron', 'dv-chev'));
       row.appendChild(ln);
@@ -1765,6 +1777,7 @@ const replayViewerPage = r'''<!doctype html>
   /** 「查看对话」: pick a `.dshgo` file or drop one anywhere on the page. */
   function opener(host, opts) {
     opts = opts || {};
+    var selection = 0;
     var input = el('input');
     input.type = 'file';
     input.accept = '.dshgo,application/vnd.dshgo+json,application/json';
@@ -1779,14 +1792,17 @@ const replayViewerPage = r'''<!doctype html>
     c.appendChild(error);
     async function take(file) {
       if (!file) return;
+      var selected = ++selection;
       if (file.size > 32 * 1024 * 1024) { error.textContent = tr('fileTooLarge'); error.hidden = false; return; }
       try {
         var text = await file.text();
         var opened = await openFile(text);
+        if (selected !== selection) return;
         mount(host, opened.conversation, { assets: opened.assets, fileText: text, download: opts.download });
         document.title = opened.conversation.title + ' · dsh-go';
         detachDrop();
       } catch (e) {
+        if (selected !== selection) return;
         error.textContent = errorText(e);
         error.hidden = false;
       }
@@ -1880,6 +1896,7 @@ const replayViewerPage = r'''<!doctype html>
     timeline: timeline,
     mount: mount,
     markdown: markdown,
+    repairStream: repairStream,
     errorText: errorText,
     PACE: PACE
   };
@@ -1891,4 +1908,4 @@ DshgoViewer.boot();
 ''';
 
 /// What the page was built from (test/share_code/replay_viewer_sync_test.dart).
-const replayViewerSourceHash = '32d4723597c6f2851b082126c6486649d830043acca21d841305cf5cdccb7e4b';
+const replayViewerSourceHash = '8c919dfd379e01d2f00c09c5b0f4db9d86826fabc54bcd1937476b4aee93e5bb';

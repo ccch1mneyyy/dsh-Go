@@ -19,7 +19,7 @@ import { type Lang, type Mode, asLang, pageResponse, pickLang, publicPage } from
 import type { Env } from './env';
 import { COMMON, type Ctx, plain, serveObject } from './files';
 import { burstAllowed, clientKey } from './limits';
-import { type Route, countryOf, dlUrl, pickRoute, routesFor } from './routes';
+import { type Route, type RouteId, countryOf, dlUrl, pickRoute, routesFor } from './routes';
 import { countDownload } from './stats';
 
 /** DOWNLOAD_ACCESS: "public" opens /download; anything else keeps the key. */
@@ -79,13 +79,15 @@ export async function download(request: Request, env: Env, ctx: Ctx): Promise<Re
     const inApp = inAppBrowser(request);
     const build = inApp ? null : await latestBuild(env, ctx);
     let card = null;
+    let explicitRoute: RouteId | undefined;
     if (build) {
       // The buttons go through /download/get, which counts and redirects.
       const lang = asLang(url.searchParams.get('lang'));
       const routes = routesFor(env, build, globalUrl(env, build)).map((r) => ({ id: r.id, url: getUrl(r, build.version, lang) }));
       card = { build, routes, selected: pickRoute(routes, countryOf(request), url.searchParams.get('via')) };
+      if (card.selected === url.searchParams.get('via')) explicitRoute = card.selected;
     }
-    return pageResponse(request, publicPage(pickLang(request), inApp, card));
+    return pageResponse(request, publicPage(pickLang(request), inApp, card, explicitRoute));
   }
   if (path === '/download/get') return get(request, env, ctx, url);
   if (path === '/download/') {
