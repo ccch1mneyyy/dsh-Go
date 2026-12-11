@@ -2370,7 +2370,9 @@ void main() {
     await actions.sync().timeout(watchdog);
     await guest.container.pump();
     expect(guest.container.read(slimModeProvider).shows(SlimFeature.companion), isFalse);
-    await syncReply(host, guest);
+    final replyPosts = (worker.mailPosts[guestId] ?? 0) + 1;
+    await host.actions.sync();
+    await worker.untilMailPosts(guestId, replyPosts);
     expect(worker.mail[guestId], hasLength(1));
     expect(guestRunner.calls, ['reply:0']);
     expect(hiddenReads, 0);
