@@ -154,7 +154,6 @@ piai-discovery-response-cancel.diff
 attachment-direct-boundary.diff
 zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-companion-recall-gates.diff
 zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-phone-caller.diff
-zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-companion-signals.diff
 tool-author-annotation-keys.diff
 zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-phone-run-end.diff
 tool-schema-keyword-types.diff
@@ -292,3 +291,5 @@ companion/dsh-session.diff
 companion/dsh-session-store.diff
 companion/dsh-session-data-persisted.diff
 companion/dsh-subagent.diff
+companion/dsh-tools.diff
+companion/dsh-tool-bash.diff

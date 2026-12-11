@@ -1,33 +1,8 @@
-# DSH 0.2.2-rc.1: trusted execution facts and metadata-only post-commit publisher.
---- a/node_modules/@deepseek-ai/dsh-tool-bash/lib/index.js
-+++ b/node_modules/@deepseek-ai/dsh-tool-bash/lib/index.js
-@@ -1,3 +1,4 @@
-+export const dshGoCompanionResultVersion = 1;
- import z from "@deepseek-ai/schemastery";
- import { isAbsolute, sep } from "node:path";
- import { TOOL_ABORTED, defineTool } from "@deepseek-ai/dsh-tools";
-@@ -489,7 +490,7 @@
- 				...stopped !== void 0 ? { stopped } : {}
- 			};
- 		};
--		return defineTool({
-+		const definition = defineTool({
- 			name: "bash",
- 			description: bashDescription(),
- 			parameters: {
-@@ -711,6 +712,7 @@
- 			presentCall: presentBashCall,
- 			presentResult: presentBashResult
- 		});
-+		return ctx.tools.dshGoCompanionResults?.bash(definition) ?? definition;
- 	};
- 	if (!backgroundEnabled) {
- 		ctx.tools.register(bashTool(void 0));
 --- a/node_modules/@deepseek-ai/dsh-tools/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-tools/lib/index.js
 @@ -1,9 +1,120 @@
 +export const dshGoCompanionResultVersion = 1;
- import { a as ToolNotFoundError, c as assertObjectJsonSchema, d as isPlainJsonArray, f as isPlainJsonRecord, h as ToolExecutorUnavailableError, i as ToolActivationError, l as assertSupportedJsonSchema, m as ToolBatchExecutionError, n as TOOL_ABORTED, o as ToolOutputError, p as validateJsonSchemaValue, r as TOOL_ABORTED_BEFORE_DISPATCH, s as JsonSchemaError, t as RUN_CODE_NAME, u as isJsonSchemaRecord } from "./shared-DTdn5dXO.js";
+ import { A as validateJsonSchemaValue, C as ToolOutputError, D as isJsonSchemaRecord, E as assertSupportedJsonSchema, M as ToolRegistryUnavailableError, O as isPlainJsonArray, S as ToolNotFoundError, T as assertObjectJsonSchema, _ as RUN_CODE_NAME, b as ToolCompositionError, c as assertToolDefinition, d as listToolCandidates, f as mergeToolCandidate, g as HostUnsupportedError, h as HostUnavailableError, j as ToolBatchExecutionError, k as isPlainJsonRecord, l as collectToolCandidates, m as resolveToolList, o as executeToolBatch, p as resolveToolCandidate, t as ToolExecutionPipeline, u as findToolCandidate, v as TOOL_ABORTED, w as JsonSchemaError, x as ToolContextUnavailableError, y as TOOL_ABORTED_BEFORE_DISPATCH } from "./shared-DQyaYz78.js";
  import { Service } from "@deepseek-ai/cordis";
  import z from "@deepseek-ai/schemastery";
  import { AnonymousEntries, NamedEntries, ScopedLayers, scopeChainOf, scopeOf } from "@deepseek-ai/dsh-scope";
@@ -146,31 +121,51 @@
  //#region lib/types/schema.js
  /** Unified JSON-value schema DSL, inference, compilation, and tool definition helpers. @module dsh-tools/schema */
  const ANNOTATION_KEYS = [
-@@ -402,6 +513,7 @@
- };
- /** Concrete tool registry and scoped executor dispatcher. */
+@@ -423,6 +534,8 @@
+ * entries, and a PTC root binds them in programs.
+ */
  var ToolsService = class extends Service {
++	dshGoRecallVersion = 1;
 +	dshGoCompanionResults = createCompanionResultRegistry();
  	static inject = ["systemPrompt"];
  	static Config = z.object({
- 		mode: z.never().description("Removed. Mount a native or PTC tool executor instead."),
+ 		mode: z.never().description("Removed. Mount a native or PTC root tool registry instead."),
+@@ -770,6 +883,10 @@
+ 		const root = this.selectBaseRoot(scope);
+ 		return [...scopeChainOf(scope), this.unscoped].map((key) => this.hosts.get(key)).find((found) => found !== void 0) ?? root;
+ 	}
++	/** Exact selected registry identity for the pinned recall adapter. */
++	dshGoRecallRoot(scope) {
++		return this.selectRoot(scope);
++	}
+ 	/**
+ 	* Select the execution host registry for the calling scope and the scopes
+ 	* below it without their own. `ctx.tools` includes the root each viewing
 --- a/node_modules/@deepseek-ai/dsh-tools/lib/pipeline.js
 +++ b/node_modules/@deepseek-ai/dsh-tools/lib/pipeline.js
-@@ -1,3 +1,4 @@
+@@ -1,2 +1,3 @@
 +export const dshGoCompanionResultVersion = 1;
- import { a as ToolNotFoundError, m as ToolBatchExecutionError, n as TOOL_ABORTED, o as ToolOutputError, p as validateJsonSchemaValue, r as TOOL_ABORTED_BEFORE_DISPATCH } from "./shared-DTdn5dXO.js";
- import { scopeTarget } from "@deepseek-ai/dsh-scope";
- import { dshGoRecall, HarnessError, createToolResultMessage } from "@deepseek-ai/dsh-llm";
-@@ -51,7 +52,7 @@
- 		phoneCaller = Object.freeze({ sessionId: agent.session.id, runId: `${epoch}:${input.log.turn}` });
- 	}
+ import { a as DEFAULT_MAX_PARALLEL_TOOL_CALLS, i as ToolStep, n as AgentToolRegistry, o as executeToolBatch, r as NativeToolRegistry, s as ToolEntries, t as ToolExecutionPipeline } from "./shared-DQyaYz78.js";
+ export { AgentToolRegistry, DEFAULT_MAX_PARALLEL_TOOL_CALLS, NativeToolRegistry, ToolEntries, ToolExecutionPipeline, ToolStep, executeToolBatch };
+--- a/node_modules/@deepseek-ai/dsh-tools/lib/shared-DQyaYz78.js
++++ b/node_modules/@deepseek-ai/dsh-tools/lib/shared-DQyaYz78.js
+@@ -1,5 +1,5 @@
+ import { AnonymousEntries, NamedEntries, scopeTarget } from "@deepseek-ai/dsh-scope";
+-import { HarnessError, createToolResultMessage } from "@deepseek-ai/dsh-llm";
++import { dshGoRecall, HarnessError, createToolResultMessage } from "@deepseek-ai/dsh-llm";
+ import { assertNever, deepFreeze, isJsonValue, snapshotJsonValue } from "@deepseek-ai/dsh-util-values";
+ import { errorMessage } from "@deepseek-ai/dsh-error";
+ //#region lib/types/registry.js
+@@ -908,7 +908,7 @@
+ async function executeToolBatch(input, pipeline) {
+ 	const { calls: toolCalls, signal, agent, toolStep, maxParallelToolCalls } = input;
  	if (maxParallelToolCalls !== void 0 && (!Number.isInteger(maxParallelToolCalls) || maxParallelToolCalls < 1)) throw new RangeError("maxParallelToolCalls must be a positive integer");
 -	const settlement = new BatchSettlement(input);
 +	const settlement = new BatchSettlement(input, pipeline.tools.dshGoCompanionResults);
  	try {
  		const planned = toolCalls.map((block) => ({
  			block,
-@@ -203,8 +204,9 @@
+@@ -1059,8 +1059,9 @@
  	input;
  	results = [];
  	contexts = [];
@@ -181,7 +176,7 @@
  	}
  	start(block) {
  		if (this.input.log === void 0) return void 0;
-@@ -220,7 +222,9 @@
+@@ -1076,7 +1077,9 @@
  	commit(block, result, callSeq) {
  		if (this.input.log !== void 0) {
  			const { agent, log: { turn, step } } = this.input;
@@ -192,7 +187,7 @@
  				turn,
  				step,
  				message: createToolResultMessage({
-@@ -234,6 +238,7 @@
+@@ -1090,6 +1093,7 @@
  				surfaceOp: "append",
  				sourceEventSeqs: [callSeq]
  			});
@@ -200,15 +195,69 @@
  		}
  		this.results.push({
  			callId: block.id,
-@@ -360,6 +365,7 @@
- 				arguments: deepFreeze(detached)
- 			};
- 			dshGoRecall.captureTool(execution, agent);
-+			this.tools.dshGoCompanionResults?.capture(execution, visible);
- 			this.deferredContexts.set(execution, deferredContexts);
- 			this.contentFinalizers.set(execution, finalizerFor());
- 			if (!rejected) this.contentProjectors.set(execution, capturedProjector);
-@@ -595,6 +601,7 @@
+@@ -1170,6 +1174,7 @@
+ * offers every registration its scope sees.
+ */
+ var NativeToolRegistry = class {
++	dshGoRecallVersion = 1;
+ 	entries;
+ 	/** @param label - registry name used in duplicate and cycle diagnostics. */
+ 	constructor(label = "a native tool registry") {
+@@ -1236,6 +1241,7 @@
+ * for complete calls, including a single-call batch.
+ */
+ var ToolExecutionPipeline = class {
++	dshGoRecallVersion = 1;
+ 	ctx;
+ 	source;
+ 	tools;
+@@ -1249,6 +1255,7 @@
+ 		this.tools = ctx.tools;
+ 	}
+ 	resolveExecution(exec) {
++		if (exec.agent !== void 0) dshGoRecall.guardSession(this.ctx, { sessionId: exec.agent.id, agent: exec.agent, operation: "tool" });
+ 		return this.source.get(exec.name, exec.agent, exec.toolStep);
+ 	}
+ 	/**
+@@ -1262,6 +1269,8 @@
+ 	* @throws ToolCompositionError with the model-facing message when the lookup meets a composition failure.
+ 	*/
+ 	lookup(call, lookup) {
++		// Source queries and refusals can invoke plugin-owned registry code.
++		if (call.agent !== void 0) dshGoRecall.guardSession(this.ctx, { sessionId: call.agent.id, agent: call.agent, operation: "tool" });
+ 		try {
+ 			return lookup();
+ 		} catch (error) {
+@@ -1405,6 +1414,8 @@
+ 			...base,
+ 			arguments: args.value
+ 		};
++		dshGoRecall.captureTool(execution, agent);
++		this.tools.dshGoCompanionResults?.capture(execution, visible);
+ 		this.deferredContexts.set(execution, deferredContexts);
+ 		this.contentFinalizers.set(execution, capturedFinalizer);
+ 		this.cancellationStates.set(execution, {
+@@ -1433,6 +1444,7 @@
+ 	* @throws HostUnsupportedError when the definition does not support the host.
+ 	*/
+ 	resolveCallHost(exec, definition) {
++		if (exec.agent !== void 0) dshGoRecall.guardSession(this.ctx, { sessionId: exec.agent.id, agent: exec.agent, operation: "tool" });
+ 		if (definition.host === "explicit" || definition.host === "independent") return void 0;
+ 		const host = exec.parent === void 0 ? definition.resolveHost?.(exec.arguments, exec) : exec.parent.host;
+ 		if (host !== void 0 && definition.host !== "bound") throw new HostUnsupportedError(definition.name, host.id);
+@@ -1547,7 +1559,11 @@
+ 		}
+ 		exec.signal = signal;
+ 		try {
++			// An around-execute await must not reach a plugin-owned registry view.
++			dshGoRecall.guardTool(this.ctx, exec);
+ 			const tool = this.capturedDefinition(exec);
++			// A registry callback can retire the route synchronously.
++			dshGoRecall.guardTool(this.ctx, exec);
+ 			state.bodyInvoked = true;
+ 			const returned = await tool.execute(exec.arguments, exec);
+ 			const result = this.createSuccessResult(exec, tool, returned);
+@@ -1655,6 +1671,7 @@
  		} catch (error) {
  			finalResult = this.materializeFinalResult(toolErrorResult(error));
  		}
@@ -216,3 +265,19 @@
  		this.notifyResult(exec, finalResult);
  		return finalResult;
  	}
+@@ -1768,6 +1785,7 @@
+ 		const additionalContexts = [...result.additionalContexts ?? [], ...decisionContexts];
+ 		if (Object.hasOwn(decision, "value")) {
+ 			if (result.isError) throw new TypeError("tools/post-execute cannot replace the value of a failed result");
++			dshGoRecall.guardTool(this.ctx, exec);
+ 			const replaced = this.createSuccessResult(exec, this.dispatchedDefinition(exec), decision.value);
+ 			return this.markCanonical(exec, {
+ 				...replaced,
+@@ -1829,6 +1847,7 @@
+ 			...result.meta !== void 0 ? { meta: result.meta } : {},
+ 			...result.additionalContexts !== void 0 ? { additionalContexts: result.additionalContexts } : {}
+ 		});
++		dshGoRecall.guardTool(this.ctx, exec);
+ 		const normalized = this.createSuccessResult(exec, this.dispatchedDefinition(exec), result.value);
+ 		return this.markCanonical(exec, {
+ 			...normalized,
