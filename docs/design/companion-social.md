@@ -52,6 +52,7 @@
 | kind | body | 含义 |
 |---|---|---|
 | `visit_open` | `id, startedAt, hostStamp, gift, note, guestGift, text` | 访客的 G0；`hostStamp` 等于接待方当前名片的 `updatedAtMs` |
+| `visit_decline` | `id, turn` | turn 固定为 1；仅未隐身、收到有效开场时已关接待且尚未接纳，访客匹配会话与等待回合后本机补完 |
 | `visit_reply` | `id, turn, text, giftName` | turn 1/2/3 = H0/G1/H1，每封一句；`giftName` 只在 turn 1 非空 |
 | `visit_end` | `id, at, realCount, guestGift, hostGift, transcript, reportForHostOwner` | 访客锁定的四句与真实前缀长度（0–4）；`realCount=4` 时报告为 null |
 

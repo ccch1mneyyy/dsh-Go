@@ -947,10 +947,23 @@ class RealCompanionSocialController extends CompanionSocialController {
       final key = 'received.${mail.from.card.fishId}.$id';
       if (self == null ||
           _db.hidden ||
-          !_db.receiveGuests ||
           self.json['updatedAtMs'] != body['hostStamp'] ||
           _db.visit(key) != null ||
           _db.hasVisitReceipt(key)) {
+        return;
+      }
+      if (!_db.receiveGuests) {
+        // Keep the opening unacknowledged if this reply cannot be delivered.
+        final frame = sealSocialMail(
+          self: _self,
+          from: self,
+          to: mail.from,
+          kind: 'visit_decline',
+          at: _now.millisecondsSinceEpoch,
+          body: {'id': id, 'turn': 1},
+        );
+        await _client.postMail(mail.from.card.fishId, frame);
+        _checkLive();
         return;
       }
       final epoch = _rosterEpoch;
@@ -991,6 +1004,10 @@ class RealCompanionSocialController extends CompanionSocialController {
     }
     final turn = body['turn']! as int;
     if (visit.prefix.length != turn) return;
+    if (mail.kind == 'visit_decline') {
+      _db.updateVisit(visit.copyWith(phase: SocialVisitPhase.fallback));
+      return;
+    }
     if (visit.selfRole == VisitSpeaker.guest && !arrivedAt.isBefore(visit.deadline)) return;
     final prefix = [
       ...visit.prefix,
