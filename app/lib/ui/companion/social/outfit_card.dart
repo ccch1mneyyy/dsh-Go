@@ -104,7 +104,9 @@ class OutfitCard extends StatelessWidget {
           else
             field(
               OutfitField.persona,
-              Text(card.publicPersona, style: theme.textTheme.bodyLarge?.copyWith(height: 1.6, letterSpacing: 0.1)),
+              card.publicPersona.isEmpty && onEdit != null
+                  ? _AddField(l10n.porchEditPersona)
+                  : Text(card.publicPersona, style: theme.textTheme.bodyLarge?.copyWith(height: 1.6, letterSpacing: 0.1)),
             ),
           if (!drafting && (card.tags.isNotEmpty || onEdit != null)) ...[
             const SizedBox(height: 14),
@@ -183,10 +185,14 @@ class _Tag extends StatelessWidget {
   }
 }
 
-/// One line of the card, edited on its own. Returns the card with it changed,
-/// or null when put away.
-Future<SocialCard?> showOutfitFieldEditor(BuildContext context, SocialCard card, OutfitField field) =>
-    showAppSheet<SocialCard>(
+/// The change to one line of a card, applied to whichever card is current
+/// when it is saved: another line edited meanwhile stays as it was edited.
+typedef OutfitEdit = SocialCard Function(SocialCard card);
+
+/// One line of the card, edited on its own. Returns that change, or null when
+/// put away.
+Future<OutfitEdit?> showOutfitFieldEditor(BuildContext context, SocialCard card, OutfitField field) =>
+    showAppSheet<OutfitEdit>(
       context,
       isScrollControlled: true,
       builder: (_) => _FieldEditor(card: card, field: field),
@@ -221,12 +227,11 @@ class _FieldEditorState extends State<_FieldEditor> {
 
   void _done() {
     final value = _text.text.trim();
-    final card = widget.card;
-    Navigator.of(context).pop(switch (widget.field) {
-      OutfitField.fishName => value.isEmpty ? card : card.copyWith(fishName: value),
-      OutfitField.ownerAlias => card.copyWith(ownerAlias: value),
-      OutfitField.persona => card.copyWith(publicPersona: value),
-      OutfitField.tags => card.copyWith(
+    Navigator.of(context).pop<OutfitEdit>(switch (widget.field) {
+      OutfitField.fishName => (card) => value.isEmpty ? card : card.copyWith(fishName: value),
+      OutfitField.ownerAlias => (card) => card.copyWith(ownerAlias: value),
+      OutfitField.persona => (card) => card.copyWith(publicPersona: value),
+      OutfitField.tags => (card) => card.copyWith(
         tags: value
             .split(RegExp(r'[\s,，、]+'))
             // A clipped address or number no longer looks private: only public
@@ -236,7 +241,7 @@ class _FieldEditorState extends State<_FieldEditor> {
             .take(3)
             .toList(),
       ),
-      OutfitField.greeting => card.copyWith(greetingLine: value),
+      OutfitField.greeting => (card) => card.copyWith(greetingLine: value),
     });
   }
 

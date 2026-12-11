@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dsh_app/companion/social/social_models.dart';
 import 'package:dsh_app/ui/companion/social/porch_page.dart';
 import 'package:flutter/material.dart';
@@ -61,6 +63,34 @@ void main() {
     await saveEdit(tester);
     expect(social.calls, contains('publish'));
     expect(social.state.card!.tags, ['coffeeandmil', 'gardeners', 'jazz']);
+  });
+
+  testWidgets('a second line edited while the first is still going out keeps the first', (tester) async {
+    final social = await openWornField(tester, input: '晴天也听黑胶的慢热小鲸鱼。');
+    final held = social.publishGate = Completer<void>();
+    await saveEdit(tester);
+    expect(find.text('晴天也听黑胶的慢热小鲸鱼。'), findsOneWidget);
+
+    await tester.tap(find.text('“${sampleMyCard.greetingLine}”'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.enterText(find.byType(TextField).last, '进来坐。');
+    await saveEdit(tester);
+    held.complete();
+    await tester.pump();
+
+    expect(social.state.card!.publicPersona, '晴天也听黑胶的慢热小鲸鱼。');
+    expect(social.state.card!.greetingLine, '进来坐。');
+  });
+
+  testWidgets('her own card offers a way back in once the line about her is cleared', (tester) async {
+    final social = await openWornField(tester, input: '');
+    await saveEdit(tester);
+    expect(social.state.card!.publicPersona, isEmpty);
+    await tester.tap(find.text('一句话介绍'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(TextField), findsOneWidget);
   });
 
   testWidgets('a private tag is not clipped into something that passes as public', (tester) async {

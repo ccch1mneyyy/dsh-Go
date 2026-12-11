@@ -1,6 +1,8 @@
 // A stand-in for the porch's controller: plain state, every action applied
 // at once, plus a neighborhood that reads like a real one.
 
+import 'dart:async';
+
 import 'package:dsh_app/companion/social/social_models.dart';
 import 'package:dsh_app/whale_island/whale_island_dna.dart';
 
@@ -55,9 +57,13 @@ class FakeSocialController extends CompanionSocialController {
     state = _with(draft: sampleMyCard, drafting: false);
   }
 
+  /// Holds publishing until completed, as a sync ahead of it in the queue would.
+  Completer<void>? publishGate;
+
   @override
   Future<void> publishCard(SocialCard card) async {
     calls.add('publish');
+    await publishGate?.future;
     state = _with(card: card, clearDraft: true);
   }
 

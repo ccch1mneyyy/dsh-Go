@@ -80,6 +80,10 @@ class _PorchPageState extends ConsumerState<PorchPage> {
   SocialCard? _editedDraft;
   SocialCard? _editedFrom;
 
+  /// The card already out, as last edited here: shown, and built on by the
+  /// next edit, until the controller has published it.
+  SocialCard? _publishing;
+
   /// First visit to the porch: she drafts her outfit card unasked, so the
   /// owner only ever reads and confirms.
   void _draftOnFirstVisit(CompanionSocialState state) {
@@ -95,18 +99,22 @@ class _PorchPageState extends ConsumerState<PorchPage> {
     // draft that lands while the editor is open wins, and this edit is
     // dropped rather than put on it or published over it.
     final from = ref.read(companionSocialProvider).draft;
-    final edited = await showOutfitFieldEditor(context, card, field);
-    if (edited == null || !mounted) return;
-    if (!identical(ref.read(companionSocialProvider).draft, from)) return;
+    final edit = await showOutfitFieldEditor(context, card, field);
+    if (edit == null || !mounted) return;
+    final state = ref.read(companionSocialProvider);
+    if (!identical(state.draft, from)) return;
     if (from != null) {
       setState(() {
-        _editedDraft = edited;
+        _editedDraft = edit(card);
         _editedFrom = from;
       });
       return;
     }
-    // The card already out is updated at once.
+    // The card already out is updated at once, on top of an edit still going out.
+    final edited = edit(_publishing ?? state.card ?? card);
+    setState(() => _publishing = edited);
     await runPorchAction(context, () => ref.read(companionSocialProvider.notifier).publishCard(edited));
+    if (mounted && identical(_publishing, edited)) setState(() => _publishing = null);
   }
 
   void _openPostcard(VisitPostcard postcard) => unawaited(
@@ -160,7 +168,7 @@ class _PorchPageState extends ConsumerState<PorchPage> {
         // A change the relay hasn't taken yet goes out on the next sync.
         note: state.hostingPending && state.card != null && !state.hidden ? l10n.porchCardPending : l10n.porchCardHint,
         child: OutfitCardSection(
-          card: state.card,
+          card: state.card == null ? null : _publishing ?? state.card,
           draft: draft,
           drafting: state.drafting,
           base: base,
