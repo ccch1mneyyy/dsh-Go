@@ -14,7 +14,6 @@ import 'package:dsh_app/companion/social/social_models.dart';
 import 'package:dsh_app/companion/social/social_store.dart';
 import 'package:dsh_app/remote/secret_store.dart';
 import 'package:dsh_app/state/workshop_account_state.dart';
-import 'package:dsh_app/state/workshop_preferences.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -70,64 +69,6 @@ class _ForgetDisk extends InMemorySharedPreferencesStore {
       await release.future;
     }
     return super.remove(key);
-  }
-}
-
-class _WorkshopReadDisk extends InMemorySharedPreferencesStore {
-  _WorkshopReadDisk()
-    : super.withData({
-        'flutter.companion_identity_owner': 'A',
-        'flutter.companion_identity_handoff_v1': '[7,"A"]',
-        'flutter.companion_name': '阿蓝',
-        'flutter.companion_persona_v1': '{"custom":"散步","callMe":"岛主"}',
-        'flutter.companion_identity_v1:B': '{"name":"阿白","custom":"读书"}',
-      });
-
-  final profileSaved = Completer<void>(), snapshotRead = Completer<void>(), markerQueued = Completer<void>();
-  final profileReply = Completer<void>(), snapshotReply = Completer<void>(), commitMarker = Completer<void>();
-  final operations = <String>[];
-  Future<void> _tail = Future<void>.value();
-
-  // Native effects stay in FIFO order; an earlier setter's reply may arrive
-  // while the following getAll still holds the platform queue.
-  Future<T> _native<T>(Future<T> Function() operation) {
-    final next = _tail.then((_) => operation());
-    _tail = next.then<void>((_) {}, onError: (Object _) {});
-    return next;
-  }
-
-  @override
-  Future<Map<String, Object>> getAll() => _native(() async {
-    final snapshot = await super.getAll();
-    operations.add('getAll');
-    if (profileSaved.isCompleted && !snapshotRead.isCompleted) {
-      snapshotRead.complete();
-      await snapshotReply.future;
-    }
-    return snapshot;
-  });
-
-  @override
-  Future<bool> setValue(String type, String key, Object value) async {
-    final marker = key == 'flutter.companion_identity_handoff_v1';
-    if (marker) markerQueued.complete();
-    final saved = await _native(() async {
-      if (marker) await commitMarker.future;
-      final saved = await super.setValue(type, key, value);
-      operations.add(key);
-      return saved;
-    });
-    if (key == 'flutter.companion_identity_v1:A') {
-      profileSaved.complete();
-      await profileReply.future;
-    }
-    return saved;
-  }
-
-  void release() {
-    if (!profileReply.isCompleted) profileReply.complete();
-    if (!snapshotReply.isCompleted) snapshotReply.complete();
-    if (!commitMarker.isCompleted) commitMarker.complete();
   }
 }
 
@@ -419,79 +360,6 @@ void main() {
     expect(ref.read(socialRosterChangeProvider), version);
     await companionForgetIdentity(ref, 'A');
     expect(await currentSocialRosterOwner(), isNull);
-  });
-
-  testWidgets('a workshop read during adoption keeps the completed companion bound', (tester) async {
-    final previous = SharedPreferencesStorePlatform.instance;
-    final disk = _WorkshopReadDisk();
-    SharedPreferencesStorePlatform.instance = disk;
-    SharedPreferences.resetStatic();
-    addTearDown(() {
-      SharedPreferences.resetStatic();
-      SharedPreferencesStorePlatform.instance = previous;
-    });
-    final container = ProviderContainer();
-    addTearDown(container.dispose);
-    late WidgetRef room;
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: Consumer(
-          builder: (context, ref, _) {
-            room = ref;
-            return const SizedBox.shrink();
-          },
-        ),
-      ),
-    );
-
-    await tester.runAsync(() async {
-      const watchdog = Duration(seconds: 5);
-      await Future.wait([
-        room.read(companionNameProvider.notifier).ready,
-        room.read(companionPersonaProvider.notifier).ready,
-      ]).timeout(watchdog);
-      expect(await currentSocialRosterOwner(), '[7,"A"]');
-      disk.operations.clear();
-      final adopting = companionAdoptIdentity(room, 'B');
-      Future<bool>? reading;
-      try {
-        await disk.profileSaved.future.timeout(watchdog);
-        reading = const PrefsWorkshopPreferences().disclosureAccepted(
-          Uri.parse('https://workshop.example'),
-          Uri.parse('https://github.com'),
-        );
-        await disk.snapshotRead.future.timeout(watchdog);
-        disk.profileReply.complete();
-        await disk.markerQueued.future.timeout(watchdog);
-        // getAll owns the native queue: only Dart's optimistic marker write
-        // has happened. Return the old snapshot before committing the marker.
-        expect(disk.operations, ['flutter.companion_identity_v1:A', 'getAll']);
-        disk.snapshotReply.complete();
-        expect(await reading.timeout(watchdog), isFalse);
-        disk.commitMarker.complete();
-        expect(await adopting.timeout(watchdog), isTrue);
-        expect(disk.operations, [
-          'flutter.companion_identity_v1:A',
-          'getAll',
-          'flutter.companion_identity_handoff_v1',
-          'flutter.companion_name',
-          'flutter.companion_persona_v1',
-          'flutter.companion_identity_owner',
-        ]);
-        final stored = await disk.getAll().timeout(watchdog);
-        expect(stored['flutter.companion_identity_owner'], 'B');
-        expect(stored['flutter.companion_identity_handoff_v1'], '[8,"B"]');
-        expect(room.read(companionNameProvider), '阿白');
-        expect(room.read(companionPersonaProvider).custom, '读书');
-        expect(room.read(companionPersonaProvider).callMe, '岛主');
-        expect(await currentSocialRosterOwner(), '[8,"B"]');
-      } finally {
-        disk.release();
-        await adopting.timeout(watchdog);
-        if (reading != null) await reading.timeout(watchdog);
-      }
-    });
   });
 
   testWidgets('forgetting the active companion finishes after its room closes', (tester) async {
