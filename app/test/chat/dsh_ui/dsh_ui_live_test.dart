@@ -284,6 +284,8 @@ void main() {
           only<DshUiInput>(live({'v': 2, 'type': 'stepper', 'label': 's', 'bind': 's', ...bounds}));
       expect(dshUiLiveNumber(stepper({'min': 0, 'max': 1, 'step': 1e-7}), 1e-7), '0.0000001');
       expect(dshUiLiveNumber(stepper({'min': 0, 'max': 100.25, 'step': 1}), 100.25), '100.25');
+      expect(dshUiLiveNumber(stepper({'min': 0, 'max': 1, 'step': 1.01e-9}), 1.01e-9), '0.00000000101');
+      expect(dshUiLiveNumber(stepper({'min': 0, 'max': 1, 'step': 0.1}), 0.1 + 0.2), '0.3');
     });
 
     test('a plot samples its curves over x, each within its own domain', () {
@@ -422,7 +424,7 @@ void main() {
       expect(sent, isEmpty);
     });
 
-    testWidgets('a stepper keeps every digit of a fine step', (tester) async {
+    testWidgets('a stepper adds one whole step, keeping every digit', (tester) async {
       await pumpCard(
         tester,
         card({
@@ -435,12 +437,16 @@ void main() {
               'label': 'scaled',
               'value': {'=': 's * 1e9', 'digits': 2},
             },
+            // Off its grid, a step still adds one step (6 → 16, not 20).
+            {'type': 'stepper', 'label': 't', 'bind': 't', 'value': 6, 'min': 0, 'max': 100, 'step': 10},
           ],
         }),
       );
       await tester.tap(find.byKey(const ValueKey('stepper-up:view.children[0]')));
+      await tester.tap(find.byKey(const ValueKey('stepper-up:view.children[2]')));
       await pumpFrames(tester, 20);
       expect(find.text('1.01'), findsOneWidget);
+      expect(find.text('16'), findsOneWidget);
     });
 
     testWidgets('edits survive the card being built again', (tester) async {

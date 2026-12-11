@@ -243,7 +243,7 @@ class _SoftThumb extends SliderComponentShape {
   }
 }
 
-/// Decimals [n] is written with (0.25 → 2, 1e-7 → 7, 3 → 0).
+/// Decimals [n] is written with (0.25 → 2, 1.01e-9 → 11, 3 → 0).
 int _decimals(double n) {
   final text = n.abs().toString();
   final e = text.indexOf('e');
@@ -254,18 +254,18 @@ int _decimals(double n) {
   return math.max(0, fraction - exponent);
 }
 
-/// Decimals a slider's or stepper's values can have: its start plus whole
-/// steps, or its end (where a step stops short).
-int _places(DshUiInput input, {int most = 10}) =>
-    [input.step, input.min, input.max].map(_decimals).reduce(math.max).clamp(0, most);
+/// [n] without binary noise (0.1 + 0.2 is 0.3): 15 significant digits, the
+/// most a double always keeps, at any size.
+double _clean(double n) => n.isFinite ? double.parse(n.toStringAsPrecision(15)) : n;
 
 /// A slider's or stepper's [value] as the card shows it and a form sends it:
-/// as many decimals as its step and start need (a 0.25 step shows 100.25,
-/// not 100), with its prefix and unit.
+/// every decimal it has (a 0.25 step shows 100.25, not 100), with its prefix
+/// and unit.
 String dshUiLiveNumber(DshUiInput input, double value) {
-  final places = _places(input);
-  if (places == 0 || !value.isFinite || value.abs() >= 1e15) return dshUiInputShown(input, formatDshUiNumber(value));
-  var fixed = formatDshUiFixed(value, places);
+  final clean = _clean(value);
+  final places = _decimals(clean).clamp(0, 15);
+  if (places == 0 || clean.abs() >= 1e15) return dshUiInputShown(input, formatDshUiNumber(clean));
+  var fixed = formatDshUiFixed(clean, places);
   if (fixed.contains('.')) fixed = fixed.replaceFirst(RegExp(r'\.?0+$'), '');
   return dshUiInputShown(input, fixed);
 }
@@ -279,14 +279,9 @@ class _LiveStepper extends StatelessWidget {
   final double value;
   final ValueChanged<Object?>? onChanged;
 
-  double _step(double from, double by) {
-    final steps = ((from + by - node.min) / node.step).round();
-    // Round away float noise (0.1 + 0.2) to the decimals a value can have
-    // (start 0.25 by 1 → 1.25), never to the value's size: a 0.01 step from
-    // 100000000000 still moves.
-    final next = double.parse((steps * node.step + node.min).toStringAsFixed(_places(node, most: 20)));
-    return next.clamp(node.min, node.max);
-  }
+  /// One step from [from], as the plugin stepper does (6 by 10 is 16), with
+  /// float noise rounded away and kept within the ends.
+  double _step(double from, double by) => _clean(from + by).clamp(node.min, node.max);
 
   @override
   Widget build(BuildContext context) {
