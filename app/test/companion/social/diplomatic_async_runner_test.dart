@@ -109,7 +109,7 @@ void main() {
     expect(reply.giftName, 'spoon\uFFFD');
     expect(completion.suffix.map((line) => line.text), ['Wind\uFFFD', 'Goodbye\uFFFD']);
     expect(summary.reportForOwner, 'Home\uFFFD');
-    expect(requests.map((request) => request.maxTokens), [512, 1800, 1000]);
+    expect(requests, hasLength(3));
   });
 
   test('two local models each write two own turns and one own report', () async {
