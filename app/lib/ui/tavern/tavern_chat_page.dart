@@ -1158,17 +1158,17 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
     Feel.tick();
     final text = _input.text;
     _input.clear();
-    _countMessage();
+    _countMessage(said: text.trim().isNotEmpty);
     _runGroup(() => _tavern.sendGroup(widget.chatId, text, speakerCharacterId: characterId), draft: text);
   }
 
   /// One more message the person sent here: in the anonymous usage statistics
-  /// (lib/usage/usage_stats.dart) and today's square of 过去一年的对话. Not in
-  /// the preview.
-  void _countMessage() {
+  /// (lib/usage/usage_stats.dart), and in today's square of 过去一年的对话 when
+  /// they [said] something. Not in the preview.
+  void _countMessage({bool said = true}) {
     if (_tavern is TavernPreview) return;
     ref.read(usageStatsProvider.notifier).count(UsageCount.tavern);
-    ref.read(talkDaysProvider.notifier).count();
+    if (said) ref.read(talkDaysProvider.notifier).count();
   }
 
   /// The tokens [message]'s provider reported, when it did; never estimated.
@@ -1465,6 +1465,8 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
       messenger.showBriefNotice(l10n.tavernSendFailed);
       return;
     }
+    // Yours with no reply still counts in 过去一年的对话; narration isn't a turn.
+    if (!narrate && _tavern is! TavernPreview) ref.read(talkDaysProvider.notifier).count();
     _vnFollowRequest++;
     unawaited(_reload());
   }

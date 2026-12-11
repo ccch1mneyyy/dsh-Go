@@ -56,6 +56,10 @@ class TalkDaysController extends Notifier<TalkDays> {
   SharedPreferences? _prefs;
   final _ready = Completer<void>();
 
+  /// When this was built: counting begins here on the first run, so a message
+  /// that built it by being counted is not read back as well.
+  late DateTime _built;
+
   /// Turns counted before the saved ones were loaded.
   int _early = 0;
 
@@ -74,6 +78,7 @@ class TalkDaysController extends Notifier<TalkDays> {
 
   @override
   TalkDays build() {
+    _built = _now();
     unawaited(_load());
     return const TalkDays();
   }
@@ -89,7 +94,7 @@ class TalkDaysController extends Notifier<TalkDays> {
     _prefs = prefs;
     var since = prefs.getInt(_sinceKey);
     if (since == null) {
-      since = _now().millisecondsSinceEpoch;
+      since = _built.millisecondsSinceEpoch;
       unawaited(prefs.setInt(_sinceKey, since));
     }
     _since = DateTime.fromMillisecondsSinceEpoch(since);

@@ -135,8 +135,10 @@ class TalkBackfill {
       if (hers.contains(session.sessionId) || isHers(host, session.sessionId)) continue;
       try {
         pages += await _readSession(client, session.sessionId, from, to, turns, _pages - pages);
-      } on DshRemoteException {
-        // Gone or unreadable on the host: the others still count.
+      } on DshRemoteException catch (error) {
+        // Gone from the host: the others still count. Anything else may pass,
+        // so the host is read again next time.
+        if (error.code != 'session/not-found') rethrow;
       }
       if (!_ref.mounted || _ref.read(activeHostProvider) != host) return;
       talk.fill(source, turns);

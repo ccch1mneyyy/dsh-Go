@@ -946,10 +946,13 @@ class CompanionMemoryStore {
   MemoryRow get archive => Map<String, Object?>.from(_db.select('SELECT * FROM memory_archive').single);
 
   /// Each of the person's own lines said in [fromUtcMs, toUtcMs): when, at
-  /// what offset from UTC, and in which session.
+  /// what offset from UTC, and in which session. A line that only stands for
+  /// a cancel (the task list writes one) is not counted.
   List<({int saidAtUtc, int offsetMinutes, String sessionId})> sentLines(int fromUtcMs, int toUtcMs) => [
     for (final row in _db.select(
-      "SELECT said_at_utc, offset_minutes, session_id FROM memory_messages WHERE role='user' AND said_at_utc >= ? AND said_at_utc < ?",
+      '''SELECT said_at_utc, offset_minutes, session_id FROM memory_messages
+        WHERE role='user' AND said_at_utc >= ? AND said_at_utc < ?
+          AND id NOT IN (SELECT command_message_id FROM companion_task_revisions WHERE operation='cancel')''',
       [fromUtcMs, toUtcMs],
     ))
       (
