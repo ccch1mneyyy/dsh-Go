@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:dsh_app/companion/companion_adapt.dart';
 import 'package:dsh_app/companion/companion_light.dart';
+import 'package:dsh_app/companion/companion_memory_worker.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -53,6 +54,11 @@ Map<String, Object?> probeJson({
 };
 
 CompanionProbe probe([Map<String, Object?>? json]) => CompanionProbe.fromJson(json ?? probeJson())!;
+
+/// The phone's key route over a fake client: the app's own DeepSeek key, which
+/// a fitting now only falls back to when she has no model of her own.
+CompanionMemoryTransport lightRoute(http.Client client, {String key = 'k'}) =>
+    CompanionLightMemoryTransport(apiKey: () => key, client: () => client);
 
 String sse(String text, {Map<String, Object?>? usage}) =>
     'event: content_block_delta\ndata: ${jsonEncode({
@@ -273,8 +279,7 @@ void main() {
         return http.StreamedResponse(Stream.value(utf8.encode(sse('好的。$answer', usage: rawUsage))), 200);
       });
       final adapter = await companionAdaptAsk(
-        client: client,
-        apiKey: 'sk-test',
+        transport: lightRoute(client, key: 'sk-test'),
         probe: probe(),
         note: '眼睛不眨',
         onSent: () => sent++,
@@ -298,7 +303,7 @@ void main() {
         (_, _) async => http.StreamedResponse(Stream.value(utf8.encode(sse('我不确定', usage: {'output_tokens': 4}))), 200),
       );
       await expectLater(
-        companionAdaptAsk(client: prose, apiKey: 'k', probe: probe(), onUsage: receipts.add),
+        companionAdaptAsk(transport: lightRoute(prose), probe: probe(), onUsage: receipts.add),
         throwsA(isA<CompanionAdaptError>().having((e) => e.reason, 'reason', 'unreadable')),
       );
       expect(receipts.single.outputTokens, 4, reason: 'an unusable adapter still has billable reported usage');
@@ -320,7 +325,7 @@ void main() {
         ),
       );
       await expectLater(
-        companionAdaptAsk(client: made, apiKey: 'k', probe: probe()),
+        companionAdaptAsk(transport: lightRoute(made), probe: probe()),
         throwsA(isA<CompanionAdaptError>().having((e) => e.reason, 'reason', 'empty')),
       );
     });
@@ -337,8 +342,7 @@ void main() {
         final before = jsonEncode(current);
         await expectLater(
           companionAdaptAsk(
-            client: client,
-            apiKey: 'k',
+            transport: lightRoute(client),
             probe: probe(replacementReport(legacy: legacy)),
             current: current,
           ),
@@ -356,8 +360,7 @@ void main() {
       );
       addTearDown(client.close);
       final checked = await companionAdaptAsk(
-        client: client,
-        apiKey: 'k',
+        transport: lightRoute(client),
         probe: probe(replacementReport(legacy: true)),
         current: current,
       );
@@ -380,8 +383,7 @@ void main() {
       });
       addTearDown(client.close);
       final checked = await companionAdaptAsk(
-        client: client,
-        apiKey: 'k',
+        transport: lightRoute(client),
         probe: probe({
           ...replacementReport(rules: rules),
           'params': [
@@ -396,18 +398,39 @@ void main() {
       expect(asked.single['current'], current);
     });
 
-    test('a refused key is the light route\'s error', () async {
+    test('a refused key is a configuration failure with its receipt kept', () async {
       final refused = MockClient((_) async => http.Response('{"error":"bad key"}', 401));
       final receipts = <CompanionUsage>[];
       var sent = 0;
       await expectLater(
-        companionAdaptAsk(client: refused, apiKey: 'k', probe: probe(), onSent: () => sent++, onUsage: receipts.add),
-        throwsA(isA<CompanionLightError>().having((e) => e.failure, 'failure', CompanionLightFailure.badKey)),
+        companionAdaptAsk(transport: lightRoute(refused), probe: probe(), onSent: () => sent++, onUsage: receipts.add),
+        throwsA(isA<CompanionAuxiliaryError>().having((e) => e.configuration, 'configuration', isTrue)),
       );
       expect(sent, 1);
       expect(receipts.single.terminal, 'http_error');
       expect(receipts.single.httpStatus, 401);
       expect(receipts.single.outputTokens, isNull);
+    });
+
+    test('the fitting asks the route it is handed, not the phone key', () async {
+      final route = _RecordedRoute(
+        jsonEncode({
+          'params': {
+            'ParamEyeLOpen': {'id': 'EyeOpenL'},
+          },
+          'notes': '对上了眼睛',
+        }),
+      );
+      final adapter = await companionAdaptAsk(transport: route, probe: probe(), note: '眼睛不眨');
+      expect(route.calls.single.category, 'followup', reason: 'a Host serves only its own memory kinds');
+      expect(route.calls.single.maxTokens, 3000);
+      expect(route.calls.single.system, companionAdaptSystem);
+      expect(route.calls.single.input, contains('眼睛不眨'));
+      expect(route.calls.single.requestId, startsWith('adapt-'));
+      expect(adapter['params'], {
+        'ParamEyeLOpen': {'id': 'EyeOpenL'},
+      });
+      expect(adapter['notes'], '对上了眼睛');
     });
   });
 
@@ -448,4 +471,40 @@ void main() {
     await companionAdaptMarkTried('abc');
     expect(await companionAdaptTried('abc'), isTrue);
   });
+}
+
+/// A route that hands back [answer] and records the one ask it was given: the
+/// shape a Host's selected model sees, whatever provider serves it.
+class _RecordedRoute implements CompanionMemoryTransport {
+  _RecordedRoute(this.answer);
+
+  final String answer;
+  final calls = <({String requestId, String category, String system, String input, int maxTokens})>[];
+
+  @override
+  String get provider => 'test';
+
+  @override
+  String get model => 'test-model';
+
+  @override
+  bool get configured => true;
+
+  @override
+  Future<CompanionAuxiliaryReply> call({
+    required String requestId,
+    String? reservedModel,
+    required String category,
+    required String system,
+    required String input,
+    required int maxTokens,
+    required Future<void> cancelled,
+    required void Function() onDispatchUncertain,
+    required void Function() onSent,
+    required void Function(Map<String, Object?>) onUsage,
+  }) async {
+    calls.add((requestId: requestId, category: category, system: system, input: input, maxTokens: maxTokens));
+    onSent();
+    return CompanionAuxiliaryReply(text: answer, terminal: 'complete', complete: true);
+  }
 }

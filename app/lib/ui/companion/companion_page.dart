@@ -28,6 +28,7 @@ import '../../state/companion_appearance_state.dart';
 import '../../companion/companion_initiative.dart';
 import '../../companion/companion_initiative_owner.dart';
 import '../../companion/companion_memory.dart';
+import '../../companion/companion_memory_worker.dart';
 import '../../companion/companion_host_tasks.dart';
 import '../../companion/companion_maps.dart';
 import '../../companion/companion_late_use.dart';
@@ -1459,7 +1460,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     final store = _store;
     if (store == null || !await companionAdaptAuto()) return;
     // Nothing to ask with: the menu says how to get it.
-    if (ref.read(settingsProvider).apiKey.trim().isEmpty) return;
+    if (await _adaptRoute() == null) return;
     final fingerprint = await companionMocFingerprint(store.pack, probe) ?? probe.moc;
     if (await companionAdaptTried(fingerprint)) return;
     // Nothing goes out on its own until the person has said yes once.
@@ -1470,6 +1471,26 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     await companionAdaptMarkTried(fingerprint);
     if (!mounted || _probe != probe) return;
     await _adapt();
+  }
+
+  /// The model a fitting asks: hers, whichever provider she already talks
+  /// through; the phone's own key route when her Host route can't answer. Null
+  /// when she has neither, which is the one time the menu has to send the
+  /// person to Settings.
+  Future<CompanionMemoryTransport?> _adaptRoute() async {
+    final phone = ref.read(companionAgentMemoryTransportProvider);
+    CompanionMemoryTransport? route;
+    try {
+      route = await ref.read(companionAuxiliaryRouteProvider)();
+    } on CompanionHostError {
+      // Busy, disconnected or unbound: the phone route asks instead.
+      route = null;
+    } on DshClosedException {
+      // The room is closing; the phone route is still hers.
+      route = null;
+    }
+    if (route != null && route.configured) return route;
+    return phone.configured ? phone : null;
   }
 
   /// The adapter she wears says which model it was written for (its moc3
@@ -1506,23 +1527,24 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     final probe = _probe;
     if (store == null || probe == null || _adapting) return;
     final l10n = context.l10n;
-    final key = ref.read(settingsProvider).apiKey.trim();
-    if (key.isEmpty) {
-      _say(l10n.companionAdaptNoKey);
-      return;
-    }
     setState(() => _adapting = true);
-    _say(l10n.companionAdaptStart);
-    _stage.command('mood', {'mood': 'thinking'});
-    final client = ref.read(companionLightClientProvider)();
+    int? status;
     try {
+      final transport = await _adaptRoute();
+      if (!mounted) return;
+      if (transport == null) {
+        _say(l10n.companionAdaptNoKey);
+        return;
+      }
+      _say(l10n.companionAdaptStart);
+      _stage.command('mood', {'mood': 'thinking'});
       final adapter = await companionAdaptAsk(
-        client: client,
-        apiKey: key,
+        transport: transport,
         probe: probe,
         note: note,
         current: probe.adapted ? await companionAdapterRead(store.pack) : null,
         onUsage: (usage) {
+          status = usage.httpStatus;
           final input = usage.reportedInputTokens;
           if (mounted && (input != null || usage.outputTokens != null)) {
             // Add only reported components; zero here means no telemetry
@@ -1547,16 +1569,21 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     } on Object catch (error) {
       if (!mounted) return;
       _stage.command('mood', {'mood': 'idle'});
+      // A route's own error names no status, so the last receipt does: a
+      // refused or busy provider is the person's to fix, not a network fault.
+      final code = error is CompanionAuxiliaryError ? error.code : null;
+      final refused =
+          const {401, 403}.contains(status) ||
+          const {'INVALID_CREDENTIAL', 'MISSING_CREDENTIAL', 'AUTH', 'companion/auxiliary-forbidden'}.contains(code);
+      final busy = const {429}.contains(status) || const {'RATE_LIMIT', 'companion/auxiliary-busy'}.contains(code);
       _say(switch (error) {
-        CompanionLightError(failure: CompanionLightFailure.noKey) => l10n.companionAdaptNoKey,
-        CompanionLightError(failure: CompanionLightFailure.badKey) => l10n.companionLightBadKey,
-        CompanionLightError(failure: CompanionLightFailure.busy) => l10n.companionLightBusy,
         CompanionAdaptError(reason: 'empty') => l10n.companionAdaptFailed(l10n.companionAdaptEmpty),
         CompanionAdaptError() => l10n.companionAdaptFailed(l10n.companionAdaptUnreadable),
+        _ when busy => l10n.companionLightBusy,
+        _ when refused => l10n.companionLightBadKey,
         _ => l10n.companionAdaptFailed(l10n.companionAdaptNetwork),
       });
     } finally {
-      client.close();
       if (mounted) setState(() => _adapting = false);
     }
   }

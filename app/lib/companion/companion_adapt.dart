@@ -9,15 +9,17 @@
 // `character/adapter.json`, which the stage wears at once (stage.js
 // `adapter`). Nothing of the model itself is sent: names and numbers only.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:crypto/crypto.dart';
-import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'companion_adapt_contract.dart';
-import 'companion_light.dart';
+import 'companion_light.dart' show CompanionUsage;
+import 'companion_memory_worker.dart' show CompanionMemoryTransport;
 
 export 'companion_adapt_contract.dart';
 
@@ -31,12 +33,13 @@ class CompanionAdaptError implements Exception {
   String toString() => 'CompanionAdaptError($reason)';
 }
 
-/// Asks the person's model (the light route) and checks its answer.
-/// Throws [CompanionLightError] for the request, [CompanionAdaptError] for
-/// an answer that can't be used.
+/// Asks her own model — [transport] is the route she already talks with (her
+/// Host's selected provider, or the phone's key route when she has no session),
+/// so a fitting is never sent to a key the person did not choose — and checks
+/// its answer. Throws the transport's `CompanionAuxiliaryError` for the
+/// request, [CompanionAdaptError] for an answer that can't be used.
 Future<Map<String, Object?>> companionAdaptAsk({
-  required http.Client client,
-  required String apiKey,
+  required CompanionMemoryTransport transport,
   required CompanionProbe probe,
   String? note,
   Map<String, Object?>? current,
@@ -44,21 +47,29 @@ Future<Map<String, Object?>> companionAdaptAsk({
   void Function()? onSent,
   void Function(CompanionUsage usage)? onUsage,
   void Function(Map<String, Object?> usage, {required bool partial})? onUsageSettled,
+  Future<void>? cancelled,
 }) async {
-  final text = StringBuffer();
-  await for (final delta in streamCompanionReply(
-    client: client,
-    apiKey: apiKey,
+  // A Host keeps request IDs across app launches, even when the wall clock repeats.
+  final random = Random.secure();
+  final nonce = List.generate(16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+  // A text-only round: the Host serves it with the model it has selected, and
+  // its auxiliary route accepts only the memory kinds, which a plain ask is.
+  final reply = await transport.call(
+    requestId: 'adapt-$nonce',
+    category: 'followup',
     system: companionAdaptSystem,
-    lines: [CompanionLine.user(companionAdaptRequest(probe, note: note, current: current, evidence: evidence))],
+    input: companionAdaptRequest(probe, note: note, current: current, evidence: evidence),
     maxTokens: 3000,
-    onSent: onSent,
-    onUsage: onUsage,
-    onUsageSettled: onUsageSettled,
-  )) {
-    text.write(delta);
-  }
-  final answer = companionAdaptJson(text.toString());
+    cancelled: cancelled ?? Completer<void>().future,
+    onDispatchUncertain: () {},
+    onSent: onSent ?? () {},
+    onUsage: (raw) {
+      final usage = CompanionUsage.fromReceipt(raw);
+      onUsage?.call(usage);
+      onUsageSettled?.call(usage.telemetry, partial: !usage.complete);
+    },
+  );
+  final answer = companionAdaptJson(reply.text);
   if (answer == null) throw const CompanionAdaptError('unreadable');
   final (:adapter, dropped: _) = companionAdapterCheck(answer, probe, evidence: evidence);
   if (companionAdapterEmpty(adapter)) throw const CompanionAdaptError('empty');

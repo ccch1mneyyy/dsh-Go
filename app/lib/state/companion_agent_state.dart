@@ -58,13 +58,17 @@ final companionAgentMemoryTransportProvider = Provider<CompanionMemoryTransport>
   );
 });
 
-/// The porch's text-only model route (her card, her visits): her own, so whatever model she talks
-/// with (a third-party one the engine serves included) works there too; the phone's DeepSeek
-/// route when she has no Host session. Throws CompanionHostError when there is neither.
-final companionSocialRouteProvider = Provider<Future<CompanionMemoryTransport> Function()>((ref) {
+/// Her text-only model route for any one-off ask (a porch card, a visit, a
+/// fitting): her own, so whatever model she talks with (a third-party one the
+/// engine serves included) works there too; the phone's DeepSeek route when she
+/// has no Host session. Throws CompanionHostError when there is neither.
+final companionAuxiliaryRouteProvider = Provider<Future<CompanionMemoryTransport> Function()>((ref) {
   return () async =>
       await ref.read(companionAgentProvider).auxiliaryRoute() ?? ref.read(companionAgentMemoryTransportProvider);
 });
+
+/// The porch's callers keep their name for the same route.
+final companionSocialRouteProvider = companionAuxiliaryRouteProvider;
 
 typedef CompanionAgentHost = ({HostRef host, DshClient? client});
 
