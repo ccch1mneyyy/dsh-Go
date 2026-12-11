@@ -341,20 +341,21 @@ class _CompanionFullSession {
     var replyQueued = false;
     void saveReply(String req, String text, {required bool confirmed}) {
       if (replyQueued || text.trim().isEmpty || run.externalNoticeContent) return;
+      final words = _replySourceText(text);
       final source = 'reply:${run.source['id']}:$req';
       final saidAt = DateTime.now();
       final revision = run.controlRevision;
       run.memory.finishChatWrite(() {
         try {
-          visit.agent._save(run, source, text, saidAt: saidAt, expectedControlRevision: revision);
+          visit.agent._save(run, source, words, saidAt: saidAt, expectedControlRevision: revision);
         } on DshRemoteException catch (error) {
           if (error.code == 'companion/conflict' && !run.memory.store.hasControlRevision(revision)) return;
           rethrow;
         }
-        run.unpresentedReplies[source] = (start: 0, end: text.length);
+        run.unpresentedReplies[source] = (start: 0, end: words.length);
         if (visit.active && identical(visit.run, run)) visit.changed();
       }, journalReply: confirmed ? (_) => run.memory.store.deferConfirmedHostReply(
-          source: run.source, requestId: req, controlRevision: revision, text: text, saidAt: saidAt,
+          source: run.source, requestId: req, controlRevision: revision, text: words, saidAt: saidAt,
         ) : null);
       replyQueued = true;
     }

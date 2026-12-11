@@ -64,6 +64,10 @@ part 'companion_agent_resident.dart';
 part 'companion_agent_notices.dart';
 part 'companion_agent_screen_classifier.dart';
 
+final _brokenReplySourceUnits = RegExp(r'\p{Cs}', unicode: true);
+
+String _replySourceText(String text) => text.replaceAll(_brokenReplySourceUnits, '\uFFFD');
+
 /// One phone loop in either room mode. The caller supplies the tool bindings
 /// once per original user source, including any genuine foreground capability.
 class CompanionAgent extends ChangeNotifier {
@@ -859,7 +863,7 @@ class CompanionAgent extends ChangeNotifier {
     final source = run.source;
     final revision = run.controlRevision;
     final id = request.id;
-    final words = request.text;
+    final words = _replySourceText(request.text);
     return request.replyJournaled = owner.journalChatReply(id, () => owner.store.deferCompletedChatReply(
       source: source, requestId: id, controlRevision: revision, text: words,
       saidAt: reply.saidAt, provider: reply.provider, model: reply.model, usage: reply.usage,
@@ -874,7 +878,7 @@ class CompanionAgent extends ChangeNotifier {
       return;
     }
     final id = 'reply:${run.source['id']}:${request.id}';
-    final words = request.text;
+    final words = _replySourceText(request.text);
     final range = (start: run.text.length - words.length, end: run.text.length);
     final revision = run.controlRevision;
     final now = request.completedReply?.saidAt ?? DateTime.now();
