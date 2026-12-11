@@ -1,4 +1,4 @@
-// Verifies site/share/share.js profile rendering with and without `body.workshop`.
+// Verifies site/share/share.js profile titles and optional workshop rendering.
 //   node site/share/test/share_test.mjs
 
 import assert from 'node:assert/strict';
@@ -146,6 +146,20 @@ await test('profile with workshop renders singular/plural English labels', async
   assert.equal(wsGroup.children[0].textContent, 'Workshop');
   const rows = wsGroup.children[1].children.map((li) => [li.children[0].textContent, li.children[1].textContent]);
   assert.deepEqual(rows, [['Cobalt Codex', 'Theme · FaustXL']]);
+});
+
+await test('profile titles keep Unicode characters intact at the display limit', async () => {
+  for (const language of ['zh-CN', 'en-US']) {
+    for (const [name, expected] of [
+      ['a'.repeat(38) + '😀x', 'a'.repeat(38) + '😀x'],
+      ['a'.repeat(38) + '😀xy', 'a'.repeat(38) + '😀…'],
+      ['a'.repeat(41), 'a'.repeat(39) + '…'],
+    ]) {
+      const { document, nodes } = await runSharePage({ v: 1, kind: 'profile', name }, language);
+      assert.equal(nodes.title.textContent, expected, language);
+      assert.equal(document.title, expected + ' · dsh-go', language);
+    }
+  }
 });
 
 console.log(`${passed} passed`);
