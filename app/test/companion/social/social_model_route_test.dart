@@ -258,29 +258,41 @@ void main() {
     (
       'reported OpenAI counts',
       [
-        {'inputTokens': 17, 'outputTokens': 9, 'reported': {'inputTokens': 17, 'outputTokens': 9}},
+        {
+          'inputTokens': 17,
+          'outputTokens': 9,
+          'reported': {'inputTokens': 17, 'outputTokens': 9},
+        },
       ],
       {'inputTokens': 17, 'outputTokens': 9},
     ),
     (
       'reported Anthropic cache components',
       [
-        {'reported': {'inputTokens': 17, 'cacheReadTokens': 11, 'cacheWriteTokens': 3, 'outputTokens': 9}},
+        {
+          'reported': {'inputTokens': 17, 'cacheReadTokens': 11, 'cacheWriteTokens': 3, 'outputTokens': 9},
+        },
       ],
       {'inputTokens': 17, 'cacheReadTokens': 11, 'cacheWriteTokens': 3, 'outputTokens': 9},
     ),
     (
       'the last cumulative snapshot once',
       [
-        {'reported': {'inputTokens': 17, 'outputTokens': 2}},
-        {'reported': {'inputTokens': 17, 'outputTokens': 9}},
+        {
+          'reported': {'inputTokens': 17, 'outputTokens': 2},
+        },
+        {
+          'reported': {'inputTokens': 17, 'outputTokens': 9},
+        },
       ],
       {'inputTokens': 17, 'outputTokens': 9},
     ),
     (
       'explicit zero and invalid fields',
       [
-        {'reported': {'inputTokens': 0, 'outputTokens': -1}},
+        {
+          'reported': {'inputTokens': 0, 'outputTokens': -1},
+        },
       ],
       {'inputTokens': 0, 'outputTokens': -1},
     ),
@@ -303,9 +315,10 @@ void main() {
     test('a generic Host card records $name', () async {
       final usage = _Usage();
       final route = _HostRoute(receipt: _hostReceipt(events));
-      final draft = await _porch(() async => route, usage: usage)
-          .read(socialCardDrafterProvider)
-          .draft(base: base, persona: '', variant: 0);
+      final draft = await _porch(
+        () async => route,
+        usage: usage,
+      ).read(socialCardDrafterProvider).draft(base: base, persona: '', variant: 0);
 
       expect(draft.greetingLine, '进来坐坐吧。');
       expect(route.requests, hasLength(1));
@@ -321,14 +334,17 @@ void main() {
       final usage = _Usage();
       final route = _HostRoute(
         receipt: _hostReceipt([
-          {'reported': {'inputTokens': 17, 'outputTokens': 9}},
+          {
+            'reported': {'inputTokens': 17, 'outputTokens': 9},
+          },
         ], terminal: terminal),
         error: CompanionAuxiliaryError(configuration: false, notSent: false, terminal: terminal),
       );
       await expectLater(
-        _porch(() async => route, usage: usage)
-            .read(socialCardDrafterProvider)
-            .draft(base: base, persona: '', variant: 0),
+        _porch(
+          () async => route,
+          usage: usage,
+        ).read(socialCardDrafterProvider).draft(base: base, persona: '', variant: 0),
         throwsA(isA<SocialException>().having((e) => e.failure, 'failure', SocialFailure.offline)),
       );
 

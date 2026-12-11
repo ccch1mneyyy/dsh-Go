@@ -56,9 +56,21 @@ SocialModel socialModel(Ref ref) {
           status = receipt.httpStatus;
           rejection = receipt.initialProviderRejection;
           if (ref.mounted) {
+            var telemetry = receipt.telemetry;
+            if (raw['runtime_normalized_usage'] case [..., final Map<String, Object?> last]) {
+              // These events are cumulative snapshots, not separate calls.
+              final reported = last['reported'];
+              telemetry = reported is Map<String, Object?>
+                  ? reported
+                  : {
+                      // A legacy adapter's default zero does not prove a reported zero.
+                      for (final key in ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'])
+                        if (last[key] case final value? when value != 0) key: value,
+                    };
+            }
             ref
                 .read(usageStatsProvider.notifier)
-                .tokenUsage(UsageTokenSource.companion, receipt.telemetry, partial: !receipt.complete);
+                .tokenUsage(UsageTokenSource.companion, telemetry, partial: !receipt.complete);
           }
         },
       );
