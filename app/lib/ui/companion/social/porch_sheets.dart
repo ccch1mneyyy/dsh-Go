@@ -67,7 +67,6 @@ class _VisitSendSheetState extends ConsumerState<_VisitSendSheet> {
   }
 
   Future<void> _go() async {
-    if (ref.read(companionSocialProvider).card == null) return;
     setState(() => _leaving = true);
     final note = _note.text.trim();
     final left = await runPorchAction(context, () async {
