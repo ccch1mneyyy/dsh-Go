@@ -191,6 +191,104 @@ void main() {
       expect(tool.summary, 'cd ~/code/app && npm test');
     });
 
+    test('phone tasks keep their own dispatch times when later turns reuse a call id', () {
+      const name = 'mcp__phone__task';
+      const callId = 'same-phone-call';
+      final events = <SessionLogEvent>[];
+      void record(int ms, String type, Map<String, Object?> data, {int? callSeq}) {
+        events.add(
+          SessionLogEvent.fromJson({
+            'seq': events.length,
+            'time': at(ms).millisecondsSinceEpoch,
+            'type': type,
+            'data': data,
+            if (callSeq != null) 'sourceEventSeqs': [callSeq],
+          }),
+        );
+      }
+
+      for (final (turn, start, dispatched, finished) in [(1, 0, 1000, 3000), (2, 10000, 12000, 17000)]) {
+        final arguments = jsonEncode({'goal': 'Task $turn'});
+        record(start, 'turn/start', {'turn': turn});
+        record(start + 100, 'user/message', {
+          'id': 'user-$turn',
+          'role': 'user',
+          'source': {'kind': 'user'},
+          'content': [
+            {'type': 'text', 'text': 'Do task $turn'},
+          ],
+        });
+        record(start + 200, 'step/start', {'turn': turn, 'step': 1});
+        record(start + 300, 'assistant/message', {
+          'turn': turn,
+          'step': 1,
+          'message': {
+            'id': 'assistant-$turn',
+            'role': 'assistant',
+            'source': {'kind': 'model'},
+            'content': [
+              {'type': 'text', 'text': 'Working on task $turn'},
+              {'type': 'tool-call', 'id': callId, 'name': name, 'arguments': arguments},
+            ],
+          },
+        });
+        final callSeq = events.length;
+        record(dispatched, 'tool/call', {
+          'turn': turn,
+          'step': 1,
+          'callId': callId,
+          'name': name,
+          'arguments': arguments,
+          'phoneRunId': 'run-$turn',
+        });
+        record(finished, 'tool/result', {
+          'turn': turn,
+          'step': 1,
+          'message': {
+            'id': 'result-$turn',
+            'role': 'tool',
+            'source': {'kind': 'tool', 'callId': callId},
+            'toolCallId': callId,
+            'content': [
+              {'type': 'text', 'text': 'Done $turn'},
+            ],
+            'isError': false,
+          },
+        }, callSeq: callSeq);
+        record(finished + 100, 'step/end', {'turn': turn, 'step': 1});
+        record(finished + 200, 'turn/end', {
+          'turn': turn,
+          'reason': {'kind': 'completed'},
+        });
+      }
+
+      ConversationSource sourceFrom(Iterable<SessionLogEvent> log, {bool hasMore = false}) {
+        final transcript = ChatTranscript()..prependHistory(HistoryPage(log.toList(), hasMore));
+        return ConversationSource(
+          title: 'Phone tasks',
+          items: transcript.items,
+          turns: transcript.turns,
+          events: transcript.events,
+        );
+      }
+
+      final source = sourceFrom(events);
+      final rows = source.items.whereType<ToolChatItem>();
+      expect(rows.map((row) => row.seq), [4, 12]);
+      expect(rows.every((row) => row.status == ToolStatus.succeeded), isTrue);
+      final export = ConversationExport(source);
+      final whole = export.build(now: _now).entries.whereType<ToolEntry>();
+      expect(whole.map((tool) => (tool.t, tool.d, tool.result)), [(1000, 2000, 'Done 1'), (12000, 5000, 'Done 2')]);
+      final first = export.build(to: 1, now: _now).entries.whereType<ToolEntry>().single;
+      expect((first.t, first.d, first.result), (1000, 2000, 'Done 1'));
+
+      // History can begin after the first turn/start: its dispatch is known,
+      // but no trace may borrow the later call's duration.
+      final partial = ConversationExport(sourceFrom(events.skip(1), hasMore: true)).build(now: _now);
+      final untraced = partial.entries.whereType<ToolEntry>().first;
+      expect((partial.start.add(Duration(milliseconds: untraced.t)), untraced.d), (at(1000), null));
+    });
+
     test('options: no thinking, no tool output', () {
       final share = _build(thinking: false, tools: false);
       expect(share.entries.whereType<ReplyEntry>().every((r) => r.thinking == null), isTrue);
