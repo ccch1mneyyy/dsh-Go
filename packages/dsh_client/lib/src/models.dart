@@ -562,6 +562,12 @@ class SessionProjections {
   String? get title => asString(values['title']);
   String? get agentPreset => asString(values['agentPreset']);
 
+  /// Eligible failed turn/end sequence, or null on Hosts without the capability.
+  int? get conversationContinuation {
+    final ending = asInt(values['conversationContinuation']);
+    return ending != null && ending >= 0 ? ending : null;
+  }
+
   /// Current permission preset (`read-only`, `workspace-write`,
   /// `danger-full-access`, `auto`, or `custom`).
   String? get permissionPreset => asString(asMap(values['permissions'])?['currentValue']);
