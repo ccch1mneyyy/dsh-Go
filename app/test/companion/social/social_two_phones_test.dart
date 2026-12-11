@@ -2046,6 +2046,69 @@ void main() {
     expect(worker.mail[host.id], isEmpty);
   });
 
+  test('a declined opening retries after response loss without repeating the local completion', () async {
+    final (guestRunner, hostRunner, _, hostMemory) = await enableDialogues();
+    await host.actions.setReceiveGuests(false);
+    await openDialogue();
+    final visitId = guest.state.outing!.visitId!;
+    worker.loseNextPostResponseFor = guest.id;
+    await expectLater(host.actions.sync(), _failsWith(SocialFailure.offline));
+    expect(worker.mail[host.id], hasLength(1));
+
+    host.restart();
+    await host.actions.sync();
+    expect(worker.mail[host.id], isEmpty);
+    expect(worker.mail[guest.id], hasLength(2));
+    await guest.actions.sync();
+    await guest.until((state) => state.homecoming != null);
+    expect((await phoneStore(guest)).visit(visitId)!.realCount, 1);
+    expect(guestRunner.calls, ['reply:0', 'complete:1', 'summary']);
+    expect(hostRunner.calls, isEmpty);
+    expect(hostMemory.captures, 0);
+    expect(guest.state.postcards, hasLength(1));
+  });
+
+  test('hidden reception silently acknowledges an opening without a decline', () async {
+    final (guestRunner, hostRunner, _, hostMemory) = await enableDialogues();
+    await host.actions.setReceiveGuests(false);
+    await openDialogue();
+    await host.actions.setHidden(true);
+    final before = worker.mailPosts[guest.id];
+    await host.actions.sync();
+    await guest.actions.sync();
+    expect(worker.mailPosts[guest.id], before);
+    expect(worker.mail[host.id], isEmpty);
+    expect(guest.state.outing!.waitingForReply, isTrue);
+    expect(guestRunner.calls, ['reply:0']);
+    expect(hostRunner.calls, isEmpty);
+    expect(hostMemory.captures, 0);
+  });
+
+  test('closing accepted reception and a late decline preserve the advanced dialogue', () async {
+    final (guestRunner, hostRunner, _, _) = await enableDialogues();
+    await openDialogue();
+    final visitId = guest.state.outing!.visitId!;
+    final opening = Map<String, Object?>.of(worker.mail[host.id]!.single);
+    await syncReply(host, guest);
+    await host.actions.setReceiveGuests(false);
+    worker.mail[host.id]!.add({...opening, 'id': 'repeated-accepted-opening'});
+    final before = worker.mailPosts[guest.id];
+    await host.actions.sync();
+    expect(worker.mailPosts[guest.id], before);
+    expect(hostRunner.calls, ['reply:1']);
+
+    await syncReply(guest, host);
+    await injectDialogueFrame('visit_decline', {'id': visitId, 'turn': 1}, sender: host, receiver: guest);
+    await guest.actions.sync();
+    final active = (await phoneStore(guest)).visit(visitId)!;
+    expect(active.phase, SocialVisitPhase.active);
+    expect(active.realCount, 3);
+    expect(active.prefix.map((line) => line.text), _dialogueLines.take(3).map((line) => line.text));
+    expect(guestRunner.calls, ['reply:0', 'reply:2']);
+    expect(guest.state.outing!.waitingForReply, isTrue);
+    expect(worker.mail[guest.id], isEmpty);
+  });
+
   test('a host opening after fallback keeps the guest report without another model call', () async {
     final (guestRunner, hostRunner, guestMemory, hostMemory) = await enableDialogues();
     final guestId = guest.id;
