@@ -133,11 +133,13 @@ void main() {
 
   test('display names are repaired on every read while raw bytes and identity survive a switch', () async {
     const metadata = r'{"schema":1,"name":"Fin\ud800","model":"m.model3.json"}';
-    await store.install(workshopZip(temp, {
-      ...workshopRuntime(),
-      ...workshopCharacter(),
-      'character/character.json': utf8.encode(metadata),
-    }).path);
+    await store.install(
+      workshopZip(temp, {
+        ...workshopRuntime(),
+        ...workshopCharacter(),
+        'character/character.json': utf8.encode(metadata),
+      }).path,
+    );
     final key = (await store.characterKey())!;
     final bytes = _bytes(store.pack);
     final identity = await store.characterIdentity();
