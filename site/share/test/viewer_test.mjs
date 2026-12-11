@@ -608,6 +608,23 @@ await test('markdown headings keep literal trailing hashes', () => {
   assert.deepEqual(long.children.map((block) => [block.tagName, block.textContent]), [['H1', 'x']]);
 });
 
+await test('table separators are consumed with or without edge pipes', () => {
+  const node = mountNode;
+  const context = { document: { createElement: (tag) => node(tag), createTextNode: (text) => node('#text', text) } };
+  runInNewContext(readFileSync(join(here, '..', 'viewer.js'), 'utf8'), context);
+  const rows = (section) => section.children.map((row) => row.children.map((cell) => cell.textContent));
+  for (const separator of ['| -- | -- |', '-- | --', '-- | -- |', '| -- | --']) {
+    const source = ['| A | B |', separator, '| a | b |', 'after'].join('\n');
+    const reply = context.DshgoViewer.readConversation(conversation({ entries: [{ type: 'reply', text: source }] })).entries[0];
+    assert.equal(reply.text, source);
+    const host = node('div');
+    context.DshgoViewer.markdown(reply.text, host);
+    assert.deepEqual(host.children.map((block) => block.tagName === 'TABLE'
+      ? ['TABLE', rows(block.children[0]), rows(block.children[1])]
+      : [block.tagName, block.textContent]), [['TABLE', [['A', 'B']], [['a', 'b']]], ['P', 'after']]);
+  }
+});
+
 await test('markdown preserves underscore boundaries and escaped table separators', () => {
   function node(tag, text = '') {
     return {
