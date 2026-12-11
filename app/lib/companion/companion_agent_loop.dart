@@ -248,7 +248,19 @@ class CompanionAgentModelRequest {
           // Late receipts still belong to this captured physical request.
           onUsage(usage);
           final view = CompanionUsage.fromReceipt(usage);
-          onUsageSettled?.call(view.telemetry, partial: !view.complete);
+          var telemetry = view.telemetry;
+          if (usage['runtime_normalized_usage'] case [..., final Map<String, Object?> last]) {
+            // Cumulative snapshots describe one call, not separate charges.
+            final reported = last['reported'];
+            telemetry = reported is Map<String, Object?>
+                ? reported
+                : {
+                    // Legacy default zeros do not prove reported counts.
+                    for (final key in ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'])
+                      if (last[key] case final value? when value != 0) key: value,
+                  };
+          }
+          onUsageSettled?.call(telemetry, partial: !view.complete);
         },
       ),
     );
