@@ -1,5 +1,4 @@
 # OHOS: preserve the explicit local Sherpa runtime-unavailable diagnostic before runtime resolution.
-# The former Office/skill sections are upstream-covered; see private Office trace and measurements.
 --- a/node_modules/@deepseek-ai/dsh-experimental-speech-to-text-sensevoice/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-experimental-speech-to-text-sensevoice/lib/index.js
 @@ -199,4 +199,5 @@

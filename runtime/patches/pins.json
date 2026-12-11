@@ -767,8 +767,8 @@
     "ohos/dsh-fs-local.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-fs-local/lib/index.js": {
-          "after": "7e5142db79389d0779d62f59864ade0c80ccefa33db5ce605ff8b57f31ffd346",
-          "before": "d2d6173d9eb1ede8e6d88361291e80e031e2897ceb659a3ab59ca36bcf74ffc8"
+          "after": "02226b78d4e6fcbad73b48867b83db9c810fe23ad731be77f5430600e2323de2",
+          "before": "8adc80978e285eed8daf23de056e0f28ce88ce29218bd6b30a7691d487273baa"
         }
       }
     },
@@ -871,8 +871,8 @@
     "ohos/dsh-tool-fs-search.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-tool-fs-search/lib/index.js": {
-          "after": "1616aaa0f52be38f8281ed4fc79cd6e6c99b1e48255418f1aa95af0f52c3dc58",
-          "before": "9d7967b0c2ac5ff37ce0348d70ca881b1ab1195f6364ce45bf6a47faa6cc4574"
+          "after": "636656224d974d4cac7a504e8f268f2c8756bfb4d348c3b2c982c0a8b92d1278",
+          "before": "cff14fce6c923853cc8607c608873bd204072364e189635cf8e623a4a6c0f5fe"
         }
       }
     },
@@ -887,8 +887,8 @@
     "ohos/dsh-util-file-operations.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-util-file-operations/lib/index.js": {
-          "after": "76c627ba0f5ba525b3e7fd7e9fca9fee31de7488a4fe62d9bfe5aca18113d99e",
-          "before": "faa698d1e659bbd2cd48b2a1a823d832dedd35000ba4f61dbdc9b87b401ea1aa"
+          "after": "a67ea6348765f3c897c5209fe509225561c127fc68ea895a442f41b157d7d666",
+          "before": "821179c034a07444abb1354b2ea26f28f74b65da0a7439211bdd87933f92df90"
         }
       }
     },

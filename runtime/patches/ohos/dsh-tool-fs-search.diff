@@ -24,7 +24,7 @@
 +		} else handle = await spawnRipgrep(ctx.subprocess, spec);
  	} catch (error) {
  		if (exec.signal.aborted) throw new SearchError(`${toolName} was aborted before completion (tool timeout or caller cancellation)`, "SEARCH_ABORTED");
-@@ -353,5 +361,7 @@
+@@ -354,5 +362,7 @@
  	};
  	try {
 -		return await spillStore.saveText(save);
@@ -33,7 +33,7 @@
 +		return reference;
  	} catch (error) {
  		ctx.logger.warn(`tool-fs-search: saveText failed for ${exec.name}: ${String(error)}; complete result not saved`);
-@@ -1241,5 +1251,5 @@
+@@ -1229,5 +1239,5 @@
  			retirement: "The grep tool is no longer available. Its guidance no longer applies."
  		},
 -		description: `Search file contents with a ripgrep regular expression. Returns matching lines with line numbers, grouped by file. Returns up to ${caps.maxMatches} matches; a larger result reports where the complete match list was saved.`,

@@ -22,42 +22,42 @@
 +		if (workspace) return workspace.probe(path);
  		try {
  			return await (follow ? fs.stat(path, { bigint: true }) : fs.lstat(path, { bigint: true }));
-@@ -132,5 +134,5 @@
+@@ -136,5 +138,5 @@
  		checkAborted(verb);
  		try {
 -			return await fs.readFile(path, env.signal === void 0 ? {} : { signal: env.signal });
 +			return workspace ? await workspace.read(path) : await fs.readFile(path, env.signal === void 0 ? {} : { signal: env.signal });
  		} catch (error) {
  			/* v8 ignore next -- a mid-read abort needs cancellation racing an active read; earlier checkpoints catch a prior abort. */
-@@ -171,5 +173,5 @@
+@@ -177,5 +179,5 @@
  		checkAborted("read");
  		try {
 -			const handle = await fs.open(path, "r");
 +			const handle = workspace ? await workspace.openDiffInput(path) : await fs.open(path, "r");
  			let buffer;
  			let total = 0;
-@@ -180,5 +182,5 @@
+@@ -186,5 +188,5 @@
  				checkAborted("read");
  				if (!info.isFile() || info.size >= maxBytes) return null;
 -				openedSize = info.size;
 +				openedSize = workspace ? Number(info.size) : info.size;
  				buffer = Buffer.allocUnsafe(openedSize + 1);
  				while (total < buffer.length) {
-@@ -199,4 +201,6 @@
+@@ -205,4 +207,6 @@
  			}
  		} catch (error) {
 +			if (workspace && error?.workspaceEditCleanupFailed) throw error;
 +			if (workspace && abortError(error)) throw fail("FS_ABORTED", "read aborted", error);
  			if (coded(error)) throw error;
  			if (typeof codeOf(error) === "string") return null;
-@@ -226,5 +230,5 @@
+@@ -235,5 +239,5 @@
  		let existing;
  		try {
 -			existing = await (hooks.inspectPublicationTarget ?? ((target) => fs.lstat(target, { bigint: true })))(path);
 +			existing = workspace ? await workspace.probe(path) ?? void 0 : await (hooks.inspectPublicationTarget ?? ((target) => fs.lstat(target, { bigint: true })))(path);
  		} catch (metadataError) {
  			if (!absent(metadataError)) throw fail("FS_IO_ERROR", `cannot write "${display}": ${messageOf(metadataError)}`, metadataError);
-@@ -246,4 +250,13 @@
+@@ -255,4 +259,13 @@
  		const platform = hooks.platform ?? env.platform;
  		check();
 +		if (workspace) {
@@ -71,7 +71,7 @@
 +		}
  		const directory = P.dirname(path);
  		try {
-@@ -317,7 +330,9 @@
+@@ -343,7 +356,9 @@
  	const remove = async (path, display) => {
  		try {
 -			await (hooks.removeFile ?? fs.rm)(path);
@@ -82,7 +82,7 @@
 +			if (workspace && request.op === "move" && !error.workspaceMoveSourceUnchanged) throw error;
  			if (codeOf(error) === "SANDBOX_DENIED") return {
  				code: "FS_SANDBOX_DENIED",
-@@ -578,4 +593,5 @@
+@@ -605,4 +620,5 @@
  			await hooks.inspectBeforeMutation?.(source);
  			checkAborted("move");
 +			workspace?.beginCommit();

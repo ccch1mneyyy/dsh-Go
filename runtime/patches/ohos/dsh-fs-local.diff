@@ -88,7 +88,7 @@
 +}
  //#region lib/types/win32.js
  /**
-@@ -212,10 +285,13 @@
+@@ -210,10 +283,13 @@
  */
  async function* streamWholeText(target, signal) {
 -	await statRegularFile(target, signal);
@@ -104,19 +104,19 @@
 +			if (logical) throwIfAborted(signal, "read");
  			const step = await localFileOperation({
  				op: "text",
-@@ -230,4 +306,5 @@
+@@ -228,4 +304,5 @@
  			yield step.text;
  		}
 +		if (logical) throwIfAborted(signal, "read");
  		yield (await localFileOperation({
  			op: "text",
-@@ -239,4 +316,5 @@
+@@ -237,4 +314,5 @@
  		})).text;
  	} catch (error) {
 +		if (logical) throw ohosFileError(error, "read", target.displayPath, signal);
  		/* v8 ignore next -- a mid-stream abort needs cancellation racing an active read; pre-abort is caught by throwIfAborted. */
  		if (isAbortError(error)) throw new FsError("read aborted", "FS_ABORTED");
-@@ -334,5 +412,14 @@
+@@ -332,5 +410,14 @@
  		return acquire(0);
  	}
 -	resolve(path, opts) {
@@ -132,7 +132,7 @@
 +		}
  		return this.files.resolve(path, opts);
  	}
-@@ -350,11 +437,39 @@
+@@ -348,11 +435,39 @@
  		return path === "" || path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path);
  	}
 -	stat(target, signal) {
@@ -175,7 +175,7 @@
 +		}
  		return this.files.readText(target, signal);
  	}
-@@ -365,8 +480,27 @@
+@@ -363,8 +478,27 @@
  		}, signal));
  	}
 -	readBytes(target, signal, maxBytes) {
@@ -204,7 +204,7 @@
 +		}
  		return readByteWindow({
  			displayPath: target.displayPath,
-@@ -374,25 +508,48 @@
+@@ -372,25 +506,48 @@
  		}, range, signal);
  	}
 -	listDir(target, signal) {
