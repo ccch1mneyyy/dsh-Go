@@ -604,9 +604,11 @@
   function paragraph(lines, parent) {
     var p = el('p');
     lines.forEach(function (l, i) {
-      if (i > 0) p.appendChild(/ {2,}$|\\$/.test(lines[i - 1]) ? el('br') : document.createTextNode('\n'));
+      if (i > 0) p.appendChild(/ {2}$|\\$/.test(lines[i - 1]) ? el('br') : document.createTextNode('\n'));
       if (i + 1 < lines.length) l = l.replace(/\\$/, '');
-      inline(l.replace(/ {2,}$/, ''), p);
+      var end = l.length;
+      while (end > 0 && l.charAt(end - 1) === ' ') end--;
+      inline(l.length - end > 1 ? l.slice(0, end) : l, p);
     });
     parent.appendChild(p);
   }
