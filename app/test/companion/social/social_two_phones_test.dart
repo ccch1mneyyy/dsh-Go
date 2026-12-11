@@ -5135,9 +5135,12 @@ void main() {
     final invite = (await host.actions.createInvite())!;
     await guest.actions.acceptInvite(invite.link.toString());
     final inbox = worker.mail[host.id]!;
+    final validBody = inbox.single['body'];
     inbox.insertAll(0, [
       {'id': 'truncated', 'at': 1, 'body': 'AA'},
       {'id': 'not-base64url', 'at': 2, 'body': '*'},
+      {'id': 'negative-time', 'at': -1, 'body': validBody},
+      {'id': 'unrepresentable-time', 'at': 8640000000000001, 'body': validBody},
     ]);
     await host.actions.sync();
     expect(host.state.neighbors.single.card.fishId, guest.id);
