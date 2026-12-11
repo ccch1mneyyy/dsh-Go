@@ -16,7 +16,7 @@ source, payload, node, native, O, manifest_path, typescript, publication = [p.re
 if O.exists():
     raise SystemExit('--out must be fresh; existing evidence is never overwritten')
 O.mkdir(mode=0o700, parents=True)
-TESTS = ['workspace-whole-bytes-entry.py', 'workspace-whole-bytes-entry.mjs', 'workspace-whole-bytes-instrumentation.mjs']
+TESTS = ['session-fixture.mjs', 'workspace-whole-bytes-entry.py', 'workspace-whole-bytes-entry.mjs', 'workspace-whole-bytes-instrumentation.mjs']
 NATIVE = ['libdsh_host.so', 'libdsh_workspace_grants.so', 'workspace-publisher.node', 'libdsh_flock.so', 'libdsh_require_builtin.so']
 SOURCE = [
     'runtime/ohos/sim/preload.mjs', 'runtime/ohos/sim/marker.mjs',
@@ -40,7 +40,7 @@ PAYLOAD = [
     'node_modules/@dsh-go/ohos-native/package.json', 'node_modules/@dsh-go/ohos-native/index.cjs',
     'node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/dsh-go-deletion.mjs',
 ] + ['node_modules/@deepseek-ai/' + name + '/lib/index.js' for name in [
-    'cordis', 'dsh-session', 'dsh-system-prompt', 'dsh-session-projection', 'dsh-sandbox-policy',
+    'cordis', 'dsh-session', 'dsh-session-data', 'dsh-session-store', 'dsh-system-prompt', 'dsh-session-projection', 'dsh-sandbox-policy',
     'dsh-sandbox', 'dsh-fs-sandbox', 'dsh-fs-local', 'dsh-fs', 'dsh-llm', 'dsh-home-paths',
     'dsh-lazy-require', 'dsh-typert-registry', 'dsh-api-workspace-files', 'dsh-typert-protocol',
 ]] + ['node_modules/@deepseek-ai/' + name + '/package.json' for name in [

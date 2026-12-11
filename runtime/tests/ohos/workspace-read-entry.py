@@ -12,7 +12,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 CASES = ['physical-default-whole', 'selected-logical-default-whole', 'selected-logical-small-stream']
-TESTS = ['workspace-read-entry.py', 'workspace-read-entry.mjs', 'workspace-read-instrumentation.mjs']
+TESTS = ['session-fixture.mjs', 'workspace-read-entry.py', 'workspace-read-entry.mjs', 'workspace-read-instrumentation.mjs']
 NATIVE = ['libdsh_host.so', 'libdsh_workspace_grants.so', 'workspace-publisher.node',
           'libdsh_flock.so', 'libdsh_require_builtin.so']
 PAYLOAD = [
@@ -26,9 +26,9 @@ PAYLOAD = [
     'node_modules/@dsh-go/ohos-native/package.json',
     'node_modules/@dsh-go/ohos-native/index.cjs',
 ] + ['node_modules/@deepseek-ai/' + name + '/lib/index.js' for name in [
-    'cordis', 'dsh-session', 'dsh-system-prompt', 'dsh-session-projection',
+    'cordis', 'dsh-session', 'dsh-session-data', 'dsh-session-store', 'dsh-system-prompt', 'dsh-session-projection',
     'dsh-sandbox-policy', 'dsh-fs-sandbox', 'dsh-fs-local', 'dsh-fs',
-    'dsh-working-directory', 'dsh-tools', 'dsh-tool-executor-native', 'dsh-tool-fs', 'dsh-scope',
+    'dsh-working-directory', 'dsh-tools', 'dsh-tool-registry-native', 'dsh-tool-fs', 'dsh-scope',
 ]] + ['node_modules/@deepseek-ai/dsh-tools/lib/pipeline.js']
 SOURCE = [
     'runtime/ohos/sim/preload.mjs',

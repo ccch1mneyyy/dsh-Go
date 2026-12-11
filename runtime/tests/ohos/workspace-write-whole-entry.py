@@ -20,7 +20,7 @@ source, payload, node, native, O, manifest_path, typescript, publication = [p.re
 if O.exists():
     raise SystemExit('--out must be fresh; existing evidence is never overwritten')
 O.mkdir(mode=0o700, parents=True)
-TESTS = ['workspace-write-whole-entry.py', 'workspace-write-whole-entry.mjs', 'workspace-write-whole-instrumentation.mjs']
+TESTS = ['session-fixture.mjs', 'workspace-write-whole-entry.py', 'workspace-write-whole-entry.mjs', 'workspace-write-whole-instrumentation.mjs']
 NATIVE = ['libdsh_host.so', 'libdsh_workspace_grants.so', 'workspace-publisher.node', 'libdsh_flock.so', 'libdsh_require_builtin.so']
 SOURCE = [
     'runtime/ohos/sim/preload.mjs', 'runtime/ohos/sim/marker.mjs',
@@ -50,11 +50,11 @@ PAYLOAD = [
     'node_modules/@dsh-go/ohos-native/package.json', 'node_modules/@dsh-go/ohos-native/index.cjs',
     'node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/dsh-go-deletion.mjs',
 ] + ['node_modules/@deepseek-ai/' + name + '/lib/index.js' for name in [
-    'cordis', 'dsh-session', 'dsh-system-prompt', 'dsh-session-projection', 'dsh-sandbox-policy',
+    'cordis', 'dsh-session', 'dsh-session-data', 'dsh-session-store', 'dsh-system-prompt', 'dsh-session-projection', 'dsh-sandbox-policy',
     'dsh-sandbox', 'dsh-fs-sandbox', 'dsh-fs-local', 'dsh-fs', 'dsh-llm', 'dsh-home-paths',
-    'dsh-lazy-require', 'dsh-working-directory', 'dsh-tools', 'dsh-tool-executor-native', 'dsh-tool-fs',
+    'dsh-lazy-require', 'dsh-working-directory', 'dsh-tools', 'dsh-tool-registry-native', 'dsh-tool-fs',
 ]] + ['node_modules/@deepseek-ai/' + name + '/package.json' for name in [
-    'dsh-working-directory', 'dsh-tools', 'dsh-tool-executor-native', 'dsh-tool-fs',
+    'dsh-working-directory', 'dsh-tools', 'dsh-tool-registry-native', 'dsh-tool-fs',
 ]]
 
 def utc(): return datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -355,7 +355,7 @@ def validate_report(report, oracle):
         assert row['session']['type'] == 'Session' and row['session']['store'] == 'actual in-memory SessionStore'
         policy = {'mode': 'workspace-write', 'workspaceRoot': directory, 'sessionId': sid}
         assert row['policy'] == policy and row['ensure'] == directory
-        assert row['services'] == {'fs': 'SandboxedFileSystem', 'policy': 'SandboxPolicyService', 'executor': 'NativeToolExecutor', 'tools': 'ToolsService',
+        assert row['services'] == {'fs': 'SandboxedFileSystem', 'policy': 'SandboxPolicyService', 'registry': 'NativeToolRegistry', 'tools': 'ToolsService',
                                   'directory': 'WorkingDirectoryService', 'sessions': 'SessionStore', 'projections': 'SessionProjectionRegistry', 'mode': 'workspace-write'}
         grant = row.get('grant')
         if logical: assert grant['mountPoint'] == directory and grant['writable'] is True
