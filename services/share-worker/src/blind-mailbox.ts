@@ -1,5 +1,5 @@
 // One public card and one bounded queue of opaque ciphertext per fishId.
-import { json, jsonText, readCapped } from './api';
+import { failureCategory, json, jsonText, readCapped } from './api';
 import type { Env } from './env';
 import { FISH_CARD_LIMIT, canonicalJson, decodeFishBase64, fishIdFromKey, verifyFishCard } from './fish-canonical';
 import { burstAllowed, clientKey } from './limits';
@@ -104,10 +104,7 @@ export async function fishMailbox(request: Request, env: Env): Promise<Response>
     return await ns.get(ns.idFromName(fishId)).fetch(url, { method, headers, body });
   } catch (cause) {
     // Keep only bounded runtime flags; exception text can contain request data.
-    const failure = cause as { overloaded?: unknown; retryable?: unknown; remote?: unknown } | null;
-    const category = failure?.overloaded === true ? 'overloaded'
-      : failure?.retryable === true ? 'transient' : failure?.remote === true ? 'remote' : 'runtime';
-    console.error('fish mailbox failed', { method, action, stage, category });
+    console.error('fish mailbox failed', { method, action, stage, category: failureCategory(cause) });
     return error(503, 'internal');
   }
 }
