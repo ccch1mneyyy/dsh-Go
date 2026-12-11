@@ -144,6 +144,7 @@
   "porchFailNoModel": "Set up a model in Settings first, so she can go out",
   "porchFailRateLimited": "Too many tries — rest a bit",
   "porchFailVisit": "She turned back halfway; try again a little later",
+  "porchFailDraft": "She couldn't finish it this time. Try again, or pick another model",
   "porchPairWaiting": "Sent to {fish}",
   "@porchPairWaiting": {"placeholders": {"fish": {"type": "String"}}},
   "porchPairWaitingBody": "They'll answer next time they open DSH Go, then show up under Neighbors",

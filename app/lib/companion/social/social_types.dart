@@ -301,6 +301,9 @@ enum SocialFailure {
 
   /// The model answered, but not with a visit that could be told.
   visitFailed,
+
+  /// The model answered, but not with a card she could wear.
+  draftFailed,
 }
 
 class SocialException implements Exception {

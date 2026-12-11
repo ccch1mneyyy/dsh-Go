@@ -2223,6 +2223,9 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       _installing = true;
       _installError = null;
       _stageReady = false;
+      // A report still waiting is the one leaving's: never told under the next one's name.
+      _homecomingId = ref.read(companionSocialProvider).homecoming?.id ?? _homecomingId;
+      _homecomingLine = null;
     });
     try {
       await store.activate(entry.key);
@@ -4555,8 +4558,10 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     final appearance = ref.watch(companionAppearanceProvider);
     final roomSurfaces = DshSurfaces.of(context);
     final social = ref.watch(companionSocialProvider);
+    // Told only with her room in front: a page over it, or another of her
+    // pages, keeps the report waiting.
     if (social.homecoming case final postcard?
-        when showStage && _stageReady && _tab == _CompanionTab.room && _homecomingId != postcard.id) {
+        when showStage && _stageReady && _routeShown && _tab == _CompanionTab.room && _homecomingId != postcard.id) {
       _welcomeHome(postcard);
     }
     final activity = _activity;

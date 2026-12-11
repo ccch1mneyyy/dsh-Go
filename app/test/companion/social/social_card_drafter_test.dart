@@ -299,14 +299,14 @@ void main() {
     }
   });
 
-  test('two unrenderable cards keep the existing noModel failure and request limit', () async {
+  test('two unrenderable cards end in draftFailed within the request limit', () async {
     final inputs = <String>[];
     await expectLater(
       ModelSocialCardDrafter(
         _replies(_invalidUtf16Cards, inputs),
         () => 'en',
       ).draft(base: _base, persona: '', variant: 0),
-      throwsA(isA<SocialException>().having((error) => error.failure, 'failure', SocialFailure.noModel)),
+      throwsA(isA<SocialException>().having((error) => error.failure, 'failure', SocialFailure.draftFailed)),
     );
     expect(inputs, hasLength(2));
   });
@@ -326,13 +326,13 @@ void main() {
     expect(draft.tags, ['tea', 'rain']);
   });
 
-  test('two invalid shapes end in noModel, while transport errors propagate immediately', () async {
+  test('two invalid shapes end in draftFailed, while transport errors propagate immediately', () async {
     final inputs = <String>[];
     final wrongShape = jsonEncode({..._reply, 'tags': 'a string'});
     final broken = ModelSocialCardDrafter(_replies([wrongShape, '{}'], inputs), () => 'en');
     await expectLater(
       broken.draft(base: _base, persona: '', variant: 0),
-      throwsA(isA<SocialException>().having((error) => error.failure, 'failure', SocialFailure.noModel)),
+      throwsA(isA<SocialException>().having((error) => error.failure, 'failure', SocialFailure.draftFailed)),
     );
     expect(inputs.length, 2);
     var calls = 0;

@@ -66,8 +66,8 @@ Variation $variant is for the writer only. Keep this number off the card.''';
         final text = await model(
           system: attempt == 0 ? system : '$system\nReturn the complete JSON object with the specified field types.',
           input: input,
-          // Leave room for reasoning before the short public card.
-          maxTokens: 1024,
+          // Reasoning models think first, and the cap counts that too.
+          maxTokens: 4096,
         );
         final fields = socialJson(text);
         final tags = fields['tags'];
@@ -82,12 +82,12 @@ Variation $variant is for the writer only. Keep this number off the card.''';
           greetingLine: _field(fields['greetingLine'], 30),
         );
       } on SocialReplyUnavailable {
-        throw const SocialException(SocialFailure.noModel);
+        throw const SocialException(SocialFailure.draftFailed);
       } on FormatException {
         // The first malformed reply is discarded; it is never added to the next request.
       }
     }
-    throw const SocialException(SocialFailure.noModel);
+    throw const SocialException(SocialFailure.draftFailed);
   }
 }
 

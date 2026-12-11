@@ -142,6 +142,9 @@ class FakeSocialController extends CompanionSocialController {
     );
   }
 
+  /// Her trip ended; the room hasn't told the owner yet.
+  void comeHome(VisitPostcard postcard) => state = _with(homecoming: postcard);
+
   @override
   void acknowledgeHomecoming() => state = _with(clearHomecoming: true);
 

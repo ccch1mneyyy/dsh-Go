@@ -13563,6 +13563,7 @@
   "porchFailNoModel": "先在设置里配好模型，她才能出门",
   "porchFailRateLimited": "太频繁了，歇一会儿再来",
   "porchFailVisit": "她半路折回来了，晚点再出门试试",
+  "porchFailDraft": "这次没写成，再试一次，或者换个模型",
   "porchPairWaiting": "已经递给 {fish} 了",
   "@porchPairWaiting": {
     "placeholders": {

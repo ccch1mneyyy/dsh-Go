@@ -341,7 +341,11 @@ class RealCompanionSocialController extends CompanionSocialController {
         .catchError((Object error, StackTrace trace) {
           unavailable =
               error is SocialException &&
-              (error.failure == SocialFailure.noModel || error.failure == SocialFailure.privateText);
+              const {
+                SocialFailure.noModel,
+                SocialFailure.draftFailed,
+                SocialFailure.privateText,
+              }.contains(error.failure);
           Error.throwWithStackTrace(error, trace);
         })
         .whenComplete(() {

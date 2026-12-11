@@ -23841,6 +23841,9 @@ class L10nEn extends L10n {
   String get porchFailVisit => 'She turned back halfway; try again a little later';
 
   @override
+  String get porchFailDraft => 'She couldn\'t finish it this time. Try again, or pick another model';
+
+  @override
   String porchPairWaiting(String fish) {
     return 'Sent to $fish';
   }

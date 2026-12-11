@@ -41568,6 +41568,12 @@ abstract class L10n {
   /// **'她半路折回来了，晚点再出门试试'**
   String get porchFailVisit;
 
+  /// No description provided for @porchFailDraft.
+  ///
+  /// In zh, this message translates to:
+  /// **'这次没写成，再试一次，或者换个模型'**
+  String get porchFailDraft;
+
   /// No description provided for @porchPairWaiting.
   ///
   /// In zh, this message translates to:

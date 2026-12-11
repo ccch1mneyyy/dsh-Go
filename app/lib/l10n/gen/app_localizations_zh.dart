@@ -22623,6 +22623,9 @@ class L10nZh extends L10n {
   String get porchFailVisit => '她半路折回来了，晚点再出门试试';
 
   @override
+  String get porchFailDraft => '这次没写成，再试一次，或者换个模型';
+
+  @override
   String porchPairWaiting(String fish) {
     return '已经递给 $fish 了';
   }

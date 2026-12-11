@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:dsh_app/companion/social/social_models.dart';
 import 'package:dsh_app/companion/companion_adapt.dart';
 import 'package:dsh_app/companion/companion_initiative.dart';
 import 'package:dsh_app/companion/companion_initiative_owner.dart';
@@ -78,6 +79,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'phone_keeper_fake.dart';
 import 'companion_test_settle.dart';
+import 'social/social_fakes.dart';
 import '../../../tooling/companion/offline_http.dart';
 import '../support/companion_notes_peer.dart';
 import '../support/companion_session_peer.dart';
@@ -807,6 +809,38 @@ void main() {
       File('${root.path}/pack/character/character.json').writeAsStringSync('{"name":"鲸鱼娘"}');
       return CompanionPackStore(root);
     }
+
+    testWidgets('her trip report waits while another page covers the room', (tester) async {
+      SharedPreferences.setMockInitialValues({'companion_touch_hint_done': true, 'companion_home_hint_done': true});
+      final social = FakeSocialController(sampleSocialState());
+      CompanionStageEvents? events;
+      await tester.pumpWidget(
+        _app(
+          CompanionPage(
+            storeOverride: installedStore(),
+            stageBuilder: (_, next) {
+              events = next;
+              return const SizedBox.expand();
+            },
+          ),
+          extra: [companionSocialProvider.overrideWith(() => social)],
+        ),
+      );
+      (await _stageUp(tester, () => events)).onReady();
+      await _settle(tester);
+      final room = find.byType(CompanionPage, skipOffstage: false);
+      unawaited(Navigator.of(tester.element(room)).push(MaterialPageRoute<void>(builder: (_) => const Scaffold())));
+      await _settle(tester);
+
+      social.comeHome(samplePostcards.firstWhere((p) => p.kind == PostcardKind.sent));
+      tester.element(room).markNeedsBuild();
+      await _settle(tester);
+      expect(social.state.homecoming, isNotNull);
+
+      Navigator.of(tester.element(room)).pop();
+      await _settle(tester);
+      expect(social.state.homecoming, isNull);
+    });
 
     testWidgets('an open screen settings sheet refreshes access when returning from system settings', (tester) async {
       SharedPreferences.setMockInitialValues({'companion_touch_hint_done': true, 'companion_home_hint_done': true});
