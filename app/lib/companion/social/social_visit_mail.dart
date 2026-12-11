@@ -26,7 +26,7 @@ void checkSocialVisitContent(String kind, Map<String, Object?> body) {
       if (body['note'] != null) _text(body['note'], 40, empty: true);
       return;
     case 'visit_decline':
-      if (body.length != 2 || body['turn'] is! int || body['turn'] != 1) {
+      if (body.length != 2 || body['turn'] != 1) {
         throw const FormatException('Invalid visit decline');
       }
       return;
