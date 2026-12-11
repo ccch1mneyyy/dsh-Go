@@ -360,8 +360,9 @@ class ConversationExport {
       }
     }
     _Turn? turnOf(int seq) {
-      for (final trace in source.turns.reversed) {
-        final turn = _Turn(trace);
+      for (var i = source.turns.length - 1; i >= 0; i--) {
+        final nextStart = i + 1 < source.turns.length ? source.turns[i + 1].startSeq : null;
+        final turn = _Turn(source.turns[i], nextStart);
         if (turn.contains(seq)) return turn;
       }
       return null;
@@ -421,11 +422,16 @@ class ConversationExport {
 
 /// One turn's stretch of the log.
 class _Turn {
-  const _Turn(this.trace);
+  const _Turn(this.trace, this.nextStartSeq);
 
   final TurnTrace trace;
 
-  bool contains(int seq) => trace.startSeq <= seq && (trace.endSeq == null || seq <= trace.endSeq!);
+  /// The next turn bounds an earlier one without a recorded turn/end.
+  final int? nextStartSeq;
+
+  bool contains(int seq) =>
+      trace.startSeq <= seq &&
+      (trace.endSeq != null ? seq <= trace.endSeq! : nextStartSeq == null || seq < nextStartSeq!);
 
   @override
   bool operator ==(Object other) => other is _Turn && identical(other.trace, trace);
