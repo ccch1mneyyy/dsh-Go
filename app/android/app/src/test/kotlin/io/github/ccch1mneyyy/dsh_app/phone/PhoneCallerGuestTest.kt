@@ -6,6 +6,49 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PhoneCallerGuestTest {
+    @Test fun canonicalCallerPatchSurvivesUpgradeAndOldPatchRollback() {
+        val root = Files.createTempDirectory("phone-caller-canonical").toFile()
+        try {
+            val info = File(root, "etc/dsh-app/runtime.json")
+            info.parentFile.mkdirs()
+            for (patch in listOf(PhoneGuest.CALLER_PATCH, "dsh-mcp-client.diff", PhoneGuest.CALLER_PATCH)) {
+                info.writeText(Json.write(mapOf("dshPatches" to listOf(patch))))
+                PhoneGuest.writeFiles(root, "export const name = 'skills';")
+                val overlay = PhoneGuest.guestFile(root, PhoneGuest.PATCH).readText()
+                assertTrue(patch, overlay.contains("        dshGoPhoneCaller: true\n"))
+                assertTrue(patch, overlay.contains("    - id: dsh-app-phone-skills\n"))
+            }
+            info.writeText("{\"dshPatches\":[]}")
+            PhoneGuest.writeFiles(root, "export const name = 'skills';")
+            val overlay = PhoneGuest.guestFile(root, PhoneGuest.PATCH).readText()
+            assertFalse(overlay.contains("dshGoPhoneCaller"))
+            assertFalse(overlay.contains("dsh-app-phone-skills"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun versionOrRegistryWithoutExactPatchDoesNotEnableCaller() {
+        val root = Files.createTempDirectory("phone-caller-capability").toFile()
+        try {
+            val registry = File(root, "opt/dsh/node_modules/@deepseek-ai/dsh-tool-registry-native/package.json")
+            registry.parentFile.mkdirs()
+            registry.writeText("{\"version\":\"0.3.0-alpha.1\"}")
+            val info = File(root, "etc/dsh-app/runtime.json")
+            info.parentFile.mkdirs()
+            for (text in listOf("{\"dshVersion\":\"0.3.0-alpha.1\"}",
+                "{\"dshPatches\":[\"pkg/dsh-mcp-client.diff\"]}",
+                "{\"dshPatches\":\"dsh-mcp-client.diff\"}", "{\"dshPatches\":[null,1]}")) {
+                info.writeText(text)
+                val overlay = PhoneGuest.patchYaml(root)
+                assertFalse(text, overlay.contains("dshGoPhoneCaller"))
+                assertFalse(text, overlay.contains("dsh-app-phone-skills"))
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun diagnosticsPresetDeniesInheritedToolsAndOwnsCompletePersonaWithoutRuntimeContext() {
         val yaml = PhoneGuest.DIAGNOSTICS_PRESET_YAML
         assertTrue(yaml.startsWith("    - id: preset-dsh-go-diagnostics\n"))
