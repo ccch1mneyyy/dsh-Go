@@ -975,16 +975,13 @@ class RealCompanionSocialController extends CompanionSocialController {
       admittedAt: now,
       startedAt: now,
       deadline: now.add(const Duration(hours: 24)),
+      phase: fallback ? SocialVisitPhase.fallback : SocialVisitPhase.active,
       gift: gift,
       note: note,
       memoryScope: scope,
     );
     if (!_dialogueFits(visit)) throw const SocialException(SocialFailure.visitFailed);
     if (!_db.startVisit(visit)) return;
-    if (fallback) {
-      final next = visit.copyWith(phase: SocialVisitPhase.fallback);
-      _db.updateVisit(next);
-    }
     _homecoming = null;
     _visitFailure = null;
     _render();

@@ -547,6 +547,23 @@ const _memorySupportPath = '/dsh-social-memory-test';
 const _memoryProviderPath = '$_memorySupportPath/companion';
 const _memorySourceKey = 'installed:social-visit';
 
+class _InterruptedVisitStore extends SocialStore {
+  _InterruptedVisitStore(super.db);
+  Object? interruptAfterStart;
+
+  @override
+  bool startVisit(SocialVisit value, {Uint8List? frame}) {
+    final started = super.startVisit(value, frame: frame);
+    final interruption = interruptAfterStart;
+    if (started && interruption != null) {
+      interruptAfterStart = null;
+      // The SQLite admission committed, but the caller cannot make another write.
+      throw interruption;
+    }
+    return started;
+  }
+}
+
 class _FinishStore extends SocialStore {
   _FinishStore(super.db);
   final failedWrite = Completer<int>();
@@ -2601,6 +2618,117 @@ void main() {
     expect(guestRunner.calls, ['reply:0', 'reply:2']);
     expect(guest.state.outing!.waitingForReply, isTrue);
     expect(worker.mail[guest.id], isEmpty);
+  });
+
+  test('a missing host card stays in fallback after admission is interrupted', () async {
+    const watchdog = Duration(seconds: 10);
+    late _InterruptedVisitStore store;
+    final phone = _Phone(
+      worker,
+      '出门的小鱼',
+      openStore: (path) => store = _InterruptedVisitStore(sqlite3.open('$path/social.sqlite')),
+    );
+    addTearDown(phone.dispose);
+    final guestRunner = _DialogueRunner(VisitSpeaker.guest);
+    final hostRunner = _DialogueRunner(VisitSpeaker.host);
+    phone.visitModel = guestRunner;
+    host.visitModel = hostRunner;
+    host.restart();
+    await phone.publish();
+    await host.actions.sync();
+    final invite = (await host.actions.createInvite())!;
+    await phone.actions.acceptInvite(invite.link.toString());
+    await host.actions.sync();
+    await phone.actions.sync();
+    await host.actions.sync();
+    await host.actions.setHidden(true);
+    await pumpEventQueue();
+
+    final guestId = phone.id;
+    final hostId = host.id;
+    expect(phone.state.neighbors.single.card.fishId, hostId);
+    expect(worker.cards.containsKey(hostId), isFalse);
+    expect(worker.mail[hostId], isEmpty);
+    final posts = worker.mailPosts[hostId] ?? 0;
+    var cardReads = 0;
+    worker.beforeRequest = (request) async {
+      if (request.method == 'GET' && request.url.path == '/api/fish/v1/$hostId/card') cardReads++;
+    };
+    addTearDown(() => worker.beforeRequest = null);
+
+    final interruption = StateError('Stopped after the visit admission committed.');
+    store.interruptAfterStart = interruption;
+    await expectLater(
+      phone.actions.sendVisit(hostId, gift: VisitGift.tea),
+      throwsA(same(interruption)),
+    );
+    final admitted = store.pendingVisits().single;
+    expect(admitted.prefix, isEmpty);
+    expect(admitted.realCount, 0);
+    expect(store.pendingMail(), isEmpty);
+    expect(guestRunner.calls, isEmpty);
+    expect(hostRunner.calls, isEmpty);
+    expect(worker.mailPosts[hostId] ?? 0, posts);
+    expect(cardReads, 1);
+
+    final firstStep = Completer<String>();
+    guestRunner.beforeStep = (step) async {
+      if (!firstStep.isCompleted) firstStep.complete(step);
+    };
+    addTearDown(() => guestRunner.beforeStep = null);
+    // Reopen the actual committed database with the same identity, without
+    // another card lookup or a clock advance that could conceal lost fallback.
+    phone.restart();
+    await phone.actions.sync();
+    expect(await firstStep.future.timeout(watchdog), 'complete:0');
+    await worker.untilMailPosts(hostId, posts + 2);
+    await phone.actions.sync();
+
+    final completed = store.visit(admitted.localKey)!;
+    final sent = phone.state.postcards.single;
+    expect(completed.phase, SocialVisitPhase.done);
+    expect(completed.realCount, 0);
+    expect(completed.admittedAt, admitted.admittedAt);
+    expect(sent.id, admitted.id);
+    expect(phone.state.homecoming?.id, admitted.id);
+    expect(phone.state.outing, isNull);
+    expect(sent.transcript.map((line) => line.text), [
+      for (var i = 0; i < 4; i++) '补完的第 $i 句话。',
+    ]);
+    expect(guestRunner.calls, ['complete:0', 'summary']);
+    expect(guestRunner.oldRunCalls, 0);
+    expect(cardReads, 1);
+    expect(store.pendingVisits(), isEmpty);
+    expect(store.pendingMail(), isEmpty);
+
+    final identity = await SocialIdentity.load(host.identity);
+    final delivered = <SocialMail>[];
+    for (final frame in worker.mail[hostId]!) {
+      final mail = await openSocialMail(
+        identity,
+        base64Url.decode(base64Url.normalize(frame['body']! as String)),
+      );
+      delivered.add(mail);
+    }
+    expect(delivered.map((mail) => mail.kind), ['visit_end', 'postcard']);
+    expect(delivered.first.body['realCount'], 0);
+    for (final mail in delivered) {
+      expect(mail.from.card.fishId, guestId);
+      expect(mail.body['id'], admitted.id);
+      expect(mail.body['transcript'], [
+        for (final line in sent.transcript) {'speaker': line.speaker.name, 'text': line.text},
+      ]);
+    }
+
+    await host.actions.sync();
+    expect(
+      host.state.postcards.single.transcript.map((line) => line.text),
+      sent.transcript.map((line) => line.text),
+    );
+    expect(hostRunner.calls, isEmpty);
+    expect(hostRunner.oldRunCalls, 0);
+    expect((await phoneStore(host)).pendingVisits(), isEmpty);
+    expect(worker.mail[hostId], isEmpty);
   });
 
   test('a host opening after fallback keeps the guest report without another model call', () async {
