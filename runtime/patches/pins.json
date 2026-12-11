@@ -807,8 +807,8 @@
     "ohos/dsh-session-persistence-jsonl.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js": {
-          "after": "1b1232a02f852cacb39eb31f3aaffe46e5bbe16c2dcdae9fc790c7f408fee9e9",
-          "before": "062bedf05da1c2963f1549e2dcdff875cee774e92aeef1493078df1309a3ff05"
+          "after": "809f0644431f84a2657a3ffa46135dc330fda948b4c4d0d3d341992fb90a8b14",
+          "before": "793211eb4950e7586112034f6009e50659cb3997ad0913331e13a329426a96cd"
         }
       }
     },
