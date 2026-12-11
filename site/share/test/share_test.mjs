@@ -242,6 +242,45 @@ await test('Gist request failures use the existing Gist message in both language
   }
 });
 
+await test('Gist response and raw-file failures stay in the retrieval stage', async () => {
+  const code = encodeShareCode({ v: 1, kind: 'profile', name: 'Raw Gist profile' });
+  const sum = code.split('.')[1];
+  const apiUrl = `https://api.github.com/gists/${gistId}`;
+  const rawUrl = 'https://gist.githubusercontent.com/example/raw/share.dshgo';
+  const brokenBody = () => new Response(new ReadableStream({
+    start(controller) { controller.error(new TypeError('connection reset')); },
+  }));
+  for (const [language, message] of [
+    ['zh-CN', '没能读取这个 Gist'],
+    ['en-US', 'Couldn’t read this Gist'],
+  ]) {
+    for (const mode of ['metadata-body', 'metadata-json', 'raw-network', 'raw-body', 'raw-http', 'raw-ok']) {
+      const calls = [];
+      const { nodes } = await runSharePage({}, language, {
+        location: { hash: `#gist=${gistId}&c=${sum}` },
+        fetch: async (url) => {
+          calls.push(url);
+          if (url === apiUrl) {
+            if (mode === 'metadata-body') return brokenBody();
+            if (mode === 'metadata-json') return new Response('{');
+            return Response.json({ files: {
+              'share.dshgo': { filename: 'share.dshgo', truncated: true, raw_url: rawUrl },
+            } });
+          }
+          if (mode === 'raw-network') throw new TypeError('offline');
+          if (mode === 'raw-body') return brokenBody();
+          if (mode === 'raw-http') return new Response('Unavailable', { status: 503 });
+          return new Response(JSON.stringify({ dshgo: 1, code }));
+        },
+      });
+      assert.deepEqual(calls, mode.startsWith('metadata-') ? [apiUrl] : [apiUrl, rawUrl]);
+      assert.equal(nodes.title.textContent, mode === 'raw-ok' ? 'Raw Gist profile' : message, `${language}: ${mode}`);
+      assert.equal(nodes.open.hidden, mode !== 'raw-ok');
+      assert.equal(nodes.open.href, `dshgo://share/profile?gist=${gistId}&c=${sum}`);
+    }
+  }
+});
+
 await test('retrieved Gist codes keep their checksum and version classifications', async () => {
   const payload = { v: 1, kind: 'profile', name: 'Gist profile' };
   const valid = encodeShareCode(payload);
