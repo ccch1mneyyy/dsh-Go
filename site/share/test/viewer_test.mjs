@@ -522,6 +522,40 @@ await test('paragraph-ending backslashes remain literal while hard breaks still 
   assert.deepEqual(actual, cases.map(({ blocks }) => blocks));
 });
 
+await test('markdown starts a sibling list when its ordered kind changes', () => {
+  const node = mountNode;
+  const context = { document: { createElement: (tag) => node(tag), createTextNode: (text) => node('#text', text) } };
+  runInNewContext(readFileSync(join(here, '..', 'viewer.js'), 'utf8'), context);
+  const isList = (n) => n.tagName === 'OL' || n.tagName === 'UL';
+  const shape = (list) => [
+    list.tagName, list.tagName === 'OL' ? (list.start ?? 1) : null,
+    list.children.map((li) => [li.textContent, ...li.children.filter(isList).map(shape)]),
+  ];
+  const cases = [
+    { source: '1. 打开设置\n2. 保存\n- 提示', lists: [
+      ['OL', 1, [['打开设置'], ['保存']]], ['UL', null, [['提示']]],
+    ] },
+    { source: '- 提示\n3. 第三步\n4. 第四步', lists: [
+      ['UL', null, [['提示']]], ['OL', 3, [['第三步'], ['第四步']]],
+    ] },
+    { source: '1. 主项\n   - 子提示\n   2. 子步骤\n2. 下一项', lists: [
+      ['OL', 1, [['主项子提示子步骤', ['UL', null, [['子提示']]], ['OL', 2, [['子步骤']]]], ['下一项']]],
+    ] },
+    { source: '1. 一\n2. 二', lists: [['OL', 1, [['一'], ['二']]]] },
+    { source: '- 一\n- 二', lists: [['UL', null, [['一'], ['二']]]] },
+  ];
+  const actual = cases.map(({ source }) => {
+    const reply = context.DshgoViewer.readConversation(conversation({ entries: [{ type: 'reply', text: source }] })).entries[0];
+    assert.equal(reply.text, source);
+    const host = node('div');
+    context.DshgoViewer.markdown(reply.text, host);
+    return host.children.map(shape);
+  });
+  const expected = cases.map(({ lists }) => lists);
+  assert.deepEqual(actual.slice(3), expected.slice(3));
+  assert.deepEqual(actual, expected);
+});
+
 await test('markdown preserves underscore boundaries and escaped table separators', () => {
   function node(tag, text = '') {
     return {
