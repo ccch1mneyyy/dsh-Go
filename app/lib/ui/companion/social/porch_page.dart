@@ -277,7 +277,7 @@ class _PorchPageState extends ConsumerState<PorchPage> {
               tint: 4,
               value: Text(switch (state.hostDailyCap) {
                 null => l10n.porchPaceCapNone,
-                final cap => l10n.porchHostCapGuests(cap),
+                final cap => l10n.porchPaceCapTimes(cap),
               }),
               onTap: () => unawaited(showHostCapSheet(context)),
             ),

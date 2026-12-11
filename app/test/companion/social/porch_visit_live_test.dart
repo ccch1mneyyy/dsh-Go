@@ -95,17 +95,17 @@ void main() {
     final cap = find.text('每天最多亲自接待');
     await tester.dragUntilVisible(cap, find.byType(CustomScrollView).last, const Offset(0, -300));
     await tester.pump(const Duration(milliseconds: 500));
-    expect(find.text('5 位'), findsOneWidget);
+    expect(find.text('5 次'), findsOneWidget);
 
     await tester.tap(cap);
     await tester.pumpAndSettle();
     await tester.tap(find.text('不限').last);
     await tester.pump();
     expect(social.state.hostDailyCap, isNull);
-    await tester.tap(find.text('3 位'));
+    await tester.tap(find.text('3 次'));
     await tester.pump();
     expect(social.state.hostDailyCap, 3);
-    Navigator.of(tester.element(find.text('3 位').last)).pop();
+    Navigator.of(tester.element(find.text('3 次').last)).pop();
     await tester.pumpAndSettle();
 
     // Not hosting at all: there is no limit to set.

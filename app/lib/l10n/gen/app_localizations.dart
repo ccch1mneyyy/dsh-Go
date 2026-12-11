@@ -41664,12 +41664,6 @@ abstract class L10n {
   /// **'每天最多亲自接待'**
   String get porchHostCap;
 
-  /// No description provided for @porchHostCapGuests.
-  ///
-  /// In zh, this message translates to:
-  /// **'{count, plural, other{{count} 位}}'**
-  String porchHostCapGuests(int count);
-
   /// No description provided for @porchHostCapNote.
   ///
   /// In zh, this message translates to:

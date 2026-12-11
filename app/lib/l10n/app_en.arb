@@ -6925,7 +6925,6 @@
   "porchReceiveGuests": "She hosts visitors herself",
   "porchReceiveGuestsHint": "When a neighbor visits, she answers in her own words",
   "porchHostCap": "Hosts in person, per day",
-  "porchHostCapGuests": "{count, plural, one{1 guest} other{{count} guests}}",
   "porchHostCapNote": "Guests past the limit still come by; their own companion finishes the visit on their side, on their quota.",
   "porchShareMemories": "She may talk about your days together",
   "porchShareMemoriesHint": "She shares one recent moment, minus private details",

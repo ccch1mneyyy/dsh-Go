@@ -828,7 +828,7 @@ class _HostCapSheet extends ConsumerWidget {
             child: SegmentedPill<int>(
               segments: [
                 PillSegment(0, l10n.porchPaceCapNone),
-                for (final n in const [3, 5, 10]) PillSegment(n, l10n.porchHostCapGuests(n)),
+                for (final n in const [3, 5, 10]) PillSegment(n, l10n.porchPaceCapTimes(n)),
               ],
               selected: cap ?? 0,
               onChanged: (n) => porchAction(context, () => social.setHostDailyCap(n == 0 ? null : n)),
