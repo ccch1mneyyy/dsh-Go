@@ -166,6 +166,94 @@ void main() {
       expect(tool.verb, '运行');
     });
 
+    test('replies stay before their tools when they share a log sequence', () {
+      final transcript = ChatTranscript();
+      var seq = 0;
+      void event(String type, Map<String, Object?> data) {
+        seq++;
+        transcript.apply(SessionLogEvent.fromJson({
+          'seq': seq,
+          'time': _now.millisecondsSinceEpoch + seq * 1000,
+          'type': type,
+          'data': data,
+        }));
+      }
+
+      for (var turn = 1; turn <= 7; turn++) {
+        final callId = 'call-$turn';
+        final args = jsonEncode({'command': 'echo $turn'});
+        event('turn/start', {'turn': turn});
+        event('user/message', {
+          'id': 'u$turn',
+          'role': 'user',
+          'content': [{'type': 'text', 'text': 'prompt $turn'}],
+          'source': {'kind': 'user'},
+        });
+        event('step/start', {'turn': turn, 'step': 1});
+        event('assistant/message', {
+          'turn': turn,
+          'step': 1,
+          'message': {
+            'id': 'a$turn',
+            'role': 'assistant',
+            'content': [
+              {'type': 'text', 'text': 'reply $turn'},
+              {'type': 'tool-call', 'id': callId, 'name': 'bash', 'arguments': args},
+            ],
+            'source': {'kind': 'model'},
+          },
+        });
+        event('tool/call', {'turn': turn, 'step': 1, 'callId': callId, 'name': 'bash', 'arguments': args});
+        event('tool/result', {
+          'turn': turn,
+          'step': 1,
+          'message': {
+            'id': 't$turn',
+            'role': 'tool',
+            'toolCallId': callId,
+            'content': [{'type': 'text', 'text': 'output $turn'}],
+            'source': {'kind': 'tool'},
+          },
+        });
+        event('step/end', {'turn': turn, 'step': 1});
+        event('step/start', {'turn': turn, 'step': 2});
+        event('assistant/message', {
+          'turn': turn,
+          'step': 2,
+          'message': {
+            'id': 'f$turn',
+            'role': 'assistant',
+            'content': [{'type': 'text', 'text': 'final $turn'}],
+            'source': {'kind': 'model'},
+          },
+        });
+        event('step/end', {'turn': turn, 'step': 2});
+        event('turn/end', {'turn': turn, 'reason': {'kind': 'completed'}});
+      }
+
+      final replies = transcript.items.whereType<AssistantChatItem>().toList();
+      final tools = transcript.items.whereType<ToolChatItem>().toList();
+      expect(tools.map((tool) => tool.seq), [for (var i = 0; i < 7; i++) replies[i * 2].seq]);
+      expect(tools.every((tool) => tool.status == ToolStatus.succeeded), isTrue);
+      final share = ConversationExport(ConversationSource(
+        title: 'tool conversation',
+        items: transcript.items,
+        turns: transcript.turns,
+        events: transcript.events,
+      )).build(now: _now);
+      expect(share.entries, hasLength(35));
+      expect(share.entries.map((entry) => switch (entry) {
+        TurnEntry() => 'turn',
+        UserEntry(:final text) || ReplyEntry(:final text) => text,
+        ToolEntry(:final result) => result,
+        _ => entry.type,
+      }), [
+        for (var turn = 1; turn <= 7; turn++) ...[
+          'turn', 'prompt $turn', 'reply $turn', 'output $turn', 'final $turn',
+        ],
+      ]);
+    });
+
     test('texts are redacted everywhere', () {
       final text = jsonEncode(_build().toJson());
       expect(text, isNot(contains('/home/user')));
