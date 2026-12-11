@@ -72,3 +72,42 @@ it('origin waitUntil owns the pending R2 read until the whole body is decoded', 
   body.resolve(manifest('4.0.1'));
   expect((await pending).body).toContain('4.0.1');await lifetime;expect(settled).toBe(true);
 });
+
+it.each(['read', 'body', 'decode'])('identifies a %s manifest failure once while sharing and refreshing the null memo', async (stage) => {
+  const f = fixture();
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  if (stage === 'read') f.get.mockRejectedValueOnce(new Error('synthetic object read failure'));
+  if (stage === 'body') f.get.mockResolvedValueOnce({
+    text: () => Promise.reject(new Error('synthetic body read failure')),
+  } as never);
+  if (stage === 'decode') f.seed('{');
+
+  const responses = await Promise.all(Array.from({length: 5}, () => f.request()));
+  expect(responses.every(r => r.status === 200 && r.body === responses[0]!.body)).toBe(true);
+  expect(responses[0]!.body).not.toContain('dsh-go-1.0.1-arm64.apk');
+  expect(f.get).toHaveBeenCalledTimes(1);
+  expect(log.mock.calls).toEqual([['release manifest failed', {stage}]]);
+
+  f.seed(manifest('3.0.1'));
+  now += 29999;
+  expect((await f.request()).body).toBe(responses[0]!.body);
+  expect(f.get).toHaveBeenCalledTimes(1);
+  expect(log).toHaveBeenCalledTimes(1);
+  now++;
+  expect((await f.request()).body).toContain('3.0.1');
+  expect(f.get).toHaveBeenCalledTimes(2);
+  expect(log).toHaveBeenCalledTimes(1);
+  await f.settle();
+});
+it.each(['missing', 'incomplete'])('does not report an exception for a %s manifest', async (kind) => {
+  const f = fixture();
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  if (kind === 'missing') f.bucket.objects.delete('beta/update.json');
+  else f.seed('{}');
+  const response = await f.request();
+  expect(response.status).toBe(200);
+  expect(response.body).not.toContain('dsh-go-1.0.1-arm64.apk');
+  expect(log).not.toHaveBeenCalled();
+  expect(f.get).toHaveBeenCalledTimes(1);
+  await f.settle();
+});
