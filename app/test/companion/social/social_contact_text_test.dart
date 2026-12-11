@@ -64,6 +64,13 @@ void main() {
     for (final clean in [socialInput, socialOutput]) {
       expect(clean('202 555 0147\t+1 202 555 0148'), '•••\t•••');
       expect(clean('Hi 202\t555 0147.'), 'Hi •••.');
+      expect(clean('Hi 5550148\t202\t555\t0147.'), 'Hi •••.');
+    }
+  });
+
+  test('long runs of phone-like groups are masked in one pass', () {
+    for (final gap in [' ', '\t']) {
+      expect(socialInput('5550147$gap' * 20000), isNot(contains('555')));
     }
   });
 

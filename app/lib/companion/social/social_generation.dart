@@ -43,34 +43,27 @@ final _hostDot = RegExp(r'[.．｡]');
 // Avoid retrying the suffix from within the same punctuation run.
 const _trailingPunctuationClass = r'[.,!?:;)\]}）】》」』]';
 final _trailingPunctuation = RegExp('(?<!$_trailingPunctuationClass)$_trailingPunctuationClass+' r'$');
-RegExp _phoneRule(String space) => RegExp(
-  r'(?<![a-z\d\uFF10-\uFF19])(?:\+?[\d\uFF10-\uFF19](?:[().\u2011\u2013-]|' +
+RegExp _phoneRule(String space, String count) => RegExp(
+  r'(?<![a-z\d\uff10-\uff19])(?:\+?[\d\uff10-\uff19](?:[().\u2011\u2013-]|' +
       space +
-      r')*){6,14}[\d\uFF10-\uFF19](?![a-z\d\uFF10-\uFF19])',
+      r')*)' +
+      count +
+      r'[\d\uff10-\uff19](?![a-z\d\uff10-\uff19])',
   caseSensitive: false,
 );
-final _phoneBetweenTabs = _phoneRule(r'[^\S\t\r\n\u000b\u000c\u0085\u2028\u2029]');
-final _phone = _phoneRule(r'[^\S\r\n\u000b\u000c\u0085\u2028\u2029]');
+final _phone = _phoneRule(r'[^\S\t\r\n\u000b\u000c\u0085\u2028\u2029]', '{6,14}');
+final _digitsAcrossTabs = _phoneRule(r'[^\S\r\n\u000b\u000c\u0085\u2028\u2029]', '{6,}');
 final _phoneDigit = RegExp(r'[\d\uff10-\uff19]');
 
-/// A tab can split one number's groups or stand between two numbers. Numbers
-/// between tabs are masked one by one; a number across tabs is masked whole
-/// when some of its digits belong to no number of their own.
-String _maskPhones(String text) {
-  final own = _phoneBetweenTabs.allMatches(text).toList();
-  bool loose(int i) => _phoneDigit.hasMatch(text[i]) && !own.any((m) => m.start <= i && i < m.end);
-  final spans = [
-    ...own,
-    ..._phone.allMatches(text).where((m) => [for (var i = m.start; i < m.end; i++) i].any(loose)),
-  ]..sort((a, b) => a.start.compareTo(b.start));
-  final out = StringBuffer();
-  var copied = 0;
-  for (final span in spans) {
-    if (span.start >= copied) out.write('${text.substring(copied, span.start)}$redactionMark');
-    if (span.end > copied) copied = span.end;
-  }
-  return (out..write(text.substring(copied))).toString();
-}
+/// A tab can stand between two numbers or split the groups of one. Numbers
+/// side by side are masked one by one; any other run across tabs goes as one.
+String _maskPhones(String text) => text
+    .replaceAllMapped(_digitsAcrossTabs, (m) {
+      final run = m[0]!;
+      final apart = run.split('\t').every((cell) => _phoneDigit.allMatches(cell).length >= 7);
+      return apart ? run : redactionMark;
+    })
+    .replaceAll(_phone, redactionMark);
 // A bare slash can join Unicode words; multiple segments remain path candidates.
 final _path = RegExp(
   r'''(?:[A-Za-z]:[\\/]|\\\\|(?<![\w<])(?:~|\.{1,2})/'''
