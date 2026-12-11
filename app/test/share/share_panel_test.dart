@@ -147,6 +147,18 @@ class _Chat extends FakeChatController {
   Iterable<SessionLogEvent> get events => log;
 }
 
+class _HistoryChat extends _Chat {
+  _HistoryChat(String sessionId, ChatState initial, this.historyGate) : super(sessionId, initial, const []);
+
+  final Future<void> historyGate;
+
+  @override
+  Future<void> loadOlder() async {
+    loadOlderCalls++;
+    await historyGate;
+  }
+}
+
 class _Panel {
   _Panel(this.exporter, this.out, this.links);
 
@@ -174,6 +186,8 @@ Future<_Panel> _open(
   double textScale = 1,
   Size? size,
   String? operatingSystem,
+  _Chat? controller,
+  bool settle = true,
 }) async {
   await tester.runAsync(loadTestFonts);
   usePhoneView(tester);
@@ -228,12 +242,17 @@ Future<_Panel> _open(
         shareExporterProvider.overrideWithValue(panel.exporter),
         conversationOutProvider.overrideWithValue(panel.out),
         conversationLinkMakerProvider.overrideWithValue(links ? panel.links : null),
-        chatProvider.overrideWith2((id) => _Chat(id, chat, state == null ? const [] : fixtureEvents)),
+        chatProvider.overrideWith2((id) => controller ?? _Chat(id, chat, state == null ? const [] : fixtureEvents)),
       ],
     ),
   );
   await tester.tap(find.text('open'));
-  await tester.pumpAndSettle();
+  if (settle) {
+    await tester.pumpAndSettle();
+  } else {
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+  }
   return panel;
 }
 
@@ -716,6 +735,81 @@ void main() {
     panel.out.saveError = PlatformException(code: 'failed');
     await _key(tester, 'share-file-save');
     expect(find.text('没能保存，请重试'), findsOneWidget);
+  });
+
+  testWidgets('whole export remains usable when history adds messages during its first preparation', (tester) async {
+    final initial = ChatState(
+      items: [
+        UserChatItem(seq: 3, time: at(3000), text: '最近问题', images: const [], files: const []),
+        AssistantChatItem(id: 'a4', seq: 4, time: at(4000), text: '最近回复', reasoning: ''),
+      ],
+      title: '补齐历史',
+      loading: false,
+      hasMoreHistory: true,
+    );
+    final loaded = ChatState(
+      items: [
+        UserChatItem(seq: 1, time: at(1000), text: '较早问题', images: const [], files: const []),
+        AssistantChatItem(id: 'a2', seq: 2, time: at(2000), text: '较早回复', reasoning: ''),
+        ...initial.items,
+      ],
+      title: initial.title,
+      loading: false,
+      hasMoreHistory: false,
+    );
+    final gate = Completer<void>();
+    final controller = _HistoryChat('s1', initial, gate.future);
+    try {
+      final panel = await _open(
+        tester,
+        state: initial,
+        reply: null,
+        scope: ShareScope.whole,
+        controller: controller,
+        settle: false,
+      );
+      final model = SharePanelScope.of(tester.element(find.byType(SharePanelHome)));
+      expect(controller.loadOlderCalls, 1);
+      expect(model.historyLoading, isTrue);
+      expect(model.keys, {for (final item in initial.items) item.key});
+      final file = find.byKey(const ValueKey('share-to-file'));
+      await tester.ensureVisible(file);
+      await tester.pump();
+      await tester.tap(file);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(ShareFilePage), findsOneWidget);
+      final preparing = model.prepare();
+      expect(model.built, isNull);
+
+      // History publishes its items before the awaited page read completes.
+      controller.emit(loaded);
+      await tester.pump();
+      expect(model.keys, {for (final item in loaded.items) item.key});
+      expect(gate.isCompleted, isFalse);
+      gate.complete();
+      await preparing;
+      await tester.pump();
+      expect(model.historyLoading, isFalse);
+      expect(controller.loadOlderCalls, 1);
+      expect(model.built, isNotNull, reason: 'the completed whole export must enable its file actions');
+
+      await _key(tester, 'share-file-save');
+      expect(panel.out.saved, hasLength(1));
+      final (saved, format) = panel.out.saved.single;
+      expect(format, ConversationFormat.file);
+      final text = (await tester.runAsync(saved.readAsString))!;
+      final decoded = _decode(text);
+      expect(decoded.range, isNull);
+      expect(decoded.entries.whereType<UserEntry>().map((entry) => entry.text), ['较早问题', '最近问题']);
+      expect(decoded.entries.whereType<ReplyEntry>().map((entry) => entry.text), ['较早回复', '最近回复']);
+      expect(tester.takeException(), isNull);
+    } finally {
+      if (!gate.isCompleted) gate.complete();
+      await tester.pump();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    }
   });
 
   testWidgets('文件: a DSH Go file, a web page, Markdown; 预览 opens the replay', (tester) async {

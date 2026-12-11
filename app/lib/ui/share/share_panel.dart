@@ -515,6 +515,7 @@ class SharePanelModel extends ChangeNotifier {
   Future<ShareBuild> prepare() => _building ??= _build();
 
   Future<ShareBuild> _build() async {
+    await _loadHistory();
     final key = _contentKey;
     final export = await (_export ??= _makeExport());
     final whole = _scope == ShareScope.whole;
