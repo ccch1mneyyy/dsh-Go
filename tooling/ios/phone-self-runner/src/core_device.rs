@@ -545,19 +545,22 @@ async fn run(mut config: Config, callback: EventCallback, handle: u64, control: 
     let lockdown = async {
         let mut client = idevice::lockdown::LockdownClient::connect_rsd(&mut tunnel.adapter, &mut tunnel.handshake).await.map_err(|_| SERVICE)?;
         let version = client.get_value(Some("ProductVersion"), None).await.map_err(|_| SERVICE)?;
-        if version.as_string().is_none() { return Err(PROTOCOL); }
-        Ok::<_, Failure>(())
+        let version = version.as_string().ok_or(PROTOCOL)?.to_owned();
+        Ok::<_, Failure>(version)
     };
     let checked = tokio::select! { biased;
         _ = cancelled(&mut stopped) => { completion.stopped = true; Err(CANCELLED) },
         result = tokio::time::timeout(Duration::from_secs(20), lockdown) => result.unwrap_or(Err(SERVICE)),
     };
-    if let Err(error) = checked { completion.error = Some(error); return completion; }
+    let product_version = match checked {
+        Ok(version) => version,
+        Err(error) => { completion.error = Some(error); return completion; }
+    };
     emit_event(callback, handle, &config.run_id, 0, json!({"stage":"lockdown","lockdownReady":true}));
     emit_event(callback, handle, &config.run_id, 0, json!({"stage":"services"}));
     let submitted = AtomicBool::new(false);
     let prepare = ddi::ensure(&mut tunnel, config.ddi_cache.as_ref(), config.allow_ddi_mount,
-        CORE_REQUIRED, |progress| {
+        Some(&product_version), CORE_REQUIRED, |progress| {
             let mut event = json!({"stage":progress.stage});
             if let Some(variant) = progress.variant { event["variant"] = variant.name().into(); }
             if let (Some(done), Some(total)) = (progress.completed, progress.total) {

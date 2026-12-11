@@ -214,8 +214,10 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
         guard self.enabled, self.pairing.hasRecord, !self.legacyPresent else { return self.answer(false, code: "ERR_PHONE_LINK_DISABLED") }
         guard !IOSPhoneControl.shared.hasActivePhoneTask else { return self.answer(false, code: "ERR_PHONE_BUSY") }
         let targetVariant = self.neededDDIVariant ?? IOSPhoneDDICache.defaultVariant()
+        var allowInlineDownload = false
         if mount {
           let cached = self.cache.hasCachedFiles(targetVariant)
+          allowInlineDownload = !cached
           let allowed = await self.ask(
             title: cached ? "挂载本机开发者镜像？" : "准备本机开发者镜像？",
             message: cached
@@ -226,20 +228,25 @@ final class IOSPhoneLink: NSObject, FlutterStreamHandler, @preconcurrency UIDocu
         }
         let live = { [weak self] in self?.current(id) == true && self?.enabled == true }
         var checked = await self.core.prepare(ownerID: coreOwner, allowDDIMount: mount, current: live)
-        if mount, case .failure(let failure) = checked, failure.code == "ERR_PHONE_DDI_CACHE_REQUIRED",
-          let name = failure.variant, let variant = IOSPhoneDDICache.Variant(rawValue: name), live() {
+        if case .failure(let failure) = checked,
+          (failure.code == "ERR_PHONE_DDI_REQUIRED" || failure.code == "ERR_PHONE_DDI_CACHE_REQUIRED"),
+          let name = failure.variant, let variant = IOSPhoneDDICache.Variant(rawValue: name) {
           self.neededDDIVariant = variant
-          do {
-            try await self.cache.prepare(variant) { [weak self] done, total in
-              guard let self, self.current(id) else { return }
-              self.progress = ["stage": "downloading", "completedBytes": done, "totalBytes": total]
+          // Only fetch over the network when the user explicitly confirmed the
+          // download-and-mount disclosure, never after a cache-only confirmation.
+          if mount, allowInlineDownload, failure.code == "ERR_PHONE_DDI_CACHE_REQUIRED", live() {
+            do {
+              try await self.cache.prepare(variant) { [weak self] done, total in
+                guard let self, self.current(id) else { return }
+                self.progress = ["stage": "downloading", "completedBytes": done, "totalBytes": total]
+                self.emit()
+              }
+              self.progress = [:]
               self.emit()
-            }
-            self.progress = [:]
-            self.emit()
-            guard live() else { return self.answer(false, code: "ERR_PHONE_CANCELLED") }
-            checked = await self.core.prepare(ownerID: coreOwner, allowDDIMount: true, current: live)
-          } catch { self.core.stop(ownerID: coreOwner); return self.answer(false, code: self.safeCode(error)) }
+              guard live() else { return self.answer(false, code: "ERR_PHONE_CANCELLED") }
+              checked = await self.core.prepare(ownerID: coreOwner, allowDDIMount: true, current: live)
+            } catch { self.core.stop(ownerID: coreOwner); return self.answer(false, code: self.safeCode(error)) }
+          }
         }
         guard live() else { self.core.stop(ownerID: coreOwner); return self.answer(false, code: "ERR_PHONE_CANCELLED") }
         if mount, case .failure(let failure) = checked, failure.code == "ERR_PHONE_DDI_INTEGRITY" {

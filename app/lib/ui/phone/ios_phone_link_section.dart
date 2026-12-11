@@ -148,7 +148,8 @@ class PhoneLinkSection extends ConsumerWidget {
           ? l10n.iosPhoneLinkDdiCachedHint
           : l10n.iosPhoneLinkDdiHint,
     );
-    final ddiDownloadLine = pick(failureFor({PhoneLinkStep.downloadDdi}), l10n.iosPhoneLinkDdiDownloadOnlyHint);
+    final ddiDownloadFailure = failureFor({PhoneLinkStep.downloadDdi});
+    final ddiDownloadLine = pick(ddiDownloadFailure, l10n.iosPhoneLinkDdiDownloadOnlyHint);
 
     return ListPageCard(
       title: l10n.iosPhoneLinkTitle,
@@ -212,7 +213,7 @@ class PhoneLinkSection extends ConsumerWidget {
                     onPressed: canCheck ? () => run(PhoneLinkStep.mount) : null,
                   ),
           ),
-          if (!mounted && !ddiCached)
+          if (!mounted && (!ddiCached || ddiDownloadFailure.isNotEmpty))
             ListPageRow(
               icon: AppIcons.fetchModels,
               title: l10n.iosPhoneLinkDdiDownloadOnly,

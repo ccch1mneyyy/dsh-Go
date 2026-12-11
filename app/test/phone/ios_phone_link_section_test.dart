@@ -217,8 +217,10 @@ void main() {
     expect(find.text('准备'), findsOneWidget);
 
     link.nextCode = 'ERR_PHONE_DDI_DOWNLOAD';
+    link.next = _status(paired: true, enabled: true, ddiCached: true);
     await tapAndSettle(tester, find.text('下载'));
     expect(link.calls.last, 'downloadDDI');
+    expect(find.text('先下载镜像缓存'), findsOneWidget);
     expect(find.text('镜像下载没成功。检查网络后再试。'), findsOneWidget);
 
     link.next = _status(paired: true, enabled: true, ddiCached: true);
