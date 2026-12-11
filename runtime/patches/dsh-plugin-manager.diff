@@ -8,6 +8,8 @@
 # Cancel profile-lock waits with the manager lifetime: 0.3 leaves retry timers after disposal; plugin-manager-lock-lifetime.test.mjs covers native waits and normal contention.
 # Confirm owned process groups are gone before rollback: 0.3 settles on the direct child and may leave writers alive; plugin-manager-cancel-tree and cancel-restore cover stop and restore failures.
 # Reject another mutation while its recorded package process remains alive: 0.3 checks too late, after selection and removal; plugin-manager-active-run-guard covers retained record and recovery.
+# Preserve live bundle selection across registry checks and HMR replacement: 0.3 reuses a stale enabled value; plugin-update-selection and plugin-update-hmr-selection exercise both directions and rollback.
+# Recheck the installed version under the profile lock before approval or replacement: 0.3 validates only the requested target; plugin-update-precondition and plugin-update-hmr-precondition cover concurrent install, remove and external writes.
 --- a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js
 @@ -1,4 +1,5 @@
@@ -522,16 +524,74 @@
  						...error === void 0 ? {} : { error }
  					});
  				} catch (error) {
-@@ -2887,7 +3044,7 @@
+@@ -2879,15 +3036,16 @@
+ 			const planned = target.kind === "git" ? this.planGitUpdate(name, target.origin, options) : await this.checkRegistryUpdate(name, version, options);
+ 			if ("code" in planned) return refusedBefore(planned);
+ 			const { spec, registry, saveExact } = planned;
+-			const { enabled } = bundle;
++			let { enabled } = bundle;
+ 			const approved = options?.approvedBuilds;
+ 			const approve = async () => {
+ 				if (approved === void 0) return void 0;
+ 				try {
  					await withFileLock(join(this.profile.dir, "package.json"), async () => {
  						this.abort.signal.throwIfAborted();
++						this.assertInstalledVersion(name, from);
  						await approveBuilds(this.profile.dir, approved);
 -					}, { waitMs: this.lockWaitMs });
 +					}, { waitMs: this.lockWaitMs, signal: this.abort.signal });
  				} catch (error) {
  					return managementError(error);
  				}
-@@ -3211,6 +3368,8 @@
+@@ -2899,17 +3057,18 @@
+ 				target,
+ 				error: managementError(error)
+ 			}));
+-			const installTarget = async () => {
++			const installTarget = async (preserveSelection = false) => {
+ 				const result = await settled("install", spec, this.installBundle(spec, {
+ 					saveExact,
+ 					enabled,
++					...preserveSelection ? { preserveSelection: true } : {},
+ 					expected: {
+ 						name,
+ 						version
+ 					},
+ 					...registry === void 0 ? {} : { registry },
+ 					...requestId === void 0 ? {} : { requestId }
+-				}));
++				}, preserveSelection ? { name, version: from } : void 0));
+ 				return approved === void 0 ? result : {
+ 					...result,
+ 					approvedBuilds: approved
+@@ -2923,7 +3082,7 @@
+ 					from,
+ 					to: version,
+ 					step: "install",
+-					result: await installTarget()
++					result: await installTarget(true)
+ 				};
+ 			}
+ 			const unreachable = target.kind === "git" ? await this.gitHostUnreachable(spec) : void 0;
+@@ -2948,7 +3107,9 @@
+ 			if (refusal !== void 0) return refusedBefore(refusal);
+ 			const previousRegistry = this.installedFrom.get(name);
+ 			announce("removing");
+-			const removal = await settled("remove", name, this.removeBundle(name));
++			const selection = { enabled, expectedFrom: from };
++			const removal = await settled("remove", name, this.removeBundle(name, selection));
++			enabled = selection.enabled;
+ 			if (removal.application === "failed" || removal.application === "cancelled") return {
+ 				from,
+ 				to: version,
+@@ -3206,11 +3367,14 @@
+ 		* the pending build scripts to allow, whether to save an exact dependency, and the registry asked first.
+ 		* @returns Package-manager diagnostics, the registries asked, and the observed activation outcome.
+ 		*/
+-		installBundle(spec, options) {
++		// expectedInstalled is an internal update precondition, separate from the requested target.
++		installBundle(spec, options, expectedInstalled) {
+ 			const requestId = options?.requestId;
  			const control = {
  				abort: new AbortController(),
  				phase: "installing",
@@ -540,7 +600,15 @@
  				result: Promise.resolve(null)
  			};
  			const stopped = () => control.abort.signal.aborted || this.abort.signal.aborted;
-@@ -3286,7 +3445,10 @@
+@@ -3226,6 +3390,7 @@
+ 				if (spec.trim() === "" || spec.startsWith("-")) throw new ManagementFailure("invalid-spec");
+ 				if (stopped()) throw new InstallCancelledError();
+ 				const before = readProfileManifest("dsh", this.profile.dir).dependencies ?? {};
++				if (expectedInstalled !== void 0) this.assertInstalledVersion(expectedInstalled.name, expectedInstalled.version);
+ 				const known = specPackageName(spec, before, this.profile.dir);
+ 				if (this.ownerContext.get("hmr") !== void 0 && known !== void 0 && Object.hasOwn(before, known)) throw new ManagementFailure("already-installed");
+ 				if (options?.approvedBuilds !== void 0) {
+@@ -3286,7 +3451,10 @@
  					let run;
  					let used = null;
  					for (const [index, registry] of plan.entries()) {
@@ -552,7 +620,7 @@
  						if (stopped()) throw new InstallCancelledError();
  						result.registries.push(registry);
  						used = registry;
-@@ -3300,7 +3462,7 @@
+@@ -3300,7 +3468,7 @@
  							installSpec,
  							...options?.saveExact === true ? ["--save-exact"] : [],
  							...registryArguments(registry)
@@ -561,7 +629,7 @@
  						result.packageResult = run;
  						if (stopped()) throw new InstallCancelledError();
  						if (run.incompatible !== void 0) throw new ManagementFailure("incompatible-version", run.incompatible);
-@@ -3343,12 +3505,23 @@
+@@ -3343,18 +3511,33 @@
  					for (const file of bundlePatchPaths(dir, manifest.dsh.bundle)) loadOverlayPatches("dsh", file);
  					version = manifest.version;
  					this.installedFrom.set(name, used);
@@ -586,7 +654,18 @@
  				result.bundle = name;
  				if (version !== void 0) result.version = version;
  				result.target = name;
-@@ -3363,7 +3536,7 @@
+ 				result.stage = "enable";
+ 				return this.configure(async () => {
+-					if (options?.enabled !== false) await this.selectBundle(name, true);
++					// Registry checks may outlive a user selection change.
++					const activate = options?.preserveSelection
++						? bundleSelection(readProfileManifest("dsh", this.profile.dir)).includes(name)
++						: options?.enabled !== false;
++					if (activate) await this.selectBundle(name, true);
+ 					if (Object.hasOwn(before, name) && this.ownerContext.get("hmr") === void 0) return;
+ 					const selected = bundleSelection(readProfileManifest("dsh", this.profile.dir)).includes(name);
+ 					Object.assign(result, await this.publishAndReload(selected ? this.bundleRows(name).map((row) => row.id) : []));
+@@ -3363,7 +3546,7 @@
  				stage: "install",
  				target: spec,
  				enabled: options?.enabled !== false
@@ -595,7 +674,7 @@
  			control.result = result;
  			return result.finally(() => {
  				if (requestId !== void 0) this.installs.delete(requestId);
-@@ -3393,6 +3566,9 @@
+@@ -3393,6 +3576,9 @@
  			control.abort.abort();
  			/* v8 ignore next -- change() folds every failure into its result; only a lock or disposal error rejects */
  			await control.result.then(() => void 0, () => void 0);
@@ -605,16 +684,42 @@
  			return { status: "cancelled" };
  		}
  		/** Unload and remove a profile-owned bundle dependency through dsh plugin's pnpm path; a selected name no
-@@ -3429,7 +3605,7 @@
+@@ -3400,13 +3586,16 @@
+ 		* @param name Installed dependency or selected bundle name.
+ 		* @returns Removal diagnostics and the remaining profile state.
+ 		*/
+-		removeBundle(name) {
++		// The update owns this selection snapshot, captured before HMR deselects the bundle.
++		removeBundle(name, selection) {
+ 			return this.change(async (result) => {
+ 				if (!await this.configure(async () => {
+ 					const bundle = this.listing(new Set([name])).find((item) => item.name === name);
+ 					if (bundle === void 0 || !bundle.removable) throw new ManagementFailure("not-removable");
++					if (selection?.expectedFrom !== void 0) this.assertInstalledVersion(name, selection.expectedFrom);
+ 					if (this.ownerContext.get("hmr") === void 0 && (this.profile.startedBundles.includes(name) || bundle.error === void 0 && this.bundleRows(name).some((row) => [...this.ctx.loader.entries()].some((entry) => entry.options.id === row.id && entry.fiber !== void 0)))) throw new ManagementFailure("stop-profile");
+ 					const contributions = bundle.error === void 0 ? this.bundleRows(name) : [];
++					if (selection !== void 0) selection.enabled = bundle.enabled;
+ 					if (bundle.enabled) {
+ 						await this.selectBundle(name, false);
+ 						Object.assign(result, await this.reload());
+@@ -3428,8 +3617,15 @@
+ 				target: name
  			}, "remove");
  		}
++		// Called under the profile lock before an update writes approvals or package state.
++		assertInstalledVersion(name, version) {
++			const dependencies = readProfileManifest("dsh", this.profile.dir).dependencies ?? {};
++			if (!Object.hasOwn(dependencies, name) || bundleManifest(name, this.profile.dir, this.profile.installAnchor)?.version !== version) {
++				throw new Error(`Bundle ${name} changed while checking the update from ${version}. Check its current version before updating again.`);
++			}
++		}
  		/** The rows a bundle's patch inserts and the existing rows it changes; an unreadable patch throws. */
 -		declaredRows(name, info) {
 +		declaredRows(name, info, readMeta) {
  			const bundle = info.dsh?.bundle;
  			/* v8 ignore next -- bundleManifest answers only manifests that declare a patch */
  			if (bundle === void 0) return {
-@@ -3451,7 +3627,7 @@
+@@ -3451,7 +3647,7 @@
  				const active = live.get(row.id);
  				const entryId = active?.entryId;
  				const base = active?.baseUrl ?? pathToFileURL(join(dir, "package.json")).href;
@@ -623,7 +728,7 @@
  				rows.push({
  					rowId: row.id,
  					moduleName: row.name,
-@@ -3466,9 +3642,10 @@
+@@ -3466,9 +3662,10 @@
  			};
  		}
  		/** Run one pnpm command in the profile, streaming its output as install-log chunks; `expected` is the package an `add` must install. */
@@ -636,7 +741,7 @@
  			const cwd = this.profile.dir;
  			const identity = requestId === void 0 ? {} : { requestId };
  			const task = runProfilePnpm({
-@@ -3483,6 +3660,7 @@
+@@ -3483,6 +3680,7 @@
  				idleTimeoutMs: this.idleTimeoutMs,
  				lookupTimeoutMs: this.inspectTimeoutMs,
  				...expected === void 0 ? {} : { expected },
@@ -644,7 +749,7 @@
  				onOutput: (text, stream) => {
  					this.ownerContext.emit("plugin-manager/install-log", {
  						...identity,
-@@ -3637,7 +3815,7 @@
+@@ -3637,7 +3835,7 @@
  				restartReason: restart
  			};
  		}
@@ -653,7 +758,7 @@
  			const id = randomUUID();
  			const target = identity === void 0 ? this.operationTarget(reason, request.target) : identity.target;
  			const version = identity === void 0 ? this.operationVersion(reason, reason === "plugin" ? request.target : target) : identity.version;
-@@ -3668,6 +3846,12 @@
+@@ -3668,6 +3866,12 @@
  						}
  					};
  					try {
@@ -666,7 +771,7 @@
  						const outcome = await operation(result);
  						if (outcome !== void 0) result.application = outcome;
  						else if (result.application === "applied" && result.restartReason !== void 0) result.application = "restart-required";
-@@ -3680,10 +3864,9 @@
+@@ -3680,10 +3884,9 @@
  					}
  					if (result.application !== "restart-required") delete result.restartReason;
  					result.changed = before !== this.diskState();
