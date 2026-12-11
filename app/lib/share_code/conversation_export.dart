@@ -404,8 +404,19 @@ class ConversationExport {
       // `turn/start`, then the prompt); turns between two prompts that no
       // prompt opened (a goal going on by itself) stay with the round before.
       var start = user.seq;
-      for (final s in turnStarts) {
-        if (s < user.seq && (previous == null || s > previous)) start = s;
+      var lo = 0;
+      var hi = turnStarts.length;
+      while (lo < hi) {
+        final mid = (lo + hi) ~/ 2;
+        if (turnStarts[mid] < user.seq) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      if (lo > 0) {
+        final s = turnStarts[lo - 1];
+        if (previous == null || s > previous) start = s;
       }
       out.add(ExportRound(index: i + 1, startSeq: start, prompt: _oneLine(withoutAppNotes(user.text))));
       previous = user.seq;
