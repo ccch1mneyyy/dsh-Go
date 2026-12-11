@@ -56,6 +56,31 @@ class _HandoffDisk extends InMemorySharedPreferencesStore {
   }
 }
 
+class _CommitDisk extends InMemorySharedPreferencesStore {
+  _CommitDisk(Map<String, Object> data, {required this.throwOnFailure}) : super.withData(data);
+
+  final bool throwOnFailure;
+  String? failNext;
+  final writes = <({String operation, Object? value})>[];
+
+  Future<bool> _write(String operation, Object? value, Future<bool> Function() save) {
+    writes.add((operation: operation, value: value));
+    if (failNext == operation) {
+      failNext = null;
+      if (throwOnFailure) throw StateError('fixture commit failure');
+      return Future.value(false);
+    }
+    return save();
+  }
+
+  @override
+  Future<bool> setValue(String valueType, String key, Object value) =>
+      _write('set $key', value, () => super.setValue(valueType, key, value));
+
+  @override
+  Future<bool> remove(String key) => _write('remove $key', null, () => super.remove(key));
+}
+
 class _DraftReplies {
   bool malformed = false;
   String publicPersona = '会在雨后沿着窗边慢慢散步。';
@@ -345,6 +370,116 @@ void main() {
     await companionForgetIdentity(ref, 'A');
     expect(await currentSocialRosterOwner(), isNull);
   });
+
+  for (final scenario in ['first owner', 'new owner', 'restored marker', 'forgotten owner']) {
+    for (final throwOnFailure in [false, true]) {
+      testWidgets('$scenario retries a final ${throwOnFailure ? 'throw' : 'false'} write', (tester) async {
+        const ownerKey = 'flutter.companion_identity_owner';
+        const markerKey = 'flutter.companion_identity_handoff_v1';
+        final first = scenario == 'first owner';
+        final restoring = scenario == 'restored marker';
+        final forgetting = scenario == 'forgotten owner';
+        final target = scenario == 'new owner' ? 'B' : 'A';
+        final previous = SharedPreferencesStorePlatform.instance;
+        final disk = _CommitDisk(
+          {
+            if (!first) ownerKey: 'A',
+            if (!first) markerKey: restoring ? '[7,"B"]' : '[1,"A"]',
+            if (!first) 'flutter.companion_identity_v1:A': '{"name":"阿蓝","custom":"散步"}',
+            if (!first) 'flutter.companion_identity_v1:B': '{"name":"阿白","custom":"唱歌"}',
+            'flutter.companion_name': restoring ? '阿白' : '阿蓝',
+            'flutter.companion_persona_v1': '{"custom":"散步","callMe":"屋主"}',
+          },
+          throwOnFailure: throwOnFailure,
+        );
+        SharedPreferencesStorePlatform.instance = disk;
+        SharedPreferences.resetStatic();
+        addTearDown(() {
+          SharedPreferences.resetStatic();
+          SharedPreferencesStorePlatform.instance = previous;
+        });
+        late WidgetRef room;
+        Future<void> mount() async {
+          await tester.pumpWidget(
+            ProviderScope(
+              child: Consumer(
+                builder: (context, ref, _) {
+                  room = ref;
+                  return const SizedBox.shrink();
+                },
+              ),
+            ),
+          );
+          await room.read(companionNameProvider.notifier).ready;
+          await room.read(companionPersonaProvider.notifier).ready;
+        }
+
+        Future<void> arrive() async {
+          if (forgetting) {
+            await companionForgetIdentity(room, target);
+          } else {
+            await companionAdoptIdentity(room, target);
+          }
+        }
+
+        await mount();
+        final epoch = room.read(socialRosterChangeProvider);
+        disk.failNext = restoring ? 'set $markerKey' : '${forgetting ? 'remove' : 'set'} $ownerKey';
+        await arrive();
+        expect(disk.failNext, isNull);
+        expect(room.read(socialRosterChangeProvider), epoch);
+        final pendingWrite = disk.writes.last;
+        final failed = await disk.getAll();
+        expect(failed[ownerKey], first ? isNull : 'A');
+        if (restoring) expect(failed[markerKey], '[7,"B"]');
+        final prefs = await SharedPreferences.getInstance();
+        // The real dependency has already changed its cache, unlike the disk.
+        expect(prefs.getString('companion_identity_owner'), forgetting ? isNull : target);
+        final marker = prefs.getString('companion_identity_handoff_v1');
+        expect(await currentSocialRosterOwner(), isNull);
+
+        if (!forgetting) {
+          await room.read(companionNameProvider.notifier).set('后来改的新名字');
+          await room.read(companionPersonaProvider.notifier).set(
+            const CompanionPersonaSettings(custom: '后来写的新设定', callMe: '屋主'),
+          );
+        }
+        final beforeRetry = disk.writes.length;
+        await arrive();
+        expect(
+          disk.writes
+              .skip(beforeRetry)
+              .where((write) => write.operation.endsWith(ownerKey) || write.operation.endsWith(markerKey)),
+          [pendingWrite],
+          reason: 'Retry the exact final write, without generating a new handoff or replaying the saved profile.',
+        );
+        expect(room.read(socialRosterChangeProvider), epoch + 1);
+        final committed = await disk.getAll();
+        expect(committed[ownerKey], forgetting ? isNull : target);
+        expect(committed[markerKey], marker);
+        expect(await currentSocialRosterOwner(), forgetting ? isNull : marker);
+        if (!forgetting) {
+          expect(room.read(companionNameProvider), '后来改的新名字');
+          expect(room.read(companionPersonaProvider).custom, '后来写的新设定');
+        }
+        final settledWrites = disk.writes.length;
+        await arrive();
+        expect(room.read(socialRosterChangeProvider), epoch + 1);
+        if (!forgetting) expect(disk.writes.length, settledWrites, reason: 'An unchanged adoption writes nothing.');
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        SharedPreferences.resetStatic();
+        await mount();
+        await arrive();
+        expect(await currentSocialRosterOwner(), forgetting ? isNull : marker);
+        if (!forgetting) {
+          expect(room.read(companionNameProvider), '后来改的新名字');
+          expect(room.read(companionPersonaProvider).custom, '后来写的新设定');
+          expect(disk.writes.length, settledWrites, reason: 'A cold unchanged adoption also writes nothing.');
+        }
+      });
+    }
+  }
 
   testWidgets('an interrupted handoff restores the original snapshot on cancellation', (tester) async {
     SharedPreferences.setMockInitialValues({
