@@ -11,7 +11,7 @@ const replayViewerPage = r'''<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-GMFlHN1/1TpH6U1NLfolYNiaHoUWL6FR0eWf+24qln0='; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-NN/yZiOE2w5HBs3fVrPPjza/Uc6R+LPCPVrF7oZdUxc='; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>__DSHGO_TITLE__</title>
 <style>/* dsh-go conversation viewer (viewer.js). Shared by the landing page and the
@@ -1317,6 +1317,7 @@ const replayViewerPage = r'''<!doctype html>
     var rows = {};       // key → {el, sig}
     var openKeys = {};   // keys the reader opened
     var closedKeys = {}; // keys the reader closed (live groups)
+    var imageClosers = new Set();
     var todoOpen = false;
     var animate = false;
 
@@ -1339,6 +1340,20 @@ const replayViewerPage = r'''<!doctype html>
     }
 
     // ── Rows ──
+    function lightbox(url) {
+      var box = el('div', 'dv-lightbox');
+      var im = el('img');
+      im.src = url;
+      im.alt = '';
+      box.appendChild(im);
+      function close() { box.remove(); document.removeEventListener('keydown', esc); imageClosers.delete(close); }
+      function esc(ev) { if (ev.key === 'Escape') close(); }
+      imageClosers.add(close);
+      box.addEventListener('click', close);
+      document.addEventListener('keydown', esc);
+      page.appendChild(box);
+    }
+
     function bubbleRow(e) {
       var row = el('div', 'dv-row dv-user');
       if (e.source && e.source !== 'user') row.appendChild(el('div', 'dv-source', e.source === 'goal' ? tr('goalResume') : e.source === 'schedule' ? tr('schedule') : tr('auto')));
@@ -1823,23 +1838,14 @@ const replayViewerPage = r'''<!doctype html>
     return {
       play: play, pause: pause, seek: seekTo, showAll: showAll,
       get time() { return now; }, get duration() { return duration; },
-      destroy: function () { pause(); document.removeEventListener('keydown', onKey); host.textContent = ''; }
+      destroy: function () {
+        pause();
+        imageClosers.forEach(function (close) { close(); });
+        document.removeEventListener('keydown', onKey);
+        host.textContent = '';
+      }
     };
   }
-
-  function lightbox(url) {
-    var box = el('div', 'dv-lightbox');
-    var im = el('img');
-    im.src = url;
-    im.alt = '';
-    box.appendChild(im);
-    function close() { box.remove(); document.removeEventListener('keydown', esc); }
-    function esc(ev) { if (ev.key === 'Escape') close(); }
-    box.addEventListener('click', close);
-    document.addEventListener('keydown', esc);
-    (document.querySelector('.dv') || document.body).appendChild(box);
-  }
-
 
   function fileName(title) {
     var base = textPrefix(String(title || tr('chat')).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').trim(), 40) || tr('chat');
@@ -1992,4 +1998,4 @@ DshgoViewer.boot();
 ''';
 
 /// What the page was built from (test/share_code/replay_viewer_sync_test.dart).
-const replayViewerSourceHash = '687832c33117e6326725c07a57a56441f98ad649b5d2175eb95741926720f9d0';
+const replayViewerSourceHash = '6047c637ba41e99580407eaffcf6780ce97f8f756e98a83fc0af59eb7fb2186f';
