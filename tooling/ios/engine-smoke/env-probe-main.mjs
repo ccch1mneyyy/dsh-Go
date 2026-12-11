@@ -75,7 +75,8 @@ ask('jsonlZstdFrames', () => {
   const frames = originals.map(data => zlib.zstdCompressSync(data));
   let cursor = 0;
   const bounds = frames.map(frame => { const start = cursor; cursor += frame.length; return { start, end: cursor }; });
-  const decoded = [...decoder.decode(Buffer.concat(frames), bounds)].map(data => Buffer.from(data));
+  const decoded = [];
+  for (const data of decoder.decode(Buffer.concat(frames), bounds)) decoded.push(Buffer.from(data));
   assert.deepEqual(decoded, originals);
   return { frames: decoded.length, bytes: decoded.reduce((sum, data) => sum + data.length, 0) };
 });
