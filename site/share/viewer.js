@@ -202,8 +202,8 @@
     return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
 
-  async function inflate(bytes, limit) {
-    var stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  async function inflate(bytes, limit, format) {
+    var stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream(format || 'deflate-raw'));
     var reader = stream.getReader();
     var chunks = [];
     var total = 0;
@@ -401,12 +401,10 @@
     }
     var text;
     try {
-      var stream = new Blob([plain]).stream().pipeThrough(new DecompressionStream('gzip'));
-      text = await new Response(stream).text();
+      text = new TextDecoder().decode(await inflate(plain, 64 * 1024 * 1024, 'gzip'));
     } catch (e) {
       throw new Error('format');
     }
-    if (text.length > 64 * 1024 * 1024) throw new Error('format');
     return text;
   }
 
