@@ -256,13 +256,8 @@ piai-anthropic-delta-input.diff
 piai-openai-chat-cache-evidence.diff
 # HarmonyOS-only overlays (pins.json targetSets.ohos), after the whole common chain.
 ohos-attachment-publication.diff
-ohos-attachment-diagnostic.diff
-ohos-hap-native-libraries.diff
 ohos-mcp-stdio-unavailable.diff
 ohos-network-transport.diff
-ohos-output-utf8.diff
-ohos-provider-body-timeout.diff
-ohos-provider-stream-body-timeout.diff
 ohos-virtual-process.diff
 ohos-workspace-changes.diff
 zzzzzzz-ohos-session-publication.diff
@@ -274,10 +269,6 @@ zzzzzzzzzzzz-ohos-composition.diff
 zzzzzzzzzzzz-ohos-runtime-capabilities.diff
 zzzzzzzzzzzzz-ohos-lifecycle.diff
 zzzzzzzzzzzzz-ohos-plugin-install-refusal.diff
-zzzzzzzzzzzzzz-ohos-composition-imports.diff
-ohos-forge-github-unavailable.diff
-ohos-liveshare-owner-unavailable.diff
-ohos-market-git-unavailable.diff
 zzzzzzzzzzzzzz-ohos-plugin-packages.diff
 ohos-plugin-hmr-transaction.diff
 ohos-plugin-remove-rollback.diff
@@ -289,6 +280,14 @@ ohos-workspace-grant-paths.diff
 ohos-workspace-edit.diff
 ohos-image-codec.diff
 ohos-mcp-start-close.diff
-ohos-jobs-active.diff
-ohos-piai-text-preabort.diff
-ohos-inspector-unavailable.diff
+ohos/node-addon-system.diff
+ohos/node-addon-native-custom-loader.diff
+ohos/dsh-subprocess-local.diff
+ohos/dsh-experimental-forge-github.diff
+ohos/dsh-jobs-local.diff
+ohos/openai.diff
+ohos/proxy-agent-negotiate.diff
+ohos/dsh-experimental-inspector.diff
+ohos/dsh-llm-pi-ai.diff
+ohos/dsh-experimental-liveshare.diff
+ohos/dsh-plugin-market.diff

@@ -1,7 +1,7 @@
+# Report local gh unavailability before upstream invokes a child process; forge-github-unavailable.test.mjs.
 --- a/node_modules/@deepseek-ai/dsh-experimental-forge-github/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-experimental-forge-github/lib/index.js
-@@ -28,6 +28,9 @@
- */
+@@ -178,4 +178,7 @@
  function ghRunner(config) {
  	return async (args, signal, input) => {
 +		if (process.platform === "openharmony" || globalThis[Symbol.for("dsh.go.ohos.sim")] === true) {
@@ -9,4 +9,3 @@
 +		}
  		const result = await execa(config.ghCommand, args, {
  			env: {
- 				...scrubbedParentEnv(),

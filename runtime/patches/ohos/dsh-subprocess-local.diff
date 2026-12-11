@@ -1,8 +1,7 @@
-# rc.1: main subprocess-utf8-cursor owns live UTF-8 semantics; retain OH tail backing-buffer bound only.
+# Copy a retained small output tail so upstream subarray does not keep the large backing allocation; output-utf8.test.mjs.
 --- a/node_modules/@deepseek-ai/dsh-subprocess-local/lib/output.js
 +++ b/node_modules/@deepseek-ai/dsh-subprocess-local/lib/output.js
-@@ -144,7 +144,8 @@
- 				this.chunks.shift();
+@@ -127,5 +127,6 @@
  				this.bytes -= head.length;
  			} else {
 -				this.chunks[0] = head.subarray(excess);
@@ -10,4 +9,3 @@
 +				this.chunks[0] = head.buffer.byteLength > Math.max(this.maxBytes, Buffer.poolSize) ? Buffer.from(tail) : tail;
  				this.bytes -= excess;
  			}
- 			this.dropped = true;
