@@ -68,6 +68,7 @@ class RealCompanionSocialController extends CompanionSocialController {
   String? _rosterKey;
   int get _rosterEpoch => ref.read(socialRosterChangeProvider);
   Future<void> _tail = Future.value();
+  // Preserve card-write order across rebuilds, including an in-flight PUT.
   Future<void> _hosting = Future.value();
   CompanionSocialState? _saved;
   int _revision = -1;
@@ -98,7 +99,7 @@ class RealCompanionSocialController extends CompanionSocialController {
     _opened = null;
     _own = null;
     _opening = _syncing = null;
-    _tail = _hosting = Future.value();
+    _tail = Future.value();
     _saved = null;
     _revision = -1;
     _day = null;
