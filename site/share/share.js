@@ -262,7 +262,7 @@
       headers: { Accept: 'application/vnd.github+json' },
       referrerPolicy: 'no-referrer',
       credentials: 'omit'
-    });
+    }).catch(function () { throw new Error('gist'); });
     if (!res.ok) throw new Error('gist');
     var gist = await res.json();
     var files = gist && gist.files ? Object.values(gist.files) : [];
