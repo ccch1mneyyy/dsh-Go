@@ -262,7 +262,7 @@
       headers: { Accept: 'application/vnd.github+json' },
       referrerPolicy: 'no-referrer',
       credentials: 'omit'
-    }).catch(function () { throw new Error('gist'); });
+    });
     if (!res.ok) throw new Error('gist');
     var gist = await res.json();
     var files = gist && gist.files ? Object.values(gist.files) : [];
@@ -450,7 +450,7 @@
       return;
     }
     try {
-      if (!code) code = await fetchGistCode(gist, sum);
+      if (!code) code = await fetchGistCode(gist, sum).catch(function () { throw new Error('gist'); });
       var body = await decode(code);
       if (!appLink) {
         openBtn.href = APP_SCHEME + '://share/' + body.kind + '?p=' + code;
