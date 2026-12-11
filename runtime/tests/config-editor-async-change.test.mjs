@@ -226,6 +226,21 @@ test('editRow retains the inactive-row path for asynchronous authorizers', async
   assert.equal(f.editor.configuration().find(row => row.entry === f.entry).override.count, 3);
 });
 
+test('editRow cannot overwrite a row activated while its authorizer was waiting', async t => {
+  const f = await fixture(t, { disabled: true }), before = await f.read();
+  assert.equal(f.entry.fiber, undefined);
+  const edit = f.defer('editRow');
+  await edit.entered;
+  await f.entry.update({ disabled: false });
+  await f.ctx.loader.await();
+  assert.equal(f.entry.fiber.state, 2);
+  edit.gate.resolve({ count: 7 });
+  const outcome = await edit.result;
+  const observed = { ok: outcome.ok, file: await f.read(), state: f.entry.fiber.state, count: f.entry.options.config.count };
+  assert.deepEqual(observed, { ok: false, file: before, state: 2, count: 1 });
+  assert.match(outcome.error.message, /entry changed during the edit/);
+});
+
 test('editing a relative unicode plugin path writes and reloads the correctly anchored row', async t => {
   const f = await fixture(t, { relative: true });
   assert.equal(f.entry.options.name, f.targetURL);
