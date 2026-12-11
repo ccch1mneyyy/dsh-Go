@@ -392,6 +392,39 @@ await test('paragraph-ending backslashes remain literal while hard breaks still 
   assert.deepEqual(actual, cases.map(({ blocks }) => blocks));
 });
 
+await test('markdown preserves underscore boundaries and escaped table separators', () => {
+  function node(tag, text = '') {
+    return {
+      tag, children: [], ownText: text,
+      appendChild(child) { this.children.push(child); return child; },
+      set textContent(value) { this.ownText = value; this.children = []; },
+      get textContent() { return this.ownText + this.children.map((c) => c.textContent).join(''); },
+    };
+  }
+  const context = { document: { createElement: (tag) => node(tag), createTextNode: (text) => node('#text', text) } };
+  runInNewContext(readFileSync(join(here, '..', 'viewer.js'), 'utf8'), context);
+  const walk = (n) => [n, ...n.children.flatMap(walk)];
+  const cases = [
+    { source: '_one_ (_two_) x_three_ *four* _five_', text: 'one (two) x_three_ four five', em: ['one', 'two', 'four', 'five'] },
+    { source: 'a_x *y*_ **bold** _six_ \t_seven_.', text: 'a_x y_ bold six \tseven.', em: ['y', 'six', 'seven'] },
+    { source: '(_**bold**_) and [_link_](https://example.test)', text: '(bold) and link', em: ['bold', 'link'] },
+  ];
+  const actual = cases.map(({ source }) => {
+    const host = node('root');
+    context.DshgoViewer.markdown(source, host);
+    return { text: host.textContent, em: walk(host).filter((n) => n.tag === 'em').map((n) => n.textContent) };
+  });
+  assert.deepEqual(actual, cases.map(({ text, em }) => ({ text, em })));
+  const host = node('root');
+  context.DshgoViewer.markdown(String.raw`| A\|B | C |
+| --- | --- |
+| D\\|E | F |
+| | G |`, host);
+  assert.deepEqual(walk(host).filter((n) => n.tag === 'th' || n.tag === 'td').map((n) => n.textContent), [
+    'A|B', 'C', String.raw`D\|E`, 'F', '', 'G',
+  ]);
+});
+
 await test('export filename keeps complete Unicode pairs after existing cleaning', () => {
   // Expose the actual private function only in this VM, without a product API change.
   const source = readFileSync(join(here, '..', 'viewer.js'), 'utf8');
