@@ -94,10 +94,12 @@ def main():
     by_version = defaultdict(Counter)
     people = defaultdict(set)
     countries = Counter()
+    sampled_downloads = False
     for r in load(folder, "downloads"):
         day = r.get("day")
         if day not in inside:
             continue
+        sampled_downloads = sampled_downloads or num(r.get("max_sample_interval")) > 1
         n = num(r.get("n"))
         clicks[day] += n
         by_route[(day, r.get("route"))] += n
@@ -106,6 +108,8 @@ def main():
         if r.get("device"):
             people[day].add(r["device"])
     print("\n下载（点下载按钮的次数；人 = 当天去重的设备码）")
+    if sampled_downloads:
+        print("（本次下载查询观察到采样：次数为加权估计，人数为可见设备码去重数。）")
     rows = []
     for day in window:
         if not clicks[day]:
@@ -123,15 +127,19 @@ def main():
     devices = defaultdict(set)
     checks = defaultdict(float)
     app_of = defaultdict(dict)
+    sampled_checks = False
     for r in load(folder, "checks"):
         day = r.get("day")
         if day not in inside:
             continue
+        sampled_checks = sampled_checks or num(r.get("max_sample_interval")) > 1
         checks[day] += num(r.get("n"))
         if r.get("device"):
             devices[day].add(r["device"])
             app_of[day][r["device"]] = r.get("app") or ""
     print("\n近似日活（App 检查更新，只含带通道令牌的包；同一 IP 与 UA 算一台，NAT 下会低估）")
+    if sampled_checks:
+        print("（本次更新检查查询观察到采样：检查次数为加权估计，设备数与版本分布仅覆盖可见样本。）")
     rows = []
     for day in window:
         if not checks[day]:
@@ -141,10 +149,12 @@ def main():
 
     # ── The app's own reports ──
     reports = {}
+    sampled_usage = False
     for r in load(folder, "usage"):
         day, device = r.get("day"), r.get("device")
         if not day or not device:
             continue
+        sampled_usage = sampled_usage or num(r.get("max_sample_interval")) > 1
         key = (day, device)
         have = reports.get(key)
         if have is None or num(r.get("build")) > num(have.get("build")):
@@ -160,6 +170,8 @@ def main():
     for day, device in reports:
         seen[device].add(day)
     print("\nApp 统计（0.9.9 起，用户可关闭；同一安装同一天只算一次）")
+    if sampled_usage:
+        print("（本次 App 查询观察到采样：以下安装数、功能量、Token 和留存仅覆盖可见样本，不代表全量。）")
     rows = []
     for day in window:
         today_reports = [v for (d, _), v in reports.items() if d == day]
