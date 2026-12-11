@@ -17,6 +17,7 @@ import 'models_state.dart';
 import 'notify_state.dart' show appForegroundProvider, callChatProvider;
 import 'run_pulse.dart';
 import 'sessions_state.dart';
+import 'session_detail_state.dart';
 import 'talk_days_state.dart';
 
 /// How a message sent while a turn is running reaches the agent.
@@ -293,6 +294,7 @@ class ChatState {
     this.turns = const [],
     this.todos,
     this.goal,
+    this.conversationContinuation,
     this.clockSkew = Duration.zero,
   });
 
@@ -362,6 +364,9 @@ class ChatState {
   /// none.
   final GoalProjection? goal;
 
+  /// Live Host eligibility for continuing a failed turn; absent while syncing.
+  final int? conversationContinuation;
+
   /// Device clock minus Host clock, estimated from live events (zero on the
   /// on-device engine). Live timers subtract it from `DateTime.now()`.
   final Duration clockSkew;
@@ -401,6 +406,8 @@ class ChatState {
     bool? autoApprove,
     Set<String>? autoAnswered,
     List<CommandNotice>? commands,
+    int? conversationContinuation,
+    bool clearConversationContinuation = false,
   }) => ChatState(
     items: items,
     running: running,
@@ -427,6 +434,7 @@ class ChatState {
     turns: turns,
     todos: todos,
     goal: goal,
+    conversationContinuation: clearConversationContinuation ? null : (conversationContinuation ?? this.conversationContinuation),
     clockSkew: clockSkew,
   );
 }
@@ -482,6 +490,7 @@ class ChatController extends Notifier<ChatState> {
   ModelSelection? _model;
   Object? _modelChange;
   bool _defaultModelSaveFailed = false;
+  int? _conversationContinuation;
   Object? _historyRead;
   List<PendingPrompt> _pending = const [];
 
@@ -602,6 +611,7 @@ class ChatController extends Notifier<ChatState> {
     }
     // Async continuations from the previous build no longer own these marks.
     _modelChange = null;
+    _conversationContinuation = null;
     _historyRead = null;
     _moving.clear();
     _delivering.clear();
@@ -646,6 +656,17 @@ class ChatController extends Notifier<ChatState> {
     // Not connected is a screen state (the composer explains it), not an
     // error. What was loaded stays until a new snapshot replaces it.
     if (client == null) return _retained(loading: false);
+    final continuation = sessionPanelsProvider(sessionId).select((panels) => panels.conversationContinuation);
+    final continuationOwner = ref;
+    ref.listen(continuation, (_, ending) {
+      if (!continuationOwner.mounted || !identical(client, _client)) return;
+      _conversationContinuation = ending;
+      state = state.copyWith(
+        conversationContinuation: _canControl ? ending : null,
+        clearConversationContinuation: !_canControl || ending == null,
+      );
+    });
+    _conversationContinuation = ref.read(continuation);
     _sameClock = ref.read(activeConnectionProvider).value!.isLocal;
     if (_sameClock) {
       _quiet = false;
@@ -723,6 +744,7 @@ class ChatController extends Notifier<ChatState> {
     turns: _transcript.turns,
     todos: _transcript.todos,
     goal: _transcript.goal,
+    conversationContinuation: null,
     hasMoreHistory: _transcript.hasMoreHistory,
     loading: loading,
     syncing: true,
@@ -746,7 +768,8 @@ class ChatController extends Notifier<ChatState> {
     _stopTimeout?.cancel();
     _stoppingOperation = null;
     if (!building) {
-      state = state.copyWith(syncing: true, stopping: false, loadingOlder: false, clearSyncError: epoch != null);
+      state = state.copyWith(syncing: true, stopping: false, loadingOlder: false, clearSyncError: epoch != null,
+        clearConversationContinuation: true);
     }
   }
 
@@ -1266,6 +1289,7 @@ class ChatController extends Notifier<ChatState> {
       turns: _transcript.turns,
       todos: _transcript.todos,
       goal: _transcript.goal,
+      conversationContinuation: _canControl ? _conversationContinuation : null,
       clockSkew: _skew ?? Duration.zero,
     );
   }
@@ -2259,6 +2283,7 @@ class ChatController extends Notifier<ChatState> {
         turns: state.turns,
         todos: state.todos,
         goal: state.goal,
+        conversationContinuation: state.conversationContinuation,
         clockSkew: state.clockSkew,
       );
       return false;

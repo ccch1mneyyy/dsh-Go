@@ -44,10 +44,9 @@ class SessionGoal {
   final int? maxRounds;
 }
 
-/// Session-level state for the 对话详情 page, from DSH projections:
-/// `goal`, `plan` (plan mode) and `todos`.
+/// Session-level panels and continuation eligibility from DSH projections.
 class SessionPanels {
-  const SessionPanels({this.goal, this.planActive = false, this.planPending = false, this.todos});
+  const SessionPanels({this.goal, this.planActive = false, this.planPending = false, this.todos, this.conversationContinuation});
 
   static const empty = SessionPanels();
 
@@ -59,6 +58,7 @@ class SessionPanels {
       planActive: plan is Map && plan['active'] == true,
       planPending: plan is Map && plan['pending'] == true,
       todos: todos is List ? todos.map(TodoItem.fromJson).toList(growable: false) : null,
+      conversationContinuation: SessionProjections(-1, values).conversationContinuation,
     );
   }
 
@@ -68,6 +68,9 @@ class SessionPanels {
 
   /// Null when the projection has no todo list (the chat log may still).
   final List<TodoItem>? todos;
+
+  /// Failed turn/end that the Host currently permits an empty prompt to retry.
+  final int? conversationContinuation;
 }
 
 /// Live [SessionPanels]: seeded from `session/projections`, then kept current
@@ -84,7 +87,7 @@ class SessionPanelsController extends Notifier<SessionPanels> {
   int _seedTicket = 0;
   bool _hasControlCut = false;
 
-  static const _keys = {'goal', 'plan', 'todos'};
+  static const _keys = {'goal', 'plan', 'todos', 'conversationContinuation'};
 
   @override
   SessionPanels build() {
@@ -94,7 +97,12 @@ class SessionPanelsController extends Notifier<SessionPanels> {
     _hasControlCut = false;
     if (conn == null) return SessionPanels.empty;
     final hub = ref.watch(sessionControlHubProvider(conn.client));
-    final cancel = hub.subscribe(sessionId, (update) => _onControl(update, hub));
+    final owner = ref;
+    final cancel = hub.subscribe(sessionId, (update) => _onControl(update, hub), onReset: () {
+      if (!owner.mounted) return;
+      ++_seedTicket;
+      _clearContinuation(deferred: true);
+    });
     ref.onDispose(cancel);
     if (!hub.hasResidentBaseline(sessionId)) unawaited(_seed(hub));
     return SessionPanels.empty;
@@ -111,6 +119,7 @@ class SessionPanelsController extends Notifier<SessionPanels> {
       if (!r.mounted ||
           ticket != _seedTicket ||
           client.mux.lastReadyGenerationNumber != readyGeneration ||
+          client.mux.state != DshConnectionState.connected ||
           projections == null) {
         return;
       }
@@ -121,7 +130,7 @@ class SessionPanelsController extends Notifier<SessionPanels> {
   }
 
   void _onControl(SessionControlUpdate update, SessionControlHub hub) {
-    if (!ref.mounted) return;
+    if (!ref.mounted || hub.client.mux.state != DshConnectionState.connected) return;
     switch (update) {
       case SessionControlBaseline(:final projections):
         if (_hasControlCut) ++_seedTicket;
@@ -133,6 +142,7 @@ class SessionPanelsController extends Notifier<SessionPanels> {
           // A baseline lists resident sessions. Keep a cold session's cache
           // while querying its current projections under the new cut.
           _keySeq.clear();
+          _clearContinuation();
           unawaited(_seed(hub));
         }
       case SessionControlProjection(:final sessionId, :final key, :final value, :final seq)
@@ -143,6 +153,23 @@ class SessionPanelsController extends Notifier<SessionPanels> {
         state = SessionPanels.fromProjections(_values);
       default:
         break;
+    }
+  }
+
+  void _clearContinuation({bool deferred = false}) {
+    if (!_values.containsKey('conversationContinuation')) return;
+    _values = {..._values}..remove('conversationContinuation');
+    final owner = ref;
+    final ticket = _seedTicket;
+    void publish() {
+      if (owner.mounted && ticket == _seedTicket) state = SessionPanels.fromProjections(_values);
+    }
+    // Hub reconciliation may run during a provider build. Private ownership
+    // retires immediately; publish the latest values after that build finishes.
+    if (deferred) {
+      scheduleMicrotask(publish);
+    } else {
+      publish();
     }
   }
 

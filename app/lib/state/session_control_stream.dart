@@ -13,10 +13,11 @@ import 'package:flutter/foundation.dart' show VoidCallback, visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 class _ControlListener {
-  _ControlListener(this.sessionId, this.onUpdate);
+  _ControlListener(this.sessionId, this.onUpdate, this.onReset);
 
   final String sessionId;
   final void Function(SessionControlUpdate update) onUpdate;
+  final VoidCallback? onReset;
   bool active = true;
 }
 
@@ -47,6 +48,8 @@ class SessionControlHub {
   SessionControlBaseline? _baseline;
   final Map<String, Map<String, SessionControlProjection>> _deltas = {};
   final Map<String, List<_ControlListener>> _bySession = {};
+  // Includes late subscribers waiting for their baseline replay microtask.
+  final Set<_ControlListener> _listeners = {};
   final Map<(String, int, int), Future<SessionProjections?>> _inFlight = {};
   bool _disposed = false;
 
@@ -111,6 +114,16 @@ class SessionControlHub {
     _cutSeq++;
     _baseline = null;
     _deltas.clear();
+    for (final entry in List.of(_listeners)) {
+      if (_disposed) return;
+      if (!entry.active) continue;
+      try {
+        entry.onReset?.call();
+      } catch (error, stack) {
+        // One faulty listener must not leave other action state on a lost cut.
+        scheduleMicrotask(() => Zone.current.handleUncaughtError(error, stack));
+      }
+    }
   }
 
   void _reconcileConnection() {
@@ -165,12 +178,20 @@ class SessionControlHub {
   }
 
   /// Subscribes [onUpdate] to baseline cuts and live projection frames for
-  /// [sessionId]. Returns a synchronous unsubscribe callback.
-  VoidCallback subscribe(String sessionId, void Function(SessionControlUpdate update) onUpdate) {
-    final entry = _ControlListener(sessionId, onUpdate);
+  /// [sessionId]. Returns a synchronous unsubscribe callback. [onReset] retires
+  /// action eligibility and pending seeds when the stream's cut is lost, even
+  /// while the mux stays connected. It runs synchronously during reconciliation;
+  /// provider listeners must defer public state writes until after a build.
+  VoidCallback subscribe(
+    String sessionId,
+    void Function(SessionControlUpdate update) onUpdate, {
+    VoidCallback? onReset,
+  }) {
+    final entry = _ControlListener(sessionId, onUpdate, onReset);
     void cancel() {
       if (!entry.active) return;
       entry.active = false;
+      _listeners.remove(entry);
       final list = _bySession[sessionId];
       list?.remove(entry);
       if (list != null && list.isEmpty) _bySession.remove(sessionId);
@@ -182,6 +203,7 @@ class SessionControlHub {
       return cancel;
     }
 
+    _listeners.add(entry);
     _reconcileConnection();
     if (_sub == null && _retryTimer == null && !_authBlocked && client.mux.state == DshConnectionState.connected) {
       _attachStream();
@@ -269,11 +291,10 @@ class SessionControlHub {
     if (_disposed) return;
     _disposed = true;
     _cancelRetry();
-    for (final list in _bySession.values) {
-      for (final entry in list) {
-        entry.active = false;
-      }
+    for (final entry in _listeners) {
+      entry.active = false;
     }
+    _listeners.clear();
     _bySession.clear();
     _deltas.clear();
     _inFlight.clear();
