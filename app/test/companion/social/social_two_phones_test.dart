@@ -8,7 +8,7 @@ import 'package:dsh_app/companion/companion_float.dart' show companionPackNamePr
 import 'package:dsh_app/companion/companion_local.dart';
 import 'package:dsh_app/companion/companion_memory.dart';
 import 'package:dsh_app/companion/companion_roster.dart';
-import 'package:dsh_app/companion/companion_state.dart' show companionNameProvider;
+import 'package:dsh_app/companion/companion_state.dart' show companionNameProvider, companionPersonaProvider;
 import 'package:dsh_app/companion/social/companion_social_controller.dart';
 import 'package:dsh_app/companion/social/companion_social_roster.dart';
 import 'package:dsh_app/companion/social/diplomatic_runner.dart';
@@ -56,6 +56,24 @@ class _HandoffDisk extends InMemorySharedPreferencesStore {
       return Future.value(false);
     }
     return super.remove(key);
+  }
+}
+
+class _HeldOwnerHandoffDisk extends InMemorySharedPreferencesStore {
+  _HeldOwnerHandoffDisk(super.data) : super.withData();
+  String? holdOwner;
+  final entered = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  Future<bool> setValue(String type, String key, Object value) async {
+    final saved = await super.setValue(type, key, value);
+    if (key == 'flutter.companion_identity_owner' && value == holdOwner) {
+      holdOwner = null;
+      entered.complete();
+      await release.future;
+    }
+    return saved;
   }
 }
 
@@ -1724,6 +1742,188 @@ void main() {
           if (call.method == 'getApplicationSupportDirectory') return _memorySupportPath;
           throw StateError('Unexpected path method ${call.method}');
         });
+      }
+    });
+  });
+
+  testWidgets('a pending companion handoff blocks the next host dialogue after a failed reply', (tester) async {
+    const watchdog = Duration(seconds: 10);
+    const oldKey = 'installed:host-a', newKey = 'installed:host-b';
+    const oldPersona = '喜欢在海边听雨。', newPersona = '喜欢在山间种花。';
+    late _HeldOwnerHandoffDisk disk;
+    late Completer<void> correctionEntered, failCorrection, lateReply;
+    late _Phone other;
+    Future<bool>? adopting;
+    final calls = <({String persona, String name, int slot, bool correction, int tokens})>[];
+    await tester.runAsync(() async {
+      // Construct the platform and model Futures in the same real async zone
+      // as the controllers; the outer widget build only supplies a WidgetRef.
+      final previous = SharedPreferencesStorePlatform.instance;
+      disk = _HeldOwnerHandoffDisk({
+        ...await previous.getAll(),
+        'flutter.companion_identity_owner': oldKey,
+        'flutter.companion_identity_handoff_v1': jsonEncode([1, oldKey]),
+        'flutter.companion_name': '旧伙伴',
+        'flutter.companion_persona_v1': jsonEncode({'custom': oldPersona, 'callMe': ''}),
+        'flutter.companion_identity_v1:$newKey': jsonEncode({'name': '新伙伴', 'custom': newPersona}),
+      });
+      correctionEntered = Completer<void>();
+      failCorrection = Completer<void>();
+      lateReply = Completer<void>();
+      SharedPreferencesStorePlatform.instance = disk;
+      SharedPreferences.resetStatic();
+      addTearDown(() {
+        if (!disk.release.isCompleted) disk.release.complete();
+        if (!failCorrection.isCompleted) failCorrection.complete();
+        if (!lateReply.isCompleted) lateReply.complete();
+        SharedPreferences.resetStatic();
+        SharedPreferencesStorePlatform.instance = previous;
+      });
+      guest.visitModel = _DialogueRunner(VisitSpeaker.guest);
+      host.visitModel = DiplomaticRunner(({required system, required input, required maxTokens, cancelled}) async {
+        final scene = jsonDecode(input.substring(0, input.indexOf('\n'))) as Map;
+        calls.add((
+          persona: scene['persona'] as String,
+          name: (scene['self'] as Map)['fishName'] as String,
+          slot: scene['nextSlot'] as int,
+          correction: system.contains('Return the complete JSON with the specified fields'),
+          tokens: maxTokens,
+        ));
+        if (calls.length == 1) return '{"text":';
+        if (calls.length == 2) {
+          correctionEntered.complete();
+          await failCorrection.future;
+          return '{"text":[]}';
+        }
+        await lateReply.future;
+        return '{"text":"来窗边坐一会吧。","giftName":"海边石子"}';
+      }, () => 'zh');
+      guest.restart();
+      host.restart();
+      other = _Phone(worker, '小螺')..visitModel = _DialogueRunner(VisitSpeaker.guest);
+      addTearDown(other.dispose);
+      await guest.publish();
+      await host.publish();
+      await other.publish();
+      await pair();
+      final invite = (await host.actions.createInvite())!;
+      await other.actions.acceptInvite(invite.link.toString());
+      await host.actions.sync();
+      await other.actions.sync();
+      await host.actions.sync();
+      expect(other.id, isNot(guest.id));
+      expect(host.state.neighbors.map((peer) => peer.card.fishId), unorderedEquals([guest.id, other.id]));
+      for (final phone in [guest, host, other]) {
+        final listener = phone.container.listen(companionSocialProvider, (_, _) {});
+        addTearDown(listener.close);
+        await phone.actions.sync();
+      }
+    });
+    late WidgetRef room;
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: host.container,
+        child: Consumer(
+          builder: (context, ref, _) {
+            room = ref;
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+    await tester.runAsync(() async {
+      await room.read(companionPersonaProvider.notifier).ready;
+      expect(room.read(companionPersonaProvider).custom, oldPersona);
+      expect(host.state.shareVisitMemories, isFalse);
+      final hostId = host.id;
+      final hostName = host.state.card!.fishName;
+      final store = await phoneStore(host);
+      final keys = <String>[];
+      var failed = false;
+      try {
+        for (final phone in [guest, other]) {
+          final posts = (worker.mailPosts[hostId] ?? 0) + 1;
+          await phone.actions.sendVisit(hostId, gift: VisitGift.tea);
+          await worker.untilMailPosts(hostId, posts);
+          // The POST counter advances before mailSent; settle each genuine G0.
+          await phone.actions.sync();
+          keys.add('received.${phone.id}.${phone.state.outing!.visitId!}');
+        }
+        await host.actions.sync();
+        await correctionEntered.future.timeout(watchdog);
+        final before = [for (final key in keys) store.visit(key)!];
+        expect(before.map((visit) => (visit.selfRole, visit.phase, visit.prefix.length)), [
+          (VisitSpeaker.host, SocialVisitPhase.active, 1),
+          (VisitSpeaker.host, SocialVisitPhase.active, 1),
+        ]);
+        expect(store.pendingVisits(), hasLength(2));
+        final epoch = room.read(socialRosterChangeProvider);
+        final generation = store.rosterGeneration;
+        final posts = [worker.mailPosts[guest.id], worker.mailPosts[other.id]];
+        final expectedCalls = [(oldPersona, hostName, 1, false, 512), (oldPersona, hostName, 1, true, 512)];
+        expect(calls.map((call) => (call.persona, call.name, call.slot, call.correction, call.tokens)), expectedCalls);
+        var adoptionFinished = false;
+        disk.holdOwner = newKey;
+        adopting = companionAdoptIdentity(room, newKey).then((value) {
+          adoptionFinished = true;
+          return value;
+        });
+        await disk.entered.future.timeout(watchdog);
+        expect(room.read(companionNameProvider), '新伙伴');
+        expect(room.read(companionPersonaProvider).custom, newPersona);
+        expect(adoptionFinished, isFalse);
+        expect(room.read(socialRosterChangeProvider), epoch);
+        expect(store.rosterGeneration, generation);
+
+        failCorrection.complete();
+        // Only the ready persona Future, synchronous SQLite, and this model's
+        // pure Future callbacks remain; one event turn drains those microtasks.
+        await Future<void>.delayed(Duration.zero);
+        expect(adoptionFinished, isFalse);
+        expect(
+          calls.map((call) => (call.persona, call.name, call.slot, call.correction, call.tokens)),
+          expectedCalls,
+          reason: 'A new host reply must wait for the pending companion handoff.',
+        );
+
+        disk.release.complete();
+        expect(await adopting!.timeout(watchdog), isTrue);
+        lateReply.complete();
+        // Preferences are shared by this fixture. Only the host reconciles B;
+        // neither guest is driven after the handoff begins.
+        await host.actions.sync().timeout(watchdog);
+        expect(store.rosterGeneration, generation + 1);
+        for (final old in before) {
+          final retired = store.visit(old.localKey)!;
+          expect(retired.phase, SocialVisitPhase.cancelled);
+          expect(retired.revision, greaterThan(old.revision));
+          expect(retired.prefix.map((line) => line.text), old.prefix.map((line) => line.text));
+          expect(store.hasVisitReceipt(old.localKey), isFalse);
+        }
+        expect(calls, hasLength(2));
+        expect(store.pendingMail(), isEmpty);
+        expect(store.pendingVisitMemories(), isEmpty);
+        expect(host.state.postcards, isEmpty);
+        expect([worker.mailPosts[guest.id], worker.mailPosts[other.id]], posts);
+        expect(worker.mail[guest.id], isEmpty);
+        expect(worker.mail[other.id], isEmpty);
+      } catch (_) {
+        failed = true;
+        rethrow;
+      } finally {
+        if (!disk.release.isCompleted) disk.release.complete();
+        if (!failCorrection.isCompleted) failCorrection.complete();
+        if (!lateReply.isCompleted) lateReply.complete();
+        try {
+          // Observe both cleanups before the registered teardown restores prefs.
+          // A cleanup failure must not replace the assertion that exposed it.
+          await Future.wait<void>([
+            if (adopting case final pending?) pending.then<void>((_) {}).timeout(watchdog),
+            host.actions.sync().timeout(watchdog),
+          ], eagerError: false);
+        } catch (_) {
+          if (!failed) rethrow;
+        }
       }
     });
   });
