@@ -188,6 +188,10 @@ flowchart LR
 | **自更新、打包构建与 CI** | `app/lib/ui/update/update_sheet.dart`、`app/lib/ui/update/update_launch_check.dart` | `app/lib/state/update_state.dart`、`app/lib/update/` | `app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/update/`、`tooling/build-apk.sh`、`tooling/dev-run.sh`、`tooling/ios/prepare-engine.sh`、`tooling/ohos/`、`.github/workflows/` | Android `targetSdk=28` + `useLegacyPackaging=true`；iOS 不复用 APK 安装器 | `python3 -m unittest discover -s tooling -p 'test_*.py'` + `(cd app && flutter test test/update/)` + 看 `CI OK` |
 | **多语言文案与用户指南** | 全局 `context.l10n` / `appL10n` | `app/lib/l10n/parts/` → `app/lib/l10n/gen/` | `docs/guide/`（含 `docs/guide/harmony/`）→ `app/assets/skills/dsh-go-guide/` | 中英与鸿蒙同步；严禁手改生成物 | `python3 app/tool/l10n_merge.py --check && python3 app/tool/guide_sync.py --check` |
 
+插件包管理的引擎侧改动集中在 `runtime/patches/dsh-plugin-manager.diff`。更新在修改 profile 前重新核对已安装版本，并保留锁内的最终 bundle 选择；取消在恢复文件前确认本次启动的进程组已停止，无法确认时保留运行记录并返回失败。
+
+这条垂线的定向验证需要准备好的 `DSH_PREFIX` 和真实 `PNPM_BIN`：`node --expose-internals --test runtime/tests/plugin-update-*.test.mjs` 通过私有 registry 驱动真实包安装与 Loader/HMR；`runtime/tests/plugin-manager-cancel-tree-confirmation/run.py --prefix <runtime> --out <evidence>` 使用真实 Token、Connection、Gateway 与操作服务，但包管理进程是受控测试程序，用于验证取消、恢复和进程组边界。
+
 ## 4. 架构护栏、生成链与 CI 分工
 
 ### 4.1 六条架构硬护栏
