@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -81,6 +82,23 @@ class ProviderDiscoveryGenerator(unittest.TestCase):
             generator.publish_artifacts(self.prefix, self.build, self.output)
         self.assertEqual(list(self.output.iterdir()), [prior])
         self.assertEqual(prior.read_bytes(), b'previous reviewed manifest\n')
+
+    def test_source_map_without_final_newline_has_a_valid_exact_patch(self):
+        artifact = 'remotes-client.js.map'
+        relative = 'node_modules/@deepseek-ai/' + generator.FILES[artifact]
+        before = b'{"version":3,"mappings":"AAAA"}'
+        after = b'{"version":3,"mappings":"AACA"}'
+        (self.prefix / relative).write_bytes(before)
+        (self.build / 'pristine' / artifact).write_bytes(before)
+        (self.build / 'candidate' / artifact).write_bytes(after)
+        names = generator.publish_artifacts(self.prefix, self.build, self.output)
+        patch = ''.join((self.output / name).read_text(encoding='utf-8') for name in names)
+        self.assertIn('\\ No newline at end of file\n', patch)
+        subprocess.run(['git', 'apply', '--check', '-'], cwd=self.prefix, input=patch,
+                       text=True, capture_output=True, check=True)
+        subprocess.run(['git', 'apply', '-'], cwd=self.prefix, input=patch,
+                       text=True, capture_output=True, check=True)
+        self.assertEqual((self.prefix / relative).read_bytes(), after)
 
     def test_wrong_release_and_output_inside_inputs_are_refused(self):
         manifest = self.prefix / 'node_modules/@deepseek-ai/dsh-llm/package.json'

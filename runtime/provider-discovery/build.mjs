@@ -2,7 +2,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -13,7 +12,7 @@ assert.equal(process.argv.length, 6, 'source, prefix, tools and output directori
 const [upstream, prefix, tools, output] = process.argv.slice(2).map(value => path.resolve(value));
 assert.equal(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: upstream, encoding: 'utf8' }).trim(),
   UPSTREAM_COMMIT, 'source checkout must name the official 0.3 release commit');
-assert.equal(JSON.parse(fs.readFileSync(path.join(upstream, 'package.json'), 'utf8')).version, DSH_VERSION);
+assert.equal(JSON.parse(execFileSync('git', ['show', 'HEAD:package.json'], { cwd: upstream, encoding: 'utf8' })).version, DSH_VERSION);
 for (const input of [upstream, prefix, tools]) {
   const relative = path.relative(input, output);
   assert(relative !== '' && (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)),
@@ -31,33 +30,38 @@ const { build } = await import(pathToFileURL(require.resolve('tsdown')));
 const { WorkspaceTypertGenerator, writePackageArtifacts } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-typert-generator')));
 const { decoratorPlugin } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-typert-generator/tsdown')));
 // All generated lib files and source edits belong to a disposable checkout.
-// A shared clone borrows Git objects but never writes the caller's worktree or index.
-const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-provider-source-'));
+// A private repository borrows Git objects but never writes the caller's
+// worktree or index. Explicit alternates also accept a sparse partial clone:
+// cloning its whole reachable graph would demand unrelated asset objects.
+// The Python caller owns output's parent, so its cleanup also removes this
+// checkout if Node is killed before the finally block can run.
+fs.mkdirSync(output, { recursive: true });
+const temporary = fs.mkdtempSync(path.join(output, 'source-'));
 const source = path.join(temporary, 'source');
 const sourcePatch = fileURLToPath(new URL('./source.patch', import.meta.url));
-const options = { target: ts.ScriptTarget.ES2024, module: ts.ModuleKind.ESNext,
-  rewriteRelativeImportExtensions: true, sourceMap: true, verbatimModuleSyntax: false };
-
-function declaration(input, target) {
-  const result = ts.transpileDeclaration(fs.readFileSync(input, 'utf8'), {
-    fileName: input, compilerOptions: { ...options, declarationMap: true },
-  });
-  assert.equal(result.diagnostics?.length ?? 0, 0, `declaration diagnostics: ${input}`);
-  fs.writeFileSync(target, result.outputText);
-}
-
 async function bundle(pkg) {
-  for (const file of fs.readdirSync(path.join(pkg, 'src'), { recursive: true })) {
-    if (!file.endsWith('.ts') || file.endsWith('.d.ts')) continue;
-    const input = path.join(pkg, 'src', file);
-    const target = path.join(pkg, 'lib/types', file.replace(/\.ts$/, '.js'));
-    const result = ts.transpileModule(fs.readFileSync(input, 'utf8'), { fileName: input, compilerOptions: options });
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, result.outputText);
-    if (result.sourceMapText) fs.writeFileSync(target + '.map', result.sourceMapText);
+  const configPath = path.join(pkg, 'tsconfig.json');
+  const config = ts.readConfigFile(configPath, ts.sys.readFile);
+  assert.equal(config.error, undefined, 'cannot read package TypeScript config');
+  const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, pkg);
+  assert.equal(parsed.errors.length, 0, 'invalid package TypeScript config');
+  const program = ts.createProgram({ rootNames: parsed.fileNames,
+    options: { ...parsed.options, composite: false, incremental: false } });
+  // A Program preserves imported const enums; transpileModule leaves runtime
+  // enum reads behind (0.3 PiAi's FiberState.ACTIVE is one real example).
+  for (const input of parsed.fileNames) {
+    const file = program.getSourceFile(input);
+    assert(file, 'missing compiler source: ' + input);
+    const result = program.emit(file, (target, data) => {
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, data);
+    });
+    assert.equal(result.emitSkipped, false, 'compiler skipped: ' + input);
+    assert.equal(result.diagnostics.length, 0, 'emit diagnostics: ' + input);
   }
   // The upstream root tsdown.config.ts Host preset, restricted to this package.
-  await build({ cwd: pkg, config: false, entry: ['lib/types/index.js'], outDir: 'lib',
+  await build({ cwd: pkg, config: false, tsconfig: path.join(pkg, 'tsconfig.json'),
+    entry: ['lib/types/index.js'], outDir: 'lib',
     format: ['esm'], platform: 'node', target: 'es2024', fixedExtension: false,
     dts: false, clean: false, plugins: [decoratorPlugin()] });
 }
@@ -83,18 +87,37 @@ async function browser(out) {
   const protocol = 'node_modules/@deepseek-ai/dsh-typert-protocol/lib/types/remote-info.js';
   const target = path.join(source, 'packages/typert/protocol/lib/types/remote-info.js');
   fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.copyFileSync(path.join(prefix, protocol), target);
+  for (const suffix of ['', '.map']) fs.copyFileSync(path.join(prefix, protocol + suffix), target + suffix);
   alias['@deepseek-ai/dsh-typert-protocol/remote-info'] = target;
   const preset = (await import(pathToFileURL(path.join(pkg, 'tsdown.config.ts')))).default;
   const [config] = preset({ env: { DSH_BUILD_FACE: 'client' } });
   await build({ ...config, cwd: pkg, config: false,
     inputOptions: { ...config.inputOptions, resolve: { ...config.inputOptions.resolve, alias } } });
-  fs.copyFileSync(path.join(pkg, 'lib/client.js'), path.join(out, 'remotes-client.js'));
+  for (const suffix of ['', '.map']) fs.copyFileSync(path.join(pkg, 'lib/client.js' + suffix), path.join(out, 'remotes-client.js' + suffix));
 }
 
 try {
-  execFileSync('git', ['clone', '--shared', '--no-checkout', '--quiet', upstream, source]);
+  execFileSync('git', ['init', '--quiet', source]);
+  const objects = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-path', 'objects'], {
+    cwd: upstream, encoding: 'utf8',
+  }).trim();
+  fs.writeFileSync(path.join(source, '.git/objects/info/alternates'), objects + '\n');
+  execFileSync('git', ['config', 'remote.source.promisor', 'true'], { cwd: source });
+  execFileSync('git', ['config', 'remote.source.url', upstream], { cwd: source });
+  // Typert analyzes workspace-wide source declarations. Keep their real files,
+  // including face configs, without materializing unrelated assets or archives.
+  const tracked = execFileSync('git', ['ls-tree', '-r', '--name-only', UPSTREAM_COMMIT], {
+    cwd: source, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
+  }).trimEnd().split('\n');
+  const inputs = tracked.filter(name =>
+    /^(?:(?:packages|vendor|apps|scripts|types)\/|[^/]+$)/.test(name)
+    && /\.(?:[cm]?[jt]sx?|json|ya?ml)$/.test(name));
+  const sparse = inputs.map(name => '/' + name.replace(/[\\*?\[\]]/g, '\\$&')).join('\n') + '\n';
+  execFileSync('git', ['sparse-checkout', 'set', '--no-cone', '--stdin'], { cwd: source, input: sparse });
   execFileSync('git', ['checkout', '--detach', '--quiet', UPSTREAM_COMMIT], { cwd: source });
+  // Tracked fixture symlinks may intentionally point outside this source set.
+  // lstat confirms their Git entry without dereferencing an unrelated fixture.
+  for (const name of inputs) fs.lstatSync(path.join(source, name));
   fs.symlinkSync(path.join(tools, 'node_modules'), path.join(source, 'node_modules'), 'junction');
   execFileSync('git', ['apply', '--check', sourcePatch], { cwd: source });
   for (const mode of ['pristine', 'candidate']) {
@@ -106,17 +129,27 @@ try {
     const artifacts = new WorkspaceTypertGenerator(source, { checkDiagnostics: false, rejectBuildOutputs: true })
       .generate(['@deepseek-ai/dsh-llm'], ['host']);
     writePackageArtifacts(llm, artifacts);
-    for (const file of ['typert.host.js', 'typert.host.d.ts', 'typert.remote-client.js', 'typert.remote-client.d.ts']) {
+    for (const file of ['typert.host.js', 'typert.host.d.ts', 'typert.remote-client.js', 'typert.remote-client.d.ts', 'typert.remote-client.d.ts.map']) {
       fs.copyFileSync(path.join(llm, 'lib', file), path.join(out, file));
     }
-    declaration(path.join(llm, 'src/types.ts'), path.join(out, 'types.d.ts'));
-    declaration(path.join(llm, 'src/index.ts'), path.join(out, 'llm-index.d.ts'));
     await bundle(llm);
     fs.copyFileSync(path.join(llm, 'lib/index.js'), path.join(out, 'llm-index.js'));
-    fs.copyFileSync(path.join(llm, 'lib/types/index.js'), path.join(out, 'llm-types-index.js'));
+    for (const [file, name] of [
+      ['index.js', 'llm-types-index.js'], ['index.js.map', 'llm-types-index.js.map'],
+      ['index.d.ts', 'llm-index.d.ts'], ['index.d.ts.map', 'llm-index.d.ts.map'],
+      ['types.js', 'llm-types-types.js'], ['types.js.map', 'llm-types-types.js.map'],
+      ['types.d.ts', 'types.d.ts'], ['types.d.ts.map', 'types.d.ts.map'],
+    ]) fs.copyFileSync(path.join(llm, 'lib/types', file), path.join(out, name));
+    for (const file of ['index.ts', 'types.ts']) {
+      fs.copyFileSync(path.join(llm, 'src', file), path.join(out, 'llm-source-' + file));
+    }
     const piai = path.join(source, 'packages/llm/llm-pi-ai');
     await bundle(piai);
     fs.copyFileSync(path.join(piai, 'lib/index.js'), path.join(out, 'piai-index.js'));
+    for (const file of ['discovery.js.map', 'discovery.d.ts', 'discovery.d.ts.map']) {
+      fs.copyFileSync(path.join(piai, 'lib/types', file), path.join(out, 'piai-' + file));
+    }
+    fs.copyFileSync(path.join(piai, 'src/discovery.ts'), path.join(out, 'piai-source-discovery.ts'));
     await browser(out);
   }
 } finally {

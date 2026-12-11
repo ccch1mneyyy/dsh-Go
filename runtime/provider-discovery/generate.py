@@ -20,7 +20,20 @@ FILES = {
     'typert.remote-client.js': 'dsh-llm/lib/typert.remote-client.js',
     'typert.remote-client.d.ts': 'dsh-llm/lib/typert.remote-client.d.ts',
     'piai-index.js': 'dsh-llm-pi-ai/lib/index.js',
+    'llm-types-index.js.map': 'dsh-llm/lib/types/index.js.map',
+    'llm-index.d.ts.map': 'dsh-llm/lib/types/index.d.ts.map',
+    'llm-types-types.js': 'dsh-llm/lib/types/types.js',
+    'llm-types-types.js.map': 'dsh-llm/lib/types/types.js.map',
+    'types.d.ts.map': 'dsh-llm/lib/types/types.d.ts.map',
+    'typert.remote-client.d.ts.map': 'dsh-llm/lib/typert.remote-client.d.ts.map',
+    'llm-source-index.ts': 'dsh-llm/src/index.ts',
+    'llm-source-types.ts': 'dsh-llm/src/types.ts',
+    'piai-discovery.js.map': 'dsh-llm-pi-ai/lib/types/discovery.js.map',
+    'piai-discovery.d.ts': 'dsh-llm-pi-ai/lib/types/discovery.d.ts',
+    'piai-discovery.d.ts.map': 'dsh-llm-pi-ai/lib/types/discovery.d.ts.map',
+    'piai-source-discovery.ts': 'dsh-llm-pi-ai/src/discovery.ts',
     'remotes-client.js': 'dsh-api-remotes/lib/client.js',
+    'remotes-client.js.map': 'dsh-api-remotes/lib/client.js.map',
 }
 PURPOSES = {
     'dsh-llm': (
@@ -80,9 +93,13 @@ def package_artifacts(prefix, build):
             patches[name] = ''.join('# Provider discovery: ' + text + '\n' for text in PURPOSES[package])
             patches[name] += '# Source: deepseek-harness ' + UPSTREAM_COMMIT + '\n'
             pins['patches'][name] = {DSH_VERSION: {}}
-        patches[name] += ''.join(difflib.unified_diff(
+        chunks = difflib.unified_diff(
             before.decode('utf-8').splitlines(True), after.decode('utf-8').splitlines(True),
-            'a/' + relative, 'b/' + relative))
+            'a/' + relative, 'b/' + relative)
+        # Published source maps have no final LF. Keep their exact bytes and
+        # express this through the standard marker, without joining two lines.
+        patches[name] += ''.join(line if line.endswith('\n') else
+                                line + '\n\\ No newline at end of file\n' for line in chunks)
         pins['patches'][name][DSH_VERSION][relative] = {
             'before': hashlib.sha256(before).hexdigest(),
             'after': hashlib.sha256(after).hexdigest(),
@@ -118,7 +135,7 @@ def generate(source, prefix, tools, output, node='node'):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, required=True,
-                        help='official upstream Git checkout at ' + UPSTREAM_COMMIT + '; read only')
+                        help='official upstream Git repository (bare accepted) at ' + UPSTREAM_COMMIT + '; read only')
     parser.add_argument('--prefix', type=Path, required=True,
                         help='untouched ' + DSH_VERSION + ' npm prefix, without downstream patches')
     parser.add_argument('--tools', type=Path, required=True,
