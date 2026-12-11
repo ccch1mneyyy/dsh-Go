@@ -230,7 +230,7 @@ class _Worker {
       case ('POST', 'mail'):
         if (rejectedMailStatus[fish] case final status?) {
           return http.Response.bytes(
-            utf8.encode(jsonEncode({'error': status == 429 ? 'mailbox_full' : 'unavailable'})),
+            utf8.encode(jsonEncode({'error': status == 429 ? 'rate_limited' : 'unavailable'})),
             status,
             headers: {'retry-after': ?mailRetryAfter[fish]},
           );

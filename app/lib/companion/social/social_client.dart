@@ -192,7 +192,6 @@ class SocialClient {
     } on http.ClientException {
       throw const SocialClientException(SocialFailure.offline, 'offline');
     }
-    if (method == 'POST' && path.endsWith('/mail')) _rememberMailRetryAfter(response);
     final status = response.statusCode;
     if (status >= 200 && status < 300 || allowMissing && status == 404) return response;
     String code = 'http_$status';
@@ -202,6 +201,9 @@ class SocialClient {
     } on FormatException {
       // Some network intermediaries return HTML. The HTTP status still applies.
     }
+    // Only this phone's own sending quota holds back every letter; a full
+    // mailbox is one neighbor's, and the others still go out.
+    if (code == 'rate_limited' && method == 'POST' && path.endsWith('/mail')) _rememberMailRetryAfter(response);
     final failure = switch (code) {
       'rate_limited' || 'mailbox_full' => SocialFailure.rateLimited,
       'not_found' => SocialFailure.neighborGone,
