@@ -124,4 +124,3 @@ test('real Jobs and terminal backend forward a background cancellation only once
   assert.equal((await ctx.jobs.wait(ack.jobId, 2000, owner.id)).status, 'killed');
   assert.equal(ctx.jobs.kill(ack.jobId, owner.id), 'already-finished');
 });
-

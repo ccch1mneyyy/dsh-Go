@@ -27,4 +27,3 @@ process.on('message', message => {
   process.send({ type: 'reply', request: message.request, signals, phase, pid: process.pid });
 });
 process.send({ type: 'ready', pid: process.pid });
-
