@@ -5,6 +5,7 @@ import '../../share_code/conversation_redact.dart' show redactPaths;
 import 'social_types.dart';
 
 final _email = RegExp(r'[\w.+%-]+@[\w.-]+\.[a-zA-Z]{2,}');
+final _unpairedSurrogate = RegExp(r'\p{Cs}', unicode: true);
 final _phone = RegExp(r'(?<![\dA-Za-z])(?:\+?[1-9][\d ().-]{5,}\d)(?![\dA-Za-z])');
 final _file = RegExp(
   r'''(?:file://[^\s"'<>]+|'''
@@ -39,6 +40,11 @@ String socialPublicName(String name) {
     head.removeLast();
   }
   return '';
+}
+
+/// Public text must be renderable without changing its authenticated content.
+void checkSocialTextEncoding(String text) {
+  if (_unpairedSurrogate.hasMatch(text)) throw const FormatException('Unrenderable UTF-16 text');
 }
 
 void requirePublicText(Iterable<String> fields) {
