@@ -2007,6 +2007,45 @@ void main() {
     expect((await phoneStore(host)).pendingVisits(), isEmpty);
   });
 
+  test('closed reception brings the guest home after one inbox round trip without host model calls', () async {
+    final (guestRunner, hostRunner, guestMemory, hostMemory) = await enableDialogues();
+    await host.actions.setReceiveGuests(false);
+    await openDialogue();
+    final visitId = guest.state.outing!.visitId!;
+    final startedAt = worker.now;
+    final terminalPosts = (worker.mailPosts[host.id] ?? 0) + 2;
+
+    await host.actions.sync();
+    final refusal = await openSocialMail(
+      await guest.container.read(socialIdentityProvider.future),
+      base64Url.decode(base64Url.normalize(worker.mail[guest.id]!.single['body']! as String)),
+    );
+    expect(refusal.kind, 'visit_decline');
+    expect(refusal.body, {'id': visitId, 'turn': 1});
+    expect(hostRunner.calls, isEmpty);
+    expect(hostMemory.captures, 0);
+
+    await guest.actions.sync();
+    await guest.until((state) => state.homecoming != null);
+    await worker.untilMailPosts(host.id, terminalPosts);
+    await guestMemory.written.future.timeout(const Duration(seconds: 10));
+    final completed = (await phoneStore(guest)).visit(visitId)!;
+    expect(completed.phase, SocialVisitPhase.done);
+    expect(completed.realCount, 1);
+    expect(completed.prefix.first.text, _dialogueLines.first.text);
+    expect(guest.state.outing, isNull);
+    expect(guest.state.postcards.single.at, startedAt);
+    expect(guestRunner.calls, ['reply:0', 'complete:1', 'summary']);
+
+    await host.actions.sync();
+    expect(host.state.postcards, hasLength(1));
+    expect(hostRunner.calls, isEmpty);
+    expect(hostMemory.captures, 0);
+    expect(hostMemory.events, isEmpty);
+    expect(worker.mail[guest.id], isEmpty);
+    expect(worker.mail[host.id], isEmpty);
+  });
+
   test('a host opening after fallback keeps the guest report without another model call', () async {
     final (guestRunner, hostRunner, guestMemory, hostMemory) = await enableDialogues();
     final guestId = guest.id;
