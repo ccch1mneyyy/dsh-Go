@@ -1431,41 +1431,51 @@ void main() {
     store.savePublished(saved.card, saved.json);
     final hostWire = (await host.codec.verify((await phoneStore(host)).ownWire!)).canonical;
     final visitId = encodeSocialBase64(Uint8List(16));
-    expect(store.startVisit(SocialVisit(
-      id: visitId,
-      localKey: visitId,
-      selfRole: VisitSpeaker.guest,
-      guest: saved.card,
-      host: host.state.card!,
-      guestWire: saved.canonical,
-      hostWire: hostWire,
-      rosterGeneration: store.rosterGeneration,
-      admittedAt: worker.now,
-      startedAt: worker.now,
-      deadline: worker.now.add(const Duration(hours: 24)),
-      finishedAt: worker.now,
-      gift: VisitGift.none,
-      prefix: [
-        const VisitLine(VisitSpeaker.guest, oldText),
-        const VisitLine(VisitSpeaker.host, '坐一会吧。'),
-        const VisitLine(VisitSpeaker.guest, '谢谢你。'),
-        const VisitLine(VisitSpeaker.host, '下次见。'),
-      ],
-      phase: SocialVisitPhase.done,
-      realCount: 4,
-      report: oldText,
-    )), isTrue);
-    expect(store.receivePostcard(VisitPostcard(
-      id: 'saved-journal',
-      kind: PostcardKind.received,
-      guest: host.state.card!,
-      host: saved.card,
-      at: worker.now,
-      report: '旧报告\uDC00',
-      guestGift: '',
-      hostGift: '',
-      transcript: [const VisitLine(VisitSpeaker.guest, oldText)],
-    )), isTrue);
+    expect(
+      store.startVisit(
+        SocialVisit(
+          id: visitId,
+          localKey: visitId,
+          selfRole: VisitSpeaker.guest,
+          guest: saved.card,
+          host: host.state.card!,
+          guestWire: saved.canonical,
+          hostWire: hostWire,
+          rosterGeneration: store.rosterGeneration,
+          admittedAt: worker.now,
+          startedAt: worker.now,
+          deadline: worker.now.add(const Duration(hours: 24)),
+          finishedAt: worker.now,
+          gift: VisitGift.none,
+          prefix: [
+            const VisitLine(VisitSpeaker.guest, oldText),
+            const VisitLine(VisitSpeaker.host, '坐一会吧。'),
+            const VisitLine(VisitSpeaker.guest, '谢谢你。'),
+            const VisitLine(VisitSpeaker.host, '下次见。'),
+          ],
+          phase: SocialVisitPhase.done,
+          realCount: 4,
+          report: oldText,
+        ),
+      ),
+      isTrue,
+    );
+    expect(
+      store.receivePostcard(
+        VisitPostcard(
+          id: 'saved-journal',
+          kind: PostcardKind.received,
+          guest: host.state.card!,
+          host: saved.card,
+          at: worker.now,
+          report: '旧报告\uDC00',
+          guestGift: '',
+          hostGift: '',
+          transcript: [const VisitLine(VisitSpeaker.guest, oldText)],
+        ),
+      ),
+      isTrue,
+    );
 
     guest.restart();
     await guest.actions.sync();
@@ -1519,7 +1529,7 @@ void main() {
     expect(worker.mail[host.id], isEmpty);
     expect(host.state.neighbors.single.card.greetingLine, original.greetingLine);
     expect(host.state.postcards.single.report, '客人留下了茶。');
-    expect((await phoneStore(host)).hasVisitReceipt('received.' + guest.id + '.bad-report'), isFalse);
+    expect((await phoneStore(host)).hasVisitReceipt('received.${guest.id}.bad-report'), isFalse);
     await host.actions.sync();
     expect(host.state.postcards, hasLength(1));
   });
