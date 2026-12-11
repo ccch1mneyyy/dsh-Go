@@ -255,7 +255,6 @@ piai-responses-completed-text-parts.diff
 piai-anthropic-delta-input.diff
 piai-openai-chat-cache-evidence.diff
 # HarmonyOS-only overlays (pins.json targetSets.ohos), after the whole common chain.
-ohos-attachment-publication.diff
 ohos-mcp-stdio-unavailable.diff
 ohos-network-transport.diff
 ohos-workspace-changes.diff
@@ -274,7 +273,6 @@ ohos-plugin-linkless.diff
 ohos-mcp-command-router.diff
 ohos-workspace-grant-paths.diff
 ohos-workspace-edit.diff
-ohos-image-codec.diff
 ohos-mcp-start-close.diff
 ohos/node-addon-system.diff
 ohos/node-addon-native-custom-loader.diff
@@ -290,3 +288,4 @@ ohos/dsh-plugin-market.diff
 ohos/dsh-tool-bash.diff
 ohos/dsh-util-ripgrep.diff
 ohos/dsh-tool-fs-search.diff
+ohos/dsh-attachment-local.diff
