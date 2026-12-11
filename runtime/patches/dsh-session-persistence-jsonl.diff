@@ -443,7 +443,16 @@
  		signal?.throwIfAborted();
  	}
  	/** Validate a supported historical header against the selected source path. */
-@@ -3634,12 +3711,16 @@
+@@ -3627,19 +3704,24 @@
+ 			signal?.throwIfAborted();
+ 			const entries = await readdir(this.root, { withFileTypes: true });
+ 			signal?.throwIfAborted();
+-			return entries.filter((e) => e.isDirectory()).map((e) => join(this.root, e.name));
++			// Runtime-owned leases and tombstones are not project/session generations.
++			return entries.filter((e) => e.isDirectory() && e.name !== ".dsh-go-lifecycle").map((e) => join(this.root, e.name));
+ 		} catch (error) {
+ 			if (isENOENT(error)) return [];
+ 			throw error;
  		}
  	}
  	/** List session-owned directories and reject the obsolete flat-file layout. */
@@ -463,7 +472,7 @@
  		return entries.filter((entry) => entry.isDirectory()).map((entry) => join(project, entry.name));
  	}
  	/** Reject a root that already belongs to the other physical encoding. */
-@@ -3653,7 +3734,11 @@
+@@ -3653,7 +3735,11 @@
  	*/
  	checkRootEncoding() {
  		const generations = this.listGenerations();
@@ -476,7 +485,7 @@
  		return {
  			checked: this.rootEncodingCheck,
  			generations
-@@ -3707,10 +3792,10 @@
+@@ -3707,10 +3793,10 @@
  		return this.compression === "zstd" ? "none" : "zstd";
  	}
  	encodingMismatch(path) {
