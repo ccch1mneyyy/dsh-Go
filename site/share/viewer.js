@@ -1319,6 +1319,7 @@
         if (answer >= 0) {
           if (answerThink) out.push(thinkPart(answer));
           out.push(answerPart(answer, foot));
+          liveRange(out, answer + 1, to);
         } else if (foot) out.push(footPart(ti, foot));
         return;
       }
@@ -1331,8 +1332,10 @@
         }
       });
       keptParts.forEach(function (x) { out.push(x); });
-      if (answer >= 0) out.push(answerPart(answer, foot));
-      else if (foot) out.push(footPart(ti, foot));
+      if (answer >= 0) {
+        out.push(answerPart(answer, foot));
+        liveRange(out, answer + 1, to);
+      } else if (foot) out.push(footPart(ti, foot));
     }
 
     function thinkPart(i) {
