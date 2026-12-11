@@ -117,6 +117,50 @@ void main() {
   }
 
   for (final missing in ['none', 'http', 'gateway']) {
+    test('default model initialization uses the available namespace: $missing', () async {
+      final called = <String>[];
+      final server = await wire.host((request, body) async {
+        final endpoint = body['method'] as String;
+        called.add(endpoint);
+        expect(body['payload'], {'args': <String, Object?>{}});
+        if (endpoint == 'models/initializeDefaultModel' && missing != 'none') {
+          if (missing == 'http') {
+            request.response.statusCode = 404;
+            await request.response.close();
+          } else {
+            await _failure(request, body, 'gateway/invocation-unavailable', endpoint);
+          }
+          return;
+        }
+        expect(endpoint, missing == 'none' ? 'models/initializeDefaultModel' : 'session/initializeDefaultModel');
+        await wire.answer(request, wire.envelope(body, null));
+      });
+      await _client(server).initializeDefaultModel();
+      expect(called, ['models/initializeDefaultModel', if (missing != 'none') 'session/initializeDefaultModel']);
+    });
+  }
+
+  for (final failure in [
+    ('models/provider-credentials-unavailable', 'models/initializeDefaultModel'),
+    ('models/provider-models-unavailable', 'models/initializeDefaultModel'),
+    ('gateway/service-unavailable', 'models/initializeDefaultModel'),
+    ('gateway/invocation-unavailable', 'other/initializeDefaultModel'),
+  ]) {
+    test('default model ${failure.$1} at ${failure.$2} does not initialize twice', () async {
+      final called = <String>[];
+      final server = await wire.host((request, body) async {
+        called.add(body['method'] as String);
+        await _failure(request, body, failure.$1, failure.$2);
+      });
+      await expectLater(
+        _client(server).initializeDefaultModel(),
+        throwsA(isA<DshRemoteException>().having((error) => error.code, 'code', failure.$1)),
+      );
+      expect(called, ['models/initializeDefaultModel']);
+    });
+  }
+
+  for (final missing in ['none', 'http', 'gateway']) {
     test('Office render preserves scope, priority and bytes with $missing absence', () async {
       final called = <String>[];
       final server = await wire.host((request, body) async {
@@ -164,13 +208,26 @@ void main() {
   }
 
   test('legacy-only carrier reaches only its allowed routes', () async {
-    final carrier = _Carrier(allowed: {'session/modelCatalog', 'officeToPdf/render', 'subagents/interruptByParent'});
+    final carrier = _Carrier(
+      allowed: {
+        'session/modelCatalog',
+        'session/initializeDefaultModel',
+        'officeToPdf/render',
+        'subagents/interruptByParent',
+      },
+    );
     final client = DshClient.withCarrier(carrier, backgroundLists: true);
     addTearDown(client.close);
     expect((await client.listModels()).models.single.id, 'm');
+    await client.initializeDefaultModel();
     expect((await client.renderOfficePdf('s', 'a.docx')).pdf, [37, 80, 68, 70]);
     await client.interruptSubagent(_child);
-    expect(carrier.called, ['session/modelCatalog', 'officeToPdf/render', 'subagents/interruptByParent']);
+    expect(carrier.called, [
+      'session/modelCatalog',
+      'session/initializeDefaultModel',
+      'officeToPdf/render',
+      'subagents/interruptByParent',
+    ]);
   });
 
   test('a user-only carrier interrupts with only the child id', () async {
@@ -192,14 +249,15 @@ void main() {
 
   test('absence does not cross a carrier refusal of the legacy endpoint', () async {
     final carrier = _Carrier(
-      allowed: {'models/catalog', 'officeKit/render'},
+      allowed: {'models/catalog', 'models/initializeDefaultModel', 'officeKit/render'},
       failure: const DshHttpException(404, 'not served'),
     );
     final client = DshClient.withCarrier(carrier);
     addTearDown(client.close);
     await expectLater(client.listModels(), throwsA(isA<DshHttpException>()));
+    await expectLater(client.initializeDefaultModel(), throwsA(isA<DshHttpException>()));
     await expectLater(client.renderOfficePdf('s', 'a.docx'), throwsA(isA<DshHttpException>()));
-    expect(carrier.called, ['models/catalog', 'officeKit/render']);
+    expect(carrier.called, ['models/catalog', 'models/initializeDefaultModel', 'officeKit/render']);
   });
 
   for (final error in [
@@ -213,9 +271,15 @@ void main() {
       final client = DshClient.withCarrier(carrier);
       addTearDown(client.close);
       await expectLater(client.listModels(), throwsA(same(error)));
+      await expectLater(client.initializeDefaultModel(), throwsA(same(error)));
       await expectLater(client.renderOfficePdf('s', 'a.docx'), throwsA(same(error)));
       await expectLater(client.interruptSubagent(_child), throwsA(same(error)));
-      expect(carrier.called, ['models/catalog', 'officeKit/render', 'subagents/interruptByParent']);
+      expect(carrier.called, [
+        'models/catalog',
+        'models/initializeDefaultModel',
+        'officeKit/render',
+        'subagents/interruptByParent',
+      ]);
     });
   }
 
@@ -254,6 +318,10 @@ class _Carrier extends DshCarrier {
     expect(allowsEndpoint(endpoint), isTrue);
     called.add(endpoint);
     if (failure case final error?) throw error;
+    if (endpoint.endsWith('/initializeDefaultModel')) {
+      expect(args, isEmpty);
+      return const RpcOk(null);
+    }
     if (endpoint.endsWith('/render')) {
       expect(timeout, const Duration(minutes: 3));
       return const RpcOk(_pdf);

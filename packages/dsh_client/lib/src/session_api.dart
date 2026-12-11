@@ -761,6 +761,23 @@ class DshClient {
     }
   }
 
+  /// Selects the Host's initial default after account sign-in. A provider or
+  /// persistence failure is not a reason to issue a second initialization.
+  Future<void> initializeDefaultModel() async {
+    const current = 'models/initializeDefaultModel';
+    const legacy = 'session/initializeDefaultModel';
+    if (!supportsEndpoint(current)) {
+      await rpc.call(legacy);
+      return;
+    }
+    try {
+      await rpc.call(current);
+    } catch (error) {
+      if (!isRemoteEndpointAbsent(error, current) || !supportsEndpoint(legacy)) rethrow;
+      await rpc.call(legacy);
+    }
+  }
+
   /// Switch this session's model, retaining the selection-only API.
   Future<ModelSelection> setModel(
     String sessionId, {
