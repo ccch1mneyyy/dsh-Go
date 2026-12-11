@@ -246,9 +246,12 @@ class CompanionAgentModelRequest {
         },
         onUsage: (usage) {
           // Late receipts still belong to this captured physical request.
-          onUsage(usage);
-          final view = CompanionUsage.fromReceipt(usage);
-          onUsageSettled?.call(view.telemetry, partial: !view.complete);
+          try {
+            onUsage(usage);
+          } finally {
+            final view = CompanionUsage.fromReceipt(usage);
+            onUsageSettled?.call(view.telemetry, partial: !view.complete);
+          }
         },
       ),
     );
