@@ -935,8 +935,11 @@ describe('fish cards and blind mail', () => {
     vi.setSystemTime(START + HOUR / 2);
     for (let i = 0; i < 31; i++) await reserve(8192);
     await reserve(8191);
+    vi.setSystemTime(START + HOUR - 1);
+    // The first expiry need not free enough bytes for this frame.
+    await expectError(await reserve(2), 429, 'rate_limited', 1);
     vi.setSystemTime(START + HOUR);
-    await expectError(await reserve(2), 429, 'rate_limited');
+    await expectError(await reserve(2), 429, 'rate_limited', 1800);
     expect(quotas.entry(client).storage.alarm).toBe(START + HOUR * 1.5);
     quotas.restart(client);
     vi.setSystemTime(START + HOUR - 1);
