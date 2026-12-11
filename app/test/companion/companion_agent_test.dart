@@ -970,6 +970,76 @@ void main() {
     expect(first.wordRangesFrom(1, 2), isEmpty);
   });
 
+  test('model reply text is repaired before the chat archive validates it', () async {
+    const raw = '甲\uD800鲸🐋乙\uDC00。e\u0301\u200B';
+    const saved = '甲\uFFFD鲸🐋乙\uFFFD。e\u0301\u200B';
+    final memory = _memory();
+    addTearDown(memory.dispose);
+    final source = _source(memory);
+    var posts = 0;
+    final agent = CompanionAgent(
+      apiKey: () => 'synthetic',
+      client: () => MockClient((request) async {
+        posts++;
+        return http.Response.bytes(
+          utf8.encode(
+            _sse([
+              {
+                'type': 'message_start',
+                'message': {
+                  'model': companionLightModel,
+                  'usage': {'input_tokens': 12, 'output_tokens': 0},
+                },
+              },
+              _words(raw),
+              {
+                'type': 'message_delta',
+                'delta': {'stop_reason': 'end_turn'},
+                'usage': {'output_tokens': 8},
+              },
+              {'type': 'message_stop'},
+            ]),
+          ),
+          200,
+        );
+      }),
+    );
+    addTearDown(agent.dispose);
+
+    await agent.say(
+      memory: memory,
+      source: source,
+      system: 'Synthetic test persona.',
+      tools: const [],
+      isCurrent: () => true,
+    );
+
+    expect(agent.error, isNull);
+    expect(agent.text, raw, reason: 'Only the model text crossing the archive boundary is repaired');
+    expect(posts, 1);
+    final rows = memory.store.messages();
+    expect(rows.where((row) => row['role'] == 'assistant').single['text'], saved);
+    expect(rows.where((row) => row['role'] == 'user').single['text'], source['text']);
+    final request = memory.store.requests().single;
+    expect((request['raw_usage'] as Map)['terminal'], 'complete');
+    expect((request['raw_usage'] as Map)['complete'], isTrue);
+    expect((request['raw_usage'] as Map)['final_usage'], {'output_tokens': 8});
+
+    for (final invalid in ['\uD800', '\uDC00', '\u0000', '']) {
+      expect(
+        () => memory.store.submitMessage(
+          id: 'invalid-user',
+          sessionId: memory.store.lightSessionId,
+          text: invalid,
+          saidAtUtc: 1795309200000,
+          offsetMinutes: 480,
+        ),
+        throwsA(isA<DshRemoteException>().having((error) => error.code, 'code', 'companion/invalid-request')),
+      );
+    }
+    expect(memory.store.messages().length, rows.length);
+  });
+
   test('keeps the memory owner open until the first stream cancellation drains', () async {
     final memory = _memory();
     var ownerDisposed = false;
