@@ -391,41 +391,17 @@ def patch_names(patches):
 
 
 def select_dsh_patches(pins, directory, target):
-    """Select an explicitly declared set; never infer a target from a patch filename.
-
-    `series` is the one application order for every diff; `targetSets` only says which
-    of them each target applies, so a target's set is applied in series order."""
+    """Directories select the target; series orders common, companion, then platform patches."""
     order = patch_names(directory)
-    if pins.get("schema") != 2 or not isinstance(pins.get("targetSets"), dict):
-        sys.exit("pins.json schema 2 with explicit targetSets is required; register each diff for android/ohos before applying or recording")
-    sets = pins["targetSets"]
-    if set(sets) != {"android", "ohos"}:
-        sys.exit("targetSets must declare exactly android and ohos")
-    declared = set()
-    for platform, names in sets.items():
-        if not isinstance(names, list) or any(not isinstance(name, str) or not name.endswith(".diff")
-                                             or os.path.isabs(name) or "\\" in name
-                                             or posixpath.normpath(name) != name or name.startswith("../")
-                                             for name in names):
-            sys.exit("invalid patch names in targetSets." + platform)
-        if len(names) != len(set(names)):
-            sys.exit("duplicate patch in targetSets." + platform)
-        declared.update(names)
-    present = set(order)
-    if present != declared:
-        sys.exit("patch target registration mismatch: unregistered=%s missing=%s" %
-                 (sorted(present - declared), sorted(declared - present)))
-    if not isinstance(pins.get("patches"), dict):
-        sys.exit("pins.json patches must be an object")
-    if set(pins["patches"]) - present:
-        sys.exit("pins.json contains patch entries absent from the declared files")
-    # Android is main's series exactly. OH lists the complete common chain first,
-    # then its overlays, so a later main diff never sees an OH intermediate state.
-    selected = set(sets[target])
-    names = [name for name in order if name in selected]
-    if not names:
-        sys.exit("no patches configured for target " + target)
-    return names, sorted(present)
+    phases = {"": 0, "companion": 1, "ohos": 2}
+    directories = [posixpath.dirname(name) for name in order]
+    if any(parent not in phases for parent in directories):
+        sys.exit("patches must be at top level, companion/, or ohos/")
+    ranks = [phases[parent] for parent in directories]
+    if ranks != sorted(ranks):
+        sys.exit("series must order top level, companion/, then ohos/")
+    names = [name for name, parent in zip(order, directories) if target == "ohos" or parent != "ohos"]
+    return names, sorted(order)
 
 
 def dsh_patch_inputs(pins, directory, names, target, version):
@@ -434,7 +410,7 @@ def dsh_patch_inputs(pins, directory, names, target, version):
         inputs["patches"].append({"name": name,
             "sha256": hashlib.sha256(open(os.path.join(directory, name), "rb").read()).hexdigest(),
             "pins": pins["patches"][name][version]})
-    if "zzzzzz-session-deletion.diff" in names:
+    if "dsh-session-persistence-jsonl.diff" in names:
         source = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "session-deletion", "core.mjs")
         inputs["companionSha256"] = hashlib.sha256(open(source, "rb").read()).hexdigest()
     encoded = json.dumps(inputs, sort_keys=True, separators=(",", ":")).encode()
@@ -490,8 +466,7 @@ def cmd_patch_dsh(args):
     selected_paths = {rel for diff in parsed.values() for rel, _ in diff}
     # The first excluded pin on a path is its original only in that target's
     # application order, which need not be lexicographic for OH overlays.
-    other = set(pins["targetSets"]["ohos" if args.target == "android" else "android"])
-    excluded_names = [name for name in patch_names(args.patches) if name in other]
+    excluded_names, _ = select_dsh_patches(pins, args.patches, "ohos" if args.target == "android" else "android")
     for name in excluded_names:
         if name in names:
             continue
@@ -543,13 +518,16 @@ def cmd_patch_dsh(args):
             pins["patches"].setdefault(name, {})[args.dsh_version] = observed
         applied.append(name)
     if args.record:
+        pins["schema"] = 2
+        pins["targetSets"] = {target: select_dsh_patches(pins, args.patches, target)[0]
+                              for target in ("android", "ohos")}
         with open(pins_path + ".tmp", "w") as f:
             json.dump(pins, f, indent=2, sort_keys=True)
             f.write("\n")
         os.replace(pins_path + ".tmp", pins_path)
         print("recorded pins for DSH %s in %s" % (args.dsh_version, pins_path))
-    if "zzzzzz-session-deletion.diff" in applied:
-        # Source-owned companion module, installed only alongside the vetted rc4 seam.
+    if "dsh-session-persistence-jsonl.diff" in applied:
+        # Install the source-owned module with the package that imports its deletion seam.
         source = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "session-deletion", "core.mjs")
         target = os.path.join(args.prefix, "node_modules", "@deepseek-ai", "dsh-session-persistence-jsonl", "lib", "dsh-go-deletion.mjs")
         tmp = target + ".dsh-app-patch"
