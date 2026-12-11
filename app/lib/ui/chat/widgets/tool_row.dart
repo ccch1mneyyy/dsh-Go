@@ -613,6 +613,18 @@ class ToolDetail extends StatelessWidget {
       );
     }
 
+    if (view.searchIncomplete) {
+      sections.add(
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          child: Text(
+            l10n.chatSearchIncomplete,
+            style: theme.textTheme.bodySmall?.copyWith(color: dsh.textTertiary),
+          ),
+        ),
+      );
+    }
+
     if (view.hasImages && !imagesShown) {
       sections.add(
         Padding(

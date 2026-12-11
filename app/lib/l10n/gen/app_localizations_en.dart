@@ -1129,6 +1129,9 @@ class L10nEn extends L10n {
   String get activityStepSuccess => 'Succeeded';
 
   @override
+  String get activityStepIncomplete => 'Incomplete';
+
+  @override
   String get activityStepNeedsPermission => 'Needs permission';
 
   @override
@@ -5107,6 +5110,9 @@ class L10nEn extends L10n {
 
   @override
   String get chatNoOutput => 'No output';
+
+  @override
+  String get chatSearchIncomplete => 'Some folders couldn’t be read, so results may be incomplete';
 
   @override
   String get chatToolDeclined => 'This tool call was declined';

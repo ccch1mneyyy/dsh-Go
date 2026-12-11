@@ -1123,6 +1123,9 @@ class L10nZh extends L10n {
   String get activityStepSuccess => '成功';
 
   @override
+  String get activityStepIncomplete => '结果不全';
+
+  @override
   String get activityStepNeedsPermission => '需要授权';
 
   @override
@@ -4802,6 +4805,9 @@ class L10nZh extends L10n {
 
   @override
   String get chatNoOutput => '没有输出';
+
+  @override
+  String get chatSearchIncomplete => '部分目录读不了，结果可能不全';
 
   @override
   String get chatToolDeclined => '已拒绝这次调用';

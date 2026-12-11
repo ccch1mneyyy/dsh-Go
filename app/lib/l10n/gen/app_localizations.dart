@@ -2282,6 +2282,12 @@ abstract class L10n {
   /// **'成功'**
   String get activityStepSuccess;
 
+  /// No description provided for @activityStepIncomplete.
+  ///
+  /// In zh, this message translates to:
+  /// **'结果不全'**
+  String get activityStepIncomplete;
+
   /// No description provided for @activityStepNeedsPermission.
   ///
   /// In zh, this message translates to:
@@ -8887,6 +8893,12 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'没有输出'**
   String get chatNoOutput;
+
+  /// No description provided for @chatSearchIncomplete.
+  ///
+  /// In zh, this message translates to:
+  /// **'部分目录读不了，结果可能不全'**
+  String get chatSearchIncomplete;
 
   /// No description provided for @chatToolDeclined.
   ///

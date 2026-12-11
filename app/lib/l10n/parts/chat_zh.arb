@@ -634,6 +634,7 @@
   "chatChanges": "改动",
   "chatContent": "内容",
   "chatNoOutput": "没有输出",
+  "chatSearchIncomplete": "部分目录读不了，结果可能不全",
   "chatToolDeclined": "已拒绝这次调用",
   "chatToolRunning": "正在执行…",
   "chatNoDetails": "暂无详情",

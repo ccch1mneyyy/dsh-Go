@@ -288,6 +288,7 @@
   "chatChanges": "Changes",
   "chatContent": "Content",
   "chatNoOutput": "No output",
+  "chatSearchIncomplete": "Some folders couldn’t be read, so results may be incomplete",
   "chatToolDeclined": "This tool call was declined",
   "chatToolRunning": "Running…",
   "chatNoDetails": "No details yet",
