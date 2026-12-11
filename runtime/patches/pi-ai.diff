@@ -1,0 +1,89 @@
+# Omit store for the official Google OpenAI endpoint: pi-ai 1.9.1 still sends the rejected field; piai-google-store.test.mjs.
+# Omit store for native Mistral: pi-ai 1.9.1 still sends the rejected field; piai-mistral-openai-store.test.mjs.
+# Keep system instructions on exact DashScope endpoints even for OpenAI profiles: upstream provider detection still selects developer there; piai-dashscope-system-role.test.mjs.
+# Preserve and replay Google tool signatures only on its endpoint: pi-ai 1.9.1 loses extra_content metadata; piai-google-tool-signature.test.mjs.
+# Distinguish output-parameter limits from context overflow: pi-ai 1.9.1 matches an overbroad error fragment; piai-context-overflow.test.mjs.
+--- a/node_modules/@earendil-works/pi-ai/dist/api/openai-completions.js
++++ b/node_modules/@earendil-works/pi-ai/dist/api/openai-completions.js
+@@ -380,6 +380,9 @@
+                     if (choice?.delta?.tool_calls) {
+                         for (const toolCall of choice.delta.tool_calls) {
+                             const { block, state } = ensureToolCallBlock(toolCall);
++                            const signature = toolCall.extra_content?.google?.thought_signature;
++                            if (compat.googleToolSignatures && !block.thoughtSignature && typeof signature === "string" && signature.length > 0)
++                                block.thoughtSignature = signature;
+                             if (!block.id && toolCall.id) {
+                                 block.id = toolCall.id;
+                                 toolCallBlocksById.set(toolCall.id, block);
+@@ -970,6 +973,9 @@
+                     return {
+                         id: tc.id,
+                         type: "function",
++                        ...(compat.googleToolSignatures && tc.thoughtSignature && !decodeLegacyToolCallReasoningDetail(tc.thoughtSignature)
++                            ? { extra_content: { google: { thought_signature: tc.thoughtSignature } } }
++                            : {}),
+                         function: {
+                             name: tc.name,
+                             arguments: JSON.stringify(tc.arguments),
+@@ -1200,6 +1206,30 @@
+     const isAntLing = provider === "ant-ling" || baseUrl.includes("api.ant-ling.com");
+     const isCerebras = provider === "cerebras" || baseUrl.includes("cerebras.ai");
+     const isDeepSeek = provider === "deepseek" || baseUrl.toLowerCase().includes("deepseek.com");
++    // These official endpoints reject store or developer instructions; model.compat still wins.
++    let isGoogleOpenAI = false;
++    let isMistralNative = false;
++    let isDashScopeOpenAI = false;
++    try {
++        const url = new URL(baseUrl);
++        isGoogleOpenAI = url.protocol === "https:" &&
++            url.hostname === "generativelanguage.googleapis.com" && url.port === "" &&
++            (url.pathname === "/v1beta/openai" || url.pathname === "/v1beta/openai/");
++        isMistralNative = url.protocol === "https:" &&
++            url.hostname === "api.mistral.ai" && url.port === "" &&
++            (url.pathname === "/v1" || url.pathname === "/v1/");
++        isDashScopeOpenAI = url.protocol === "https:" && url.port === "" &&
++            (((url.hostname === "dashscope.aliyuncs.com" || url.hostname === "dashscope-intl.aliyuncs.com" ||
++                url.hostname === "cn-hongkong.dashscope.aliyuncs.com" ||
++                url.hostname === "maas.qianwenaiapi.com" || url.hostname === "cn-beijing.maas.qianwenaiapi.com" ||
++                /^[^.]+\.[^.]+\.maas\.aliyuncs\.com$/.test(url.hostname)) &&
++                (url.pathname === "/compatible-mode/v1" || url.pathname === "/compatible-mode/v1/")) ||
++                ((url.hostname === "coding.dashscope.aliyuncs.com" || url.hostname === "coding-intl.dashscope.aliyuncs.com") &&
++                    (url.pathname === "/v1" || url.pathname === "/v1/")));
++    }
++    catch {
++        // The SDK owns invalid endpoint errors.
++    }
+     const isNonStandard = isNvidia ||
+         isCerebras ||
+         provider === "xai" ||
+@@ -1228,8 +1258,9 @@
+     const isOpenAI = provider === "openai" || baseUrl.includes("api.openai.com");
+     const cacheControlFormat = provider === "openrouter" && model.id.startsWith("anthropic/") ? "anthropic" : undefined;
+     return {
+-        supportsStore: !isNonStandard,
+-        supportsDeveloperRole: isOpenAI,
++        googleToolSignatures: isGoogleOpenAI,
++        supportsStore: !isNonStandard && !isGoogleOpenAI && !isMistralNative,
++        supportsDeveloperRole: isOpenAI && !isDashScopeOpenAI,
+         supportsReasoningEffort: !isGrok && !isZai && !isMoonshot && !isTogether && !isCloudflareAiGateway && !isNvidia && !isAntLing,
+         supportsUsageInStreaming: true,
+         supportsFinishReason: true,
+@@ -1280,6 +1311,7 @@
+     if (!model.compat)
+         return detected;
+     return {
++        googleToolSignatures: detected.googleToolSignatures,
+         supportsStore: model.compat.supportsStore ?? detected.supportsStore,
+         supportsDeveloperRole: model.compat.supportsDeveloperRole ?? detected.supportsDeveloperRole,
+         supportsReasoningEffort: model.compat.supportsReasoningEffort ?? detected.supportsReasoningEffort,
+--- a/node_modules/@earendil-works/pi-ai/dist/utils/overflow.js
++++ b/node_modules/@earendil-works/pi-ai/dist/utils/overflow.js
+@@ -50,7 +50,7 @@
+     /maximum context length is \d+ tokens/i, // OpenRouter (most backends)
+     /exceeds (?:the )?maximum allowed input length of [\d,]+ tokens?/i, // OpenRouter/Poolside
+     /input \(\d+ tokens\) is longer than the model'?s context length \(\d+ tokens\)/i, // Together AI
+-    /exceeds the limit of \d+/i, // GitHub Copilot
++    /prompt token count of [\d,]+ exceeds the limit of [\d,]+/i, // GitHub Copilot
+     /exceeds the available context size/i, // llama.cpp server
+     /greater than the context length/i, // LM Studio
+     /context window exceeds limit/i, // MiniMax
