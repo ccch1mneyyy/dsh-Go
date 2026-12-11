@@ -25,13 +25,19 @@ abstract final class DshUiPlotLimits {
 }
 
 final class DshUiPlotCurve {
-  const DshUiPlotCurve({this.name, required this.ys});
+  const DshUiPlotCurve({this.name, required this.ys, required this.formula, required this.from, required this.to});
 
   final String? name;
 
-  /// y at each of [DshUiPlot.samples] evenly spaced x; null where the formula
+  /// y at each of [dshUiPlotSamples] evenly spaced x; null where the formula
   /// has no finite value (a gap in the line).
   final List<double?> ys;
+
+  /// What [ys] were sampled from, and the x range the curve is drawn over:
+  /// kept so a zoomed view can sample it again ([DshUiPlot.yOf]).
+  final DshUiFormula formula;
+  final double from;
+  final double to;
 }
 
 final class DshUiPlotMark {
@@ -58,6 +64,7 @@ final class DshUiPlot extends DshUiNode {
     this.xLabel,
     this.yLabel,
     this.caption,
+    this.data,
     super.truncation,
   });
 
@@ -72,7 +79,19 @@ final class DshUiPlot extends DshUiNode {
   final String? yLabel;
   final String? caption;
 
+  /// The card's data the curves were sampled with. A snapshot: the next edit
+  /// makes a new plot.
+  final Object? data;
+
   double xAt(int sample) => dshUiPlotX(xMin, xMax, sample);
+
+  /// Curve [i] at exactly [x] (not read between samples); null outside its
+  /// range or where it has no finite value.
+  double? yOf(int i, double x) {
+    final curve = curves[i];
+    if (x < curve.from || x > curve.to) return null;
+    return curve.formula.evaluate(data, x: x);
+  }
 }
 
 (double, double)? _range(Object? raw) {
@@ -108,13 +127,23 @@ DshUiNode _plot(Map<String, Object?> raw, String path, _Ctx ctx) {
       continue;
     }
     // A curve may have its own domain (a throw lands at its range): nothing
-    // is drawn outside it.
-    final (lo, hi) = (item is Map ? _range(item['x'] ?? item['domain']) : null) ?? (xMin, xMax);
+    // is drawn outside it, zoomed out or not. One without runs on past the
+    // plot's x range when zoomed out.
+    final own = item is Map ? _range(item['x'] ?? item['domain']) : null;
+    final (lo, hi) = own ?? (xMin, xMax);
     final ys = [
       for (var s = 0; s < dshUiPlotSamples; s++)
         if (dshUiPlotX(xMin, xMax, s) case final x when x >= lo && x <= hi) formula.evaluate(ctx.data, x: x) else null,
     ];
-    curves.add(DshUiPlotCurve(name: item is Map ? _clip(_string(item['name']), 40) : null, ys: List.unmodifiable(ys)));
+    curves.add(
+      DshUiPlotCurve(
+        name: item is Map ? _clip(_string(item['name']), 40) : null,
+        ys: List.unmodifiable(ys),
+        formula: formula,
+        from: own?.$1 ?? double.negativeInfinity,
+        to: own?.$2 ?? double.infinity,
+      ),
+    );
   }
   final points = <(double, double)>[];
   final rawPoints = raw['points'];
@@ -168,6 +197,7 @@ DshUiNode _plot(Map<String, Object?> raw, String path, _Ctx ctx) {
     xLabel: _clip(_string(raw['xLabel']), 12),
     yLabel: _clip(_string(raw['yLabel']), 12),
     caption: _clip(_string(raw['caption']), DshUiLimits.label),
+    data: ctx.data,
     truncation: notes.isEmpty ? null : appL10n.viewUiTruncated(notes.join(appL10n.viewListSeparator)),
   );
 }
@@ -188,8 +218,10 @@ DshUiNode _plot(Map<String, Object?> raw, String path, _Ctx ctx) {
     if (inner > 0 && hi - lo > inner * 4) (lo, hi) = (innerLo, innerHi);
   }
   // A flat curve gets room in proportion to its height (1e20 ± 1 is 1e20);
-  // an end that would overflow stays where it is.
-  final room = hi == lo ? math.max(lo.abs() * 0.1, 1.0) : hi * 0.08 - lo * 0.08;
+  // flat but for rounding (sin² + cos²) is flat. An end that would overflow
+  // stays where it is.
+  final flat = hi - lo <= math.max(lo.abs(), hi.abs()) * 1e-9;
+  final room = flat ? math.max(lo.abs() * 0.1, 1.0) : hi * 0.08 - lo * 0.08;
   final bottom = lo - room;
   final top = hi + room;
   // Each end, and the span between them, must stay a finite number.

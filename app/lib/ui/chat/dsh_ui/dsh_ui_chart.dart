@@ -2,17 +2,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // See THIRD_PARTY_NOTICES.md.
 // Modified: ticks and axes of `widget-chart.js` translated to Dart and drawn
-// with CustomPainter; touch instead of hover; horizontal bars and a donut added.
+// with CustomPainter; touch instead of hover; horizontal bars and a donut added;
+// stacked and combined bars, scatter, radar, gauge and heatmap added.
 
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import '../../../l10n/l10n.dart';
 import '../../theme/theme.dart';
 import 'dsh_ui_model.dart';
 import 'dsh_ui_plugin_styles.dart';
+import 'dsh_ui_rolling.dart';
 import 'dsh_ui_style.dart';
+
+part 'dsh_ui_chart_xy.dart';
+part 'dsh_ui_chart_scatter.dart';
+part 'dsh_ui_chart_radar.dart';
+part 'dsh_ui_chart_gauge.dart';
+part 'dsh_ui_chart_heatmap.dart';
 
 /// 约四段的整齐刻度（1、2、2.5、5 × 10ⁿ），覆盖 [low]..[high]。
 /// 非有限数、零跨度、极端量级都不会死循环或抛异常。
@@ -44,9 +53,16 @@ List<double> dshUiNiceTicks(double low, double high) {
   for (var i = 0; i < 24; i++) {
     final value = start + step * i;
     if (value > end + step / 2) break;
-    ticks.add(double.parse(value.toStringAsPrecision(12)));
+    ticks.add(_tidy(value, step));
   }
   return ticks.length < 2 ? [lo, hi] : ticks;
+}
+
+/// [value] without float noise (0.30000000000000004 → 0.3), unless that
+/// would move it noticeably off its [step] (huge numbers, a tiny range).
+double _tidy(double value, double step) {
+  final tidy = double.parse(value.toStringAsPrecision(12));
+  return (tidy - value).abs() <= step * 1e-6 ? tidy : value;
 }
 
 /// 数值轴：柱状图从 0 起；折线图上下各留 10%。
@@ -70,13 +86,21 @@ String dshUiWithUnit(double? value, String? unit) {
   return unit == '%' ? '$n%' : '$n $unit';
 }
 
-/// Two charts one can glide into the other: same kind, same categories,
-/// same number of series.
-bool dshUiChartsAlign(DshUiChart a, DshUiChart b) =>
-    a.kind == b.kind &&
-    a.series.length == b.series.length &&
-    a.categories.length == b.categories.length &&
-    [for (var i = 0; i < a.categories.length; i++) a.categories[i] == b.categories[i]].every((same) => same);
+/// Two charts one can glide into the other: same kind, same categories (or
+/// heatmap rows and columns), the same series with as many points each.
+bool dshUiChartsAlign(DshUiChart a, DshUiChart b) {
+  if (a.kind != b.kind || a.stacked != b.stacked || a.series.length != b.series.length) return false;
+  for (var s = 0; s < a.series.length; s++) {
+    final (x, y) = (a.series[s], b.series[s]);
+    if (x.line != y.line || x.right != y.right || x.points.length != y.points.length) return false;
+  }
+  final (ha, hb) = (a.heatmap, b.heatmap);
+  if ((ha == null) != (hb == null)) return false;
+  if (ha != null && hb != null && (!listEquals(ha.rows, hb.rows) || !listEquals(ha.columns, hb.columns))) {
+    return false;
+  }
+  return listEquals(a.categories, b.categories);
+}
 
 /// [a] moved [t] of the way to [b] (which [dshUiChartsAlign] with it). A
 /// point that appears comes in at its value, not from 0; one that goes away
@@ -88,32 +112,163 @@ DshUiChart dshUiLerpChart(DshUiChart a, DshUiChart b, double t) => DshUiChart(
   unit: b.unit,
   caption: b.caption,
   truncation: b.truncation,
+  stacked: b.stacked,
+  unitRight: b.unitRight,
+  xLabel: b.xLabel,
+  yLabel: b.yLabel,
+  xUnit: b.xUnit,
+  trend: b.trend,
+  min: b.min,
+  max: b.max,
   series: [
     for (var s = 0; s < b.series.length; s++)
       DshUiSeries(
         name: b.series[s].name,
+        line: b.series[s].line,
+        right: b.series[s].right,
         values: [
           for (var i = 0; i < b.series[s].values.length; i++)
-            switch ((a.series[s].values[i], b.series[s].values[i])) {
-              // Weighted, not from + (to - from) * t: opposite huge values
-              // stay finite, and the ends are exact.
-              (final from?, final to?) => t <= 0 ? from : (t >= 1 ? to : from * (1 - t) + to * t),
-              (final from?, null) => t >= 1 ? null : from,
-              (_, final to) => to,
-            },
+            _lerpValue(a.series[s].values[i], b.series[s].values[i], t),
+        ],
+        points: [
+          for (var i = 0; i < b.series[s].points.length; i++)
+            _lerpPoint(a.series[s].points[i], b.series[s].points[i], t),
         ],
       ),
   ],
+  gauge: switch ((a.gauge, b.gauge)) {
+    (final from?, final to?) => DshUiGauge(
+      value: _mix(from.value, to.value, t),
+      min: _mix(from.min, to.min, t),
+      max: _mix(from.max, to.max, t),
+      target: _lerpValue(from.target, to.target, t),
+      bands: from.bands.length == to.bands.length
+          ? [
+              for (var i = 0; i < to.bands.length; i++)
+                DshUiGaugeBand(_mix(from.bands[i].to, to.bands[i].to, t), to.bands[i].tone),
+            ]
+          : to.bands,
+      label: to.label,
+    ),
+    (_, final to) => to,
+  },
+  heatmap: switch ((a.heatmap, b.heatmap)) {
+    (final from?, final to?) => DshUiHeatmap(
+      columns: to.columns,
+      rows: to.rows,
+      values: [
+        for (var r = 0; r < to.values.length; r++)
+          [for (var c = 0; c < to.values[r].length; c++) _lerpValue(from.values[r][c], to.values[r][c], t)],
+      ],
+    ),
+    (_, final to) => to,
+  },
 );
+
+/// [a] and [b] draw the same (the view does not draw a truncation note).
+bool _sameChart(DshUiChart a, DshUiChart b) {
+  if (a.kind != b.kind ||
+      a.stacked != b.stacked ||
+      a.trend != b.trend ||
+      a.unit != b.unit ||
+      a.unitRight != b.unitRight ||
+      a.xLabel != b.xLabel ||
+      a.yLabel != b.yLabel ||
+      a.xUnit != b.xUnit ||
+      a.min != b.min ||
+      a.max != b.max ||
+      a.caption != b.caption ||
+      a.series.length != b.series.length ||
+      !listEquals(a.categories, b.categories)) {
+    return false;
+  }
+  for (var s = 0; s < a.series.length; s++) {
+    final (x, y) = (a.series[s], b.series[s]);
+    if (x.name != y.name ||
+        x.line != y.line ||
+        x.right != y.right ||
+        !listEquals(x.values, y.values) ||
+        x.points.length != y.points.length) {
+      return false;
+    }
+    for (var i = 0; i < x.points.length; i++) {
+      final (p, q) = (x.points[i], y.points[i]);
+      if (p.x != q.x || p.y != q.y || p.size != q.size || p.label != q.label) return false;
+    }
+  }
+  final (ga, gb) = (a.gauge, b.gauge);
+  if (ga != null || gb != null) {
+    if (ga == null ||
+        gb == null ||
+        ga.value != gb.value ||
+        ga.min != gb.min ||
+        ga.max != gb.max ||
+        ga.target != gb.target ||
+        ga.label != gb.label ||
+        ga.bands.length != gb.bands.length) {
+      return false;
+    }
+    for (var i = 0; i < ga.bands.length; i++) {
+      if (ga.bands[i].to != gb.bands[i].to || ga.bands[i].tone != gb.bands[i].tone) return false;
+    }
+  }
+  final (ha, hb) = (a.heatmap, b.heatmap);
+  if (ha != null || hb != null) {
+    if (ha == null ||
+        hb == null ||
+        !listEquals(ha.columns, hb.columns) ||
+        !listEquals(ha.rows, hb.rows) ||
+        ha.values.length != hb.values.length) {
+      return false;
+    }
+    for (var r = 0; r < ha.values.length; r++) {
+      if (!listEquals(ha.values[r], hb.values[r])) return false;
+    }
+  }
+  return true;
+}
+
+/// Weighted, not from + (to - from) * t: opposite huge values stay finite,
+/// and the ends are exact.
+double _mix(double from, double to, double t) => t <= 0 ? from : (t >= 1 ? to : from * (1 - t) + to * t);
+
+double? _lerpValue(double? from, double? to, double t) => switch ((from, to)) {
+  (final from?, final to?) => _mix(from, to, t),
+  (final from?, null) => t >= 1 ? null : from,
+  (_, final to) => to,
+};
+
+DshUiPoint _lerpPoint(DshUiPoint from, DshUiPoint to, double t) =>
+    DshUiPoint(_mix(from.x, to.x, t), _mix(from.y, to.y, t), size: _lerpValue(from.size, to.size, t), label: to.label);
+
+List<double> _lerpList(List<double> from, List<double> to, double t) => [
+  for (var i = 0; i < to.length; i++) i < from.length ? _mix(from[i], to[i], t) : to[i],
+];
+
+/// The numbers a glide moves besides the data (axis ranges, ring range,
+/// colour scale): drawn ticks slide instead of jumping.
+List<double> _scaleOf(DshUiChart chart) => switch (chart.kind) {
+  DshUiChartKind.bar || DshUiChartKind.line || DshUiChartKind.area => _xyScale(chart),
+  DshUiChartKind.hbar => _hbarScale(chart),
+  DshUiChartKind.scatter => _scatterScale(chart),
+  DshUiChartKind.radar => _radarScale(chart),
+  DshUiChartKind.heatmap => _heatScale(chart),
+  DshUiChartKind.donut || DshUiChartKind.gauge => const [],
+};
 
 /// `chart` 组件。
 class DshUiChartView extends StatefulWidget {
-  const DshUiChartView({super.key, required this.chart, this.animate = false});
+  const DshUiChartView({super.key, required this.chart, this.animate = false, this.height});
 
   final DshUiChart chart;
 
   /// 首次绘制时轻轻生长（只给刚生成完的视图；翻历史时直接到位）。
   final bool animate;
+
+  /// Height of the chart body: the legend / unit line above it and a
+  /// scatter's axis titles come on top. null for the card's own size. Every
+  /// kind fills it at any (bounded) width.
+  final double? height;
 
   @override
   State<DshUiChartView> createState() => _DshUiChartViewState();
@@ -126,18 +281,46 @@ class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStat
     value: widget.animate ? 0 : 1,
   );
   late final Animation<double> _t = CurvedAnimation(parent: _grow, curve: AppMotion.enter);
+
+  /// The category, point (counted across series), axis or cell touched.
   int? _active;
 
   /// A live card changed the numbers: the chart glides from [_from] to them.
   late final AnimationController _morph = AnimationController(vsync: this, duration: AppMotion.standard, value: 1);
   late final Animation<double> _morphed = CurvedAnimation(parent: _morph, curve: AppMotion.glide);
   DshUiChart? _from;
+  List<double>? _fromScale;
 
-  /// What is drawn now: the chart, or a point of a glide to it.
-  DshUiChart get _chart {
-    final from = _from;
-    if (from == null || _morph.isCompleted) return widget.chart;
-    return dshUiLerpChart(from, widget.chart, _morphed.value);
+  /// What the painters draw from; they repaint on their own while it moves,
+  /// so a glide does not build anything.
+  _Motion get _motion => _Motion(_t, _morphed, _from, _fromScale);
+
+  /// The chart drawn: [DshUiChartView.chart], or the one with the same data
+  /// it replaced (a streamed reply parses an unchanged chart into a new node
+  /// every time another component finishes).
+  late DshUiChart _chart = widget.chart;
+
+  /// The layout (text measured, scale, geometry) for this chart at this size:
+  /// built once per change, not per frame.
+  Object? _layout;
+  Object? _layoutKey;
+
+  T _cached<T extends Object>(Size size, _Styles styles, T Function() build) {
+    final key = (_chart, size, styles);
+    if (_layout is T && _layoutKey == key) return _layout! as T;
+    _layoutKey = key;
+    return _layout = build();
+  }
+
+  /// What a chart measures whatever its size (kept while the width changes).
+  Object? _text;
+  Object? _textKey;
+
+  T _measured<T extends Object>(_Styles styles, T Function() build) {
+    final key = (_chart, styles);
+    if (_text is T && _textKey == key) return _text! as T;
+    _textKey = key;
+    return _text = build();
   }
 
   @override
@@ -154,15 +337,24 @@ class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStat
   @override
   void didUpdateWidget(DshUiChartView old) {
     super.didUpdateWidget(old);
-    if (identical(old.chart, widget.chart)) return;
+    final shown = _chart;
+    // The same data again: no glide, the touched point and the layout stay.
+    if (identical(shown, widget.chart) || _sameChart(shown, widget.chart)) return;
+    _chart = widget.chart;
     _active = null;
-    if (!AppMotion.reduced(context) && dshUiChartsAlign(old.chart, widget.chart)) {
+    if (!AppMotion.reduced(context) && dshUiChartsAlign(shown, _chart)) {
       // Interruptible: on from wherever the last glide had got to.
       final from = _from;
-      _from = from == null || _morph.isCompleted ? old.chart : dshUiLerpChart(from, old.chart, _morphed.value);
+      final fromScale = _fromScale;
+      final oldScale = _scaleOf(shown);
+      final moving = from != null && fromScale != null && !_morph.isCompleted;
+      _from = moving ? dshUiLerpChart(from, shown, _morphed.value) : shown;
+      _fromScale = moving ? _lerpList(fromScale, oldScale, _morphed.value) : oldScale;
       _morph.forward(from: 0);
     } else {
       _from = null;
+      _fromScale = null;
+      _morph.value = 1;
     }
   }
 
@@ -183,14 +375,17 @@ class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStat
   });
 
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(animation: _morph, builder: (context, _) => _frame(context));
-
-  Widget _frame(BuildContext context) {
+  Widget build(BuildContext context) {
     final chart = _chart;
+    final styles = _styles(context);
     final body = switch (chart.kind) {
-      DshUiChartKind.bar || DshUiChartKind.line || DshUiChartKind.area => _xy(context),
-      DshUiChartKind.hbar => _hbar(context),
-      DshUiChartKind.donut => _donut(context),
+      DshUiChartKind.bar || DshUiChartKind.line || DshUiChartKind.area => _xy(context, styles),
+      DshUiChartKind.hbar => _hbar(context, styles),
+      DshUiChartKind.donut => _donut(context, styles),
+      DshUiChartKind.scatter => _scatter(context, styles),
+      DshUiChartKind.radar => _radar(context, styles),
+      DshUiChartKind.gauge => _gauge(context, styles),
+      DshUiChartKind.heatmap => _heatmap(context, styles),
     };
     return Semantics(
       label: _semantics(chart),
@@ -207,22 +402,32 @@ class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStat
     );
   }
 
-  /// 图例（≥ 2 组）+ 单位。环形图的图例在图旁边。
+  /// 图例（≥ 2 组）+ 单位。环形图的图例在图旁边；仪表、散点的单位写在数上和轴上。
   Widget? _header(BuildContext context) {
     final chart = _chart;
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
     final palette = DshUiPalette.of(context);
-    final legend = chart.kind != DshUiChartKind.donut && chart.series.length > 1;
+    final legend =
+        chart.series.length > 1 &&
+        switch (chart.kind) {
+          DshUiChartKind.donut || DshUiChartKind.gauge || DshUiChartKind.heatmap => false,
+          _ => true,
+        };
     // 环形图和单组横向柱状图的每个数都带着单位，不再单独写一行。
-    final unitWithValues =
-        chart.kind == DshUiChartKind.donut || (chart.kind == DshUiChartKind.hbar && chart.series.length == 1);
-    final unit = unitWithValues ? null : chart.unit;
-    if (!legend && (unit == null || unit.isEmpty)) return null;
+    final unitWithValues = switch (chart.kind) {
+      DshUiChartKind.donut || DshUiChartKind.gauge || DshUiChartKind.scatter => true,
+      DshUiChartKind.hbar => chart.series.length == 1 || chart.stacked,
+      _ => false,
+    };
+    final units = [
+      if (!unitWithValues && chart.unit != null && chart.unit!.isNotEmpty) context.l10n.viewChartUnit(chart.unit!),
+      if (chart.dual && chart.unitRight != null && chart.unitRight!.isNotEmpty)
+        context.l10n.viewChartUnitRight(chart.unitRight!),
+    ];
+    if (!legend && units.isEmpty) return null;
     final label = theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, fontSize: 12);
-    final unitText = unit == null || unit.isEmpty
-        ? null
-        : Text(context.l10n.viewChartUnit(unit), style: label?.copyWith(color: dsh.textTertiary));
+    final unitText = units.isEmpty ? null : Text(units.join('  ·  '), style: label?.copyWith(color: dsh.textTertiary));
     if (!legend) return Align(alignment: Alignment.centerLeft, child: unitText);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -236,7 +441,7 @@ class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStat
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    _Key(color: palette[i % palette.length], line: chart.kind != DshUiChartKind.bar),
+                    _Key(color: palette[i % palette.length], shape: _keyShape(chart, i)),
                     const SizedBox(width: 6),
                     Text(chart.series[i].name ?? context.l10n.viewChartSeries(i + 1), style: label),
                   ],
@@ -253,6 +458,7 @@ class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStat
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
     final small = theme.textTheme.labelSmall!.copyWith(fontSize: 11);
+    final palette = DshUiPalette.of(context);
     return _Styles(
       tick: AppType.tabular(small.copyWith(color: dsh.textTertiary)),
       category: small.copyWith(color: dsh.textTertiary),
@@ -262,21 +468,28 @@ class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStat
       baseline: theme.colorScheme.outlineVariant,
       guide: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.35),
       surface: context.dshUiCardSurface,
-      palette: DshUiPalette.of(context),
+      ink: theme.colorScheme.onSurface,
+      primary: theme.colorScheme.primary,
+      // Arcs and bands want the chart colours' strength; the text tones are
+      // darker. Red is the only one the chart colours do not have.
+      tones: [palette[2 % palette.length], palette[3 % palette.length], dsh.danger, palette[0]],
+      dark: theme.brightness == Brightness.dark,
+      palette: palette,
       scaler: MediaQuery.textScalerOf(context),
       fadeUnselected: DshUiPluginStyles.viewOf(context) == null,
     );
   }
 
-  // ── 柱状 / 折线 ────────────────────────────────────────
+  // ── 柱状 / 折线 / 面积 ─────────────────────────────────
 
-  Widget _xy(BuildContext context) {
-    final styles = _styles(context);
+  Widget _xy(BuildContext context, _Styles styles) {
+    final chart = _chart;
     return SizedBox(
-      height: DshUiMetrics.chartHeight,
+      height: widget.height ?? DshUiMetrics.chartHeight,
       child: LayoutBuilder(
         builder: (context, box) {
-          final geo = _XYGeometry(_chart, box.biggest, styles);
+          final text = _measured(styles, () => _XYText(chart, styles));
+          final geo = _cached(box.biggest, styles, () => _XYGeometry(text, box.biggest, styles));
           int? hit(Offset p) => geo.indexAt(p.dx);
           return GestureDetector(
             behavior: HitTestBehavior.opaque,
@@ -287,7 +500,7 @@ class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStat
               clipBehavior: Clip.none,
               children: [
                 Positioned.fill(
-                  child: RepaintBoundary(child: CustomPaint(painter: _XYPainter(geo, styles, _active, _t))),
+                  child: RepaintBoundary(child: CustomPaint(painter: _XYPainter(geo, styles, _active, _motion))),
                 ),
                 if (_active case final index?)
                   _tooltip(
@@ -297,7 +510,8 @@ class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStat
                     above: 0,
                     avoid: geo.topAt(index),
                     width: box.maxWidth,
-                    index: index,
+                    title: chart.categories[index],
+                    rows: _categoryRows(context, index),
                   ),
               ],
             ),
@@ -309,16 +523,18 @@ class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStat
 
   // ── 横向柱状 ──────────────────────────────────────────
 
-  Widget _hbar(BuildContext context) {
-    final styles = _styles(context);
+  Widget _hbar(BuildContext context, _Styles styles) {
     final chart = _chart;
-    final rowHeight = math.max(DshUiMetrics.hbarRow, chart.series.length * 10.0 + 14);
+    final n = chart.categories.length;
+    final rowHeight = widget.height == null
+        ? math.max(DshUiMetrics.hbarRow, (chart.stacked ? 1 : chart.series.length) * 10.0 + 14)
+        : widget.height! / n;
     return SizedBox(
-      height: rowHeight * chart.categories.length,
+      height: rowHeight * n,
       child: LayoutBuilder(
         builder: (context, box) {
-          final geo = _HBarGeometry(chart, box.biggest, rowHeight, styles);
-          int? hit(Offset p) => (p.dy / rowHeight).floor().clamp(0, chart.categories.length - 1);
+          final geo = _cached(box.biggest, styles, () => _HBarGeometry(chart, box.biggest, rowHeight, styles));
+          int? hit(Offset p) => (p.dy / rowHeight).floor().clamp(0, n - 1);
           return GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTapUp: (d) => _toggle(hit(d.localPosition)),
@@ -326,7 +542,7 @@ class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStat
               clipBehavior: Clip.none,
               children: [
                 Positioned.fill(
-                  child: RepaintBoundary(child: CustomPaint(painter: _HBarPainter(geo, styles, _active, _t))),
+                  child: RepaintBoundary(child: CustomPaint(painter: _HBarPainter(geo, styles, _active, _motion))),
                 ),
                 if (_active case final index?)
                   _tooltip(
@@ -335,7 +551,8 @@ class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStat
                     below: (index + 1) * rowHeight,
                     above: index * rowHeight,
                     width: box.maxWidth,
-                    index: index,
+                    title: chart.categories[index],
+                    rows: _categoryRows(context, index),
                   ),
               ],
             ),
@@ -345,16 +562,45 @@ class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStat
     );
   }
 
+  /// Each series' value in category [index]; a stack ends with its total.
+  List<_TipRow> _categoryRows(BuildContext context, int index) {
+    final chart = _chart;
+    final palette = DshUiPalette.of(context);
+    var total = 0.0;
+    var parts = 0;
+    final rows = <_TipRow>[];
+    for (var s = 0; s < chart.series.length; s++) {
+      final series = chart.series[s];
+      final value = series.values[index];
+      if (_stacks(chart, s) && value != null) {
+        total += value;
+        parts++;
+      }
+      rows.add(
+        _TipRow(
+          color: palette[s % palette.length],
+          value: dshUiWithUnit(value, series.right ? chart.unitRight : chart.unit),
+          name: chart.series.length > 1 || series.name != null
+              ? series.name ?? context.l10n.viewChartSeries(s + 1)
+              : null,
+        ),
+      );
+    }
+    if (parts > 1) rows.add(_TipRow(value: dshUiWithUnit(total, chart.unit), name: context.l10n.viewChartTotal));
+    return rows;
+  }
+
   // ── 环形 ──────────────────────────────────────────────
 
-  Widget _donut(BuildContext context) {
+  Widget _donut(BuildContext context, _Styles styles) {
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
-    final styles = _styles(context);
-    final slices = _DonutSlices.of(_chart, styles.palette, DshUiPalette.other(context));
+    final chart = _chart;
+    final other = DshUiPalette.other(context);
+    final slices = _DonutSlices.of(chart, styles.palette, other);
     final total = slices.total;
     final active = _active == null || _active! >= slices.items.length ? null : slices.items[_active!];
-    final unit = _chart.unit;
+    final unit = chart.unit;
 
     final center = Column(
       mainAxisSize: MainAxisSize.min,
@@ -386,18 +632,25 @@ class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStat
       ],
     );
 
-    final ring = SizedBox.square(
-      dimension: DshUiMetrics.donut,
+    Widget ring(double dimension) => SizedBox.square(
+      dimension: dimension,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTapUp: (d) => _toggle(slices.indexAt(d.localPosition, const Size.square(DshUiMetrics.donut))),
+        onTapUp: (d) {
+          // Mid-glide, the slices as they are drawn.
+          final (shown, _) = _motion.at(chart, const []);
+          final now = identical(shown, chart) ? slices : _DonutSlices.of(shown, styles.palette, other);
+          _toggle(now.indexAt(d.localPosition, Size.square(dimension)));
+        },
         child: Stack(
           alignment: Alignment.center,
           children: [
             Positioned.fill(
-              child: RepaintBoundary(child: CustomPaint(painter: _DonutPainter(slices, styles, _active, _t))),
+              child: RepaintBoundary(
+                child: CustomPaint(painter: _DonutPainter(slices, chart, other, styles, _active, _motion)),
+              ),
             ),
-            SizedBox(width: DshUiMetrics.donut - 56, child: center),
+            SizedBox(width: dimension - 56, child: center),
           ],
         ),
       ),
@@ -419,25 +672,38 @@ class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStat
       ],
     );
 
+    final height = widget.height;
     return LayoutBuilder(
       builder: (context, box) {
-        if (box.maxWidth >= 320) {
-          return Row(
-            children: [
-              ring,
-              const SizedBox(width: 20),
-              Expanded(child: legend),
-            ],
-          );
-        }
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Center(child: ring),
-            const SizedBox(height: 16),
-            legend,
-          ],
-        );
+        final wide = box.maxWidth >= 320;
+        final legendHeight = slices.items.length * _DonutLegendRow.height;
+        final dimension = height == null
+            ? DshUiMetrics.donut
+            : wide
+            ? math.max(DshUiMetrics.donut / 2, math.min(height, box.maxWidth * 0.45))
+            : math.max(DshUiMetrics.donut / 2, math.min(box.maxWidth * 0.8, height - legendHeight - 16));
+        final Widget laid = wide
+            ? Row(
+                children: [
+                  ring(dimension),
+                  const SizedBox(width: 20),
+                  Expanded(child: legend),
+                ],
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(child: ring(dimension)),
+                  const SizedBox(height: 16),
+                  legend,
+                ],
+              );
+        return height == null
+            ? laid
+            : SizedBox(
+                height: height,
+                child: Center(child: laid),
+              );
       },
     );
   }
@@ -451,41 +717,15 @@ class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStat
     required double above,
     double? avoid,
     required double width,
-    required int index,
+    String? title,
+    required List<_TipRow> rows,
   }) {
-    final chart = _chart;
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
-    final palette = DshUiPalette.of(context);
     final valueStyle = theme.textTheme.labelLarge!.copyWith(color: theme.colorScheme.onSurface);
     final unitStyle = theme.textTheme.labelSmall!.copyWith(color: theme.colorScheme.onSurfaceVariant, fontSize: 11);
-    final rows = [
-      for (var s = 0; s < chart.series.length; s++)
-        Padding(
-          padding: const EdgeInsets.only(top: 4),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _Key(color: palette[s % palette.length], line: true),
-              const SizedBox(width: 8),
-              Text.rich(
-                dshUiNumberSpan(
-                  dshUiWithUnit(chart.series[s].values[index], chart.unit),
-                  number: valueStyle,
-                  unit: unitStyle,
-                ),
-              ),
-              if (chart.series.length > 1 || chart.series[s].name != null) ...[
-                const SizedBox(width: 8),
-                Text(
-                  chart.series[s].name ?? context.l10n.viewChartSeries(s + 1),
-                  style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, fontSize: 12),
-                ),
-              ],
-            ],
-          ),
-        ),
-    ];
+    final nameStyle = theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, fontSize: 12);
+    final keyed = rows.any((r) => r.color != null);
     return Positioned.fill(
       child: IgnorePointer(
         child: CustomSingleChildLayout(
@@ -501,13 +741,41 @@ class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStat
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    chart.categories[index],
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelSmall?.copyWith(color: dsh.textTertiary),
-                  ),
-                  ...rows,
+                  if (title != null && title.isNotEmpty)
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(color: dsh.textTertiary),
+                    ),
+                  for (final (i, row) in rows.indexed)
+                    Padding(
+                      padding: EdgeInsets.only(top: i == 0 && (title == null || title.isEmpty) ? 0 : 4),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          // Keys share one column, so the numbers line up.
+                          if (keyed)
+                            SizedBox(
+                              width: 12,
+                              child: row.color == null
+                                  ? null
+                                  : Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: _Key(color: row.color!, shape: row.shape),
+                                    ),
+                            ),
+                          if (keyed) const SizedBox(width: 8),
+                          Text.rich(dshUiNumberSpan(row.value, number: valueStyle, unit: unitStyle)),
+                          if (row.name case final name?) ...[
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: nameStyle),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -518,40 +786,114 @@ class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStat
   }
 
   String _semantics(DshUiChart chart) {
-    final kind = switch (chart.kind) {
-      DshUiChartKind.bar => appL10n.viewChartBar,
-      DshUiChartKind.hbar => appL10n.viewChartHorizontalBar,
-      DshUiChartKind.line => appL10n.viewChartLine,
-      DshUiChartKind.area => appL10n.viewChartArea,
-      DshUiChartKind.donut => appL10n.viewChartDonut,
+    final data = switch (chart.kind) {
+      DshUiChartKind.scatter => _scatterSemantics(chart),
+      DshUiChartKind.gauge => _gaugeSemantics(chart),
+      DshUiChartKind.heatmap => _heatSemantics(chart),
+      _ => _categorySemantics(chart),
     };
-    final parts = <String>[];
-    for (final series in chart.series) {
-      final data = [
-        for (var i = 0; i < chart.categories.length; i++)
-          '${chart.categories[i]} ${dshUiWithUnit(series.values[i], chart.unit)}',
-      ].join(appL10n.viewListSeparator);
-      parts.add(series.name == null ? data : appL10n.viewLabeledValue(series.name!, data));
-    }
-    return appL10n.viewChartSemantics(kind, parts.join(appL10n.viewSemicolonSeparator));
+    return appL10n.viewChartSemantics(_kindName(chart), data);
   }
 }
 
-/// 图例 / 提示里的系列标记：柱用小方块，线用短线。
+String _categorySemantics(DshUiChart chart) {
+  final parts = <String>[];
+  for (final series in chart.series) {
+    final unit = series.right ? chart.unitRight : chart.unit;
+    final data = [
+      for (var i = 0; i < chart.categories.length; i++)
+        '${chart.categories[i]} ${dshUiWithUnit(series.values[i], unit)}',
+    ].join(appL10n.viewListSeparator);
+    parts.add(series.name == null ? data : appL10n.viewLabeledValue(series.name!, data));
+  }
+  return parts.join(appL10n.viewSemicolonSeparator);
+}
+
+String _kindName(DshUiChart chart) => switch (chart.kind) {
+  DshUiChartKind.bar when chart.stacked => appL10n.viewChartStackedBar,
+  DshUiChartKind.bar when chart.series.any((s) => s.line) => appL10n.viewChartCombo,
+  DshUiChartKind.bar => appL10n.viewChartBar,
+  DshUiChartKind.hbar when chart.stacked => appL10n.viewChartStackedHorizontalBar,
+  DshUiChartKind.hbar => appL10n.viewChartHorizontalBar,
+  DshUiChartKind.line => appL10n.viewChartLine,
+  DshUiChartKind.area when chart.stacked => appL10n.viewChartStackedArea,
+  DshUiChartKind.area => appL10n.viewChartArea,
+  DshUiChartKind.donut => appL10n.viewChartDonut,
+  DshUiChartKind.scatter when chart.bubble => appL10n.viewChartBubble,
+  DshUiChartKind.scatter => appL10n.viewChartScatter,
+  DshUiChartKind.radar => appL10n.viewChartRadar,
+  DshUiChartKind.gauge => appL10n.viewChartGauge,
+  DshUiChartKind.heatmap => appL10n.viewChartHeatmap,
+};
+
+/// Series [s] of [chart] stands on the ones before it.
+bool _stacks(DshUiChart chart, int s) => chart.stacked && !chart.series[s].right && !chart.series[s].line;
+
+/// What the painters animate: the first grow and a glide from [from].
+class _Motion {
+  const _Motion(this.grow, this.morph, this.from, this.fromScale);
+
+  final Animation<double> grow;
+  final Animation<double> morph;
+  final DshUiChart? from;
+  final List<double>? fromScale;
+
+  Listenable get listenable => Listenable.merge([grow, morph]);
+
+  /// The chart and its scale as they are drawn now.
+  (DshUiChart, List<double>) at(DshUiChart to, List<double> scale) {
+    final from = this.from;
+    final fromScale = this.fromScale;
+    final t = morph.value;
+    if (from == null || fromScale == null || t >= 1) return (to, scale);
+    return (dshUiLerpChart(from, to, t), _lerpList(fromScale, scale, t));
+  }
+
+  bool same(_Motion other) => identical(other.from, from) && identical(other.fromScale, fromScale);
+}
+
+enum _KeyShape { square, line, dot }
+
+_KeyShape _keyShape(DshUiChart chart, int s) => switch (chart.kind) {
+  DshUiChartKind.bar => chart.series[s].line ? _KeyShape.line : _KeyShape.square,
+  DshUiChartKind.hbar => _KeyShape.square,
+  DshUiChartKind.scatter => _KeyShape.dot,
+  _ => _KeyShape.line,
+};
+
+/// 图例 / 提示里的系列标记：柱用小方块，线用短线，点用圆点。
 class _Key extends StatelessWidget {
-  const _Key({required this.color, this.line = false});
+  const _Key({required this.color, this.shape = _KeyShape.line});
 
   final Color color;
-  final bool line;
+  final _KeyShape shape;
 
   @override
   Widget build(BuildContext context) {
+    final line = shape == _KeyShape.line;
     return Container(
       width: line ? 12 : 8,
       height: line ? 2 : 8,
-      decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(line ? 1 : 2)),
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(switch (shape) {
+          _KeyShape.line => 1,
+          _KeyShape.square => 2,
+          _KeyShape.dot => 4,
+        }),
+      ),
     );
   }
+}
+
+/// A line of a tooltip: [value] (number and unit), then [name].
+class _TipRow {
+  const _TipRow({this.color, this.shape = _KeyShape.line, required this.value, this.name});
+
+  final Color? color;
+  final _KeyShape shape;
+  final String value;
+  final String? name;
 }
 
 /// 提示框的位置：水平以 [anchor] 为中心、夹在图内；竖直放在 [below] 之下，
@@ -595,6 +937,10 @@ class _Styles {
     required this.baseline,
     required this.guide,
     required this.surface,
+    required this.ink,
+    required this.primary,
+    required this.tones,
+    required this.dark,
     required this.palette,
     required this.scaler,
     required this.fadeUnselected,
@@ -608,6 +954,12 @@ class _Styles {
   final Color baseline;
   final Color guide;
   final Color surface;
+  final Color ink;
+  final Color primary;
+
+  /// good, warn, bad, info.
+  final List<Color> tones;
+  final bool dark;
   final List<Color> palette;
   final TextScaler scaler;
   // V2 colours were checked against this opaque surface. Do not reduce their
@@ -615,6 +967,13 @@ class _Styles {
   final bool fadeUnselected;
 
   Color series(int i) => palette[i % palette.length];
+
+  Color tone(DshUiTone tone) => switch (tone) {
+    DshUiTone.good => tones[0],
+    DshUiTone.warn => tones[1],
+    DshUiTone.bad => tones[2],
+    DshUiTone.info || DshUiTone.muted => tones[3],
+  };
 
   TextPainter text(String text, TextStyle style, {double? maxWidth}) => span(
     TextSpan(text: text, style: style),
@@ -633,364 +992,58 @@ class _Styles {
       unit: value.copyWith(fontSize: (value.fontSize ?? 11) - 1, color: tick.color),
     ),
   );
+
+  @override
+  bool operator ==(Object other) =>
+      other is _Styles &&
+      other.tick == tick &&
+      other.category == category &&
+      other.value == value &&
+      other.label == label &&
+      other.grid == grid &&
+      other.baseline == baseline &&
+      other.guide == guide &&
+      other.surface == surface &&
+      other.ink == ink &&
+      other.primary == primary &&
+      listEquals(other.tones, tones) &&
+      other.dark == dark &&
+      listEquals(other.palette, palette) &&
+      other.scaler == scaler &&
+      other.fadeUnselected == fadeUnselected;
+
+  @override
+  int get hashCode => Object.hash(tick, category, value, label, grid, surface, ink, primary, dark, scaler);
 }
 
-// ───────────────────────── 柱状 / 折线 ─────────────────────────
+/// Maps values onto [start]..[end] pixels (either way round) for [lo]..[hi].
+class _Scale {
+  const _Scale(this.lo, this.hi, this.start, this.end);
 
-class _XYGeometry {
-  _XYGeometry(this.chart, Size size, _Styles styles) {
-    final values = [
-      for (final s in chart.series)
-        for (final v in s.values) ?v,
-    ];
-    // Bars and areas stand on zero.
-    ticks = dshUiValueAxis(values, zero: chart.kind != DshUiChartKind.line);
-    lo = ticks.first;
-    hi = ticks.last;
-    tickLabels = [for (final t in ticks) styles.text(formatDshUiCompact(t), styles.tick)];
-    final labelWidth = tickLabels.fold<double>(0, (w, p) => math.max(w, p.width));
-    // l10n:keep font height measurement sample
-    final categoryHeight = styles.text('国', styles.category).height;
-    plot = Rect.fromLTRB(labelWidth + 8, 8, size.width, size.height - categoryHeight - 8);
-    band = plot.width / chart.categories.length;
-    // 类别标签放不下就隔几个画一个。
-    final widest = chart.categories.fold<double>(0, (w, c) => math.max(w, styles.text(c, styles.category).width));
-    final every = math.max(1, ((math.min(widest, 72) + 8) / band).ceil());
-    categoryLabels = [
-      for (var i = 0; i < chart.categories.length; i++)
-        i % every == 0
-            ? styles.text(chart.categories[i], styles.category, maxWidth: math.max(8, band * every - 4))
-            : null,
-    ];
-  }
+  final double lo;
+  final double hi;
+  final double start;
+  final double end;
 
-  final DshUiChart chart;
-  late final List<double> ticks;
-  late final double lo;
-  late final double hi;
-  late final List<TextPainter> tickLabels;
-  late final List<TextPainter?> categoryLabels;
-  late final Rect plot;
-  late final double band;
-
-  double x(int index) => plot.left + band * index + band / 2;
-
-  double y(double value) {
+  double call(double value) {
     final span = hi - lo;
-    if (span <= 0 || !span.isFinite) return plot.bottom;
+    if (span <= 0 || !span.isFinite) return start;
     final t = ((value - lo) / span).clamp(-0.05, 1.05);
-    return plot.bottom - t * plot.height;
+    return start + (end - start) * t;
   }
 
-  double get zeroY => y(math.max(lo, math.min(0, hi)));
+  /// Where 0 is, or the nearer end when 0 is out of range.
+  double get zero => call(math.max(lo, math.min(0, hi)));
 
-  /// 这一类里最高的那个值的 y（提示框别盖住它）；没有值时为 null。
-  double? topAt(int index) {
-    double? top;
-    for (final s in chart.series) {
-      final v = s.values[index];
-      if (v == null) continue;
-      final at = chart.kind == DshUiChartKind.bar ? math.min(y(v), zeroY) : y(v);
-      top = top == null ? at : math.min(top, at);
-    }
-    return top;
-  }
-
-  int? indexAt(double dx) {
-    if (chart.categories.isEmpty || band <= 0) return null;
-    return ((dx - plot.left) / band).floor().clamp(0, chart.categories.length - 1);
-  }
+  /// [at] (a pixel) lies within the drawn range.
+  bool shows(double at) => at >= math.min(start, end) - 0.5 && at <= math.max(start, end) + 0.5;
 }
 
-class _XYPainter extends CustomPainter {
-  _XYPainter(this.geo, this.styles, this.active, this.t) : super(repaint: t);
-
-  final _XYGeometry geo;
-  final _Styles styles;
-  final int? active;
-  final Animation<double> t;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final plot = geo.plot;
-    final grid = Paint()
-      ..color = styles.grid
-      ..strokeWidth = 0.5;
-    for (var i = 0; i < geo.ticks.length; i++) {
-      final y = geo.y(geo.ticks[i]);
-      if (geo.ticks[i] != 0) {
-        canvas.drawLine(Offset(plot.left, y), Offset(plot.right, y), grid);
-      }
-      final label = geo.tickLabels[i];
-      label.paint(canvas, Offset(plot.left - 8 - label.width, y - label.height / 2));
-    }
-    // 零线 / 底线稍重一点。
-    final zero = geo.zeroY;
-    canvas.drawLine(
-      Offset(plot.left, zero),
-      Offset(plot.right, zero),
-      Paint()
-        ..color = styles.baseline
-        ..strokeWidth = 1,
-    );
-    for (var i = 0; i < geo.categoryLabels.length; i++) {
-      final label = geo.categoryLabels[i];
-      if (label == null) continue;
-      label.paint(canvas, Offset(geo.x(i) - label.width / 2, plot.bottom + 8));
-    }
-    if (geo.chart.kind == DshUiChartKind.bar) {
-      _bars(canvas);
-    } else {
-      _lines(canvas);
-    }
-  }
-
-  void _bars(Canvas canvas) {
-    final series = geo.chart.series;
-    final k = series.length;
-    const gap = 2.0;
-    final group = geo.band * 0.72;
-    final barWidth = math.max(2.0, math.min(24.0, (group - gap * (k - 1)) / k));
-    final used = barWidth * k + gap * (k - 1);
-    final zero = geo.zeroY;
-    final grow = t.value;
-    for (var i = 0; i < geo.chart.categories.length; i++) {
-      final left0 = geo.plot.left + geo.band * i + (geo.band - used) / 2;
-      final dim = styles.fadeUnselected && active != null && active != i;
-      for (var s = 0; s < k; s++) {
-        final value = series[s].values[i];
-        if (value == null) continue;
-        final top = zero + (geo.y(value) - zero) * grow;
-        final rect = Rect.fromLTRB(
-          left0 + s * (barWidth + gap),
-          math.min(top, zero),
-          left0 + s * (barWidth + gap) + barWidth,
-          math.max(top, zero),
-        );
-        if (rect.height < 0.5) continue;
-        final r = Radius.circular(math.min(4, math.min(barWidth / 2, rect.height)));
-        final up = value >= 0;
-        canvas.drawRRect(
-          RRect.fromRectAndCorners(
-            rect,
-            topLeft: up ? r : Radius.zero,
-            topRight: up ? r : Radius.zero,
-            bottomLeft: up ? Radius.zero : r,
-            bottomRight: up ? Radius.zero : r,
-          ),
-          Paint()..color = styles.series(s).withValues(alpha: dim ? 0.3 : 1),
-        );
-      }
-    }
-  }
-
-  void _lines(Canvas canvas) {
-    final series = geo.chart.series;
-    final n = geo.chart.categories.length;
-    final grow = t.value;
-    final base = geo.zeroY;
-    double yOf(double v) => base + (geo.y(v) - base) * grow;
-    if (active case final a?) {
-      canvas.drawLine(
-        Offset(geo.x(a), geo.plot.top),
-        Offset(geo.x(a), geo.plot.bottom),
-        Paint()
-          ..color = styles.guide
-          ..strokeWidth = 1,
-      );
-    }
-    final area = geo.chart.kind == DshUiChartKind.area;
-    for (var s = 0; s < series.length; s++) {
-      final color = styles.series(s);
-      final path = Path();
-      var open = false;
-      // Each unbroken run of an area is filled down to the baseline.
-      final fills = <Path>[];
-      Path? fill;
-      double? runStart;
-      double? runEnd;
-      void closeRun() {
-        final run = fill;
-        final start = runStart;
-        final end = runEnd;
-        if (run != null && start != null && end != null) {
-          fills.add(
-            run
-              ..lineTo(end, base)
-              ..lineTo(start, base)
-              ..close(),
-          );
-        }
-        fill = null;
-      }
-
-      for (var i = 0; i < n; i++) {
-        final v = series[s].values[i];
-        if (v == null) {
-          open = false;
-          closeRun();
-          continue;
-        }
-        final p = Offset(geo.x(i), yOf(v));
-        if (open) {
-          path.lineTo(p.dx, p.dy);
-          fill?.lineTo(p.dx, p.dy);
-        } else {
-          path.moveTo(p.dx, p.dy);
-          if (area) {
-            fill = Path()..moveTo(p.dx, p.dy);
-            runStart = p.dx;
-          }
-        }
-        runEnd = p.dx;
-        open = true;
-      }
-      closeRun();
-      if (fills.isNotEmpty) {
-        // Several series overlap: each a little fainter, so lower ones show.
-        final top = series.length > 1 ? 0.16 : 0.24;
-        final shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            color.withValues(alpha: top),
-            color.withValues(alpha: 0.02),
-          ],
-        ).createShader(Rect.fromLTRB(geo.plot.left, geo.plot.top, geo.plot.right, base));
-        for (final f in fills) {
-          canvas.drawPath(f, Paint()..shader = shader);
-        }
-      }
-      canvas.drawPath(
-        path,
-        Paint()
-          ..color = color
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2
-          ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round,
-      );
-      // 点少时每点一个小圆；点多时只画选中的和孤立的点（前后都断开，
-      // 否则这一点在线上看不见）。
-      for (var i = 0; i < n; i++) {
-        final v = series[s].values[i];
-        if (v == null) continue;
-        final lonely = (i == 0 || series[s].values[i - 1] == null) && (i == n - 1 || series[s].values[i + 1] == null);
-        final isActive = active == i;
-        if (!(n <= 12 || isActive || lonely)) continue;
-        final c = Offset(geo.x(i), yOf(v));
-        final r = isActive ? 4.5 : 3.0;
-        canvas.drawCircle(c, r + 2, Paint()..color = styles.surface);
-        canvas.drawCircle(c, r, Paint()..color = color);
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(_XYPainter old) => old.geo != geo || old.active != active || old.styles != styles;
-}
-
-// ───────────────────────── 横向柱状 ─────────────────────────
-
-class _HBarGeometry {
-  _HBarGeometry(this.chart, Size size, this.rowHeight, _Styles styles) {
-    final values = [
-      for (final s in chart.series)
-        for (final v in s.values) ?v,
-    ];
-    lo = values.isEmpty ? 0 : math.min(0, values.reduce(math.min));
-    hi = values.isEmpty ? 1 : math.max(0, values.reduce(math.max));
-    if (lo == hi) hi = lo + 1;
-    final labelMax = math.max(48.0, size.width * 0.32);
-    labels = [for (final c in chart.categories) styles.text(c, styles.label, maxWidth: labelMax)];
-    final labelWidth = labels.fold<double>(0, (w, p) => math.max(w, p.width));
-    single = chart.series.length == 1;
-    valueLabels = single
-        ? [for (final v in chart.series.first.values) styles.number(dshUiWithUnit(v, chart.unit))]
-        : const [];
-    final valueWidth = valueLabels.fold<double>(0, (w, p) => math.max(w, p.width));
-    barLeft = labelWidth + 12;
-    barWidth = math.max(24, size.width - barLeft - (single ? valueWidth + 8 : 0));
-  }
-
-  final DshUiChart chart;
-  final double rowHeight;
-  late final double lo;
-  late final double hi;
-  late final List<TextPainter> labels;
-  late final List<TextPainter> valueLabels;
-  late final bool single;
-  late final double barLeft;
-  late final double barWidth;
-
-  double x(double value) => barLeft + (value - lo) / (hi - lo) * barWidth;
-}
-
-class _HBarPainter extends CustomPainter {
-  _HBarPainter(this.geo, this.styles, this.active, this.t) : super(repaint: t);
-
-  final _HBarGeometry geo;
-  final _Styles styles;
-  final int? active;
-  final Animation<double> t;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final series = geo.chart.series;
-    final k = series.length;
-    const gap = 2.0;
-    final thickness = k == 1 ? 14.0 : math.min(10.0, (geo.rowHeight - 14 - gap * (k - 1)) / k);
-    final used = thickness * k + gap * (k - 1);
-    final zero = geo.x(0);
-    final grow = t.value;
-    if (geo.lo < 0) {
-      canvas.drawLine(
-        Offset(zero, 0),
-        Offset(zero, size.height),
-        Paint()
-          ..color = styles.baseline
-          ..strokeWidth = 1,
-      );
-    }
-    for (var i = 0; i < geo.chart.categories.length; i++) {
-      final top = geo.rowHeight * i;
-      final mid = top + geo.rowHeight / 2;
-      final dim = styles.fadeUnselected && active != null && active != i;
-      final label = geo.labels[i];
-      label.paint(canvas, Offset(0, mid - label.height / 2));
-      var tip = zero;
-      for (var s = 0; s < k; s++) {
-        final value = series[s].values[i];
-        if (value == null) continue;
-        final end = zero + (geo.x(value) - zero) * grow;
-        final y0 = mid - used / 2 + s * (thickness + gap);
-        final rect = Rect.fromLTRB(math.min(end, zero), y0, math.max(end, zero), y0 + thickness);
-        tip = value >= 0 ? math.max(tip, rect.right) : math.min(tip, rect.left);
-        if (rect.width < 0.5) continue;
-        final r = Radius.circular(math.min(4, math.min(thickness / 2, rect.width)));
-        final right = value >= 0;
-        canvas.drawRRect(
-          RRect.fromRectAndCorners(
-            rect,
-            topRight: right ? r : Radius.zero,
-            bottomRight: right ? r : Radius.zero,
-            topLeft: right ? Radius.zero : r,
-            bottomLeft: right ? Radius.zero : r,
-          ),
-          Paint()..color = styles.series(s).withValues(alpha: dim ? 0.3 : 1),
-        );
-      }
-      if (geo.single && series.first.values[i] != null) {
-        final value = geo.valueLabels[i];
-        final negative = series.first.values[i]! < 0;
-        final dx = negative ? tip - 6 - value.width : tip + 6;
-        value.paint(canvas, Offset(dx, mid - value.height / 2));
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(_HBarPainter old) => old.geo != geo || old.active != active || old.styles != styles;
+/// The axis title of a scatter: its name, with the unit after it.
+String? _axisTitle(String? label, String? unit) {
+  final hasUnit = unit != null && unit.isNotEmpty;
+  if (label == null || label.isEmpty) return hasUnit ? unit : null;
+  return hasUnit ? appL10n.viewChartAxisTitle(label, unit) : label;
 }
 
 // ───────────────────────── 环形 ─────────────────────────
@@ -1049,17 +1102,22 @@ class _DonutSlices {
 }
 
 class _DonutPainter extends CustomPainter {
-  _DonutPainter(this.slices, this.styles, this.active, this.t) : super(repaint: t);
+  _DonutPainter(this.slices, this.chart, this.other, this.styles, this.active, this.motion)
+    : super(repaint: motion.listenable);
 
   final _DonutSlices slices;
+  final DshUiChart chart;
+  final Color other;
   final _Styles styles;
   final int? active;
-  final Animation<double> t;
+  final _Motion motion;
 
   static const thickness = 18.0;
 
   @override
   void paint(Canvas canvas, Size size) {
+    final (shown, _) = motion.at(chart, const []);
+    final slices = identical(shown, chart) ? this.slices : _DonutSlices.of(shown, styles.palette, other);
     final center = size.center(Offset.zero);
     final radius = size.shortestSide / 2 - thickness / 2 - 2;
     final rect = Rect.fromCircle(center: center, radius: radius);
@@ -1078,8 +1136,9 @@ class _DonutPainter extends CustomPainter {
     final drawn = slices.items.where((s) => s.drawn > 0).length;
     // 2dp 的表面缝（按弧长换成角度）；只有一块时不留缝。
     final gap = drawn > 1 ? 2 / radius : 0.0;
-    final sweepTotal = 2 * math.pi * t.value;
+    final sweepTotal = 2 * math.pi * motion.grow.value;
     var start = -math.pi / 2;
+    final paint = Paint()..style = PaintingStyle.stroke;
     for (var i = 0; i < slices.items.length; i++) {
       final slice = slices.items[i];
       if (slice.drawn <= 0) continue;
@@ -1092,9 +1151,8 @@ class _DonutPainter extends CustomPainter {
           start + gap / 2,
           visible,
           false,
-          Paint()
+          paint
             ..color = slice.color.withValues(alpha: dim ? 0.3 : 1)
-            ..style = PaintingStyle.stroke
             ..strokeWidth = active == i ? thickness + 4 : thickness,
         );
       }
@@ -1103,7 +1161,8 @@ class _DonutPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_DonutPainter old) => old.slices != slices || old.active != active || old.styles != styles;
+  bool shouldRepaint(_DonutPainter old) =>
+      old.chart != chart || old.active != active || old.styles != styles || !old.motion.same(motion);
 }
 
 class _DonutLegendRow extends StatelessWidget {
@@ -1115,6 +1174,8 @@ class _DonutLegendRow extends StatelessWidget {
     required this.dimmed,
     required this.onTap,
   });
+
+  static const height = 28.0;
 
   final _Slice slice;
   final double total;
@@ -1139,10 +1200,10 @@ class _DonutLegendRow extends StatelessWidget {
         opacity: dimmed ? 0.45 : 1,
         duration: AppMotion.of(context, AppMotion.quick),
         child: SizedBox(
-          height: 28,
+          height: height,
           child: Row(
             children: [
-              _Key(color: slice.color),
+              _Key(color: slice.color, shape: _KeyShape.square),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(

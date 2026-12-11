@@ -1,26 +1,39 @@
 // `plot`: y = f(x) curves, points and marks, drawn natively. When a live
 // card's inputs move, the curves glide to their new shape (the axes too,
 // continuously: ticks slide instead of jumping); a finger on the plot reads
-// every curve at that x.
+// every curve at that x. Full screen, [DshUiPlotZoom]
+// (dsh_ui_fullscreen_plot.dart) draws a window of the same plot with the same
+// painter, the formulas sampled again for whatever the fingers show.
 
 import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
+import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 
+import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../theme/theme.dart';
 import 'dsh_ui_chart.dart' show dshUiNiceTicks;
+import 'dsh_ui_fullscreen_fill.dart';
 import 'dsh_ui_model.dart';
 import 'dsh_ui_style.dart';
 
+part 'dsh_ui_fullscreen_plot.dart';
+
 class DshUiPlotView extends StatefulWidget {
-  const DshUiPlotView({super.key, required this.node, this.animate = false});
+  const DshUiPlotView({super.key, required this.node, this.animate = false, this.height});
 
   final DshUiPlot node;
 
   /// Curves draw themselves in once, right after the reply finished.
   final bool animate;
+
+  /// The plot with its tick labels (not the legend or the axis names); null
+  /// is a card's [DshUiMetrics.chartHeight].
+  final double? height;
 
   @override
   State<DshUiPlotView> createState() => _DshUiPlotViewState();
@@ -62,7 +75,9 @@ class _DshUiPlotViewState extends State<DshUiPlotView> with TickerProviderStateM
   @override
   void didUpdateWidget(DshUiPlotView old) {
     super.didUpdateWidget(old);
-    if (identical(old.node, widget.node)) return;
+    // A live card parsed again with nothing changed draws the same: no
+    // glide, and a finger's readout stays.
+    if (identical(old.node, widget.node) || _sameDrawing(old.node, widget.node)) return;
     if (AppMotion.reduced(context)) {
       _from = null;
       return;
@@ -83,188 +98,226 @@ class _DshUiPlotViewState extends State<DshUiPlotView> with TickerProviderStateM
   @override
   Widget build(BuildContext context) {
     final node = widget.node;
-    final theme = Theme.of(context);
-    final dsh = DshColors.of(context);
-    final palette = DshUiPalette.of(context);
-    final small = theme.textTheme.labelSmall!.copyWith(fontSize: 11);
-    final styles = _Styles(
-      tick: AppType.tabular(small.copyWith(color: dsh.textTertiary)),
-      grid: theme.colorScheme.outlineVariant.withValues(alpha: 0.55),
-      axis: theme.colorScheme.outlineVariant,
-      guide: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.35),
-      surface: context.dshUiCardSurface,
-      ink: theme.colorScheme.onSurface,
-      accent: theme.colorScheme.primary,
-      dark: theme.brightness == Brightness.dark,
-      palette: palette,
-      markLabel: AppType.tabular(
-        theme.textTheme.labelSmall!.copyWith(
-          color: theme.colorScheme.primary,
-          fontSize: 11,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-      scaler: MediaQuery.textScalerOf(context),
-    );
-    // One curve needs no key: its name is in what the plot reads out.
-    final legend = node.curves.length > 1;
-    final label = theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, fontSize: 12);
-    final axisLabel = theme.textTheme.labelSmall?.copyWith(color: dsh.textTertiary, fontSize: 11);
+    final styles = _Styles.of(context);
     return Semantics(
       container: true,
       label: _semantics(node),
       child: ExcludeSemantics(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (legend) ...[
-              Wrap(
-                spacing: 12,
-                runSpacing: 4,
-                children: [
-                  for (var i = 0; i < node.curves.length; i++)
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
+        child: _Framed(
+          node: node,
+          plot: SizedBox(
+            height: widget.height ?? DshUiMetrics.chartHeight,
+            child: LayoutBuilder(
+              builder: (context, box) => AnimatedBuilder(
+                animation: Listenable.merge([_drawn, _morphed]),
+                builder: (context, _) {
+                  final frame = _shown;
+                  final geo = _Geometry(frame, box.biggest, styles);
+                  final scrub = _scrub;
+                  final ys = scrub == null ? null : [for (var i = 0; i < frame.curves.length; i++) frame.yAt(i, scrub)];
+                  void read(Offset at) {
+                    final x = geo.xAt(at.dx);
+                    if (x != _scrub) setState(() => _scrub = x);
+                  }
+
+                  void leave() {
+                    if (_scrub != null) setState(() => _scrub = null);
+                  }
+
+                  return GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTapDown: (d) => read(d.localPosition),
+                    onTapUp: (_) => leave(),
+                    // A scroll that wins over the touch takes the readout away too.
+                    onTapCancel: leave,
+                    onHorizontalDragStart: (d) => read(d.localPosition),
+                    onHorizontalDragUpdate: (d) => read(d.localPosition),
+                    onHorizontalDragEnd: (_) => leave(),
+                    onHorizontalDragCancel: leave,
+                    child: Stack(
+                      clipBehavior: Clip.none,
                       children: [
-                        Container(
-                          width: 12,
-                          height: 2,
-                          decoration: BoxDecoration(
-                            color: palette[i % palette.length],
-                            borderRadius: BorderRadius.circular(1),
+                        Positioned.fill(
+                          child: RepaintBoundary(
+                            child: CustomPaint(painter: _PlotPainter(geo, styles, _drawn.value, scrub, ys)),
                           ),
                         ),
-                        const SizedBox(width: 6),
-                        Text(node.curves[i].name ?? context.l10n.viewChartSeries(i + 1), style: label),
+                        if (scrub != null) _readout(context, geo, scrub, ys!, box.maxWidth),
                       ],
                     ),
-                ],
-              ),
-              const SizedBox(height: 12),
-            ],
-            if (node.yLabel case final y?) ...[Text(y, style: axisLabel), const SizedBox(height: 4)],
-            SizedBox(
-              height: DshUiMetrics.chartHeight,
-              child: LayoutBuilder(
-                builder: (context, box) => AnimatedBuilder(
-                  animation: Listenable.merge([_drawn, _morphed]),
-                  builder: (context, _) {
-                    final frame = _shown;
-                    final geo = _Geometry(frame, box.biggest, styles);
-                    void read(Offset at) {
-                      final x = geo.xAt(at.dx);
-                      if (x != _scrub) setState(() => _scrub = x);
-                    }
-
-                    void leave() {
-                      if (_scrub != null) setState(() => _scrub = null);
-                    }
-
-                    return GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTapDown: (d) => read(d.localPosition),
-                      onTapUp: (_) => leave(),
-                      // A scroll that wins over the touch takes the readout away too.
-                      onTapCancel: leave,
-                      onHorizontalDragStart: (d) => read(d.localPosition),
-                      onHorizontalDragUpdate: (d) => read(d.localPosition),
-                      onHorizontalDragEnd: (_) => leave(),
-                      onHorizontalDragCancel: leave,
-                      child: Stack(
-                        clipBehavior: Clip.none,
-                        children: [
-                          Positioned.fill(
-                            child: RepaintBoundary(
-                              child: CustomPaint(painter: _PlotPainter(geo, styles, _drawn.value, _scrub)),
-                            ),
-                          ),
-                          if (_scrub case final x?) _readout(context, geo, x, box.maxWidth),
-                        ],
-                      ),
-                    );
-                  },
-                ),
+                  );
+                },
               ),
             ),
-            if (node.xLabel case final x?) ...[
-              const SizedBox(height: 4),
-              Align(
-                alignment: Alignment.centerRight,
-                child: Text(x, style: axisLabel),
-              ),
-            ],
-            if (node.caption case final caption?) ...[
-              const SizedBox(height: 8),
-              Text(caption, style: theme.textTheme.bodySmall?.copyWith(color: dsh.textTertiary)),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// The values under the finger: x, then each curve's y there.
-  Widget _readout(BuildContext context, _Geometry geo, double x, double width) {
-    final theme = Theme.of(context);
-    final dsh = DshColors.of(context);
-    final palette = DshUiPalette.of(context);
-    final value = AppType.tabular(theme.textTheme.labelLarge!.copyWith(color: theme.colorScheme.onSurface));
-    final rows = <Widget>[
-      for (var i = 0; i < geo.frame.curves.length; i++)
-        if (geo.frame.yAt(i, x) case final y?)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(color: palette[i % palette.length], shape: BoxShape.circle),
-                ),
-                const SizedBox(width: 8),
-                Text(formatDshUiNumber(y), style: value),
-              ],
-            ),
-          ),
-    ];
-    final left = (geo.xOf(x) - 56).clamp(0.0, math.max(0.0, width - 112)).toDouble();
-    return Positioned(
-      left: left,
-      top: 0,
-      child: IgnorePointer(
-        child: GlassSurface(
-          tier: GlassTier.sheet,
-          blur: false,
-          borderRadius: const BorderRadius.all(Radius.circular(12)),
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'x = ${formatDshUiNumber(x)}',
-                style: AppType.tabular(theme.textTheme.labelSmall!.copyWith(color: dsh.textTertiary)),
-              ),
-              ...rows,
-            ],
           ),
         ),
       ),
-    );
-  }
-
-  String _semantics(DshUiPlot node) {
-    final names = [for (final c in node.curves) ?c.name].join(appL10n.viewListSeparator);
-    return appL10n.viewUiSummaryPlot(
-      '${names.isEmpty ? '' : '$names, '}x ${formatDshUiNumber(node.xMin)}–${formatDshUiNumber(node.xMax)}',
     );
   }
 }
 
-/// What is drawn, in data units: a [DshUiPlot] or a point of a glide between two.
+/// [a] and [b] draw the same: ranges, every curve's samples, points, marks.
+bool _sameDrawing(DshUiPlot a, DshUiPlot b) {
+  if (a.xMin != b.xMin || a.xMax != b.xMax || a.yMin != b.yMin || a.yMax != b.yMax) return false;
+  if (a.curves.length != b.curves.length || a.marks.length != b.marks.length) return false;
+  for (var i = 0; i < a.curves.length; i++) {
+    if (!listEquals(a.curves[i].ys, b.curves[i].ys)) return false;
+  }
+  for (var i = 0; i < a.marks.length; i++) {
+    final (m, n) = (a.marks[i], b.marks[i]);
+    if (m.x != n.x || m.y != n.y || m.label != n.label) return false;
+  }
+  return listEquals(a.points, b.points);
+}
+
+String _semantics(DshUiPlot node) {
+  final names = [for (final c in node.curves) ?c.name].join(appL10n.viewListSeparator);
+  return appL10n.viewUiSummaryPlot(
+    '${names.isEmpty ? '' : '$names, '}x ${formatDshUiNumber(node.xMin)}–${formatDshUiNumber(node.xMax)}',
+  );
+}
+
+/// The plot with what goes round it: the key (two curves or more), the axis
+/// names and the caption. [plot] has a height of its own.
+class _Framed extends StatelessWidget {
+  const _Framed({required this.node, required this.plot, this.footer});
+
+  final DshUiPlot node;
+  final Widget plot;
+
+  /// Under the caption (full screen: how to zoom).
+  final Widget? footer;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final dsh = DshColors.of(context);
+    final palette = DshUiPalette.of(context);
+    // One curve needs no key: its name is in what the plot reads out.
+    final legend = node.curves.length > 1;
+    final label = theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, fontSize: 12);
+    final axisLabel = theme.textTheme.labelSmall?.copyWith(color: dsh.textTertiary, fontSize: 11);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (legend) ...[
+          Wrap(
+            spacing: 12,
+            runSpacing: 4,
+            children: [
+              for (var i = 0; i < node.curves.length; i++)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 12,
+                      height: 2,
+                      decoration: BoxDecoration(
+                        color: palette[i % palette.length],
+                        borderRadius: BorderRadius.circular(1),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(node.curves[i].name ?? context.l10n.viewChartSeries(i + 1), style: label),
+                  ],
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+        ],
+        if (node.yLabel case final y?) ...[Text(y, style: axisLabel), const SizedBox(height: 4)],
+        plot,
+        if (node.xLabel case final x?) ...[
+          const SizedBox(height: 4),
+          Align(
+            alignment: Alignment.centerRight,
+            child: Text(x, style: axisLabel),
+          ),
+        ],
+        if (node.caption case final caption?) ...[
+          const SizedBox(height: 8),
+          Text(caption, style: theme.textTheme.bodySmall?.copyWith(color: dsh.textTertiary)),
+        ],
+        ?footer,
+      ],
+    );
+  }
+}
+
+/// The values under the finger ([_readoutBox]) over the line, kept inside
+/// [width].
+Widget _readout(BuildContext context, _Geometry geo, double x, List<double?> ys, double width) {
+  final left = (geo.xOf(x) - 56).clamp(0.0, math.max(0.0, width - 112)).toDouble();
+  return Positioned(
+    left: left,
+    top: 0,
+    child: IgnorePointer(child: _readoutBox(context, x, ys)),
+  );
+}
+
+/// x, then each curve's y there ([ys], null where a curve has none); to
+/// [digits] decimals (x, y) at most, or as a card writes numbers.
+Widget _readoutBox(BuildContext context, double x, List<double?> ys, {(int, int)? digits}) {
+  String number(double v, int? at) => at == null ? formatDshUiNumber(v) : _tickLabel(v, at);
+  final theme = Theme.of(context);
+  final dsh = DshColors.of(context);
+  final palette = DshUiPalette.of(context);
+  final value = AppType.tabular(theme.textTheme.labelLarge!.copyWith(color: theme.colorScheme.onSurface));
+  final rows = <Widget>[
+    for (var i = 0; i < ys.length; i++)
+      if (ys[i] case final y?)
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(color: palette[i % palette.length], shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 8),
+              Text(number(y, digits?.$2), style: value),
+            ],
+          ),
+        ),
+  ];
+  return GlassSurface(
+    tier: GlassTier.sheet,
+    blur: false,
+    borderRadius: const BorderRadius.all(Radius.circular(12)),
+    padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'x = ${number(x, digits?.$1)}',
+          style: AppType.tabular(theme.textTheme.labelSmall!.copyWith(color: dsh.textTertiary)),
+        ),
+        ...rows,
+      ],
+    ),
+  );
+}
+
+/// What is drawn, in data units: a [DshUiPlot] or a point of a glide between
+/// two, or (full screen) a window onto one. Each curve's samples are evenly
+/// spaced from [sampleFrom] to [sampleTo]; in a card that is the x range,
+/// full screen it reaches past the window on both sides.
 final class _Frame {
-  const _Frame(this.xMin, this.xMax, this.yMin, this.yMax, this.curves, this.points, this.marks);
+  _Frame(
+    this.xMin,
+    this.xMax,
+    this.yMin,
+    this.yMax,
+    this.curves,
+    this.points,
+    this.marks, {
+    double? sampleFrom,
+    double? sampleTo,
+  }) : sampleFrom = sampleFrom ?? xMin,
+       sampleTo = sampleTo ?? xMax;
 
   factory _Frame.of(DshUiPlot p) => _Frame(
     p.xMin,
@@ -280,6 +333,8 @@ final class _Frame {
   final double xMax;
   final double yMin;
   final double yMax;
+  final double sampleFrom;
+  final double sampleTo;
   final List<List<double?>> curves;
   final List<(double, double)> points;
   final List<(double, double, String?)> marks;
@@ -316,19 +371,23 @@ final class _Frame {
                 (l(a.marks[i].$1, b.marks[i].$1), l(a.marks[i].$2, b.marks[i].$2), b.marks[i].$3),
             ]
           : b.marks,
+      sampleFrom: l(a.sampleFrom, b.sampleFrom),
+      sampleTo: l(a.sampleTo, b.sampleTo),
     );
   }
 
-  double xAt(int sample) => dshUiPlotX(xMin, xMax, sample);
+  /// Where sample [s] of [count] falls (as [dshUiPlotX] does for a card).
+  double sampleX(int s, int count) => sampleFrom + (sampleTo - sampleFrom) * (s / (count - 1));
 
   /// Curve [i] at [x], read between its samples; null in a gap. Across a
   /// break the painter leaves (an asymptote) it takes the nearer sample
   /// instead of a value from the jump.
   double? yAt(int i, double x) {
     final ys = curves[i];
-    final at = (x - xMin) / (xMax - xMin) * (dshUiPlotSamples - 1);
-    if (!at.isFinite || at < 0 || at > dshUiPlotSamples - 1) return null;
-    final s = at.floor().clamp(0, dshUiPlotSamples - 2);
+    final last = ys.length - 1;
+    final at = (x - sampleFrom) / (sampleTo - sampleFrom) * last;
+    if (!at.isFinite || at < 0 || at > last) return null;
+    final s = at.floor().clamp(0, last - 1);
     final a = ys[s];
     final b = ys[s + 1];
     final near = (at - s) < 0.5 ? a : b;
@@ -352,6 +411,31 @@ class _Styles {
     required this.scaler,
   });
 
+  factory _Styles.of(BuildContext context) {
+    final theme = Theme.of(context);
+    final dsh = DshColors.of(context);
+    final small = theme.textTheme.labelSmall!.copyWith(fontSize: 11);
+    return _Styles(
+      tick: AppType.tabular(small.copyWith(color: dsh.textTertiary)),
+      grid: theme.colorScheme.outlineVariant.withValues(alpha: 0.55),
+      axis: theme.colorScheme.outlineVariant,
+      guide: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.35),
+      surface: context.dshUiCardSurface,
+      ink: theme.colorScheme.onSurface,
+      accent: theme.colorScheme.primary,
+      dark: theme.brightness == Brightness.dark,
+      palette: DshUiPalette.of(context),
+      markLabel: AppType.tabular(
+        theme.textTheme.labelSmall!.copyWith(
+          color: theme.colorScheme.primary,
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      scaler: MediaQuery.textScalerOf(context),
+    );
+  }
+
   final TextStyle tick;
   final Color grid;
   final Color axis;
@@ -372,7 +456,7 @@ class _Styles {
 }
 
 class _Geometry {
-  _Geometry(this.frame, Size size, _Styles styles) {
+  _Geometry(this.frame, Size size, _Styles styles) : inside = false {
     // Ticks inside the range only, so a gliding range slides its lines
     // along instead of snapping to rounder ends.
     yTicks = [
@@ -390,7 +474,30 @@ class _Geometry {
     plot = Rect.fromLTRB(labelWidth + 8, labelHeight / 2, size.width - 4, size.height - labelHeight - 8);
   }
 
+  /// Full screen: the y labels sit inside the plot, on their lines, so the
+  /// plot never shifts sideways as they change under the fingers; ticks come
+  /// about every 64 (y) and 56 (x) points, written to the decimals their
+  /// step needs.
+  _Geometry.full(this.frame, Size size, _Styles styles) : inside = true {
+    final labelHeight = styles.text('0', styles.tick).height;
+    plot = Rect.fromLTRB(0, 0, size.width, size.height - labelHeight - 8);
+    final (ys, yAt) = _ticksWithin(frame.yMin, frame.yMax, (plot.height / 64).round().clamp(2, 12));
+    final (xs, xAt) = _ticksWithin(frame.xMin, frame.xMax, (plot.width / 56).round().clamp(2, 12));
+    yTicks = ys;
+    xTicks = xs;
+    yDigits = yAt;
+    xDigits = xAt;
+    yLabels = [for (final t in ys) styles.text(_tickLabel(t, yDigits), styles.tick)];
+    xLabels = [for (final t in xs) styles.text(_tickLabel(t, xDigits), styles.tick)];
+  }
+
   final _Frame frame;
+  final bool inside;
+
+  /// Decimals of the tick labels (full screen); under 0 for steps of
+  /// tens or more ([_tickLabel]).
+  int xDigits = 0;
+  int yDigits = 0;
   late final List<double> yTicks;
   late final List<double> xTicks;
   late final List<TextPainter> yLabels;
@@ -402,8 +509,47 @@ class _Geometry {
   double xAt(double dx) => frame.xMin + ((dx - plot.left) / plot.width).clamp(0.0, 1.0) * (frame.xMax - frame.xMin);
 }
 
+/// Round ticks (1, 2, 2.5 or 5 × 10ⁿ apart, about [segments] gaps) inside
+/// [lo]..[hi], and the decimals that step needs (under 0: a step of tens,
+/// hundreds…). At most 64.
+(List<double>, int) _ticksWithin(double lo, double hi, int segments) {
+  final raw = (hi - lo) / segments;
+  if (!raw.isFinite || raw <= 0) return (const <double>[], 0);
+  final exponent = (math.log(raw) / math.ln10).floor();
+  final magnitude = math.pow(10, exponent).toDouble();
+  var (scale, extra) = (10.0, -1);
+  for (final (s, e) in const [(1.0, 0), (2.0, 0), (2.5, 1), (5.0, 0)]) {
+    if (s * magnitude >= raw * (1 - 1e-12)) {
+      (scale, extra) = (s, e);
+      break;
+    }
+  }
+  final step = scale * magnitude;
+  final first = (lo / step - 1e-9).ceilToDouble();
+  final ticks = <double>[];
+  for (var i = 0; i < 64; i++) {
+    final t = (first + i) * step;
+    if (t > hi + step * 1e-9) break;
+    ticks.add(t);
+  }
+  return (ticks, extra - exponent);
+}
+
+/// [t] to [digits] decimals, less any trailing zeros (0.5, 1, 1.5). Past
+/// what that writes apart (a step under 10⁻¹², a number past 10¹⁵): as
+/// m.mm…e±n, to as many digits as the step needs.
+String _tickLabel(double t, int digits) {
+  if (digits > 12 || t.abs() >= 1e15) {
+    if (t == 0) return '0';
+    final exponent = (math.log(t.abs()) / math.ln10).floor();
+    return t.toStringAsExponential((exponent + digits).clamp(2, 20));
+  }
+  final fixed = formatDshUiFixed(t, math.max(digits, 0));
+  return fixed.contains('.') ? fixed.replaceFirst(RegExp(r'\.?0+$'), '') : fixed;
+}
+
 class _PlotPainter extends CustomPainter {
-  _PlotPainter(this.geo, this.styles, this.drawn, this.scrub);
+  _PlotPainter(this.geo, this.styles, this.drawn, this.scrub, this.scrubYs);
 
   final _Geometry geo;
   final _Styles styles;
@@ -411,6 +557,9 @@ class _PlotPainter extends CustomPainter {
   /// How much of each curve is drawn in (0..1), left to right.
   final double drawn;
   final double? scrub;
+
+  /// Each curve's y at [scrub].
+  final List<double?>? scrubYs;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -422,6 +571,7 @@ class _PlotPainter extends CustomPainter {
     for (var i = 0; i < geo.yTicks.length; i++) {
       final y = geo.yOf(geo.yTicks[i]);
       canvas.drawLine(Offset(plot.left, y), Offset(plot.right, y), grid);
+      if (geo.inside) continue;
       final label = geo.yLabels[i];
       label.paint(canvas, Offset(plot.left - 8 - label.width, y - label.height / 2));
     }
@@ -452,17 +602,18 @@ class _PlotPainter extends CustomPainter {
     canvas.save();
     canvas.clipRect(plot.inflate(2));
     final span = frame.yMax - frame.yMin;
-    final last = drawn * (dshUiPlotSamples - 1);
     // A lone curve is shaded down to its baseline (y = 0, or the bottom).
     final shade = frame.curves.length == 1;
     final base = geo.yOf(frame.yMin <= 0 && frame.yMax >= 0 ? 0 : frame.yMin);
     for (var c = 0; c < frame.curves.length; c++) {
       final ys = frame.curves[c];
+      final count = ys.length;
+      final last = drawn * (count - 1);
       final path = Path();
       final runs = <List<Offset>>[];
       var open = false;
       double? previous;
-      for (var s = 0; s < dshUiPlotSamples && s <= last.ceil(); s++) {
+      for (var s = 0; s < count && s <= last.ceil(); s++) {
         final sample = ys[s];
         if (sample == null) {
           open = false;
@@ -474,11 +625,11 @@ class _PlotPainter extends CustomPainter {
         if (previous != null && (sample - previous).abs() > span * dshUiPlotBreak) open = false;
         previous = sample;
         var y = sample;
-        var x = frame.xAt(s);
+        var x = frame.sampleX(s, count);
         if (s > last && s > 0 && ys[s - 1] != null) {
           // The tip of a curve still drawing in: part of the way to this sample.
           final f = last - (s - 1);
-          x = frame.xAt(s - 1) + (x - frame.xAt(s - 1)) * f;
+          x = frame.sampleX(s - 1, count) + (x - frame.sampleX(s - 1, count)) * f;
           y = ys[s - 1]! + (y - ys[s - 1]!) * f;
         }
         final p = Offset(geo.xOf(x), geo.yOf(y.clamp(frame.yMin - span * 2, frame.yMax + span * 2)));
@@ -531,7 +682,7 @@ class _PlotPainter extends CustomPainter {
     }
     canvas.restore();
 
-    if (scrub case final x?) {
+    if ((scrub, scrubYs) case (final x?, final ys?)) {
       final at = geo.xOf(x);
       canvas.drawLine(
         Offset(at, plot.top),
@@ -540,8 +691,8 @@ class _PlotPainter extends CustomPainter {
           ..color = styles.guide
           ..strokeWidth = 1,
       );
-      for (var c = 0; c < frame.curves.length; c++) {
-        final y = frame.yAt(c, x);
+      for (var c = 0; c < ys.length; c++) {
+        final y = ys[c];
         if (y == null || y < frame.yMin || y > frame.yMax) continue;
         final p = Offset(at, geo.yOf(y));
         canvas.drawCircle(p, 6.5, Paint()..color = styles.surface);
@@ -570,6 +721,26 @@ class _PlotPainter extends CustomPainter {
       canvas.drawRRect(box, Paint()..color = styles.surface);
       canvas.drawRRect(box, Paint()..color = styles.accent.withValues(alpha: styles.dark ? 0.22 : 0.12));
       text.paint(canvas, Offset(left + padX, top + padY));
+    }
+
+    if (geo.inside) {
+      // On top of the curves, each on a wash of the surface so a curve
+      // passing under it does not cut through the digits.
+      final wash = Paint()..color = styles.surface.withValues(alpha: 0.78);
+      for (var i = 0; i < geo.yTicks.length; i++) {
+        final label = geo.yLabels[i];
+        final y = geo.yOf(geo.yTicks[i]);
+        final top = y - label.height - 3 >= plot.top ? y - label.height - 3 : y + 3;
+        final at = Offset(plot.left + 6, top);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(at.dx - 3, at.dy - 1, label.width + 6, label.height + 2),
+            const Radius.circular(4),
+          ),
+          wash,
+        );
+        label.paint(canvas, at);
+      }
     }
   }
 

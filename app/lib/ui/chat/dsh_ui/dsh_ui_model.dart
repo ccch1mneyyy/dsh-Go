@@ -21,6 +21,8 @@ part 'dsh_ui_plugin_styles_model.dart';
 part 'dsh_ui_plugin_controls_model.dart';
 part 'dsh_ui_live_model.dart';
 part 'dsh_ui_plot_model.dart';
+part 'dsh_ui_tools_model.dart';
+part 'dsh_ui_chart_model.dart';
 
 /// 模型卡的上限。超了就截断并标注，只有源文本超过 [hardBytes] 才整块降级。
 abstract final class DshUiLimits {
@@ -120,35 +122,6 @@ final class DshUiMetric extends DshUiNode {
   /// v2 `trend`: 2–30 points under the value (null keeps a gap); null when
   /// the view has none.
   final List<double?>? trend;
-}
-
-enum DshUiChartKind { bar, hbar, line, area, donut }
-
-/// 图表的一组数据。[values] 与类别一一对应；缺的或不是有限数的位置是 null。
-final class DshUiSeries {
-  const DshUiSeries({this.name, required this.values});
-
-  final String? name;
-  final List<double?> values;
-}
-
-/// `chart`：柱状 / 横向柱状 / 折线 / 环形。
-final class DshUiChart extends DshUiNode {
-  const DshUiChart({
-    required super.path,
-    required this.kind,
-    required this.categories,
-    required this.series,
-    this.unit,
-    this.caption,
-    super.truncation,
-  });
-
-  final DshUiChartKind kind;
-  final List<String> categories;
-  final List<DshUiSeries> series;
-  final String? unit;
-  final String? caption;
 }
 
 final class DshUiCompareItem {
@@ -628,6 +601,8 @@ DshUiNode _node(Object? raw, String path, int depth, _Ctx ctx) {
       'options' => _options(raw, path, ctx),
       'plot' => _plot(raw, path, ctx),
       'quiz' => _quiz(raw, path, ctx),
+      'timer' || 'countdown' => _timer(raw, path, ctx),
+      'checklist' => _checklist(raw, path, ctx),
       _ => _confirm(raw, path, ctx),
     };
   } finally {
@@ -756,122 +731,6 @@ DshUiTone? _tone(Object? raw, String path, _Ctx ctx) {
     ctx.note(path, appL10n.viewUiUnknownTone(_show(raw)));
   }
   return tone;
-}
-
-DshUiNode _chart(Map<String, Object?> raw, String path, _Ctx ctx) {
-  final rawKind = raw['kind'];
-  var kind = switch (rawKind) {
-    null || DshUiMissing() || 'bar' || 'column' || 'columns' => DshUiChartKind.bar,
-    'hbar' || 'barh' || 'horizontal' || 'horizontalBar' => DshUiChartKind.hbar,
-    'line' || 'spline' => DshUiChartKind.line,
-    'area' => DshUiChartKind.area,
-    'donut' || 'pie' || 'doughnut' || 'ring' => DshUiChartKind.donut,
-    _ => null,
-  };
-  if (kind == null) {
-    ctx.note('$path.kind', appL10n.viewUiUnknownChart(_show(rawKind)));
-    kind = DshUiChartKind.bar;
-  }
-
-  final rawCategories = raw['categories'];
-  if (ctx.p.plugin && (_isEmpty(rawCategories) || _isEmpty(raw['series']))) {
-    return DshUiEmpty(path: path, type: 'chart');
-  }
-  if (rawCategories is! List || rawCategories.isEmpty) {
-    return ctx.broken('$path.categories', appL10n.viewUiExpectedCategories, type: 'chart');
-  }
-  final notes = <String>[];
-  var categories = [for (final c in rawCategories.take(DshUiLimits.points + 1)) _clip(_string(c) ?? '', 40)!];
-  if (categories.length > DshUiLimits.points) {
-    ctx.note('$path.categories', appL10n.viewUiCategoryLimit(rawCategories.length, DshUiLimits.points));
-    categories = categories.sublist(0, DshUiLimits.points);
-    notes.add(appL10n.viewUiFirstPoints(DshUiLimits.points));
-  }
-
-  // 宽松：series 写成单个对象，或者 values 直接写在 chart 上。
-  var rawSeries = raw['series'];
-  if (rawSeries is Map) rawSeries = [rawSeries];
-  // 宽松：series 直接写成一组数字。
-  if (rawSeries is List && rawSeries.isNotEmpty && rawSeries.every((e) => e == null || e is num || e is String)) {
-    rawSeries = [
-      {'values': rawSeries},
-    ];
-  }
-  if (rawSeries == null && raw['values'] is List) {
-    rawSeries = [
-      {'values': raw['values']},
-    ];
-  }
-  if (rawSeries is! List || rawSeries.isEmpty) {
-    return ctx.broken('$path.series', appL10n.viewUiExpectedSeries('{name?, values}'), type: 'chart');
-  }
-  final series = <DshUiSeries>[];
-  for (var i = 0; i < rawSeries.length; i++) {
-    final item = rawSeries[i];
-    final at = '$path.series[$i]';
-    // 宽松：series 里的一项直接是数字数组。
-    final Object? values = item is Map ? item['values'] : item;
-    if (values is! List) {
-      ctx.note('$at.values', appL10n.viewUiSkippedSeries);
-      continue;
-    }
-    if (values.length != categories.length && values.length != rawCategories.length) {
-      ctx.note('$at.values', appL10n.viewUiValuesCategories(values.length, rawCategories.length));
-    }
-    var bad = 0;
-    final parsed = <double?>[
-      for (var j = 0; j < categories.length; j++)
-        if (j < values.length) _chartValue(values[j], () => bad++) else null,
-    ];
-    if (bad > 0) ctx.note('$at.values', appL10n.viewUiNonFiniteValues(bad));
-    series.add(
-      DshUiSeries(name: item is Map ? _clip(_string(item['name']), 40) : null, values: List.unmodifiable(parsed)),
-    );
-  }
-  if (series.isEmpty) {
-    return ctx.broken('$path.series', appL10n.viewUiNoSeries, type: 'chart');
-  }
-  var kept = series;
-  if (kind == DshUiChartKind.donut && kept.length > 1) {
-    ctx.note('$path.series', appL10n.viewUiDonutSeries(kept.length - 1));
-    kept = kept.sublist(0, 1);
-    notes.add(appL10n.viewUiFirstSeries);
-  } else if (kept.length > DshUiLimits.series) {
-    ctx.note('$path.series', appL10n.viewUiSeriesLimit(kept.length, DshUiLimits.series));
-    kept = kept.sublist(0, DshUiLimits.series);
-    notes.add(appL10n.viewUiFirstSeriesCount(DshUiLimits.series));
-  }
-  if (kept.every((s) => s.values.every((v) => v == null))) {
-    if (ctx.p.plugin) return DshUiEmpty(path: path, type: 'chart');
-    return ctx.broken('$path.series', appL10n.viewUiNoFiniteValues, type: 'chart');
-  }
-  return DshUiChart(
-    path: path,
-    kind: kind,
-    categories: List.unmodifiable(categories),
-    series: List.unmodifiable(kept),
-    unit: _clip(_string(raw['unit'])?.trim(), 12),
-    caption: _clip(_string(raw['caption']), DshUiLimits.label),
-    truncation: notes.isEmpty ? null : appL10n.viewUiTruncated(notes.join(appL10n.viewListSeparator)),
-  );
-}
-
-/// 图表值：有限数；数字字符串里的千分位逗号和末尾的 % 也认。
-double? _chartValue(Object? value, void Function() onBad) {
-  if (value is DshUiMissing) return null;
-  if (value is num) {
-    if (value.isFinite) return value.toDouble();
-    onBad();
-    return null;
-  }
-  if (value is String) {
-    var s = value.trim().replaceAll(',', '').replaceAll('_', '');
-    if (s.endsWith('%')) s = s.substring(0, s.length - 1).trim();
-    final parsed = double.tryParse(s);
-    if (parsed != null && parsed.isFinite) return parsed;
-  }
-  if (value != null) onBad();
-  return null;
 }
 
 DshUiNode _compare(Map<String, Object?> raw, String path, _Ctx ctx) {
@@ -1304,6 +1163,29 @@ String dshUiSummary(DshUiView view) {
   return body.isEmpty ? appL10n.viewUiSummaryBody(title) : appL10n.viewUiSummaryTitleBody(title, body);
 }
 
+/// A mini app's (```dsh-app) one line in a copied or shared reply: its title.
+String dshAppSummaryOf(String html) {
+  final title = _appTitle(html)?.replaceAll(_whitespace, ' ').replaceAll(_tag, '').trim();
+  return appL10n.viewUiSummaryApp(title == null || title.isEmpty ? appL10n.viewAppUntitled : _summaryClip(title));
+}
+
+/// The text of the first `<title>` in the first 8 KB, found by plain index
+/// scans (linear, whatever the page holds).
+String? _appTitle(String html) {
+  final head = (html.length > 8192 ? html.substring(0, 8192) : html).toLowerCase();
+  final open = head.indexOf('<title');
+  if (open < 0) return null;
+  final start = head.indexOf('>', open);
+  if (start < 0) return null;
+  final end = head.indexOf('</title', start);
+  return html.substring(start + 1, end < 0 ? head.length : end);
+}
+
+final _tag = RegExp(r'<[^<>]*>');
+
+/// Like the renderer, the first word of the info string decides: ```dsh-app demo.
+final _dshAppOpenFence = RegExp(r'^(\s{0,3})(`{3,}|~{3,})\s*dsh-app(?:\s.*)?$');
+
 /// 源文本 → 一行摘要；画不了时给一句通用的。
 String dshUiSummaryOf(String source) => switch (parseDshUi(source)) {
   DshUiParsed(:final view) => dshUiSummary(view),
@@ -1316,23 +1198,13 @@ String _summaryClip(String text) {
 }
 
 String? _componentSummary(DshUiNode node) {
-  String withUnit(double? v, String? unit) {
-    if (v == null) return '—';
-    final n = formatDshUiNumber(v);
-    if (unit == null || unit.isEmpty) return n;
-    return unit == '%' ? '$n%' : '$n $unit';
-  }
-
   return switch (node) {
     DshUiLayout() || DshUiControlContainer() => null,
     DshUiInput(:final label) => label,
     DshUiControlDisplay(:final text) => text,
     DshUiText(:final text) => appL10n.viewUiSummaryText(text.trim()),
     DshUiMetric(:final label, :final value) => '$label=$value',
-    DshUiChart(:final categories, :final series, :final unit) => appL10n.viewUiSummaryChart(
-      [for (var i = 0; i < categories.length; i++) '${categories[i]}=${withUnit(series.first.values[i], unit)}']
-          .join(', '),
-    ),
+    final DshUiChart chart => _chartSummary(chart),
     DshUiCompare(:final items) => appL10n.viewUiSummaryCompare(items.map((i) => i.title).join('/')),
     DshUiSteps(:final items) => appL10n.viewUiSummarySteps(items.map((i) => i.label).join('/')),
     DshUiCallout(:final text) => appL10n.viewUiSummaryCallout(text.trim()),
@@ -1351,6 +1223,19 @@ String? _componentSummary(DshUiNode node) {
       [for (final c in curves) ?c.name, if (points.isNotEmpty) '${points.length}'].join('/'),
     ),
     DshUiQuiz(:final question) => appL10n.viewUiSummaryQuiz(question.trim()),
+    DshUiTimer(:final label, :final mode, :final seconds, :final until) => appL10n.viewUiSummaryTimer(
+      [
+        ?label,
+        switch (mode) {
+          DshUiTimerMode.down => '${seconds}s',
+          DshUiTimerMode.up => '+',
+          DshUiTimerMode.until => until!.toIso8601String(),
+        },
+      ].join(' '),
+    ),
+    DshUiChecklist(:final label, :final items) => appL10n.viewUiSummaryChecklist(
+      [?label, items.map((i) => i.label).join('/')].join(': '),
+    ),
   };
 }
 
@@ -1400,13 +1285,14 @@ String formatDshUiCompact(double value) {
 /// 其他代码块原样保留。
 String dshUiPlainText(String markdown) {
   final repaired = fenceBareDshUiViews(markdown);
-  if (!repaired.contains('dsh-ui')) return repaired;
+  if (!repaired.contains('dsh-ui') && !repaired.contains('dsh-app')) return repaired;
   final lines = repaired.split('\n');
   final out = <String>[];
   var i = 0;
   while (i < lines.length) {
     final line = lines[i];
-    final match = _dshUiOpenFence.firstMatch(line);
+    final app = _dshAppOpenFence.firstMatch(line);
+    final match = app ?? _dshUiOpenFence.firstMatch(line);
     if (match == null) {
       // 别的围栏：整块原样保留，里面的 dsh-ui 字样不当作开头。
       final other = _anyOpenFence.firstMatch(line);
@@ -1433,7 +1319,8 @@ String dshUiPlainText(String markdown) {
       i++;
     }
     if (i < lines.length) i++;
-    out.add('${match.group(1)}${dshUiSummaryOf(body.join('\n'))}');
+    final source = body.join('\n');
+    out.add('${match.group(1)}${app == null ? dshUiSummaryOf(source) : dshAppSummaryOf(source)}');
   }
   return out.join('\n');
 }

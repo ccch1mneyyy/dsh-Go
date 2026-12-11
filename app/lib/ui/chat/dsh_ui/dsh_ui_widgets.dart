@@ -16,6 +16,9 @@ import 'dsh_ui_live_controls.dart';
 import 'dsh_ui_model.dart';
 import 'dsh_ui_plot.dart';
 import 'dsh_ui_quiz.dart';
+import 'dsh_ui_checklist.dart';
+import 'dsh_ui_fullscreen.dart';
+import 'dsh_ui_timer.dart';
 import 'dsh_ui_rolling.dart';
 import 'dsh_ui_plugin_styles.dart';
 import 'dsh_ui_reply.dart';
@@ -25,9 +28,28 @@ import 'dsh_ui_style.dart';
 /// 一张视图：卡片外框（圆角 20）+ 标题 + 组件。回答组件的状态从
 /// [DshUiScope] 读；没有 scope 时只读展示。
 class DshUiCard extends StatefulWidget {
-  const DshUiCard({super.key, required this.view, this.animate = false, this.memoryKey});
+  const DshUiCard({
+    super.key,
+    required this.view,
+    this.animate = false,
+    this.memoryKey,
+    this.trailing,
+    this.appear = false,
+    this.liveLook = false,
+  });
 
   final DshUiView view;
+
+  /// Below the card's content, inside it: the component still being written
+  /// while the card streams (a ghost of it).
+  final Widget? trailing;
+
+  /// The card is streaming: a component that arrives now fades and rises in.
+  final bool appear;
+
+  /// The streamed part of a live card: its inputs already look like a live
+  /// card's (and wait, disabled, until it is finished).
+  final bool liveLook;
 
   /// A live card keeps the person's edits under this key (see [DshUiLiveHost]).
   final String? memoryKey;
@@ -40,6 +62,11 @@ class DshUiCard extends StatefulWidget {
 }
 
 class _DshUiCardState extends State<DshUiCard> {
+  /// The card's content keeps its place in the tree when the shell around it
+  /// changes (a streamed live card coming alive once finished): nothing
+  /// already on screen is built a second time.
+  final _content = GlobalKey();
+
   /// 正在发出的回复（点下到 `onReply` 返回之间）。
   DshUiReply? _sending;
 
@@ -93,6 +120,7 @@ class _DshUiCardState extends State<DshUiCard> {
     final theme = Theme.of(context);
     final answering = _answering(DshUiScope.maybeOf(context));
     Widget content(BuildContext context, DshUiView shown) => Column(
+      key: _content,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (shown.title case final title?) ...[
@@ -103,20 +131,23 @@ class _DshUiCardState extends State<DshUiCard> {
           const SizedBox(height: 12),
         ],
         DshUiNodeView(node: shown.root),
+        if (widget.trailing case final trailing?) ...[const SizedBox(height: DshUiMetrics.gap), trailing],
       ],
     );
     final mode = answering.mode;
     final sendingForm = mode == _Mode.sending && answering.sending?.kind == DshUiReplyKind.form;
     return _CardContext(
       view: view,
+      memoryKey: widget.memoryKey,
       animate: widget.animate,
+      appear: widget.appear,
       answering: answering,
       child: GlassSurface(
         tier: GlassTier.card,
         borderRadius: AppShape.radiusLg,
         padding: const EdgeInsets.all(DshUiMetrics.cardPadding),
         child: view.live == null
-            ? content(context, view)
+            ? (widget.liveLook ? DshUiLiveMarker(child: content(context, view)) : content(context, view))
             : DshUiLiveHost(
                 view: view,
                 memoryKey: widget.memoryKey,
@@ -167,10 +198,19 @@ class _Answering {
 }
 
 class _CardContext extends InheritedWidget {
-  const _CardContext({required this.view, required this.animate, required this.answering, required super.child});
+  const _CardContext({
+    required this.view,
+    required this.animate,
+    required this.answering,
+    required super.child,
+    this.memoryKey,
+    this.appear = false,
+  });
 
   final DshUiView view;
+  final String? memoryKey;
   final bool animate;
+  final bool appear;
   final _Answering answering;
 
   static _CardContext? of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<_CardContext>();
@@ -178,12 +218,19 @@ class _CardContext extends InheritedWidget {
   @override
   bool updateShouldNotify(_CardContext old) =>
       old.view != view ||
+      old.memoryKey != memoryKey ||
       old.animate != animate ||
+      old.appear != appear ||
       old.answering.mode != answering.mode ||
       old.answering.answer != answering.answer ||
       old.answering.sending != answering.sending ||
       old.answering.onSend != answering.onSend;
 }
+
+/// Where state of [context]'s card that outlives the card widget is kept (a
+/// timer's clock, a checklist's ticks): one per message and card source.
+/// Null outside a chat message, or while the card is still being written.
+String? dshUiCardMemoryKey(BuildContext context) => _CardContext.of(context)?.memoryKey;
 
 /// 一个节点（含它的截断说明）。
 class DshUiNodeView extends StatelessWidget {
@@ -198,15 +245,22 @@ class DshUiNodeView extends StatelessWidget {
     final animate = _CardContext.of(context)?.animate ?? plugin?.animate ?? false;
     final node = this.node;
     if (DshUiPluginScope.hides(context, node)) return const SizedBox.shrink();
+    // A model card's charts, plots and big tables open full screen from a key
+    // above them. Plugin views keep the layout their author drew.
+    final card = plugin == null ? _CardContext.of(context) : null;
+    Widget expandable(Widget child) =>
+        card == null ? child : DshUiExpandable(node: node, title: card.view.title, child: child);
     final Widget base = switch (node) {
       DshUiLayout(row: false) => _StackView(node: node, depth: depth),
       DshUiLayout(row: true) => _RowView(node: node, depth: depth),
       DshUiText(restricted: true) => DshUiPlainText(node.text, muted: node.muted),
       DshUiText() => _TextView(node: node),
       DshUiMetric() => _MetricView(node: node),
-      DshUiPlot() => DshUiPlotView(key: ValueKey(node.path), node: node, animate: animate),
+      DshUiPlot() => expandable(DshUiPlotView(key: ValueKey(node.path), node: node, animate: animate)),
       DshUiQuiz() => DshUiQuizView(key: ValueKey(node.path), node: node),
-      DshUiChart() => _ChartBlock(node: node, animate: animate),
+      DshUiTimer() => DshUiTimerView(key: ValueKey(node.path), node: node),
+      DshUiChecklist() => DshUiChecklistView(key: ValueKey(node.path), node: node),
+      DshUiChart() => expandable(_ChartBlock(node: node, animate: animate)),
       DshUiCompare() => _CompareView(node: node),
       DshUiSteps() => _StepsView(node: node),
       DshUiCallout() => _CalloutView(node: node),
@@ -218,7 +272,7 @@ class DshUiNodeView extends StatelessWidget {
       DshUiList() => DshUiListBlock(node: node),
       DshUiKeyValue() => DshUiKeyValueBlock(node: node),
       DshUiProgress() => DshUiProgressBlock(node: node),
-      DshUiTable() => DshUiTableBlock(node: node),
+      DshUiTable() => expandable(DshUiTableBlock(node: node)),
       DshUiActions() => DshUiActionsBlock(node: node),
       DshUiImage() => DshUiImageBlock(node: node),
       DshUiEmptyState() => DshUiEmptyStateBlock(node: node),
@@ -274,14 +328,81 @@ class _StackView extends StatelessWidget {
       for (final child in node.children)
         if (!DshUiPluginScope.hides(context, child)) child,
     ];
+    // A card's top-level parts may arrive one by one while it streams: each
+    // keeps its place in the tree from then on, so nothing redraws twice.
+    final appear = depth == 0 && (_CardContext.of(context)?.appear ?? false);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (var i = 0; i < children.length; i++) ...[
           if (i > 0) SizedBox(height: gap),
-          DshUiNodeView(node: children[i], depth: depth + 1),
+          if (depth == 0)
+            _Appear(enabled: appear, child: DshUiNodeView(node: children[i], depth: depth + 1))
+          else
+            DshUiNodeView(node: children[i], depth: depth + 1),
         ],
       ],
+    );
+  }
+}
+
+/// A part that arrived while its card streams: fades and rises in once. One
+/// that was already there when the card was built (the history, a finished
+/// card) simply is there.
+class _Appear extends StatefulWidget {
+  const _Appear({required this.enabled, required this.child});
+
+  final bool enabled;
+  final Widget child;
+
+  @override
+  State<_Appear> createState() => _AppearState();
+}
+
+class _AppearState extends State<_Appear> with SingleTickerProviderStateMixin {
+  AnimationController? _in;
+  CurvedAnimation? _curve;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.enabled) _in = AnimationController(vsync: this, duration: AppMotion.standard);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final controller = _in;
+    if (controller == null || controller.isAnimating || controller.isCompleted) return;
+    if (AppMotion.reduced(context)) {
+      controller.value = 1;
+      return;
+    }
+    _curve ??= CurvedAnimation(parent: controller, curve: AppMotion.enter);
+    controller.forward();
+  }
+
+  @override
+  void dispose() {
+    _curve?.dispose();
+    _in?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = _in;
+    if (controller == null) return widget.child;
+    // The same two wrappers for its whole life (at rest: opacity 1, no
+    // offset), so the part below is never rebuilt from scratch.
+    final curve = _curve ?? controller;
+    return FadeTransition(
+      opacity: curve,
+      child: AnimatedBuilder(
+        animation: curve,
+        child: widget.child,
+        builder: (context, child) => Transform.translate(offset: Offset(0, (1 - curve.value) * 8), child: child),
+      ),
     );
   }
 }
@@ -296,7 +417,12 @@ class _RowView extends StatelessWidget {
 
   static double _minWidth(DshUiNode node) => switch (node) {
     DshUiMetric() => 96,
+    // Two gauges side by side on a phone, like two metrics.
+    DshUiChart(kind: DshUiChartKind.gauge) => 150,
     DshUiChart() || DshUiTable() => 260,
+    DshUiTimer(mode: DshUiTimerMode.until) => 160,
+    DshUiTimer() => 180,
+    DshUiChecklist() => 200,
     DshUiCompare() => 280,
     DshUiOptions() || DshUiConfirm() || DshUiActions() => 220,
     DshUiLayout() || DshUiList() => 200,

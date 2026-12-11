@@ -129,6 +129,9 @@ const dshUiChatComponents = [
   'spacer',
   'plot',
   'quiz',
+  'timer',
+  'countdown',
+  'checklist',
 ];
 
 // ───────────────────────── 节点 ─────────────────────────
