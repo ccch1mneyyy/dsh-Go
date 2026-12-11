@@ -35,23 +35,19 @@ DshClient _client(HttpServer server, {bool background = false}) {
   return client;
 }
 
-Future<void> _failure(
-  HttpRequest request,
-  Map<String, dynamic> body,
-  String code,
-  String endpoint,
-) => wire.answer(request, {
-  'type': 'server-response',
-  'rpcId': body['rpcId'],
-  'result': {
-    'ok': false,
-    'error': {
-      'code': code,
-      'message': 'refused',
-      'details': {'endpoint': endpoint},
-    },
-  },
-});
+Future<void> _failure(HttpRequest request, Map<String, dynamic> body, String code, String endpoint) =>
+    wire.answer(request, {
+      'type': 'server-response',
+      'rpcId': body['rpcId'],
+      'result': {
+        'ok': false,
+        'error': {
+          'code': code,
+          'message': 'refused',
+          'details': {'endpoint': endpoint},
+        },
+      },
+    });
 
 void main() {
   for (final background in [false, true]) {
@@ -127,11 +123,7 @@ void main() {
         final endpoint = body['method'] as String;
         called.add(endpoint);
         expect(body['payload'], {
-          'args': {
-            'workspaceFileScopeId': 's',
-            'path': 'report.docx',
-            'priority': 'foreground',
-          },
+          'args': {'workspaceFileScopeId': 's', 'path': 'report.docx', 'priority': 'foreground'},
         });
         if (endpoint == 'officeKit/render' && missing != 'none') {
           if (missing == 'http') {
@@ -172,12 +164,30 @@ void main() {
   }
 
   test('legacy-only carrier reaches only its allowed routes', () async {
-    final carrier = _Carrier(allowed: {'session/modelCatalog', 'officeToPdf/render'});
+    final carrier = _Carrier(allowed: {'session/modelCatalog', 'officeToPdf/render', 'subagents/interruptByParent'});
     final client = DshClient.withCarrier(carrier, backgroundLists: true);
     addTearDown(client.close);
     expect((await client.listModels()).models.single.id, 'm');
     expect((await client.renderOfficePdf('s', 'a.docx')).pdf, [37, 80, 68, 70]);
-    expect(carrier.called, ['session/modelCatalog', 'officeToPdf/render']);
+    await client.interruptSubagent(_child);
+    expect(carrier.called, ['session/modelCatalog', 'officeToPdf/render', 'subagents/interruptByParent']);
+  });
+
+  test('a user-only carrier interrupts with only the child id', () async {
+    final carrier = _Carrier(allowed: {'subagents/interruptByUser'});
+    final client = DshClient.withCarrier(carrier);
+    addTearDown(client.close);
+    await client.interruptSubagent(_child);
+    expect(carrier.called, ['subagents/interruptByUser']);
+  });
+
+  test('a missing interrupt endpoint does not cross a carrier refusal', () async {
+    const error = DshHttpException(404, 'not served');
+    final carrier = _Carrier(allowed: {'subagents/interruptByParent'}, failure: error);
+    final client = DshClient.withCarrier(carrier);
+    addTearDown(client.close);
+    await expectLater(client.interruptSubagent(_child), throwsA(same(error)));
+    expect(carrier.called, ['subagents/interruptByParent']);
   });
 
   test('absence does not cross a carrier refusal of the legacy endpoint', () async {
@@ -204,7 +214,8 @@ void main() {
       addTearDown(client.close);
       await expectLater(client.listModels(), throwsA(same(error)));
       await expectLater(client.renderOfficePdf('s', 'a.docx'), throwsA(same(error)));
-      expect(carrier.called, ['models/catalog', 'officeKit/render']);
+      await expectLater(client.interruptSubagent(_child), throwsA(same(error)));
+      expect(carrier.called, ['models/catalog', 'officeKit/render', 'subagents/interruptByParent']);
     });
   }
 
@@ -219,6 +230,8 @@ void main() {
     expect(carrier.called, isEmpty);
   });
 }
+
+const _child = SubagentAddress(parentSessionId: 'parent', childSessionId: 'child', mode: SubagentMode.continuable);
 
 class _Carrier extends DshCarrier {
   _Carrier({this.allowed, this.failure});
@@ -244,6 +257,13 @@ class _Carrier extends DshCarrier {
     if (endpoint.endsWith('/render')) {
       expect(timeout, const Duration(minutes: 3));
       return const RpcOk(_pdf);
+    }
+    if (endpoint.startsWith('subagents/interruptBy')) {
+      expect(args, {
+        'childSessionId': 'child',
+        if (endpoint.endsWith('ByParent')) ...{'parentSessionId': 'parent', 'mode': 'continuable'},
+      });
+      return const RpcOk({'accepted': true});
     }
     return const RpcOk(_catalog);
   }
