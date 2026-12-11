@@ -171,7 +171,7 @@ class SocialClient {
     final now = _retryNowMilliseconds();
     // An unavailable native clock ignores the hint, not the HTTP failure.
     if (now == -1) return;
-    // The relay never asks for more than an hour.
+    // Cap each relay hint at one hour.
     final until = now + Duration(seconds: seconds > 3600 ? 3600 : seconds).inMilliseconds;
     if (_mailRetryAtMs == null || until > _mailRetryAtMs!) _mailRetryAtMs = until;
   }
