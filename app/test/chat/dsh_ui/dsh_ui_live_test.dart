@@ -422,6 +422,27 @@ void main() {
       expect(sent, isEmpty);
     });
 
+    testWidgets('a stepper keeps every digit of a fine step', (tester) async {
+      await pumpCard(
+        tester,
+        card({
+          'v': 2,
+          'type': 'stack',
+          'children': [
+            {'type': 'stepper', 'label': 's', 'bind': 's', 'min': 0, 'max': 1, 'step': 1.01e-9},
+            {
+              'type': 'metric',
+              'label': 'scaled',
+              'value': {'=': 's * 1e9', 'digits': 2},
+            },
+          ],
+        }),
+      );
+      await tester.tap(find.byKey(const ValueKey('stepper-up:view.children[0]')));
+      await pumpFrames(tester, 20);
+      expect(find.text('1.01'), findsOneWidget);
+    });
+
     testWidgets('edits survive the card being built again', (tester) async {
       await pumpCard(tester, card(budget));
       await tester.tap(find.byKey(const ValueKey('stepper-up:view.children[1]')));

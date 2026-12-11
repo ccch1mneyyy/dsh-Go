@@ -256,7 +256,8 @@ int _decimals(double n) {
 
 /// Decimals a slider's or stepper's values can have: its start plus whole
 /// steps, or its end (where a step stops short).
-int _places(DshUiInput input) => [input.step, input.min, input.max].map(_decimals).reduce(math.max).clamp(0, 10);
+int _places(DshUiInput input, {int most = 10}) =>
+    [input.step, input.min, input.max].map(_decimals).reduce(math.max).clamp(0, most);
 
 /// A slider's or stepper's [value] as the card shows it and a form sends it:
 /// as many decimals as its step and start need (a 0.25 step shows 100.25,
@@ -283,7 +284,7 @@ class _LiveStepper extends StatelessWidget {
     // Round away float noise (0.1 + 0.2) to the decimals a value can have
     // (start 0.25 by 1 → 1.25), never to the value's size: a 0.01 step from
     // 100000000000 still moves.
-    final next = double.parse((steps * node.step + node.min).toStringAsFixed(_places(node)));
+    final next = double.parse((steps * node.step + node.min).toStringAsFixed(_places(node, most: 20)));
     return next.clamp(node.min, node.max);
   }
 
