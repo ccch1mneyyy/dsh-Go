@@ -76,7 +76,7 @@ Variation $variant is for the writer only. Keep this number off the card.''';
           ownerAlias: alias.isEmpty ? _field(fields['ownerAlias'], 24) : alias,
           publicPersona: _field(fields['publicPersona'], 60),
           tags: List.unmodifiable(
-            tags.take(3).where((tag) => tag is! String || tag.trim().isNotEmpty).map((tag) => _field(tag, 12)),
+            tags.take(3).where((tag) => tag is! String || tag.trim().isNotEmpty).map((tag) => _field(tag, 12)).toSet(),
           ),
           greetingLine: _field(fields['greetingLine'], 30),
         );

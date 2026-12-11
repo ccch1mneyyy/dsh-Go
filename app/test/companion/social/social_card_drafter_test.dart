@@ -108,6 +108,24 @@ void main() {
     }
   });
 
+  test('draft interests keep their first occurrence after cleaning and clipping', () async {
+    for (final (tags, expected) in const [
+      ([' tea ', 'tea', 'rain', 'unused'], ['tea', 'rain']),
+      (['coffee roasting', 'coffee roasters', 'rain', 'unused'], ['coffee roast', 'rain']),
+      (['paper\nboats', 'paper boats', 'rain'], ['paper boats', 'rain']),
+      (['caf\u00e9', 'cafe\u0301', 'caf\u00e9'], ['caf\u00e9', 'cafe\u0301']),
+    ]) {
+      final inputs = <String>[];
+      final response = jsonEncode({..._reply, 'tags': tags});
+      final draft = await ModelSocialCardDrafter(
+        _replies([response], inputs),
+        () => 'en',
+      ).draft(base: _base, persona: '', variant: 0);
+      expect(draft.tags, expected);
+      expect(inputs, hasLength(1));
+    }
+  });
+
   test('blank tags do not hide a non-string tag in the same reply', () async {
     final inputs = <String>[];
     final draft = await ModelSocialCardDrafter(
