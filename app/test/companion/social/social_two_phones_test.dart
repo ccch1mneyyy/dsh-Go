@@ -1418,6 +1418,122 @@ void main() {
     return frame;
   }
 
+  test('saved lone surrogates do not prevent reopening the porch and its journal', () async {
+    await pair();
+    const oldText = '旧文字\uD800';
+    final store = await phoneStore(guest);
+    final identity = await guest.container.read(socialIdentityProvider.future);
+    final saved = await guest.codec.sign(
+      guest.state.card!.copyWith(greetingLine: oldText),
+      identity,
+      updatedAtMs: worker.now.millisecondsSinceEpoch + 1,
+    );
+    store.savePublished(saved.card, saved.json);
+    final hostWire = (await host.codec.verify((await phoneStore(host)).ownWire!)).canonical;
+    final visitId = encodeSocialBase64(Uint8List(16));
+    expect(
+      store.startVisit(
+        SocialVisit(
+          id: visitId,
+          localKey: visitId,
+          selfRole: VisitSpeaker.guest,
+          guest: saved.card,
+          host: host.state.card!,
+          guestWire: saved.canonical,
+          hostWire: hostWire,
+          rosterGeneration: store.rosterGeneration,
+          admittedAt: worker.now,
+          startedAt: worker.now,
+          deadline: worker.now.add(const Duration(hours: 24)),
+          finishedAt: worker.now,
+          gift: VisitGift.none,
+          prefix: [
+            const VisitLine(VisitSpeaker.guest, oldText),
+            const VisitLine(VisitSpeaker.host, '坐一会吧。'),
+            const VisitLine(VisitSpeaker.guest, '谢谢你。'),
+            const VisitLine(VisitSpeaker.host, '下次见。'),
+          ],
+          phase: SocialVisitPhase.done,
+          realCount: 4,
+          report: oldText,
+        ),
+      ),
+      isTrue,
+    );
+    expect(
+      store.receivePostcard(
+        VisitPostcard(
+          id: 'saved-journal',
+          kind: PostcardKind.received,
+          guest: host.state.card!,
+          host: saved.card,
+          at: worker.now,
+          report: '旧报告\uDC00',
+          guestGift: '',
+          hostGift: '',
+          transcript: [const VisitLine(VisitSpeaker.guest, oldText)],
+        ),
+      ),
+      isTrue,
+    );
+
+    guest.restart();
+    await guest.actions.sync();
+    expect(guest.state.ready, isTrue);
+    expect(guest.state.card!.greetingLine, oldText);
+    expect(guest.state.postcards.single.report, '旧报告\uDC00');
+    expect(guest.state.postcards.single.transcript.single.text, oldText);
+    final restored = (await phoneStore(guest)).visit(visitId)!;
+    expect(restored.report, oldText);
+    expect(restored.prefix.first.text, oldText);
+    expect((await guest.codec.verify(jsonDecode(restored.guestWire))).canonical, saved.canonical);
+    expect(await guest.actions.createInvite(), isNotNull);
+  });
+
+  test('new malformed text is discarded without blocking good mail in the same batch', () async {
+    await pair();
+    final identity = await guest.container.read(socialIdentityProvider.future);
+    final original = guest.state.card!;
+    final badCard = await guest.codec.sign(
+      original.copyWith(greetingLine: '新名片\uD800'),
+      identity,
+      updatedAtMs: worker.now.millisecondsSinceEpoch + 1,
+    );
+    final to = await host.codec.verify((await phoneStore(host)).ownWire!);
+    await guest.container.read(socialClientProvider).postMail(
+      host.id,
+      sealSocialMail(
+        self: identity,
+        from: badCard,
+        to: to,
+        kind: 'card',
+        at: worker.now.millisecondsSinceEpoch,
+        body: const {},
+      ),
+    );
+    for (final (id, text) in [('bad-report', '新报告\uDC00'), ('good-report', '客人留下了茶。')]) {
+      await injectDialogueFrame('postcard', {
+        'id': id,
+        'at': worker.now.millisecondsSinceEpoch,
+        'reportForHostOwner': text,
+        'guestGift': '茶',
+        'hostGift': '',
+        'transcript': [
+          {'speaker': 'guest', 'text': '我带来了茶。'},
+        ],
+      });
+    }
+
+    expect(worker.mail[host.id], hasLength(3));
+    await host.actions.sync();
+    expect(worker.mail[host.id], isEmpty);
+    expect(host.state.neighbors.single.card.greetingLine, original.greetingLine);
+    expect(host.state.postcards.single.report, '客人留下了茶。');
+    expect((await phoneStore(host)).hasVisitReceipt('received.${guest.id}.bad-report'), isFalse);
+    await host.actions.sync();
+    expect(host.state.postcards, hasLength(1));
+  });
+
   test('asynchronous neighbors each speak twice and remember one matching visit', () async {
     final (guestRunner, hostRunner, guestMemory, hostMemory) = await enableDialogues();
     await openDialogue();
