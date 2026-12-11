@@ -9,10 +9,10 @@ const maxJsonLineBytes = 4 * 1024 * 1024;
 async function executeRgBody(args, ctx) {
   const normalized = ['--case-sensitive'];
   const globs = [], paths = [], rawPatterns = [];
-  let modified = false, literal = false, patternSeen = false;
+  let sort, nullPaths = false, literal = false, patternSeen = false;
   const options = [];
   for (let index = 0; index < args.length && args[index] !== '--'; index++) {
-    if (['--regexp', '-e', '--glob', '-g'].includes(args[index])) index++;
+    if (['--regexp', '-e', '--glob', '-g', '--path-separator'].includes(args[index])) index++;
     else options.push(args[index]);
   }
   const files = options.includes('--files'), json = options.includes('--json');
@@ -35,7 +35,13 @@ async function executeRgBody(args, ctx) {
       if (literal) { paths.push(arg); continue; }
       if (arg === '--') { literal = true; continue; }
       if (arg === '--no-config') continue;
-      if (arg === '--sort=modified') { modified = true; continue; }
+      if (arg === '--sort=modified' || arg === '--sort=path') { sort = arg.slice(7); continue; }
+      if (arg === '--null' || arg === '-0') { nullPaths = true; continue; }
+      if (arg === '--path-separator' || arg.startsWith('--path-separator=')) {
+        const value = arg === '--path-separator' ? args[++index] : arg.slice(17);
+        if (value !== '/') return unsupported('非 / 的输出路径分隔符');
+        continue;
+      }
       if (flags.has(arg)) { normalized.push(arg); continue; }
       if (arg.startsWith('--regexp=') || arg === '--regexp' || arg === '-e') {
         const value = arg.startsWith('--regexp=') ? arg.slice(9) : args[++index];
@@ -52,12 +58,12 @@ async function executeRgBody(args, ctx) {
       else paths.push(arg);
     }
   } catch (error) { return unsupported(error.message); }
-  if (modified && !files) return unsupported('在 --files 以外按修改时间排序');
+  if (sort && !files) return unsupported('在 --files 以外排序');
+  if (nullPaths && !files) return unsupported('在 --files 以外输出 NUL 路径分隔符');
   if (!files && !json && globs.some(value => !value.startsWith('!'))) return unsupported('非 JSON 输出的正向 include glob');
-  if (files && globs.some(value => !value.startsWith('!') && (value.includes('**') || /[{}]/.test(value)))) return unsupported('包含 ** 或花括号的正向 glob');
   normalized.push(...globs.map(value => `--glob=${value}`));
   for (const path of paths) {
-    if (path.includes('\n')) return unsupported('含换行符的搜索路径');
+    if (!files && path.includes('\n')) return unsupported('含换行符的搜索路径');
     // just-bash 3.6.0 不接受 --；绝对化以短横开头的字面路径，防止再解析成选项。
     normalized.push(path.startsWith('-') ? ctx.fs.resolvePath(ctx.cwd, path) : path);
   }
@@ -67,20 +73,54 @@ async function executeRgBody(args, ctx) {
       if ((await ctx.fs.stat(absolute)).isFile && (await ctx.fs.readFileBuffer(absolute)).includes(0)) return unsupported('默认二进制文件搜索；可明确使用 --text');
     }
   }
-  const result = json
+  const result = files
+    ? await listFiles({ ctx, options, globs, paths, sort, nullPaths })
+    : json
     ? await searchJson({ ctx, normalized, options, rawPatterns, fixed, globs, paths })
     : await ctx.origCommand(normalized);
   if (result.stderr.includes('invalid regex:')) result.stderr = result.stderr.replace('invalid regex:', 'regex parse error:');
   if (result.exitCode !== 0 && result.stderr) result.exitCode = 2;
-  if (modified && result.exitCode === 0) {
-    const facts = await Promise.all(result.stdout.split('\n').filter(Boolean).map(async path => ({ path, mtime: +(await ctx.fs.stat(ctx.fs.resolvePath(ctx.cwd, path))).mtime })));
-    facts.sort((a, b) => a.mtime - b.mtime || a.path.localeCompare(b.path, 'en'));
-    result.stdout = facts.map(item => item.path).join('\n') + (facts.length ? '\n' : '');
-  }
   return result;
 }
 // 仅本 OHOS rg 使用的私有源码构建；不改原 npm 包或其他使用者，见 runtime/ohos/process/README.md。
 import { RE2JS } from './build/re2js-unicode.mjs';
+
+// Reuse the same ordered glob/ignore walker as JSON search. Keep path records
+// NUL-separated internally: a filename can contain newlines, including while
+// --sort=modified gathers metadata. One vanished file must not erase its peers.
+async function listFiles({ ctx, options, globs, paths, sort, nullPaths }) {
+  validateRgGlobs(globs);
+  const explicit = [], directories = [], diagnostics = [];
+  for (const path of paths) {
+    try {
+      if ((await ctx.fs.stat(ctx.fs.resolvePath(ctx.cwd, path))).isFile) explicit.push(path);
+      else directories.push(path === '.' ? './' : path);
+    } catch (error) {
+      if (!isRgFilesystemError(error)) throw error;
+      diagnostics.push(rgDiagnostic(error));
+    }
+  }
+  const selected = paths.length && !directories.length ? { stdout: '', stderr: '' }
+    : await selectRgFiles(ctx, options, globs, directories);
+  if (selected.stderr) diagnostics.push(selected.stderr);
+  let listed = [...explicit, ...selected.stdout.split('\0').filter(Boolean)];
+  if (sort) {
+    const facts = await Promise.all(listed.map(async path => {
+      try {
+        return { path, key: Buffer.from(path), mtime: sort === 'modified' ? +(await ctx.fs.stat(ctx.fs.resolvePath(ctx.cwd, path))).mtime : 0 };
+      } catch (error) {
+        if (!isRgFilesystemError(error)) throw error;
+        return { error: rgDiagnostic(error) };
+      }
+    }));
+    for (const fact of facts) if (fact.error) diagnostics.push(fact.error);
+    listed = facts.filter(fact => !fact.error)
+      .sort((a, b) => a.mtime - b.mtime || Buffer.compare(a.key, b.key))
+      .map(fact => fact.path);
+  }
+  const separator = nullPaths ? '\0' : '\n';
+  return { stdout: listed.join(separator) + (listed.length ? separator : ''), stderr: diagnostics.join(''), exitCode: diagnostics.length ? 2 : listed.length ? 0 : 1 };
+}
 
 
 async function searchJson({ ctx, options, rawPatterns, fixed, globs, paths }) {
