@@ -576,8 +576,8 @@ class RealCompanionSocialController extends CompanionSocialController {
   @override
   Future<void> sync() => _inGeneration(() => _syncing ??= _ordered(_poll)
       .whenComplete(() {
+        if ((Zone.current[this] ?? _generation) == _generation) _syncing = null;
         if (!_isCurrent(null)) return;
-        _syncing = null;
         // A porch that failed to open is retried by the caller's next sync, not behind its back.
         if (ref.mounted && _opening != null) _resumeDialogues();
       })
