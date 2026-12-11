@@ -53,6 +53,82 @@ await test('replay schedule matches the app', async () => {
   assert.ok(Math.abs(plan.duration - want.duration) < 1e-6);
 });
 
+await test('initial autoplay respects full-text and pause choices', () => {
+  function exercise(action) {
+    function node(tag, text = '') {
+      const n = {
+        tagName: tag.toUpperCase(), children: [], ownText: text, attrs: {}, listeners: {}, dataset: {},
+        style: { setProperty() {} },
+        appendChild(child) { return this.insertBefore(child, null); },
+        insertBefore(child, next) {
+          if (child.parentNode) child.parentNode.removeChild(child);
+          const at = this.children.indexOf(next);
+          this.children.splice(at < 0 ? this.children.length : at, 0, child);
+          child.parentNode = this;
+          return child;
+        },
+        removeChild(child) { this.children.splice(this.children.indexOf(child), 1); child.parentNode = null; },
+        replaceChild(child, old) { this.insertBefore(child, old); this.removeChild(old); },
+        setAttribute(key, value) { this.attrs[key] = String(value); },
+        addEventListener(type, listener) { this.listeners[type] = listener; },
+        click() { this.listeners.click({ target: this }); },
+        get childNodes() { return this.children; },
+        get firstChild() { return this.children[0] || null; },
+        get nextSibling() { return this.parentNode?.children[this.parentNode.children.indexOf(this) + 1] || null; },
+        set textContent(value) { this.ownText = String(value); this.children = []; },
+        get textContent() { return this.ownText + this.children.map((c) => c.textContent).join(''); },
+      };
+      n.classList = { add() {}, contains: (name) => (n.className || '').split(' ').includes(name) };
+      return n;
+    }
+    const timers = new Map(), frames = new Map();
+    let nextId = 1;
+    const context = {
+      document: {
+        documentElement: { scrollHeight: 0 },
+        createElement: (tag) => node(tag), createElementNS: (_, tag) => node(tag),
+        createTextNode: (text) => node('#text', text), addEventListener() {}, removeEventListener() {},
+      },
+      window: { addEventListener() {}, scrollTo() {} },
+      setTimeout: (fn) => { const id = nextId++; timers.set(id, fn); return id; },
+      clearTimeout: (id) => timers.delete(id),
+      requestAnimationFrame: (fn) => { const id = nextId++; frames.set(id, fn); return id; },
+      cancelAnimationFrame: (id) => frames.delete(id),
+    };
+    // The real mount and click listeners run; timers only control event order, not elapsed time or layout.
+    runInNewContext(readFileSync(join(here, '..', 'viewer.js'), 'utf8'), context);
+    const viewer = context.window.DshgoViewer;
+    const conv = viewer.readConversation(conversation({ entries: [
+      { type: 'turn', t: 0, d: 500, end: 'completed' },
+      { type: 'user', t: 0, text: 'Hello' },
+      { type: 'reply', t: 100, d: 400, text: 'Ready' },
+    ] }));
+    const host = node('div');
+    const control = viewer.mount(host, conv, { download: false, autoplay: action !== 'disabled' });
+    const walk = (n) => [n, ...n.children.flatMap(walk)];
+    if (action === 'full') walk(host).find((n) => n.tagName === 'BUTTON' && n.textContent === '全文').click();
+    if (action === 'paused') {
+      const play = walk(host).find((n) => n.className === 'dv-key');
+      play.click();
+      play.click();
+    }
+    const before = control.time;
+    for (const [id, callback] of [...timers]) if (timers.delete(id)) callback();
+    const result = { before, after: control.time, duration: control.duration, frames: frames.size };
+    control.destroy();
+    return result;
+  }
+  const [full, paused, automatic, disabled] = ['full', 'paused', 'automatic', 'disabled'].map(exercise);
+  assert.ok(full.duration > 0);
+  assert.equal(full.before, full.duration);
+  assert.equal(full.after, full.duration);
+  assert.equal(full.frames, 0);
+  assert.equal(paused.after, paused.before);
+  assert.equal(paused.frames, 0);
+  assert.equal(automatic.frames, 1);
+  assert.equal(disabled.frames, 0);
+});
+
 await test('a tampered file or picture is refused', async () => {
   const env = JSON.parse(fixture.file);
   const code = env.code;
@@ -159,6 +235,19 @@ await test('hosted links: body read failure is a network error', async () => {
   assert.equal(pulls, 2);
 });
 
+await test('hosted links reject gzip output over the byte limit', async () => {
+  const limit = 64 * 1024 * 1024;
+  const envelope = JSON.parse(fixture.file);
+  envelope.name = '中'.repeat(Math.floor(limit / 3) + 1);
+  const text = JSON.stringify(envelope);
+  assert.ok(text.length < limit);
+  assert.ok(Buffer.byteLength(text, 'utf8') > limit);
+  const raw = crypto.getRandomValues(new Uint8Array(32));
+  const blob = await encrypt(text, raw);
+  assert.ok(blob.length < 20 * 1024 * 1024);
+  await assert.rejects(V.decryptHosted(blob.buffer, b64url(raw)), /format/);
+});
+
 await test('newer files ask for an update', async () => {
   const body = { v: 2, kind: 'conversation', schema: 2, title: 'x', start: '2026-10-24T00:00:00Z', entries: [] };
   await assert.rejects(Promise.resolve().then(() => V.readConversation(body)), /newer/);
@@ -187,6 +276,37 @@ await test('bounded conversation strings preserve Unicode pairs and their existi
     assert.ok(actual.length <= max + 1, field);
   }
   assert.equal(V.readConversation(conversation({ entries: [{ type: 'turn', end: 'a'.repeat(33) }] })).entries[0].end, 'a'.repeat(32) + '…');
+});
+
+await test('paragraph-ending backslashes remain literal while hard breaks still render', () => {
+  function node(tag, text = '') {
+    return {
+      tag, children: [], ownText: text,
+      appendChild(child) { this.children.push(child); return child; },
+      set textContent(value) { this.ownText = value; this.children = []; },
+      get textContent() { return this.ownText + this.children.map((c) => c.textContent).join(''); },
+    };
+  }
+  const context = { document: { createElement: (tag) => node(tag), createTextNode: (text) => node('#text', text) } };
+  // The public renderer runs unchanged; nodes record text and explicit line breaks.
+  runInNewContext(readFileSync(join(here, '..', 'viewer.js'), 'utf8'), context);
+  const cases = [
+    { source: 'Path C:\\', blocks: [['p', 'Path C:\\', 0]] },
+    { source: 'First line\nPath C:\\', blocks: [['p', 'First line\nPath C:\\', 0]] },
+    { source: 'Path C:\\\n\nNext', blocks: [['p', 'Path C:\\', 0], ['p', 'Next', 0]] },
+    { source: 'Path C:\\\n# Next', blocks: [['p', 'Path C:\\', 0], ['h1', 'Next', 0]] },
+    { source: 'First\\\nNext', blocks: [['p', 'FirstNext', 1]] },
+    { source: 'First  \nNext', blocks: [['p', 'FirstNext', 1]] },
+    { source: 'First\nNext', blocks: [['p', 'First\nNext', 0]] },
+  ];
+  const actual = cases.map(({ source }) => {
+    const reply = context.DshgoViewer.readConversation(conversation({ entries: [{ type: 'reply', text: source }] })).entries[0];
+    assert.equal(reply.text, source);
+    const parent = node('root');
+    context.DshgoViewer.markdown(reply.text, parent);
+    return parent.children.map((block) => [block.tag, block.textContent, block.children.filter((c) => c.tag === 'br').length]);
+  });
+  assert.deepEqual(actual, cases.map(({ blocks }) => blocks));
 });
 
 await test('export filename keeps complete Unicode pairs after existing cleaning', () => {

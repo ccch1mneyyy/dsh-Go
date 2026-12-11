@@ -202,9 +202,9 @@
     return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
 
-  async function inflate(bytes, limit) {
+  async function inflate(bytes, limit, format) {
     var decoder;
-    try { decoder = new DecompressionStream('deflate-raw'); } catch (e) { throw new Error('browser'); }
+    try { decoder = new DecompressionStream(format || 'deflate-raw'); } catch (e) { throw new Error('browser'); }
     var stream = new Blob([bytes]).stream().pipeThrough(decoder);
     var reader = stream.getReader();
     var chunks = [];
@@ -403,12 +403,10 @@
     }
     var text;
     try {
-      var stream = new Blob([plain]).stream().pipeThrough(new DecompressionStream('gzip'));
-      text = await new Response(stream).text();
+      text = new TextDecoder().decode(await inflate(plain, 64 * 1024 * 1024, 'gzip'));
     } catch (e) {
       throw new Error('format');
     }
-    if (text.length > 64 * 1024 * 1024) throw new Error('format');
     return text;
   }
 
@@ -599,7 +597,8 @@
     var p = el('p');
     lines.forEach(function (l, i) {
       if (i > 0) p.appendChild(/ {2,}$|\\$/.test(lines[i - 1]) ? el('br') : document.createTextNode('\n'));
-      inline(l.replace(/\\$/, '').replace(/ {2,}$/, ''), p);
+      if (i + 1 < lines.length) l = l.replace(/\\$/, '');
+      inline(l.replace(/ {2,}$/, ''), p);
     });
     parent.appendChild(p);
   }
@@ -1013,6 +1012,7 @@
     var now = 0;
     var speed = 1;
     var playing = false;
+    var autoplayTimer = 0;
     var raf = 0;
     var lastTick = 0;
     var follow = true;
@@ -1442,6 +1442,8 @@
     }
 
     function play() {
+      clearTimeout(autoplayTimer);
+      autoplayTimer = 0;
       if (now >= duration) { now = 0; follow = true; window.scrollTo(0, 0); }
       playing = true;
       lastTick = 0;
@@ -1450,6 +1452,8 @@
     }
 
     function pause() {
+      clearTimeout(autoplayTimer);
+      autoplayTimer = 0;
       playing = false;
       if (raf) cancelAnimationFrame(raf);
       raf = 0;
@@ -1489,7 +1493,7 @@
 
     setPlayIcon();
     render();
-    if (opts.autoplay !== false && duration > 0) setTimeout(play, 500);
+    if (opts.autoplay !== false && duration > 0) autoplayTimer = setTimeout(play, 500);
     else if (duration <= 0) showAll();
 
     return {

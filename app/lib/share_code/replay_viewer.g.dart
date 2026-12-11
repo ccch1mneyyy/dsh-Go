@@ -11,7 +11,7 @@ const replayViewerPage = r'''<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ICFPovzgfBu4aL38N3SNEeJJds2auo3KbfpspNXvkt4='; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-pjX6BsSZaxFSSFihGaAz30+7r5eq06YAt0yfjuFeynY='; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>__DSHGO_TITLE__</title>
 <style>/* dsh-go conversation viewer (viewer.js). Shared by the landing page and the
@@ -448,9 +448,9 @@ const replayViewerPage = r'''<!doctype html>
     return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
 
-  async function inflate(bytes, limit) {
+  async function inflate(bytes, limit, format) {
     var decoder;
-    try { decoder = new DecompressionStream('deflate-raw'); } catch (e) { throw new Error('browser'); }
+    try { decoder = new DecompressionStream(format || 'deflate-raw'); } catch (e) { throw new Error('browser'); }
     var stream = new Blob([bytes]).stream().pipeThrough(decoder);
     var reader = stream.getReader();
     var chunks = [];
@@ -649,12 +649,10 @@ const replayViewerPage = r'''<!doctype html>
     }
     var text;
     try {
-      var stream = new Blob([plain]).stream().pipeThrough(new DecompressionStream('gzip'));
-      text = await new Response(stream).text();
+      text = new TextDecoder().decode(await inflate(plain, 64 * 1024 * 1024, 'gzip'));
     } catch (e) {
       throw new Error('format');
     }
-    if (text.length > 64 * 1024 * 1024) throw new Error('format');
     return text;
   }
 
@@ -845,7 +843,8 @@ const replayViewerPage = r'''<!doctype html>
     var p = el('p');
     lines.forEach(function (l, i) {
       if (i > 0) p.appendChild(/ {2,}$|\\$/.test(lines[i - 1]) ? el('br') : document.createTextNode('\n'));
-      inline(l.replace(/\\$/, '').replace(/ {2,}$/, ''), p);
+      if (i + 1 < lines.length) l = l.replace(/\\$/, '');
+      inline(l.replace(/ {2,}$/, ''), p);
     });
     parent.appendChild(p);
   }
@@ -1259,6 +1258,7 @@ const replayViewerPage = r'''<!doctype html>
     var now = 0;
     var speed = 1;
     var playing = false;
+    var autoplayTimer = 0;
     var raf = 0;
     var lastTick = 0;
     var follow = true;
@@ -1688,6 +1688,8 @@ const replayViewerPage = r'''<!doctype html>
     }
 
     function play() {
+      clearTimeout(autoplayTimer);
+      autoplayTimer = 0;
       if (now >= duration) { now = 0; follow = true; window.scrollTo(0, 0); }
       playing = true;
       lastTick = 0;
@@ -1696,6 +1698,8 @@ const replayViewerPage = r'''<!doctype html>
     }
 
     function pause() {
+      clearTimeout(autoplayTimer);
+      autoplayTimer = 0;
       playing = false;
       if (raf) cancelAnimationFrame(raf);
       raf = 0;
@@ -1735,7 +1739,7 @@ const replayViewerPage = r'''<!doctype html>
 
     setPlayIcon();
     render();
-    if (opts.autoplay !== false && duration > 0) setTimeout(play, 500);
+    if (opts.autoplay !== false && duration > 0) autoplayTimer = setTimeout(play, 500);
     else if (duration <= 0) showAll();
 
     return {
@@ -1908,4 +1912,4 @@ DshgoViewer.boot();
 ''';
 
 /// What the page was built from (test/share_code/replay_viewer_sync_test.dart).
-const replayViewerSourceHash = '8c919dfd379e01d2f00c09c5b0f4db9d86826fabc54bcd1937476b4aee93e5bb';
+const replayViewerSourceHash = '930be08733c38a700d5320ab202586c2ae3c7b10b553fbc358bee9b2cb642aac';
