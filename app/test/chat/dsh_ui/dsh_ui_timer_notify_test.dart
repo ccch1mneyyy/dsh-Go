@@ -376,11 +376,16 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('开始'));
     await settle(tester);
+    final refused = sent('scheduleTimer').length;
     refuse = false;
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await settle(tester);
-    expect(sent('scheduleTimer'), hasLength(2));
+    expect(sent('scheduleTimer'), hasLength(refused + 1));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await settle(tester);
+    expect(sent('scheduleTimer'), hasLength(refused + 1), reason: 'set now, and not again');
   });
 
   testWidgets('an ask that never got shown is not counted as asked', (tester) async {
@@ -403,6 +408,51 @@ void main() {
     await tester.tap(find.text('开始'));
     await settle(tester);
     expect(calls.where((c) => c.method == 'requestPermission'), hasLength(1));
+  });
+
+  testWidgets('a card gone while its ask waited lets the next timer ask', (tester) async {
+    status = {'enabled': false};
+    statusGate = Completer<void>();
+    usePhoneView(tester);
+    await tester.pumpWidget(card({'type': 'timer', 'seconds': 90}));
+    await tester.pump();
+    await tester.tap(find.text('开始'));
+    await tester.pump();
+    // The first card goes while its status is still being read; another
+    // timer starts meanwhile.
+    await tester.pumpWidget(card({'type': 'timer', 'seconds': 91}));
+    await tester.pump();
+    await tester.tap(find.text('开始'));
+    await tester.pump();
+    statusGate!.complete();
+    await settle(tester);
+    expect(calls.where((c) => c.method == 'requestPermission'), hasLength(1));
+  });
+
+  testWidgets('a timer on screen is never the one forgotten, however many come after it', (tester) async {
+    final view = (parseDshUiUncached(jsonEncode({'type': 'timer', 'seconds': 60})) as DshUiParsed).view;
+    // A card with one timer, then a part that opens with 64 more.
+    Widget cards(int count) => testApp(
+      Scaffold(
+        body: SingleChildScrollView(
+          child: Column(
+            children: [for (var i = 0; i < count; i++) DshUiCard(key: ValueKey(i), view: view, memoryKey: 'k$i')],
+          ),
+        ),
+      ),
+    );
+    usePhoneView(tester);
+    addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+    await tester.pumpWidget(cards(1));
+    await tester.tap(find.text('开始'));
+    await tester.pump();
+    await tester.pumpWidget(cards(65));
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(sent('cancelTimer'), isEmpty);
+    expect(sent('scheduleTimer'), hasLength(1));
+    expect(find.text('暂停'), findsOneWidget);
   });
 
   testWidgets('a timer forgotten among too many others takes its alarm with it', (tester) async {

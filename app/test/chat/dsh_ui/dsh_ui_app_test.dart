@@ -837,6 +837,31 @@ void main() {
         expect(app.quiet, [true, false]);
       });
 
+      testWidgets('backgrounded between the full-screen tap and the page: paused, then woken by the page', (
+        tester,
+      ) async {
+        usePhoneView(tester);
+        await tester.pumpWidget(page(scoped(const DshUiAppBlock(source: snake))));
+        await tester.pump();
+        await tester.pump();
+        final app = web.apps.single..say('p', 1);
+        await settle(tester);
+        await tester.tap(find.byTooltip('全屏'));
+        // The page takes over after the next frame; none comes in the background.
+        for (final state in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]) {
+          tester.binding.handleAppLifecycleStateChanged(state);
+        }
+        expect(app.quiet, [true]);
+        for (final state in [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+          tester.binding.handleAppLifecycleStateChanged(state);
+        }
+        expect(app.quiet, [true]);
+        await settle(tester);
+        await settle(tester);
+        expect(find.byType(DshAppPage), findsOneWidget);
+        expect(app.quiet, [true, false]);
+      });
+
       testWidgets('under another page the app goes quiet', (tester) async {
         usePhoneView(tester);
         await tester.pumpWidget(page(scoped(const DshUiAppBlock(source: snake))));

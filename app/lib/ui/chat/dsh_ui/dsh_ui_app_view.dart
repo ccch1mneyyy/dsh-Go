@@ -193,8 +193,12 @@ class _DshAppLiveState extends State<DshAppLive> {
   /// top, the App in front); only a change reaches it.
   void _applyVisible() {
     final session = _session;
-    if (session == null || session.fullscreen || _opening) return;
+    if (session == null || session.fullscreen) return;
     final visible = _onScreen && _routeVisible && _foreground;
+    // Opening full screen (the page takes it after the next frame): still
+    // this card's to pause if the App goes away first, as no frame comes
+    // then; the page wakes it as it takes over.
+    if (_opening && _foreground) return;
     if (visible == _visible) return;
     _visible = visible;
     session.ticket.visible = visible;

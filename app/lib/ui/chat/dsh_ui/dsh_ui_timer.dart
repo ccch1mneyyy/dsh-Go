@@ -50,6 +50,9 @@ final class _Clock {
   /// What the system was last asked to ring; null: nothing.
   TimerAlarm? set;
 
+  /// Timer views showing it now. While one does, it is never forgotten.
+  int owners = 0;
+
   bool get running => startedAt != null;
 
   Duration elapsed(DateTime now) => banked + (startedAt == null ? Duration.zero : now.difference(startedAt!));
@@ -81,10 +84,13 @@ final _clocks = <String, _Clock>{};
 _Clock _remembered(String key, _Clock current) {
   final hit = _clocks.remove(key) ?? current;
   _clocks[key] = hit;
-  if (_clocks.length > 64) {
-    final gone = _clocks.remove(_clocks.keys.first)!;
-    // Forgotten, it can't be paused any more, and its card shown again starts
-    // afresh: its alarm goes too.
+  // Over the limit, the oldest timer no card shows is forgotten: it can't be
+  // paused any more, and its card shown again starts afresh, so its alarm goes
+  // too. One on screen never is, or it would lose its alarm while it runs.
+  while (_clocks.length > 64) {
+    final old = _clocks.keys.where((k) => _clocks[k]!.owners == 0 && !identical(_clocks[k], hit)).firstOrNull;
+    if (old == null) break;
+    final gone = _clocks.remove(old)!;
     if (!_clocks.containsValue(gone)) {
       gone
         ..alarm = null
@@ -163,6 +169,7 @@ class _DshUiTimerViewState extends State<DshUiTimerView> with SingleTickerProvid
   @override
   void initState() {
     super.initState();
+    _clock.owners++;
     _lifecycle = AppLifecycleListener(onStateChange: _onLifecycle);
   }
 
@@ -171,12 +178,15 @@ class _DshUiTimerViewState extends State<DshUiTimerView> with SingleTickerProvid
     super.didChangeDependencies();
     final shown = _clock;
     if (dshUiCardMemoryKey(context) case final key?) _clock = _remembered('$key/${widget.node.path}', _clock);
-    // Another card source: the timer shown before is no longer anywhere to
-    // be paused, so its alarm goes.
     if (!identical(shown, _clock)) {
-      shown
-        ..alarm = null
-        ..sync();
+      _clock.owners++;
+      // Another card source: the timer shown before is no longer anywhere to
+      // be paused, so its alarm goes.
+      if (--shown.owners == 0) {
+        shown
+          ..alarm = null
+          ..sync();
+      }
     }
     // Ran out while the card was away: done, without a late buzz.
     _settle(clock.now(), quietly: true);
@@ -201,10 +211,12 @@ class _DshUiTimerViewState extends State<DshUiTimerView> with SingleTickerProvid
 
   @override
   void dispose() {
-    // Scrolled away just before the end: the alarm says it after all.
-    _clock
-      ..watched = false
-      ..sync();
+    // Scrolled away just before the end: the alarm says it after all. Unless
+    // nothing remembers the timer (no memory key, or forgotten while shown):
+    // then it can't be shown or paused again, and its alarm goes.
+    _clock.watched = false;
+    if (--_clock.owners == 0 && !_clocks.containsValue(_clock)) _clock.alarm = null;
+    _clock.sync();
     _lifecycle.dispose();
     _ticker.dispose();
     _second?.cancel();
@@ -338,11 +350,12 @@ class _DshUiTimerViewState extends State<DshUiTimerView> with SingleTickerProvid
     return true;
   }
 
-  /// Asks for notifications that are off, once; just allowed, this timer's
-  /// alarm the system refused a moment ago is set after all.
+  /// Asks for notifications that are off, once; with them on (just allowed
+  /// here, or by another timer's ask), an alarm the system refused a moment
+  /// ago is set after all.
   Future<void> _askForAlarms() async {
-    final allowed = await timerAlarms.askOnce(current: () => mounted, explain: _explainAlarms);
-    if (allowed && mounted) _clock.sync();
+    final on = await timerAlarms.askOnce(current: () => mounted, explain: _explainAlarms);
+    if (on && mounted) _clock.sync();
   }
 
   void _tick(Duration _) {

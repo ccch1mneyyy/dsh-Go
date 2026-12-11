@@ -75,9 +75,17 @@ class _DshAppPageState extends State<DshAppPage> {
     super.initState();
     _session
       ..addListener(_changed)
-      ..host = (() => mounted ? context : null)
-      ..shown = true
-      ..resume();
+      ..host = (() => mounted ? context : null);
+    // Taken over while the App is away (a frame already on its way): it
+    // wakes when the App comes back ([_lifecycle]'s onShow).
+    if (switch (WidgetsBinding.instance.lifecycleState) {
+      AppLifecycleState.hidden || AppLifecycleState.paused || AppLifecycleState.detached => false,
+      _ => true,
+    }) {
+      _session
+        ..shown = true
+        ..resume();
+    }
     _lifecycle = AppLifecycleListener(
       onHide: () {
         _session.shown = false;

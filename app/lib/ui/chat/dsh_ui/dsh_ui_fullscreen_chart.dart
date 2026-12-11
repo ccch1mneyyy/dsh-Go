@@ -334,6 +334,26 @@ class _PinchRecognizer extends OneSequenceGestureRecognizer {
   /// Reporting (two fingers on it).
   bool _active = false;
 
+  /// The two fingers reported (the first two down of those still on).
+  (int, int)? _pair;
+
+  (int, int) get _firstTwo {
+    final [a, b, ...] = _at.keys.toList();
+    return (a, b);
+  }
+
+  /// The fingers' span and midpoint; a different two from the last (one
+  /// lifted, a third still down) start again from where the chart is now.
+  void _report() {
+    final pair = _firstTwo;
+    if (pair == _pair) {
+      onUpdate?.call(_span, _focal);
+    } else {
+      _pair = pair;
+      onStart?.call(_span, _focal);
+    }
+  }
+
   double get _span {
     final [a, b, ...] = _at.values.toList();
     return (a.dx - b.dx).abs();
@@ -348,7 +368,10 @@ class _PinchRecognizer extends OneSequenceGestureRecognizer {
   void addAllowedPointer(PointerDownEvent event) {
     super.addAllowedPointer(event);
     _at[event.pointer] = event.position;
-    if (_at.length >= 2 && !_won) {
+    if (_won) {
+      // A third finger during a pinch is the pinch's too.
+      resolvePointer(event.pointer, GestureDisposition.accepted);
+    } else if (_at.length >= 2) {
       _won = true;
       resolve(GestureDisposition.accepted);
     }
@@ -358,7 +381,8 @@ class _PinchRecognizer extends OneSequenceGestureRecognizer {
   void acceptGesture(int pointer) {
     if (_active || _at.length < 2) return;
     _active = true;
-    onStart?.call(_span, _focal);
+    _pair = null;
+    _report();
   }
 
   @override
@@ -371,10 +395,14 @@ class _PinchRecognizer extends OneSequenceGestureRecognizer {
   void handleEvent(PointerEvent event) {
     if (event is PointerMoveEvent) {
       _at[event.pointer] = event.position;
-      if (_active && _at.length >= 2) onUpdate?.call(_span, _focal);
+      if (_active && _at.length >= 2) _report();
     } else if (event is PointerUpEvent || event is PointerCancelEvent) {
       _at.remove(event.pointer);
-      if (_at.length < 2) {
+      if (_active && _at.length >= 2 && _firstTwo != _pair) {
+        // One of the two lifted, another still down: on from here with it.
+        _pair = _firstTwo;
+        onStart?.call(_span, _focal);
+      } else if (_at.length < 2) {
         // Down to one finger the claim lapses: another one down starts a
         // fresh pinch from where the chart is now.
         _won = false;

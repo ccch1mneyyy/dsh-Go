@@ -459,7 +459,8 @@ Widget? _chartHeader(BuildContext context, DshUiChart chart) {
 
 /// A value axis's numbers: compact (`1.2万`) unless two neighbouring ticks
 /// would read the same, then in full, then with as many decimals as tell
-/// them apart.
+/// them apart (up to eight), then as m.mm…e±n with as many digits as that
+/// takes.
 List<String> dshUiAxisLabels(List<double> ticks) {
   bool clash(List<String> labels) {
     for (var i = 0; i + 1 < ticks.length; i++) {
@@ -472,17 +473,23 @@ List<String> dshUiAxisLabels(List<double> ticks) {
   if (!clash(compact)) return compact;
   final full = [for (final t in ticks) formatDshUiNumber(t)];
   if (!clash(full)) return full;
-  for (var digits = 1; digits <= 17; digits++) {
+  for (var digits = 1; digits <= 8; digits++) {
     final finer = [
       for (final t in ticks)
-        if (!t.isFinite)
-          '—'
-        else if (t.abs() >= 1e15)
-          t.toStringAsExponential(math.min(digits, 16))
+        if (!t.isFinite || t.abs() >= 1e15)
+          formatDshUiNumber(t)
         else
           formatDshUiFixed(t, digits).replaceFirst(RegExp(r'\.?0+$'), ''),
     ];
     if (!clash(finer)) return finer;
+  }
+  // Too small (or too large) for decimals to tell apart.
+  for (var digits = 0; digits <= 16; digits++) {
+    final exponent = [
+      for (final t in ticks)
+        if (t == 0) '0' else if (t.isFinite) t.toStringAsExponential(digits) else '—',
+    ];
+    if (!clash(exponent)) return exponent;
   }
   return full;
 }

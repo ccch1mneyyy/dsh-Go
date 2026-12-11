@@ -789,18 +789,18 @@ DshUiNode _gantt(Map<String, Object?> raw, String path, _Ctx ctx, {String? capti
     DateTime endOf(DateTime t, bool withTime) => withTime ? t : t.add(const Duration(days: 1));
     if (_date(item['end'] ?? item['to'] ?? item['finish'] ?? item['due']) case (final end, final withTime)) {
       timed |= withTime;
-      to = endOf(end, withTime);
-      if (to.isBefore(from)) {
-        // The other way round: each end keeps how precisely it was given.
-        swapped++;
-        (from, to) = (end, endOf(from, start.$2));
-      }
+      // Before the start (a date alone: on an earlier day; the same day as
+      // the start is that whole day): the other way round, each end keeping
+      // how precisely it was given.
+      final backwards = withTime ? end.isBefore(from) : end.isBefore(DateTime.utc(from.year, from.month, from.day));
+      if (backwards) swapped++;
+      (from, to) = backwards ? (end, endOf(from, start.$2)) : (from, endOf(end, withTime));
     } else if (_chartValue(item['days'] ?? item['duration'], () {}) case final days? when days > 0) {
       var minutes = (math.min(days, _longestTaskDays) * 24 * 60).round();
       if (days > _longestTaskDays) long++;
-      // Part of a day: it ends at a time of day.
-      if (minutes % (24 * 60) != 0) timed = true;
+      // At least a minute; part of a day ends at a time of day.
       if (minutes == 0) minutes = 1;
+      if (minutes % (24 * 60) != 0) timed = true;
       to = from.add(Duration(minutes: minutes));
     }
     final milestone = _flag(item['milestone']) || to == null;

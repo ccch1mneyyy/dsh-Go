@@ -62,8 +62,10 @@ class TimerAlarms {
   final NotifyChannel _notify;
   final bool _android;
 
-  /// An ask is under way: a second start meanwhile doesn't ask again.
-  bool _asking = false;
+  /// The ask under way. A timer started meanwhile waits its turn, then asks
+  /// if it still needs to: the first may have ended without asking (its card
+  /// was gone).
+  Future<bool>? _asking;
 
   /// Replaces the alarm with [alarm]'s id; false when it wasn't set (iOS and
   /// HarmonyOS refuse one while notifications are off).
@@ -86,25 +88,27 @@ class TimerAlarms {
   /// the first launch, [explain] shows a note with the way to settings and
   /// says whether it could. Only an ask that was made counts: none while the
   /// timer is no longer [current]. Refused, the timer still says 时间到 in the
-  /// app, and nothing asks again. True when notifications were just allowed.
-  Future<bool> askOnce({required bool Function() current, required bool Function() explain}) async {
-    if (_asking) return false;
-    _asking = true;
-    try {
-      final status = await _notify.status();
-      if (!status.native || status.enabled) return false;
-      final prefs = await SharedPreferences.getInstance();
-      if ((prefs.getBool(_askedKey) ?? false) || !current()) return false;
-      if (_android) {
-        if (explain()) await prefs.setBool(_askedKey, true);
-        return false;
-      }
-      final allowed = await _notify.requestPermission();
-      await prefs.setBool(_askedKey, true);
-      return allowed;
-    } finally {
-      _asking = false;
+  /// app, and nothing asks again. True when notifications are on afterwards.
+  Future<bool> askOnce({required bool Function() current, required bool Function() explain}) {
+    final previous = _asking;
+    final turn = previous == null ? _ask(current, explain) : previous.then((_) => _ask(current, explain));
+    _asking = turn.catchError((Object _) => false);
+    return turn;
+  }
+
+  Future<bool> _ask(bool Function() current, bool Function() explain) async {
+    final status = await _notify.status();
+    if (!status.native) return false;
+    if (status.enabled) return true;
+    final prefs = await SharedPreferences.getInstance();
+    if ((prefs.getBool(_askedKey) ?? false) || !current()) return false;
+    if (_android) {
+      if (explain()) await prefs.setBool(_askedKey, true);
+      return false;
     }
+    final allowed = await _notify.requestPermission();
+    await prefs.setBool(_askedKey, true);
+    return allowed;
   }
 
   Future<bool> openSettings() => _notify.openSettings();

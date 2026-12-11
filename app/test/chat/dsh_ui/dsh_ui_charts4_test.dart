@@ -1059,4 +1059,91 @@ void main() {
       }
     });
   });
+
+  group('follow-up', () {
+    test('a date-only end before a date-only start swaps; the same day lasts the day', () {
+      DshUiGanttTask task(String start, String end) => chartOf({
+        'type': 'chart',
+        'kind': 'gantt',
+        'tasks': [
+          {'name': 'a', 'start': start, 'end': end},
+        ],
+      }).gantt!.tasks.single;
+      final back = task('2026-12-02', '2026-12-01');
+      expect((back.start, back.end), (DateTime.utc(2026, 12, 1), DateTime.utc(2026, 12, 3)));
+      final same = task('2026-12-01', '2026-12-01');
+      expect((same.start, same.end), (DateTime.utc(2026, 12, 1), DateTime.utc(2026, 12, 2)));
+      // A date alone on the start's own day: to the end of that day.
+      final rest = task('2026-12-05T10:00', '2026-12-05');
+      expect((rest.start, rest.end), (DateTime.utc(2026, 12, 5, 10), DateTime.utc(2026, 12, 6)));
+    });
+
+    test('a task of a sliver of a day lasts a minute and is timed', () {
+      final json = {
+        'type': 'chart',
+        'kind': 'gantt',
+        'tasks': [
+          {'name': 'a', 'start': '2026-12-01', 'days': 0.00001},
+        ],
+      };
+      final g = chartOf(json).gantt!;
+      expect((g.tasks.single.end, g.timed), (DateTime.utc(2026, 12, 1, 0, 1), true));
+      expect(summary(json), '[视图] 图表：甘特图，1 项，12/1 00:00 到 12/1 00:01');
+    });
+
+    test('axis numbers too small for decimals read as powers of ten', () {
+      expect(dshUiAxisLabels([1e-20, 2e-20]), ['1e-20', '2e-20']);
+      expect(dshUiAxisLabels([0, 1e-20, 2e-20]), ['0', '1e-20', '2e-20']);
+      expect(dshUiAxisLabels([1e-20, 1.5e-20, 2e-20]), ['1.0e-20', '1.5e-20', '2.0e-20']);
+      expect(dshUiAxisLabels([0, 10000, 20000]), [
+        for (final t in [0.0, 10000.0, 20000.0]) formatDshUiCompact(t),
+      ]);
+    });
+
+    testWidgets('one of two pinching fingers lifted with a third down: on from there, no jump', (tester) async {
+      await open(
+        tester,
+        chartOf({
+          'type': 'chart',
+          'kind': 'line',
+          'categories': [for (var i = 0; i < 16; i++) 'c$i'],
+          'series': [
+            {
+              'values': [for (var i = 0; i < 16; i++) 100 + i * 7 % 40],
+            },
+          ],
+        }),
+      );
+      final view = find.byType(DshUiChartView);
+      double width() => tester.getSize(view).width;
+      final at = window(tester).center;
+      final a = await tester.startGesture(at - const Offset(20, 0), pointer: 11);
+      final b = await tester.startGesture(at + const Offset(20, 0), pointer: 12);
+      for (var i = 0; i < 5; i++) {
+        await a.moveBy(const Offset(-4, 0));
+        await b.moveBy(const Offset(4, 0));
+        await tester.pump();
+      }
+      final spread = width();
+      // A third finger well away, then the first lifts: the pair is now the
+      // second and third, their span three times the first two's at the start.
+      final c = await tester.startGesture(at + const Offset(140, 0), pointer: 13);
+      await tester.pump();
+      await a.up();
+      await tester.pump();
+      await b.moveBy(const Offset(1, 0));
+      await tester.pump();
+      expect(width(), moreOrLessEquals(spread, epsilon: spread * 0.03));
+      // The new two spread: it goes on from there.
+      for (var i = 0; i < 5; i++) {
+        await c.moveBy(const Offset(4, 0));
+        await tester.pump();
+      }
+      expect(width(), greaterThan(spread + 4));
+      await b.up();
+      await c.up();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+  });
 }
