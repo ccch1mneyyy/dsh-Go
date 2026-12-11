@@ -38,7 +38,7 @@ function makeEl(tag) {
   };
 }
 
-async function runSharePage(payload, language) {
+async function runSharePage(payload, language, globals = {}) {
   const code = encodeShareCode(payload);
   const nodes = {
     tile: makeEl('div'),
@@ -74,6 +74,7 @@ async function runSharePage(payload, language) {
     atob,
     btoa,
     fetch: () => { throw new Error('unexpected fetch'); },
+    ...globals,
   };
   runInNewContext(shareSource, sandbox);
   // Allow async decode() microtasks/streams to flush.
@@ -146,6 +147,45 @@ await test('profile with workshop renders singular/plural English labels', async
   assert.equal(wsGroup.children[0].textContent, 'Workshop');
   const rows = wsGroup.children[1].children.map((li) => [li.children[0].textContent, li.children[1].textContent]);
   assert.deepEqual(rows, [['Cobalt Codex', 'Theme · FaustXL']]);
+});
+
+class NoRawDecompressionStream {
+  constructor(format) {
+    if (format === 'deflate-raw') throw new TypeError('Unsupported compression format');
+    return new DecompressionStream(format);
+  }
+}
+
+await test('browsers without raw decompression retain the inline app link', async () => {
+  const payload = { v: 1, kind: 'profile', name: '基础配置', settings: { locale: { language: 'zh' } } };
+  for (const decompressionStream of [undefined, NoRawDecompressionStream]) {
+    const { nodes } = await runSharePage(payload, 'zh-CN', { DecompressionStream: decompressionStream });
+    assert.equal(nodes.title.textContent, 'dsh-go 分享');
+    assert.equal(nodes.sub.textContent, '在 dsh-go 里查看内容');
+    assert.equal(nodes.open.hidden, false);
+    assert.equal(nodes.open.href, 'dshgo://share/plugin?p=' + encodeShareCode(payload));
+  }
+});
+
+await test('browsers without raw decompression retain the Gist app link without fetching', async () => {
+  const gist = '1234567890abcdef1234567890abcdef';
+  const sum = 'AbCdEf12';
+  const { nodes } = await runSharePage({}, 'en-US', {
+    DecompressionStream: NoRawDecompressionStream,
+    location: { hash: `#gist=${gist}&c=${sum}` },
+  });
+  assert.equal(nodes.title.textContent, 'dsh-go share');
+  assert.equal(nodes.sub.textContent, 'View this in dsh-go');
+  assert.equal(nodes.open.hidden, false);
+  assert.equal(nodes.open.href, `dshgo://share/profile?gist=${gist}&c=${sum}`);
+});
+
+await test('a damaged checksum still hides the app link when raw decompression is supported', async () => {
+  const code = encodeShareCode({ v: 1, kind: 'profile', name: 'Broken checksum' });
+  const bad = code.slice(0, -1) + (code.endsWith('A') ? 'B' : 'A');
+  const { nodes } = await runSharePage({}, 'en-US', { location: { hash: `#p=${bad}` } });
+  assert.equal(nodes.title.textContent, 'This share code is incomplete or damaged');
+  assert.equal(nodes.open.hidden, true);
 });
 
 console.log(`${passed} passed`);
