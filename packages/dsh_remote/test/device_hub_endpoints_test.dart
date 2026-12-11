@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:dsh_client/dsh_client.dart';
 import 'package:dsh_remote/src/carrier/tunnel_carrier.dart';
@@ -6,10 +7,14 @@ import 'package:dsh_remote/src/channel/rpc_client.dart';
 import 'package:dsh_remote/src/channel/secure_channel.dart';
 import 'package:test/test.dart';
 
-RemoteTunnelCarrier _carrier(_Rpc host) {
+RemoteTunnelCarrier _carrier(_Rpc host, {bool transfer = false}) {
   final carrier = RemoteTunnelCarrier(
     hostId: 'host',
-    open: (_) async => RemoteHostSession(rpc: host, capabilities: [], harnessVersion: '0.3.0-alpha.1'),
+    open: (_) async => RemoteHostSession(
+      rpc: host,
+      capabilities: [if (transfer) 'harness.remote.transfer.v1'],
+      harnessVersion: '0.3.0-alpha.1',
+    ),
   );
   addTearDown(carrier.close);
   return carrier;
@@ -55,6 +60,18 @@ void main() {
     await link.close(1000, 'test finished');
   });
 
+  test('oversized logout response never executes the mutation a second time', () async {
+    final host = _Rpc({'deviceHub/requestLogout'}, oversizedLogout: true);
+    final client = DshClient.withCarrier(_carrier(host, transfer: true));
+    addTearDown(client.close);
+    await expectLater(
+      client.requestDeviceLogout('target'),
+      throwsA(isA<DshRemoteException>().having((error) => error.code, 'code', 'RESPONSE_TOO_LARGE')),
+    );
+    expect(host.logoutCalls, 1);
+    expect(host.calls.map((call) => call.$1), ['harness.remote.call']);
+  });
+
   test('Host allowlist refusal stays visible without a retry', () async {
     final host = _Rpc({});
     await expectLater(
@@ -66,8 +83,11 @@ void main() {
 }
 
 class _Rpc implements RemoteRpcClient {
-  _Rpc(this.allowed);
+  _Rpc(this.allowed, {this.oversizedLogout = false});
   final Set<String> allowed;
+  final bool oversizedLogout;
+  var logoutCalls = 0;
+  final _transferBytes = <int>[];
   final calls = <(String, Map<String, Object?>)>[];
   final _done = Completer<SecureChannelClosed>();
   final _events = StreamController<RemoteEvent>.broadcast();
@@ -84,8 +104,32 @@ class _Rpc implements RemoteRpcClient {
     final request = params! as Map<String, Object?>;
     calls.add((method, request));
     if (method == 'harness.remote.stream.close') return null;
+    if (method == 'harness.remote.transfer.open' || method == 'harness.remote.transfer.close') return null;
+    if (method == 'harness.remote.transfer.chunk') {
+      _transferBytes.addAll(base64Decode(request['data']! as String));
+      return null;
+    }
+    if (method == 'harness.remote.transfer.commit') {
+      final transferred = jsonDecode(utf8.decode(_transferBytes)) as Map;
+      expect(transferred['endpoint'], 'deviceHub/requestLogout');
+      expect(transferred['payload'], {
+        'args': {'deviceId': 'target'},
+      });
+      logoutCalls++;
+      return {
+        'kind': 'inline',
+        'response': {
+          'ok': true,
+          'value': {'status': 'completed', 'deviceId': 'target', 'issuers': <Object?>[]},
+        },
+      };
+    }
     if (!allowed.contains(request['endpoint'])) {
       throw const RemoteRpcException('METHOD_NOT_ALLOWED', 'This Host does not expose the endpoint.');
+    }
+    if (oversizedLogout && method == 'harness.remote.call' && request['endpoint'] == 'deviceHub/requestLogout') {
+      logoutCalls++;
+      throw const RemoteRpcException('RESPONSE_TOO_LARGE', 'The response was too large after execution.');
     }
     return {'ok': true, 'value': <String, Object?>{}};
   }

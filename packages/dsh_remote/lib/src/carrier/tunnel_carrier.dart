@@ -492,6 +492,7 @@ class RemoteTunnelCarrier extends DshCarrier implements WorkspaceUploadCarrier {
               endpoint == 'settings/mutate' ||
               endpoint == 'settings/update' ||
               endpoint == 'settings/replace' ||
+              endpoint == 'deviceHub/requestLogout' ||
               isDsBotCall) {
             rethrow;
           }
