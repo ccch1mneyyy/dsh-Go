@@ -35,6 +35,12 @@ class SocialClient {
   final SocialCardCodec codec;
   final DateTime Function() _now;
   int? _lastSignatureTime;
+  DateTime? _mailRetryAt;
+
+  bool get mailCoolingDown {
+    final until = _mailRetryAt;
+    return until != null && _now().isBefore(until);
+  }
 
   static String _fishPath(String fishId) {
     if (fishId.length != 20 || !RegExp(r'^[0-9a-f]+$').hasMatch(fishId)) {
@@ -146,6 +152,20 @@ class SocialClient {
     return time;
   }
 
+  void _rememberMailRetryAfter(http.Response response) {
+    final seconds = int.tryParse(response.headers['retry-after'] ?? '', radix: 10);
+    if (seconds == null || seconds <= 0) return;
+    try {
+      final delay = Duration(seconds: seconds);
+      if (delay.inSeconds != seconds) return;
+      final until = _now().add(delay);
+      final previous = _mailRetryAt;
+      if (previous == null || until.isAfter(previous)) _mailRetryAt = until;
+    } on ArgumentError {
+      // An unusable delay must not replace the actual HTTP result.
+    }
+  }
+
   Future<http.Response> _request(
     String method,
     String path, {
@@ -178,6 +198,7 @@ class SocialClient {
     } on http.ClientException {
       throw const SocialClientException(SocialFailure.offline, 'offline');
     }
+    if (method == 'POST' && path.endsWith('/mail')) _rememberMailRetryAfter(response);
     final status = response.statusCode;
     if (status >= 200 && status < 300 || allowMissing && status == 404) return response;
     String code = 'http_$status';
