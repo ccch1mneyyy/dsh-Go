@@ -49,11 +49,28 @@ RegExp _phoneRule(String space) => RegExp(
       r')*){6,14}[\d\uFF10-\uFF19](?![a-z\d\uFF10-\uFF19])',
   caseSensitive: false,
 );
-// A tab can split one number's groups or stand between two numbers: each
-// number between tabs is masked on its own first, then numbers split by tabs.
 final _phoneBetweenTabs = _phoneRule(r'[^\S\t\r\n\u000b\u000c\u0085\u2028\u2029]');
 final _phone = _phoneRule(r'[^\S\r\n\u000b\u000c\u0085\u2028\u2029]');
-String _maskPhones(String text) => text.replaceAll(_phoneBetweenTabs, redactionMark).replaceAll(_phone, redactionMark);
+final _phoneDigit = RegExp(r'[\d\uff10-\uff19]');
+
+/// A tab can split one number's groups or stand between two numbers. Numbers
+/// between tabs are masked one by one; a number across tabs is masked whole
+/// when some of its digits belong to no number of their own.
+String _maskPhones(String text) {
+  final own = _phoneBetweenTabs.allMatches(text).toList();
+  bool loose(int i) => _phoneDigit.hasMatch(text[i]) && !own.any((m) => m.start <= i && i < m.end);
+  final spans = [
+    ...own,
+    ..._phone.allMatches(text).where((m) => [for (var i = m.start; i < m.end; i++) i].any(loose)),
+  ]..sort((a, b) => a.start.compareTo(b.start));
+  final out = StringBuffer();
+  var copied = 0;
+  for (final span in spans) {
+    if (span.start >= copied) out.write('${text.substring(copied, span.start)}$redactionMark');
+    if (span.end > copied) copied = span.end;
+  }
+  return (out..write(text.substring(copied))).toString();
+}
 // A bare slash can join Unicode words; multiple segments remain path candidates.
 final _path = RegExp(
   r'''(?:[A-Za-z]:[\\/]|\\\\|(?<![\w<])(?:~|\.{1,2})/'''

@@ -60,9 +60,10 @@ void main() {
     }
   });
 
-  test('two phone numbers a tab apart are masked as two numbers', () {
+  test('a tab splits two phone numbers but not the groups of one', () {
     for (final clean in [socialInput, socialOutput]) {
       expect(clean('202 555 0147\t+1 202 555 0148'), '•••\t•••');
+      expect(clean('Hi 202\t555 0147.'), 'Hi •••.');
     }
   });
 
