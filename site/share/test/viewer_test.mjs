@@ -93,10 +93,15 @@ await test('completed turns keep trailing commands visible in order', async () =
     const rows = list.children.map((n) => n.textContent);
     control.seek(beforeTime);
     const rewind = commands();
+    const seek = walk(host).find((n) => n.className === 'dv-seek');
+    seek.value = seek.max;
+    seek.listeners.input();
+    const atEnd = { time: control.time, rows: list.children.map((n) => n.textContent) };
     control.showAll();
     const again = commands();
+    const duration = control.duration;
     control.destroy();
-    return { before, full, rows, rewind, again };
+    return { before, full, rows, rewind, again, atEnd, duration };
   }
   const examples = [false, true].map((work) => viewer.readConversation(conversation({ entries: [
     { type: 'turn', t: 0, d: 1000, end: 'completed' },
@@ -120,6 +125,9 @@ await test('completed turns keep trailing commands visible in order', async () =
   for (const result of results) {
     assert.deepEqual(result.rewind, []);
     assert.deepEqual(result.again, result.full);
+  }
+  for (const result of results) {
+    assert.deepEqual(result.atEnd, { time: result.duration, rows: result.rows });
   }
 });
 
@@ -205,6 +213,7 @@ function viewerNode(tag, text = '') {
     setAttribute(key, value) { this.attrs[key] = String(value); },
     addEventListener(type, listener) { this.listeners[type] = listener; },
     click() { this.listeners.click({ target: this }); },
+    focus(options) { viewerNode.activeElement = this; viewerNode.focusOptions = options; },
     get childNodes() { return this.children; },
     get firstChild() { return this.children[0] || null; },
     get nextSibling() { return this.parentNode?.children[this.parentNode.children.indexOf(this) + 1] || null; },
@@ -295,6 +304,55 @@ await test('initial autoplay respects full-text and pause choices', () => {
   assert.deepEqual(shortcut.keyboard, [[true, 1], [true, 0]]);
   assert.deepEqual(disclosure.keyboard, { hidden: false, prevented: true, time: disclosure.duration, frames: 0 },
     'disclosure Space must not restart playback');
+});
+
+await test('todo dock keyboard activation stays on the disclosure', async () => {
+  const { conversation, assets } = await V.openFile(fixture.file);
+  assert.equal(conversation.entries.find((e) => e.type === 'todos').items.length, 2);
+  const node = viewerNode, host = node('div'), frames = new Map();
+  let nextId = 1, documentKeydown;
+  const context = {
+    document: {
+      documentElement: { scrollHeight: 0 },
+      createElement: (tag) => node(tag), createElementNS: (_, tag) => node(tag),
+      createTextNode: (text) => node('#text', text), removeEventListener() {},
+      addEventListener(type, listener) { if (type === 'keydown') documentKeydown = listener; },
+      get activeElement() { return viewerNode.activeElement; },
+    },
+    window: { addEventListener() {}, scrollTo() {} }, clearTimeout() {},
+    requestAnimationFrame: (fn) => { const id = nextId++; frames.set(id, fn); return id; },
+    cancelAnimationFrame: (id) => frames.delete(id),
+  };
+  // Public App fixture/openFile/mount/seek; focus is recorded, not browser-dispatched.
+  runInNewContext(readFileSync(join(here, '..', 'viewer.js'), 'utf8'), context);
+  const control = context.window.DshgoViewer.mount(host, conversation, { assets, download: false, autoplay: false });
+  control.seek(5000);
+  const walk = (n) => [n, ...n.children.flatMap(walk)];
+  const dock = walk(host).find((n) => n.className === 'dv-dock');
+  const row = () => dock.firstChild;
+  const snapshot = () => ({ expanded: row().attrs['aria-expanded'] ?? null,
+    lists: dock.children.filter((n) => n.className === 'dv-todos').length, time: control.time, frames: frames.size });
+  const initial = snapshot(), keyboard = [];
+  row().focus();
+  for (const key of ['Enter', ' ']) {
+    const before = row(), event = new Event('keydown', { bubbles: true, cancelable: true });
+    Object.defineProperties(event, { key: { value: key }, target: { value: before } });
+    before.listeners.keydown?.(event);
+    const locallyPrevented = event.defaultPrevented;
+    documentKeydown(event); // Same native Event, explicit target-then-document order.
+    keyboard.push({ key, ...snapshot(), locallyPrevented, prevented: event.defaultPrevented,
+      focused: viewerNode.activeElement === row(), preventScroll: viewerNode.focusOptions?.preventScroll ?? null });
+  }
+  control.pause();
+  const mouse = [];
+  for (let i = 0; i < 2; i++) { row().click(); mouse.push(snapshot()); }
+  control.destroy();
+  assert.deepEqual(mouse.map((s) => s.lists), [1, 0], 'existing click path remains the positive control');
+  assert.deepEqual(keyboard, ['Enter', ' '].map((key, i) => ({ key, expanded: String(i === 0), lists: i === 0 ? 1 : 0,
+    time: 5000, frames: 0, locallyPrevented: true, prevented: true, focused: true, preventScroll: true })),
+    'Enter opens and Space closes the current todo row without starting playback');
+  assert.deepEqual(initial, { expanded: 'false', lists: 0, time: 5000, frames: 0 });
+  assert.deepEqual(mouse.map((s) => s.expanded), ['true', 'false']);
 });
 
 await test('closing an image releases its document keyboard listener', async () => {
@@ -520,6 +578,34 @@ await test('paragraph-ending backslashes remain literal while hard breaks still 
     return parent.children.map((block) => [block.tag, block.textContent, block.children.filter((c) => c.tag === 'br').length]);
   });
   assert.deepEqual(actual, cases.map(({ blocks }) => blocks));
+});
+
+await test('markdown headings keep literal trailing hashes', () => {
+  const node = mountNode;
+  const context = { document: { createElement: (tag) => node(tag), createTextNode: (text) => node('#text', text) } };
+  runInNewContext(readFileSync(join(here, '..', 'viewer.js'), 'utf8'), context);
+  const cases = [
+    { source: '# C#', tag: 'H1', text: 'C#' },
+    { source: '## Release# \t', tag: 'H2', text: 'Release#' },
+    { source: '### C# ###   ', tag: 'H3', text: 'C#' },
+    { source: '# Plain ###', tag: 'H1', text: 'Plain' },
+    { source: '# ###', tag: 'H1', text: '' },
+    { source: '# Topic ### followed', tag: 'H1', text: 'Topic ### followed' },
+    { source: '# **C#**', tag: 'H1', text: 'C#' },
+  ];
+  const actual = cases.map(({ source }) => {
+    const reply = context.DshgoViewer.readConversation(conversation({ entries: [{ type: 'reply', text: source }] })).entries[0];
+    assert.equal(reply.text, source);
+    const host = node('div');
+    context.DshgoViewer.markdown(reply.text, host);
+    return host.children.map((block) => [block.tagName, block.textContent]);
+  });
+  const expected = cases.map(({ tag, text }) => [[tag, text]]);
+  assert.deepEqual(actual, expected);
+  // A long whitespace run inside a heading is parsed in one pass (no backtracking across it).
+  const long = node('div');
+  context.DshgoViewer.markdown('# ' + ' '.repeat(200000) + 'x', long);
+  assert.deepEqual(long.children.map((block) => [block.tagName, block.textContent]), [['H1', 'x']]);
 });
 
 await test('markdown preserves underscore boundaries and escaped table separators', () => {

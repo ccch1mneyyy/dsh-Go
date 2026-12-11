@@ -667,6 +667,13 @@
     return fence && new RegExp('^' + fence[1].charAt(0) + '{' + fence[1].length + ',}$');
   }
 
+  /** A heading's text without its closing run of #s, which needs a space before it. */
+  function headingText(s) {
+    var t = s.trim(), k = t.length;
+    while (k && t.charAt(k - 1) === '#') k--;
+    return k === 0 || /\s/.test(t.charAt(k - 1)) ? t.slice(0, k).trim() : t;
+  }
+
   function markdown(src, parent) {
     var lines = String(src).replace(/\r\n?/g, '\n').split('\n');
     var i = 0;
@@ -702,8 +709,8 @@
         continue;
       }
       if (!l.trim()) { flush(); i++; continue; }
-      var h = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(l);
-      if (h) { flush(); var he = el('h' + h[1].length); inline(h[2], he); parent.appendChild(he); i++; continue; }
+      var h = /^\s{0,3}(#{1,6})\s(.*)$/.exec(l);
+      if (h) { flush(); var he = el('h' + h[1].length); inline(headingText(h[2]), he); parent.appendChild(he); i++; continue; }
       if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(l)) { flush(); parent.appendChild(el('hr')); i++; continue; }
       if (/^\s{0,3}>/.test(l)) {
         flush();
@@ -1385,6 +1392,7 @@
       }
       var sig = JSON.stringify([todos, goal && goal.text, goal && goal.phase, running, todoOpen]);
       if (dock.dataset.sig === sig) return;
+      var refocus = document.activeElement === dock.firstChild;
       dock.dataset.sig = sig;
       dock.textContent = '';
       dock.hidden = !(todos && todos.length) && !goal;
@@ -1394,6 +1402,7 @@
         var row = el('div', 'dv-dock-row');
         row.setAttribute('role', 'button');
         row.tabIndex = 0;
+        row.setAttribute('aria-expanded', String(todoOpen));
         var g = el('span', 'dv-glyph');
         g.style.background = 'var(--dv-t6)';
         g.style.color = 'var(--dv-o6)';
@@ -1402,8 +1411,14 @@
         row.appendChild(el('b', null, done + '/' + todos.length));
         row.appendChild(el('span', 'dv-detail', done === todos.length ? tr('allDone') : ((running && cur.status === 'in_progress') ? tr('now') : tr('next')) + cur.text));
         row.appendChild(icon('chevron', 'dv-chev'));
-        row.addEventListener('click', function () { todoOpen = !todoOpen; renderDock(); });
+        function flip() { todoOpen = !todoOpen; renderDock(); }
+        row.addEventListener('click', flip);
+        row.addEventListener('keydown', function (ev) {
+          if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); flip(); }
+        });
         dock.appendChild(row);
+        // A redraw during playback keeps keyboard focus on the row.
+        if (refocus) row.focus({ preventScroll: true });
         if (todoOpen) {
           var ul = el('ul', 'dv-todos');
           todos.forEach(function (t) {
@@ -1502,7 +1517,11 @@
       speed = speed === 1 ? 2 : speed === 2 ? 4 : 1;
       speedBtn.textContent = speed + '×';
     });
-    seek.addEventListener('input', function () { follow = true; seekTo(Number(seek.value)); });
+    seek.addEventListener('input', function () {
+      follow = true;
+      var value = Number(seek.value);
+      seekTo(value === Number(seek.max) ? duration : value);
+    });
     allBtn.addEventListener('click', function () { showAll(); window.scrollTo(0, 0); });
     window.addEventListener('scroll', function () {
       var gapPx = document.documentElement.scrollHeight - (window.scrollY + window.innerHeight);
