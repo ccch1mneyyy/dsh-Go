@@ -284,6 +284,8 @@ class _DshUiTimerViewState extends State<DshUiTimerView> with SingleTickerProvid
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(
         content: Text(l10n.viewTimerAlarmOff),
+        duration: const Duration(seconds: 6),
+        persist: false,
         action: SnackBarAction(
           label: l10n.viewTimerAlarmSettings,
           onPressed: () => unawaited(timerAlarms.openSettings()),
