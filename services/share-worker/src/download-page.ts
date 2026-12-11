@@ -501,7 +501,7 @@ export const PAGE_SCRIPT = `'use strict';
   var lock = document.getElementById('lock');
   var release = document.getElementById('release');
   var key = '';
-  var expiresAt = 0;
+  var expiresAt = { steady: 0, wall: 0 };
 
   function showError(text) {
     error.textContent = text;
@@ -510,9 +510,10 @@ export const PAGE_SCRIPT = `'use strict';
   }
   function failure(status) { return status === 429 ? d.busy : status === 404 ? d.none : status === 403 ? d.invalid : d.offline; }
   function unlock() {
-    // Count from this page's own steady clock, including time spent awaiting
-    // the response; a wall clock that is off, or corrected later, doesn't matter.
-    var expiresAt = performance.now() + ${LINK_TTL_SECONDS * 1000};
+    // Time the link on both of this page's clocks, from before the request:
+    // the steady one ignores a wall clock that is off or gets corrected, and
+    // the wall clock keeps counting while the device sleeps.
+    var expiresAt = { steady: performance.now() + ${LINK_TTL_SECONDS * 1000}, wall: Date.now() + ${LINK_TTL_SECONDS * 1000} };
     return fetch('/beta/api/unlock', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -561,7 +562,7 @@ export const PAGE_SCRIPT = `'use strict';
   // fetch a fresh one with the same key.
   release.addEventListener('click', function (e) {
     var link = e.target.closest ? e.target.closest('a[data-route="global"]') : null;
-    if (!link || performance.now() < expiresAt - 60000) return;
+    if (!link || Math.min(expiresAt.steady - performance.now(), expiresAt.wall - Date.now()) > 60000) return;
     e.preventDefault();
     if (link.getAttribute('aria-disabled') === 'true') return;
     link.setAttribute('aria-disabled', 'true');
