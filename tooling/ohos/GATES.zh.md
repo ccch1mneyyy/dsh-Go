@@ -21,7 +21,7 @@ bash tooling/ohos/run-gates.sh --config ../gate-inputs.json --out ../gate-run-00
 
 ## 必需输入准备（`gate-inputs.json`）
 
-先用官方准备器在仓库外新目录生成 OHOS 组成输入（Node 24.22.1 / npm 11.9.0，完整缓存时可加 `--offline`）：
+先用官方准备器在仓库外新目录生成 OHOS 组成输入；DSH、Node 和 npm 版本取 `runtime/ohos/package/composition.json`（完整缓存时可加 `--offline`）：
 
 ```sh
 python3 -I -B runtime/ohos/package/prepare-inputs.py \
@@ -31,10 +31,10 @@ python3 -I -B runtime/ohos/package/prepare-inputs.py \
 
 | 配置键 | 说明 |
 |---|---|
-| `node_root` / `fetch_node` | 固定 Node 24.22.1 完整发行目录（含 `include/node`）；`fetch_node` 为已编入 Undici 修复的专用 Node |
+| `node_root` / `fetch_node` | composition 指定 Node 的完整发行目录（含 `include/node`）；`fetch_node` 为已编入 Undici 修复的专用 Node |
 | `cxx` / `cc` | 本机 C++20/C 编译器，及 Python 3、Git、OpenSSL/zlib 开发库、`pdfinfo`/`pdftoppm` |
 | `prepared` | 上述 `prepare-inputs.py` 产出的 OHOS 输入目录 |
-| `android_pristine` / `android_baseline` | `runtime/locks/dsh-0.2.2-rc.1` 未补丁完整前缀（保留 optional）与基线源码，用于校验 Android 字节零漂移 |
+| `android_pristine` / `android_baseline` | composition 指定 DSH 锁的未补丁完整前缀（保留 optional）与同一版本、同一公共补丁链的基线源码，用于校验平台改动不改变 Android 字节 |
 | `pnpm_prefix` / `typescript_prefix` / `esbuild_prefix` | 锁定版本的独立 `npm ci` 前缀（含 `esbuild@0.27.3` 与 ETS 转译适配器） |
 | `native_library_dir` / `ohos_headers` / `node_source` | Linux 夹具库（`libdsh_flock.so`、`libdsh_require_builtin.so`，禁入 HAP）、公开 OHOS NDK 头与官方 Node 源码 `src/node_version.h` + `deps/undici` |
 | `lifecycle_before_route` / `image_size` / `market_modules` | 生命周期前像文件、图片尺寸依赖与 `market/` 独立 `node_modules` |
@@ -51,7 +51,7 @@ python3 -I -B runtime/ohos/package/prepare-inputs.py \
 | `target/Android` | Android/OHOS 补丁目标隔离、三目标树逐字节对照、重复 apply/错误 target 拒绝、Android 两 ABI 配方对照 |
 | 组成 | `compose-runtime.py`、manifest/archive/import 审计与组成 payload 过程矩阵 |
 | Host | `Host::Start` 预检、profile、strict 回合、bridge/MCP 路由 |
-| 网络 | `runtime/ohos/net` 矩阵、bootstrap、内置 Fetch/FormData/Abort |
+| 网络 | `runtime/ohos/net` 矩阵、真实安装引擎的 jitless bootstrap、内置与外置 Undici Fetch/FormData/Abort |
 | `process/Git/rg` | 虚拟 Shell、受限 Git、虚拟 rg oracle、标量比较、Linux 客体/9P/TinyEMU 门禁（`tooling/ohos/research/`） |
 | `publication/lifecycle` | 原生锁与不覆盖发布、熔断、工具边界对账与崩溃/冻结恢复 |
 | 删除/调度/上传 | 组成生成的 core/route、目录同步负控与独立前缀消费者 |

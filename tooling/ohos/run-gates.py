@@ -508,6 +508,7 @@ def main():
     if a.out.resolve().is_relative_to(REPOSITORY):
         ap.error('--out must be outside the source tree')
     g = Gates(a); s = g.source; o = g.out
+    composition = json.loads((s / 'runtime/ohos/package/composition.json').read_text())
     rt = 'runtime/tests/ohos/'; tools = 'tooling/ohos/tests/'
     def p(name): return g.path(name)
     def node(): return p('node_root') / 'bin/node'
@@ -525,10 +526,8 @@ def main():
     def linked_env(): return {'LD_PRELOAD': str(native() / 'libpublication-test-linked.so')}
     def toolchain(_):
         result = {}
-        expected = json.loads((s / 'runtime/ohos/node-version.json').read_text())
         version = subprocess.check_output([str(node()), '--version'], text=True).strip()
-        wanted = expected['version'] if isinstance(expected, dict) else expected
-        if not wanted.startswith('v'): wanted = 'v' + wanted
+        wanted = 'v' + composition['nodeVersion']
         if version != wanted: raise ValueError('Node version mismatch: ' + version)
         for name, command in [('node', [node(), '--version']), ('cxx', [p('cxx'), '--version'])]:
             env = dict(g.base_env, **g.flutter_env)
@@ -722,42 +721,20 @@ def main():
         expected = '193906679498de4d939345b937fa24e0e69a03c244bd70c859f5e41232713f21'
         if not rg.is_file(): raise Blocked('missing pinned native ripgrep 15.0.0')
         if sha(rg) != expected: raise ValueError('native ripgrep bytes differ from fixed oracle binary')
-        patch = 'zzzzzzzzzzz-ohos-search-ignore-description.diff'
         relative = 'node_modules/@deepseek-ai/dsh-tool-fs-search/lib/index.js'
-        pins = json.loads((s / 'runtime/patches/pins.json').read_text())['patches'][patch]
-        target = o / 'grep-description-before' / relative
-        target.parent.mkdir(parents=True)
-        shutil.copy2(prefix() / relative, target)
-        # Later lifecycle edits touch this same file; unwind the selected chain
-        # to the description preimage, checking each real pin boundary.
-        all_pins = json.loads((s / 'runtime/patches/pins.json').read_text())
-        selected = all_pins['targetSets']['ohos']
-        commands = []
-        for name in reversed(selected[selected.index(patch):]):
-            pin = all_pins['patches'][name].get('0.2.2-rc.1', {}).get(relative)
-            if pin is None: continue
-            if sha(target) != pin['after']: raise ValueError('Unexpected reverse-patch input: ' + name)
-            for flag in ('--check', None):
-                argv = ['git', 'apply', '--reverse', '--include=' + relative,
-                        *([flag] if flag else []), str(s / 'runtime/patches' / name)]
-                proc = subprocess.run(argv, cwd=o / 'grep-description-before', capture_output=True, text=True)
-                commands.append({'argv': argv, 'exitCode': proc.returncode, 'stdout': proc.stdout, 'stderr': proc.stderr})
-                proc.check_returncode()
-            if sha(target) != pin['before']: raise ValueError('Unexpected reverse-patch output: ' + name)
-        pin = pins['0.2.2-rc.1'][relative]
-        (o / 'grep-description-before/node_modules/@deepseek-ai/dsh-tool-fs-search/package.json').write_text('{"type":"module"}\n')
-        # Both source images resolve the real provider's sibling dependencies.
-        (o / 'grep-description-before/node_modules/@deepseek-ai/dsh-tool-fs-search/node_modules').symlink_to(prefix() / 'node_modules', target_is_directory=True)
-        return {'nativeRgSha256': expected, 'descriptionPin': pin, 'commands': commands,
+        before = o / 'targets/candidate-prefix' / relative
+        after = prefix() / relative
+        return {'nativeRgSha256': expected, 'descriptionBeforeSha256': sha(before),
+                'descriptionAfterSha256': sha(after),
                 'gitfileOracleScope': 'NEW_NATIVE_ORACLE_NOT_HISTORICAL_RECOVERY'}
-    g.internal('rg-inputs', rg_inputs, needs=('prepared-inputs',))
+    g.internal('rg-inputs', rg_inputs, needs=('prepared-inputs', 'android-targets'))
     def rg(): return p('android_pristine') / 'node_modules/@vscode/ripgrep-linux-x64/bin/rg'
     for mode in ('jit', 'strict', 'android-old-env', 'linux-old-env', 'openharmony-no-marker'):
         g.node_tests('grep-description-' + mode, [rt + 'process-rg-description.test.mjs'],
                      mode='marker' if mode == 'jit' else ('strict' if mode == 'strict' else 'plain'),
                      needs=('rg-inputs',), extra=lambda m=mode: {
                          'M6_DESCRIPTION_MODE': m, 'M6_PROVIDER_PREFIX': str(prefix()),
-                         'M6_DESCRIPTION_BEFORE': str(o / 'grep-description-before/node_modules/@deepseek-ai/dsh-tool-fs-search/lib/index.js'),
+                         'M6_DESCRIPTION_BEFORE': str(o / 'targets/candidate-prefix/node_modules/@deepseek-ai/dsh-tool-fs-search/lib/index.js'),
                          'M6_DESCRIPTION_AFTER': str(prefix() / 'node_modules/@deepseek-ai/dsh-tool-fs-search/lib/index.js')})
     for mode in ('jit', 'strict'):
         g.run('rg-selection-' + mode, lambda m=mode: g.py(rt + 'process-rg-selection-oracle.py',
@@ -1214,7 +1191,7 @@ def main():
         g.node_tests('plugin-archive-' + mode, [rt + 'plugin-archive.test.mjs'], mode=mode, needs=('prepared-inputs',))
     for filename in ['test.sh', 'test-integration.sh', 'test-proxy-env.sh', 'test-dispatcher-errors.sh']:
         g.run('net-' + filename[:-3], lambda f=filename: ['bash', s / 'runtime/ohos/net' / f], needs=('prepared-inputs', *(['network-interface-tools'] if filename == 'test-proxy-env.sh' else [])), env=lambda f=filename: {**g.common(), **({'NODE': str(p('fetch_node'))} if f == 'test.sh' else {})}, timeout=300)
-    g.node_tests('net-bootstrap', [rt + 'net-bootstrap.test.mjs'], needs=('prepared-inputs',))
+    g.node_tests('net-bootstrap', [rt + 'net-bootstrap.test.mjs', rt + 'net-bootstrap-upgrade.test.mjs'], needs=('prepared-inputs',))
     for web_converter_mode in ('plain', 'jitless'):
         g.run('web-converter-lazy-' + web_converter_mode,
               lambda m=web_converter_mode: g.py(rt + 'web-converter-entry.py',
