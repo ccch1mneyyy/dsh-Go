@@ -133,6 +133,8 @@ class _DshUiPlotZoomState extends State<DshUiPlotZoom> with SingleTickerProvider
   /// Shows [w]; one with an end past what a double holds is not taken.
   void _show(_Window w) {
     if (!(w.x0.isFinite && w.x1.isFinite && w.y0.isFinite && w.y1.isFinite)) return;
+    // A window with no width or height left (the digits ran out) is not taken.
+    if (!(w.x1 > w.x0 && w.y1 > w.y0)) return;
     setState(() => _view = w);
     widget.controller?._setMoved(!_atHome(w));
   }
@@ -152,7 +154,10 @@ class _DshUiPlotZoomState extends State<DshUiPlotZoom> with SingleTickerProvider
   /// gave down at the last digits of a double).
   static double _span(double span, double home, double center) {
     final most = math.max(math.min(home * 1e4, 1e300), home);
-    final least = math.min(math.max(home * 1e-6, center.abs() * 1e-9), home);
+    var least = math.min(math.max(home * 1e-6, center.abs() * 1e-9), home);
+    // Down at the last digits of a double those round to nothing: the plot's
+    // own span is the least then (a span of 0 is no window).
+    if (!(least > 0)) least = home;
     return span.clamp(least, most).toDouble();
   }
 

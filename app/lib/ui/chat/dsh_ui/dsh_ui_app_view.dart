@@ -126,8 +126,13 @@ class _DshAppLiveState extends State<DshAppLive> {
     super.dispose();
   }
 
+  /// The App went to the background or came back. No frame comes while it
+  /// is away, so the app hears it now, from where the card last was; the
+  /// check after the next frame only corrects that.
   void _setForeground(bool value) {
+    if (_foreground == value) return;
     _foreground = value;
+    _applyVisible();
     _scheduleCheck();
   }
 
@@ -170,7 +175,7 @@ class _DshAppLiveState extends State<DshAppLive> {
       // closing each other.
       if (!_near) {
         _tried = false;
-      } else if (!_tried && _auto && _routeVisible && _foreground) {
+      } else if (!_tried && _auto && _routeVisible && _foreground && DshAppBudget.instance.ready) {
         _tried = true;
         _run(user: false);
       }
@@ -181,7 +186,19 @@ class _DshAppLiveState extends State<DshAppLive> {
       setState(_stop);
       return;
     }
+    _applyVisible();
+  }
+
+  /// Tells the running app whether it can be seen (on screen, its page on
+  /// top, the App in front); only a change reaches it.
+  void _applyVisible() {
+    final session = _session;
+    if (session == null || session.fullscreen) return;
     final visible = _onScreen && _routeVisible && _foreground;
+    // Opening full screen (the page takes it after the next frame): still
+    // this card's to pause if the App goes away first, as no frame comes
+    // then; the page wakes it as it takes over.
+    if (_opening && _foreground) return;
     if (visible == _visible) return;
     _visible = visible;
     session.ticket.visible = visible;
@@ -189,10 +206,15 @@ class _DshAppLiveState extends State<DshAppLive> {
     visible ? session.resume() : session.pause();
   }
 
-  /// Another app stopped: one waiting on screen takes its place.
+  /// Another app stopped: one waiting on screen takes its place. Or the
+  /// phone's size came in: one near the screen starts now.
   void _onBudget() {
-    if (!mounted || !_auto || _session != null || !_waiting || !_near || !_routeVisible || !_foreground) return;
-    _run(user: false, evict: false);
+    if (!mounted || !_auto || _session != null || !_near || !_routeVisible || !_foreground) return;
+    if (_waiting) {
+      _run(user: false, evict: false);
+    } else if (!_tried) {
+      _scheduleCheck();
+    }
   }
 
   /// Starts the app if the budget lets it; [user]: the person tapped run.
@@ -282,7 +304,9 @@ class _DshAppLiveState extends State<DshAppLive> {
     _errorCount = session.errors.length;
     if (session.errors.isEmpty) _errorsOpen = false;
     if (changed) setState(() {});
-    if (session.phase == DshAppPhase.ready && !session.fullscreen) _measured(session.contentHeight);
+    if (session.phase == DshAppPhase.ready && !session.fullscreen) {
+      _measured(session.contentHeight ?? (session.measures ? null : DshAppLimits.maxHeight));
+    }
   }
 
   /// The page's height, at most every 120 ms (a page that animates its
@@ -324,7 +348,7 @@ class _DshAppLiveState extends State<DshAppLive> {
       }
       session.beginFullscreen();
       CardOrigin.remember(context);
-      unawaited(Navigator.of(context).push(DshAppPage.route(session, send: _fixSend())));
+      unawaited(Navigator.of(context).push(DshAppPage.route(session, reply: dshAppReplyOf(context))));
     });
   }
 
