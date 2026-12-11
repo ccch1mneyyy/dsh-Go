@@ -1073,7 +1073,7 @@
       g.appendChild(icon('think'));
       ln.appendChild(g);
       ln.appendChild(el('span', 'dv-label', active ? tr('thinkingActive') : tr('thinking')));
-      ln.appendChild(el('span', 'dv-detail', text.replace(/\s+/g, ' ').slice(0, 160)));
+      ln.appendChild(el('span', 'dv-detail', textPrefix(text.replace(/\s+/g, ' '), 160)));
       if (active) ln.appendChild(el('span', 'dv-spin'));
       ln.appendChild(icon('chevron', 'dv-chev'));
       row.appendChild(ln);
