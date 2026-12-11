@@ -64,7 +64,7 @@ async function runSharePage(payload, language, globals = {}) {
     document,
     navigator: { language, userAgent: 'test' },
     location: { hash: `#p=${code}` },
-    window: { crypto: globalThis.crypto },
+    window: { crypto: globalThis.crypto, addEventListener() {} },
     crypto: globalThis.crypto,
     URLSearchParams,
     TextDecoder,

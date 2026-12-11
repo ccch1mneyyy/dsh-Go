@@ -467,5 +467,6 @@
   document.querySelectorAll('[data-i18n]').forEach(function (node) {
     node.textContent = tr(node.getAttribute('data-i18n'));
   });
+  window.addEventListener('hashchange', function () { location.reload(); });
   main();
 })();
