@@ -136,6 +136,23 @@ void main() {
     await expectLater((await _client(host)).listDevices(), throwsA(isA<DshProtocolException>()));
   });
 
+  test('HTTP METHOD_NOT_ALLOWED stays visible even with remote-shaped details', () async {
+    final host = await _host();
+    host.handlers['deviceHub/list'] = (_) => {
+      'ok': false,
+      'error': {
+        'code': 'METHOD_NOT_ALLOWED',
+        'message': 'refused',
+        'details': {'remote': true, 'endpoint': 'deviceHub/list'},
+      },
+    };
+    await expectLater(
+      (await _client(host)).listDevices(),
+      throwsA(isA<DshRemoteException>().having((error) => error.code, 'code', 'METHOD_NOT_ALLOWED')),
+    );
+    expect(host.rpcCalls, hasLength(1));
+  });
+
   for (final status in ['completed', 'failed']) {
     test('logout keeps $status and each issuer result without replay', () async {
       final host = await _host();

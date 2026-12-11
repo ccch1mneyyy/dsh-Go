@@ -210,6 +210,10 @@ extension DeviceHubApi on DshClient {
       return DeviceHubList.fromJson(await rpc.call(endpoint));
     } on Object catch (error) {
       if (isRemoteEndpointAbsent(error, endpoint)) return null;
+      // A remote tunnel can deny this route before the Host's Gateway sees it.
+      if (carrier.kind == 'remote-relay' && error is DshRemoteException && error.code == 'METHOD_NOT_ALLOWED') {
+        return null;
+      }
       rethrow;
     }
   }

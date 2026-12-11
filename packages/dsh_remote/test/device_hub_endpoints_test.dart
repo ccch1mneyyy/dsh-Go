@@ -21,6 +21,57 @@ RemoteTunnelCarrier _carrier(_Rpc host, {bool transfer = false}) {
 }
 
 void main() {
+  test('a remote Host allowlist refusal makes the device list unavailable', () async {
+    final host = _Rpc({});
+    final client = DshClient.withCarrier(_carrier(host));
+    addTearDown(client.close);
+    expect(await client.listDevices(), isNull);
+    expect(host.calls, hasLength(1));
+    expect(host.calls.single.$1, 'harness.remote.call');
+    expect(host.calls.single.$2['endpoint'], 'deviceHub/list');
+  });
+
+  test('a carrier allowlist refusal makes the device list unavailable without opening a session', () async {
+    final host = _Rpc({'deviceHub/list'});
+    var opens = 0;
+    final carrier = _NoDevicesCarrier((_) async {
+      opens++;
+      return RemoteHostSession(rpc: host, capabilities: const [], harnessVersion: '0.3.0-alpha.1');
+    });
+    final client = DshClient.withCarrier(carrier);
+    addTearDown(client.close);
+    addTearDown(host.close);
+    expect(await client.listDevices(), isNull);
+    expect(opens, 0);
+    expect(host.calls, isEmpty);
+  });
+
+  test('an allowing remote Host returns its public device directory', () async {
+    final host = _Rpc({'deviceHub/list'});
+    final client = DshClient.withCarrier(_carrier(host));
+    addTearDown(client.close);
+    final list = await client.listDevices();
+    expect(list, isNotNull);
+    expect(list!.hostId, 'host');
+    expect(list.currentDeviceId, 'phone');
+    expect(list.pollIntervalMs, 15000);
+    expect(list.devices, isEmpty);
+    expect(host.calls, hasLength(1));
+  });
+
+  for (final code in ['FORBIDDEN', 'RPC_TIMEOUT', 'gateway/service-unavailable']) {
+    test('remote list keeps $code visible', () async {
+      final host = _Rpc({'deviceHub/list'}, listFailure: code);
+      final client = DshClient.withCarrier(_carrier(host));
+      addTearDown(client.close);
+      await expectLater(
+        client.listDevices(),
+        throwsA(isA<DshRemoteException>().having((error) => error.code, 'code', code)),
+      );
+      expect(host.calls, hasLength(1));
+    });
+  }
+
   for (final (endpoint, args) in [
     ('deviceHub/list', <String, Object?>{}),
     ('deviceHub/requestLogout', <String, Object?>{'deviceId': 'target'}),
@@ -84,10 +135,18 @@ void main() {
   });
 }
 
+class _NoDevicesCarrier extends RemoteTunnelCarrier {
+  _NoDevicesCarrier(RemoteSessionOpener open) : super(hostId: 'host', open: open);
+
+  @override
+  bool allowsEndpoint(String endpoint) => !endpoint.startsWith('deviceHub/') && super.allowsEndpoint(endpoint);
+}
+
 class _Rpc implements RemoteRpcClient {
-  _Rpc(this.allowed, {this.oversizedLogout = false});
+  _Rpc(this.allowed, {this.oversizedLogout = false, this.listFailure});
   final Set<String> allowed;
   final bool oversizedLogout;
+  final String? listFailure;
   var logoutCalls = 0;
   final _transferBytes = <int>[];
   final calls = <(String, Map<String, Object?>)>[];
@@ -128,6 +187,14 @@ class _Rpc implements RemoteRpcClient {
     }
     if (!allowed.contains(request['endpoint'])) {
       throw const RemoteRpcException('METHOD_NOT_ALLOWED', 'This Host does not expose the endpoint.');
+    }
+    if (request['endpoint'] == 'deviceHub/list') {
+      final failure = listFailure;
+      if (failure != null) throw RemoteRpcException(failure, 'Device list request failed.');
+      return {
+        'ok': true,
+        'value': {'hostId': 'host', 'currentDeviceId': 'phone', 'pollIntervalMs': 15000, 'devices': <Object?>[]},
+      };
     }
     if (oversizedLogout && method == 'harness.remote.call' && request['endpoint'] == 'deviceHub/requestLogout') {
       logoutCalls++;
