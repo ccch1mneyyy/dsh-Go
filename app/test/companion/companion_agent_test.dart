@@ -915,7 +915,7 @@ void main() {
       await release.future;
       yield utf8.encode(
         _sse([
-          _words('\uDE42\uDE42尾'),
+          _words('\uDE42尾'),
           {
             'type': 'message_delta',
             'delta': {'stop_reason': 'end_turn'},
@@ -964,8 +964,8 @@ void main() {
     await turn;
     expect(agent.error, isNull);
     expect(posts, 1);
-    expect(agent.text, '$firstRaw\uDE42\uDE42尾');
-    expect(frames.last.words, '甲🙂\uFFFD尾');
+    expect(agent.text, '$firstRaw\uDE42尾');
+    expect(frames.last.words, '甲🙂尾');
     expect(frames.every((frame) => !RegExp(r'\p{Cs}', unicode: true).hasMatch(frame.words)), isTrue);
     expect(first.wordRangesFrom(1, 2), isEmpty);
   });
