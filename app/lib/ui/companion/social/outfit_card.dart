@@ -224,7 +224,19 @@ class _FieldEditorState extends State<_FieldEditor> {
     super.dispose();
   }
 
+  /// The card counts code points, so an emoji with a skin tone is two.
+  int get _budget => switch (widget.field) {
+    OutfitField.fishName || OutfitField.ownerAlias => 24,
+    OutfitField.persona => 60,
+    OutfitField.tags => 40,
+    OutfitField.greeting => 30,
+  };
+
+  bool get _over => _text.text.runes.length > _budget;
+
   void _done() {
+    // Text over the budget stays as typed; it just can't go on the card yet.
+    if (_over) return;
     final value = _text.text.trim();
     Navigator.of(context).pop<OutfitEdit>(switch (widget.field) {
       OutfitField.fishName => (card) => value.isEmpty ? card : card.copyWith(fishName: value),
@@ -247,16 +259,14 @@ class _FieldEditorState extends State<_FieldEditor> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    // The card counts code points, so an emoji with a skin tone is two. Text
-    // over the budget stays as typed; it just can't be put on the card yet.
-    final (title, max, lines) = switch (widget.field) {
-      OutfitField.fishName => (l10n.porchEditName, 24, 1),
-      OutfitField.ownerAlias => (l10n.porchEditOwner, 24, 1),
-      OutfitField.persona => (l10n.porchEditPersona, 60, 3),
-      OutfitField.tags => (l10n.porchEditTags, 40, 1),
-      OutfitField.greeting => (l10n.porchEditGreeting, 30, 2),
+    final (title, lines) = switch (widget.field) {
+      OutfitField.fishName => (l10n.porchEditName, 1),
+      OutfitField.ownerAlias => (l10n.porchEditOwner, 1),
+      OutfitField.persona => (l10n.porchEditPersona, 3),
+      OutfitField.tags => (l10n.porchEditTags, 1),
+      OutfitField.greeting => (l10n.porchEditGreeting, 2),
     };
-    final over = _text.text.runes.length > max;
+    final over = _over;
     return SafeArea(
       top: false,
       child: Padding(
@@ -275,9 +285,9 @@ class _FieldEditorState extends State<_FieldEditor> {
                 maxLines: lines,
                 textInputAction: lines == 1 ? TextInputAction.done : TextInputAction.newline,
                 onChanged: (_) => setState(() {}),
-                onSubmitted: (_) => over ? null : _done(),
+                onSubmitted: (_) => _done(),
                 buildCounter: (context, {required currentLength, required isFocused, maxLength}) => Text(
-                  '${_text.text.runes.length}/$max',
+                  '${_text.text.runes.length}/$_budget',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: over ? Theme.of(context).colorScheme.error : DshColors.of(context).textTertiary,
                   ),

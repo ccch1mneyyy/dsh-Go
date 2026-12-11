@@ -152,6 +152,24 @@ void main() {
     expect(social.state.card!.greetingLine, '进来坐。');
   });
 
+  testWidgets('two queued edits that are both rejected leave the worn card', (tester) async {
+    final social = await openWornField(tester, input: 'alice@example.org');
+    social.publishRejects = (card) => card.publicPersona.contains('@');
+    final held = social.publishGate = Completer<void>();
+    await saveEdit(tester);
+
+    await tester.tap(find.text('“${sampleMyCard.greetingLine}”'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.enterText(find.byType(TextField).last, '进来坐。');
+    await saveEdit(tester);
+    held.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('alice@example.org'), findsNothing);
+    expect(find.text(sampleMyCard.publicPersona), findsOneWidget);
+  });
+
   testWidgets('wearing a new outfit drops an edit that never went out', (tester) async {
     final social = await openWornField(tester, input: '晴天也听黑胶的慢热小鲸鱼。');
     social.publishFailure = const SocialException(SocialFailure.offline);

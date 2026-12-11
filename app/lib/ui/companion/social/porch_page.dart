@@ -83,6 +83,8 @@ class _PorchPageState extends ConsumerState<PorchPage> {
   /// The card already out, as last edited here: shown, and built on by the
   /// next edit, until the controller has published it.
   SocialCard? _publishing;
+  // The last edit that couldn't go out for want of a connection.
+  SocialCard? _unsent;
 
   /// First visit to the porch: she drafts her outfit card unasked, so the
   /// owner only ever reads and confirms.
@@ -127,9 +129,13 @@ class _PorchPageState extends ConsumerState<PorchPage> {
       });
     } finally {
       // Sent: the stored card shows again. Offline: the edit stays for the
-      // next try. Rejected: back to what was on screen before this edit, so a
-      // bad field doesn't ride along with every later one.
-      if (!offline && mounted && identical(_publishing, edited)) setState(() => _publishing = sent ? null : before);
+      // next try. Rejected: back to the edit before it only if that one is
+      // waiting on a connection, so a bad field doesn't ride along.
+      if (offline) {
+        _unsent = edited;
+      } else if (mounted && identical(_publishing, edited)) {
+        setState(() => _publishing = !sent && identical(before, _unsent) ? before : null);
+      }
     }
   }
 
