@@ -60,17 +60,19 @@ void main() {
     await link.close(1000, 'test finished');
   });
 
-  test('oversized logout response never executes the mutation a second time', () async {
-    final host = _Rpc({'deviceHub/requestLogout'}, oversizedLogout: true);
-    final client = DshClient.withCarrier(_carrier(host, transfer: true));
-    addTearDown(client.close);
-    await expectLater(
-      client.requestDeviceLogout('target'),
-      throwsA(isA<DshRemoteException>().having((error) => error.code, 'code', 'RESPONSE_TOO_LARGE')),
-    );
-    expect(host.logoutCalls, 1);
-    expect(host.calls.map((call) => call.$1), ['harness.remote.call']);
-  });
+  for (final transfer in [false, true]) {
+    test('oversized logout keeps its outcome without replay: transfer=$transfer', () async {
+      final host = _Rpc({'deviceHub/requestLogout'}, oversizedLogout: true);
+      final client = DshClient.withCarrier(_carrier(host, transfer: transfer));
+      addTearDown(client.close);
+      await expectLater(
+        client.requestDeviceLogout('target'),
+        throwsA(isA<DshRemoteException>().having((error) => error.code, 'code', 'RESPONSE_TOO_LARGE')),
+      );
+      expect(host.logoutCalls, 1);
+      expect(host.calls.map((call) => call.$1), ['harness.remote.call']);
+    });
+  }
 
   test('Host allowlist refusal stays visible without a retry', () async {
     final host = _Rpc({});
