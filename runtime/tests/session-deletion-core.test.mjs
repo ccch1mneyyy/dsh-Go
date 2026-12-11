@@ -185,7 +185,13 @@ test('deletes the whole subagent tree, leaves first, and cleans every session', 
   await addSession('c1', { origin: 'subagent', parentSession: 's1' });
   await addSession('c2', { origin: 'subagent', parentSession: 's1' });
   await addSession('g1', { origin: 'subagent', parentSession: 'c1', delegationDepth: 2 });
-  await seam.delete('s1', hooks());
+  await seam.delete('s1', hooks({ validate: async (id, options) => {
+    // The lifecycle preflight must distinguish an allowed cascade member from
+    // a directly requested subagent, before any disposer takes ownership.
+    assert.deepEqual(disposals, []);
+    assert.deepEqual(options, { cascade: id !== 's1' });
+    validations.push(id);
+  } }));
   for (const id of ['s1', 'c1', 'c2', 'g1']) {
     assert.equal(seam.deleted(id), true, id);
     assert.deepEqual(await readdir(directory(id)), [], id);

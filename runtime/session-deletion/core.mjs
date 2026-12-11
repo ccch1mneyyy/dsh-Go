@@ -242,7 +242,7 @@ export function createDeletionSeam(storage, { acquire, parseGeneration, notFound
           if (writer) draining.set(node, writer);
         }
         for (const node of surviving) if (await hooks.inspectTasks?.(node)) throw failure('session-related');
-        for (const node of surviving) await hooks.validate?.(node);
+        for (const node of surviving) await hooks.validate?.(node, { cascade: node !== id });
         // Save the verified tree before the first child can disappear from list().
         // A failure keeps it for an explicit retry; full cleanup removes it below.
         if (children.length) await saveCascade(id, children);

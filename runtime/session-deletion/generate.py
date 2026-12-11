@@ -18,7 +18,7 @@ PURPOSES = {
     ],
     'dsh-session-store': ['Fence store entry; upstream cannot observe pending deletion (session-deletion-inbox).'],
     'dsh-agent-loop': [
-        'Retain the owned disposer and private maintenance check; registry get() exposes neither (session-deletion-inbox).',
+        'Preflight the complete tree and retain its disposer; public idle hides maintenance (session-deletion-inbox, route).',
         'Fence creation, input, and late wakeups; upstream retirement has no deletion fence (session-deletion-inbox, live).',
     ],
     'dsh-session-projection-cache': ['Forget checkpoints and fence stale reads/writes; upstream has no delete lifecycle (session-deletion-core, live).'],
@@ -86,8 +86,7 @@ def transforms():
     add('dsh-agent-loop', '\twakeDriver(wakeAfterAbort = false) {', '''\twakeDriver(wakeAfterAbort = false) {
 \t\tif (this.dshGoDeleting) throw new Error("session is being deleted");
 \t\tthis.loopCtx.get("sessionPersistence")?.dshGoDeletion?.assertAdmit(this.id);''')
-    add('dsh-agent-loop', '\tasync initializeAgent(ownerCtx, options) {', '''\tdshGoDeletionVersion = 2;
-\tasync dshGoDisposeForDeletion(id, options) {
+    add('dsh-agent-loop', '\tasync initializeAgent(ownerCtx, options) {', '''\tdshGoValidateForDeletion(id, options) {
 \t\tconst agent = this.runtime.ctx.agents.get(id);
 \t\tif (agent === void 0) return;
 \t\tif (!options?.cascade && (agent.session.header.origin === "subagent" || (agent.session.header.delegationDepth ?? 0) > 0))
@@ -95,6 +94,11 @@ def transforms():
 \t\tif (agent.phase?.kind !== "idle")
 \t\t\tthrow Object.assign(new Error("active agent"), { code: "session-active" });
 \t\tif (typeof agent.dshGoDispose !== "function") throw Object.assign(new Error("writer held"), { code: "writer-held" });
+\t\treturn agent;
+\t}
+\tasync dshGoDisposeForDeletion(id, options) {
+\t\tconst agent = this.dshGoValidateForDeletion(id, options);
+\t\tif (agent === void 0) return;
 \t\tagent.dshGoDeleting = true;
 \t\tawait agent.dshGoDispose();
 \t}
