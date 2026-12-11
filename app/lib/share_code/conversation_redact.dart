@@ -71,7 +71,7 @@ int _indentWidth(String line) {
     if (unit == 0x20) {
       width++;
     } else if (unit == 0x09) {
-      width += 4;
+      width += 4 - width % 4; // tab stops
     } else {
       break;
     }

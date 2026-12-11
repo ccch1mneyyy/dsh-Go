@@ -653,7 +653,7 @@
       }
       if (!top || item.indent > top.indent) {
         var listEl = el(item.ordered ? 'ol' : 'ul');
-        if (item.ordered && item.start > 1) listEl.start = item.start;
+        if (item.ordered && item.start !== 1) listEl.start = item.start;
         if (top && top.lastLi) top.lastLi.appendChild(listEl); else parent.appendChild(listEl);
         top = { indent: item.indent, el: listEl, lastLi: null };
         stack.push(top);
@@ -669,7 +669,7 @@
     var width = 0;
     for (var i = 0; i < line.length; i++) {
       if (line.charAt(i) === ' ') width++;
-      else if (line.charAt(i) === '\t') width += 4;
+      else if (line.charAt(i) === '\t') width += 4 - width % 4; // tab stops
       else break;
     }
     return width;

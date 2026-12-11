@@ -811,6 +811,7 @@ await test('code fence indentation agrees in rendering and streaming repair', ()
   const cases = [
     { open: '', close: '   ', marker: '````', closes: true },
     { open: '\t', close: '\t', marker: '````', closes: true },
+    { open: '\t', close: ' \t', marker: '````', closes: true },
     { open: '\t', close: '    ', marker: '~~~~', closes: true },
     { open: '', close: '    ', marker: '````', closes: false },
     { open: '   ', close: '    ', marker: '````', closes: false },
@@ -860,6 +861,7 @@ await test('markdown starts a sibling list when its ordered kind changes', () =>
       ['OL', 1, [['主项子提示子步骤', ['UL', null, [['子提示']]], ['OL', 2, [['子步骤']]]], ['下一项']]],
     ] },
     { source: '1. 一\n2. 二', lists: [['OL', 1, [['一'], ['二']]]] },
+    { source: '- 概览\n0. 准备\n1. 运行', lists: [['UL', null, [['概览']]], ['OL', 0, [['准备'], ['运行']]]] },
     { source: '- 一\n- 二', lists: [['UL', null, [['一'], ['二']]]] },
   ];
   const actual = cases.map(({ source }) => {

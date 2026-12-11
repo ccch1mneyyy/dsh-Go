@@ -11,7 +11,7 @@ const replayViewerPage = r'''<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-7bs2Ac61eLtvr6CBnQslZyk3p/Iquw1zTlPUCLLQ098='; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-J+x+TOmN77zyOeIBEDGsHPDAX5q0HsStR0GAUQMOK78='; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>__DSHGO_TITLE__</title>
 <style>/* dsh-go conversation viewer (viewer.js). Shared by the landing page and the
@@ -899,7 +899,7 @@ const replayViewerPage = r'''<!doctype html>
       }
       if (!top || item.indent > top.indent) {
         var listEl = el(item.ordered ? 'ol' : 'ul');
-        if (item.ordered && item.start > 1) listEl.start = item.start;
+        if (item.ordered && item.start !== 1) listEl.start = item.start;
         if (top && top.lastLi) top.lastLi.appendChild(listEl); else parent.appendChild(listEl);
         top = { indent: item.indent, el: listEl, lastLi: null };
         stack.push(top);
@@ -915,7 +915,7 @@ const replayViewerPage = r'''<!doctype html>
     var width = 0;
     for (var i = 0; i < line.length; i++) {
       if (line.charAt(i) === ' ') width++;
-      else if (line.charAt(i) === '\t') width += 4;
+      else if (line.charAt(i) === '\t') width += 4 - width % 4; // tab stops
       else break;
     }
     return width;
@@ -1974,4 +1974,4 @@ DshgoViewer.boot();
 ''';
 
 /// What the page was built from (test/share_code/replay_viewer_sync_test.dart).
-const replayViewerSourceHash = 'ba06588bf2e936d572fd4fc67227428405d0dea2576ebfbd6c55a1b581dcfb24';
+const replayViewerSourceHash = '9f2ecae88db6bc61a1972137cee74ea430b37a056fb972e4e103f8c7e71a27dc';

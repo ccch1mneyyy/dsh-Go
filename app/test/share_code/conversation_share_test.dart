@@ -319,7 +319,7 @@ void main() {
     test('fence indentation keeps pictures on the correct side of the block', () {
       const image = '![keep](diagram.png)';
       const outside = '![outside](https://example.test/image.png)';
-      for (final (open, close) in [('```', '   ```'), ('\t```', '\t```'), ('\t```', '    ```')]) {
+      for (final (open, close) in [('```', '   ```'), ('\t```', '\t```'), ('\t```', '    ```'), ('\t```', ' \t```')]) {
         final code = '$open\n$image\n$close';
         expect(markdownWithoutImages('$code\n$outside'), '$code\n〔outside〕');
       }
