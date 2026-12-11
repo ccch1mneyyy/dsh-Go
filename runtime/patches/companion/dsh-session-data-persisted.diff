@@ -1,0 +1,17 @@
+--- a/node_modules/@deepseek-ai/dsh-session-data-persisted/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-session-data-persisted/lib/index.js
+@@ -1,5 +1,6 @@
+ import { HarnessError } from "@deepseek-ai/dsh-error";
+ import { SessionLogOffset, checkSessionLog, interruptedTurnClosers } from "@deepseek-ai/dsh-session";
++import { dshGoRecall } from "@deepseek-ai/dsh-llm";
+ import { ReadonlyArraySessionData, SESSION_DATA_CORRUPT, SessionDataService, appendInheritedSeedMarker, buildForkCreation } from "@deepseek-ai/dsh-session-data";
+ import { SessionPersistenceNotFoundError } from "@deepseek-ai/dsh-session-persistence";
+ import { validateSessionLog } from "@deepseek-ai/dsh-session-store";
+@@ -68,6 +69,7 @@
+ 	* @throws `HarnessError` with code `SESSION_DATA_SERVICE_UNAVAILABLE` when the bound service has expired; nothing is stored then.
+ 	*/
+ 	async fork(childId, options) {
++		dshGoRecall.guardSession(this.service.ctx, { sessionId: this.header.id, operation: "fork" });
+ 		const { header, options: creation } = buildForkCreation(this, childId, options);
+ 		return await this.service.create(header, creation);
+ 	}

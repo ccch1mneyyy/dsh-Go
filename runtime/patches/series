@@ -288,3 +288,7 @@ ohos-inspector-unavailable.diff
 companion/dsh-fs-local.diff
 companion/dsh-fs-sandbox.diff
 companion/dsh-llm.diff
+companion/dsh-session.diff
+companion/dsh-session-store.diff
+companion/dsh-session-data-persisted.diff
+companion/dsh-subagent.diff
