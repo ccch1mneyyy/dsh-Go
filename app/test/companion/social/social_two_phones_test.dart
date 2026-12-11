@@ -232,7 +232,7 @@ class _Worker {
           return http.Response.bytes(
             utf8.encode(jsonEncode({'error': status == 429 ? 'mailbox_full' : 'unavailable'})),
             status,
-            headers: {if (mailRetryAfter[fish] case final seconds?) 'retry-after': seconds},
+            headers: {'retry-after': ?mailRetryAfter[fish]},
           );
         }
         void deliver() {

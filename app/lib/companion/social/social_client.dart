@@ -155,15 +155,9 @@ class SocialClient {
   void _rememberMailRetryAfter(http.Response response) {
     final seconds = int.tryParse(response.headers['retry-after'] ?? '', radix: 10);
     if (seconds == null || seconds <= 0) return;
-    try {
-      final delay = Duration(seconds: seconds);
-      if (delay.inSeconds != seconds) return;
-      final until = _now().add(delay);
-      final previous = _mailRetryAt;
-      if (previous == null || until.isAfter(previous)) _mailRetryAt = until;
-    } on ArgumentError {
-      // An unusable delay must not replace the actual HTTP result.
-    }
+    // The relay never asks for more than an hour.
+    final until = _now().add(Duration(seconds: seconds > 3600 ? 3600 : seconds));
+    if (_mailRetryAt == null || until.isAfter(_mailRetryAt!)) _mailRetryAt = until;
   }
 
   Future<http.Response> _request(
