@@ -30199,6 +30199,64 @@ class L10nZh extends L10n {
   String get viewPlaybackSpeed => '播放速度';
 
   @override
+  String get viewUiPlotRange => '范围要写成 [最小, 最大]';
+
+  @override
+  String get viewUiPlotEmpty => '没有能画的函数、点或标记';
+
+  @override
+  String get viewUiQuizAnswer => 'answer 要指向一个选项：从 0 数的序号，或选项原文';
+
+  @override
+  String viewUiSummaryPlot(String value) {
+    return '函数图：$value';
+  }
+
+  @override
+  String viewUiSummaryQuiz(String value) {
+    return '测验：$value';
+  }
+
+  @override
+  String viewUiReplyForm(String value) {
+    return '提交：$value';
+  }
+
+  @override
+  String get viewUiSubmitted => '已提交';
+
+  @override
+  String viewUiSubmittedValue(String value) {
+    return '已提交：$value';
+  }
+
+  @override
+  String get viewUiSubmitAfterEnd => '回复结束后可以提交';
+
+  @override
+  String get viewUiQuizCorrect => '答对了';
+
+  @override
+  String get viewUiQuizWrong => '再想想';
+
+  @override
+  String viewUiQuizAnswerIs(String value) {
+    return '正确答案：$value';
+  }
+
+  @override
+  String get viewUiQuizCheck => '核对答案';
+
+  @override
+  String get viewUiQuizRetry => '再试一次';
+
+  @override
+  String get viewUiQuizPickAll => '选出所有正确的';
+
+  @override
+  String get viewChartArea => '面积图';
+
+  @override
   String get visitCalendarTitle => '来过的日子';
 
   @override

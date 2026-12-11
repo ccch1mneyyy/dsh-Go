@@ -1,0 +1,242 @@
+// `plot` (y = f(x) curves, points and marks) and `quiz` (a question that
+// checks itself) of a live model card. A plot's curves are sampled here, from
+// the card's current data, so drawing is only geometry.
+
+part of 'dsh_ui_model.dart';
+
+/// Samples per curve: smooth on a phone-wide plot, cheap to draw again on
+/// every slider step.
+const dshUiPlotSamples = 161;
+
+abstract final class DshUiPlotLimits {
+  static const curves = 4;
+  static const points = 200;
+  static const marks = 8;
+}
+
+final class DshUiPlotCurve {
+  const DshUiPlotCurve({this.name, required this.ys});
+
+  final String? name;
+
+  /// y at each of [DshUiPlot.samples] evenly spaced x; null where the formula
+  /// has no finite value (a gap in the line).
+  final List<double?> ys;
+}
+
+final class DshUiPlotMark {
+  const DshUiPlotMark(this.x, this.y, this.label);
+
+  final double x;
+  final double y;
+  final String? label;
+}
+
+/// `plot`: function curves over [xMin]..[xMax], plus scattered [points] and
+/// labelled [marks]. [yMin]..[yMax] is the model's range or one fitted to
+/// what is drawn.
+final class DshUiPlot extends DshUiNode {
+  const DshUiPlot({
+    required super.path,
+    required this.xMin,
+    required this.xMax,
+    required this.yMin,
+    required this.yMax,
+    this.curves = const [],
+    this.points = const [],
+    this.marks = const [],
+    this.xLabel,
+    this.yLabel,
+    this.caption,
+    super.truncation,
+  });
+
+  final double xMin;
+  final double xMax;
+  final double yMin;
+  final double yMax;
+  final List<DshUiPlotCurve> curves;
+  final List<(double, double)> points;
+  final List<DshUiPlotMark> marks;
+  final String? xLabel;
+  final String? yLabel;
+  final String? caption;
+
+  double xAt(int sample) => xMin + (xMax - xMin) * sample / (dshUiPlotSamples - 1);
+}
+
+(double, double)? _range(Object? raw) {
+  if (raw is! List || raw.length != 2) return null;
+  final [a, b] = raw;
+  if (a is! num || b is! num || !a.isFinite || !b.isFinite || a >= b) return null;
+  return (a.toDouble(), b.toDouble());
+}
+
+double? _finiteNumber(Object? v) => v is num && v.isFinite ? v.toDouble() : null;
+
+DshUiNode _plot(Map<String, Object?> raw, String path, _Ctx ctx) {
+  final xRange = _range(raw['x']) ?? _range(raw['domain']);
+  if (raw['x'] != null && xRange == null) ctx.note('$path.x', appL10n.viewUiPlotRange);
+  final (xMin, xMax) = xRange ?? (-10.0, 10.0);
+  // Lenient: one formula or a list; each a string or {fn|y|expr, name}.
+  // `y` is either the formula itself (`"y": "x^2"`) or, as a pair, the range.
+  final rawY = raw['y'];
+  final one = raw['fn'] ?? raw['fns'] ?? raw['functions'] ?? (rawY is String ? rawY : null);
+  final rawFns = one is List ? one : (one == null ? const <Object?>[] : [one]);
+  final curves = <DshUiPlotCurve>[];
+  final notes = <String>[];
+  for (final (i, item) in rawFns.indexed) {
+    if (curves.length >= DshUiPlotLimits.curves) {
+      ctx.note('$path.fn', appL10n.viewUiItemLimit(rawFns.length, DshUiPlotLimits.curves));
+      notes.add(appL10n.viewUiFirstSeriesCount(DshUiPlotLimits.curves));
+      break;
+    }
+    final source = item is String ? item : (item is Map ? item['fn'] ?? item['y'] ?? item['expr'] : null);
+    final formula = source is String ? compileDshUiFormula(source, variable: 'x', live: true) : null;
+    if (formula == null) {
+      ctx.note('$path.fn[$i]', appL10n.plugInputFormula);
+      continue;
+    }
+    // A curve may have its own domain (a throw lands at its range): nothing
+    // is drawn outside it.
+    final (lo, hi) = (item is Map ? _range(item['x'] ?? item['domain']) : null) ?? (xMin, xMax);
+    final ys = [
+      for (var s = 0; s < dshUiPlotSamples; s++)
+        if (xMin + (xMax - xMin) * s / (dshUiPlotSamples - 1) case final x when x >= lo && x <= hi)
+          formula.evaluate(ctx.data, x: x)
+        else
+          null,
+    ];
+    curves.add(DshUiPlotCurve(name: item is Map ? _clip(_string(item['name']), 40) : null, ys: List.unmodifiable(ys)));
+  }
+  final points = <(double, double)>[];
+  final rawPoints = raw['points'];
+  if (rawPoints is List) {
+    for (final p in rawPoints) {
+      if (points.length >= DshUiPlotLimits.points) {
+        ctx.note('$path.points', appL10n.viewUiItemLimit(rawPoints.length, DshUiPlotLimits.points));
+        break;
+      }
+      final (x, y) = switch (p) {
+        [final a, final b] => (_finiteNumber(a), _finiteNumber(b)),
+        {'x': final a, 'y': final b} => (_finiteNumber(a), _finiteNumber(b)),
+        _ => (null, null),
+      };
+      if (x != null && y != null) points.add((x, y));
+    }
+  }
+  final marks = <DshUiPlotMark>[];
+  final rawMarks = raw['marks'];
+  if (rawMarks is List) {
+    for (final m in rawMarks.take(DshUiPlotLimits.marks)) {
+      if (m is! Map) continue;
+      final x = _finiteNumber(m['x']);
+      final y = _finiteNumber(m['y']);
+      if (x != null && y != null) marks.add(DshUiPlotMark(x, y, _clip(_string(m['label']), 24)));
+    }
+  }
+  if (curves.isEmpty && points.isEmpty && marks.isEmpty) {
+    return ctx.broken('$path.fn', appL10n.viewUiPlotEmpty, type: 'plot');
+  }
+  final yRange = _range(raw['yRange']) ?? _range(rawY);
+  final (yMin, yMax) =
+      yRange ??
+      _fitY([
+        for (final c in curves) ...c.ys.whereType<double>(),
+        for (final (_, y) in points) y,
+        for (final m in marks) m.y,
+      ]);
+  return DshUiPlot(
+    path: path,
+    xMin: xMin,
+    xMax: xMax,
+    yMin: yMin,
+    yMax: yMax,
+    curves: List.unmodifiable(curves),
+    points: List.unmodifiable(points),
+    marks: List.unmodifiable(marks),
+    xLabel: _clip(_string(raw['xLabel']), 12),
+    yLabel: _clip(_string(raw['yLabel']), 12),
+    caption: _clip(_string(raw['caption']), DshUiLimits.label),
+    truncation: notes.isEmpty ? null : appL10n.viewUiTruncated(notes.join(appL10n.viewListSeparator)),
+  );
+}
+
+/// A y range around [values] with a little air. A curve that shoots off
+/// (tan near π/2) does not flatten the rest: past 1 % at either end it is
+/// left out of the fit, and drawn clipped.
+(double, double) _fitY(List<double> values) {
+  if (values.isEmpty) return (-1, 1);
+  final sorted = [...values]..sort();
+  var lo = sorted.first;
+  var hi = sorted.last;
+  if (sorted.length >= 40) {
+    final cut = (sorted.length * 0.01).ceil();
+    final innerLo = sorted[cut];
+    final innerHi = sorted[sorted.length - 1 - cut];
+    final inner = innerHi - innerLo;
+    if (inner > 0 && hi - lo > inner * 4) (lo, hi) = (innerLo, innerHi);
+  }
+  if (hi == lo) return (lo - 1, hi + 1);
+  final pad = (hi - lo) * 0.08;
+  return (lo - pad, hi + pad);
+}
+
+// ───────────────────────── quiz ─────────────────────────
+
+/// `quiz`: one question that checks itself on the phone. [answers] are the
+/// indexes of the right options; more than one makes it a pick-all.
+final class DshUiQuiz extends DshUiNode {
+  const DshUiQuiz({
+    required super.path,
+    required this.question,
+    required this.options,
+    required this.answers,
+    this.explain,
+  });
+
+  final String question;
+  final List<String> options;
+  final Set<int> answers;
+  final String? explain;
+
+  bool get multi => answers.length > 1;
+}
+
+DshUiNode _quiz(Map<String, Object?> raw, String path, _Ctx ctx) {
+  final question = _string(raw['question'] ?? raw['text'] ?? raw['title']);
+  if (question == null || question.trim().isEmpty) {
+    return ctx.broken('$path.question', appL10n.viewUiExpectedString, type: 'quiz');
+  }
+  final rawOptions = raw['options'];
+  final options = <String>[];
+  if (rawOptions is List) {
+    for (final o in rawOptions.take(DshUiLimits.options)) {
+      final label = o is Map ? _string(o['label']) : _string(o);
+      if (label != null && label.trim().isNotEmpty) options.add(_clip(label.trim(), DshUiLimits.label)!);
+    }
+  }
+  if (options.length < 2) {
+    return ctx.broken('$path.options', appL10n.viewUiNoOptions, type: 'quiz');
+  }
+  final answers = <int>{};
+  final rawAnswer = raw['answer'] ?? raw['answers'] ?? raw['correct'];
+  for (final a in rawAnswer is List ? rawAnswer : [rawAnswer]) {
+    final index = switch (a) {
+      final int i when i >= 0 && i < options.length => i,
+      final String label => options.indexOf(label.trim()),
+      _ => -1,
+    };
+    if (index >= 0) answers.add(index);
+  }
+  if (answers.isEmpty) {
+    return ctx.broken('$path.answer', appL10n.viewUiQuizAnswer, type: 'quiz');
+  }
+  return DshUiQuiz(
+    path: path,
+    question: _clip(question.trim(), DshUiLimits.text)!,
+    options: List.unmodifiable(options),
+    answers: Set.unmodifiable(answers),
+    explain: _clip(_string(raw['explain'] ?? raw['explanation']), DshUiLimits.text),
+  );
+}

@@ -88,7 +88,13 @@ class _DshUiBlockState extends State<DshUiBlock> {
           child = DshUiDialectCard(key: ValueKey(source), view: view, animate: _sawStreaming);
         case DshUiParsed(:final view):
           key = 'view';
-          child = DshUiCard(key: ValueKey(source), view: view, animate: _sawStreaming);
+          final scope = view.live == null ? null : DshUiScope.maybeOf(context);
+          child = DshUiCard(
+            key: ValueKey(source),
+            view: view,
+            animate: _sawStreaming,
+            memoryKey: scope == null ? null : '${scope.sessionId}/${scope.messageId}/${source.hashCode}',
+          );
         case DshUiInvalid(dialect: _?):
           // Another plugin's format that maps to nothing here: fine where it
           // came from, so no resend.

@@ -55140,6 +55140,102 @@ abstract class L10n {
   /// **'播放速度'**
   String get viewPlaybackSpeed;
 
+  /// No description provided for @viewUiPlotRange.
+  ///
+  /// In zh, this message translates to:
+  /// **'范围要写成 [最小, 最大]'**
+  String get viewUiPlotRange;
+
+  /// No description provided for @viewUiPlotEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有能画的函数、点或标记'**
+  String get viewUiPlotEmpty;
+
+  /// No description provided for @viewUiQuizAnswer.
+  ///
+  /// In zh, this message translates to:
+  /// **'answer 要指向一个选项：从 0 数的序号，或选项原文'**
+  String get viewUiQuizAnswer;
+
+  /// No description provided for @viewUiSummaryPlot.
+  ///
+  /// In zh, this message translates to:
+  /// **'函数图：{value}'**
+  String viewUiSummaryPlot(String value);
+
+  /// No description provided for @viewUiSummaryQuiz.
+  ///
+  /// In zh, this message translates to:
+  /// **'测验：{value}'**
+  String viewUiSummaryQuiz(String value);
+
+  /// No description provided for @viewUiReplyForm.
+  ///
+  /// In zh, this message translates to:
+  /// **'提交：{value}'**
+  String viewUiReplyForm(String value);
+
+  /// No description provided for @viewUiSubmitted.
+  ///
+  /// In zh, this message translates to:
+  /// **'已提交'**
+  String get viewUiSubmitted;
+
+  /// No description provided for @viewUiSubmittedValue.
+  ///
+  /// In zh, this message translates to:
+  /// **'已提交：{value}'**
+  String viewUiSubmittedValue(String value);
+
+  /// No description provided for @viewUiSubmitAfterEnd.
+  ///
+  /// In zh, this message translates to:
+  /// **'回复结束后可以提交'**
+  String get viewUiSubmitAfterEnd;
+
+  /// No description provided for @viewUiQuizCorrect.
+  ///
+  /// In zh, this message translates to:
+  /// **'答对了'**
+  String get viewUiQuizCorrect;
+
+  /// No description provided for @viewUiQuizWrong.
+  ///
+  /// In zh, this message translates to:
+  /// **'再想想'**
+  String get viewUiQuizWrong;
+
+  /// No description provided for @viewUiQuizAnswerIs.
+  ///
+  /// In zh, this message translates to:
+  /// **'正确答案：{value}'**
+  String viewUiQuizAnswerIs(String value);
+
+  /// No description provided for @viewUiQuizCheck.
+  ///
+  /// In zh, this message translates to:
+  /// **'核对答案'**
+  String get viewUiQuizCheck;
+
+  /// No description provided for @viewUiQuizRetry.
+  ///
+  /// In zh, this message translates to:
+  /// **'再试一次'**
+  String get viewUiQuizRetry;
+
+  /// No description provided for @viewUiQuizPickAll.
+  ///
+  /// In zh, this message translates to:
+  /// **'选出所有正确的'**
+  String get viewUiQuizPickAll;
+
+  /// No description provided for @viewChartArea.
+  ///
+  /// In zh, this message translates to:
+  /// **'面积图'**
+  String get viewChartArea;
+
   /// No description provided for @visitCalendarTitle.
   ///
   /// In zh, this message translates to:
