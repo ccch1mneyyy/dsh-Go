@@ -8,8 +8,6 @@ export class FileSystemSkillProvider extends NativeSkillProvider {
     const root = value => value === undefined ? undefined : direct.toHost(resolve(value));
     super(ctx, control, direct ? {
       ...config,
-      dshHome: root(config.dshHome),
-      agentsHome: root(config.agentsHome),
       customSkillDirs: config.customSkillDirs?.map(root),
       bundledSkillDir: root(config.bundledSkillDir ?? (
         config.includeDefaultRoots === false ? undefined : process.env.DSH_BUNDLED_SKILL_DIR

@@ -273,3 +273,29 @@ test('project skill discovery starts in the Direct project checkout', async (t) 
   assert.ok(candidate.locator.path.startsWith(rootfs + '/'));
   assert.match((await provider.get(candidate, {})).content, /Local project body/);
 });
+
+test('skill home configuration expands tilde before Direct path mapping', async (t) => {
+  const { ctx, rootfs } = await harness(t);
+  const previousHome = process.env.HOME;
+  // DirectLaunch already maps HOME into the physical rootfs.
+  process.env.HOME = join(rootfs, 'root');
+  try {
+    for (const [home, name] of [['chosen-dsh', 'dsh-home-skill'], ['chosen-agents', 'agents-home-skill']]) {
+      const directory = join(rootfs, 'root', home, 'skills', name);
+      await mkdir(directory, { recursive: true });
+      await writeFile(join(directory, 'SKILL.md'), `---\nname: ${name}\ndescription: Home fixture\n---\n${name} body\n`);
+    }
+    const skills = await load('dsh-skill');
+    await ctx.plugin(skills.default ?? skills);
+    const filesystem = await load('dsh-skill-filesystem');
+    await ctx.plugin(filesystem.default ?? filesystem, {
+      dshHome: '~/chosen-dsh', agentsHome: '~/chosen-agents', includeDefaultRoots: true, watch: false,
+    });
+    assert.deepEqual((await ctx.skills.list()).map(skill => skill.name).sort(), ['agents-home-skill', 'dsh-home-skill']);
+    assert.match((await ctx.skills.get('dsh-home-skill')).content, /dsh-home-skill body/);
+    assert.match((await ctx.skills.get('agents-home-skill')).content, /agents-home-skill body/);
+  } finally {
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+  }
+});
