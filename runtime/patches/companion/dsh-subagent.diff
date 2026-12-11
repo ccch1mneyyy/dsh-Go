@@ -9,15 +9,7 @@
  import { z as z$1 } from "zod";
  import { randomUUID } from "node:crypto";
  import { isAbsolute, resolve } from "node:path";
-@@ -17,6 +17,7 @@
- import { foldConsumedWorkForEvent } from "@deepseek-ai/dsh-agent";
- import { assertNever } from "@deepseek-ai/dsh-util-values";
- import { accessSync, constants, statSync } from "node:fs";
-+export const dshGoRecallVersion = 1;
- //#region lib/types/error.js
- /**
- * Typed failures shared by subagent service and provider operations.
-@@ -2202,8 +2203,15 @@
+@@ -2202,8 +2202,15 @@
  			}
  		} else {
  			const { create, childId } = inputs;

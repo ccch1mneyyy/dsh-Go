@@ -23,25 +23,23 @@ async function loadEngine(ctx) {
   const load = (name) => import(pathToFileURL(require.resolve(name)).href);
   const names = ['@deepseek-ai/cordis', '@deepseek-ai/dsh-session', '@deepseek-ai/dsh-scope',
     '@deepseek-ai/dsh-llm', '@deepseek-ai/dsh-llm-deepseek', '@deepseek-ai/dsh-tools/pipeline',
-    '@deepseek-ai/dsh-permission-presets', '@deepseek-ai/dsh-session-title-llm',
-    '@deepseek-ai/dsh-compaction-basic'];
-  const [cordis, session, scope, llm, deepseek, pipeline, permissions, title, compaction] =
+    '@deepseek-ai/dsh-permission-presets'];
+  const [cordis, session, scope, llm, deepseek, pipeline, permissions] =
     await Promise.all(names.map(load));
   const registryTools = typeof pipeline.NativeToolRegistry === 'function';
-  const [sessionStore, native, tools, fork] = await Promise.all([
+  const [sessionStore, native, tools] = await Promise.all([
     typeof session.Session === 'function' ? session : load('@deepseek-ai/dsh-session-store'),
     registryTools ? pipeline : load('@deepseek-ai/dsh-tool-executor-native'),
     registryTools ? load('@deepseek-ai/dsh-tools') : undefined,
-    load(registryTools ? '@deepseek-ai/dsh-subagent' : '@deepseek-ai/dsh-subagent-fork-in-process'),
   ]);
   if (typeof sessionStore.Session !== 'function' || typeof sessionStore.appendPluginRecord !== 'function'
     || typeof scope.scopeOf !== 'function' || typeof scope.scopeChainOf !== 'function'
-    || llm.dshGoRecall?.version !== 1 || typeof llm.dshGoRecall.isDriver !== 'function'
+    || typeof llm.dshGoRecall?.isDriver !== 'function'
     || typeof llm.dshGoRecall.section !== 'function'
     || typeof deepseek.DeepSeekAdapter !== 'function'
     || (registryTools ? typeof tools.ToolsService !== 'function' : typeof native.NativeToolExecutor !== 'function')
     || typeof pipeline.ToolExecutionPipeline !== 'function' || typeof permissions.AUTO_PRESET !== 'string'
-    || !cordis.symbols?.original || [title, compaction, fork].some((module) => module.dshGoRecallVersion !== 1)) throw unavailable();
+    || !cordis.symbols?.original) throw unavailable();
   return { ...session, ...scope, Session: sessionStore.Session, appendPluginRecord: sessionStore.appendPluginRecord,
     dshGoRecall: llm.dshGoRecall, DeepSeekAdapter: deepseek.DeepSeekAdapter,
     NativeToolExecutor: native.NativeToolExecutor, NativeToolRegistry: registryTools ? native.NativeToolRegistry : undefined,
@@ -111,7 +109,7 @@ export async function createRecallEngineAdapter(ctx, { contexts } = {}) {
       typeof method === 'function' && type.prototype[key] === method);
   }
   function exact(value, type) {
-    return value != null && Object.getPrototypeOf(value) === type.prototype && value.dshGoRecallVersion === 1
+    return value != null && Object.getPrototypeOf(value) === type.prototype
       && unchanged(type) && Object.entries(originals.get(type)).every(([key, method]) => value[key] === method);
   }
   const raw = (value) => value?.[engine.original] ?? value;
@@ -123,8 +121,7 @@ export async function createRecallEngineAdapter(ctx, { contexts } = {}) {
   function baseCapability(from = ctx) {
     if (closed || !liveFiber(ctx.fiber) || !projection) return denied('adapter-unavailable');
     const service = services(from);
-    if (['agentLoop', 'llm'].some((name) => service[name]?.dshGoRecallVersion !== 1)
-      || ['agentLoop', 'llm', 'systemPrompt'].some((name) => !liveFiber(raw(service[name])?.ctx?.fiber))) {
+    if (['agentLoop', 'llm', 'systemPrompt'].some((name) => !liveFiber(raw(service[name])?.ctx?.fiber))) {
       return denied('engine-unpatched');
     }
     if (typeof service.systemPrompt?.assemble !== 'function') return denied('engine-unavailable');
@@ -145,7 +142,7 @@ export async function createRecallEngineAdapter(ctx, { contexts } = {}) {
     const { service } = base;
     if (service.agents.get(agent.id) !== agent || service.sessions.get(agent.id) !== agent.session
       || !(agent.session instanceof engine.Session) || agent.session.id !== agent.id
-      || agent.session.dshGoRecallVersion !== 1 || engine.scopeOf(agent.ctx) !== agent) return denied('agent-changed');
+      || engine.scopeOf(agent.ctx) !== agent) return denied('agent-changed');
     if (service.agentPresets.presetForSession(agent.session) !== FULL_PRESET
       || service.agentPresets.composedPreset(agent.ctx) !== FULL_PRESET) return denied('wrong-preset');
     const chain = engine.scopeChainOf(agent);
@@ -214,7 +211,6 @@ export async function createRecallEngineAdapter(ctx, { contexts } = {}) {
   }, { global: true });
   if (closed) throw unavailable();
   return Object.freeze({
-    version: 1,
     capability(target) {
       try {
         const result = target ? inspect(target.agent, target.scope, records.get(target.agent)) : baseCapability();

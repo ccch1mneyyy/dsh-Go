@@ -8,7 +8,7 @@
  import { createRequire } from "node:module";
  import { Remote, RemoteError, TypertRemoteService } from "@deepseek-ai/dsh-typert-protocol";
  import { assertNever, deepFreeze, snapshotJsonValue } from "@deepseek-ai/dsh-util-values";
-@@ -6,6 +10,230 @@
+@@ -6,6 +10,229 @@
  import { HarnessError } from "@deepseek-ai/dsh-error";
  import z from "@deepseek-ai/schemastery";
  import { MAX_TIMER_DELAY_MS } from "@deepseek-ai/dsh-timeout";
@@ -83,7 +83,6 @@
 +	return sources;
 +}
 +const dshGoRecall = Object.freeze({
-+	version: 1,
 +	historyType: RECALL_HISTORY_TYPE,
 +	hasHistory: recallEvents,
 +	guardSession: recallGuardSession,
@@ -163,11 +162,11 @@
 +		if (origin !== void 0) recallRequests.set(to, origin);
 +		return to;
 +	},
-+	guardLlm(ctx, options, adapter) {
++	guardLlm(ctx, options) {
 +		const origin = recallRequests.get(options);
 +		if (origin !== void 0) {
 +			recallOriginCurrent(origin);
-+			if (options.sessionId !== origin.agent.id || adapter !== void 0 && adapter.dshGoRecallVersion !== 1) throw recallFailure("COMPANION_RECALL_ADAPTER_UNAVAILABLE");
++			if (options.sessionId !== origin.agent.id) throw recallFailure("COMPANION_RECALL_ADAPTER_UNAVAILABLE");
 +			return;
 +		}
 +		for (const [id, session] of recallSources(ctx, options)) if (recallProtected(id, session)) throw recallFailure("COMPANION_RECALL_AUXILIARY_BLOCKED");
@@ -239,17 +238,16 @@
  //#region lib/types/error.js
  /**
  * LLM failure codes and helpers over the shared Harness error base. The base
-@@ -1851,6 +2079,9 @@
+@@ -1851,6 +2078,8 @@
  				value: _metadata
  			});
  		}
-+		dshGoRecallVersion = 1;
 +		dshGoPhoneMemory = true;
 +		dshGoCompanionChatUsage = true;
  		adapters = (__runInitializers(this, _instanceExtraInitializers), /* @__PURE__ */ new Map());
  		directory = /* @__PURE__ */ new Map();
  		discoveries = /* @__PURE__ */ new Map();
-@@ -2276,7 +2507,8 @@
+@@ -2276,7 +2505,8 @@
  		* @param configure - pure control selection, called once before defaults and validation.
  		* @returns a prepared config and its registration-bound stream entry point.
  		*/
@@ -259,10 +257,13 @@
  			signal?.throwIfAborted();
  			const { provider, model, ...controls } = config;
  			const registration = this.registration(provider);
-@@ -2318,6 +2550,130 @@
- 				}
- 			});
- 		}
+@@ -2315,6 +2545,130 @@
+ 						modelInfo,
+ 						dispatch: (options) => adapterCall.stream(options)
+ 					});
++				}
++			});
++		}
 +		/** Keep every callable selected route; report observation limits honestly. */
 +		companionAuxiliaryCapability(provider) {
 +			const adapter = this.registration(provider).adapter;
@@ -384,13 +385,10 @@
 +						agentMessage = assembler.message({ provider: resolved.provider, model: resolved.model,
 +							...replayState === void 0 ? {} : { replayState } });
 +					})();
-+				}
-+			});
-+		}
- 		registration(provider) {
- 			const registration = this.adapters.get(provider);
- 			if (!registration) throw new LlmError(`no adapter registered for provider "${provider}"`, "NO_ADAPTER");
-@@ -2366,10 +2722,11 @@
+ 				}
+ 			});
+ 		}
+@@ -2366,10 +2720,11 @@
  		* downstream consumer failures remain thrown plugin or consumer errors.
  		*/
  		async *adapterStream(options, prepared) {
@@ -399,11 +397,11 @@
  			try {
  				const registration = prepared?.registration ?? this.registration(options.provider);
  				const adapter = registration.adapter;
-+				dshGoRecall.guardLlm(this.ctx, options, adapter);
++				dshGoRecall.guardLlm(this.ctx, options);
  				let modelInfo;
  				let resolvedConfig;
  				let dispatch;
-@@ -2405,8 +2762,25 @@
+@@ -2405,8 +2760,25 @@
  					};
  					if (Object.isFrozen(resolvedOptions)) deepFreeze(projectedOptions);
  				}
@@ -430,7 +428,7 @@
  				yield adapterFailureChunk(error, options.signal);
  				return;
  			}
-@@ -2422,6 +2796,7 @@
+@@ -2422,6 +2794,7 @@
  						};
  					} catch (error) {
  						completed = true;
@@ -438,7 +436,7 @@
  						yield adapterFailureChunk(error, options.signal);
  						return;
  					}
-@@ -2429,12 +2804,17 @@
+@@ -2429,12 +2802,17 @@
  						completed = true;
  						return;
  					}
@@ -459,15 +457,15 @@
  				}
  			}
  		}
-@@ -2453,6 +2833,7 @@
+@@ -2453,6 +2831,7 @@
  			return this.streamWithRegistration(options);
  		}
  		streamWithRegistration(options, prepared) {
-+			dshGoRecall.guardLlm(this.ctx, options, prepared?.registration.adapter);
++			dshGoRecall.guardLlm(this.ctx, options);
  			return this.ctx.waterfall(this, "llm/stream", options, () => this.adapterStream(options, prepared));
  		}
  	};
-@@ -2485,4 +2866,4 @@
+@@ -2485,4 +2864,4 @@
  	};
  }
  //#endregion

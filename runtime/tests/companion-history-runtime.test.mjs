@@ -95,7 +95,6 @@ integration('0.3 Session replay quarantines restored recall history before Store
   const data = await f.sessionData.create(randomUUID(), {}, { seed });
   const restored = f.sessions.prepare(data, { mode: 'restore' });
   assert.equal(restored.dshGoRecallHistory, true);
-  assert.equal(restored.dshGoRecallVersion, 1);
   assert.throws(() => f.sessions.enter(restored), { code: 'COMPANION_RECALL_RETIRED' });
   assert.equal(f.sessions.get(restored.id), undefined);
   const ordinary = await f.create();

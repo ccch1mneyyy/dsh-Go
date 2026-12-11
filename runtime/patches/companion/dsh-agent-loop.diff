@@ -62,27 +62,23 @@
 -			preparedCall = await this.loopCtx.llm.prepareCall(proposedConfig, signal);
 +			preparedCall = await this.loopCtx.llm.prepareCall(proposedConfig, signal, void 0, recallOrigin);
  			config = preparedCall.config;
-@@ -1250,2 +1259,3 @@
- var AgentLoop = class extends Service {
-+	dshGoRecallVersion = 1;
- 	static inject = [
-@@ -1372,2 +1382,3 @@
+@@ -1372,2 +1381,3 @@
  			assertAgentOptions(agentOptions);
 +			dshGoRecall.guardSession(loopCtx, { sessionId: id, operation: source === "resume" ? "resume" : "create", recallHistory: session.dshGoRecallHistory });
  			ownerCtx.fiber.assertActive();
-@@ -1480,2 +1491,3 @@
+@@ -1480,2 +1490,3 @@
  	createStoredSession(id, meta, options = {}) {
 +		dshGoRecall.guardSession(this.runtime.ctx, { sessionId: id, operation: "create", recallHistory: dshGoRecall.hasHistory(options.seed) });
  		return this.runtime.ctx.sessionData.create(id, meta, options);
-@@ -1552,2 +1564,3 @@
+@@ -1552,2 +1563,3 @@
  					session = this.runtime.ctx.sessions.prepare(data, { mode: options.mode });
 +					dshGoRecall.guardSession(this.runtime.ctx, { sessionId: session.id, operation: options.mode === "restore" ? "resume" : "create", recallHistory: session.dshGoRecallHistory });
  					if (options.mode === "restore" && options.signal?.aborted !== true) await this.appendUnstoredSuffix(data);
-@@ -1589,2 +1602,3 @@
+@@ -1589,2 +1601,3 @@
  		const id = options.resumeSessionId;
 +		dshGoRecall.guardSession(this.runtime.ctx, { sessionId: id, operation: "resume" });
  		const published = (async () => {
-@@ -1610,2 +1624,3 @@
+@@ -1610,2 +1623,3 @@
  					preparation = SessionPreparation.create(this.runtime.ctx.sessions.prepare(data, { mode: "restore" }));
 +					dshGoRecall.guardSession(this.runtime.ctx, { sessionId: id, operation: "resume", recallHistory: preparation.session.dshGoRecallHistory });
  					await this.appendUnstoredSuffix(data);

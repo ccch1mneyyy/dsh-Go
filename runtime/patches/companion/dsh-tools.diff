@@ -121,16 +121,15 @@
  //#region lib/types/schema.js
  /** Unified JSON-value schema DSL, inference, compilation, and tool definition helpers. @module dsh-tools/schema */
  const ANNOTATION_KEYS = [
-@@ -423,6 +534,8 @@
+@@ -423,6 +534,7 @@
  * entries, and a PTC root binds them in programs.
  */
  var ToolsService = class extends Service {
-+	dshGoRecallVersion = 1;
 +	dshGoCompanionResults = createCompanionResultRegistry();
  	static inject = ["systemPrompt"];
  	static Config = z.object({
  		mode: z.never().description("Removed. Mount a native or PTC root tool registry instead."),
-@@ -770,6 +883,10 @@
+@@ -770,6 +882,10 @@
  		const root = this.selectBaseRoot(scope);
  		return [...scopeChainOf(scope), this.unscoped].map((key) => this.hosts.get(key)).find((found) => found !== void 0) ?? root;
  	}
@@ -195,23 +194,7 @@
  		}
  		this.results.push({
  			callId: block.id,
-@@ -1170,6 +1174,7 @@
- * offers every registration its scope sees.
- */
- var NativeToolRegistry = class {
-+	dshGoRecallVersion = 1;
- 	entries;
- 	/** @param label - registry name used in duplicate and cycle diagnostics. */
- 	constructor(label = "a native tool registry") {
-@@ -1236,6 +1241,7 @@
- * for complete calls, including a single-call batch.
- */
- var ToolExecutionPipeline = class {
-+	dshGoRecallVersion = 1;
- 	ctx;
- 	source;
- 	tools;
-@@ -1249,6 +1255,7 @@
+@@ -1249,6 +1253,7 @@
  		this.tools = ctx.tools;
  	}
  	resolveExecution(exec) {
@@ -219,7 +202,7 @@
  		return this.source.get(exec.name, exec.agent, exec.toolStep);
  	}
  	/**
-@@ -1262,6 +1269,8 @@
+@@ -1262,6 +1267,8 @@
  	* @throws ToolCompositionError with the model-facing message when the lookup meets a composition failure.
  	*/
  	lookup(call, lookup) {
@@ -228,7 +211,7 @@
  		try {
  			return lookup();
  		} catch (error) {
-@@ -1405,6 +1414,8 @@
+@@ -1405,6 +1412,8 @@
  			...base,
  			arguments: args.value
  		};
@@ -237,7 +220,7 @@
  		this.deferredContexts.set(execution, deferredContexts);
  		this.contentFinalizers.set(execution, capturedFinalizer);
  		this.cancellationStates.set(execution, {
-@@ -1433,6 +1444,7 @@
+@@ -1433,6 +1442,7 @@
  	* @throws HostUnsupportedError when the definition does not support the host.
  	*/
  	resolveCallHost(exec, definition) {
@@ -245,7 +228,7 @@
  		if (definition.host === "explicit" || definition.host === "independent") return void 0;
  		const host = exec.parent === void 0 ? definition.resolveHost?.(exec.arguments, exec) : exec.parent.host;
  		if (host !== void 0 && definition.host !== "bound") throw new HostUnsupportedError(definition.name, host.id);
-@@ -1547,7 +1559,11 @@
+@@ -1547,7 +1557,11 @@
  		}
  		exec.signal = signal;
  		try {
@@ -257,7 +240,7 @@
  			state.bodyInvoked = true;
  			const returned = await tool.execute(exec.arguments, exec);
  			const result = this.createSuccessResult(exec, tool, returned);
-@@ -1655,6 +1671,7 @@
+@@ -1655,6 +1669,7 @@
  		} catch (error) {
  			finalResult = this.materializeFinalResult(toolErrorResult(error));
  		}
@@ -265,7 +248,7 @@
  		this.notifyResult(exec, finalResult);
  		return finalResult;
  	}
-@@ -1768,6 +1785,7 @@
+@@ -1768,6 +1783,7 @@
  		const additionalContexts = [...result.additionalContexts ?? [], ...decisionContexts];
  		if (Object.hasOwn(decision, "value")) {
  			if (result.isError) throw new TypeError("tools/post-execute cannot replace the value of a failed result");
@@ -273,7 +256,7 @@
  			const replaced = this.createSuccessResult(exec, this.dispatchedDefinition(exec), decision.value);
  			return this.markCanonical(exec, {
  				...replaced,
-@@ -1829,6 +1847,7 @@
+@@ -1829,6 +1845,7 @@
  			...result.meta !== void 0 ? { meta: result.meta } : {},
  			...result.additionalContexts !== void 0 ? { additionalContexts: result.additionalContexts } : {}
  		});

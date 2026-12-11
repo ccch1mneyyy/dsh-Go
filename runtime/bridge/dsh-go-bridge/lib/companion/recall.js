@@ -31,8 +31,8 @@ export function createRecallCoordinator({ store, adapter, markers = createRecall
   const resolveAdapter = (source) => Promise.resolve()
     .then(() => typeof source === 'function' ? source() : source)
     .then((value) => {
-      if (closed || value?.version !== 1 || !['capability', 'resolveTarget', 'isCurrent', 'isClean', 'markBound', 'stop']
-        .every((key) => typeof value[key] === 'function')) return;
+      if (closed || !['capability', 'resolveTarget', 'isCurrent', 'isClean', 'markBound', 'stop']
+        .every((key) => typeof value?.[key] === 'function')) return;
       engine = value;
     }).catch(() => {});
   let adapterReady = typeof adapter === 'function' ? undefined : resolveAdapter(adapter);
