@@ -608,6 +608,36 @@ await test('markdown headings keep literal trailing hashes', () => {
   assert.deepEqual(long.children.map((block) => [block.tagName, block.textContent]), [['H1', 'x']]);
 });
 
+await test('table separators retain their grammar with long whitespace', () => {
+  const node = mountNode;
+  const context = { document: { createElement: (tag) => node(tag), createTextNode: (text) => node('#text', text) } };
+  runInNewContext(readFileSync(join(here, '..', 'viewer.js'), 'utf8'), context);
+  function render(source) {
+    const reply = context.DshgoViewer.readConversation(conversation({ entries: [{ type: 'reply', text: source }] })).entries[0];
+    assert.equal(reply.text, source);
+    const host = node('div');
+    context.DshgoViewer.markdown(reply.text, host);
+    return host;
+  }
+  const accepted = ['--', '|--', '--|', '|--|', ' :-- | --: | :---: ', '\t|\u00a0:--:\u2003|\ufeff'];
+  const rejected = ['', '|', '||', '| -- || -- |', '| - |', '| : -- |', '| -- : |', '| -- x |', '| --\\|-- |', '| `--` |'];
+  for (const [separators, count] of [[accepted, 1], [rejected, 0]]) {
+    for (const separator of separators) {
+      const host = render('| A | B |\n' + separator);
+      const tables = host.children.filter((block) => block.tagName === 'TABLE');
+      assert.equal(tables.length, count, JSON.stringify(separator));
+      if (count) assert.deepEqual(tables[0].children[0].children[0].children.map((cell) => cell.textContent), ['A', 'B']);
+    }
+  }
+  const header = '--' + ' '.repeat(16384) + 'x';
+  const host = render('| 名称 |\n| ' + header + ' |\n| -- |');
+  assert.deepEqual(host.children.map((block) => block.tagName), ['P', 'TABLE']);
+  assert.equal(host.children[0].textContent, '| 名称 |');
+  const table = host.children[1];
+  assert.equal(table.children[0].children[0].children[0].textContent, header);
+  assert.equal(table.children[1].children.length, 0);
+});
+
 await test('markdown preserves underscore boundaries and escaped table separators', () => {
   function node(tag, text = '') {
     return {
