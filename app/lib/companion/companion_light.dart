@@ -708,8 +708,12 @@ Stream<String> _streamCompanionMessage({
         httpStatus: httpStatus,
         initialProviderRejection: initialProviderRejection,
       );
-      onUsage?.call(usage);
-      onUsageSettled?.call(usage.telemetry, partial: !complete);
+      try {
+        onUsage?.call(usage);
+      } finally {
+        // A local receipt write failure does not change the observed model usage.
+        onUsageSettled?.call(usage.telemetry, partial: !complete);
+      }
     }
   }
 }
