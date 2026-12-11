@@ -3973,6 +3973,11 @@ void main() {
       '月' * 14 + 'password=x',
       startsWith('月' * 14),
     ),
+    (
+      'a generated outfit keeps the contact masking already applied to the room name',
+      'Fern reed@例子.test',
+      'Fern •••',
+    ),
   ]) {
     test(description, () async {
       const persona = '下雨时在窗台看水滴。';
