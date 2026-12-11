@@ -146,11 +146,12 @@ class DependencyPruningTests(unittest.TestCase):
                     'undici/LICENSE': b'undici fixture license\n',
                 }
                 development = {
-                    '@mixmark-io/domino/test/wpt/parser.html': b'<p>test only</p>\n',
                     'yaml/browser/index.js': b'export const browserOnly = true;\n',
                     'yaml/browser/package.json': b'{"type":"module"}\n',
                     'undici/docs/docs/api/Client.md': b'API documentation fixture\n',
                 }
+                if source == 'process':
+                    development['@mixmark-io/domino/test/wpt/parser.html'] = b'<p>test only</p>\n'
                 if source == 'dsh':
                     keep.update({
                         'openai/package.json': b'{"main":"./index.js"}\n',
