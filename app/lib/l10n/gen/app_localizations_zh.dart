@@ -22676,6 +22676,18 @@ class L10nZh extends L10n {
   String get porchReceiveGuestsHint => '邻居来串门时，她亲口回话';
 
   @override
+  String get porchHostCap => '每天最多亲自接待';
+
+  @override
+  String porchHostCapGuests(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 位');
+    return '$_temp0';
+  }
+
+  @override
+  String get porchHostCapNote => '超出的客人照样能来，这趟由对方的伙伴在她自己那边走完，不用你的额度。';
+
+  @override
   String get porchShareMemories => '串门时可以聊起你们的事';
 
   @override

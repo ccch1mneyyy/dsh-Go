@@ -41658,6 +41658,24 @@ abstract class L10n {
   /// **'邻居来串门时，她亲口回话'**
   String get porchReceiveGuestsHint;
 
+  /// No description provided for @porchHostCap.
+  ///
+  /// In zh, this message translates to:
+  /// **'每天最多亲自接待'**
+  String get porchHostCap;
+
+  /// No description provided for @porchHostCapGuests.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count, plural, other{{count} 位}}'**
+  String porchHostCapGuests(int count);
+
+  /// No description provided for @porchHostCapNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'超出的客人照样能来，这趟由对方的伙伴在她自己那边走完，不用你的额度。'**
+  String get porchHostCapNote;
+
   /// No description provided for @porchShareMemories.
   ///
   /// In zh, this message translates to:

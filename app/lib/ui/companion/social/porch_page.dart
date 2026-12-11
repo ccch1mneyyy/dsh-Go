@@ -270,6 +270,17 @@ class _PorchPageState extends ConsumerState<PorchPage> {
             value: state.receiveGuests,
             onChanged: (on) => porchAction(context, () => social.setReceiveGuests(on)),
           ),
+          if (state.receiveGuests)
+            SettingsTile(
+              icon: AppIcons.calendar,
+              title: l10n.porchHostCap,
+              tint: 4,
+              value: Text(switch (state.hostDailyCap) {
+                null => l10n.porchPaceCapNone,
+                final cap => l10n.porchHostCapGuests(cap),
+              }),
+              onTap: () => unawaited(showHostCapSheet(context)),
+            ),
           SettingsSwitchTile(
             icon: AppIcons.companionRoom,
             title: l10n.porchShareMemories,

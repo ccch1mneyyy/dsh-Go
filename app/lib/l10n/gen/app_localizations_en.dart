@@ -23894,6 +23894,19 @@ class L10nEn extends L10n {
   String get porchReceiveGuestsHint => 'When a neighbor visits, she answers in her own words';
 
   @override
+  String get porchHostCap => 'Hosts in person, per day';
+
+  @override
+  String porchHostCapGuests(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count guests', one: '1 guest');
+    return '$_temp0';
+  }
+
+  @override
+  String get porchHostCapNote =>
+      'Guests past the limit still come by; their own companion finishes the visit on their side, on their quota.';
+
+  @override
   String get porchShareMemories => 'She may talk about your days together';
 
   @override
