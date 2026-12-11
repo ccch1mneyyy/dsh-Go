@@ -32312,6 +32312,17 @@ class L10nEn extends L10n {
   String get viewChartWhiskers => 'Whiskers';
 
   @override
+  String viewChartLongTasks(int count, int years) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count tasks are longer than $years years; drawn as $years years',
+      one: '1 task is longer than $years years; drawn as $years years',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get viewFullOpen => 'View full screen';
 
   @override

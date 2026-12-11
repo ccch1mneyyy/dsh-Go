@@ -173,7 +173,7 @@ class _WaterfallPainter extends CustomPainter {
       final (from, to) = bars[i];
       final x = frame.x(i);
       final y0 = y(from);
-      final y1 = y(from + (to - from) * grow);
+      final y1 = y(from * (1 - grow) + to * grow);
       final dim = styles.fadeUnselected && active != null && active != i;
       final color = geo.colorOf(chart, i, bars[i]).withValues(alpha: dim ? 0.3 : 1);
       // No change still shows, as a hairline at its level.

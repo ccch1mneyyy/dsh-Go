@@ -55922,6 +55922,12 @@ abstract class L10n {
   /// **'须线范围'**
   String get viewChartWhiskers;
 
+  /// Gantt chart diagnostic: tasks whose given duration in days is longer than the cap are drawn at the cap.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 项任务长过 {years} 年，按 {years} 年画'**
+  String viewChartLongTasks(int count, int years);
+
   /// No description provided for @viewFullOpen.
   ///
   /// In zh, this message translates to:

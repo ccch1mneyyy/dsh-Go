@@ -301,7 +301,13 @@ class _WideGanttState extends State<_WideGantt> {
                 scrollDirection: Axis.horizontal,
                 child: SizedBox(
                   width: width,
-                  child: DshUiChartView(chart: widget.node, height: widget.height, header: false, pinned: _scroll),
+                  child: DshUiChartView(
+                    chart: widget.node,
+                    height: widget.height,
+                    header: false,
+                    pinned: _scroll,
+                    viewport: box.maxWidth,
+                  ),
                 ),
               ),
             ),

@@ -3,7 +3,8 @@
 // stepper, which keep their drag; inside a message the card wins over text
 // selection, outside it does not); a plugin view's chart gets the sheet and
 // full screen with its layout unchanged; 复制数据 as CSV and 复制文字 as the
-// summary; the picture is a still copy (no key, no animation) rendered at 3×,
+// summary, text that reads as a formula neutralised; the picture is a still
+// copy (no key, no animation, unsent ticks kept) rendered at 3×,
 // saved through the gallery channel, and a refused permission says so with
 // 去设置. Full screen: the expand key's chip takes a tap on its top edge, the
 // page has save and share keys.
@@ -18,6 +19,7 @@ import 'package:dsh_app/ui/chat/dsh_ui/dsh_ui_chart.dart' show DshUiChartView;
 import 'package:dsh_app/ui/chat/dsh_ui/dsh_ui_fullscreen.dart';
 import 'package:dsh_app/ui/chat/dsh_ui/dsh_ui_fullscreen_chart.dart' show DshUiChartFull;
 import 'package:dsh_app/ui/chat/dsh_ui/dsh_ui_live.dart' show resetDshUiLiveMemory;
+import 'package:dsh_app/ui/chat/dsh_ui/dsh_ui_widgets.dart' show DshUiOptionRow;
 import 'package:dsh_app/ui/chat/widgets/message_menu.dart' show MenuSheet;
 import 'package:dsh_app/ui/chat/widgets/message_selection.dart';
 import 'package:dsh_app/ui/plugins/view/plugin_view.dart';
@@ -206,6 +208,43 @@ void main() {
       expect(dshUiCsv(plot), isNull);
       expect(dshUiCsv(only<DshUiChart>({'type': 'chart', 'kind': 'gauge', 'value': 40})), isNull);
     });
+
+    test('text a spreadsheet would run as a formula is written as text; signed numbers stay numbers', () {
+      const table = DshUiTable(
+        path: 't',
+        columns: [DshUiColumn('=cmd', DshUiAlign.start), DshUiColumn('b', DshUiAlign.end)],
+        rows: [
+          ['=1+1', '-12.5'],
+          ['+SUM(A1:A2)', '+3'],
+          ['@x', '-1,200'],
+          ['-2+3', '-8%'],
+          ['\tx', '-e5'],
+          ['\rx', '-'],
+        ],
+      );
+      expect(
+        dshUiCsv(table),
+        "'=cmd,b\n"
+        "'=1+1,-12.5\n"
+        "'+SUM(A1:A2),+3\n"
+        "'@x,\"-1,200\"\n"
+        "'-2+3,-8%\n"
+        "'\tx,'-e5\n"
+        "\"'\rx\",'-",
+      );
+      final chart = only<DshUiChart>({
+        'type': 'chart',
+        'kind': 'bar',
+        'categories': ['=A1', '一月'],
+        'series': [
+          {
+            'name': '@s',
+            'values': [-12.5, 3],
+          },
+        ],
+      });
+      expect(dshUiCsv(chart), ",'@s\n'=A1,-12.5\n一月,3");
+    });
   });
 
   group('the sheet', () {
@@ -360,6 +399,43 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('已保存到相册'), findsOneWidget);
       expect(find.byType(DshUiPicture), findsNothing);
+    });
+
+    testWidgets('options ticked but not sent show ticked in the picture', (tester) async {
+      final saves = mockGallery(tester, (_) async => 'Pictures/DSH Go/x.png');
+      await pump(
+        tester,
+        card({
+          'type': 'stack',
+          'title': '要装哪些组件',
+          'children': [
+            {
+              'type': 'options',
+              'multi': true,
+              'options': ['Node.js 22', 'Python 3.12', 'Rust 工具链'],
+            },
+          ],
+        }),
+      );
+      await tester.tap(find.text('Python 3.12'));
+      await tester.pumpAndSettle();
+
+      await longPressOn(tester, find.text('要装哪些组件'));
+      await tester.tap(find.text('保存图片'));
+      await tester.pump();
+      await tester.pump();
+      final rows = tester.widgetList<DshUiOptionRow>(
+        find.descendant(of: find.byType(DshUiPicture), matching: find.byType(DshUiOptionRow)),
+      );
+      expect(
+        {for (final r in rows) r.option.label: r.selected},
+        {'Node.js 22': false, 'Python 3.12': true, 'Rust 工具链': false},
+      );
+      await untilDone(tester, () => saves.isNotEmpty);
+      await tester.pumpAndSettle();
+      // On screen it is still ticked and unsent.
+      final shown = tester.widget<DshUiOptionRow>(find.widgetWithText(DshUiOptionRow, 'Python 3.12'));
+      expect(shown.selected, isTrue);
     });
 
     testWidgets('storage refused: a notice with 去设置', (tester) async {

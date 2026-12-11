@@ -19395,6 +19395,18 @@
   "@viewChartWhiskers": {
     "description": "Box plot readout: the name of the row giving the whiskers' ends (min–max without outliers)."
   },
+  "viewChartLongTasks": "{count} 项任务长过 {years} 年，按 {years} 年画",
+  "@viewChartLongTasks": {
+    "description": "Gantt chart diagnostic: tasks whose given duration in days is longer than the cap are drawn at the cap.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "years": {
+        "type": "int"
+      }
+    }
+  },
   "viewFullOpen": "全屏查看",
   "viewFullReset": "复原",
   "viewFullPlotHint": "双指缩放 · 拖动平移 · 双击复原",

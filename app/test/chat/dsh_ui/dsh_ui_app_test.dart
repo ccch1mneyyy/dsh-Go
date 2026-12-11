@@ -816,6 +816,27 @@ void main() {
         expect(app.html.last, contains('var Q=false,'));
       });
 
+      testWidgets('the App in the background: quiet at once, without a frame; back, awake once', (tester) async {
+        usePhoneView(tester);
+        await tester.pumpWidget(page(scoped(const DshUiAppBlock(source: snake))));
+        await tester.pump();
+        await tester.pump();
+        final app = web.apps.single..say('p', 1);
+        await settle(tester);
+        expect(app.quiet, isEmpty);
+        // No frame is pumped in between: in the background none would come.
+        for (final state in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]) {
+          tester.binding.handleAppLifecycleStateChanged(state);
+        }
+        expect(app.quiet, [true]);
+        for (final state in [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+          tester.binding.handleAppLifecycleStateChanged(state);
+        }
+        expect(app.quiet, [true, false]);
+        await settle(tester);
+        expect(app.quiet, [true, false]);
+      });
+
       testWidgets('under another page the app goes quiet', (tester) async {
         usePhoneView(tester);
         await tester.pumpWidget(page(scoped(const DshUiAppBlock(source: snake))));

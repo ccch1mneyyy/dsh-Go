@@ -59,8 +59,17 @@ final class _Clock {
   void sync() {
     final want = running && !watched ? alarm : null;
     if (want == set) return;
-    unawaited(want == null ? timerAlarms.cancel(alarmId) : timerAlarms.schedule(want));
     set = want;
+    if (want == null) {
+      unawaited(timerAlarms.cancel(alarmId));
+      return;
+    }
+    unawaited(
+      timerAlarms.schedule(want).then((done) {
+        // Refused (notifications off): not set, so the next sync tries again.
+        if (!done && set == want) set = null;
+      }),
+    );
   }
 }
 
@@ -72,7 +81,16 @@ final _clocks = <String, _Clock>{};
 _Clock _remembered(String key, _Clock current) {
   final hit = _clocks.remove(key) ?? current;
   _clocks[key] = hit;
-  if (_clocks.length > 64) _clocks.remove(_clocks.keys.first);
+  if (_clocks.length > 64) {
+    final gone = _clocks.remove(_clocks.keys.first)!;
+    // Forgotten, it can't be paused any more, and its card shown again starts
+    // afresh: its alarm goes too.
+    if (!_clocks.containsValue(gone)) {
+      gone
+        ..alarm = null
+        ..sync();
+    }
+  }
   return hit;
 }
 
@@ -99,6 +117,8 @@ String dshUiClockText(Duration d) {
   final a = wall(from), b = wall(to);
   var days = DateTime.utc(b.year, b.month, b.day).difference(DateTime.utc(a.year, a.month, a.day)).inDays;
   DateTime after(int whole) {
+    // Day zero is [from] itself, also inside an hour a clock repeats.
+    if (whole == 0) return from;
     final at = DateTime.utc(a.year, a.month, a.day + whole, a.hour, a.minute, a.second, a.millisecond, a.microsecond);
     // The offset at that wall time: read near it, then at the instant it gives.
     return at.subtract(zone(at.subtract(zone(at))));
@@ -230,27 +250,48 @@ class _DshUiTimerViewState extends State<DshUiTimerView> with SingleTickerProvid
     return true;
   }
 
-  /// Just before the end, in the foreground, the card takes 时间到 back from
-  /// the alarm. A timer that ran out unseen stays the alarm's.
+  /// Just before the end, with the card in sight, the card takes 时间到 back
+  /// from the alarm; out of sight again (scrolled off, covered), it hands it
+  /// back. A timer that ran out unseen stays the alarm's.
   void _watch(DateTime now) {
     final node = widget.node;
-    if (_clock.watched || node.mode != DshUiTimerMode.down || !_clock.running) return;
-    final state = WidgetsBinding.instance.lifecycleState;
-    if (state != null && state != AppLifecycleState.resumed) return;
+    if (node.mode != DshUiTimerMode.down || !_clock.running) return;
     final left = Duration(seconds: node.seconds) - _clock.elapsed(now);
-    if (left <= Duration.zero || left > _takeOver) return;
+    if (left <= Duration.zero) return;
+    final watched = left <= _takeOver && _inSight();
+    if (watched == _clock.watched) return;
     _clock
-      ..watched = true
+      ..watched = watched
       ..sync();
   }
 
+  /// The app in front, the card's page on top, and at least half the timer
+  /// inside every scrolling viewport round it and the window: mounted is not
+  /// enough, as a chat list keeps rows built well past its edges.
+  bool _inSight() {
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (state != null && state != AppLifecycleState.resumed) return false;
+    if (!(ModalRoute.isCurrentOf(context) ?? true)) return false;
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return false;
+    Rect onScreen(RenderBox b) => MatrixUtils.transformRect(b.getTransformTo(null), Offset.zero & b.size);
+    final whole = onScreen(box);
+    final view = View.of(context);
+    var seen = whole.intersect(Offset.zero & view.physicalSize / view.devicePixelRatio);
+    for (var scroll = Scrollable.maybeOf(context); scroll != null; scroll = Scrollable.maybeOf(scroll.context)) {
+      if (scroll.context.findRenderObject() case final RenderBox viewport when viewport.hasSize) {
+        seen = seen.intersect(onScreen(viewport));
+      }
+    }
+    return !seen.isEmpty && seen.width * seen.height * 2 >= whole.width * whole.height;
+  }
+
   /// Out of the foreground (the shade down, another app, the lock screen):
-  /// the alarm says it again.
+  /// the alarm says it again. Back in front, an alarm the system refused
+  /// (notifications were off) is tried again.
   void _onLifecycle(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed || !_clock.watched) return;
-    _clock
-      ..watched = false
-      ..sync();
+    if (state != AppLifecycleState.resumed) _clock.watched = false;
+    _clock.sync();
   }
 
   /// Puts the alarm in step with the timer: what it says (the timer's label
@@ -278,10 +319,12 @@ class _DshUiTimerViewState extends State<DshUiTimerView> with SingleTickerProvid
   }
 
   /// Android has no dialog left to show: a note, and the way to settings.
-  void _explainAlarms() {
-    if (!mounted) return;
+  /// False when there is nowhere to show it.
+  bool _explainAlarms() {
+    final messenger = mounted ? ScaffoldMessenger.maybeOf(context) : null;
+    if (messenger == null) return false;
     final l10n = context.l10n;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+    messenger.showSnackBar(
       SnackBar(
         content: Text(l10n.viewTimerAlarmOff),
         duration: const Duration(seconds: 6),
@@ -292,6 +335,14 @@ class _DshUiTimerViewState extends State<DshUiTimerView> with SingleTickerProvid
         ),
       ),
     );
+    return true;
+  }
+
+  /// Asks for notifications that are off, once; just allowed, this timer's
+  /// alarm the system refused a moment ago is set after all.
+  Future<void> _askForAlarms() async {
+    final allowed = await timerAlarms.askOnce(current: () => mounted, explain: _explainAlarms);
+    if (allowed && mounted) _clock.sync();
   }
 
   void _tick(Duration _) {
@@ -358,7 +409,7 @@ class _DshUiTimerViewState extends State<DshUiTimerView> with SingleTickerProvid
     });
     _schedule();
     _compose();
-    if (_clock.running && widget.node.mode == DshUiTimerMode.down) unawaited(timerAlarms.askOnce(_explainAlarms));
+    if (_clock.running && widget.node.mode == DshUiTimerMode.down) unawaited(_askForAlarms());
   }
 
   void _reset() {

@@ -62,8 +62,12 @@ class TimerAlarms {
   final NotifyChannel _notify;
   final bool _android;
 
-  /// Replaces the alarm with [alarm]'s id.
-  Future<void> schedule(TimerAlarm alarm) => _call('scheduleTimer', {
+  /// An ask is under way: a second start meanwhile doesn't ask again.
+  bool _asking = false;
+
+  /// Replaces the alarm with [alarm]'s id; false when it wasn't set (iOS and
+  /// HarmonyOS refuse one while notifications are off).
+  Future<bool> schedule(TimerAlarm alarm) => _call('scheduleTimer', {
     'id': alarm.id,
     'atMs': alarm.at.millisecondsSinceEpoch,
     'title': alarm.title,
@@ -79,30 +83,42 @@ class TimerAlarms {
 
   /// The first time a timer starts with notifications off, asks once: the
   /// system's dialog on iOS and HarmonyOS; on Android, whose dialog came with
-  /// the first launch, [explain] says so and offers the settings. Refused,
-  /// the timer still says 时间到 in the app, and nothing asks again.
-  Future<void> askOnce(VoidCallback explain) async {
-    final status = await _notify.status();
-    if (!status.native || status.enabled) return;
-    final prefs = await SharedPreferences.getInstance();
-    if (prefs.getBool(_askedKey) ?? false) return;
-    await prefs.setBool(_askedKey, true);
-    if (_android) {
-      explain();
-    } else {
-      await _notify.requestPermission();
+  /// the first launch, [explain] shows a note with the way to settings and
+  /// says whether it could. Only an ask that was made counts: none while the
+  /// timer is no longer [current]. Refused, the timer still says 时间到 in the
+  /// app, and nothing asks again. True when notifications were just allowed.
+  Future<bool> askOnce({required bool Function() current, required bool Function() explain}) async {
+    if (_asking) return false;
+    _asking = true;
+    try {
+      final status = await _notify.status();
+      if (!status.native || status.enabled) return false;
+      final prefs = await SharedPreferences.getInstance();
+      if ((prefs.getBool(_askedKey) ?? false) || !current()) return false;
+      if (_android) {
+        if (explain()) await prefs.setBool(_askedKey, true);
+        return false;
+      }
+      final allowed = await _notify.requestPermission();
+      await prefs.setBool(_askedKey, true);
+      return allowed;
+    } finally {
+      _asking = false;
     }
   }
 
   Future<bool> openSettings() => _notify.openSettings();
 
-  Future<void> _call(String method, Map<String, Object?> args) async {
+  Future<bool> _call(String method, Map<String, Object?> args) async {
     try {
       await _channel.invokeMethod<void>(method, args);
+      return true;
     } on MissingPluginException {
       // No native side (tests, desktop): the card on screen is all there is.
+      return false;
     } on PlatformException {
-      // Not set (the system refused it): the card on screen still says it.
+      // Not done (the system refused it): the card on screen still says it.
+      return false;
     }
   }
 }

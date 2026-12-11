@@ -9,7 +9,7 @@ part of 'dsh_ui_chart.dart';
 /// once (a pinch on a wide chart lays out none of them again).
 class _FrameText {
   _FrameText(this.ticks, List<String> categories, _Styles styles) {
-    tickLabels = [for (final t in ticks) styles.text(formatDshUiCompact(t), styles.tick)];
+    tickLabels = [for (final label in dshUiAxisLabels(ticks)) styles.text(label, styles.tick)];
     labelWidth = tickLabels.fold<double>(0, (w, p) => math.max(w, p.width));
     // l10n:keep font height measurement sample
     categoryHeight = styles.text('国', styles.category).height;
@@ -34,12 +34,12 @@ class _Frame {
     final n = text.categories.length;
     band = n == 0 ? plot.width : plot.width / n;
     // Labels that would touch: every other one (or fewer); only one wider
-    // than its room is measured again (cut short).
-    final every = math.max(1, ((math.min(text.widest, 72) + 8) / band).ceil());
+    // than its room is measured again (cut short). No room to draw in: none.
+    final every = band > 0 ? math.max(1, ((math.min(text.widest, 72) + 8) / band).ceil()) : 0;
     final room = math.max(8.0, band * every - 4);
     categoryLabels = [
       for (var i = 0; i < n; i++)
-        i % every != 0
+        every == 0 || i % every != 0
             ? null
             : text.categories[i].width <= room
             ? text.categories[i]

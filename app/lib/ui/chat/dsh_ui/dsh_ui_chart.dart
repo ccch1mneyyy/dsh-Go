@@ -212,6 +212,7 @@ DshUiChart dshUiLerpChart(DshUiChart a, DshUiChart b, double t) => DshUiChart(
             q3: _mix(from.boxes[i].q3, to.boxes[i].q3, t),
             max: _mix(from.boxes[i].max, to.boxes[i].max, t),
             outliers: to.boxes[i].outliers,
+            outlierTotal: to.boxes[i].outlierTotal,
             count: to.boxes[i].count,
           ),
       ],
@@ -337,6 +338,7 @@ bool _sameChart(DshUiChart a, DshUiChart b) {
           x.q3 != y.q3 ||
           x.max != y.max ||
           x.count != y.count ||
+          x.outlierTotal != y.outlierTotal ||
           !listEquals(x.outliers, y.outliers)) {
         return false;
       }
@@ -355,11 +357,13 @@ bool _sameChart(DshUiChart a, DshUiChart b) {
   return true;
 }
 
-/// Where [v] sits from [lo] to [hi] (0..1 inside): halves first, so a range
-/// as wide as a double holds does not overflow. 0 for an empty range.
+/// Where [v] sits from [lo] to [hi] (0..1 inside); a range wider than a
+/// double holds is worked out in halves. 0 for an empty range.
 double _fraction(double v, double lo, double hi) {
-  final span = hi / 2 - lo / 2;
-  return span > 0 && span.isFinite ? (v / 2 - lo / 2) / span : 0;
+  final span = hi - lo;
+  if (span.isFinite) return span > 0 ? (v - lo) / span : 0;
+  final half = hi / 2 - lo / 2;
+  return half > 0 ? (v / 2 - lo / 2) / half : 0;
 }
 
 /// A finite number above [lo] (as high again, or 1 above), short of where a
@@ -453,6 +457,36 @@ Widget? _chartHeader(BuildContext context, DshUiChart chart) {
   );
 }
 
+/// A value axis's numbers: compact (`1.2万`) unless two neighbouring ticks
+/// would read the same, then in full, then with as many decimals as tell
+/// them apart.
+List<String> dshUiAxisLabels(List<double> ticks) {
+  bool clash(List<String> labels) {
+    for (var i = 0; i + 1 < ticks.length; i++) {
+      if (ticks[i] != ticks[i + 1] && labels[i] == labels[i + 1]) return true;
+    }
+    return false;
+  }
+
+  final compact = [for (final t in ticks) formatDshUiCompact(t)];
+  if (!clash(compact)) return compact;
+  final full = [for (final t in ticks) formatDshUiNumber(t)];
+  if (!clash(full)) return full;
+  for (var digits = 1; digits <= 17; digits++) {
+    final finer = [
+      for (final t in ticks)
+        if (!t.isFinite)
+          '—'
+        else if (t.abs() >= 1e15)
+          t.toStringAsExponential(math.min(digits, 16))
+        else
+          formatDshUiFixed(t, digits).replaceFirst(RegExp(r'\.?0+$'), ''),
+    ];
+    if (!clash(finer)) return finer;
+  }
+  return full;
+}
+
 /// A chart's key and unit on their own (with the gap under them), for a
 /// page that keeps them in view above a wide chart ([DshUiChartView.header]
 /// off).
@@ -473,7 +507,7 @@ class DshUiChartHeader extends StatelessWidget {
 (double, double) dshUiChartGutters(BuildContext context, DshUiChart chart) {
   final styles = _chartStyles(context);
   double widest(List<double> ticks) =>
-      ticks.fold(0.0, (w, t) => math.max(w, styles.text(formatDshUiCompact(t), styles.tick).width));
+      dshUiAxisLabels(ticks).fold(0.0, (w, label) => math.max(w, styles.text(label, styles.tick).width));
   return switch (chart.kind) {
     DshUiChartKind.bar || DshUiChartKind.line || DshUiChartKind.area => () {
       final (left, right) = _xyAxes(chart);
@@ -481,6 +515,7 @@ class DshUiChartHeader extends StatelessWidget {
     }(),
     DshUiChartKind.waterfall => (widest(_waterfallTicks(chart)) + 8, 0.0),
     DshUiChartKind.candlestick => (widest(_candleTicks(chart)) + 8, 0.0),
+    DshUiChartKind.boxplot when !chart.boxplot!.horizontal => (widest(_boxTicks(chart)) + 8, 0.0),
     _ => (0.0, 0.0),
   };
 }
@@ -520,6 +555,7 @@ class DshUiChartView extends StatefulWidget {
     this.height,
     this.header = true,
     this.pinned,
+    this.viewport,
   });
 
   final DshUiChart chart;
@@ -540,6 +576,10 @@ class DshUiChartView extends StatefulWidget {
   /// (a gantt chart's names) stays at the page's left edge (and a second axis
   /// at its right) while the plot scrolls under it.
   final ScrollController? pinned;
+
+  /// How much of a chart wider than its page shows at once ([pinned]): a
+  /// gantt chart keeps its names to part of that.
+  final double? viewport;
 
   @override
   State<DshUiChartView> createState() => _DshUiChartViewState();
@@ -954,7 +994,7 @@ class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStat
     return Positioned.fill(
       child: IgnorePointer(
         child: CustomSingleChildLayout(
-          delegate: _TooltipLayout(anchor, below: below, above: above, avoid: avoid),
+          delegate: _TooltipLayout(anchor, below: below, above: above, avoid: avoid, scroll: widget.pinned),
           child: GlassSurface(
             tier: GlassTier.sheet,
             blur: false,
@@ -1135,21 +1175,40 @@ class _TipRow {
 /// 放不下就放到 [above] 之上；会盖住被点的那个点（[avoid]）时挪到它下面
 /// （下面放不下就放上面）。
 class _TooltipLayout extends SingleChildLayoutDelegate {
-  _TooltipLayout(this.anchor, {required this.below, required this.above, this.avoid});
+  _TooltipLayout(this.anchor, {required this.below, required this.above, this.avoid, this.scroll})
+    : super(relayout: scroll);
 
   final double anchor;
   final double below;
   final double above;
   final double? avoid;
 
+  /// The sideways scroll of a page the chart is wider than: the readout
+  /// stays within the part of the chart in view.
+  final ScrollController? scroll;
+
+  /// The part of a chart [width] wide in view: all of it, unless it scrolls.
+  (double, double) _inView(double width) {
+    final scroll = this.scroll;
+    if (scroll == null || !scroll.hasClients) return (0, width);
+    final position = scroll.position;
+    if (!position.hasPixels || !position.hasViewportDimension) return (0, width);
+    final from = position.pixels.clamp(0.0, width).toDouble();
+    return (from, math.min(width, from + position.viewportDimension));
+  }
+
   /// As tall as it needs: over a chart shorter than its rows it runs past
-  /// the chart's bottom rather than overflow.
+  /// the chart's bottom rather than overflow. No wider than what is in view.
   @override
-  BoxConstraints getConstraintsForChild(BoxConstraints constraints) => BoxConstraints(maxWidth: constraints.maxWidth);
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
+    final (from, to) = _inView(constraints.maxWidth);
+    return BoxConstraints(maxWidth: math.max(0.0, to - from));
+  }
 
   @override
   Offset getPositionForChild(Size size, Size child) {
-    final x = (anchor - child.width / 2).clamp(0.0, math.max(0.0, size.width - child.width));
+    final (from, to) = _inView(size.width);
+    final x = (anchor - child.width / 2).clamp(from, math.max(from, to - child.width));
     var y = below + child.height <= size.height ? below : math.max(0.0, above - child.height);
     final point = avoid;
     if (point != null && y < point + 8 && y + child.height > point - 8) {
@@ -1161,7 +1220,7 @@ class _TooltipLayout extends SingleChildLayoutDelegate {
 
   @override
   bool shouldRelayout(_TooltipLayout old) =>
-      old.anchor != anchor || old.below != below || old.above != above || old.avoid != avoid;
+      old.anchor != anchor || old.below != below || old.above != above || old.avoid != avoid || old.scroll != scroll;
 }
 
 class _Styles {
@@ -1263,10 +1322,10 @@ class _Scale {
   final double end;
 
   double call(double value) {
-    final span = hi - lo;
-    if (span <= 0 || !span.isFinite) return start;
-    final t = ((value - lo) / span).clamp(-0.05, 1.05);
-    return start + (end - start) * t;
+    if (!(hi > lo)) return start;
+    final t = _fraction(value, lo, hi);
+    if (t.isNaN) return start;
+    return start + (end - start) * t.clamp(-0.05, 1.05);
   }
 
   /// Where 0 is, or the nearer end when 0 is out of range.

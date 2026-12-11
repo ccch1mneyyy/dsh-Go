@@ -784,9 +784,15 @@ private final class NotifyChannel {
         onMain { result(nil) }
       }
     case "cancelAll":
-      center.removeAllDeliveredNotifications()
-      center.removeAllPendingNotificationRequests()
-      result(nil)
+      // Chat notifications only: a countdown's 时间到 stays until its card withdraws it.
+      let chat = { (id: String) in !id.hasPrefix(NotifyChannel.timerPrefix) }
+      center.getPendingNotificationRequests { pending in
+        center.removePendingNotificationRequests(withIdentifiers: pending.map(\.identifier).filter(chat))
+        center.getDeliveredNotifications { delivered in
+          center.removeDeliveredNotifications(withIdentifiers: delivered.map(\.request.identifier).filter(chat))
+          onMain { result(nil) }
+        }
+      }
     case "openSettings": openNotificationSettings(center, result: result)
     // The 实时活动 switch is on the app's own page in Settings, not under notifications.
     case "openLiveSettings": openAppSettings(UIApplication.openSettingsURLString, result: result)
@@ -805,8 +811,10 @@ private final class NotifyChannel {
     }
   }
 
+  private static let timerPrefix = "dsh-timer|"
+
   private static func timerIdentifier(_ args: [String: Any]) -> String {
-    "dsh-timer|\(args["id"] as? String ?? "")"
+    timerPrefix + (args["id"] as? String ?? "")
   }
 
   /// 「时间到」 of a live card's countdown (lib/notify/timer_alarms.dart), left with the

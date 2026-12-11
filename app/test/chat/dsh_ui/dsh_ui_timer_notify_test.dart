@@ -1,9 +1,12 @@
 // A live card's countdown leaves its 时间到 with the system (`scheduleTimer` /
 // `cancelTimer` on `dsh/notify`) so it comes with the app away; the card on
 // screen takes it back just before the end, so there is one alert, not two.
-// Notifications that are off are asked for once. Also: a `countdown` counts
-// calendar days across a clock change, and fits a narrow column.
+// "On screen" means in sight, not just built. Notifications that are off are
+// asked for once, and an alarm refused meanwhile is set once they are on.
+// Also: a `countdown` counts calendar days across a clock change, and fits a
+// narrow column.
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:clock/clock.dart';
@@ -28,6 +31,13 @@ void main() {
   late List<Object?> haptics;
   var status = <String, Object?>{'enabled': true};
 
+  /// `scheduleTimer` is refused, as iOS and HarmonyOS do with notifications off.
+  var refuse = false;
+
+  /// Holds `status` / `requestPermission` until the test lets them answer.
+  Completer<void>? statusGate;
+  Completer<bool>? permission;
+
   List<Map<Object?, Object?>> sent(String method) => [
     for (final call in calls)
       if (call.method == method) call.arguments as Map<Object?, Object?>,
@@ -38,15 +48,25 @@ void main() {
     calls = [];
     haptics = [];
     status = {'enabled': true};
+    refuse = false;
+    statusGate = null;
+    permission = null;
     SharedPreferences.setMockInitialValues({});
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(_notify, (call) async {
       calls.add(call);
-      return switch (call.method) {
-        'status' => status,
-        'requestPermission' || 'openSettings' => false,
-        _ => null,
-      };
+      switch (call.method) {
+        case 'status':
+          await statusGate?.future;
+          return status;
+        case 'requestPermission':
+          return await permission?.future ?? false;
+        case 'scheduleTimer' when refuse:
+          throw PlatformException(code: 'failed');
+        case 'openSettings':
+          return false;
+      }
+      return null;
     });
     Feel.debugReset(native: true);
     messenger.setMockMethodCallHandler(_feel, (call) async {
@@ -253,6 +273,158 @@ void main() {
     expect(find.byType(SnackBar), findsNothing);
   });
 
+  testWidgets('a timer built but scrolled out of sight keeps its alarm; in sight, the card takes it', (tester) async {
+    var now = DateTime(2026, 12, 11, 20);
+    await withClock(Clock(() => now), () async {
+      usePhoneView(tester);
+      final scroll = ScrollController();
+      addTearDown(scroll.dispose);
+      // Everything in a SingleChildScrollView stays built, as chat rows do
+      // well past the list's edges.
+      await tester.pumpWidget(
+        testApp(
+          Scaffold(
+            body: DshUiScope(
+              sessionId: 's1',
+              messageId: 'a1',
+              state: DshUiState.live,
+              child: SingleChildScrollView(
+                controller: scroll,
+                child: Column(
+                  children: [
+                    const SizedBox(height: 2000),
+                    DshUiBlock(source: jsonEncode({'type': 'timer', 'seconds': 5})),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      // A tick reads the last frame's layout: a scroll shows in the next one.
+      Future<void> jump(double to) async {
+        scroll.jumpTo(to);
+        await tester.pump(const Duration(milliseconds: 16));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+
+      await jump(scroll.position.maxScrollExtent);
+      await tester.tap(find.text('开始'));
+      await tester.pump();
+      await jump(0);
+      now = now.add(const Duration(seconds: 4));
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(sent('cancelTimer'), isEmpty, reason: 'built, but out of sight');
+
+      await jump(scroll.position.maxScrollExtent);
+      expect(sent('cancelTimer'), hasLength(1));
+      await jump(0);
+      expect(sent('scheduleTimer'), hasLength(2), reason: 'scrolled off again: handed back');
+
+      now = now.add(const Duration(seconds: 2));
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('时间到', skipOffstage: false), findsOneWidget);
+      expect(haptics.where((h) => h == 'success'), isEmpty);
+    });
+  });
+
+  testWidgets('an alarm refused with notifications off is set once they are allowed', (tester) async {
+    status = {'enabled': false};
+    refuse = true;
+    permission = Completer<bool>();
+    usePhoneView(tester);
+    await tester.pumpWidget(card({'type': 'timer', 'seconds': 90}));
+    await tester.pump();
+    await tester.tap(find.text('开始'));
+    await settle(tester);
+    expect(sent('scheduleTimer'), hasLength(1));
+    expect(calls.where((c) => c.method == 'requestPermission'), hasLength(1));
+
+    refuse = false;
+    status = {'enabled': true};
+    permission!.complete(true);
+    await settle(tester);
+    expect(sent('scheduleTimer'), hasLength(2));
+    await settle(tester);
+    expect(sent('scheduleTimer'), hasLength(2), reason: 'set now, and not again');
+  });
+
+  testWidgets('a timer paused before notifications are allowed sets no alarm', (tester) async {
+    status = {'enabled': false};
+    refuse = true;
+    permission = Completer<bool>();
+    usePhoneView(tester);
+    await tester.pumpWidget(card({'type': 'timer', 'seconds': 90}));
+    await tester.pump();
+    await tester.tap(find.text('开始'));
+    await settle(tester);
+    await tester.tap(find.text('暂停'));
+    await settle(tester);
+    refuse = false;
+    permission!.complete(true);
+    await settle(tester);
+    expect(sent('scheduleTimer'), hasLength(1));
+    expect(sent('cancelTimer'), isEmpty, reason: 'nothing was set to withdraw');
+  });
+
+  testWidgets('the app coming and going, a refused alarm is tried again', (tester) async {
+    refuse = true;
+    usePhoneView(tester);
+    addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+    await tester.pumpWidget(card({'type': 'timer', 'seconds': 90}));
+    await tester.pump();
+    await tester.tap(find.text('开始'));
+    await settle(tester);
+    refuse = false;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await settle(tester);
+    expect(sent('scheduleTimer'), hasLength(2));
+  });
+
+  testWidgets('an ask that never got shown is not counted as asked', (tester) async {
+    status = {'enabled': false};
+    statusGate = Completer<void>();
+    usePhoneView(tester);
+    await tester.pumpWidget(card({'type': 'timer', 'seconds': 90}));
+    await tester.pump();
+    await tester.tap(find.text('开始'));
+    await tester.pump();
+    // The card goes while the status is still being read.
+    await tester.pumpWidget(const SizedBox());
+    statusGate!.complete();
+    await settle(tester);
+    expect(calls.where((c) => c.method == 'requestPermission'), isEmpty);
+
+    statusGate = null;
+    await tester.pumpWidget(card({'type': 'timer', 'seconds': 91}));
+    await tester.pump();
+    await tester.tap(find.text('开始'));
+    await settle(tester);
+    expect(calls.where((c) => c.method == 'requestPermission'), hasLength(1));
+  });
+
+  testWidgets('a timer forgotten among too many others takes its alarm with it', (tester) async {
+    final view = (parseDshUiUncached(jsonEncode({'type': 'timer', 'seconds': 60})) as DshUiParsed).view;
+    Widget at(int i) => testApp(
+      Scaffold(
+        body: DshUiCard(key: ValueKey(i), view: view, memoryKey: 'k$i'),
+      ),
+    );
+    usePhoneView(tester);
+    await tester.pumpWidget(at(0));
+    await tester.tap(find.text('开始'));
+    await tester.pump();
+    final id = sent('scheduleTimer').single['id'];
+    for (var i = 1; i < 64; i++) {
+      await tester.pumpWidget(at(i));
+    }
+    expect(sent('cancelTimer'), isEmpty, reason: 'still among the 64 remembered');
+    await tester.pumpWidget(at(64));
+    expect(sent('cancelTimer').single['id'], id);
+  });
+
   test('a countdown counts calendar days where the phone is, across a clock change', () {
     // New York in 2027: forward at 07:00 UTC on 14 March, back at 06:00 UTC on 7 November.
     Duration york(DateTime t) => t.isBefore(DateTime.utc(2027, 3, 14, 7)) || !t.isBefore(DateTime.utc(2027, 11, 7, 6))
@@ -276,6 +448,20 @@ void main() {
     expect(dshUiCalendarSpan(DateTime.utc(2027, 11, 6, 16), DateTime.utc(2027, 11, 8, 17), offset: york), (
       days: 2,
       rest: Duration.zero,
+    ));
+    // Inside the hour New York goes through twice: counted from [from] itself,
+    // not from that hour's first pass.
+    expect(dshUiCalendarSpan(DateTime.utc(2027, 11, 7, 6, 30), DateTime.utc(2027, 11, 7, 6, 45), offset: york), (
+      days: 0,
+      rest: const Duration(minutes: 15),
+    ));
+    expect(dshUiCalendarSpan(DateTime.utc(2027, 11, 7, 6, 30), DateTime.utc(2027, 11, 7, 6, 30), offset: york), (
+      days: 0,
+      rest: Duration.zero,
+    ));
+    expect(dshUiCalendarSpan(DateTime.utc(2027, 11, 7, 5, 30), DateTime.utc(2027, 11, 7, 6, 45), offset: york), (
+      days: 0,
+      rest: const Duration(hours: 1, minutes: 15),
     ));
     expect(
       dshUiCalendarSpan(DateTime.utc(2027, 1, 1), DateTime.utc(2027, 1, 3, 1, 2, 3), offset: (_) => Duration.zero),

@@ -30702,6 +30702,11 @@ class L10nZh extends L10n {
   String get viewChartWhiskers => '须线范围';
 
   @override
+  String viewChartLongTasks(int count, int years) {
+    return '$count 项任务长过 $years 年，按 $years 年画';
+  }
+
+  @override
   String get viewFullOpen => '全屏查看';
 
   @override

@@ -119,7 +119,8 @@ class _FunnelPainter extends CustomPainter {
     double halfOf(int i) {
       final v = values[i];
       if (v == null) return 0;
-      return math.max(top > 0 ? geo.half * v / top : 0, 1.5) * grow;
+      // v / top first: both may be as large as a double holds.
+      return math.max(top > 0 ? geo.half * (v / top) : 0, 1.5) * grow;
     }
 
     final paint = Paint();

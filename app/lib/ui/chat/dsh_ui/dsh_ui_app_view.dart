@@ -126,8 +126,13 @@ class _DshAppLiveState extends State<DshAppLive> {
     super.dispose();
   }
 
+  /// The App went to the background or came back. No frame comes while it
+  /// is away, so the app hears it now, from where the card last was; the
+  /// check after the next frame only corrects that.
   void _setForeground(bool value) {
+    if (_foreground == value) return;
     _foreground = value;
+    _applyVisible();
     _scheduleCheck();
   }
 
@@ -181,6 +186,14 @@ class _DshAppLiveState extends State<DshAppLive> {
       setState(_stop);
       return;
     }
+    _applyVisible();
+  }
+
+  /// Tells the running app whether it can be seen (on screen, its page on
+  /// top, the App in front); only a change reaches it.
+  void _applyVisible() {
+    final session = _session;
+    if (session == null || session.fullscreen || _opening) return;
     final visible = _onScreen && _routeVisible && _foreground;
     if (visible == _visible) return;
     _visible = visible;

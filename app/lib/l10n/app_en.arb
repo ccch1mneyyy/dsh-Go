@@ -9300,6 +9300,7 @@
   "viewChartCountName": "Values",
   "viewChartQuartiles": "Quartiles",
   "viewChartWhiskers": "Whiskers",
+  "viewChartLongTasks": "{count, plural, =1{1 task is longer than {years} years; drawn as {years} years} other{{count} tasks are longer than {years} years; drawn as {years} years}}",
   "viewFullOpen": "View full screen",
   "viewFullReset": "Reset view",
   "viewFullPlotHint": "Pinch to zoom · drag to pan · double-tap to reset",

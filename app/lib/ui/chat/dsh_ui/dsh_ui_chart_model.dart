@@ -159,6 +159,7 @@ final class DshUiBox {
     required this.q3,
     required this.max,
     this.outliers = const [],
+    this.outlierTotal,
     this.count,
   });
 
@@ -167,7 +168,14 @@ final class DshUiBox {
   final double median;
   final double q3;
   final double max;
+
+  /// The outliers drawn: at most [DshUiChartLimits.boxOutliers].
   final List<double> outliers;
+
+  /// How many outliers there are, when more than are drawn.
+  final int? outlierTotal;
+
+  int get outlierCount => outlierTotal ?? outliers.length;
 
   /// How many values it was worked out from (null when given as five).
   final int? count;
@@ -742,11 +750,15 @@ final _dateTime = RegExp(
   int at(int i) => int.parse(m.group(i) ?? '0');
   final (y, mo, d, h, mi, sec) = (at(1), at(2), at(3), at(4), at(5), at(6));
   if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 24 || mi > 59 || sec > 59) return null;
-  final date = DateTime.utc(y, mo, d, h, mi, sec);
   // 2月30日 rolls over into March: not a date.
-  if (date.day != d && h < 24) return null;
-  return (date, m.group(4) != null);
+  if (DateTime.utc(y, mo, d).day != d) return null;
+  // 24:00 is the midnight that ends the day; 24:01 is no time.
+  if (h == 24 && (mi > 0 || sec > 0)) return null;
+  return (DateTime.utc(y, mo, d, h, mi, sec), m.group(4) != null);
 }
+
+/// The longest a task given in days is drawn (a hundred years).
+const _longestTaskDays = 36500;
 
 DshUiNode _gantt(Map<String, Object?> raw, String path, _Ctx ctx, {String? caption}) {
   var rawTasks = raw['tasks'] ?? raw['items'] ?? raw['data'] ?? raw['series'];
@@ -762,6 +774,7 @@ DshUiNode _gantt(Map<String, Object?> raw, String path, _Ctx ctx, {String? capti
   final tasks = <DshUiGanttTask>[];
   var bad = 0;
   var swapped = 0;
+  var long = 0;
   var timed = false;
   for (final item in rawTasks.take(DshUiChartLimits.ganttTasks)) {
     final start = item is Map ? _date(item['start'] ?? item['from'] ?? item['begin'] ?? item['date']) : null;
@@ -772,20 +785,31 @@ DshUiNode _gantt(Map<String, Object?> raw, String path, _Ctx ctx, {String? capti
     timed |= start.$2;
     var from = start.$1;
     DateTime? to;
-    if (_date(item['end'] ?? item['to'] ?? item['finish'] ?? item['due']) case (var end, final withTime)) {
+    // A date alone means the whole of that day: it ends at the next midnight.
+    DateTime endOf(DateTime t, bool withTime) => withTime ? t : t.add(const Duration(days: 1));
+    if (_date(item['end'] ?? item['to'] ?? item['finish'] ?? item['due']) case (final end, final withTime)) {
       timed |= withTime;
-      if (end.isBefore(from)) {
+      to = endOf(end, withTime);
+      if (to.isBefore(from)) {
+        // The other way round: each end keeps how precisely it was given.
         swapped++;
-        (from, end) = (end, from);
+        (from, to) = (end, endOf(from, start.$2));
       }
-      // A date alone means the whole of that day.
-      to = withTime ? end : end.add(const Duration(days: 1));
     } else if (_chartValue(item['days'] ?? item['duration'], () {}) case final days? when days > 0) {
-      to = from.add(Duration(minutes: (days * 24 * 60).round()));
+      var minutes = (math.min(days, _longestTaskDays) * 24 * 60).round();
+      if (days > _longestTaskDays) long++;
+      // Part of a day: it ends at a time of day.
+      if (minutes % (24 * 60) != 0) timed = true;
+      if (minutes == 0) minutes = 1;
+      to = from.add(Duration(minutes: minutes));
     }
     final milestone = _flag(item['milestone']) || to == null;
-    var progress = _chartValue(item['progress'] ?? item['done'] ?? item['percent'], () {});
-    if (progress != null && progress > 1) progress /= 100;
+    final rawProgress = item['progress'] ?? item['done'] ?? item['percent'];
+    var progress = _chartValue(rawProgress, () {});
+    // "40%" (and "1%") is a percentage; a number past 1 is one too.
+    if (progress != null && (progress > 1 || (rawProgress is String && rawProgress.trim().endsWith('%')))) {
+      progress /= 100;
+    }
     tasks.add(
       DshUiGanttTask(
         name: _clip(_string(item['name'] ?? item['label'] ?? item['title'] ?? item['task']), 40) ?? '',
@@ -799,6 +823,7 @@ DshUiNode _gantt(Map<String, Object?> raw, String path, _Ctx ctx, {String? capti
   }
   if (bad > 0) ctx.note('$path.tasks', appL10n.viewChartBadTasks(bad));
   if (swapped > 0) ctx.note('$path.tasks', appL10n.viewChartTaskSwapped(swapped));
+  if (long > 0) ctx.note('$path.tasks', appL10n.viewChartLongTasks(long, _longestTaskDays ~/ 365));
   if (tasks.isEmpty) return ctx.broken('$path.tasks', appL10n.viewChartExpectedTasks, type: 'chart');
   final rawToday = raw['today'];
   final today = _date(rawToday)?.$1;
@@ -826,7 +851,7 @@ DshUiNode _gantt(Map<String, Object?> raw, String path, _Ctx ctx, {String? capti
 List<(String, double?, Map<Object?, Object?>?)>? _labelled(
   Map<String, Object?> raw,
   List<String> keys,
-  void Function() onBad,
+  void Function(int index) onBad,
 ) {
   String label(Object? raw, int i) => _clip(_string(raw)?.trim(), 40) ?? '${i + 1}';
   for (final key in keys) {
@@ -837,11 +862,11 @@ List<(String, double?, Map<Object?, Object?>?)>? _labelled(
         switch (item) {
           Map() => (
             label(item['label'] ?? item['name'] ?? item['stage'] ?? item['step'], i),
-            _chartValue(item['value'] ?? item['count'] ?? item['amount'], onBad),
+            _chartValue(item['value'] ?? item['count'] ?? item['amount'], () => onBad(i)),
             item,
           ),
-          List() when item.length >= 2 => (label(item[0], i), _chartValue(item[1], onBad), null),
-          _ => ('${i + 1}', _chartValue(item, onBad), null),
+          List() when item.length >= 2 => (label(item[0], i), _chartValue(item[1], () => onBad(i)), null),
+          _ => ('${i + 1}', _chartValue(item, () => onBad(i)), null),
         },
     ];
   }
@@ -857,13 +882,13 @@ List<(String, double?, Map<Object?, Object?>?)>? _labelled(
   if (categories is! List || values is! List || values.isEmpty) return null;
   return [
     for (var i = 0; i < values.length; i++)
-      (i < categories.length ? label(categories[i], i) : '${i + 1}', _chartValue(values[i], onBad), null),
+      (i < categories.length ? label(categories[i], i) : '${i + 1}', _chartValue(values[i], () => onBad(i)), null),
   ];
 }
 
 DshUiNode _funnel(Map<String, Object?> raw, String path, _Ctx ctx, {String? unit, String? caption}) {
   var bad = 0;
-  var entries = _labelled(raw, const ['stages', 'steps', 'data', 'items'], () => bad++);
+  var entries = _labelled(raw, const ['stages', 'steps', 'data', 'items'], (_) => bad++);
   if (entries == null) return ctx.broken('$path.stages', appL10n.viewChartExpectedStages, type: 'chart');
   final notes = <String>[];
   if (entries.length > DshUiChartLimits.funnelStages) {
@@ -888,8 +913,8 @@ DshUiNode _funnel(Map<String, Object?> raw, String path, _Ctx ctx, {String? unit
 }
 
 DshUiNode _waterfall(Map<String, Object?> raw, String path, _Ctx ctx, {String? unit, String? caption}) {
-  var bad = 0;
-  var entries = _labelled(raw, const ['steps', 'items', 'data', 'stages'], () => bad++);
+  final bad = <int>{};
+  var entries = _labelled(raw, const ['steps', 'items', 'data', 'stages'], bad.add);
   if (entries == null) return ctx.broken('$path.steps', appL10n.viewChartExpectedSteps, type: 'chart');
   final notes = <String>[];
   if (entries.length > DshUiChartLimits.waterfallSteps) {
@@ -901,9 +926,13 @@ DshUiNode _waterfall(Map<String, Object?> raw, String path, _Ctx ctx, {String? u
     for (final (_, _, item) in entries)
       item != null && (_flag(item['total']) || _flag(item['isTotal']) || item['type'] == 'total'),
   ];
-  // A change with no number counts as none; a total without one shows the sum.
-  final missing = [for (var i = 0; i < entries.length; i++) entries[i].$2 == null && !totals[i]].where((m) => m);
-  if (bad > 0 || missing.isNotEmpty) ctx.note('$path.steps', appL10n.viewUiNonFiniteValues(bad + missing.length));
+  // A change with no number counts as none; a total without one shows the
+  // sum. Each such step (or one written wrong) is told once.
+  final unread = {
+    for (var i = 0; i < entries.length; i++)
+      if (bad.contains(i) || (entries[i].$2 == null && !totals[i])) i,
+  };
+  if (unread.isNotEmpty) ctx.note('$path.steps', appL10n.viewUiNonFiniteValues(unread.length));
   if (entries.every((e) => e.$2 == null)) {
     return ctx.broken('$path.steps', appL10n.viewUiNoFiniteValues, type: 'chart');
   }
@@ -925,12 +954,14 @@ DshUiNode _waterfall(Map<String, Object?> raw, String path, _Ctx ctx, {String? u
 List<(double, double)> dshUiWaterfallBars(DshUiChart chart) {
   final values = chart.series.first.values;
   var level = 0.0;
+  // Past what a double holds, the total stops at its end.
+  double add(double a, double b) => (a + b).clamp(-double.maxFinite, double.maxFinite);
   return [
     for (var i = 0; i < values.length; i++)
       if (i < chart.totals.length && chart.totals[i])
         (0.0, level = values[i] ?? level)
       else
-        (level, level += values[i] ?? 0),
+        (level, level = add(level, values[i] ?? 0)),
   ];
 }
 
@@ -942,27 +973,36 @@ DshUiBox _boxOf(List<double> sorted) {
   double q(double p) {
     final at = (sorted.length - 1) * p;
     final i = at.floor();
-    return i + 1 < sorted.length ? sorted[i] + (sorted[i + 1] - sorted[i]) * (at - i) : sorted[i];
+    final f = at - i;
+    if (i + 1 >= sorted.length || f == 0) return sorted[i];
+    final gap = sorted[i + 1] - sorted[i];
+    // Values of opposite sign as large as a double holds: weighted instead.
+    return gap.isFinite ? sorted[i] + gap * f : sorted[i] * (1 - f) + sorted[i + 1] * f;
   }
 
   final (q1, median, q3) = (q(0.25), q(0.5), q(0.75));
-  final reach = (q3 - q1) * 1.5;
+  // A box as wide as a double holds: fences past its ends (none left out).
+  var reach = (q3 - q1) * 1.5;
+  if (!reach.isFinite) reach = (q3 / 2 - q1 / 2) * 3;
+  final low = q1 - reach;
+  final high = q3 + reach;
+  bool out(double v) => v < low || v > high;
   final inside = [
     for (final v in sorted)
-      if (v >= q1 - reach && v <= q3 + reach) v,
+      if (!out(v)) v,
+  ];
+  final outliers = [
+    for (final v in sorted)
+      if (out(v)) v,
   ];
   return DshUiBox(
-    min: inside.first,
+    min: inside.isEmpty ? sorted.first : inside.first,
     q1: q1,
     median: median,
     q3: q3,
-    max: inside.last,
-    outliers: List.unmodifiable(
-      [
-        for (final v in sorted)
-          if (v < q1 - reach || v > q3 + reach) v,
-      ].take(DshUiChartLimits.boxOutliers),
-    ),
+    max: inside.isEmpty ? sorted.last : inside.last,
+    outliers: List.unmodifiable(outliers.take(DshUiChartLimits.boxOutliers)),
+    outlierTotal: outliers.length > DshUiChartLimits.boxOutliers ? outliers.length : null,
     count: sorted.length,
   );
 }
@@ -1014,6 +1054,7 @@ DshUiNode _boxplot(Map<String, Object?> raw, String path, _Ctx ctx, {String? uni
         final sorted = [for (final v in five) v!]..sort();
         if ([for (var k = 0; k < 5; k++) sorted[k] == five[k]].contains(false)) unordered++;
         final outliers = item['outliers'];
+        final given = outliers is List ? outliers.where((v) => _chartValue(v, ignore) != null).length : 0;
         box = DshUiBox(
           min: sorted[0],
           q1: sorted[1],
@@ -1024,6 +1065,7 @@ DshUiNode _boxplot(Map<String, Object?> raw, String path, _Ctx ctx, {String? uni
             if (outliers is List)
               for (final v in outliers.take(DshUiChartLimits.boxOutliers)) ?_chartValue(v, ignore),
           ]),
+          outlierTotal: outliers is List && outliers.length > DshUiChartLimits.boxOutliers ? given : null,
         );
       }
     }
@@ -1129,15 +1171,20 @@ DshUiNode _candles(Map<String, Object?> raw, String path, _Ctx ctx, {String? uni
 /// of whole days ends on its last day, not at midnight after it).
 (DateTime, DateTime) dshUiGanttSpan(DshUiGantt g) {
   var from = g.tasks.first.start;
-  var to = g.tasks.first.end;
+  var to = dshUiGanttLastDay(g, g.tasks.first);
   for (final t in g.tasks) {
     if (t.start.isBefore(from)) from = t.start;
-    if (t.end.isAfter(to)) to = t.end;
-  }
-  if (!g.timed && to.isAfter(from) && g.tasks.any((t) => !t.milestone && t.end == to)) {
-    to = to.subtract(const Duration(days: 1));
+    final last = dshUiGanttLastDay(g, t);
+    if (last.isAfter(to)) to = last;
   }
   return (from, to);
+}
+
+/// Where [t] ends as written: a plan of whole days ends on a task's last
+/// day (not at midnight after it); a milestone on its day.
+DateTime dshUiGanttLastDay(DshUiGantt g, DshUiGanttTask t) {
+  if (g.timed || t.milestone || !t.end.isAfter(t.start)) return t.end;
+  return t.end.subtract(const Duration(days: 1));
 }
 
 /// The change of candle [i] since the close before it (since its own open

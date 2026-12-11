@@ -21,12 +21,42 @@ import 'dsh_ui_style.dart';
 /// Inside a picture being drawn: pieces leave out their full-screen key and
 /// their long-press.
 class DshUiPictureScope extends InheritedWidget {
-  const DshUiPictureScope({super.key, required super.child});
+  const DshUiPictureScope({super.key, this.seeds = const {}, required super.child});
+
+  /// What the widgets on screen hold and have not sent ([DshUiPictureSeed]),
+  /// by [DshUiPictureSeed.pictureKey]: their copies start from it.
+  final Map<String, Object?> seeds;
 
   static bool drawing(BuildContext context) => context.getInheritedWidgetOfExactType<DshUiPictureScope>() != null;
 
+  /// The seed for the copy of [key]'s widget; null outside a picture or when
+  /// it had none. Fine to call from initState (no dependency).
+  static Object? seedOf(BuildContext context, String key) =>
+      context.getInheritedWidgetOfExactType<DshUiPictureScope>()?.seeds[key];
+
   @override
   bool updateShouldNotify(DshUiPictureScope old) => false;
+}
+
+/// A widget's state that holds something shown but not sent (a multi-choice
+/// card's ticked options): a picture's copy of it starts from [pictureSeed].
+abstract interface class DshUiPictureSeed {
+  /// Its node's path: unique in its card.
+  String get pictureKey;
+
+  Object? get pictureSeed;
+}
+
+/// The seeds of every [DshUiPictureSeed] under [context].
+Map<String, Object?> dshUiPictureSeeds(BuildContext context) {
+  final seeds = <String, Object?>{};
+  void visit(Element element) {
+    if (element case StatefulElement(:final DshUiPictureSeed state)) seeds[state.pictureKey] = state.pictureSeed;
+    element.visitChildren(visit);
+  }
+
+  context.visitChildElements(visit);
+  return seeds;
 }
 
 /// Pixel ratio for a picture of [size]: 3×, less for one so big it would
@@ -102,7 +132,7 @@ double dshUiSidewaysOverflow(BuildContext context) {
 /// [withPictures] round what the state builds.
 mixin DshUiPictureTaker<T extends StatefulWidget> on State<T> {
   final _portal = OverlayPortalController();
-  ({GlobalKey key, Widget picture, double width})? _shot;
+  ({GlobalKey key, Widget picture, double width, Map<String, Object?> seeds})? _shot;
 
   /// One picture at a time; a second waits for the first.
   Future<void> _queue = Future.value();
@@ -124,6 +154,7 @@ mixin DshUiPictureTaker<T extends StatefulWidget> on State<T> {
           child: MediaQuery(
             data: media.copyWith(disableAnimations: true),
             child: DshUiPictureScope(
+              seeds: shot.seeds,
               child: RepaintBoundary(key: shot.key, child: shot.picture),
             ),
           ),
@@ -132,17 +163,18 @@ mixin DshUiPictureTaker<T extends StatefulWidget> on State<T> {
     );
   }
 
-  /// [picture] drawn [width] wide and encoded as PNG.
-  Future<Uint8List> takePicture(Widget picture, {required double width}) {
-    final taken = _queue.then((_) => _take(picture, width));
+  /// [picture] drawn [width] wide and encoded as PNG; widgets in it that
+  /// hold unsent choices start from [seeds] ([dshUiPictureSeeds]).
+  Future<Uint8List> takePicture(Widget picture, {required double width, Map<String, Object?> seeds = const {}}) {
+    final taken = _queue.then((_) => _take(picture, width, seeds));
     _queue = taken.then<void>((_) {}, onError: (_) {});
     return taken;
   }
 
-  Future<Uint8List> _take(Widget picture, double width) async {
+  Future<Uint8List> _take(Widget picture, double width, Map<String, Object?> seeds) async {
     if (!mounted || Overlay.maybeOf(context) == null) throw StateError('nowhere to draw the picture');
     final key = GlobalKey();
-    setState(() => _shot = (key: key, picture: picture, width: width));
+    setState(() => _shot = (key: key, picture: picture, width: width, seeds: seeds));
     _portal.show();
     try {
       await WidgetsBinding.instance.endOfFrame;

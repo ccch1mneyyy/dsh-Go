@@ -39,7 +39,7 @@
 - 点按（或拖动）读数：散点读最近的点，雷达读一根轴上各组的值，热力图读「行 · 列」和数值。
 - 行（`row`）里的最小宽度：仪表 150（两个能并排），其他图表 260。
 - 数值轴两端留白不越过 0：全是正数的图，纵轴不会画到负数。
-- 流式骨架：甘特、漏斗和横向箱线图按横条猜（条数取已写出的任务数），其余按普通图表。
+- 流式骨架：甘特和漏斗按横条猜（条数取已写出的任务或分层数，夹在 3–8），横向箱线图固定 4 条，K 线、瀑布和竖向箱线图按普通图表（仪表、热力图、环形另有自己的骨架）。
 
 ## 3. 全屏
 
@@ -80,14 +80,15 @@
 
 - **常驻提示**：三端写进 `$DSH_HOME/AGENTS.md` 的「可视化回复（dsh-ui）」一节，每次请求都带，只在设置「可视化回复」开着时写（引擎下次启动生效）。只放：什么时候画、围栏格式、v1 常用组件一行、必守规则（一个对象、≤4 KB、真实数据、结论在前、回答组件放最后然后停、不收秘密、根节点 stack 与流式顺序）、一个例子，以及一句「写交互卡、题目 / 表单、plot、计时器 / 倒计时 / 清单、bar/hbar/line/area/donut 以外的图表或 dsh-app 前先加载 `dsh-go-visual`」。中文约 1.4k 字（拆分前 4.5k）。
 - **技能** `app/assets/skills/dsh-go-visual/`：`SKILL.md`（要不要画、问题 → 图表、必守写法、审美、自查）+ `references/`（`components.md` 全部组件与上限、`charts.md` 全部图表、`examples.md` 10 张示例卡、`app.md` 小应用）。正文是中文（同其他内置技能），front matter 中英两句；卡片文字按用户的语言写。
-- **安装**：和其他内置技能一样，本机引擎每次启动时 `uiSkillAutoInstallProvider` 按 `extraSkillLoadersProvider`（`app/lib/ui_config/ui_skill.dart`）经原生事务写进 `$DSH_HOME/skills/dsh-go-visual/`。资产平铺在 assets 目录，`manifest.json` 把每个文件映射到技能文件夹里的位置（`ref-charts.md` → `references/charts.md`）；三端原生各有一份技能名白名单（`ManagedSkillInstaller.kt`、`EngineSkills.swift`、`ManagedSkillCore.ets`），加新技能三处都要加，`pubspec.yaml` 也要列目录。SKILL.md front matter 里有 `# dsh-go:managed` 时 App 逐文件比对、不同才覆盖；用户删掉这一行后整个文件夹归用户。远程主机不自动装。
+- **安装**：和其他内置技能一样，本机引擎每次启动时 `uiSkillAutoInstallProvider` 按 `extraSkillLoadersProvider`（`app/lib/ui_config/ui_skill.dart`）经原生事务写进 `$DSH_HOME/skills/dsh-go-visual/`。它排在 `companion-adapt`、`pet-theme` 前面：iOS 和鸿蒙的白名单不收那两个，被拒后这一批可能就此结束。资产平铺在 assets 目录，`manifest.json` 把每个文件映射到技能文件夹里的位置（`ref-charts.md` → `references/charts.md`）；三端原生各有一份技能名白名单（`ManagedSkillInstaller.kt`、`EngineSkills.swift`、`ManagedSkillCore.ets`），加新技能三处都要加，`pubspec.yaml` 也要列目录。SKILL.md front matter 里有 `# dsh-go:managed` 时 App 逐文件比对、不同才覆盖；用户删掉这一行后整个文件夹归用户。远程主机不自动装。
 - **开关**：技能总是安装（App 从不删除已写的技能文件夹，按开关装卸也收不回）。由两处管住：常驻一节只在开关打开时写，它是唯一叫模型加载技能的地方；技能的 `whenToUse` 写明全局指令里没有这一节就不用、也不写 dsh-ui。
 
 **怎么保持同步**：
 
 - 常驻一节以 `GuestSetup.kt` 的 `DSH_UI_SECTION` 为准，`EngineChannel.swift`、`RuntimeController.ets` 逐字相同；英文 `DSH_UI_SECTION_EN` 只在安卓，内容与中文等价。
-- 解析器的字段、上限、别名一变，同步改技能的 `references/components.md` 或 `charts.md`；新组件、新图表种类在那里补一节，常用的再补一张示例。只有每条回复都用得上的东西才进常驻一节；需要先加载技能的那类，在常驻最后一句的清单里点名。
-- `app/test/chat/dsh_ui/dsh_ui_skill_examples_test.dart` 守着这些：技能清单与文件对得上、是受管技能；技能里每张 ```` ```dsh-ui ```` 卡都能解析且零问题（静态 ≤4 KB、交互 ≤8 KB，根节点 `type` 在前、`children` 在最后）；三端中文一节逐行相同；中英两节都指向技能、例子能解析、长度不超预算（中文 1600 字、英文 3200 字符）。片段（单个组件、公式）用 ```` ```json ```` 围栏，不参加解析。
+- 这个技能没有生成器：`app/assets/skills/dsh-go-visual/` 里的文件就是源文件，直接改（和 `dsh-go-support`、`dsh-go-ui`、`pet-theme` 一样；AGENTS.md「禁手改」指的是 `dsh-go-guide`、`dsh-go-plugin`、`companion-adapt` 这类由脚本生成的）。
+- 解析器的字段、上限、别名一变，同步改源文件 `ref-components.md` 或 `ref-charts.md`（装到引擎里叫 `references/components.md`、`references/charts.md`）；新组件、新图表种类在那里补一节，常用的再补一张示例。只有每条回复都用得上的东西才进常驻一节；需要先加载技能的那类，在常驻最后一句的清单里点名。
+- `app/test/chat/dsh_ui/dsh_ui_skill_examples_test.dart` 守着这些：技能清单与文件对得上、是受管技能；技能里每张 ```` ```dsh-ui ```` 卡都能解析且零问题（静态 ≤4 KB、交互 ≤8 KB，根节点 `type` 在前、`children` 在最后）；三端中文一节逐行相同；中英两节都指向技能、例子能解析、长度不超预算（中文 1600 字、英文 3200 字符）。片段（单个组件、公式）用 ```` ```json ```` 围栏；其中 `ref-charts.md` 里以 `{"type":"chart"` 开头的图表片段会套进一张卡解析、要求零问题，别的片段不解析。
 
 **未验证**：引擎是否在该加载时真的加载技能、加载后是否照着写，只能在真机上看；离线测试只证明文字和示例本身是对的。
 
@@ -96,8 +97,9 @@
 代码：`dsh_ui_actions.dart`（手势与菜单）、`dsh_ui_actions_image.dart`（离屏重画成图）、`dsh_ui_actions_csv.dart`。
 
 - **卡片**：在模型卡里没有控件的地方长按，弹「保存图片 / 分享图片 / 复制文字」（文字是卡片的一行摘要）。按下时先做命中测试：落在 `Listener` / `GestureDetector`、手形光标的 `MouseRegion`（Material 滑块只能这样认出）或可点链接上，卡片的长按不参与，滑块按住再拖照常。卡片在树里更深，长按比消息的选词先到；代价是卡片里的文字不能再长按选词，用「复制文字」或消息菜单的「选择文字」。卡片外面消息的长按不变。
-- **图表、函数图、表格**：长按总是弹这一块的菜单：全屏查看（有全屏键的才有）/ 保存图片 / 分享图片 / 复制数据（图表按类别 × 组、表格按行列出 CSV；函数图没有）/ 复制文字（只在模型卡）。手指停住后，图表的读数和横滑让位。插件视图一样有这个菜单（不加全屏键，排版不变）。
-- **出图**：经 `OverlayPortal` 在卡片自己的上下文里离屏重画一份静止的副本（没有动画、没有全屏键），交互卡的编辑、已作答状态、插件配色、深浅色都和屏幕上一致；3 倍清晰度，长边不超过 4096 px；卡片底色、20dp 边距，底部一行很淡的「DSH Go」（`DshUiPicture.footer`，设成 null 就去掉）。整张卡出图和屏幕上一样，宽表格在卡片边缘截断；单独存表格是完整宽度。
+- **图表、函数图、表格**：长按总是弹这一块的菜单：全屏查看（有全屏键的才有）/ 保存图片 / 分享图片 / 复制数据（CSV：表格按行列；柱 / 横柱 / 折线 / 面积（含堆叠和柱线组合）、环形、雷达、漏斗、瀑布按类别 × 组；热力图按网格。散点、仪表、甘特、箱线、K 线和函数图没有）/ 复制文字（只在模型卡）。手指停住后，图表的读数和横滑让位。插件视图一样有这个菜单（不加全屏键，排版不变）。
+- **复制出去的 CSV**：以 `=`、`+`、`-`、`@`、制表符或回车开头的文字前面加 `'`，粘进表格软件不会被当成公式；真正的数（含负数、百分数）保持是数。
+- **出图**：经 `OverlayPortal` 在卡片自己的上下文里离屏重画一份静止的副本（没有动画、没有全屏键），交互卡的编辑、已作答状态、插件配色、深浅色都和屏幕上一致；3 倍清晰度，长边不超过 4096 px；卡片底色、20dp 边距，底部一行很淡的「DSH Go」（`DshUiPicture.footer`，设成 null 就去掉）。整张卡出图和屏幕上一样，宽表格在卡片边缘截断；单独存表格是完整宽度。已勾选但还没发送的选项也画进图里。
 - **存和分享**：复用 `image_actions.dart` 的 `saveImageToGallery` / `shareImageFile`（`dsh/media` 通道和 `share_plus`）和 `MenuSheet`；存相册被拒时用现有的带「去设置」的提示。
 - 长按不进无障碍语义（不抢消息的读屏长按），所以读屏用户拿不到这些菜单。
 

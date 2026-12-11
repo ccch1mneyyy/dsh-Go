@@ -5,9 +5,14 @@
 // kept in view while it scrolls and a pinch that holds the category under
 // the fingers. Also the review fixes that came with it: the heatmap legend's
 // middle, a full-screen page that grew late, a scatter readout in a glide,
-// and numbers at the ends of what a double holds.
+// and numbers at the ends of what a double holds; and the second review's:
+// dates and durations read strictly, a wide plan's names kept narrow,
+// readouts kept in view on a scrolled page, axis numbers and times that
+// would read the same told apart, charts with no room to draw.
 
 import 'dart:convert';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:clock/clock.dart';
 import 'package:dsh_app/ui/chat/dsh_ui/dsh_ui.dart';
@@ -47,6 +52,49 @@ Widget host(Widget child, {double width = 360, bool reduced = false}) => testApp
 
 Finder painter(String name) =>
     find.byWidgetPredicate((w) => w is CustomPaint && w.painter.runtimeType.toString() == name);
+
+/// Opens [node] full screen from a key on a phone-sized page.
+Future<void> open(WidgetTester tester, DshUiNode node) async {
+  usePhoneView(tester);
+  await tester.pumpWidget(
+    testApp(
+      Scaffold(
+        body: Builder(
+          builder: (context) =>
+              TextButton(onPressed: () => dshUiOpenFullscreen(context, node), child: const Text('open')),
+        ),
+      ),
+    ),
+  );
+  await tester.tap(find.text('open'));
+  await tester.pumpAndSettle();
+}
+
+/// The sideways scroll of a wide chart full screen.
+ScrollPosition sideways(WidgetTester tester) => tester
+    .state<ScrollableState>(find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.right))
+    .position;
+
+/// Where a wide chart's sideways scroll shows it, on screen.
+Rect window(WidgetTester tester) =>
+    tester.getRect(find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.right));
+
+/// Every shape [name] draws lies at finite coordinates.
+void expectFiniteDrawing(WidgetTester tester, String name) {
+  for (final (method, args) in calls(tester, painter(name))) {
+    final rects = switch (method) {
+      #drawPath => [(args[0] as Path).getBounds()],
+      #drawRect => [args[0] as Rect],
+      #drawRRect => [(args[0] as RRect).outerRect],
+      #drawLine => [Rect.fromPoints(args[0] as Offset, args[1] as Offset)],
+      #drawCircle => [Rect.fromCircle(center: args[0] as Offset, radius: args[1] as double)],
+      _ => const <Rect>[],
+    };
+    for (final r in rects) {
+      expect([r.left, r.top, r.right, r.bottom].every((v) => v.isFinite), isTrue, reason: '$name $method $r');
+    }
+  }
+}
 
 /// Every call a painter makes, as (method, arguments).
 List<(Symbol, List<dynamic>)> calls(WidgetTester tester, Finder finder) {
@@ -414,22 +462,6 @@ void main() {
   });
 
   group('full screen', () {
-    Future<void> open(WidgetTester tester, DshUiNode node) async {
-      usePhoneView(tester);
-      await tester.pumpWidget(
-        testApp(
-          Scaffold(
-            body: Builder(
-              builder: (context) =>
-                  TextButton(onPressed: () => dshUiOpenFullscreen(context, node), child: const Text('open')),
-            ),
-          ),
-        ),
-      );
-      await tester.tap(find.text('open'));
-      await tester.pumpAndSettle();
-    }
-
     DshUiChart long(int n, {String kind = 'line'}) => chartOf({
       'type': 'chart',
       'kind': kind,
@@ -446,12 +478,6 @@ void main() {
         },
       ],
     });
-
-    ScrollPosition sideways(WidgetTester tester) => tester
-        .state<ScrollableState>(
-          find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.right),
-        )
-        .position;
 
     testWidgets('a wide chart keeps its key and value axis in view while it scrolls', (tester) async {
       await open(tester, long(40));
@@ -714,6 +740,323 @@ void main() {
       await tester.pumpWidget(host(DshUiPlotView(node: plot)));
       await tester.pump();
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('second review', () {
+    test('dates: a real day first, and 24:00 only on the dot', () {
+      expect(dshUiParseDate('2026-02-30T24:00'), isNull);
+      expect(dshUiParseDate('2026-02-29'), isNull);
+      expect(dshUiParseDate('2026-12-01T24:01'), isNull);
+      expect(dshUiParseDate('2026-12-01T24:00')?.$1, DateTime.utc(2026, 12, 2));
+      expect(dshUiParseDate('2028-02-29')?.$1, DateTime.utc(2028, 2, 29));
+    });
+
+    test('a gantt task given in days is bounded, part of a day is timed, and percentages read as such', () {
+      Map<String, Object?> task(String name, Object? days, [Object? progress]) => {
+        'name': name,
+        'start': '2026-12-01',
+        'days': days,
+        'progress': ?progress,
+      };
+      final view = ok({
+        'type': 'chart',
+        'kind': 'gantt',
+        'tasks': [task('a', 1e308), task('b', 2, '1%'), task('c', 2, 1), task('d', 2, 40), task('e', 2, '40%')],
+      });
+      final g = (view.root as DshUiChart).gantt!;
+      expect(g.tasks[0].end, DateTime.utc(2026, 12, 1).add(const Duration(days: 36500)));
+      expect(view.issues.single.message, '1 项任务长过 100 年，按 100 年画');
+      expect(g.timed, isFalse);
+      expect([for (final t in g.tasks.skip(1)) t.progress], [0.01, 1.0, 0.4, 0.4]);
+
+      final half = {
+        'type': 'chart',
+        'kind': 'gantt',
+        'tasks': [task('a', 0.5)],
+      };
+      final h = chartOf(half).gantt!;
+      expect((h.tasks.single.end, h.timed), (DateTime.utc(2026, 12, 1, 12), true));
+      expect(summary(half), '[视图] 图表：甘特图，1 项，12/1 00:00 到 12/1 12:00');
+    });
+
+    test('ends put the right way round keep how precisely each was given', () {
+      final t = chartOf({
+        'type': 'chart',
+        'kind': 'gantt',
+        'tasks': [
+          {'name': 'a', 'start': '2026-12-06T10:00', 'end': '2026-12-05'},
+        ],
+      }).gantt!.tasks.single;
+      expect((t.start, t.end), (DateTime.utc(2026, 12, 5), DateTime.utc(2026, 12, 6, 10)));
+    });
+
+    test('a plan of whole days ends on its last day, a milestone after it included', () {
+      Map<String, Object?> plan(List<Map<String, Object?>> tasks) => {'type': 'chart', 'kind': 'gantt', 'tasks': tasks};
+      final work = {'name': 'a', 'start': '2026-12-01', 'end': '2026-12-20'};
+      expect(summary(plan([work])), '[视图] 图表：甘特图，1 项，12/1 到 12/20');
+      expect(
+        summary(
+          plan([
+            work,
+            {'name': 'm', 'start': '2026-12-21', 'milestone': true},
+          ]),
+        ),
+        '[视图] 图表：甘特图，2 项，12/1 到 12/21',
+      );
+    });
+
+    test('a waterfall step written wrong is told once', () {
+      final view = ok({
+        'type': 'chart',
+        'kind': 'waterfall',
+        'steps': [
+          {'label': 'a', 'value': 'x'},
+          {'label': 'b', 'value': 5},
+          {'label': 'c'},
+        ],
+      });
+      expect(view.issues.single.message, '2 个值不是有限的数，已留空');
+    });
+
+    testWidgets('a box plot says how many outliers there are, not how many are drawn', (tester) async {
+      final handle = tester.ensureSemantics();
+      final chart = chartOf({
+        'type': 'chart',
+        'kind': 'boxplot',
+        'boxes': [
+          {
+            'label': 'a',
+            'values': [for (var i = 0; i < 1000; i++) i / 1000, for (var i = 0; i < 300; i++) 1e6 + i],
+          },
+        ],
+      });
+      final box = chart.boxplot!.boxes.single;
+      expect((box.outliers.length, box.outlierCount), (DshUiChartLimits.boxOutliers, 300));
+      await tester.pumpWidget(host(DshUiChartView(chart: chart)));
+      expect(find.bySemanticsLabel(RegExp('300 个异常值')), findsOneWidget);
+      await tester.tapAt(tester.getCenter(painter('_BoxPainter')));
+      await tester.pump();
+      expect(find.text('300'), findsOneWidget);
+      handle.dispose();
+    });
+
+    testWidgets('a box of values as large as a double holds has finite quartiles and draws', (tester) async {
+      final chart = chartOf({
+        'type': 'chart',
+        'kind': 'boxplot',
+        'boxes': [
+          {
+            'label': 'a',
+            'values': [-1e308, 1e308],
+          },
+        ],
+      });
+      final box = chart.boxplot!.boxes.single;
+      expect((box.min, box.max), (-1e308, 1e308));
+      expect([box.q1, box.median, box.q3].every((v) => v.isFinite), isTrue);
+      await tester.pumpWidget(host(DshUiChartView(chart: chart)));
+      expect(tester.takeException(), isNull);
+      expectFiniteDrawing(tester, '_BoxPainter');
+    });
+
+    testWidgets('a chart no wider than its value axis draws no slots and takes touches without failing', (
+      tester,
+    ) async {
+      final bar = {
+        'type': 'chart',
+        'categories': ['a', 'b'],
+        'series': [
+          {
+            'values': [1, 2],
+          },
+        ],
+      };
+      for (final json in [waterfall, candles, boxes, bar]) {
+        final chart = chartOf(json);
+        late double gutter;
+        await tester.pumpWidget(
+          host(
+            Builder(
+              builder: (context) {
+                gutter = dshUiChartGutters(context, chart).$1;
+                return const SizedBox();
+              },
+            ),
+          ),
+        );
+        await tester.pumpWidget(host(DshUiChartView(chart: chart, header: false), width: gutter));
+        await tester.tapAt(tester.getCenter(find.byType(DshUiChartView)));
+        await tester.pump();
+        expect(tester.takeException(), isNull, reason: '${json['kind']}');
+      }
+    });
+
+    test('axis numbers that would read the same are written out', () {
+      expect(dshUiAxisLabels([0, 10000, 20000]), [
+        for (final t in [0.0, 10000.0, 20000.0]) formatDshUiCompact(t),
+      ]);
+      expect(dshUiAxisLabels([10000, 10000.5, 10001]), ['10,000', '10,000.5', '10,001']);
+      expect(dshUiAxisLabels([1, 1.001, 1.002]), ['1', '1.001', '1.002']);
+    });
+
+    test('candle times in the same minute show their seconds', () {
+      expect(dshUiShortTimes(['2026-12-01 09:30', '2026-12-01 09:31']), ['09:30', '09:31']);
+      expect(dshUiShortTimes(['2026-12-01 09:30:00', '2026-12-01 09:30:30', '2026-12-01 09:31:00']), [
+        '09:30:00',
+        '09:30:30',
+        '09:31:00',
+      ]);
+      expect(dshUiShortTimes(['2026-12-01 09:30', '2026-12-02 09:30']), ['12/1 09:30', '12/2 09:30']);
+    });
+
+    testWidgets('a wide plan keeps its names to part of the page', (tester) async {
+      await open(
+        tester,
+        chartOf({
+          'type': 'chart',
+          'kind': 'gantt',
+          'today': false,
+          'tasks': [
+            {'name': '一个名字非常长的任务' * 4, 'start': '2026-01-05', 'end': '2026-06-20'},
+            {'name': '冲刺', 'start': '2026-06-01', 'end': '2026-07-10'},
+          ],
+        }),
+      );
+      expect(sideways(tester).maxScrollExtent, greaterThan(0));
+      final page = tester.getSize(find.byType(Scaffold).last).width;
+      final widths = [
+        for (final (method, args) in calls(tester, painter('_GanttPainter')))
+          if (method == #drawParagraph) (args[0] as ui.Paragraph).longestLine,
+      ];
+      expect(widths.reduce(math.max), lessThanOrEqualTo(page * 0.4 + 0.5));
+    });
+
+    testWidgets('a readout on a scrolled wide chart stays in view as it scrolls on', (tester) async {
+      DshUiChart long(int n) => chartOf({
+        'type': 'chart',
+        'kind': 'line',
+        'categories': [for (var i = 0; i < n; i++) 'c$i'],
+        'series': [
+          {
+            'values': [for (var i = 0; i < n; i++) 100 + i * 7 % 40],
+          },
+        ],
+      });
+      await open(tester, long(60));
+      final scroll = sideways(tester);
+      scroll.jumpTo(300);
+      await tester.pumpAndSettle();
+      final tip = find.descendant(of: find.byType(DshUiChartView), matching: find.byType(GlassSurface));
+      final shown = window(tester);
+      await tester.tapAt(Offset(shown.right - 8, tester.getCenter(find.byType(DshUiChartView)).dy));
+      await tester.pump();
+      void inView() {
+        final r = tester.getRect(tip);
+        expect(r.left, greaterThanOrEqualTo(shown.left - 0.5));
+        expect(r.right, lessThanOrEqualTo(shown.right + 0.5));
+      }
+
+      inView();
+      scroll.jumpTo(math.min(scroll.maxScrollExtent, 800));
+      await tester.pump();
+      inView();
+    });
+
+    testWidgets('a gantt readout on a scrolled page stays in view', (tester) async {
+      await open(
+        tester,
+        chartOf({
+          'type': 'chart',
+          'kind': 'gantt',
+          'today': false,
+          'tasks': [
+            {'name': '备考', 'start': '2026-01-05', 'end': '2026-06-20'},
+            {'name': '冲刺', 'start': '2026-06-01', 'end': '2026-07-10'},
+          ],
+        }),
+      );
+      sideways(tester).jumpTo(400);
+      await tester.pumpAndSettle();
+      final shown = window(tester);
+      await tester.tapAt(Offset(shown.right - 8, tester.getRect(painter('_GanttPainter')).top + 14));
+      await tester.pump();
+      final r = tester.getRect(find.descendant(of: find.byType(DshUiChartView), matching: find.byType(GlassSurface)));
+      expect((r.left >= shown.left - 0.5, r.right <= shown.right + 0.5), (true, true));
+    });
+
+    testWidgets('totals, funnels, candles and crossings at the ends of a double draw finite as they grow', (
+      tester,
+    ) async {
+      expect(
+        dshUiWaterfallBars(
+          chartOf({
+            ...waterfall,
+            'steps': null,
+            'values': [1e308, 1e308, -1e308],
+            'categories': ['a', 'b', 'c'],
+          }),
+        ).every((b) => b.$1.isFinite && b.$2.isFinite),
+        isTrue,
+      );
+      final cases = <(Map<String, Object?>, String)>[
+        (
+          {
+            'type': 'chart',
+            'kind': 'waterfall',
+            'categories': ['a', 'b', 'c'],
+            'values': [1e308, 1e308, -1e308],
+          },
+          '_WaterfallPainter',
+        ),
+        (
+          {
+            'type': 'chart',
+            'kind': 'funnel',
+            'stages': [
+              ['a', 1.7e308],
+              ['b', 1e308],
+            ],
+          },
+          '_FunnelPainter',
+        ),
+        (
+          {
+            'type': 'chart',
+            'kind': 'candlestick',
+            'candles': [
+              ['d1', -1e308, 1e308, -1e308, 1e308],
+              ['d2', 1, 2, 0, 1.5],
+            ],
+          },
+          '_CandlePainter',
+        ),
+        (
+          {
+            'type': 'chart',
+            'kind': 'area',
+            'stacked': true,
+            'categories': ['a', 'b'],
+            'series': [
+              {
+                'values': [5e-324, -5e-324],
+              },
+              {
+                'values': [1, 1],
+              },
+            ],
+          },
+          '_XYPainter',
+        ),
+      ];
+      for (final (json, name) in cases) {
+        await tester.pumpWidget(host(DshUiChartView(key: ValueKey(name), chart: chartOf(json), animate: true)));
+        await tester.pump(const Duration(milliseconds: 80));
+        expectFiniteDrawing(tester, name);
+        await tester.pumpAndSettle();
+        expectFiniteDrawing(tester, name);
+        expect(tester.takeException(), isNull, reason: name);
+      }
     });
   });
 }

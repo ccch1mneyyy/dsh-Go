@@ -18,6 +18,7 @@ import 'dsh_ui_plot.dart';
 import 'dsh_ui_quiz.dart';
 import 'dsh_ui_checklist.dart';
 import 'dsh_ui_actions.dart';
+import 'dsh_ui_actions_image.dart' show DshUiPictureScope, DshUiPictureSeed;
 import 'dsh_ui_timer.dart';
 import 'dsh_ui_rolling.dart';
 import 'dsh_ui_plugin_styles.dart';
@@ -1042,9 +1043,28 @@ class _OptionsView extends StatefulWidget {
   State<_OptionsView> createState() => _OptionsViewState();
 }
 
-class _OptionsViewState extends State<_OptionsView> {
+class _OptionsViewState extends State<_OptionsView> implements DshUiPictureSeed {
   final _picked = <String>{};
   final _free = TextEditingController();
+
+  // A saved picture of the card shows what is ticked and typed but not sent.
+  @override
+  String get pictureKey => widget.node.path;
+
+  @override
+  Object get pictureSeed => (picked: {..._picked}, free: _free.text);
+
+  @override
+  void initState() {
+    super.initState();
+    if (DshUiPictureScope.seedOf(context, widget.node.path) case (
+      picked: final Set<String> picked,
+      free: final String free,
+    )) {
+      _picked.addAll(picked);
+      _free.text = free;
+    }
+  }
 
   @override
   void dispose() {

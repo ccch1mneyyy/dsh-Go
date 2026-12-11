@@ -139,7 +139,7 @@ extension on _DshUiChartViewState {
       _TipRow(value: v(b.median), name: l10n.viewChartMedian),
       _TipRow(value: between(b.q1, b.q3), name: l10n.viewChartQuartiles),
       _TipRow(value: between(b.min, b.max), name: l10n.viewChartWhiskers),
-      if (b.outliers.isNotEmpty) _TipRow(value: '${b.outliers.length}', name: l10n.viewChartOutliersName),
+      if (b.outlierCount > 0) _TipRow(value: '${b.outlierCount}', name: l10n.viewChartOutliersName),
       if (b.count case final count?) _TipRow(value: '$count', name: l10n.viewChartCountName),
     ];
   }
@@ -179,7 +179,7 @@ class _BoxPainter extends CustomPainter {
       final dim = styles.fadeUnselected && active != null && active != i;
       final c = color.withValues(alpha: dim ? 0.3 : 1);
       // Grows out of its median.
-      double v(double x) => axis(b.median + (x - b.median) * grow);
+      double v(double x) => axis(b.median * (1 - grow) + x * grow);
       final mid = geo.at(i);
       line.color = c.withValues(alpha: c.a * 0.8);
       canvas.drawLine(p(v(b.min), mid), p(v(b.q1), mid), line);
@@ -258,7 +258,7 @@ String _boxSemantics(DshUiChart chart) {
           v(boxes[i].q3),
           v(boxes[i].max),
         ),
-        if (boxes[i].outliers.isNotEmpty) appL10n.viewChartOutliers(boxes[i].outliers.length),
+        if (boxes[i].outlierCount > 0) appL10n.viewChartOutliers(boxes[i].outlierCount),
       ].join(appL10n.viewListSeparator),
   ].join(appL10n.viewSemicolonSeparator);
 }

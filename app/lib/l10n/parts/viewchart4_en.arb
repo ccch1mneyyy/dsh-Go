@@ -57,5 +57,6 @@
   "viewChartOutliersName": "Outliers",
   "viewChartCountName": "Values",
   "viewChartQuartiles": "Quartiles",
-  "viewChartWhiskers": "Whiskers"
+  "viewChartWhiskers": "Whiskers",
+  "viewChartLongTasks": "{count, plural, =1{1 task is longer than {years} years; drawn as {years} years} other{{count} tasks are longer than {years} years; drawn as {years} years}}"
 }

@@ -56,8 +56,11 @@ List<(int, double)> _areaStops(DshUiChart chart) {
       if (!_stacks(chart, s)) continue;
       final a = chart.series[s].values[i] ?? 0;
       final b = chart.series[s].values[i + 1] ?? 0;
-      // Halves first: values of opposite sign as large as a double holds.
-      if ((a > 0 && b < 0) || (a < 0 && b > 0)) cuts.add((a / 2) / (a / 2 - b / 2));
+      if ((a > 0 && b < 0) || (a < 0 && b > 0)) {
+        final gap = a - b;
+        // Values of opposite sign as large as a double holds: in halves.
+        cuts.add(gap.isFinite ? a / gap : (a / 2) / (a / 2 - b / 2));
+      }
     }
     cuts.sort();
     for (final t in cuts) {
@@ -124,8 +127,8 @@ class _XYText {
     ticks = left;
     rightTicks = right ?? const [];
     scale = [left.first, left.last, right?.first ?? 0, right?.last ?? 1];
-    tickLabels = [for (final t in ticks) styles.text(formatDshUiCompact(t), styles.tick)];
-    rightLabels = [for (final t in rightTicks) styles.text(formatDshUiCompact(t), styles.tick)];
+    tickLabels = [for (final label in dshUiAxisLabels(ticks)) styles.text(label, styles.tick)];
+    rightLabels = [for (final label in dshUiAxisLabels(rightTicks)) styles.text(label, styles.tick)];
     // l10n:keep font height measurement sample
     categoryHeight = styles.text('国', styles.category).height;
     categories = [for (final c in chart.categories) styles.text(c, styles.category)];
@@ -171,11 +174,12 @@ class _XYGeometry {
     plot = Rect.fromLTRB(labelWidth + 8, 8, size.width - rightWidth, size.height - text.categoryHeight - 8);
     band = plot.width / chart.categories.length;
     // 类别标签放不下就隔几个画一个；只有比留给它的还宽的才另量一次（截断）。
-    final every = math.max(1, ((math.min(text.widest, 72) + 8) / band).ceil());
+    // 没有画图的宽度时一个也不画。
+    final every = band > 0 ? math.max(1, ((math.min(text.widest, 72) + 8) / band).ceil()) : 0;
     final room = math.max(8.0, band * every - 4);
     categoryLabels = [
       for (var i = 0; i < chart.categories.length; i++)
-        i % every != 0
+        every == 0 || i % every != 0
             ? null
             : text.categories[i].width <= room
             ? text.categories[i]

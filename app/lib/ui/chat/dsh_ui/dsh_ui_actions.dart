@@ -121,15 +121,19 @@ class _DshUiCardActionsState extends State<DshUiCardActions> with DshUiPictureTa
     );
   }
 
+  /// The card rebuilt as a still copy; options ticked but not sent yet stay
+  /// ticked in it ([dshUiPictureSeeds]).
   Future<Uint8List> _picture() {
     final view = widget.view;
-    final width = (_body!.findRenderObject()! as RenderBox).size.width;
+    final body = _body!;
+    final width = (body.findRenderObject()! as RenderBox).size.width;
     return takePicture(
       DshUiPicture(
         title: view.title,
         child: DshUiNodeView(node: view.root),
       ),
       width: width + 2 * DshUiPicture.padding,
+      seeds: dshUiPictureSeeds(body),
     );
   }
 

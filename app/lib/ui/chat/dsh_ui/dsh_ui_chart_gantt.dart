@@ -120,10 +120,13 @@ DateTime _wallNow() {
 }
 
 class _GanttGeometry {
-  _GanttGeometry(this.chart, double width, this.row, this.axisHeight, _Styles styles) {
+  _GanttGeometry(this.chart, double width, this.row, this.axisHeight, _Styles styles, {double? viewport}) {
     final g = chart.gantt!;
     scale = _ganttScale(chart);
-    names = [for (final t in g.tasks) styles.text(t.name, styles.label, maxWidth: width * 0.32)];
+    // The names stay at the page's left edge as a wide plan scrolls: kept to
+    // part of what shows at once (cut short), so the bars keep their room.
+    final shown = math.min(width, viewport ?? width);
+    names = [for (final t in g.tasks) styles.text(t.name, styles.label, maxWidth: math.min(width * 0.32, shown * 0.4))];
     final nameWidth = names.fold<double>(0, (w, p) => math.max(w, p.width));
     left = nameWidth > 0 ? nameWidth + 12 : 0;
     right = math.max(left + 24, width - 8);
@@ -211,7 +214,7 @@ extension on _DshUiChartViewState {
           final geo = _cached(
             Size(box.maxWidth, row),
             styles,
-            () => _GanttGeometry(chart, box.maxWidth, row, axisHeight, styles),
+            () => _GanttGeometry(chart, box.maxWidth, row, axisHeight, styles, viewport: widget.viewport),
           );
           final pinned = widget.pinned;
           final rows = SizedBox(
@@ -284,7 +287,7 @@ extension on _DshUiChartViewState {
       ];
     }
     // A plan of whole days ends on its last day, not at midnight after it.
-    final end = g.timed ? task.end : task.end.subtract(const Duration(days: 1));
+    final end = dshUiGanttLastDay(g, task);
     final year = task.start.year != end.year;
     final length = task.end.difference(task.start);
     final duration = !g.timed || length.inMinutes % (24 * 60) == 0 && length.inDays >= 2
@@ -488,7 +491,7 @@ String _ganttSemantics(DshUiChart chart) {
           appL10n.viewChartTaskSemantics(
             t.name,
             dshUiDateLabel(t.start, timed: g.timed),
-            dshUiDateLabel(g.timed ? t.end : t.end.subtract(const Duration(days: 1)), timed: g.timed),
+            dshUiDateLabel(dshUiGanttLastDay(g, t), timed: g.timed),
           ),
           if (t.progress case final p?) appL10n.viewChartProgressSemantics(_percentText(p)),
         ].join(appL10n.viewListSeparator),

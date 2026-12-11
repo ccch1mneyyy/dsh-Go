@@ -15,20 +15,32 @@ List<double> _candleScale(DshUiChart chart) {
   return [ticks.first, ticks.last, volume];
 }
 
-/// Times as short axis names (`12/1`, `09:30`); anything else as written.
-List<String> _shortTimes(List<String> labels) {
-  final parsed = [for (final l in labels) dshUiParseDate(l)];
+/// Times as short axis names (`12/1`, `09:30`, with the seconds where two
+/// neighbours would read the same); anything else as written.
+@visibleForTesting
+List<String> dshUiShortTimes(List<String> labels) {
+  final parsed = [for (final l in labels) dshUiParseDate(l)?.$1];
   if (parsed.isEmpty || parsed.any((p) => p == null)) return labels;
-  final timed = parsed.any((p) => p!.$2);
-  final first = parsed.first!.$1;
-  final oneDay =
-      timed && parsed.every((p) => p!.$1.year == first.year && p.$1.month == first.month && p.$1.day == first.day);
-  return [
-    for (final p in parsed)
-      oneDay
-          ? '${p!.$1.hour.toString().padLeft(2, '0')}:${p.$1.minute.toString().padLeft(2, '0')}'
-          : dshUiDateLabel(p!.$1, timed: timed),
+  final times = [for (final p in parsed) p!];
+  final timed = labels.indexed.any((e) => dshUiParseDate(e.$2)!.$2);
+  final first = times.first;
+  final oneDay = timed && times.every((t) => t.year == first.year && t.month == first.month && t.day == first.day);
+  String two(int n) => n.toString().padLeft(2, '0');
+  List<String> names({required bool seconds}) => [
+    for (final t in times)
+      if (!timed)
+        dshUiDateLabel(t)
+      else
+        [
+          if (!oneDay) dshUiDateLabel(t),
+          '${two(t.hour)}:${two(t.minute)}${seconds ? ':${two(t.second)}' : ''}',
+        ].join(' '),
   ];
+  final short = names(seconds: false);
+  for (var i = 0; i + 1 < times.length; i++) {
+    if (short[i] == short[i + 1] && times[i] != times[i + 1]) return names(seconds: true);
+  }
+  return short;
 }
 
 class _CandleGeometry {
@@ -63,7 +75,7 @@ class _CandleGeometry {
 
 /// A [_FrameText] that remembers its chart.
 class _CandleText extends _FrameText {
-  _CandleText(this.chart, _Styles styles) : super(_candleTicks(chart), _shortTimes(chart.categories), styles);
+  _CandleText(this.chart, _Styles styles) : super(_candleTicks(chart), dshUiShortTimes(chart.categories), styles);
 
   final DshUiChart chart;
 }
@@ -180,9 +192,10 @@ class _CandlePainter extends CustomPainter {
           fill..color = color.withValues(alpha: color.a * (styles.dark ? 0.42 : 0.34)),
         );
       }
-      // Grows out of the middle of its body.
-      final mid = (c.open + c.close) / 2;
-      double y(double v) => price(mid + (v - mid) * grow);
+      // Grows out of the middle of its body (halves and weights: prices as
+      // large as a double holds stay finite).
+      final mid = c.open / 2 + c.close / 2;
+      double y(double v) => price(mid * (1 - grow) + v * grow);
       canvas.drawLine(Offset(x, y(c.high)), Offset(x, y(c.low)), wick..color = color);
       final top = y(math.max(c.open, c.close));
       final bottom = math.max(y(math.min(c.open, c.close)), top + 1);

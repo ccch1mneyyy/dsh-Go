@@ -138,13 +138,15 @@ class _ScatterGeometry {
     xTicks = xt;
     yTicks = yt;
     scale = [xt.first, xt.last, yt.first, yt.last, maxSize];
-    yLabels = [for (final t in yt) styles.text(formatDshUiCompact(t), styles.tick)];
-    xLabels = [for (final t in xt) styles.text(formatDshUiCompact(t), styles.tick)];
+    yLabels = [for (final label in dshUiAxisLabels(yt)) styles.text(label, styles.tick)];
+    xLabels = [for (final label in dshUiAxisLabels(xt)) styles.text(label, styles.tick)];
     final labelWidth = yLabels.fold<double>(0, (w, p) => math.max(w, p.width));
     plot = Rect.fromLTRB(labelWidth + 8, 8, size.width - 2, size.height - xLabels.first.height - 8);
     // x labels that would touch: every other one (or fewer).
     final widest = xLabels.fold<double>(0, (w, p) => math.max(w, p.width));
-    xEvery = math.max(1, ((widest + 8) / (plot.width / math.max(1, xt.length - 1))).ceil());
+    final gap = plot.width / math.max(1, xt.length - 1);
+    // No room to draw in: the first label only.
+    xEvery = gap > 0 ? math.max(1, ((widest + 8) / gap).ceil()) : math.max(1, xt.length);
     count = chart.series.fold(0, (n, s) => n + s.points.length);
     // Many points: smaller and see-through, so where they crowd shows.
     dot = count <= 40 ? 4.0 : (count <= 120 ? 3.25 : 2.5);
