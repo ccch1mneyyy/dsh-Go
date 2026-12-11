@@ -54,17 +54,16 @@ test('real Session and WorkingDirectory preserve grep access to its session pare
   const result = await f.run(owner, { pattern: 'needle', path: '../root.txt' });
   assert.equal(result.workdir, f.sub);
   assert.deepEqual(search.parseGrepMatches(result.stdout), [{ path: '../root.txt', lineNumber: 1, line: 'needle in session A' }]);
-  assert.equal(result.noMatches, false);
+  assert.equal(result.exitCode, 0);
   assert.equal(f.ctx.subprocess.backend.prepared.size, 0);
 });
 
 test('real grep cannot read an explicitly named different host-authorized session root', async t => {
   const f = await fixture(t), owner = await f.agent();
-  await assert.rejects(f.run(owner, { pattern: 'needle', path: join(f.b, 'secret.txt') }), error => {
-    assert.equal(error.code, 'SEARCH_FAILED');
-    assert.equal(error.cause?.code, 'EACCES');
-    return true;
-  });
+  const result = await f.run(owner, { pattern: 'needle', path: join(f.b, 'secret.txt') });
+  assert.equal(result.exitCode, 2);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /EACCES/);
   assert.equal(await fs.readFile(join(f.b, 'secret.txt'), 'utf8'), 'needle in session B\n');
 });
 
@@ -85,7 +84,7 @@ test('real glob uses the same session-root ticket from a nested current director
   const f = await fixture(t), owner = await f.agent();
   await f.ctx.workingDirectory.set(owner, f.sub);
   const result = await f.run(owner, { pattern: '*.txt', path: '..' }, 'glob');
-  assert.equal(result.noMatches, false);
+  assert.equal(result.exitCode, 0);
   assert.deepEqual(result.stdout.trim().split('\n'), ['../root.txt']);
 });
 
@@ -120,10 +119,9 @@ test('agentless search uses the explicitly authorized current directory and cann
   try {
     const result = await f.run(undefined, { pattern: 'needle', path: 'root.txt' });
     assert.equal(search.parseGrepMatches(result.stdout)[0].line, 'needle in session A');
-    await assert.rejects(f.run(undefined, { pattern: 'needle', path: join(f.b, 'secret.txt') }), error => {
-      assert.equal(error.code, 'SEARCH_FAILED');
-      assert.equal(error.cause?.code, 'EACCES');
-      return true;
-    });
+    const denied = await f.run(undefined, { pattern: 'needle', path: join(f.b, 'secret.txt') });
+    assert.equal(denied.exitCode, 2);
+    assert.equal(denied.stdout, '');
+    assert.match(denied.stderr, /EACCES/);
   } finally { process.chdir(previous); }
 });

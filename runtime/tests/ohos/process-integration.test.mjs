@@ -14,11 +14,27 @@ const load = name => import(pathToFileURL(require.resolve(name)));
 const { Context } = await load('@deepseek-ai/cordis');
 const { LocalBashExecutor } = await load('@deepseek-ai/dsh-bash-local');
 const search = await load('@deepseek-ai/dsh-tool-fs-search');
+const [{ SystemPrompt }, { ToolRuntime }, nativeRegistry, { SessionProjectionRegistry },
+  { LocalFileSystem }, { WorkingDirectoryService }] = await Promise.all([
+  'dsh-system-prompt', 'dsh-tools', 'dsh-tool-registry-native', 'dsh-session-projection',
+  'dsh-fs-local', 'dsh-working-directory',
+].map(name => load('@deepseek-ai/' + name)));
 let root, work, temp, ctx;
 let searchSequence = 0;
 async function searchAgent() {
   const id = `ohos-search-fixture-${++searchSequence}`;
-  return { session: await createSession(ctx, id, { cwd: work }) };
+  const session = await createSession(ctx, id, { cwd: work });
+  session.append('turn/start', { turn: 1 });
+  return { id, ctx, session, inject() {} };
+}
+async function grepResult(args, directory = work) {
+  const agent = await searchAgent();
+  await ctx.workingDirectory.set(agent, directory);
+  const batch = await ctx.tools.execute({
+    calls: [{ id: agent.id + '-grep', name: 'grep', arguments: JSON.stringify(args) }],
+    agent, signal: new AbortController().signal,
+  });
+  return batch.results[0].result;
 }
 before(async () => {
   root = await mkdtemp(join(tmpdir(), 'ohos-service-test-'));
@@ -26,8 +42,15 @@ before(async () => {
   await Promise.all([mkdir(work), mkdir(temp)]);
   ctx = new Context();
   await installMemorySessions(ctx, name => load('@deepseek-ai/' + name));
+  await ctx.plugin(SystemPrompt, {});
+  await ctx.plugin(ToolRuntime, {});
+  await ctx.plugin(nativeRegistry);
+  await ctx.plugin(SessionProjectionRegistry);
+  await ctx.plugin(LocalFileSystem, { cwd: work });
+  await ctx.plugin(WorkingDirectoryService, { defaultDirectory: work });
   await ctx.plugin(OhSubprocessRuntime, { workspaceRoots: [work], temporaryRoot: temp });
   await ctx.plugin(LocalBashExecutor, { cwd: work, timeoutMs: 15000, maxTimeoutMs: 30000, maxOutputBytes: 65536, maxSpillBytes: 1048576, graceMs: 200 });
+  await ctx.plugin(search, { sampleOverCapGlobResults: false });
 });
 after(async () => {
   await ctx?.fiber.dispose();
@@ -75,7 +98,7 @@ test('锁定DSH真实buildGrepCommand/runRipgrep/parseGrepMatches通过虚拟rg'
     { path: '搜索.txt', lineNumber: 2, line: 'abc' },
     { path: '搜索.txt', lineNumber: 3, line: '中文abc' },
   ]);
-  assert.equal(result.noMatches, false);
+  assert.equal(result.exitCode, 0);
 });
 
 test('锁定DSH真实glob模板保留以短横开头的字面路径', async () => {
@@ -83,20 +106,23 @@ test('锁定DSH真实glob模板保留以短横开头的字面路径', async () =
   await writeFile(join(work, '-leading', 'a.txt'), 'text');
   const context = { subprocess: ctx.subprocess, workingDirectory: { ensure: async () => work } };
   const result = await search.runRipgrep(context, { agent: await searchAgent(), signal: new AbortController().signal }, 'glob', search.buildGlobCommand({ pattern: '*.txt', path: '-leading' }), 10000, 200, 1000);
-  assert.equal(result.noMatches, false);
+  assert.equal(result.exitCode, 0);
   const paths = result.stdout.trim().split('\n').map(path => search.toWorkdirRelative(path, work));
   assert.deepEqual(paths, ['-leading/a.txt']);
 });
 
 test('无效regex经DSH原错误分类成为SEARCH_INVALID_PATTERN', async () => {
-  const context = { subprocess: ctx.subprocess, workingDirectory: { ensure: async () => work } };
-  await assert.rejects(search.runRipgrep(context, { agent: await searchAgent(), signal: new AbortController().signal }, 'grep', search.buildGrepCommand({ pattern: '[' }), 10000, 200, 1000), { code: 'SEARCH_INVALID_PATTERN' });
+  const result = await grepResult({ pattern: '[' });
+  assert.equal(result.isError, true);
+  assert.equal(result.error.info.code, 'SEARCH_INVALID_PATTERN');
 });
 
 test('真实DSH把缺失搜索路径作为SEARCH_FAILED，不能伪装noMatches', async () => {
-  const context = { subprocess: ctx.subprocess, workingDirectory: { ensure: async () => work } };
   for (const path of ['missing.txt', 'missing/']) {
-    await assert.rejects(search.runRipgrep(context, { agent: await searchAgent(), signal: new AbortController().signal }, 'grep', search.buildGrepCommand({ pattern: 'abc', path }), 10000, 200, 1000), { code: 'SEARCH_FAILED' });
+    const result = await grepResult({ pattern: 'abc', path });
+    assert.equal(result.isError, true);
+    assert.equal(result.error.info.code, 'SEARCH_FAILED');
+    assert.match(JSON.stringify(result), /ENOENT|No such file/);
   }
 });
 
@@ -105,7 +131,7 @@ test('真实DSH的合法零宽正则保留非空行与空行', async () => {
   const context = { subprocess: ctx.subprocess, workingDirectory: { ensure: async () => work } };
   for (const pattern of ['^', '$', '']) {
     const result = await search.runRipgrep(context, { agent: await searchAgent(), signal: new AbortController().signal }, 'grep', search.buildGrepCommand({ pattern, path: 'zero-width.txt' }), 10000, 200, 1000);
-    assert.equal(result.noMatches, false);
+    assert.equal(result.exitCode, 0);
     assert.deepEqual(search.parseGrepMatches(result.stdout).map(match => [match.lineNumber, match.line]), [[1, '😀中abc'], [2, ''], [3, 'abc']]);
   }
 });
@@ -119,7 +145,7 @@ test('真实DSH显式搜索文件不被gitignore、隐藏或负向glob伪装成�
     await writeFile(join(directory, path), 'abc\n');
     for (const include of [undefined, '!*.txt']) {
       const result = await search.runRipgrep(context, { agent: await searchAgent(), signal: new AbortController().signal }, 'grep', search.buildGrepCommand({ pattern: 'abc', path, include }), 10000, 200, 1000);
-      assert.equal(result.noMatches, false);
+      assert.equal(result.exitCode, 0);
       assert.deepEqual(search.parseGrepMatches(result.stdout), [{ path, lineNumber: 1, line: 'abc' }]);
     }
   }
@@ -146,7 +172,7 @@ test('M4-1真实DSH include覆盖忽略文件和隐藏文件，保留被剪枝�
   for (const path of ['a.txt', '.hidden.txt', 'sub/b.txt', 'ignored/c.txt', 'other.js']) await writeFile(join(directory, path), '中文 foo\n');
   const context = { subprocess: ctx.subprocess, workingDirectory: { ensure: async () => directory } };
   const result = await search.runRipgrep(context, { agent: await searchAgent(), signal: new AbortController().signal }, 'grep', search.buildGrepCommand({ pattern: '\\b(?:中文|foo)\\b', include: '**/*.txt' }), 10000, 200, 1000);
-  assert.equal(result.noMatches, false);
+  assert.equal(result.exitCode, 0);
   assert.deepEqual(search.parseGrepMatches(result.stdout).map(match => match.path).sort(), ['.hidden.txt', 'a.txt', 'sub/b.txt']);
 });
 
@@ -157,7 +183,10 @@ test('M4-1真实DSH显式文件优先于include，过滤后无文件不能伪装
   const exec = { agent: await searchAgent(), signal: new AbortController().signal };
   const result = await search.runRipgrep(context, exec, 'grep', search.buildGrepCommand({ pattern: '\\w+\\s\\d+', path: 'a.txt', include: '*.js' }), 10000, 200, 1000);
   assert.deepEqual(search.parseGrepMatches(result.stdout), [{ path: 'a.txt', lineNumber: 1, line: '中文 ١٢' }]);
-  await assert.rejects(search.runRipgrep(context, exec, 'grep', search.buildGrepCommand({ pattern: 'x', include: '*.absent' }), 10000, 200, 1000), { code: 'SEARCH_FAILED' });
+  const absent = await grepResult({ pattern: 'x', include: '*.absent' }, directory);
+  assert.equal(absent.isError, true);
+  assert.equal(absent.error.info.code, 'SEARCH_FAILED');
+  assert.match(JSON.stringify(absent), /No files were searched/);
 });
 
 for (const [index, include, expected] of [
@@ -171,6 +200,6 @@ for (const [index, include, expected] of [
   const context = { subprocess: ctx.subprocess, workingDirectory: { ensure: async () => directory } };
   const args = search.parseGrepArgs({ pattern: 'needle', include });
   const result = await search.runRipgrep(context, { agent: await searchAgent(), signal: new AbortController().signal }, 'grep', search.buildGrepCommand(args), 65536, 100, 10000);
-  assert.equal(result.noMatches, false);
+  assert.equal(result.exitCode, 0);
   assert.deepEqual(search.parseGrepMatches(result.stdout).map(match => match.path).sort(), expected);
 });
