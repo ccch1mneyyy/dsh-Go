@@ -98,7 +98,7 @@ withdrawn 投稿记录不能恢复。撤回尚未获批准的 draft / pending / 
 | `GET /submissions/<id>` | 无 | 200 `{submission}`，仅本人 |
 | `POST /submissions/<id>/withdraw` | `{reason}`，1..2000 码点 | 200 `{submission}`；上传关闭时仍允许撤回；已撤回幂等 |
 | `POST /reports` | `{kind, id, version, reason}`，`reason` 1..2000 码点 | 201 `{reportId}`；只举报曾获批准发布的版本，不自动下架 |
-| `GET /admin/submissions` | `?status=pending&kind=pet&limit=20&cursor=<id>`；status、kind 可省略 | 200 `{submissions, nextCursor}`，所有作者；先筛选再分页 |
+| `GET /admin/submissions` | `?status=pending&kind=pet&limit=20&cursor=<id>`；status、kind 可省略 | 200 `{submissions, nextCursor}`，所有作者；每行额外含布尔 `current`；先筛选再分页 |
 | `GET /admin/submissions/<id>` | `?filesLimit=50&filesCursor=0` | 200 `{submission, current, inspection}`，下文定义 |
 | `GET` 或 `HEAD /admin/submissions/<id>/preview` | `?file=<文件索引>` | 200 私有 PNG / JPEG / WebP；重新核对包绑定、成员 CRC 与预览门 |
 | `GET` 或 `HEAD /admin/submissions/<id>/public-preview` | 无，任何 query 均拒绝 | 200 私有读取本 sid 已登记的公开 PNG；先管理鉴权；draft / 无登记图为 404 |
@@ -134,6 +134,8 @@ rework 是管理员替作者修好卡住记录的唯一路径：保留原 `owner
 页面输入的管理密钥只留在这个标签页的内存，退出或 pagehide 时清除，不进 URL、日志或持久存储。所有 `/api/workshop/v1/admin/…` 数据端点在读取状态、ZIP 或解析正文前先鉴权；成功与错误都为 `Cache-Control: private, no-store`。JSON 与图片使用 `nosniff`、同源资源策略和 `no-referrer`。鉴权只证明持有共享管理密钥，不能辨认是哪位自然人。投稿文本、文件路径、原因均按纯文本显示；图片用带密钥的同源 fetch 取得 Blob，再交给图片元素。
 
 管理投稿与举报列表的 `limit` 默认 20、最大 100，`cursor` 为上一页最后一个 32 位小写十六进制 ID。ID 按二进制字典序升序，不是按提交时间排序。状态 / kind 筛选先于分页；多页仍是实时视图，不是跨请求快照。审核台待审页使用 `status=pending`；也可查看已批准历史以撤回版本。审核、拒绝、撤回、举报处理前须确认目标与理由，操作后 GET 具体投稿或举报再核对。连接断开、超时或服务端写结果不确定时，不能把失败提示当作未执行，更不能自动重发另一种决策。
+
+管理员投稿列表每行的 `current` 与详情同义，由本页读取的权威状态生成；它不写入投稿记录，也不加入本人列表。自动回填按该标志选择唯一当前投稿，再核对公开目录的版本 / SHA；不能用 `updatedAt` 或相同包身份猜当前 sid。多页看见同一作品的多个 current 时应刷新重试；列表读取与后续写入之间仍不构成快照或锁。
 
 ### 投稿详情和文件清单
 

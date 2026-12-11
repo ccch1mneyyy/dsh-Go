@@ -185,10 +185,13 @@ async function main() {
     if (!sid) {
       const liveEntry = catalogEntries.find(e => e.kind === 'companion' && e.id === id);
       if (!liveEntry) throw new Error(`companion/${id} not found in live catalog`);
-      const match = approved
-        .filter(s => s.metadata.id === id && s.metadata.version === liveEntry.version && s.metadata.sha256 === liveEntry.sha256)
-        .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))[0];
-      if (!match) throw new Error(`Could not resolve approved submissionId for companion/${id}@${liveEntry.version}`);
+      const candidates = approved.filter(s => s.current === true &&
+        s.metadata.kind === 'companion' && s.metadata.id === id);
+      if (candidates.length > 1) throw new Error(`Multiple current submissions for companion/${id}; refresh and retry`);
+      const match = candidates[0];
+      if (!match || match.metadata.version !== liveEntry.version || match.metadata.sha256 !== liveEntry.sha256) {
+        throw new Error(`Could not resolve current submissionId for companion/${id}@${liveEntry.version}`);
+      }
       sid = match.submissionId;
     }
     const version = versionOverrides.get(id);

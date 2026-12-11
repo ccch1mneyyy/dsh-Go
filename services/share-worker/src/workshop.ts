@@ -81,7 +81,10 @@ function listSubmissions(snapshot: Snapshot, url: URL, owner?: Owner, request?: 
       )
     : page(snapshot.state.submissions.filter(s => (!status || s.status === status) &&
       (!selectedKind || s.metadata.kind === selectedKind)), url, s => s.submissionId);
-  return json(200, { submissions: result.selected, nextCursor: result.nextCursor });
+  const submissions = owner ? result.selected : result.selected.map(submission => ({
+    ...submission, current: snapshot.state.current.includes(submission.submissionId),
+  }));
+  return json(200, { submissions, nextCursor: result.nextCursor });
 }
 function reportView(report: Report) { return { ...report, status: report.resolution ? 'resolved' as const : 'open' as const }; }
 function reportDetail(state: State, report: Report) {

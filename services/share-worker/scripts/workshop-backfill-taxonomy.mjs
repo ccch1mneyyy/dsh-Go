@@ -161,12 +161,12 @@ async function main() {
   const unresolved = [];
   for (const item of matchedLive) {
     const liveEntry = liveByKey.get(`${item.kind}/${item.id}`);
-    // Pick the newest approved submission matching the live entry's exact release + sha256.
-    const candidates = approved
-      .filter(s => s.metadata.kind === liveEntry.kind && s.metadata.id === liveEntry.id && s.metadata.version === liveEntry.version && s.metadata.sha256 === liveEntry.sha256)
-      .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+    // A retained approved row can be newer than the current submission.
+    const candidates = approved.filter(s => s.current === true &&
+      s.metadata.kind === liveEntry.kind && s.metadata.id === liveEntry.id);
+    if (candidates.length > 1) throw new Error(`Multiple current submissions for ${item.kind}/${item.id}; refresh and retry`);
     const chosen = candidates[0];
-    if (!chosen) {
+    if (!chosen || chosen.metadata.version !== liveEntry.version || chosen.metadata.sha256 !== liveEntry.sha256) {
       unresolved.push(`${item.kind}/${item.id}@${liveEntry.version}`);
       continue;
     }
