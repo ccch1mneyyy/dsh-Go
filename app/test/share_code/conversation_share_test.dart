@@ -270,9 +270,9 @@ void main() {
             'role': 'assistant',
             'content': [
               {'type': 'text', 'text': 'reply $turn'},
-              {'type': 'toolCall', 'id': callId, 'name': 'bash', 'arguments': args},
+              {'type': 'tool-call', 'id': callId, 'name': 'bash', 'arguments': jsonEncode(args)},
             ],
-            'source': {'kind': 'assistant'},
+            'source': {'kind': 'model'},
           },
         });
         event(start + 3, 'tool/call', {
