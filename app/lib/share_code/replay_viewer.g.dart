@@ -11,7 +11,7 @@ const replayViewerPage = r'''<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-uCfJ0Et1B7CpsD3LzwrS8DSH5wQneeOw8OCWyibcKS0='; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-J+x+TOmN77zyOeIBEDGsHPDAX5q0HsStR0GAUQMOK78='; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>__DSHGO_TITLE__</title>
 <style>/* dsh-go conversation viewer (viewer.js). Shared by the landing page and the
@@ -893,9 +893,13 @@ const replayViewerPage = r'''<!doctype html>
     lines.forEach(function (item) {
       while (stack.length && item.indent < stack[stack.length - 1].indent) stack.pop();
       var top = stack[stack.length - 1];
+      if (top && item.indent === top.indent && (top.el.tagName === 'OL') !== item.ordered) {
+        stack.pop();
+        top = stack[stack.length - 1];
+      }
       if (!top || item.indent > top.indent) {
         var listEl = el(item.ordered ? 'ol' : 'ul');
-        if (item.ordered && item.start > 1) listEl.start = item.start;
+        if (item.ordered && item.start !== 1) listEl.start = item.start;
         if (top && top.lastLi) top.lastLi.appendChild(listEl); else parent.appendChild(listEl);
         top = { indent: item.indent, el: listEl, lastLi: null };
         stack.push(top);
@@ -907,10 +911,23 @@ const replayViewerPage = r'''<!doctype html>
     });
   }
 
-  /** What closes the code fence [line] opens (same marker, at least as long), or null. */
+  function indentWidth(line) {
+    var width = 0;
+    for (var i = 0; i < line.length; i++) {
+      if (line.charAt(i) === ' ') width++;
+      else if (line.charAt(i) === '\t') width += 4 - width % 4; // tab stops
+      else break;
+    }
+    return width;
+  }
+
+  /** What closes the code fence [line] opens (marker, length and indentation), or null. */
   function fenceCloser(line) {
     var fence = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
-    return fence && new RegExp('^' + fence[1].charAt(0) + '{' + fence[1].length + ',}$');
+    if (!fence || (fence[1].charAt(0) === '`' && line.indexOf('`', fence[0].length) !== -1)) return null;
+    var closing = new RegExp('^' + fence[1].charAt(0) + '{' + fence[1].length + ',}$');
+    var maxIndent = Math.max(3, indentWidth(line));
+    return function (candidate) { return closing.test(candidate.trim()) && indentWidth(candidate) <= maxIndent; };
   }
 
   /** A heading's text without its closing run of #s, which needs a space before it. */
@@ -928,13 +945,13 @@ const replayViewerPage = r'''<!doctype html>
     while (i < lines.length) {
       var l = lines[i];
       var fence = /^\s{0,3}(`{3,}|~{3,})\s*([^`\s]*)?.*$/.exec(l);
-      if (fence) {
+      var closing = fence && fenceCloser(l);
+      if (closing) {
         flush();
-        var closing = fenceCloser(l);
         var lang = (fence[2] || '').toLowerCase();
         var body = [];
         i++;
-        while (i < lines.length && !closing.test(lines[i].trim())) {
+        while (i < lines.length && !closing(lines[i])) {
           body.push(lines[i]);
           i++;
         }
@@ -1002,7 +1019,7 @@ const replayViewerPage = r'''<!doctype html>
     var lines = text.split('\n');
     var closing = null;
     lines.forEach(function (l) {
-      if (closing) { if (closing.test(l.trim())) closing = null; } else closing = fenceCloser(l);
+      if (closing) { if (closing(l)) closing = null; } else closing = fenceCloser(l);
     });
     if (closing) return text; // inside a code block: shown as code already
     var last = lines[lines.length - 1];
@@ -1957,4 +1974,4 @@ DshgoViewer.boot();
 ''';
 
 /// What the page was built from (test/share_code/replay_viewer_sync_test.dart).
-const replayViewerSourceHash = 'd44f5535385c273184ddf5a6861a80358b7eb12eead8860c87aa5b8240d38b33';
+const replayViewerSourceHash = '9f2ecae88db6bc61a1972137cee74ea430b37a056fb972e4e103f8c7e71a27dc';

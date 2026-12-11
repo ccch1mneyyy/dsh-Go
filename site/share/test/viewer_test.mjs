@@ -804,12 +804,103 @@ await test('code fences close only with the same marker and sufficient length', 
   ]));
 });
 
+await test('code fence indentation agrees in rendering and streaming repair', () => {
+  const node = mountNode;
+  const context = { document: { createElement: (tag) => node(tag), createTextNode: (text) => node('#text', text) } };
+  runInNewContext(readFileSync(join(here, '..', 'viewer.js'), 'utf8'), context);
+  const cases = [
+    { open: '', close: '   ', marker: '````', closes: true },
+    { open: '\t', close: '\t', marker: '````', closes: true },
+    { open: '\t', close: ' \t', marker: '````', closes: true },
+    { open: '\t', close: '    ', marker: '~~~~', closes: true },
+    { open: '', close: '    ', marker: '````', closes: false },
+    { open: '   ', close: '    ', marker: '````', closes: false },
+    { open: '', close: '\t', marker: '~~~~', closes: false },
+  ];
+  for (const { open, close, marker, closes } of cases) {
+    const first = open + marker + 'markdown', candidate = close + marker;
+    const body = closes ? 'value **' : candidate + '\nvalue **';
+    const source = [first, body, closes ? candidate : marker, 'outside'].join('\n');
+    const reply = context.DshgoViewer.readConversation(conversation({ entries: [{ type: 'reply', text: source }] })).entries[0];
+    assert.equal(reply.text, source);
+    const host = node('div');
+    context.DshgoViewer.markdown(reply.text, host);
+    assert.deepEqual(host.children.map((block) => block.className === 'dv-code'
+      ? ['code', block.children[0].children[0].textContent, block.children[1].children[0].textContent]
+      : [block.tagName, block.textContent]), [['code', 'markdown', body], ['P', 'outside']]);
+    const prefix = [first, candidate, 'value **'].join('\n');
+    assert.equal(context.DshgoViewer.repairStream(prefix), closes ? prefix + '**' : prefix);
+  }
+});
+
 await test('streaming repair treats fences the way the renderer does', () => {
   // A shorter fence inside a longer one is code, so its text is left alone.
   assert.equal(V.repairStream('````text\n```\nvalue **'), '````text\n```\nvalue **');
   assert.equal(V.repairStream('```text\n~~~\nvalue **'), '```text\n~~~\nvalue **');
   // Once the block is closed, an unfinished bold run outside it is completed.
   assert.equal(V.repairStream('````text\n```\n````\nvalue **'), '````text\n```\n````\nvalue ****');
+});
+
+await test('markdown starts a sibling list when its ordered kind changes', () => {
+  const node = mountNode;
+  const context = { document: { createElement: (tag) => node(tag), createTextNode: (text) => node('#text', text) } };
+  runInNewContext(readFileSync(join(here, '..', 'viewer.js'), 'utf8'), context);
+  const isList = (n) => n.tagName === 'OL' || n.tagName === 'UL';
+  const shape = (list) => [
+    list.tagName, list.tagName === 'OL' ? (list.start ?? 1) : null,
+    list.children.map((li) => [li.textContent, ...li.children.filter(isList).map(shape)]),
+  ];
+  const cases = [
+    { source: '1. 打开设置\n2. 保存\n- 提示', lists: [
+      ['OL', 1, [['打开设置'], ['保存']]], ['UL', null, [['提示']]],
+    ] },
+    { source: '- 提示\n3. 第三步\n4. 第四步', lists: [
+      ['UL', null, [['提示']]], ['OL', 3, [['第三步'], ['第四步']]],
+    ] },
+    { source: '1. 主项\n   - 子提示\n   2. 子步骤\n2. 下一项', lists: [
+      ['OL', 1, [['主项子提示子步骤', ['UL', null, [['子提示']]], ['OL', 2, [['子步骤']]]], ['下一项']]],
+    ] },
+    { source: '1. 一\n2. 二', lists: [['OL', 1, [['一'], ['二']]]] },
+    { source: '- 概览\n0. 准备\n1. 运行', lists: [['UL', null, [['概览']]], ['OL', 0, [['准备'], ['运行']]]] },
+    { source: '- 一\n- 二', lists: [['UL', null, [['一'], ['二']]]] },
+  ];
+  const actual = cases.map(({ source }) => {
+    const reply = context.DshgoViewer.readConversation(conversation({ entries: [{ type: 'reply', text: source }] })).entries[0];
+    assert.equal(reply.text, source);
+    const host = node('div');
+    context.DshgoViewer.markdown(reply.text, host);
+    return host.children.map(shape);
+  });
+  const expected = cases.map(({ lists }) => lists);
+  assert.deepEqual(actual.slice(3), expected.slice(3));
+  assert.deepEqual(actual, expected);
+});
+
+await test('inline code at the start of a line does not open a fence', () => {
+  const node = mountNode;
+  const context = { document: { createElement: (tag) => node(tag), createTextNode: (text) => node('#text', text) } };
+  runInNewContext(readFileSync(join(here, '..', 'viewer.js'), 'utf8'), context);
+  function render(source) {
+    const reply = context.DshgoViewer.readConversation(conversation({ entries: [{ type: 'reply', text: source }] })).entries[0];
+    assert.equal(reply.text, source);
+    const host = node('div');
+    context.DshgoViewer.markdown(reply.text, host);
+    return host.children.map((block) => block.className === 'dv-code'
+      ? ['code', block.children[0].children[0].textContent, block.children[1].children[0].textContent]
+      : [block.tagName, block.textContent, block.children.filter((n) => n.tagName === 'CODE').map((n) => n.textContent)]);
+  }
+  for (const [open, close] of [['```text', '```'], ['~~~text`info', '~~~']]) {
+    assert.deepEqual(render([open, 'alpha', close, '', 'outside'].join('\n')),
+      [['code', 'text', 'alpha'], ['P', 'outside', []]]);
+    const prefix = open + '\nvalue **';
+    assert.equal(context.DshgoViewer.repairStream(prefix), prefix);
+  }
+  for (const [indent, marker, code] of [['', '```', 'example'], ['', '````', '**literal**'], ['   ', '```', 'example'], ['\t', '```', 'example']]) {
+    const first = indent + marker + code + marker;
+    assert.deepEqual(render(first + '\n\noutside'), [['P', indent + code, [code]], ['P', 'outside', []]]);
+    const prefix = first + '\n\nvalue **';
+    assert.equal(context.DshgoViewer.repairStream(prefix), prefix + '**');
+  }
 });
 
 console.log(`${passed} passed`);
