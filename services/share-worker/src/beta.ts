@@ -108,10 +108,17 @@ export async function latestBuild(env: Env, ctx: Ctx, now = Date.now()): Promise
   const owner = entry;
   const task = (async () => {
     let build: Build | null = null;
+    let stage = 'read';
     try {
       const object = await env.BUCKET.get(BETA_MANIFEST);
-      if (object) build = toBuild(JSON.parse(await object.text()) as Manifest);
+      if (object) {
+        stage = 'body';
+        const text = await object.text();
+        stage = 'decode';
+        build = toBuild(JSON.parse(text) as Manifest);
+      }
     } catch {
+      console.error('release manifest failed', { stage });
       build = null;
     }
     // Preserve the existing 30s memo, including a missing/unreadable release.
