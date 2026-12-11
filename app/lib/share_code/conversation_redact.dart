@@ -70,15 +70,16 @@ final _fence = RegExp(r'^\s{0,3}(`{3,}|~{3,})');
 String markdownWithoutImages(String markdown) {
   if (!markdown.contains('![')) return markdown;
   final out = <String>[];
-  String? fence;
+  RegExp? fence;
   for (final line in markdown.split('\n')) {
     if (fence != null) {
-      if (line.trimLeft().startsWith(fence)) fence = null;
+      if (fence.hasMatch(line.trim())) fence = null;
       out.add(line);
       continue;
     }
     if (_fence.firstMatch(line) case final open?) {
-      fence = open.group(1)!.substring(0, 3);
+      final mark = open.group(1)!;
+      fence = RegExp('^${mark[0]}{${mark.length},}\$');
       out.add(line);
       continue;
     }
