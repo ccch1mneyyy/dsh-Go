@@ -288,6 +288,10 @@ class _PairSheetState extends ConsumerState<_PairSheet> {
 
   Future<void> _accept(String text) async {
     if (_busy || text.trim().isEmpty) return;
+    if (ref.read(companionSocialProvider).card == null) {
+      setState(() => _scan = false);
+      return;
+    }
     setState(() => _busy = true);
     SocialPendingPair? pending;
     try {
