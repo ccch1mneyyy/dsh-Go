@@ -59,3 +59,26 @@ test('Session creation without Direct retains the native physical directory', as
   assert.equal(ctx.agents.get(created.sessionId).session.header.cwd, cwd);
   assert.ok((await stat(cwd)).isDirectory());
 });
+
+for (const recorded of ['guest', 'physical']) for (const requested of ['guest', 'physical']) {
+  test(`Session reuse compares ${recorded} headers with ${requested} requests in one directory identity`, async (t) => {
+    const f = await harness(t, { seed: async input => {
+      await mkdir(input.paths.toHost(input.guest), { recursive: true });
+      const cwd = recorded === 'guest' ? input.guest : input.paths.toHost(input.guest);
+      const data = await input.ctx.sessionData.create('legacy-blank', { cwd });
+      await data.flush();
+      await input.ctx.sessionPersistence.flush();
+      await data.close();
+    } });
+    const cwd = requested === 'guest' ? f.guest : f.paths.toHost(f.guest);
+    const cold = await f.controller.create({ sessionId: 'legacy-blank', cwd });
+    assert.equal(cold.sessionId, 'legacy-blank');
+    const opposite = requested === 'guest' ? f.paths.toHost(f.guest) : f.guest;
+    const live = await f.controller.create({ sessionId: 'legacy-blank', cwd: opposite });
+    assert.equal(live.sessionId, 'legacy-blank');
+    const different = `${f.guest}/different`;
+    await mkdir(f.paths.toHost(different));
+    await assert.rejects(f.controller.create({ sessionId: 'legacy-blank', cwd: different }),
+      error => error.code === 'session/conflict');
+  });
+}

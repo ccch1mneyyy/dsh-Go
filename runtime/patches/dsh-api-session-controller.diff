@@ -1,4 +1,5 @@
-# Prepare Direct project directories before mkdir, preserving physical traversal and mount boundaries; 0.3 mkdir uses the guest spelling; test: direct-session-create.test.mjs.
+# Prepare Direct project directories before mkdir; 0.3 uses guest names for native mkdir; test: direct-session-create.test.mjs.
+# Compare saved and requested Direct cwd in one physical identity; 0.3 canonicalizes only the request and rejects old guest headers; test: direct-session-create.test.mjs.
 --- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
 @@ -413,7 +413,8 @@
@@ -11,3 +12,15 @@
  		} catch (error) {
  			throw new Error(`failed to ensure project directory "${cwd}": ${String(error)}`, { cause: error });
  		}
+@@ -437,7 +438,10 @@
+ 	* spelling such as a symlink whose canonical form the header records.
+ 	*/
+ 	async namesDirectory(recorded, requested) {
+-		return recorded === requested || recorded !== void 0 && recorded === await this.canonical(requested);
++		if (recorded === requested) return true;
++		if (recorded === void 0) return false;
++		const canonical = await this.canonical(requested);
++		return recorded === canonical || globalThis[Symbol.for("dsh.go.direct")] !== void 0 && await this.canonical(recorded) === canonical;
+ 	}
+ 	agentOptions() {
+ 		const defaults = this.ctx.agentDefaultModel;
