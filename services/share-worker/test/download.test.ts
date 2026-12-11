@@ -290,6 +290,29 @@ describe('public page (DOWNLOAD_ACCESS=public)', () => {
     expect(await (await fetchWorker(empty.env, req('/download'))).text()).toContain('暂时没有可下载的版本');
   });
 
+  it('keeps an explicit offered route when switching languages', async () => {
+    const { env } = await pub();
+    for (const [lang, nextLang, country, via] of [['zh', 'en', 'CN', 'github'], ['en', 'zh', 'US', 'cn']] as const) {
+      const html = await (await fetchWorker(env, req(`/download?lang=${lang}&via=${via}`, { country }))).text();
+      expect(picker(html).checked).toBe(via);
+      const switchUrl = html.match(/<a href="([^"]+)" hreflang=/)?.[1]?.replace(/&amp;/g, '&');
+      expect(switchUrl).toBeDefined();
+      const changed = await (await fetchWorker(env, req(switchUrl!, { country }))).text();
+      expect(changed).toContain(`<html lang="${nextLang === 'zh' ? 'zh-CN' : 'en'}">`);
+      expect.soft(picker(changed).checked, `${country}: ${lang} to ${nextLang}`).toBe(via);
+    }
+  });
+
+  it('does not turn a default or unavailable route into an explicit choice', async () => {
+    for (const via of ['', '&via=bogus', '&via=cn']) {
+      const { env } = await pub({ CN_BASE_URL: '' });
+      const html = await (await fetchWorker(env, req(`/download?lang=zh${via}`, { country: 'CN' }))).text();
+      expect(picker(html).checked).toBe('global');
+      const switchUrl = html.match(/<a href="([^"]+)" hreflang=/)?.[1]?.replace(/&amp;/g, '&');
+      expect(switchUrl).toBe('/download?lang=en');
+    }
+  });
+
   it('old /beta links land on /download; the app channel and signed links carry on', async () => {
     const { env } = await pub();
     const old = await fetchWorker(env, req('/beta'));
