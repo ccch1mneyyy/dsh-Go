@@ -2068,6 +2068,57 @@ void main() {
     expect(guest.state.postcards, hasLength(1));
   });
 
+  for (final status in [429, 503]) {
+    test('a declined visitor blocked by HTTP $status does not block another neighbor pairing', () async {
+      final (guestRunner, hostRunner, _, _) = await enableDialogues();
+      await host.actions.setReceiveGuests(false);
+      await openDialogue();
+      final inbox = worker.mail[host.id]!;
+      inbox.add({...inbox.single, 'id': 'repeated-refused-opening'});
+      final other = _Phone(worker, '新邻居');
+      addTearDown(other.dispose);
+      await other.publish();
+      final invite = (await host.actions.createInvite())!;
+      await other.actions.acceptInvite(invite.link.toString());
+
+      final attempts = <String, int>{};
+      worker.beforeRequest = (request) async {
+        if (request.method == 'POST' && request.url.path.endsWith('/mail')) {
+          final recipient = request.url.pathSegments[3];
+          attempts.update(recipient, (count) => count + 1, ifAbsent: () => 1);
+        }
+      };
+      worker.rejectedMailStatus[guest.id] = status;
+      final failure = status == 429 ? SocialFailure.rateLimited : SocialFailure.offline;
+      await expectLater(host.actions.sync(), _failsWith(failure));
+      expect(attempts[guest.id], 1);
+      expect(attempts[other.id], 1);
+      expect(inbox, hasLength(2));
+      await other.actions.sync();
+      expect(other.state.neighbors.single.card.fishId, host.id);
+      expect(host.state.neighbors.map((neighbor) => neighbor.card.fishId), contains(other.id));
+
+      await expectLater(host.actions.sync(), _failsWith(failure));
+      expect(attempts[guest.id], 2);
+      expect(attempts[other.id], 1);
+      expect(inbox, hasLength(2));
+      expect(hostRunner.calls, isEmpty);
+
+      worker.rejectedMailStatus.remove(guest.id);
+      await host.actions.sync();
+      expect(inbox, isEmpty);
+      final terminalPosts = (worker.mailPosts[host.id] ?? 0) + 2;
+      await guest.actions.sync();
+      await guest.until((state) => state.homecoming != null);
+      await worker.untilMailPosts(host.id, terminalPosts);
+      await host.actions.sync();
+      expect(guestRunner.calls, ['reply:0', 'complete:1', 'summary']);
+      expect(hostRunner.calls, isEmpty);
+      expect(guest.state.postcards, hasLength(1));
+      expect(host.state.postcards, hasLength(1));
+    });
+  }
+
   test('hidden reception silently acknowledges an opening without a decline', () async {
     final (guestRunner, hostRunner, _, hostMemory) = await enableDialogues();
     await host.actions.setReceiveGuests(false);
