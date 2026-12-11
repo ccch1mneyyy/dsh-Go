@@ -55338,6 +55338,48 @@ abstract class L10n {
   /// **'{stars} 人在 GitHub 点了 Star'**
   String visitStarsLine(int stars);
 
+  /// No description provided for @talkHeatPastYear.
+  ///
+  /// In zh, this message translates to:
+  /// **'过去一年的对话'**
+  String get talkHeatPastYear;
+
+  /// No description provided for @talkHeatTurnsUnit.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count, plural, other{轮}}'**
+  String talkHeatTurnsUnit(int count);
+
+  /// No description provided for @talkHeatLess.
+  ///
+  /// In zh, this message translates to:
+  /// **'少'**
+  String get talkHeatLess;
+
+  /// No description provided for @talkHeatMore.
+  ///
+  /// In zh, this message translates to:
+  /// **'多'**
+  String get talkHeatMore;
+
+  /// No description provided for @talkHeatBest.
+  ///
+  /// In zh, this message translates to:
+  /// **'最多的一天聊了 {count} 轮'**
+  String talkHeatBest(int count);
+
+  /// No description provided for @talkHeatEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'聊一轮，今天这格就会亮起来'**
+  String get talkHeatEmpty;
+
+  /// No description provided for @talkHeatFilling.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在翻出以前的对话…'**
+  String get talkHeatFilling;
+
   /// No description provided for @voiceSettingsTitle.
   ///
   /// In zh, this message translates to:

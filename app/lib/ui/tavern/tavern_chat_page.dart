@@ -23,6 +23,7 @@ import '../../state/connection_state.dart';
 import '../../state/provider_keys.dart';
 import '../../state/providers_state.dart';
 import '../../state/settings_state.dart';
+import '../../state/talk_days_state.dart';
 import '../../state/voice_model_state.dart';
 import '../../state/voice_settings.dart';
 import '../../state/voice_state.dart';
@@ -1161,10 +1162,13 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
     _runGroup(() => _tavern.sendGroup(widget.chatId, text, speakerCharacterId: characterId), draft: text);
   }
 
-  /// Anonymous usage statistics (lib/usage/usage_stats.dart): one more
-  /// message the person sent here. Not in the preview.
+  /// One more message the person sent here: in the anonymous usage statistics
+  /// (lib/usage/usage_stats.dart) and today's square of 过去一年的对话. Not in
+  /// the preview.
   void _countMessage() {
-    if (_tavern is! TavernPreview) ref.read(usageStatsProvider.notifier).count(UsageCount.tavern);
+    if (_tavern is TavernPreview) return;
+    ref.read(usageStatsProvider.notifier).count(UsageCount.tavern);
+    ref.read(talkDaysProvider.notifier).count();
   }
 
   /// The tokens [message]'s provider reported, when it did; never estimated.

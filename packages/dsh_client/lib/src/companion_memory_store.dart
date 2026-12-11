@@ -945,6 +945,20 @@ class CompanionMemoryStore {
 
   MemoryRow get archive => Map<String, Object?>.from(_db.select('SELECT * FROM memory_archive').single);
 
+  /// Each of the person's own lines said in [fromUtcMs, toUtcMs): when, at
+  /// what offset from UTC, and in which session.
+  List<({int saidAtUtc, int offsetMinutes, String sessionId})> sentLines(int fromUtcMs, int toUtcMs) => [
+    for (final row in _db.select(
+      "SELECT said_at_utc, offset_minutes, session_id FROM memory_messages WHERE role='user' AND said_at_utc >= ? AND said_at_utc < ?",
+      [fromUtcMs, toUtcMs],
+    ))
+      (
+        saidAtUtc: row['said_at_utc'] as int,
+        offsetMinutes: row['offset_minutes'] as int,
+        sessionId: row['session_id'] as String,
+      ),
+  ];
+
   bool hasControlRevision(int revision) {
     final query = _controlRevisionQuery ??= _db.prepare('SELECT control_revision FROM memory_archive');
     return query.select().rows.single.single == revision;

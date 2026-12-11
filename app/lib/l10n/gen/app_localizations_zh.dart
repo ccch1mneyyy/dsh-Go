@@ -30320,6 +30320,32 @@ class L10nZh extends L10n {
   }
 
   @override
+  String get talkHeatPastYear => '过去一年的对话';
+
+  @override
+  String talkHeatTurnsUnit(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '轮');
+    return '$_temp0';
+  }
+
+  @override
+  String get talkHeatLess => '少';
+
+  @override
+  String get talkHeatMore => '多';
+
+  @override
+  String talkHeatBest(int count) {
+    return '最多的一天聊了 $count 轮';
+  }
+
+  @override
+  String get talkHeatEmpty => '聊一轮，今天这格就会亮起来';
+
+  @override
+  String get talkHeatFilling => '正在翻出以前的对话…';
+
+  @override
   String get voiceSettingsTitle => '语音';
 
   @override
