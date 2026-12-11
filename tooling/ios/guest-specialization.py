@@ -52,25 +52,19 @@ EDITS = {'runtime/ohos/process/index.mjs': (('  get temporaryRoot() { return thi
                                                                 'const guestFilePath = (...args) => '
                                                                 "globalThis[Symbol.for('dsh.go.ios.guest.owner')]?.filePath?.(...args) "
                                                                 '?? args[0];'),
-                                                               ('\t\t\tif (typeof ctx.subprocess.prepare !== '
-                                                                '"function") throw Object.assign(new Error("iOS '
-                                                                '搜索需要提供受限执行票据的 subprocess 后端"), { code: '
-                                                                '"ERR_OHOS_CONFINEMENT_UNAVAILABLE" });',
+                                                               ('\t\t\tconst command = await ctx.subprocess.prepare([await resolveRgPath(), "--no-config", ...argv], { mode: "read-only", workspaceRoot }, exec.signal);',
                                                                 '\t\t\t// Both pinned argv builders put the sole '
                                                                 'search path after a final --.\n'
                                                                 '\t\t\t// Pattern/include flags remain byte-identical, '
                                                                 'even when they look like paths.\n'
-                                                                '\t\t\tif (exec.agent !== void 0 && command.at(-2) === '
+                                                                '\t\t\tif (exec.agent !== void 0 && argv.at(-2) === '
                                                                 '"--") {\n'
-                                                                '\t\t\t\tcommand[command.length - 1] = '
-                                                                'guestFilePath(command.at(-1), { '
+                                                                '\t\t\t\targv[argv.length - 1] = '
+                                                                'guestFilePath(argv.at(-1), { '
                                                                 'iosGuestWorkspaceRoot: workspaceRoot }, '
                                                                 'ctx.subprocess);\n'
                                                                 '\t\t\t}\n'
-                                                                '\t\t\tif (typeof ctx.subprocess.prepare !== '
-                                                                '"function") throw Object.assign(new Error("iOS '
-                                                                '搜索需要提供受限执行票据的 subprocess 后端"), { code: '
-                                                                '"ERR_OHOS_CONFINEMENT_UNAVAILABLE" });')),
+                                                                '\t\t\tconst command = await ctx.subprocess.prepare([await resolveRgPath(), "--no-config", ...argv], { mode: "read-only", workspaceRoot }, exec.signal);')),
  'runtime/ohos/process/worker.mjs': (("import { Bash, defineCommand } from './build/just-bash/index.js';",
                                       "import { Bash, defineCommand, parse } from './build/just-bash/index.js';"),
                                      ('filesystem.seal();',

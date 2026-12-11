@@ -17,9 +17,10 @@ PIN = '7703634b9ac323b0de2361790c055b9ec032ee1f71dd64a5248b549c39c35a9e'
 # a build that has lost that bound.
 BOUNDED = 'return ohosBuffer.from(t,"utf8").toString("latin1")'
 
-# The shared composition refuses every image, for want of a decoder on HarmonyOS. iOS has one,
-# so the attachment store loads runtime/ios/image/ios-sharp.cjs in place of sharp. ImageIO can't
-# write WebP, so alpha stays in PNG. Each has to match exactly once, or the build stops.
+# The shared store selects the HarmonyOS native codec through one explicit switch.
+# iOS keeps the store's request budgets and resize loop, using the ImageIO shim in
+# the Sharp path. ImageIO cannot write WebP, so alpha uses PNG and its own cache
+# identity. Each exact edit must match once, or the build stops.
 ATTACHMENTS = 'node_modules/@deepseek-ai/dsh-attachment-local/lib/index.js'
 IMAGE_CODEC = 'node_modules/@deepseek-ai/dsh-attachment-local/lib/ios-sharp.cjs'
 WORKER_ENV = 'runtime/ios/process/worker-env.mjs'
@@ -140,7 +141,7 @@ DIAGNOSTIC_EDITS = {
         ('OHOS network preload is required', 'iOS network preload is required'),
     ),
 }
-ATTACHMENT_EDITS = (
+ATTACHMENT_HOME_EDITS = (
     ('* Establish this process\'s proof that one DSH_HOME entry and every ancestor\n* below the filesystem root (or installed Direct root) are durable.',
      '* Sync the native iOS default DSH_HOME entry within its host-owned HOME.\n* Custom store homes retain the original Direct/filesystem-root boundary.'),
     # The native host owns HOME and validates the default DSH_HOME = HOME/.dsh.
@@ -154,10 +155,13 @@ ATTACHMENT_EDITS = (
      '\t\t\t? globalThis[Symbol.for("dsh.go.ohos.publication")]?.attachmentHomeBoundary?.(home) : void 0;\n'
      '\t\tawait ensureDurableDirectory(home, ohosBoundary ?? boundary);',
      '\t\tawait ensureDurableDirectory(home, boundary);'),
-    ('const loadSharp = createLazyRequire("sharp", import.meta.url);',
-     'const loadSharp = createLazyRequire("./ios-sharp.cjs", import.meta.url);'),
-    ('\tif (process.platform === "openharmony") throw new AttachmentError("鸿蒙本机尚无可用的图像解码/重编码库；请连接电脑处理图像。普通文件仍可上传或保存。", "OHOS_IMAGE_CODEC_UNAVAILABLE");\n',
-     ''),
+)
+ATTACHMENT_IMAGE_EDITS = (
+    # Publication remains on its shared owner; only image operations change codec.
+    ('const useOhosImageCodec = process.platform === "openharmony";',
+     'const useOhosImageCodec = false;'),
+    ('const requireSharp = createLazyRequire("sharp", import.meta.url);',
+     'const requireSharp = createLazyRequire("./ios-sharp.cjs", import.meta.url);'),
     ('const mediaType = hasAlpha ? "image/webp" : "image/jpeg";',
      'const mediaType = hasAlpha ? "image/png" : "image/jpeg";'),
     ('(mediaType === "image/webp" ? pipeline.webp({\n\t\tquality,\n\t\teffort: 0\n\t}) : pipeline.jpeg({ quality }))',
@@ -165,7 +169,16 @@ ATTACHMENT_EDITS = (
     # PNG has no quality ladder: repeat encodes would produce the same pixels and bytes.
     ('return IMAGE_ENCODING_QUALITIES.map((quality) => (() => encode(prepared.clone(), mediaType, quality)));',
      'return (hasAlpha ? IMAGE_ENCODING_QUALITIES.slice(0, 1) : IMAGE_ENCODING_QUALITIES).map((quality) => (() => encode(prepared.clone(), mediaType, quality)));'),
+    ('transformVersion: useOhosImageCodec ? `${REQUEST_IMAGE_TRANSFORM_VERSION}-ohos-ndk26-v1` : REQUEST_IMAGE_TRANSFORM_VERSION,',
+     'transformVersion: `${REQUEST_IMAGE_TRANSFORM_VERSION}-ios-imageio-v1`,'),
+    ('encoding: useOhosImageCodec ? ohosImageIdentity() : {\n'
+     '\t\t\twebpQualities: IMAGE_ENCODING_QUALITIES,\n'
+     '\t\t\twebpEffort: 0,',
+     'encoding: {\n\t\t\tpng: "lossless",'),
+    ('order: ["alpha:webp", "opaque:jpeg"],',
+     'order: ["alpha:png", "opaque:jpeg"],'),
 )
+ATTACHMENT_EDITS = ATTACHMENT_HOME_EDITS + ATTACHMENT_IMAGE_EDITS
 
 
 def attachments_for_ios(original):
@@ -174,22 +187,6 @@ def attachments_for_ios(original):
         if text.count(before) != 1:
             raise ValueError('iOS attachment edit differs from the composed store: ' + before[:60])
         text = text.replace(before, after)
-    # Node reports OpenHarmony on iOS for the shared runtime. Keep its atomic
-    # publication path while sending images through the ImageIO-backed shim.
-    publication_gates = (
-        'if (process.platform === "openharmony") await publishOhosExclusive(source, target);',
-        'if (process.platform === "openharmony") await publishOhosExclusive(staged.path, target);',
-    )
-    for index, gate in enumerate(publication_gates):
-        if text.count(gate) != 1:
-            raise ValueError('iOS publication route differs from the composed store')
-        text = text.replace(gate, f'__DSH_IOS_PUBLICATION_GATE_{index}__')
-    image_gate = 'process.platform === "openharmony"'
-    if text.count(image_gate) != 12:
-        raise ValueError('iOS image routes differ from the composed store')
-    text = text.replace(image_gate, 'false')
-    for index, gate in enumerate(publication_gates):
-        text = text.replace(f'__DSH_IOS_PUBLICATION_GATE_{index}__', gate)
     return text.encode()
 
 
