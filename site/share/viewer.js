@@ -1394,6 +1394,7 @@
         var row = el('div', 'dv-dock-row');
         row.setAttribute('role', 'button');
         row.tabIndex = 0;
+        row.setAttribute('aria-expanded', String(todoOpen));
         var g = el('span', 'dv-glyph');
         g.style.background = 'var(--dv-t6)';
         g.style.color = 'var(--dv-o6)';
@@ -1402,7 +1403,14 @@
         row.appendChild(el('b', null, done + '/' + todos.length));
         row.appendChild(el('span', 'dv-detail', done === todos.length ? tr('allDone') : ((running && cur.status === 'in_progress') ? tr('now') : tr('next')) + cur.text));
         row.appendChild(icon('chevron', 'dv-chev'));
-        row.addEventListener('click', function () { todoOpen = !todoOpen; renderDock(); });
+        function flip() { todoOpen = !todoOpen; renderDock(); }
+        row.addEventListener('click', flip);
+        row.addEventListener('keydown', function (ev) {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault(); flip();
+            dock.firstChild.focus({ preventScroll: true });
+          }
+        });
         dock.appendChild(row);
         if (todoOpen) {
           var ul = el('ul', 'dv-todos');
