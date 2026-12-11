@@ -1,5 +1,4 @@
-# Native 0.3 sends a code-less authentication 503; the App needs host-unavailable for plugin-config failures.
-# Keep native admission and response ownership; test: runtime/tests/webserver-plugin-config-errors.test.mjs.
+# Preserve plugin-config host-unavailable errors: native 0.3 code-less 503 misclassifies App failures; keep native admission and ownership; test: runtime/tests/webserver-plugin-config-errors.test.mjs.
 --- a/node_modules/@deepseek-ai/dsh-host-webserver/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-host-webserver/lib/index.js
 @@ -501,8 +501,12 @@
