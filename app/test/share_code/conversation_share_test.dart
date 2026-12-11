@@ -333,6 +333,22 @@ void main() {
       }
     });
 
+    test('backticks in fence info do not hide following pictures', () {
+      for (final (open, close) in [
+        ('```markdown', '```'),
+        ('   ````markdown', '````'),
+        ('\t```markdown', '```'),
+        ('~~~language`tag', '~~~'),
+      ]) {
+        final code = '$open\n![keep](diagram.png)\n$close';
+        expect(markdownWithoutImages('$code\n![outside](outside.png)'), '$code\n〔outside〕');
+      }
+      for (final open in ['```example```', '````example````', '   ```example```', '\t```example```']) {
+        final markdown = '$open\n\n![outside](https://example.test/image.png)';
+        expect(markdownWithoutImages(markdown), '$open\n\n〔outside〕');
+      }
+    });
+
     test('pictures stay protected until a complete matching fence', () {
       for (final line in ['~~~', '```~~~', '``` text']) {
         final code = '```\n$line\n![keep](diagram.png)\n```` \t';

@@ -92,7 +92,8 @@ String markdownWithoutImages(String markdown) {
       out.add(line);
       continue;
     }
-    if (_fence.firstMatch(line) case final open?) {
+    final open = _fence.firstMatch(line);
+    if (open != null && (open.group(1)![0] == '~' || line.indexOf('`', open.end) == -1)) {
       final mark = open.group(1)!;
       final indent = _indentWidth(line);
       maxFenceIndent = indent > 3 ? indent : 3;
