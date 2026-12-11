@@ -329,7 +329,7 @@ class CompanionFloatController extends Notifier<CompanionFloatState> {
                   !overlay.ios &&
                   prefs.loaded &&
                   (resident || prefs.enabled) &&
-                  (resident || prefs.overlayRenderer == PetOverlayRenderer.companion) &&
+                  prefs.overlayRenderer == PetOverlayRenderer.companion &&
                   overlay.working,
               zoom: prefs.floatZoom,
               y: prefs.floatY,
