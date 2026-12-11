@@ -72,7 +72,8 @@ void main() {
   });
 
   test('repairs lone surrogates in display metadata without changing package data', () async {
-    const metadata = r'{"name":"Fin\ud800","author":"\udfffMaker","license":"CC0 \ud800\ud83d\udc0b",'
+    const metadata =
+        r'{"name":"Fin\ud800","author":"\udfffMaker","license":"CC0 \ud800\ud83d\udc0b",'
         r'"source":" https://source.example/\ud800A\udfff ","lines":{"pat":[" A soft tap. "]}}';
     final bytes = utf8.encode(metadata);
     await store.install(zip({..._runtime(), ..._character(), 'character/character.json': bytes}));
