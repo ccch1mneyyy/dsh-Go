@@ -43,12 +43,17 @@ final _hostDot = RegExp(r'[.．｡]');
 // Avoid retrying the suffix from within the same punctuation run.
 const _trailingPunctuationClass = r'[.,!?:;)\]}）】》」』]';
 final _trailingPunctuation = RegExp('(?<!$_trailingPunctuationClass)$_trailingPunctuationClass+' r'$');
-final _phone = RegExp(
-  r'(?<![a-z\d\uFF10-\uFF19])'
-  r'(?:\+?[\d\uFF10-\uFF19](?:[().\u2011\u2013-]|[^\S\r\n\u000b\u000c\u0085\u2028\u2029])*){6,14}'
-  r'[\d\uFF10-\uFF19](?![a-z\d\uFF10-\uFF19])',
+RegExp _phoneRule(String space) => RegExp(
+  r'(?<![a-z\d\uFF10-\uFF19])(?:\+?[\d\uFF10-\uFF19](?:[().\u2011\u2013-]|' +
+      space +
+      r')*){6,14}[\d\uFF10-\uFF19](?![a-z\d\uFF10-\uFF19])',
   caseSensitive: false,
 );
+// A tab can split one number's groups or stand between two numbers: each
+// number between tabs is masked on its own first, then numbers split by tabs.
+final _phoneBetweenTabs = _phoneRule(r'[^\S\t\r\n\u000b\u000c\u0085\u2028\u2029]');
+final _phone = _phoneRule(r'[^\S\r\n\u000b\u000c\u0085\u2028\u2029]');
+String _maskPhones(String text) => text.replaceAll(_phoneBetweenTabs, redactionMark).replaceAll(_phone, redactionMark);
 // A bare slash can join Unicode words; multiple segments remain path candidates.
 final _path = RegExp(
   r'''(?:[A-Za-z]:[\\/]|\\\\|(?<![\w<])(?:~|\.{1,2})/'''
@@ -86,7 +91,7 @@ String _maskContacts(String text) {
   if (cleaned.contains('/') || cleaned.contains(r'\')) {
     cleaned = cleaned.replaceAll(_quotedPath, redactionMark).replaceAllMapped(_path, _maskWithPunctuation);
   }
-  return cleaned.replaceAll(_phone, redactionMark);
+  return _maskPhones(cleaned);
 }
 
 String socialInput(String text) {
@@ -162,7 +167,7 @@ String socialWrittenField(String text, [int? limit]) {
       shown = socialVisibleField(shown.replaceRange(secret.start, secret.end, masked));
     }
     // Clipping an identifier can leave a suffix that now matches the phone rule.
-    final masked = shown.replaceAll(_phone, redactionMark);
+    final masked = _maskPhones(shown);
     if (masked != shown) shown = socialVisibleField(masked);
   }
   // Flutter rejects unpaired UTF-16; check only the text that survived clipping.

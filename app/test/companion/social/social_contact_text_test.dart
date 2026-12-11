@@ -60,6 +60,12 @@ void main() {
     }
   });
 
+  test('two phone numbers a tab apart are masked as two numbers', () {
+    for (final clean in [socialInput, socialOutput]) {
+      expect(clean('202 555 0147\t+1 202 555 0148'), '•••\t•••');
+    }
+  });
+
   test('phone masking treats typographic dashes like the ASCII separator', () {
     for (final separator in ['-', '\u2011', '\u2013']) {
       for (final (raw, expected) in [
