@@ -279,6 +279,11 @@ void main() {
       );
       expect(dshUiLiveNumber(slider, 100.25), '100.25 kg');
       expect(dshUiLiveNumber(slider, 100), '100 kg');
+      // Fine steps and an end that a step stops short of keep their digits.
+      DshUiInput stepper(Map<String, Object?> bounds) =>
+          only<DshUiInput>(live({'v': 2, 'type': 'stepper', 'label': 's', 'bind': 's', ...bounds}));
+      expect(dshUiLiveNumber(stepper({'min': 0, 'max': 1, 'step': 1e-7}), 1e-7), '0.0000001');
+      expect(dshUiLiveNumber(stepper({'min': 0, 'max': 100.25, 'step': 1}), 100.25), '100.25');
     });
 
     test('a plot samples its curves over x, each within its own domain', () {

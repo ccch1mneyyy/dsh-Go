@@ -192,7 +192,9 @@ DshUiNode _plot(Map<String, Object?> raw, String path, _Ctx ctx) {
   final room = hi == lo ? math.max(lo.abs() * 0.1, 1.0) : hi * 0.08 - lo * 0.08;
   final bottom = lo - room;
   final top = hi + room;
-  return (bottom.isFinite ? bottom : lo, top.isFinite ? top : hi);
+  // Each end, and the span between them, must stay a finite number.
+  if (bottom.isFinite && top.isFinite && (top - bottom).isFinite) return (bottom, top);
+  return (bottom.isFinite && (hi - bottom).isFinite ? bottom : lo, top.isFinite && (top - lo).isFinite ? top : hi);
 }
 
 // ───────────────────────── quiz ─────────────────────────

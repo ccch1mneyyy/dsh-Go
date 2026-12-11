@@ -94,9 +94,11 @@ DshUiParse parseDshUiLiveSource(Map<String, Object?> json, {int bytes = 0, List<
       if (v['bind'] case final String bind) {
         // `_input0.amount` takes `_input0` too: a private binding there
         // would hold the other's parent.
-        final parts = (bind.startsWith('data.') ? bind.substring(5) : bind).split('.');
-        for (var i = 1; i <= parts.length; i++) {
-          taken.add('data.${parts.take(i).join('.')}');
+        final full = bind.startsWith('data.') ? bind : 'data.$bind';
+        if (dshUiInputPath(full) case final path?) {
+          for (var i = 1; i <= path.length; i++) {
+            taken.add('data.${path.take(i).join('.')}');
+          }
         }
       }
       for (final item in v.values) {
