@@ -1,19 +1,16 @@
 #!/usr/bin/env python3
-"""Generate this patch from official source output, preserving previous runtime patches."""
+"""Generate provider discovery package diffs from the untouched 0.3 release."""
 import argparse
 import difflib
 import hashlib
-import importlib.util
 import json
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 
-sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
-RUNTIME = HERE.parent
-NAME = 'provider-discovery-headers.diff'
+DSH_VERSION = '0.3.0-alpha.1'
+UPSTREAM_COMMIT = '741a7ae1a55f760398cf93ae3fd9dbd97cb07e90'
 FILES = {
     'llm-index.js': 'dsh-llm/lib/index.js',
     'llm-types-index.js': 'dsh-llm/lib/types/index.js',
@@ -25,66 +22,114 @@ FILES = {
     'piai-index.js': 'dsh-llm-pi-ai/lib/index.js',
     'remotes-client.js': 'dsh-api-remotes/lib/client.js',
 }
+PURPOSES = {
+    'dsh-llm': (
+        '0.3 has no per-request discovery headers or header-aware Remote capability.',
+        'Keep typed Host/remote codecs and the separate capability; older Hosts must refuse explicit headers.',
+        'Regenerate with official Typert; verify provider-discovery-headers.test.mjs.',
+    ),
+    'dsh-llm-pi-ai': (
+        '0.3 discovery reads only stored profile headers; explicit draft headers still need an override.',
+        'Omission inherits, an empty list clears, and a supplied list replaces for this request only.',
+        'Keep credential, protocol and attribution precedence; verify provider-discovery-headers.test.mjs.',
+    ),
+    'dsh-api-remotes': (
+        'The browser Remote assembly embeds the generated LLM codecs and capability.',
+        'Rebuild through the official client preset; verify provider-discovery-headers.test.mjs.',
+    ),
+}
 
 
 def publish_patch(path, text):
     pending = path.with_name(path.name + '.tmp')
-    pending.write_text(text)
+    pending.write_text(text, encoding='utf-8', newline='\n')
     pending.replace(path)
 
 
-parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--source', type=Path, required=True)
-parser.add_argument('--prefix', type=Path, required=True, help='rc1 prefix with preceding patches, without this patch')
-parser.add_argument('--tools', type=Path, required=True, help='parent of source, with pinned generator/build npm dependencies')
-parser.add_argument('--node', default='node')
-args = parser.parse_args()
-spec = importlib.util.spec_from_file_location('rtbuild', RUNTIME / 'lib/rtbuild.py')
-rt = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(rt)
-patches = RUNTIME / 'patches'
-pins = json.loads((patches / 'pins.json').read_text())
-preceding = rt.patch_names(patches)
-if NAME in preceding:
-    preceding = preceding[:preceding.index(NAME)]
+def validate_output(output, *inputs):
+    output = output.resolve()
+    for source in inputs:
+        source = source.resolve()
+        if output == source or output.is_relative_to(source):
+            raise ValueError('output must be outside each read-only input: ' + str(source))
+    return output
 
-with tempfile.TemporaryDirectory(prefix='dsh-provider-headers-') as directory:
-    temp = Path(directory)
-    subprocess.run([args.node, str(HERE / 'build.mjs'), str(args.source.resolve()),
-                    str(args.prefix.resolve()), str(args.tools.resolve()), str(temp / 'build')], check=True)
-    diff = []
-    for output, relative in FILES.items():
-        relative = 'node_modules/@deepseek-ai/' + relative
-        original = (temp / 'build/pristine' / output).read_text()
-        candidate = (temp / 'build/candidate' / output).read_text()
-        current = (args.prefix / relative).read_text()
-        chain = [pins['patches'][name]['0.2.2-rc.1'][relative] for name in preceding
-                 if relative in pins['patches'][name].get('0.2.2-rc.1', {})]
-        digest = lambda text: hashlib.sha256(text.encode()).hexdigest()
-        if chain:
-            assert digest(original) == chain[0]['before'], relative + ': upstream output changed'
-            assert digest(current) == chain[-1]['after'], relative + ': preceding patches differ'
-        else:
-            assert original == current, relative + ': upstream output differs'
-        delta = ''.join(difflib.unified_diff(original.splitlines(True), candidate.splitlines(True),
-                                            'a/' + relative, 'b/' + relative, n=8))
-        [(name, hunks)] = rt.parse_unified_diff(delta)
-        updated = rt.apply_hunks(current, hunks, name)
-        diff.extend(difflib.unified_diff(current.splitlines(True), updated.splitlines(True),
-                                         'a/' + relative, 'b/' + relative, n=8))
-        baseline = temp / 'prefix' / relative
-        baseline.parent.mkdir(parents=True, exist_ok=True)
-        baseline.write_text(current)
-    record = temp / 'patches'
-    record.mkdir()
-    (record / NAME).write_text(''.join(diff))
-    (record / 'series').write_text(NAME + '\n')
-    subprocess.run([sys.executable, '-I', str(RUNTIME / 'lib/rtbuild.py'), 'patch-dsh', '--target', 'android',
-                    '--prefix', str(temp / 'prefix'), '--patches', str(record),
-                    '--dsh-version', '0.2.2-rc.1', '--record'], check=True)
-    publish_patch(patches / NAME, ''.join(diff))
-    pins['patches'][NAME] = json.loads((record / 'pins.json').read_text())['patches'][NAME]
-    (patches / 'pins.json').write_text(json.dumps(pins, indent=2, sort_keys=True) + '\n')
-    series = patches / 'series'
-    if NAME not in series.read_text().splitlines():
-        series.write_text(series.read_text() + NAME + '\n')
+
+def package_artifacts(prefix, build):
+    """Check every real preimage before preparing any publishable artifact."""
+    prefix, build = prefix.resolve(), build.resolve()
+    patches = {}
+    pins = {'schema': 2, 'patches': {}, 'targetSets': {}}
+    packages = {Path(relative).parts[0] for relative in FILES.values()}
+    for package in sorted(packages):
+        manifest = prefix / 'node_modules/@deepseek-ai' / package / 'package.json'
+        if json.loads(manifest.read_text(encoding='utf-8'))['version'] != DSH_VERSION:
+            raise ValueError('expected untouched ' + DSH_VERSION + ' package: ' + package)
+    for output, package_path in FILES.items():
+        relative = 'node_modules/@deepseek-ai/' + package_path
+        before = (prefix / relative).read_bytes()
+        pristine = (build / 'pristine' / output).read_bytes()
+        after = (build / 'candidate' / output).read_bytes()
+        if pristine != before:
+            raise ValueError(relative + ': pristine source build differs from the installed release')
+        if after == before:
+            continue
+        package = Path(package_path).parts[0]
+        name = package + '.diff'
+        if name not in patches:
+            patches[name] = ''.join('# Provider discovery: ' + text + '\n' for text in PURPOSES[package])
+            patches[name] += '# Source: deepseek-harness ' + UPSTREAM_COMMIT + '\n'
+            pins['patches'][name] = {DSH_VERSION: {}}
+        patches[name] += ''.join(difflib.unified_diff(
+            before.decode('utf-8').splitlines(True), after.decode('utf-8').splitlines(True),
+            'a/' + relative, 'b/' + relative))
+        pins['patches'][name][DSH_VERSION][relative] = {
+            'before': hashlib.sha256(before).hexdigest(),
+            'after': hashlib.sha256(after).hexdigest(),
+        }
+    if not patches:
+        raise ValueError('source patch produced no provider discovery changes')
+    names = sorted(patches)
+    pins['targetSets'] = {target: names for target in ['android', 'ohos']}
+    return patches, pins
+
+
+def publish_artifacts(prefix, build, output):
+    output = validate_output(output, prefix, build, HERE.parent.parent)
+    patches, pins = package_artifacts(prefix, build)
+    output.mkdir(parents=True, exist_ok=True)
+    for name in sorted(patches):
+        publish_patch(output / name, patches[name])
+    # Publish the manifest last. A failed generation is not a usable patch set.
+    publish_patch(output / 'pins.json', json.dumps(pins, indent=2, sort_keys=True) + '\n')
+    return sorted(patches)
+
+
+def generate(source, prefix, tools, output, node='node'):
+    source, prefix, tools = (path.resolve() for path in (source, prefix, tools))
+    output = validate_output(output, source, prefix, tools, HERE.parent.parent)
+    with tempfile.TemporaryDirectory(prefix='dsh-provider-headers-') as directory:
+        build = Path(directory) / 'build'
+        subprocess.run([node, str(HERE / 'build.mjs'), str(source), str(prefix),
+                        str(tools), str(build)], check=True)
+        return publish_artifacts(prefix, build, output)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--source', type=Path, required=True,
+                        help='official upstream Git checkout at ' + UPSTREAM_COMMIT + '; read only')
+    parser.add_argument('--prefix', type=Path, required=True,
+                        help='untouched ' + DSH_VERSION + ' npm prefix, without downstream patches')
+    parser.add_argument('--tools', type=Path, required=True,
+                        help='npm prefix with the official locked build dependencies')
+    parser.add_argument('--output', type=Path, required=True,
+                        help='isolated artifact directory, outside inputs and this repository')
+    parser.add_argument('--node', default='node')
+    args = parser.parse_args()
+    names = generate(args.source, args.prefix, args.tools, args.output, args.node)
+    print('Generated', len(names), 'package diffs and partial pins in', args.output)
+
+
+if __name__ == '__main__':
+    main()

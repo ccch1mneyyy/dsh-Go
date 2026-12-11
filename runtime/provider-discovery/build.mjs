@@ -2,21 +2,39 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const [source, prefix, tools, output] = process.argv.slice(2).map(value => path.resolve(value));
-assert(source && prefix && tools && output, 'source, prefix, tools and output directories are required');
-assert.equal(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: source, encoding: 'utf8' }).trim(),
-  '66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db');
+const DSH_VERSION = '0.3.0-alpha.1';
+const UPSTREAM_COMMIT = '741a7ae1a55f760398cf93ae3fd9dbd97cb07e90';
+assert.equal(process.argv.length, 6, 'source, prefix, tools and output directories are required');
+const [upstream, prefix, tools, output] = process.argv.slice(2).map(value => path.resolve(value));
+assert.equal(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: upstream, encoding: 'utf8' }).trim(),
+  UPSTREAM_COMMIT, 'source checkout must name the official 0.3 release commit');
+assert.equal(JSON.parse(fs.readFileSync(path.join(upstream, 'package.json'), 'utf8')).version, DSH_VERSION);
+for (const input of [upstream, prefix, tools]) {
+  const relative = path.relative(input, output);
+  assert(relative !== '' && (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)),
+    'output must be outside the read-only inputs');
+}
+for (const [name, version] of [
+  ['typescript', '6.0.3'], ['tsdown', '0.22.2'], ['@deepseek-ai/dsh-typert-generator', DSH_VERSION],
+]) {
+  const manifest = JSON.parse(fs.readFileSync(path.join(tools, 'node_modules', name, 'package.json'), 'utf8'));
+  assert.equal(manifest.version, version, name + ' must match the official locked build tool');
+}
 const require = createRequire(path.join(tools, 'package.json'));
 const ts = (await import(pathToFileURL(require.resolve('typescript')))).default;
 const { build } = await import(pathToFileURL(require.resolve('tsdown')));
 const { WorkspaceTypertGenerator, writePackageArtifacts } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-typert-generator')));
 const { decoratorPlugin } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-typert-generator/tsdown')));
-const paths = ['packages/llm/llm/src/types.ts', 'packages/llm/llm/src/index.ts', 'packages/llm/llm-pi-ai/src/discovery.ts'];
-const saved = paths.map(file => fs.readFileSync(path.join(source, file)));
+// All generated lib files and source edits belong to a disposable checkout.
+// A shared clone borrows Git objects but never writes the caller's worktree or index.
+const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-provider-source-'));
+const source = path.join(temporary, 'source');
+const sourcePatch = fileURLToPath(new URL('./source.patch', import.meta.url));
 const options = { target: ts.ScriptTarget.ES2024, module: ts.ModuleKind.ESNext,
   rewriteRelativeImportExtensions: true, sourceMap: true, verbatimModuleSyntax: false };
 
@@ -75,9 +93,12 @@ async function browser(out) {
 }
 
 try {
+  execFileSync('git', ['clone', '--shared', '--no-checkout', '--quiet', upstream, source]);
+  execFileSync('git', ['checkout', '--detach', '--quiet', UPSTREAM_COMMIT], { cwd: source });
+  fs.symlinkSync(path.join(tools, 'node_modules'), path.join(source, 'node_modules'), 'junction');
+  execFileSync('git', ['apply', '--check', sourcePatch], { cwd: source });
   for (const mode of ['pristine', 'candidate']) {
-    paths.forEach((file, index) => fs.writeFileSync(path.join(source, file), mode === 'pristine'
-      ? execFileSync('git', ['show', 'HEAD:' + file], { cwd: source }) : saved[index]));
+    if (mode === 'candidate') execFileSync('git', ['apply', sourcePatch], { cwd: source });
     const out = path.join(output, mode);
     fs.mkdirSync(out, { recursive: true });
     const llm = path.join(source, 'packages/llm/llm');
@@ -99,5 +120,5 @@ try {
     await browser(out);
   }
 } finally {
-  paths.forEach((file, index) => fs.writeFileSync(path.join(source, file), saved[index]));
+  fs.rmSync(temporary, { recursive: true, force: true });
 }

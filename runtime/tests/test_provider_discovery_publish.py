@@ -2,7 +2,6 @@
 """Provider discovery patch publication: failed writes preserve the prior patch."""
 import ast
 import errno
-import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -39,7 +38,7 @@ class ProviderDiscoveryPublish(unittest.TestCase):
             self.assertEqual(target.read_bytes(), previous)
 
             publish_patch(target, updated)
-            self.assertEqual(target.read_bytes(), updated.replace('\n', os.linesep).encode('utf-8'))
+            self.assertEqual(target.read_bytes(), updated.encode('utf-8'))
             self.assertEqual(list(Path(directory).iterdir()), [target])
 
 
