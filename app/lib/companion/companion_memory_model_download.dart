@@ -24,7 +24,14 @@ class CompanionMemoryModelDownload {
   bool get canCancel => !_cancelled && !_committing;
 
   static const revision = '18e2da99700c49ed48c0a0e3683da39348fbbb36';
-  static const _base = 'https://huggingface.co/onnx-community/bge-small-zh-v1.5-ONNX/resolve/$revision';
+  static const _bases = [
+    'https://huggingface.co/onnx-community/bge-small-zh-v1.5-ONNX/resolve/$revision',
+    'https://hf-mirror.com/onnx-community/bge-small-zh-v1.5-ONNX/resolve/$revision',
+  ];
+  // Computed from the publisher's fixed-revision Git blob
+  // b8f4b05ae1e11a204d57040fc05fdde5c8c3b235 (see the tokenizer test fixture).
+  static const _tokenizerBytes = 362603;
+  static const _tokenizerSha256 = '3d09c84ebd10306706a79a8276b3ab736a40d8ec03251c7639f4e52c3a1a4f8e';
   static const _assets = [
     (
       name: 'model_quantized.onnx',
@@ -60,7 +67,7 @@ class CompanionMemoryModelDownload {
     final task = await VoiceDownloadTask.start([
       for (final asset in _assets)
         VoiceDownloadJob(
-          urls: [Uri.parse('$_base/onnx/${asset.name}')],
+          urls: [for (final base in _bases) Uri.parse('$base/onnx/${asset.name}')],
           path: '${staging.path}/${asset.name}',
           bytes: asset.bytes,
           sha256: asset.sha,
@@ -80,15 +87,15 @@ class CompanionMemoryModelDownload {
     _current();
     final tokenizer = await _tokenizer();
     _current();
-    await File('${staging.path}/tokenizer.json').writeAsBytes(tokenizer, flush: true);
-    // The publisher exposes LFS hashes for weights; tokenizer.json is normal
-    // Git metadata at the fixed revision. Record its first downloaded digest
-    // for local corruption checks; do not call it a published checksum.
+    await File('${staging.path}/tokenizer.json').writeAsBytes(tokenizer.bytes, flush: true);
+    // The weights use published LFS hashes. The tokenizer's pinned digest was
+    // computed from the verified fixed-revision Git blob, not published as an
+    // LFS checksum. Keep the chosen starting URL and actual bytes' digest.
     await File('${staging.path}/SOURCE.json').writeAsString(
       jsonEncode({
         'revision': revision,
-        'tokenizer_url': '$_base/tokenizer.json',
-        'tokenizer_sha256': sha256.convert(tokenizer).toString(),
+        'tokenizer_url': tokenizer.url,
+        'tokenizer_sha256': sha256.convert(tokenizer.bytes).toString(),
         'weights': [
           for (final asset in _assets) {'name': asset.name, 'bytes': asset.bytes, 'sha256': asset.sha},
         ],
@@ -144,12 +151,32 @@ class CompanionMemoryModelDownload {
     onProgress(1);
   }
 
-  Future<Uint8List> _tokenizer() async {
+  Future<({Uint8List bytes, String url})> _tokenizer() async {
+    for (var index = 0; index < _bases.length; index++) {
+      final url = '${_bases[index]}/tokenizer.json';
+      try {
+        return (bytes: await _tokenizerFrom(url), url: url);
+      } catch (error) {
+        _current();
+        if (index == _bases.length - 1 ||
+            (error is! SocketException &&
+                error is! TlsException &&
+                error is! HttpException &&
+                error is! TimeoutException &&
+                error is! FormatException)) {
+          rethrow;
+        }
+      }
+    }
+    throw StateError('No tokenizer source');
+  }
+
+  Future<Uint8List> _tokenizerFrom(String url) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
     _metadataClient = client;
     try {
       _current();
-      final request = await client.getUrl(Uri.parse('$_base/tokenizer.json')).timeout(const Duration(seconds: 30));
+      final request = await client.getUrl(Uri.parse(url)).timeout(const Duration(seconds: 30));
       request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
       final response = await request.close().timeout(const Duration(seconds: 30));
       if (response.statusCode != HttpStatus.ok || response.contentLength > 524288) {
@@ -166,6 +193,9 @@ class CompanionMemoryModelDownload {
       final bytes = data.takeBytes();
       if (bytes.isEmpty || jsonDecode(utf8.decode(bytes)) is! Map) {
         throw const FormatException('Invalid tokenizer metadata');
+      }
+      if (bytes.length != _tokenizerBytes || sha256.convert(bytes).toString() != _tokenizerSha256) {
+        throw const FormatException('Tokenizer checksum mismatch');
       }
       return bytes;
     } finally {
