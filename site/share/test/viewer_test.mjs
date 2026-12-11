@@ -306,6 +306,86 @@ await test('initial autoplay respects full-text and pause choices', () => {
     'disclosure Space must not restart playback');
 });
 
+await test('closed turn processes build on disclosure and preserve seek state', () => {
+  for (const activation of ['click', 'Enter', ' ']) {
+    const node = viewerNode, timers = new Map(), frames = new Map();
+    let nextId = 1, documentKeydown;
+    const context = {
+      document: {
+        documentElement: { scrollHeight: 0 },
+        createElement: (tag) => node(tag), createElementNS: (_, tag) => node(tag),
+        createTextNode: (text) => node('#text', text), removeEventListener() {},
+        addEventListener(type, listener) { if (type === 'keydown') documentKeydown = listener; },
+      },
+      window: { addEventListener() {}, scrollTo() {} },
+      setTimeout: (fn) => { const id = nextId++; timers.set(id, fn); return id; },
+      clearTimeout: (id) => timers.delete(id),
+      requestAnimationFrame: (fn) => { const id = nextId++; frames.set(id, fn); return id; },
+      cancelAnimationFrame: (id) => frames.delete(id),
+    };
+    runInNewContext(readFileSync(join(here, '..', 'viewer.js'), 'utf8'), context);
+    const viewer = context.window.DshgoViewer;
+    const conv = viewer.readConversation(conversation({ v: 2, entries: [
+      { type: 'turn', t: 0, d: 1000, end: 'completed' },
+      { type: 'user', t: 0, text: 'Question' },
+      { type: 'tool', t: 100, d: 100, name: 'bash', args: { command: 'printf ok' }, summary: 'printf ok', verb: 'Run', status: 'ok', result: 'ok' },
+      { type: 'reply', t: 300, d: 400, text: 'Answer' },
+    ] }));
+    const host = node('div'), control = viewer.mount(host, conv, { download: false, autoplay: false });
+    const walk = (n) => [n, ...n.children.flatMap(walk)];
+    const list = walk(host).find((n) => n.className === 'dv-list');
+    const bodyOf = (row) => row.children.find((n) => n.className === 'dv-body');
+    function activate(line) {
+      if (activation === 'click') { line.click(); return; }
+      const event = new Event('keydown', { bubbles: true, cancelable: true });
+      Object.defineProperties(event, { key: { value: activation }, target: { value: line } });
+      line.listeners.keydown(event);
+      documentKeydown(event); // Explicit target-then-document delivery of the same native Event.
+      assert.equal(event.defaultPrevented, true);
+    }
+    control.showAll();
+    assert.equal(list.children.length, 3);
+    assert.equal(list.children[0].textContent, 'Question');
+    assert.equal(list.children[2].textContent, 'Answer1 秒');
+    const fold = list.children[1], line = fold.firstChild, body = bodyOf(fold);
+    assert.equal(body.hidden, true);
+    assert.equal(line.attrs['aria-expanded'], 'false');
+    assert.equal(body.children.length, 0, 'closed processes have not built their child rows');
+    line.focus();
+    activate(line);
+    assert.equal(list.children[1].firstChild, line, 'first disclosure keeps its focused title');
+    assert.equal(viewerNode.activeElement, line);
+    assert.equal(body.hidden, false);
+    assert.equal(line.attrs['aria-expanded'], 'true');
+    assert.equal(body.children.length, 1);
+    const tool = body.firstChild;
+    assert.equal(tool.textContent, 'Runprintf ok$ printf ok输出ok');
+    tool.firstChild.click();
+    assert.equal(bodyOf(tool).hidden, false);
+    activate(line);
+    assert.equal(body.hidden, true);
+    assert.equal(line.attrs['aria-expanded'], 'false');
+    activate(line);
+    assert.equal(body.children.length, 1, 'reopening the same body does not append duplicates');
+    assert.equal(bodyOf(body.firstChild).hidden, false);
+    assert.equal(control.time, control.duration);
+    control.seek(200);
+    assert.equal(list.children.length, 2);
+    assert.equal(bodyOf(list.children[1]).hidden, false);
+    assert.equal(bodyOf(list.children[1]).textContent, '$ printf ok', 'running tools do not keep a completed result');
+    control.showAll();
+    const restored = bodyOf(list.children[1]);
+    assert.equal(restored.hidden, false, 'an opened fold rebuilds its children immediately after seeking');
+    assert.equal(restored.children.length, 1);
+    assert.equal(bodyOf(restored.firstChild).hidden, false);
+    assert.equal(restored.firstChild.textContent, 'Runprintf ok$ printf ok输出ok');
+    assert.equal(control.time, control.duration);
+    assert.equal(timers.size, 0);
+    assert.equal(frames.size, 0);
+    control.destroy();
+  }
+});
+
 await test('todo dock keyboard activation stays on the disclosure', async () => {
   const { conversation, assets } = await V.openFile(fixture.file);
   assert.equal(conversation.entries.find((e) => e.type === 'todos').items.length, 2);
