@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/foundation.dart' show mergeSort;
 
 import '../l10n/l10n.dart';
 import '../state/app_notes.dart';
@@ -321,7 +322,8 @@ class ConversationExport {
       }
     }
 
-    timed.sort((a, b) => a.seq.compareTo(b.seq));
+    // Keep replies before their tool calls when they share a log sequence.
+    mergeSort(timed, compare: (a, b) => a.seq.compareTo(b.seq));
     final origin = timed.isEmpty ? now : timed.map((e) => e.at).reduce((a, b) => a.isBefore(b) ? a : b);
     final entries = [
       for (final e in timed)
