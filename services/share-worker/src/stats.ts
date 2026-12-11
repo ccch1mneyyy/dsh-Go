@@ -148,13 +148,21 @@ async function todaysKey(env: Env, now: number): Promise<CryptoKey | null> {
 }
 
 async function readDailyKey(namespace: DurableObjectNamespace, day: string): Promise<CryptoKey | null> {
+  let stage = 'fetch';
   try {
     const stub = namespace.get(namespace.idFromName('salt'));
     const res = await stub.fetch('https://stats-salt/');
+    stage = 'decode';
     const got = (await res.json()) as Salt;
     if (got.day !== day || typeof got.salt !== 'string' || got.salt.length < 32) return null;
+    stage = 'import';
     return await crypto.subtle.importKey('raw', encoder.encode(got.salt), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  } catch {
+  } catch (cause) {
+    // Never include the salt, response body or exception text in diagnostics.
+    const failure = cause as { overloaded?: unknown; retryable?: unknown; remote?: unknown } | null;
+    const category = failure?.overloaded === true ? 'overloaded'
+      : failure?.retryable === true ? 'transient' : failure?.remote === true ? 'remote' : 'runtime';
+    console.error('stats salt read failed', { stage, category });
     return null;
   }
 }
