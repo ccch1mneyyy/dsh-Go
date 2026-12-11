@@ -59,12 +59,15 @@ class TalkBackfill {
         // No app folder here (tests): only the host's chats.
       }
       if (support != null && !talk.filled(_tavern)) await _guard(() => _fillTavern(talk, support!, from, to));
-      // Her lines are counted from her own records, so her sessions are skipped on the host.
+      // Her lines are counted from her own records, so her sessions (any she
+      // was ever bound to) are skipped on the host.
       var hers = <String>{};
       if (support != null) {
         await _guard(() async {
           final lines = await _companionLines(support!, from, to);
-          hers = {for (final line in lines) line.sessionId};
+          hers = {
+            for (final line in lines) ...[line.sessionId, ?line.hostSessionId],
+          };
           if (!talk.filled(_companion)) {
             talk.fill(_companion, _byDay([
               for (final line in lines)
@@ -99,14 +102,14 @@ class TalkBackfill {
   }
 
   Future<void> _fillTavern(TalkDaysController talk, String support, DateTime from, DateTime to) async {
-    // Never opened: nothing to read, and opening it would make one.
-    final times = File('$support/tavern/tavern.sqlite3').existsSync()
-        ? await _ref.read(tavernProvider).sentTimes(from, to)
-        : const <DateTime>[];
+    // Never opened: nothing to read yet, and opening it would make one. Left
+    // for next time, in case a backup brings one back.
+    if (!File('$support/tavern/tavern.sqlite3').existsSync()) return;
+    final times = await _ref.read(tavernProvider).sentTimes(from, to);
     talk.fill(_tavern, _byDay(times.map((time) => time.toLocal())), done: true);
   }
 
-  Future<List<({int saidAtUtc, int offsetMinutes, String sessionId})>> _companionLines(
+  Future<List<({int saidAtUtc, int offsetMinutes, String sessionId, String? hostSessionId})>> _companionLines(
     String support,
     DateTime from,
     DateTime to,
@@ -125,6 +128,9 @@ class TalkBackfill {
     DateTime from,
     DateTime to,
   ) async {
+    // Read back from [host] only while it is the one connected.
+    bool current() => _ref.mounted && _ref.read(activeHostProvider) == host;
+    if (!current()) return;
     final client = _ref.read(activeConnectionProvider).value?.client;
     if (client == null) return; // Not connected yet: next time.
     final isHers = _ref.read(companionSessionFilterProvider);
@@ -140,11 +146,12 @@ class TalkBackfill {
         // so the host is read again next time.
         if (error.code != 'session/not-found') rethrow;
       }
-      if (!_ref.mounted || _ref.read(activeHostProvider) != host) return;
+      if (!current()) return;
       talk.fill(source, turns);
+      // Bounded, so a vast history can't keep it reading: what's past it stays out.
       if (pages >= _pages) break;
     }
-    talk.fill(source, turns, done: true);
+    if (current()) talk.fill(source, turns, done: true);
   }
 
   /// Adds one chat's own prompts in [from, to) to [turns], newest first, and

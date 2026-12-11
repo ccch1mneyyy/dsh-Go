@@ -129,8 +129,13 @@ class _TalkHeatmapState extends ConsumerState<TalkHeatmap> with TickerProviderSt
   /// It has begun to: the year's count rolls on with it.
   bool _rolled = false;
 
-  int? _picked;
-  int? _dropped;
+  /// Today's turns, to be marked as seen once the squares are in sight.
+  ({int day, int turns})? _today;
+
+  /// The day picked, and the one let go (days, so they stay put if the week
+  /// turns over while the sheet is open).
+  DateTime? _picked;
+  DateTime? _dropped;
 
   @override
   void initState() {
@@ -183,18 +188,17 @@ class _TalkHeatmapState extends ConsumerState<TalkHeatmap> with TickerProviderSt
     final today = dayKey(ref.read(visitClockProvider)());
     final turns = talk.days[today] ?? 0;
     final seen = talk.seenDay == today ? talk.seenTurns : 0;
-    unawaited(ref.read(talkDaysProvider.notifier).seen(today, turns));
+    _today = (day: today, turns: turns);
     if (AppMotion.reduced(context)) {
+      // Everything at once, where it ends.
       _ripple.value = 1;
       setState(() => _began = true);
-      return;
-    }
-    if (turns > seen) {
+    } else if (turns > seen) {
       _grow.value = 0;
       setState(() => _from = seen);
     }
     // Once the sheet has risen, a beat after today's bubble starts to light.
-    _wait = Timer(AppMotion.sheetIn + AppMotion.quick, () {
+    _wait = Timer(AppMotion.of(context, AppMotion.sheetIn + AppMotion.quick), () {
       if (!mounted) return;
       _sheet = Scrollable.maybeOf(context)?.position;
       _sheet?.addListener(_begin);
@@ -202,18 +206,32 @@ class _TalkHeatmapState extends ConsumerState<TalkHeatmap> with TickerProviderSt
     });
   }
 
-  /// Plays the ripple, once the squares are in sight.
+  /// Plays the ripple once the squares are in sight; today's turns have been
+  /// seen then.
   void _begin() {
-    if (_began || !mounted || !_inSight()) return;
+    final today = _today;
+    if (today == null || !mounted || !_inSight()) return;
+    _today = null;
     _sheet?.removeListener(_begin);
+    unawaited(ref.read(talkDaysProvider.notifier).seen(today.day, today.turns));
+    if (_began) return; // Reduced motion: already in place.
     setState(() => _began = true);
+    if (AppMotion.reduced(context)) {
+      _ripple.value = 1;
+      _grow.value = 1;
+      return;
+    }
     unawaited(_ripple.forward(from: 0));
     if (_from == null) return;
     // Today's square has come up: it deepens.
     _wait = Timer(Duration(milliseconds: (_rise * 0.7).round()), () {
       if (!mounted) return;
       setState(() => _rolled = true);
-      unawaited(_grow.forward(from: 0));
+      if (AppMotion.reduced(context)) {
+        _grow.value = 1;
+      } else {
+        unawaited(_grow.forward(from: 0));
+      }
     });
   }
 
@@ -243,15 +261,16 @@ class _TalkHeatmapState extends ConsumerState<TalkHeatmap> with TickerProviderSt
   }
 
   void _pickSquare(int? square, {bool scrub = false}) {
-    if (square == _picked) {
-      if (scrub || square == null) return;
-      square = null;
+    var day = square == null ? null : _lastYear?.dayAt(square);
+    if (day == _picked) {
+      if (scrub || day == null) return;
+      day = null;
     }
-    if (square == null && scrub) return;
+    if (day == null && scrub) return;
     Feel.tick();
     setState(() {
       _dropped = _picked;
-      _picked = square;
+      _picked = day;
     });
     if (AppMotion.reduced(context)) {
       _pick.value = 1;
@@ -269,13 +288,11 @@ class _TalkHeatmapState extends ConsumerState<TalkHeatmap> with TickerProviderSt
     final col = square ~/ 7;
     final weeks = (_lastYear?.weeks ?? 53);
     final target = ((weeks - 1 - col) * pitch - position.viewportDimension / 2 + pitch / 2).clamp(0.0, position.maxScrollExtent);
-    unawaited(
-      _scroll.animateTo(
-        target,
-        duration: AppMotion.of(context, AppMotion.slow),
-        curve: AppMotion.glide,
-      ),
-    );
+    if (AppMotion.reduced(context)) {
+      _scroll.jumpTo(target);
+    } else {
+      unawaited(_scroll.animateTo(target, duration: AppMotion.slow, curve: AppMotion.glide));
+    }
   }
 
   HeatYear? _lastYear;
@@ -300,7 +317,16 @@ class _TalkHeatmapState extends ConsumerState<TalkHeatmap> with TickerProviderSt
       if (turns[i] > 0 && (best < 0 || turns[i] >= turns[best])) best = i;
     }
     final from = _from;
-    final picked = _picked;
+    // A day picked, as a square of this year (none if it has left it).
+    int? square(DateTime? day) {
+      if (day == null) return null;
+      final i = DateTime.utc(day.year, day.month, day.day)
+          .difference(DateTime.utc(year.start.year, year.start.month, year.start.day))
+          .inDays;
+      return i >= 0 && i <= year.today ? i : null;
+    }
+
+    final picked = square(_picked);
     // Until today's square deepens, the count is what it was when last looked at.
     final shown = picked != null ? turns[picked] : total - (from == null || _rolled ? 0 : turns[year.today] - from);
     final label = picked == null ? l10n.talkHeatPastYear : DateFormat.MMMEd(locale).format(year.dayAt(picked));
@@ -311,7 +337,8 @@ class _TalkHeatmapState extends ConsumerState<TalkHeatmap> with TickerProviderSt
         final width = box.maxWidth - _dowWidth;
         final fits = (width - 2 * _pad + _gap) / year.weeks - _gap;
         // The whole year, if it fits at a size to read; else about twenty weeks in view.
-        final cell = fits >= 10 ? math.min(fits, 14.0) : ((width - 2 * _pad + _gap) / 20 - _gap).clamp(10.0, 14.0);
+        final whole = fits >= 10;
+        final cell = whole ? math.min(fits, 14.0) : ((width - 2 * _pad + _gap) / 20 - _gap).clamp(10.0, 14.0);
         final pitch = cell + _gap;
         final gridHeight = 7 * pitch - _gap + 2 * _pad;
 
@@ -359,7 +386,7 @@ class _TalkHeatmapState extends ConsumerState<TalkHeatmap> with TickerProviderSt
                       growFrom: from == null ? null : heatShade(from, cap).toDouble(),
                       pick: _picking,
                       picked: picked,
-                      dropped: _dropped,
+                      dropped: square(_dropped),
                     ),
                   ),
                 ),
@@ -430,6 +457,8 @@ class _TalkHeatmapState extends ConsumerState<TalkHeatmap> with TickerProviderSt
                     Expanded(
                       child: _EdgeFade(
                         scroll: _scroll,
+                        // The whole year in view: no edge to fade.
+                        enabled: !whole,
                         child: SingleChildScrollView(
                           controller: _scroll,
                           scrollDirection: Axis.horizontal,
@@ -558,15 +587,16 @@ class _BreathingState extends State<_Breathing> with SingleTickerProviderStateMi
 /// The year runs off the left edge (and, scrolled back, the right): it fades
 /// there rather than being cut.
 class _EdgeFade extends StatelessWidget {
-  const _EdgeFade({required this.scroll, required this.child});
+  const _EdgeFade({required this.scroll, required this.enabled, required this.child});
 
   final ScrollController scroll;
+  final bool enabled;
   final Widget child;
 
   static const _width = 18.0;
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) => !enabled ? child : ListenableBuilder(
     listenable: scroll,
     builder: (context, child) {
       var left = 0.0;

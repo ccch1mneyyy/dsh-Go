@@ -54,6 +54,9 @@ int _shown(WidgetTester tester) => tester
     .widget<SlidingNumber>(find.descendant(of: find.byType(TalkHeatmap), matching: find.byType(SlidingNumber)))
     .value;
 
+/// The saved record: turns by day (and nothing read back yet).
+String _days(Map<String, int> days) => jsonEncode({'days': days, 'filled': <String>[]});
+
 Map<String, Object?> _prompt(int seq, DateTime time, {String kind = 'user'}) => {
   'type': 'user/message',
   'seq': seq,
@@ -141,7 +144,7 @@ void main() {
 
     test('count today, including turns sent before they were loaded', () async {
       SharedPreferences.setMockInitialValues({
-        'talk.days': jsonEncode({'20261210': 3}),
+        'talk.days': _days({'20261210': 3}),
       });
       final c = container();
       c.read(talkDaysProvider.notifier).count();
@@ -149,19 +152,23 @@ void main() {
       c.read(talkDaysProvider.notifier).count();
       expect(c.read(talkDaysProvider).days, {20261210: 3, 20261211: 2});
       final prefs = await SharedPreferences.getInstance();
-      expect(jsonDecode(prefs.getString('talk.days')!), {'20261210': 3, '20261211': 2});
+      expect(jsonDecode(prefs.getString('talk.days')!), {
+        'days': {'20261210': 3, '20261211': 2},
+        'filled': <String>[],
+      });
       expect(prefs.getInt('talk.since'), isNotNull);
     });
 
     test('show turns read back as they come, keep them once a source is done, and drop what didn\'t finish', () async {
       SharedPreferences.setMockInitialValues({
-        'talk.days': jsonEncode({'20261210': 3}),
+        'talk.days': _days({'20261210': 3}),
       });
       final c = container();
       final talk = c.read(talkDaysProvider.notifier);
       await talk.ready;
       talk.filling = true;
       talk.fill('tavern', {20261001: 4}, done: true);
+      expect(c.read(talkDaysProvider).days, {20261210: 3, 20261001: 4});
       talk.fill('host:local:local', {20261210: 2});
       expect(c.read(talkDaysProvider).days, {20261210: 5, 20261001: 4});
       talk.filling = false;
@@ -171,15 +178,19 @@ void main() {
       // A source is read back once.
       talk.fill('tavern', {20261001: 4}, done: true);
       expect(c.read(talkDaysProvider).days[20261001], 4);
+      // The turns and their source's being done, saved together.
       final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getStringList('talk.filled'), ['tavern']);
+      expect(jsonDecode(prefs.getString('talk.days')!), {
+        'days': {'20261210': 3, '20261001': 4},
+        'filled': ['tavern'],
+      });
     });
   });
 
   group('the heatmap', () {
     testWidgets('shows the year\'s turns, and a day\'s when its square is tapped', (tester) async {
       SharedPreferences.setMockInitialValues({
-        'talk.days': jsonEncode({'20261211': 6, '20261210': 12, '20250101': 99}),
+        'talk.days': _days({'20261211': 6, '20261210': 12, '20250101': 99}),
         'talk.seen': '20261211:6',
       });
       _phone(tester);
@@ -209,7 +220,7 @@ void main() {
 
     testWidgets('holds the count until today\'s square deepens, then rolls on and remembers', (tester) async {
       SharedPreferences.setMockInitialValues({
-        'talk.days': jsonEncode({'20261211': 9, '20261210': 4}),
+        'talk.days': _days({'20261211': 9, '20261210': 4}),
         'talk.seen': '20261211:2',
       });
       _phone(tester);

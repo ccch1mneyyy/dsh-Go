@@ -946,19 +946,28 @@ class CompanionMemoryStore {
   MemoryRow get archive => Map<String, Object?>.from(_db.select('SELECT * FROM memory_archive').single);
 
   /// Each of the person's own lines said in [fromUtcMs, toUtcMs): when, at
-  /// what offset from UTC, and in which session. A line that only stands for
-  /// a cancel (the task list writes one) is not counted.
-  List<({int saidAtUtc, int offsetMinutes, String sessionId})> sentLines(int fromUtcMs, int toUtcMs) => [
+  /// what offset from UTC, in which session, and in which Host session when
+  /// she ran there ([companionUserMessageId]). A line the task list wrote for
+  /// a cancel is not one of theirs; a cancel they typed is.
+  List<({int saidAtUtc, int offsetMinutes, String sessionId, String? hostSessionId})> sentLines(
+    int fromUtcMs,
+    int toUtcMs,
+  ) => [
     for (final row in _db.select(
-      '''SELECT said_at_utc, offset_minutes, session_id FROM memory_messages
+      '''SELECT id, said_at_utc, offset_minutes, session_id FROM memory_messages
         WHERE role='user' AND said_at_utc >= ? AND said_at_utc < ?
-          AND id NOT IN (SELECT command_message_id FROM companion_task_revisions WHERE operation='cancel')''',
+          AND (id LIKE 'user:%' OR id NOT IN
+            (SELECT command_message_id FROM companion_task_revisions WHERE operation='cancel'))''',
       [fromUtcMs, toUtcMs],
     ))
       (
         saidAtUtc: row['said_at_utc'] as int,
         offsetMinutes: row['offset_minutes'] as int,
         sessionId: row['session_id'] as String,
+        hostSessionId: switch ((row['id'] as String).split(':')) {
+          ['user', final host, _, ...] when host.isNotEmpty => host,
+          _ => null,
+        },
       ),
   ];
 

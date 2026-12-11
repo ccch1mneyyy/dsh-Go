@@ -1,8 +1,9 @@
 // How many turns you had with DSH Go each day, kept on this phone only: the
 // heatmap under 来过的日子 draws them (lib/ui/shell/talk_heatmap.dart). A turn
-// is a message of yours that went out — in a chat, in the tavern, or to her in
-// the companion room. Regenerating, continuing and her own words don't count.
-// Only the days and their counts are kept, and nothing leaves the phone.
+// is a message of yours that went out — in a chat (regenerating there resends
+// yours, so it counts), in the tavern, or to her in the companion room. A
+// tavern reply rerolled or continued, and her own words, don't count. Only the
+// days and their counts are kept, and nothing leaves the phone.
 //
 // Counting began with this version (`talk.since`). The turns before it are read
 // back once per source from what the phone and the hosts still hold
@@ -45,10 +46,11 @@ class TalkDays {
 final talkDaysProvider = NotifierProvider<TalkDaysController, TalkDays>(TalkDaysController.new);
 
 class TalkDaysController extends Notifier<TalkDays> {
+  /// The days and the sources read back, in one record: a source's turns
+  /// and its being done are saved together.
   static const _daysKey = 'talk.days';
   static const _seenKey = 'talk.seen';
   static const _sinceKey = 'talk.since';
-  static const _filledKey = 'talk.filled';
 
   /// Days kept: the heatmap's 53 weeks, and some.
   static const _keep = 400;
@@ -98,8 +100,9 @@ class TalkDaysController extends Notifier<TalkDays> {
       unawaited(prefs.setInt(_sinceKey, since));
     }
     _since = DateTime.fromMillisecondsSinceEpoch(since);
-    _filled = {...?prefs.getStringList(_filledKey)};
-    _saved = _decode(prefs.getString(_daysKey));
+    final (saved, filled) = _decode(prefs.getString(_daysKey));
+    _saved = saved;
+    _filled = filled;
     final seen = prefs.getString(_seenKey)?.split(':');
     state = TalkDays(
       days: _saved,
@@ -115,33 +118,39 @@ class TalkDaysController extends Notifier<TalkDays> {
     _ready.complete();
   }
 
-  static Map<int, int> _decode(String? json) {
-    if (json == null) return const {};
+  static (Map<int, int>, Set<String>) _decode(String? json) {
+    if (json == null) return (const {}, const {});
     try {
-      final map = jsonDecode(json);
-      if (map is! Map) return const {};
-      return {
-        for (final MapEntry(:key, :value) in map.entries)
-          if (int.tryParse('$key') case final day? when value is int && value > 0) day: value,
-      };
+      final record = jsonDecode(json);
+      if (record is! Map) return (const {}, const {});
+      final days = record['days'];
+      final filled = record['filled'];
+      return (
+        {
+          if (days is Map)
+            for (final MapEntry(:key, :value) in days.entries)
+              if (int.tryParse('$key') case final day? when value is int && value > 0) day: value,
+        },
+        {if (filled is List) ...filled.whereType<String>()},
+      );
     } on FormatException {
-      return const {};
+      return (const {}, const {});
     }
   }
 
-  /// One more turn today.
-  void count() {
+  /// One more turn, today or on the day [at] it was sent.
+  void count({DateTime? at}) {
     if (!state.loaded) {
       _early++;
       return;
     }
-    _add(1);
+    _add(1, dayKey(at ?? _now()));
   }
 
-  void _add(int turns) {
-    final today = dayKey(_now());
-    _saved = {..._saved, today: (_saved[today] ?? 0) + turns};
-    state = state.copyWith(days: {...state.days, today: (state.days[today] ?? 0) + turns});
+  void _add(int turns, [int? day]) {
+    day ??= dayKey(_now());
+    _saved = {..._saved, day: (_saved[day] ?? 0) + turns};
+    state = state.copyWith(days: {...state.days, day: (state.days[day] ?? 0) + turns});
     _save();
   }
 
@@ -152,7 +161,15 @@ class TalkDaysController extends Notifier<TalkDays> {
       for (final MapEntry(:key, :value) in _saved.entries)
         if (key >= oldest) key: value,
     };
-    unawaited(_prefs?.setString(_daysKey, jsonEncode({for (final e in _saved.entries) '${e.key}': e.value})));
+    unawaited(
+      _prefs?.setString(
+        _daysKey,
+        jsonEncode({
+          'days': {for (final e in _saved.entries) '${e.key}': e.value},
+          'filled': _filled.toList(),
+        }),
+      ),
+    );
   }
 
   /// The heatmap has shown [turns] for [day].
@@ -173,13 +190,14 @@ class TalkDaysController extends Notifier<TalkDays> {
       ...into,
       for (final MapEntry(:key, :value) in turns.entries) key: (into[key] ?? 0) + value,
     };
-    if (done) {
-      _saved = plus(_saved);
-      _filled = {..._filled, source};
-      _save();
-      unawaited(_prefs?.setStringList(_filledKey, _filled.toList()));
+    if (!done) {
+      state = state.copyWith(days: plus(_saved));
+      return;
     }
-    state = state.copyWith(days: plus(_saved));
+    _saved = plus(_saved);
+    _filled = {..._filled, source};
+    _save();
+    state = state.copyWith(days: _saved);
   }
 
   /// Reading back has begun, or finished; what didn't finish is dropped.
