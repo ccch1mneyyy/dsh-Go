@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { statSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { resolve } from 'node:path';
+import { dirname, resolve, sep } from 'node:path';
 import test from 'node:test';
 import { brotliCompressSync } from 'node:zlib';
 
@@ -28,4 +29,12 @@ test('brotli decodes with the same shared word dictionary', { skip: !prefix }, (
   }
   data.init();
   assert.equal(data.dictionary, words);
+
+  // Count the decoder's loaded sources, including transitive dictionary imports.
+  // Both packed implementations fit this budget; the literal dictionary does not.
+  const packageRoot = dirname(require.resolve('brotli/package.json')) + sep;
+  const loadedBytes = Object.keys(require.cache)
+    .filter(path => path.startsWith(packageRoot) && path.endsWith('.js'))
+    .reduce((total, path) => total + statSync(path).size, 0);
+  assert.ok(loadedBytes < 200_000, `brotli loaded ${loadedBytes} source bytes`);
 });
