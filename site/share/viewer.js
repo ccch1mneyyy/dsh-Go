@@ -1312,7 +1312,7 @@
           if (e.think) {
             var tActive = now < b.think;
             var tText = tActive ? prefix(e.think, (now - b.start) / Math.max(1, b.think - b.start)) : e.think;
-            parts.push({ key: 'k' + i, sig: (tActive ? 'a' : 'd') + tText.length + (openKeys['k' + i] ? 'o' : ''), build: function () { return thinkRow('k' + i, tText, tActive, b.think - b.start); } });
+            parts.push({ key: 'k' + i, sig: (tActive ? 'a' : 'd') + tText.length, build: function () { return thinkRow('k' + i, tText, tActive, b.think - b.start); } });
           }
           var body = e.plain || e.text;
           if (body.trim() || (done && e.cut)) {
@@ -1321,7 +1321,7 @@
           }
           return parts;
         }
-        case 'tool': return { key: 't' + i, sig: (done ? 'd' : 'r') + (openKeys['t' + i] ? 'o' : ''), build: function () { return toolRow('t' + i, e, !done); } };
+        case 'tool': return { key: 't' + i, sig: (done ? 'd' : 'r'), build: function () { return toolRow('t' + i, e, !done); } };
         case 'notice': return { key: 'n' + i, sig: '1', build: function () { return noticeRow(e); } };
         case 'command': return { key: 'c' + i, sig: '1', build: function () { return commandRow(e); } };
         default: return null;
@@ -1385,7 +1385,7 @@
       }
       if (answerThink) procParts.push(thinkPart(answer));
       var key = 'f' + ti;
-      var sig = 'f' + procParts.length + (openKeys[key] ? 'o' : '') + procParts.map(function (p) { return p.key + p.sig; }).join(',');
+      var sig = 'f' + procParts.length + procParts.map(function (p) { return p.key + p.sig; }).join(',');
       out.push({
         key: key, sig: sig, build: function () {
           return foldRow(key, tools, messages, thoughts, function () {
@@ -1402,7 +1402,7 @@
 
     function thinkPart(i) {
       var e = entries[i];
-      return { key: 'k' + i, sig: 'd' + (openKeys['k' + i] ? 'o' : ''), build: function () { return thinkRow('k' + i, e.think, false, 0); } };
+      return { key: 'k' + i, sig: 'd', build: function () { return thinkRow('k' + i, e.think, false, 0); } };
     }
 
     function footPart(ti, foot) {

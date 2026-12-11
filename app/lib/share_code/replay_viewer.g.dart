@@ -11,7 +11,7 @@ const replayViewerPage = r'''<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-GMFlHN1/1TpH6U1NLfolYNiaHoUWL6FR0eWf+24qln0='; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ba4/1trXSUIe+1EHCdLzKeK37sHNwADvYU2Rh3lDElk='; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>__DSHGO_TITLE__</title>
 <style>/* dsh-go conversation viewer (viewer.js). Shared by the landing page and the
@@ -1558,7 +1558,7 @@ const replayViewerPage = r'''<!doctype html>
           if (e.think) {
             var tActive = now < b.think;
             var tText = tActive ? prefix(e.think, (now - b.start) / Math.max(1, b.think - b.start)) : e.think;
-            parts.push({ key: 'k' + i, sig: (tActive ? 'a' : 'd') + tText.length + (openKeys['k' + i] ? 'o' : ''), build: function () { return thinkRow('k' + i, tText, tActive, b.think - b.start); } });
+            parts.push({ key: 'k' + i, sig: (tActive ? 'a' : 'd') + tText.length, build: function () { return thinkRow('k' + i, tText, tActive, b.think - b.start); } });
           }
           var body = e.plain || e.text;
           if (body.trim() || (done && e.cut)) {
@@ -1567,7 +1567,7 @@ const replayViewerPage = r'''<!doctype html>
           }
           return parts;
         }
-        case 'tool': return { key: 't' + i, sig: (done ? 'd' : 'r') + (openKeys['t' + i] ? 'o' : ''), build: function () { return toolRow('t' + i, e, !done); } };
+        case 'tool': return { key: 't' + i, sig: (done ? 'd' : 'r'), build: function () { return toolRow('t' + i, e, !done); } };
         case 'notice': return { key: 'n' + i, sig: '1', build: function () { return noticeRow(e); } };
         case 'command': return { key: 'c' + i, sig: '1', build: function () { return commandRow(e); } };
         default: return null;
@@ -1631,7 +1631,7 @@ const replayViewerPage = r'''<!doctype html>
       }
       if (answerThink) procParts.push(thinkPart(answer));
       var key = 'f' + ti;
-      var sig = 'f' + procParts.length + (openKeys[key] ? 'o' : '') + procParts.map(function (p) { return p.key + p.sig; }).join(',');
+      var sig = 'f' + procParts.length + procParts.map(function (p) { return p.key + p.sig; }).join(',');
       out.push({
         key: key, sig: sig, build: function () {
           return foldRow(key, tools, messages, thoughts, function () {
@@ -1648,7 +1648,7 @@ const replayViewerPage = r'''<!doctype html>
 
     function thinkPart(i) {
       var e = entries[i];
-      return { key: 'k' + i, sig: 'd' + (openKeys['k' + i] ? 'o' : ''), build: function () { return thinkRow('k' + i, e.think, false, 0); } };
+      return { key: 'k' + i, sig: 'd', build: function () { return thinkRow('k' + i, e.think, false, 0); } };
     }
 
     function footPart(ti, foot) {
@@ -1992,4 +1992,4 @@ DshgoViewer.boot();
 ''';
 
 /// What the page was built from (test/share_code/replay_viewer_sync_test.dart).
-const replayViewerSourceHash = '687832c33117e6326725c07a57a56441f98ad649b5d2175eb95741926720f9d0';
+const replayViewerSourceHash = '2f6b6c4f184a11527f3a25fe77a012e705a55c0677d513ae66349b85698bb9ef';
