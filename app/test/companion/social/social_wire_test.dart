@@ -479,7 +479,7 @@ void main() {
           final body = jsonDecode(request.body) as Map;
           final budget = body['max_tokens'] as int;
           final stage = switch (budget) {
-            384 => 'draft',
+            1024 => 'draft',
             1800 => 'dialogue',
             _ => 'report',
           };
@@ -525,8 +525,8 @@ void main() {
         }
         final expected = [
           if (limitedStage == 'draft') ...[
-            384,
-            if (truncatedAttempts > 0) 384,
+            1024,
+            if (truncatedAttempts > 0) 1024,
           ] else ...[
             1800,
             if (truncatedAttempts > 0 && limitedStage == 'dialogue') 1800,
@@ -602,7 +602,7 @@ void main() {
         final body = jsonDecode(request.body) as Map<String, dynamic>;
         bodies.add(body);
         return _response(switch (body['max_tokens']) {
-          384 => {
+          1024 => {
             'publicPersona': text,
             'tags': ['茶'],
             'greetingLine': '来坐坐。',
@@ -629,7 +629,7 @@ void main() {
             gift: VisitGift.tea,
             note: text,
           );
-      expect(bodies.map((body) => body['max_tokens']), [384, 1800, 1000]);
+      expect(bodies.map((body) => body['max_tokens']), [1024, 1800, 1000]);
       expect(usage.receipts.map((receipt) => receipt.partial), [false, false, false]);
       expect(usage.receipts.map((receipt) => receipt.counts?['inputTokens']), [10, 20, 30]);
       final draftInput = jsonDecode(((bodies.first['messages'] as List).single as Map)['content'] as String) as Map;

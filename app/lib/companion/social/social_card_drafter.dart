@@ -66,7 +66,8 @@ Variation $variant is for the writer only. Keep this number off the card.''';
         final text = await model(
           system: attempt == 0 ? system : '$system\nReturn the complete JSON object with the specified field types.',
           input: input,
-          maxTokens: 384,
+          // Leave room for reasoning before the short public card.
+          maxTokens: 1024,
         );
         final fields = socialJson(text);
         final tags = fields['tags'];
