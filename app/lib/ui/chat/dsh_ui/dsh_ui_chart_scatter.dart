@@ -97,11 +97,18 @@ extension on _DshUiChartViewState {
     );
   }
 
-  Widget _scatterTip(BuildContext context, _ScatterGeometry geo, int index, double width) {
+  Widget _scatterTip(BuildContext context, _ScatterGeometry geo, int index, double width) =>
+      AnimatedBuilder(animation: _morphed, builder: (context, _) => _scatterTipAt(context, geo, index, width));
+
+  /// The readout of point [index] (its final values), held to where the
+  /// point is drawn now (it moves in a glide).
+  Widget _scatterTipAt(BuildContext context, _ScatterGeometry geo, int index, double width) {
     final chart = _chart;
     final (s, p) = geo.locate(index);
-    final c = geo.center(p, geo.scale);
-    final r = geo.radius(p, geo.scale[4]);
+    final (shown, scale) = _motion.at(chart, geo.scale);
+    final (_, now) = geo.locate(index, shown);
+    final c = geo.center(now, scale);
+    final r = geo.radius(now, scale[4]);
     final many = chart.series.length > 1;
     final name = chart.series[s].name ?? (many ? context.l10n.viewChartSeries(s + 1) : null);
     return _tooltip(

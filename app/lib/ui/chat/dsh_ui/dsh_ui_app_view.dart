@@ -170,7 +170,7 @@ class _DshAppLiveState extends State<DshAppLive> {
       // closing each other.
       if (!_near) {
         _tried = false;
-      } else if (!_tried && _auto && _routeVisible && _foreground) {
+      } else if (!_tried && _auto && _routeVisible && _foreground && DshAppBudget.instance.ready) {
         _tried = true;
         _run(user: false);
       }
@@ -189,10 +189,15 @@ class _DshAppLiveState extends State<DshAppLive> {
     visible ? session.resume() : session.pause();
   }
 
-  /// Another app stopped: one waiting on screen takes its place.
+  /// Another app stopped: one waiting on screen takes its place. Or the
+  /// phone's size came in: one near the screen starts now.
   void _onBudget() {
-    if (!mounted || !_auto || _session != null || !_waiting || !_near || !_routeVisible || !_foreground) return;
-    _run(user: false, evict: false);
+    if (!mounted || !_auto || _session != null || !_near || !_routeVisible || !_foreground) return;
+    if (_waiting) {
+      _run(user: false, evict: false);
+    } else if (!_tried) {
+      _scheduleCheck();
+    }
   }
 
   /// Starts the app if the budget lets it; [user]: the person tapped run.
@@ -282,7 +287,9 @@ class _DshAppLiveState extends State<DshAppLive> {
     _errorCount = session.errors.length;
     if (session.errors.isEmpty) _errorsOpen = false;
     if (changed) setState(() {});
-    if (session.phase == DshAppPhase.ready && !session.fullscreen) _measured(session.contentHeight);
+    if (session.phase == DshAppPhase.ready && !session.fullscreen) {
+      _measured(session.contentHeight ?? (session.measures ? null : DshAppLimits.maxHeight));
+    }
   }
 
   /// The page's height, at most every 120 ms (a page that animates its
@@ -324,7 +331,7 @@ class _DshAppLiveState extends State<DshAppLive> {
       }
       session.beginFullscreen();
       CardOrigin.remember(context);
-      unawaited(Navigator.of(context).push(DshAppPage.route(session, send: _fixSend())));
+      unawaited(Navigator.of(context).push(DshAppPage.route(session, reply: dshAppReplyOf(context))));
     });
   }
 

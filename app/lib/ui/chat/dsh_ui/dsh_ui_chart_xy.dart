@@ -56,7 +56,8 @@ List<(int, double)> _areaStops(DshUiChart chart) {
       if (!_stacks(chart, s)) continue;
       final a = chart.series[s].values[i] ?? 0;
       final b = chart.series[s].values[i + 1] ?? 0;
-      if ((a > 0 && b < 0) || (a < 0 && b > 0)) cuts.add(a / (a - b));
+      // Halves first: values of opposite sign as large as a double holds.
+      if ((a > 0 && b < 0) || (a < 0 && b > 0)) cuts.add((a / 2) / (a / 2 - b / 2));
     }
     cuts.sort();
     for (final t in cuts) {
@@ -70,7 +71,7 @@ List<(int, double)> _areaStops(DshUiChart chart) {
 double _areaValue(DshUiSeries series, (int, double) stop) {
   final (i, t) = stop;
   final a = series.values[i] ?? 0;
-  return t == 0 ? a : a + ((series.values[i + 1] ?? 0) - a) * t;
+  return t == 0 ? a : a * (1 - t) + (series.values[i + 1] ?? 0) * t;
 }
 
 List<double> _xyScale(DshUiChart chart) {
@@ -233,12 +234,16 @@ class _XYGeometry {
 }
 
 class _XYPainter extends CustomPainter {
-  _XYPainter(this.geo, this.styles, this.active, this.motion) : super(repaint: motion.listenable);
+  _XYPainter(this.geo, this.styles, this.active, this.motion, {this.pinned = false})
+    : super(repaint: motion.listenable);
 
   final _XYGeometry geo;
   final _Styles styles;
   final int? active;
   final _Motion motion;
+
+  /// The axes' numbers are drawn at the page's edges ([_PinnedTicks]).
+  final bool pinned;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -256,10 +261,11 @@ class _XYPainter extends CustomPainter {
       if (geo.ticks[i] != 0) {
         canvas.drawLine(Offset(plot.left, y), Offset(plot.right, y), grid);
       }
+      if (pinned) continue;
       final label = geo.tickLabels[i];
       label.paint(canvas, Offset(plot.left - 8 - label.width, y - label.height / 2));
     }
-    for (var i = 0; i < geo.rightTicks.length; i++) {
+    for (var i = 0; i < (pinned ? 0 : geo.rightTicks.length); i++) {
       final y = right(geo.rightTicks[i]);
       if (!right.shows(y)) continue;
       final label = geo.rightLabels[i];
@@ -558,7 +564,11 @@ class _XYPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_XYPainter old) =>
-      old.geo != geo || old.active != active || old.styles != styles || !old.motion.same(motion);
+      old.geo != geo ||
+      old.active != active ||
+      old.styles != styles ||
+      old.pinned != pinned ||
+      !old.motion.same(motion);
 }
 
 // ───────────────────────── 横向柱状 ─────────────────────────

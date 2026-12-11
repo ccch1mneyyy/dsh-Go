@@ -31997,7 +31997,7 @@ class L10nEn extends L10n {
 
   @override
   String viewChartUnknownKind(String value) {
-    return 'Unknown chart $value, drawn as bars; available: bar, hbar, line, area, donut, scatter, radar, gauge, heatmap';
+    return 'Unknown chart $value, drawn as bars; available: bar, hbar, line, area, donut, scatter, radar, gauge, heatmap, gantt, funnel, waterfall, boxplot, candlestick';
   }
 
   @override
@@ -32048,6 +32048,270 @@ class L10nEn extends L10n {
   }
 
   @override
+  String get viewChartGantt => 'Gantt chart';
+
+  @override
+  String get viewChartFunnel => 'Funnel chart';
+
+  @override
+  String get viewChartWaterfall => 'Waterfall chart';
+
+  @override
+  String get viewChartBoxplot => 'Box plot';
+
+  @override
+  String get viewChartCandlestick => 'Candlestick chart';
+
+  @override
+  String get viewChartToday => 'Today';
+
+  @override
+  String get viewChartMilestone => 'Milestone';
+
+  @override
+  String get viewChartProgress => 'Progress';
+
+  @override
+  String viewChartDayCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count days', one: '1 day');
+    return '$_temp0';
+  }
+
+  @override
+  String viewChartHoursText(String value) {
+    return '$value h';
+  }
+
+  @override
+  String viewChartDateRange(String from, String to) {
+    return '$from – $to';
+  }
+
+  @override
+  String viewChartTaskSemantics(String name, String from, String to) {
+    return '$name: $from to $to';
+  }
+
+  @override
+  String viewChartProgressSemantics(String value) {
+    return 'progress $value';
+  }
+
+  @override
+  String viewChartMilestoneSemantics(String name, String at) {
+    return '$name: $at, milestone';
+  }
+
+  @override
+  String viewChartSummaryGantt(int count, String from, String to) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Gantt chart, $count tasks',
+      one: 'Gantt chart, 1 task',
+    );
+    return '$_temp0, $from to $to';
+  }
+
+  @override
+  String get viewChartShareOfFirst => 'Of the first stage';
+
+  @override
+  String get viewChartConversion => 'Conversion';
+
+  @override
+  String viewChartStageSemantics(String label, String value, String rate) {
+    return '$label $value, conversion $rate';
+  }
+
+  @override
+  String get viewChartRunningTotal => 'Running total';
+
+  @override
+  String viewChartStepSemantics(String label, String change, String total) {
+    return '$label $change, running total $total';
+  }
+
+  @override
+  String viewChartTotalSemantics(String label, String total) {
+    return '$label: total $total';
+  }
+
+  @override
+  String get viewChartMin => 'Min';
+
+  @override
+  String get viewChartQ1 => 'Q1';
+
+  @override
+  String get viewChartMedian => 'Median';
+
+  @override
+  String get viewChartQ3 => 'Q3';
+
+  @override
+  String get viewChartMax => 'Max';
+
+  @override
+  String viewChartOutliers(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count outliers', one: '1 outlier');
+    return '$_temp0';
+  }
+
+  @override
+  String viewChartSampleCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count values', one: '1 value');
+    return '$_temp0';
+  }
+
+  @override
+  String viewChartBoxSemantics(String label, String min, String q1, String median, String q3, String max) {
+    return '$label: min $min, Q1 $q1, median $median, Q3 $q3, max $max';
+  }
+
+  @override
+  String viewChartMedianOf(String label, String value) {
+    return '$label median $value';
+  }
+
+  @override
+  String get viewChartOpen => 'Open';
+
+  @override
+  String get viewChartHigh => 'High';
+
+  @override
+  String get viewChartLow => 'Low';
+
+  @override
+  String get viewChartClose => 'Close';
+
+  @override
+  String get viewChartVolume => 'Volume';
+
+  @override
+  String get viewChartChange => 'Change';
+
+  @override
+  String viewChartCandleSemantics(
+    int count,
+    String from,
+    String to,
+    String high,
+    String low,
+    String close,
+    String change,
+  ) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count candles', one: '1 candle');
+    return '$_temp0, $from to $to: high $high, low $low, last close $close, change $change';
+  }
+
+  @override
+  String viewChartSummaryCandles(int count, String close, String change) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count candles', one: '1 candle');
+    return '$_temp0, last close $close ($change)';
+  }
+
+  @override
+  String get viewChartExpectedTasks => 'Expected an array of tasks, each with a name, a start, and an end or days';
+
+  @override
+  String viewChartBadTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count tasks have', one: '1 task has');
+    return '$_temp0 no readable start date (such as 2026-12-01); skipped';
+  }
+
+  @override
+  String viewChartTaskSwapped(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count tasks end', one: '1 task ends');
+    return '$_temp0 before they start; swapped';
+  }
+
+  @override
+  String get viewChartBadDate => 'Expected a date, such as 2026-12-01';
+
+  @override
+  String viewChartItemLimit(int count, int limit) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count items', one: '1 item');
+    return '$_temp0, over the limit of $limit';
+  }
+
+  @override
+  String viewChartFirstItems(int limit) {
+    return 'Drawing only the first $limit';
+  }
+
+  @override
+  String get viewChartExpectedStages => 'Expected an array of stages, each with a label and a value';
+
+  @override
+  String viewChartNegativeStages(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count stages are', one: '1 stage is');
+    return '$_temp0 below 0; drawn as 0';
+  }
+
+  @override
+  String get viewChartExpectedSteps =>
+      'Expected an array of steps, each with a label and a value; mark a total with total: true';
+
+  @override
+  String get viewChartExpectedBoxes => 'Expected boxes, each with values, or min, q1, median, q3 and max';
+
+  @override
+  String viewChartBadBoxes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count boxes have', one: '1 box has');
+    return '$_temp0 no numbers to read; skipped';
+  }
+
+  @override
+  String viewChartBoxOrder(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count boxes have', one: '1 box has');
+    return '$_temp0 its five numbers out of order; sorted';
+  }
+
+  @override
+  String viewChartBoxValueLimit(int limit) {
+    return 'Reading at most $limit values per box';
+  }
+
+  @override
+  String get viewChartExpectedCandles => 'Expected an array of candles, each with t, o, h, l and c';
+
+  @override
+  String viewChartBadCandles(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count candles lack',
+      one: '1 candle lacks',
+    );
+    return '$_temp0 a finite open, high, low and close; skipped';
+  }
+
+  @override
+  String viewChartCandleRange(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count candles have', one: '1 candle has');
+    return '$_temp0 a high or low inside its open and close; widened';
+  }
+
+  @override
+  String viewChartLastCandles(int limit) {
+    return 'Drawing only the latest $limit';
+  }
+
+  @override
+  String get viewChartOutliersName => 'Outliers';
+
+  @override
+  String get viewChartCountName => 'Values';
+
+  @override
+  String get viewChartQuartiles => 'Quartiles';
+
+  @override
+  String get viewChartWhiskers => 'Whiskers';
+
+  @override
   String get viewFullOpen => 'View full screen';
 
   @override
@@ -32067,6 +32331,48 @@ class L10nEn extends L10n {
 
   @override
   String get viewFullTable => 'Table';
+
+  @override
+  String get viewCardShareImage => 'Share image';
+
+  @override
+  String get viewCardCopyText => 'Copy text';
+
+  @override
+  String get viewCardCopyData => 'Copy data';
+
+  @override
+  String viewTimerAlarmText(String length) {
+    return '$length done';
+  }
+
+  @override
+  String viewTimerAlarmHours(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count hours', one: '1 hour');
+    return '$_temp0';
+  }
+
+  @override
+  String viewTimerAlarmMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count minutes', one: '1 minute');
+    return '$_temp0';
+  }
+
+  @override
+  String viewTimerAlarmSeconds(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count seconds', one: '1 second');
+    return '$_temp0';
+  }
+
+  @override
+  String get viewTimerAlarmChannel => 'Timers';
+
+  @override
+  String get viewTimerAlarmOff =>
+      'Notifications are off, so a timer can\'t tell you it\'s done while DSH Go is in the background';
+
+  @override
+  String get viewTimerAlarmSettings => 'Turn on';
 
   @override
   String get viewUiTimerStart => 'Start';

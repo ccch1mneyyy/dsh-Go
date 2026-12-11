@@ -3,12 +3,15 @@
 // See THIRD_PARTY_NOTICES.md.
 // Modified: ticks and axes of `widget-chart.js` translated to Dart and drawn
 // with CustomPainter; touch instead of hover; horizontal bars and a donut added;
-// stacked and combined bars, scatter, radar, gauge and heatmap added.
+// stacked and combined bars, scatter, radar, gauge, heatmap, gantt, funnel,
+// waterfall, box plot and candlestick added; a wide chart's axis pinned.
 
 import 'dart:math' as math;
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart' show DateFormat;
 
 import '../../../l10n/l10n.dart';
 import '../../theme/theme.dart';
@@ -22,6 +25,12 @@ part 'dsh_ui_chart_scatter.dart';
 part 'dsh_ui_chart_radar.dart';
 part 'dsh_ui_chart_gauge.dart';
 part 'dsh_ui_chart_heatmap.dart';
+part 'dsh_ui_chart_frame.dart';
+part 'dsh_ui_chart_gantt.dart';
+part 'dsh_ui_chart_funnel.dart';
+part 'dsh_ui_chart_waterfall.dart';
+part 'dsh_ui_chart_boxplot.dart';
+part 'dsh_ui_chart_candle.dart';
 
 /// 约四段的整齐刻度（1、2、2.5、5 × 10ⁿ），覆盖 [low]..[high]。
 /// 非有限数、零跨度、极端量级都不会死循环或抛异常。
@@ -75,7 +84,12 @@ List<double> dshUiValueAxis(Iterable<double> values, {required bool zero}) {
   var pad = (high - low) * 0.1;
   if (pad == 0 || !pad.isFinite) pad = high.abs() * 0.1;
   if (pad == 0 || !pad.isFinite) pad = 1;
-  return dshUiNiceTicks(low - pad, high + pad);
+  // The room round the values never carries the axis across zero (values
+  // all of one sign keep to their side of it).
+  return dshUiNiceTicks(
+    low >= 0 ? math.max(0, low - pad) : low - pad,
+    high <= 0 ? math.min(0, high + pad) : high + pad,
+  );
 }
 
 /// 「3,800 元」「38%」。
@@ -99,6 +113,11 @@ bool dshUiChartsAlign(DshUiChart a, DshUiChart b) {
   if (ha != null && hb != null && (!listEquals(ha.rows, hb.rows) || !listEquals(ha.columns, hb.columns))) {
     return false;
   }
+  if (a.gantt?.tasks.length != b.gantt?.tasks.length || a.gantt?.timed != b.gantt?.timed) return false;
+  if (a.boxplot?.boxes.length != b.boxplot?.boxes.length || a.boxplot?.horizontal != b.boxplot?.horizontal) {
+    return false;
+  }
+  if (a.candles?.candles.length != b.candles?.candles.length || !listEquals(a.totals, b.totals)) return false;
   return listEquals(a.categories, b.categories);
 }
 
@@ -163,6 +182,65 @@ DshUiChart dshUiLerpChart(DshUiChart a, DshUiChart b, double t) => DshUiChart(
     ),
     (_, final to) => to,
   },
+  gantt: switch ((a.gantt, b.gantt)) {
+    (final from?, final to?) => DshUiGantt(
+      tasks: [
+        for (var i = 0; i < to.tasks.length; i++)
+          DshUiGanttTask(
+            name: to.tasks[i].name,
+            start: _lerpTime(from.tasks[i].start, to.tasks[i].start, t),
+            end: _lerpTime(from.tasks[i].end, to.tasks[i].end, t),
+            progress: _lerpValue(from.tasks[i].progress, to.tasks[i].progress, t),
+            group: to.tasks[i].group,
+            milestone: to.tasks[i].milestone,
+          ),
+      ],
+      today: to.today,
+      showToday: to.showToday,
+      timed: to.timed,
+    ),
+    (_, final to) => to,
+  },
+  boxplot: switch ((a.boxplot, b.boxplot)) {
+    (final from?, final to?) => DshUiBoxplot(
+      boxes: [
+        for (var i = 0; i < to.boxes.length; i++)
+          DshUiBox(
+            min: _mix(from.boxes[i].min, to.boxes[i].min, t),
+            q1: _mix(from.boxes[i].q1, to.boxes[i].q1, t),
+            median: _mix(from.boxes[i].median, to.boxes[i].median, t),
+            q3: _mix(from.boxes[i].q3, to.boxes[i].q3, t),
+            max: _mix(from.boxes[i].max, to.boxes[i].max, t),
+            outliers: to.boxes[i].outliers,
+            count: to.boxes[i].count,
+          ),
+      ],
+      horizontal: to.horizontal,
+    ),
+    (_, final to) => to,
+  },
+  candles: switch ((a.candles, b.candles)) {
+    (final from?, final to?) => DshUiCandles(
+      candles: [
+        for (var i = 0; i < to.candles.length; i++)
+          DshUiCandle(
+            open: _mix(from.candles[i].open, to.candles[i].open, t),
+            high: _mix(from.candles[i].high, to.candles[i].high, t),
+            low: _mix(from.candles[i].low, to.candles[i].low, t),
+            close: _mix(from.candles[i].close, to.candles[i].close, t),
+            volume: _lerpValue(from.candles[i].volume, to.candles[i].volume, t),
+          ),
+      ],
+      riseRed: to.riseRed,
+    ),
+    (_, final to) => to,
+  },
+  totals: b.totals,
+);
+
+DateTime _lerpTime(DateTime from, DateTime to, double t) => DateTime.fromMicrosecondsSinceEpoch(
+  _mix(from.microsecondsSinceEpoch.toDouble(), to.microsecondsSinceEpoch.toDouble(), t).round(),
+  isUtc: true,
 );
 
 /// [a] and [b] draw the same (the view does not draw a truncation note).
@@ -225,7 +303,71 @@ bool _sameChart(DshUiChart a, DshUiChart b) {
       if (!listEquals(ha.values[r], hb.values[r])) return false;
     }
   }
+  if (!listEquals(a.totals, b.totals)) return false;
+  final (ta, tb) = (a.gantt, b.gantt);
+  if (ta != null || tb != null) {
+    if (ta == null ||
+        tb == null ||
+        ta.today != tb.today ||
+        ta.showToday != tb.showToday ||
+        ta.timed != tb.timed ||
+        ta.tasks.length != tb.tasks.length) {
+      return false;
+    }
+    for (var i = 0; i < ta.tasks.length; i++) {
+      final (x, y) = (ta.tasks[i], tb.tasks[i]);
+      if (x.name != y.name ||
+          x.start != y.start ||
+          x.end != y.end ||
+          x.progress != y.progress ||
+          x.group != y.group ||
+          x.milestone != y.milestone) {
+        return false;
+      }
+    }
+  }
+  final (ba, bb) = (a.boxplot, b.boxplot);
+  if (ba != null || bb != null) {
+    if (ba == null || bb == null || ba.horizontal != bb.horizontal || ba.boxes.length != bb.boxes.length) return false;
+    for (var i = 0; i < ba.boxes.length; i++) {
+      final (x, y) = (ba.boxes[i], bb.boxes[i]);
+      if (x.min != y.min ||
+          x.q1 != y.q1 ||
+          x.median != y.median ||
+          x.q3 != y.q3 ||
+          x.max != y.max ||
+          x.count != y.count ||
+          !listEquals(x.outliers, y.outliers)) {
+        return false;
+      }
+    }
+  }
+  final (ca, cb) = (a.candles, b.candles);
+  if (ca != null || cb != null) {
+    if (ca == null || cb == null || ca.riseRed != cb.riseRed || ca.candles.length != cb.candles.length) return false;
+    for (var i = 0; i < ca.candles.length; i++) {
+      final (x, y) = (ca.candles[i], cb.candles[i]);
+      if (x.open != y.open || x.high != y.high || x.low != y.low || x.close != y.close || x.volume != y.volume) {
+        return false;
+      }
+    }
+  }
   return true;
+}
+
+/// Where [v] sits from [lo] to [hi] (0..1 inside): halves first, so a range
+/// as wide as a double holds does not overflow. 0 for an empty range.
+double _fraction(double v, double lo, double hi) {
+  final span = hi / 2 - lo / 2;
+  return span > 0 && span.isFinite ? (v / 2 - lo / 2) / span : 0;
+}
+
+/// A finite number above [lo] (as high again, or 1 above), short of where a
+/// double runs out.
+double _finiteAbove(double lo) {
+  final up = lo + math.max(lo.abs(), 1);
+  if (up.isFinite) return up;
+  return lo < double.maxFinite ? double.maxFinite : lo;
 }
 
 /// Weighted, not from + (to - from) * t: opposite huge values stay finite,
@@ -253,12 +395,132 @@ List<double> _scaleOf(DshUiChart chart) => switch (chart.kind) {
   DshUiChartKind.scatter => _scatterScale(chart),
   DshUiChartKind.radar => _radarScale(chart),
   DshUiChartKind.heatmap => _heatScale(chart),
-  DshUiChartKind.donut || DshUiChartKind.gauge => const [],
+  DshUiChartKind.gantt => _ganttScale(chart),
+  DshUiChartKind.waterfall => _waterfallScale(chart),
+  DshUiChartKind.boxplot => _boxScale(chart),
+  DshUiChartKind.candlestick => _candleScale(chart),
+  DshUiChartKind.donut || DshUiChartKind.gauge || DshUiChartKind.funnel => const [],
 };
+
+/// 图例（≥ 2 组，甘特图是 ≥ 2 个分组）+ 单位。环形图的图例在图旁边；仪表、散点的单位写在数上和轴上。
+Widget? _chartHeader(BuildContext context, DshUiChart chart) {
+  final theme = Theme.of(context);
+  final dsh = DshColors.of(context);
+  final palette = DshUiPalette.of(context);
+  final names = switch (chart) {
+    DshUiChart(gantt: final g?) => g.groups,
+    DshUiChart(kind: DshUiChartKind.donut || DshUiChartKind.gauge || DshUiChartKind.heatmap) => const <String>[],
+    _ => [for (var i = 0; i < chart.series.length; i++) chart.series[i].name ?? context.l10n.viewChartSeries(i + 1)],
+  };
+  final legend = names.length > 1;
+  // 环形图、漏斗和单组横向柱状图的每个数都带着单位，不再单独写一行。
+  final unitWithValues = switch (chart.kind) {
+    DshUiChartKind.donut || DshUiChartKind.gauge || DshUiChartKind.scatter || DshUiChartKind.funnel => true,
+    DshUiChartKind.hbar => chart.series.length == 1 || chart.stacked,
+    _ => false,
+  };
+  final units = [
+    if (!unitWithValues && chart.unit != null && chart.unit!.isNotEmpty) context.l10n.viewChartUnit(chart.unit!),
+    if (chart.dual && chart.unitRight != null && chart.unitRight!.isNotEmpty)
+      context.l10n.viewChartUnitRight(chart.unitRight!),
+  ];
+  if (!legend && units.isEmpty) return null;
+  final label = theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, fontSize: 12);
+  final unitText = units.isEmpty ? null : Text(units.join('  ·  '), style: label?.copyWith(color: dsh.textTertiary));
+  if (!legend) return Align(alignment: Alignment.centerLeft, child: unitText);
+  return Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Expanded(
+        child: Wrap(
+          spacing: 12,
+          runSpacing: 4,
+          children: [
+            for (var i = 0; i < names.length; i++)
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _Key(color: palette[i % palette.length], shape: _keyShape(chart, i)),
+                  const SizedBox(width: 6),
+                  Text(names[i], style: label),
+                ],
+              ),
+          ],
+        ),
+      ),
+      if (unitText != null) ...[const SizedBox(width: 12), unitText],
+    ],
+  );
+}
+
+/// A chart's key and unit on their own (with the gap under them), for a
+/// page that keeps them in view above a wide chart ([DshUiChartView.header]
+/// off).
+class DshUiChartHeader extends StatelessWidget {
+  const DshUiChartHeader({super.key, required this.chart});
+
+  final DshUiChart chart;
+
+  @override
+  Widget build(BuildContext context) => switch (_chartHeader(context, chart)) {
+    final header? => Padding(padding: const EdgeInsets.only(bottom: 12), child: header),
+    null => const SizedBox.shrink(),
+  };
+}
+
+/// The room a chart's value axes take at its left and right, outside the
+/// slots of its categories (what a page as wide as its slots adds to them).
+(double, double) dshUiChartGutters(BuildContext context, DshUiChart chart) {
+  final styles = _chartStyles(context);
+  double widest(List<double> ticks) =>
+      ticks.fold(0.0, (w, t) => math.max(w, styles.text(formatDshUiCompact(t), styles.tick).width));
+  return switch (chart.kind) {
+    DshUiChartKind.bar || DshUiChartKind.line || DshUiChartKind.area => () {
+      final (left, right) = _xyAxes(chart);
+      return (widest(left) + 8, right == null ? 0.0 : widest(right) + 8);
+    }(),
+    DshUiChartKind.waterfall => (widest(_waterfallTicks(chart)) + 8, 0.0),
+    DshUiChartKind.candlestick => (widest(_candleTicks(chart)) + 8, 0.0),
+    _ => (0.0, 0.0),
+  };
+}
+
+_Styles _chartStyles(BuildContext context) {
+  final theme = Theme.of(context);
+  final dsh = DshColors.of(context);
+  final small = theme.textTheme.labelSmall!.copyWith(fontSize: 11);
+  final palette = DshUiPalette.of(context);
+  return _Styles(
+    tick: AppType.tabular(small.copyWith(color: dsh.textTertiary)),
+    category: small.copyWith(color: dsh.textTertiary),
+    value: AppType.tabular(small.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+    label: theme.textTheme.bodySmall!.copyWith(color: theme.colorScheme.onSurface),
+    grid: theme.colorScheme.outlineVariant.withValues(alpha: 0.7),
+    baseline: theme.colorScheme.outlineVariant,
+    guide: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.35),
+    surface: context.dshUiCardSurface,
+    ink: theme.colorScheme.onSurface,
+    primary: theme.colorScheme.primary,
+    // Arcs and bands want the chart colours' strength; the text tones are
+    // darker. Red is the only one the chart colours do not have.
+    tones: [palette[2 % palette.length], palette[3 % palette.length], dsh.danger, palette[0]],
+    dark: theme.brightness == Brightness.dark,
+    palette: palette,
+    scaler: MediaQuery.textScalerOf(context),
+    fadeUnselected: DshUiPluginStyles.viewOf(context) == null,
+  );
+}
 
 /// `chart` 组件。
 class DshUiChartView extends StatefulWidget {
-  const DshUiChartView({super.key, required this.chart, this.animate = false, this.height});
+  const DshUiChartView({
+    super.key,
+    required this.chart,
+    this.animate = false,
+    this.height,
+    this.header = true,
+    this.pinned,
+  });
 
   final DshUiChart chart;
 
@@ -269,6 +531,15 @@ class DshUiChartView extends StatefulWidget {
   /// scatter's axis titles come on top. null for the card's own size. Every
   /// kind fills it at any (bounded) width.
   final double? height;
+
+  /// The key and unit above the drawing; off where a wide chart's page shows
+  /// [DshUiChartHeader] above the scrolling drawing instead.
+  final bool header;
+
+  /// The sideways scroll of a page the chart is wider than: its value axis
+  /// (a gantt chart's names) stays at the page's left edge (and a second axis
+  /// at its right) while the plot scrolls under it.
+  final ScrollController? pinned;
 
   @override
   State<DshUiChartView> createState() => _DshUiChartViewState();
@@ -386,6 +657,11 @@ class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStat
       DshUiChartKind.radar => _radar(context, styles),
       DshUiChartKind.gauge => _gauge(context, styles),
       DshUiChartKind.heatmap => _heatmap(context, styles),
+      DshUiChartKind.gantt => _gantt(context, styles),
+      DshUiChartKind.funnel => _funnel(context, styles),
+      DshUiChartKind.waterfall => _waterfall(context, styles),
+      DshUiChartKind.boxplot => _boxplot(context, styles),
+      DshUiChartKind.candlestick => _candlestick(context, styles),
     };
     return Semantics(
       label: _semantics(chart),
@@ -394,7 +670,8 @@ class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStat
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (_header(context) case final header?) ...[header, const SizedBox(height: 12)],
+            if (widget.header)
+              if (_chartHeader(context, chart) case final header?) ...[header, const SizedBox(height: 12)],
             body,
           ],
         ),
@@ -402,83 +679,7 @@ class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStat
     );
   }
 
-  /// 图例（≥ 2 组）+ 单位。环形图的图例在图旁边；仪表、散点的单位写在数上和轴上。
-  Widget? _header(BuildContext context) {
-    final chart = _chart;
-    final theme = Theme.of(context);
-    final dsh = DshColors.of(context);
-    final palette = DshUiPalette.of(context);
-    final legend =
-        chart.series.length > 1 &&
-        switch (chart.kind) {
-          DshUiChartKind.donut || DshUiChartKind.gauge || DshUiChartKind.heatmap => false,
-          _ => true,
-        };
-    // 环形图和单组横向柱状图的每个数都带着单位，不再单独写一行。
-    final unitWithValues = switch (chart.kind) {
-      DshUiChartKind.donut || DshUiChartKind.gauge || DshUiChartKind.scatter => true,
-      DshUiChartKind.hbar => chart.series.length == 1 || chart.stacked,
-      _ => false,
-    };
-    final units = [
-      if (!unitWithValues && chart.unit != null && chart.unit!.isNotEmpty) context.l10n.viewChartUnit(chart.unit!),
-      if (chart.dual && chart.unitRight != null && chart.unitRight!.isNotEmpty)
-        context.l10n.viewChartUnitRight(chart.unitRight!),
-    ];
-    if (!legend && units.isEmpty) return null;
-    final label = theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, fontSize: 12);
-    final unitText = units.isEmpty ? null : Text(units.join('  ·  '), style: label?.copyWith(color: dsh.textTertiary));
-    if (!legend) return Align(alignment: Alignment.centerLeft, child: unitText);
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: Wrap(
-            spacing: 12,
-            runSpacing: 4,
-            children: [
-              for (var i = 0; i < chart.series.length; i++)
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _Key(color: palette[i % palette.length], shape: _keyShape(chart, i)),
-                    const SizedBox(width: 6),
-                    Text(chart.series[i].name ?? context.l10n.viewChartSeries(i + 1), style: label),
-                  ],
-                ),
-            ],
-          ),
-        ),
-        if (unitText != null) ...[const SizedBox(width: 12), unitText],
-      ],
-    );
-  }
-
-  _Styles _styles(BuildContext context) {
-    final theme = Theme.of(context);
-    final dsh = DshColors.of(context);
-    final small = theme.textTheme.labelSmall!.copyWith(fontSize: 11);
-    final palette = DshUiPalette.of(context);
-    return _Styles(
-      tick: AppType.tabular(small.copyWith(color: dsh.textTertiary)),
-      category: small.copyWith(color: dsh.textTertiary),
-      value: AppType.tabular(small.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-      label: theme.textTheme.bodySmall!.copyWith(color: theme.colorScheme.onSurface),
-      grid: theme.colorScheme.outlineVariant.withValues(alpha: 0.7),
-      baseline: theme.colorScheme.outlineVariant,
-      guide: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.35),
-      surface: context.dshUiCardSurface,
-      ink: theme.colorScheme.onSurface,
-      primary: theme.colorScheme.primary,
-      // Arcs and bands want the chart colours' strength; the text tones are
-      // darker. Red is the only one the chart colours do not have.
-      tones: [palette[2 % palette.length], palette[3 % palette.length], dsh.danger, palette[0]],
-      dark: theme.brightness == Brightness.dark,
-      palette: palette,
-      scaler: MediaQuery.textScalerOf(context),
-      fadeUnselected: DshUiPluginStyles.viewOf(context) == null,
-    );
-  }
+  _Styles _styles(BuildContext context) => _chartStyles(context);
 
   // ── 柱状 / 折线 / 面积 ─────────────────────────────────
 
@@ -500,8 +701,32 @@ class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStat
               clipBehavior: Clip.none,
               children: [
                 Positioned.fill(
-                  child: RepaintBoundary(child: CustomPaint(painter: _XYPainter(geo, styles, _active, _motion))),
+                  child: RepaintBoundary(
+                    child: CustomPaint(
+                      painter: _XYPainter(geo, styles, _active, _motion, pinned: widget.pinned != null),
+                    ),
+                  ),
                 ),
+                if (widget.pinned case final scroll?)
+                  Positioned.fill(
+                    child: RepaintBoundary(
+                      child: CustomPaint(
+                        painter: _PinnedTicks(
+                          scroll: scroll,
+                          styles: styles,
+                          left: geo.plot.left,
+                          ticks: geo.ticks,
+                          labels: geo.tickLabels,
+                          scaleAt: () => geo.left(_motion.at(geo.chart, geo.scale).$2),
+                          motion: _motion.listenable,
+                          right: box.maxWidth - geo.plot.right,
+                          rightTicks: geo.rightTicks,
+                          rightLabels: geo.rightLabels,
+                          rightScaleAt: () => geo.right(_motion.at(geo.chart, geo.scale).$2),
+                        ),
+                      ),
+                    ),
+                  ),
                 if (_active case final index?)
                   _tooltip(
                     context,
@@ -790,6 +1015,11 @@ class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStat
       DshUiChartKind.scatter => _scatterSemantics(chart),
       DshUiChartKind.gauge => _gaugeSemantics(chart),
       DshUiChartKind.heatmap => _heatSemantics(chart),
+      DshUiChartKind.gantt => _ganttSemantics(chart),
+      DshUiChartKind.funnel => _funnelSemantics(chart),
+      DshUiChartKind.waterfall => _waterfallSemantics(chart),
+      DshUiChartKind.boxplot => _boxSemantics(chart),
+      DshUiChartKind.candlestick => _candleSemantics(chart),
       _ => _categorySemantics(chart),
     };
     return appL10n.viewChartSemantics(_kindName(chart), data);
@@ -824,6 +1054,11 @@ String _kindName(DshUiChart chart) => switch (chart.kind) {
   DshUiChartKind.radar => appL10n.viewChartRadar,
   DshUiChartKind.gauge => appL10n.viewChartGauge,
   DshUiChartKind.heatmap => appL10n.viewChartHeatmap,
+  DshUiChartKind.gantt => appL10n.viewChartGantt,
+  DshUiChartKind.funnel => appL10n.viewChartFunnel,
+  DshUiChartKind.waterfall => appL10n.viewChartWaterfall,
+  DshUiChartKind.boxplot => appL10n.viewChartBoxplot,
+  DshUiChartKind.candlestick => appL10n.viewChartCandlestick,
 };
 
 /// Series [s] of [chart] stands on the ones before it.
@@ -856,7 +1091,7 @@ enum _KeyShape { square, line, dot }
 
 _KeyShape _keyShape(DshUiChart chart, int s) => switch (chart.kind) {
   DshUiChartKind.bar => chart.series[s].line ? _KeyShape.line : _KeyShape.square,
-  DshUiChartKind.hbar => _KeyShape.square,
+  DshUiChartKind.hbar || DshUiChartKind.gantt => _KeyShape.square,
   DshUiChartKind.scatter => _KeyShape.dot,
   _ => _KeyShape.line,
 };
@@ -907,8 +1142,10 @@ class _TooltipLayout extends SingleChildLayoutDelegate {
   final double above;
   final double? avoid;
 
+  /// As tall as it needs: over a chart shorter than its rows it runs past
+  /// the chart's bottom rather than overflow.
   @override
-  BoxConstraints getConstraintsForChild(BoxConstraints constraints) => constraints.loosen();
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) => BoxConstraints(maxWidth: constraints.maxWidth);
 
   @override
   Offset getPositionForChild(Size size, Size child) {

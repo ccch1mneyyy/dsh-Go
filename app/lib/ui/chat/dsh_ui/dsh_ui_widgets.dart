@@ -17,7 +17,7 @@ import 'dsh_ui_model.dart';
 import 'dsh_ui_plot.dart';
 import 'dsh_ui_quiz.dart';
 import 'dsh_ui_checklist.dart';
-import 'dsh_ui_fullscreen.dart';
+import 'dsh_ui_actions.dart';
 import 'dsh_ui_timer.dart';
 import 'dsh_ui_rolling.dart';
 import 'dsh_ui_plugin_styles.dart';
@@ -119,20 +119,23 @@ class _DshUiCardState extends State<DshUiCard> {
     final view = widget.view;
     final theme = Theme.of(context);
     final answering = _answering(DshUiScope.maybeOf(context));
-    Widget content(BuildContext context, DshUiView shown) => Column(
-      key: _content,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (shown.title case final title?) ...[
-          Semantics(
-            header: true,
-            child: Text(title, style: theme.textTheme.titleMedium?.copyWith(color: theme.colorScheme.onSurface)),
-          ),
-          const SizedBox(height: 12),
+    Widget content(BuildContext context, DshUiView shown) => DshUiCardActions(
+      view: shown,
+      child: Column(
+        key: _content,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (shown.title case final title?) ...[
+            Semantics(
+              header: true,
+              child: Text(title, style: theme.textTheme.titleMedium?.copyWith(color: theme.colorScheme.onSurface)),
+            ),
+            const SizedBox(height: 12),
+          ],
+          DshUiNodeView(node: shown.root),
+          if (widget.trailing case final trailing?) ...[const SizedBox(height: DshUiMetrics.gap), trailing],
         ],
-        DshUiNodeView(node: shown.root),
-        if (widget.trailing case final trailing?) ...[const SizedBox(height: DshUiMetrics.gap), trailing],
-      ],
+      ),
     );
     final mode = answering.mode;
     final sendingForm = mode == _Mode.sending && answering.sending?.kind == DshUiReplyKind.form;
@@ -245,11 +248,10 @@ class DshUiNodeView extends StatelessWidget {
     final animate = _CardContext.of(context)?.animate ?? plugin?.animate ?? false;
     final node = this.node;
     if (DshUiPluginScope.hides(context, node)) return const SizedBox.shrink();
-    // A model card's charts, plots and big tables open full screen from a key
-    // above them. Plugin views keep the layout their author drew.
-    final card = plugin == null ? _CardContext.of(context) : null;
-    Widget expandable(Widget child) =>
-        card == null ? child : DshUiExpandable(node: node, title: card.view.title, child: child);
+    // Charts, plots and tables have a long-press sheet; a model card's big
+    // ones also a full-screen key above them. Plugin views keep the layout
+    // their author drew.
+    Widget expandable(Widget child) => DshUiPieceActions(node: node, child: child);
     final Widget base = switch (node) {
       DshUiLayout(row: false) => _StackView(node: node, depth: depth),
       DshUiLayout(row: true) => _RowView(node: node, depth: depth),
