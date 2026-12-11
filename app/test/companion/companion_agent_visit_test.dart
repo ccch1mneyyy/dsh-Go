@@ -1027,6 +1027,7 @@ class _ScreenClockAgent extends CompanionAgent {
     required ({HostRef host, DshClient? client})? Function() host,
     required super.apiKey,
     required super.client,
+    super.onUsageSettled,
     this.elapsedMilliseconds,
   }) : super(ref: ref, memoryTransport: memoryTransport, host: host);
 
@@ -1046,6 +1047,7 @@ class _Visit {
   final List<http.Response> replies;
   final requests = <Map<String, Object?>>[];
   final native = <MethodCall>[];
+  final settlements = <({Map<String, Object?> counts, bool partial})>[];
   final _RoomUi ui;
   ProviderContainer? _container;
   ProviderSubscription<CompanionAgent>? _keep;
@@ -1117,6 +1119,7 @@ class _Visit {
         memoryTransport: memoryTransport ?? (() => background),
         host: () => null,
         apiKey: () => apiKey,
+        onUsageSettled: (counts, {required partial}) => visit.settlements.add((counts: counts, partial: partial)),
         client: () => MockClient((request) async {
           if (auxiliary?.call(request) case final response?) return response;
           visit.requests.add(Map<String, Object?>.from(jsonDecode(request.body) as Map));
@@ -3917,6 +3920,158 @@ void main() {
         expect([row['input_uncached'], row['output_tokens']], [null, null]);
       }
     });
+  }
+
+  for (final classify in [true, false]) {
+    for (final complete in [true, false]) {
+      test(
+        'Full ${classify ? 'screen classification' : 'screen aside'} settles usage after a read-only receipt failure (complete=$complete)',
+        () async {
+          final directory = await Directory.systemTemp.createTemp('host-readonly-usage-');
+          addTearDown(() => directory.delete(recursive: true));
+          final path = '${directory.path}/memory.sqlite';
+          final peer = await NotesPeer.open();
+          addTearDown(peer.close);
+          late final _Visit visit;
+          late final String requestId;
+          var posts = 0, modelPosts = 0;
+          final words = classify ? '{"scene":"reading"}' : 'The red boat has reached the shore.';
+          final routed = HostModelRoute()
+            ..model = () => MockClient((_) async {
+              modelPosts++;
+              return complete ? _message(words: words) : _unfinished(words, dropped: true);
+            });
+          peer.respond = (request, body) async {
+            if (request.uri.path != hostAgentPath || request.uri.queryParameters['kind'] == 'screen') {
+              await NotesPeer.json(request, {}, status: 404);
+              return;
+            }
+            if (request.method == 'GET') {
+              await NotesPeer.json(request, routed.capability);
+              return;
+            }
+            posts++;
+            final frames = await routed.answer(request.method, body).body.toList();
+            final response = request.response..bufferOutput = false;
+            response.headers.contentType = ContentType.parse('application/x-ndjson');
+            for (final frame in frames) {
+              response.add(frame);
+              if ((jsonDecode(utf8.decode(frame)) as Map)['type'] == 'dispatch') {
+                await response.flush();
+                await _until(() => visit.memory.store.requests().single['sent_at_ms'] != null);
+                final sent = visit.memory.store.requests().single;
+                expect(sent['sent_at_ms'], _now);
+                expect(sent['uncertain_at_ms'], isNotNull);
+                requestId = sent['id']! as String;
+                // The real dispatch write has succeeded; only the returned receipt is read-only.
+                visit.database.execute('PRAGMA query_only=ON');
+              }
+            }
+            await response.close();
+          };
+          SharedPreferences.setMockInitialValues({
+            'companion_mode': 'full',
+            'companion_initiative_enabled': false,
+            'companion_sessions': jsonEncode({
+              'local:local': {'id': 'readonly-host-room', 'full': true},
+            }),
+          });
+          final parent = Zone.current;
+          final opened = Completer<_Visit>();
+          var closing = false;
+          runZonedGuarded(
+            () {
+              _Visit.open(
+                [],
+                apiKey: '',
+                memoryPath: path,
+                connection: HostConnection(client: peer.client, isLocal: true),
+              ).then(opened.complete, onError: opened.completeError);
+            },
+            (error, stack) {
+              // Match the existing read-only fixture: cleanup may retry the same physical receipt.
+              if (!(closing && error is SqliteException && error.resultCode == SqlError.SQLITE_READONLY)) {
+                parent.handleUncaughtError(error, stack);
+              }
+            },
+          );
+          visit = await opened.future;
+          await _screenStoryResident(visit, _AmbientUi()).openMemory();
+          await visit.container.read(companionSessionsProvider.notifier).ready;
+          await visit.container.read(companionPersonaProvider.notifier).ready;
+          await visit.container.read(companionModeProvider.notifier).choose(CompanionMode.full);
+          try {
+            await expectLater(
+              classify
+                  ? visit.agent.classifyScreen(
+                      context: {'type': 'screen_observation', 'text': 'Reading chapter eight.'},
+                    )
+                  : visit.agent.observeScreen(
+                      context: {
+                        'type': 'screen_observation',
+                        'observed_at_ms': _now,
+                        'capture_method': 'tree',
+                        'text': 'A boat is reaching the shore.',
+                      },
+                      isCurrentObservation: () async => true,
+                    ),
+              throwsA(
+                isA<SqliteException>().having((error) => error.resultCode, 'resultCode', SqlError.SQLITE_READONLY),
+              ),
+            );
+          } finally {
+            closing = true;
+            try {
+              await visit.close();
+            } on SqliteException catch (error) {
+              expect(error.resultCode, SqlError.SQLITE_READONLY);
+            }
+          }
+          expect(posts, 1);
+          expect(modelPosts, 1);
+          expect(routed.requests, hasLength(1));
+          expect(visit.requests, isEmpty, reason: 'Full uses the Host instead of the phone model');
+          final reader = sqlite3.open('$path.screen-usage.sqlite', mode: OpenMode.readOnly);
+          late final Map<String, Object?> raw;
+          try {
+            final saved = reader.select('SELECT request_id, provider, model, raw_usage FROM receipts');
+            expect(saved, hasLength(1));
+            final receipt = saved.single;
+            expect(
+              [receipt['request_id'], receipt['provider'], receipt['model']],
+              [requestId, HostModelRoute.provider, companionLightModel],
+            );
+            raw = jsonDecode(receipt['raw_usage']! as String) as Map<String, Object?>;
+          } finally {
+            reader.close();
+          }
+          expect(raw['terminal'], complete ? 'complete' : 'incomplete');
+          expect(raw['complete'], complete);
+          expect(raw['start_usage'], {'input_tokens': 12, 'output_tokens': 0});
+          for (var opening = 0; opening < 2; opening++) {
+            final fresh = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _now);
+            try {
+              final row = fresh.requests().single;
+              expect(
+                [row['id'], row['sent_at_ms'], row['provider'], row['model'], row['raw_usage']],
+                [requestId, _now, HostModelRoute.provider, companionLightModel, raw],
+              );
+              expect([row['input_uncached'], row['output_tokens']], complete ? [12, 8] : [null, null]);
+            } finally {
+              fresh.close();
+            }
+          }
+          expect(visit.settlements, [
+            (
+              counts: complete
+                  ? <String, Object?>{'inputTokens': 12, 'cacheReadTokens': 0, 'cacheWriteTokens': 0, 'outputTokens': 8}
+                  : <String, Object?>{'inputTokens': 12},
+              partial: !complete,
+            ),
+          ]);
+        },
+      );
+    }
   }
 
   test('a usable screen thought survives malformed model fields with a legal emotion', () async {
