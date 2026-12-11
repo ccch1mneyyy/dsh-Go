@@ -1178,10 +1178,11 @@
       return row;
     }
 
-    function toggle(ln, row, body, key) {
+    function toggle(ln, row, body, key, onOpen) {
       ln.setAttribute('aria-expanded', String(!body.hidden));
       function flip() {
         var open = body.hidden;
+        if (open && onOpen) onOpen();
         body.hidden = !open;
         ln.setAttribute('aria-expanded', String(open));
         row.classList.toggle('dv-open', open);
@@ -1217,7 +1218,7 @@
       return parts.join(' · ');
     }
 
-    function foldRow(key, tools, messages, thoughts, children) {
+    function foldRow(key, tools, messages, thoughts, buildChildren) {
       var row = el('div', 'dv-row dv-proc' + (openKeys[key] ? ' dv-open' : ''));
       var ln = el('div', 'dv-line');
       ln.setAttribute('role', 'button');
@@ -1233,9 +1234,14 @@
       row.appendChild(ln);
       var body = el('div', 'dv-body');
       body.hidden = !openKeys[key];
-      children.forEach(function (c) { c.classList.add('dv-quiet'); body.appendChild(c); });
+      function fill() {
+        if (!buildChildren) return;
+        buildChildren().forEach(function (c) { c.classList.add('dv-quiet'); body.appendChild(c); });
+        buildChildren = null;
+      }
+      if (!body.hidden) fill();
       row.appendChild(body);
-      toggle(ln, row, body, key);
+      toggle(ln, row, body, key, fill);
       return row;
     }
 
@@ -1355,7 +1361,9 @@
       var sig = 'f' + procParts.length + (openKeys[key] ? 'o' : '') + procParts.map(function (p) { return p.key + p.sig; }).join(',');
       out.push({
         key: key, sig: sig, build: function () {
-          return foldRow(key, tools, messages, thoughts, procParts.map(function (p) { return p.build(); }));
+          return foldRow(key, tools, messages, thoughts, function () {
+            return procParts.map(function (p) { return p.build(); });
+          });
         }
       });
       keptParts.forEach(function (x) { out.push(x); });
