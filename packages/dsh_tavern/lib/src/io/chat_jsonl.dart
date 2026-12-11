@@ -672,7 +672,7 @@ final class _ExportTree {
       'sourceHeader': _runtimeSourceHeader(_headerFor(node)),
     });
     if (own.containsKey('opaqueInspection') && !dshgo.containsKey('inspection')) {
-      dshgo['inspection'] = own['opaqueInspection'];
+      dshgo['inspection'] = own.remove('opaqueInspection');
     }
     dshgo.addAll({_namespace: own, 'tavernState': _clone(state)});
     result['dshgo'] = dshgo;
