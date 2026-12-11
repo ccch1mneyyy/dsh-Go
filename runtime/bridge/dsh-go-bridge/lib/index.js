@@ -216,16 +216,23 @@ function rejectionOf(ctx, req) {
  * already in the tables and every later registration. Returns the guard state.
  */
 function installFallbackGuard(webCtx, open) {
+  // New Connection hosts own route authentication in WebServer, including
+  // anonymous resources and the Peer passed to HTTP/upgrade handlers.
+  const nativeAdmission = connection => typeof connection?.admit === "function"
+    && typeof connection.requestRejection !== "function";
+  if (nativeAdmission(webCtx.get("connection"))) return () => "native";
   const raw = webCtx.webServer[ORIGINAL] ?? webCtx.webServer;
-  if (typeof raw.dshGoRouteRejection === "function") return "patched";
-  if (raw[GUARDED]) return "bridge";
+  if (typeof raw.dshGoRouteRejection === "function") return () => "patched";
+  if (raw[GUARDED]) return () => "bridge";
+  let mode = "bridge";
+  let undo;
   const openSet = new Set(open);
   const wrapHttp = (route) => {
     if (route[GUARDED] || openSet.has(`${route.kind} ${route.path}`)) return route;
     return {
       ...route,
       [GUARDED]: route,
-      handler: async (req, res) => {
+      handler: async (req, res, peer) => {
         const status = rejectionOf(webCtx, req);
         if (status !== undefined) {
           const unavailable = status === 503 && (sessionDeletionUnavailable(req) || pluginConfigUnavailable(req));
@@ -233,7 +240,7 @@ function installFallbackGuard(webCtx, open) {
           res.end(req.method === "HEAD" ? undefined : unavailable ? JSON.stringify(unavailable) : `${STATUS_CODES[status]}\n`);
           return;
         }
-        return route.handler(req, res);
+        return route.handler(req, res, peer);
       },
     };
   };
@@ -242,9 +249,9 @@ function installFallbackGuard(webCtx, open) {
     return {
       ...route,
       [GUARDED]: route,
-      handler: (req, socket, head) => {
+      handler: (req, socket, head, peer) => {
         const status = rejectionOf(webCtx, req);
-        if (status === undefined) return route.handler(req, socket, head);
+        if (status === undefined) return route.handler(req, socket, head, peer);
         socket.end(`HTTP/1.1 ${status} ${STATUS_CODES[status]}\r\nConnection: close\r\nContent-Length: 0\r\nX-Dsh-Go-Guard: reject\r\n\r\n`);
       },
     };
@@ -264,7 +271,10 @@ function installFallbackGuard(webCtx, open) {
     raw.register = function (route) { return register.call(this, wrapHttp(route)); };
     raw.registerUpgrade = function (route) { return registerUpgrade.call(this, wrapUpgrade(route)); };
     raw[GUARDED] = true;
-    return () => {
+    let active = true;
+    return undo = () => {
+      if (!active) return;
+      active = false;
       delete raw.register;
       delete raw.registerUpgrade;
       delete raw[GUARDED];
@@ -273,7 +283,12 @@ function installFallbackGuard(webCtx, open) {
       unwrap(raw.upgrades);
     };
   }, "dsh-go-bridge: fallback route guard");
-  return "bridge";
+  webCtx.inject(["connection"], (connected) => {
+    if (!nativeAdmission(connected.get("connection"))) return;
+    undo();
+    mode = "native";
+  });
+  return () => mode;
 }
 
 function packageList(ctx, graph) {
@@ -397,7 +412,7 @@ export function apply(ctx, config) {
   ctx.inject(["webServer"], (webCtx) => {
     webCtx.effect(() => webCtx.webServer.tapIndex(injectPromiseWithResolvers),
       "dsh-go-bridge: browser Promise.withResolvers");
-    const routeGuardMode = options.guardRoutes === false ? "off" : installFallbackGuard(webCtx, open);
+    const routeGuardMode = options.guardRoutes === false ? () => "off" : installFallbackGuard(webCtx, open);
 
     // Guard self-test: a credential-less request to an unauthenticated route registered like any
     // plugin route must be refused before its handler runs. Measured, never assumed, because the
@@ -460,7 +475,7 @@ export function apply(ctx, config) {
           ...(occupancy.unresolved === undefined ? {} : { unresolved: occupancy.unresolved }),
         },
         routeGuard: await probeGuard(),
-        routeGuardMode,
+        routeGuardMode: routeGuardMode(),
       };
     };
 

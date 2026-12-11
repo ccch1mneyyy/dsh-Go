@@ -20,7 +20,7 @@
 3. **网页 slot 接缝**：`seat_planner.dart` 按序回落——**原生适配器 → 网页岛（WebView 加载官方网页版，经 `<div data-slot="KEY">` 仅露出目标 slot）→ 「在网页版打开」→ 隐藏**。
    - **岛预算不变量**：单岛即一套完整官方 Web 客户端（~百 MB 级），严禁“每条消息一个岛”；仅支持整页、面板、浮层三种形态，同屏最多 1–2 个。
    - **多 slot 归位**：对话级视图（`conversation.view`、`sidebar.right.pane.tab` 等）收口到对话详情「插件」页签；聊天页 7 个输入/消息附加 slot 汇总至聊天页「插件」弹层；替换类高风险 slot（`replaceRisk: shadows-shipped-ui`）不覆写原生核心页面，未接线 slot 在插件详情如实提示「在网页版打开」。
-   - **安全前置**：启用网页岛前，本机引擎必须开启 `route-guard.diff` 路由守卫，阻断本机其他 App 无鉴权调用 webserver 插件路由；Relay 中转主机无 HTTP 通道，不启网页岛。
+   - **安全前置**：启用网页岛前，inventory 的 `routeGuard` 必须测得为 true；新版宿主使用 WebServer 原生路由认证，旧宿主使用补丁或桥的路由守卫，阻断本机其他 App 无鉴权调用插件路由；Relay 中转主机无 HTTP 通道，不启网页岛。
    - **审美边界**：插件只提供意图（结构、语义色调、`accent: "app"` 与白名单图标名），几何尺寸、边距与动效归 App 统一控制。
 
 ## 2. 声明式自定义（`$DSH_HOME/dsh-go/ui.json`）
