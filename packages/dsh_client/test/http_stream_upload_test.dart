@@ -209,4 +209,91 @@ void main() {
     expect(listened, isFalse);
     unawaited(source.close());
   });
+
+  test('active upload outlives the header budget without losing its response', () async {
+    final received = <int>[];
+    final server = await serve((request) async {
+      await for (final chunk in request) {
+        received.addAll(chunk);
+      }
+      request.response.write('complete');
+      await request.response.close();
+    });
+    final client = connection(server);
+    Stream<List<int>> bytes() async* {
+      for (var value = 0; value < 5; value++) {
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        yield [value];
+      }
+    }
+    final response = await client.postStream(
+      '/archive',
+      bytes(),
+      length: 5,
+      abort: DshHttpAbort(),
+      headerTimeout: const Duration(milliseconds: 150),
+      uploadIdleTimeout: const Duration(seconds: 1),
+    );
+    expect(received, [0, 1, 2, 3, 4]);
+    expect(response.statusCode, 200);
+    expect(await response.body.cast<List<int>>().transform(utf8.decoder).join(), 'complete');
+  });
+
+  for (final firstChunk in [false, true]) {
+    test('upload idle budget cancels a source ${firstChunk ? 'after progress' : 'before its first byte'}', () async {
+      final entered = Completer<void>();
+      final server = await serve((request) async {
+        await for (final _ in request) {
+          if (!entered.isCompleted) entered.complete();
+        }
+        await request.response.close();
+      });
+      final client = connection(server);
+      var cancelled = false;
+      final source = StreamController<List<int>>(onCancel: () { cancelled = true; });
+      addTearDown(source.close);
+      final pending = client.postStream(
+        '/archive',
+        source.stream,
+        length: 2,
+        abort: DshHttpAbort(),
+        headerTimeout: const Duration(seconds: 2),
+        uploadIdleTimeout: const Duration(milliseconds: 150),
+      );
+      final failed = expectLater(pending, throwsA(isA<DshTransportException>().having(
+        (error) => error.toString(), 'stage', contains('upload stalled'))));
+      if (firstChunk) {
+        source.add([1]);
+        await entered.future;
+      }
+      await failed;
+      expect(cancelled, isTrue);
+    });
+  }
+
+  test('response header budget starts after the last uploaded byte', () async {
+    final received = Completer<void>();
+    final release = Completer<void>();
+    final server = await serve((request) async {
+      await request.drain<void>();
+      received.complete();
+      await release.future;
+      await request.response.close();
+    });
+    addTearDown(() { if (!release.isCompleted) release.complete(); });
+    final client = connection(server);
+    final pending = client.postStream(
+      '/archive',
+      Stream.value([1]),
+      length: 1,
+      abort: DshHttpAbort(),
+      headerTimeout: const Duration(milliseconds: 150),
+      uploadIdleTimeout: const Duration(seconds: 2),
+    );
+    final failed = expectLater(pending, throwsA(isA<DshTransportException>().having(
+      (error) => error.toString(), 'stage', contains('headers timed out'))));
+    await received.future;
+    await failed;
+    release.complete();
+  });
 }

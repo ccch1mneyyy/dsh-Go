@@ -400,6 +400,9 @@ class DshConnection {
   /// POSTs a known-length byte stream without buffering the upload. The
   /// source is cancelled after [length] bytes, on failure, or when [abort]
   /// fires. The returned response owns the same cancellation until closed.
+  /// [headerTimeout] bounds opening the request and waiting for response
+  /// headers separately. [uploadIdleTimeout] bounds a lack of upload progress,
+  /// not the total upload duration; both default to [requestTimeout].
   Future<DshHttpStreamResponse> postStream(
     String path,
     Stream<List<int>> bytes, {
@@ -408,6 +411,7 @@ class DshConnection {
     Map<String, String>? query,
     String contentType = 'application/octet-stream',
     Duration? headerTimeout,
+    Duration? uploadIdleTimeout,
     Duration? idleTimeout = const Duration(seconds: 20),
   }) {
     if (length < 0) throw ArgumentError.value(length, 'length', 'must be non-negative');
@@ -419,6 +423,7 @@ class DshConnection {
       contentType,
       abort,
       headerTimeout ?? requestTimeout,
+      uploadIdleTimeout ?? requestTimeout,
       idleTimeout,
     ).start();
   }
@@ -800,7 +805,8 @@ final class _DshHttpStream {
     : payload = payload,
       upload = null,
       contentLength = payload.length,
-      contentType = 'application/json';
+      contentType = 'application/json',
+      uploadIdleTimeout = null;
 
   _DshHttpStream.upload(
     this.connection,
@@ -810,6 +816,7 @@ final class _DshHttpStream {
     this.contentType,
     this.abort,
     this.headerTimeout,
+    this.uploadIdleTimeout,
     this.idleTimeout,
   ) : payload = null;
 
@@ -821,6 +828,7 @@ final class _DshHttpStream {
   final String contentType;
   final DshHttpAbort abort;
   final Duration headerTimeout;
+  final Duration? uploadIdleTimeout;
   final Duration? idleTimeout;
   final _cancelled = Completer<DshHttpStreamResponse>();
   HttpClientRequest? _request;
@@ -836,15 +844,16 @@ final class _DshHttpStream {
   Future<DshHttpStreamResponse> start() async {
     if (connection._closed || abort.isAborted) throw const DshClosedException('HTTP request cancelled');
     final idle = idleTimeout;
-    if (headerTimeout <= Duration.zero || (idle != null && idle <= Duration.zero)) {
+    final uploadIdle = uploadIdleTimeout;
+    if (headerTimeout <= Duration.zero ||
+        (uploadIdle != null && uploadIdle <= Duration.zero) ||
+        (idle != null && idle <= Duration.zero)) {
       throw ArgumentError('stream timeouts must be positive');
     }
     connection._streams.add(this);
     final opened = _open();
     final result = Future.any([opened, _cancelled.future]);
-    _deadline = Timer(headerTimeout, () {
-      unawaited(_cancel(DshTransportException('POST ${uri.path} headers timed out')).catchError((Object _) {}));
-    });
+    _armDeadline(headerTimeout, 'headers timed out');
     _unsubscribe = abort._listen(() {
       unawaited(_cancel(const DshClosedException('HTTP request cancelled')).catchError((Object _) {}));
     });
@@ -854,6 +863,13 @@ final class _DshHttpStream {
       await _cancel(error);
       throw _transportError(error);
     }
+  }
+
+  void _armDeadline(Duration limit, String message) {
+    _deadline?.cancel();
+    _deadline = Timer(limit, () {
+      unawaited(_cancel(DshTransportException('POST ${uri.path} $message')).catchError((Object _) {}));
+    });
   }
 
   Object _transportError(Object error) {
@@ -883,6 +899,7 @@ final class _DshHttpStream {
       request.add(payload);
     } else {
       request.bufferOutput = false;
+      _armDeadline(uploadIdleTimeout!, 'upload stalled');
       final reader = _uploadReader = StreamIterator(upload!);
       var sent = 0;
       try {
@@ -898,6 +915,9 @@ final class _DshHttpStream {
           }
           await request.addStream(Stream.value(chunk));
           sent += chunk.length;
+          // Empty chunks are not progress. A slow producer or blocked socket
+          // still expires, while a large active upload has no total deadline.
+          if (chunk.isNotEmpty && !_closed) _armDeadline(uploadIdleTimeout!, 'upload stalled');
         }
       } finally {
         await reader.cancel();
@@ -905,6 +925,7 @@ final class _DshHttpStream {
       }
     }
     if (_closed) throw _reason ?? const DshClosedException('HTTP request cancelled');
+    if (upload != null) _armDeadline(headerTimeout, 'headers timed out');
     final response = await request.close();
     final reader = _reader = StreamIterator<List<int>>(response);
     // StreamIterator does not listen until moveNext. Subscribe now so an
