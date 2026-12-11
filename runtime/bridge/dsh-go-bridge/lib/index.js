@@ -206,7 +206,9 @@ function send(res, status, body) {
 /** Connection's verdict for one request: undefined (admit), 401, 403, or 503 while it is absent. */
 function rejectionOf(ctx, req) {
   const connection = ctx.get("connection");
-  return connection === undefined ? 503 : connection.requestRejection(req);
+  if (connection === undefined) return 503;
+  if (typeof connection.admit === "function") return connection.admit(req).rejection;
+  return connection.requestRejection(req);
 }
 
 /**
