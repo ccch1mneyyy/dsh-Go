@@ -480,6 +480,66 @@ await test('closing an image releases its document keyboard listener', async () 
   assert.deepEqual(afterClick, [baseline, baseline, baseline]);
 });
 
+await test('destroying a viewer closes only its active images', async () => {
+  const { conversation, assets } = await V.openFile(fixture.file);
+  let imageRemovals = 0, externalCalls = 0;
+  function node(tag, text) {
+    const n = viewerNode(tag, text), remove = n.remove;
+    n.remove = function () {
+      if (n.classList.contains('dv-lightbox')) imageRemovals++;
+      return remove.call(n);
+    };
+    return n;
+  }
+  const body = node('div'), hosts = [node('div'), node('div')];
+  hosts.forEach((host) => body.appendChild(host));
+  const walk = (n) => [n, ...n.children.flatMap(walk)];
+  const boxes = (host) => walk(host).filter((n) => n.classList.contains('dv-lightbox'));
+  const keydown = new Set();
+  keydown.add(() => { externalCalls++; });
+  const document = {
+    documentElement: { scrollHeight: 0 }, body,
+    createElement: (tag) => node(tag), createElementNS: (_, tag) => node(tag),
+    createTextNode: (text) => node('#text', text),
+    querySelector: (selector) => walk(body).find((n) => n.classList.contains(selector.slice(1))) || null,
+    addEventListener(type, listener) { if (type === 'keydown') keydown.add(listener); },
+    removeEventListener(type, listener) { if (type === 'keydown') keydown.delete(listener); },
+  };
+  const context = { document, window: { addEventListener() {}, removeEventListener() {}, scrollTo() {} }, clearTimeout() {} };
+  // Repeated public image activations retain their owner; node stubs do not model layout or heap use.
+  runInNewContext(readFileSync(join(here, '..', 'viewer.js'), 'utf8'), context);
+  const viewer = context.window.DshgoViewer;
+  const controls = hosts.map((host) => viewer.mount(host, conversation, { assets, download: false, autoplay: false }));
+  controls.forEach((control) => control.showAll());
+  const shots = hosts.map((host) => walk(host).find((n) => n.tagName === 'BUTTON' && n.classList.contains('dv-shot')));
+  assert.ok(shots.every(Boolean));
+  const observations = [];
+  const snapshot = () => observations.push({ boxes: hosts.map((host) => boxes(host).length), keys: keydown.size, imageRemovals });
+  shots[0].click(); shots[0].click(); shots[1].click();
+  snapshot();
+  boxes(hosts[0])[0].click();
+  snapshot();
+  controls[0].destroy();
+  snapshot();
+  for (const listener of [...keydown]) listener({ key: 'Escape', target: body });
+  snapshot();
+  controls[1].destroy();
+  snapshot();
+  viewer.mount(hosts[0], conversation, { assets, download: false, autoplay: false }).destroy();
+  snapshot();
+  for (const listener of [...keydown]) listener({ key: 'Escape', target: body });
+  assert.equal(externalCalls, 2, 'unrelated keyboard listeners survive both destroys');
+  assert.deepEqual(hosts.map((host) => host.children.length), [0, 0]);
+  assert.deepEqual(observations, [
+    { boxes: [2, 1], keys: 6, imageRemovals: 0 },
+    { boxes: [1, 1], keys: 5, imageRemovals: 1 },
+    { boxes: [0, 1], keys: 3, imageRemovals: 2 },
+    { boxes: [0, 0], keys: 2, imageRemovals: 3 },
+    { boxes: [0, 0], keys: 1, imageRemovals: 3 },
+    { boxes: [0, 0], keys: 1, imageRemovals: 3 },
+  ], 'destroy closes only owned active images; already closed images are not closed again');
+});
+
 await test('a tampered file or picture is refused', async () => {
   const env = JSON.parse(fixture.file);
   const code = env.code;
