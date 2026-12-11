@@ -3,7 +3,6 @@
 // shows a neighbor's. Tapping a line of one's own opens a one-field editor.
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../../companion/social/social_models.dart';
 import '../../../companion/social/social_public_text.dart';
@@ -248,6 +247,8 @@ class _FieldEditorState extends State<_FieldEditor> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    // The card counts code points, so an emoji with a skin tone is two. Text
+    // over the budget stays as typed; it just can't be put on the card yet.
     final (title, max, lines) = switch (widget.field) {
       OutfitField.fishName => (l10n.porchEditName, 24, 1),
       OutfitField.ownerAlias => (l10n.porchEditOwner, 24, 1),
@@ -255,6 +256,7 @@ class _FieldEditorState extends State<_FieldEditor> {
       OutfitField.tags => (l10n.porchEditTags, 40, 1),
       OutfitField.greeting => (l10n.porchEditGreeting, 30, 2),
     };
+    final over = _text.text.runes.length > max;
     return SafeArea(
       top: false,
       child: Padding(
@@ -269,18 +271,23 @@ class _FieldEditorState extends State<_FieldEditor> {
               child: TextField(
                 controller: _text,
                 autofocus: true,
-                maxLength: max,
-                inputFormatters: [_RuneBudget(max)],
                 minLines: 1,
                 maxLines: lines,
                 textInputAction: lines == 1 ? TextInputAction.done : TextInputAction.newline,
-                onSubmitted: (_) => _done(),
+                onChanged: (_) => setState(() {}),
+                onSubmitted: (_) => over ? null : _done(),
+                buildCounter: (context, {required currentLength, required isFocused, maxLength}) => Text(
+                  '${_text.text.runes.length}/$max',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: over ? Theme.of(context).colorScheme.error : DshColors.of(context).textTertiary,
+                  ),
+                ),
                 decoration: InputDecoration(hintText: widget.field == OutfitField.tags ? l10n.porchEditTagsHint : null),
               ),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(kSheetGutter, 8, kSheetGutter, 16),
-              child: FilledButton(onPressed: _done, child: Text(l10n.porchEditDone)),
+              child: FilledButton(onPressed: over ? null : _done, child: Text(l10n.porchEditDone)),
             ),
           ],
         ),
@@ -294,18 +301,6 @@ class _FieldEditorState extends State<_FieldEditor> {
 String _runePrefix(String text, int max) {
   var runes = 0;
   return text.characters.takeWhile((c) => (runes += c.runes.length) <= max).string;
-}
-
-class _RuneBudget extends TextInputFormatter {
-  const _RuneBudget(this.max);
-  final int max;
-
-  @override
-  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
-    if (newValue.text.runes.length <= max) return newValue;
-    final text = _runePrefix(newValue.text, max);
-    return TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
-  }
 }
 
 /// Her card with the porch's actions under it, in whichever state it is in.

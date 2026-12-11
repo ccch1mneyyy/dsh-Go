@@ -111,22 +111,25 @@ class _PorchPageState extends ConsumerState<PorchPage> {
       return;
     }
     // The card already out is updated at once, on top of an edit still going out.
-    final edited = edit(_publishing ?? state.card ?? card);
+    final before = _publishing;
+    final edited = edit(before ?? state.card ?? card);
     setState(() => _publishing = edited);
-    var offline = false;
+    var sent = false, offline = false;
     try {
       await runPorchAction(context, () async {
         try {
           await ref.read(companionSocialProvider.notifier).publishCard(edited);
+          sent = true;
         } on SocialException catch (e) {
           offline = e.failure == SocialFailure.offline;
           rethrow;
         }
       });
     } finally {
-      // Only an edit that couldn't go out for want of a connection stays for
-      // the next try; a rejected one would make every later edit fail too.
-      if (!offline && mounted && identical(_publishing, edited)) setState(() => _publishing = null);
+      // Sent: the stored card shows again. Offline: the edit stays for the
+      // next try. Rejected: back to what was on screen before this edit, so a
+      // bad field doesn't ride along with every later one.
+      if (!offline && mounted && identical(_publishing, edited)) setState(() => _publishing = sent ? null : before);
     }
   }
 
