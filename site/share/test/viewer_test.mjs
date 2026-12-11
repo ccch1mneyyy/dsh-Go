@@ -108,6 +108,19 @@ await test('hosted links: wrong key, missing blob, network, bad magic', async ()
   assert.equal(V.errorText(new Error('key')), '链接不完整');
 });
 
+await test('hosted links reject gzip output over the byte limit', async () => {
+  const limit = 64 * 1024 * 1024;
+  const envelope = JSON.parse(fixture.file);
+  envelope.name = '中'.repeat(Math.floor(limit / 3) + 1);
+  const text = JSON.stringify(envelope);
+  assert.ok(text.length < limit);
+  assert.ok(Buffer.byteLength(text, 'utf8') > limit);
+  const raw = crypto.getRandomValues(new Uint8Array(32));
+  const blob = await encrypt(text, raw);
+  assert.ok(blob.length < 20 * 1024 * 1024);
+  await assert.rejects(V.decryptHosted(blob.buffer, b64url(raw)), /format/);
+});
+
 await test('newer files ask for an update', async () => {
   const body = { v: 2, kind: 'conversation', schema: 2, title: 'x', start: '2026-10-24T00:00:00Z', entries: [] };
   await assert.rejects(Promise.resolve().then(() => V.readConversation(body)), /newer/);
