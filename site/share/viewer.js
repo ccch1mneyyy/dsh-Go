@@ -424,7 +424,9 @@
     }
     if (res.status === 404 || res.status === 410) throw new Error('gone');
     if (!res.ok) throw new Error('network');
-    var text = await decryptHosted(await res.arrayBuffer(), keyText);
+    var bytes;
+    try { bytes = await res.arrayBuffer(); } catch (e) { throw new Error('network'); }
+    var text = await decryptHosted(bytes, keyText);
     var opened = await openFile(text);
     opened.fileText = text;
     return opened;
