@@ -1860,7 +1860,7 @@ void main() {
         final epoch = room.read(socialRosterChangeProvider);
         final generation = store.rosterGeneration;
         final posts = [worker.mailPosts[guest.id], worker.mailPosts[other.id]];
-        final expectedCalls = [(oldPersona, hostName, 1, false, 512), (oldPersona, hostName, 1, true, 512)];
+        final expectedCalls = [(oldPersona, hostName, 1, false, 3000), (oldPersona, hostName, 1, true, 3000)];
         expect(calls.map((call) => (call.persona, call.name, call.slot, call.correction, call.tokens)), expectedCalls);
         var adoptionFinished = false;
         disk.holdOwner = newKey;
