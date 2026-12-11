@@ -146,9 +146,10 @@ for (const compression of ['none', 'zstd']) {
       cleanup: async id => { cleanups.push(id); throw new Error('derived state unavailable'); },
     }), /derived state unavailable/);
     assert.equal(f.storage.dshGoDeletion.deleted(childId), true);
-    assert.equal(f.storage.dshGoDeletion.deleted(f.fork.id), false);
+    assert.equal(f.storage.dshGoDeletion.deleted(f.fork.id), true);
     await assert.rejects(readFile(f.paths.get(childId)), { code: 'ENOENT' });
-    await f.unchanged([f.source.id, f.child.id, f.fork.id]);
+    await assert.rejects(readFile(f.paths.get(f.fork.id)), { code: 'ENOENT' });
+    await f.unchanged([f.source.id, f.child.id]);
 
     await f.reopen();
     assert.equal(await f.storage.stat(childId), undefined);
@@ -175,8 +176,9 @@ test('a second storage instance cannot overtake a parent deletion during child c
     await entered;
     assert.equal(await peer.sessionPersistence.stat('synthetic-fork-child'), undefined);
     await assert.rejects(peer.sessionPersistence.dshGoDeletion.delete(f.fork.id, hooks()), { name: 'SessionAlreadyOwnedError' });
-    assert.equal(f.storage.dshGoDeletion.deleted(f.fork.id), false);
-    await f.unchanged([f.source.id, f.child.id, f.fork.id]);
+    assert.equal(f.storage.dshGoDeletion.deleted(f.fork.id), true);
+    await assert.rejects(readFile(f.paths.get(f.fork.id)), { code: 'ENOENT' });
+    await f.unchanged([f.source.id, f.child.id]);
   } finally {
     release();
     try { await deleting; } finally { await peer.fiber.dispose(); }
