@@ -14,7 +14,7 @@ const _lines = [
   VisitLine(VisitSpeaker.guest, 'There is a little knot in its handle.'),
   VisitLine(VisitSpeaker.host, 'That is where my thumb rests. Come again on a windy day.'),
 ];
-const _budgets = {'reply': 512, 'completion': 1800, 'summary': 1000};
+const _budgets = {'reply': 3000, 'completion': 3000, 'summary': 3000};
 typedef _Request = ({String system, String input, int maxTokens, Future<void>? cancelled});
 
 SocialModel _script(List<Object?> replies, List<_Request> requests) =>
@@ -179,8 +179,8 @@ void main() {
     expect(hostSummary.reportForHostOwner, isNull);
     expect(guestSummary.memoryIndices, [1, 2]);
     expect(hostSummary.memoryIndices, [0, 3]);
-    expect(guestRequests.map((r) => r.maxTokens), [512, 512, 1000]);
-    expect(hostRequests.map((r) => r.maxTokens), [512, 512, 1000]);
+    expect(guestRequests.map((r) => r.maxTokens), [3000, 3000, 3000]);
+    expect(hostRequests.map((r) => r.maxTokens), [3000, 3000, 3000]);
     for (final (requests, role, self, peer, persona, otherPersona, prefixLengths) in [
       (guestRequests, 'guest', _guest, _host, 'GUEST_PERSONA', 'HOST_PERSONA', [0, 2, 4]),
       (hostRequests, 'host', _host, _guest, 'HOST_PERSONA', 'GUEST_PERSONA', [1, 3, 4]),
@@ -240,7 +240,7 @@ void main() {
       ]);
       expect(result.guestGift, 'pine tea');
       expect(result.hostGift, 'wooden spoon');
-      expect(requests.map((request) => request.maxTokens), count == 4 ? <int>[] : [1800]);
+      expect(requests.map((request) => request.maxTokens), count == 4 ? <int>[] : [3000]);
       expect(() => result.suffix.add(_lines.first), throwsUnsupportedError);
       if (count < 4) {
         final data = _prompt(requests.single);
@@ -300,7 +300,7 @@ void main() {
     );
     expect(summary.reportForOwner, 'We sat by the window.');
     expect(summary.memoryIndices, [2, 3]);
-    expect(requests.map((request) => request.maxTokens), [512, 1800, 1000]);
+    expect(requests.map((request) => request.maxTokens), [3000, 3000, 3000]);
     expect(_prompt(requests.first).quoted['guestGift'], '');
     expect(requests.last.system, contains('The visitor arrived empty-handed. Do not invent a guest gift.'));
   });
@@ -347,7 +347,7 @@ void main() {
     expect(reply.line.speaker, VisitSpeaker.host);
     expect(reply.giftName, '木勺');
     expect(languageReads, 1);
-    expect(requests.map((request) => request.maxTokens), [512, 512]);
+    expect(requests.map((request) => request.maxTokens), [3000, 3000]);
     expect(socialInput(persona).length, greaterThan(1200));
     final nonces = <String>{};
     for (final request in requests) {
@@ -524,7 +524,7 @@ void main() {
       ) as VisitSummary;
       expect(result.reportForOwner, expected);
       expect(result.memoryIndices, [2, 3]);
-      expect(requests.map((request) => request.maxTokens), [1000]);
+      expect(requests.map((request) => request.maxTokens), [3000]);
     }
   });
 
@@ -554,7 +554,7 @@ void main() {
     expect(result.reportForOwner, 'I left the spoon by my cup.');
     expect(result.reportForHostOwner, 'Thank you for the cup. I will bring a saucer.');
     expect(result.memoryIndices, [3]);
-    expect(requests.map((request) => request.maxTokens), [1000]);
+    expect(requests.map((request) => request.maxTokens), [3000]);
     expect(
       requests.single.system,
       contains('Its speaker is the visiting guest and its recipient is the host’s owner.'),
@@ -589,7 +589,7 @@ void main() {
     );
     expect(result.reportForOwner, 'I am home.');
     expect(result.reportForHostOwner, 'Thank you for the cup.');
-    expect(requests.map((request) => request.maxTokens), [1000, 1000]);
+    expect(requests.map((request) => request.maxTokens), [3000, 3000]);
     expect(requests.last.input, isNot(contains('REJECTED_SUMMARY')));
   });
 
@@ -660,7 +660,7 @@ void main() {
     );
     expect(completion.suffix.single.text, grapheme * 120);
     expect(completion.suffix.single.speaker, VisitSpeaker.host);
-    expect(requests.map((request) => request.maxTokens), [512, 1800]);
+    expect(requests.map((request) => request.maxTokens), [3000, 3000]);
   });
 
   test('all new stages share complete thought and fenced JSON handling', () async {
