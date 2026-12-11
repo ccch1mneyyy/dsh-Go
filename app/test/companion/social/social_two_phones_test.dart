@@ -5669,6 +5669,55 @@ void main() {
     );
   });
 
+  test('island claim network errors preserve the approved card for an explicit retry', () async {
+    const login = 'river';
+    const dna = WhaleIslandDna.defaultPreview;
+    final previousWire = List<int>.of(worker.cards[guest.id]!);
+    worker.claim = WhaleIslandClaimResult(
+      serialNo: 17,
+      githubId: 23,
+      handle: login,
+      dna: dna,
+      dnaHash: dna.dnaHash,
+      claimedAt: '2026-12-08T12:00:00Z',
+      totalClaimed: 30,
+      fishId: guest.id,
+    );
+    SharedPreferences.setMockInitialValues({
+      easterEggStorageKey: jsonEncode({
+        'stargazer': {
+          'githubId': 23,
+          'login': login,
+          'starredAtMs': 1,
+          'verifiedAtMs': 2,
+          'serialNo': 17,
+          'islandDna': dna.toJson(),
+        },
+      }),
+    });
+    await guest.account.write(workshopAccountKey, jsonEncode({'token': 'fixtureOnly', 'id': 23, 'login': login}));
+    guest.restart();
+    await guest.actions.draftCard();
+    final draft = guest.state.draft!;
+    guest.afterResponse = (request, _) async {
+      if (request.url.path == '/api/island/claim') throw http.ClientException('The claim response was lost');
+    };
+
+    await expectLater(guest.actions.publishCard(draft), _failsWith(SocialFailure.offline));
+    expect(worker.claimHeaders, hasLength(1));
+    expect(worker.cards[guest.id], previousWire);
+    expect(guest.state.card!.githubLogin, isNull);
+    expect(guest.state.draft!.githubLogin, login);
+    expect(guest.state.hostingPending, isFalse);
+
+    guest.afterResponse = null;
+    await guest.actions.publishCard(draft);
+    final hosted = await guest.codec.verify(jsonDecode(utf8.decode(worker.cards[guest.id]!)));
+    expect(hosted.card.githubLogin, login);
+    expect(guest.state.draft, isNull);
+    expect(worker.claimHeaders, hasLength(2));
+  });
+
   test('cold-start drafts use restored settings and claim only the matching signed-in account', () async {
     final issuer = await SocialIdentity.load(MemorySecretStore());
     const dna = WhaleIslandDna.defaultPreview;
