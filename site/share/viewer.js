@@ -674,6 +674,13 @@
     return k === 0 || /\s/.test(t.charAt(k - 1)) ? t.slice(0, k).trim() : t;
   }
 
+  function tableSeparator(line) {
+    var s = line.trim();
+    if (s.charAt(0) === '|') s = s.slice(1);
+    if (s.charAt(s.length - 1) === '|') s = s.slice(0, -1);
+    return s.split('|').every(function (cell) { return /^:?-{2,}:?$/.test(cell.trim()); });
+  }
+
   function markdown(src, parent) {
     var lines = String(src).replace(/\r\n?/g, '\n').split('\n');
     var i = 0;
@@ -721,7 +728,7 @@
         parent.appendChild(bq);
         continue;
       }
-      if (/^\s*\|.*\|\s*$/.test(l) && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(lines[i + 1])) {
+      if (/^\s*\|.*\|\s*$/.test(l) && i + 1 < lines.length && tableSeparator(lines[i + 1])) {
         flush();
         var rows = [];
         while (i < lines.length && /^\s*\|.*\|?\s*$/.test(lines[i]) && lines[i].trim()) { rows.push(lines[i]); i++; }
