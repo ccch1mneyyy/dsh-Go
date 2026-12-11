@@ -1166,9 +1166,11 @@
     }
 
     function toggle(ln, row, body, key) {
+      ln.setAttribute('aria-expanded', String(!body.hidden));
       function flip() {
         var open = body.hidden;
         body.hidden = !open;
+        ln.setAttribute('aria-expanded', String(open));
         row.classList.toggle('dv-open', open);
         if (open) { openKeys[key] = 1; delete closedKeys[key]; } else { delete openKeys[key]; closedKeys[key] = 1; }
       }
