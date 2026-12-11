@@ -664,7 +664,8 @@
   /** What closes the code fence [line] opens (same marker, at least as long), or null. */
   function fenceCloser(line) {
     var fence = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
-    return fence && new RegExp('^' + fence[1].charAt(0) + '{' + fence[1].length + ',}$');
+    if (!fence || (fence[1].charAt(0) === '`' && line.indexOf('`', fence[0].length) !== -1)) return null;
+    return new RegExp('^' + fence[1].charAt(0) + '{' + fence[1].length + ',}$');
   }
 
   /** A heading's text without its closing run of #s, which needs a space before it. */
@@ -682,9 +683,9 @@
     while (i < lines.length) {
       var l = lines[i];
       var fence = /^\s{0,3}(`{3,}|~{3,})\s*([^`\s]*)?.*$/.exec(l);
-      if (fence) {
+      var closing = fence && fenceCloser(l);
+      if (closing) {
         flush();
-        var closing = fenceCloser(l);
         var lang = (fence[2] || '').toLowerCase();
         var body = [];
         i++;
