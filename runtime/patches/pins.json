@@ -632,42 +632,6 @@
         }
       }
     },
-    "ohos-mcp-command-router.diff": {
-      "0.2.2-rc.1": {
-        "node_modules/@deepseek-ai/dsh-mcp-client/lib/index.js": {
-          "after": "04fb41ee85ceabc11948fade57eb70f66c6dd9182102cd188da0b92d78df1fff",
-          "before": "1b279593ef19f7ca2c7b46893bd897424b1fc8a5c0e0644140dbba0e488f9f99"
-        },
-        "node_modules/@modelcontextprotocol/client/dist/stdio.cjs": {
-          "after": "4addd12b80580f18a024a14ee55d9007da6df937c594a07a590f731d6bef8d1d",
-          "before": "a969d41733f483c4b520bd479d70efb0a12908d42d4287f601e16ece74234b19"
-        },
-        "node_modules/@modelcontextprotocol/client/dist/stdio.mjs": {
-          "after": "b04d2db0feb4a733b68bab98abc15ae85d8ba81bd474fd9e30bd5e04b5ba50ea",
-          "before": "26bba09797abb03929888ce234141ab89e5456a8ff3cdf5fadcb522d42f4ba3e"
-        }
-      }
-    },
-    "ohos-mcp-start-close.diff": {
-      "0.2.2-rc.1": {
-        "node_modules/@modelcontextprotocol/client/dist/stdio.cjs": {
-          "after": "d6e7cd153e9edc99a852eba3b480eba42bfef2569d03e61e6a16beaf4f7c9f55",
-          "before": "4addd12b80580f18a024a14ee55d9007da6df937c594a07a590f731d6bef8d1d"
-        },
-        "node_modules/@modelcontextprotocol/client/dist/stdio.mjs": {
-          "after": "8a3320ea65d4846346cf714f98ebad70450147c84bf18ea441ab87bfd06cbae6",
-          "before": "b04d2db0feb4a733b68bab98abc15ae85d8ba81bd474fd9e30bd5e04b5ba50ea"
-        }
-      }
-    },
-    "ohos-mcp-stdio-unavailable.diff": {
-      "0.2.2-rc.1": {
-        "node_modules/@deepseek-ai/dsh-mcp-client/lib/index.js": {
-          "after": "1b279593ef19f7ca2c7b46893bd897424b1fc8a5c0e0644140dbba0e488f9f99",
-          "before": "00e0f6f5fed9adaeb78000cd0f00ae37037c48a88d441586be936b142178d343"
-        }
-      }
-    },
     "ohos-piai-empty-models.diff": {
       "0.2.2-rc.1": {
         "node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js": {
@@ -768,6 +732,18 @@
         }
       }
     },
+    "ohos/client.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@modelcontextprotocol/client/dist/stdio.cjs": {
+          "after": "d6e7cd153e9edc99a852eba3b480eba42bfef2569d03e61e6a16beaf4f7c9f55",
+          "before": "a969d41733f483c4b520bd479d70efb0a12908d42d4287f601e16ece74234b19"
+        },
+        "node_modules/@modelcontextprotocol/client/dist/stdio.mjs": {
+          "after": "8a3320ea65d4846346cf714f98ebad70450147c84bf18ea441ab87bfd06cbae6",
+          "before": "26bba09797abb03929888ce234141ab89e5456a8ff3cdf5fadcb522d42f4ba3e"
+        }
+      }
+    },
     "ohos/dsh-attachment-local.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-attachment-local/lib/index.js": {
@@ -829,6 +805,14 @@
         "node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js": {
           "after": "90ca4fe49bc4311644a3792b864caac693c26eb3a8fb23c66cd2f8dc1af78231",
           "before": "ed9e91ce1ee502cf9838a6ccd9dc718fe9ec46b49d99eeb3134135e14b19e83d"
+        }
+      }
+    },
+    "ohos/dsh-mcp-client.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-mcp-client/lib/index.js": {
+          "after": "060975faa6de033419b1ad40a338fff59b178273857f50f87f1d3701114da33d",
+          "before": "2b75e7f32dd32674cc634eaadd62d51a2686c38eafc5cf9504089472cb39cd5b"
         }
       }
     },
@@ -3718,7 +3702,6 @@
       "piai-responses-completed-text-parts.diff",
       "piai-anthropic-delta-input.diff",
       "piai-openai-chat-cache-evidence.diff",
-      "ohos-mcp-stdio-unavailable.diff",
       "zzzzzzzzzzzzz-ohos-lifecycle.diff",
       "zzzzzzzzzzzzz-ohos-plugin-install-refusal.diff",
       "zzzzzzzzzzzzzz-ohos-plugin-packages.diff",
@@ -3727,10 +3710,8 @@
       "ohos-plugin-manifest-bom.diff",
       "ohos-plugin-locale-bom.diff",
       "ohos-plugin-linkless.diff",
-      "ohos-mcp-command-router.diff",
       "ohos-workspace-grant-paths.diff",
       "ohos-workspace-edit.diff",
-      "ohos-mcp-start-close.diff",
       "ohos/node-addon-system.diff",
       "ohos/node-addon-native-custom-loader.diff",
       "ohos/dsh-subprocess-local.diff",
@@ -3750,7 +3731,9 @@
       "ohos/dsh-web-fetch-http.diff",
       "ohos/dsh-workspace-changes.diff",
       "ohos/dsh-experimental-speech-to-text-sensevoice.diff",
-      "ohos/dsh-session-persistence-jsonl.diff"
+      "ohos/dsh-session-persistence-jsonl.diff",
+      "ohos/client.diff",
+      "ohos/dsh-mcp-client.diff"
     ]
   }
 }
