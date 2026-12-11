@@ -16,6 +16,7 @@ const plugins = await Promise.all([
   'dsh-system-prompt', 'dsh-tools', 'dsh-tool-registry-native', 'dsh-agent', 'dsh-agent-loop',
 ].map(load));
 const jsonl = await load('dsh-session-persistence-jsonl');
+const { buildForkSeed, interruptedTurnClosers, SessionSeq, SessionLogOffset } = await load('dsh-session');
 
 class LocalAdapter extends LlmAdapter {
   requests = [];
@@ -328,4 +329,51 @@ test('a new followup after Stop keeps its wake while older unadmitted input is r
   assert.equal(adapter.requests.length, 2);
   const ends = agent.session.snapshotEvents().filter((e) => e.type === 'turn/end').map((e) => e.data.reason.kind);
   assert.deepEqual(ends, ['aborted', 'completed', 'completed']);
+});
+
+test('a fork clears inherited claims while preserving the inherited pending queue', async (t) => {
+  const f = await harness(t);
+  const stop = f.ctx.on('agent/request', () => { throw Error('fixture parent interrupted'); });
+  const claimed = message('parent-owned-claim');
+  const queued = message('parent-pending');
+  f.agent.followup(claimed);
+  f.agent.followup(queued);
+  await f.agent.whenIdle();
+  stop();
+  const events = f.agent.session.snapshotEvents();
+  const cut = events.findIndex((e) => e.type === 'step/start') + 1;
+  assert.ok(cut > 0);
+  const prefix = events.slice(0, cut);
+  const repaired = [...prefix, ...interruptedTurnClosers(prefix)];
+  const handle = await f.ctx.agents.create({
+    sessionId: 'fork-with-unadmitted-parent',
+    seed: buildForkSeed(repaired, SessionSeq(repaired.length - 1)),
+    inheritedEventCount: SessionLogOffset(repaired.length), meta: { isSeeded: true }, agentOptions,
+  });
+  assert.deepEqual(handle.agent.inbox.nextTurn, [queued]);
+  const fresh = message('child-owned');
+  handle.agent.followup(fresh);
+  await handle.agent.whenIdle();
+  assert.deepEqual(userIds(handle.agent), [queued.id, fresh.id]);
+  assert.ok(!userIds(handle.agent).includes(claimed.id));
+  await handle.dispose();
+});
+
+test('legacy settledIds in a crash prefix do not resurrect an intentionally consumed input', async (t) => {
+  const f = await harness(t, { persisted: true });
+  const input = message('legacy-filtered');
+  // The exact rc.1 input-recovery event vocabulary, before a process dies after the filter.
+  f.agent.session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [input] });
+  f.agent.session.append('turn/start', { turn: 1 });
+  f.agent.session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, removedCount: 1, inserted: [] });
+  f.agent.session.append('agent/inbox/spliced', { target: 'next-step', start: 0, inserted: [], settledIds: [input.id] });
+  const id = 'legacy-filtered-cold';
+  await storeSeed(f.ctx, id, f.agent.session.snapshotEvents());
+  const handle = await f.ctx.agents.resume({ resumeSessionId: id, agentOptions });
+  assert.deepEqual(handle.agent.inbox.nextTurn, []);
+  const fresh = message('after-legacy-resume');
+  handle.agent.followup(fresh);
+  await handle.agent.whenIdle();
+  assert.deepEqual(userIds(handle.agent), [fresh.id]);
+  await handle.dispose();
 });
