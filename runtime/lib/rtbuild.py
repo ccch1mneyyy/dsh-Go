@@ -300,7 +300,9 @@ def cmd_patch_dynstr(args):
 # ---------------------------------------------------------------------------
 def parse_unified_diff(text):
     """[(relpath, [(old_lines, new_lines)])] for a plain unified diff (a/ b/ prefixes, no fuzz)."""
-    files, cur, lines = [], None, text.splitlines(keepends=True)
+    files, cur = [], None
+    lines = text.split("\n")
+    lines = [line + "\n" for line in lines[:-1]] + ([lines[-1]] if lines[-1] else [])
     i = 0
     while i < len(lines):
         line = lines[i]
@@ -329,8 +331,6 @@ def parse_unified_diff(text):
                     raise ValueError("truncated hunk in %s" % cur[0])
                 body = lines[i]
                 i += 1
-                if body.startswith("\\"):        # "\ No newline at end of file"
-                    continue
                 tag, rest = body[:1], body[1:]
                 if body in ("\n", "\r\n"):        # context line whose leading space was stripped
                     tag, rest = " ", body
@@ -347,6 +347,13 @@ def parse_unified_diff(text):
                     left_new -= 1
                 else:
                     raise ValueError("bad hunk line %d in %s: %r" % (i, cur[0], body[:40]))
+                if i < len(lines) and lines[i].rstrip("\r\n") == "\\ No newline at end of file":
+                    # The marker describes the preceding source line, including a final context line.
+                    if tag in (" ", "-"):
+                        old[-1] = old[-1].removesuffix("\n")
+                    if tag in (" ", "+"):
+                        new[-1] = new[-1].removesuffix("\n")
+                    i += 1
             if left_old or left_new:
                 raise ValueError("hunk line counts do not match its header in %s" % cur[0])
             cur[1].append(("".join(old), "".join(new)))
@@ -445,7 +452,7 @@ def cmd_patch_dsh(args):
     pins = json.load(open(pins_path)) if os.path.isfile(pins_path) else {}
     names, all_names = select_dsh_patches(pins, args.patches, args.target)
     print("DSH patch target: %s; selected %d of %d declared patches" % (args.target, len(names), len(all_names)))
-    parsed = {name: parse_unified_diff(open(os.path.join(args.patches, name), encoding="utf-8").read()) for name in names}
+    parsed = {name: parse_unified_diff(open(os.path.join(args.patches, name), encoding="utf-8", newline="").read()) for name in names}
     # Several independently reviewed patches may touch the same file. Their
     # pins must form one ordered chain, and a fully patched tree is a valid
     # idempotent input. Never accept an arbitrary intermediate/custom hash.

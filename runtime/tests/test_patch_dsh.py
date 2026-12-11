@@ -99,6 +99,44 @@ class PatchDsh(unittest.TestCase):
         self.assertNotIn("guard", old1)
         self.assertEqual(new2, "line 40\n-- a removed-looking added line\n")
 
+    def test_git_diff_preserves_final_newline_and_text_bytes(self):
+        cases = [
+            ("value = 1", "value = 2"),
+            ("value = 1", "value = 2\n"),
+            ("value = 1\n", "value = 2"),
+            ("before\nunchanged tail", "after\nunchanged tail"),
+            ("before\r\nunchanged tail", "after\r\nunchanged tail"),
+            ("before\r\ntail\r", "after\r\ntail\r"),
+            ("const text = 'a\u2028b';\nold", "const text = 'a\u2028b';\nnew"),
+        ]
+        for before, after in cases:
+            with self.subTest(before=before, after=after):
+                left, right = Path(self.tmp.name, "before"), Path(self.tmp.name, "after")
+                left.write_bytes(before.encode())
+                right.write_bytes(after.encode())
+                diff = subprocess.run(["git", "diff", "--no-index", "--", "before", "after"],
+                                      cwd=self.tmp.name, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                self.assertEqual(diff.returncode, 1, diff.stderr.decode())
+                text = diff.stdout.decode().replace("--- a/before\n", "--- a/" + REL + "\n")
+                text = text.replace("+++ b/after\n", "+++ b/" + REL + "\n")
+                # The ordinary git-produced patch must retain the exact upstream bytes.
+                Path(self.patches, "guard.diff").write_bytes(text.encode())
+                Path(self.target).write_bytes(before.encode())
+                self.write_pins({"schema": 2, "patches": {},
+                                 "targetSets": {"android": ["guard.diff"], "ohos": ["guard.diff"]}})
+                recorded = self.run_cli("--target", "android", "--dsh-version", "1.0.0", "--record")
+                self.assertEqual(recorded.returncode, 0, recorded.stdout)
+                self.assertEqual(Path(self.target).read_bytes(), after.encode())
+                pin = load(Path(self.patches, "pins.json"))["patches"]["guard.diff"]["1.0.0"][REL]
+                self.assertEqual(pin, {"before": sha(before), "after": sha(after)})
+                Path(self.target).write_bytes(before.encode())
+                applied = self.run_cli("--target", "android", "--dsh-version", "1.0.0")
+                self.assertEqual(applied.returncode, 0, applied.stdout)
+                self.assertEqual(Path(self.target).read_bytes(), after.encode())
+                repeated = self.run_cli("--target", "android", "--dsh-version", "1.0.0")
+                self.assertEqual(repeated.returncode, 0, repeated.stdout)
+                self.assertEqual(Path(self.target).read_bytes(), after.encode())
+
     def test_record_then_apply_pinned(self):
         r = self.run_cli("--target", "android", "--dsh-version", "1.0.0", "--record")
         self.assertEqual(r.returncode, 0, r.stdout)
