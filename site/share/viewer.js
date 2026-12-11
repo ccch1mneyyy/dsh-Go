@@ -657,10 +657,11 @@
       if (fence) {
         flush();
         var mark = fence[1];
+        var closing = new RegExp('^' + mark.charAt(0) + '{' + mark.length + ',}$');
         var lang = (fence[2] || '').toLowerCase();
         var body = [];
         i++;
-        while (i < lines.length && !(lines[i].trim().indexOf(mark.charAt(0) === '`' ? '```' : '~~~') === 0 && lines[i].trim().replace(/[`~]/g, '') === '')) {
+        while (i < lines.length && !closing.test(lines[i].trim())) {
           body.push(lines[i]);
           i++;
         }

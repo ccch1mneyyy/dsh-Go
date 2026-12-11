@@ -311,6 +311,38 @@ await test('fenced code highlights only registered languages and tokens', () => 
     { language: 'js', tokens: known },
     { language: 'javascript', tokens: known },
   ]);
+await test('code fences close only with the same marker and sufficient length', () => {
+  function node(tag, text = '') {
+    return {
+      tag, children: [], ownText: text,
+      appendChild(child) { this.children.push(child); return child; },
+      addEventListener() {},
+      set textContent(value) { this.ownText = value; this.children = []; },
+      get textContent() { return this.ownText + this.children.map((c) => c.textContent).join(''); },
+    };
+  }
+  const context = { document: { createElement: (tag) => node(tag), createTextNode: (text) => node('#text', text) } };
+  // Real markdown/codeBlock run unchanged; nodes record text and block membership, not layout.
+  runInNewContext(readFileSync(join(here, '..', 'viewer.js'), 'utf8'), context);
+  const cases = [
+    { lines: ['```text', 'alpha', '```', 'outside'], language: 'text', body: 'alpha' },
+    { lines: ['~~~text', 'alpha', '~~~~~', 'outside'], language: 'text', body: 'alpha' },
+    {
+      lines: ['````markdown', '```js', "console.log('hi');", '```', '````', 'outside'],
+      language: 'markdown', body: "```js\nconsole.log('hi');\n```",
+    },
+    { lines: ['```text', 'before', '```~~~', 'after', '```', 'outside'], language: 'text', body: 'before\n```~~~\nafter' },
+  ];
+  const actual = cases.map(({ lines }) => {
+    const parent = node('root');
+    context.DshgoViewer.markdown(lines.join('\n'), parent);
+    return parent.children.map((child) => child.className === 'dv-code'
+      ? { kind: 'code', language: child.children[0].children[0].textContent, text: child.children[1].children[0].textContent }
+      : { kind: child.tag, text: child.textContent });
+  });
+  assert.deepEqual(actual, cases.map(({ language, body }) => [
+    { kind: 'code', language, text: body }, { kind: 'p', text: 'outside' },
+  ]));
 });
 
 console.log(`${passed} passed`);
