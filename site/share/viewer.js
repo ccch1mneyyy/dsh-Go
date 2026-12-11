@@ -442,7 +442,11 @@
   };
 
   function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
-  function chars(s) { return s ? Array.from(s).length : 0; }
+  function chars(s) {
+    var n = 0;
+    for (var i = 0; s && i < s.length; n++) i += s.codePointAt(i) > 0xffff ? 2 : 1;
+    return n;
+  }
 
   function gap(g, cap) {
     if (g <= 0) return 0;
@@ -903,8 +907,10 @@
   function prefix(text, f) {
     if (f >= 1) return text;
     if (f <= 0 || !text) return '';
-    var a = Array.from(text);
-    return a.slice(0, Math.floor(a.length * f)).join('');
+    var n = Math.floor(chars(text) * f);
+    var end = 0;
+    for (var i = 0; i < n; i++) end += text.codePointAt(end) > 0xffff ? 2 : 1;
+    return text.slice(0, end);
   }
 
   function modelName(id) {
@@ -1166,9 +1172,11 @@
     }
 
     function toggle(ln, row, body, key) {
+      ln.setAttribute('aria-expanded', String(!body.hidden));
       function flip() {
         var open = body.hidden;
         body.hidden = !open;
+        ln.setAttribute('aria-expanded', String(open));
         row.classList.toggle('dv-open', open);
         if (open) { openKeys[key] = 1; delete closedKeys[key]; } else { delete openKeys[key]; closedKeys[key] = 1; }
       }
@@ -1501,6 +1509,7 @@
       follow = gapPx < 80;
     }, { passive: true });
     function onKey(ev) {
+      if (ev.defaultPrevented) return;
       if (ev.target && /INPUT|TEXTAREA|BUTTON|A/.test(ev.target.tagName)) return;
       if (ev.key === ' ') { ev.preventDefault(); if (playing) pause(); else play(); }
     }
@@ -1524,8 +1533,10 @@
     im.src = url;
     im.alt = '';
     box.appendChild(im);
-    box.addEventListener('click', function () { box.remove(); });
-    document.addEventListener('keydown', function esc(ev) { if (ev.key === 'Escape') { box.remove(); document.removeEventListener('keydown', esc); } });
+    function close() { box.remove(); document.removeEventListener('keydown', esc); }
+    function esc(ev) { if (ev.key === 'Escape') close(); }
+    box.addEventListener('click', close);
+    document.addEventListener('keydown', esc);
     (document.querySelector('.dv') || document.body).appendChild(box);
   }
 
