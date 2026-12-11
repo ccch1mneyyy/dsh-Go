@@ -247,6 +247,20 @@ void main() {
       expect(stepper.bind, 'data._input1');
       expect((slider.bind, slider.value), ('data._input0', 4));
       expect(view.issues, isEmpty);
+
+      // A nested explicit binding takes its parent too; bounds the stepper
+      // rejects seed nothing (and do not throw).
+      final nested = live({
+        'v': 2,
+        'type': 'stack',
+        'children': [
+          {'type': 'textField', 'label': 'a', 'value': 'A'},
+          {'type': 'number', 'label': 'b', 'bind': '_input0.amount'},
+          {'type': 'stepper', 'label': 'c', 'bind': 'c', 'min': 2000000000},
+        ],
+      });
+      final text = nested.nodes.whereType<DshUiInput>().first;
+      expect((text.bind, text.value), ('data._input1', 'A'));
     });
 
     test('a slider says what it shows, to its step', () {
@@ -335,6 +349,19 @@ void main() {
               }).root
               as DshUiQuiz;
       expect(clipped.answers, {1});
+      // An answer among options past the limit cannot be graded.
+      expect(
+        parseDshUiUncached(
+          jsonEncode({
+            'v': 2,
+            'type': 'quiz',
+            'question': 'Q',
+            'options': [for (var i = 0; i < 9; i++) '$i'],
+            'answer': [0, 8],
+          }),
+        ),
+        isA<DshUiInvalid>(),
+      );
       expect(
         parseDshUiUncached(
           jsonEncode({

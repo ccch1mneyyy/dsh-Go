@@ -91,7 +91,14 @@ DshUiParse parseDshUiLiveSource(Map<String, Object?> json, {int bytes = 0, List<
         collect(item, depth + 1);
       }
     } else if (v is Map) {
-      if (v['bind'] case final String bind) taken.add(bind.startsWith('data.') ? bind : 'data.$bind');
+      if (v['bind'] case final String bind) {
+        // `_input0.amount` takes `_input0` too: a private binding there
+        // would hold the other's parent.
+        final parts = (bind.startsWith('data.') ? bind.substring(5) : bind).split('.');
+        for (var i = 1; i <= parts.length; i++) {
+          taken.add('data.${parts.take(i).join('.')}');
+        }
+      }
       for (final item in v.values) {
         collect(item, depth + 1);
       }
@@ -166,18 +173,22 @@ DshUiParse parseDshUiLiveSource(Map<String, Object?> json, {int bytes = 0, List<
 
 /// What a control shows before anyone touches it, for those that show a
 /// value then: a switch is off, a slider at its start, a stepper at 0 (or
-/// the nearest end).
+/// the nearest end). Only with plain number bounds (the control's own
+/// defaults otherwise); a bound that is a formula, or bounds the control
+/// will reject, seed nothing.
 Object? _untouched(Map<String, Object?> input) {
-  num? n(Object? v) => v is num && v.isFinite ? v : null;
-  final lo = n(input['min']);
-  final hi = n(input['max']);
-  if (lo != null && hi != null && lo > hi) return null;
-  return switch (input['type']) {
-    'toggle' => false,
-    'slider' when input['range'] != true => lo ?? 0,
-    'stepper' => (0 as num).clamp(lo ?? -1e9, hi ?? 1e9),
+  final type = input['type'];
+  if (type == 'toggle') return false;
+  if (type != 'slider' && type != 'stepper' || input['range'] == true) return null;
+  num? bound(String key, num fallback) => switch (input[key]) {
+    null => fallback,
+    final num n when n.isFinite => n,
     _ => null,
   };
+  final lo = bound('min', type == 'slider' ? 0 : -1e9);
+  final hi = bound('max', type == 'slider' ? 100 : 1e9);
+  if (lo == null || hi == null || lo >= hi) return null;
+  return type == 'slider' ? lo : (0 as num).clamp(lo, hi);
 }
 
 String _numberText(num n) => n.isFinite && n == n.roundToDouble() && n.abs() < 1e15 ? '${n.round()}' : '$n';

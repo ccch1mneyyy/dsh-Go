@@ -187,13 +187,12 @@ DshUiNode _plot(Map<String, Object?> raw, String path, _Ctx ctx) {
     final inner = innerHi - innerLo;
     if (inner > 0 && hi - lo > inner * 4) (lo, hi) = (innerLo, innerHi);
   }
-  // A flat curve gets room in proportion to its height (1e20 ± 1 is 1e20).
-  if (hi == lo) {
-    final room = math.max(lo.abs() * 0.1, 1.0);
-    return (lo - room, hi + room);
-  }
-  final pad = (hi - lo) * 0.08;
-  return (lo - pad, hi + pad);
+  // A flat curve gets room in proportion to its height (1e20 ± 1 is 1e20);
+  // an end that would overflow stays where it is.
+  final room = hi == lo ? math.max(lo.abs() * 0.1, 1.0) : hi * 0.08 - lo * 0.08;
+  final bottom = lo - room;
+  final top = hi + room;
+  return (bottom.isFinite ? bottom : lo, top.isFinite ? top : hi);
 }
 
 // ───────────────────────── quiz ─────────────────────────
@@ -227,12 +226,23 @@ DshUiNode _quiz(Map<String, Object?> raw, String path, _Ctx ctx) {
   // an empty option dropped from the list does not shift a numeric answer.
   final kept = <String>[];
   final fromSource = <int, int>{};
+  // Options past the limit: an answer among them cannot be graded.
+  final dropped = <Object>{};
   if (rawOptions is List) {
-    for (final (i, o) in rawOptions.take(DshUiLimits.options).indexed) {
+    for (final (i, o) in rawOptions.indexed) {
       final label = o is Map ? _string(o['label']) : _string(o);
       if (label == null || label.trim().isEmpty) continue;
+      if (i >= DshUiLimits.options) {
+        dropped
+          ..add(i)
+          ..add(label.trim());
+        continue;
+      }
       fromSource[i] = kept.length;
       kept.add(label.trim());
+    }
+    if (rawOptions.length > DshUiLimits.options) {
+      ctx.note('$path.options', appL10n.viewUiItemLimit(rawOptions.length, DshUiLimits.options));
     }
   }
   if (kept.length < 2) {
@@ -246,7 +256,11 @@ DshUiNode _quiz(Map<String, Object?> raw, String path, _Ctx ctx) {
       final String label => kept.indexOf(label.trim()),
       _ => -1,
     };
-    if (index >= 0) answers.add(index);
+    if (index >= 0) {
+      answers.add(index);
+    } else if (dropped.contains(a is String ? a.trim() : a)) {
+      return ctx.broken('$path.answer', appL10n.viewUiQuizAnswer, type: 'quiz');
+    }
   }
   final options = [for (final label in kept) _clip(label, DshUiLimits.label)!];
   if (answers.isEmpty) {
