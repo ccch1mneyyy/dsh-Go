@@ -56,6 +56,22 @@ class _HandoffDisk extends InMemorySharedPreferencesStore {
   }
 }
 
+class _ForgetDisk extends InMemorySharedPreferencesStore {
+  _ForgetDisk() : super.empty();
+
+  final started = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  Future<bool> remove(String key) async {
+    if (key == 'flutter.companion_identity_v1:C' && !started.isCompleted) {
+      started.complete();
+      await release.future;
+    }
+    return super.remove(key);
+  }
+}
+
 class _DraftReplies {
   bool malformed = false;
   String publicPersona = '会在雨后沿着窗边慢慢散步。';
@@ -344,6 +360,87 @@ void main() {
     expect(ref.read(socialRosterChangeProvider), version);
     await companionForgetIdentity(ref, 'A');
     expect(await currentSocialRosterOwner(), isNull);
+  });
+
+  testWidgets('forgetting the active companion finishes after its room closes', (tester) async {
+    final previous = SharedPreferencesStorePlatform.instance;
+    final disk = _ForgetDisk();
+    SharedPreferencesStorePlatform.instance = disk;
+    SharedPreferences.resetStatic();
+    addTearDown(() {
+      SharedPreferences.resetStatic();
+      SharedPreferencesStorePlatform.instance = previous;
+    });
+    final root = Directory.systemTemp.createTempSync('social-forget-room-');
+    final store = SocialStore.open(root.path);
+    addTearDown(() {
+      store.close();
+      root.deleteSync(recursive: true);
+    });
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    late WidgetRef room;
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: Consumer(
+          builder: (context, ref, _) {
+            room = ref;
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+    await companionAdoptIdentity(room, 'A');
+    await container.read(companionNameProvider.notifier).set('阿蓝');
+    await container.read(companionPersonaProvider.notifier).set(
+      const CompanionPersonaSettings(custom: '喜欢散步', callMe: '岛主'),
+    );
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('companion_identity_v1:A', '{"name":"阿蓝","custom":"喜欢散步"}');
+    await prefs.setString('companion_identity_v1:C', '{"name":"阿橙","custom":"画画"}');
+    final owner = await currentSocialRosterOwner();
+    expect(owner, isNotNull);
+    store.reconcileRoster(owner);
+    store.savePublished(
+      const SocialCard(fishId: 'me', fishName: '阿蓝', ownerAlias: '岛主'),
+      {'updatedAtMs': 1, 'signature': 'fixture'},
+    );
+    store.hostingApplied(store.pendingHosting!);
+    final version = container.read(socialRosterChangeProvider);
+    final roomContext = room.context;
+    const watchdog = Duration(seconds: 5);
+    final shelved = companionForgetIdentity(room, 'C');
+    Future<void>? active;
+    try {
+      await disk.started.future.timeout(watchdog);
+      active = companionForgetIdentity(room, 'A');
+      await tester.pumpWidget(UncontrolledProviderScope(container: container, child: const SizedBox.shrink()));
+      expect(roomContext.mounted, isFalse);
+      expect(prefs.getString('companion_identity_owner'), 'A');
+      expect(container.read(socialRosterChangeProvider), version);
+      disk.release.complete();
+      await Future.wait([shelved, active]).timeout(watchdog);
+
+      expect(prefs.getString('companion_identity_owner'), isNull);
+      expect(prefs.getString('companion_identity_v1:A'), isNull);
+      expect(prefs.getString('companion_identity_v1:C'), isNull);
+      expect(prefs.getString('companion_name'), isNull);
+      expect(container.read(companionNameProvider), isNull);
+      expect(container.read(companionPersonaProvider).custom, isEmpty);
+      expect(container.read(companionPersonaProvider).callMe, '岛主');
+      expect(jsonDecode(prefs.getString('companion_persona_v1')!), {'custom': '', 'callMe': '岛主'});
+      expect(container.read(socialRosterChangeProvider), version + 1);
+      final removed = await currentSocialRosterOwner();
+      expect(removed, isNull);
+      expect(store.reconcileRoster(removed), isTrue);
+      expect(store.snapshot(DateTime.utc(2026, 12, 11)).card, isNull);
+      expect(store.ownWire, isNull);
+      expect(store.pendingHosting, isNotNull);
+    } finally {
+      if (!disk.release.isCompleted) disk.release.complete();
+      await Future.wait([shelved, if (active != null) active]).timeout(watchdog);
+    }
   });
 
   testWidgets('an interrupted handoff restores the original snapshot on cancellation', (tester) async {
