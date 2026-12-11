@@ -386,6 +386,73 @@ await test('closed turn processes build on disclosure and preserve seek state', 
   }
 });
 
+await test('completed disclosures keep their nodes between playback frames', async () => {
+  const { conversation, assets } = await V.openFile(fixture.file);
+  const frames = new Map();
+  let nextId = 1, made = 0, documentKeydown, timestamp = 1000;
+  const node = (tag, text) => { made++; return viewerNode(tag, text); };
+  const context = {
+    document: {
+      documentElement: { scrollHeight: 0 },
+      createElement: (tag) => node(tag), createElementNS: (_, tag) => node(tag),
+      createTextNode: (text) => node('#text', text), removeEventListener() {},
+      addEventListener(type, listener) { if (type === 'keydown') documentKeydown = listener; },
+    },
+    window: { addEventListener() {}, scrollTo() {} }, clearTimeout() {},
+    requestAnimationFrame: (fn) => { const id = nextId++; frames.set(id, fn); return id; },
+    cancelAnimationFrame: (id) => frames.delete(id),
+  };
+  // The App fixture has two turns; only the earlier turn is complete here.
+  // Controlled frames measure node identity/construction, not browser focus.
+  runInNewContext(readFileSync(join(here, '..', 'viewer.js'), 'utf8'), context);
+  const viewer = context.window.DshgoViewer, host = node('div');
+  const control = viewer.mount(host, conversation, { assets, download: false, autoplay: false });
+  const plan = viewer.timeline(conversation.entries);
+  control.seek(10000);
+  assert.ok(plan.turnEnds[0] < control.time && plan.beats[7].start < control.time);
+  assert.ok(plan.beats[9].start > control.time + 64, 'the next frames do not change any content');
+  const walk = (n) => [n, ...n.children.flatMap(walk)];
+  const list = walk(host).find((n) => n.className === 'dv-list');
+  const fold = list.children.find((n) => n.classList.contains('dv-proc'));
+  const body = fold.children.find((n) => n.className === 'dv-body');
+  assert.equal(body.hidden, true);
+  assert.equal(body.children.length, 0);
+  function enter(line) {
+    const event = new Event('keydown', { bubbles: true, cancelable: true });
+    Object.defineProperties(event, { key: { value: 'Enter' }, target: { value: line } });
+    line.listeners.keydown(event);
+    documentKeydown(event);
+    assert.equal(event.defaultPrevented, true);
+  }
+  function nextFrame() {
+    const title = fold.firstChild, children = body.children.slice(), before = made;
+    assert.equal(frames.size, 1);
+    const [id, callback] = frames.entries().next().value;
+    frames.delete(id);
+    callback(timestamp);
+    timestamp += 16;
+    assert.ok(fold.parentNode === list, 'a stable completed fold keeps its attached title');
+    assert.equal(fold.firstChild, title);
+    assert.deepEqual(body.children, children);
+    assert.equal(made, before, 'disclosure state does not rebuild an unchanged process');
+  }
+  control.play();
+  enter(fold.firstChild);
+  assert.equal(body.hidden, false);
+  assert.equal(body.children.length, 3);
+  nextFrame();
+  // Nested thought/tool disclosures must not invalidate their containing fold.
+  const nested = body.children.filter((n) => n.firstChild.attrs.role === 'button');
+  assert.equal(nested.length, 2);
+  for (const row of nested) {
+    enter(row.firstChild);
+    nextFrame();
+  }
+  assert.equal(control.time, 10048);
+  control.destroy();
+  assert.equal(frames.size, 0);
+});
+
 await test('todo dock keyboard activation stays on the disclosure', async () => {
   const { conversation, assets } = await V.openFile(fixture.file);
   assert.equal(conversation.entries.find((e) => e.type === 'todos').items.length, 2);
