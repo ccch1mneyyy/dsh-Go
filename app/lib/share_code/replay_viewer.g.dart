@@ -11,7 +11,7 @@ const replayViewerPage = r'''<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-G8PK4uN0B9xbykPKiXBLrBJtoh/CCleuhowHFwgoBE0='; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-jdFfF6JkIq9JnhJaf+NPClODSHuWxJ+6X3VZdJh5ClQ='; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>__DSHGO_TITLE__</title>
 <style>/* dsh-go conversation viewer (viewer.js). Shared by the landing page and the
@@ -948,8 +948,8 @@ const replayViewerPage = r'''<!doctype html>
         continue;
       }
       if (!l.trim()) { flush(); i++; continue; }
-      var h = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(l);
-      if (h) { flush(); var he = el('h' + h[1].length); inline(h[2], he); parent.appendChild(he); i++; continue; }
+      var h = /^\s{0,3}(#{1,6})(\s+.*?)\s*$/.exec(l);
+      if (h) { flush(); var he = el('h' + h[1].length); inline(h[2].replace(/\s+#+$/, '').trim(), he); parent.appendChild(he); i++; continue; }
       if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(l)) { flush(); parent.appendChild(el('hr')); i++; continue; }
       if (/^\s{0,3}>/.test(l)) {
         flush();
@@ -1640,6 +1640,7 @@ const replayViewerPage = r'''<!doctype html>
         var row = el('div', 'dv-dock-row');
         row.setAttribute('role', 'button');
         row.tabIndex = 0;
+        row.setAttribute('aria-expanded', String(todoOpen));
         var g = el('span', 'dv-glyph');
         g.style.background = 'var(--dv-t6)';
         g.style.color = 'var(--dv-o6)';
@@ -1648,7 +1649,14 @@ const replayViewerPage = r'''<!doctype html>
         row.appendChild(el('b', null, done + '/' + todos.length));
         row.appendChild(el('span', 'dv-detail', done === todos.length ? tr('allDone') : ((running && cur.status === 'in_progress') ? tr('now') : tr('next')) + cur.text));
         row.appendChild(icon('chevron', 'dv-chev'));
-        row.addEventListener('click', function () { todoOpen = !todoOpen; renderDock(); });
+        function flip() { todoOpen = !todoOpen; renderDock(); }
+        row.addEventListener('click', flip);
+        row.addEventListener('keydown', function (ev) {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault(); flip();
+            dock.firstChild.focus({ preventScroll: true });
+          }
+        });
         dock.appendChild(row);
         if (todoOpen) {
           var ul = el('ul', 'dv-todos');
@@ -1748,7 +1756,11 @@ const replayViewerPage = r'''<!doctype html>
       speed = speed === 1 ? 2 : speed === 2 ? 4 : 1;
       speedBtn.textContent = speed + '×';
     });
-    seek.addEventListener('input', function () { follow = true; seekTo(Number(seek.value)); });
+    seek.addEventListener('input', function () {
+      follow = true;
+      var value = Number(seek.value);
+      seekTo(value === Number(seek.max) ? duration : value);
+    });
     allBtn.addEventListener('click', function () { showAll(); window.scrollTo(0, 0); });
     window.addEventListener('scroll', function () {
       var gapPx = document.documentElement.scrollHeight - (window.scrollY + window.innerHeight);
@@ -1938,4 +1950,4 @@ DshgoViewer.boot();
 ''';
 
 /// What the page was built from (test/share_code/replay_viewer_sync_test.dart).
-const replayViewerSourceHash = '455f29a4d2b2f95f1f517ed6d6661f6355dc7368d50b4750de04fc1861fb99cc';
+const replayViewerSourceHash = '166c3a7a7acd875940a263da624b204abbbd91933393847d3f400301c03573c5';
