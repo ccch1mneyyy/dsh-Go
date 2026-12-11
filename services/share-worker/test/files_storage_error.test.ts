@@ -64,13 +64,13 @@ describe('download storage failures', () => {
     expect(await response.json()).toEqual({ error: 'internal' });
     expect(get).toHaveBeenCalledWith(KEY, range ? { range: { offset: 8 } } : {});
     expect(head).not.toHaveBeenCalled();
-    expect(console.error).toHaveBeenCalledWith('unhandled', error.message);
+    expect(console.error).toHaveBeenCalledWith('unhandled');
   });
 
   it('preserves the same error distinction on the authorized app channel', async () => {
     const { env, bucket, kv } = fixture();
     kv.values.set(CHANNEL_PREFIX + (await channelId(TOKEN)), JSON.stringify({ label: 'app-test' }));
-    const error = new Error('get: Storage service is temporarily unavailable. (10043)');
+    const error = new Error(`get: Storage service is temporarily unavailable. (10043) ${TOKEN}`);
     vi.spyOn(bucket, 'get').mockRejectedValueOnce(error);
 
     const response = await worker.fetch(
@@ -82,7 +82,7 @@ describe('download storage failures', () => {
     expect(response.status).toBe(500);
     expect(response.headers.get('Content-Range')).toBeNull();
     expect(await response.json()).toEqual({ error: 'internal' });
-    expect(console.error).toHaveBeenCalledWith('unhandled', error.message);
+    expect(console.error).toHaveBeenCalledWith('unhandled');
   });
 
   it('still serves a satisfiable range without losing its offset', async () => {

@@ -80,8 +80,8 @@ export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     try {
       return await route(request, env, ctx);
-    } catch (e) {
-      console.error('unhandled', e instanceof Error ? e.message : String(e));
+    } catch {
+      console.error('unhandled');
       return json(500, { error: 'internal' });
     }
   },

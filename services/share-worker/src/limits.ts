@@ -36,8 +36,8 @@ export async function burstAllowed(limiter: RateLimiter | undefined, key: string
   if (!limiter) return true;
   try {
     return (await limiter.limit({ key })).success;
-  } catch (e) {
-    console.error('rate limit binding failed', e instanceof Error ? e.message : String(e));
+  } catch {
+    console.error('rate limit binding failed');
     return true;
   }
 }

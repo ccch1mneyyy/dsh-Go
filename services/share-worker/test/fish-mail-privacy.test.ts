@@ -4,6 +4,31 @@ import { FakeDataset, FakeLimiter, makeCtx, makeEnv } from './fakes';
 
 afterEach(() => vi.restoreAllMocks());
 
+it('keeps limiter failure details private while retaining fail-open delivery', async () => {
+  const marker = 'private-ciphertext-context', ip = '192.0.2.108';
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const calls: string[] = [];
+  const binding = (name: string) => ({
+    idFromName: (key: string) => key,
+    get: () => ({ fetch: async () => {
+      calls.push(name);
+      return new Response(null, { status: 204 });
+    } }),
+  }) as unknown as DurableObjectNamespace;
+  const { env } = makeEnv({
+    FISH_MAIL_LIMIT: { limit: async () => { throw new Error(`${marker} ${ip}`); } },
+    FISH_MAIL_QUOTA: binding('quota'), BLIND_MAILBOX: binding('mailbox'),
+  });
+  const response = await worker.fetch(new Request('https://go.chimneys.ai/api/fish/v1/76543210abcdeffedcba/mail', {
+    method: 'POST', body: marker, headers: { 'CF-Connecting-IP': ip },
+  }), env, makeCtx().ctx);
+  expect(response.status).toBe(204);
+  expect(calls).toEqual(['quota', 'mailbox']);
+  expect(log).toHaveBeenCalled();
+  const diagnostics = JSON.stringify(log.mock.calls);
+  for (const value of [marker, ip]) expect(diagnostics).not.toContain(value);
+});
+
 it('keeps fish mail bytes out of errors, quota requests, diagnostics and analytics', async () => {
   const marker = 'recipient-only-test-ciphertext';
   const ip = '192.0.2.108', fish = '76543210abcdeffedcba';
