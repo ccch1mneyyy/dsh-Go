@@ -3,6 +3,10 @@ import 'dart:io';
 
 import 'package:dsh_app/companion/companion_float.dart';
 import 'package:dsh_app/companion/companion_pack.dart';
+import 'package:dsh_app/companion/companion_residency.dart';
+import 'package:dsh_app/pets/overlay_channel.dart';
+import 'package:dsh_app/pets/pet_prefs.dart';
+import 'package:dsh_app/pets/pet_state.dart' show noPetId;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -384,4 +388,110 @@ void main() {
     });
     expect(const CompanionFloatOptions().query.containsKey('reduceMotion'), isFalse);
   });
+
+  test('a resident respects pixels before the companion renderer is selected', () async {
+    h.store.problem = 'companion_missing_model';
+    final gate = Completer<CompanionPackStore>();
+    var loads = 0;
+    final container = _floatController(const PetPrefs(loaded: true), () {
+      loads++;
+      return gate.future;
+    });
+    final listener = container.listen(companionFloatProvider, (_, _) {});
+    addTearDown(() async {
+      listener.close();
+      container.dispose();
+      if (!gate.isCompleted) gate.complete(h.store);
+      await pumpEventQueue();
+    });
+
+    await pumpEventQueue();
+    expect(loads, 0);
+    expect(container.read(companionFloatProvider).loading, isFalse);
+    expect(h.log, isEmpty);
+
+    await container.read(petPrefsProvider.notifier).setOverlayRenderer(PetOverlayRenderer.companion);
+    await pumpEventQueue();
+    expect(loads, 1);
+    expect(container.read(companionFloatProvider).loading, isTrue);
+    gate.complete(h.store);
+    await pumpEventQueue();
+    expect(h.log, ['check']);
+    expect(container.read(companionFloatProvider).problem, 'companion_missing_model');
+
+    await container.read(petPrefsProvider.notifier).setOverlayRenderer(PetOverlayRenderer.pixel);
+    await pumpEventQueue();
+    final state = container.read(companionFloatProvider);
+    expect([state.loading, state.configured, state.problem], [false, false, null]);
+    expect(loads, 1);
+  });
+
+  for (final pack in [defaultPetId, noPetId]) {
+    test('switching a resident to pixels retires a pending companion load ($pack)', () async {
+      h.store.problem = 'companion_missing_model';
+      final gate = Completer<CompanionPackStore>();
+      var loads = 0;
+      final container = _floatController(
+        PetPrefs(packId: pack, loaded: true, overlayRenderer: PetOverlayRenderer.companion),
+        () {
+          loads++;
+          return gate.future;
+        },
+      );
+      final listener = container.listen(companionFloatProvider, (_, _) {});
+      addTearDown(() async {
+        listener.close();
+        container.dispose();
+        if (!gate.isCompleted) gate.complete(h.store);
+        await pumpEventQueue();
+      });
+
+      await pumpEventQueue();
+      expect(loads, 1);
+      expect(container.read(companionFloatProvider).loading, isTrue);
+      await container.read(petPrefsProvider.notifier).setOverlayRenderer(PetOverlayRenderer.pixel);
+      await pumpEventQueue();
+      expect(container.read(companionFloatProvider).loading, isFalse);
+
+      gate.complete(h.store);
+      await pumpEventQueue();
+      expect(h.log, isEmpty);
+      final state = container.read(companionFloatProvider);
+      expect([state.loading, state.configured, state.problem], [false, false, null]);
+      expect(loads, 1);
+    });
+  }
+}
+
+ProviderContainer _floatController(PetPrefs prefs, Future<CompanionPackStore> Function() loadStore) =>
+    ProviderContainer(
+      overrides: [
+        petPrefsProvider.overrideWith(() => _FloatPrefs(prefs)),
+        petOverlayProvider.overrideWith(_WorkingOverlay.new),
+        companionResidencyProvider.overrideWith(_Resident.new),
+        companionFloatStoreProvider.overrideWithValue(loadStore),
+      ],
+    );
+
+class _FloatPrefs extends PetPrefsController {
+  _FloatPrefs(this.initial);
+  final PetPrefs initial;
+
+  @override
+  PetPrefs build() => initial;
+
+  @override
+  Future<void> setOverlayRenderer(PetOverlayRenderer value) async {
+    state = state.copyWith(overlayRenderer: value);
+  }
+}
+
+class _WorkingOverlay extends PetOverlayController {
+  @override
+  PetOverlayStatus build() => const PetOverlayStatus(enabled: true, permission: PetOverlayPermission.granted);
+}
+
+class _Resident extends CompanionResidency {
+  @override
+  CompanionAlwaysOnStatus build() => const CompanionAlwaysOnStatus(available: true, enabled: true, running: true);
 }

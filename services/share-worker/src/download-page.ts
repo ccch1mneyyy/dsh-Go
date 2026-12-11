@@ -10,6 +10,7 @@
 // page runs no script at all. Self-contained: no site build needed.
 
 import type { Build } from './beta';
+import { LINK_TTL_SECONDS } from './beta-auth';
 import { COMMON } from './files';
 import type { Route, RouteId } from './routes';
 
@@ -509,6 +510,9 @@ export const PAGE_SCRIPT = `'use strict';
   }
   function failure(status) { return status === 429 ? d.busy : status === 404 ? d.none : status === 403 ? d.invalid : d.offline; }
   function unlock() {
+    // Count from this page's own steady clock, including time spent awaiting
+    // the response; a wall clock that is off, or corrected later, doesn't matter.
+    var expiresAt = performance.now() + ${LINK_TTL_SECONDS * 1000};
     return fetch('/beta/api/unlock', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -516,11 +520,12 @@ export const PAGE_SCRIPT = `'use strict';
       cache: 'no-store',
       credentials: 'omit'
     }).then(function (res) {
-      return res.json().catch(function () { return {}; }).then(function (body) { return { status: res.status, body: body }; });
+      return res.json().catch(function () { return {}; }).then(function (body) { return { status: res.status, body: body, expiresAt: expiresAt }; });
     });
   }
-  function show(body, selectedRoute) {
-    expiresAt = body.expiresAt;
+  function show(result, selectedRoute) {
+    var body = result.body;
+    expiresAt = result.expiresAt;
     release.innerHTML = body.card;
     lock.hidden = true;
     release.hidden = false;
@@ -539,7 +544,7 @@ export const PAGE_SCRIPT = `'use strict';
     submit.disabled = true;
     submit.textContent = d.checking;
     unlock().then(function (r) {
-      if (r.status === 200 && r.body && r.body.card) return show(r.body);
+      if (r.status === 200 && r.body && r.body.card) return show(r);
       showError(failure(r.status));
       input.focus();
       input.select();
@@ -556,13 +561,13 @@ export const PAGE_SCRIPT = `'use strict';
   // fetch a fresh one with the same key.
   release.addEventListener('click', function (e) {
     var link = e.target.closest ? e.target.closest('a[data-route="global"]') : null;
-    if (!link || Date.now() < expiresAt - 60000) return;
+    if (!link || performance.now() < expiresAt - 60000) return;
     e.preventDefault();
     if (link.getAttribute('aria-disabled') === 'true') return;
     link.setAttribute('aria-disabled', 'true');
     unlock().then(function (r) {
       if (r.status === 200 && r.body && r.body.url) {
-        show(r.body, 'global');
+        show(r, 'global');
         link.href = r.body.url;
         location.href = r.body.url;
       } else {
