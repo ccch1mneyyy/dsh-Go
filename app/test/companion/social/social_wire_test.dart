@@ -400,7 +400,12 @@ void main() {
     expect(usage.receipts.single.counts, isEmpty);
   });
 
-  for (final (name, space) in [('tabs', '\t'), ('non-breaking spaces', '\u00a0')]) {
+  for (final (name, space) in [
+    ('tabs', '\t'),
+    ('non-breaking spaces', '\u00a0'),
+    ('non-breaking hyphens', '\u2011'),
+    ('en dashes', '\u2013'),
+  ]) {
     test('redacts phones separated by $name at draft and visit boundaries', () async {
       final usage = _Usage();
       final bodies = <Map<String, dynamic>>[];
