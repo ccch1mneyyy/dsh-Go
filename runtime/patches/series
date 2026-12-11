@@ -255,13 +255,6 @@ piai-responses-completed-text-parts.diff
 piai-anthropic-delta-input.diff
 piai-openai-chat-cache-evidence.diff
 # HarmonyOS-only overlays (pins.json targetSets.ohos), after the whole common chain.
-zzzzzzzzzzzzz-ohos-plugin-install-refusal.diff
-zzzzzzzzzzzzzz-ohos-plugin-packages.diff
-ohos-plugin-hmr-transaction.diff
-ohos-plugin-remove-rollback.diff
-ohos-plugin-manifest-bom.diff
-ohos-plugin-locale-bom.diff
-ohos-plugin-linkless.diff
 ohos/node-addon-system.diff
 ohos/node-addon-native-custom-loader.diff
 ohos/dsh-subprocess-local.diff
@@ -293,3 +286,6 @@ ohos/dsh-util-file-operations.diff
 ohos/dsh-fs-local.diff
 ohos/dsh-fs-sandbox.diff
 ohos/dsh-workspace.diff
+ohos/dsh-app-boot.diff
+ohos/dsh.diff
+ohos/dsh-plugin-manager.diff
