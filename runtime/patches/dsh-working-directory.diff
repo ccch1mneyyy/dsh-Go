@@ -1,0 +1,13 @@
+# Map saved local Direct cwd on read while leaving remote host cwd unchanged; 0.3 returns the guest spelling; test: direct-runtime-boundaries.test.mjs.
+--- a/node_modules/@deepseek-ai/dsh-working-directory/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-working-directory/lib/index.js
+@@ -101,7 +101,8 @@
+ 	* default when none is recorded.
+ 	*/
+ 	get(session) {
+-		return this.workingDirectoryProjectionHandle.stateOf(session) ?? this.defaultDirectory;
++		const directory = this.workingDirectoryProjectionHandle.stateOf(session) ?? this.defaultDirectory;
++		return globalThis[Symbol.for("dsh.go.direct")]?.toHost(directory) ?? directory;
+ 	}
+ 	/**
+ 	* Read the execution host the Session's last `workspace-root/change` selected, without I/O. Project

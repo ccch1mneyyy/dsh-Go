@@ -1,0 +1,28 @@
+# Map Direct guest paths and reject L2S/outside real targets at the local provider; 0.3 shared file operations have no virtual root; test: direct-runtime-boundaries.test.mjs.
+--- a/node_modules/@deepseek-ai/dsh-fs-local/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-fs-local/lib/index.js
+@@ -333,8 +333,12 @@
+ 		};
+ 		return acquire(0);
+ 	}
+-	resolve(path, opts) {
+-		return this.files.resolve(path, opts);
++	async resolve(path, opts) {
++		const direct = globalThis[Symbol.for("dsh.go.direct")];
++		if (!direct) return this.files.resolve(path, opts);
++		const target = await this.files.resolve(direct.toHost(path), { ...opts, cwd: direct.toHost(opts?.cwd ?? this.config.cwd) });
++		if ([target.displayPath, String(target.targetKey)].some((path) => direct.requiresProot(path) || !direct.containsExecutionPath(path))) throw new FsError("this file needs compatible launch; stop the engine and turn off Direct engine", "FS_IO_ERROR");
++		return target;
+ 	}
+ 	processPath(target) {
+ 		return String(target.targetKey);
+@@ -353,7 +357,8 @@
+ 		return this.files.stat(target, signal);
+ 	}
+ 	lstat(path, opts, signal) {
+-		return this.files.lstat(path, opts, signal);
++		const direct = globalThis[Symbol.for("dsh.go.direct")];
++		return direct ? this.files.lstat(direct.toHost(path), { ...opts, cwd: direct.toHost(opts?.cwd ?? this.config.cwd) }, signal) : this.files.lstat(path, opts, signal);
+ 	}
+ 	readText(target, signal) {
+ 		return this.files.readText(target, signal);

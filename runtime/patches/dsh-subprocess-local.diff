@@ -1,0 +1,21 @@
+# Resolve Direct executables and pass PTY launch through its process adapter; 0.3 uses native host names and node-pty bypasses child_process hooks; test: direct-runtime-boundaries.test.mjs; native PTY launch: runtime/tests/direct/run-host.py.
+--- a/node_modules/@deepseek-ai/dsh-subprocess-local/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-subprocess-local/lib/index.js
+@@ -1535,6 +1535,7 @@
+ 		if (failures.length > 1) throw new AggregateError(failures, "local subprocess teardown failed");
+ 	}
+ 	async resolveExecutable(command, env, signal) {
++		command = globalThis[Symbol.for("dsh.go.direct")]?.executable(command) ?? command;
+ 		if (command.length === 0) throw new Error("subprocess-local: executable must be non-empty");
+ 		signal?.throwIfAborted();
+ 		const environment = childEnv(env);
+@@ -1667,7 +1668,8 @@
+ 				options.cwd = scope.cwd;
+ 				options.env = scope.env;
+ 			}
+-			terminal = loadNodePty().spawn(scope?.command ?? file, scope?.args ?? [...launch.argv.slice(1)], options);
++			const direct = globalThis[Symbol.for("dsh.go.direct")]?.command(scope?.command ?? file, scope?.args ?? [...launch.argv.slice(1)], options);
++			terminal = loadNodePty().spawn(direct?.file ?? scope?.command ?? file, direct?.args ?? scope?.args ?? [...launch.argv.slice(1)], direct?.options ?? options);
+ 		} catch (error) {
+ 			scope?.cleanup();
+ 			activity?.dispose();

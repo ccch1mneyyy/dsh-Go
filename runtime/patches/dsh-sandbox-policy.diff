@@ -1,0 +1,22 @@
+# Resolve local Direct workspace policy in the same world as the file provider; 0.3 preserves saved guest roots; test: direct-runtime-boundaries.test.mjs.
+--- a/node_modules/@deepseek-ai/dsh-sandbox-policy/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-sandbox-policy/lib/index.js
+@@ -134,7 +134,8 @@
+ 	constructor(ctx, config) {
+ 		super(ctx, "sandboxPolicy");
+ 		this.defaultMode = config.mode;
+-		const workspaceRoot = config.workspaceRoot ?? process.cwd();
++		const configuredRoot = config.workspaceRoot ?? process.cwd();
++		const workspaceRoot = globalThis[Symbol.for("dsh.go.direct")]?.toHost(configuredRoot) ?? configuredRoot;
+ 		if (!isExecutionWorldPath(workspaceRoot)) throw new Error("sandbox-policy: workspace root must be an absolute execution-world path without NUL bytes");
+ 		this.workspaceRoot = workspaceRoot;
+ 		this.additionalWritableRoots = resolveAdditionalWritableRoots(config.additionalWritableRoots);
+@@ -208,7 +209,7 @@
+ 		const cwd = this.ctx.get("workingDirectory")?.get(session) ?? session.header.cwd;
+ 		if (cwd === void 0) return this.workspaceRoot;
+ 		if (!isExecutionWorldPath(cwd)) throw new SandboxInvalidRootError(cwd, "the Session working directory must be an absolute execution-world path without NUL bytes", "sandbox workspace root");
+-		return cwd;
++		return globalThis[Symbol.for("dsh.go.direct")]?.toHost(cwd) ?? cwd;
+ 	}
+ 	/**
+ 	* Permit writes under one directory in this Session's future workspace-write
