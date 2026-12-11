@@ -11,7 +11,7 @@ const replayViewerPage = r'''<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-YnP16S75qu9Fq1sPdQdBSEN0KJRXI4+W4Z0AdR8yhfQ='; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-G8PK4uN0B9xbykPKiXBLrBJtoh/CCleuhowHFwgoBE0='; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>__DSHGO_TITLE__</title>
 <style>/* dsh-go conversation viewer (viewer.js). Shared by the landing page and the
@@ -688,7 +688,11 @@ const replayViewerPage = r'''<!doctype html>
   };
 
   function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
-  function chars(s) { return s ? Array.from(s).length : 0; }
+  function chars(s) {
+    var n = 0;
+    for (var i = 0; s && i < s.length; n++) i += s.codePointAt(i) > 0xffff ? 2 : 1;
+    return n;
+  }
 
   function gap(g, cap) {
     if (g <= 0) return 0;
@@ -1149,8 +1153,10 @@ const replayViewerPage = r'''<!doctype html>
   function prefix(text, f) {
     if (f >= 1) return text;
     if (f <= 0 || !text) return '';
-    var a = Array.from(text);
-    return a.slice(0, Math.floor(a.length * f)).join('');
+    var n = Math.floor(chars(text) * f);
+    var end = 0;
+    for (var i = 0; i < n; i++) end += text.codePointAt(end) > 0xffff ? 2 : 1;
+    return text.slice(0, end);
   }
 
   function modelName(id) {
@@ -1412,9 +1418,11 @@ const replayViewerPage = r'''<!doctype html>
     }
 
     function toggle(ln, row, body, key) {
+      ln.setAttribute('aria-expanded', String(!body.hidden));
       function flip() {
         var open = body.hidden;
         body.hidden = !open;
+        ln.setAttribute('aria-expanded', String(open));
         row.classList.toggle('dv-open', open);
         if (open) { openKeys[key] = 1; delete closedKeys[key]; } else { delete openKeys[key]; closedKeys[key] = 1; }
       }
@@ -1747,6 +1755,7 @@ const replayViewerPage = r'''<!doctype html>
       follow = gapPx < 80;
     }, { passive: true });
     function onKey(ev) {
+      if (ev.defaultPrevented) return;
       if (ev.target && /INPUT|TEXTAREA|BUTTON|A/.test(ev.target.tagName)) return;
       if (ev.key === ' ') { ev.preventDefault(); if (playing) pause(); else play(); }
     }
@@ -1770,8 +1779,10 @@ const replayViewerPage = r'''<!doctype html>
     im.src = url;
     im.alt = '';
     box.appendChild(im);
-    box.addEventListener('click', function () { box.remove(); });
-    document.addEventListener('keydown', function esc(ev) { if (ev.key === 'Escape') { box.remove(); document.removeEventListener('keydown', esc); } });
+    function close() { box.remove(); document.removeEventListener('keydown', esc); }
+    function esc(ev) { if (ev.key === 'Escape') close(); }
+    box.addEventListener('click', close);
+    document.addEventListener('keydown', esc);
     (document.querySelector('.dv') || document.body).appendChild(box);
   }
 
@@ -1927,4 +1938,4 @@ DshgoViewer.boot();
 ''';
 
 /// What the page was built from (test/share_code/replay_viewer_sync_test.dart).
-const replayViewerSourceHash = '00937752eee873807d2ca60f5ebd24f97f267bebbd83e7046438dc857e14c62c';
+const replayViewerSourceHash = '455f29a4d2b2f95f1f517ed6d6661f6355dc7368d50b4750de04fc1861fb99cc';
