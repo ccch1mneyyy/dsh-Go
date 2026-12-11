@@ -6,6 +6,8 @@
 # Complete every diagnostic write: 0.3 ignores short FileHandle.write results; plugin-log-short.test.mjs uses real RLIMIT_FSIZE on both service and public operations.
 # Remove URL userinfo from diagnostic argv only: 0.3 exposes installation credentials in events; install-log-redaction.test.mjs verifies child argv and emitted logs separately.
 # Cancel profile-lock waits with the manager lifetime: 0.3 leaves retry timers after disposal; plugin-manager-lock-lifetime.test.mjs covers native waits and normal contention.
+# Confirm owned process groups are gone before rollback: 0.3 settles on the direct child and may leave writers alive; plugin-manager-cancel-tree and cancel-restore cover stop and restore failures.
+# Reject another mutation while its recorded package process remains alive: 0.3 checks too late, after selection and removal; plugin-manager-active-run-guard covers retained record and recovery.
 --- a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js
 @@ -1,4 +1,5 @@
@@ -25,7 +27,112 @@
  import { scrubbedParentEnv } from "@deepseek-ai/dsh-subprocess";
  import { homedir } from "node:os";
  import { isAlias, isMap, isNode, isScalar, isSeq, parseDocument, visit } from "yaml";
-@@ -675,7 +678,7 @@
+@@ -303,8 +306,9 @@
+ 	});
+ 	try {
+ 		return alive(targetOf(pid, tree.grouped, platform));
+-	} catch {
+-		return false;
++	} catch (error) {
++		if (error?.code === "ESRCH") return false;
++		throw error;
+ 	}
+ }
+ /**
+@@ -320,6 +324,92 @@
+ 		if (Date.now() >= deadline) return;
+ 		await new Promise((resolve) => setTimeout(resolve, TREE_POLL_MS));
+ 	}
++}
++/** Private service guard. A settled parent does not establish that its group stopped. */
++function ownedRunGuard(dir, tree, signal, internals = {}) {
++	if (tree.grouped !== true || (internals.platform ?? process.platform) === "win32" || tree.pid !== void 0 && (!Number.isSafeInteger(tree.pid) || tree.pid <= 0)) throw new Error("Invalid owned package process group");
++	const state = { tree, confirmedGone: false, failure: void 0 };
++	let rejectFailure;
++	const failed = new Promise((_, reject) => { rejectFailure = reject; });
++	failed.catch(() => {});
++	let stopping;
++	let releasing;
++	let released = false;
++	let recorded = false;
++	const alive = () => {
++		if (state.confirmedGone) return false;
++		if (treeAlive(tree, internals)) return true;
++		state.confirmedGone = true;
++		return false;
++	};
++	const wait = async () => {
++		const now = internals.now ?? (() => performance.now());
++		const deadline = now() + (internals.waitMs ?? TREE_WAIT_MS);
++		while (alive()) {
++			if (now() >= deadline) return false;
++			await new Promise((resolve) => setTimeout(resolve, TREE_POLL_MS));
++		}
++		return true;
++	};
++	const send = (name) => {
++		if (!alive()) return;
++		try {
++			(internals.kill ?? process.kill)(-tree.pid, name);
++		} catch (error) {
++			if (error?.code !== "ESRCH") throw error;
++			state.confirmedGone = true;
++		}
++	};
++	const stop = () => {
++		if (stopping !== void 0) return stopping;
++		stopping = (async () => {
++			try {
++				if (state.confirmedGone) return;
++				if (released) throw new Error("Owned run was already released");
++				if (!alive()) return;
++				send("SIGTERM");
++				if (await wait()) return;
++				send("SIGKILL");
++				if (await wait()) return;
++				throw new Error("Owned package group remains present");
++			} catch (error) {
++				state.failure ??= new Error("dsh: cannot confirm that the package process tree stopped; further profile recovery was not attempted");
++				rejectFailure(state.failure);
++				throw state.failure;
++			}
++		})();
++		stopping.catch(() => {});
++		return stopping;
++	};
++	const onAbort = () => { void stop(); };
++	const detach = () => signal?.removeEventListener("abort", onAbort);
++	const release = () => {
++		if (releasing !== void 0) return releasing;
++		detach();
++		releasing = (async () => {
++			if (stopping !== void 0) await stopping;
++			if (state.failure !== void 0) throw state.failure;
++			released = true;
++			// A primary guard must never erase the record of its repair successor.
++			if (recorded && optionalFile(runRecordPath(dir)) === `${JSON.stringify(tree)}\n`) await rm(runRecordPath(dir), { force: true });
++		})();
++		return releasing;
++	};
++	Object.assign(state, { failed, stop, detach, release, observe: () => !alive(), async record() {
++		await recordRun(dir, tree);
++		recorded = tree.pid !== void 0;
++	} });
++	signal?.addEventListener("abort", onAbort, { once: true });
++	if (signal?.aborted) onAbort();
++	return state;
++}
++function ownedStopFailure(runs) {
++	return runs.find((run) => run.failure !== void 0)?.failure;
++}
++async function stopOwnedRuns(runs) {
++	const results = await Promise.allSettled(runs.map((run) => run.stop()));
++	const failure = ownedStopFailure(runs) ?? results.find((result) => result.status === "rejected")?.reason;
++	if (failure !== void 0) throw failure;
+ }
+ //#endregion
+ //#region lib/types/failure.js
+@@ -675,7 +765,7 @@
  		const logPath = join(await mkdtemp(join(logRoot, "operation-")), "pnpm.log");
  		const log = __addDisposableResource(env_1, await open(logPath, "wx", 384), true);
  		if (active !== void 0) {
@@ -34,7 +141,7 @@
  			await log.close();
  			options.onOutput?.(active, "stderr");
  			const bytes = Buffer.from(active);
-@@ -722,7 +725,7 @@
+@@ -722,7 +812,7 @@
  		};
  		const rejected = async (warnings, restoration) => {
  			const diagnostic = `\ndsh: installation rejected: ${warnings.join("\n")}\ndsh: ${restoration}.\n`;
@@ -43,7 +150,44 @@
  			options.onOutput?.(diagnostic, "stderr");
  			append(Buffer.from(diagnostic));
  			await log.close();
-@@ -785,17 +788,29 @@
+@@ -751,6 +841,18 @@
+ 		if (preflight.length > 0) return await rejected(preflight, "nothing was installed");
+ 		const cancellation = new AbortController();
+ 		const grouped = leadsOwnGroup(options.execution);
++		const combinedSignal = options.signal === void 0 ? cancellation.signal : AbortSignal.any([cancellation.signal, options.signal]);
++		const ownedRuns = [];
++		const ownedChildren = [];
++		const track = (child) => {
++			if (!grouped) return void 0;
++			const guard = ownedRunGuard(dir, { pid: child.pid, grouped }, combinedSignal);
++			ownedRuns.push(guard);
++			ownedChildren.push(child);
++			Promise.resolve(child).catch(() => {});
++			options.onRunGuard?.(guard);
++			return guard;
++		};
+ 		const child = execa(options.command ?? "pnpm", [...options.args ?? [], ...args.map((arg) => anchorPathSpec(arg, context.cwd))], {
+ 			cwd: dir,
+ 			env: environment,
+@@ -761,9 +863,11 @@
+ 			killDescendants: options.execution === "service",
+ 			buffer: false,
+ 			stdin: options.execution === "cli" ? "inherit" : "ignore",
+-			cancelSignal: options.signal === void 0 ? cancellation.signal : AbortSignal.any([cancellation.signal, options.signal])
++			cancelSignal: combinedSignal
+ 		});
++		const primary = track(child);
+ 		const exited = once(child.nodeChildProcess, "exit").catch(() => void 0);
++		const settled = Promise.allSettled([child]);
+ 		let writes = Promise.resolve();
+ 		/** `settled` records that the process outcome is known; `stalled` that the silence bound stopped the run. */
+ 		const control = {
+@@ -781,21 +885,34 @@
+ 			clearTimeout(idleTimer);
+ 			idleTimer = setTimeout(() => {
+ 				control.stalled = true;
++				if (primary !== void 0) void primary.stop();
+ 				child.kill();
  			}, options.idleTimeoutMs);
  		};
  		const collect = async (stream, kind) => {
@@ -82,7 +226,31 @@
  			} catch (error) {
  				if (!cut) {
  					failure ??= error instanceof Error ? error : new Error(String(error));
-@@ -828,7 +843,7 @@
+@@ -808,16 +925,19 @@
+ 		for (const collector of collectors) collector.catch(() => {});
+ 		if (collectors.length > 0) armIdle();
+ 		let exitCode;
++		let completed = false;
+ 		try {
+-			await recordRun(dir, {
++			if (primary !== void 0) await primary.record();
++			else await recordRun(dir, {
+ 				pid: child.pid,
+ 				grouped
+ 			});
+-			const settled = Promise.allSettled([child]);
+-			await Promise.race([exited, settled]);
++			await Promise.race([exited, settled, ...primary === void 0 ? [] : [primary.failed]]);
++			primary?.observe();
+ 			control.settled = true;
+ 			clearTimeout(idleTimer);
+-			if (control.stalled) await awaitTreeGone({
++			if (primary !== void 0 && (combinedSignal.aborted || control.stalled)) await primary.stop();
++			else if (control.stalled) await awaitTreeGone({
+ 				pid: child.pid,
+ 				grouped
+ 			});
+@@ -828,24 +948,25 @@
  				child.stdout?.destroy();
  				child.stderr?.destroy();
  				const notice = "dsh: pnpm output was cut short after its process exited\n";
@@ -91,7 +259,12 @@
  				if (failure !== void 0) throw failure;
  				options.onOutput?.(notice, "stderr");
  				append(Buffer.from(notice));
-@@ -839,13 +854,13 @@
+ 			}
+-			const [completion] = await settled;
++			const [completion] = await Promise.race([settled, ...primary === void 0 ? [] : [primary.failed]]);
++			primary?.observe();
+ 			if (completion.status === "rejected") throw completion.reason;
+ 			const result = completion.value;
  			exitCode = result.exitCode ?? (result.code === "ENOENT" ? 127 : 1);
  			if (control.stalled) {
  				const notice = `dsh: pnpm printed nothing for ${String(options.idleTimeoutMs)}ms and was terminated\n`;
@@ -107,7 +280,7 @@
  				options.onOutput?.(diagnostic, "stderr");
  				truncated = Buffer.byteLength(diagnostic) > options.outputBytes;
  				output = Buffer.from(diagnostic).subarray(0, options.outputBytes);
-@@ -887,7 +902,7 @@
+@@ -887,13 +1008,16 @@
  						incompatible.push(...issues);
  					} else {
  						const notice = `\ndsh: warning: ${found.join("\n")}\ndsh: it stays installed but profile startup denies it until you grant an exemption for those exact versions.\n`;
@@ -116,7 +289,40 @@
  						options.onOutput?.(notice, "stderr");
  					}
  				}
-@@ -911,7 +926,7 @@
+ 				if (expected !== void 0 && !seen) fail("unexpected-package", `${expected.name}@${expected.version} is not installed`);
+ 				if (warnings.length > 0) {
++					// Recovery writes the same files as outer rollback.
++					await stopOwnedRuns(ownedRuns);
+ 					await restore();
++					if (combinedSignal.aborted) throw new InstallCancelledError();
+ 					const repair = ["install", savedFiles.some((file) => file.path.endsWith("pnpm-lock.yaml") && file.text !== void 0) ? "--frozen-lockfile" : "--config.lockfile=false"];
+ 					const repairing = execa(options.command ?? "pnpm", [...options.args ?? [], ...repair], {
+ 						cwd: dir,
+@@ -901,17 +1025,26 @@
+ 						extendEnv: false,
+ 						reject: false,
+ 						stdin: "ignore",
++						...grouped ? { killDescendants: true, cancelSignal: combinedSignal } : {},
+ 						...options.idleTimeoutMs === void 0 ? {} : { timeout: options.idleTimeoutMs }
+ 					});
+-					await recordRun(dir, {
+-						pid: repairing.pid,
+-						grouped: false
+-					});
+-					const repaired = await repairing;
++					const repairGuard = track(repairing);
++					// Repair's existing bound is an absolute timeout, not the output idle timer.
++					const repairTimer = repairGuard !== void 0 && options.idleTimeoutMs !== void 0
++						? setTimeout(() => { void repairGuard.stop(); }, options.idleTimeoutMs) : void 0;
++					let repaired;
++					try {
++						if (repairGuard !== void 0) await repairGuard.record();
++						else await recordRun(dir, { pid: repairing.pid, grouped: false });
++						repaired = await Promise.race([repairing, ...repairGuard === void 0 ? [] : [repairGuard.failed]]);
++						repairGuard?.observe();
++					} finally {
++						clearTimeout(repairTimer);
++					}
  					exitCode = 1;
  					const restoration = repaired.exitCode === 0 ? "restored package.json, pnpm-lock.yaml, and node_modules" : "restored package.json and pnpm-lock.yaml, but node_modules could not be reinstalled; run 'dsh plugin install'";
  					const diagnostic = `\ndsh: installation rejected: ${warnings.join("\n")}\ndsh: ${restoration}.\n`;
@@ -125,7 +331,7 @@
  					options.onOutput?.(diagnostic, "stderr");
  					append(Buffer.from(diagnostic));
  				} else if (options.activateNewBundles !== false) {
-@@ -919,7 +934,7 @@
+@@ -919,17 +1052,44 @@
  					if (unsupported.length > 0) {
  						exitCode = 1;
  						const diagnostic = `\ndsh: bundle activation rejected: ${unsupported.join("\n")}\ndsh: installed dependencies remain; bundle selection is unchanged. Use a supported Host or remove the unwanted dependencies with 'dsh plugin remove <package>'.\n`;
@@ -134,7 +340,46 @@
  						options.onOutput?.(diagnostic, "stderr");
  						append(Buffer.from(diagnostic));
  					}
-@@ -1637,8 +1652,8 @@
+ 				}
+ 			}
++			completed = true;
+ 		} finally {
+ 			control.settled = true;
+ 			clearTimeout(idleTimer);
+-			await rm(runRecordPath(dir), { force: true });
+-			await log.close();
++			if (grouped) {
++				const mustStop = !completed || exitCode !== 0 || control.stalled || combinedSignal.aborted;
++				try {
++					if (mustStop) await stopOwnedRuns(ownedRuns);
++				} catch (error) {
++					// A stop failure must not rejoin a parent/collector that can remain alive.
++					cut = true;
++					for (const current of ownedChildren) {
++						current.stdout?.destroy();
++						current.stderr?.destroy();
++					}
++					throw error;
++				} finally {
++					try {
++						if (ownedStopFailure(ownedRuns) !== void 0) {
++							for (const run of ownedRuns) run.detach();
++						} else if (mustStop || options.onRunGuard === void 0) {
++							// Install retains a normal successful primary until its applying boundary.
++							for (const run of ownedRuns) await run.release();
++						}
++					} finally {
++						await log.close();
++					}
++				}
++			} else {
++				await rm(runRecordPath(dir), { force: true });
++				await log.close();
++			}
+ 		}
+ 		return {
+ 			exitCode,
+@@ -1637,8 +1797,8 @@
  			killSignal: "SIGKILL"
  		});
  		if (!result.failed) return void 0;
@@ -145,7 +390,7 @@
  		const { size } = await log.stat();
  		const bytes = Buffer.alloc(Math.min(size, options.outputBytes));
  		await log.read(bytes, 0, bytes.length, size - bytes.length);
-@@ -2299,13 +2314,6 @@
+@@ -2299,13 +2459,6 @@
  		/** Installations by request id, from their call until it settles. */
  		installs = /* @__PURE__ */ new Map();
  		detail;
@@ -159,7 +404,7 @@
  		constructor(ctx, config) {
  			super(ctx, "pluginManager");
  			this.ownerEntryId = ctx.fiber.entry?.id;
-@@ -2340,7 +2348,7 @@
+@@ -2340,7 +2493,7 @@
  			}, "plugin-manager: package cancellation");
  			ctx.effect(() => installPluginReference(ctx, {
  				listBundles: (names) => this.listBundles({ names }),
@@ -168,7 +413,7 @@
  				bundleDir: (name) => resolveBundleDir("dsh", name, this.profile.installAnchor, this.profile.dir),
  				profile: this.profile
  			}), "plugin-manager: plugin references");
-@@ -2430,15 +2438,26 @@
+@@ -2430,15 +2583,26 @@
  		*/
  		async listPlugins() {
  			const rows = readProfileState(() => flatten(composeEntries([readProfilePatches("dsh", this.profile)])));
@@ -200,7 +445,7 @@
  					...entry,
  					readOnlyReason: "unaddressable"
  				};
-@@ -2469,34 +2488,27 @@
+@@ -2469,34 +2633,27 @@
  				};
  			});
  		}
@@ -247,7 +492,7 @@
  			const recorded = manifest.dependencies ?? {};
  			const dependencies = Object.keys(recorded);
  			const catalog = new Map(OFFICIAL_ON_DEMAND_CATALOG.map((entry) => [entry.packageName, entry]));
-@@ -2509,9 +2521,9 @@
+@@ -2509,9 +2666,9 @@
  			const bundles = [];
  			const runtimeVersion = getDshRuntimeVersion();
  			for (const name of names) {
@@ -259,7 +504,7 @@
  				const shipped = Object.hasOwn(installation.dependencies ?? {}, name);
  				const offered = catalog.get(name);
  				const official = optional || offered !== void 0;
-@@ -2585,7 +2597,7 @@
+@@ -2585,7 +2742,7 @@
  					if (compatibility !== void 0 && !compatibility.exempted) throw new ManagementFailure("incompatible-version", [incompatiblePlugin(compatibility)]);
  					const dir = resolveBundleDir("dsh", name, this.profile.installAnchor, this.profile.dir);
  					const [metaName, metaBase] = [info.name ?? name, pathToFileURL(join(dir, "package.json")).href];
@@ -268,7 +513,7 @@
  					const meta = listingDiagnostic === void 0 ? read : {
  						...read,
  						error: read?.error === void 0 ? listingDiagnostic : `${read.error}; ${listingDiagnostic}`
-@@ -2613,7 +2625,7 @@
+@@ -2613,7 +2770,7 @@
  						optional,
  						removable: removable && readOnlyReason === void 0,
  						...readOnlyReason === void 0 ? {} : { readOnlyReason },
@@ -277,7 +522,7 @@
  						...error === void 0 ? {} : { error }
  					});
  				} catch (error) {
-@@ -2887,7 +2899,7 @@
+@@ -2887,7 +3044,7 @@
  					await withFileLock(join(this.profile.dir, "package.json"), async () => {
  						this.abort.signal.throwIfAborted();
  						await approveBuilds(this.profile.dir, approved);
@@ -286,7 +531,81 @@
  				} catch (error) {
  					return managementError(error);
  				}
-@@ -3429,7 +3441,7 @@
+@@ -3211,6 +3368,8 @@
+ 			const control = {
+ 				abort: new AbortController(),
+ 				phase: "installing",
++				runs: [],
++				restoreFailure: void 0,
+ 				result: Promise.resolve(null)
+ 			};
+ 			const stopped = () => control.abort.signal.aborted || this.abort.signal.aborted;
+@@ -3286,7 +3445,10 @@
+ 					let run;
+ 					let used = null;
+ 					for (const [index, registry] of plan.entries()) {
+-						if (index > 0) await this.restoreFiles(files);
++						if (index > 0) {
++							await stopOwnedRuns(control.runs);
++							await this.restoreFiles(files);
++						}
+ 						if (stopped()) throw new InstallCancelledError();
+ 						result.registries.push(registry);
+ 						used = registry;
+@@ -3300,7 +3462,7 @@
+ 							installSpec,
+ 							...options?.saveExact === true ? ["--save-exact"] : [],
+ 							...registryArguments(registry)
+-						], control.abort.signal, requestId, options?.expected);
++						], control.abort.signal, requestId, options?.expected, control.runs);
+ 						result.packageResult = run;
+ 						if (stopped()) throw new InstallCancelledError();
+ 						if (run.incompatible !== void 0) throw new ManagementFailure("incompatible-version", run.incompatible);
+@@ -3343,12 +3505,23 @@
+ 					for (const file of bundlePatchPaths(dir, manifest.dsh.bundle)) loadOverlayPatches("dsh", file);
+ 					version = manifest.version;
+ 					this.installedFrom.set(name, used);
++					if (stopped()) throw new InstallCancelledError();
+ 				} catch (error) {
+-					await this.restoreFiles(files);
++					// Private stop and restore facts survive unrelated finalizer failures and result folding.
++					await stopOwnedRuns(control.runs);
++					try {
++						await this.restoreFiles(files);
++					} catch (restoreError) {
++						control.restoreFailure = restoreError;
++						throw restoreError;
++					} finally {
++						for (const run of control.runs) await run.release();
++					}
+ 					throw error;
+ 				}
+ 				control.phase = "applying";
+ 				announce("applying");
++				for (const run of control.runs) await run.release();
+ 				result.bundle = name;
+ 				if (version !== void 0) result.version = version;
+ 				result.target = name;
+@@ -3363,7 +3536,7 @@
+ 				stage: "install",
+ 				target: spec,
+ 				enabled: options?.enabled !== false
+-			}, "install");
++			}, "install", void 0, stopped);
+ 			control.result = result;
+ 			return result.finally(() => {
+ 				if (requestId !== void 0) this.installs.delete(requestId);
+@@ -3393,6 +3566,9 @@
+ 			control.abort.abort();
+ 			/* v8 ignore next -- change() folds every failure into its result; only a lock or disposal error rejects */
+ 			await control.result.then(() => void 0, () => void 0);
++			const stopFailure = ownedStopFailure(control.runs);
++			if (stopFailure !== void 0) throw stopFailure;
++			if (control.restoreFailure !== void 0) throw control.restoreFailure;
+ 			return { status: "cancelled" };
+ 		}
+ 		/** Unload and remove a profile-owned bundle dependency through dsh plugin's pnpm path; a selected name no
+@@ -3429,7 +3605,7 @@
  			}, "remove");
  		}
  		/** The rows a bundle's patch inserts and the existing rows it changes; an unreadable patch throws. */
@@ -295,7 +614,7 @@
  			const bundle = info.dsh?.bundle;
  			/* v8 ignore next -- bundleManifest answers only manifests that declare a patch */
  			if (bundle === void 0) return {
-@@ -3451,7 +3463,7 @@
+@@ -3451,7 +3627,7 @@
  				const active = live.get(row.id);
  				const entryId = active?.entryId;
  				const base = active?.baseUrl ?? pathToFileURL(join(dir, "package.json")).href;
@@ -304,9 +623,12 @@
  				rows.push({
  					rowId: row.id,
  					moduleName: row.name,
-@@ -3468,7 +3480,8 @@
+@@ -3466,9 +3642,10 @@
+ 			};
+ 		}
  		/** Run one pnpm command in the profile, streaming its output as install-log chunks; `expected` is the package an `add` must install. */
- 		async runPnpm(args, signal, requestId, expected) {
+-		async runPnpm(args, signal, requestId, expected) {
++		async runPnpm(args, signal, requestId, expected, ownedRuns) {
  			const jobId = randomUUID();
 -			const argv = ["pnpm", ...args];
 +			// Userinfo belongs to execution, never to the diagnostic argv.
@@ -314,7 +636,37 @@
  			const cwd = this.profile.dir;
  			const identity = requestId === void 0 ? {} : { requestId };
  			const task = runProfilePnpm({
-@@ -3680,10 +3693,9 @@
+@@ -3483,6 +3660,7 @@
+ 				idleTimeoutMs: this.idleTimeoutMs,
+ 				lookupTimeoutMs: this.inspectTimeoutMs,
+ 				...expected === void 0 ? {} : { expected },
++				...ownedRuns === void 0 ? {} : { onRunGuard: (guard) => ownedRuns.push(guard) },
+ 				onOutput: (text, stream) => {
+ 					this.ownerContext.emit("plugin-manager/install-log", {
+ 						...identity,
+@@ -3637,7 +3815,7 @@
+ 				restartReason: restart
+ 			};
+ 		}
+-		async change(operation, request, reason, identity) {
++		async change(operation, request, reason, identity, isCancelled) {
+ 			const id = randomUUID();
+ 			const target = identity === void 0 ? this.operationTarget(reason, request.target) : identity.target;
+ 			const version = identity === void 0 ? this.operationVersion(reason, reason === "plugin" ? request.target : target) : identity.version;
+@@ -3668,6 +3846,12 @@
+ 						}
+ 					};
+ 					try {
++						if (isCancelled?.()) throw new InstallCancelledError();
++						// An earlier package tree may outlive its Host and the profile lock.
++						const active = await activeRecordedRun(this.profile.dir);
++						if (isCancelled?.()) throw new InstallCancelledError();
++						this.abort.signal.throwIfAborted();
++						if (active !== void 0) throw new Error(active);
+ 						const outcome = await operation(result);
+ 						if (outcome !== void 0) result.application = outcome;
+ 						else if (result.application === "applied" && result.restartReason !== void 0) result.application = "restart-required";
+@@ -3680,10 +3864,9 @@
  					}
  					if (result.application !== "restart-required") delete result.restartReason;
  					result.changed = before !== this.diskState();
