@@ -11,6 +11,7 @@ import '../../whale_island/whale_island_client.dart';
 import 'social_card_codec.dart';
 import 'social_identity.dart';
 import 'social_mail.dart';
+import 'social_public_text.dart';
 import 'social_types.dart';
 
 class SocialClientException extends SocialException {
@@ -55,6 +56,7 @@ class SocialClient {
     try {
       final card = await codec.verify(_json(response));
       if (card.card.fishId != fishId) throw const FormatException('Wrong hosted card');
+      checkSocialTextEncoding([...socialCardText(card.card), card.card.island?.handle]);
       return card;
     } on FormatException {
       throw const SocialClientException(SocialFailure.neighborGone, 'bad_card');
