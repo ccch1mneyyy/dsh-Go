@@ -881,10 +881,27 @@ def base_drop(path):
 # their .ts sources are build-only and safe to prune from packaged runtimes.
 TS_SOURCE_DIRS = ("node_modules/openai/src/", "node_modules/@anthropic-ai/sdk/src/",
                   "node_modules/@js-temporal/polyfill/lib/", "node_modules/minisearch/src/")
+# These optional bundles only provide macOS/Windows computer control. Phone
+# control uses its own MCP bridge, so neither the bundles nor their payload ship.
+ANDROID_DESKTOP_PACKAGES = {
+    "@deepseek-ai/dsh-cua", "@deepseek-ai/dsh-cua-animations", "@deepseek-ai/dsh-cua-bundle",
+    "@deepseek-ai/dsh-cua-macos", "@deepseek-ai/dsh-cua-mcp", "@deepseek-ai/dsh-cua-windows",
+}
 
 
 def dsh_drop_reason(rel, abi, prune_dev):
     parts = rel.split("/")
+    if parts[:2] == ["node_modules", "@deepseek-ai"] and len(parts) > 2:
+        package, path = "/".join(parts[1:3]), "/".join(parts[3:])
+        cpu = ABI[abi]["npm_cpu"]
+        if package in ANDROID_DESKTOP_PACKAGES:
+            return "desktop-package"
+        if package.startswith("@deepseek-ai/libreoffice-kit-") and package != f"@deepseek-ai/libreoffice-kit-linux-{cpu}-glibc":
+            return "foreign-platform-package"
+        if package.startswith("@deepseek-ai/node-addon-system-"):
+            # JSONL and SQLite persistence both load this ABI's glibc flock addon.
+            if package != f"@deepseek-ai/node-addon-system-linux-{cpu}" or path.startswith("bin/musl/"):
+                return "foreign-platform-package"
     if "prebuilds" in parts:
         i = parts.index("prebuilds")
         if i + 1 < len(parts) and not parts[i + 1].startswith("linux-" + ABI[abi]["npm_cpu"]):
@@ -1549,7 +1566,8 @@ def cmd_assemble(args):
             rel_dir = os.path.relpath(dirpath, src)
             rel_dir = "" if rel_dir == "." else rel_dir.replace(os.sep, "/")
             dest_dir = dest_root + ("/" + rel_dir if rel_dir else "")
-            entries[dest_dir] = Entry("dir", 0o755, origin=origin)
+            if drop_reason(rel_dir + "/", abi, args.prune_dev_metadata) not in ("desktop-package", "foreign-platform-package"):
+                entries[dest_dir] = Entry("dir", 0o755, origin=origin)
             for name in list(dirnames):
                 full = os.path.join(dirpath, name)
                 if os.path.islink(full):  # symlinked dirs are recorded as symlinks, not walked
@@ -1559,24 +1577,30 @@ def cmd_assemble(args):
                 full = os.path.join(dirpath, name)
                 rel = (rel_dir + "/" if rel_dir else "") + name
                 dest = dest_root + "/" + rel
+                st = os.lstat(full)
+                reason = drop_reason(rel, abi, args.prune_dev_metadata)
+                if reason:
+                    drop(reason, rel, st.st_size if stat.S_ISREG(st.st_mode) else 0)
+                    continue
                 if os.path.islink(full):
                     target = os.readlink(full)
                     if os.path.isabs(target):
                         target = os.path.relpath(target, os.path.dirname(full))
                     entries[dest] = Entry("symlink", 0o777, link=target, origin=origin)
                     continue
-                st = os.lstat(full)
                 if not stat.S_ISREG(st.st_mode):
                     drop("special-file", rel, 0)
                     continue
-                reason = drop_reason(rel, abi, args.prune_dev_metadata)
-                if reason:
-                    drop(reason, rel, st.st_size)
-                    continue
+                data = None
                 if name == "package.json":
                     try:
                         with open(full, "rb") as fh:
                             meta = json.loads(fh.read())
+                        if rel == "node_modules/@deepseek-ai/dsh/package.json":
+                            # The installation inventory must not advertise bundles removed from its payload.
+                            meta["dependencies"] = {key: value for key, value in meta["dependencies"].items()
+                                                    if key not in ANDROID_DESKTOP_PACKAGES}
+                            data = (json.dumps(meta, indent=2, ensure_ascii=False) + "\n").encode()
                         scripts = meta.get("scripts") or {}
                         hooks = {k: scripts[k] for k in ("preinstall", "install", "postinstall") if k in scripts}
                         if hooks and "/node_modules/" in "/" + rel:
@@ -1585,7 +1609,7 @@ def cmd_assemble(args):
                     except (ValueError, UnicodeDecodeError):
                         pass
                 mode = 0o755 if st.st_mode & 0o111 else 0o644
-                entries[dest] = Entry("file", mode, path=full, origin=origin)
+                entries[dest] = Entry("file", mode, path=full, data=data, origin=origin)
 
     add_tree(args.dsh_prefix, "opt/dsh", "dsh", dsh_drop_reason)
     if args.pnpm_prefix:
