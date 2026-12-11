@@ -919,6 +919,20 @@ test('public authorization redacts every credential header while retaining ordin
   errorIs(await f.request('/asr', asr()), 502, 'speech/upstream-unreachable');
 });
 
+test('public redaction matches overlapping secrets once and treats regex syntax literally', async t => {
+  const short = 'redacted', long = 'redacted.*+[x](y)?^$|\\end';
+  const f = await fixture(t, { upstream(_req, res) {
+    res.writeHead(400, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: { message: 'overlap ' + long + '; ' + short } }));
+  } });
+  publicSpeech(f, { resolve: ({ kind, endpoint }) => ({ kind, endpoint,
+    headers: { 'x-short-secret': short, 'x-long-secret': long },
+    credentialHeaders: { 'x-short-secret': short, 'x-long-secret': long } }) });
+  const result = await f.request('/tts', tts());
+  errorIs(result, 400, 'speech/rejected');
+  assert.equal(result.body.error.message, 'DeepSeek speech request failed (HTTP 400): overlap [redacted]; [redacted]');
+});
+
 for (const kind of ['account', 'api-key']) test(`late public ${kind} rejection is consumed after client cancellation`, async t => {
   const release = deferred(); t.after(release.resolve);
   const f = await fixture(t, kind === 'api-key' ? { resolveKey: () => release.promise } : {});

@@ -300,16 +300,17 @@ test('real configured invalid key cannot become a usable bridge credential', asy
   assert.equal(f.state.requests.length, 0);
 });
 
-test('real bridge key redaction covers an encoded complete Authorization value', async t => {
+for (const key of [KEY, 'QmVhcmVy']) test(`real bridge key redaction covers an encoded complete Authorization value, overlapping=${key !== KEY}`, async t => {
   let transcript = false;
-  const encoded = Buffer.from('Bearer ' + KEY).toString('base64');
-  const f = await fixture(t, { account: false, key: KEY, upstream(_req, res) {
+  const encoded = Buffer.from('Bearer ' + key).toString('base64');
+  const f = await fixture(t, { account: false, key, upstream(_req, res) {
     res.writeHead(transcript ? 200 : 400, { 'content-type': 'application/json' });
     res.end(JSON.stringify(transcript ? { text: encoded, duration_ms: 1 } : { error: { message: encoded } }));
   } });
   const failure = await f.request();
   assert.equal(failure.status, 400);
-  assert.equal(failure.bytes.toString().includes(encoded), false, 'the complete encoded credential header leaked');
+  assert.equal(failure.body.error.message, 'DeepSeek speech request failed (HTTP 400): [redacted]',
+    'a short key must not leave a recoverable suffix of the complete encoded header');
   transcript = true;
   const result = await f.request('/asr', { headers: { 'content-type': 'audio/wav' }, body: Buffer.from('RIFF-fixture') });
   assert.equal(result.status, 502); assert.equal(result.body.error.code, 'speech/upstream-unreachable');

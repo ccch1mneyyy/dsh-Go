@@ -219,9 +219,12 @@ function safeReason(bytes, secrets) {
   if (typeof message !== "string") return "";
   // Redact before clipping. JSON decoding above also catches escaped credentials;
   // these encodings cover common plain-text upstream diagnostics.
-  for (const secret of secrets) for (const value of secretForms(secret)) {
-    message = message.split(value).join("[redacted]");
-  }
+  // Match all forms together so a short credential cannot split a longer
+  // encoded one, and replacement markers are never scanned as new input.
+  const forms = [...new Set(secrets.flatMap(secret => [...secretForms(secret)]))]
+    .sort((a, b) => b.length - a.length);
+  if (forms.length) message = message.replace(new RegExp(
+    forms.map(value => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "g"), "[redacted]");
   message = message.replace(/\bBearer\s+[^\s,;"'<>]+/gi, "Bearer [redacted]")
     .replace(/((?:x-dsh-auth-token|x-api-key|api[_-]?key|access[_-]?token|authorization)\s*[=:]\s*)[^\s,;"'<>]+/gi, "$1[redacted]")
     .replace(/[\x00-\x1f\x7f]+/g, " ").trim();
