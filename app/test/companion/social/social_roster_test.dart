@@ -239,7 +239,7 @@ void main() {
       expect(phone.replies.calls, hasLength(3));
       expect(phone.replies.calls.skip(1).map((call) => call.name), ['阿白', '阿白']);
       expect(phone.replies.calls.skip(1).map((call) => call.correction), [false, true]);
-      expect(phone.replies.calls.skip(1).map((call) => call.maxTokens), [384, 384]);
+      expect(phone.replies.calls.skip(1).map((call) => call.maxTokens), [1024, 1024]);
       expect(phone.store.needsRosterDraft, isTrue);
       expect(phone.state.draft, isNull);
       expect(phone.state.drafting, isFalse);
