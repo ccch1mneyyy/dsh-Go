@@ -299,6 +299,7 @@ class RealCompanionSocialController extends CompanionSocialController {
       hidden: s.hidden,
       sharePulse: s.sharePulse,
       receiveGuests: s.receiveGuests,
+      hostDailyCap: s.hostDailyCap,
       shareVisitMemories: s.shareVisitMemories,
       hasRetryableVisits: _failedDialogueTurns.isNotEmpty,
       drafting: _drafting,
@@ -996,7 +997,7 @@ class RealCompanionSocialController extends CompanionSocialController {
           _db.hasVisitReceipt(key)) {
         return;
       }
-      if (!_db.receiveGuests) {
+      Future<void> decline() async {
         // Keep the opening unacknowledged if this reply cannot be delivered.
         final frame = sealSocialMail(
           self: _self,
@@ -1008,6 +1009,10 @@ class RealCompanionSocialController extends CompanionSocialController {
         );
         await _client.postMail(mail.from.card.fishId, frame);
         _checkLive();
+      }
+
+      if (!_db.receiveGuests || _db.hostDailyCapReached(_now)) {
+        await decline();
         return;
       }
       final epoch = _rosterEpoch;
@@ -1035,7 +1040,14 @@ class RealCompanionSocialController extends CompanionSocialController {
         realCount: 1,
         memoryScope: scope,
       );
-      if (_dialogueFits(visit)) _db.startVisit(visit);
+      if (_dialogueFits(visit)) {
+        try {
+          _db.startVisit(visit);
+        } on SocialException catch (error) {
+          if (error.failure != SocialFailure.dailyCapReached) rethrow;
+          await decline();
+        }
+      }
       return;
     }
     final hostReceives = mail.kind == 'visit_end' || body['turn'] == 2;
@@ -1605,6 +1617,12 @@ class RealCompanionSocialController extends CompanionSocialController {
     if (!on && _workingDialogue?.selfRole == VisitSpeaker.host) _cancelDialogue();
     _render();
     if (on) _resumeDialogues();
+  });
+
+  @override
+  Future<void> setHostDailyCap(int? cap) => _local(() async {
+    _db.setHostDailyCap(cap);
+    _render();
   });
 
   @override

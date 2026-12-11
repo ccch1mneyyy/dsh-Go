@@ -31,6 +31,8 @@ class FakeSocialController extends CompanionSocialController {
     bool? sharePulse,
     bool? hidden,
     bool? receiveGuests,
+    int? hostDailyCap,
+    bool clearHostDailyCap = false,
     bool? shareVisitMemories,
     bool? hasRetryableVisits,
   }) => CompanionSocialState(
@@ -47,6 +49,7 @@ class FakeSocialController extends CompanionSocialController {
     sharePulse: sharePulse ?? state.sharePulse,
     hidden: hidden ?? state.hidden,
     receiveGuests: receiveGuests ?? state.receiveGuests,
+    hostDailyCap: clearHostDailyCap ? null : hostDailyCap ?? state.hostDailyCap,
     shareVisitMemories: shareVisitMemories ?? state.shareVisitMemories,
     hasRetryableVisits: hasRetryableVisits ?? state.hasRetryableVisits,
   );
@@ -156,6 +159,9 @@ class FakeSocialController extends CompanionSocialController {
 
   @override
   Future<void> setReceiveGuests(bool on) async => state = _with(receiveGuests: on);
+
+  @override
+  Future<void> setHostDailyCap(int? cap) async => state = _with(hostDailyCap: cap, clearHostDailyCap: cap == null);
 
   @override
   Future<void> setShareVisitMemories(bool on) async => state = _with(shareVisitMemories: on);
