@@ -83,6 +83,22 @@ void main() {
     expect(social.state.card!.greetingLine, '进来坐。');
   });
 
+  testWidgets('an edit that fails to go out stays for the next try', (tester) async {
+    final social = await openWornField(tester, input: '晴天也听黑胶的慢热小鲸鱼。');
+    social.publishFailure = const SocialException(SocialFailure.offline);
+    await saveEdit(tester);
+    expect(social.state.card!.publicPersona, sampleMyCard.publicPersona);
+    expect(find.text('晴天也听黑胶的慢热小鲸鱼。'), findsOneWidget);
+
+    await tester.tap(find.text('“${sampleMyCard.greetingLine}”'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.enterText(find.byType(TextField).last, '进来坐。');
+    await saveEdit(tester);
+    expect(social.state.card!.publicPersona, '晴天也听黑胶的慢热小鲸鱼。');
+    expect(social.state.card!.greetingLine, '进来坐。');
+  });
+
   testWidgets('her own card offers a way back in once the line about her is cleared', (tester) async {
     final social = await openWornField(tester, input: '');
     await saveEdit(tester);
