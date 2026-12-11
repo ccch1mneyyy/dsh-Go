@@ -57,9 +57,22 @@ void main() {
       expect(request.method, 'POST');
       posts++;
       final frames = [
-        {'type': 'message_start', 'message': {'usage': {'input_tokens': 28}}},
-        {'type': 'content_block_start', 'index': 0, 'content_block': {'type': 'text', 'text': ''}},
-        {'type': 'content_block_delta', 'index': 0, 'delta': {'type': 'text_delta', 'text': words}},
+        {
+          'type': 'message_start',
+          'message': {
+            'usage': {'input_tokens': 28},
+          },
+        },
+        {
+          'type': 'content_block_start',
+          'index': 0,
+          'content_block': {'type': 'text', 'text': ''},
+        },
+        {
+          'type': 'content_block_delta',
+          'index': 0,
+          'delta': {'type': 'text_delta', 'text': words},
+        },
         {'type': 'content_block_stop', 'index': 0},
         {
           'type': 'message_delta',
