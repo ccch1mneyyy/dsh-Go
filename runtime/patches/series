@@ -256,9 +256,6 @@ piai-anthropic-delta-input.diff
 piai-openai-chat-cache-evidence.diff
 # HarmonyOS-only overlays (pins.json targetSets.ohos), after the whole common chain.
 ohos-mcp-stdio-unavailable.diff
-zzzzzzz-ohos-session-publication.diff
-zzzzzzzz-ohos-atomic-publication.diff
-zzzzzzzzzzzz-ohos-runtime-capabilities.diff
 zzzzzzzzzzzzz-ohos-lifecycle.diff
 zzzzzzzzzzzzz-ohos-plugin-install-refusal.diff
 zzzzzzzzzzzzzz-ohos-plugin-packages.diff
@@ -290,3 +287,4 @@ ohos/dsh-http-proxy.diff
 ohos/dsh-web-fetch-http.diff
 ohos/dsh-workspace-changes.diff
 ohos/dsh-experimental-speech-to-text-sensevoice.diff
+ohos/dsh-session-persistence-jsonl.diff

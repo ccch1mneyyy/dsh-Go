@@ -840,6 +840,14 @@
         }
       }
     },
+    "ohos/dsh-session-persistence-jsonl.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js": {
+          "after": "1b1232a02f852cacb39eb31f3aaffe46e5bbe16c2dcdae9fc790c7f408fee9e9",
+          "before": "062bedf05da1c2963f1549e2dcdff875cee774e92aeef1493078df1309a3ff05"
+        }
+      }
+    },
     "ohos/dsh-subprocess-local.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-subprocess-local/lib/output.js": {
@@ -2130,14 +2138,6 @@
         }
       }
     },
-    "zzzzzzz-ohos-session-publication.diff": {
-      "0.2.2-rc.1": {
-        "node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js": {
-          "after": "ac3511a72c5225555c32995187f924246f8b51fd63f7681acaadc14a00d67ab9",
-          "before": "8714888700f1508ffa212c5cdcd5650bf8c1ccb07014703120dc3fb0a825c7f2"
-        }
-      }
-    },
     "zzzzzzz-piai-developer-tools.diff": {
       "0.2.1-rc.4": {
         "node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js": {
@@ -2367,14 +2367,6 @@
         "node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js": {
           "after": "518af5b4ec9470493829994c5430055b76c91637df49a59c846f83ac8c51208d",
           "before": "cd7fd35ee3f4cc3c0d8d6121361bf81fc12549ed04be12818ca00ba70ac70353"
-        }
-      }
-    },
-    "zzzzzzzz-ohos-atomic-publication.diff": {
-      "0.2.2-rc.1": {
-        "node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js": {
-          "after": "076c80e36815d10434e1aacd05511d6cd5efc81c6b2cc14418151ea52ecd7087",
-          "before": "ac3511a72c5225555c32995187f924246f8b51fd63f7681acaadc14a00d67ab9"
         }
       }
     },
@@ -2699,14 +2691,6 @@
         "node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js": {
           "after": "be7a7d95482424bd9edacf5d057e203672651e0f4647e422c9b10fb5264fb1e3",
           "before": "b06115d4be25870377f887dcad715f388414d3284198a51ad58e7d96bdc189f1"
-        }
-      }
-    },
-    "zzzzzzzzzzzz-ohos-runtime-capabilities.diff": {
-      "0.2.2-rc.1": {
-        "node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js": {
-          "after": "e41aefd237a3dea1a2a0a3c530d6ebdb192d8612e0ab85169b99b514bcd766ea",
-          "before": "076c80e36815d10434e1aacd05511d6cd5efc81c6b2cc14418151ea52ecd7087"
         }
       }
     },
@@ -3735,9 +3719,6 @@
       "piai-anthropic-delta-input.diff",
       "piai-openai-chat-cache-evidence.diff",
       "ohos-mcp-stdio-unavailable.diff",
-      "zzzzzzz-ohos-session-publication.diff",
-      "zzzzzzzz-ohos-atomic-publication.diff",
-      "zzzzzzzzzzzz-ohos-runtime-capabilities.diff",
       "zzzzzzzzzzzzz-ohos-lifecycle.diff",
       "zzzzzzzzzzzzz-ohos-plugin-install-refusal.diff",
       "zzzzzzzzzzzzzz-ohos-plugin-packages.diff",
@@ -3768,7 +3749,8 @@
       "ohos/dsh-http-proxy.diff",
       "ohos/dsh-web-fetch-http.diff",
       "ohos/dsh-workspace-changes.diff",
-      "ohos/dsh-experimental-speech-to-text-sensevoice.diff"
+      "ohos/dsh-experimental-speech-to-text-sensevoice.diff",
+      "ohos/dsh-session-persistence-jsonl.diff"
     ]
   }
 }
