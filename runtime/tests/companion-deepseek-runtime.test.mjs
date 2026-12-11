@@ -17,7 +17,7 @@ const prefix = process.env.DSH_COMPANION_DEEPSEEK_PREFIX;
 const withCore = process.env.DSH_COMPANION_DEEPSEEK_CORE === '1';
 // Exact core 645c6ab7dd0c38448735313b6136302c868657bc followed by this package.
 // This optional composition is a scoped checkpoint, not final whole-chain pins.
-const coreAfter = '219a67d4eb1c682a86955bca91cc6ccda3d7e28109ab79843b70a57484ff068d';
+const coreAfter = '3989c3b0ce297d95476306e426c00d1a6d74364ca321a900c5d836958bddba97';
 const integration = (name, run) => test(name, {
   skip: !prefix && 'Set DSH_COMPANION_DEEPSEEK_PREFIX to the verified 0.3 companion prefix',
   concurrency: false, timeout: 15000,
@@ -74,14 +74,14 @@ async function fixture(t, options = {}) {
   };
   t.after(() => { globalThis.fetch = network; });
   const config = { provider: 'companion-deepseek-test', model: 'controlled-model', maxTokens: 512 };
-  const connection = {
+  const connection = provider.resolveAdapterOptions({
     baseURL: origin + '/anthropic', models: [{ id: config.model, inputModalities: options.vision ? ['text', 'image'] : ['text'], contextWindow: 8192,
-      ...options.model }], defaults: { thinking: 'disabled' }, maxTokens: 1024, defaultContextWindow: 8192,
+      ...options.model }], thinking: 'disabled', maxTokens: 1024, defaultContextWindow: 8192,
     streamIdleTimeoutMs: 5000, retryPolicy: { mode: 'normal', maxRetries: 8 },
-    filePolicy: { uploadTimeoutMs: 5000, uploadConcurrency: 2 },
+    filesApiTimeoutMs: 5000, fileUploadConcurrency: 2,
     maxRequestFilesBytes: 1024 * 1024, maxInlineRequestImageBytes: 1024 * 1024, maxImagesPerRequest: 10,
     imageOffloadByteQuantum: 65536, inlineImageOffloadByteQuantum: 65536, imageOffloadCountQuantum: 1,
-  };
+  });
   const adapter = new provider.DeepSeekAdapter({ options: () => connection,
     resolveFiles: () => options.files ?? {}, resolveAttachments: () => options.attachments,
     async resolveAuth(...args) {
@@ -317,7 +317,10 @@ integration('0.3 DeepSeek transient JPEG stays inline without attachment or File
 });
 
 integration('0.3 DeepSeek transient image verifies encoded dimensions and model byte limits before POST', async t => {
-  const f = await fixture(t, { vision: true, model: { imageMaxBytes: 4 } });
+  const f = await fixture(t, { vision: true, model: { imageTargetBytes: 4 } });
+  assert.equal(f.connection.models[0].imageTargetBytes, 4);
+  assert.throws(() => f.provider.resolveAdapterOptions({ models: [{ id: 'obsolete-config', inputModalities: ['image'], imageMaxBytes: 4 }] }),
+    /replace model imageMaxBytes with imageTargetBytes/);
   await assert.rejects(f.auxiliary({ screenImage: jpeg }), { code: 'UNSUPPORTED_CONTENT' });
   await assert.rejects(f.auxiliary({ screenImage: { ...jpeg, width: 2 } }), { code: 'UNSUPPORTED_CONTENT' });
   assert.equal(f.authCalls.length, 0); assert.equal(f.fetches.length, 0);

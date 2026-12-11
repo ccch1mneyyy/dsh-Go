@@ -44,7 +44,7 @@
 +	// Refuse before fetch instead of bypassing its configured request limits.
 +	const pixels = model.imagePixelBudget === "low" ? 512 * 512 : model.imagePixelBudget;
 +	if ((pixels !== void 0 && image.width * image.height > pixels) ||
-+		(model.imageMaxBytes !== void 0 && data.length > model.imageMaxBytes)) invalid();
++		data.length > resolveRequestImageTargetBytes(model)) invalid();
 +	const ref = Object.freeze({ attachmentId: "sha256:" + createHash("sha256").update(data).digest("hex"),
 +		name: "Transient screen observation", mediaType: image.mediaType, width: image.width, height: image.height, bytes: data.length });
 +	const versions = new Map([[ref.attachmentId, { ...ref, data }]]);
