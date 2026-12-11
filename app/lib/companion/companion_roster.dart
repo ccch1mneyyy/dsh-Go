@@ -21,6 +21,26 @@ const _handoffKey = 'companion_identity_handoff_v1';
 /// The last pending handoff. An idle queue holds no future from its caller's zone.
 Future<bool>? _queue;
 
+// SharedPreferences changes its cache even when a platform write fails.
+// Keep only the final unconfirmed write; replaying the profile would erase
+// edits made after the character arrived. Scope the retry to that cache.
+final _pendingCommit = Expando<({String key, String? value})>();
+
+Future<bool> _finishCommit(SharedPreferences prefs) async {
+  final pending = _pendingCommit[prefs];
+  if (pending == null) return true;
+  final saved = pending.value == null
+      ? await prefs.remove(pending.key)
+      : await prefs.setString(pending.key, pending.value!);
+  if (saved) _pendingCommit[prefs] = null;
+  return saved;
+}
+
+Future<bool> _commit(SharedPreferences prefs, String key, String? value) {
+  _pendingCommit[prefs] = (key: key, value: value);
+  return _finishCommit(prefs);
+}
+
 Future<bool> _enqueue(Future<bool> Function() handoff) {
   final tail = (_queue ?? Future<bool>.value(false)).then((_) => _safely(handoff));
   _queue = tail;
@@ -40,6 +60,7 @@ Future<String?> currentCompanionSourceKey() async {
 Future<String?> currentSocialRosterOwner() async {
   await _queue;
   final prefs = await SharedPreferences.getInstance();
+  if (_pendingCommit[prefs] != null) return null;
   final owner = prefs.getString(_ownerKey);
   if (owner == null) return null;
   final handoff = prefs.get(_handoffKey);
@@ -79,10 +100,11 @@ Future<bool> companionAdoptIdentity(WidgetRef ref, String key) => _enqueue(() =>
 
 // Record the target before updating either character's settings. Even if the
 // controller sleeps through A -> B -> A it must reject its old confirmation.
-Future<bool> _beginHandoff(SharedPreferences prefs, String? target) {
+Future<bool> _beginHandoff(SharedPreferences prefs, String? target, {bool complete = false}) {
   final raw = prefs.get(_handoffKey);
   final previous = raw == null ? 0 : _readHandoff(raw)?.serial ?? DateTime.now().microsecondsSinceEpoch;
-  return prefs.setString(_handoffKey, jsonEncode([previous + 1, target]));
+  final value = jsonEncode([previous + 1, target]);
+  return complete ? _commit(prefs, _handoffKey, value) : prefs.setString(_handoffKey, value);
 }
 
 /// Settings that can't be read or written (or a room already gone) leave
@@ -101,18 +123,22 @@ Future<bool> _adopt(WidgetRef ref, String key) async {
   final personas = ref.read(companionPersonaProvider.notifier);
   await Future.wait([names.ready, personas.ready]);
   final prefs = await SharedPreferences.getInstance();
+  if (_pendingCommit[prefs] != null) {
+    if (!await _finishCommit(prefs)) return false;
+    changes.changed();
+  }
   final owner = prefs.getString(_ownerKey);
   final raw = prefs.get(_handoffKey);
   final handoff = _readHandoff(raw);
   final corrupt = raw != null && handoff == null;
   final incomplete = handoff != null && handoff.target != owner;
   if (owner == key && corrupt) {
-    if (await _beginHandoff(prefs, owner)) changes.changed();
+    if (await _beginHandoff(prefs, owner, complete: true)) changes.changed();
     return false;
   }
   if (owner == key && !incomplete) return false;
   if (owner == null) {
-    if (await _beginHandoff(prefs, key) && await prefs.setString(_ownerKey, key)) changes.changed();
+    if (await _beginHandoff(prefs, key) && await _commit(prefs, _ownerKey, key)) changes.changed();
     return false;
   }
   final persona = ref.read(companionPersonaProvider);
@@ -139,7 +165,9 @@ Future<bool> _adopt(WidgetRef ref, String key) async {
   if (!await names.setWithResult(saved?['name'] as String?)) return false;
   final nextPersona = CompanionPersonaSettings(custom: saved?['custom'] as String? ?? '', callMe: persona.callMe);
   if (!await personas.setWithResult(nextPersona)) return false;
-  final committed = restoringOwner ? await _beginHandoff(prefs, key) : await prefs.setString(_ownerKey, key);
+  final committed = restoringOwner
+      ? await _beginHandoff(prefs, key, complete: true)
+      : await _commit(prefs, _ownerKey, key);
   if (!committed) return false;
   changes.changed();
   return true;
@@ -152,6 +180,10 @@ Future<void> companionForgetIdentity(WidgetRef ref, String key) => _enqueue(() =
 Future<bool> _forget(WidgetRef ref, String key) async {
   final changes = ref.read(socialRosterChangeProvider.notifier);
   final prefs = await SharedPreferences.getInstance();
+  if (_pendingCommit[prefs] != null) {
+    if (!await _finishCommit(prefs)) return false;
+    changes.changed();
+  }
   await prefs.remove('$_identityPrefix$key');
   if (prefs.getString(_ownerKey) != key) return false;
   if (!await _beginHandoff(prefs, null)) return false;
@@ -159,7 +191,7 @@ Future<bool> _forget(WidgetRef ref, String key) async {
   if (!await ref.read(companionNameProvider.notifier).setWithResult(null)) return false;
   final nextPersona = CompanionPersonaSettings(callMe: persona.callMe);
   if (!await ref.read(companionPersonaProvider.notifier).setWithResult(nextPersona)) return false;
-  if (!await prefs.remove(_ownerKey)) return false;
+  if (!await _commit(prefs, _ownerKey, null)) return false;
   changes.changed();
   return true;
 }
