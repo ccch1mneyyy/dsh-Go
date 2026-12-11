@@ -227,7 +227,7 @@ async function up(url) {
   const deadline = Date.now() + 90_000;
   for (;;) {
     try {
-      if ((await fetch(url)).status < 500) return;
+      if ((await fetch(url, { signal: AbortSignal.timeout(Math.max(0, deadline - Date.now())) })).status < 500) return;
     } catch {}
     if (Date.now() > deadline) throw new Error(`${url} did not come up`);
     await new Promise((r) => setTimeout(r, 400));

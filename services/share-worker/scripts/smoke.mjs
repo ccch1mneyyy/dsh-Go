@@ -75,7 +75,7 @@ for (;;) {
     stop(1);
   }
   try {
-    const res = await fetch(`${base}/robots.txt`);
+    const res = await fetch(`${base}/robots.txt`, { signal: AbortSignal.timeout(Math.max(0, deadline - Date.now())) });
     if (res.ok) break;
   } catch {}
   await new Promise((r) => setTimeout(r, 500));
