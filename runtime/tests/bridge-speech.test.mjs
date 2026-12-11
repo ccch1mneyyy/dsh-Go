@@ -549,16 +549,18 @@ test('chunked uploads enforce both byte limits without Content-Length', async t 
   assert.equal(f.state.calls.length, 0);
 });
 
-test('a slow audio consumer applies backpressure instead of buffering the complete upstream', { timeout: 10000 }, async t => {
+for (const ending of ['client disconnect', 'credential revocation']) test(`slow audio backpressure settles on ${ending}`, { timeout: 10000 }, async t => {
   const block = Buffer.alloc(64 * 1024, 1);
   const total = 1024; // 64 MiB exceeds loopback socket and fetch stream buffers.
   let writes = 0, completed = false, stopped = false;
   const started = deferred(), upstreamClosed = deferred();
   const pressure = deferred();
-  let waitingForDrain = false, readsBeforeDrain = 0, backpressureCount = 0;
+  let waitingForDrain = false, readsBeforeDrain = 0, backpressureCount = 0, bridgeResponse;
+  const revoked = new AbortController();
   // Call the original transport methods; do not add another stream queue.
   const f = await fixture(t, {
     observeBridgeResponse(res) {
+      bridgeResponse = res;
       res.on('drain', () => { waitingForDrain = false; });
       const write = res.write;
       t.mock.method(res, 'write', function (...args) {
@@ -594,6 +596,8 @@ test('a slow audio consumer applies backpressure instead of buffering the comple
       if (!stopped) { completed = true; res.end(); }
     },
   });
+  if (ending === 'credential revocation') publicSpeech(f, { resolve: ({ kind, endpoint }) => ({ kind, endpoint,
+    headers: { 'x-dsh-auth-token': TOKEN }, revoked: revoked.signal }) });
   const gotResponse = deferred();
   const req = httpRequest(`${f.origin}${ROOT}/tts`, { method: 'POST', headers: { 'content-type': 'application/json' } }, response => {
     response.on('error', () => {});
@@ -614,8 +618,11 @@ test('a slow audio consumer applies backpressure instead of buffering the comple
   assert.ok(writes < total, `read ${writes} of ${total} upstream blocks despite a paused client`);
   assert.ok(backpressureCount > 0, 'the real bridge write never returned false');
   assert.equal(readsBeforeDrain, 0, 'relay read another upstream chunk after write(false) and before drain');
-  response.destroy(); req.destroy();
-  await bounded(upstreamClosed.promise, 'slow consumer disconnect did not abort upstream');
+  if (ending === 'client disconnect') { response.destroy(); req.destroy(); }
+  else revoked.abort();
+  await bounded(upstreamClosed.promise, 'backpressure interruption did not abort upstream');
+  await until(() => f.state.settled === 1, 'relay did not leave its drain wait');
+  assert.equal(bridgeResponse.writableEnded, false, 'partial PCM ended normally');
 });
 
 test('TTS rejects a nominally successful JSON or text credential echo before sending audio', async t => {
@@ -798,15 +805,14 @@ test('public speech authorization binds the bridge key reference to its public d
   const auth = publicSpeech(f, { accountOrigin: 'https://account.example.invalid', keyOrigin,
     resolve({ kind, endpoint, request }) {
       if (kind === 'account') return undefined;
-      assert.equal(request.connections?.['api-key']?.reference, 'SPEECH_KEY');
-      assert.equal(new URL(request.connections['api-key'].baseURL).origin, keyOrigin);
-      return { kind, endpoint, headers: { authorization: `Bearer ${KEY}` } };
+      assert.fail('public key resolver would widen the bridge key contract');
     } });
   const response = await f.request('/tts', tts());
   assert.equal(response.status, 200);
   assert.equal(f.state.calls[0].url, `${keyOrigin}/v1/tools/tts`);
   assert.equal(f.state.seen[0].headers.authorization, `Bearer ${KEY}`);
-  assert.deepEqual(auth.state.reads.map(read => read.kind), ['account', 'api-key']);
+  assert.deepEqual(auth.state.reads.map(read => read.kind), ['account']);
+  assert.deepEqual(f.state.keys, ['SPEECH_KEY']);
   assert.equal(auth.state.privateReads, 0);
 });
 
@@ -915,12 +921,13 @@ test('public authorization redacts every credential header while retaining ordin
 
 for (const kind of ['account', 'api-key']) test(`late public ${kind} rejection is consumed after client cancellation`, async t => {
   const release = deferred(); t.after(release.resolve);
-  const f = await fixture(t);
+  const f = await fixture(t, kind === 'api-key' ? { resolveKey: () => release.promise } : {});
   const auth = publicSpeech(f, { resolve: ({ kind: current }) => current === kind ? release.promise : undefined });
   const controller = new AbortController();
   const pending = f.raw('/tts', { ...tts(), signal: controller.signal });
   const failed = assert.rejects(pending);
-  await until(() => auth.state.reads.some(read => read.kind === kind), 'public resolver did not start');
+  await until(() => kind === 'account' ? auth.state.reads.length > 0 : f.state.keys.length > 0,
+    'public resolver did not start');
   controller.abort(); await bounded(failed, 'client cancellation hung');
   await until(() => f.state.settled === 1, 'route waited for abandoned authorization');
   release.reject(new Error('late credential store failure ' + TOKEN));
@@ -929,14 +936,16 @@ for (const kind of ['account', 'api-key']) test(`late public ${kind} rejection i
 });
 
 for (const apiKeyEnv of [undefined, null, '', 42]) test(`public key configuration ${String(apiKeyEnv)} preserves bridge selection`, async t => {
-  const f = await fixture(t, { speech: { apiKeyEnv } });
+  const f = await fixture(t, { key: KEY, speech: { apiKeyEnv } });
   const auth = publicSpeech(f, { resolve: ({ kind, endpoint, request }) => {
     if (kind === 'account') return undefined;
-    assert.equal(request.connections['api-key'].reference, 'DEEPSEEK_API_KEY');
-    return { kind, endpoint, headers: { authorization: `Bearer ${KEY}` } };
+    assert.fail('the bridge must use its credentials service exactly once');
   } });
   const result = await f.request('/tts', tts());
-  if (apiKeyEnv === undefined) assert.equal(result.status, 200);
+  if (apiKeyEnv === undefined) {
+    assert.equal(result.status, 200);
+    assert.deepEqual(f.state.keys, ['DEEPSEEK_API_KEY']);
+  }
   else {
     errorIs(result, 401, 'speech/no-credential');
     assert.ok(auth.state.requests.every(request => request.billing === 'account'));

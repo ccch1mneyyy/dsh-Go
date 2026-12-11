@@ -61,37 +61,39 @@ async function legacyCredentialFor(ctx, account, url, apiKeyEnv, signal) {
   } catch {
     if (signal.aborted) throw interrupted();
   }
+  return keyCredentialFor(ctx, apiKeyEnv, signal);
+}
+
+async function keyCredentialFor(ctx, apiKeyEnv, signal) {
   if (!apiKeyEnv) return undefined;
   try {
     const hit = await abortable(Promise.resolve().then(() => {
       if (!signal.aborted) return ctx.get("credentials")?.resolve(apiKeyEnv);
     }), signal);
     const key = credentialValue(hit?.value);
-    if (key) return { kind: "api-key", secrets: [key], headers: { authorization: `Bearer ${key}` } };
+    if (key) return { kind: "api-key", secrets: [key, `Bearer ${key}`],
+      headers: { authorization: `Bearer ${key}` } };
   } catch {
     if (signal.aborted) throw interrupted();
   }
   return undefined;
 }
 
-async function publicCredentialFor(auth, destination, keyRef, signal) {
+async function publicCredentialFor(ctx, auth, destination, keyRef, signal) {
   // The bridge has always preferred the account. Public auth's auto billing
   // prefers a key outside a model route, so select each kind explicitly.
   for (const kind of ["account", "api-key"]) {
     if (kind === "api-key" && !keyRef) continue;
-    let request = { consumer: "dsh-go-bridge", accepts: [kind], billing: kind, destination };
-    let [candidate] = auth.candidates(request);
+    const request = { consumer: "dsh-go-bridge", accepts: [kind], billing: kind, destination };
+    const [candidate] = auth.candidates(request);
     if (!candidate) continue;
     if ("unresolved" in candidate) throw protocolError();
     if (kind === "api-key") {
-      // Discover the deployment without reading its model-route key. Bind the
-      // bridge's own key reference through the public connection override.
-      request = { ...request, connections: { "api-key": {
-        baseURL: new URL(candidate.endpoint).origin, reference: keyRef,
-      } } };
-      [candidate] = auth.candidates(request);
-      if (!candidate) continue;
-      if ("unresolved" in candidate) throw protocolError();
+      // Use the public deployment, but keep the bridge's exact key contract:
+      // one credentials.resolve, no trimming and no ambient-environment fallback.
+      // 0.3's key candidate adds neither revocation nor rejection callbacks.
+      const credential = await keyCredentialFor(ctx, keyRef, signal);
+      return credential ? { ...credential, endpoint: candidate.endpoint } : undefined;
     }
     let authorization;
     try {
@@ -286,7 +288,7 @@ export function createSpeechRoutes(ctx, { send, fetch: fetchImpl = globalThis.fe
       // A modern account without its auth service is not a legacy host. In
       // particular, public refusal must never unlock a private-token fallback.
       if (!auth) return undefined;
-      return publicCredentialFor(auth, operation ? { path: `/v1/tools/${operation}` }
+      return publicCredentialFor(ctx, auth, operation ? { path: `/v1/tools/${operation}` }
         : { url: STATUS_URL }, keyRef, signal);
     }
     const endpoint = operation ? endpointFor(account, operation) : STATUS_URL;
