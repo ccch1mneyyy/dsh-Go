@@ -113,8 +113,7 @@ class _PorchPageState extends ConsumerState<PorchPage> {
       return;
     }
     // The card already out is updated at once, on top of an edit still going out.
-    final before = _publishing;
-    final edited = edit(before ?? state.card ?? card);
+    final edited = edit(_publishing ?? state.card ?? card);
     setState(() => _publishing = edited);
     var sent = false, offline = false;
     try {
@@ -129,12 +128,13 @@ class _PorchPageState extends ConsumerState<PorchPage> {
       });
     } finally {
       // Sent: the stored card shows again. Offline: the edit stays for the
-      // next try. Rejected: back to the edit before it only if that one is
-      // waiting on a connection, so a bad field doesn't ride along.
+      // next try. Rejected: back to the last edit waiting on a connection, if
+      // any, so a bad field doesn't ride along with later edits.
       if (offline) {
         _unsent = edited;
-      } else if (mounted && identical(_publishing, edited)) {
-        setState(() => _publishing = !sent && identical(before, _unsent) ? before : null);
+      } else {
+        if (sent) _unsent = null;
+        if (mounted && identical(_publishing, edited)) setState(() => _publishing = sent ? null : _unsent);
       }
     }
   }
@@ -197,7 +197,7 @@ class _PorchPageState extends ConsumerState<PorchPage> {
           onRedraft: () => porchAction(context, social.draftCard),
           onWear: (card) {
             // A new outfit replaces an edit that never went out.
-            setState(() => _publishing = null);
+            setState(() => _publishing = _unsent = null);
             porchAction(context, () => social.publishCard(card));
           },
           onEdit: (card, field) => unawaited(_edit(card, field)),

@@ -170,6 +170,27 @@ void main() {
     expect(find.text(sampleMyCard.publicPersona), findsOneWidget);
   });
 
+  testWidgets('an offline edit outlasts two queued edits that are rejected', (tester) async {
+    final social = await openWornField(tester, input: '晴天也听黑胶的慢热小鲸鱼。');
+    social.publishFailure = const SocialException(SocialFailure.offline);
+    await saveEdit(tester);
+
+    social.publishRejects = (card) => card.greetingLine.contains('@');
+    final held = social.publishGate = Completer<void>();
+    for (final greeting in ['alice@example.org', 'alice@example.org 进来坐']) {
+      await tester.tap(find.textContaining(greeting == 'alice@example.org' ? sampleMyCard.greetingLine : 'alice@'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.enterText(find.byType(TextField).last, greeting);
+      await saveEdit(tester);
+    }
+    held.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('晴天也听黑胶的慢热小鲸鱼。'), findsOneWidget);
+    expect(find.textContaining('alice@'), findsNothing);
+  });
+
   testWidgets('wearing a new outfit drops an edit that never went out', (tester) async {
     final social = await openWornField(tester, input: '晴天也听黑胶的慢热小鲸鱼。');
     social.publishFailure = const SocialException(SocialFailure.offline);
