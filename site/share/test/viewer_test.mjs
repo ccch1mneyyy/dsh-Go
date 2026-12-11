@@ -136,34 +136,37 @@ await test('replay schedule matches the app', async () => {
   assert.ok(Math.abs(plan.duration - want.duration) < 1e-6);
 });
 
+function viewerNode(tag, text = '') {
+  const n = {
+    tagName: tag.toUpperCase(), children: [], ownText: text, attrs: {}, listeners: {}, dataset: {},
+    style: { setProperty() {} },
+    appendChild(child) { return this.insertBefore(child, null); },
+    insertBefore(child, next) {
+      if (child.parentNode) child.parentNode.removeChild(child);
+      const at = this.children.indexOf(next);
+      this.children.splice(at < 0 ? this.children.length : at, 0, child);
+      child.parentNode = this;
+      return child;
+    },
+    removeChild(child) { this.children.splice(this.children.indexOf(child), 1); child.parentNode = null; },
+    remove() { if (this.parentNode) this.parentNode.removeChild(this); },
+    replaceChild(child, old) { this.insertBefore(child, old); this.removeChild(old); },
+    setAttribute(key, value) { this.attrs[key] = String(value); },
+    addEventListener(type, listener) { this.listeners[type] = listener; },
+    click() { this.listeners.click({ target: this }); },
+    get childNodes() { return this.children; },
+    get firstChild() { return this.children[0] || null; },
+    get nextSibling() { return this.parentNode?.children[this.parentNode.children.indexOf(this) + 1] || null; },
+    set textContent(value) { this.ownText = String(value); this.children = []; },
+    get textContent() { return this.ownText + this.children.map((c) => c.textContent).join(''); },
+  };
+  n.classList = { add() {}, contains: (name) => (n.className || '').split(' ').includes(name) };
+  return n;
+}
+
 await test('initial autoplay respects full-text and pause choices', () => {
   function exercise(action) {
-    function node(tag, text = '') {
-      const n = {
-        tagName: tag.toUpperCase(), children: [], ownText: text, attrs: {}, listeners: {}, dataset: {},
-        style: { setProperty() {} },
-        appendChild(child) { return this.insertBefore(child, null); },
-        insertBefore(child, next) {
-          if (child.parentNode) child.parentNode.removeChild(child);
-          const at = this.children.indexOf(next);
-          this.children.splice(at < 0 ? this.children.length : at, 0, child);
-          child.parentNode = this;
-          return child;
-        },
-        removeChild(child) { this.children.splice(this.children.indexOf(child), 1); child.parentNode = null; },
-        replaceChild(child, old) { this.insertBefore(child, old); this.removeChild(old); },
-        setAttribute(key, value) { this.attrs[key] = String(value); },
-        addEventListener(type, listener) { this.listeners[type] = listener; },
-        click() { this.listeners.click({ target: this }); },
-        get childNodes() { return this.children; },
-        get firstChild() { return this.children[0] || null; },
-        get nextSibling() { return this.parentNode?.children[this.parentNode.children.indexOf(this) + 1] || null; },
-        set textContent(value) { this.ownText = String(value); this.children = []; },
-        get textContent() { return this.ownText + this.children.map((c) => c.textContent).join(''); },
-      };
-      n.classList = { add() {}, contains: (name) => (n.className || '').split(' ').includes(name) };
-      return n;
-    }
+    const node = viewerNode;
     const timers = new Map(), frames = new Map();
     let nextId = 1;
     const context = {
@@ -210,6 +213,51 @@ await test('initial autoplay respects full-text and pause choices', () => {
   assert.equal(paused.frames, 0);
   assert.equal(automatic.frames, 1);
   assert.equal(disabled.frames, 0);
+});
+
+await test('closing an image releases its document keyboard listener', async () => {
+  const { conversation, assets } = await V.openFile(fixture.file);
+  assert.equal(Object.keys(assets).length, 1);
+  const node = viewerNode;
+  const host = node('div');
+  const walk = (n) => [n, ...n.children.flatMap(walk)];
+  const keydown = new Set();
+  const document = {
+    documentElement: { scrollHeight: 0 }, body: host,
+    createElement: (tag) => node(tag), createElementNS: (_, tag) => node(tag),
+    createTextNode: (text) => node('#text', text),
+    querySelector: (selector) => walk(host).find((n) => n.classList.contains(selector.slice(1))) || null,
+    addEventListener(type, listener) { if (type === 'keydown') keydown.add(listener); },
+    removeEventListener(type, listener) { if (type === 'keydown') keydown.delete(listener); },
+  };
+  const context = { document, window: { addEventListener() {}, scrollTo() {} }, clearTimeout() {} };
+  // Real public mount and image handlers; nodes record removal/listeners, not layout or heap use.
+  runInNewContext(readFileSync(join(here, '..', 'viewer.js'), 'utf8'), context);
+  const control = context.window.DshgoViewer.mount(host, conversation, { assets, download: false, autoplay: false });
+  control.showAll();
+  const baseline = keydown.size;
+  assert.equal(baseline, 1);
+  const shot = walk(host).find((n) => n.tagName === 'BUTTON' && n.classList.contains('dv-shot'));
+  assert.ok(shot);
+  const afterClick = [];
+  for (let i = 0; i < 3; i++) {
+    const before = keydown.size;
+    shot.click();
+    assert.equal(keydown.size, before + 1);
+    const box = document.querySelector('.dv-lightbox');
+    assert.ok(box);
+    box.click();
+    assert.equal(document.querySelector('.dv-lightbox'), null);
+    afterClick.push(keydown.size);
+  }
+  shot.click();
+  for (const listener of [...keydown]) listener({ key: 'Escape', target: host });
+  assert.equal(document.querySelector('.dv-lightbox'), null);
+  assert.equal(keydown.size, baseline);
+  // Destroy after a completed close; ownership of a still-open overlay is a separate concern.
+  control.destroy();
+  assert.equal(keydown.size, 0);
+  assert.deepEqual(afterClick, [baseline, baseline, baseline]);
 });
 
 await test('a tampered file or picture is refused', async () => {

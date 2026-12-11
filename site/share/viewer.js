@@ -1524,8 +1524,10 @@
     im.src = url;
     im.alt = '';
     box.appendChild(im);
-    box.addEventListener('click', function () { box.remove(); });
-    document.addEventListener('keydown', function esc(ev) { if (ev.key === 'Escape') { box.remove(); document.removeEventListener('keydown', esc); } });
+    function close() { box.remove(); document.removeEventListener('keydown', esc); }
+    function esc(ev) { if (ev.key === 'Escape') close(); }
+    box.addEventListener('click', close);
+    document.addEventListener('keydown', esc);
     (document.querySelector('.dv') || document.body).appendChild(box);
   }
 
