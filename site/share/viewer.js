@@ -561,7 +561,8 @@
 
   function inline(text, parent) {
     // Code spans first, then emphasis / links in the rest.
-    var re = /(`+)([\s\S]*?[^`])\1(?!`)|\*\*([^*\n]+)\*\*|__([^_\n]+)__|~~([^~\n]+)~~|\*([^*\s][^*\n]*?)\*|(?:^|(?<=[\s(]))_([^_\s][^_\n]*?)_(?=$|[\s).,!?;:])|\[([^\]\n]+)\]\(([^()\s]+)(?:\s+"[^"]*")?\)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])|\$([^$\n]+)\$/g;
+    // Avoid lookbehind so older browsers can reach the compatibility message.
+    var re = /(`+)([\s\S]*?[^`])\1(?!`)|\*\*([^*\n]+)\*\*|__([^_\n]+)__|~~([^~\n]+)~~|\*([^*\s][^*\n]*?)\*|(?:^|[\s(])_([^_\s][^_\n]*?)_(?=$|[\s).,!?;:])|\[([^\]\n]+)\]\(([^()\s]+)(?:\s+"[^"]*")?\)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])|\$([^$\n]+)\$/g;
     var at = 0;
     var m;
     while ((m = re.exec(text))) {
@@ -569,7 +570,10 @@
       if (m[1]) parent.appendChild(el('code', null, m[2]));
       else if (m[3] || m[4]) { var b = el('strong'); inline(m[3] || m[4], b); parent.appendChild(b); }
       else if (m[5]) { var s = el('del'); inline(m[5], s); parent.appendChild(s); }
-      else if (m[6] || m[7]) { var i = el('em'); inline(m[6] || m[7], i); parent.appendChild(i); }
+      else if (m[6] || m[7]) {
+        if (m[7] && m[0].charAt(0) !== '_') parent.appendChild(document.createTextNode(m[0].charAt(0)));
+        var i = el('em'); inline(m[6] || m[7], i); parent.appendChild(i);
+      }
       else if (m[8]) {
         if (SAFE_URL.test(m[9])) {
           var a = el('a');
@@ -605,7 +609,15 @@
 
   function splitRow(row) {
     var t = row.trim().replace(/^\|/, '').replace(/\|$/, '');
-    return t.split(/(?<!\\)\|/).map(function (c) { return c.trim().replace(/\\\|/g, '|'); });
+    var cells = [], at = 0;
+    for (var i = 0; i < t.length; i++) {
+      if (t.charAt(i) === '|' && t.charAt(i - 1) !== '\\') {
+        cells.push(t.slice(at, i));
+        at = i + 1;
+      }
+    }
+    cells.push(t.slice(at));
+    return cells.map(function (c) { return c.trim().replace(/\\\|/g, '|'); });
   }
 
   function table(rows, parent) {
@@ -1319,6 +1331,7 @@
         if (answer >= 0) {
           if (answerThink) out.push(thinkPart(answer));
           out.push(answerPart(answer, foot));
+          liveRange(out, answer + 1, to);
         } else if (foot) out.push(footPart(ti, foot));
         return;
       }
@@ -1331,8 +1344,10 @@
         }
       });
       keptParts.forEach(function (x) { out.push(x); });
-      if (answer >= 0) out.push(answerPart(answer, foot));
-      else if (foot) out.push(footPart(ti, foot));
+      if (answer >= 0) {
+        out.push(answerPart(answer, foot));
+        liveRange(out, answer + 1, to);
+      } else if (foot) out.push(footPart(ti, foot));
     }
 
     function thinkPart(i) {

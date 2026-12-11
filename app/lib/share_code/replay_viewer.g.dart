@@ -11,7 +11,7 @@ const replayViewerPage = r'''<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-pjX6BsSZaxFSSFihGaAz30+7r5eq06YAt0yfjuFeynY='; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-YnP16S75qu9Fq1sPdQdBSEN0KJRXI4+W4Z0AdR8yhfQ='; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>__DSHGO_TITLE__</title>
 <style>/* dsh-go conversation viewer (viewer.js). Shared by the landing page and the
@@ -807,7 +807,8 @@ const replayViewerPage = r'''<!doctype html>
 
   function inline(text, parent) {
     // Code spans first, then emphasis / links in the rest.
-    var re = /(`+)([\s\S]*?[^`])\1(?!`)|\*\*([^*\n]+)\*\*|__([^_\n]+)__|~~([^~\n]+)~~|\*([^*\s][^*\n]*?)\*|(?:^|(?<=[\s(]))_([^_\s][^_\n]*?)_(?=$|[\s).,!?;:])|\[([^\]\n]+)\]\(([^()\s]+)(?:\s+"[^"]*")?\)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])|\$([^$\n]+)\$/g;
+    // Avoid lookbehind so older browsers can reach the compatibility message.
+    var re = /(`+)([\s\S]*?[^`])\1(?!`)|\*\*([^*\n]+)\*\*|__([^_\n]+)__|~~([^~\n]+)~~|\*([^*\s][^*\n]*?)\*|(?:^|[\s(])_([^_\s][^_\n]*?)_(?=$|[\s).,!?;:])|\[([^\]\n]+)\]\(([^()\s]+)(?:\s+"[^"]*")?\)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])|\$([^$\n]+)\$/g;
     var at = 0;
     var m;
     while ((m = re.exec(text))) {
@@ -815,7 +816,10 @@ const replayViewerPage = r'''<!doctype html>
       if (m[1]) parent.appendChild(el('code', null, m[2]));
       else if (m[3] || m[4]) { var b = el('strong'); inline(m[3] || m[4], b); parent.appendChild(b); }
       else if (m[5]) { var s = el('del'); inline(m[5], s); parent.appendChild(s); }
-      else if (m[6] || m[7]) { var i = el('em'); inline(m[6] || m[7], i); parent.appendChild(i); }
+      else if (m[6] || m[7]) {
+        if (m[7] && m[0].charAt(0) !== '_') parent.appendChild(document.createTextNode(m[0].charAt(0)));
+        var i = el('em'); inline(m[6] || m[7], i); parent.appendChild(i);
+      }
       else if (m[8]) {
         if (SAFE_URL.test(m[9])) {
           var a = el('a');
@@ -851,7 +855,15 @@ const replayViewerPage = r'''<!doctype html>
 
   function splitRow(row) {
     var t = row.trim().replace(/^\|/, '').replace(/\|$/, '');
-    return t.split(/(?<!\\)\|/).map(function (c) { return c.trim().replace(/\\\|/g, '|'); });
+    var cells = [], at = 0;
+    for (var i = 0; i < t.length; i++) {
+      if (t.charAt(i) === '|' && t.charAt(i - 1) !== '\\') {
+        cells.push(t.slice(at, i));
+        at = i + 1;
+      }
+    }
+    cells.push(t.slice(at));
+    return cells.map(function (c) { return c.trim().replace(/\\\|/g, '|'); });
   }
 
   function table(rows, parent) {
@@ -1565,6 +1577,7 @@ const replayViewerPage = r'''<!doctype html>
         if (answer >= 0) {
           if (answerThink) out.push(thinkPart(answer));
           out.push(answerPart(answer, foot));
+          liveRange(out, answer + 1, to);
         } else if (foot) out.push(footPart(ti, foot));
         return;
       }
@@ -1577,8 +1590,10 @@ const replayViewerPage = r'''<!doctype html>
         }
       });
       keptParts.forEach(function (x) { out.push(x); });
-      if (answer >= 0) out.push(answerPart(answer, foot));
-      else if (foot) out.push(footPart(ti, foot));
+      if (answer >= 0) {
+        out.push(answerPart(answer, foot));
+        liveRange(out, answer + 1, to);
+      } else if (foot) out.push(footPart(ti, foot));
     }
 
     function thinkPart(i) {
@@ -1912,4 +1927,4 @@ DshgoViewer.boot();
 ''';
 
 /// What the page was built from (test/share_code/replay_viewer_sync_test.dart).
-const replayViewerSourceHash = '930be08733c38a700d5320ab202586c2ae3c7b10b553fbc358bee9b2cb642aac';
+const replayViewerSourceHash = '00937752eee873807d2ca60f5ebd24f97f267bebbd83e7046438dc857e14c62c';

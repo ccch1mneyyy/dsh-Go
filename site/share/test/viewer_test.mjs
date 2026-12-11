@@ -38,6 +38,89 @@ await test('opens the file the app wrote', async () => {
   assert.ok(assets[ids[0]].startsWith('data:image/png;base64,'));
 });
 
+await test('completed turns keep trailing commands visible in order', async () => {
+  function node(tag, text = '') {
+    const n = {
+      tagName: tag.toUpperCase(), children: [], ownText: text, attrs: {}, listeners: {}, dataset: {},
+      style: { setProperty() {} },
+      appendChild(child) { return this.insertBefore(child, null); },
+      insertBefore(child, next) {
+        if (child.parentNode) child.parentNode.removeChild(child);
+        const at = this.children.indexOf(next);
+        this.children.splice(at < 0 ? this.children.length : at, 0, child);
+        child.parentNode = this;
+        return child;
+      },
+      removeChild(child) { this.children.splice(this.children.indexOf(child), 1); child.parentNode = null; },
+      replaceChild(child, old) { this.insertBefore(child, old); this.removeChild(old); },
+      setAttribute(key, value) { this.attrs[key] = String(value); },
+      addEventListener(type, listener) { this.listeners[type] = listener; },
+      get childNodes() { return this.children; },
+      get firstChild() { return this.children[0] || null; },
+      get nextSibling() { return this.parentNode?.children[this.parentNode.children.indexOf(this) + 1] || null; },
+      set textContent(value) { this.ownText = String(value); this.children = []; },
+      get textContent() { return this.ownText + this.children.map((c) => c.textContent).join(''); },
+    };
+    n.classList = { add() {}, contains: (name) => (n.className || '').split(' ').includes(name) };
+    return n;
+  }
+  const context = {
+    document: {
+      documentElement: { scrollHeight: 0 },
+      createElement: (tag) => node(tag), createElementNS: (_, tag) => node(tag),
+      createTextNode: (text) => node('#text', text), addEventListener() {}, removeEventListener() {},
+    },
+    window: { addEventListener() {}, scrollTo() {} },
+    setTimeout() {}, clearTimeout() {}, requestAnimationFrame() {}, cancelAnimationFrame() {},
+  };
+  // Use the actual public mount and its rows; the nodes do not model layout or animation.
+  runInNewContext(readFileSync(join(here, '..', 'viewer.js'), 'utf8'), context);
+  const viewer = context.window.DshgoViewer;
+  const walk = (n) => [n, ...n.children.flatMap(walk)];
+  function exercise(conv) {
+    const host = node('div');
+    const control = viewer.mount(host, conv, { download: false, autoplay: false });
+    const list = walk(host).find((n) => n.className === 'dv-list');
+    const commands = () => walk(list).filter((n) => n.className === 'dv-cmd').map((n) => n.textContent);
+    const first = conv.entries.findIndex((e) => e.type === 'command');
+    const beforeTime = viewer.timeline(conv.entries).beats[first].start - 1;
+    control.seek(beforeTime);
+    const before = commands();
+    walk(host).find((n) => n.tagName === 'BUTTON' && n.textContent === '全文').listeners.click();
+    const full = commands();
+    const rows = list.children.map((n) => n.textContent);
+    control.seek(beforeTime);
+    const rewind = commands();
+    control.showAll();
+    const again = commands();
+    control.destroy();
+    return { before, full, rows, rewind, again };
+  }
+  const examples = [false, true].map((work) => viewer.readConversation(conversation({ entries: [
+    { type: 'turn', t: 0, d: 1000, end: 'completed' },
+    { type: 'user', t: 10, text: 'Hello' },
+    ...(work ? [{ type: 'tool', t: 20, d: 50, name: 'bash', args: {}, summary: 'Check', status: 'ok' }] : []),
+    { type: 'reply', t: 100, d: 300, text: 'Done' },
+    { type: 'command', t: 1200, line: '/compact', ok: true, text: 'Compacted.' },
+    { type: 'command', t: 1300, line: '/help', ok: true, text: 'Help.' },
+  ] })));
+  const { conversation: appConversation } = await V.openFile(fixture.file);
+  const results = [...examples, appConversation].map(exercise);
+  for (const result of results.slice(0, 2)) {
+    assert.deepEqual(result.before, []);
+    assert.deepEqual(result.full, ['/compact  Compacted.', '/help  Help.']);
+    const answer = result.rows.findIndex((text) => text.startsWith('Done'));
+    assert.ok(answer >= 0);
+    assert.ok(result.rows.indexOf('/compact  Compacted.') > answer);
+  }
+  assert.equal(results[2].full.length, 1);
+  assert.ok(results[2].full[0].startsWith('/compact'));
+  for (const result of results) {
+    assert.deepEqual(result.rewind, []);
+    assert.deepEqual(result.again, result.full);
+  }
+});
+
 await test('replay schedule matches the app', async () => {
   const { conversation } = await V.openFile(fixture.file);
   const plan = V.timeline(conversation.entries);
@@ -307,6 +390,39 @@ await test('paragraph-ending backslashes remain literal while hard breaks still 
     return parent.children.map((block) => [block.tag, block.textContent, block.children.filter((c) => c.tag === 'br').length]);
   });
   assert.deepEqual(actual, cases.map(({ blocks }) => blocks));
+});
+
+await test('markdown preserves underscore boundaries and escaped table separators', () => {
+  function node(tag, text = '') {
+    return {
+      tag, children: [], ownText: text,
+      appendChild(child) { this.children.push(child); return child; },
+      set textContent(value) { this.ownText = value; this.children = []; },
+      get textContent() { return this.ownText + this.children.map((c) => c.textContent).join(''); },
+    };
+  }
+  const context = { document: { createElement: (tag) => node(tag), createTextNode: (text) => node('#text', text) } };
+  runInNewContext(readFileSync(join(here, '..', 'viewer.js'), 'utf8'), context);
+  const walk = (n) => [n, ...n.children.flatMap(walk)];
+  const cases = [
+    { source: '_one_ (_two_) x_three_ *four* _five_', text: 'one (two) x_three_ four five', em: ['one', 'two', 'four', 'five'] },
+    { source: 'a_x *y*_ **bold** _six_ \t_seven_.', text: 'a_x y_ bold six \tseven.', em: ['y', 'six', 'seven'] },
+    { source: '(_**bold**_) and [_link_](https://example.test)', text: '(bold) and link', em: ['bold', 'link'] },
+  ];
+  const actual = cases.map(({ source }) => {
+    const host = node('root');
+    context.DshgoViewer.markdown(source, host);
+    return { text: host.textContent, em: walk(host).filter((n) => n.tag === 'em').map((n) => n.textContent) };
+  });
+  assert.deepEqual(actual, cases.map(({ text, em }) => ({ text, em })));
+  const host = node('root');
+  context.DshgoViewer.markdown(String.raw`| A\|B | C |
+| --- | --- |
+| D\\|E | F |
+| | G |`, host);
+  assert.deepEqual(walk(host).filter((n) => n.tag === 'th' || n.tag === 'td').map((n) => n.textContent), [
+    'A|B', 'C', String.raw`D\|E`, 'F', '', 'G',
+  ]);
 });
 
 await test('export filename keeps complete Unicode pairs after existing cleaning', () => {
