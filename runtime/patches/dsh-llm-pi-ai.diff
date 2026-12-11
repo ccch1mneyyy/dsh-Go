@@ -6,6 +6,7 @@
 # Scope sparse OpenAI and Gemini counters to their response identity: 0.3 drops early counts and cache revisions; piai-usage-evidence.test.mjs.
 # Preserve independent Anthropic delta input/cache revisions: 0.3 exposes only normalized totals; piai-usage-evidence.test.mjs.
 # Carry Bedrock metadata cache evidence: 0.3 drops reported presence; piai-bedrock-usage-evidence.test.mjs.
+# Repair empty tool names only in detached request history: 0.3 still sends rejected names; empty-tool-name-replay.test.mjs.
 --- a/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
 @@ -8,7 +8,8 @@
@@ -199,10 +200,15 @@
  			};
  			yield {
  				type: "finish",
-@@ -2319,9 +2418,11 @@
+@@ -2319,9 +2418,16 @@
  						count
  					});
  				});
++				if (model.api === "openai-completions") for (const message of context.messages) {
++					if (message.role === "assistant") {
++						for (const block of message.content) if (block.type === "toolCall" && block.name === "") block.name = "unknown";
++					} else if (message.role === "toolResult" && message.toolName === "") message.toolName = "unknown";
++				}
 +				const usageEvidence = {};
  				let lastResponse;
  				const iterator = toStreamChunks(snapshot.models.streamSimple(model, context, {
@@ -211,7 +217,7 @@
  					onResponse: (response) => {
  						lastResponse = response;
  					},
-@@ -2330,7 +2431,7 @@
+@@ -2330,7 +2436,7 @@
  					...options.sessionId === void 0 ? {} : { sessionId: String(options.sessionId) },
  					signal: watchdog.signal,
  					headers: requestHeaders(profile.headers, options, model.baseUrl, this.config.prepareHeaders)
@@ -220,7 +226,7 @@
  				let exhausted = false;
  				try {
  					while (true) {
-@@ -2497,9 +2598,10 @@
+@@ -2497,9 +2603,10 @@
  			}
  			return mine;
  		},
@@ -232,7 +238,7 @@
  				const next = await mutate(toPiCredential(current));
  				return next === void 0 ? void 0 : toRecord(next);
  			}));
-@@ -2800,7 +2902,10 @@
+@@ -2800,7 +2907,10 @@
  		if (request.signal?.aborted) throw new LlmError("model discovery aborted by caller", "ABORTED", { cause: error });
  		throw new LlmError(`could not reach ${url}`, "DISCOVERY_FAILED", { cause: error });
  	}
