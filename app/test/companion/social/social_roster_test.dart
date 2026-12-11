@@ -439,7 +439,7 @@ void main() {
       expect(store.pendingHosting, isNotNull);
     } finally {
       if (!disk.release.isCompleted) disk.release.complete();
-      await Future.wait([shelved, if (active != null) active]).timeout(watchdog);
+      await Future.wait([shelved, ?active]).timeout(watchdog);
     }
   });
 
