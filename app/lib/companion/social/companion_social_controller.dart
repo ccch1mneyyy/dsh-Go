@@ -151,7 +151,7 @@ class RealCompanionSocialController extends CompanionSocialController {
   }
 
   Future<void> _ready() => _opening ??= _open().catchError((Object e, StackTrace trace) {
-    if (_isCurrent(null)) _opening = null;
+    if (_ownGeneration) _opening = null;
     Error.throwWithStackTrace(e, trace);
   });
 
@@ -206,8 +206,12 @@ class RealCompanionSocialController extends CompanionSocialController {
   T _inGeneration<T>(T Function() action) =>
       runZoned(action, zoneValues: {this: Zone.current[this] ?? _generation});
 
+  /// Bookkeeping (what is running, what is open) belongs to the build that
+  /// started it, whether or not she is shown right now.
+  bool get _ownGeneration => (Zone.current[this] ?? _generation) == _generation;
+
   bool _isCurrent(int? epoch) =>
-      (Zone.current[this] ?? _generation) == _generation &&
+      _ownGeneration &&
       ref.mounted &&
       ref.read(slimModeProvider).shows(SlimFeature.companion) &&
       (epoch == null || epoch == _rosterEpoch);
@@ -576,8 +580,8 @@ class RealCompanionSocialController extends CompanionSocialController {
   @override
   Future<void> sync() => _inGeneration(() => _syncing ??= _ordered(_poll)
       .whenComplete(() {
-        if ((Zone.current[this] ?? _generation) == _generation) _syncing = null;
-        if (!_isCurrent(null)) return;
+        if (!_ownGeneration) return;
+        _syncing = null;
         // A porch that failed to open is retried by the caller's next sync, not behind its back.
         if (ref.mounted && _opening != null) _resumeDialogues();
       })
@@ -1121,7 +1125,7 @@ class RealCompanionSocialController extends CompanionSocialController {
     _dialogues = task;
     unawaited(
       task.catchError((Object _) {}).whenComplete(() {
-        if (!_isCurrent(null)) return;
+        if (!_ownGeneration) return;
         if (identical(_dialogues, task)) _dialogues = null;
         if (_resumeAgain && ref.mounted) {
           _resumeAgain = false;
