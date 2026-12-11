@@ -62,4 +62,10 @@ void main() {
     expect(social.calls, contains('publish'));
     expect(social.state.card!.tags, ['coffeeandmil', 'gardeners', 'jazz']);
   });
+
+  testWidgets('a private tag is not clipped into something that passes as public', (tester) async {
+    final social = await openWornField(tester, fieldText: sampleMyCard.tags.first, input: 'alice@example.org jazz');
+    await saveEdit(tester);
+    expect(social.state.card!.tags, ['alice@example.org', 'jazz']);
+  });
 }

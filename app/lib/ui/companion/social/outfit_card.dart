@@ -6,6 +6,7 @@ import 'package:dsh_client/companion.dart' show companionGraphemePrefix;
 import 'package:flutter/material.dart';
 
 import '../../../companion/social/social_models.dart';
+import '../../../companion/social/social_public_text.dart';
 import '../../../l10n/l10n.dart';
 import '../../common/app_sheet.dart';
 import '../../common/pressable.dart';
@@ -228,7 +229,9 @@ class _FieldEditorState extends State<_FieldEditor> {
       OutfitField.tags => card.copyWith(
         tags: value
             .split(RegExp(r'[\s,，、]+'))
-            .map((tag) => companionGraphemePrefix(tag, 12))
+            // A clipped address or number no longer looks private: only public
+            // tags are clipped, the rest go whole to the publish check.
+            .map((tag) => socialPublicText(tag) == tag ? companionGraphemePrefix(tag, 12) : tag)
             .where((t) => t.isNotEmpty)
             .take(3)
             .toList(),
