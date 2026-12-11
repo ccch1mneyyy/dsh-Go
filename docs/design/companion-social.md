@@ -52,7 +52,7 @@
 | kind | body | 含义 |
 |---|---|---|
 | `visit_open` | `id, startedAt, hostStamp, gift, note, guestGift, text` | 访客的 G0；`hostStamp` 等于接待方当前名片的 `updatedAtMs` |
-| `visit_decline` | `id, turn` | turn 固定为 1；仅未隐身、收到有效开场时已关接待且尚未接纳，访客匹配会话与等待回合后本机补完 |
+| `visit_decline` | `id, turn` | turn 固定为 1；仅未隐身、尚未接纳且收到有效开场时已关接待或达到每日接待上限，访客匹配会话与等待回合后本机补完 |
 | `visit_reply` | `id, turn, text, giftName` | turn 1/2/3 = H0/G1/H1，每封一句；`giftName` 只在 turn 1 非空 |
 | `visit_end` | `id, at, realCount, guestGift, hostGift, transcript, reportForHostOwner` | 访客锁定的四句与真实前缀长度（0–4）；`realCount=4` 时报告为 null |
 
@@ -60,7 +60,7 @@
 
 访客完成时与本地手账同事务排入 `visit_end`；仅本机补完过的会话另排入同 id 的旧式 `postcard`（旧客户端忽略未知 kind）。App 处理或明确丢弃帧后批量 ACK；拒接回帧投递失败（含满箱）时保留开场，下次同步重试。
 
-接待默认开（`receiveGuests`），聊起近况默认关（`shareVisitMemories`）。各端已接纳且完成的会话按有效的本角色记忆作用域写一条 `episode`/`our_story`，来源 `social_visit`，对方的话只作引用；未接纳会话的拒接方收到旧式明信片时只入手账。稳定事件 ID 加收据表保证重试不重复、删掉的不复活。
+接待默认开（`receiveGuests`），每天最多接纳 5 趟（`hostDailyCap`，null 为不限；超出的开场回 `visit_decline`），聊起近况默认关（`shareVisitMemories`）。各端已接纳且完成的会话按有效的本角色记忆作用域写一条 `episode`/`our_story`，来源 `social_visit`，对方的话只作引用；未接纳会话的拒接方收到旧式明信片时只入手账。稳定事件 ID 加收据表保证重试不重复、删掉的不复活。
 
 ### 限额与错误码
 
