@@ -117,10 +117,9 @@ class CompanionCharacter {
     final map = json is Map ? json : const {};
     String? text(String key) {
       final value = map[key];
-      return value is String && value.trim().isNotEmpty
-          ? value.replaceAll(_unpairedSurrogate, '\uFFFD')
-          : null;
+      return value is String && value.trim().isNotEmpty ? value.replaceAll(_unpairedSurrogate, '\uFFFD') : null;
     }
+
     return CompanionCharacter(
       name: text('name'),
       author: text('author'),
