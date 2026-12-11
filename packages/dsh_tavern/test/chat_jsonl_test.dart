@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dsh_tavern/src/api.dart';
+import 'package:dsh_tavern/src/inspection.dart';
 import 'package:dsh_tavern/src/io/chat_jsonl.dart';
 import 'package:dsh_tavern/src/io/st_chat_document.dart';
 import 'package:dsh_tavern/src/store/chat_store.dart';
@@ -933,7 +934,21 @@ void main() {
       expect(chatDshgo.containsKey('latestInspection'), isFalse);
       expect(_map(chatDshgo['chatJsonl'])['opaqueLatestInspection'], oldLatest);
       final files = codec.exportChat(current, chat);
-      final encoded = utf8.decode(files.single.encode());
+      final row = files.single.messages.single;
+      for (final extra in [
+        row['extra'],
+        for (final info in row['swipe_info'] as List<Object?>) _map(info)['extra'],
+      ]) {
+        final exported = _map(_map(extra)['dshgo']);
+        expect(exported['inspection'], oldInspection);
+        expect(_map(exported['chatJsonl']).containsKey('opaqueInspection'), isFalse);
+        expect(exported['vendor'], {'unchanged': 8});
+      }
+      final retained = _map(current.node(chat, node.message.nodeId).extra['dshgo']);
+      expect(retained.containsKey('inspection'), isFalse);
+      expect(_map(retained['chatJsonl'])['opaqueInspection'], oldInspection);
+      final bytes = files.single.encode();
+      final encoded = utf8.decode(bytes);
       expect(encoded.contains('"files":'), isFalse);
       expect(encoded.contains('"sources":{"'), isFalse);
       if (encodedLength != null) {
@@ -942,8 +957,61 @@ void main() {
       encodedLength = encoded.length;
       final next = ChatStore.inMemory(clock: () => _time);
       addTearDown(next.close);
-      chat = codec.importBatch(next, characterId: 'card', documents: files).chatIds.single;
+      chat = codec.importBatch(
+        next,
+        characterId: 'card',
+        documents: [StChatDocument.decode(files.single.fileName, bytes)],
+      ).chatIds.single;
       current = next;
+    }
+  });
+
+  test('export preserves an existing inspection key and its distinct opaque archive', () {
+    final archived = TavernTurnInspection(
+      chatId: 'old-chat',
+      nodeId: 'old-node',
+      generationType: 'normal',
+      startedAt: _time,
+    ).toJson();
+    for (final nullInspection in [false, true]) {
+      final chat = load([
+        _document('archive', [
+          {
+            ..._row('A'),
+            'extra': {
+              'dshgo': {'inspection': archived},
+            },
+          },
+        ]),
+      ]);
+      final node = store.node(chat, store.chat(chat).currentLeafId!);
+      final live = nullInspection
+          ? null
+          : TavernTurnInspection(
+              chatId: chat,
+              nodeId: node.message.nodeId,
+              generationType: 'normal',
+              startedAt: _time,
+              status: TavernInspectionStatus.completed,
+            ).toJson();
+      store.updateMessage(
+        chat,
+        node.message.nodeId,
+        extra: {
+          ...node.extra,
+          'dshgo': {..._map(node.extra['dshgo']), 'inspection': live},
+        },
+      );
+      final row = codec.exportChat(store, chat).single.messages.single;
+      for (final extra in [
+        row['extra'],
+        for (final info in row['swipe_info'] as List<Object?>) _map(info)['extra'],
+      ]) {
+        final exported = _map(_map(extra)['dshgo']);
+        expect(exported.containsKey('inspection'), isTrue);
+        expect(exported['inspection'], live);
+        expect(_map(exported['chatJsonl'])['opaqueInspection'], archived);
+      }
     }
   });
 
