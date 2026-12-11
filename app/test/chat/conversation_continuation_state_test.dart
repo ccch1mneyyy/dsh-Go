@@ -27,6 +27,21 @@ Map<String, Object?> snapshot(String id, Map<String, Object?> projections) => {
   'assistantStream': {'revision': 0},
 };
 
+const _muxOptions = MuxOptions(
+  readyTimeout: Duration(seconds: 2),
+  retryCaps: [Duration(milliseconds: 20)],
+);
+
+// Only the normal-done case retires the public control stream through this
+// passive lifecycle wrapper. Its frames still use the real HTTP/Mux client.
+class _CompletableControlClient extends DshClient {
+  _CompletableControlClient(DshCarrier carrier) : super.withCarrier(carrier, muxOptions: _muxOptions);
+  bool finishControl = false;
+  @override
+  Stream<SessionControlUpdate> watchSessionControl() =>
+    super.watchSessionControl().takeWhile((_) => !finishControl);
+}
+
 class _Peer {
   _Peer(this.host, this.client, this.hold);
   final FakeDsh host;
@@ -45,18 +60,15 @@ class _Peer {
   bool automaticBaseline = true;
   bool automaticFollow = true;
 
-  static Future<_Peer> start() async {
+  static Future<_Peer> start({bool completableControl = false}) async {
     final host = await FakeDsh.start();
     final connection = DshConnection(host.baseUri);
     await connection.login(FakeDsh.token);
     final hold = ReplyHold();
-    final client = DshClient.withCarrier(
-      HeldReplyCarrier(DshHttpCarrier(connection), hold),
-      muxOptions: const MuxOptions(
-        readyTimeout: Duration(seconds: 2),
-        retryCaps: [Duration(milliseconds: 20)],
-      ),
-    );
+    final transport = HeldReplyCarrier(DshHttpCarrier(connection), hold);
+    final client = completableControl
+      ? _CompletableControlClient(transport)
+      : DshClient.withCarrier(transport, muxOptions: _muxOptions);
     final peer = _Peer(host, client, hold);
     host.handlers['session/projections'] = (args) => {
       'ok': true,
@@ -157,9 +169,9 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   Future<void> scenario(Future<void> Function(_Peer, _Probe) body,
-      {void Function(_Peer)? prepare, bool waitForSnapshot = true}) =>
+      {void Function(_Peer)? prepare, bool waitForSnapshot = true, bool completableControl = false}) =>
     HttpOverrides.runWithHttpOverrides(() async {
-      final peer = await _Peer.start();
+      final peer = await _Peer.start(completableControl: completableControl);
       prepare?.call(peer);
       final probe = _Probe(peer);
       try {
@@ -366,4 +378,99 @@ void main() {
     }, (error, _) { errors.add(error); });
     await finished.future;
   });
+
+  test('WS refusal keeps read-only HTTP panels but cannot enable continuation', () =>
+    scenario((peer, probe) async {
+      await probe.value(10);
+      peer.seeds['late'] = {
+        'asOfSeq': 30,
+        'values': {
+          'conversationContinuation': 30,
+          'goal': {'goal': {'objective': 'HTTP still works', 'phase': 'active'}},
+          'plan': {'active': true, 'pending': false},
+          'todos': [{'content': 'HTTP todo', 'status': 'pending'}],
+        },
+      };
+      peer.host
+        ..rejectWebSocket = true
+        ..rejectedWebSocketStatus = 503;
+      await peer.host.sockets.last.ws.close(1001, 'controlled WS refusal');
+      await waitSync(() => peer.client.mux.state != DshConnectionState.connected, 'WS unavailable');
+      final subscription = probe.container.listen(sessionPanelsProvider('late'), (_, _) {});
+      try {
+        await waitSync(() => probe.container.read(sessionPanelsProvider('late')).goal?.objective == 'HTTP still works',
+          'read-only panel seed over the actual live HTTP carrier');
+        final panels = probe.container.read(sessionPanelsProvider('late'));
+        expect(panels.planActive, isTrue);
+        expect(panels.todos!.single.content, 'HTTP todo');
+        expect(panels.conversationContinuation, isNull);
+      } finally {
+        subscription.close();
+      }
+    }));
+
+  test('a retired seed cannot clear a fresh first baseline after control loss', () =>
+    scenario((peer, probe) async {
+      await peer.hold.received!.future;
+      final originalDelay = SessionControlHub.retryBaseDelay;
+      SessionControlHub.retryBaseDelay = const Duration(milliseconds: 50);
+      try {
+        peer.failControl('RPC_TIMEOUT');
+        await waitSync(() => peer.controls.length == 2, 'same-mux control reopened');
+        peer.baseline({'S': projection(20, 20)});
+        await probe.value(20);
+        peer.hold.finish();
+        await probe.settle();
+        expect(probe.ending, 20, reason: 'a seed from the lost cut has no authority over the action field');
+      } finally {
+        SessionControlHub.retryBaseDelay = originalDelay;
+      }
+    }, prepare: (peer) {
+      peer.automaticBaseline = false;
+      peer.seeds['S'] = projection(100, 100);
+      peer.hold.arm('session/projections');
+    }));
+
+  for (final ending in ['gateway/forbidden', 'normal-done', 'RPC_TIMEOUT']) {
+    test('reset re-entry observes the committed blocked/backoff policy: $ending', () =>
+      scenario((peer, probe) async {
+        await probe.value(10);
+        final originalDelay = SessionControlHub.retryBaseDelay;
+        SessionControlHub.retryBaseDelay = const Duration(milliseconds: 250);
+        final hub = probe.container.read(sessionControlHubProvider(peer.client));
+        var resets = 0;
+        void Function()? reentrant;
+        final elapsed = Stopwatch();
+        final cancel = hub.subscribe('S', (_) {}, onReset: () {
+          if (resets++ > 0) return;
+          elapsed.start();
+          reentrant = hub.subscribe('S', (_) {});
+        });
+        try {
+          peer.automaticBaseline = false;
+          if (ending == 'normal-done') {
+            (peer.client as _CompletableControlClient).finishControl = true;
+            peer.changes(11, [{'key': 'plan', 'val': {'active': true, 'pending': false}}]);
+          } else {
+            peer.failControl(ending);
+          }
+          await waitSync(() => resets > 0, 'reset with one reentrant subscribe');
+          await probe.value(null);
+          expect(peer.client.mux.state, DshConnectionState.connected);
+          if (ending == 'RPC_TIMEOUT') {
+            await waitSync(() => peer.controls.length == 2, 'one retry after its backoff');
+            expect(elapsed.elapsedMilliseconds, greaterThanOrEqualTo(200),
+              reason: 'reentrant subscribe must not bypass the booked 250ms retry');
+          } else {
+            await Future<void>.delayed(const Duration(milliseconds: 300));
+            expect(peer.controls, hasLength(1), reason: 'the non-retryable control stream stays blocked');
+          }
+          expect(peer.follows, hasLength(1));
+        } finally {
+          cancel();
+          reentrant?.call();
+          SessionControlHub.retryBaseDelay = originalDelay;
+        }
+      }, completableControl: ending == 'normal-done'));
+  }
 }

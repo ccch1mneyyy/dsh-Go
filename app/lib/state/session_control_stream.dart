@@ -38,6 +38,7 @@ class SessionControlHub {
   Timer? _retryTimer;
   int _retryAttempt = 0;
   bool _authBlocked = false;
+  bool _detaching = false;
 
   /// Base backoff for same-generation stream error retries (doubles up to 16x).
   @visibleForTesting
@@ -45,6 +46,12 @@ class SessionControlHub {
 
   int _generationNumber;
   int _cutSeq = 0;
+  Object _resetScope = Object();
+
+  /// Changes when control loses its cut, even without a new mux generation.
+  /// Action-only seed values can retire under this identity while read-only
+  /// panels still accept an independent HTTP response during a WS outage.
+  Object get resetScope => _resetScope;
   SessionControlBaseline? _baseline;
   final Map<String, Map<String, SessionControlProjection>> _deltas = {};
   final Map<String, List<_ControlListener>> _bySession = {};
@@ -71,20 +78,20 @@ class SessionControlHub {
 
   void _scheduleRetry() {
     if (_disposed || _sub != null || _retryTimer != null || _authBlocked) return;
-    if (_bySession.isEmpty || client.mux.state != DshConnectionState.connected) return;
+    if (_listeners.isEmpty || client.mux.state != DshConnectionState.connected) return;
     final shift = _retryAttempt > 4 ? 4 : _retryAttempt;
     _retryAttempt++;
     final delay = retryBaseDelay * (1 << shift);
     _retryTimer = Timer(delay, () {
       _retryTimer = null;
       if (_disposed || _sub != null || _authBlocked) return;
-      if (_bySession.isEmpty || client.mux.state != DshConnectionState.connected) return;
+      if (_listeners.isEmpty || client.mux.state != DshConnectionState.connected) return;
       _attachStream();
     });
   }
 
   void _attachStream() {
-    if (_disposed || _sub != null) return;
+    if (_disposed || _sub != null || _detaching) return;
     _cancelRetry();
     StreamSubscription<SessionControlUpdate>? sub;
     var ended = false;
@@ -93,12 +100,22 @@ class SessionControlHub {
       final wasCurrent = sub == null || identical(_sub, sub);
       if (sub != null && identical(_sub, sub)) _sub = null;
       if (!wasCurrent || _disposed) return;
-      _clearCut();
-      if (error == null || !_isRetryableStreamError(error)) {
-        _authBlocked = true;
-        return;
+      _authBlocked = error == null || !_isRetryableStreamError(error);
+      _cancelRetry();
+      if (!_authBlocked) _scheduleRetry();
+      // Reset callbacks may subscribe or cancel synchronously. Publish the
+      // blocked/backoff decision before exposing the cut loss to those owners.
+      _detaching = true;
+      try {
+        _clearCut();
+      } finally {
+        _detaching = false;
+        if (_listeners.isEmpty) {
+          _cancelRetry();
+        } else if (!_authBlocked) {
+          _scheduleRetry();
+        }
       }
-      _scheduleRetry();
     }
 
     sub = client.watchSessionControl().listen(
@@ -112,6 +129,7 @@ class SessionControlHub {
 
   void _clearCut() {
     _cutSeq++;
+    _resetScope = Object();
     _baseline = null;
     _deltas.clear();
     for (final entry in List.of(_listeners)) {
@@ -195,7 +213,7 @@ class SessionControlHub {
       final list = _bySession[sessionId];
       list?.remove(entry);
       if (list != null && list.isEmpty) _bySession.remove(sessionId);
-      if (_bySession.isEmpty) _cancelRetry();
+      if (_listeners.isEmpty && !_detaching) _cancelRetry();
     }
 
     if (_disposed) {
