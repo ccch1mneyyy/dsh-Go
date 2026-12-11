@@ -1,4 +1,4 @@
-// Checks the web viewer's non-DOM half against the app:
+// Checks the web viewer against the app, with small node stubs for display helpers:
 //   - it opens a conversation file the app wrote (checksum, schema, pictures);
 //   - its replay schedule equals the app's (app/test/replay/fixtures/timeline.json,
 //     written by app/test/replay/replay_timeline_test.dart);
@@ -152,6 +152,32 @@ await test('export filename keeps complete Unicode pairs after existing cleaning
   assert.equal(fileName(' / ' + 'a'.repeat(39) + '😀x'), 'a'.repeat(39) + '.dshgo');
   assert.equal(fileName(' /:*?"<>| '), '对话.dshgo');
   assert.ok(fileName('a'.repeat(39) + '😀x').isWellFormed());
+});
+
+await test('thinking preview keeps complete Unicode pairs and the full body', () => {
+  const source = readFileSync(join(here, '..', 'viewer.js'), 'utf8');
+  const anchor = '  function mount(host, conv, opts) {';
+  assert.equal(source.split(anchor).length, 2);
+  function node() {
+    return { children: [], style: {}, setAttribute() {}, addEventListener() {},
+      appendChild(child) { this.children.push(child); return child; } };
+  }
+  const context = { document: { documentElement: {}, createElement: node, createElementNS: node } };
+  // Enter the real nested renderer in this VM without mounting the replay controls.
+  runInNewContext(source.replace(anchor, anchor + '\n var openKeys = {}; return thinkRow("preview", opts.text, false, 0);'), context);
+  for (const [text, expected] of [
+    ['a'.repeat(161), 'a'.repeat(160)],
+    ['a'.repeat(158) + '😀x', 'a'.repeat(158) + '😀'],
+    ['a'.repeat(159) + '😀x', 'a'.repeat(159)],
+  ]) {
+    const thought = context.DshgoViewer.readConversation(conversation({ entries: [{ type: 'reply', think: text }] })).entries[0].think;
+    const row = context.DshgoViewer.mount(null, null, { text: thought });
+    const preview = row.children[0].children.find((child) => child.className === 'dv-detail').textContent;
+    assert.equal(preview, expected);
+    assert.ok(preview.isWellFormed());
+    assert.ok(preview.length <= 160);
+    assert.equal(row.children[1].children[0].textContent, text);
+  }
 });
 
 console.log(`${passed} passed`);
