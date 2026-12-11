@@ -317,6 +317,7 @@ await test('todo dock keyboard activation stays on the disclosure', async () => 
       createElement: (tag) => node(tag), createElementNS: (_, tag) => node(tag),
       createTextNode: (text) => node('#text', text), removeEventListener() {},
       addEventListener(type, listener) { if (type === 'keydown') documentKeydown = listener; },
+      get activeElement() { return viewerNode.activeElement; },
     },
     window: { addEventListener() {}, scrollTo() {} }, clearTimeout() {},
     requestAnimationFrame: (fn) => { const id = nextId++; frames.set(id, fn); return id; },
@@ -600,8 +601,11 @@ await test('markdown headings keep literal trailing hashes', () => {
     return host.children.map((block) => [block.tagName, block.textContent]);
   });
   const expected = cases.map(({ tag, text }) => [[tag, text]]);
-  assert.deepEqual(actual.slice(3), expected.slice(3));
   assert.deepEqual(actual, expected);
+  // A long whitespace run inside a heading is parsed in one pass (no backtracking across it).
+  const long = node('div');
+  context.DshgoViewer.markdown('# ' + ' '.repeat(200000) + 'x', long);
+  assert.deepEqual(long.children.map((block) => [block.tagName, block.textContent]), [['H1', 'x']]);
 });
 
 await test('markdown preserves underscore boundaries and escaped table separators', () => {
