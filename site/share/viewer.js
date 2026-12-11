@@ -1523,6 +1523,7 @@
   /** 「查看对话」: pick a `.dshgo` file or drop one anywhere on the page. */
   function opener(host, opts) {
     opts = opts || {};
+    var selection = 0;
     var input = el('input');
     input.type = 'file';
     input.accept = '.dshgo,application/vnd.dshgo+json,application/json';
@@ -1537,14 +1538,17 @@
     c.appendChild(error);
     async function take(file) {
       if (!file) return;
+      var selected = ++selection;
       if (file.size > 32 * 1024 * 1024) { error.textContent = tr('fileTooLarge'); error.hidden = false; return; }
       try {
         var text = await file.text();
         var opened = await openFile(text);
+        if (selected !== selection) return;
         mount(host, opened.conversation, { assets: opened.assets, fileText: text, download: opts.download });
         document.title = opened.conversation.title + ' · dsh-go';
         detachDrop();
       } catch (e) {
+        if (selected !== selection) return;
         error.textContent = errorText(e);
         error.hidden = false;
       }
