@@ -283,7 +283,8 @@
     if (typeof v !== 'string') return null;
     var t = v.replace(/\s+/g, ' ').trim();
     if (!t) return null;
-    return t.length <= max ? t : t.slice(0, max - 1) + '…';
+    var chars = Array.from(t);
+    return chars.length <= max ? t : chars.slice(0, max - 1).join('') + '…';
   }
 
   function sourceText(p) {
