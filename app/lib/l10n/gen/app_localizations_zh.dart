@@ -12098,7 +12098,25 @@ class L10nZh extends L10n {
   String get iosPhoneLinkDdiPrepare => '准备';
 
   @override
+  String get iosPhoneLinkDdiMount => '挂载';
+
+  @override
   String get iosPhoneLinkDdiMounted => '已挂载';
+
+  @override
+  String get iosPhoneLinkDdiMountedHint => '已检测到本机开发者镜像，无需重复下载。';
+
+  @override
+  String get iosPhoneLinkDdiCachedHint => '镜像已缓存在本机。接通 LocalDevVPN 后点「挂载」，由 Apple 个性化并挂载。';
+
+  @override
+  String get iosPhoneLinkDdiDownloadOnly => '先下载镜像缓存';
+
+  @override
+  String get iosPhoneLinkDdiDownloadOnlyHint => '无需 LocalDevVPN；可先在能访问 GitHub 的网络下下载，再切回 LocalDevVPN 挂载';
+
+  @override
+  String get iosPhoneLinkDdiDownload => '下载';
 
   @override
   String get iosPhoneLinkWorking => '正在处理…';

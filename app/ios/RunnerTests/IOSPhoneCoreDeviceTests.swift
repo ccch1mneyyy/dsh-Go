@@ -858,4 +858,19 @@ final class IOSPhoneCoreDeviceTests: XCTestCase {
     XCTAssertTrue(value.owner.maySwitchBackend)
     XCTAssertEqual(value.owner.state["phase"] as? String, "idle")
   }
+
+  func testReusedDeviceDDIServiceEventMarksDDIMountedInReadyState() async throws {
+    let native = Recorder()
+    let value = try fixture(native)
+    let pending = Task { await value.owner.prepare(ownerID: "owner-a", allowDDIMount: false, current: { true }) }
+    defer { pending.cancel() }
+    try await wait { native.launches.count == 1 }
+    let launch = native.launches[0]
+    launch.event(launch.handle, launch.runID, 0, "{\"stage\":\"services\",\"ddiMounted\":true}")
+    launch.ready()
+    let result = await bounded(pending)
+    XCTAssertEqual(try result.get(), ["screenshot": true, "tap": true])
+    let checks = value.owner.state["checks"] as? [String: Bool]
+    XCTAssertEqual(checks?["ddiMounted"], true)
+  }
 }

@@ -314,6 +314,7 @@ mod tests {
         assert_eq!(choose(27, Some(&[])), Variant::Personalized);
         for value in ["", "16.9", "27.beta", "27.0.", "27.0.0.1", "100.0"] { assert!(major_version(value).is_none()); }
         assert_eq!(major_version("26.4"), Some(26));
+        assert_eq!(major_version("27.3"), Some(27));
     }
 
     #[test]

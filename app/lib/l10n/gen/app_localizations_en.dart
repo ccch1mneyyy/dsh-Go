@@ -12778,7 +12778,27 @@ class L10nEn extends L10n {
   String get iosPhoneLinkDdiPrepare => 'Prepare';
 
   @override
+  String get iosPhoneLinkDdiMount => 'Mount';
+
+  @override
   String get iosPhoneLinkDdiMounted => 'Mounted';
+
+  @override
+  String get iosPhoneLinkDdiMountedHint => 'Developer disk image is mounted on this iPhone.';
+
+  @override
+  String get iosPhoneLinkDdiCachedHint =>
+      'Image cached on this phone. Connect LocalDevVPN and tap Mount to personalize and mount.';
+
+  @override
+  String get iosPhoneLinkDdiDownloadOnly => 'Download image cache first';
+
+  @override
+  String get iosPhoneLinkDdiDownloadOnlyHint =>
+      'Doesn\'t need LocalDevVPN. Download while GitHub is reachable, then switch to LocalDevVPN to mount.';
+
+  @override
+  String get iosPhoneLinkDdiDownload => 'Download';
 
   @override
   String get iosPhoneLinkWorking => 'Working…';

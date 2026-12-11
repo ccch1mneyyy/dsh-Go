@@ -22476,11 +22476,47 @@ abstract class L10n {
   /// **'准备'**
   String get iosPhoneLinkDdiPrepare;
 
+  /// No description provided for @iosPhoneLinkDdiMount.
+  ///
+  /// In zh, this message translates to:
+  /// **'挂载'**
+  String get iosPhoneLinkDdiMount;
+
   /// No description provided for @iosPhoneLinkDdiMounted.
   ///
   /// In zh, this message translates to:
   /// **'已挂载'**
   String get iosPhoneLinkDdiMounted;
+
+  /// No description provided for @iosPhoneLinkDdiMountedHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'已检测到本机开发者镜像，无需重复下载。'**
+  String get iosPhoneLinkDdiMountedHint;
+
+  /// No description provided for @iosPhoneLinkDdiCachedHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'镜像已缓存在本机。接通 LocalDevVPN 后点「挂载」，由 Apple 个性化并挂载。'**
+  String get iosPhoneLinkDdiCachedHint;
+
+  /// No description provided for @iosPhoneLinkDdiDownloadOnly.
+  ///
+  /// In zh, this message translates to:
+  /// **'先下载镜像缓存'**
+  String get iosPhoneLinkDdiDownloadOnly;
+
+  /// No description provided for @iosPhoneLinkDdiDownloadOnlyHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'无需 LocalDevVPN；可先在能访问 GitHub 的网络下下载，再切回 LocalDevVPN 挂载'**
+  String get iosPhoneLinkDdiDownloadOnlyHint;
+
+  /// No description provided for @iosPhoneLinkDdiDownload.
+  ///
+  /// In zh, this message translates to:
+  /// **'下载'**
+  String get iosPhoneLinkDdiDownload;
 
   /// No description provided for @iosPhoneLinkWorking.
   ///

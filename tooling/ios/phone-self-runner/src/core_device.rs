@@ -295,6 +295,13 @@ fn failure_metadata(error: Failure, acted: bool, cleanup: bool) -> Value {
     json!({"outcome":if acted { "uncertain" } else { "notSent" },
         "code":stable_code(error),"mayHaveActed":acted,"cleanupConfirmed":cleanup})
 }
+fn ddi_ready_event(freshly_mounted: bool) -> (i32, Value) {
+    if freshly_mounted {
+        (5, json!({"stage": "refreshingServices", "ddiMounted": true}))
+    } else {
+        (0, json!({"stage": "services", "ddiMounted": true}))
+    }
+}
 fn emit_event(callback: EventCallback, handle: u64, run_id: &str, kind: i32, metadata: Value) {
     let payload = metadata.to_string();
     if payload.len() > MAX_JSON { return; } // Every event field is bounded/static.
@@ -563,14 +570,19 @@ async fn run(mut config: Config, callback: EventCallback, handle: u64, control: 
         _ = cancelled(&mut stopped) => { completion.stopped = true; Err(CANCELLED) },
         result = tokio::time::timeout(Duration::from_secs(300), prepare) => result.unwrap_or(Err(crate::DDI)),
     };
-    if let Err(error) = prepared {
-        completion.cleanup = !submitted.load(Ordering::Acquire);
-        completion.error = Some(if completion.cleanup { error } else { STOP_UNCONFIRMED });
-        return completion;
-    }
-    if matches!(prepared, Ok(true)) {
-        emit_event(callback, handle, &config.run_id, 5, json!({"stage":"refreshingServices","ddiMounted":true}));
-    }
+    let freshly_mounted = match prepared {
+        Ok(freshly_mounted) => freshly_mounted,
+        Err(error) => {
+            completion.cleanup = !submitted.load(Ordering::Acquire);
+            completion.error = Some(if completion.cleanup { error } else { STOP_UNCONFIRMED });
+            return completion;
+        }
+    };
+    // Report ddiMounted both when this run mounted the image and when it reused
+    // an image already mounted on the device (e.g. persistent iOS 26.4+/27 Cryptex
+    // or another tool's mount).
+    let (kind, event) = ddi_ready_event(freshly_mounted);
+    emit_event(callback, handle, &config.run_id, kind, event);
     let mut session = Session::new(tunnel);
     let probe = tokio::select! {
         biased;
@@ -1662,6 +1674,16 @@ mod tests {
         drop(records);
         assert_eq!(request(501, 10, json!({"op":"apps"}), result), IS_STOPPING);
         *owner().lock().unwrap() = None;
+    }
+
+    #[test]
+    fn ddi_ready_event_reports_mounted_for_reused_and_fresh_images() {
+        let (reused_kind, reused) = ddi_ready_event(false);
+        assert_eq!(reused_kind, 0);
+        assert_eq!(reused, json!({"stage": "services", "ddiMounted": true}));
+        let (mounted_kind, mounted) = ddi_ready_event(true);
+        assert_eq!(mounted_kind, 5);
+        assert_eq!(mounted, json!({"stage": "refreshingServices", "ddiMounted": true}));
     }
 
     #[test]
