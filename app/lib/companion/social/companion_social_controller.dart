@@ -1243,6 +1243,7 @@ class RealCompanionSocialController extends CompanionSocialController {
 
     try {
       await ref.read(companionPersonaProvider.notifier).ready;
+      await _reconcileRoster();
       if (!current()) return;
       final persona = ref.read(companionPersonaProvider).custom;
       String? recent;
