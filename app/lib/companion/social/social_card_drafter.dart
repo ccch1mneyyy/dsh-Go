@@ -66,8 +66,9 @@ Variation $variant is for the writer only. Keep this number off the card.''';
         final text = await model(
           system: attempt == 0 ? system : '$system\nReturn the complete JSON object with the specified field types.',
           input: input,
-          // Reasoning models think first, and the cap counts that too.
-          maxTokens: 4096,
+          // Reasoning models think first, and the cap counts that too. 3000 is
+          // the most a Host's auxiliary call accepts.
+          maxTokens: 3000,
         );
         final fields = socialJson(text);
         final tags = fields['tags'];
