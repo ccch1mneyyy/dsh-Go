@@ -392,7 +392,7 @@ class RealCompanionSocialController extends CompanionSocialController {
       _db.saveDraft(
         SocialCard(
           fishId: base.fishId,
-          fishName: socialPublicName(name.isEmpty ? card.fishName : name),
+          fishName: socialPublicName(socialInput(name.isEmpty ? card.fishName : name)),
           ownerAlias: socialPublicName(card.ownerAlias),
           githubLogin: alias,
           publicPersona: socialPublicText(card.publicPersona),
