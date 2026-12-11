@@ -1,5 +1,5 @@
 // Exact SDK precondition for the 0.3 PiAI runtime fixture: core8f8be's
-// runtime/patches/core/pi-ai.diff, strictly applied to the 1.9.1 lock.
+// runtime/patches/pi-ai.diff, strictly applied to the 1.9.1 lock.
 // These are fixture identities. They neither activate core patches nor assert
 // that later core commits or the complete core slice are compatible/ready.
 export const piAiCoreSourcePins = Object.freeze({

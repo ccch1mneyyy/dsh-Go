@@ -199,7 +199,7 @@
     "companion/dsh-llm-pi-ai.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js": {
-          "after": "5d69b309bd45c0195a1998c5a7eb532eec6d3013182b6a2f558ee3eadb880578",
+          "after": "b8af088f1b7532264060456281f6f60c2a48734b9a9738dff51e147cb60e1f66",
           "before": "011301df5830a408d9fedd07f91789d59b085c7dfa3e7afaff9a077cb656f189"
         }
       }
