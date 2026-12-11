@@ -502,6 +502,7 @@ export const PAGE_SCRIPT = `'use strict';
   var release = document.getElementById('release');
   var key = '';
   var expiresAt = 0;
+  var wallExpiresAt = 0;
 
   function showError(text) {
     error.textContent = text;
@@ -510,8 +511,10 @@ export const PAGE_SCRIPT = `'use strict';
   }
   function failure(status) { return status === 429 ? d.busy : status === 404 ? d.none : status === 403 ? d.invalid : d.offline; }
   function unlock() {
-    // Compare times from this browser, including time spent awaiting the response.
-    var expiresAt = Date.now() + ${LINK_TTL_SECONDS * 1000};
+    // Start both clocks before the request: wall time covers sleep while the
+    // steady clock covers later wall-clock corrections.
+    var expiresAt = performance.now() + ${LINK_TTL_SECONDS * 1000};
+    var wallExpiresAt = Date.now() + ${LINK_TTL_SECONDS * 1000};
     return fetch('/beta/api/unlock', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -519,12 +522,15 @@ export const PAGE_SCRIPT = `'use strict';
       cache: 'no-store',
       credentials: 'omit'
     }).then(function (res) {
-      return res.json().catch(function () { return {}; }).then(function (body) { return { status: res.status, body: body, expiresAt: expiresAt }; });
+      return res.json().catch(function () { return {}; }).then(function (body) {
+        return { status: res.status, body: body, expiresAt: expiresAt, wallExpiresAt: wallExpiresAt };
+      });
     });
   }
   function show(result, selectedRoute) {
     var body = result.body;
     expiresAt = result.expiresAt;
+    wallExpiresAt = result.wallExpiresAt;
     release.innerHTML = body.card;
     lock.hidden = true;
     release.hidden = false;
@@ -560,7 +566,8 @@ export const PAGE_SCRIPT = `'use strict';
   // fetch a fresh one with the same key.
   release.addEventListener('click', function (e) {
     var link = e.target.closest ? e.target.closest('a[data-route="global"]') : null;
-    if (!link || Date.now() < expiresAt - 60000) return;
+    if (!link || (performance.now() < expiresAt - 60000 &&
+        Date.now() < wallExpiresAt - 60000)) return;
     e.preventDefault();
     if (link.getAttribute('aria-disabled') === 'true') return;
     link.setAttribute('aria-disabled', 'true');
