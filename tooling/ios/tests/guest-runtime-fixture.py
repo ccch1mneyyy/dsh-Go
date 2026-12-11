@@ -60,6 +60,7 @@ def generate(prefix, out):
     (out / 'runtime/ios/guest/overrides.json').write_text(json.dumps(mapping))
     shutil.copyfile(REPO / 'runtime/tests/fixtures/ios-guest-runtime.mjs', out / 'fixture.test.mjs')
     shutil.copyfile(REPO / 'runtime/tests/fixtures/ios-root-grants-channel.mjs', out / 'root-grants-channel.test.mjs')
+    shutil.copyfile(REPO / 'tooling/ios/guest-tests/filesystem-runtime.mjs', out / 'filesystem.test.mjs')
 
 
 if __name__ == '__main__':
