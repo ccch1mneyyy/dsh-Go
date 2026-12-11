@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, stat, symlink } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { pathToFileURL } from 'node:url';
 import { createPaths } from '../direct/paths.mjs';
+import { directRuntimeImports } from './fixtures/direct-runtime-imports.mjs';
 
 assert.ok(process.env.DSH_PREFIX, 'DSH_PREFIX must name the complete runtime prefix');
 const prefix = resolve(process.env.DSH_PREFIX);
-const load = (name) => import(pathToFileURL(join(prefix, 'node_modules/@deepseek-ai', name, 'lib/index.js')));
+const load = directRuntimeImports(prefix);
 const { Context, Service } = await load('cordis');
 const key = Symbol.for('dsh.go.direct');
 

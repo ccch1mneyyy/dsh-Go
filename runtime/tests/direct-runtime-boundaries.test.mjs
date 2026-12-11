@@ -6,10 +6,11 @@ import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { createPaths } from '../direct/paths.mjs';
+import { directRuntimeImports } from './fixtures/direct-runtime-imports.mjs';
 
 assert.ok(process.env.DSH_PREFIX, 'DSH_PREFIX must name the complete runtime prefix');
 const prefix = resolve(process.env.DSH_PREFIX);
-const load = (name) => import(pathToFileURL(join(prefix, 'node_modules/@deepseek-ai', name, 'lib/index.js')));
+const load = directRuntimeImports(prefix);
 const { Context } = await load('cordis');
 const { LocalFileSystem } = await load('dsh-fs-local');
 const { LocalSubprocessRuntime } = await load('dsh-subprocess-local');
@@ -196,17 +197,22 @@ test('sandbox roots follow Direct local paths with and without a Session', async
   assert.equal(ctx.sandboxPolicy.resolve().workspaceRoot, join(rootfs, 'work'));
   const value = await session('/other');
   assert.equal(ctx.sandboxPolicy.resolve({ session: value }).workspaceRoot, join(rootfs, 'other'));
-  assert.deepEqual(workspaceWritableRoots({ workspaceRoot: '/work', mode: 'workspace-write' }), [join(rootfs, 'work')]);
-  assert.deepEqual(workspaceWritableRoots({ workspaceRoot: '/work', mode: 'read-only' }), []);
+  assert.deepEqual(workspaceWritableRoots(ctx.sandboxPolicy.resolve()), [join(rootfs, 'work')]);
+  assert.deepEqual(workspaceWritableRoots(ctx.sandboxPolicy.resolve({ mode: 'read-only' })), []);
 });
 
 test('additional local writable roots use Direct paths and retain native symlink refusal', async (t) => {
-  const { rootfs, work } = await harness(t);
+  const { ctx, rootfs, work, session } = await harness(t, { sessions: true });
   await mkdir(join(rootfs, 'extra'));
-  const roots = workspaceWritableRoots({ workspaceRoot: '/work', mode: 'workspace-write', additionalWritableRoots: ['/extra'] });
+  await ctx.plugin(SandboxPolicyService, { workspaceRoot: '/work', mode: 'workspace-write', additionalWritableRoots: ['/extra'] });
+  const value = await session('/work');
+  const roots = workspaceWritableRoots(ctx.sandboxPolicy.resolve({ session: value }));
   assert.deepEqual(roots, [work, join(rootfs, 'extra')]);
   await symlink('extra', join(rootfs, 'extra-link'));
-  assert.throws(() => workspaceWritableRoots({ workspaceRoot: '/work', mode: 'workspace-write', additionalWritableRoots: ['/extra-link'] }), (error) => error.code === 'SANDBOX_INVALID_ROOT' && /symlinked grants/.test(error.message));
+  const release = ctx.sandboxPolicy.registerWritableRoot(value, '/extra-link');
+  try {
+    assert.throws(() => workspaceWritableRoots(ctx.sandboxPolicy.resolve({ session: value })), (error) => error.code === 'SANDBOX_INVALID_ROOT' && /symlinked grants/.test(error.message));
+  } finally { release(); }
 });
 
 test('remote sandbox policies keep their selected host directory', async (t) => {
