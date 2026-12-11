@@ -2,6 +2,10 @@
 # Cancel rejected discovery response bodies before returning: 0.3 leaves stalled bodies open; piai-developer-tools.test.mjs.
 # Check cancellation after entering the real credential queue: 0.3 can commit a cancelled login later; credential-login-queue.test.mjs.
 # Start with an empty public Models collection: 0.3 registers then clears all builtins and retains unrelated refresh state; piai-developer-tools.test.mjs.
+# Preserve observed usage separately from normalized zero defaults: 0.3 loses absence and explicit-zero evidence; piai-usage-evidence.test.mjs.
+# Scope sparse OpenAI and Gemini counters to their response identity: 0.3 drops early counts and cache revisions; piai-usage-evidence.test.mjs.
+# Preserve independent Anthropic delta input/cache revisions: 0.3 exposes only normalized totals; piai-usage-evidence.test.mjs.
+# Carry Bedrock metadata cache evidence: 0.3 drops reported presence; piai-bedrock-usage-evidence.test.mjs.
 --- a/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
 @@ -8,7 +8,8 @@
@@ -58,7 +62,165 @@
  			if (tool === void 0) throw new LlmError(`pi-ai tool update references undeclared tool "${block.toolName}"`, "INVALID_REQUEST");
  			toolsAdded.push(piTool(tool));
  			break;
-@@ -2497,9 +2498,10 @@
+@@ -1527,10 +1528,108 @@
+ * @returns harness counts with pi-ai's exact total; cache fields appear only
+ *   when non-zero (pi-ai reports zeros, not absence).
+ */
+-function mapUsage(usage) {
++function observedPiUsage(event, evidence, api) {
++	if (api === "google-generative-ai" || api === "google-vertex") {
++		// Gemini counters are per-response snapshots. Missing fields leave an
++		// earlier observation intact; a present zero is a revision.
++		const id = event?.responseId;
++		if (!evidence.google || id != null && evidence.google.id != null && id !== evidence.google.id) evidence.google = {};
++		const google = evidence.google;
++		if (id != null) google.id = id;
++		if (event?.usageMetadata) {
++			for (const key of ["promptTokenCount", "cachedContentTokenCount", "candidatesTokenCount", "thoughtsTokenCount", "totalTokenCount"]) {
++				const n = event.usageMetadata[key];
++				if (n != null) google[key] = Number.isSafeInteger(n) && n >= 0 ? n : -1;
++			}
++		}
++		return;
++	}
++	const raw = event?.response?.usage ?? event?.usage ?? event?.choices?.[0]?.usage ??
++		(event?.type === "message_start" ? event.message?.usage : undefined);
++	function field(key, value, counts = evidence) {
++		if (value !== undefined) counts[key] = Number.isSafeInteger(value) && value >= 0 ? value : -1;
++	}
++	if (api === "openai-completions" || api === "openai-responses" || api === "azure-openai-responses" || api === "openai-codex-responses") {
++		const chat = api === "openai-completions";
++		const id = chat ? event?.id : event?.response?.id;
++		const phase = api === "openai-codex-responses" && event?.type === "response.done" ? "response.completed" : event?.type;
++		// Named Chat chunks and Responses lifecycle events delimit snapshots.
++		// An anonymous Chat chunk without usage carries no such evidence.
++		if (raw == null && (chat ? !id : !["response.created", "response.in_progress", "response.completed", "response.incomplete", "response.failed"].includes(phase))) return;
++		if (!id || evidence.openAI?.id !== id) evidence.openAI = { id, api, counts: {} };
++		const counts = evidence.openAI.counts;
++		const input = chat ? raw?.prompt_tokens : raw?.input_tokens;
++		const output = chat ? raw?.completion_tokens : raw?.output_tokens;
++		// Compatible streams can omit a cumulative counter or send null.
++		// Neither revises an observation, while a numeric zero does.
++		if (input != null) {
++			counts.hasNormalizedInput = true;
++			field("inputTokens", input, counts);
++		}
++		if (chat) {
++			// Optional cache details can arrive separately from the gross prompt count.
++			const read = raw?.prompt_tokens_details?.cached_tokens ?? raw?.prompt_cache_hit_tokens ?? raw?.cached_tokens;
++			const write = raw?.prompt_tokens_details?.cache_write_tokens;
++			if (read != null) field("cacheReadTokens", read, counts);
++			if (write != null) field("cacheWriteTokens", write, counts);
++		}
++		if (output != null) field("outputTokens", output, counts);
++		return;
++	}
++	if (raw != null && typeof raw === "object") {
++		if (Object.hasOwn(raw, "prompt_tokens")) evidence.hasNormalizedInput = true;
++		if (event?.type === "message_start" || event?.type === "message_delta") {
++			// Each cumulative Messages counter can be revised independently.
++			if (event.type === "message_start" || raw.input_tokens != null) field("inputTokens", raw.input_tokens);
++			if (raw.cache_read_input_tokens != null) field("cacheReadTokens", raw.cache_read_input_tokens);
++			if (raw.cache_creation_input_tokens != null) field("cacheWriteTokens", raw.cache_creation_input_tokens);
++		} else if (Object.hasOwn(raw, "input_tokens")) evidence.hasNormalizedInput = true;
++		field("outputTokens", raw.completion_tokens);
++		if (event?.type !== "message_start") field("outputTokens", raw.output_tokens);
++	}
++	const bedrock = event?.metadata?.usage;
++	if (bedrock != null) {
++		field("inputTokens", bedrock.inputTokens);
++		field("outputTokens", bedrock.outputTokens);
++		field("cacheReadTokens", bedrock.cacheReadInputTokens);
++		field("cacheWriteTokens", bedrock.cacheWriteInputTokens);
++	}
++}
++function mapGoogleUsage(counts) {
++	const { promptTokenCount: prompt, cachedContentTokenCount: cache, candidatesTokenCount: candidates, thoughtsTokenCount: thoughts } = counts;
++	const read = cache ?? 0;
++	const input = prompt === undefined ? 0 : read < 0 || prompt < read ? -1 : prompt - read;
++	const generated = (candidates ?? 0) + (thoughts ?? 0);
++	const output = candidates < 0 || thoughts < 0 || !Number.isSafeInteger(generated) ? -1 : generated;
++	const reported = {};
++	if (prompt !== undefined) {
++		reported.inputTokens = input;
++		reported.cacheWriteTokens = 0;
++	}
++	if (cache !== undefined) reported.cacheReadTokens = read;
++	if (candidates !== undefined || thoughts !== undefined) reported.outputTokens = output;
++	return { inputTokens: input, outputTokens: output, reported, totalTokens: counts.totalTokenCount ?? 0,
++		...read > 0 ? { cacheReadTokens: read } : {} };
++}
++function mapUsage(usage, evidence) {
++	if (evidence.google) return mapGoogleUsage(evidence.google);
++	const { hasNormalizedInput, ...reported } = evidence.openAI?.counts ?? evidence;
++	if (hasNormalizedInput) {
++		if (reported.inputTokens !== -1) reported.inputTokens = usage.input;
++		if (evidence.openAI?.api !== "openai-completions") {
++			reported.cacheReadTokens = usage.cacheRead;
++			reported.cacheWriteTokens = usage.cacheWrite;
++		}
++	}
++	// Adapters without a raw-frame hook can still prove a non-zero count.
++	if (!evidence.openAI) {
++		if (reported.outputTokens === undefined && usage.output > 0) reported.outputTokens = usage.output;
++		if (reported.inputTokens === undefined && usage.input > 0) reported.inputTokens = usage.input;
++	}
+ 	return {
+ 		inputTokens: usage.input,
+ 		outputTokens: usage.output,
++		reported,
+ 		totalTokens: usage.totalTokens,
+ 		...usage.cacheRead > 0 ? { cacheReadTokens: usage.cacheRead } : {},
+ 		...usage.cacheWrite > 0 ? { cacheWriteTokens: usage.cacheWrite } : {}
+@@ -1712,7 +1811,7 @@
+ *   `INVALID_TOOL_ARGUMENTS` when completed tool arguments are invalid. Length-limited
+ *   output retains its terminal reason so the assembler can discard incomplete calls.
+ */
+-async function* toStreamChunks(events, contextWindow, callerSignal, requestedModel, prefixDigest, lastResponse) {
++async function* toStreamChunks(events, contextWindow, callerSignal, requestedModel, prefixDigest, lastResponse, usageEvidence) {
+ 	const toolIds = /* @__PURE__ */ new Map();
+ 	let argumentsError;
+ 	for await (const event of events) switch (event.type) {
+@@ -1810,7 +1909,7 @@
+ 		case "done":
+ 			yield {
+ 				type: "usage",
+-				usage: mapUsage(event.message.usage)
++				usage: mapUsage(event.message.usage, usageEvidence)
+ 			};
+ 			if (argumentsError !== void 0 && event.message.stopReason !== "length") throw new LlmError(argumentsError, "INVALID_TOOL_ARGUMENTS");
+ 			yield {
+@@ -1822,7 +1921,7 @@
+ 		case "error":
+ 			yield {
+ 				type: "usage",
+-				usage: mapUsage(event.error.usage)
++				usage: mapUsage(event.error.usage, usageEvidence)
+ 			};
+ 			yield {
+ 				type: "finish",
+@@ -2319,9 +2418,11 @@
+ 						count
+ 					});
+ 				});
++				const usageEvidence = {};
+ 				let lastResponse;
+ 				const iterator = toStreamChunks(snapshot.models.streamSimple(model, context, {
+ 					...profileOptions(profile, reasoning, apiKey),
++					onProviderStreamEvent: (event) => observedPiUsage(event, usageEvidence, model.api),
+ 					onResponse: (response) => {
+ 						lastResponse = response;
+ 					},
+@@ -2330,7 +2431,7 @@
+ 					...options.sessionId === void 0 ? {} : { sessionId: String(options.sessionId) },
+ 					signal: watchdog.signal,
+ 					headers: requestHeaders(profile.headers, options, model.baseUrl, this.config.prepareHeaders)
+-				}), model.contextWindow, options.signal, model.id, digest, () => lastResponse)[Symbol.asyncIterator]();
++				}), model.contextWindow, options.signal, model.id, digest, () => lastResponse, usageEvidence)[Symbol.asyncIterator]();
+ 				let exhausted = false;
+ 				try {
+ 					while (true) {
+@@ -2497,9 +2598,10 @@
  			}
  			return mine;
  		},
@@ -70,7 +232,7 @@
  				const next = await mutate(toPiCredential(current));
  				return next === void 0 ? void 0 : toRecord(next);
  			}));
-@@ -2800,7 +2802,10 @@
+@@ -2800,7 +2902,10 @@
  		if (request.signal?.aborted) throw new LlmError("model discovery aborted by caller", "ABORTED", { cause: error });
  		throw new LlmError(`could not reach ${url}`, "DISCOVERY_FAILED", { cause: error });
  	}

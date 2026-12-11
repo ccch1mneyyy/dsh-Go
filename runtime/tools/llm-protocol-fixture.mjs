@@ -4,8 +4,9 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-if (!process.env.DSH_PREFIX) throw Error('Set DSH_PREFIX to the actual test prefix');
-const require = createRequire(path.join(path.resolve(process.env.DSH_PREFIX), 'package.json'));
+const prefix = process.env.DSH_TEST_PREFIX ?? process.env.DSH_PREFIX;
+if (!prefix) throw Error('Set DSH_PREFIX to the actual test prefix');
+const require = createRequire(path.join(path.resolve(prefix), 'package.json'));
 export const loadLlmPackage = name => import(pathToFileURL(require.resolve(name)));
 
 export async function mountPiAi(ctx, providers = {}, id = 'llm-pi-ai') {
