@@ -1501,6 +1501,7 @@
       follow = gapPx < 80;
     }, { passive: true });
     function onKey(ev) {
+      if (ev.defaultPrevented) return;
       if (ev.target && /INPUT|TEXTAREA|BUTTON|A/.test(ev.target.tagName)) return;
       if (ev.key === ' ') { ev.preventDefault(); if (playing) pause(); else play(); }
     }
