@@ -435,7 +435,13 @@
     if (appLink) { openBtn.href = appLink; openBtn.hidden = false; }
     if (typeof navigator !== 'undefined' && /MicroMessenger/i.test(navigator.userAgent || '')) note(tr('wechatHint'));
 
-    if (typeof DecompressionStream === 'undefined' || !window.crypto || !crypto.subtle) {
+    var canReadCode = typeof DecompressionStream !== 'undefined' && window.crypto && crypto.subtle;
+    if (canReadCode) {
+      // Older browsers expose the API but only support gzip and deflate.
+      try { new DecompressionStream('deflate-raw'); }
+      catch (_) { canReadCode = false; }
+    }
+    if (!canReadCode) {
       // Can't read it here; the app can.
       text($('title'), tr('shareTitle'));
       text($('sub'), tr('viewInApp'));
