@@ -300,12 +300,12 @@ test('real configured invalid key cannot become a usable bridge credential', asy
   assert.equal(f.state.requests.length, 0);
 });
 
-for (const key of [KEY, 'QmVhcmVy']) test(`real bridge key redaction covers an encoded complete Authorization value, overlapping=${key !== KEY}`, async t => {
+for (const [key, prefix] of [[KEY, ''], ['QmVhcmVy', ''], ['xQmVhcmVy', 'x']]) test(`real bridge key redaction covers an encoded complete Authorization value, overlapping=${key !== KEY}, offset=${prefix.length}`, async t => {
   let transcript = false;
   const encoded = Buffer.from('Bearer ' + key).toString('base64');
   const f = await fixture(t, { account: false, key, upstream(_req, res) {
     res.writeHead(transcript ? 200 : 400, { 'content-type': 'application/json' });
-    res.end(JSON.stringify(transcript ? { text: encoded, duration_ms: 1 } : { error: { message: encoded } }));
+    res.end(JSON.stringify(transcript ? { text: prefix + encoded, duration_ms: 1 } : { error: { message: prefix + encoded } }));
   } });
   const failure = await f.request();
   assert.equal(failure.status, 400);

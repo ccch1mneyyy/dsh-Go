@@ -219,12 +219,27 @@ function safeReason(bytes, secrets) {
   if (typeof message !== "string") return "";
   // Redact before clipping. JSON decoding above also catches escaped credentials;
   // these encodings cover common plain-text upstream diagnostics.
-  // Match all forms together so a short credential cannot split a longer
-  // encoded one, and replacement markers are never scanned as new input.
+  // Include overlapping starts: a raw key can begin before its encoded header.
+  // Merge their spans on the original text; never scan replacement markers.
   const forms = [...new Set(secrets.flatMap(secret => [...secretForms(secret)]))]
     .sort((a, b) => b.length - a.length);
-  if (forms.length) message = message.replace(new RegExp(
-    forms.map(value => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "g"), "[redacted]");
+  if (forms.length) {
+    const pattern = new RegExp("(?=(" +
+      forms.map(value => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + "))", "g");
+    const ranges = [];
+    for (const match of message.matchAll(pattern)) {
+      const end = match.index + match[1].length, previous = ranges.at(-1);
+      if (previous && match.index <= previous[1]) previous[1] = Math.max(previous[1], end);
+      else ranges.push([match.index, end]);
+    }
+    const chunks = [];
+    let start = 0;
+    for (const [from, to] of ranges) {
+      chunks.push(message.slice(start, from), "[redacted]");
+      start = to;
+    }
+    message = chunks.join("") + message.slice(start);
+  }
   message = message.replace(/\bBearer\s+[^\s,;"'<>]+/gi, "Bearer [redacted]")
     .replace(/((?:x-dsh-auth-token|x-api-key|api[_-]?key|access[_-]?token|authorization)\s*[=:]\s*)[^\s,;"'<>]+/gi, "$1[redacted]")
     .replace(/[\x00-\x1f\x7f]+/g, " ").trim();
