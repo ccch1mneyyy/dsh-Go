@@ -8,8 +8,8 @@ import { execFileSync } from 'node:child_process';
 import { evaluatePluginCompatibility } from '@deepseek-ai/dsh-app-boot';
 
 const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url)));
-test('host accepts both declared DSH versions without exemptions and rejects untested versions', () => {
-  for (const version of ['0.2.1-rc.4', '0.2.2-rc.1']) {
+test('host accepts legacy baselines and the 0.3 series without exemptions', () => {
+  for (const version of ['0.2.1-rc.4', '0.2.2-rc.1', '0.3.0-alpha.1', '0.3.0']) {
     assert.equal(evaluatePluginCompatibility(manifest, {}, version), undefined);
   }
   const original = structuredClone(manifest);
@@ -18,6 +18,9 @@ test('host accepts both declared DSH versions without exemptions and rejects unt
   }
   assert.equal(evaluatePluginCompatibility(original, {}, '0.2.2-rc.1').exempted, false);
   assert.equal(evaluatePluginCompatibility(manifest, {}, '0.2.2-rc.2').exempted, false);
+  for (const version of ['0.4.0-alpha.1', '0.4.0']) {
+    assert.equal(evaluatePluginCompatibility(manifest, {}, version).exempted, false);
+  }
 });
 
 const prepare = fileURLToPath(new URL('./headless-v2/prepare.mjs', import.meta.url));
