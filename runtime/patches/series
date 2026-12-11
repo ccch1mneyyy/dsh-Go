@@ -255,7 +255,6 @@ piai-responses-completed-text-parts.diff
 piai-anthropic-delta-input.diff
 piai-openai-chat-cache-evidence.diff
 # HarmonyOS-only overlays (pins.json targetSets.ohos), after the whole common chain.
-zzzzzzzzzzzzz-ohos-lifecycle.diff
 zzzzzzzzzzzzz-ohos-plugin-install-refusal.diff
 zzzzzzzzzzzzzz-ohos-plugin-packages.diff
 ohos-plugin-hmr-transaction.diff
@@ -287,3 +286,8 @@ ohos/dsh-experimental-speech-to-text-sensevoice.diff
 ohos/dsh-session-persistence-jsonl.diff
 ohos/client.diff
 ohos/dsh-mcp-client.diff
+ohos/dsh-agent-loop.diff
+ohos/dsh-session-data-persisted.diff
+ohos/dsh-spill-policy.diff
+ohos/dsh-timeout.diff
+ohos/dsh-tools.diff

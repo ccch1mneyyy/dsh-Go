@@ -744,6 +744,14 @@
         }
       }
     },
+    "ohos/dsh-agent-loop.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-agent-loop/lib/index.js": {
+          "after": "34987b7d791ab9e10ddc3705085b3b71934461e30eccf75a2a53cb4df462e4e4",
+          "before": "07e844c0740a06bda2e6d5decab2fa65326d8b4e4bfd14ebe5f4dfa7300018e6"
+        }
+      }
+    },
     "ohos/dsh-attachment-local.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-attachment-local/lib/index.js": {
@@ -824,6 +832,14 @@
         }
       }
     },
+    "ohos/dsh-session-data-persisted.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-session-data-persisted/lib/index.js": {
+          "after": "51007d680a4fe00ea289287b9896931ceb65fd44c007b9b91737f8637865ff1a",
+          "before": "b1693a196ded6de157e6e0d8ec11c90e9c1b1b1a2430d6745aeba1382f765fb5"
+        }
+      }
+    },
     "ohos/dsh-session-persistence-jsonl.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js": {
@@ -832,11 +848,27 @@
         }
       }
     },
+    "ohos/dsh-spill-policy.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-spill-policy/lib/index.js": {
+          "after": "02c489f249c5a8ac4a43f526daa800d0e3a7d49d96d30a33829bc7426e21c1ee",
+          "before": "970dc4c00c488f11d96cd25ad3bbdc4d034ed754506b2c0c46563b75102291ac"
+        }
+      }
+    },
     "ohos/dsh-subprocess-local.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-subprocess-local/lib/output.js": {
           "after": "bc4e6ba6450f5a98e5a1febba585e5284ce7682531e9e9cfc7f22e5a15b8e125",
           "before": "9a37c9634fa471b50e0f422c7ae9ca838f4e1eead85fefb018f6674f48d3ff97"
+        }
+      }
+    },
+    "ohos/dsh-timeout.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-timeout/lib/index.js": {
+          "after": "5fdd1b252b3df7ba09db2b9f84ac1e8737d3fd094104c7e9a832fdcf42df5e92",
+          "before": "f9a79fd5194bb4d6321e6d2d5b5eb72f99c683452e1defbb75fad52f76aed667"
         }
       }
     },
@@ -853,6 +885,14 @@
         "node_modules/@deepseek-ai/dsh-tool-fs-search/lib/index.js": {
           "after": "1616aaa0f52be38f8281ed4fc79cd6e6c99b1e48255418f1aa95af0f52c3dc58",
           "before": "9d7967b0c2ac5ff37ce0348d70ca881b1ab1195f6364ce45bf6a47faa6cc4574"
+        }
+      }
+    },
+    "ohos/dsh-tools.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-tools/lib/shared-DQyaYz78.js": {
+          "after": "3b03a751b5789a0f088d5df772d0439622778d0c960418e771fe77ab3003cef9",
+          "before": "163e5775bcdec353b2a5065e8adcb2f2fdcc24cb9b1c65c852693f2c73fe77a8"
         }
       }
     },
@@ -2694,26 +2734,6 @@
         }
       }
     },
-    "zzzzzzzzzzzzz-ohos-lifecycle.diff": {
-      "0.2.2-rc.1": {
-        "node_modules/@deepseek-ai/dsh-agent-loop/lib/index.js": {
-          "after": "26a3d4f0b86551086ecf3b8d12f0d4c045b61e86990cc1b4ea669a51ce69e7bf",
-          "before": "b2bafb623458e20a469214b8c8fca56cb2fabcc84e65cfe1423362477f58b54f"
-        },
-        "node_modules/@deepseek-ai/dsh-spill-policy/lib/index.js": {
-          "after": "02c489f249c5a8ac4a43f526daa800d0e3a7d49d96d30a33829bc7426e21c1ee",
-          "before": "970dc4c00c488f11d96cd25ad3bbdc4d034ed754506b2c0c46563b75102291ac"
-        },
-        "node_modules/@deepseek-ai/dsh-timeout/lib/index.js": {
-          "after": "5fdd1b252b3df7ba09db2b9f84ac1e8737d3fd094104c7e9a832fdcf42df5e92",
-          "before": "f9a79fd5194bb4d6321e6d2d5b5eb72f99c683452e1defbb75fad52f76aed667"
-        },
-        "node_modules/@deepseek-ai/dsh-tools/lib/pipeline.js": {
-          "after": "2f070a0b9849d1ebf6bb40e3fd44963a46941e176a00e4c82a72653b397a0c78",
-          "before": "8dbba90e0272a8e77c3debcceb7bae266a380be60f129ebc5d98b2c0ed59beba"
-        }
-      }
-    },
     "zzzzzzzzzzzzz-ohos-plugin-install-refusal.diff": {
       "0.2.2-rc.1": {
         "node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js": {
@@ -3702,7 +3722,6 @@
       "piai-responses-completed-text-parts.diff",
       "piai-anthropic-delta-input.diff",
       "piai-openai-chat-cache-evidence.diff",
-      "zzzzzzzzzzzzz-ohos-lifecycle.diff",
       "zzzzzzzzzzzzz-ohos-plugin-install-refusal.diff",
       "zzzzzzzzzzzzzz-ohos-plugin-packages.diff",
       "ohos-plugin-hmr-transaction.diff",
@@ -3733,7 +3752,12 @@
       "ohos/dsh-experimental-speech-to-text-sensevoice.diff",
       "ohos/dsh-session-persistence-jsonl.diff",
       "ohos/client.diff",
-      "ohos/dsh-mcp-client.diff"
+      "ohos/dsh-mcp-client.diff",
+      "ohos/dsh-agent-loop.diff",
+      "ohos/dsh-session-data-persisted.diff",
+      "ohos/dsh-spill-policy.diff",
+      "ohos/dsh-timeout.diff",
+      "ohos/dsh-tools.diff"
     ]
   }
 }
