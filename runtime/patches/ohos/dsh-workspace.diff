@@ -1,0 +1,38 @@
+# OHOS: preserve logical workspace identity even while the corresponding grant is unavailable.
+--- a/node_modules/@deepseek-ai/dsh-workspace/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-workspace/lib/index.js
+@@ -1,5 +1,5 @@
+ import { randomUUID } from "node:crypto";
+ import { brandString } from "@deepseek-ai/dsh-brand";
+-import { mkdir, realpath, stat } from "node:fs/promises";
++import { mkdir, realpath, stat as hostStat } from "node:fs/promises";
+ import { Service } from "@deepseek-ai/cordis";
+ import z from "@deepseek-ai/schemastery";
+@@ -8,4 +8,6 @@
+ import { z as z$1 } from "zod";
+ import { defineDomain, domainTable } from "@deepseek-ai/dsh-storage-domain";
++const ohosWorkspacePaths = process.platform === "openharmony" ? globalThis[Symbol.for("dsh.go.ohos.workspace-paths")] : void 0;
++async function stat(path) { return ohosWorkspacePaths?.handles(path) ? ohosWorkspacePaths.stat(path) : hostStat(path); }
+ //#region lib/types/paths.js
+ /**
+@@ -50,4 +52,5 @@
+ async function realpathNormalize(path) {
+ 	if (!fullyQualifiedWorkspacePath(path)) throw new TypeError(`Workspace path is not fully qualified: '${path}'`);
++	if (ohosWorkspacePaths?.handles(path)) return await ohosWorkspacePaths.realpath(path);
+ 	return await realpath(path);
+ }
+@@ -503,5 +506,5 @@
+ 			const path = await resolveDirectory();
+ 			if (!fullyQualifiedWorkspacePath(path)) throw new TypeError(`Workspace path is not fully qualified: '${path}'`);
+-			await mkdir(path, { recursive: true });
++			if (!ohosWorkspacePaths?.handles(path)) await mkdir(path, { recursive: true });
+ 			const canonical = await realpathNormalize(path);
+ 			if ((await this.listStoredHeaders()).length > 0 || sessions.list().length > 0) return void 0;
+@@ -1018,5 +1021,6 @@
+ 			return;
+ 		}
+-		if (cwd.missing) this.missingSessionPaths.add(header.id);
++		if (ohosWorkspacePaths?.isRoot(header.cwd)) this.sessionPaths.set(header.id, header.cwd);
++		else if (cwd.missing) this.missingSessionPaths.add(header.id);
+ 		this.invalidSessionPaths.set(header.id, cwd.reason);
+ 	}

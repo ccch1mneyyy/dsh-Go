@@ -704,34 +704,6 @@
         }
       }
     },
-    "ohos-workspace-edit.diff": {
-      "0.2.2-rc.1": {
-        "node_modules/@deepseek-ai/dsh-fs-local/lib/index.js": {
-          "after": "eac93d34db79b3d96554aba5c458386c3f9355a69aca1087005c3b835a5480e3",
-          "before": "2e3e8585762ae5a1ad8fb8c9ff7a9ff56802f1d1f6f386f06052c685f2f4142d"
-        },
-        "node_modules/@deepseek-ai/dsh-fs-sandbox/lib/index.js": {
-          "after": "be457e123f63d9b44c1bb310ebb064d69d9c994310b36f4edb737323457d2482",
-          "before": "162870e0ef6e9c8fd9e94f767bba29e7a1cdebc7f06256eba42ab4384369570c"
-        }
-      }
-    },
-    "ohos-workspace-grant-paths.diff": {
-      "0.2.2-rc.1": {
-        "node_modules/@deepseek-ai/dsh-fs-local/lib/index.js": {
-          "after": "2e3e8585762ae5a1ad8fb8c9ff7a9ff56802f1d1f6f386f06052c685f2f4142d",
-          "before": "33871a2abe09c90bc82acf1ffcb0b329e7e3acfa4a6f56a00079fd63be2a5b58"
-        },
-        "node_modules/@deepseek-ai/dsh-working-directory/lib/index.js": {
-          "after": "167c67034bde5de5862e99ddd27a42d6d690fc42d2cc8748ed58cedf06c01b50",
-          "before": "ee0876bbfa11c8d52dcdb663810d6a042c65274f1088bca3f6dd7b8446ed8e09"
-        },
-        "node_modules/@deepseek-ai/dsh-workspace/lib/index.js": {
-          "after": "6413e6c3a6d14a5518e3121ab936b599a2a46f40ab603eab39fd383c4067b72a",
-          "before": "97d891ee0bc2ee8a1867a3c2420cf3ea8787b8000293771244f923de3b362658"
-        }
-      }
-    },
     "ohos/client.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@modelcontextprotocol/client/dist/stdio.cjs": {
@@ -789,6 +761,22 @@
         "node_modules/@deepseek-ai/dsh-experimental-speech-to-text-sensevoice/lib/index.js": {
           "after": "cc5bc09cf6a034694788b04980c4f9fe2c3ceaf532d7d7179ded47fe417f496e",
           "before": "286792bd82085586fbb0869aa32b3e3733425b4059a517465abed97dd710a15a"
+        }
+      }
+    },
+    "ohos/dsh-fs-local.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-fs-local/lib/index.js": {
+          "after": "7e5142db79389d0779d62f59864ade0c80ccefa33db5ce605ff8b57f31ffd346",
+          "before": "d2d6173d9eb1ede8e6d88361291e80e031e2897ceb659a3ab59ca36bcf74ffc8"
+        }
+      }
+    },
+    "ohos/dsh-fs-sandbox.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-fs-sandbox/lib/index.js": {
+          "after": "4cf6838bc76428a850929d6e30a4aa8b7259b8c6d748779b1a596fe6d8a470e9",
+          "before": "e0a22cbb4cbd04c10f2b2ca6b223c9956afcd32fdfe0d0b83959a34de8c6841a"
         }
       }
     },
@@ -896,6 +884,14 @@
         }
       }
     },
+    "ohos/dsh-util-file-operations.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-util-file-operations/lib/index.js": {
+          "after": "76c627ba0f5ba525b3e7fd7e9fca9fee31de7488a4fe62d9bfe5aca18113d99e",
+          "before": "faa698d1e659bbd2cd48b2a1a823d832dedd35000ba4f61dbdc9b87b401ea1aa"
+        }
+      }
+    },
     "ohos/dsh-util-ripgrep.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-util-ripgrep/lib/index.js": {
@@ -917,6 +913,14 @@
         "node_modules/@deepseek-ai/dsh-workspace-changes/lib/index.js": {
           "after": "e3d8f134c5e3b1807c1ff45cc23a7aa1d19c71f6518554e212c09e70d3246817",
           "before": "b19b34507691e8e6eeed11a322783d4e2f52a8c969cc046e2d7f2cacfdebae5b"
+        }
+      }
+    },
+    "ohos/dsh-workspace.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-workspace/lib/index.js": {
+          "after": "6bc29404addde0cbf3c9f6494fd59b7da170bdfb656d742e415b3172b4034fe7",
+          "before": "cfdcbf33f6b672a99d07447db36b7bb6a6eb18848813ba4854f4ed9a5b11cda5"
         }
       }
     },
@@ -3729,8 +3733,6 @@
       "ohos-plugin-manifest-bom.diff",
       "ohos-plugin-locale-bom.diff",
       "ohos-plugin-linkless.diff",
-      "ohos-workspace-grant-paths.diff",
-      "ohos-workspace-edit.diff",
       "ohos/node-addon-system.diff",
       "ohos/node-addon-native-custom-loader.diff",
       "ohos/dsh-subprocess-local.diff",
@@ -3757,7 +3759,11 @@
       "ohos/dsh-session-data-persisted.diff",
       "ohos/dsh-spill-policy.diff",
       "ohos/dsh-timeout.diff",
-      "ohos/dsh-tools.diff"
+      "ohos/dsh-tools.diff",
+      "ohos/dsh-util-file-operations.diff",
+      "ohos/dsh-fs-local.diff",
+      "ohos/dsh-fs-sandbox.diff",
+      "ohos/dsh-workspace.diff"
     ]
   }
 }
