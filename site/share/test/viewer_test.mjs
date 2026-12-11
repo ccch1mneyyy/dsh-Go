@@ -579,6 +579,31 @@ await test('paragraph-ending backslashes remain literal while hard breaks still 
   assert.deepEqual(actual, cases.map(({ blocks }) => blocks));
 });
 
+await test('markdown headings keep literal trailing hashes', () => {
+  const node = mountNode;
+  const context = { document: { createElement: (tag) => node(tag), createTextNode: (text) => node('#text', text) } };
+  runInNewContext(readFileSync(join(here, '..', 'viewer.js'), 'utf8'), context);
+  const cases = [
+    { source: '# C#', tag: 'H1', text: 'C#' },
+    { source: '## Release# \t', tag: 'H2', text: 'Release#' },
+    { source: '### C# ###   ', tag: 'H3', text: 'C#' },
+    { source: '# Plain ###', tag: 'H1', text: 'Plain' },
+    { source: '# ###', tag: 'H1', text: '' },
+    { source: '# Topic ### followed', tag: 'H1', text: 'Topic ### followed' },
+    { source: '# **C#**', tag: 'H1', text: 'C#' },
+  ];
+  const actual = cases.map(({ source }) => {
+    const reply = context.DshgoViewer.readConversation(conversation({ entries: [{ type: 'reply', text: source }] })).entries[0];
+    assert.equal(reply.text, source);
+    const host = node('div');
+    context.DshgoViewer.markdown(reply.text, host);
+    return host.children.map((block) => [block.tagName, block.textContent]);
+  });
+  const expected = cases.map(({ tag, text }) => [[tag, text]]);
+  assert.deepEqual(actual.slice(3), expected.slice(3));
+  assert.deepEqual(actual, expected);
+});
+
 await test('markdown preserves underscore boundaries and escaped table separators', () => {
   function node(tag, text = '') {
     return {

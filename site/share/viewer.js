@@ -702,8 +702,8 @@
         continue;
       }
       if (!l.trim()) { flush(); i++; continue; }
-      var h = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(l);
-      if (h) { flush(); var he = el('h' + h[1].length); inline(h[2], he); parent.appendChild(he); i++; continue; }
+      var h = /^\s{0,3}(#{1,6})(\s+.*?)\s*$/.exec(l);
+      if (h) { flush(); var he = el('h' + h[1].length); inline(h[2].replace(/\s+#+$/, '').trim(), he); parent.appendChild(he); i++; continue; }
       if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(l)) { flush(); parent.appendChild(el('hr')); i++; continue; }
       if (/^\s{0,3}>/.test(l)) {
         flush();
