@@ -373,7 +373,9 @@ def patch_names(patches):
         names = [line.strip() for line in source if line.strip() and not line.lstrip().startswith("#")]
     if not names or len(names) != len(set(names)):
         sys.exit("%s: empty or duplicate patch order" % series)
-    available = {name for name in os.listdir(patches) if name.endswith(".diff")}
+    available = {os.path.relpath(os.path.join(root, name), patches).replace(os.sep, "/")
+                 for root, _, files in os.walk(patches)
+                 for name in files if name.endswith(".diff")}
     listed = set(names)
     if listed != available:
         sys.exit("%s: unlisted patches %s; unknown entries %s"
@@ -395,7 +397,9 @@ def select_dsh_patches(pins, directory, target):
     declared = set()
     for platform, names in sets.items():
         if not isinstance(names, list) or any(not isinstance(name, str) or not name.endswith(".diff")
-                                             or os.path.basename(name) != name or "\\" in name for name in names):
+                                             or os.path.isabs(name) or "\\" in name
+                                             or posixpath.normpath(name) != name or name.startswith("../")
+                                             for name in names):
             sys.exit("invalid patch names in targetSets." + platform)
         if len(names) != len(set(names)):
             sys.exit("duplicate patch in targetSets." + platform)
