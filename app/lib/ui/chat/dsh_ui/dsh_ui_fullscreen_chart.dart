@@ -1,19 +1,19 @@
-// A `chart` full screen: drawn to fill the page. A bar, line or area chart
-// with more categories than fit comfortably scrolls sideways at a slot width
-// two fingers can pinch wider or narrower; one finger scrolls (the chart's
-// own sliding readout gives way), a tap reads the category. Horizontal bars
-// get taller rows, up to a point, then scroll.
+// A `chart` full screen: drawn to fill the page (where the page is too short
+// for that, at a least height, and the page scrolls). A bar, line or area
+// chart with more categories than fit comfortably scrolls sideways at a slot
+// width two fingers can pinch wider or narrower; one finger scrolls (the
+// chart's own sliding readout gives way), a tap reads the category.
+// Horizontal bars get taller rows, up to a point, then scroll.
 
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
-import 'package:flutter/scheduler.dart';
 
 import '../../../l10n/l10n.dart';
 import '../../theme/theme.dart';
 import 'dsh_ui_chart.dart';
+import 'dsh_ui_fullscreen_fill.dart';
 import 'dsh_ui_model.dart';
 import 'dsh_ui_style.dart';
 
@@ -32,31 +32,35 @@ class DshUiChartFull extends StatelessWidget {
   Widget build(BuildContext context) {
     final node = this.node;
     final caption = node.caption;
-    return LayoutBuilder(
-      builder: (context, box) {
-        final Widget body = switch (node.kind) {
-          DshUiChartKind.bar ||
-          DshUiChartKind.line ||
-          DshUiChartKind.area when node.categories.length > dshUiChartFitCategories => _WideChart(node: node),
-          DshUiChartKind.hbar => _hbar(node, box.maxHeight),
-          _ => _Fill(
-            builder: (height) => DshUiChartView(chart: node, height: height),
-          ),
-        };
-        if (caption == null) return body;
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(child: body),
-            const SizedBox(height: 12),
-            Text(
-              caption,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: DshColors.of(context).textTertiary),
-            ),
-          ],
-        );
-      },
-    );
+    // The caption goes along with the chart: on a short page it scrolls
+    // with it rather than squeezing it.
+    Widget page(Widget chart) => caption == null
+        ? chart
+        : Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              chart,
+              const SizedBox(height: 12),
+              Text(
+                caption,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(color: DshColors.of(context).textTertiary),
+              ),
+            ],
+          );
+    return switch (node.kind) {
+      DshUiChartKind.bar ||
+      DshUiChartKind.line ||
+      DshUiChartKind.area when node.categories.length > dshUiChartFitCategories => DshUiFullscreenFill(
+        builder: (height) => page(_WideChart(node: node, height: height)),
+      ),
+      DshUiChartKind.hbar => LayoutBuilder(
+        builder: (context, box) => SingleChildScrollView(child: page(_hbar(node, box.maxHeight))),
+      ),
+      _ => DshUiFullscreenFill(
+        builder: (height) => page(DshUiChartView(chart: node, height: height)),
+      ),
+    };
   }
 
   Widget _hbar(DshUiChart node, double available) {
@@ -64,100 +68,19 @@ class DshUiChartFull extends StatelessWidget {
     // The card's own row height, roomier while they still fit.
     final natural = math.max(DshUiMetrics.hbarRow, (node.stacked ? 1 : node.series.length) * 10.0 + 14);
     final row = (available * 0.85 / n).clamp(natural, math.max(natural, _hbarRow)).toDouble();
-    return SingleChildScrollView(
-      child: DshUiChartView(chart: node, height: row * n),
-    );
-  }
-}
-
-/// Gives [builder] the height that makes all it builds (the drawing plus
-/// the key and axis titles round it) fill the height it is given: what goes
-/// round the drawing is measured after a layout and taken off. Two
-/// corrections at a size at most, so a drawing that keeps a size of its own
-/// cannot make it hunt.
-class _Fill extends StatefulWidget {
-  const _Fill({required this.builder});
-
-  final Widget Function(double height) builder;
-
-  @override
-  State<_Fill> createState() => _FillState();
-}
-
-class _FillState extends State<_Fill> {
-  static const _least = 120.0;
-
-  double _around = 0;
-  double _asked = 0;
-  int _corrections = 0;
-  Size? _box;
-
-  void _measured(Size size) {
-    if (!mounted || _corrections >= 2) return;
-    final around = size.height - _asked;
-    if ((around - _around).abs() <= 0.5) return;
-    setState(() {
-      _corrections++;
-      _around = math.max(0, around);
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, box) {
-        if (box.biggest != _box) {
-          _box = box.biggest;
-          _corrections = 0;
-        }
-        final height = _asked = math.max(_least, box.maxHeight - _around);
-        // Until measured it may run over by the key's height: clipped, not an
-        // overflow, and corrected before the page has faded in.
-        return ClipRect(
-          child: OverflowBox(
-            alignment: Alignment.topCenter,
-            maxHeight: double.infinity,
-            child: _Measured(onSize: _measured, child: widget.builder(height)),
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _Measured extends SingleChildRenderObjectWidget {
-  const _Measured({required this.onSize, super.child});
-
-  final ValueChanged<Size> onSize;
-
-  @override
-  RenderObject createRenderObject(BuildContext context) => _RenderMeasured(onSize);
-
-  @override
-  void updateRenderObject(BuildContext context, _RenderMeasured renderObject) => renderObject.onSize = onSize;
-}
-
-class _RenderMeasured extends RenderProxyBox {
-  _RenderMeasured(this.onSize);
-
-  ValueChanged<Size> onSize;
-  Size? _reported;
-
-  @override
-  void performLayout() {
-    super.performLayout();
-    if (size == _reported) return;
-    final measured = _reported = size;
-    SchedulerBinding.instance.addPostFrameCallback((_) => onSize(measured));
+    return DshUiChartView(chart: node, height: row * n);
   }
 }
 
 /// A category chart too long for the page: as wide as its slots, scrolled
 /// with one finger, the slots pinched with two.
 class _WideChart extends StatefulWidget {
-  const _WideChart({required this.node});
+  const _WideChart({required this.node, required this.height});
 
   final DshUiChart node;
+
+  /// The drawing's, as [DshUiChartView.height].
+  final double height;
 
   @override
   State<_WideChart> createState() => _WideChartState();
@@ -244,47 +167,44 @@ class _WideChartState extends State<_WideChart> {
     final media = MediaQuery.of(context);
     final theme = Theme.of(context);
     return Column(
+      mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Expanded(
-          child: LayoutBuilder(
-            builder: (context, box) {
-              _viewport = box.maxWidth;
-              final slot = _clampSlot(_slot ?? _initialSlot);
-              final width = math.max(_viewport, _count * slot);
-              return RawGestureDetector(
-                gestures: {
-                  _PinchRecognizer: GestureRecognizerFactoryWithHandlers<_PinchRecognizer>(
-                    _PinchRecognizer.new,
-                    (r) => r
-                      ..onStart = _pinchStart
-                      ..onUpdate = _pinchUpdate
-                      ..onEnd = _pinchEnd,
-                  ),
-                },
-                child: Scrollbar(
+        LayoutBuilder(
+          builder: (context, box) {
+            _viewport = box.maxWidth;
+            final slot = _clampSlot(_slot ?? _initialSlot);
+            final width = math.max(_viewport, _count * slot);
+            return RawGestureDetector(
+              gestures: {
+                _PinchRecognizer: GestureRecognizerFactoryWithHandlers<_PinchRecognizer>(
+                  _PinchRecognizer.new,
+                  (r) => r
+                    ..onStart = _pinchStart
+                    ..onUpdate = _pinchUpdate
+                    ..onEnd = _pinchEnd,
+                ),
+              },
+              child: Scrollbar(
+                controller: _scroll,
+                child: SingleChildScrollView(
                   controller: _scroll,
-                  child: SingleChildScrollView(
-                    controller: _scroll,
-                    scrollDirection: Axis.horizontal,
-                    physics: _pinching ? const NeverScrollableScrollPhysics() : null,
+                  scrollDirection: Axis.horizontal,
+                  physics: _pinching ? const NeverScrollableScrollPhysics() : null,
+                  child: SizedBox(
+                    width: width,
                     // One finger sideways scrolls: the chart's sliding readout
                     // never gets far enough to claim the drag, so the scroll
                     // view does; a tap still reaches the chart.
                     child: MediaQuery(
                       data: media.copyWith(gestureSettings: const DeviceGestureSettings(touchSlop: double.infinity)),
-                      child: SizedBox(
-                        width: width,
-                        child: _Fill(
-                          builder: (height) => DshUiChartView(chart: widget.node, height: height),
-                        ),
-                      ),
+                      child: DshUiChartView(chart: widget.node, height: widget.height),
                     ),
                   ),
                 ),
-              );
-            },
-          ),
+              ),
+            );
+          },
         ),
         const SizedBox(height: 12),
         AnimatedOpacity(

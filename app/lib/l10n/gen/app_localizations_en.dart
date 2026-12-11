@@ -31902,6 +31902,9 @@ class L10nEn extends L10n {
   String get viewAppOk => 'OK';
 
   @override
+  String get viewAppLeft => 'The app tried to leave its page and was loaded again';
+
+  @override
   String get viewChartScatter => 'Scatter chart';
 
   @override
@@ -32003,12 +32006,12 @@ class L10nEn extends L10n {
   String get viewChartStackedKinds => 'Only bar, hbar and area charts stack; stacked ignored';
 
   @override
-  String get viewChartSkippedPoints => 'Expected an array of points, each [x, y]; series skipped';
+  String get viewChartSkippedPoints => 'Expected an array of points, each with an x and a y; series skipped';
 
   @override
   String viewChartBadPoints(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count points are', one: '1 point is');
-    return '$_temp0 not [x, y]; skipped';
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count points lack', one: '1 point lacks');
+    return '$_temp0 a finite x and y; skipped';
   }
 
   @override
@@ -32032,8 +32035,8 @@ class L10nEn extends L10n {
   String get viewChartExpectedMatrix => 'Expected rows of numbers (an array of arrays)';
 
   @override
-  String viewChartHeatLimit(int max, int rows, int columns) {
-    return 'A heatmap holds at most $max cells; drawing only the first $rows rows and $columns columns';
+  String viewChartHeatLimit(int max, int maxRows, int maxColumns, int rows, int columns) {
+    return 'A heatmap holds at most $maxRows rows, $maxColumns columns and $max cells; drawing only the first $rows rows and $columns columns';
   }
 
   @override

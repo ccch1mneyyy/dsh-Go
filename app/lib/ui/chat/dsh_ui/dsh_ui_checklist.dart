@@ -11,18 +11,15 @@ import '../../common/fluid_bits.dart' show DrawnCheck;
 import '../../common/pressable.dart';
 import '../../theme/theme.dart';
 import 'dsh_ui_model.dart';
-import 'dsh_ui_scope.dart';
 import 'dsh_ui_style.dart';
+import 'dsh_ui_widgets.dart' show dshUiCardMemoryKey;
 
+/// Ticks of checklists in a card with a memory key ([dshUiCardMemoryKey]).
 final _ticks = <String, Set<int>>{};
 
-Set<int> _ticksFor(String key, DshUiChecklist node) {
-  final hit =
-      _ticks.remove(key) ??
-      {
-        for (final (i, item) in node.items.indexed)
-          if (item.done) i,
-      };
+/// The ticks remembered under [key]; [current] when there are none yet.
+Set<int> _remembered(String key, Set<int> current) {
+  final hit = _ticks.remove(key) ?? current;
   _ticks[key] = hit;
   if (_ticks.length > 64) _ticks.remove(_ticks.keys.first);
   return hit;
@@ -42,13 +39,15 @@ class DshUiChecklistView extends StatefulWidget {
 }
 
 class _DshUiChecklistViewState extends State<DshUiChecklistView> {
-  late Set<int> _done;
+  late Set<int> _done = {
+    for (final (i, item) in widget.node.items.indexed)
+      if (item.done) i,
+  };
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final scope = DshUiScope.maybeOf(context);
-    _done = _ticksFor('${scope?.sessionId}/${scope?.messageId}/${widget.node.path}', widget.node);
+    if (dshUiCardMemoryKey(context) case final key?) _done = _remembered('$key/${widget.node.path}', _done);
   }
 
   void _toggle(int i) {

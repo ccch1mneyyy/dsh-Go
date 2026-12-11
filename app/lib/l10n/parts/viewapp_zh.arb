@@ -58,5 +58,6 @@
       }
     }
   },
-  "viewAppOk": "好"
+  "viewAppOk": "好",
+  "viewAppLeft": "小应用试图离开自己的页面，已重新载入"
 }

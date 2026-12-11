@@ -66,6 +66,11 @@ class _DshAppLiveState extends State<DshAppLive> {
   /// Started (or tried to) since it came near.
   bool _tried = false;
 
+  /// In a chat message ([DshUiScope]): starts by itself near the screen.
+  /// Elsewhere (a character card's notes, a preview) it runs only on a tap:
+  /// nobody chose to run that page.
+  bool _auto = false;
+
   /// What the running app was last told: on screen, or paused.
   bool? _visible;
 
@@ -76,8 +81,6 @@ class _DshAppLiveState extends State<DshAppLive> {
   /// The WebView is being dropped here so the full-screen page can take it.
   bool _opening = false;
   bool _errorsOpen = false;
-  bool _fixing = false;
-  bool _fixed = false;
 
   late double _height = _heights[widget.source.hashCode] ?? DshAppLimits.placeholderHeight;
   double? _pendingHeight;
@@ -101,8 +104,10 @@ class _DshAppLiveState extends State<DshAppLive> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _routeVisible = TickerMode.valuesOf(context).enabled;
+    _auto = DshUiScope.maybeOf(context) != null;
     _look = DshAppLook.of(context, background: context.dshUiCardSurface, well: context.dshUiWell);
-    _session?.setLook(_look);
+    // Full screen has its own look; the card's comes back with the WebView.
+    if (_session case final session? when !session.fullscreen && !_opening) session.setLook(_look);
     final position = Scrollable.maybeOf(context)?.position;
     if (position != _position) {
       _position?.removeListener(_scheduleCheck);
@@ -165,7 +170,7 @@ class _DshAppLiveState extends State<DshAppLive> {
       // closing each other.
       if (!_near) {
         _tried = false;
-      } else if (!_tried && _routeVisible && _foreground) {
+      } else if (!_tried && _auto && _routeVisible && _foreground) {
         _tried = true;
         _run(user: false);
       }
@@ -186,7 +191,7 @@ class _DshAppLiveState extends State<DshAppLive> {
 
   /// Another app stopped: one waiting on screen takes its place.
   void _onBudget() {
-    if (!mounted || _session != null || !_waiting || !_near || !_routeVisible || !_foreground) return;
+    if (!mounted || !_auto || _session != null || !_waiting || !_near || !_routeVisible || !_foreground) return;
     _run(user: false, evict: false);
   }
 
@@ -202,10 +207,11 @@ class _DshAppLiveState extends State<DshAppLive> {
     _phase = null;
     _fullscreen = false;
     _errorCount = 0;
+    _fix = null;
+    _scrolls = true;
     setState(() {
       _waiting = false;
       _ghostGone = false;
-      _fixed = false;
       _session = DshAppSession(source: widget.source, title: widget.title, ticket: ticket, look: _look)
         ..host = _host
         ..shown = _onScreen
@@ -239,12 +245,29 @@ class _DshAppLiveState extends State<DshAppLive> {
   DshAppPhase? _phase;
   bool? _fullscreen;
   int _errorCount = 0;
+  (bool, bool)? _fix;
+
+  /// The page is taller than the card: it scrolls inside and takes vertical
+  /// drags. Tracked apart from the shown height, which stops at the cap
+  /// while the page goes on growing. Unknown (no console on this platform):
+  /// it may scroll.
+  bool _scrolls = true;
 
   void _onSession() {
     final session = _session;
     if (session == null || !mounted) return;
+    final fix = (session.fixing, session.fixed);
+    final scrolls = (session.contentHeight ?? double.infinity) > DshAppLimits.maxHeight + 1;
     final changed =
-        session.phase != _phase || session.fullscreen != _fullscreen || session.errors.length != _errorCount;
+        session.phase != _phase ||
+        session.fullscreen != _fullscreen ||
+        session.errors.length != _errorCount ||
+        fix != _fix ||
+        scrolls != _scrolls;
+    _scrolls = scrolls;
+    // Sent: the panel has done its job.
+    if (session.fixed && _fix?.$2 == false) _errorsOpen = false;
+    _fix = fix;
     if (session.fullscreen != _fullscreen && !session.fullscreen) {
       // Back from full screen: the card shows it again, in the card's look.
       session
@@ -301,30 +324,18 @@ class _DshAppLiveState extends State<DshAppLive> {
       }
       session.beginFullscreen();
       CardOrigin.remember(context);
-      unawaited(Navigator.of(context).push(DshAppPage.route(session)));
+      unawaited(Navigator.of(context).push(DshAppPage.route(session, send: _fixSend())));
     });
   }
 
-  Future<void> _fix(DshUiSend send, String text) async {
-    if (_fixing || _fixed) return;
-    setState(() => _fixing = true);
-    var ok = false;
-    try {
-      ok = await send(text);
-    } catch (_) {
-      ok = false;
-    }
-    if (!mounted) return;
-    setState(() {
-      _fixing = false;
-      _fixed = ok;
-      if (ok) _errorsOpen = false;
-    });
+  /// How 「让 AI 修复」 is sent: only while the reply can be answered.
+  DshUiSend? _fixSend() {
+    final scope = DshUiScope.maybeOf(context);
+    return scope != null && scope.state.canAnswer ? scope.onAskResend : null;
   }
 
   Widget _webView(DshAppSession session) {
-    // Unknown height (no console on this platform): it may scroll.
-    final scrolls = (session.contentHeight ?? double.infinity) > DshAppLimits.maxHeight + 1;
+    final scrolls = _scrolls;
     final key = (session.controller, scrolls);
     if (_webFor != key) {
       _webFor = key;
@@ -358,7 +369,7 @@ class _DshAppLiveState extends State<DshAppLive> {
                 opacity: ready ? 1 : dshAppHiddenOpacity,
                 duration: duration,
                 curve: AppMotion.std,
-                child: Listener(onPointerDown: (_) => session.ticket.touch(), child: _webView(session)),
+                child: Listener(onPointerDown: (_) => session.touched(), child: _webView(session)),
               ),
             ),
           ),
@@ -393,7 +404,7 @@ class _DshAppLiveState extends State<DshAppLive> {
     final Widget body;
     if (session == null) {
       // Not near the screen yet: a still skeleton (nothing ticks off screen).
-      body = _waiting
+      body = _waiting || !_auto
           ? DshAppStill(
               height: _height,
               icon: AppIcons.play,
@@ -412,9 +423,7 @@ class _DshAppLiveState extends State<DshAppLive> {
       body = _live(session);
     }
     final errors = session?.errors ?? const <String>[];
-    final scope = DshUiScope.maybeOf(context);
-    final send = scope?.onAskResend;
-    final canFix = send != null && scope!.state.canAnswer && !_fixed;
+    final send = _fixSend();
     final duration = AppMotion.of(context, AppMotion.standard);
     return DshAppFrame(
       header: DshAppHeader(
@@ -455,10 +464,8 @@ class _DshAppLiveState extends State<DshAppLive> {
         child: _errorsOpen && errors.isNotEmpty
             ? DshAppErrorPanel(
                 errors: errors,
-                busy: _fixing,
-                onFix: canFix
-                    ? () => _fix(send, appL10n.viewAppFixMessage(widget.title, errors.map((e) => '- $e').join('\n')))
-                    : null,
+                busy: session!.fixing,
+                onFix: send == null || session.fixed ? null : () => session.askFix(send),
               )
             : const SizedBox(width: double.infinity),
       ),

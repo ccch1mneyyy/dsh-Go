@@ -62,6 +62,11 @@ class DshUiCard extends StatefulWidget {
 }
 
 class _DshUiCardState extends State<DshUiCard> {
+  /// The card's content keeps its place in the tree when the shell around it
+  /// changes (a streamed live card coming alive once finished): nothing
+  /// already on screen is built a second time.
+  final _content = GlobalKey();
+
   /// 正在发出的回复（点下到 `onReply` 返回之间）。
   DshUiReply? _sending;
 
@@ -115,6 +120,7 @@ class _DshUiCardState extends State<DshUiCard> {
     final theme = Theme.of(context);
     final answering = _answering(DshUiScope.maybeOf(context));
     Widget content(BuildContext context, DshUiView shown) => Column(
+      key: _content,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (shown.title case final title?) ...[
@@ -132,6 +138,7 @@ class _DshUiCardState extends State<DshUiCard> {
     final sendingForm = mode == _Mode.sending && answering.sending?.kind == DshUiReplyKind.form;
     return _CardContext(
       view: view,
+      memoryKey: widget.memoryKey,
       animate: widget.animate,
       appear: widget.appear,
       answering: answering,
@@ -196,10 +203,12 @@ class _CardContext extends InheritedWidget {
     required this.animate,
     required this.answering,
     required super.child,
+    this.memoryKey,
     this.appear = false,
   });
 
   final DshUiView view;
+  final String? memoryKey;
   final bool animate;
   final bool appear;
   final _Answering answering;
@@ -209,6 +218,7 @@ class _CardContext extends InheritedWidget {
   @override
   bool updateShouldNotify(_CardContext old) =>
       old.view != view ||
+      old.memoryKey != memoryKey ||
       old.animate != animate ||
       old.appear != appear ||
       old.answering.mode != answering.mode ||
@@ -216,6 +226,11 @@ class _CardContext extends InheritedWidget {
       old.answering.sending != answering.sending ||
       old.answering.onSend != answering.onSend;
 }
+
+/// Where state of [context]'s card that outlives the card widget is kept (a
+/// timer's clock, a checklist's ticks): one per message and card source.
+/// Null outside a chat message, or while the card is still being written.
+String? dshUiCardMemoryKey(BuildContext context) => _CardContext.of(context)?.memoryKey;
 
 /// 一个节点（含它的截断说明）。
 class DshUiNodeView extends StatelessWidget {

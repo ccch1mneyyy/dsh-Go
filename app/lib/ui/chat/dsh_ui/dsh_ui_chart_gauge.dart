@@ -13,7 +13,7 @@ const _gaugeSweep = 4 * math.pi / 3;
 
 extension on _DshUiChartViewState {
   Widget _gauge(BuildContext context, _Styles styles) {
-    final chart = widget.chart;
+    final chart = _chart;
     final gauge = chart.gauge!;
     final theme = Theme.of(context);
     return SizedBox(

@@ -55350,6 +55350,12 @@ abstract class L10n {
   /// **'好'**
   String get viewAppOk;
 
+  /// No description provided for @viewAppLeft.
+  ///
+  /// In zh, this message translates to:
+  /// **'小应用试图离开自己的页面，已重新载入'**
+  String get viewAppLeft;
+
   /// No description provided for @viewChartScatter.
   ///
   /// In zh, this message translates to:
@@ -55503,13 +55509,13 @@ abstract class L10n {
   /// No description provided for @viewChartSkippedPoints.
   ///
   /// In zh, this message translates to:
-  /// **'应该是点的数组，每个点写 [x, y]，这组已跳过'**
+  /// **'应该是点的数组，每个点有 x 和 y，这组已跳过'**
   String get viewChartSkippedPoints;
 
   /// No description provided for @viewChartBadPoints.
   ///
   /// In zh, this message translates to:
-  /// **'{count} 个点不是 [x, y]，已跳过'**
+  /// **'{count} 个点缺少有效的 x 或 y（都要是有限数），已跳过'**
   String viewChartBadPoints(int count);
 
   /// No description provided for @viewChartPointLimit.
@@ -55539,8 +55545,8 @@ abstract class L10n {
   /// No description provided for @viewChartHeatLimit.
   ///
   /// In zh, this message translates to:
-  /// **'热力图最多 {max} 格，只画前 {rows} 行、{columns} 列'**
-  String viewChartHeatLimit(int max, int rows, int columns);
+  /// **'热力图最多 {maxRows} 行、{maxColumns} 列、共 {max} 格，只画前 {rows} 行、{columns} 列'**
+  String viewChartHeatLimit(int max, int maxRows, int maxColumns, int rows, int columns);
 
   /// No description provided for @viewChartFirstCells.
   ///

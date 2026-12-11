@@ -26,6 +26,9 @@ void main() {
     final tea = root({'type': 'timer', 'label': '泡茶', 'seconds': 90}) as DshUiTimer;
     expect((tea.mode, tea.seconds, tea.label), (DshUiTimerMode.down, 90, '泡茶'));
     expect((root({'type': 'timer', 'minutes': 25}) as DshUiTimer).seconds, 1500);
+    expect((root({'type': 'timer', 'minutes': 1e308}) as DshUiTimer).seconds, dshUiTimerLongest);
+    expect((root({'type': 'timer', 'seconds': 1e308}) as DshUiTimer).seconds, dshUiTimerLongest);
+    expect((root({'type': 'timer', 'minutes': 1.0}) as DshUiTimer).seconds, 60);
     expect((root({'type': 'timer'}) as DshUiTimer).mode, DshUiTimerMode.up);
     final exam = root({'type': 'countdown', 'until': '2027-06-07T09:00:00+08:00'}) as DshUiTimer;
     expect(exam.mode, DshUiTimerMode.until);
@@ -139,5 +142,59 @@ void main() {
     const reply = '做好了：\n\n```dsh-app\n<!doctype html>\n<title> 贪吃蛇 </title>\n<canvas></canvas>\n```\n\n玩得开心';
     expect(dshUiPlainText(reply), '做好了：\n\n[小应用] 贪吃蛇\n\n玩得开心');
     expect(dshUiPlainText('```dsh-app\n<p>hi</p>\n```'), '[小应用] 小应用');
+    expect(dshUiPlainText('```dsh-app demo\n<TITLE>计时</TITLE>\n```'), '[小应用] 计时');
+    final hostile = '```dsh-app\n${'<title' * 20000}\n```';
+    final watch = Stopwatch()..start();
+    dshUiPlainText(hostile);
+    expect(watch.elapsedMilliseconds, lessThan(500));
+  });
+
+  testWidgets('two cards in one message keep their own timers', (tester) async {
+    var now = DateTime(2026, 12, 11, 20);
+    await withClock(Clock(() => now), () async {
+      usePhoneView(tester);
+      Widget card(int minutes) => DshUiBlock(
+        source: jsonEncode({
+          'v': 2,
+          'type': 'stack',
+          'title': '$minutes 分钟',
+          'children': [
+            {'type': 'timer', 'minutes': minutes},
+          ],
+        }),
+      );
+      await tester.pumpWidget(
+        testApp(
+          Scaffold(
+            body: DshUiScope(
+              sessionId: 's1',
+              messageId: 'a1',
+              state: DshUiState.live,
+              child: Column(children: [card(25), card(5)]),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.tap(find.text('开始').last);
+      now = now.add(const Duration(minutes: 6));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('时间到'), findsOneWidget);
+      expect(find.text('25:00'), findsOneWidget);
+    });
+  });
+
+  testWidgets('a countdown wakes once a second, not every frame', (tester) async {
+    final now = DateTime.utc(2026, 12, 30, 12);
+    await withClock(Clock.fixed(now), () async {
+      usePhoneView(tester);
+      await tester.pumpWidget(
+        testApp(Scaffold(body: DshUiBlock(source: jsonEncode({'type': 'countdown', 'until': '2027-01-01T00:00:00Z'})))),
+      );
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    });
   });
 }

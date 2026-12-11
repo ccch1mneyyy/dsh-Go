@@ -1,8 +1,10 @@
 // `timer` / `countdown` of a live card on the phone. A timer keeps counting
 // while its card is scrolled away or rebuilt (its start is remembered per
-// message), the ring sweeps smoothly while the digits change once a second
-// (a stopwatch: ten times), and nothing ticks while nothing runs.
+// message and card), the ring sweeps smoothly while the digits change once a
+// second (a stopwatch: ten times), and nothing ticks while nothing runs: a
+// countdown wakes once a second, not every frame.
 
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:clock/clock.dart';
@@ -15,8 +17,8 @@ import '../../common/pressable.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import 'dsh_ui_model.dart';
-import 'dsh_ui_scope.dart';
 import 'dsh_ui_style.dart';
+import 'dsh_ui_widgets.dart' show dshUiCardMemoryKey;
 
 /// A timer's running state, kept across rebuilds and scrolling.
 final class _Clock {
@@ -29,10 +31,13 @@ final class _Clock {
   Duration elapsed(DateTime now) => banked + (startedAt == null ? Duration.zero : now.difference(startedAt!));
 }
 
+/// Clocks of timers in a card with a memory key ([dshUiCardMemoryKey]).
 final _clocks = <String, _Clock>{};
 
-_Clock _clockFor(String key) {
-  final hit = _clocks.remove(key) ?? _Clock();
+/// The clock remembered under [key]; [current] when there is none yet (a
+/// timer started while its card was still being written keeps going).
+_Clock _remembered(String key, _Clock current) {
+  final hit = _clocks.remove(key) ?? current;
   _clocks[key] = hit;
   if (_clocks.length > 64) _clocks.remove(_clocks.keys.first);
   return hit;
@@ -62,7 +67,10 @@ class DshUiTimerView extends StatefulWidget {
 
 class _DshUiTimerViewState extends State<DshUiTimerView> with SingleTickerProviderStateMixin {
   late final Ticker _ticker = createTicker(_tick);
-  late _Clock _clock;
+  _Clock _clock = _Clock();
+
+  /// A countdown's wake-up at the next change of its digits.
+  Timer? _second;
 
   /// How far round the ring is (0–1), repainted without a rebuild.
   final _sweep = ValueNotifier<double>(0);
@@ -73,8 +81,9 @@ class _DshUiTimerViewState extends State<DshUiTimerView> with SingleTickerProvid
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final scope = DshUiScope.maybeOf(context);
-    _clock = _clockFor('${scope?.sessionId}/${scope?.messageId}/${widget.node.path}');
+    if (dshUiCardMemoryKey(context) case final key?) _clock = _remembered('$key/${widget.node.path}', _clock);
+    // Ran out while the card was away: done, without a late buzz.
+    _settle(clock.now(), quietly: true);
     _sync(clock.now());
     _schedule();
   }
@@ -95,30 +104,50 @@ class _DshUiTimerViewState extends State<DshUiTimerView> with SingleTickerProvid
   @override
   void dispose() {
     _ticker.dispose();
+    _second?.cancel();
     _sweep.dispose();
     super.dispose();
   }
 
-  bool get _ticking => widget.node.mode == DshUiTimerMode.until || _clock.running;
-
   void _schedule() {
-    if (_ticking && !_ticker.isActive) {
+    final running = widget.node.mode != DshUiTimerMode.until && _clock.running;
+    if (running && !_ticker.isActive) {
       _ticker.start();
-    } else if (!_ticking && _ticker.isActive) {
+    } else if (!running && _ticker.isActive) {
       _ticker.stop();
     }
+    _second?.cancel();
+    _second = null;
+    if (widget.node.mode == DshUiTimerMode.until) {
+      // The digits change when the time left crosses a whole second.
+      final left = widget.node.until!.difference(clock.now()).inMilliseconds;
+      final wait = left >= 0 ? left % 1000 : 1000 - (-left % 1000);
+      _second = Timer(Duration(milliseconds: wait + 1), () {
+        if (!mounted) return;
+        setState(() => _sync(clock.now()));
+        _schedule();
+      });
+    }
+  }
+
+  /// A down timer whose time has run out is done: stopped at zero, and (not
+  /// [quietly]) a buzz to say so. True when it just finished.
+  bool _settle(DateTime now, {required bool quietly}) {
+    final node = widget.node;
+    if (node.mode != DshUiTimerMode.down || !_clock.running) return false;
+    if (_clock.elapsed(now).inSeconds < node.seconds) return false;
+    _clock
+      ..banked = Duration(seconds: node.seconds)
+      ..startedAt = null
+      ..finished = true;
+    if (!quietly) Feel.moment(Haptic.success);
+    return true;
   }
 
   void _tick(Duration _) {
     if (!mounted) return;
     final now = clock.now();
-    final node = widget.node;
-    if (node.mode == DshUiTimerMode.down && _clock.running && _clock.elapsed(now).inSeconds >= node.seconds) {
-      _clock
-        ..banked = Duration(seconds: node.seconds)
-        ..startedAt = null
-        ..finished = true;
-      Feel.moment(Haptic.success);
+    if (_settle(now, quietly: false)) {
       _ticker.stop();
       setState(() => _sync(now));
       return;

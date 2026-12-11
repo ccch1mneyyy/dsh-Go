@@ -38,7 +38,9 @@ DshUiPartial? readDshUiPartial(String source) {
   final _Value root;
   try {
     root = reader.value(0);
-  } on _Stop {
+  } on Object {
+    // _Stop where the text is not JSON; anything else is a bug here, and a
+    // half-written card must never take the message down with it.
     return null;
   }
   if (root is! _Object) return null;
@@ -47,6 +49,9 @@ DshUiPartial? readDshUiPartial(String source) {
   if (json == null) return null;
   return DshUiPartial._(json, keep.signature, keep.tailStart, finished: root.done);
 }
+
+final _hex4 = RegExp(r'^[0-9a-fA-F]{4}$');
+final _number = RegExp(r'^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$');
 
 /// Thrown where the source cannot be read further as JSON.
 final class _Stop implements Exception {
@@ -193,8 +198,9 @@ class _Reader {
               i = s.length;
               return _Plain(start, null);
             }
-            final code = int.tryParse(s.substring(i + 2, i + 6), radix: 16);
-            if (code == null) throw const _Stop();
+            final hex = s.substring(i + 2, i + 6);
+            if (!_hex4.hasMatch(hex)) throw const _Stop();
+            final code = int.parse(hex, radix: 16);
             out.writeCharCode(code);
             i += 4;
           default:
@@ -223,7 +229,12 @@ class _Reader {
       'true' => true,
       'false' => false,
       'null' => null,
-      _ => num.tryParse(text) ?? (throw const _Stop()),
+      // JSON's own number syntax only: no NaN, Infinity, hex or `+1`.
+      _ when _number.hasMatch(text) => switch (num.tryParse(text)) {
+        final num n when n.isFinite => n,
+        _ => throw const _Stop(),
+      },
+      _ => throw const _Stop(),
     };
     return _Plain(start, value)..end = i;
   }

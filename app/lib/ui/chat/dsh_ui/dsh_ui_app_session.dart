@@ -10,11 +10,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import 'package:webview_flutter_android/webview_flutter_android.dart';
+
+import '../../../l10n/l10n.dart';
 import '../../web/web_file_chooser.dart';
 import '../../web/web_view_guard.dart';
 import 'dsh_ui_app_budget.dart';
 import 'dsh_ui_app_document.dart';
 import 'dsh_ui_app_prompts.dart';
+import 'dsh_ui_scope.dart' show DshUiSend;
 
 enum DshAppPhase {
   /// Loading under the skeleton (laid out, see-through).
@@ -35,12 +39,22 @@ abstract final class DshAppTiming {
   /// signal comes (a platform without the callback).
   static const revealAfterLoad = Duration(milliseconds: 800);
 
-  /// A dialog asked for this soon after the last one closed mutes the
-  /// page's dialogs until it reloads (`while (true) alert()`).
+  /// A dialog asked for this soon after the last one closed (or was
+  /// dropped, the card hidden) mutes the page's dialogs until it reloads
+  /// (`while (true) alert()`).
   static const dialogGap = Duration(milliseconds: 500);
 
-  /// Links the page asks for: one at a time, a second apart.
-  static const linkGap = Duration(seconds: 1);
+  /// A muted dialog answers after this: the page's loop waits instead of
+  /// spinning over the platform channel.
+  static const mutedAnswer = Duration(seconds: 1);
+
+  /// A link is offered only this soon after the person touched the app
+  /// (a page can navigate on a timer).
+  static const linkTouch = Duration(milliseconds: 1500);
+
+  /// Two documents from elsewhere this close together: the app is stopped
+  /// instead of loaded again.
+  static const leaveGap = Duration(seconds: 3);
 
   /// The App's theme cross-fades: only its last frame reaches the page.
   static const lookSettle = Duration(milliseconds: 160);
@@ -97,6 +111,13 @@ class DshAppSession extends ChangeNotifier {
   /// Shown on screen (file choosers only open then).
   bool shown = false;
 
+  /// 「让 AI 修复」 is on its way / was sent (shared by the card and the
+  /// full-screen page).
+  bool get fixing => _fixing;
+  bool _fixing = false;
+  bool get fixed => _fixed;
+  bool _fixed = false;
+
   DshAppLook _look;
   DshAppLook? _sentLook;
   String _nonce = '';
@@ -106,7 +127,9 @@ class DshAppSession extends ChangeNotifier {
   DateTime? _dialogClosed;
   bool _dialogsMuted = false;
   bool _linkOpen = false;
-  DateTime? _linkAt;
+  bool _linksMuted = false;
+  DateTime? _touchedAt;
+  DateTime? _leftAt;
   int _holders = 1;
   bool _disposed = false;
 
@@ -133,11 +156,20 @@ class DshAppSession extends ChangeNotifier {
         () => controller.setNavigationDelegate(
           NavigationDelegate(
             onNavigationRequest: _onNavigation,
-            onPageStarted: (_) => files.invalidate(),
+            onPageStarted: (url) {
+              files.invalidate();
+              _onPageStarted(controller, url);
+            },
             onPageFinished: (_) => _onLoaded(controller),
           ),
         ),
       ),
+      if (controller.platform case final AndroidWebViewController android) ...[
+        _quiet(() => android.setAllowFileAccess(false)),
+        _quiet(() => android.setGeolocationEnabled(false)),
+        // Content access stays on: the file chooser hands the page content://
+        // URIs, and the content policy already keeps content: out of loads.
+      ],
     ]);
     if (!_current(controller)) return;
     // After the navigation delegate: the guard wraps the client it set.
@@ -163,12 +195,31 @@ class DshAppSession extends ChangeNotifier {
     _phase = DshAppPhase.loading;
     _errors.clear();
     _dialogsMuted = false;
+    _linksMuted = false;
     _revealTimer?.cancel();
     _loadedTimer?.cancel();
     _revealTimer = Timer(DshAppTiming.revealAtMost, _reveal);
     final html = dshAppDocument(source, look: _look, nonce: _nonce);
     unawaited(_quiet(() => controller.loadHtmlString(html, baseUrl: origin.toString())));
     notifyListeners();
+  }
+
+  /// A main-frame document that isn't the app's (Android starts a POST
+  /// navigation without asking): the app comes back, under its policy. Twice
+  /// in a row, it stops on a blank page instead.
+  void _onPageStarted(WebViewController controller, String url) {
+    if (!_current(controller) || !dshAppLeftOrigin(origin, url)) return;
+    final now = DateTime.now();
+    final left = _leftAt;
+    _leftAt = now;
+    if (left != null && now.difference(left) < DshAppTiming.leaveGap) {
+      unawaited(_quiet(() => controller.loadHtmlString('<!doctype html>', baseUrl: origin.toString())));
+      // Nothing to wait for: the card shows the blank page and the error.
+      _reveal();
+      return;
+    }
+    _load();
+    _addError(appL10n.viewAppLeft);
   }
 
   void _onLoaded(WebViewController controller) {
@@ -224,17 +275,25 @@ class DshAppSession extends ChangeNotifier {
     }
   }
 
+  /// The person touched the app (a link may follow).
+  void touched() {
+    _touchedAt = DateTime.now();
+    ticket.touch();
+  }
+
   Future<void> _openLink(Uri url) async {
-    final at = _linkAt;
-    if (_linkOpen || (at != null && DateTime.now().difference(at) < DshAppTiming.linkGap)) return;
+    final touched = _touchedAt;
+    if (_linkOpen || _linksMuted) return;
+    if (touched == null || DateTime.now().difference(touched) > DshAppTiming.linkTouch) return;
     final context = _host();
     if (context == null) return;
     _linkOpen = true;
     try {
-      await dshAppOpenLink(context, url);
+      // One "no" and the page asks no more until it reloads.
+      if (!await dshAppOpenLink(context, url)) _linksMuted = true;
     } finally {
       _linkOpen = false;
-      _linkAt = DateTime.now();
+      _touchedAt = null;
     }
   }
 
@@ -243,20 +302,17 @@ class DshAppSession extends ChangeNotifier {
     return context != null && context.mounted && shown ? context : null;
   }
 
-  /// The context for a page dialog, or null: none to show it in, or muted.
-  BuildContext? _dialogHost() {
-    if (_dialogsMuted) return null;
-    final closed = _dialogClosed;
-    if (closed != null && DateTime.now().difference(closed) < DshAppTiming.dialogGap) {
-      _dialogsMuted = true;
-      return null;
-    }
-    return _host();
-  }
-
   Future<T> _dialog<T>(T fallback, Future<T> Function(BuildContext context) show) async {
-    final context = _dialogHost();
-    if (context == null) return fallback;
+    final closed = _dialogClosed;
+    if (closed != null && DateTime.now().difference(closed) < DshAppTiming.dialogGap) _dialogsMuted = true;
+    final context = _dialogsMuted ? null : _host();
+    if (context == null) {
+      // Not shown (or muted): dropped, and counted as closed just now, so a
+      // loop of them mutes itself and then waits.
+      _dialogClosed = DateTime.now();
+      if (_dialogsMuted) await Future<void>.delayed(DshAppTiming.mutedAnswer);
+      return fallback;
+    }
     try {
       return await show(context);
     } finally {
@@ -272,6 +328,23 @@ class DshAppSession extends ChangeNotifier {
 
   Future<String> _prompt(JavaScriptTextInputDialogRequest request) =>
       _dialog('', (context) async => await dshAppPrompt(context, title, request.message, request.defaultText) ?? '');
+
+  /// Sends 「让 AI 修复」 with this load's errors, once.
+  Future<void> askFix(DshUiSend send) async {
+    if (_fixing || _fixed || _errors.isEmpty) return;
+    _fixing = true;
+    notifyListeners();
+    var ok = false;
+    try {
+      ok = await send(appL10n.viewAppFixMessage(title, _errors.map((e) => '- $e').join('\n')));
+    } catch (_) {
+      ok = false;
+    }
+    if (_disposed) return;
+    _fixing = false;
+    _fixed = ok;
+    notifyListeners();
+  }
 
   /// The App's look changed: restyled in place, not reloaded.
   void setLook(DshAppLook look) {

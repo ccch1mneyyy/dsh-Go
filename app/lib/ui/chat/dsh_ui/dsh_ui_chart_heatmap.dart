@@ -29,7 +29,7 @@ List<double> _heatScale(DshUiChart chart) {
 
 extension on _DshUiChartViewState {
   Widget _heatmap(BuildContext context, _Styles styles) {
-    final chart = widget.chart;
+    final chart = _chart;
     final h = chart.heatmap!;
     return LayoutBuilder(
       builder: (context, box) {
@@ -169,8 +169,21 @@ class _HeatGeometry {
     legendBar = Rect.fromLTWH(barLeft, y - 3, barWidth, 6);
     legendLow = (low, Offset(barLeft - 6 - low.width, y - low.height / 2));
     legendHigh = (high, Offset(width - high.width, y - high.height / 2));
-    legendShader = LinearGradient(colors: [for (var i = 0; i < _steps; i += 4) ramp[i], ramp.last])
-        .createShader(legendBar);
+    final legend = [for (var i = 0; i < _steps; i += 4) ramp[i], ramp.last];
+    // Bounds set off-centre around zero: the bar's neutral middle over 0.
+    final zero = diverging ? -scale[0] / (scale[1] - scale[0]) : 0.5;
+    legendShader = LinearGradient(
+      colors: legend,
+      stops: zero == 0.5
+          ? null
+          : [
+              for (var k = 0; k < legend.length; k++)
+                () {
+                  final t = math.min(1.0, k * 4 / (_steps - 1));
+                  return t < 0.5 ? t * 2 * zero : zero + (t - 0.5) * 2 * (1 - zero);
+                }(),
+            ],
+    ).createShader(legendBar);
   }
 
   static const _steps = 65;
@@ -204,8 +217,15 @@ class _HeatGeometry {
       Rect.fromLTWH(left + c * cellWidth + gap / 2, top + r * cellHeight + gap / 2, cellWidth - gap, cellHeight - gap);
 
   Color colorOf(double v, List<double> scale) {
-    final span = scale[1] - scale[0];
-    final t = span > 0 ? ((v - scale[0]) / span).clamp(0.0, 1.0) : 0.0;
+    final (lo, hi) = (scale[0], scale[1]);
+    final double t;
+    if (diverging && lo < 0 && hi > 0) {
+      // Zero is the neutral middle; each sign spreads over its own half.
+      t = v < 0 ? 0.5 * ((v - lo) / -lo).clamp(0.0, 1.0) : 0.5 + 0.5 * (v / hi).clamp(0.0, 1.0);
+    } else {
+      final span = hi - lo;
+      t = span > 0 ? ((v - lo) / span).clamp(0.0, 1.0) : 0.0;
+    }
     return ramp[(t * (ramp.length - 1)).round()];
   }
 

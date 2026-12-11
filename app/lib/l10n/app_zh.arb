@@ -18846,6 +18846,7 @@
     }
   },
   "viewAppOk": "好",
+  "viewAppLeft": "小应用试图离开自己的页面，已重新载入",
   "viewChartScatter": "散点图",
   "viewChartBubble": "气泡图",
   "viewChartRadar": "雷达图",
@@ -18990,8 +18991,8 @@
     }
   },
   "viewChartStackedKinds": "只有 bar、hbar、area 能堆叠，stacked 已忽略",
-  "viewChartSkippedPoints": "应该是点的数组，每个点写 [x, y]，这组已跳过",
-  "viewChartBadPoints": "{count} 个点不是 [x, y]，已跳过",
+  "viewChartSkippedPoints": "应该是点的数组，每个点有 x 和 y，这组已跳过",
+  "viewChartBadPoints": "{count} 个点缺少有效的 x 或 y（都要是有限数），已跳过",
   "@viewChartBadPoints": {
     "placeholders": {
       "count": {
@@ -19030,10 +19031,16 @@
     }
   },
   "viewChartExpectedMatrix": "应该是二维数组：每行一组数",
-  "viewChartHeatLimit": "热力图最多 {max} 格，只画前 {rows} 行、{columns} 列",
+  "viewChartHeatLimit": "热力图最多 {maxRows} 行、{maxColumns} 列、共 {max} 格，只画前 {rows} 行、{columns} 列",
   "@viewChartHeatLimit": {
     "placeholders": {
       "max": {
+        "type": "int"
+      },
+      "maxRows": {
+        "type": "int"
+      },
+      "maxColumns": {
         "type": "int"
       },
       "rows": {

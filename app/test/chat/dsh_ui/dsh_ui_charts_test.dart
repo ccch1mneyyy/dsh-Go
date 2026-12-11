@@ -225,6 +225,58 @@ void main() {
       expect(((reversed.root as DshUiChart).gauge!.min, (reversed.root as DshUiChart).gauge!.max), (0.0, 10.0));
       expect(reversed.issues.single.path, 'view.max');
       expect(broken({'type': 'chart', 'kind': 'gauge', 'value': 'lots'}).path, 'view.children[0].value');
+      // A min past 100 and no max: the arc still starts at that min.
+      final high = ok({'type': 'chart', 'kind': 'gauge', 'value': 150, 'min': 200});
+      expect(((high.root as DshUiChart).gauge!.min, (high.root as DshUiChart).gauge!.max), (200.0, 400.0));
+      expect(high.issues, isEmpty);
+    });
+
+    test('a right-hand unit follows its series', () {
+      String summary(Object json) => dshUiSummaryOf(jsonEncode(json));
+      // A line on the right listed first reads in the right-hand unit.
+      expect(
+        summary({
+          'type': 'chart',
+          'kind': 'bar',
+          'unit': '亿元',
+          'unitRight': '%',
+          'categories': ['a'],
+          'series': [
+            {
+              'kind': 'line',
+              'axis': 'right',
+              'values': [5],
+            },
+            {
+              'values': [100],
+            },
+          ],
+        }),
+        '[视图] 图表：a=5%',
+      );
+      // Everything on the right is one axis, on the left, in its unit.
+      final all = chartOf({
+        'type': 'chart',
+        'kind': 'line',
+        'unitRight': '%',
+        'categories': ['a'],
+        'series': [
+          {
+            'axis': 'right',
+            'values': [5],
+          },
+        ],
+      });
+      expect((all.unit, all.unitRight, all.series.single.right), ('%', null, false));
+    });
+
+    test('ticks of a tiny range far from zero stay apart', () {
+      final ticks = dshUiNiceTicks(1e15, 1e15 + 10);
+      expect(ticks.first, lessThanOrEqualTo(1e15));
+      expect(ticks.last, greaterThanOrEqualTo(1e15 + 10));
+      expect(ticks.toSet(), hasLength(ticks.length));
+      // Everyday ticks are still tidy.
+      expect(dshUiNiceTicks(0, 0.7), [0, 0.2, 0.4, 0.6, 0.8]);
     });
 
     test('heatmap: labels, gaps, a flat list folded by its columns, the cell limit', () {
@@ -532,6 +584,246 @@ void main() {
       expect(tester.binding.transientCallbackCount, greaterThan(0));
       await tester.pump(const Duration(milliseconds: 400));
       expect(tester.binding.transientCallbackCount, 0);
+    });
+  });
+
+  testWidgets('the same data parsed again keeps the chart as it is', (tester) async {
+    // A streamed reply parses an unchanged chart into a new node each time.
+    String source() => jsonEncode(bars(stacked: true));
+    DshUiChart parsed() => (parseDshUiUncached(source()) as DshUiParsed).view.root as DshUiChart;
+    final shown = ValueNotifier(parsed());
+    addTearDown(shown.dispose);
+    await tester.pumpWidget(
+      host(
+        ValueListenableBuilder(
+          valueListenable: shown,
+          builder: (_, chart, _) => DshUiChartView(chart: chart),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final box = tester.getRect(painter('_XYPainter'));
+    await tester.tapAt(Offset(box.right - 20, box.center.dy));
+    await tester.pump();
+    expect(find.text('合计'), findsOneWidget);
+    final before = tester.widget<CustomPaint>(painter('_XYPainter')).painter;
+
+    final again = parsed();
+    expect(identical(again, shown.value), isFalse);
+    shown.value = again;
+    await tester.pump();
+    expect(tester.binding.transientCallbackCount, 0);
+    expect(find.text('合计'), findsOneWidget);
+    // Same geometry: nothing is measured or painted again.
+    final after = tester.widget<CustomPaint>(painter('_XYPainter')).painter!;
+    expect(after.shouldRepaint(before!), isFalse);
+  });
+
+  testWidgets('a stack across zero puts its total past the end of its sign', (tester) async {
+    final chart = chartOf({
+      'type': 'chart',
+      'kind': 'hbar',
+      'stacked': true,
+      'categories': ['a'],
+      'series': [
+        {
+          'values': [10],
+        },
+        {
+          'values': [-3],
+        },
+      ],
+    });
+    await tester.pumpWidget(host(DshUiChartView(chart: chart)));
+    final bar = painter('_HBarPainter');
+    final width = tester.getSize(bar).width;
+    // Name, the two parts, then the total (7) right of the positive part.
+    expect(
+      bar,
+      paints
+        ..paragraph()
+        ..rrect()
+        ..rrect()
+        ..paragraph(offset: isA<Offset>().having((o) => o.dx, 'dx', greaterThan(width * 0.6))),
+    );
+  });
+
+  testWidgets('a loss has room for its number left of the bar', (tester) async {
+    final chart = chartOf({
+      'type': 'chart',
+      'kind': 'hbar',
+      'categories': ['a', 'b'],
+      'series': [
+        {
+          'values': [10, -10],
+        },
+      ],
+    });
+    await tester.pumpWidget(host(DshUiChartView(chart: chart)));
+    final texts = <(double, double)>[];
+    expect(
+      painter('_HBarPainter'),
+      paints..everything((method, args) {
+        if (method == #drawParagraph) {
+          final (paragraph, offset) = (args[0] as dynamic, args[1] as Offset);
+          texts.add((offset.dx, offset.dx + (paragraph.longestLine as double)));
+        }
+        return true;
+      }),
+    );
+    // a, 10, b, -10: the loss's number clears the name of its row.
+    expect(texts, hasLength(4));
+    expect(texts[3].$1, greaterThanOrEqualTo(texts[2].$2));
+  });
+
+  testWidgets('many bars in a narrow chart stay inside their categories', (tester) async {
+    final chart = chartOf(
+      bars(
+        series: [
+          for (var s = 0; s < 4; s++)
+            {
+              'values': [5 + s, 6 + s, 7 + s],
+            },
+        ],
+      ),
+    );
+    final wide = chartOf({
+      ...bars(
+        series: [
+          for (var s = 0; s < 4; s++)
+            {
+              'values': [for (var i = 0; i < 40; i++) 5 + s],
+            },
+        ],
+      ),
+      'categories': [for (var i = 0; i < 40; i++) '$i'],
+    });
+    for (final c in [chart, wide]) {
+      await tester.pumpWidget(host(DshUiChartView(chart: c), width: 160));
+      final rects = <Rect>[];
+      expect(
+        painter('_XYPainter'),
+        paints..everything((method, args) {
+          if (method == #drawRRect) rects.add((args[0] as RRect).outerRect);
+          return true;
+        }),
+      );
+      expect(rects, hasLength(c.categories.length * 4));
+      rects.sort((a, b) => a.left.compareTo(b.left));
+      for (var i = 1; i < rects.length; i++) {
+        expect(
+          rects[i].left,
+          greaterThanOrEqualTo(rects[i - 1].right - 1e-6),
+          reason: 'bar $i overlaps the one before',
+        );
+      }
+    }
+  });
+
+  testWidgets('zero is the neutral middle of a heatmap however its bounds are set', (tester) async {
+    Future<Color> zeroCell(double min, double max) async {
+      final chart = chartOf({
+        'type': 'chart',
+        'kind': 'heatmap',
+        'min': min,
+        'max': max,
+        'values': [
+          [0, max],
+        ],
+      });
+      // Reduced motion: each draw shows its own bounds, not a glide.
+      await tester.pumpWidget(host(DshUiChartView(chart: chart), reduced: true));
+      Color? first;
+      expect(
+        painter('_HeatPainter'),
+        paints..everything((method, args) {
+          if (method == #drawRRect) first ??= (args[1] as Paint).color;
+          return true;
+        }),
+      );
+      return first!;
+    }
+
+    expect(await zeroCell(-10, 30), await zeroCell(-30, 30));
+  });
+
+  testWidgets('points straight above one another have no trend', (tester) async {
+    final handle = tester.ensureSemantics();
+    final chart = chartOf({
+      'type': 'chart',
+      'kind': 'scatter',
+      'trend': true,
+      'points': [
+        [0.1, 1],
+        [0.1, 2],
+        [0.1, 5],
+      ],
+    });
+    await tester.pumpWidget(host(DshUiChartView(chart: chart)));
+    expect(find.bySemanticsLabel(RegExp('3 个点')), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('趋势')), findsNothing);
+    handle.dispose();
+  });
+
+  group('a stacked area across zero', () {
+    /// The bands of a stacked area of [series] over two categories, in order.
+    Future<List<Rect>> bands(WidgetTester tester, List<List<num>> series, {List<Path>? paths}) async {
+      final chart = chartOf({
+        'type': 'chart',
+        'kind': 'area',
+        'stacked': true,
+        'categories': ['a', 'b'],
+        'series': [
+          for (final values in series) {'values': values},
+        ],
+      });
+      await tester.pumpWidget(host(DshUiChartView(chart: chart)));
+      final fills = <Path>[];
+      expect(
+        painter('_XYPainter'),
+        paints..everything((method, args) {
+          if (method == #drawPath && (args[1] as Paint).style == PaintingStyle.fill) fills.add(args[0] as Path);
+          return true;
+        }),
+      );
+      expect(fills, hasLength(series.length));
+      paths?.addAll(fills);
+      return [for (final f in fills) f.getBounds()];
+    }
+
+    testWidgets('each sign stacks on its own side of zero', (tester) async {
+      // A gain of 10, a loss of 15, a gain of 10: the second gain lies on
+      // the first, the loss hangs from zero.
+      final [gain, loss, more] = await bands(tester, [
+        [10, 10],
+        [-15, -15],
+        [10, 10],
+      ]);
+      final zero = gain.bottom;
+      expect(loss.top, moreOrLessEquals(zero, epsilon: 0.5));
+      expect(more.bottom, moreOrLessEquals(gain.top, epsilon: 0.5));
+      // 15 below zero is one and a half times the first gain's height.
+      expect(loss.height, moreOrLessEquals(gain.height * 1.5, epsilon: 0.5));
+    });
+
+    testWidgets('a series that changes sign is cut where it crosses zero', (tester) async {
+      final paths = <Path>[];
+      final [swing, rest] = await bands(tester, [
+        [10, -10],
+        [5, 5],
+      ], paths: paths);
+      // The swing goes from 10 above to 10 below zero, crossing halfway.
+      final zero = swing.center.dy;
+      final middle = swing.center.dx;
+      final step = swing.height / 20;
+      expect(rest.bottom, lessThanOrEqualTo(zero + 0.5), reason: 'nothing stacked on a loss');
+      // Where the swing crosses zero, what lies on it comes down to zero too.
+      expect(paths[1].contains(Offset(middle, zero - step * 2)), isTrue);
+      expect(paths[1].contains(Offset(middle, zero - step * 7)), isFalse);
+      // The swing's two halves: above zero before the crossing, below after.
+      expect(paths[0].contains(Offset(middle - swing.width / 4, zero - step * 2)), isTrue);
+      expect(paths[0].contains(Offset(middle - swing.width / 4, zero + step * 2)), isFalse);
+      expect(paths[0].contains(Offset(middle + swing.width / 4, zero + step * 2)), isTrue);
     });
   });
 

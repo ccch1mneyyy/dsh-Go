@@ -218,8 +218,10 @@ DshUiNode _plot(Map<String, Object?> raw, String path, _Ctx ctx) {
     if (inner > 0 && hi - lo > inner * 4) (lo, hi) = (innerLo, innerHi);
   }
   // A flat curve gets room in proportion to its height (1e20 ± 1 is 1e20);
-  // an end that would overflow stays where it is.
-  final room = hi == lo ? math.max(lo.abs() * 0.1, 1.0) : hi * 0.08 - lo * 0.08;
+  // flat but for rounding (sin² + cos²) is flat. An end that would overflow
+  // stays where it is.
+  final flat = hi - lo <= math.max(lo.abs(), hi.abs()) * 1e-9;
+  final room = flat ? math.max(lo.abs() * 0.1, 1.0) : hi * 0.08 - lo * 0.08;
   final bottom = lo - room;
   final top = hi + room;
   // Each end, and the span between them, must stay a finite number.

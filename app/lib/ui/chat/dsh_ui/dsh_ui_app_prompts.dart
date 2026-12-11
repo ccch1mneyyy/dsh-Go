@@ -77,8 +77,8 @@ class _PromptDialogState extends State<_PromptDialog> {
   }
 }
 
-/// 「在浏览器打开 example.com？」, then the browser.
-Future<void> dshAppOpenLink(BuildContext context, Uri url) async {
+/// 「在浏览器打开 example.com？」, then the browser. False when they declined.
+Future<bool> dshAppOpenLink(BuildContext context, Uri url) async {
   final ok = await showAppDialog<bool>(
     context: context,
     builder: (dialog) => AlertDialog(
@@ -89,5 +89,7 @@ Future<void> dshAppOpenLink(BuildContext context, Uri url) async {
       ],
     ),
   );
-  if (ok == true) await launchUrl(url, mode: LaunchMode.externalApplication).catchError((_) => false);
+  if (ok != true) return false;
+  await launchUrl(url, mode: LaunchMode.externalApplication).catchError((_) => false);
+  return true;
 }

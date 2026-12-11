@@ -42,6 +42,37 @@ part of 'dsh_ui_chart.dart';
   return (ticks, _alignedTicks(right, ticks.length, zero: rightZero));
 }
 
+/// Where a stacked area's edges may bend, as (category, fraction of the way
+/// to the next): every category, and every point where a stacked series
+/// crosses zero between two.
+List<(int, double)> _areaStops(DshUiChart chart) {
+  final n = chart.categories.length;
+  final stops = <(int, double)>[];
+  for (var i = 0; i < n; i++) {
+    stops.add((i, 0));
+    if (i == n - 1) break;
+    final cuts = <double>[];
+    for (var s = 0; s < chart.series.length; s++) {
+      if (!_stacks(chart, s)) continue;
+      final a = chart.series[s].values[i] ?? 0;
+      final b = chart.series[s].values[i + 1] ?? 0;
+      if ((a > 0 && b < 0) || (a < 0 && b > 0)) cuts.add(a / (a - b));
+    }
+    cuts.sort();
+    for (final t in cuts) {
+      if (t - stops.last.$2 > 1e-9) stops.add((i, t));
+    }
+  }
+  return stops;
+}
+
+/// [series] at [stop], straight between two categories (a gap counts as 0).
+double _areaValue(DshUiSeries series, (int, double) stop) {
+  final (i, t) = stop;
+  final a = series.values[i] ?? 0;
+  return t == 0 ? a : a + ((series.values[i + 1] ?? 0) - a) * t;
+}
+
 List<double> _xyScale(DshUiChart chart) {
   final (left, right) = _xyAxes(chart);
   return [left.first, left.last, right?.first ?? 0, right?.last ?? 1];
@@ -67,7 +98,7 @@ List<double> _alignedTicks(List<double> values, int count, {required bool zero})
   for (var tries = 0; tries < 8 && step.isFinite && step > 0; tries++) {
     final start = (lo / step + 1e-9).floorToDouble() * step;
     if (start + step * steps >= hi - step * 1e-9) {
-      return [for (var i = 0; i <= steps; i++) double.parse((start + step * i).toStringAsPrecision(12))];
+      return [for (var i = 0; i <= steps; i++) _tidy(start + step * i, step)];
     }
     step = _niceStep(step * 1.0001);
   }
@@ -84,29 +115,20 @@ double _niceStep(double raw) {
   return 10 * magnitude;
 }
 
-class _XYGeometry {
-  _XYGeometry(this.chart, Size size, _Styles styles) {
+/// What does not change with the width: the axes, every label measured once
+/// (a pinch on a wide chart lays out none of them again) and the bar slots.
+class _XYText {
+  _XYText(this.chart, _Styles styles) {
     final (left, right) = _xyAxes(chart);
     ticks = left;
     rightTicks = right ?? const [];
     scale = [left.first, left.last, right?.first ?? 0, right?.last ?? 1];
     tickLabels = [for (final t in ticks) styles.text(formatDshUiCompact(t), styles.tick)];
     rightLabels = [for (final t in rightTicks) styles.text(formatDshUiCompact(t), styles.tick)];
-    final labelWidth = tickLabels.fold<double>(0, (w, p) => math.max(w, p.width));
-    final rightWidth = rightLabels.isEmpty ? 0.0 : rightLabels.fold<double>(0, (w, p) => math.max(w, p.width)) + 8;
     // l10n:keep font height measurement sample
-    final categoryHeight = styles.text('国', styles.category).height;
-    plot = Rect.fromLTRB(labelWidth + 8, 8, size.width - rightWidth, size.height - categoryHeight - 8);
-    band = plot.width / chart.categories.length;
-    // 类别标签放不下就隔几个画一个。
-    final widest = chart.categories.fold<double>(0, (w, c) => math.max(w, styles.text(c, styles.category).width));
-    final every = math.max(1, ((math.min(widest, 72) + 8) / band).ceil());
-    categoryLabels = [
-      for (var i = 0; i < chart.categories.length; i++)
-        i % every == 0
-            ? styles.text(chart.categories[i], styles.category, maxWidth: math.max(8, band * every - 4))
-            : null,
-    ];
+    categoryHeight = styles.text('国', styles.category).height;
+    categories = [for (final c in chart.categories) styles.text(c, styles.category)];
+    widest = categories.fold<double>(0, (w, p) => math.max(w, p.width));
     // A bar chart's bars side by side; a stack is one slot, a line none.
     var slots = 0;
     int? stackSlot;
@@ -130,11 +152,49 @@ class _XYGeometry {
   late final List<double> scale;
   late final List<TextPainter> tickLabels;
   late final List<TextPainter> rightLabels;
+  late final double categoryHeight;
+
+  /// Each category's name at its own width.
+  late final List<TextPainter> categories;
+  late final double widest;
+  late final List<int> slotOf;
+  late final int slotCount;
+}
+
+class _XYGeometry {
+  _XYGeometry(this.text, Size size, _Styles styles) {
+    final labelWidth = text.tickLabels.fold<double>(0, (w, p) => math.max(w, p.width));
+    final rightWidth = text.rightLabels.isEmpty
+        ? 0.0
+        : text.rightLabels.fold<double>(0, (w, p) => math.max(w, p.width)) + 8;
+    plot = Rect.fromLTRB(labelWidth + 8, 8, size.width - rightWidth, size.height - text.categoryHeight - 8);
+    band = plot.width / chart.categories.length;
+    // 类别标签放不下就隔几个画一个；只有比留给它的还宽的才另量一次（截断）。
+    final every = math.max(1, ((math.min(text.widest, 72) + 8) / band).ceil());
+    final room = math.max(8.0, band * every - 4);
+    categoryLabels = [
+      for (var i = 0; i < chart.categories.length; i++)
+        i % every != 0
+            ? null
+            : text.categories[i].width <= room
+            ? text.categories[i]
+            : styles.text(chart.categories[i], styles.category, maxWidth: room),
+    ];
+  }
+
+  final _XYText text;
   late final List<TextPainter?> categoryLabels;
   late final Rect plot;
   late final double band;
-  late final List<int> slotOf;
-  late final int slotCount;
+
+  DshUiChart get chart => text.chart;
+  List<double> get ticks => text.ticks;
+  List<double> get rightTicks => text.rightTicks;
+  List<double> get scale => text.scale;
+  List<TextPainter> get tickLabels => text.tickLabels;
+  List<TextPainter> get rightLabels => text.rightLabels;
+  List<int> get slotOf => text.slotOf;
+  int get slotCount => text.slotCount;
 
   double x(int index) => plot.left + band * index + band / 2;
 
@@ -227,9 +287,16 @@ class _XYPainter extends CustomPainter {
     final series = chart.series;
     final k = geo.slotCount;
     if (k == 0) return;
-    const gap = 2.0;
+    var gap = 2.0;
     final group = geo.band * 0.72;
-    final barWidth = math.max(2.0, math.min(chart.stacked ? 28.0 : 24.0, (group - gap * (k - 1)) / k));
+    var room = (group - gap * (k - 1)) / k;
+    // More bars than the band has room for: thinner bars and gaps, the
+    // group still inside its category.
+    if (room < 2) {
+      gap = math.min(gap, group / k * 0.25);
+      room = (group - gap * (k - 1)) / k;
+    }
+    final barWidth = math.max(0.5, math.min(chart.stacked ? 28.0 : 24.0, room));
     final used = barWidth * k + gap * (k - 1);
     final grow = motion.grow.value;
     final paint = Paint();
@@ -320,8 +387,18 @@ class _XYPainter extends CustomPainter {
       );
     }
     final area = chart.kind == DshUiChartKind.area;
-    // A stacked area's running total: each band lies on the ones before it.
-    final below = List<double>.filled(area && chart.stacked ? n : 0, 0);
+    // A stacked area stacks the way bars do: what lies above zero on what
+    // lies above, what lies below on what lies below. Its edges bend only at
+    // [stops], so between two stops every edge is straight.
+    final stops = area && chart.stacked ? _areaStops(chart) : const <(int, double)>[];
+    final ups = List<double>.filled(stops.length, 0);
+    final downs = List<double>.filled(stops.length, 0);
+    double xAt((int, double) stop) {
+      final (i, t) = stop;
+      final x = geo.x(i);
+      return t == 0 ? x : x + (geo.x(i + 1) - x) * t;
+    }
+
     final stroke = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2
@@ -334,25 +411,72 @@ class _XYPainter extends CustomPainter {
       final base = m.zero;
       double yOf(double v) => base + (m(v) - base) * grow;
       final color = styles.series(s);
-      final stacked = below.isNotEmpty && _stacks(chart, s);
+      final stacked = stops.isNotEmpty && _stacks(chart, s);
       final path = Path();
+      // The value each category's dot sits at, for a stacked series.
+      var tops = const <double>[];
       if (stacked) {
-        final band = Path();
-        for (var i = 0; i < n; i++) {
-          final p = Offset(geo.x(i), yOf(below[i] + (series[s].values[i] ?? 0)));
-          if (i == 0) {
-            path.moveTo(p.dx, p.dy);
-            band.moveTo(p.dx, p.dy);
-          } else {
-            path.lineTo(p.dx, p.dy);
-            band.lineTo(p.dx, p.dy);
+        final values = [for (final stop in stops) _areaValue(series[s], stop)];
+        // Which side of zero each stretch between two stops lies on; one at
+        // zero all along goes with the stretch before it (or after it).
+        final sides = [for (var j = 0; j + 1 < stops.length; j++) (values[j] + values[j + 1]).sign.toInt()];
+        var carry = 0;
+        for (var j = 0; j < sides.length; j++) {
+          if (sides[j] == 0) sides[j] = carry;
+          carry = sides[j];
+        }
+        carry = 1;
+        for (var j = sides.length - 1; j >= 0; j--) {
+          if (sides[j] == 0) sides[j] = carry;
+          carry = sides[j];
+        }
+        int sideAt(int j) => values[j] > 0
+            ? 1
+            : values[j] < 0
+            ? -1
+            : sides.isEmpty
+            ? 1
+            : sides[math.max(0, j - 1)];
+        double edge(int j, int side) => side > 0 ? ups[j] + math.max(values[j], 0) : downs[j] + math.min(values[j], 0);
+        // Each run of stretches on one side is a band of its own; where the
+        // series crosses zero its line breaks and goes on from the other side.
+        final runs = <(int, int, int)>[];
+        if (sides.isEmpty) {
+          runs.add((0, 0, sideAt(0)));
+        } else {
+          var first = 0;
+          for (var j = 1; j <= sides.length; j++) {
+            if (j < sides.length && sides[j] == sides[first]) continue;
+            runs.add((first, j, sides[first]));
+            first = j;
           }
         }
-        for (var i = n - 1; i >= 0; i--) {
-          band.lineTo(geo.x(i), yOf(below[i]));
+        final band = Path();
+        for (final (first, last, side) in runs) {
+          for (var j = first; j <= last; j++) {
+            final p = Offset(xAt(stops[j]), yOf(edge(j, side)));
+            if (j == first) {
+              path.moveTo(p.dx, p.dy);
+              band.moveTo(p.dx, p.dy);
+            } else {
+              path.lineTo(p.dx, p.dy);
+              band.lineTo(p.dx, p.dy);
+            }
+          }
+          for (var j = last; j >= first; j--) {
+            band.lineTo(xAt(stops[j]), yOf(side > 0 ? ups[j] : downs[j]));
+          }
+          band.close();
         }
-        band.close();
         canvas.drawPath(band, Paint()..color = color.withValues(alpha: styles.dark ? 0.30 : 0.24));
+        tops = [
+          for (var j = 0; j < stops.length; j++)
+            if (stops[j].$2 == 0) edge(j, sideAt(j)),
+        ];
+        for (var j = 0; j < stops.length; j++) {
+          ups[j] += math.max(values[j], 0);
+          downs[j] += math.min(values[j], 0);
+        }
       } else {
         var open = false;
         // Each unbroken run of an area is filled down to the baseline.
@@ -424,15 +548,10 @@ class _XYPainter extends CustomPainter {
         final isActive = active == i;
         // A stack's dots would crowd where its bands run thin.
         if (!(isActive || lonely || (n <= 12 && !stacked))) continue;
-        final c = Offset(geo.x(i), yOf(stacked ? below[i] + (v ?? 0) : v!));
+        final c = Offset(geo.x(i), yOf(stacked ? tops[i] : v!));
         final r = isActive ? 4.5 : 3.0;
         canvas.drawCircle(c, r + 2, dot..color = styles.surface);
         canvas.drawCircle(c, r, dot..color = color);
-      }
-      if (stacked) {
-        for (var i = 0; i < n; i++) {
-          below[i] += series[s].values[i] ?? 0;
-        }
       }
     }
   }
@@ -484,9 +603,19 @@ class _HBarGeometry {
             : chart.series.fold<double>(0, (sum, s) => sum + (s.values[i] ?? 0)),
     ];
     valueLabels = valued ? [for (final v in totals) styles.number(dshUiWithUnit(v, chart.unit))] : const [];
-    final valueWidth = valueLabels.fold<double>(0, (w, p) => math.max(w, p.width));
-    barLeft = labelWidth + 12;
-    barWidth = math.max(24, size.width - barLeft - (valued ? valueWidth + 8 : 0));
+    // A total sits past its bar's end: right of zero, or left for a loss.
+    var right = 0.0;
+    var left = 0.0;
+    for (var i = 0; i < valueLabels.length; i++) {
+      final w = valueLabels[i].width;
+      if ((totals[i] ?? 0) < 0) {
+        left = math.max(left, w);
+      } else {
+        right = math.max(right, w);
+      }
+    }
+    barLeft = labelWidth + 12 + (left > 0 ? left + 8 : 0);
+    barWidth = math.max(24, size.width - barLeft - (valued ? right + 8 : 0));
   }
 
   final DshUiChart chart;
@@ -554,7 +683,9 @@ class _HBarPainter extends CustomPainter {
       }
       var up = 0.0;
       var down = 0.0;
-      var tip = zero;
+      // The far ends on each side: a total sits past the one of its sign.
+      var upTip = zero;
+      var downTip = zero;
       for (var s = 0; s < series.length; s++) {
         final value = series[s].values[i];
         if (value == null) continue;
@@ -585,7 +716,11 @@ class _HBarPainter extends CustomPainter {
         }
         final y0 = mid - used / 2 + (chart.stacked ? 0 : s * (thickness + gap));
         final rect = Rect.fromLTRB(l, y0, r, y0 + thickness);
-        tip = value >= 0 ? math.max(tip, x1) : math.min(tip, x1);
+        if (value >= 0) {
+          upTip = math.max(upTip, x1);
+        } else {
+          downTip = math.min(downTip, x1);
+        }
         if (rect.width < 0.5) continue;
         final corner = end ? Radius.circular(math.min(4, math.min(thickness / 2, rect.width))) : Radius.zero;
         final rightward = value >= 0;
@@ -603,7 +738,7 @@ class _HBarPainter extends CustomPainter {
       final total = geo.totals[i];
       if (geo.valued && total != null) {
         final value = geo.valueLabels[i];
-        final dx = total < 0 ? tip - 6 - value.width : tip + 6;
+        final dx = total < 0 ? downTip - 6 - value.width : upTip + 6;
         value.paint(canvas, Offset(dx, mid - value.height / 2));
       }
     }

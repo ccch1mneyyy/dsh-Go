@@ -42,9 +42,12 @@ DshUiNode _timer(Map<String, Object?> raw, String path, _Ctx ctx) {
   }
   final rawSeconds = raw['seconds'] ?? raw['duration'];
   final minutes = raw['minutes'];
+  // Capped before rounding: a day and a bit is plenty, and `1e308 * 60`
+  // would be infinite.
+  const ceiling = dshUiTimerLongest + 1.0;
   final seconds = switch ((rawSeconds, minutes)) {
-    (final num s, _) when s.isFinite => s.round(),
-    (null, final num m) when m.isFinite => (m * 60).round(),
+    (final num s, _) when s.isFinite => s.clamp(-1.0, ceiling).round(),
+    (null, final num m) when m.isFinite => (m.clamp(-1.0, ceiling / 60) * 60).round(),
     _ => null,
   };
   if (seconds == null || seconds <= 0) {

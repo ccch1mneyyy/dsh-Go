@@ -16,6 +16,7 @@ import '../../web/web_view_page.dart' show RendererGone;
 import 'dsh_ui_app_document.dart';
 import 'dsh_ui_app_frame.dart';
 import 'dsh_ui_app_session.dart';
+import 'dsh_ui_scope.dart' show DshUiSend;
 import 'dsh_ui_style.dart';
 
 final _fullGestures = <Factory<OneSequenceGestureRecognizer>>{
@@ -23,14 +24,19 @@ final _fullGestures = <Factory<OneSequenceGestureRecognizer>>{
 };
 
 class DshAppPage extends StatefulWidget {
-  const DshAppPage({super.key, required this.session});
+  const DshAppPage({super.key, required this.session, this.send});
 
   /// Already in full screen ([DshAppSession.beginFullscreen]); this page
   /// ends it.
   final DshAppSession session;
 
-  static Route<void> route(DshAppSession session) =>
-      MaterialPageRoute<void>(builder: (_) => DshAppPage(session: session));
+  /// 「让 AI 修复」, when the reply could be answered as the page opened (the
+  /// chat can't move on underneath it).
+  final DshUiSend? send;
+
+  static Route<void> route(DshAppSession session, {DshUiSend? send}) => MaterialPageRoute<void>(
+    builder: (_) => DshAppPage(session: session, send: send),
+  );
 
   @override
   State<DshAppPage> createState() => _DshAppPageState();
@@ -84,7 +90,7 @@ class _DshAppPageState extends State<DshAppPage> {
 
   void _changed() {
     if (!mounted) return;
-    if (_session.errors.isEmpty) _errorsOpen = false;
+    if (_session.errors.isEmpty || _session.fixed) _errorsOpen = false;
     setState(() {});
   }
 
@@ -158,7 +164,11 @@ class _DshAppPageState extends State<DshAppPage> {
                 curve: AppMotion.std,
                 alignment: Alignment.topCenter,
                 child: _errorsOpen && errors.isNotEmpty
-                    ? DshAppErrorPanel(errors: errors)
+                    ? DshAppErrorPanel(
+                        errors: errors,
+                        busy: session.fixing,
+                        onFix: widget.send == null || session.fixed ? null : () => session.askFix(widget.send!),
+                      )
                     : const SizedBox(width: double.infinity),
               ),
               Expanded(
@@ -173,7 +183,7 @@ class _DshAppPageState extends State<DshAppPage> {
                               opacity: ready ? 1 : dshAppHiddenOpacity,
                               duration: duration,
                               curve: AppMotion.std,
-                              child: _webView(),
+                              child: Listener(onPointerDown: (_) => session.touched(), child: _webView()),
                             ),
                           ),
                           if (!ready)

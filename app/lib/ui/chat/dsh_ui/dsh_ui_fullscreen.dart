@@ -6,10 +6,12 @@
 //
 // It puts a small key just above [child]'s top-right corner (in a band of
 // [DshUiExpandable.band] it adds on top, so the key never sits on a chart's
-// legend or unit or a table's header) that opens the piece full screen, and
-// returns [child] untouched where full screen adds nothing ([dshUiExpands]:
-// small tables, donuts, gauges, anything else). The key takes a tap only: a
-// drag that starts on it still reaches the chart's readout.
+// legend or unit or a table's header) that opens the piece full screen; where
+// full screen adds nothing ([dshUiExpands]: small tables, donuts, gauges,
+// anything else) there is no key and no band. [child] stays at the same place
+// in the tree either way, so a live table that grows past the limit keeps its
+// scroll. The key takes a tap only: a drag that starts on it still reaches
+// the chart's readout.
 // [dshUiOpenFullscreen] opens a node from anywhere else (a menu, a test).
 //
 // Full screen the piece grows out of where it was in the card (reduced
@@ -51,7 +53,8 @@ bool dshUiExpands(DshUiNode node) => switch (node) {
 
 /// [child] (a chart, plot or table as drawn in the card) with a quiet key
 /// above its top-right corner that opens [node] full screen under [title]
-/// (the card's title, if any). Where [dshUiExpands] says no, just [child].
+/// (the card's title, if any). Where [dshUiExpands] says no, [child] as it
+/// is (the key and its band come and go round it, [child] keeps its state).
 class DshUiExpandable extends StatelessWidget {
   const DshUiExpandable({super.key, required this.node, required this.child, this.title});
 
@@ -66,19 +69,22 @@ class DshUiExpandable extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!dshUiExpands(node)) return child;
+    final expands = dshUiExpands(node);
     return Stack(
       clipBehavior: Clip.none,
+      // [child] is laid out as if the Stack were not there.
+      fit: StackFit.passthrough,
       children: [
         Padding(
-          padding: const EdgeInsets.only(top: band),
+          padding: EdgeInsets.only(top: expands ? band : 0),
           child: child,
         ),
-        Positioned(
-          top: 0,
-          right: 0,
-          child: _ExpandKey(onTap: () => unawaited(dshUiOpenFullscreen(context, node, title: title))),
-        ),
+        if (expands)
+          Positioned(
+            top: 0,
+            right: 0,
+            child: _ExpandKey(onTap: () => unawaited(dshUiOpenFullscreen(context, node, title: title))),
+          ),
       ],
     );
   }
@@ -194,9 +200,19 @@ class _FullscreenRoute extends PageRoute<void> {
   final Duration forward;
   final Duration reverse;
 
-  /// The box it grows from, and on the way out shrinks back to (looked up
-  /// again then: the phone may have turned meanwhile).
+  /// The box it grows from, and on the way out shrinks back to.
   Rect? _source;
+
+  /// Popped: the box is looked up again every frame on the way out. The
+  /// chat under this page was not laid out while covered (the phone may
+  /// have turned meanwhile); it is again from the first frame back, and the
+  /// first frames are all but the whole screen anyway.
+  bool _leaving = false;
+
+  Rect? _sourceNow() {
+    if (_leaving) _source = locate();
+    return _source;
+  }
 
   @override
   void install() {
@@ -206,7 +222,7 @@ class _FullscreenRoute extends PageRoute<void> {
 
   @override
   bool didPop(void result) {
-    _source = locate();
+    _leaving = true;
     return super.didPop(result);
   }
 
@@ -238,7 +254,7 @@ class _FullscreenRoute extends PageRoute<void> {
     Animation<double> animation,
     Animation<double> secondaryAnimation,
     Widget child,
-  ) => _Grow(animation: animation, source: () => _source, surface: surface, child: child);
+  ) => _Grow(animation: animation, source: _sourceNow, surface: surface, child: child);
 }
 
 /// The page growing out of the card: a panel of the card's colour opens from

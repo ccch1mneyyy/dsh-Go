@@ -67,15 +67,19 @@ class _DshUiBlockState extends State<DshUiBlock> {
   String _scanned = '';
   DshUiPartial? _scan;
 
+  /// [_scan] is what [_scanned] reads as (null included: nothing finished yet).
+  bool _hasScan = false;
+
   /// [readDshUiPartial], read again only when the text added since the last
   /// read has a bracket: nothing can finish or start without one, and most
   /// tokens have none.
   DshUiPartial? _readPartial(String source) {
     final previous = _scanned;
     _scanned = source;
-    if (_scan != null && source.length >= previous.length && source.startsWith(previous)) {
+    if (_hasScan && source.length >= previous.length && source.startsWith(previous)) {
       if (!_brackets.hasMatch(source.substring(previous.length))) return _scan;
     }
+    _hasScan = true;
     return _scan = readDshUiPartial(source);
   }
 
@@ -88,7 +92,7 @@ class _DshUiBlockState extends State<DshUiBlock> {
     if (partial == null) return _partialCard;
     if (partial.signature != _partialSignature) {
       _partialSignature = partial.signature;
-      if (parseDshUiUncached(jsonEncode(partial.json)) case DshUiParsed(:final view) when view.dialect == null) {
+      if (_parsePartial(partial) case DshUiParsed(:final view) when view.dialect == null) {
         _partialLive = view.live != null;
         // A live card's inputs come alive once it is finished; until then its
         // drawing is the first one, from its starting data.
@@ -178,7 +182,8 @@ class _DshUiBlockState extends State<DshUiBlock> {
           child = DshUiDialectCard(key: ValueKey(source), view: view, animate: _sawStreaming);
         case DshUiParsed(:final view):
           key = 'view';
-          final scope = view.live == null ? null : DshUiScope.maybeOf(context);
+          // Also for a card without data: its timers and checklists keep their state.
+          final scope = DshUiScope.maybeOf(context);
           child = DshUiCard(
             // The same card the streamed part was drawn in: what is already
             // on screen stays put; only what is new arrives.
@@ -227,6 +232,16 @@ class _DshUiBlockState extends State<DshUiBlock> {
 }
 
 final _brackets = RegExp(r'[{}\[\]]');
+
+/// The finished part as a view; null when it cannot be drawn (it never
+/// throws: a half-written card must not take the message down with it).
+DshUiParse? _parsePartial(DshUiPartial partial) {
+  try {
+    return parseDshUiUncached(jsonEncode(partial.json));
+  } on Object {
+    return null;
+  }
+}
 
 /// 降级：一行小字 + 原始代码（JSON 高亮）+ 可选的「让它重发」。
 class DshUiFallback extends StatelessWidget {

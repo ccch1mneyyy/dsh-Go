@@ -70,6 +70,15 @@ void main() {
       expect(partial.json['title'], 'a"b中');
       expect(readDshUiPartial('{"type":"stack","title":"a\\u4e'), isNull);
     });
+
+    test('what is not JSON stops the reading, never throws', () {
+      for (final bad in ['NaN', 'Infinity', '-Infinity', '1e999', '+1', '0x10', '01']) {
+        final partial = readDshUiPartial('{"type":"stack","children":[$_metric,{"type":"metric","value":$bad},');
+        expect(partial?.json['children'], anyOf(isNull, hasLength(1)), reason: bad);
+      }
+      expect(() => readDshUiPartial('{"type":"stack","title":"\\u-001","children":[$_metric,'), returnsNormally);
+      expect(readDshUiPartial('{"type":"stack","title":"\\u-001","children":[$_metric,'), isNull);
+    });
   });
 
   group('on the phone', () {
@@ -116,6 +125,17 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('stepper-up:view.children[0]')));
       await pumpFrames(tester, 20);
       expect(find.text('6'), findsOneWidget);
+    });
+
+    testWidgets('a live card coming alive keeps what is already drawn', (tester) async {
+      usePhoneView(tester);
+      const stepper = '{"type":"stepper","label":"数量","bind":"n","min":1,"max":9}';
+      const source = '{"v":2,"type":"stack","data":{"n":2},"children":[$_chart,$stepper]}';
+      await stream(tester, source.substring(0, source.indexOf(stepper) + 10));
+      final chart = tester.state(find.byType(DshUiChartView));
+      await stream(tester, source, closed: true);
+      expect(find.byType(DshUiLiveInput), findsOneWidget);
+      expect(tester.state(find.byType(DshUiChartView)), same(chart));
     });
   });
 }

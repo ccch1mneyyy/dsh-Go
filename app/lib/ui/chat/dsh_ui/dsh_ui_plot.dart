@@ -8,6 +8,7 @@
 import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
@@ -16,6 +17,7 @@ import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../theme/theme.dart';
 import 'dsh_ui_chart.dart' show dshUiNiceTicks;
+import 'dsh_ui_fullscreen_fill.dart';
 import 'dsh_ui_model.dart';
 import 'dsh_ui_style.dart';
 
@@ -73,7 +75,9 @@ class _DshUiPlotViewState extends State<DshUiPlotView> with TickerProviderStateM
   @override
   void didUpdateWidget(DshUiPlotView old) {
     super.didUpdateWidget(old);
-    if (identical(old.node, widget.node)) return;
+    // A live card parsed again with nothing changed draws the same: no
+    // glide, and a finger's readout stays.
+    if (identical(old.node, widget.node) || _sameDrawing(old.node, widget.node)) return;
     if (AppMotion.reduced(context)) {
       _from = null;
       return;
@@ -152,6 +156,20 @@ class _DshUiPlotViewState extends State<DshUiPlotView> with TickerProviderStateM
   }
 }
 
+/// [a] and [b] draw the same: ranges, every curve's samples, points, marks.
+bool _sameDrawing(DshUiPlot a, DshUiPlot b) {
+  if (a.xMin != b.xMin || a.xMax != b.xMax || a.yMin != b.yMin || a.yMax != b.yMax) return false;
+  if (a.curves.length != b.curves.length || a.marks.length != b.marks.length) return false;
+  for (var i = 0; i < a.curves.length; i++) {
+    if (!listEquals(a.curves[i].ys, b.curves[i].ys)) return false;
+  }
+  for (var i = 0; i < a.marks.length; i++) {
+    final (m, n) = (a.marks[i], b.marks[i]);
+    if (m.x != n.x || m.y != n.y || m.label != n.label) return false;
+  }
+  return listEquals(a.points, b.points);
+}
+
 String _semantics(DshUiPlot node) {
   final names = [for (final c in node.curves) ?c.name].join(appL10n.viewListSeparator);
   return appL10n.viewUiSummaryPlot(
@@ -160,14 +178,12 @@ String _semantics(DshUiPlot node) {
 }
 
 /// The plot with what goes round it: the key (two curves or more), the axis
-/// names and the caption. [plot] takes the height it is given; in a
-/// [Column] that leaves it a bounded height, [expand] lets it fill the rest.
+/// names and the caption. [plot] has a height of its own.
 class _Framed extends StatelessWidget {
-  const _Framed({required this.node, required this.plot, this.expand = false, this.footer});
+  const _Framed({required this.node, required this.plot, this.footer});
 
   final DshUiPlot node;
   final Widget plot;
-  final bool expand;
 
   /// Under the caption (full screen: how to zoom).
   final Widget? footer;
@@ -210,7 +226,7 @@ class _Framed extends StatelessWidget {
           const SizedBox(height: 12),
         ],
         if (node.yLabel case final y?) ...[Text(y, style: axisLabel), const SizedBox(height: 4)],
-        if (expand) Expanded(child: plot) else plot,
+        plot,
         if (node.xLabel case final x?) ...[
           const SizedBox(height: 4),
           Align(
@@ -478,7 +494,8 @@ class _Geometry {
   final _Frame frame;
   final bool inside;
 
-  /// Decimals of the tick labels (full screen).
+  /// Decimals of the tick labels (full screen); under 0 for steps of
+  /// tens or more ([_tickLabel]).
   int xDigits = 0;
   int yDigits = 0;
   late final List<double> yTicks;
@@ -493,7 +510,8 @@ class _Geometry {
 }
 
 /// Round ticks (1, 2, 2.5 or 5 × 10ⁿ apart, about [segments] gaps) inside
-/// [lo]..[hi], and the decimals that step needs. At most 64.
+/// [lo]..[hi], and the decimals that step needs (under 0: a step of tens,
+/// hundreds…). At most 64.
 (List<double>, int) _ticksWithin(double lo, double hi, int segments) {
   final raw = (hi - lo) / segments;
   if (!raw.isFinite || raw <= 0) return (const <double>[], 0);
@@ -514,13 +532,19 @@ class _Geometry {
     if (t > hi + step * 1e-9) break;
     ticks.add(t);
   }
-  return (ticks, (extra - exponent).clamp(0, 12));
+  return (ticks, extra - exponent);
 }
 
-/// [t] to [digits] decimals, less any trailing zeros (0.5, 1, 1.5).
+/// [t] to [digits] decimals, less any trailing zeros (0.5, 1, 1.5). Past
+/// what that writes apart (a step under 10⁻¹², a number past 10¹⁵): as
+/// m.mm…e±n, to as many digits as the step needs.
 String _tickLabel(double t, int digits) {
-  if (t.abs() >= 1e15) return t.toStringAsExponential(2);
-  final fixed = formatDshUiFixed(t, digits);
+  if (digits > 12 || t.abs() >= 1e15) {
+    if (t == 0) return '0';
+    final exponent = (math.log(t.abs()) / math.ln10).floor();
+    return t.toStringAsExponential((exponent + digits).clamp(2, 20));
+  }
+  final fixed = formatDshUiFixed(t, math.max(digits, 0));
   return fixed.contains('.') ? fixed.replaceFirst(RegExp(r'\.?0+$'), '') : fixed;
 }
 

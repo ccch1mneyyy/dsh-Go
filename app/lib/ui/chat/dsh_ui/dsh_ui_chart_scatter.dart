@@ -25,7 +25,7 @@ List<double> _scatterScale(DshUiChart chart) {
 
 /// Least squares: (slope, intercept); null when x does not vary.
 (double, double)? _fit(List<DshUiPoint> points) {
-  if (points.length < 2) return null;
+  if (points.length < 2 || points.every((p) => p.x == points.first.x)) return null;
   var sx = 0.0;
   var sy = 0.0;
   for (final p in points) {
@@ -48,7 +48,7 @@ List<double> _scatterScale(DshUiChart chart) {
 
 extension on _DshUiChartViewState {
   Widget _scatter(BuildContext context, _Styles styles) {
-    final chart = widget.chart;
+    final chart = _chart;
     final axisStyle = Theme.of(context).textTheme.labelSmall?.copyWith(color: DshColors.of(context).textTertiary);
     final yTitle = _axisTitle(chart.yLabel, chart.unit);
     final xTitle = _axisTitle(chart.xLabel, chart.xUnit);
@@ -66,11 +66,11 @@ extension on _DshUiChartViewState {
               final geo = _cached(box.biggest, styles, () => _ScatterGeometry(chart, box.biggest, styles));
               return GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTapUp: (d) => _toggle(geo.pointAt(d.localPosition)),
+                onTapUp: (d) => _toggle(geo.pointAt(d.localPosition, _motion)),
                 // Sliding a finger walks from point to point; between them
                 // the last one stays.
-                onHorizontalDragStart: (d) => _select(geo.pointAt(d.localPosition, reach: 48) ?? _active),
-                onHorizontalDragUpdate: (d) => _select(geo.pointAt(d.localPosition, reach: 48) ?? _active),
+                onHorizontalDragStart: (d) => _select(geo.pointAt(d.localPosition, _motion, reach: 48) ?? _active),
+                onHorizontalDragUpdate: (d) => _select(geo.pointAt(d.localPosition, _motion, reach: 48) ?? _active),
                 child: Stack(
                   clipBehavior: Clip.none,
                   children: [
@@ -98,7 +98,7 @@ extension on _DshUiChartViewState {
   }
 
   Widget _scatterTip(BuildContext context, _ScatterGeometry geo, int index, double width) {
-    final chart = widget.chart;
+    final chart = _chart;
     final (s, p) = geo.locate(index);
     final c = geo.center(p, geo.scale);
     final r = geo.radius(p, geo.scale[4]);
@@ -183,23 +183,27 @@ class _ScatterGeometry {
     return math.max(3, maxRadius * math.sqrt(size / largest));
   }
 
-  (int, DshUiPoint) locate(int index) {
+  /// The series and point at [index], in [shown] (a frame of a glide) or
+  /// in the chart.
+  (int, DshUiPoint) locate(int index, [DshUiChart? shown]) {
+    final series = (shown ?? chart).series;
     var i = index;
-    for (var s = 0; s < chart.series.length; s++) {
-      final points = chart.series[s].points;
+    for (var s = 0; s < series.length; s++) {
+      final points = series[s].points;
       if (i < points.length) return (s, points[i]);
       i -= points.length;
     }
     throw RangeError.index(index, this);
   }
 
-  /// The point under [at] (counted across series): the nearest within
-  /// [reach] of its edge.
-  int? pointAt(Offset at, {double reach = 20}) {
+  /// The point under [at] (counted across series), where [motion] draws it
+  /// now: the nearest within [reach] of its edge.
+  int? pointAt(Offset at, _Motion motion, {double reach = 20}) {
+    final (shown, scale) = motion.at(chart, this.scale);
     int? best;
     var bestDistance = reach;
     var i = 0;
-    for (final s in chart.series) {
+    for (final s in shown.series) {
       for (final p in s.points) {
         final d = (center(p, scale) - at).distance - radius(p, scale[4]);
         if (d < bestDistance) {
@@ -255,6 +259,7 @@ class _ScatterPainter extends CustomPainter {
     final grow = motion.grow.value;
     canvas.save();
     canvas.clipRect(Rect.fromLTRB(plot.left - geo.dot, 0, size.width, plot.bottom + geo.dot));
+    // Trend lines stay in the plot; bubbles and the focus ring show whole.
     if (chart.trend) {
       final line = Paint()
         ..strokeWidth = 1.5
@@ -280,10 +285,13 @@ class _ScatterPainter extends CustomPainter {
         );
       }
     }
+    canvas.restore();
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
     Offset? focus;
     double focusRadius = 0;
     if (active case final index?) {
-      final (_, p) = geo.locate(index);
+      final (_, p) = geo.locate(index, chart);
       focus = geo.center(p, scale);
       focusRadius = geo.radius(p, scale[4]);
       final guide = Paint()

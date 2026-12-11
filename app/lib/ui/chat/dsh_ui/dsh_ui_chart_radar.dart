@@ -15,9 +15,11 @@ List<double> _radarTicks(DshUiChart chart) {
       for (final v in s.values) ?v,
   ];
   final lo = chart.min ?? (values.isEmpty ? 0.0 : math.min(0.0, values.reduce(math.min)));
-  final hi = chart.max ?? (values.isEmpty ? 1.0 : math.max(lo, values.reduce(math.max)));
+  var hi = chart.max ?? (values.isEmpty ? 1.0 : math.max(lo, values.reduce(math.max)));
+  // A set min at or above every value: the rings still run up from it.
+  if (chart.max == null && hi <= lo) hi = lo + math.max(lo.abs(), 1);
   if ((chart.min != null || chart.max != null) && hi > lo) {
-    return [for (var i = 0; i <= 4; i++) lo + (hi - lo) * i / 4];
+    return [for (var i = 0; i <= 4; i++) _mix(lo, hi, i / 4)];
   }
   return dshUiNiceTicks(lo, hi);
 }
@@ -29,7 +31,7 @@ List<double> _radarScale(DshUiChart chart) {
 
 extension on _DshUiChartViewState {
   Widget _radar(BuildContext context, _Styles styles) {
-    final chart = widget.chart;
+    final chart = _chart;
     return SizedBox(
       height: widget.height ?? _radarHeight,
       child: LayoutBuilder(
@@ -139,9 +141,13 @@ class _RadarPainter extends CustomPainter {
       ..color = styles.grid
       ..style = PaintingStyle.stroke
       ..strokeWidth = 0.75;
+    // The rings carry no numbers: they stay put while a range glides, the
+    // outer one on the spokes' ends.
+    final first = geo.ticks.first;
+    final range = geo.ticks.last - first;
     for (var k = 1; k < geo.ticks.length; k++) {
-      final r = reach(geo.ticks[k]);
-      if (r <= 0 || r > geo.radius * 1.06) continue;
+      final r = range <= 0 ? 0.0 : geo.radius * ((geo.ticks[k] - first) / range);
+      if (r <= 0) continue;
       final ring = Path()..moveTo(center.dx + dirs[0].dx * r, center.dy + dirs[0].dy * r);
       for (var i = 1; i < n; i++) {
         ring.lineTo(center.dx + dirs[i].dx * r, center.dy + dirs[i].dy * r);

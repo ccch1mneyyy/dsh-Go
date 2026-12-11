@@ -30324,6 +30324,9 @@ class L10nZh extends L10n {
   String get viewAppOk => '好';
 
   @override
+  String get viewAppLeft => '小应用试图离开自己的页面，已重新载入';
+
+  @override
   String get viewChartScatter => '散点图';
 
   @override
@@ -30421,11 +30424,11 @@ class L10nZh extends L10n {
   String get viewChartStackedKinds => '只有 bar、hbar、area 能堆叠，stacked 已忽略';
 
   @override
-  String get viewChartSkippedPoints => '应该是点的数组，每个点写 [x, y]，这组已跳过';
+  String get viewChartSkippedPoints => '应该是点的数组，每个点有 x 和 y，这组已跳过';
 
   @override
   String viewChartBadPoints(int count) {
-    return '$count 个点不是 [x, y]，已跳过';
+    return '$count 个点缺少有效的 x 或 y（都要是有限数），已跳过';
   }
 
   @override
@@ -30447,8 +30450,8 @@ class L10nZh extends L10n {
   String get viewChartExpectedMatrix => '应该是二维数组：每行一组数';
 
   @override
-  String viewChartHeatLimit(int max, int rows, int columns) {
-    return '热力图最多 $max 格，只画前 $rows 行、$columns 列';
+  String viewChartHeatLimit(int max, int maxRows, int maxColumns, int rows, int columns) {
+    return '热力图最多 $maxRows 行、$maxColumns 列、共 $max 格，只画前 $rows 行、$columns 列';
   }
 
   @override

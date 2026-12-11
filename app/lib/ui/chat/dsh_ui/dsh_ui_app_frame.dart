@@ -275,6 +275,8 @@ class DshAppStill extends StatelessWidget {
     return Semantics(
       button: onTap != null,
       label: label,
+      // The inner gesture's semantics are excluded: the tap goes here.
+      onTap: onTap,
       excludeSemantics: true,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -304,6 +306,7 @@ class DshAppErrorPill extends StatelessWidget {
       button: true,
       expanded: open,
       label: label,
+      onTap: onTap,
       excludeSemantics: true,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,

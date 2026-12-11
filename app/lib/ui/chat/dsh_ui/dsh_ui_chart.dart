@@ -53,9 +53,16 @@ List<double> dshUiNiceTicks(double low, double high) {
   for (var i = 0; i < 24; i++) {
     final value = start + step * i;
     if (value > end + step / 2) break;
-    ticks.add(double.parse(value.toStringAsPrecision(12)));
+    ticks.add(_tidy(value, step));
   }
   return ticks.length < 2 ? [lo, hi] : ticks;
+}
+
+/// [value] without float noise (0.30000000000000004 → 0.3), unless that
+/// would move it noticeably off its [step] (huge numbers, a tiny range).
+double _tidy(double value, double step) {
+  final tidy = double.parse(value.toStringAsPrecision(12));
+  return (tidy - value).abs() <= step * 1e-6 ? tidy : value;
 }
 
 /// 数值轴：柱状图从 0 起；折线图上下各留 10%。
@@ -158,6 +165,69 @@ DshUiChart dshUiLerpChart(DshUiChart a, DshUiChart b, double t) => DshUiChart(
   },
 );
 
+/// [a] and [b] draw the same (the view does not draw a truncation note).
+bool _sameChart(DshUiChart a, DshUiChart b) {
+  if (a.kind != b.kind ||
+      a.stacked != b.stacked ||
+      a.trend != b.trend ||
+      a.unit != b.unit ||
+      a.unitRight != b.unitRight ||
+      a.xLabel != b.xLabel ||
+      a.yLabel != b.yLabel ||
+      a.xUnit != b.xUnit ||
+      a.min != b.min ||
+      a.max != b.max ||
+      a.caption != b.caption ||
+      a.series.length != b.series.length ||
+      !listEquals(a.categories, b.categories)) {
+    return false;
+  }
+  for (var s = 0; s < a.series.length; s++) {
+    final (x, y) = (a.series[s], b.series[s]);
+    if (x.name != y.name ||
+        x.line != y.line ||
+        x.right != y.right ||
+        !listEquals(x.values, y.values) ||
+        x.points.length != y.points.length) {
+      return false;
+    }
+    for (var i = 0; i < x.points.length; i++) {
+      final (p, q) = (x.points[i], y.points[i]);
+      if (p.x != q.x || p.y != q.y || p.size != q.size || p.label != q.label) return false;
+    }
+  }
+  final (ga, gb) = (a.gauge, b.gauge);
+  if (ga != null || gb != null) {
+    if (ga == null ||
+        gb == null ||
+        ga.value != gb.value ||
+        ga.min != gb.min ||
+        ga.max != gb.max ||
+        ga.target != gb.target ||
+        ga.label != gb.label ||
+        ga.bands.length != gb.bands.length) {
+      return false;
+    }
+    for (var i = 0; i < ga.bands.length; i++) {
+      if (ga.bands[i].to != gb.bands[i].to || ga.bands[i].tone != gb.bands[i].tone) return false;
+    }
+  }
+  final (ha, hb) = (a.heatmap, b.heatmap);
+  if (ha != null || hb != null) {
+    if (ha == null ||
+        hb == null ||
+        !listEquals(ha.columns, hb.columns) ||
+        !listEquals(ha.rows, hb.rows) ||
+        ha.values.length != hb.values.length) {
+      return false;
+    }
+    for (var r = 0; r < ha.values.length; r++) {
+      if (!listEquals(ha.values[r], hb.values[r])) return false;
+    }
+  }
+  return true;
+}
+
 /// Weighted, not from + (to - from) * t: opposite huge values stay finite,
 /// and the ends are exact.
 double _mix(double from, double to, double t) => t <= 0 ? from : (t >= 1 ? to : from * (1 - t) + to * t);
@@ -225,16 +295,32 @@ class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStat
   /// so a glide does not build anything.
   _Motion get _motion => _Motion(_t, _morphed, _from, _fromScale);
 
+  /// The chart drawn: [DshUiChartView.chart], or the one with the same data
+  /// it replaced (a streamed reply parses an unchanged chart into a new node
+  /// every time another component finishes).
+  late DshUiChart _chart = widget.chart;
+
   /// The layout (text measured, scale, geometry) for this chart at this size:
   /// built once per change, not per frame.
   Object? _layout;
   Object? _layoutKey;
 
   T _cached<T extends Object>(Size size, _Styles styles, T Function() build) {
-    final key = (widget.chart, size, styles);
+    final key = (_chart, size, styles);
     if (_layout is T && _layoutKey == key) return _layout! as T;
     _layoutKey = key;
     return _layout = build();
+  }
+
+  /// What a chart measures whatever its size (kept while the width changes).
+  Object? _text;
+  Object? _textKey;
+
+  T _measured<T extends Object>(_Styles styles, T Function() build) {
+    final key = (_chart, styles);
+    if (_text is T && _textKey == key) return _text! as T;
+    _textKey = key;
+    return _text = build();
   }
 
   @override
@@ -251,15 +337,18 @@ class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStat
   @override
   void didUpdateWidget(DshUiChartView old) {
     super.didUpdateWidget(old);
-    if (identical(old.chart, widget.chart)) return;
+    final shown = _chart;
+    // The same data again: no glide, the touched point and the layout stay.
+    if (identical(shown, widget.chart) || _sameChart(shown, widget.chart)) return;
+    _chart = widget.chart;
     _active = null;
-    if (!AppMotion.reduced(context) && dshUiChartsAlign(old.chart, widget.chart)) {
+    if (!AppMotion.reduced(context) && dshUiChartsAlign(shown, _chart)) {
       // Interruptible: on from wherever the last glide had got to.
       final from = _from;
       final fromScale = _fromScale;
-      final oldScale = _scaleOf(old.chart);
+      final oldScale = _scaleOf(shown);
       final moving = from != null && fromScale != null && !_morph.isCompleted;
-      _from = moving ? dshUiLerpChart(from, old.chart, _morphed.value) : old.chart;
+      _from = moving ? dshUiLerpChart(from, shown, _morphed.value) : shown;
       _fromScale = moving ? _lerpList(fromScale, oldScale, _morphed.value) : oldScale;
       _morph.forward(from: 0);
     } else {
@@ -287,7 +376,7 @@ class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStat
 
   @override
   Widget build(BuildContext context) {
-    final chart = widget.chart;
+    final chart = _chart;
     final styles = _styles(context);
     final body = switch (chart.kind) {
       DshUiChartKind.bar || DshUiChartKind.line || DshUiChartKind.area => _xy(context, styles),
@@ -315,7 +404,7 @@ class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStat
 
   /// 图例（≥ 2 组）+ 单位。环形图的图例在图旁边；仪表、散点的单位写在数上和轴上。
   Widget? _header(BuildContext context) {
-    final chart = widget.chart;
+    final chart = _chart;
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
     final palette = DshUiPalette.of(context);
@@ -394,12 +483,13 @@ class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStat
   // ── 柱状 / 折线 / 面积 ─────────────────────────────────
 
   Widget _xy(BuildContext context, _Styles styles) {
-    final chart = widget.chart;
+    final chart = _chart;
     return SizedBox(
       height: widget.height ?? DshUiMetrics.chartHeight,
       child: LayoutBuilder(
         builder: (context, box) {
-          final geo = _cached(box.biggest, styles, () => _XYGeometry(chart, box.biggest, styles));
+          final text = _measured(styles, () => _XYText(chart, styles));
+          final geo = _cached(box.biggest, styles, () => _XYGeometry(text, box.biggest, styles));
           int? hit(Offset p) => geo.indexAt(p.dx);
           return GestureDetector(
             behavior: HitTestBehavior.opaque,
@@ -434,7 +524,7 @@ class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStat
   // ── 横向柱状 ──────────────────────────────────────────
 
   Widget _hbar(BuildContext context, _Styles styles) {
-    final chart = widget.chart;
+    final chart = _chart;
     final n = chart.categories.length;
     final rowHeight = widget.height == null
         ? math.max(DshUiMetrics.hbarRow, (chart.stacked ? 1 : chart.series.length) * 10.0 + 14)
@@ -474,7 +564,7 @@ class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStat
 
   /// Each series' value in category [index]; a stack ends with its total.
   List<_TipRow> _categoryRows(BuildContext context, int index) {
-    final chart = widget.chart;
+    final chart = _chart;
     final palette = DshUiPalette.of(context);
     var total = 0.0;
     var parts = 0;
@@ -505,7 +595,7 @@ class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStat
   Widget _donut(BuildContext context, _Styles styles) {
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
-    final chart = widget.chart;
+    final chart = _chart;
     final other = DshUiPalette.other(context);
     final slices = _DonutSlices.of(chart, styles.palette, other);
     final total = slices.total;
@@ -546,7 +636,12 @@ class _DshUiChartViewState extends State<DshUiChartView> with TickerProviderStat
       dimension: dimension,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTapUp: (d) => _toggle(slices.indexAt(d.localPosition, Size.square(dimension))),
+        onTapUp: (d) {
+          // Mid-glide, the slices as they are drawn.
+          final (shown, _) = _motion.at(chart, const []);
+          final now = identical(shown, chart) ? slices : _DonutSlices.of(shown, styles.palette, other);
+          _toggle(now.indexAt(d.localPosition, Size.square(dimension)));
+        },
         child: Stack(
           alignment: Alignment.center,
           children: [

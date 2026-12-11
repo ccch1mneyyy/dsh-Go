@@ -9,6 +9,7 @@
 // card's height (clamped) or reveal time.
 
 import 'dart:convert';
+import 'dart:math' show min;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
@@ -48,19 +49,68 @@ int dshAppKilobytes(String source) => (utf8.encode(source).length + 1023) ~/ 102
 /// Lines written so far.
 int dshAppLines(String source) => source.isEmpty ? 0 : '\n'.allMatches(source.trimRight()).length + 1;
 
-final _titleTag = RegExp(r'<title[^>]*>([\s\S]*?)</title\s*>', caseSensitive: false);
-final _heading = RegExp(r'<h([1-3])\b[^>]*>([\s\S]*?)</h\1\s*>', caseSensitive: false);
-final _codeBlocks = RegExp(r'<(script|style|template)\b[\s\S]*?(?:</\1\s*>|$)', caseSensitive: false);
-final _tags = RegExp(r'<[^>]*>');
+final _tags = RegExp(r'<[^<>]*>');
 final _space = RegExp(r'\s+');
 final _entity = RegExp(r'&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos|nbsp);');
 
+/// Where the name is looked for: a page names itself near its top. The name
+/// is read on every streamed token, so it stays cheap however long the page
+/// grows.
+const _titleWindow = 8 * 1024;
+
 /// The app's name: its `<title>`, else its first h1–h3 (outside scripts and
-/// styles), as plain text; null when it has neither yet.
+/// styles), as plain text; null when it has neither yet. A scan, not a
+/// regular expression: a model's half-written HTML is full of unclosed tags.
 String? dshAppTitle(String source) {
-  final title = _plain(_titleTag.firstMatch(source)?.group(1));
+  final html = source.length > _titleWindow ? source.substring(0, _titleWindow) : source;
+  final lower = html.toLowerCase();
+  final title = _element(html, lower, 'title');
   if (title != null) return title;
-  return _plain(_heading.firstMatch(source.replaceAll(_codeBlocks, ''))?.group(2));
+  var i = 0;
+  while (true) {
+    final lt = lower.indexOf('<', i);
+    if (lt < 0) return null;
+    final raw = _rawText.where((tag) => _opens(lower, lt, tag)).firstOrNull;
+    if (raw != null) {
+      final close = lower.indexOf('</$raw', lt + 1);
+      if (close < 0) return null;
+      i = close + 2;
+      continue;
+    }
+    final level = lt + 2 < lower.length ? lower[lt + 2] : '';
+    if (lower.startsWith('<h', lt) && '123'.contains(level) && level.isNotEmpty && _opens(lower, lt, 'h$level')) {
+      final text = _element(html, lower, 'h$level', from: lt);
+      if (text != null) return text;
+      if (lower.indexOf('</h$level', lt) < 0) return null;
+    }
+    i = lt + 1;
+  }
+}
+
+const _rawText = ['script', 'style', 'template'];
+
+/// `<tag` at [at], followed by `>`, a space or `/` (not `<titles`).
+bool _opens(String lower, int at, String tag) {
+  if (!lower.startsWith('<$tag', at)) return false;
+  final next = at + tag.length + 1;
+  if (next >= lower.length) return false;
+  final c = lower.codeUnitAt(next);
+  return c == 0x3E || c == 0x2F || c == 0x20 || (c >= 0x09 && c <= 0x0D);
+}
+
+/// The plain text of the first closed `<tag>…</tag>` from [from].
+String? _element(String html, String lower, String tag, {int from = 0}) {
+  var at = lower.indexOf('<$tag', from);
+  while (at >= 0 && !_opens(lower, at, tag)) {
+    at = lower.indexOf('<$tag', at + 1);
+  }
+  if (at < 0) return null;
+  final open = lower.indexOf('>', at);
+  if (open < 0) return null;
+  final close = lower.indexOf('</$tag', open);
+  if (close < 0) return null;
+  // A name past a few hundred characters is cut to 48 anyway.
+  return _plain(html.substring(open + 1, min(close, open + 1 + 512)));
 }
 
 String? _plain(String? html) {
@@ -167,33 +217,47 @@ String dshAppBaseCss(DshAppLook look) {
 
 /// Everything over https (CDNs, APIs, wss): nothing plain-http, so neither
 /// the on-device engine nor an SSH forward on 127.0.0.1 is reachable; no
-/// form posts (Android routes no POST through the navigation callback).
+/// form posts (Android routes no POST through the navigation callback). No
+/// iframes from other origins either: one runs under its own policy, could
+/// reach 127.0.0.1 (loopback counts as secure) and post the top frame there.
 const dshAppContentPolicy =
     "default-src https: data: blob: 'unsafe-inline' 'unsafe-eval'; "
     'connect-src https: wss: data: blob:; '
+    "frame-src 'self' data: blob:; "
     "object-src 'none'; form-action 'none'";
 
-final _doctype = RegExp(r'^\s*(?:<!--[\s\S]*?-->\s*)*<!doctype[^>]*>', caseSensitive: false);
-final _viewport = RegExp(r'''<meta\b[^>]*name\s*=\s*["']?viewport''', caseSensitive: false);
+final _viewportName = RegExp(r'''name\s*=\s*["']?viewport''');
 
-/// The document the WebView loads: the doctype, then the prelude (charset,
+/// Whether the source has a viewport meta of its own: each `<meta …>` looked
+/// at once.
+bool _hasViewport(String source) {
+  final lower = source.toLowerCase();
+  var at = lower.indexOf('<meta');
+  while (at >= 0) {
+    final end = lower.indexOf('>', at);
+    if (end < 0) return false;
+    if (_viewportName.hasMatch(lower.substring(at, end))) return true;
+    at = lower.indexOf('<meta', end);
+  }
+  return false;
+}
+
+/// The document the WebView loads: a fixed doctype and the prelude (charset,
 /// the content policy, a viewport unless the app has one, the base styles and
-/// the reporting script), then the app's HTML. In front of everything the
-/// app wrote, so its first script already runs under the policy; a fragment
-/// and a whole document both parse into one valid page (HTML hoists what
-/// comes before `<html>` into its head).
+/// the reporting script), then everything the app wrote, its own doctype and
+/// comments included. Nothing of the model's comes before the policy (a
+/// comment like `<!-->` would end early and run what follows unguarded); a
+/// late doctype is ignored, and HTML hoists what comes before `<html>` into
+/// the head, so a fragment and a whole document both parse into one page.
 String dshAppDocument(String source, {required DshAppLook look, required String nonce}) {
-  final doctype = _doctype.firstMatch(source);
-  final head = doctype?.group(0) ?? '<!doctype html>';
-  final rest = doctype == null ? source : source.substring(doctype.end);
-  final viewport = _viewport.hasMatch(source)
+  final viewport = _hasViewport(source)
       ? ''
       : '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">';
-  return '$head<meta charset="utf-8">'
+  return '<!doctype html><meta charset="utf-8">'
       '<meta http-equiv="Content-Security-Policy" content="$dshAppContentPolicy">'
       '$viewport<style data-dsh-app>${dshAppBaseCss(look)}</style>'
       '<script>${_reporter(nonce)}</script>'
-      '$rest';
+      '$source';
 }
 
 /// Swaps in the base stylesheet for a new look, in place.
@@ -205,18 +269,25 @@ String dshAppRestyleScript(DshAppLook look) =>
 const _mark = '⁣dshapp:';
 
 /// Reports the content height (whenever it changes, once a frame at most),
-/// "painted" (two frames after load) and uncaught errors, and turns
-/// `window.open` into nothing. Old WebViews: ES5 only. Errors are reported
-/// once, here: preventDefault keeps Chromium from logging them again.
+/// "painted" (two frames after load) and uncaught errors (each once, ten at
+/// most), and turns `window.open` into nothing. The page's own console calls
+/// pass at most 40 a second: each one is a trip over the platform channel.
+/// Old WebViews: ES5 only. Errors are reported once, here: preventDefault
+/// keeps Chromium from logging them again.
 String _reporter(String nonce) =>
     '''
 (function(){var K=${jsonEncode('$_mark$nonce:')},say=console.debug.bind(console);
 function tell(k,v){try{say(K+k+":"+v)}catch(_){}}
+var seen={},errors=0;
+function fail(m){if(seen[m]||errors>=10)return;seen[m]=1;errors++;tell("e",m)}
+var spent=0,since=0;
+function room(){var now=Date.now();if(now-since>1000){since=now;spent=0}return ++spent<=40}
+["log","info","warn","debug","error"].forEach(function(k){var f=console[k];if(f)console[k]=function(){if(room())return f.apply(console,arguments)}});
 function str(v){try{return v&&v.message?String(v.message):String(v)}catch(_){return "?"}}
 addEventListener("error",function(e){var t=e.target;
-if(t&&t!==window&&(t.src||t.href)){tell("e","Failed to load "+String(t.tagName).toLowerCase()+" "+(t.src||t.href));return}
-var m=e.message||str(e.error);if(e.lineno)m+=" (line "+e.lineno+")";tell("e",m);e.preventDefault()},true);
-addEventListener("unhandledrejection",function(e){tell("e","Unhandled rejection: "+str(e.reason));e.preventDefault()});
+if(t&&t!==window&&(t.src||t.href)){fail("Failed to load "+String(t.tagName).toLowerCase()+" "+(t.src||t.href));return}
+var m=e.message||str(e.error);if(e.lineno)m+=" (line "+e.lineno+")";fail(m);e.preventDefault()},true);
+addEventListener("unhandledrejection",function(e){fail("Unhandled rejection: "+str(e.reason));e.preventDefault()});
 window.open=function(){return null};
 var last=-1,queued=false;
 function measure(){var d=document.documentElement,b=document.body,h=d.getBoundingClientRect().height;
@@ -292,12 +363,13 @@ enum DshAppNavigation {
   /// The app's own document (its load, a `#fragment`), or a sub-frame.
   stay,
 
-  /// A web page: never inside the card; the app offers it in the browser
-  /// once the person agrees.
+  /// A public https page: never inside the card; the app offers it in the
+  /// browser if the person just touched the app and agrees.
   external,
 
-  /// Anything else: other schemes (intents, other apps, files), the app's
-  /// own origin's other paths, junk.
+  /// Anything else: other schemes (intents, other apps, files), plain http,
+  /// loopback and private-network hosts, the app's own origin's other paths,
+  /// junk.
   block,
 }
 
@@ -309,6 +381,51 @@ DshAppNavigation dshAppNavigation(Uri origin, String url, {bool isMainFrame = tr
   if (target.scheme == origin.scheme && target.host == origin.host) {
     return target.path == origin.path || target.path.isEmpty ? DshAppNavigation.stay : DshAppNavigation.block;
   }
-  final web = target.scheme == 'http' || target.scheme == 'https';
-  return web && target.host.isNotEmpty && target.userInfo.isEmpty ? DshAppNavigation.external : DshAppNavigation.block;
+  return target.scheme == 'https' && target.userInfo.isEmpty && dshAppPublicHost(target.host)
+      ? DshAppNavigation.external
+      : DshAppNavigation.block;
+}
+
+/// A main-frame web document from somewhere other than the app's own origin
+/// (Android lets a POST through without asking): the card loads the app
+/// again. Other schemes can't get there by navigating; a platform may report
+/// its own for the app's load, which must not count.
+bool dshAppLeftOrigin(Uri origin, String url) {
+  final target = Uri.tryParse(url);
+  if (target == null || (target.scheme != 'http' && target.scheme != 'https')) return false;
+  return target.scheme != origin.scheme || target.host != origin.host;
+}
+
+/// Not this phone, not the local network: no loopback, private, link-local
+/// or `.local` / `.localhost` names, no bare IPs in those ranges.
+bool dshAppPublicHost(String host) {
+  final h = host.toLowerCase();
+  if (h.isEmpty || (!h.contains('.') && !h.contains(':'))) return false;
+  if (h == 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.invalid')) return false;
+  final v4 = h.split('.').map(int.tryParse).toList();
+  if (v4.length == 4 && v4.every((p) => p != null && p >= 0 && p <= 255)) {
+    final [a, b, ..._] = v4.cast<int>();
+    return !(a == 0 ||
+        a == 10 ||
+        a == 127 ||
+        (a == 100 && b >= 64 && b <= 127) ||
+        (a == 169 && b == 254) ||
+        (a == 172 && b >= 16 && b <= 31) ||
+        (a == 192 && b == 168) ||
+        a >= 224);
+  }
+  if (h.contains(':')) {
+    // IPv6 literal: loopback, unspecified, unique-local, link-local, mapped v4.
+    final bare = h.replaceAll('[', '').replaceAll(']', '');
+    return !(bare == '::1' ||
+        bare == '::' ||
+        bare.startsWith('fc') ||
+        bare.startsWith('fd') ||
+        bare.startsWith('fe8') ||
+        bare.startsWith('fe9') ||
+        bare.startsWith('fea') ||
+        bare.startsWith('feb') ||
+        bare.startsWith('::ffff:'));
+  }
+  return true;
 }

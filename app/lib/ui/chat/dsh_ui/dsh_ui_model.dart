@@ -1165,12 +1165,26 @@ String dshUiSummary(DshUiView view) {
 
 /// A mini app's (```dsh-app) one line in a copied or shared reply: its title.
 String dshAppSummaryOf(String html) {
-  final title = _appTitle.firstMatch(html)?.group(1)?.replaceAll(_whitespace, ' ').trim();
+  final title = _appTitle(html)?.replaceAll(_whitespace, ' ').replaceAll(_tag, '').trim();
   return appL10n.viewUiSummaryApp(title == null || title.isEmpty ? appL10n.viewAppUntitled : _summaryClip(title));
 }
 
-final _appTitle = RegExp(r'<title[^>]*>([\s\S]*?)</title\s*>', caseSensitive: false);
-final _dshAppOpenFence = RegExp(r'^(\s{0,3})(`{3,}|~{3,})\s*dsh-app\s*$');
+/// The text of the first `<title>` in the first 8 KB, found by plain index
+/// scans (linear, whatever the page holds).
+String? _appTitle(String html) {
+  final head = (html.length > 8192 ? html.substring(0, 8192) : html).toLowerCase();
+  final open = head.indexOf('<title');
+  if (open < 0) return null;
+  final start = head.indexOf('>', open);
+  if (start < 0) return null;
+  final end = head.indexOf('</title', start);
+  return html.substring(start + 1, end < 0 ? head.length : end);
+}
+
+final _tag = RegExp(r'<[^<>]*>');
+
+/// Like the renderer, the first word of the info string decides: ```dsh-app demo.
+final _dshAppOpenFence = RegExp(r'^(\s{0,3})(`{3,}|~{3,})\s*dsh-app(?:\s.*)?$');
 
 /// 源文本 → 一行摘要；画不了时给一句通用的。
 String dshUiSummaryOf(String source) => switch (parseDshUi(source)) {

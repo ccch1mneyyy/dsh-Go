@@ -105,8 +105,11 @@ class _DshUiPlotZoomState extends State<DshUiPlotZoom> with SingleTickerProvider
   _Window? _gestureFrom;
   Offset _gestureFocal = Offset.zero;
 
-  /// Two fingers were down at some point of this touch: lifting the last one
-  /// does not flick.
+  /// The scale gesture is running: between [_start] and [_end].
+  bool _started = false;
+
+  /// Two fingers were down at some point of this touch (first finger down
+  /// to last up): lifting the last one does not flick.
   bool _pinched = false;
   _Zoom _zoom = _Zoom.both;
 
@@ -144,9 +147,14 @@ class _DshUiPlotZoomState extends State<DshUiPlotZoom> with SingleTickerProvider
   }
 
   /// A span held between where the digits run out (or the window is
-  /// nothing but a dot of the curve) and ten thousand times the plot's own.
-  static double _span(double span, double home, double center) =>
-      span.clamp(math.max(home * 1e-6, center.abs() * 1e-9), math.min(home * 1e4, 1e300)).toDouble();
+  /// nothing but a dot of the curve) and ten thousand times the plot's own;
+  /// the plot's own span is always allowed, however thin (a range the model
+  /// gave down at the last digits of a double).
+  static double _span(double span, double home, double center) {
+    final most = math.max(math.min(home * 1e4, 1e300), home);
+    final least = math.min(math.max(home * 1e-6, center.abs() * 1e-9), home);
+    return span.clamp(least, most).toDouble();
+  }
 
   // ── Motion ─────────────────────────────────────────────
 
@@ -193,16 +201,17 @@ class _DshUiPlotZoomState extends State<DshUiPlotZoom> with SingleTickerProvider
 
   void _pointer(PointerEvent e) {
     if (e is! PointerUpEvent && e is! PointerCancelEvent) {
+      if (e is PointerDownEvent && _pointers.isEmpty) _pinched = false;
       _pointers[e.pointer] = e.localPosition;
       return;
     }
     _pointers.remove(e.pointer);
-    // The scale gesture does not end again when its fingers lift one by
-    // one without moving in between: the last one up settles it here
-    // (unless it ended with a flick).
-    if (_pointers.isEmpty && _gestureFrom != null && _onMotion == null) {
+    // This sees a finger lift before the scale gesture does. Running, the
+    // gesture ends itself ([_end]: rest or flick). After a finger lifted
+    // from a pinch it waits for the other to move before it runs again,
+    // and lifted without moving it does not end again: settle here.
+    if (_pointers.isEmpty && !_started && _gestureFrom != null) {
       _gestureFrom = null;
-      _pinched = false;
       _rest();
     }
   }
@@ -211,6 +220,7 @@ class _DshUiPlotZoomState extends State<DshUiPlotZoom> with SingleTickerProvider
     _motion.stop();
     _onMotion = null;
     _moving = true;
+    _started = true;
     _gestureFrom = _view;
     _gestureFocal = d.localFocalPoint;
     if (d.pointerCount >= 2) _pinched = true;
@@ -250,14 +260,13 @@ class _DshUiPlotZoomState extends State<DshUiPlotZoom> with SingleTickerProvider
   }
 
   void _end(ScaleEndDetails d) {
-    // A finger lifted from a pinch, another still down: a new start follows
-    // once that one moves.
+    _started = false;
+    // A finger lifted from a pinch (or one more came down): a new start
+    // follows once the fingers move.
     if (d.pointerCount > 0) return;
     _gestureFrom = null;
     final velocity = d.velocity.pixelsPerSecond;
-    final pinched = _pinched;
-    _pinched = false;
-    if (!pinched && velocity.distance > 80 && !AppMotion.reduced(context)) {
+    if (!_pinched && velocity.distance > 80 && !AppMotion.reduced(context)) {
       _flick(velocity);
     } else {
       _rest();
@@ -270,6 +279,11 @@ class _DshUiPlotZoomState extends State<DshUiPlotZoom> with SingleTickerProvider
     GestureBinding.instance.pointerSignalResolver.register(event, (event) {
       final geo = _geo;
       if (geo == null || event is! PointerScrollEvent) return;
+      // A glide home or a flick under way would write over the zoom.
+      if (_onMotion != null) {
+        _motion.stop();
+        _rest();
+      }
       final v = _view;
       final factor = math.exp(event.scrollDelta.dy / 400);
       final plot = geo.plot;
@@ -359,84 +373,97 @@ class _DshUiPlotZoomState extends State<DshUiPlotZoom> with SingleTickerProvider
       container: true,
       label: _semantics(node),
       child: ExcludeSemantics(
-        child: _Framed(
-          node: node,
-          expand: true,
-          footer: Padding(
-            padding: const EdgeInsets.only(top: 12),
-            child: AnimatedOpacity(
-              opacity: _used ? 0 : 1,
-              duration: AppMotion.of(context, AppMotion.quick),
-              child: Text(
-                context.l10n.viewFullPlotHint,
-                textAlign: TextAlign.center,
-                style: theme.textTheme.labelSmall?.copyWith(color: DshColors.of(context).textTertiary, fontSize: 12),
+        // The plot takes what the page leaves; on a short page (on its side,
+        // large text, a long caption) a least height, and the page scrolls.
+        child: DshUiFullscreenFill(
+          builder: (height) => _Framed(
+            node: node,
+            footer: Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: AnimatedOpacity(
+                opacity: _used ? 0 : 1,
+                duration: AppMotion.of(context, AppMotion.quick),
+                child: Text(
+                  context.l10n.viewFullPlotHint,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.labelSmall?.copyWith(color: DshColors.of(context).textTertiary, fontSize: 12),
+                ),
               ),
             ),
-          ),
-          plot: LayoutBuilder(
-            builder: (context, box) {
-              final view = _view;
-              final samples = _sampleFor(box.maxWidth);
-              final frame = _Frame(
-                view.x0,
-                view.x1,
-                view.y0,
-                view.y1,
-                samples.ys,
-                node.points,
-                marks,
-                sampleFrom: samples.from,
-                sampleTo: samples.to,
-              );
-              final geo = _geo = _Geometry.full(frame, box.biggest, styles);
-              final scrub = _scrub != null && _scrub! >= view.x0 && _scrub! <= view.x1 ? _scrub : null;
-              final ys = scrub == null ? null : [for (var i = 0; i < node.curves.length; i++) node.yOf(i, scrub)];
-              return Listener(
-                onPointerDown: _pointer,
-                onPointerMove: _pointer,
-                onPointerUp: _pointer,
-                onPointerCancel: _pointer,
-                onPointerSignal: _signal,
-                // A pan starts after a short move, not the scale gesture's
-                // double touch slop.
-                child: MediaQuery(
-                  data: media.copyWith(
-                    gestureSettings: DeviceGestureSettings(
-                      touchSlop: math.min(media.gestureSettings.touchSlop ?? kTouchSlop, 8),
-                    ),
-                  ),
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTapDown: _tapDown,
-                    onTapUp: _tapUp,
-                    onDoubleTap: _doubleTap,
-                    onLongPressStart: (d) => _read(d.localPosition),
-                    onLongPressMoveUpdate: (d) => _read(d.localPosition),
-                    onScaleStart: _start,
-                    onScaleUpdate: _update,
-                    onScaleEnd: _end,
-                    child: Stack(
-                      children: [
-                        Positioned.fill(
-                          child: RepaintBoundary(child: CustomPaint(painter: _PlotPainter(geo, styles, 1, scrub, ys))),
+            plot: SizedBox(
+              height: height,
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final view = _view;
+                  final samples = _sampleFor(box.maxWidth);
+                  final frame = _Frame(
+                    view.x0,
+                    view.x1,
+                    view.y0,
+                    view.y1,
+                    samples.ys,
+                    node.points,
+                    marks,
+                    sampleFrom: samples.from,
+                    sampleTo: samples.to,
+                  );
+                  final geo = _geo = _Geometry.full(frame, box.biggest, styles);
+                  final scrub = _scrub != null && _scrub! >= view.x0 && _scrub! <= view.x1 ? _scrub : null;
+                  final ys = scrub == null ? null : [for (var i = 0; i < node.curves.length; i++) node.yOf(i, scrub)];
+                  return Listener(
+                    onPointerDown: _pointer,
+                    onPointerMove: _pointer,
+                    onPointerUp: _pointer,
+                    onPointerCancel: _pointer,
+                    onPointerSignal: _signal,
+                    // A pan starts after a short move, not the scale gesture's
+                    // double touch slop.
+                    child: MediaQuery(
+                      data: media.copyWith(
+                        gestureSettings: DeviceGestureSettings(
+                          touchSlop: math.min(media.gestureSettings.touchSlop ?? kTouchSlop, 8),
                         ),
-                        if (scrub != null)
-                          Positioned.fill(
-                            child: IgnorePointer(
-                              child: CustomSingleChildLayout(
-                                delegate: _Beside(geo.xOf(scrub), geo.plot),
-                                // A digit finer than the ticks: what a zoom shows apart reads apart.
-                                child: _readoutBox(context, scrub, ys!, digits: (geo.xDigits + 1, geo.yDigits + 1)),
+                      ),
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTapDown: _tapDown,
+                        onTapUp: _tapUp,
+                        onDoubleTap: _doubleTap,
+                        onLongPressStart: (d) => _read(d.localPosition),
+                        onLongPressMoveUpdate: (d) => _read(d.localPosition),
+                        onScaleStart: _start,
+                        onScaleUpdate: _update,
+                        onScaleEnd: _end,
+                        child: Stack(
+                          children: [
+                            Positioned.fill(
+                              child: RepaintBoundary(
+                                child: CustomPaint(painter: _PlotPainter(geo, styles, 1, scrub, ys)),
                               ),
                             ),
-                          ),
-                      ],
+                            if (scrub != null)
+                              Positioned.fill(
+                                child: IgnorePointer(
+                                  child: CustomSingleChildLayout(
+                                    delegate: _Beside(geo.xOf(scrub), geo.plot),
+                                    // A digit finer than the ticks: what a zoom shows apart reads apart.
+                                    child: _readoutBox(
+                                      context,
+                                      scrub,
+                                      ys!,
+                                      digits: (math.max(geo.xDigits, 0) + 1, math.max(geo.yDigits, 0) + 1),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-              );
-            },
+                  );
+                },
+              ),
+            ),
           ),
         ),
       ),

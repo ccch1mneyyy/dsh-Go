@@ -183,7 +183,7 @@ DshUiNode _chart(Map<String, Object?> raw, String path, _Ctx ctx) {
     );
     kind = DshUiChartKind.bar;
   }
-  final unit = _clip(_string(raw['unit'])?.trim(), 12);
+  var unit = _clip(_string(raw['unit'])?.trim(), 12);
   final caption = _clip(_string(raw['caption']), DshUiLimits.label);
   if (kind == DshUiChartKind.scatter) return _scatter(raw, path, ctx, unit: unit, caption: caption);
   if (kind == DshUiChartKind.gauge) return _gauge(raw, path, ctx, unit: unit, caption: caption);
@@ -279,9 +279,11 @@ DshUiNode _chart(Map<String, Object?> raw, String path, _Ctx ctx) {
     if (ctx.p.plugin) return DshUiEmpty(path: path, type: 'chart');
     return ctx.broken('$path.series', appL10n.viewUiNoFiniteValues, type: 'chart');
   }
-  // Everything on the right is just one axis, on the left.
+  final rightUnit = _clip(_string(raw['unitRight'] ?? raw['rightUnit'])?.trim(), 12);
+  // Everything on the right is just one axis, on the left (with its unit).
   if (kept.every((s) => s.right)) {
     kept = [for (final s in kept) DshUiSeries(name: s.name, values: s.values, line: s.line)];
+    if (rightUnit != null && rightUnit.isNotEmpty) unit = rightUnit;
   }
   if (model && !stacked) stacked = _flag(raw['stacked']);
   if (stacked) {
@@ -301,7 +303,7 @@ DshUiNode _chart(Map<String, Object?> raw, String path, _Ctx ctx) {
     unit: unit,
     caption: caption,
     stacked: stacked,
-    unitRight: dual ? _clip(_string(raw['unitRight'] ?? raw['rightUnit'])?.trim(), 12) : null,
+    unitRight: dual ? rightUnit : null,
     min: kind == DshUiChartKind.radar ? _number(raw['min'], '$path.min', ctx) : null,
     max: kind == DshUiChartKind.radar ? _number(raw['max'], '$path.max', ctx) : null,
     truncation: notes.isEmpty ? null : appL10n.viewUiTruncated(notes.join(appL10n.viewListSeparator)),
@@ -431,7 +433,10 @@ DshUiNode _gauge(Map<String, Object?> raw, String path, _Ctx ctx, {String? unit,
   final value = _chartValue(raw['value'] ?? (values is List && values.isNotEmpty ? values.first : null), () {});
   if (value == null) return ctx.broken('$path.value', appL10n.viewUiExpectedFinite, type: 'chart');
   var min = _number(raw['min'], '$path.min', ctx) ?? 0;
-  var max = _number(raw['max'], '$path.max', ctx) ?? (value > 100 && min < value ? _niceCeil(value) : 100);
+  final givenMax = _number(raw['max'], '$path.max', ctx);
+  var max = givenMax ?? (value > 100 && min < value ? _niceCeil(value) : 100);
+  // No max, a min at or past 100: the arc still starts at that min.
+  if (givenMax == null && max <= min) max = min + math.max(min.abs(), 1);
   if (max <= min) {
     (min, max) = max < min ? (max, min) : (min, min + math.max(min.abs(), 1));
     ctx.note('$path.max', appL10n.viewChartGaugeRange(formatDshUiNumber(min), formatDshUiNumber(max)));
@@ -521,7 +526,16 @@ DshUiNode _heatmap(Map<String, Object?> raw, String path, _Ctx ctx, {String? uni
   final rows = math.min(rowCount, math.min(DshUiChartLimits.heatRows, DshUiChartLimits.heatCells ~/ columns));
   final notes = <String>[];
   if (columns < columnCount || rows < rowCount) {
-    ctx.note('$path.values', appL10n.viewChartHeatLimit(DshUiChartLimits.heatCells, rows, columns));
+    ctx.note(
+      '$path.values',
+      appL10n.viewChartHeatLimit(
+        DshUiChartLimits.heatCells,
+        DshUiChartLimits.heatRows,
+        DshUiChartLimits.heatColumns,
+        rows,
+        columns,
+      ),
+    );
     notes.add(appL10n.viewChartFirstCells(rows, columns));
   }
   var bad = 0;
@@ -572,7 +586,8 @@ String _chartSummary(DshUiChart chart) => appL10n.viewUiSummaryChart(switch (cha
     series.fold<int>(0, (n, s) => n + s.points.length),
   ),
   DshUiChart(:final categories, :final series, :final unit) => [
-    for (var i = 0; i < categories.length; i++) '${categories[i]}=${_withUnit(series.first.values[i], unit)}',
+    for (var i = 0; i < categories.length; i++)
+      '${categories[i]}=${_withUnit(series.first.values[i], series.first.right ? chart.unitRight : unit)}',
   ].join(', '),
 });
 
