@@ -11,7 +11,7 @@ const replayViewerPage = r'''<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-w84XJZNpgsJoMEGOefnINfJLZKZDvE2ghpSXAax8hbE='; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-GMFlHN1/1TpH6U1NLfolYNiaHoUWL6FR0eWf+24qln0='; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>__DSHGO_TITLE__</title>
 <style>/* dsh-go conversation viewer (viewer.js). Shared by the landing page and the
@@ -1451,10 +1451,11 @@ const replayViewerPage = r'''<!doctype html>
       return row;
     }
 
-    function toggle(ln, row, body, key) {
+    function toggle(ln, row, body, key, onOpen) {
       ln.setAttribute('aria-expanded', String(!body.hidden));
       function flip() {
         var open = body.hidden;
+        if (open && onOpen) onOpen();
         body.hidden = !open;
         ln.setAttribute('aria-expanded', String(open));
         row.classList.toggle('dv-open', open);
@@ -1490,7 +1491,7 @@ const replayViewerPage = r'''<!doctype html>
       return parts.join(' · ');
     }
 
-    function foldRow(key, tools, messages, thoughts, children) {
+    function foldRow(key, tools, messages, thoughts, buildChildren) {
       var row = el('div', 'dv-row dv-proc' + (openKeys[key] ? ' dv-open' : ''));
       var ln = el('div', 'dv-line');
       ln.setAttribute('role', 'button');
@@ -1506,9 +1507,14 @@ const replayViewerPage = r'''<!doctype html>
       row.appendChild(ln);
       var body = el('div', 'dv-body');
       body.hidden = !openKeys[key];
-      children.forEach(function (c) { c.classList.add('dv-quiet'); body.appendChild(c); });
+      function fill() {
+        if (!buildChildren) return;
+        buildChildren().forEach(function (c) { c.classList.add('dv-quiet'); body.appendChild(c); });
+        buildChildren = null;
+      }
+      if (!body.hidden) fill();
       row.appendChild(body);
-      toggle(ln, row, body, key);
+      toggle(ln, row, body, key, fill);
       return row;
     }
 
@@ -1628,7 +1634,9 @@ const replayViewerPage = r'''<!doctype html>
       var sig = 'f' + procParts.length + (openKeys[key] ? 'o' : '') + procParts.map(function (p) { return p.key + p.sig; }).join(',');
       out.push({
         key: key, sig: sig, build: function () {
-          return foldRow(key, tools, messages, thoughts, procParts.map(function (p) { return p.build(); }));
+          return foldRow(key, tools, messages, thoughts, function () {
+            return procParts.map(function (p) { return p.build(); });
+          });
         }
       });
       keptParts.forEach(function (x) { out.push(x); });
@@ -1984,4 +1992,4 @@ DshgoViewer.boot();
 ''';
 
 /// What the page was built from (test/share_code/replay_viewer_sync_test.dart).
-const replayViewerSourceHash = 'dcc064053311110c6ea71539fc14ac2ab574bb0b61d0e650df98383203449345';
+const replayViewerSourceHash = '687832c33117e6326725c07a57a56441f98ad649b5d2175eb95741926720f9d0';
