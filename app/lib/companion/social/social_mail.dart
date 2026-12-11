@@ -5,7 +5,6 @@ import 'package:dsh_remote/dsh_remote.dart' show NoiseIkSession, NoiseRole, Nois
 
 import 'social_card_codec.dart';
 import 'social_identity.dart';
-import 'social_public_text.dart' show checkSocialTextEncoding;
 import 'social_visit_mail.dart';
 
 const maxSocialMailBytes = 8192;
@@ -136,9 +135,6 @@ void _checkContent(String kind, int at, Map<String, Object?> body) {
           transcript.length > 8) {
         throw const FormatException('Invalid postcard body');
       }
-      for (final field in const ['reportForHostOwner', 'guestGift', 'hostGift']) {
-        checkSocialTextEncoding(body[field] as String);
-      }
       for (final line in transcript) {
         if (line is! Map ||
             line.length != 2 ||
@@ -146,7 +142,6 @@ void _checkContent(String kind, int at, Map<String, Object?> body) {
             (line['speaker'] != 'guest' && line['speaker'] != 'host')) {
           throw const FormatException('Invalid postcard transcript');
         }
-        checkSocialTextEncoding(line['text'] as String);
       }
       return;
     default:

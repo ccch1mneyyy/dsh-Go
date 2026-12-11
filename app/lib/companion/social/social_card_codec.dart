@@ -4,7 +4,6 @@ import 'package:dsh_remote/dsh_remote.dart' show NoiseSessionError, x25519;
 
 import '../../whale_island/whale_island_dna.dart';
 import 'social_identity.dart';
-import 'social_public_text.dart' show checkSocialTextEncoding;
 import 'social_types.dart';
 
 // The share worker's island attestation key (keyId island-v1, served at
@@ -116,7 +115,6 @@ class SocialCardCodec {
     final persona = _text(value['publicPersona'], 60);
     final greeting = _text(value['greetingLine'], 30);
     final interests = List<String>.unmodifiable(tags.map((tag) => _text(tag, 12)));
-    if (githubLogin != null) checkSocialTextEncoding(githubLogin as String);
     if (!await SocialIdentity.verify(
       utf8.encode(canonicalSocialJson(value)),
       signature: signature,
@@ -157,7 +155,6 @@ class SocialCardCodec {
     }
     final claim = utf8.encode('dsh.island.v2\n$serial\n$githubId\n${dna.dnaHash}\n$fishId');
     try {
-      checkSocialTextEncoding(handle);
       if (!await SocialIdentity.verify(claim, signature: signature, signingKey: islandPublicKey)) return null;
     } on FormatException {
       // A bad optional stamp does not invalidate the separately signed card.
@@ -168,7 +165,6 @@ class SocialCardCodec {
 
   static String _text(Object? value, int maxRunes) {
     if (value is! String || value.runes.length > maxRunes) throw const FormatException('Invalid card text');
-    checkSocialTextEncoding(value);
     return value;
   }
 }

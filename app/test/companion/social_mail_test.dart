@@ -210,39 +210,6 @@ void main() {
     await expectLater(openSocialMail(host, Uint8List(8193)), throwsFormatException);
   });
 
-  test('authenticated postcards reject unpaired UTF-16 without rewriting valid text', () async {
-    const text = 'Cafe\u0301 👩🏽‍🌾';
-    final body = <String, Object?>{
-      'id': 'unicode-postcard',
-      'at': 123,
-      'reportForHostOwner': text,
-      'guestGift': text,
-      'hostGift': text,
-      'transcript': [
-        {'speaker': 'guest', 'text': text},
-      ],
-    };
-    expect((await openSocialMail(host, seal('postcard', body))).body, body);
-    for (final invalid in ['Tea\uD800', 'Tea\uDC00']) {
-      for (final field in ['reportForHostOwner', 'guestGift', 'hostGift', 'transcript']) {
-        final bad = {
-          ...body,
-          field: field == 'transcript'
-              ? [
-                  {'speaker': 'guest', 'text': invalid},
-                ]
-              : invalid,
-        };
-        expect(() => seal('postcard', bad), throwsFormatException, reason: field);
-        await expectLater(
-          openSocialMail(host, authenticatedFrame('postcard', bad)),
-          throwsFormatException,
-          reason: field,
-        );
-      }
-    }
-  });
-
   test('mail only carries fields supported for its kind', () async {
     expect((await openSocialMail(host, seal('card', {}))).kind, 'card');
     expect(() => seal('card', {'extra': 'private'}), throwsFormatException);
