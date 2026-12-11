@@ -99,6 +99,20 @@ void main() {
     expect(social.state.card!.greetingLine, '进来坐。');
   });
 
+  testWidgets('wearing a new outfit drops an edit that never went out', (tester) async {
+    final social = await openWornField(tester, input: '晴天也听黑胶的慢热小鲸鱼。');
+    social.publishFailure = const SocialException(SocialFailure.offline);
+    await saveEdit(tester);
+    await social.draftCard();
+    await tester.pump(const Duration(milliseconds: 500));
+    final wear = find.text('就穿这件出门');
+    await tester.ensureVisible(wear);
+    await tester.tap(wear);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(social.calls.where((c) => c == 'publish'), hasLength(2));
+    expect(find.text('晴天也听黑胶的慢热小鲸鱼。'), findsNothing);
+  });
+
   testWidgets('her own card offers a way back in once the line about her is cleared', (tester) async {
     final social = await openWornField(tester, input: '');
     await saveEdit(tester);

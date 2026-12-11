@@ -177,7 +177,11 @@ class _PorchPageState extends ConsumerState<PorchPage> {
           drafting: state.drafting,
           base: base,
           onRedraft: () => porchAction(context, social.draftCard),
-          onWear: (card) => porchAction(context, () => social.publishCard(card)),
+          onWear: (card) {
+            // A new outfit replaces an edit that never went out.
+            setState(() => _publishing = null);
+            porchAction(context, () => social.publishCard(card));
+          },
           onEdit: (card, field) => unawaited(_edit(card, field)),
           onShowCode: () => unawaited(showPairSheet(context)),
         ),

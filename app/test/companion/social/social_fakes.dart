@@ -61,8 +61,8 @@ class FakeSocialController extends CompanionSocialController {
   }
 
   /// Holds publishing until completed, as a sync ahead of it in the queue would.
-  Object? publishFailure;
   Completer<void>? publishGate;
+  Object? publishFailure;
 
   @override
   Future<void> publishCard(SocialCard card) async {
