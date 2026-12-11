@@ -874,4 +874,31 @@ await test('markdown starts a sibling list when its ordered kind changes', () =>
   assert.deepEqual(actual, expected);
 });
 
+await test('inline code at the start of a line does not open a fence', () => {
+  const node = mountNode;
+  const context = { document: { createElement: (tag) => node(tag), createTextNode: (text) => node('#text', text) } };
+  runInNewContext(readFileSync(join(here, '..', 'viewer.js'), 'utf8'), context);
+  function render(source) {
+    const reply = context.DshgoViewer.readConversation(conversation({ entries: [{ type: 'reply', text: source }] })).entries[0];
+    assert.equal(reply.text, source);
+    const host = node('div');
+    context.DshgoViewer.markdown(reply.text, host);
+    return host.children.map((block) => block.className === 'dv-code'
+      ? ['code', block.children[0].children[0].textContent, block.children[1].children[0].textContent]
+      : [block.tagName, block.textContent, block.children.filter((n) => n.tagName === 'CODE').map((n) => n.textContent)]);
+  }
+  for (const [open, close] of [['```text', '```'], ['~~~text`info', '~~~']]) {
+    assert.deepEqual(render([open, 'alpha', close, '', 'outside'].join('\n')),
+      [['code', 'text', 'alpha'], ['P', 'outside', []]]);
+    const prefix = open + '\nvalue **';
+    assert.equal(context.DshgoViewer.repairStream(prefix), prefix);
+  }
+  for (const [indent, marker, code] of [['', '```', 'example'], ['', '````', '**literal**'], ['   ', '```', 'example'], ['\t', '```', 'example']]) {
+    const first = indent + marker + code + marker;
+    assert.deepEqual(render(first + '\n\noutside'), [['P', indent + code, [code]], ['P', 'outside', []]]);
+    const prefix = first + '\n\nvalue **';
+    assert.equal(context.DshgoViewer.repairStream(prefix), prefix + '**');
+  }
+});
+
 console.log(`${passed} passed`);
