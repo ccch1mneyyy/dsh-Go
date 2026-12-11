@@ -12,17 +12,18 @@ if (!process.env.DSH_PREFIX) throw new Error('Set DSH_PREFIX to the prepared pat
 const base = join(resolve(process.env.DSH_PREFIX), 'node_modules/@deepseek-ai');
 const load = name => import(pathToFileURL(join(base, name, 'lib/index.js')));
 const { Context } = await load('cordis');
-const { NativeToolExecutor } = await load('dsh-tool-executor-native');
-const { PtcExecutor } = await load('dsh-tool-executor-ptc');
-const { executeToolBatch } = await import(pathToFileURL(join(base, 'dsh-tools/lib/types/batch.js')));
+const { PtcToolRegistry } = await load('dsh-tool-registry-ptc');
+const { PtcInspectableValue } = await load('dsh-ptc-runtime');
+const { executeToolBatch, NativeToolRegistry, ToolExecutionPipeline, ToolStep } =
+  await import(pathToFileURL(join(base, 'dsh-tools/lib/pipeline.js')));
 let serial = 0;
 
 async function fixture(t, { enabled = true, supported = true, lifecycle = false, reconnect = false, extra = [], toolCallTimeoutMs } = {}) {
   const ctx = new Context();
   t.after(() => ctx.fiber.dispose());
-  for (const name of ['dsh-session', 'dsh-session-projection', 'dsh-agent', 'dsh-llm',
+  for (const name of ['dsh-session-data-persisted', 'dsh-session-store', 'dsh-session-projection', 'dsh-agent', 'dsh-llm',
     'dsh-tools', 'dsh-system-prompt', 'dsh-mcp-resources']) await ctx.plugin((await load(name)).default);
-  await ctx.plugin((await load('dsh-agent-loop')).AgentLoop, { agents: [] });
+  await ctx.plugin((await load('dsh-agent-loop')).AgentLoop);
   await ctx.plugin(await load('dsh-mcp-client'), {
     serverName: 'phone', transport: 'stdio', command: process.execPath,
     args: [fileURLToPath(new URL('./fixtures/phone-caller-mcp.mjs', import.meta.url)), lifecycle ? 'lifecycle' : supported ? 'supported' : 'legacy', ...extra],
@@ -30,7 +31,18 @@ async function fixture(t, { enabled = true, supported = true, lifecycle = false,
     ...(toolCallTimeoutMs === undefined ? {} : { toolCallTimeoutMs }),
     reconnect: reconnect ? { enabled: true, initialDelayMs: 10, maxDelayMs: 50, maxAttempts: 100 } : { enabled: false },
   });
-  const native = new NativeToolExecutor(ctx);
+  const native = ctx.tools;
+  const root = new NativeToolRegistry();
+  const removeNative = ctx.tools.setRoot(root);
+  const pipeline = new ToolExecutionPipeline(ctx, { get(name, scope, toolStep) {
+    const entry = root.get(name, scope);
+    return entry !== undefined && (toolStep?.declares(entry) ?? true) ? entry : undefined;
+  } });
+  const ptc = () => {
+    removeNative();
+    new PtcToolRegistry(ctx, { name: 'run_code', host: 'bound' }).mountRoot();
+    return { execute: input => ctx.tools.execute(input) };
+  };
   const create = async () => (await ctx.agents.create({ sessionId: `phone-caller-${++serial}` })).agent;
   const run = async (agent, turn = 1, args = {}, log = true, executor = native) => {
     const id = `phone-call-${++serial}`;
@@ -38,17 +50,17 @@ async function fixture(t, { enabled = true, supported = true, lifecycle = false,
     const batch = await executor.execute({
       calls: [{ id, name: ptc ? 'run_code' : 'mcp__phone__screen', arguments: JSON.stringify(
         ptc ? { code: 'fixture invokes the SDK binding', description: 'Caller propagation fixture' } : args) }],
-      ...(agent === undefined ? {} : { agent }),
+      ...(agent === undefined ? {} : { agent, toolStep: ToolStep.capture(ctx.tools, agent) }),
       ...(log ? { log: { turn, step: 1 } } : {}), signal: new AbortController().signal,
     });
     const result = batch.results[0].result;
     assert.equal(result.isError, false, JSON.stringify(result));
-    const value = ptc ? result.value.result : result.value;
-    return { id, ...JSON.parse(value.content[0].text) };
+    const text = ptc ? result.value.logs.join('') : result.value.content[0].text;
+    return { id, ...JSON.parse(text) };
   };
   // An unowned query of the peer's records; undefined while no connection can answer.
   const probe = async () => { try { return await run(undefined, 1, {}, false); } catch { return undefined; } };
-  return { ctx, create, run, native, probe };
+  return { ctx, create, run, native, pipeline, ptc, probe };
 }
 
 async function until(read, done, what) {
@@ -106,13 +118,13 @@ test('direct task start records the host caller and skipped calls never acquire 
   assert.equal(starts[1].data.phoneRunId, starts[2].data.phoneRunId);
   assert.notEqual(starts[1].data.callId, starts[2].data.callId);
   let upload;
-  f.ctx.provide('deepseekLlmApiExtensions', { register: (name, contributor) => {
+  f.ctx.provide('deepseekLlmApiExtensions', { registerHeader() {}, register: (name, contributor) => {
     assert.equal(name, 'dsh_session_log');
     upload = contributor;
   } });
   const { SessionLogDeepSeekService } = await load('dsh-session-log-deepseek');
   await f.ctx.plugin(SessionLogDeepSeekService, { enabled: { get: () => true }, maxBytes: 65536 });
-  const publicCalls = upload.prepare({ sessionId: a.session.id }).value.events.filter(e => e.type === 'tool/call');
+  const publicCalls = (await upload.prepare({ sessionId: a.session.id, hostname: 'api.deepseek.com' })).value.events.filter(e => e.type === 'tool/call');
   assert.equal(publicCalls.length, 3);
   for (const [i, entry] of publicCalls.entries()) {
     const { phoneRunId, ...expected } = starts[i].data;
@@ -139,7 +151,7 @@ for (const implementation of ['native', 'batch module']) test(`each direct task 
   }));
   const input = { agent: a, calls, log: { turn: 1, step: 1 }, signal: new AbortController().signal };
   const batch = implementation === 'native' ? await f.native.execute(input)
-    : await executeToolBatch(input, f.native.pipeline, () => 1);
+    : await executeToolBatch(input, f.pipeline);
   const peers = batch.results.map(({ result }) => {
     assert.equal(result.isError, false);
     return JSON.parse(result.value.content[0].text);
@@ -160,12 +172,11 @@ test('identical overlapping task calls retain their own sequence when prepare co
     if (subject === a.session && event.type === 'tool/call') starts.push(event);
   });
   const entered = Promise.withResolvers(), release = Promise.withResolvers();
-  const prepare = f.native.pipeline.prepare.bind(f.native.pipeline);
   let first = true;
-  f.native.pipeline.prepare = async input => {
+  f.ctx.on('tools/pre-execute', async (_input, next) => {
     if (first) { first = false; entered.resolve(); await release.promise; }
-    return prepare(input);
-  };
+    return next();
+  });
   const execute = () => f.native.execute({ agent: a,
     calls: [{ id: 'same', name: 'mcp__phone__task', arguments: '{"goal":"same"}' }],
     log: { turn: 1, step: 1 }, signal: new AbortController().signal,
@@ -194,14 +205,12 @@ test('a task cancelled in prepare cannot donate its sequence to the next identic
     if (event.type === 'tool/result') results.push(event);
   });
   const entered = Promise.withResolvers(), release = Promise.withResolvers();
-  const prepare = f.native.pipeline.prepare.bind(f.native.pipeline);
-  const dispatch = f.native.pipeline.dispatch.bind(f.native.pipeline);
   let first = true, dispatched = 0;
-  f.native.pipeline.prepare = async input => {
+  f.ctx.on('tools/pre-execute', async (_input, next) => {
     if (first) { first = false; entered.resolve(); await release.promise; }
-    return prepare(input);
-  };
-  f.native.pipeline.dispatch = exec => { dispatched++; return dispatch(exec); };
+    return next();
+  });
+  f.ctx.on('tools/execute', async (_exec, next) => { dispatched++; return next(); });
   const execute = signal => f.native.execute({ agent: a,
     calls: [{ id: 'same', name: 'mcp__phone__task', arguments: '{"goal":"same"}' }],
     log: { turn: 1, step: 1 }, signal,
@@ -224,12 +233,11 @@ test('a task cancelled in prepare cannot donate its sequence to the next identic
 test('a delayed call keeps its admitted turn while a later turn completes', async t => {
   const f = await fixture(t), a = await f.create();
   const entered = Promise.withResolvers(), release = Promise.withResolvers();
-  const prepare = f.native.pipeline.prepare.bind(f.native.pipeline);
   let first = true;
-  f.native.pipeline.prepare = async input => {
+  f.ctx.on('tools/pre-execute', async (_input, next) => {
     if (first) { first = false; entered.resolve(); await release.promise; }
-    return prepare(input);
-  };
+    return next();
+  });
   const old = f.run(a, 1);
   await entered.promise;
   try {
@@ -246,12 +254,13 @@ test('PTC inherits the outer caller through the real nested binding, with its ow
   f.ctx.provide('workingDirectory', { ensure: async () => process.cwd() });
   f.ctx.provide('ptcRuntime', {
     language: 'typescript', programFormat: 'function-body',
-    resolve: request => request,
+    resolve: request => ({ ...request, cwd: process.cwd(), timeoutMs: null }),
     async run(request) {
       const value = await request.bindings[0].functions.mcp__phone__screen({
         phoneCaller: { sessionId: 'forged', runId: 'forged' },
       });
-      return { logs: [], value };
+      assert.ok(value instanceof PtcInspectableValue);
+      return { output: [{ type: 'text', text: value.text }] };
     },
     release() {},
   });
@@ -260,7 +269,7 @@ test('PTC inherits the outer caller through the real nested binding, with its ow
     if (subject === a.session && event.type === 'tool/call') starts.push(event.data);
   });
   const native = await f.run(a, 1);
-  const ptc = await f.run(a, 1, {}, true, new PtcExecutor(f.ctx));
+  const ptc = await f.run(a, 1, {}, true, f.ptc());
   assert.equal(ptc.caller.sessionId, a.session.id);
   assert.equal(ptc.caller.runId, native.caller.runId);
   assert.equal(ptc.caller.callId, `${ptc.id}:ptc:1`);
@@ -274,14 +283,15 @@ test('a nested PTC task has no direct durable dispatch sequence', async t => {
   const f = await fixture(t), a = await f.create();
   f.ctx.provide('workingDirectory', { ensure: async () => process.cwd() });
   f.ctx.provide('ptcRuntime', {
-    language: 'typescript', programFormat: 'function-body', resolve: request => request,
+    language: 'typescript', programFormat: 'function-body', resolve: request => ({ ...request, cwd: process.cwd(), timeoutMs: null }),
     async run(request) {
       const value = await request.bindings[0].functions.mcp__phone__task({ goal: 'nested', dispatchSeq: 999 });
-      return { logs: [], value };
+      assert.ok(value instanceof PtcInspectableValue);
+      return { output: [{ type: 'text', text: value.text }] };
     },
     release() {},
   });
-  const peer = await f.run(a, 1, {}, true, new PtcExecutor(f.ctx));
+  const peer = await f.run(a, 1, {}, true, f.ptc());
   assert.equal(peer.caller.dispatchSeq, undefined);
   assert.equal(peer.caller.callId, `${peer.id}:ptc:1`);
   assert.equal(peer.args.dispatchSeq, 999);
@@ -329,7 +339,7 @@ test('actual session end reaches managed MCP as a private ACK request with captu
     if (ends.length === 0) await new Promise(resolve => setTimeout(resolve, 5));
   } while (ends.length === 0 && Date.now() < deadline);
   assert.deepEqual(ends, [{ v: 1, sessionId: a.session.id, runId: first.caller.runId, completion: 'completed' }]);
-  a.session.append('turn/end', { turn: 1, reason: { kind: 'error', message: 'must not leak' } });
+  a.session.append('turn/end', { turn: 1, reason: { kind: 'error', error: { message: 'must not leak', code: 'UNKNOWN' } } });
   b.session.append('turn/end', { turn: 4, reason: { kind: 'aborted', reason: 'must not leak' } });
   do {
     ends = (await f.run(undefined, 1, {}, false)).ends;
@@ -370,6 +380,7 @@ test('a dropped end is retried on the same live connection without another owned
   const f = await fixture(t, { lifecycle: true, reconnect: false, toolCallTimeoutMs: 5_000,
     extra: [`--first-end=drop:${marker(t)}`] });
   const a = await f.create(), first = await f.run(a, 1);
+  assert.equal(first.caller?.runLifecycle, 1);
   // Only the host timer is virtual. The child peer and stdio are real; unowned probes
   // cannot invoke onPhoneCall or flush retained ends.
   const realSetTimeout = globalThis.setTimeout, realClearTimeout = globalThis.clearTimeout;
@@ -416,7 +427,8 @@ test('disposing a plugin cancels its pending same-connection end retry', async t
   const f = await fixture(t, { lifecycle: true, toolCallTimeoutMs: 5_000,
     extra: [`--first-end=drop:${marker(t)}`] });
   const a = await f.create();
-  await f.run(a, 1);
+  const first = await f.run(a, 1);
+  assert.equal(first.caller?.runLifecycle, 1);
   const realSetTimeout = globalThis.setTimeout, realClearTimeout = globalThis.clearTimeout;
   const bounded = async promise => {
     let watchdog;
