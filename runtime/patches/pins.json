@@ -760,18 +760,6 @@
         }
       }
     },
-    "ohos-virtual-process.diff": {
-      "0.2.2-rc.1": {
-        "node_modules/@deepseek-ai/dsh-tool-bash/lib/index.js": {
-          "after": "1774c13dca648dbffc7449f226de9a2f11a696eae3dbc18aaf729d996438d74d",
-          "before": "7f5a2c438a9b32eb5c7beac97a6e589e1908b3df79b18abebb22ea192300cad1"
-        },
-        "node_modules/@deepseek-ai/dsh-tool-fs-search/lib/index.js": {
-          "after": "dae4bbd4895f2643e91ccd74e6407abeb76f5019d7b4403795a257f157d43b2b",
-          "before": "d9ca49fb96f7f65adef05eee37c75508eddf8ee3a4ddbaa2f72cabe21407730a"
-        }
-      }
-    },
     "ohos-web-converter-lazy.diff": {
       "0.2.2-rc.1": {
         "node_modules/@deepseek-ai/dsh-tool-web/lib/index.js": {
@@ -869,6 +857,30 @@
         "node_modules/@deepseek-ai/dsh-subprocess-local/lib/output.js": {
           "after": "bc4e6ba6450f5a98e5a1febba585e5284ce7682531e9e9cfc7f22e5a15b8e125",
           "before": "9a37c9634fa471b50e0f422c7ae9ca838f4e1eead85fefb018f6674f48d3ff97"
+        }
+      }
+    },
+    "ohos/dsh-tool-bash.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-tool-bash/lib/index.js": {
+          "after": "778e77a92c4ce3a9db4ee88ca9cb68c6871c32d65b1c354644950d548ee218d2",
+          "before": "2327fb5282a574cee7e6bad849b45a8b21de49c5531e7984986547cf8661ecf0"
+        }
+      }
+    },
+    "ohos/dsh-tool-fs-search.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-tool-fs-search/lib/index.js": {
+          "after": "26192a9c2281c9be4ff257ca008c7b2ff962b2a5798edb6a7f10f55303b0301a",
+          "before": "9d7967b0c2ac5ff37ce0348d70ca881b1ab1195f6364ce45bf6a47faa6cc4574"
+        }
+      }
+    },
+    "ohos/dsh-util-ripgrep.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-util-ripgrep/lib/index.js": {
+          "after": "b5bdbaf6ac4b4f0e22863a29d4583c02864bfb4e86c9a59723922c2bbd4a818c",
+          "before": "58f06ddafed1680885a933bcdb0afa638bf08d5bd9b9689e39cfd82daf7f5822"
         }
       }
     },
@@ -2452,14 +2464,6 @@
         }
       }
     },
-    "zzzzzzzzz-ohos-search-confinement.diff": {
-      "0.2.2-rc.1": {
-        "node_modules/@deepseek-ai/dsh-tool-fs-search/lib/index.js": {
-          "after": "02585d4274a8ce32dcdbd6018bfee66b56101baaa8f054406b7fae1301fd1ecf",
-          "before": "dae4bbd4895f2643e91ccd74e6407abeb76f5019d7b4403795a257f157d43b2b"
-        }
-      }
-    },
     "zzzzzzzzz-plugin-detail-body-cancel.diff": {
       "0.2.2-rc.1": {
         "node_modules/@deepseek-ai/dsh-plugin-detail/lib/index.js": {
@@ -2638,14 +2642,6 @@
         }
       }
     },
-    "zzzzzzzzzz-ohos-shell-limit-description.diff": {
-      "0.2.2-rc.1": {
-        "node_modules/@deepseek-ai/dsh-tool-bash/lib/index.js": {
-          "after": "165a6be735c9268d1918a7345f975e2b47c90f452457388dbeef48dceff9c8a7",
-          "before": "1774c13dca648dbffc7449f226de9a2f11a696eae3dbc18aaf729d996438d74d"
-        }
-      }
-    },
     "zzzzzzzzzz-plugin-manager-log-write-all.diff": {
       "0.2.2-rc.1": {
         "node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js": {
@@ -2687,14 +2683,6 @@
         "node_modules/@deepseek-ai/dsh-api-workspace-files/lib/index.js": {
           "after": "8f0f14f1699e177509f421466ad28a5b84f4274610f58b4ab84b536f1e59439a",
           "before": "1cdd038c3fd7ebc60642280a86ef6eadae43ff05a7bf7eb263a2e47d06676869"
-        }
-      }
-    },
-    "zzzzzzzzzzz-ohos-search-ignore-description.diff": {
-      "0.2.2-rc.1": {
-        "node_modules/@deepseek-ai/dsh-tool-fs-search/lib/index.js": {
-          "after": "0ddd2b2fe82241455fefbf7ab61d6305d5553997433277de9e22a1b08b60595e",
-          "before": "02585d4274a8ce32dcdbd6018bfee66b56101baaa8f054406b7fae1301fd1ecf"
         }
       }
     },
@@ -3777,13 +3765,9 @@
       "ohos-attachment-publication.diff",
       "ohos-mcp-stdio-unavailable.diff",
       "ohos-network-transport.diff",
-      "ohos-virtual-process.diff",
       "ohos-workspace-changes.diff",
       "zzzzzzz-ohos-session-publication.diff",
       "zzzzzzzz-ohos-atomic-publication.diff",
-      "zzzzzzzzz-ohos-search-confinement.diff",
-      "zzzzzzzzzz-ohos-shell-limit-description.diff",
-      "zzzzzzzzzzz-ohos-search-ignore-description.diff",
       "zzzzzzzzzzzz-ohos-composition.diff",
       "zzzzzzzzzzzz-ohos-runtime-capabilities.diff",
       "zzzzzzzzzzzzz-ohos-lifecycle.diff",
@@ -3809,7 +3793,10 @@
       "ohos/dsh-experimental-inspector.diff",
       "ohos/dsh-llm-pi-ai.diff",
       "ohos/dsh-experimental-liveshare.diff",
-      "ohos/dsh-plugin-market.diff"
+      "ohos/dsh-plugin-market.diff",
+      "ohos/dsh-tool-bash.diff",
+      "ohos/dsh-util-ripgrep.diff",
+      "ohos/dsh-tool-fs-search.diff"
     ]
   }
 }

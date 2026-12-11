@@ -258,13 +258,9 @@ piai-openai-chat-cache-evidence.diff
 ohos-attachment-publication.diff
 ohos-mcp-stdio-unavailable.diff
 ohos-network-transport.diff
-ohos-virtual-process.diff
 ohos-workspace-changes.diff
 zzzzzzz-ohos-session-publication.diff
 zzzzzzzz-ohos-atomic-publication.diff
-zzzzzzzzz-ohos-search-confinement.diff
-zzzzzzzzzz-ohos-shell-limit-description.diff
-zzzzzzzzzzz-ohos-search-ignore-description.diff
 zzzzzzzzzzzz-ohos-composition.diff
 zzzzzzzzzzzz-ohos-runtime-capabilities.diff
 zzzzzzzzzzzzz-ohos-lifecycle.diff
@@ -291,3 +287,6 @@ ohos/dsh-experimental-inspector.diff
 ohos/dsh-llm-pi-ai.diff
 ohos/dsh-experimental-liveshare.diff
 ohos/dsh-plugin-market.diff
+ohos/dsh-tool-bash.diff
+ohos/dsh-util-ripgrep.diff
+ohos/dsh-tool-fs-search.diff
