@@ -647,6 +647,10 @@
     lines.forEach(function (item) {
       while (stack.length && item.indent < stack[stack.length - 1].indent) stack.pop();
       var top = stack[stack.length - 1];
+      if (top && item.indent === top.indent && (top.el.tagName === 'OL') !== item.ordered) {
+        stack.pop();
+        top = stack[stack.length - 1];
+      }
       if (!top || item.indent > top.indent) {
         var listEl = el(item.ordered ? 'ol' : 'ul');
         if (item.ordered && item.start > 1) listEl.start = item.start;
