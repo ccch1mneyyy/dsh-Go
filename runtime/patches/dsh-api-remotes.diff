@@ -1,0 +1,329 @@
+# Retain provider-discovery-headers: existing behavior pending 0.3 validation; regression not rerun.
+# Retain phone-model-minimum-reasoning: existing behavior pending 0.3 validation; regression not rerun.
+--- a/node_modules/@deepseek-ai/dsh-api-remotes/lib/client.js
++++ b/node_modules/@deepseek-ai/dsh-api-remotes/lib/client.js
+@@ -12879,20 +12879,45 @@
+ 		//#region ../../llm/llm/lib/typert.remote-client.js
+ 		let _deepseek_ai_dsh_llm_llm_discoverModels_parameter_0$schema$value;
+ 		const _deepseek_ai_dsh_llm_llm_discoverModels_parameter_0$schema = () => _deepseek_ai_dsh_llm_llm_discoverModels_parameter_0$schema$value ??= zod.z.string();
+ 		let _deepseek_ai_dsh_llm_llm_discoverModels_parameter_1$schema$value;
+ 		const _deepseek_ai_dsh_llm_llm_discoverModels_parameter_1$schema = () => _deepseek_ai_dsh_llm_llm_discoverModels_parameter_1$schema$value ??= zod.z.object({
+ 			"provider": zod.z.string().optional().describe("Route the draft is editing, when it edits an existing one. A route whose adapter already knows its models answers from that knowledge instead of asking the endpoint — the adapter's own registry is the better answer, and it costs no network call."),
+ 			"baseURL": zod.z.string().optional().describe("Endpoint to interrogate. Optional because a route the adapter already describes needs none; a route it does not must supply one."),
+ 			"api": zod.z.string().optional().describe("Wire protocol the endpoint speaks, when the draft names one."),
+-			"apiKey": zod.z.string().optional().describe("Credential for this interrogation alone; the harness never stores it.")
++			"apiKey": zod.z.string().optional().describe("Credential for this interrogation alone; the harness never stores it."),
++			"headers": zod.z.array(zod.z.object({
++				"name": zod.z.string(),
++				"value": zod.z.string()
++			})).optional().describe("Request headers for this interrogation only; omission uses the stored profile, and an empty list clears it.")
+ 		});
+ 		let _deepseek_ai_dsh_llm_llm_discoverModels_result$schema$value;
+ 		const _deepseek_ai_dsh_llm_llm_discoverModels_result$schema = () => _deepseek_ai_dsh_llm_llm_discoverModels_result$schema$value ??= zod.z.array(zod.z.object({
++			"id": zod.z.string().describe("Model id the endpoint accepts."),
++			"name": zod.z.string().optional().describe("Human-readable name when the endpoint supplies one."),
++			"contextWindow": zod.z.number().optional().describe("Maximum combined request and response context, when disclosed."),
++			"maxTokens": zod.z.number().optional().describe("Maximum output tokens, when disclosed."),
++			"inputModalities": zod.z.array(zod.z.union([zod.z.literal("text"), zod.z.literal("image")])).optional().describe("Accepted input types when disclosed by the catalog or endpoint; absent means unknown.")
++		}));
++		let _deepseek_ai_dsh_llm_llm_discoverModelsWithHeaders_parameter_0$schema$value;
++		const _deepseek_ai_dsh_llm_llm_discoverModelsWithHeaders_parameter_0$schema = () => _deepseek_ai_dsh_llm_llm_discoverModelsWithHeaders_parameter_0$schema$value ??= zod.z.string();
++		let _deepseek_ai_dsh_llm_llm_discoverModelsWithHeaders_parameter_1$schema$value;
++		const _deepseek_ai_dsh_llm_llm_discoverModelsWithHeaders_parameter_1$schema = () => _deepseek_ai_dsh_llm_llm_discoverModelsWithHeaders_parameter_1$schema$value ??= zod.z.object({
++			"provider": zod.z.string().optional().describe("Route the draft is editing, when it edits an existing one. A route whose adapter already knows its models answers from that knowledge instead of asking the endpoint — the adapter's own registry is the better answer, and it costs no network call."),
++			"baseURL": zod.z.string().optional().describe("Endpoint to interrogate. Optional because a route the adapter already describes needs none; a route it does not must supply one."),
++			"api": zod.z.string().optional().describe("Wire protocol the endpoint speaks, when the draft names one."),
++			"apiKey": zod.z.string().optional().describe("Credential for this interrogation alone; the harness never stores it."),
++			"headers": zod.z.array(zod.z.object({
++				"name": zod.z.string(),
++				"value": zod.z.string()
++			})).optional().describe("Request headers for this interrogation only; omission uses the stored profile, and an empty list clears it.")
++		});
++		let _deepseek_ai_dsh_llm_llm_discoverModelsWithHeaders_result$schema$value;
++		const _deepseek_ai_dsh_llm_llm_discoverModelsWithHeaders_result$schema = () => _deepseek_ai_dsh_llm_llm_discoverModelsWithHeaders_result$schema$value ??= zod.z.array(zod.z.object({
+ 			"id": zod.z.string().describe("Model id the endpoint accepts."),
+ 			"name": zod.z.string().optional().describe("Human-readable name when the endpoint supplies one."),
+ 			"contextWindow": zod.z.number().optional().describe("Maximum combined request and response context, when disclosed."),
+ 			"maxTokens": zod.z.number().optional().describe("Maximum output tokens, when disclosed."),
+ 			"inputModalities": zod.z.array(zod.z.union([zod.z.literal("text"), zod.z.literal("image")])).optional().describe("Accepted input types when disclosed by the catalog or endpoint; absent means unknown.")
+ 		}));
+ 		let _deepseek_ai_dsh_llm_llm_listConfigurableProviders_result$schema$value;
+ 		const _deepseek_ai_dsh_llm_llm_listConfigurableProviders_result$schema = () => _deepseek_ai_dsh_llm_llm_listConfigurableProviders_result$schema$value ??= zod.z.array(zod.z.object({
+@@ -12916,17 +12941,34 @@
+ 		}));
+ 		let _deepseek_ai_dsh_llm_llm_discoverModels_parameter_0_strict$schema$value;
+ 		const _deepseek_ai_dsh_llm_llm_discoverModels_parameter_0_strict$schema = () => _deepseek_ai_dsh_llm_llm_discoverModels_parameter_0_strict$schema$value ??= zod.z.string();
+ 		let _deepseek_ai_dsh_llm_llm_discoverModels_parameter_1_strict$schema$value;
+ 		const _deepseek_ai_dsh_llm_llm_discoverModels_parameter_1_strict$schema = () => _deepseek_ai_dsh_llm_llm_discoverModels_parameter_1_strict$schema$value ??= zod.z.strictObject({
+ 			"provider": zod.z.string().optional().describe("Route the draft is editing, when it edits an existing one. A route whose adapter already knows its models answers from that knowledge instead of asking the endpoint — the adapter's own registry is the better answer, and it costs no network call."),
+ 			"baseURL": zod.z.string().optional().describe("Endpoint to interrogate. Optional because a route the adapter already describes needs none; a route it does not must supply one."),
+ 			"api": zod.z.string().optional().describe("Wire protocol the endpoint speaks, when the draft names one."),
+-			"apiKey": zod.z.string().optional().describe("Credential for this interrogation alone; the harness never stores it.")
++			"apiKey": zod.z.string().optional().describe("Credential for this interrogation alone; the harness never stores it."),
++			"headers": zod.z.array(zod.z.strictObject({
++				"name": zod.z.string(),
++				"value": zod.z.string()
++			})).optional().describe("Request headers for this interrogation only; omission uses the stored profile, and an empty list clears it.")
++		});
++		let _deepseek_ai_dsh_llm_llm_discoverModelsWithHeaders_parameter_0_strict$schema$value;
++		const _deepseek_ai_dsh_llm_llm_discoverModelsWithHeaders_parameter_0_strict$schema = () => _deepseek_ai_dsh_llm_llm_discoverModelsWithHeaders_parameter_0_strict$schema$value ??= zod.z.string();
++		let _deepseek_ai_dsh_llm_llm_discoverModelsWithHeaders_parameter_1_strict$schema$value;
++		const _deepseek_ai_dsh_llm_llm_discoverModelsWithHeaders_parameter_1_strict$schema = () => _deepseek_ai_dsh_llm_llm_discoverModelsWithHeaders_parameter_1_strict$schema$value ??= zod.z.strictObject({
++			"provider": zod.z.string().optional().describe("Route the draft is editing, when it edits an existing one. A route whose adapter already knows its models answers from that knowledge instead of asking the endpoint — the adapter's own registry is the better answer, and it costs no network call."),
++			"baseURL": zod.z.string().optional().describe("Endpoint to interrogate. Optional because a route the adapter already describes needs none; a route it does not must supply one."),
++			"api": zod.z.string().optional().describe("Wire protocol the endpoint speaks, when the draft names one."),
++			"apiKey": zod.z.string().optional().describe("Credential for this interrogation alone; the harness never stores it."),
++			"headers": zod.z.array(zod.z.strictObject({
++				"name": zod.z.string(),
++				"value": zod.z.string()
++			})).optional().describe("Request headers for this interrogation only; omission uses the stored profile, and an empty list clears it.")
+ 		});
+ 		const TYPERT_REMOTE$17 = createTypertRemoteInfo({
+ 			package: "@deepseek-ai/dsh-llm",
+ 			methods: {
+ 				"llm/discoverModels": {
+ 					service: "llm",
+ 					description: "Remote adapter for one draft provider interrogation.",
+ 					implementation: "remoteDiscoverModels",
+@@ -12968,16 +13010,29 @@
+ 									},
+ 									"api": {
+ 										"type": "string",
+ 										"description": "Wire protocol the endpoint speaks, when the draft names one."
+ 									},
+ 									"apiKey": {
+ 										"type": "string",
+ 										"description": "Credential for this interrogation alone; the harness never stores it."
++									},
++									"headers": {
++										"type": "array",
++										"items": {
++											"type": "object",
++											"properties": {
++												"name": { "type": "string" },
++												"value": { "type": "string" }
++											},
++											"required": ["name", "value"],
++											"additionalProperties": true
++										},
++										"description": "Request headers for this interrogation only; omission uses the stored profile, and an empty list clears it."
+ 									}
+ 								},
+ 								"required": [],
+ 								"additionalProperties": true
+ 							}
+ 						},
+ 						strictCodec: {
+ 							mode: "strict",
+@@ -12996,16 +13051,29 @@
+ 									},
+ 									"api": {
+ 										"type": "string",
+ 										"description": "Wire protocol the endpoint speaks, when the draft names one."
+ 									},
+ 									"apiKey": {
+ 										"type": "string",
+ 										"description": "Credential for this interrogation alone; the harness never stores it."
++									},
++									"headers": {
++										"type": "array",
++										"items": {
++											"type": "object",
++											"properties": {
++												"name": { "type": "string" },
++												"value": { "type": "string" }
++											},
++											"required": ["name", "value"],
++											"additionalProperties": false
++										},
++										"description": "Request headers for this interrogation only; omission uses the stored profile, and an empty list clears it."
+ 									}
+ 								},
+ 								"required": [],
+ 								"additionalProperties": false
+ 							}
+ 						}
+ 					}],
+ 					cancellation: { parameter: "signal" },
+@@ -13048,16 +13116,171 @@
+ 								"additionalProperties": true
+ 							}
+ 						}
+ 					},
+ 					sourceLocation: {
+ 						"file": "packages/llm/llm/src/index.ts",
+ 						"line": 643,
+ 						"column": 9
++					}
++				},
++				"llm/discoverModelsWithHeaders": {
++					service: "llm",
++					description: "Interrogate a draft with explicit request headers. A separate Remote entry lets older Hosts reject this capability instead of stripping the field.",
++					implementation: "remoteDiscoverModelsWithHeaders",
++					invocation: { kind: "direct" },
++					parameters: [{
++						name: "settingsNs",
++						description: "namespace whose registered discovery serves this draft.",
++						source: "json",
++						codec: {
++							mode: "strict",
++							typeSymbol: "@deepseek-ai/dsh-llm#llm/discoverModelsWithHeaders:settingsNs",
++							create: _deepseek_ai_dsh_llm_llm_discoverModelsWithHeaders_parameter_0$schema,
++							jsonSchema: { "type": "string" }
++						},
++						strictCodec: {
++							mode: "strict",
++							typeSymbol: "@deepseek-ai/dsh-llm#llm/discoverModelsWithHeaders:settingsNs",
++							create: _deepseek_ai_dsh_llm_llm_discoverModelsWithHeaders_parameter_0_strict$schema,
++							jsonSchema: { "type": "string" }
++						}
++					}, {
++						name: "request",
++						description: "endpoint, protocol, one-shot credential and request headers.",
++						source: "json",
++						codec: {
++							mode: "strict",
++							typeSymbol: "@deepseek-ai/dsh-llm/types#LlmModelDiscoveryRequest",
++							create: _deepseek_ai_dsh_llm_llm_discoverModelsWithHeaders_parameter_1$schema,
++							jsonSchema: {
++								"type": "object",
++								"properties": {
++									"provider": {
++										"type": "string",
++										"description": "Route the draft is editing, when it edits an existing one. A route whose adapter already knows its models answers from that knowledge instead of asking the endpoint — the adapter's own registry is the better answer, and it costs no network call."
++									},
++									"baseURL": {
++										"type": "string",
++										"description": "Endpoint to interrogate. Optional because a route the adapter already describes needs none; a route it does not must supply one."
++									},
++									"api": {
++										"type": "string",
++										"description": "Wire protocol the endpoint speaks, when the draft names one."
++									},
++									"apiKey": {
++										"type": "string",
++										"description": "Credential for this interrogation alone; the harness never stores it."
++									},
++									"headers": {
++										"type": "array",
++										"items": {
++											"type": "object",
++											"properties": {
++												"name": { "type": "string" },
++												"value": { "type": "string" }
++											},
++											"required": ["name", "value"],
++											"additionalProperties": true
++										},
++										"description": "Request headers for this interrogation only; omission uses the stored profile, and an empty list clears it."
++									}
++								},
++								"required": [],
++								"additionalProperties": true
++							}
++						},
++						strictCodec: {
++							mode: "strict",
++							typeSymbol: "@deepseek-ai/dsh-llm/types#LlmModelDiscoveryRequest",
++							create: _deepseek_ai_dsh_llm_llm_discoverModelsWithHeaders_parameter_1_strict$schema,
++							jsonSchema: {
++								"type": "object",
++								"properties": {
++									"provider": {
++										"type": "string",
++										"description": "Route the draft is editing, when it edits an existing one. A route whose adapter already knows its models answers from that knowledge instead of asking the endpoint — the adapter's own registry is the better answer, and it costs no network call."
++									},
++									"baseURL": {
++										"type": "string",
++										"description": "Endpoint to interrogate. Optional because a route the adapter already describes needs none; a route it does not must supply one."
++									},
++									"api": {
++										"type": "string",
++										"description": "Wire protocol the endpoint speaks, when the draft names one."
++									},
++									"apiKey": {
++										"type": "string",
++										"description": "Credential for this interrogation alone; the harness never stores it."
++									},
++									"headers": {
++										"type": "array",
++										"items": {
++											"type": "object",
++											"properties": {
++												"name": { "type": "string" },
++												"value": { "type": "string" }
++											},
++											"required": ["name", "value"],
++											"additionalProperties": false
++										},
++										"description": "Request headers for this interrogation only; omission uses the stored profile, and an empty list clears it."
++									}
++								},
++								"required": [],
++								"additionalProperties": false
++							}
++						}
++					}],
++					cancellation: { parameter: "signal" },
++					result: {
++						mode: "strict",
++						typeSymbol: "@deepseek-ai/dsh-llm#llm/discoverModelsWithHeaders:result",
++						create: _deepseek_ai_dsh_llm_llm_discoverModelsWithHeaders_result$schema,
++						description: "advertised models in endpoint order.",
++						jsonSchema: {
++							"type": "array",
++							"items": {
++								"type": "object",
++								"properties": {
++									"id": {
++										"type": "string",
++										"description": "Model id the endpoint accepts."
++									},
++									"name": {
++										"type": "string",
++										"description": "Human-readable name when the endpoint supplies one."
++									},
++									"contextWindow": {
++										"type": "number",
++										"description": "Maximum combined request and response context, when disclosed."
++									},
++									"maxTokens": {
++										"type": "number",
++										"description": "Maximum output tokens, when disclosed."
++									},
++									"inputModalities": {
++										"type": "array",
++										"items": {
++											"type": "string",
++											"enum": ["text", "image"]
++										},
++										"description": "Accepted input types when disclosed by the catalog or endpoint; absent means unknown."
++									}
++								},
++								"required": ["id"],
++								"additionalProperties": true
++							}
++						}
++					},
++					sourceLocation: {
++						"file": "packages/llm/llm/src/index.ts",
++						"line": 672,
++						"column": 3
+ 					}
+ 				},
+ 				"llm/listConfigurableProviders": {
+ 					service: "llm",
+ 					description: "List every declared configurable provider, registered or dormant.",
+ 					invocation: { kind: "direct" },
+ 					parameters: [],
+ 					result: {
+--- a/node_modules/@deepseek-ai/dsh-api-remotes/lib/client.js
++++ b/node_modules/@deepseek-ai/dsh-api-remotes/lib/client.js
+@@ -21170,6 +21170,7 @@
+ 							"name": zod.z.string().readonly(),
+ 							"description": zod.z.string().readonly().optional()
+ 						})).readonly(),
++						"minimum": zod.z.object({ effort: zod.z.string(), maxTokens: zod.z.number(), adaptive: zod.z.boolean().optional() }).readonly().optional(),
+ 						"defaultEffort": zod.z.string().readonly().optional()
+ 					}).readonly().optional(),
+ 					"badge": zod.z.object({

@@ -1,0 +1,29 @@
+# Reject unknown core append types before single or batch publication; upstream still accepts history its reader rejects (session-event-admission).
+# Preserve the generated deletion admission seam when entering the new SessionStore package (session-deletion-*).
+--- a/node_modules/@deepseek-ai/dsh-session-store/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-session-store/lib/index.js
+@@ -2,7 +2,7 @@
+ import { deepFreeze, snapshotJsonValue } from "@deepseek-ai/dsh-util-values";
+ import { scopeOf, scopeTarget } from "@deepseek-ai/dsh-scope";
+ import { HarnessError } from "@deepseek-ai/dsh-error";
+-import { MESSAGE_PROJECTION_EVENT_TYPES, SessionLogOffset, SessionSeq, assertSourceEventReferences, checkSessionLog, deriveEventMessage, needsInheritedSeedMarker, validateSessionEventData, validateSurfaceMetadata } from "@deepseek-ai/dsh-session";
++import { KNOWN_SESSION_EVENT_TYPES, MESSAGE_PROJECTION_EVENT_TYPES, SessionLogOffset, SessionSeq, assertSourceEventReferences, checkSessionLog, deriveEventMessage, needsInheritedSeedMarker, validateSessionEventData, validateSurfaceMetadata } from "@deepseek-ai/dsh-session";
+ import { SESSION_STATE_UNREGISTERED } from "@deepseek-ai/dsh-session-data";
+ import { callConfigEquals } from "@deepseek-ai/dsh-llm";
+ //#region lib/types/surface.js
+@@ -873,6 +873,7 @@
+ }
+ /** Copy live append inputs before sequence assignment. */
+ function snapshotAppend(type, data, opts, subject) {
++	if (!KNOWN_SESSION_EVENT_TYPES.has(type)) throw new TypeError("session.append only accepts known core event types; use appendPluginRecord for plugin records");
+ 	const surfaceOp = opts?.surfaceOp;
+ 	const sourceEventSeqs = opts?.sourceEventSeqs;
+ 	const dataSnapshot = snapshotJsonValue(data);
+@@ -1273,6 +1274,7 @@
+ 	}
+ 	enter(session) {
+ 		const id = session.id;
++		this.ctx.get("sessionPersistence")?.dshGoDeletion?.assertAdmit(id);
+ 		const carrier = scopeTarget(session, scopeOf(this.ctx));
+ 		if (this.store.has(id)) throw new Error(`session "${id}" already exists`);
+ 		if (attachments.get(session) != null) throw new Error(`session "${id}" is already attached to a store`);

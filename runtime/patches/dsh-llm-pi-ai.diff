@@ -1,0 +1,329 @@
+# Resolve repeated developer tool additions without repeated scans: 0.3 still searches every time; piai-developer-tools.test.mjs.
+# Cancel rejected discovery response bodies before returning: 0.3 leaves stalled bodies open; piai-developer-tools.test.mjs.
+# Check cancellation after entering the real credential queue: 0.3 can commit a cancelled login later; credential-login-queue.test.mjs.
+# Start with an empty public Models collection: 0.3 registers then clears all builtins and retains unrelated refresh state; piai-developer-tools.test.mjs.
+# Preserve observed usage separately from normalized zero defaults: 0.3 loses absence and explicit-zero evidence; piai-usage-evidence.test.mjs.
+# Scope sparse OpenAI and Gemini counters to their response identity: 0.3 drops early counts and cache revisions; piai-usage-evidence.test.mjs.
+# Preserve independent Anthropic delta input/cache revisions: 0.3 exposes only normalized totals; piai-usage-evidence.test.mjs.
+# Carry Bedrock metadata cache evidence: 0.3 drops reported presence; piai-bedrock-usage-evidence.test.mjs.
+# Repair empty tool names only in detached request history: 0.3 still sends rejected names; empty-tool-name-replay.test.mjs.
+# Retain provider-discovery-headers: existing behavior pending 0.3 validation; regression not rerun.
+# Retain piai-tool-call-id: existing behavior pending 0.3 validation; regression not rerun.
+# Retain phone-model-minimum-reasoning: existing behavior pending 0.3 validation; regression not rerun.
+# Retain piai-anthropic-initial-rejection: existing behavior pending 0.3 validation; regression not rerun.
+--- a/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
+@@ -8,7 +8,8 @@
+ import { extractTextContent, requestImageBudgetFailure, uniqueRequestImageRefs } from "@deepseek-ai/dsh-llm/message";
+ import { requestImageDimensions } from "@deepseek-ai/dsh-attachment";
+ import z from "@deepseek-ai/schemastery";
+-import { builtinModels, builtinProviders, getAllBuiltinModels, getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
++import { createModels } from "@earendil-works/pi-ai/models";
++import { builtinProviders, getAllBuiltinModels, getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
+ import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
+ import { googleGenerativeAIApi } from "@earendil-works/pi-ai/api/google-generative-ai.lazy";
+ import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
+@@ -779,17 +780,6 @@
+ }
+ //#endregion
+ //#region lib/types/models.js
+-/** pi-ai model helpers assembled from public narrow entry points. */
+-/**
+-* Create an empty pi-ai collection without importing its aggregate entry point.
+-* @param options - credential storage and ambient authentication integrations.
+-* @returns a mutable collection with no registered providers.
+-*/
+-function createModels(options) {
+-	const models = builtinModels(options);
+-	models.clearProviders();
+-	return models;
+-}
+ /**
+ * Create the static, single-protocol provider used by configured custom routes.
+ * @param input - provider identity, models, authentication, and protocol implementation.
+@@ -1353,13 +1343,24 @@
+ }
+ /** Keep one developer event in one system update, resolving its projected tool declarations. */
+ function appendDeveloper(message, options, messages) {
++	let toolsByName;
++	let toolCursor = 0;
+ 	const content = systemText(message.content);
+ 	const toolsAdded = [];
+ 	const toolsRemoved = [];
+ 	for (const block of message.content) switch (block.type) {
+ 		case "text": break;
+ 		case "tool-addition": {
+-			const tool = options.tools?.find((tool) => tool.name === block.toolName);
++			let tool;
++			if (toolsAdded.length === 0) tool = options.tools?.find((tool) => tool.name === block.toolName);
++			else {
++				toolsByName ??= /* @__PURE__ */ new Map();
++				while (!toolsByName.has(block.toolName) && toolCursor < options.tools.length) {
++					const candidate = options.tools[toolCursor++];
++					if (!toolsByName.has(candidate.name)) toolsByName.set(candidate.name, candidate);
++				}
++				tool = toolsByName.get(block.toolName);
++			}
+ 			if (tool === void 0) throw new LlmError(`pi-ai tool update references undeclared tool "${block.toolName}"`, "INVALID_REQUEST");
+ 			toolsAdded.push(piTool(tool));
+ 			break;
+@@ -1527,10 +1528,108 @@
+ * @returns harness counts with pi-ai's exact total; cache fields appear only
+ *   when non-zero (pi-ai reports zeros, not absence).
+ */
+-function mapUsage(usage) {
++function observedPiUsage(event, evidence, api) {
++	if (api === "google-generative-ai" || api === "google-vertex") {
++		// Gemini counters are per-response snapshots. Missing fields leave an
++		// earlier observation intact; a present zero is a revision.
++		const id = event?.responseId;
++		if (!evidence.google || id != null && evidence.google.id != null && id !== evidence.google.id) evidence.google = {};
++		const google = evidence.google;
++		if (id != null) google.id = id;
++		if (event?.usageMetadata) {
++			for (const key of ["promptTokenCount", "cachedContentTokenCount", "candidatesTokenCount", "thoughtsTokenCount", "totalTokenCount"]) {
++				const n = event.usageMetadata[key];
++				if (n != null) google[key] = Number.isSafeInteger(n) && n >= 0 ? n : -1;
++			}
++		}
++		return;
++	}
++	const raw = event?.response?.usage ?? event?.usage ?? event?.choices?.[0]?.usage ??
++		(event?.type === "message_start" ? event.message?.usage : undefined);
++	function field(key, value, counts = evidence) {
++		if (value !== undefined) counts[key] = Number.isSafeInteger(value) && value >= 0 ? value : -1;
++	}
++	if (api === "openai-completions" || api === "openai-responses" || api === "azure-openai-responses" || api === "openai-codex-responses") {
++		const chat = api === "openai-completions";
++		const id = chat ? event?.id : event?.response?.id;
++		const phase = api === "openai-codex-responses" && event?.type === "response.done" ? "response.completed" : event?.type;
++		// Named Chat chunks and Responses lifecycle events delimit snapshots.
++		// An anonymous Chat chunk without usage carries no such evidence.
++		if (raw == null && (chat ? !id : !["response.created", "response.in_progress", "response.completed", "response.incomplete", "response.failed"].includes(phase))) return;
++		if (!id || evidence.openAI?.id !== id) evidence.openAI = { id, api, counts: {} };
++		const counts = evidence.openAI.counts;
++		const input = chat ? raw?.prompt_tokens : raw?.input_tokens;
++		const output = chat ? raw?.completion_tokens : raw?.output_tokens;
++		// Compatible streams can omit a cumulative counter or send null.
++		// Neither revises an observation, while a numeric zero does.
++		if (input != null) {
++			counts.hasNormalizedInput = true;
++			field("inputTokens", input, counts);
++		}
++		if (chat) {
++			// Optional cache details can arrive separately from the gross prompt count.
++			const read = raw?.prompt_tokens_details?.cached_tokens ?? raw?.prompt_cache_hit_tokens ?? raw?.cached_tokens;
++			const write = raw?.prompt_tokens_details?.cache_write_tokens;
++			if (read != null) field("cacheReadTokens", read, counts);
++			if (write != null) field("cacheWriteTokens", write, counts);
++		}
++		if (output != null) field("outputTokens", output, counts);
++		return;
++	}
++	if (raw != null && typeof raw === "object") {
++		if (Object.hasOwn(raw, "prompt_tokens")) evidence.hasNormalizedInput = true;
++		if (event?.type === "message_start" || event?.type === "message_delta") {
++			// Each cumulative Messages counter can be revised independently.
++			if (event.type === "message_start" || raw.input_tokens != null) field("inputTokens", raw.input_tokens);
++			if (raw.cache_read_input_tokens != null) field("cacheReadTokens", raw.cache_read_input_tokens);
++			if (raw.cache_creation_input_tokens != null) field("cacheWriteTokens", raw.cache_creation_input_tokens);
++		} else if (Object.hasOwn(raw, "input_tokens")) evidence.hasNormalizedInput = true;
++		field("outputTokens", raw.completion_tokens);
++		if (event?.type !== "message_start") field("outputTokens", raw.output_tokens);
++	}
++	const bedrock = event?.metadata?.usage;
++	if (bedrock != null) {
++		field("inputTokens", bedrock.inputTokens);
++		field("outputTokens", bedrock.outputTokens);
++		field("cacheReadTokens", bedrock.cacheReadInputTokens);
++		field("cacheWriteTokens", bedrock.cacheWriteInputTokens);
++	}
++}
++function mapGoogleUsage(counts) {
++	const { promptTokenCount: prompt, cachedContentTokenCount: cache, candidatesTokenCount: candidates, thoughtsTokenCount: thoughts } = counts;
++	const read = cache ?? 0;
++	const input = prompt === undefined ? 0 : read < 0 || prompt < read ? -1 : prompt - read;
++	const generated = (candidates ?? 0) + (thoughts ?? 0);
++	const output = candidates < 0 || thoughts < 0 || !Number.isSafeInteger(generated) ? -1 : generated;
++	const reported = {};
++	if (prompt !== undefined) {
++		reported.inputTokens = input;
++		reported.cacheWriteTokens = 0;
++	}
++	if (cache !== undefined) reported.cacheReadTokens = read;
++	if (candidates !== undefined || thoughts !== undefined) reported.outputTokens = output;
++	return { inputTokens: input, outputTokens: output, reported, totalTokens: counts.totalTokenCount ?? 0,
++		...read > 0 ? { cacheReadTokens: read } : {} };
++}
++function mapUsage(usage, evidence) {
++	if (evidence.google) return mapGoogleUsage(evidence.google);
++	const { hasNormalizedInput, ...reported } = evidence.openAI?.counts ?? evidence;
++	if (hasNormalizedInput) {
++		if (reported.inputTokens !== -1) reported.inputTokens = usage.input;
++		if (evidence.openAI?.api !== "openai-completions") {
++			reported.cacheReadTokens = usage.cacheRead;
++			reported.cacheWriteTokens = usage.cacheWrite;
++		}
++	}
++	// Adapters without a raw-frame hook can still prove a non-zero count.
++	if (!evidence.openAI) {
++		if (reported.outputTokens === undefined && usage.output > 0) reported.outputTokens = usage.output;
++		if (reported.inputTokens === undefined && usage.input > 0) reported.inputTokens = usage.input;
++	}
+ 	return {
+ 		inputTokens: usage.input,
+ 		outputTokens: usage.output,
++		reported,
+ 		totalTokens: usage.totalTokens,
+ 		...usage.cacheRead > 0 ? { cacheReadTokens: usage.cacheRead } : {},
+ 		...usage.cacheWrite > 0 ? { cacheWriteTokens: usage.cacheWrite } : {}
+@@ -1712,7 +1811,7 @@
+ *   `INVALID_TOOL_ARGUMENTS` when completed tool arguments are invalid. Length-limited
+ *   output retains its terminal reason so the assembler can discard incomplete calls.
+ */
+-async function* toStreamChunks(events, contextWindow, callerSignal, requestedModel, prefixDigest, lastResponse) {
++async function* toStreamChunks(events, contextWindow, callerSignal, requestedModel, prefixDigest, lastResponse, usageEvidence) {
+ 	const toolIds = /* @__PURE__ */ new Map();
+ 	let argumentsError;
+ 	for await (const event of events) switch (event.type) {
+@@ -1810,7 +1909,7 @@
+ 		case "done":
+ 			yield {
+ 				type: "usage",
+-				usage: mapUsage(event.message.usage)
++				usage: mapUsage(event.message.usage, usageEvidence)
+ 			};
+ 			if (argumentsError !== void 0 && event.message.stopReason !== "length") throw new LlmError(argumentsError, "INVALID_TOOL_ARGUMENTS");
+ 			yield {
+@@ -1822,7 +1921,7 @@
+ 		case "error":
+ 			yield {
+ 				type: "usage",
+-				usage: mapUsage(event.error.usage)
++				usage: mapUsage(event.error.usage, usageEvidence)
+ 			};
+ 			yield {
+ 				type: "finish",
+@@ -2319,9 +2418,16 @@
+ 						count
+ 					});
+ 				});
++				if (model.api === "openai-completions") for (const message of context.messages) {
++					if (message.role === "assistant") {
++						for (const block of message.content) if (block.type === "toolCall" && block.name === "") block.name = "unknown";
++					} else if (message.role === "toolResult" && message.toolName === "") message.toolName = "unknown";
++				}
++				const usageEvidence = {};
+ 				let lastResponse;
+ 				const iterator = toStreamChunks(snapshot.models.streamSimple(model, context, {
+ 					...profileOptions(profile, reasoning, apiKey),
++					onProviderStreamEvent: (event) => observedPiUsage(event, usageEvidence, model.api),
+ 					onResponse: (response) => {
+ 						lastResponse = response;
+ 					},
+@@ -2330,7 +2436,7 @@
+ 					...options.sessionId === void 0 ? {} : { sessionId: String(options.sessionId) },
+ 					signal: watchdog.signal,
+ 					headers: requestHeaders(profile.headers, options, model.baseUrl, this.config.prepareHeaders)
+-				}), model.contextWindow, options.signal, model.id, digest, () => lastResponse)[Symbol.asyncIterator]();
++				}), model.contextWindow, options.signal, model.id, digest, () => lastResponse, usageEvidence)[Symbol.asyncIterator]();
+ 				let exhausted = false;
+ 				try {
+ 					while (true) {
+@@ -2497,9 +2603,10 @@
+ 			}
+ 			return mine;
+ 		},
+-		async modify(providerId, mutate) {
++		async modify(providerId, mutate, options) {
+ 			if (!isCredentialKeySegment(providerId)) throw new LlmError(`llm-pi-ai: provider id "${providerId}" cannot address a stored credential record (a record id is a lowercase hyphenated identifier); authenticate this route through apiKeyEnv instead of a stored credential`, "UNSTORABLE_PROVIDER_ID");
+ 			return toPiCredential(await writableStore(ctx).modifyRecord(recordKeyFor(providerId), async (current) => {
++				options?.signal?.throwIfAborted();
+ 				const next = await mutate(toPiCredential(current));
+ 				return next === void 0 ? void 0 : toRecord(next);
+ 			}));
+@@ -2800,7 +2907,10 @@
+ 		if (request.signal?.aborted) throw new LlmError("model discovery aborted by caller", "ABORTED", { cause: error });
+ 		throw new LlmError(`could not reach ${url}`, "DISCOVERY_FAILED", { cause: error });
+ 	}
+-	if (!response.ok) throw new LlmError(`${url} answered ${response.status}${response.status === 401 || response.status === 403 ? "; check the API key" : ""}`, "DISCOVERY_FAILED");
++	if (!response.ok) {
++		await response.body?.cancel().catch(() => {});
++		throw new LlmError(`${url} answered ${response.status}${response.status === 401 || response.status === 403 ? "; check the API key" : ""}`, "DISCOVERY_FAILED");
++	}
+ 	let text;
+ 	try {
+ 		text = await readBounded(response, url);
+--- a/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
+@@ -2451,17 +2451,18 @@
+ 	const api = request.api ?? "openai-completions";
+ 	if (!LISTABLE_PROTOCOLS.has(api)) throw new LlmError(`pi-ai protocol "${api}" has no model listing this build can read; enter this provider's models by hand`, "DISCOVERY_UNSUPPORTED");
+ 	const url = listingUrl(request.baseURL, api);
+ 	const stored = storedProfile?.();
+ 	const supplied = request.apiKey ?? await stored?.resolveApiKey();
+ 	const apiKey = supplied === void 0 ? void 0 : usableProbeKey(supplied);
+ 	let response;
+ 	try {
+-		const headers = new Headers(stored?.headers === void 0 ? void 0 : Object.entries(stored.headers));
++		const configuredHeaders = request.headers?.map(({ name, value }) => [name, value]) ?? (stored?.headers === void 0 ? void 0 : Object.entries(stored.headers));
++		const headers = new Headers(configuredHeaders);
+ 		headers.set("accept", "application/json");
+ 		if (api === "anthropic-messages") {
+ 			headers.set("anthropic-version", ANTHROPIC_VERSION);
+ 			if (apiKey !== void 0) headers.set("x-api-key", apiKey);
+ 		} else if (apiKey !== void 0) headers.set("authorization", `Bearer ${apiKey}`);
+ 		for (const [name, value] of Object.entries(attributionHeaders())) headers.set(name, value);
+ 		response = await fetch(url, {
+ 			method: "GET",
+--- a/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
+@@ -1692,3 +1692,3 @@
+ 					type: "tool-call",
+-					id: brandString(event.toolCall.id),
++					id: brandString(event.toolCall.id || `call_${Date.now()}_${event.contentIndex}`),
+ 					name: event.toolCall.name,
+--- a/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
+@@ -8,7 +8,7 @@
+ import { credentialKey, credentialKeyId, credentialKeyScope, credentialRef, isCredentialKeySegment, isCredentialRefName } from "@deepseek-ai/dsh-credentials";
+ import { createModels } from "@earendil-works/pi-ai/models";
+ import { builtinProviders, getAllBuiltinModels, getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
+-import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
++import { anthropicMessagesApi, mapThinkingLevelToEffort, usesAdaptiveThinking } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
+ import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
+ import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
+ import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
+@@ -1875,8 +1875,17 @@
+ */
+ function reasoningInfo(model, defaultLevel) {
+ 	if (!model.reasoning) return {};
++	const levels = getSupportedThinkingLevels(model);
++	const lowest = levels[0];
++	const adaptive = lowest !== void 0 && lowest !== "off" && model.api === "anthropic-messages" ? usesAdaptiveThinking(model) : void 0;
++	const minimum = lowest === void 0 || lowest === "off" ? void 0 : {
++		effort: adaptive ? mapThinkingLevelToEffort(model, lowest) : model.thinkingLevelMap?.[lowest] ?? lowest,
++		maxTokens: model.maxTokens,
++		...adaptive === void 0 ? {} : { adaptive }
++	};
+ 	return { reasoning: {
+-		efforts: getSupportedThinkingLevels(model).map((level) => ({
++		...minimum === void 0 ? {} : { minimum },
++		efforts: levels.map((level) => ({
+ 			id: ReasoningEffortId(level),
+ 			name: `${level.charAt(0).toUpperCase()}${level.slice(1)}`
+ 		})),
+--- a/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js
+@@ -1672,7 +1672,10 @@
+ 				kind: "error",
+ 				failure: {
+ 					message: text,
+-					code: classifyPiAiError(text)
++					code: classifyPiAiError(text),
++					...(message[Symbol.for("dsh-go.initialAnthropicRejection")] === undefined ? {} : {
++						[Symbol.for("dsh-go.initialAnthropicRejection")]: message[Symbol.for("dsh-go.initialAnthropicRejection")]
++					})
+ 				}
+ 			};
+ 		}

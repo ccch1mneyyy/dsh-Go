@@ -298,7 +298,7 @@ def cmd_patch_dynstr(args):
 # ---------------------------------------------------------------------------
 # DSH source patches (runtime/patches): strict unified diffs, pinned per DSH version
 # ---------------------------------------------------------------------------
-def parse_unified_diff(text):
+def parse_unified_diff(text, created=None):
     """[(relpath, [(old_lines, new_lines)])] for a plain unified diff (a/ b/ prefixes, no fuzz)."""
     files, by_path, cur = [], {}, None
     lines = text.split("\n")
@@ -314,6 +314,8 @@ def parse_unified_diff(text):
             path = path[2:] if path.startswith("b/") else path
             if path.startswith("/") or ".." in path.split("/"):
                 raise ValueError("unsafe path in diff: " + path)
+            if created is not None and line[4:].strip() == "/dev/null":
+                created.add(path)
             if path not in by_path:
                 by_path[path] = (path, [])
                 files.append(by_path[path])
@@ -431,7 +433,16 @@ def cmd_patch_dsh(args):
     pins = json.load(open(pins_path)) if os.path.isfile(pins_path) else {}
     names, all_names = select_dsh_patches(pins, args.patches, args.target)
     print("DSH patch target: %s; selected %d of %d declared patches" % (args.target, len(names), len(all_names)))
-    parsed = {name: parse_unified_diff(open(os.path.join(args.patches, name), encoding="utf-8", newline="").read()) for name in names}
+    created = set()
+    parsed = {name: parse_unified_diff(open(os.path.join(args.patches, name), encoding="utf-8", newline="").read(), created) for name in names}
+
+    def read_input(rel):
+        try:
+            return open(os.path.join(args.prefix, rel), "rb").read()
+        except FileNotFoundError:
+            if rel not in created:
+                raise
+            return b""
     # Several independently reviewed patches may touch the same file. Their
     # pins must form one ordered chain, and a fully patched tree is a valid
     # idempotent input. Never accept an arbitrary intermediate/custom hash.
@@ -458,7 +469,7 @@ def cmd_patch_dsh(args):
         # Inspect all selected inputs before writing any. An OHOS-final hash is
         # not an Android state merely because the runtime branch would be inert.
         for rel, states in chain.items():
-            actual = hashlib.sha256(open(os.path.join(args.prefix, rel), "rb").read()).hexdigest()
+            actual = hashlib.sha256(read_input(rel)).hexdigest()
             if actual not in states:
                 sys.exit("target %s: %s sha256 %s differs from the vetted DSH %s patch chain" %
                          (args.target, rel, actual, args.dsh_version))
@@ -492,7 +503,7 @@ def cmd_patch_dsh(args):
         observed = {}
         for rel, hunks in diff:
             path = os.path.join(args.prefix, rel)
-            raw = open(path, "rb").read()
+            raw = read_input(rel)
             before = hashlib.sha256(raw).hexdigest()
             pin = (want or {}).get(rel)
             if not args.record:
@@ -509,7 +520,9 @@ def cmd_patch_dsh(args):
             after = hashlib.sha256(out).hexdigest()
             if not args.record and after != pin["after"]:
                 sys.exit("%s: %s patched sha256 %s != pinned %s" % (name, rel, after, pin["after"]))
-            mode = os.stat(path).st_mode & 0o777
+            mode = os.stat(path).st_mode & 0o777 if os.path.exists(path) else 0o644
+            if rel in created:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
             tmp = path + ".dsh-app-patch"
             with open(tmp, "wb") as f:
                 f.write(out)

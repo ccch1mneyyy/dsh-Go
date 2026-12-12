@@ -1,0 +1,10 @@
+# Retain web-composer-mobile-newline: existing behavior pending 0.3 validation; regression not rerun.
+--- a/node_modules/@deepseek-ai/dsh-client-ui-conversation/lib/client.js
++++ b/node_modules/@deepseek-ai/dsh-client-ui-conversation/lib/client.js
+@@ -21225,2 +21225,4 @@
+-				event?.preventDefault();
+-				if (event?.repeat === true) return true;
++				// Let Lexical handle mobile newline input; explicit accelerated send stays available.
++				if (!event?.ctrlKey && !event?.metaKey && (0, _deepseek_ai_dsh_client_ui_primitives.isMobileDevice)()) return false;
++				event?.preventDefault();
++				if (event?.repeat === true) return true;

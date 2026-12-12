@@ -120,6 +120,27 @@ class PatchDsh(unittest.TestCase):
         self.assertEqual(again.returncode, 0, again.stdout)
         self.assertEqual(read(self.target), final)
 
+    def test_new_package_file_records_applies_and_rejects_existing_content(self):
+        rel = "node_modules/@x/web/lib/helpers/new.js"
+        body = "export const value = 1;\n"
+        patch = "--- /dev/null\n+++ b/%s\n@@ -0,0 +1,1 @@\n+%s" % (rel, body)
+        Path(self.patches, "guard.diff").write_text(patch)
+        recorded = self.run_cli("--target", "android", "--dsh-version", "1.0.0", "--record")
+        self.assertEqual(recorded.returncode, 0, recorded.stdout)
+        target = Path(self.prefix, rel)
+        self.assertEqual(target.read_text(), body)
+        pin = load(Path(self.patches, "pins.json"))["patches"]["guard.diff"]["1.0.0"][rel]
+        self.assertEqual(pin, {"before": sha(""), "after": sha(body)})
+        target.unlink()
+        applied = self.run_cli("--target", "android", "--dsh-version", "1.0.0")
+        self.assertEqual(applied.returncode, 0, applied.stdout)
+        again = self.run_cli("--target", "android", "--dsh-version", "1.0.0")
+        self.assertEqual(again.returncode, 0, again.stdout)
+        target.write_text("existing user content\n")
+        rejected = self.run_cli("--target", "android", "--dsh-version", "1.0.0")
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertEqual(target.read_text(), "existing user content\n")
+
     def test_git_diff_preserves_final_newline_and_text_bytes(self):
         cases = [
             ("value = 1", "value = 2"),
@@ -514,16 +535,20 @@ class PatchDsh(unittest.TestCase):
         self.assertEqual(pins["targetSets"]["android"], android)
         self.assertEqual(pins["targetSets"]["ohos"], ohos)
 
-    @unittest.skipUnless(os.environ.get("DSH_FS_LOCAL_ORIGINAL_JS"),
-                         "set DSH_FS_LOCAL_ORIGINAL_JS to the unpatched npm 0.2.2-rc.1 lib/index.js")
+    @unittest.skipUnless(os.environ.get("DSH_FILE_OPERATIONS_ORIGINAL_DIR"),
+                         "set DSH_FILE_OPERATIONS_ORIGINAL_DIR to the unpatched npm file-operations lib directory")
     def test_shipped_exclusive_create_patch_applies_and_rejects_drift(self):
         shipped = os.path.join(HERE, "..", "patches")
-        name = "fs-create-exclusive.diff"
-        rel = "node_modules/@deepseek-ai/dsh-fs-local/lib/index.js"
+        name = "dsh-util-file-operations.diff"
+        rel = "node_modules/@deepseek-ai/dsh-util-file-operations/lib/index.js"
         pins = load(os.path.join(shipped, "pins.json"))
-        pin = pins["patches"][name]["0.2.2-rc.1"][rel]
-        with open(os.environ["DSH_FS_LOCAL_ORIGINAL_JS"], "rb") as source:
-            original = source.read()
+        pin = pins["patches"][name]["0.3.0-alpha.1"][rel]
+        for path in pins["patches"][name]["0.3.0-alpha.1"]:
+            target_file = Path(self.prefix, path)
+            target_file.parent.mkdir(parents=True, exist_ok=True)
+            source_rel = Path(path).relative_to("node_modules/@deepseek-ai/dsh-util-file-operations/lib")
+            target_file.write_bytes((Path(os.environ["DSH_FILE_OPERATIONS_ORIGINAL_DIR"]) / source_rel).read_bytes())
+        original = Path(self.prefix, rel).read_bytes()
         self.assertEqual(hashlib.sha256(original).hexdigest(), pin["before"])
         target = os.path.join(self.prefix, rel)
         os.makedirs(os.path.dirname(target), exist_ok=True)
@@ -537,15 +562,15 @@ class PatchDsh(unittest.TestCase):
             json.dump({"schema": 2, "targetSets": {"android": [name], "ohos": [name]},
                        "patches": {name: pins["patches"][name]}}, out)
 
-        result = self.run_cli("--target", "android", "--dsh-version", "0.2.2-rc.1")
+        result = self.run_cli("--target", "android", "--dsh-version", "0.3.0-alpha.1")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(sha(read(target)), pin["after"])
-        again = self.run_cli("--target", "android", "--dsh-version", "0.2.2-rc.1")
+        again = self.run_cli("--target", "android", "--dsh-version", "0.3.0-alpha.1")
         self.assertEqual(again.returncode, 0, again.stdout)
         self.assertIn("already patched", again.stdout)
         with open(target, "wb") as out:
             out.write(original + b"// upstream drift\n")
-        changed = self.run_cli("--target", "android", "--dsh-version", "0.2.2-rc.1")
+        changed = self.run_cli("--target", "android", "--dsh-version", "0.3.0-alpha.1")
         self.assertNotEqual(changed.returncode, 0)
         self.assertIn("differs from the vetted", changed.stdout)
         with open(target, "rb") as source:

@@ -1,0 +1,57 @@
+# Retain client-modules-combo-rebuild: existing behavior pending 0.3 validation; regression not rerun.
+# Retain client-modules-manifest-read: existing behavior pending 0.3 validation; regression not rerun.
+# Retain client-modules-combo-buffer: existing behavior pending 0.3 validation; regression not rerun.
+# Retain client-chunk-empty-path: existing behavior pending 0.3 validation; regression not rerun.
+--- a/node_modules/@deepseek-ai/dsh-client-modules/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-client-modules/lib/index.js
+@@ -1006,2 +1006,3 @@
+-	chunkRequest(requestUrl) {
+-		const resourceUrl = `${requestUrl.pathname}${requestUrl.search}`;
++	chunkRequest({ pathname, search }) {
++		const resourceUrl = `${pathname}${search}`;
++		const path = pathname.startsWith(`${PLUGIN_ROUTE}/`) ? pathname.slice(PLUGIN_ROUTE.length + 1) : "";
+@@ -1009,3 +1010,3 @@
+-			const prefix = `/plugins/${record.entry.id}/`;
+-			if (!requestUrl.pathname.startsWith(prefix)) continue;
+-			const requested = requestUrl.pathname.slice(prefix.length);
++			const id = `${record.entry.id}`;
++			if (!path.startsWith(id) || path[id.length] !== "/") continue;
++			const requested = path.slice(id.length + 1);
+--- a/node_modules/@deepseek-ai/dsh-client-modules/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-client-modules/lib/index.js
+@@ -787 +787 @@
+-		const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
++		const pkg = located.manifest ?? JSON.parse(readFileSync(pkgPath, "utf8"));
+@@ -852 +852,2 @@
+-				const name = JSON.parse(readFileSync(candidate, "utf8")).name;
++				const manifest = JSON.parse(readFileSync(candidate, "utf8"));
++				const name = manifest.name;
+@@ -855 +856,2 @@
+-					packageName: name
++					packageName: name,
++					manifest
+--- a/node_modules/@deepseek-ai/dsh-client-modules/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-client-modules/lib/index.js
+@@ -325,2 +325,7 @@
+-function comboScript(input, sourceMapUrl) {
+-	return Buffer.from(sourceMapUrl === void 0 ? input : `${input}//# sourceMappingURL=${sourceMapUrl}\n`);
++function comboScript(parts, sourceMapUrl) {
++	if (sourceMapUrl !== void 0) parts.push(`//# sourceMappingURL=${sourceMapUrl}\n`);
++	const bytes = parts.reduce((size, part) => size + Buffer.byteLength(part), 0);
++	const output = Buffer.allocUnsafe(bytes);
++	let offset = 0;
++	for (const part of parts) offset += output.write(part, offset);
++	return output;
+@@ -396,3 +401,3 @@
+-	let source = "";
+-	for (const resource of resources) source += `${prepareSource(resource).source};\n`;
+-	return comboScript(source, sourceMapUrl);
++	const parts = [];
++	for (const resource of resources) parts.push(prepareSource(resource).source, ";\n");
++	return comboScript(parts, sourceMapUrl);
+--- a/node_modules/@deepseek-ai/dsh-client-modules/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-client-modules/lib/index.js
+@@ -1015,1 +1015,2 @@
+-		const path = pathname.startsWith(`${PLUGIN_ROUTE}/`) ? pathname.slice(PLUGIN_ROUTE.length + 1) : "";
++		const path = pathname.startsWith(`${PLUGIN_ROUTE}/`) ? pathname.slice(PLUGIN_ROUTE.length + 1) : "";
++		if (!path) return;

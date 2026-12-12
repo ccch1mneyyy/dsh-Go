@@ -1,0 +1,54 @@
+# Session deletion: Forget checkpoints and fence stale reads/writes; upstream has no delete lifecycle (session-deletion-core, live).
+# Retain title-cache-refresh: existing behavior pending 0.3 validation; regression not rerun.
+--- a/node_modules/@deepseek-ai/dsh-session-projection-cache/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-session-projection-cache/lib/index.js
+@@ -172,6 +172,7 @@
+ 	* @returns the identity-matching record, or `undefined` (absent or unrelated).
+ 	*/
+ 	recordFor(id, expected) {
++		if (this.ctx.get("sessionPersistence")?.dshGoDeletion?.deleted(id)) return void 0;
+ 		const record = this.requireTable().get(id);
+ 		if (record === void 0) return void 0;
+ 		return identityMatches(record.identity, expected) ? record : void 0;
+@@ -204,6 +205,7 @@
+ 	* @returns the record's rows, or `undefined` when no record exists or its identity differs.
+ 	*/
+ 	checkpointRowsForHeader(header, options) {
++		if (this.ctx.get("sessionPersistence")?.dshGoDeletion?.deleted(header.id)) return void 0;
+ 		const record = this.requireTable().get(header.id);
+ 		if (record === void 0) return void 0;
+ 		const expected = lifecycleIdentityOf(header);
+@@ -295,7 +297,20 @@
+ 		}
+ 	}
+ 	/** Replace one session's stored record with its log identity and a detached snapshot of `rows`. */
++	dshGoDeletionVersion = 1;
++	async dshGoForget(id) {
++		for (const session of this.dirty.keys()) if (session.id === id) {
++			this.markClean(session);
++			this.dirty.delete(session);
++		}
++		await this.requireTable().delete(id);
++	}
+ 	async put(id, identity, rows) {
++		const seam = this.ctx.get("sessionPersistence")?.dshGoDeletion;
++		if (seam !== void 0) return seam.cacheWrite(id, () => this.dshGoPut(id, identity, rows));
++		return this.dshGoPut(id, identity, rows);
++	}
++	async dshGoPut(id, identity, rows) {
+ 		const detached = snapshotJsonValue(rows);
+ 		if (detached === void 0) throw new TypeError("projection checkpoint is not losslessly JSON-serializable (a unit state violates the plain-JSON contract)");
+ 		await this.requireTable().put(id, {
+--- a/node_modules/@deepseek-ai/dsh-session-projection-cache/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-session-projection-cache/lib/index.js
+@@ -189,6 +189,10 @@
+ 	* @returns the viewed block, or `undefined` when no usable row exists for
+ 	*   this lifecycle at the current Session format.
+ 	*/
++	/** Refresh only the requested checkpoint; alternate backends retain their read contract. */
++	async refresh(id) {
++		await this.requireTable().refresh(id);
++	}
+ 	cachedSnapshot(meta, keys) {
+ 		const expected = lifecycleIdentityOf(meta);
+ 		const record = this.requireTable().get(meta.id);
