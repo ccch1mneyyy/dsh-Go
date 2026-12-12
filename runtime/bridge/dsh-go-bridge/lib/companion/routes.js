@@ -77,7 +77,7 @@ function readJson(req, maxBytes = MAX_BODY_BYTES, strictKeys = false) {
 // Store construction does no I/O, including on hosts that never open this page.
 export function createCompanionRoutes({ send, store = createCompanionStore(), signals, ctx, promptContext,
   recall = createRecallCoordinator({ store, promptContext }) }) {
-  let tasks, sessionTools;
+  let tasks, sessionTools, closed = false;
   const auxiliary = createCompanionAuxiliaryRoutes({ ctx, send, readJson });
   const lookup = createCompanionLookupRoutes({ ctx, send, readJson, resolve: auxiliary.resolve });
   function usageRoute(req) {
@@ -131,6 +131,7 @@ export function createCompanionRoutes({ send, store = createCompanionStore(), si
         body = validatePromptContext(await readJson(req, 1024 * 1024));
       }
     }
+    if (closed) throw new CompanionError(409, 'session-unavailable', 'Companion connection ended; synchronize again');
     const sessionId = body?.sessionId ?? new URL(req.url, 'http://dsh-go.invalid').searchParams.get('sessionId');
     if (!contextId(sessionId)) throw invalid();
     const controller = ctx.get('sessionController'), presets = ctx.get('agentPresets');
@@ -144,7 +145,7 @@ export function createCompanionRoutes({ send, store = createCompanionStore(), si
       throw new CompanionError(409, 'wrong-session', 'Context is only available for the full companion preset');
     }
     const session = found.agent.session;
-    const current = () => ctx.get('agents')?.get(sessionId) === found.agent &&
+    const current = () => !closed && ctx.get('agents')?.get(sessionId) === found.agent &&
       found.agent.session === session && presets.presetForSession(session) === FULL_PRESET;
     if (!current()) throw new CompanionError(409, 'session-unavailable', 'Companion session changed; retry after synchronization');
     if (restoringModel) {
@@ -299,6 +300,6 @@ export function createCompanionRoutes({ send, store = createCompanionStore(), si
       }
       return true;
     },
-    dispose() { lookup.dispose(); auxiliary.dispose(); return sessionTools?.dispose(); },
+    dispose() { closed = true; lookup.dispose(); auxiliary.dispose(); return sessionTools?.dispose(); },
   };
 }
