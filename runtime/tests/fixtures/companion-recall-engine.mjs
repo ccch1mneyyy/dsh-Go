@@ -65,7 +65,7 @@ export function textResponse(text = 'Synthetic fixture reply', { model = 'c750-f
 
 export async function createFixture({ prefix, home: existingHome, keepHome = false,
   transport, configureLlm, resolveAgent, permission = 'workspace-write', withRecall = true,
-  now = Date.now, deepseekOptions = {}, deepseekDependencies = {}, rootExecutor = 'native' } = {}) {
+  now = Date.now, deepseekOptions = {}, deepseekDependencies = {}, rootExecutor = 'native', markerIO } = {}) {
   // One Host owns DSH_HOME in a process. Tests of independent Hosts use child
   // processes, rather than pretending a mutable process-global home is scoped.
   if (environmentOwner) throw new Error('Independent recall Hosts require independent fixture processes');
@@ -150,7 +150,7 @@ export async function createFixture({ prefix, home: existingHome, keepHome = fal
     };
     ctx.provide('sessionController', controller);
     const store = createCompanionStore({ filePath: join(home, 'companion', 'state.json'), now });
-    const markers = createRecallMarkers({ directory: join(home, 'companion', 'recall-sessions') });
+    const markers = createRecallMarkers({ directory: join(home, 'companion', 'recall-sessions'), io: markerIO });
     const ready = Promise.withResolvers();
     const phoneOwnership = await createCompanionPhoneOwnership(ctx);
     const promptContext = createCompanionPromptContext({ now,

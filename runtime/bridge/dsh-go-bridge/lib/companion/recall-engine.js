@@ -227,10 +227,14 @@ export async function createRecallEngineAdapter(ctx, { contexts } = {}) {
         || raw(ctx.get('sessionController')) !== raw(controller)) throw unavailable();
       const agent = resolved.agent;
       const previous = records.get(agent);
-      const result = inspect(agent, agent, previous);
+      // A failed preflight has not granted recall access. A later explicit bind
+      // may capture the current route, but a record that entered markBound is
+      // permanently pinned, including when its synchronous append failed.
+      const pinned = previous?.bound === true;
+      const result = inspect(agent, agent, pinned ? previous : undefined);
       if (!result.supported) { retire(previous, 'engine-changed'); throw unavailable(); }
-      if (!previous) {
-        const record = { ...result, invalidated: false };
+      if (!pinned) {
+        const record = { ...result, invalidated: false, bound: false };
         records.set(agent, record); sessionOwners.set(agent.session, record);
       }
       return { agent, scope: agent };
@@ -245,6 +249,7 @@ export async function createRecallEngineAdapter(ctx, { contexts } = {}) {
     markBound(target) {
       if (!clean(target) || target.sessionId !== target.agent.id || !canonicalUuid(target.storeId)) throw unavailable();
       marked = records.get(target.agent);
+      marked.bound = true;
       engine.appendPluginRecord(target.agent.session, RECORD, { v: 1, sessionId: target.sessionId, storeId: target.storeId });
     },
     async stop({ agent, scope }) {
