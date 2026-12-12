@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:dsh_app/share_code/guest_fs.dart';
 import 'package:dsh_app/share_code/share_import.dart';
 import 'package:dsh_app/share_code/share_models.dart';
@@ -30,6 +32,49 @@ void main() {
     await fs.deleteImportedAgentsMd();
     expect(fs.file(GuestFs.importedAgentsMd).existsSync(), isFalse);
     expect(await fs.readUserAgentsMd(), isNull);
+    await fs.deleteImportedAgentsMd();
+  });
+
+  test('clearing opaque preferences removes only the guest name', () async {
+    final fs = tempGuest();
+    addTearDown(() => fs.root.parent.deleteSync(recursive: true));
+    const text = '保留这份偏好。\n';
+    const token = '42';
+    final object = File('${fs.root.parent.path}/tawcroot/link/$token');
+    object.parent.createSync(recursive: true);
+    object.writeAsStringSync(text);
+    final count = File('${object.path}.cnt')..writeAsStringSync('0000000002\n');
+    final name = fs.file(GuestFs.importedAgentsMd);
+    name.parent.createSync(recursive: true);
+    final link = Link(name.path)..createSync('tawcroot:link:$token');
+    final backup = Link('${name.path}.bak')..createSync('tawcroot:link:$token');
+    expect(name.existsSync(), isFalse);
+    expect(link.existsSync(), isTrue);
+
+    await fs.deleteImportedAgentsMd();
+
+    expect(FileSystemEntity.typeSync(name.path, followLinks: false), FileSystemEntityType.notFound);
+    expect(backup.existsSync(), isTrue);
+    expect(backup.targetSync(), 'tawcroot:link:$token');
+    expect(object.readAsStringSync(), text);
+    expect(count.readAsStringSync(), '0000000002\n');
+  });
+
+  test('clearing a regular link preserves its target', () async {
+    final fs = tempGuest();
+    addTearDown(() => fs.root.parent.deleteSync(recursive: true));
+    const text = '保留目标文件。';
+    writeGuest(fs, '/root/prefs.txt', text);
+    final target = fs.file('/root/prefs.txt');
+    final name = fs.file(GuestFs.importedAgentsMd);
+    name.parent.createSync(recursive: true);
+    Link(name.path).createSync(target.path);
+    expect(name.readAsStringSync(), text);
+
+    await fs.deleteImportedAgentsMd();
+
+    expect(FileSystemEntity.typeSync(name.path, followLinks: false), FileSystemEntityType.notFound);
+    expect(target.readAsStringSync(), text);
   });
 
   testWidgets('save is disabled until edited, saves exactly and returns', (tester) async {
