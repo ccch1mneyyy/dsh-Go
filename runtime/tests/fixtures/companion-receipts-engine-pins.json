@@ -3,7 +3,7 @@
   "scope": "Explicit model-free receipt fixture: 35 selected package entrypoints and a JSONL helper; not a complete platform bundle.",
   "sources": {
     "node_modules/@deepseek-ai/cordis/lib/index.js": "22507e8afba2c336732120c55ca7e41e9a1bba6fed727f7e01446a521b3ec243",
-    "node_modules/@deepseek-ai/dsh-agent-loop/lib/index.js": "a2a0ee574d08833c0665d9ed54656c9dad892bf2d0e47f5ab993ffbe70e9d3c3",
+    "node_modules/@deepseek-ai/dsh-agent-loop/lib/index.js": "ab5efaa35abd734ab8b1a3734333e13c1f86c9b5eef05f69e32f3239a4ba8df9",
     "node_modules/@deepseek-ai/dsh-agent/lib/index.js": "337db845f34d05255be899166299be01c56b0d92c46dddcf2b7f07eafafd6587",
     "node_modules/@deepseek-ai/dsh-api-gateway/lib/index.js": "8178b32a8d1954403ff27fb86b33bf4ac54df56bc990048fcd5c13dc56224d4d",
     "node_modules/@deepseek-ai/dsh-api-remote-access/lib/index.js": "09973df0b98bcad0f5e4adb0daf05f218d733ba5e7822416c6d5a0804ca8b5d8",
