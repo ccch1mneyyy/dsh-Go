@@ -24,55 +24,39 @@ EDITS = {'runtime/ohos/process/index.mjs': (('  get temporaryRoot() { return thi
                                                          '\t\t...exec.agent === void 0 ? {} : { iosGuestWorkspaceRoot: '
                                                          'exec.agent.session.header.cwd },\n'
                                                          '\t\tsignal: exec.signal'),),
- 'node_modules/@deepseek-ai/dsh-fs-local/lib/index.js': (('import { FileSystem, FsError, FsTargetKey, FsVersion } from '
+ 'node_modules/@deepseek-ai/dsh-fs-local/lib/index.js': (('import { FileSystem, FsError, FsTargetKey, FsVersion, fsErrorFromErrno } from '
                                                           '"@deepseek-ai/dsh-fs";',
-                                                          'import { FileSystem, FsError, FsTargetKey, FsVersion } from '
+                                                          'import { FileSystem, FsError, FsTargetKey, FsVersion, fsErrorFromErrno } from '
                                                           '"@deepseek-ai/dsh-fs";\n'
                                                           'const guestFilePath = (...args) => '
                                                           "globalThis[Symbol.for('dsh.go.ios.guest.owner')]?.filePath?.(...args) "
                                                           '?? args[0];'),
-                                                         ('\tasync resolve(path, opts) {\n'
-                                                          '\t\tif (opts?.signal?.aborted) throw new FsError("resolve '
-                                                          'aborted", "FS_ABORTED");',
-                                                          '\tasync resolve(path, opts) {\n'
-                                                          '\t\tif (opts?.signal?.aborted) throw new FsError("resolve '
-                                                          'aborted", "FS_ABORTED");\n'
-                                                          '\t\tpath = guestFilePath(path, opts, '
-                                                          'this.ctx.get("subprocess"));'),
-                                                         ('\tasync lstat(path, opts, signal) {\n'
-                                                          '\t\tif (signal?.aborted) throw new FsError("lstat aborted", '
-                                                          '"FS_ABORTED");',
-                                                          '\tasync lstat(path, opts, signal) {\n'
-                                                          '\t\tif (signal?.aborted) throw new FsError("lstat aborted", '
-                                                          '"FS_ABORTED");\n'
-                                                          '\t\tpath = guestFilePath(path, opts, '
-                                                          'this.ctx.get("subprocess"), { followFinalLink: false });')),
- 'node_modules/@deepseek-ai/dsh-tool-fs-search/lib/index.js': (('import { isAbsolute, join, parse, relative, sep } '
+                                                         ('\t\treturn this.files.resolve(path, opts);',
+                                                          '\t\treturn this.files.resolve(guestFilePath(path, opts, '
+                                                          'this.ctx.get("subprocess")), opts);'),
+                                                         ('\t\treturn this.files.lstat(path, opts, signal);',
+                                                          '\t\treturn this.files.lstat(guestFilePath(path, opts, '
+                                                          'this.ctx.get("subprocess"), { followFinalLink: false }), opts, signal);')),
+ 'node_modules/@deepseek-ai/dsh-tool-fs-search/lib/index.js': (('import { isAbsolute, relative, sep } '
                                                                 'from "node:path";',
-                                                                'import { isAbsolute, join, parse, relative, sep } '
+                                                                'import { isAbsolute, relative, sep } '
                                                                 'from "node:path";\n'
                                                                 'const guestFilePath = (...args) => '
                                                                 "globalThis[Symbol.for('dsh.go.ios.guest.owner')]?.filePath?.(...args) "
                                                                 '?? args[0];'),
-                                                               ('\t\t\tif (typeof ctx.subprocess.prepare !== '
-                                                                '"function") throw Object.assign(new Error("iOS '
-                                                                '搜索需要提供受限执行票据的 subprocess 后端"), { code: '
-                                                                '"ERR_OHOS_CONFINEMENT_UNAVAILABLE" });',
+                                                               ('\t\t\tconst command = await ctx.subprocess.prepare([await resolveRgPath(), "--no-config", ...argv], { mode: "read-only", workspaceRoot }, exec.signal);',
                                                                 '\t\t\t// Both pinned argv builders put the sole '
                                                                 'search path after a final --.\n'
                                                                 '\t\t\t// Pattern/include flags remain byte-identical, '
                                                                 'even when they look like paths.\n'
-                                                                '\t\t\tif (exec.agent !== void 0 && command.at(-2) === '
+                                                                '\t\t\tif (exec.agent !== void 0 && argv.at(-2) === '
                                                                 '"--") {\n'
-                                                                '\t\t\t\tcommand[command.length - 1] = '
-                                                                'guestFilePath(command.at(-1), { '
+                                                                '\t\t\t\targv[argv.length - 1] = '
+                                                                'guestFilePath(argv.at(-1), { '
                                                                 'iosGuestWorkspaceRoot: workspaceRoot }, '
                                                                 'ctx.subprocess);\n'
                                                                 '\t\t\t}\n'
-                                                                '\t\t\tif (typeof ctx.subprocess.prepare !== '
-                                                                '"function") throw Object.assign(new Error("iOS '
-                                                                '搜索需要提供受限执行票据的 subprocess 后端"), { code: '
-                                                                '"ERR_OHOS_CONFINEMENT_UNAVAILABLE" });')),
+                                                                '\t\t\tconst command = await ctx.subprocess.prepare([await resolveRgPath(), "--no-config", ...argv], { mode: "read-only", workspaceRoot }, exec.signal);')),
  'runtime/ohos/process/worker.mjs': (("import { Bash, defineCommand } from './build/just-bash/index.js';",
                                       "import { Bash, defineCommand, parse } from './build/just-bash/index.js';"),
                                      ('filesystem.seal();',
@@ -218,6 +202,13 @@ EDITS = {'runtime/ohos/process/index.mjs': (('  get temporaryRoot() { return thi
 # Root grants exist only in exact installed-iOS replacements. Default modules stay byte-identical.
 FILES += ('runtime/ios/guest/root-grants.mjs',)
 EDITS['node_modules/@deepseek-ai/dsh-tool-bash/lib/index.js'] += (
+    ('\t\t\t\tconst workdir = resolveWorkdir(args.workdir, cwd);',
+     '\t\t\t\tlet workdir = resolveWorkdir(args.workdir, cwd);\n'
+     '\t\t\t\tif (exec.agent !== void 0 && (workdir === "/workspace" || workdir?.startsWith("/workspace/"))) {\n'
+     '\t\t\t\t\tworkdir = globalThis[Symbol.for("dsh.go.ios.guest.owner")]?.filePath?.(workdir, {\n'
+     '\t\t\t\t\t\tiosGuestWorkspaceRoot: exec.agent.session.header.cwd\n'
+     '\t\t\t\t\t}, ctx.get("subprocess")) ?? workdir;\n'
+     '\t\t\t\t}'),
     ('\t\t\t\tworkdir: {', '\t\t\t\tlinux_root_write: { type: "string", description: "Optional nonempty reason requesting one-call permission to modify the installed Linux system disk (packages/configuration). Always asks independently of workspace mode; omit for ordinary reads or workspace/tmp writes." },\n\t\t\t\tworkdir: {'),
     ('\t\t\t\tconst policy = approvedMode', '\t\t\t\tlet policy = approvedMode'),
     ('\t\t\t\tconst dshEnv = ctx.shellEnv.collect(exec);',
@@ -234,7 +225,12 @@ EDITS['runtime/ohos/process/runtime.mjs'] += (
     ('      policy = prepared.policy;', '      policy = prepared.policy;\n      rootPermission = this.#guestOwner?.activateRootGrant(prepared.rootGrant, argv, policy, realpathSync(resolve(spec.cwd)), spec.signal);'),
     ('state.guestContext = { argv: [name, ...argv.slice(1)], cwd, policy, env,', 'state.guestContext = { argv: [name, ...argv.slice(1)], cwd, policy, rootPermission, env,'),
 )
-INPUT_GUARDS = {'runtime/ohos/lifecycle/budget.mjs': ('export class ActiveBudgetClock {', '  constructor(bootId, onPendingChange = () => {}) {'),
+INPUT_GUARDS = {
+ 'node_modules/@deepseek-ai/dsh-fs-local/lib/index.js': (
+     '\tasync resolve(path, opts) {\n\t\tthrowIfAborted(opts?.signal, "resolve");',
+     '\tasync lstat(path, opts, signal) {\n\t\tthrowIfAborted(signal, "lstat");',
+ ),
+ 'runtime/ohos/lifecycle/budget.mjs': ('export class ActiveBudgetClock {', '  constructor(bootId, onPendingChange = () => {}) {'),
  'runtime/ohos/lifecycle/coordinator.mjs': ("import { ActiveBudgetClock } from './budget.mjs';",
                                             '    this.bootId = bootId;\n'
                                             '    this.clock = new ActiveBudgetClock(bootId, () => this.#updateNativePolling());'),

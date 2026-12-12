@@ -46,8 +46,8 @@ async function observe(ohos) {
       dir: directory, maxRepositoryBytes: 1 << 20, maxCacheBytes: 1 << 20, timeoutMs: 5000, ttlMs: 1000,
       transports: ['https'], lifetime: new AbortController().signal, sizePollMs: 200,
     });
-    const failure = await cache.commit(join(directory, 'repository.git'), 'https://git.example.test/owner/project.git',
-      undefined, new AbortController().signal).then(() => undefined, error => error);
+    const failure = await cache.commit({ dir: join(directory, 'repository.git'),
+      url: 'https://git.example.test/owner/project.git', policy: 'detail' }, { kind: 'head' }, new AbortController().signal).then(() => undefined, error => error);
     return { failure, calls: existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n').map(JSON.parse) : [] };
   } finally {
     process.env.PATH = previousPath;

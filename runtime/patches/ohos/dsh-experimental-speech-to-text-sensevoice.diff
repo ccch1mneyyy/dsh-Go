@@ -1,0 +1,9 @@
+# OHOS: preserve the explicit local Sherpa runtime-unavailable diagnostic before runtime resolution.
+--- a/node_modules/@deepseek-ai/dsh-experimental-speech-to-text-sensevoice/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-experimental-speech-to-text-sensevoice/lib/index.js
+@@ -199,4 +199,5 @@
+ }
+ function resolveRuntime(config) {
++	if (process.platform === "openharmony") throw Object.assign(new Error("鸿蒙本机不提供 Sherpa 语音模型；可使用系统输入法语音输入，或连接电脑处理音频。"), { code: "ERR_OHOS_LOCAL_SPEECH_UNAVAILABLE" });
+ 	if (![
+ 		"darwin-arm64",
