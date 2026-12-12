@@ -214,14 +214,10 @@ ohos-skill-root-events.diff
 ohos-piai-empty-models.diff
 projection-current-state.diff
 brotli-packed-dictionary.diff
-companion-screen-lines.diff
 phone-task-call-run-id.diff
 phone-model-minimum-reasoning.diff
 piai-anthropic-split-crlf.diff
 phone-task-dispatch-seq.diff
-companion-screen-detail.diff
-companion-screen-line-checkpoint.diff
-companion-screen-line-receipts.diff
 piai-partial-openai-usage.diff
 piai-anthropic-initial-rejection.diff
 piai-anthropic-optional-opening-usage.diff
