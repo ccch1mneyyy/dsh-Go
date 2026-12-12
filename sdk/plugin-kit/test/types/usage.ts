@@ -68,7 +68,7 @@ import { checkView as check, checkManifest, checkPlugin, SchemaSet } from '../..
 const vc = check({ type: 'text', text: 'x' }, { budget: 'toolCard' })
 const fatal: boolean = vc.fatal
 void fatal
-void checkPlugin('.', { load: true }).then((r) => r.views.length)
+void checkPlugin('.', { load: true }).then((r) => r.views?.length)
 void new SchemaSet().validate({}, 'view.schema.json')
 
 
