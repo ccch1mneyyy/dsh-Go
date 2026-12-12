@@ -255,3 +255,40 @@ test('HTTPS origins keep TLS verification across an HTTP CONNECT proxy', async (
 });
 
 test.after(async () => { await network.dispatcher.destroy(); });
+
+test('locked Undici query options reach the server through the installed platform dispatcher', async (t) => {
+  const { url } = await serve(t, (q, r) => r.end(q.url));
+  await policy(t);
+  const query = { q: 'a b&中', tag: ['one', 'two'], empty: '', n: 2, enabled: false };
+  const response = await undici.request(url, { path: '/search', query });
+  assert.equal(await response.body.text(), '/search?q=a%20b%26%E4%B8%AD&tag=one&tag=two&empty=&n=2&enabled=false');
+  assert.deepEqual(query, { q: 'a b&中', tag: ['one', 'two'], empty: '', n: 2, enabled: false });
+});
+
+test('locked Undici query conflicts reject before sending and leave the dispatcher usable', async (t) => {
+  let requests = 0;
+  const { url } = await serve(t, (q, r) => { requests++; r.end(q.url); });
+  const dispatcher = createHttpDispatcher();
+  t.after(() => dispatcher.close());
+  for (const query of [{ q: 'needle' }, {}]) {
+    await assert.rejects(undici.request(url, { path: '/search?fixed=1', query, dispatcher }),
+      /Query params cannot be passed/);
+  }
+  assert.equal(requests, 0);
+  const response = await undici.request(url, { path: '/search', query: { q: 'needle' }, dispatcher });
+  assert.equal(await response.body.text(), '/search?q=needle');
+  assert.equal(requests, 1);
+});
+
+test('locked Undici query omission and empty query preserve existing request targets', async (t) => {
+  const { url } = await serve(t, (q, r) => r.end(q.url));
+  const dispatcher = createHttpDispatcher();
+  t.after(() => dispatcher.close());
+  for (const options of [
+    { path: '/search?fixed=a%20b' }, { path: '/search?fixed=a%20b', query: null },
+    { path: '/search', query: {} },
+  ]) {
+    const response = await undici.request(url, { ...options, dispatcher });
+    assert.equal(await response.body.text(), options.path);
+  }
+});
