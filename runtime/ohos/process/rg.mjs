@@ -95,6 +95,12 @@ async function searchJson({ ctx, options, rawPatterns, fixed, globs, paths }) {
     const patterns = rawPatterns.map(value => fixed ? value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : value);
     regex = RE2JS.compile(patterns.length === 1 ? patterns[0] : patterns.map(value => `(?:${value})`).join('|'), ignoreCase ? RE2JS.CASE_INSENSITIVE : 0);
   } catch (error) { return { stdout: '', stderr: `rg: regex parse error: ${error.message}\n`, exitCode: 2 }; }
+  // Line mode may omit LF from a class, but cannot satisfy an LF-only atom.
+  // Inspect the pinned private compiler's rune instructions after normalization.
+  if (regex.re2().prog.inst.some(inst => inst.constructor.isRuneOp(inst.op) &&
+      inst.runes.length && inst.runes.every(rune => rune === 10))) {
+    return { stdout: '', stderr: 'rg: the literal "\\n" is not allowed in a regex\n', exitCode: 2 };
+  }
   validateRgGlobs(globs);
   // 显式文件不受 glob / 隐藏 / ignore 过滤；目录采用有序 override 与 ignore 优先级。
   const explicit = [], directories = [];

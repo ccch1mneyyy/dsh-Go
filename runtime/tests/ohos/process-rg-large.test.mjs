@@ -176,3 +176,58 @@ test('真实 DSH 把超行预算传播为 SEARCH_FAILED', async () => {
     return true;
   });
 });
+
+test('JSON line mode rejects LF atoms while preserving literal escapes and classes', async () => {
+  const path = 'line-pattern.txt';
+  await writeFile(join(work, path), 'needle first\nneedle\\n\nneedle\n');
+  for (const [pattern, extra] of [
+    [String.raw`needle\n`, []], ['needle\n', []], [String.raw`needle\x0A`, []],
+    [String.raw`[\n]`, []], ['needle\n', ['-F']],
+  ]) {
+    const result = await direct(['--json', ...extra, `--regexp=${pattern}`, '--', path]);
+    assert.equal(result.exitCode, 2, pattern);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /literal "\\n" is not allowed/);
+    assert.deepEqual(result.reads, []);
+  }
+  for (const [pattern, extra, count] of [
+    [String.raw`needle\\n`, [], 1], [String.raw`needle\n`, ['-F'], 1],
+    [String.raw`needle\s`, [], 1], [String.raw`needle[\n ]`, [], 1],
+    [String.raw`\n{0}`, [], 3], [String.raw`a|\n`, [], 0],
+  ]) {
+    const result = await direct(['--json', ...extra, `--regexp=${pattern}`, '--', path]);
+    assert.equal(result.exitCode, count ? 0 : 1, pattern);
+    assert.equal(result.stderr, '');
+    assert.equal(matches(result.stdout).length, count, pattern);
+  }
+});
+
+test('public grep rejects a line-mode LF pattern instead of reporting no matches', async t => {
+  const loadPlugin = name => import(pathToFileURL(require.resolve('@deepseek-ai/' + name)));
+  const [{ Context }, { SystemPrompt }, { ToolRuntime }, nativeRegistry, { SessionProjectionRegistry },
+    { LocalFileSystem }, { WorkingDirectoryService }, { default: OhSubprocessRuntime },
+    { createSession, installMemorySessions }] = await Promise.all([
+    ...['cordis', 'dsh-system-prompt', 'dsh-tools', 'dsh-tool-registry-native', 'dsh-session-projection',
+      'dsh-fs-local', 'dsh-working-directory'].map(loadPlugin),
+    import(new URL('index.mjs', processRoot)), import('./session-fixture.mjs'),
+  ]);
+  const path = 'public-line-pattern.txt'; await writeFile(join(work, path), 'needle first\nneedle second\n');
+  const ctx = new Context(); t.after(() => ctx.fiber.dispose());
+  await installMemorySessions(ctx, loadPlugin); await ctx.plugin(SystemPrompt, {}); await ctx.plugin(ToolRuntime, {});
+  await ctx.plugin(nativeRegistry); await ctx.plugin(SessionProjectionRegistry);
+  await ctx.plugin(LocalFileSystem, { cwd: work }); await ctx.plugin(WorkingDirectoryService, { defaultDirectory: work });
+  await ctx.plugin(OhSubprocessRuntime, { workspaceRoots: [work], temporaryRoot: temp });
+  await ctx.plugin(search, { sampleOverCapGlobResults: false, rawOutputMaxBytes: outputLimit, graceMs: 200, stderrMaxBytes: 10000 });
+  const id = 'public-line-pattern', session = await createSession(ctx, id, { cwd: work });
+  const agent = { id, ctx, session, inject() {} }, signal = new AbortController().signal;
+  const execute = async (pattern, callId) => (await ctx.tools.execute({
+    calls: [{ id: callId, name: 'grep', arguments: JSON.stringify({ pattern, path }) }], agent, signal,
+  })).results[0].result;
+  const rejected = await execute(String.raw`needle\n`, 'line-pattern-rejected');
+  assert.equal(rejected.isError, true);
+  assert.equal(rejected.error.info.code, 'SEARCH_FAILED');
+  assert.match(rejected.error.message, /literal "\\n" is not allowed/);
+  const accepted = await execute('needle', 'line-pattern-accepted');
+  assert.equal(accepted.isError, false); assert.equal(accepted.value.matches.length, 2);
+  assert.equal(ctx.subprocess.backend.live.size, 0);
+});

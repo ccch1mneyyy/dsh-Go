@@ -16,7 +16,7 @@ HarmonyOS 无外部子进程环境下的虚拟进程、搜索、受限 Git、Nod
 | 能力 | 实现与边界 |
 |---|---|
 | **虚拟 Shell** | 独立 `worker_threads` 运行私有变换后的 `just-bash@3.6.0`（`build-just-bash.py`），禁用内建 python/js；按外层语句分段输出（复合语句/管道内缓冲），仅支持批量 stdin、无 PTY；单文件与解释器输出上限 64 MiB，Worker JS 堆上限 256 MiB |
-| **虚拟 rg** | 供 `dsh-tool-fs-search` JSON 路径使用：基于 `re2js@1.3.3` 私有构建（`build-rg-regex.mjs`，许可见 [regex-src/NOTICE.md](regex-src/NOTICE.md)），支持 Unicode 16 `\w/\d/\s/\b`、正向/负向字节 glob、本地 `.gitignore`/`.rgignore`、单次文件读取与 4 MiB 单行预算、Git worktree/子模块普通 `.git` 文件边界 |
+| **虚拟 rg** | 供 `dsh-tool-fs-search` JSON 路径使用：基于 `re2js@1.3.3` 私有构建（`build-rg-regex.mjs`，许可见 [regex-src/NOTICE.md](regex-src/NOTICE.md)），支持 Unicode 16 `\w/\d/\s/\b`、正向/负向字节 glob、本地 `.gitignore`/`.rgignore`、单次文件读取与 4 MiB 单行预算、Git worktree/子模块普通 `.git` 文件边界；JSON 逐行模式拒绝只能消费 LF 的正则原子，保留 `\s` 等仍能匹配其他字符的类 |
 | **受限 Git** | 基于 `isomorphic-git@1.44.9` + `diff@8.0.4`，支持 `init`、`status`、`add`、`commit`、`log`、`diff`/`diff-tree`、`branch`、`checkout`、`clone`（HTTP/HTTPS 走 OHOS `createFetch`）及工作区快照 plumbing；不支持 SSH、push/pull/fetch/merge/rebase 与 hooks；未知子命令返回 127 |
 | **Node Worker 与命令路由** | `CommandRouter` 为已登记插件 profile 的 `child_process.spawn('node', ...)` / `execFile` 及 stdio MCP Node 服务提供独立 Worker lane（支持流式 stdio 与背压；拒绝 fork/IPC/PTY/同步 API）；外部后端槽位仅由可信应用 owner 注入（已接入 `linux` 槽，转发 `gh`/`python3`/`pip`/`linux` 命令，见 [../linux/README.md](../linux/README.md)；原生 Python 声明 `confinement: 'none'`，带 policy 调用必拒） |
 | **系统选择器授权目录（`files/`）** | `preload.mjs` 通过 `libdsh_workspace_grants.so` + `RTLD_NOLOAD` 绑定主进程 `libdsh_host.so` 目录租约，逻辑根固定为完整 `/workspaces/<UUID>`（不支持子目录范围 `ERR_WORKSPACE_SCOPE_UNSUPPORTED`，无 `prepare` 报 `ERR_WORKSPACE_CONFINEMENT_REQUIRED`）；每次实际启动才消费单用 native 票据，Linux guest / Node Worker / owned-git 明确拒绝目录租约 |
