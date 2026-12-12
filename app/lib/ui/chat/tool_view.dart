@@ -207,6 +207,16 @@ class ToolView {
       item.status == ToolStatus.succeeded &&
       item.resultText.contains(_partialSearchMarker);
 
+  /// The result as shown: an incomplete search without the engine's English
+  /// note for the model (the row says it in the person's words), keeping
+  /// ripgrep's own lines about what it could not read.
+  String get shownResultText {
+    if (!searchIncomplete) return item.resultText;
+    final at = item.resultText.indexOf(_partialSearchMarker);
+    final end = item.resultText.indexOf(')', at);
+    return (item.resultText.substring(0, at) + (end < 0 ? '' : item.resultText.substring(end + 1))).trimRight();
+  }
+
   /// 工具行的动词("运行"、"读取"……)。
   String get verb {
     if (name == 'str_replace_editor') {

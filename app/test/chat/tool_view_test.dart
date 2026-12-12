@@ -71,6 +71,12 @@ void main() {
     expect(ToolView.of(tool('f', 'glob', {'pattern': '**/*.dart'}, result: partial)).searchIncomplete, isTrue);
     expect(ToolView.of(tool('g', 'grep', {'pattern': 'hit'}, result: 'src/a.dart:3:hit')).searchIncomplete, isFalse);
     expect(ToolView.of(tool('h', 'bash', {'command': 'cat x'}, result: partial)).searchIncomplete, isFalse);
+    // Shown without the note for the model; ripgrep's own line stays.
+    expect(
+      ToolView.of(tool('i', 'grep', {'pattern': 'hit'}, result: partial)).shownResultText,
+      'src/a.dart:3:hit\n\nrg: ./private: Permission denied (os error 13)',
+    );
+    expect(ToolView.of(tool('j', 'bash', {'command': 'cat x'}, result: partial)).shownResultText, partial);
   });
 
   test('edit diff comes from result meta, else from the arguments', () {

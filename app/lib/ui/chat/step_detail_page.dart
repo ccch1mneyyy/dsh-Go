@@ -258,7 +258,7 @@ class _ToolStep extends StatelessWidget {
         );
       }
     }
-    final result = tool.resultText.trimRight();
+    final result = view.shownResultText.trimRight();
     if (result.isNotEmpty) {
       // A phone tool's reported outcome that isn't a fault (HarmonyOS) isn't an error.
       final fault = view.phoneResult?.isFault ?? true;
