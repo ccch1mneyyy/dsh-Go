@@ -37,6 +37,8 @@
     "@vscode/ripgrep-*": "鸿蒙搜索使用固定虚拟 rg 路径，不携其他平台二进制",
     "node-addon-require-builtin-*": "require-builtin 使用固定 HAP libs，不携其他平台预构建包",
     "node-addon-internal-loader-*": "未批准的原生产品不进入鸿蒙组成",
+    "node-addon-api": "仅供已裁去的node-pty/Sharp编译原生模块；设备不编译addon，运行时无JavaScript消费者",
+    "type-fest": "仅供Got的TypeScript声明；设备已排除类型声明，没有JavaScript入口或运行时消费者",
     "ts-algebra": "只供类型代数，声明已排除；没有DSH运行时JavaScript消费者"
   },
   "processRemovePackages": {
