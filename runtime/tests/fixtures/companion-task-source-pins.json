@@ -105,5 +105,51 @@
         "destination": "dsh-llm/package.json"
       }
     }
+  },
+  "engine030": {
+    "scope": "WHOLE_RUNTIME; exact complete module exports and unchanged companion bridge; service/runner test peers remain explicit in each test; no source extraction",
+    "engine": "0.3.0-alpha.1",
+    "sources": {
+      "@deepseek-ai/cordis/lib/index.js": "29cb37b11d6eda370d8feae82f45a13c2f0b2f886a084e8da67984cb81f55212",
+      "@deepseek-ai/cordis/package.json": "dab218ff36b96ae80476c20db341f9d97e44e514806a2f2d6fa039e89140d970",
+      "@deepseek-ai/dsh-storage/lib/index.js": "1289574c24ecfa5b134e2750d578c00ae59654de7d00133e117c4cc34095f3a3",
+      "@deepseek-ai/dsh-storage/package.json": "e7ae5a8b378054c6b205f54686c422c4829fb8369a4623f79a549cdb90bf70eb",
+      "@deepseek-ai/dsh-storage-domain/lib/index.js": "9ce4d1e2f8c437acc618ce987704eed0133aaafa17fb5bf3e28742f67a36324b",
+      "@deepseek-ai/dsh-storage-domain/package.json": "906c5f93d11359c0daae1d63ad238d521aca099020e8d2cfef8b2335cd6d8a5d",
+      "@deepseek-ai/dsh-storage-json/lib/index.js": "671c05f4b551f2bd81236904c12dd3e622c63e5b900baaf660d1647f1a03c705",
+      "@deepseek-ai/dsh-storage-json/package.json": "5d0b8283bc74d41614610186e1eca40ae1fded333a8affc76ad3462e545fad18",
+      "@deepseek-ai/dsh-atomic-write/lib/index.js": "2c8c540cafa3ba1b19c05d88aee18b334658608cbafb2bb4a502e9d4d47349a3",
+      "@deepseek-ai/dsh-atomic-write/package.json": "8d749f76e515ec00aa29f5d0c6f5c70d65c936be134b3d11d769d6896dcd1c66",
+      "@deepseek-ai/dsh-agent-loop/lib/index.js": "a1ed08065aee01c4c3521546e65f1e373ff665aee0e36ffdaf6d78aec1d88ec6",
+      "@deepseek-ai/dsh-agent-loop/package.json": "4f87679080d631dc208a8dc924cc0e709f29460b5697db0e48d1530a08150d56",
+      "@deepseek-ai/dsh-user-approval/lib/index.js": "84c3289303e51cd44d54623a3b2ae7e83dbecc1502f591fc198b03922c56471e",
+      "@deepseek-ai/dsh-user-approval/package.json": "f2f5f4853a5054301e2fdb72277674c8d96f8e675a23d789931617bd5dfbc5af",
+      "@deepseek-ai/dsh-sandbox-policy/lib/index.js": "0dedd0d9392852c604a06d0c7aa195a39cf47a47f2f96e5243ab8ba175fedfc5",
+      "@deepseek-ai/dsh-sandbox-policy/package.json": "21ca14b35b29a8a36e049c3329f6f079d82832bef1d91643cafde34bf71f2e38",
+      "@deepseek-ai/dsh-sandbox/lib/index.js": "da8bafba768c483322ce8ad62362592093a8851c4f7e35ddbab0500215024161",
+      "@deepseek-ai/dsh-sandbox/package.json": "a743f3adaa4f69a44d90f71dcb5a711ecff34d25693db00c5cca3a9e803d04f0",
+      "@deepseek-ai/dsh-agent/lib/index.js": "337db845f34d05255be899166299be01c56b0d92c46dddcf2b7f07eafafd6587",
+      "@deepseek-ai/dsh-agent/package.json": "9d938346f779a1c9b9a0e961803b09af7df09803d496d993e8af59c9956d3a47",
+      "@deepseek-ai/dsh-llm/lib/index.js": "b0f972d9cec0a745b53d6923db80ddeb5a243681ffa8cd5473309ca7f9a2ae2c",
+      "@deepseek-ai/dsh-llm/package.json": "94fc07ff4096e661d7d3ded7278092d3a2cf5496dd28d90098072f7cde63e4f3",
+      "@deepseek-ai/dsh-llm-deepseek/lib/index.js": "b17126a03f3e86bd94745f4b4313810209e27b0b368436097cb4814b768c000b",
+      "@deepseek-ai/dsh-llm-deepseek/package.json": "6403876592677a25b8d68359b4fe0231db98ac7d76d2ce1207cc6354c0ce7bdc",
+      "@deepseek-ai/dsh-api-gateway/lib/index.js": "8178b32a8d1954403ff27fb86b33bf4ac54df56bc990048fcd5c13dc56224d4d",
+      "@deepseek-ai/dsh-api-gateway/package.json": "3a330dd8719a1904297617483bcb896ed08bdf09bf3900a1d5565b2a10e78f53"
+    },
+    "dependencies": {
+      "zod": {
+        "version": "4.6.6",
+        "tree_sha256": "ef89f004f92e4ab7679164927e9bb7df62dead3e5184c9622773473180bb6cc5"
+      },
+      "jsbi": {
+        "version": "4.3.2",
+        "tree_sha256": "d90dbe8bb1e39d4af3cc9bf0d57e261f00f75ea382092355c3292c85591378a7"
+      },
+      "@js-temporal/polyfill": {
+        "version": "0.5.1",
+        "tree_sha256": "3a624aeb7ed536abdc1df2d98599dd5b81f9081918723810af50df8421524401"
+      }
+    }
   }
 }
