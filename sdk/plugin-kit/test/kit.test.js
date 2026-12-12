@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  actions, adaptView, appAtLeast, bind, callout, chart, COMPONENTS, confirm, effects, hasComponent, hasSurface,
+  actions, adaptView, appAtLeast, bind, callout, chart, COMPONENTS, confirm, effects, grid, hasComponent, hasSurface,
   image, isBinding, keyValue, list, localize, metric, options, progress, protocolAtLeast, row, stack, table, text,
   toolCard, toLosslessJson, VIEW_KEY, viewOfMeta, walkView,
 } from '../lib/index.js'
@@ -107,6 +107,20 @@ test('adaptView: newer components degrade for an app that lacks them', () => {
   })
   assert.deepEqual(adaptView(v, undefined), v, 'nothing to adapt for a current app')
 })
+
+for (const [name, child, expectedTitle] of [
+  ['input child', text('body'), 'Group'],
+  ['frozen input child', Object.freeze(text('body')), 'Group'],
+  ['fallback title', Object.freeze(text('body', { title: 'Own' })), 'Own'],
+]) {
+  test(`adaptView: custom fallback preserves ${name}`, () => {
+    const source = grid({ v: 2, title: 'Group', columns: 1, children: [child] })
+    const before = structuredClone(source)
+    const adapted = adaptView(source, { components: ['text'] }, { grid: (node) => node.children[0] })
+    assert.deepEqual(source, before)
+    assert.deepEqual(adapted, { type: 'text', text: 'body', title: expectedTitle, v: 1 })
+  })
+}
 
 test('effects: constructors match the protocol shapes', () => {
   assert.deepEqual(effects.insert('a'), { type: 'insert', text: 'a' })
