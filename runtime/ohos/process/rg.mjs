@@ -137,13 +137,23 @@ async function searchJson({ ctx, options, rawPatterns, fixed, globs, paths }) {
   } catch (error) { return { stdout: '', stderr: `rg: regex parse error: ${error.message}\n`, exitCode: 2 }; }
   validateRgGlobs(globs);
   // 显式文件不受 glob / 隐藏 / ignore 过滤；目录采用有序 override 与 ignore 优先级。
-  const explicit = [], directories = [];
+  const explicit = [], directories = [], inputDiagnostics = [];
   for (const path of paths) {
-    if ((await ctx.fs.stat(ctx.fs.resolvePath(ctx.cwd, path))).isFile) explicit.push(path);
-    else directories.push(path);
+    try {
+      if ((await ctx.fs.stat(ctx.fs.resolvePath(ctx.cwd, path))).isFile) explicit.push(path);
+      else directories.push(path);
+    } catch (error) {
+      if (!isRgFilesystemError(error)) throw error;
+      inputDiagnostics.push(rgDiagnostic(error));
+    }
   }
   const selected = paths.length && !directories.length ? { stdout: '', stderr: '', exitCode: 0 }
     : await selectRgFiles(ctx, options, globs, directories.map(path => path.startsWith('-') ? ctx.fs.resolvePath(ctx.cwd, path) : path));
+  // Invalid explicit roots must neither discard other roots nor fall back to cwd.
+  if (inputDiagnostics.length) {
+    selected.stderr = inputDiagnostics.join('') + selected.stderr;
+    selected.exitCode = 2;
+  }
   if (selected.exitCode === 1 && !paths.length) return { stdout: '', stderr: "rg: No files were searched, which means ripgrep probably applied a filter you didn't expect.\nRunning with --debug will show why files are being skipped.\n", exitCode: 2 };
   if (selected.exitCode === 1 && !explicit.length) return selected;
   // Selection errors retain already-selected files. A nonempty result with
