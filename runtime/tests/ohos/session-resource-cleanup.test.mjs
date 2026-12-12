@@ -260,6 +260,7 @@ try {
   } } });
   await mount('dsh-host-webserver', { host: '127.0.0.1', port: 0, compression: 'none' });
   await mount('dsh-client-connection', {});
+  await mount('dsh-host-authentication-token', {});
   const bridgePath = join(view, 'runtime/bridge/dsh-go-bridge/lib/index.js');
   const bridge = await import(pathToFileURL(bridgePath));
   const bridgeFiber = ctx.plugin(bridge, { persist: false }); await bridgeFiber.await();
@@ -292,7 +293,11 @@ try {
   const origin = ctx.webServer.getOrigin();
   result.webOrigin = origin; result.providerURL = providerURL;
   assert.equal((await httpCall(new URL('/dsh-go/v1/sessions/deletion', origin))).status, 401);
-  const launch = new URL(ctx.connection.authenticatedUrl(origin)); launch.pathname = '/connect';
+  const entries = [];
+  ctx.emit(ctx.webServer, 'webserver/entry-url', origin, entries);
+  const [entry] = entries.filter(entry => entry.label === 'dsh web');
+  assert(entry, 'token authentication must publish its official entry URL');
+  const launch = new URL(entry.url); launch.pathname = '/connect';
   const auth = await httpCall(launch); assert.equal(auth.status, 302);
   const cookie = auth.headers['set-cookie'].map(value => value.split(';', 1)[0]).join('; ');
   const capability = await httpCall(new URL('/dsh-go/v1/sessions/deletion', origin), { cookie });
