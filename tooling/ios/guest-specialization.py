@@ -204,7 +204,7 @@ FILES += ('runtime/ios/guest/root-grants.mjs',)
 EDITS['node_modules/@deepseek-ai/dsh-tool-bash/lib/index.js'] += (
     ('\t\t\t\tconst workdir = resolveWorkdir(args.workdir, cwd);',
      '\t\t\t\tlet workdir = resolveWorkdir(args.workdir, cwd);\n'
-     '\t\t\t\tif (exec.agent !== void 0 && (workdir === "/workspace" || workdir?.startsWith("/workspace/"))) {\n'
+     '\t\t\t\tif (exec.agent !== void 0) {\n'
      '\t\t\t\t\tworkdir = globalThis[Symbol.for("dsh.go.ios.guest.owner")]?.filePath?.(workdir, {\n'
      '\t\t\t\t\t\tiosGuestWorkspaceRoot: exec.agent.session.header.cwd\n'
      '\t\t\t\t\t}, ctx.get("subprocess")) ?? workdir;\n'
