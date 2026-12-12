@@ -44,6 +44,16 @@ python3 -I -B runtime/ohos/package/prepare-inputs.py \
 
 环境须允许本机端口、子进程、编译及 procfs/降 UID 负控；缺少权限或接口时对应组标 `BLOCKED_NOT_RUN`。
 
+## 引擎输入与公开接口
+
+DSH 和 Node 版本统一读取 `runtime/ohos/package/composition.json`。历史配方对照仍可读取旧锁；现行 Android 对照显式传入当前 composition，并要求两棵源码树使用相同的公共补丁链。不能把旧版配方的固定输入流当成新版基线。
+
+工作区、图片和网页入口调用源树内 `rtbuild.py` 的实际补丁选择器，按 `series` 顺序解析公共与平台覆盖后的文件身份。完整组成要求选中补丁具备当前版本 pins；局部 provider 输入校核只证明所列模块，不能替代正式 target-report 或 manifest。共享 Python helper、公开 Session fixture 和实际调度实现也进入输入记录。
+
+0.3 的工具执行通过 `dsh-tool-registry-native` 与 `ctx.tools.execute()`；工具列表使用 `getAll()`。真实 SessionData/SessionStore 提供会话数据，Agent 由 `ctx.agents.create()` 创建。网页工具按 Agent 路由判断可用性，因此转换测试使用真实 Agent 和本机 HTTP 服务；懒加载、转换失败后的恢复与结果缓存仍是独立断言。
+
+`gate-coverage.json` 标明仅供历史对照的入口。它们可保留旧包名和版本；现行矩阵不会据此宣称历史命令在新版完整通过。
+
 ## 覆盖矩阵
 
 | 组族 | 覆盖内容 |
@@ -60,3 +70,16 @@ python3 -I -B runtime/ohos/package/prepare-inputs.py \
 | native 协议 & SDK | Android/OHOS `run-native-tests` 与严格 `check-arkts.sh --hms-stubs`（HMS 恒标 `UNCOMPILED_HMS`） |
 
 门禁仅证明 Linux 控制链、真实 Dart 消费者与公开 SDK 静态编译；真机权限、HUKS、官方 HMS、OHOS AOT 与完整签名 HAP 仍须在真机验收。
+
+## 模拟范围与真机验收清单
+
+| 环境 | 实际操作 | 需要保存的结果 |
+|---|---|---|
+| OHOS 授权目录 | 系统选择目录后读取、写入、移动；操作中撤销权限，再重新授权 | 返回内容和错误、原文件是否保持完整、租约/FD 是否释放、重新授权后能否继续 |
+| OHOS 重启与存储 | 创建并更新会话，强制结束应用，再启动并打开旧会话；发布附件时重复同一过程 | 会话与附件可读性、临时文件和锁清理、已提交内容是否保留；与正常退出对照 |
+| OHOS 图像 SDK | 发送含方向信息、透明通道、超限尺寸及异常格式的图片；转换中取消后重试 | 实际像素方向/尺寸、输出格式、上限错误、取消后的缓存与 native 资源状态 |
+| OHOS 网络 | 使用设备实际网络访问流式响应，切换网络、断线、取消并重连；覆盖 TLS 和代理 | 错误分类、取消原因、旧连接回收、后续请求能否成功；Linux loopback 不替代该结果 |
+| OHOS HMS 与签名 HAP | 使用正式 SDK 构建并安装签名包，完成登录、通知、分享及权限交互 | 实际编译/安装日志与回调；HMS stub 编译继续标为 `UNCOMPILED_HMS` |
+| iOS NodeMobile / iSH | 在设备启动 jitless 引擎，执行虚拟 shell 与 iSH 通道，保存附件并触发退出/重开 | NodeMobile 实际版本、无子进程路径、ImageIO 像素结果、HOME 内同步范围及后台恢复行为 |
+
+Linux 原生夹具只提供其声明的边界：本机文件锁、显式 SDK doubles 或发布系统调用观察。缺少正式库、设备或完整公共补丁目录时，保留对应 `NOT_RUN`/`BLOCKED_NOT_RUN`，并记录缺失输入；已有局部通过项不替代这些结果。

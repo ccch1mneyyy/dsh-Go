@@ -762,7 +762,7 @@ def main():
     # The attachment actor consumes an actual composed payload; its
     # explicit host-only marker is added to a small private test view by the entry.
     g.run('image-attachment-admission', lambda: g.py(rt + 'image-attachment-admission.test.py'),
-          needs=('tools',), tests=[rt + 'image-attachment-admission.test.py'],
+          needs=('tools',), tests=[rt + name for name in ('image-attachment-admission.test.py', 'image_payload_inputs.py')],
           scope='Real input selector against explicit Composer dependency fixtures; formal omission and final-pin admission, no full composition or SDK')
     for image_attachment_mode in ('plain', 'jitless'):
         g.run('image-attachment-' + image_attachment_mode,
@@ -777,7 +777,7 @@ def main():
                   *(['--jitless'] if m == 'jitless' else [])),
               needs=('compose', 'native-publication-build', 'native-tools'), timeout=600,
               tests=[rt + name for name in (
-                  'image-attachment-entry.py', 'image-attachment-entry.mjs',
+                  'image_payload_inputs.py', 'image-attachment-entry.py', 'image-attachment-entry.mjs',
                   'image-attachment-input-catalog.json', 'image-attachment-oracle.json',
                   'image-attachment-sdk.c', 'image-attachment-inputs.c')],
               scope='Original host save/read/request chains, same-variant unknown-colour cache miss, and actual scanner cache-orientation failure recovery; facade/fixed-loader/NDK/bridge with explicit SDK and publication carriers, no real pixel decode, OH link or device')
@@ -855,7 +855,7 @@ def main():
               needs=('compose', 'workspace-authority-entry', 'native-publication-build'),
               timeout=120,
               tests=[rt + name for name in (
-                  'workspace-read-entry.py', 'workspace-read-entry.mjs',
+                  'session-fixture.mjs', 'workspace_payload_inputs.py', 'workspace-read-entry.py', 'workspace-read-entry.mjs',
                   'workspace-read-instrumentation.mjs')],
               scope='Three ordinary default read calls: physical whole, selected logical whole, same small logical file streamed; actual services/tool pipeline and ETS FD publication with explicit SDK/in-memory Agent fixtures; no full chat, SDK/device, Linux guest or persistent-session claim')
     # Reuse the five existing authority-entry native outputs; these two groups
@@ -874,7 +874,7 @@ def main():
               needs=('compose', 'workspace-authority-entry', 'native-publication-build'),
               timeout=120,
               tests=[rt + name for name in (
-                  'workspace-directory-entry.py', 'workspace-directory-entry.mjs',
+                  'session-fixture.mjs', 'workspace_payload_inputs.py', 'workspace-directory-entry.py', 'workspace-directory-entry.mjs',
                   'workspace-directory-instrumentation.mjs')],
               scope='Two ordinary directory API-service calls: physical root positive control and selected logical root; actual SessionStore/registered lookup/WorkspaceFiles and ETS FD publication with explicit SDK doubles; no full RPC/UI/watch, SDK/device or persistent-session claim')
     # Reuse the existing authority-entry native outputs and composed payload.
@@ -892,7 +892,7 @@ def main():
               needs=('compose', 'workspace-authority-entry', 'native-publication-build'),
               timeout=120,
               tests=[rt + name for name in (
-                  'workspace-bytes-entry.py', 'workspace-bytes-entry.mjs',
+                  'session-fixture.mjs', 'workspace_payload_inputs.py', 'workspace-bytes-entry.py', 'workspace-bytes-entry.mjs',
                   'workspace-bytes-instrumentation.mjs')],
               scope='Two ordinary 11-byte file windows through actual SessionStore/registered lookup/WorkspaceFiles and readByteRange: physical and selected logical; complete return-object oracle and target-await resource sample; no full readBytes, multi-window/Dart/RPC/UI, SDK/device or persistent-session claim')
     # Reuse the actual Session scope and native publication outputs for full bytes.
@@ -910,7 +910,7 @@ def main():
               needs=('compose', 'workspace-authority-entry', 'native-publication-build'),
               timeout=120,
               tests=[rt + name for name in (
-                  'workspace-whole-bytes-entry.py', 'workspace-whole-bytes-entry.mjs',
+                  'session-fixture.mjs', 'workspace_payload_inputs.py', 'workspace-whole-bytes-entry.py', 'workspace-whole-bytes-entry.mjs',
                   'workspace-whole-bytes-instrumentation.mjs')],
               scope='Four ordinary no-range whole-byte contracts: physical and normally selected logical 11-byte files at cap11 and cap10; actual SessionStore/registered scope/WorkspaceFiles/Sandbox, independent exact versions and target-await/dispose samples; no range, codec, HTTP/RPC/UI, SDK/device or new Native claim')
     # Existing-only default whole-write; no old logical baseline or new-file claim.
@@ -928,7 +928,7 @@ def main():
               needs=('compose', 'workspace-authority-entry', 'native-publication-build'),
               timeout=120,
               tests=[rt + name for name in (
-                  'workspace-write-existing-entry.py', 'workspace-write-existing-entry.mjs',
+                  'session-fixture.mjs', 'workspace_payload_inputs.py', 'workspace-write-existing-entry.py', 'workspace-write-existing-entry.mjs',
                   'workspace-write-existing-instrumentation.mjs', 'workspace-write-existing-oracle.json')],
               scope='Two after-only existing-file default write contracts: physical and normally selected logical; actual SessionStore/ToolRuntime/Sandbox/Local, complete batch and independent exact versions, after-write-await and dispose resource samples; no new file, guard/cancellation, full Host/RPC/UI or device claim')
     # Four normal defaults: existing/new, physical/logical; same-source whole V1 build.
@@ -947,7 +947,7 @@ def main():
               needs=('compose', 'workspace-authority-entry', 'native-publication-build'),
               timeout=120,
               tests=[rt + name for name in (
-                  'workspace-write-whole-entry.py', 'workspace-write-whole-entry.mjs',
+                  'session-fixture.mjs', 'workspace_payload_inputs.py', 'workspace-write-whole-entry.py', 'workspace-write-whole-entry.mjs',
                   'workspace-write-whole-instrumentation.mjs', 'workspace-write-whole-oracle.json')],
               scope='Four after-only default whole writes through actual SessionStore/ToolRuntime/Sandbox/Local and the new same-source Native group; full batch/version/five-method effect2/resource oracle, same-parent wx directory-default mode/gid reference; no old logical baseline, guard/wx fallback/cancellation/effect1/ACL/SGID/device claim')
     # Two normal logical writes cancelled after a real positive staging write; no publication.
@@ -966,7 +966,7 @@ def main():
               needs=('compose', 'workspace-authority-entry', 'native-publication-build'),
               timeout=120,
               tests=[rt + name for name in (
-                  'workspace-write-cancel-entry.py', 'workspace-write-cancel-entry.mjs',
+                  'session-fixture.mjs', 'workspace_payload_inputs.py', 'workspace-write-cancel-entry.py', 'workspace-write-cancel-entry.mjs',
                   'workspace-write-cancel-instrumentation.mjs', 'workspace-write-cancel-oracle.json')],
               scope='Two normal logical existing/new whole writes cancelled through the original signal after the first real positive staging write; full provider rejection/batch, unchanged-or-absent target, owned staging and lease/dispose/retirement oracle; no guarded copy, partial publication, fault injection, physical cancellation, full Host or device claim')
     # Reuse the composed payload and the same authority-entry native registry.
@@ -985,7 +985,7 @@ def main():
               needs=('compose', 'workspace-authority-entry', 'native-publication-build'),
               timeout=120,
               tests=[rt + name for name in (
-                  'workspace-edit-entry.py', 'workspace-edit-entry.mjs',
+                  'session-fixture.mjs', 'workspace_payload_inputs.py', 'workspace-edit-entry.py', 'workspace-edit-entry.mjs',
                   'workspace-edit-instrumentation.mjs')],
               scope='Two ordinary own-file default read/edit calls through actual SessionStore/Session/WorkingDirectory/tool pipeline and ETS select/attach; real host grant/save components, explicit SDK/Agent/publication fixtures; independent exact-stat versions and post-edit-await lease sample; no full Host/RPC/UI, SDK/device, fault/race/VM or expected-intent claim')
     # Explicit optional apply_patch: two ordinary existing-file Update operations.
@@ -1004,7 +1004,7 @@ def main():
               needs=('compose', 'workspace-authority-entry', 'native-publication-build'),
               timeout=120,
               tests=[rt + name for name in (
-                  'workspace-patch-entry.py', 'workspace-patch-entry.mjs',
+                  'session-fixture.mjs', 'workspace_payload_inputs.py', 'workspace-patch-entry.py', 'workspace-patch-entry.mjs',
                   'workspace-patch-instrumentation.mjs')],
               scope='Explicit applyPatch:true ordinary existing-file single Update through actual SessionStore/tool pipeline and normal ETS select/attach; physical and authorized logical, full oracle and ordinary cleanup; standard default false; no Add/Move/Delete, injected expected, Host/RPC/UI/device/VM or whole-write claim')
     # Explicit optional apply_patch: two ordinary existing-file Delete File operations.
@@ -1023,7 +1023,7 @@ def main():
               needs=('compose', 'workspace-authority-entry', 'native-publication-build'),
               timeout=120,
               tests=[rt + name for name in (
-                  'workspace-delete-entry.py', 'workspace-delete-entry.mjs',
+                  'session-fixture.mjs', 'workspace_payload_inputs.py', 'workspace-delete-entry.py', 'workspace-delete-entry.mjs',
                   'workspace-delete-instrumentation.mjs')],
               scope='Explicit applyPatch:true ordinary existing-file single Delete File through actual SessionStore/tool pipeline and normal ETS select/attach; physical and authorized logical, full oracle and ordinary cleanup; standard default false; no Add/Move/Update, injected expected, Host/RPC/UI/device/VM or whole-write claim')
     # Explicit optional apply_patch: two ordinary same-root Move operations.
@@ -1042,7 +1042,7 @@ def main():
               needs=('compose', 'workspace-authority-entry', 'native-publication-build'),
               timeout=120,
               tests=[rt + name for name in (
-                  'workspace-move-entry.py', 'workspace-move-entry.mjs',
+                  'session-fixture.mjs', 'workspace_payload_inputs.py', 'workspace-move-entry.py', 'workspace-move-entry.mjs',
                   'workspace-move-instrumentation.mjs')],
               scope='Explicit applyPatch:true ordinary same-root Move to absent destination with existing parent; actual SessionStore/tool pipeline and normal ETS select/attach; physical and logical, complete provider/batch/meta/file-version oracle and ordinary cleanup; default false; no partial/fault/expected/cross-grant/new-parent, Host/RPC/UI/device/VM claim')
     # Explicit optional apply_patch: same-root Move over an owned existing destination.
@@ -1061,7 +1061,7 @@ def main():
               needs=('compose', 'workspace-authority-entry', 'native-publication-build'),
               timeout=120,
               tests=[rt + name for name in (
-                  'workspace-move-overwrite-entry.py', 'workspace-move-overwrite-entry.mjs',
+                  'session-fixture.mjs', 'workspace_payload_inputs.py', 'workspace-move-overwrite-entry.py', 'workspace-move-overwrite-entry.mjs',
                   'workspace-move-overwrite-instrumentation.mjs')],
               scope='Explicit applyPatch:true ordinary same-root Move over existing owned destination; source FIRST LF/mode0640 and destination OLD LF/mode0600 to SECOND LF/mode0640, original complete update/provider/batch/meta/version/cleanup oracle; actual SessionStore and normal select/attach; default false, no guard/fallback/partial/new-parent/cross-grant/device/VM claim')
     # Explicit optional apply_patch: new destination under two absent owned parent levels.
@@ -1080,7 +1080,7 @@ def main():
               needs=('compose', 'workspace-authority-entry', 'native-publication-build'),
               timeout=120,
               tests=[rt + name for name in (
-                  'workspace-move-parents-entry.py', 'workspace-move-parents-entry.mjs',
+                  'session-fixture.mjs', 'workspace_payload_inputs.py', 'workspace-move-parents-entry.py', 'workspace-move-parents-entry.mjs',
                   'workspace-move-parents-instrumentation.mjs')],
               scope='Explicit applyPatch:true ordinary same-root Move to nested/archive/moved.txt with both parents absent before and after read; actual SessionStore and normal select/attach; full create/provider/batch/meta/versions, source0644 and parent umask oracle, ordinary cleanup; default false; no overwrite/guard/fallback/partial/fault/cancel/cross-grant/device/VM claim')
     g.run('host-layout', lambda: g.py(rt + 'host-layout.py', '--node', node(), '--native-library-dir', o / 'round-native', '--publication-fixture', native() / 'libpublication-test-linked.so', '--assembled-payload', payload(), '--out', o / 'host-layout'), needs=('compose', 'native-publication-build', 'native-static-resources', 'round-native-libraries'), timeout=240)
@@ -1199,7 +1199,7 @@ def main():
                   '--out', o / ('web-converter-lazy-' + m),
                   *(['--jitless'] if m == 'jitless' else [])),
               needs=('prepared-inputs', 'android-targets'), timeout=180,
-              tests=[rt + name for name in ('web-converter-entry.py', 'web-converter-entry.mjs',
+              tests=[rt + name for name in ('session-fixture.mjs', 'web-converter-entry.py', 'web-converter-entry.mjs',
                                             'web-converter-golden.json')],
               scope='Actual public web tool registration/conversion, lazy module boundary, concurrent first HTML, cache and fault recovery; host only')
     for mode in ['plain', 'jitless']:
@@ -1248,7 +1248,7 @@ def main():
                   '--node', node(), '--out', o / ('attachment-cache-proof-native-' + m),
                   *(['--jitless'] if m == 'jitless' else [])),
               needs=('image-attachment-' + proof_mode,), timeout=180,
-              tests=[rt + name for name in ('attachment-cache-proof.py', 'attachment-cache-proof-native.mjs',
+              tests=[rt + name for name in ('image_payload_inputs.py', 'attachment-cache-proof.py', 'attachment-cache-proof-native.mjs',
                                             'image-attachment-oracle.json')],
               scope='Actual image pipeline conversion counts, current bytes, owners and one-proof eviction; reuse the prior exact host SDK library, no new ABI or device claim')
     for storage_mode in ('plain', 'jitless'):
@@ -1260,7 +1260,7 @@ def main():
                   '--node', node(), '--out', o / ('image-file-storage-native-' + m),
                   *(['--jitless'] if m == 'jitless' else [])),
               needs=('image-attachment-' + storage_mode,), timeout=60,
-              tests=[rt + name for name in ('image-file-storage.py', 'image-file-storage-native.mjs',
+              tests=[rt + name for name in ('image_payload_inputs.py', 'image-file-storage.py', 'image-file-storage-native.mjs',
                                             'image-file-storage-observer.mjs', 'image-attachment-oracle.json')],
               scope='Actual fs allocation identity, plain Uint8Array public shape/transfer, short/growing/empty reads and unchanged codec snapshot; prior explicit host SDK fixture, no resident-memory or device claim')
     for cancel_mode in ('plain', 'jitless'):
@@ -1272,7 +1272,7 @@ def main():
                   '--node', node(), '--out', o / ('image-cancel-cache-miss-native-' + m),
                   *(['--jitless'] if m == 'jitless' else [])),
               needs=('image-attachment-' + cancel_mode,), timeout=60,
-              tests=[rt + name for name in ('image-cancel-cache-miss.py', 'image-cancel-cache-miss-native.mjs',
+              tests=[rt + name for name in ('image_payload_inputs.py', 'image-cancel-cache-miss.py', 'image-cancel-cache-miss-native.mjs',
                                             'image-cancel-cache-miss-fs.mjs', 'image-attachment-oracle.json')],
               scope='Actual missing-cache I/O, abort before its original Promise resolves, no new cancelled native encode, original reason and immediate retry; explicit libuv contention/host SDK fixtures, no time bound')
     # Optional entries that would reach a real process past the OH subprocess backend.
