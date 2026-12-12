@@ -75,6 +75,16 @@ test('caps: lists when sent, the v1 catalog when not', () => {
   assert.equal(appAtLeast({}, '0.1.0'), false)
 })
 
+for (const [name, value, expected] of [
+  ['unknown', null, '—'],
+  ['zero', 0, '0%'],
+]) {
+  test(`adaptView: progress fallback preserves ${name}`, () => {
+    const source = progress(value, { label: 'p' })
+    assert.deepEqual(adaptView(source, { components: ['metric'] }), { type: 'metric', label: 'p', value: expected })
+  })
+}
+
 test('localize: exact, language, en, zh, first', () => {
   const t = { 'zh-TW': '用量（繁）', zh: '用量', en: 'Usage', ja: '使用量' }
   assert.equal(localize('zh-TW', t), '用量（繁）')
