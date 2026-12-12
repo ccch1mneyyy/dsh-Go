@@ -35,7 +35,7 @@ test('generated iOS overrides preserve real tool approval, tickets and Worker ro
       t.diagnostic(`${flags.join(' ') || 'JIT'}\n${result.stdout}\n${result.stderr}`);
       assert.equal(result.error, undefined);
       assert.equal(result.status, 0, result.stdout + result.stderr);
-      assert.match(result.stdout, /# tests 22\b/);
+      assert.match(result.stdout, /# tests 25\b/);
       assert.match(result.stdout, /# skipped 0\b/);
     }
   } finally {
