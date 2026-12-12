@@ -31,7 +31,8 @@ async function download(node, path, options, budget) {
   }
   if (!response.ok || response.status >= 300 && response.status < 400) {
     await response.body?.cancel();
-    throw registryError(`Package download failed (HTTP ${response.status})`, 'ERR_PNPM_META_FETCH_FAIL');
+    throw registryError(`Package download failed (HTTP ${response.status})`,
+      response.status === 401 || response.status === 403 ? `ERR_PNPM_FETCH_${response.status}` : 'ERR_PNPM_META_FETCH_FAIL');
   }
   const reader = response.body?.getReader();
   if (!reader) throw registryError('Package download returned an empty body');
