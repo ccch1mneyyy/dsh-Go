@@ -1,8 +1,8 @@
-# Retain job-ring-trim: existing behavior pending 0.3 validation; regression not rerun.
-# Retain job-release-producer-cancel: existing behavior pending 0.3 validation; regression not rerun.
+# Compact bulk-evicted ring chunks once without changing offsets or UTF-8 tails; 0.3 shifts each discarded chunk during settled reads; test: job-ring-trim.test.mjs (real registry, retained bytes and copy counts).
+# Release producer cancellation hooks after actual producer settlement; 0.3 retains the bound producer for the lifetime of queryable job metadata; test: job-release-producer-cancel.test.mjs (real Node producer, GC, result and kill semantics).
 --- a/node_modules/@deepseek-ai/dsh-jobs-local/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-jobs-local/lib/index.js
-@@ -223,11 +223,14 @@
+@@ -224,11 +224,14 @@
  	* @param cap - retention cap in UTF-8 bytes.
  	*/
  	trim(cap) {
@@ -22,9 +22,11 @@
  		}
  		const single = this.chunks.length === 1 ? this.chunks[0] : void 0;
  		if (single !== void 0 && single.bytes > cap) {
---- a/node_modules/@deepseek-ai/dsh-jobs-local/lib/index.js
-+++ b/node_modules/@deepseek-ai/dsh-jobs-local/lib/index.js
-@@ -502 +502,2 @@
--			this.settle(job, outcome, job.settleCause ?? "producer", producerReported);
-+			this.settle(job, outcome, job.settleCause ?? "producer", producerReported);
+@@ -505,6 +508,7 @@
+ 		producerDone.then(async ({ outcome, producerReported }) => {
+ 			if (job.pump !== void 0) await job.pump.done;
+ 			this.settle(job, outcome, job.settleCause ?? "producer", producerReported);
 +			job.cancel = void 0;
+ 		});
+ 		return id;
+ 	}

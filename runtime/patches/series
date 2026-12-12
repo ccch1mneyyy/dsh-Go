@@ -16,11 +16,8 @@ dsh-client-ui-conversation.diff
 dsh-api-session-controller.diff
 dsh-app-boot.diff
 dsh-home-paths.diff
-dsh-sandbox-policy.diff
-dsh-sandbox.diff
 dsh-skill-filesystem.diff
 dsh-subprocess-local.diff
-dsh-working-directory.diff
 dsh-config-editor.diff
 dsh-session-projection-cache.diff
 dsh-storage-domain.diff

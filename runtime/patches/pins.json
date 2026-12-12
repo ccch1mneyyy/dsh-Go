@@ -211,7 +211,14 @@
         }
       }
     },
-    "dsh-fs-local.diff": {},
+    "dsh-fs-local.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-fs-local/lib/index.js": {
+          "after": "8adc80978e285eed8daf23de056e0f28ce88ce29218bd6b30a7691d487273baa",
+          "before": "d2d6173d9eb1ede8e6d88361291e80e031e2897ceb659a3ab59ca36bcf74ffc8"
+        }
+      }
+    },
     "dsh-fs-patch.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-fs-patch/lib/index.js": {
@@ -337,15 +344,6 @@
         }
       }
     },
-    "dsh-sandbox-policy.diff": {},
-    "dsh-sandbox.diff": {
-      "0.3.0-alpha.1": {
-        "node_modules/@deepseek-ai/dsh-sandbox/lib/index.js": {
-          "after": "4d4fee894aad9b3b76c6b4d32c056cfca410e6e5c20a309fd8b9c10b336eb68e",
-          "before": "da8bafba768c483322ce8ad62362592093a8851c4f7e35ddbab0500215024161"
-        }
-      }
-    },
     "dsh-schedule.diff": {},
     "dsh-session-log-deepseek.diff": {
       "0.3.0-alpha.1": {
@@ -459,7 +457,18 @@
         }
       }
     },
-    "dsh-subprocess-local.diff": {},
+    "dsh-subprocess-local.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-subprocess-local/lib/index.js": {
+          "after": "39d54abc38ca7a1d9ab68aa6a4ea5c050c674efc5dfbfcbe32750c142ae06d81",
+          "before": "5e83901c19250240382c1d5e4ecdda490695d63c0592fdc5ed390cc383c37f0a"
+        },
+        "node_modules/@deepseek-ai/dsh-subprocess-local/lib/output.js": {
+          "after": "441f2dc768798dfef16b5fd64db37b80b28bba8dd01f533fad335cb389064cc6",
+          "before": "9a37c9634fa471b50e0f422c7ae9ca838f4e1eead85fefb018f6674f48d3ff97"
+        }
+      }
+    },
     "dsh-system-prompt.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-system-prompt/lib/index.js": {
@@ -468,7 +477,14 @@
         }
       }
     },
-    "dsh-terminal-bash.diff": {},
+    "dsh-terminal-bash.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-terminal-bash/lib/index.js": {
+          "after": "724837328aec2a6bc0e6a833319ee63ebb0181c99f892e38951a9f619aecc37d",
+          "before": "30ba8ff500823e5faeaa3a52564672d9e97b994974824c39762f77b5eb260c5a"
+        }
+      }
+    },
     "dsh-time-context.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-time-context/lib/index.js": {
@@ -546,7 +562,14 @@
         }
       }
     },
-    "dsh-tool-terminal.diff": {},
+    "dsh-tool-terminal.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-tool-terminal/lib/index.js": {
+          "after": "75cf1fba62e70365092b1e52db5caff4c782cc3591dd06c56a81542eed114346",
+          "before": "d970dc91bd02617f5d6e799d82ce21342b731ac1151db46b605f66da1f9497d1"
+        }
+      }
+    },
     "dsh-tool-web.diff": {},
     "dsh-tool-workflow.diff": {
       "0.3.0-alpha.1": {
@@ -585,7 +608,6 @@
         }
       }
     },
-    "dsh-working-directory.diff": {},
     "dsh-workspace-changes.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-workspace-changes/lib/index.js": {
@@ -597,7 +619,7 @@
     "dsh-workspace.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-workspace/lib/index.js": {
-          "after": "ea7fd4afcc6fe5ba80faa95124d89549464ccad7cd577afcc8314207391df891",
+          "after": "74b41623ffaa27523be0f26990e474d2ea4b9bb3b6aacb6c0a44c8921330635c",
           "before": "cfdcbf33f6b672a99d07447db36b7bb6a6eb18848813ba4854f4ed9a5b11cda5"
         }
       }
@@ -724,11 +746,8 @@
       "dsh-api-session-controller.diff",
       "dsh-app-boot.diff",
       "dsh-home-paths.diff",
-      "dsh-sandbox-policy.diff",
-      "dsh-sandbox.diff",
       "dsh-skill-filesystem.diff",
       "dsh-subprocess-local.diff",
-      "dsh-working-directory.diff",
       "dsh-config-editor.diff",
       "dsh-session-projection-cache.diff",
       "dsh-storage-domain.diff",
@@ -851,11 +870,8 @@
       "dsh-api-session-controller.diff",
       "dsh-app-boot.diff",
       "dsh-home-paths.diff",
-      "dsh-sandbox-policy.diff",
-      "dsh-sandbox.diff",
       "dsh-skill-filesystem.diff",
       "dsh-subprocess-local.diff",
-      "dsh-working-directory.diff",
       "dsh-config-editor.diff",
       "dsh-session-projection-cache.diff",
       "dsh-storage-domain.diff",

@@ -1,5 +1,4 @@
 # Use short local staging names; 0.3.0 extends accepted long basenames beyond the filesystem limit; fs-publication-long-name.test.mjs.
-# Retain direct-runtime: existing behavior pending 0.3 validation; regression not rerun.
 --- a/node_modules/@deepseek-ai/dsh-fs-local/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-fs-local/lib/index.js
 @@ -98,19 +98,17 @@
@@ -26,51 +25,3 @@
  }
  /**
  * Run one shared file operation on this machine. Win32 security-preserving replacement and this process's staging
---- a/node_modules/@deepseek-ai/dsh-fs-local/lib/index.js
-+++ b/node_modules/@deepseek-ai/dsh-fs-local/lib/index.js
-@@ -166,6 +166,9 @@
- * @returns absolute display spelling shared by target resolution and no-follow metadata.
- */
- function localDisplayPath(cwd, path) {
-+	const direct = globalThis[Symbol.for("dsh.go.direct")];
-+	cwd = direct?.toHost(cwd) ?? cwd;
-+	path = direct?.toHost(path) ?? path;
- 	const absoluteCwd = isAbsolute(cwd) ? cwd : `${process.cwd()}${sep}${cwd}`;
- 	const raw = isAbsolute(path) ? path : `${absoluteCwd}${sep}${path}`;
- 	const physicalSpelling = /(?:^|[\\/])\.\.(?:[\\/]|$)/u.test(raw) ? raw : resolve(cwd, path);
-@@ -183,10 +186,16 @@
- async function resolveLocalTarget(cwd, path) {
- 	if (path.trim().length === 0) throw new FsError("file_path must be a non-empty string", "FS_NOT_FOUND");
- 	const displayPath = localDisplayPath(cwd, path);
-+	const direct = globalThis[Symbol.for("dsh.go.direct")];
-+	const checkDirect = (resolved) => {
-+		if (direct && (direct.requiresProot(resolved) || !direct.containsExecutionPath(resolved))) throw new FsError("this file needs compatible launch; stop the engine and turn off Direct engine", "FS_IO_ERROR");
-+		return resolved;
-+	};
-+	checkDirect(displayPath);
- 	try {
- 		return {
- 			displayPath,
--			targetKey: FsTargetKey(await realpath$1(displayPath))
-+			targetKey: FsTargetKey(checkDirect(await realpath$1(displayPath)))
- 		};
- 	} catch (error) {
- 		/* v8 ignore next -- Windows reports this case as ENOENT and repairs it in the ancestor walk below. */
-@@ -197,7 +206,7 @@
- 	const missing = [basename(displayPath)];
- 	let ancestor = dirname(displayPath);
- 	while (true) try {
--		const realAncestor = await realpath$1(ancestor);
-+		const realAncestor = checkDirect(await realpath$1(ancestor));
- 		/* v8 ignore next -- POSIX rejects this traversal; Windows normalizes parent segments before filesystem lookup. */
- 		if (missing.includes("..")) throw new FsError(`cannot resolve "${displayPath}": parent traversal crosses a missing directory`, "FS_NOT_FOUND");
- 		/* v8 ignore start -- native Windows coverage exercises this repair; POSIX reports ENOTDIR before this point. */
-@@ -207,7 +216,7 @@
- 		/* v8 ignore stop */
- 		return {
- 			displayPath,
--			targetKey: FsTargetKey(join(realAncestor, ...missing))
-+			targetKey: FsTargetKey(checkDirect(join(realAncestor, ...missing)))
- 		};
- 	} catch (error) {
- 		/* v8 ignore next -- native Windows coverage exercises the FsError raised by the repair above. */

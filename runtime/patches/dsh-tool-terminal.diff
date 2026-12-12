@@ -1,5 +1,5 @@
 # Count UTF-8 bytes without allocating whole terminal replies; 0.3 render/finalizer byte counts encode redundant copies while real truncation still needs encoding; test: terminal-render-byte-cost.test.mjs (six tools, byte boundaries, exact text, allocation counts).
-# Retain terminal-job-cancel: existing behavior pending 0.3 validation; regression not rerun.
+# Forward successful job cancellation once while allowing retries after synchronous errors; 0.3 forwards repeated job kills into repeated SIGINT; tests: terminal-job-cancel.test.mjs and terminal-job-cancel-live.test.mjs (real Jobs, Bash backend and Node signal delivery).
 --- a/node_modules/@deepseek-ai/dsh-tool-terminal/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-tool-terminal/lib/index.js
 @@ -5,10 +5,9 @@
@@ -14,17 +14,15 @@
  }
  function retain(text, maxBytes, kind) {
  	const retainer = new TextRetainer({
---- a/node_modules/@deepseek-ai/dsh-tool-terminal/lib/index.js
-+++ b/node_modules/@deepseek-ai/dsh-tool-terminal/lib/index.js
-@@ -396,6 +396,7 @@
+@@ -407,6 +406,7 @@
  				const jobs = ctx.get("jobs");
- 				if (jobs === void 0) throw new Error("background terminal sends require @deepseek-ai/dsh-jobs and @deepseek-ai/dsh-tool-jobs");
+ 				if (jobs === void 0) throw new ToolContextUnavailableError("background terminal sends require @deepseek-ai/dsh-jobs and @deepseek-ai/dsh-tool-jobs");
  				let cancelRequested = false;
 +				let cancelForwarded = false;
  				let operation;
  				return {
  					kind: "background",
-@@ -414,8 +415,10 @@
+@@ -425,8 +425,10 @@
  							operation = started;
  							return {
  								cancel: () => {

@@ -6,7 +6,7 @@
 # Read the runtime version once per synchronous preflight: 0.3 reads it per manifest; profile-runtime-version-preflight covers new calls and file-read counts.
 # Allow read-only profile normalization: 0.3 configuration reads rewrite retired bundle manifests; config-editor-writable covers unchanged file bytes.
 # Expose anchored patch parsing to the editor: 0.3 edits parse relative plugin paths without their file base; config-editor-path regression covers actual writes and reloads.
-# Retain direct-runtime: existing behavior pending 0.3 validation; regression not rerun.
+# Anchor guest absolute plugin rows in the Direct runtime; 0.3 anchors them before plugin activation without virtual-root translation; test: direct-runtime-boundaries.test.mjs.
 --- a/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js
 @@ -7985,7 +7985,7 @@
@@ -146,6 +146,15 @@
  		entries,
  		linkedRoots,
  		bundlePlugins
+@@ -11771,7 +11781,7 @@
+ function anchorInsertedPluginNames(patches, file) {
+ 	const base = dirname(resolve(file));
+ 	const visit = (entry) => {
+-		if (typeof entry.name === "string" && (isAbsolute(entry.name) || entry.name.startsWith("./") || entry.name.startsWith("../"))) entry.name = pathToFileURL(resolve(base, entry.name)).href;
++		if (typeof entry.name === "string" && (isAbsolute(entry.name) || entry.name.startsWith("./") || entry.name.startsWith("../"))) entry.name = pathToFileURL(globalThis[Symbol.for("dsh.go.direct")]?.toHost(resolve(base, entry.name)) ?? resolve(base, entry.name)).href;
+ 		if (entry.group && Array.isArray(entry.config)) entry.config.forEach(visit);
+ 	};
+ 	for (const patch of patches) patch.insert?.forEach(visit);
 @@ -12488,4 +12498,4 @@
  	}
  }
@@ -219,14 +228,3 @@
  /**
   * Load a required overlay patch list: a bundle's `cordis.patch.yml` or a
   * `--patch <path>` overlay. Same file format as {@link loadOptionalPatches},
---- a/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js
-+++ b/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js
-@@ -4718,7 +4718,7 @@
- function anchorInsertedPluginNames(patches, file) {
- 	const base = dirname(resolve(file));
- 	const visit = (entry) => {
--		if (typeof entry.name === "string" && (isAbsolute(entry.name) || entry.name.startsWith("./") || entry.name.startsWith("../"))) entry.name = pathToFileURL(resolve(base, entry.name)).href;
-+		if (typeof entry.name === "string" && (isAbsolute(entry.name) || entry.name.startsWith("./") || entry.name.startsWith("../"))) entry.name = pathToFileURL(globalThis[Symbol.for("dsh.go.direct")]?.toHost(resolve(base, entry.name)) ?? resolve(base, entry.name)).href;
- 		if (entry.group && Array.isArray(entry.config)) entry.config.forEach(visit);
- 	};
- 	for (const patch of patches) patch.insert?.forEach(visit);

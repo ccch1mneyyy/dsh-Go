@@ -1,4 +1,4 @@
-# Retain job-follow-removal: existing behavior pending 0.3 validation; regression not rerun.
+# Preserve the removed job projection after yielded output; 0.3 rereads a record deleted during yield and fails follow; test: job-follow-removal.test.mjs (real SessionData, Agent, Jobs and owner disposal).
 --- a/node_modules/@deepseek-ai/dsh-api-job-controller/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-api-job-controller/lib/index.js
 @@ -110,6 +110,8 @@
