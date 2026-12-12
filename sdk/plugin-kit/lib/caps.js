@@ -83,8 +83,12 @@ export const DEFAULT_FALLBACKS = Object.freeze({
   }),
   keyValue: (n) => ({
     type: 'text',
-    text: (Array.isArray(n.items) ? n.items.map((p) => (Array.isArray(p) ? p : [p?.label, p?.value])) : Object.entries(n.items ?? {}))
-      .map(([k, v]) => `${str(k)}：${str(v)}`).join('\n') || '—',
+    text: isBinding(n.items) ? '—' : (Array.isArray(n.items) ? n.items : Object.entries(n.items ?? {}))
+      .map((p) => {
+        if (isBinding(p)) return '—'
+        const [k, v] = Array.isArray(p) ? p : [p?.label, p?.value]
+        return `${str(k)}：${str(v)}`
+      }).join('\n') || '—',
   }),
   progress: (n) => {
     const value = Number(n.value)

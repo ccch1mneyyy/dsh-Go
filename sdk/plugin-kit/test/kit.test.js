@@ -153,3 +153,25 @@ test('checkEffects / checkPending: the bridge reading of a handler result', asyn
   assert.equal(p.label.length, 16)
   assert.equal(checkPending({ pending: true }).ok, false, 'pending needs result')
 })
+
+test('adaptView: keyValue fallback preserves whole binding', () => {
+  assert.deepEqual(adaptView(keyValue(bind('stats')), { components: ['text'] }), {
+    type: 'text', text: '—',
+  })
+})
+
+test('adaptView: keyValue fallback preserves row binding', () => {
+  assert.deepEqual(adaptView(keyValue([['count', 0], bind('row')]), { components: ['text'] }), {
+    type: 'text', text: 'count：0\n—',
+  })
+})
+
+test('adaptView: keyValue fallback preserves ordinary values and scalar bindings', () => {
+  const caps = { components: ['text'] }
+  assert.deepEqual(adaptView(keyValue({ items: { count: 0, pending: bind('pending') } }), caps), {
+    type: 'text', text: 'count：0\npending：—',
+  })
+  assert.deepEqual(adaptView(keyValue([{ label: bind('label'), value: bind('value') }]), caps), {
+    type: 'text', text: '—：—',
+  })
+})
