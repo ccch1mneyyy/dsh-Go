@@ -316,6 +316,14 @@
         }
       }
     },
+    "companion/dsh-agent-loop.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-agent-loop/lib/index.js": {
+          "after": "a90efd020a61826fbb4a0e506c4b1b79e19e4f7a36a13ed92a9975e2114c303c",
+          "before": "1794a6d985bbfaf446266557b0bae5912c3096e8554cd4481ececea87fd06ecb"
+        }
+      }
+    },
     "config-editor-empty-layer-copy.diff": {
       "0.2.2-rc.1": {
         "node_modules/@deepseek-ai/dsh-config-editor/lib/index.js": {
