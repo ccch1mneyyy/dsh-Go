@@ -300,7 +300,7 @@ def cmd_patch_dynstr(args):
 # ---------------------------------------------------------------------------
 def parse_unified_diff(text):
     """[(relpath, [(old_lines, new_lines)])] for a plain unified diff (a/ b/ prefixes, no fuzz)."""
-    files, cur = [], None
+    files, by_path, cur = [], {}, None
     lines = text.split("\n")
     lines = [line + "\n" for line in lines[:-1]] + ([lines[-1]] if lines[-1] else [])
     i = 0
@@ -314,8 +314,10 @@ def parse_unified_diff(text):
             path = path[2:] if path.startswith("b/") else path
             if path.startswith("/") or ".." in path.split("/"):
                 raise ValueError("unsafe path in diff: " + path)
-            cur = (path, [])
-            files.append(cur)
+            if path not in by_path:
+                by_path[path] = (path, [])
+                files.append(by_path[path])
+            cur = by_path[path]
             i += 2
             continue
         if line.startswith("@@"):
@@ -410,7 +412,8 @@ def dsh_patch_inputs(pins, directory, names, target, version):
         inputs["patches"].append({"name": name,
             "sha256": hashlib.sha256(open(os.path.join(directory, name), "rb").read()).hexdigest(),
             "pins": pins["patches"][name][version]})
-    if "dsh-session-persistence-jsonl.diff" in names:
+    if any(name in names for name in ("dsh-session-persistence-jsonl.diff",
+                                      "companion/dsh-session-persistence-jsonl.diff")):
         source = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "session-deletion", "core.mjs")
         inputs["companionSha256"] = hashlib.sha256(open(source, "rb").read()).hexdigest()
     encoded = json.dumps(inputs, sort_keys=True, separators=(",", ":")).encode()
@@ -526,7 +529,8 @@ def cmd_patch_dsh(args):
             f.write("\n")
         os.replace(pins_path + ".tmp", pins_path)
         print("recorded pins for DSH %s in %s" % (args.dsh_version, pins_path))
-    if "dsh-session-persistence-jsonl.diff" in applied:
+    if any(name in applied for name in ("dsh-session-persistence-jsonl.diff",
+                                        "companion/dsh-session-persistence-jsonl.diff")):
         # Install the source-owned module with the package that imports its deletion seam.
         source = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "session-deletion", "core.mjs")
         target = os.path.join(args.prefix, "node_modules", "@deepseek-ai", "dsh-session-persistence-jsonl", "lib", "dsh-go-deletion.mjs")
@@ -1959,3 +1963,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

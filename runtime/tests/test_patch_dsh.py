@@ -99,6 +99,27 @@ class PatchDsh(unittest.TestCase):
         self.assertNotIn("guard", old1)
         self.assertEqual(new2, "line 40\n-- a removed-looking added line\n")
 
+    def test_repeated_file_sections_record_one_complete_hash_transition(self):
+        # Package consolidation keeps old sections in order, including a file revisited later.
+        first = ORIGINAL.replace("\t\tawait route.handler(req, res);\n",
+                                 "\t\tif (await guard(req, res)) return;\n\t\tawait route.handler(req, res);\n")
+        first = first.replace("line 40\n", "line 40\n-- a removed-looking added line\n")
+        final = first.replace("line 1\n", "first line\n", 1)
+        second = "--- a/%s\n+++ b/%s\n@@ -1,1 +1,1 @@\n-line 1\n+first line\n" % (REL, REL)
+        Path(self.patches, "guard.diff").write_text(DIFF + second)
+        recorded = self.run_cli("--target", "android", "--dsh-version", "1.0.0", "--record")
+        self.assertEqual(recorded.returncode, 0, recorded.stdout)
+        self.assertEqual(read(self.target), final)
+        pin = load(Path(self.patches, "pins.json"))["patches"]["guard.diff"]["1.0.0"][REL]
+        self.assertEqual(pin, {"before": sha(ORIGINAL), "after": sha(final)})
+        Path(self.target).write_text(ORIGINAL)
+        applied = self.run_cli("--target", "android", "--dsh-version", "1.0.0")
+        self.assertEqual(applied.returncode, 0, applied.stdout)
+        self.assertEqual(read(self.target), final)
+        again = self.run_cli("--target", "android", "--dsh-version", "1.0.0")
+        self.assertEqual(again.returncode, 0, again.stdout)
+        self.assertEqual(read(self.target), final)
+
     def test_git_diff_preserves_final_newline_and_text_bytes(self):
         cases = [
             ("value = 1", "value = 2"),
@@ -429,7 +450,13 @@ class PatchDsh(unittest.TestCase):
         self.assertEqual(read(self.target), ORIGINAL)
 
     def test_deletion_module_is_copied_with_its_package_and_fingerprinted(self):
-        name = "dsh-session-persistence-jsonl.diff"
+        self.check_deletion_module("dsh-session-persistence-jsonl.diff")
+
+    def test_companion_deletion_module_is_copied_with_its_package_and_fingerprinted(self):
+        self.check_deletion_module("companion/dsh-session-persistence-jsonl.diff")
+
+    def check_deletion_module(self, name):
+        Path(self.patches, name).parent.mkdir(parents=True, exist_ok=True)
         Path(self.patches, "guard.diff").rename(Path(self.patches, name))
         self.write_series([name])
         self.write_pins({"schema": 2, "patches": {}})
@@ -770,3 +797,4 @@ class PatchDsh(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
