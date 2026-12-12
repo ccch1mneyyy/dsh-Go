@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 // This is the existing explicit, isolate-local OH test marker. No built-in is replaced.
 const marker = Symbol.for('dsh.go.ohos.sim');
 const prefix = resolve(process.env.OHOS_TEST_DSH_PREFIX);
-const { apply } = await import(pathToFileURL(join(prefix,
+const { apply, Config } = await import(pathToFileURL(join(prefix,
   'node_modules/@deepseek-ai/dsh-experimental-forge-github/lib/index.js')).href);
 
 async function observe(ohos) {
@@ -21,10 +21,10 @@ async function observe(ohos) {
     if (ohos) globalThis[marker] = true;
     else delete globalThis[marker];
     const providers = [];
-    apply({ forge: { register(provider) { providers.push(provider); } } }, {
+    apply({ on() {}, inject() {}, forge: { register(provider) { providers.push(provider); } } }, Config({
       ghCommand: executable, hosts: ['github.com'], timeoutMs: 2000,
       maxOutputBytes: 8192,
-    });
+    }));
     assert.equal(providers.length, 1);
     const readiness = await providers[0].readiness('github.com', new AbortController().signal);
     let calls = [];
@@ -45,7 +45,7 @@ async function observe(ohos) {
 
 test('non-OH public forge readiness retains the real configured gh invocation', { timeout: 5000 }, async () => {
   const observed = await observe(false);
-  assert.deepEqual(observed.readiness, { state: 'ready', message: null });
+  assert.deepEqual(observed.readiness, { state: 'ready', message: null, signIn: null });
   assert.deepEqual(observed.calls, [['auth', 'status', '--hostname', 'github.com']]);
 });
 

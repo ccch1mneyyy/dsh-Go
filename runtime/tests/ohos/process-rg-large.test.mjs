@@ -6,16 +6,21 @@ import { join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
+import { createSession, installMemorySessions } from './session-fixture.mjs';
 const processRoot = process.env.M4_PROCESS_ROOT
   ? pathToFileURL(resolve(process.env.M4_PROCESS_ROOT) + '/')
   : new URL('../../ohos/process/', import.meta.url);
+const { default: OhSubprocessRuntime } = await import(new URL('index.mjs', processRoot));
 const { executeRg } = await import(new URL('rg.mjs', processRoot));
 const { createFilesystem } = await import(new URL('filesystem.mjs', processRoot));
 const { VirtualSubprocessRuntime } = await import(new URL('runtime.mjs', processRoot));
 assert.ok(process.env.OHOS_TEST_PROCESS_PREFIX, '需要固定的 OHOS DSH prefix');
 const require = createRequire(join(resolve(process.env.OHOS_TEST_PROCESS_PREFIX), 'package.json'));
-const search = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-tool-fs-search')));
-const { Session } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-session')));
+const load = name => import(pathToFileURL(require.resolve('@deepseek-ai/' + name)));
+const [search, { Context }, { SystemPrompt }, { ToolRuntime }, nativeRegistry, { SessionProjectionRegistry },
+  { LocalFileSystem }, { WorkingDirectoryService }] = await Promise.all([
+  'dsh-tool-fs-search', 'cordis', 'dsh-system-prompt', 'dsh-tools', 'dsh-tool-registry-native', 'dsh-session-projection', 'dsh-fs-local', 'dsh-working-directory',
+].map(load));
 const limit = 4 * 1024 * 1024, outputLimit = 64 * 1024 * 1024;
 let root, work, temp, runtime, filesystem;
 before(async () => {
@@ -166,13 +171,29 @@ test('超过 4 MiB 的整个文件仍可搜索，只限制单行而非文件或�
   assert.ok(records.every(item => item.lines.text === line));
 });
 
-test('真实 DSH 把超行预算传播为 SEARCH_FAILED', async () => {
-  const context = { subprocess: runtime, workingDirectory: { ensure: async () => work } };
+test('真实 DSH 把超行预算传播为 SEARCH_FAILED', async t => {
+  const ctx = new Context();
+  t.after(() => ctx.fiber.dispose());
+  await installMemorySessions(ctx, load);
+  await ctx.plugin(SystemPrompt, {});
+  await ctx.plugin(ToolRuntime, {});
+  await ctx.plugin(nativeRegistry);
+  await ctx.plugin(SessionProjectionRegistry);
+  await ctx.plugin(LocalFileSystem, { cwd: work });
+  await ctx.plugin(WorkingDirectoryService, { defaultDirectory: work });
+  await ctx.plugin(OhSubprocessRuntime, { workspaceRoots: [work], temporaryRoot: temp });
+  await ctx.plugin(search, { sampleOverCapGlobResults: false, rawOutputMaxBytes: outputLimit, graceMs: 200, stderrMaxBytes: 10000 });
   const id = 'm4-4a-large-file-session';
-  const session = Session.create(id, undefined, { version: 4, id, createdAt: Date.now(), isSeeded: false, cwd: work });
-  await assert.rejects(search.runRipgrep(context, { agent: { session }, signal: new AbortController().signal }, 'grep', search.buildGrepCommand({ pattern: 'z', path: 'over-limit.txt' }), outputLimit, 200, 10000), error => {
-    assert.equal(error.code, 'SEARCH_FAILED');
-    assert.match(error.message, /4194304/);
-    return true;
-  });
+  const session = await createSession(ctx, id, { cwd: work });
+  const agent = { id, ctx, session, inject() {} };
+  const signal = new AbortController().signal;
+  const args = { pattern: 'z', path: 'over-limit.txt' };
+  const raw = await search.runRipgrep(ctx, { agent, signal }, 'grep', search.buildGrepCommand(args), outputLimit, 200, 10000);
+  assert.equal(raw.exitCode, 2); assert.equal(raw.stdout, ''); assert.match(raw.stderr, /4194304/);
+  const batch = await ctx.tools.execute({ calls: [{ id: id + '-grep', name: 'grep', arguments: JSON.stringify(args) }], agent, signal });
+  const result = batch.results[0].result;
+  assert.equal(result.isError, true);
+  assert.equal(result.error.info.code, 'SEARCH_FAILED');
+  assert.match(JSON.stringify(result), /4194304/);
+  assert.equal(ctx.subprocess.backend.live.size, 0);
 });
