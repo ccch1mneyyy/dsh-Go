@@ -43,9 +43,10 @@ const digest = createHash('sha256').update(data).digest('hex');
 const ref = { attachmentId: 'sha256:' + digest, bytes: data.length, mediaType: 'image/png', width: 1, height: 1 };
 const root = join(home, 'attachments', 'v1');
 const commit = () => commitPreparedImageFile(root, { data, ref });
-if (scenario === 'retry') await assert.rejects(commit(), { code: 'EACCES' });
+const permissionFailure = error => error.code === 'ATTACHMENT_WRITE_FAILED' && error.cause?.code === 'EACCES';
+if (scenario === 'retry') await assert.rejects(commit(), permissionFailure);
 if (['custom', 'mismatched', 'noncanonical'].includes(scenario)) {
-  await assert.rejects(commit(), { code: 'EACCES' });
+  await assert.rejects(commit(), permissionFailure);
   assert.ok(opened.some(path => !(path === owner || path.startsWith(owner + '/'))));
 } else {
   assert.deepEqual(await commit(), ref);
