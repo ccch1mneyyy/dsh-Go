@@ -1,0 +1,308 @@
+# Prepare Direct project directories before mkdir; 0.3 uses guest names for native mkdir; test: direct-session-create.test.mjs.
+# Compare saved and requested Direct cwd in one physical identity; 0.3 canonicalizes only the request and rejects old guest headers; test: direct-session-create.test.mjs.
+# Retain title-cache-refresh: existing behavior pending 0.3 validation; regression not rerun.
+# Retain model-defaults: existing behavior pending 0.3 validation; regression not rerun.
+# Retain prompt-admission: existing behavior pending 0.3 validation; regression not rerun.
+# Retain session-cold-hint-stat: existing behavior pending 0.3 validation; regression not rerun.
+# Retain session-preset-resume-errors: existing behavior pending 0.3 validation; regression not rerun.
+# Retain session-format-error: existing behavior pending 0.3 validation; regression not rerun.
+# Retain session-queue-steer-deletion: existing behavior pending 0.3 validation; regression not rerun.
+# Retain fork-default-effort: existing behavior pending 0.3 validation; regression not rerun.
+# Retain phone-model-minimum-reasoning: existing behavior pending 0.3 validation; regression not rerun.
+--- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
+@@ -413,7 +413,8 @@
+ 	}
+ 	async createAgent(sessionId, cwd, composition) {
+ 		try {
+-			await mkdir(cwd, { recursive: true });
++			const direct = globalThis[Symbol.for("dsh.go.direct")];
++			await mkdir(direct ? await direct.prepareDirectory(cwd) : cwd, { recursive: true });
+ 		} catch (error) {
+ 			throw new Error(`failed to ensure project directory "${cwd}": ${String(error)}`, { cause: error });
+ 		}
+@@ -437,7 +438,10 @@
+ 	* spelling such as a symlink whose canonical form the header records.
+ 	*/
+ 	async namesDirectory(recorded, requested) {
+-		return recorded === requested || recorded !== void 0 && recorded === await this.canonical(requested);
++		if (recorded === requested) return true;
++		if (recorded === void 0) return false;
++		const canonical = await this.canonical(requested);
++		return recorded === canonical || globalThis[Symbol.for("dsh.go.direct")] !== void 0 && await this.canonical(recorded) === canonical;
+ 	}
+ 	agentOptions() {
+ 		const defaults = this.ctx.agentDefaultModel;
+--- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
+@@ -2680,6 +2680,8 @@
+ 	ctx;
+ 	workSliceMs;
+ 	listMetadata;
++	// Read-only fallback summaries for the current cold set; persistence owns revisions.
++	coldHints = new Map();
+ 	/**
+ 	* @param ctx - Host context carrying Session, query, persistence, and projection services.
+ 	* @param workSliceMs - Resolved positive integral list-work budget in milliseconds.
+@@ -2768,9 +2770,14 @@
+ 				yieldDeadline = performance.now() + this.workSliceMs;
+ 			}
+ 		}
++		const coldIds = new Set(cold.map(({ header }) => header.id));
++		const coldHints = new Map([...this.coldHints].filter(([id]) => coldIds.has(id)));
++		// An older overlapping list may finish later; keep its updates in its own map.
++		this.coldHints = coldHints;
+ 		for (const record of cold) {
+ 			signal?.throwIfAborted();
+-			items.push(this.summarizeCold(record));
++			const item = await this.summarizeCold(record, signal, coldHints);
++			if (item !== void 0) items.push(item);
+ 			if (performance.now() >= yieldDeadline) {
+ 				await scheduler.yield();
+ 				signal?.throwIfAborted();
+@@ -2781,8 +2788,44 @@
+ 		items.sort((left, right) => right.updatedAt - left.updatedAt);
+ 		return items;
+ 	}
+-	summarizeCold({ header, formatStatus }) {
+-		const projections = this.projectionsFor(header, void 0);
++	async summarizeCold({ header, formatStatus }, signal, coldHints) {
++		let projections;
++		try {
++			await this.ctx.get("sessionProjectionCache")?.refresh(header.id);
++			signal?.throwIfAborted();
++			const live = this.ctx.sessions.get(header.id);
++			if (live !== void 0) return this.summaryFor(live);
++			projections = this.projectionsFor(header, void 0);
++			if (projections?.values.sessionListMetadata === void 0) {
++				const persistence = this.ctx.get("sessionPersistence");
++				const stored = await persistence?.stat(header.id, { signal });
++				signal?.throwIfAborted();
++				if (stored === void 0) return;
++				const cached = coldHints.get(header.id);
++				if (cached?.identity === persistence.identity && cached.revision === stored.revision) {
++					header = cached.header;
++					projections = cached.projections;
++				} else {
++					const observation = await this.ctx.sessionQuery.observeSession(header.id, { signal });
++					try {
++						header = observation.header;
++						projections = hintsOf("sequenced", observation.projections);
++						if (observation.revision !== void 0 && projections?.values.sessionListMetadata !== void 0) {
++							coldHints.set(header.id, { identity: persistence.identity, revision: observation.revision, header, projections });
++						}
++					} finally {
++						observation[Symbol.dispose]();
++					}
++				}
++			} else coldHints.delete(header.id);
++		} catch (error) {
++			signal?.throwIfAborted();
++			if (error instanceof SessionQueryError && error.code === "SESSION_QUERY_SESSION_NOT_FOUND") return;
++			// Preserve the existing unavailable-row behavior for corrupt/migration-required logs.
++			this.ctx.logger.warn(`api-session.list: cold projection refresh failed for "${header.id}": ${String(error)}`);
++		}
++		const live = this.ctx.sessions.get(header.id);
++		if (live !== void 0) return this.summaryFor(live);
+ 		const metadata = projections?.values.sessionListMetadata;
+ 		return {
+ 			sessionId: header.id,
+--- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
+@@ -698,9 +698,9 @@
+ 		};
+ 	}
+ 	/**
+-	* Validate and record one Session model selection; save the default in the background.
++	* Validate and record one Session model selection, then report default persistence.
+ 	* @param request - Session identity and requested model selection.
+-	* @returns the normalized selection recorded for the Session, without waiting for default persistence.
++	* @returns the recorded Session selection and a separate default-save receipt.
+ 	*/
+ 	async selectModel(request) {
+ 		const agent = await this.resolveAgent(request.sessionId);
+@@ -714,10 +714,14 @@
+ 				};
+ 				await this.ctx.llm.resolveCallConfig(selected);
+ 				agent.model.select(selected);
+-				this.ctx.agentDefaultModel.saveSelection(selected).catch((error) => {
+-					this.ctx.logger.warn(`session-controller: model selection changed for the Session but the default was not saved: ${String(error)}`);
+-				});
+-				return { selected: { ...selected } };
++				let defaultSave;
++				try {
++					defaultSave = await this.ctx.agentDefaultModel.saveSelection(selected);
++				} catch {
++					// Persistence must neither roll back this Session nor expose profile errors.
++					defaultSave = { status: "failed", code: "settings/default-save-failed" };
++				}
++				return { selected: { ...selected }, defaultSave };
+ 			} catch (error) {
+ 				if (remoteErrorOf(error) !== void 0) throw error;
+ 				throw new RemoteError("session/model-unavailable", error instanceof Error ? error.message : String(error), {
+@@ -3965,9 +3969,9 @@
+ 			return this.commands.create(request);
+ 		}
+ 		/**
+-		* Select one Session-local model after explicitly resuming the Session; save the default in the background.
++		* Select one Session-local model after explicitly resuming the Session; report default persistence.
+ 		* @param request - Session identity and requested model selection.
+-		* @returns the normalized selection installed for the Session, without waiting for default persistence.
++		* @returns the installed Session selection and a separate default-save receipt.
+ 		*/
+ 		selectModel(request) {
+ 			return this.commands.selectModel(request);
+@@ -3977,16 +3981,28 @@
+ 		* @returns after saving the first available model or retaining the existing default.
+ 		*/
+ 		async initializeDefaultModel() {
++			const defaults = this.ctx.agentDefaultModel;
++			if (!defaults.remembersLastSelection()) return;
+ 			const provider = "deepseek-account";
+ 			if (await hasProviderApiKey(this.ctx)) return;
+-			const model = (await buildModelCatalog(this.ctx)).groups.find((group) => group.id === provider)?.models[0];
++			const current = defaults.currentSelection();
++			const catalog = await buildModelCatalog(this.ctx, current);
++			const existing = catalog.groups.find((group) => group.id === current.provider)?.models.find((model) => model.id === current.model);
++			if (existing !== void 0 && (current.reasoningEffort === void 0 || existing.reasoning?.efforts.some((effort) => effort.id === current.reasoningEffort))) return;
++			// A transient provider failure is not evidence that its default is obsolete.
++			if (catalog.failures.some((failure) => failure.id === current.provider)) return;
++			const model = catalog.groups.find((group) => group.id === provider)?.models[0];
+ 			if (model === void 0) throw new RemoteError("session/provider-models-unavailable", `provider "${provider}" has no available models`, { provider });
+ 			const selection = {
+ 				provider,
+ 				model: model.id,
+ 				...model.reasoning?.defaultEffort === void 0 ? {} : { reasoningEffort: ReasoningEffortId(model.reasoning.defaultEffort) }
+ 			};
+-			await this.ctx.agentDefaultModel.saveSelection(selection);
++			try {
++				await defaults.saveSelection(selection, { ifCurrent: current });
++			} catch {
++				throw new RemoteError("settings/default-save-failed", "Default model could not be saved", {});
++			}
+ 		}
+ 		/**
+ 		* Describe every currently routable model for Host-generation selectors.
+--- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
+@@ -853,6 +853,8 @@
+ 						source
+ 					});
+ 					if (this.ctx.agents.get(agent.id) !== agent) throw new RemoteError("session/not-found", `session "${agent.id}" was disposed during prompt admission`, { sessionId: agent.id });
++					// A concurrent retry may have committed while attachment admission awaited.
++					if (hasPromptRequest(agent, request.requestId)) return { accepted: true };
+ 					const binding = __addDisposableResource$5(env_2, this.ctx.fileUploads.bindPrompt(agent, admission.receiptIds, request.requestId), false);
+ 					if (request.mode === "steer") agent.steer(message);
+ 					else agent.followup(message);
+--- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
+@@ -2804,11 +2804,14 @@ var ApiSessionList = class {
+ 			projections = this.projectionsFor(header, void 0);
+ 			if (projections?.values.sessionListMetadata === void 0) {
+ 				const persistence = this.ctx.get("sessionPersistence");
+-				const stored = await persistence?.stat(header.id, { signal });
+-				signal?.throwIfAborted();
+-				if (stored === void 0) return;
++				if (persistence === void 0) return;
+ 				const cached = coldHints.get(header.id);
+-				if (cached?.identity === persistence.identity && cached.revision === stored.revision) {
++				const currentHint = cached !== void 0 && cached.identity === persistence.identity;
++				// Without a reusable hint, observeSession performs the authoritative stat.
++				const stored = currentHint ? await persistence.stat(header.id, { signal }) : void 0;
++				signal?.throwIfAborted();
++				if (currentHint && stored === void 0) return;
++				if (currentHint && cached.revision === stored.revision) {
+ 					header = cached.header;
+ 					projections = cached.projections;
+ 				} else {
+--- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
+@@ -215,1 +215,3 @@
+-			return { error: new RemoteError("gateway/internal", `resume failed for session "${sessionId}": ${String(error)}`, {}) };
++			const presetError = remoteErrorOf(error);
++			if (presetError?.code === "agent-preset/not-found" || presetError?.code === "agent-preset/invalid") return { error: presetError };
++			return { error: new RemoteError("gateway/internal", `resume failed for session "${sessionId}": ${String(error)}`, {}) };
+--- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
+@@ -1947,6 +1947,7 @@
+ 				const code = error?.code;
+ 				if (code === "SESSION_QUERY_SESSION_NOT_FOUND") throw new RemoteError("session/not-found", `session "${sessionId}" not found`, { sessionId });
+ 				if (code === "SESSION_QUERY_ABORTED") throw new RemoteError("gateway/cancelled", error instanceof Error ? error.message : "Session read was cancelled", {}, { cause: error });
++				if (code === "SESSION_QUERY_PERSISTENCE_FAILED" && error instanceof Error && error.cause instanceof Error && error.cause.name === "SessionFormatUnsupportedError") throw new RemoteError("session/format-unsupported", error.message, { sessionId }, { cause: error });
+ 				throw error;
+ 			}
+ 			try {
+--- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
+@@ -955 +955,2 @@
+-			case "steer":
++			case "steer":
++				this.ctx.get("sessionPersistence")?.dshGoDeletion?.assertAdmit(agent.id);
+--- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
+@@ -796 +796 @@
+-				const { provider, model } = this.ctx.agentDefaultModel.currentSelection();
++				const { provider, model, reasoningEffort } = this.ctx.agentDefaultModel.currentSelection();
+@@ -808 +808,2 @@
+-						model
++						model,
++						reasoningEffort
+--- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
+@@ -486,6 +486,7 @@
+ 						name: effort.name,
+ 						...effort.description === void 0 ? {} : { description: effort.description }
+ 					})),
++					...resolved.reasoning.minimum === void 0 ? {} : { minimum: resolved.reasoning.minimum },
+ 					...resolved.reasoning.defaultEffort === void 0 ? {} : { defaultEffort: resolved.reasoning.defaultEffort }
+ 				};
+ 				return {
+--- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/types/catalog.js
++++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/types/catalog.js
+@@ -22,6 +22,7 @@
+                             name: effort.name,
+                             ...(effort.description === undefined ? {} : { description: effort.description }),
+                         })),
++                        ...(resolved.reasoning.minimum === undefined ? {} : { minimum: resolved.reasoning.minimum }),
+                         ...(resolved.reasoning.defaultEffort === undefined
+                             ? {}
+                             : { defaultEffort: resolved.reasoning.defaultEffort }),
+--- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/types/types.d.ts
++++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/types/types.d.ts
+@@ -91,6 +91,7 @@
+ /** Selectable reasoning metadata for one exact model route. */
+ export interface ModelReasoning {
+     readonly efforts: readonly ModelReasoningEffort[];
++    readonly minimum?: { readonly effort: string; readonly maxTokens: number; readonly adaptive?: boolean };
+     readonly defaultEffort?: string;
+ }
+ /** One model displayed inside its provider group. */
+--- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/typert.host.js
++++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/typert.host.js
+@@ -898,6 +898,7 @@
+   'name': z.string().readonly(),
+   'description': z.string().readonly().optional(),
+ })).readonly(),
++  'minimum': z.object({ 'effort': z.string(), 'maxTokens': z.number(), 'adaptive': z.boolean().optional() }).readonly().optional(),
+   'defaultEffort': z.string().readonly().optional(),
+ }).readonly().optional(),
+   'badge': z.object({
+@@ -3391,7 +3392,7 @@
+           },
+           {
+             "name": "ModelReasoning",
+-            "declaration": "export interface ModelReasoning {\n    readonly efforts: readonly ModelReasoningEffort[];\n    readonly defaultEffort?: string;\n}"
++            "declaration": "export interface ModelReasoning {\n    readonly efforts: readonly ModelReasoningEffort[];\n    readonly minimum?: { readonly effort: string; readonly maxTokens: number; readonly adaptive?: boolean };\n    readonly defaultEffort?: string;\n}"
+           },
+           {
+             "name": "ModelReasoningEffort",
+--- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/typert.remote-client.js
++++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/typert.remote-client.js
+@@ -898,6 +898,7 @@
+   'name': z.string().readonly(),
+   'description': z.string().readonly().optional(),
+ })).readonly(),
++  'minimum': z.object({ 'effort': z.string(), 'maxTokens': z.number(), 'adaptive': z.boolean().optional() }).readonly().optional(),
+   'defaultEffort': z.string().readonly().optional(),
+ }).readonly().optional(),
+   'badge': z.object({
