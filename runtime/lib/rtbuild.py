@@ -298,9 +298,11 @@ def cmd_patch_dynstr(args):
 # ---------------------------------------------------------------------------
 # DSH source patches (runtime/patches): strict unified diffs, pinned per DSH version
 # ---------------------------------------------------------------------------
-def parse_unified_diff(text):
+def parse_unified_diff(text, created=None):
     """[(relpath, [(old_lines, new_lines)])] for a plain unified diff (a/ b/ prefixes, no fuzz)."""
-    files, cur, lines = [], None, text.splitlines(keepends=True)
+    files, by_path, cur = [], {}, None
+    lines = text.split("\n")
+    lines = [line + "\n" for line in lines[:-1]] + ([lines[-1]] if lines[-1] else [])
     i = 0
     while i < len(lines):
         line = lines[i]
@@ -312,8 +314,12 @@ def parse_unified_diff(text):
             path = path[2:] if path.startswith("b/") else path
             if path.startswith("/") or ".." in path.split("/"):
                 raise ValueError("unsafe path in diff: " + path)
-            cur = (path, [])
-            files.append(cur)
+            if created is not None and line[4:].strip() == "/dev/null":
+                created.add(path)
+            if path not in by_path:
+                by_path[path] = (path, [])
+                files.append(by_path[path])
+            cur = by_path[path]
             i += 2
             continue
         if line.startswith("@@"):
@@ -329,8 +335,6 @@ def parse_unified_diff(text):
                     raise ValueError("truncated hunk in %s" % cur[0])
                 body = lines[i]
                 i += 1
-                if body.startswith("\\"):        # "\ No newline at end of file"
-                    continue
                 tag, rest = body[:1], body[1:]
                 if body in ("\n", "\r\n"):        # context line whose leading space was stripped
                     tag, rest = " ", body
@@ -347,6 +351,13 @@ def parse_unified_diff(text):
                     left_new -= 1
                 else:
                     raise ValueError("bad hunk line %d in %s: %r" % (i, cur[0], body[:40]))
+                if i < len(lines) and lines[i].rstrip("\r\n") == "\\ No newline at end of file":
+                    # The marker describes the preceding source line, including a final context line.
+                    if tag in (" ", "-"):
+                        old[-1] = old[-1].removesuffix("\n")
+                    if tag in (" ", "+"):
+                        new[-1] = new[-1].removesuffix("\n")
+                    i += 1
             if left_old or left_new:
                 raise ValueError("hunk line counts do not match its header in %s" % cur[0])
             cur[1].append(("".join(old), "".join(new)))
@@ -373,7 +384,9 @@ def patch_names(patches):
         names = [line.strip() for line in source if line.strip() and not line.lstrip().startswith("#")]
     if not names or len(names) != len(set(names)):
         sys.exit("%s: empty or duplicate patch order" % series)
-    available = {name for name in os.listdir(patches) if name.endswith(".diff")}
+    available = {os.path.relpath(os.path.join(root, name), patches).replace(os.sep, "/")
+                 for root, _, files in os.walk(patches)
+                 for name in files if name.endswith(".diff")}
     listed = set(names)
     if listed != available:
         sys.exit("%s: unlisted patches %s; unknown entries %s"
@@ -382,39 +395,17 @@ def patch_names(patches):
 
 
 def select_dsh_patches(pins, directory, target):
-    """Select an explicitly declared set; never infer a target from a patch filename.
-
-    `series` is the one application order for every diff; `targetSets` only says which
-    of them each target applies, so a target's set is applied in series order."""
+    """Directories select the target; series orders common, companion, then platform patches."""
     order = patch_names(directory)
-    if pins.get("schema") != 2 or not isinstance(pins.get("targetSets"), dict):
-        sys.exit("pins.json schema 2 with explicit targetSets is required; register each diff for android/ohos before applying or recording")
-    sets = pins["targetSets"]
-    if set(sets) != {"android", "ohos"}:
-        sys.exit("targetSets must declare exactly android and ohos")
-    declared = set()
-    for platform, names in sets.items():
-        if not isinstance(names, list) or any(not isinstance(name, str) or not name.endswith(".diff")
-                                             or os.path.basename(name) != name or "\\" in name for name in names):
-            sys.exit("invalid patch names in targetSets." + platform)
-        if len(names) != len(set(names)):
-            sys.exit("duplicate patch in targetSets." + platform)
-        declared.update(names)
-    present = set(order)
-    if present != declared:
-        sys.exit("patch target registration mismatch: unregistered=%s missing=%s" %
-                 (sorted(present - declared), sorted(declared - present)))
-    if not isinstance(pins.get("patches"), dict):
-        sys.exit("pins.json patches must be an object")
-    if set(pins["patches"]) - present:
-        sys.exit("pins.json contains patch entries absent from the declared files")
-    # Android is main's series exactly. OH lists the complete common chain first,
-    # then its overlays, so a later main diff never sees an OH intermediate state.
-    selected = set(sets[target])
-    names = [name for name in order if name in selected]
-    if not names:
-        sys.exit("no patches configured for target " + target)
-    return names, sorted(present)
+    phases = {"": 0, "companion": 1, "ohos": 2}
+    directories = [posixpath.dirname(name) for name in order]
+    if any(parent not in phases for parent in directories):
+        sys.exit("patches must be at top level, companion/, or ohos/")
+    ranks = [phases[parent] for parent in directories]
+    if ranks != sorted(ranks):
+        sys.exit("series must order top level, companion/, then ohos/")
+    names = [name for name, parent in zip(order, directories) if target == "ohos" or parent != "ohos"]
+    return names, sorted(order)
 
 
 def dsh_patch_inputs(pins, directory, names, target, version):
@@ -423,7 +414,8 @@ def dsh_patch_inputs(pins, directory, names, target, version):
         inputs["patches"].append({"name": name,
             "sha256": hashlib.sha256(open(os.path.join(directory, name), "rb").read()).hexdigest(),
             "pins": pins["patches"][name][version]})
-    if "zzzzzz-session-deletion.diff" in names:
+    if any(name in names for name in ("dsh-session-persistence-jsonl.diff",
+                                      "companion/dsh-session-persistence-jsonl.diff")):
         source = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "session-deletion", "core.mjs")
         inputs["companionSha256"] = hashlib.sha256(open(source, "rb").read()).hexdigest()
     encoded = json.dumps(inputs, sort_keys=True, separators=(",", ":")).encode()
@@ -441,7 +433,16 @@ def cmd_patch_dsh(args):
     pins = json.load(open(pins_path)) if os.path.isfile(pins_path) else {}
     names, all_names = select_dsh_patches(pins, args.patches, args.target)
     print("DSH patch target: %s; selected %d of %d declared patches" % (args.target, len(names), len(all_names)))
-    parsed = {name: parse_unified_diff(open(os.path.join(args.patches, name), encoding="utf-8").read()) for name in names}
+    created = set()
+    parsed = {name: parse_unified_diff(open(os.path.join(args.patches, name), encoding="utf-8", newline="").read(), created) for name in names}
+
+    def read_input(rel):
+        try:
+            return open(os.path.join(args.prefix, rel), "rb").read()
+        except FileNotFoundError:
+            if rel not in created:
+                raise
+            return b""
     # Several independently reviewed patches may touch the same file. Their
     # pins must form one ordered chain, and a fully patched tree is a valid
     # idempotent input. Never accept an arbitrary intermediate/custom hash.
@@ -468,7 +469,7 @@ def cmd_patch_dsh(args):
         # Inspect all selected inputs before writing any. An OHOS-final hash is
         # not an Android state merely because the runtime branch would be inert.
         for rel, states in chain.items():
-            actual = hashlib.sha256(open(os.path.join(args.prefix, rel), "rb").read()).hexdigest()
+            actual = hashlib.sha256(read_input(rel)).hexdigest()
             if actual not in states:
                 sys.exit("target %s: %s sha256 %s differs from the vetted DSH %s patch chain" %
                          (args.target, rel, actual, args.dsh_version))
@@ -479,8 +480,7 @@ def cmd_patch_dsh(args):
     selected_paths = {rel for diff in parsed.values() for rel, _ in diff}
     # The first excluded pin on a path is its original only in that target's
     # application order, which need not be lexicographic for OH overlays.
-    other = set(pins["targetSets"]["ohos" if args.target == "android" else "android"])
-    excluded_names = [name for name in patch_names(args.patches) if name in other]
+    excluded_names, _ = select_dsh_patches(pins, args.patches, "ohos" if args.target == "android" else "android")
     for name in excluded_names:
         if name in names:
             continue
@@ -503,7 +503,7 @@ def cmd_patch_dsh(args):
         observed = {}
         for rel, hunks in diff:
             path = os.path.join(args.prefix, rel)
-            raw = open(path, "rb").read()
+            raw = read_input(rel)
             before = hashlib.sha256(raw).hexdigest()
             pin = (want or {}).get(rel)
             if not args.record:
@@ -520,7 +520,9 @@ def cmd_patch_dsh(args):
             after = hashlib.sha256(out).hexdigest()
             if not args.record and after != pin["after"]:
                 sys.exit("%s: %s patched sha256 %s != pinned %s" % (name, rel, after, pin["after"]))
-            mode = os.stat(path).st_mode & 0o777
+            mode = os.stat(path).st_mode & 0o777 if os.path.exists(path) else 0o644
+            if rel in created:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
             tmp = path + ".dsh-app-patch"
             with open(tmp, "wb") as f:
                 f.write(out)
@@ -532,13 +534,17 @@ def cmd_patch_dsh(args):
             pins["patches"].setdefault(name, {})[args.dsh_version] = observed
         applied.append(name)
     if args.record:
+        pins["schema"] = 2
+        pins["targetSets"] = {target: select_dsh_patches(pins, args.patches, target)[0]
+                              for target in ("android", "ohos")}
         with open(pins_path + ".tmp", "w") as f:
             json.dump(pins, f, indent=2, sort_keys=True)
             f.write("\n")
         os.replace(pins_path + ".tmp", pins_path)
         print("recorded pins for DSH %s in %s" % (args.dsh_version, pins_path))
-    if "zzzzzz-session-deletion.diff" in applied:
-        # Source-owned companion module, installed only alongside the vetted rc4 seam.
+    if any(name in applied for name in ("dsh-session-persistence-jsonl.diff",
+                                        "companion/dsh-session-persistence-jsonl.diff")):
+        # Install the source-owned module with the package that imports its deletion seam.
         source = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "session-deletion", "core.mjs")
         target = os.path.join(args.prefix, "node_modules", "@deepseek-ai", "dsh-session-persistence-jsonl", "lib", "dsh-go-deletion.mjs")
         tmp = target + ".dsh-app-patch"
@@ -1970,3 +1976,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
