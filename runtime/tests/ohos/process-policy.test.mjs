@@ -176,3 +176,40 @@ test('真实tool-bash的NUL命令不能经prepare票据绕过spawn参数校验',
   assert.equal(ctx.subprocess.backend.prepared.size, 0);
   assert.equal(ctx.subprocess.backend.live.size, 0);
 });
+
+test('目录检查完成后的取消保留 ABORTED 身份且不启动 Worker', async () => {
+  const { createHook } = await import('node:async_hooks');
+  const owner = await agent();
+  owner.session.append('sandbox/mode', { mode: 'danger-full-access' });
+  const controller = new AbortController(), reason = new Error('cancel after directory access');
+  let checkedDirectory = false, workers = 0;
+  const off = ctx.on('working-directory/access', async (request, next) => {
+    const path = await next();
+    if (request.agent === owner && !checkedDirectory) {
+      checkedDirectory = true;
+      assert.equal(request.signal.aborted, false);
+      // The real tool body has started; cancellation reaches its next spawn.
+      queueMicrotask(() => controller.abort(reason));
+    }
+    return path;
+  });
+  const hook = createHook({ init(_id, type) { if (type === 'WORKER') workers++; } });
+  try {
+    hook.enable();
+    const batch = await ctx.tools.execute({ agent: owner, signal: controller.signal,
+      calls: [{ type: 'tool-call', id: `cancel-after-directory-${++id}`, name: 'bash',
+        arguments: JSON.stringify({ description: '验证已取消命令的官方错误身份',
+          command: 'printf forbidden > pre-abort-not-written' }) }],
+    });
+    const result = batch.results[0].result;
+    assert.equal(checkedDirectory, true);
+    assert.equal(result.isError, true);
+    assert.equal(result.error?.info?.code, 'ABORTED', JSON.stringify(result));
+    assert.equal(result.error?.info?.name, 'AbortError');
+    assert.equal(controller.signal.reason, reason);
+    assert.equal(workers, 0);
+    assert.equal(await exists(join(work, 'pre-abort-not-written')), false);
+    assert.equal(ctx.subprocess.backend.live.size, 0);
+    assert.equal(ctx.subprocess.backend.prepared.size, 0);
+  } finally { hook.disable(); off(); }
+});
