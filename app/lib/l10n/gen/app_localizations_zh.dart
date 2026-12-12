@@ -22563,6 +22563,91 @@ class L10nZh extends L10n {
   }
 
   @override
+  String get autoResumeTitle => '重启后恢复';
+
+  @override
+  String autoResumeWaiting(int count) {
+    return '主机重启过，$count 个会话停在了半路';
+  }
+
+  @override
+  String get autoResumeWaitingBody => '接着做的话，DSH 会从断开的地方继续';
+
+  @override
+  String autoResumeMoving(int count) {
+    return '正在恢复 $count 个会话';
+  }
+
+  @override
+  String get autoResumeMovingBody => '恢复好了会在这里告诉你';
+
+  @override
+  String get autoResumeSettled => '重启后的恢复完成了';
+
+  @override
+  String autoResumeSettledBody(int resumed, int failed) {
+    return '$resumed 个接着做了，$failed 个没能恢复';
+  }
+
+  @override
+  String get autoResumeAll => '全部接着做';
+
+  @override
+  String get autoResumeDetails => '看看';
+
+  @override
+  String get autoResumeClear => '知道了';
+
+  @override
+  String get autoResumeFailed => '没发出去，请再试一次';
+
+  @override
+  String get autoResumeNothing => '现在没有要恢复的会话';
+
+  @override
+  String autoResumeSheetHint(int limit) {
+    return '主机重启时这些会话正在进行。选好要接着做的，一次最多 $limit 个，没选的就放下。';
+  }
+
+  @override
+  String get autoResumeSheetSettled => '这次重启后各个会话的恢复情况。';
+
+  @override
+  String get autoResumeGroupWaiting => '等你选';
+
+  @override
+  String get autoResumeGroupNow => '这次';
+
+  @override
+  String get autoResumeGroupEarlier => '之前';
+
+  @override
+  String get autoResumeLetGo => '都不用了';
+
+  @override
+  String autoResumeChosen(int count) {
+    return '接着做 $count 个';
+  }
+
+  @override
+  String get autoResumeQueued => '排队中';
+
+  @override
+  String get autoResumeResuming => '正在恢复';
+
+  @override
+  String get autoResumeResumed => '已接着做';
+
+  @override
+  String get autoResumeUnflushed => '已恢复，最后一点输出可能没保存下来';
+
+  @override
+  String get autoResumeFailedItem => '没能恢复';
+
+  @override
+  String get autoResumeUntitled => '未命名会话';
+
+  @override
   String get slimTitle => '精简模式';
 
   @override

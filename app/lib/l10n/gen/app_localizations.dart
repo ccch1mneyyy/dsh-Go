@@ -41478,6 +41478,156 @@ abstract class L10n {
   /// **'在「{path}」里调整'**
   String shellQuickPanelHint(String path);
 
+  /// No description provided for @autoResumeTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'重启后恢复'**
+  String get autoResumeTitle;
+
+  /// No description provided for @autoResumeWaiting.
+  ///
+  /// In zh, this message translates to:
+  /// **'主机重启过，{count} 个会话停在了半路'**
+  String autoResumeWaiting(int count);
+
+  /// No description provided for @autoResumeWaitingBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'接着做的话，DSH 会从断开的地方继续'**
+  String get autoResumeWaitingBody;
+
+  /// No description provided for @autoResumeMoving.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在恢复 {count} 个会话'**
+  String autoResumeMoving(int count);
+
+  /// No description provided for @autoResumeMovingBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'恢复好了会在这里告诉你'**
+  String get autoResumeMovingBody;
+
+  /// No description provided for @autoResumeSettled.
+  ///
+  /// In zh, this message translates to:
+  /// **'重启后的恢复完成了'**
+  String get autoResumeSettled;
+
+  /// No description provided for @autoResumeSettledBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'{resumed} 个接着做了，{failed} 个没能恢复'**
+  String autoResumeSettledBody(int resumed, int failed);
+
+  /// No description provided for @autoResumeAll.
+  ///
+  /// In zh, this message translates to:
+  /// **'全部接着做'**
+  String get autoResumeAll;
+
+  /// No description provided for @autoResumeDetails.
+  ///
+  /// In zh, this message translates to:
+  /// **'看看'**
+  String get autoResumeDetails;
+
+  /// No description provided for @autoResumeClear.
+  ///
+  /// In zh, this message translates to:
+  /// **'知道了'**
+  String get autoResumeClear;
+
+  /// No description provided for @autoResumeFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没发出去，请再试一次'**
+  String get autoResumeFailed;
+
+  /// No description provided for @autoResumeNothing.
+  ///
+  /// In zh, this message translates to:
+  /// **'现在没有要恢复的会话'**
+  String get autoResumeNothing;
+
+  /// No description provided for @autoResumeSheetHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'主机重启时这些会话正在进行。选好要接着做的，一次最多 {limit} 个，没选的就放下。'**
+  String autoResumeSheetHint(int limit);
+
+  /// No description provided for @autoResumeSheetSettled.
+  ///
+  /// In zh, this message translates to:
+  /// **'这次重启后各个会话的恢复情况。'**
+  String get autoResumeSheetSettled;
+
+  /// No description provided for @autoResumeGroupWaiting.
+  ///
+  /// In zh, this message translates to:
+  /// **'等你选'**
+  String get autoResumeGroupWaiting;
+
+  /// No description provided for @autoResumeGroupNow.
+  ///
+  /// In zh, this message translates to:
+  /// **'这次'**
+  String get autoResumeGroupNow;
+
+  /// No description provided for @autoResumeGroupEarlier.
+  ///
+  /// In zh, this message translates to:
+  /// **'之前'**
+  String get autoResumeGroupEarlier;
+
+  /// No description provided for @autoResumeLetGo.
+  ///
+  /// In zh, this message translates to:
+  /// **'都不用了'**
+  String get autoResumeLetGo;
+
+  /// No description provided for @autoResumeChosen.
+  ///
+  /// In zh, this message translates to:
+  /// **'接着做 {count} 个'**
+  String autoResumeChosen(int count);
+
+  /// No description provided for @autoResumeQueued.
+  ///
+  /// In zh, this message translates to:
+  /// **'排队中'**
+  String get autoResumeQueued;
+
+  /// No description provided for @autoResumeResuming.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在恢复'**
+  String get autoResumeResuming;
+
+  /// No description provided for @autoResumeResumed.
+  ///
+  /// In zh, this message translates to:
+  /// **'已接着做'**
+  String get autoResumeResumed;
+
+  /// No description provided for @autoResumeUnflushed.
+  ///
+  /// In zh, this message translates to:
+  /// **'已恢复，最后一点输出可能没保存下来'**
+  String get autoResumeUnflushed;
+
+  /// No description provided for @autoResumeFailedItem.
+  ///
+  /// In zh, this message translates to:
+  /// **'没能恢复'**
+  String get autoResumeFailedItem;
+
+  /// No description provided for @autoResumeUntitled.
+  ///
+  /// In zh, this message translates to:
+  /// **'未命名会话'**
+  String get autoResumeUntitled;
+
   /// No description provided for @slimTitle.
   ///
   /// In zh, this message translates to:
