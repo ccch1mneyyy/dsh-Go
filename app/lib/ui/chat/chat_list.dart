@@ -1777,6 +1777,14 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
       return widget.onSwitchModel == null ? null : (label: appL10n.chatSwitchModel, onPressed: _switchModel);
     }
     if (s.pending.isNotEmpty) return null;
+    // DSH 0.3 主机能把它点名的这一轮原地再跑一次,不多发一条消息。
+    if (s.conversationContinuation == notice.seq) {
+      final chat = ref.read(chatProvider(widget.sessionId).notifier);
+      return (
+        label: notice.kind == 'error' ? appL10n.commonRetry : appL10n.commonContinue,
+        onPressed: () => chat.continueFailedTurn(),
+      );
+    }
     final turn = s.turns.where((turn) => turn.endSeq == notice.seq).firstOrNull;
     if (turn == null) return null;
     UserChatItem? prompt;

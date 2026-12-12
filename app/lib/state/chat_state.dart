@@ -1517,6 +1517,23 @@ class ChatController extends Notifier<ChatState> {
 
   /// Explicit recovery for an older Host that lost a claimed input. It never
   /// writes into the composer, and rechecks identity after the editor/sync wait.
+  /// Has the Host run again, in place and with no new message, the failed
+  /// turn it offered as [ChatState.conversationContinuation]. False when it
+  /// refused; the turn stays as it was and the error says why.
+  Future<bool> continueFailedTurn() async {
+    final client = _client;
+    if (client == null || state.conversationContinuation == null) return false;
+    try {
+      await client.continueConversation(sessionId);
+      return true;
+    } catch (e) {
+      if (ref.mounted && identical(client, _client)) {
+        state = state.copyWith(error: chatErrorText(e, action: appL10n.stateSendFailed));
+      }
+      return false;
+    }
+  }
+
   Future<bool> retryFailed(PendingPrompt prompt, String text) async {
     if (!_retryingFailed.add(prompt.requestId)) return false;
     try {
