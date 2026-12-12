@@ -156,7 +156,7 @@ if (isMainThread) {
         assert.equal(entry.services.registry, 'NativeToolRegistry');
         assert.equal(entry.services.sessions, 'SessionStore');
         assert.equal(entry.services.mode, 'workspace-write');
-        entry.registeredTools = ctx.tools.definitions().map(tool => tool.name);
+        entry.registeredTools = ctx.tools.getAll().map(tool => tool.name);
         assert(entry.registeredTools.includes('read'));
         assert(entry.registeredTools.includes('apply_patch'));
         ctx.on('fs/observed', (target, observed, execution) => report.observations.push({

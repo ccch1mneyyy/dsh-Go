@@ -88,7 +88,7 @@ if (isMainThread) {
         assert.equal(entry.services.fs, 'SandboxedFileSystem');
         assert.equal(entry.services.registry, 'NativeToolRegistry');
         assert.equal(entry.services.mode, 'read-only');
-        assert(ctx.tools.definitions().some(tool => tool.name === 'read'));
+        assert(ctx.tools.getAll().some(tool => tool.name === 'read'));
         ctx.on('fs/observed', (target, observed, execution) => report.observations.push({
           target: { displayPath: target.displayPath, targetKey: String(target.targetKey) },
           observed, callId: execution.callId,

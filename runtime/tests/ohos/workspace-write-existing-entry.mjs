@@ -91,7 +91,7 @@ if (isMainThread) {
           projections: ctx.sessionProjections.constructor.name, mode: ctx.fs.sandboxMode };
         assert.deepEqual(entry.services, { fs: 'SandboxedFileSystem', policy: 'SandboxPolicyService', registry: 'NativeToolRegistry', tools: 'ToolsService',
           directory: 'WorkingDirectoryService', sessions: 'SessionStore', projections: 'SessionProjectionRegistry', mode: 'workspace-write' });
-        entry.registeredTools = ctx.tools.definitions().map(tool => tool.name); assert(entry.registeredTools.includes('write') && entry.registeredTools.includes('read'));
+        entry.registeredTools = ctx.tools.getAll().map(tool => tool.name); assert(entry.registeredTools.includes('write') && entry.registeredTools.includes('read'));
         ctx.on('fs/observed', (target, state, execution) => report.observations.push({ callId: execution.callId,
           target: { displayPath: target.displayPath, targetKey: String(target.targetKey) }, observed: state }));
         const id = 'whole-write-' + entry.name; session = await createSession(ctx, id, { cwd: directory });
