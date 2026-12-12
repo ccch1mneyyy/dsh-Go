@@ -1,7 +1,6 @@
 # Prepare Direct project directories before mkdir; 0.3 uses guest names for native mkdir; test: direct-session-create.test.mjs.
 # Compare saved and requested Direct cwd in one physical identity; 0.3 canonicalizes only the request and rejects old guest headers; test: direct-session-create.test.mjs.
 # Retain title-cache-refresh: existing behavior pending 0.3 validation; regression not rerun.
-# Retain input-recovery: existing behavior pending 0.3 validation; regression not rerun.
 # Retain model-defaults: existing behavior pending 0.3 validation; regression not rerun.
 # Retain prompt-admission: existing behavior pending 0.3 validation; regression not rerun.
 # Retain session-cold-hint-stat: existing behavior pending 0.3 validation; regression not rerun.
@@ -9,7 +8,6 @@
 # Retain session-format-error: existing behavior pending 0.3 validation; regression not rerun.
 # Retain session-queue-steer-deletion: existing behavior pending 0.3 validation; regression not rerun.
 # Retain fork-default-effort: existing behavior pending 0.3 validation; regression not rerun.
-# Retain phone-model-minimum-reasoning: existing behavior pending 0.3 validation; regression not rerun.
 --- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
 @@ -413,7 +413,8 @@
@@ -108,17 +106,6 @@
  		const metadata = projections?.values.sessionListMetadata;
  		return {
  			sessionId: header.id,
---- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
-+++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
-@@ -1014,7 +1014,7 @@
- 		const source = message.source;
- 		return source.kind === "user" && "rpcId" in source && source.rpcId === requestId;
- 	};
--	if (agent.inbox.nextTurn.some(matches) || agent.inbox.nextStep.some(matches)) return true;
-+	if (agent.inbox.nextTurn.some(matches) || agent.inbox.nextStep.some(matches) || agent.inbox.claimed?.some(matches)) return true;
- 	return agent.session.snapshotEvents().some((event) => {
- 		if (event.type !== "user/message") return false;
- 		const source = event.data.source;
 --- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
 @@ -698,9 +698,9 @@
@@ -259,62 +246,3 @@
 -						model
 +						model,
 +						reasoningEffort
---- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
-+++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
-@@ -486,6 +486,7 @@
- 						name: effort.name,
- 						...effort.description === void 0 ? {} : { description: effort.description }
- 					})),
-+					...resolved.reasoning.minimum === void 0 ? {} : { minimum: resolved.reasoning.minimum },
- 					...resolved.reasoning.defaultEffort === void 0 ? {} : { defaultEffort: resolved.reasoning.defaultEffort }
- 				};
- 				return {
---- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/types/catalog.js
-+++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/types/catalog.js
-@@ -22,6 +22,7 @@
-                             name: effort.name,
-                             ...(effort.description === undefined ? {} : { description: effort.description }),
-                         })),
-+                        ...(resolved.reasoning.minimum === undefined ? {} : { minimum: resolved.reasoning.minimum }),
-                         ...(resolved.reasoning.defaultEffort === undefined
-                             ? {}
-                             : { defaultEffort: resolved.reasoning.defaultEffort }),
---- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/types/types.d.ts
-+++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/types/types.d.ts
-@@ -91,6 +91,7 @@
- /** Selectable reasoning metadata for one exact model route. */
- export interface ModelReasoning {
-     readonly efforts: readonly ModelReasoningEffort[];
-+    readonly minimum?: { readonly effort: string; readonly maxTokens: number; readonly adaptive?: boolean };
-     readonly defaultEffort?: string;
- }
- /** One model displayed inside its provider group. */
---- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/typert.host.js
-+++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/typert.host.js
-@@ -898,6 +898,7 @@
-   'name': z.string().readonly(),
-   'description': z.string().readonly().optional(),
- })).readonly(),
-+  'minimum': z.object({ 'effort': z.string(), 'maxTokens': z.number(), 'adaptive': z.boolean().optional() }).readonly().optional(),
-   'defaultEffort': z.string().readonly().optional(),
- }).readonly().optional(),
-   'badge': z.object({
-@@ -3391,7 +3392,7 @@
-           },
-           {
-             "name": "ModelReasoning",
--            "declaration": "export interface ModelReasoning {\n    readonly efforts: readonly ModelReasoningEffort[];\n    readonly defaultEffort?: string;\n}"
-+            "declaration": "export interface ModelReasoning {\n    readonly efforts: readonly ModelReasoningEffort[];\n    readonly minimum?: { readonly effort: string; readonly maxTokens: number; readonly adaptive?: boolean };\n    readonly defaultEffort?: string;\n}"
-           },
-           {
-             "name": "ModelReasoningEffort",
---- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/typert.remote-client.js
-+++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/typert.remote-client.js
-@@ -898,6 +898,7 @@
-   'name': z.string().readonly(),
-   'description': z.string().readonly().optional(),
- })).readonly(),
-+  'minimum': z.object({ 'effort': z.string(), 'maxTokens': z.number(), 'adaptive': z.boolean().optional() }).readonly().optional(),
-   'defaultEffort': z.string().readonly().optional(),
- }).readonly().optional(),
-   'badge': z.object({

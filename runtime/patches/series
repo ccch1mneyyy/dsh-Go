@@ -1,6 +1,6 @@
 # One package patch per line; common, companion, then platform.
 cordis.diff
-dsh-tool-cordis.diff
+dsh-cordis-host-runner.diff
 dsh-credentials-local.diff
 dsh-fs-local.diff
 dsh-plugin-manager.diff
@@ -78,6 +78,7 @@ cordis-plugin-loader.diff
 dsh-tools.diff
 dsh-mcp-client.diff
 dsh-api-remotes.diff
+dsh-api-settings-controller.diff
 rrule.diff
 dsh-client-ui-input-trigger.diff
 dsh-client-ui-agent-preset.diff
@@ -87,7 +88,6 @@ dsh-client-ui-chat.diff
 genai.diff
 dsh-api-gateway.diff
 libreoffice-kit.diff
-dsh-office-to-pdf.diff
 brotli.diff
 dsh-session-log-deepseek.diff
 dsh-agent.diff
