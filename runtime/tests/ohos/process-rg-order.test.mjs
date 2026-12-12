@@ -65,18 +65,18 @@ test('path sort preserves directory traversal and operand order', async t => {
   }
 });
 
-test('path sort shares selection budgets across operands', async () => {
-  for (const [args, limits, expected] of [
-    [['a', 'z.txt'], { maxArrayElements: 1 }, 'a/z.txt\0'],
-    [['a', 'unicode'], { maxGlobOperations: 3 }, 'a/z.txt\0'],
-    [['missing', 'z.txt'], { maxGlobOperations: 1 }, ''],
-  ]) {
+test('path sort shares selection budgets across operands', async t => {
+  for (const [name, args, limits, expected] of [
+    ['candidate limit', ['a', 'z.txt'], { maxArrayElements: 1 }, 'a/z.txt\0'],
+    ['traversal limit', ['a', 'unicode'], { maxGlobOperations: 3 }, 'a/z.txt\0'],
+    ['failed operand budget', ['missing', 'z.txt'], { maxGlobOperations: 1 }, ''],
+  ]) await t.test(name, async () => {
     const result = await direct([...flags, '--', ...args], limits);
     assert.equal(result.exitCode, 2);
     assert.equal(result.stdout, expected);
     assert.match(result.stderr, /上限.*结果不完整/);
     if (args[0] === 'missing') assert.match(result.stderr, /missing/);
-  }
+  });
 });
 
 test('path sort determines the bounded public workspace search result', async t => {
