@@ -147,3 +147,4 @@ ohos/dsh-app-boot.diff
 ohos/dsh.diff
 ohos/dsh-plugin-manager.diff
 ohos/dsh-deepseek-chat-import.diff
+ohos/dsh-file-reference-local.diff
