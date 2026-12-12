@@ -802,12 +802,16 @@ class QueuedPluginRunner implements ImportPluginRunner {
 
   @override
   Future<PluginStepOutcome> install(PluginInstallRequest request) async {
-    final job = await installs.install(request);
-    return switch (job.phase) {
-      PluginInstallPhase.succeeded => PluginStepOutcome.ok(needsRestart: job.needsRestart),
-      PluginInstallPhase.cancelled => PluginStepOutcome.failed(appL10n.commonCancelled),
-      _ => PluginStepOutcome.failed(job.failure?.title ?? appL10n.pluginsInstallFailed),
-    };
+    try {
+      final job = await installs.install(request);
+      return switch (job.phase) {
+        PluginInstallPhase.succeeded => PluginStepOutcome.ok(needsRestart: job.needsRestart),
+        PluginInstallPhase.cancelled => PluginStepOutcome.failed(appL10n.commonCancelled),
+        _ => PluginStepOutcome.failed(job.failure?.title ?? appL10n.pluginsInstallFailed),
+      };
+    } on Object catch (error) {
+      return PluginStepOutcome.failed(describePluginError(error).title);
+    }
   }
 
   @override
