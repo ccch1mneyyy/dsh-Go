@@ -239,7 +239,7 @@ class RuntimePlugin :
                 when {
                     command.isNullOrBlank() -> result.error("root_command_missing", "no command", null)
                     !RootSupport.isEnabled(appContext) -> result.error("root_support_off", "root support is off", null)
-                    else -> Thread(name = "dsh-root-command") {
+                    else -> Thread({
                         val output = RootSupport.runCommand(appContext, command)
                         val reply = if (output == null) null else mapOf(
                             "exitCode" to output.exitCode,
@@ -250,7 +250,7 @@ class RuntimePlugin :
                             if (reply == null) result.error("root_support_off", "root support is off", null)
                             else result.success(reply)
                         }
-                    }.start()
+                    }, "dsh-root-command").start()
                 }
             }
             "rootSupportLog" -> result.success(RootSupport.recentCommands(appContext))
