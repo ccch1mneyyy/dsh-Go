@@ -17,3 +17,35 @@ void checkPlugin('/fixture/plugin').then((report) => {
   void viewCount
   void uncheckedCount
 })
+
+const unreadableViewReport: PluginReport = {
+  kind: 'plugin',
+  target: '/fixture/plugin',
+  views: [{
+    where: 'views/main.json',
+    unreadable: 'Cannot read views/main.json',
+  }],
+}
+void unreadableViewReport
+
+void checkPlugin('/fixture/plugin').then((report) => {
+  for (const view of report.views ?? []) {
+    const where: string = view.where
+
+    if ('unreadable' in view) {
+      const message: string = view.unreadable
+      void message
+    } else {
+      const fatal: boolean = view.fatal
+      const issueCount: number = view.issues.length
+      void fatal
+      void issueCount
+    }
+
+    // @ts-expect-error an unreadable view has no parsed fatal result
+    const uncheckedFatal: boolean = view.fatal
+
+    void where
+    void uncheckedFatal
+  }
+})
