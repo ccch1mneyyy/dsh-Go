@@ -211,3 +211,34 @@ test('an unconfirmed guest exit is never reported as exited, and its output erro
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(unhandled, []);
 });
+
+
+test('routed environment keeps explicit deletions and guest path defaults', async t => {
+  const f = await fixture(t);
+  const observed = [];
+  for (const [label, env] of [
+    ['absent', {}],
+    ['explicit', { LANG: 'C', PATH: '/host/path-must-not-pass', HOME: '/host/home-must-not-pass' }],
+    ['deleted', { LANG: undefined, PATH: undefined, HOME: undefined }],
+  ]) {
+    const argv = f.router.prepare(['python3', '-c', 'import os; print(os.environ.get("LANG"))'],
+      { mode: 'read-only', workspaceRoot: f.work });
+    const handle = f.router.spawn({ argv, cwd: f.work, env, graceMs: 1000,
+      stdio: { stdin: 'ignore', stdout: { maxBytes: 1024 }, stderr: { maxBytes: 1024 } } });
+    const outcome = await handle.done;
+    const start = f.starts.at(-1);
+    observed.push({ label, inputHasLANG: Object.hasOwn(env, 'LANG'),
+      sentHasLANG: Object.hasOwn(start.env, 'LANG'), env: start.env, outcome });
+  }
+  t.diagnostic(JSON.stringify({ scope: 'production router/control/runtime on real TCP; guest and native are protocol fixtures, Python was not executed',
+    observed, live: f.router.live.size, admission: f.control.status().admission }));
+  assert.equal(observed[0].env.LANG, 'C.UTF-8');
+  assert.equal(observed[1].env.LANG, 'C');
+  for (const entry of observed) {
+    assert.equal(entry.env.HOME, '/workspace');
+    assert.equal(entry.env.PATH, '/workspace/.local/bin:/usr/local/bin:/usr/bin:/bin');
+  }
+  assert.equal(observed[2].sentHasLANG, false, 'undefined removes the ordinary guest default');
+  assert.equal(f.router.live.size, 0);
+  assert.equal(f.control.status().admission, true);
+});
