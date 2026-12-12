@@ -127,3 +127,51 @@ test('aborting during cold refresh propagates cancellation before any fallback r
   await assert.rejects(result, /cancelled list/);
   assert.equal(observations, 0);
 });
+
+test('an older overlapping list cannot restore a hint evicted by the newer visible set', async t => {
+  const f = await fixture(t), writer = await f.open(), reader = await f.open();
+  const otherId = f.id + '-other';
+  for (const id of [f.id, otherId]) {
+    const { agent } = await writer.create(id);
+    await writer.title(agent.session, id, { checkpoint: false });
+  }
+  await writer.close();
+  for (const id of [f.id, otherId]) await rm(f.cacheFile(id), { force: true });
+  let includeOther = false;
+  const listSessions = reader.ctx.sessionQuery.listSessions.bind(reader.ctx.sessionQuery);
+  t.mock.method(reader.ctx.sessionQuery, 'listSessions', async (...args) => {
+    const records = await listSessions(...args);
+    return includeOther ? records : records.filter(record => record.header.id === f.id);
+  });
+  const entered = gate(), proceed = gate();
+  const observe = reader.ctx.sessionQuery.observeSession.bind(reader.ctx.sessionQuery);
+  let observations = 0, disposed = 0;
+  t.mock.method(reader.ctx.sessionQuery, 'observeSession', async (...args) => {
+    const lease = await observe(...args);
+    if (args[0] !== otherId) return lease;
+    observations++;
+    const dispose = lease[Symbol.dispose].bind(lease);
+    lease[Symbol.dispose] = () => { disposed++; dispose(); };
+    if (observations === 1) { entered.release(); await proceed.promise; }
+    return lease;
+  });
+  assert.deepEqual((await reader.list.list()).map(row => row.sessionId), [f.id]);
+  includeOther = true;
+  const older = reader.list.list();
+  try {
+    await Promise.race([entered.promise, older.then(() => { throw new Error('list bypassed the delayed observation'); })]);
+    includeOther = false;
+    assert.deepEqual((await reader.list.list()).map(row => row.sessionId), [f.id]);
+    proceed.release();
+    assert.deepEqual((await older).map(row => row.sessionId).sort(), [f.id, otherId].sort());
+    assert.equal(observations, 1);
+    assert.equal(disposed, 1);
+    includeOther = true;
+    const rows = await reader.list.list();
+    assert.equal(titleOf(rows.find(row => row.sessionId === otherId)), otherId);
+    assert.equal(observations, 2, 'a later appearance must reread the session evicted by the newer list');
+    assert.equal(disposed, 2);
+    assert.equal(reader.ctx.sessions.get(otherId), undefined);
+    await assert.rejects(readFile(f.cacheFile(otherId)), { code: 'ENOENT' });
+  } finally { proceed.release(); await older.catch(() => {}); }
+});
