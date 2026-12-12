@@ -47,6 +47,7 @@ void main() {
       await tester.pump();
       expect(container.read(installedPluginsProvider).hasValue, isTrue);
       final installed = container.read(installedPluginsProvider).value!.single;
+      final removal = container.read(installedPluginsProvider.notifier).scheduleRemoval(installed);
       final plan = await planImport(
         const ProfileShare(
           plugins: [
@@ -70,7 +71,6 @@ void main() {
       expect(plan.changes.map((c) => c.kind), [ChangeKind.upgrade, ChangeKind.install]);
       expect(plan.defaultSelection, {'plugin:$first', 'plugin:$next'});
 
-      final removal = container.read(installedPluginsProvider.notifier).scheduleRemoval(installed);
       await tester.pump(InstalledPluginsController.removalUndoWindow);
       expect(carrier.argsOf('pluginManager/removeBundle').single['name'], first);
       expect(removal.canUndo, isFalse);
