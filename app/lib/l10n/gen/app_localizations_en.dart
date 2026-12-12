@@ -21259,6 +21259,80 @@ class L10nEn extends L10n {
   String get searchKwRemoteCompactHistory => 'compact slim lite history tools transfer bandwidth remote';
 
   @override
+  String get devicesTitle => 'Signed-in devices';
+
+  @override
+  String get devicesHint => 'Phones, computers and browsers signed in to this host. Sign out any you don’t recognize.';
+
+  @override
+  String get devicesEntryHint => 'See which devices are connected to this host';
+
+  @override
+  String get devicesLoadFailed => 'Couldn’t load the device list';
+
+  @override
+  String get devicesUnavailable => 'This host doesn’t provide a device list';
+
+  @override
+  String get devicesThisDevice => 'This device';
+
+  @override
+  String get devicesOnline => 'Online';
+
+  @override
+  String devicesLastSignIn(String when) {
+    return 'Signed in $when';
+  }
+
+  @override
+  String get devicesInsecure => 'Not encrypted';
+
+  @override
+  String get devicesKindPhone => 'Phone';
+
+  @override
+  String get devicesKindDesktop => 'Desktop app';
+
+  @override
+  String get devicesKindBrowser => 'Browser';
+
+  @override
+  String get devicesKindOther => 'Other device';
+
+  @override
+  String get devicesSignOut => 'Sign out';
+
+  @override
+  String devicesSignOutTitle(String name) {
+    return 'Sign out “$name”?';
+  }
+
+  @override
+  String get devicesSignOutBody => 'It will have to sign in again to connect to this host.';
+
+  @override
+  String devicesSignedOut(String name) {
+    return '“$name” has been signed out';
+  }
+
+  @override
+  String devicesSignOutUnconfirmed(String name) {
+    return 'Couldn’t confirm “$name” is fully signed out. Some sign-ins may already be revoked; check again shortly.';
+  }
+
+  @override
+  String get devicesSignOutNotFound => 'That device couldn’t be found. It may have signed out already.';
+
+  @override
+  String get devicesSignOutInProgress => 'Signing out. Check again in a moment.';
+
+  @override
+  String get devicesSignOutUnsupported => 'This device’s sign-in can’t be revoked remotely';
+
+  @override
+  String get devicesSignOutFailed => 'Couldn’t sign out. Try again.';
+
+  @override
   String get remotePairEntry => 'Pair a computer by scanning';
 
   @override

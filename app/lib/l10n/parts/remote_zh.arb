@@ -1074,5 +1074,55 @@
   "remoteCompactHistory": "精简历史",
   "remoteErrHistoryModeChanged": "主机不再支持精简历史。请切到别的主机再切回，或重启 App 重新加载",
   "remoteCompactHistoryHint": "精简历史消息里的工具详情，实时回复和审批不受影响。\n\n切换主机或重启 App 后生效；旧版主机仍传完整历史。",
-  "searchKwRemoteCompactHistory": "精简 简洁 历史 工具 传输 流量 远程 compact slim lite"
+  "searchKwRemoteCompactHistory": "精简 简洁 历史 工具 传输 流量 远程 compact slim lite",
+  "devicesTitle": "已登录的设备",
+  "devicesHint": "登录过这台主机的手机、电脑和浏览器。不认识的设备可以让它退出。",
+  "devicesEntryHint": "看看哪些设备连着这台主机",
+  "devicesLoadFailed": "没能读取设备列表",
+  "devicesUnavailable": "这台主机不提供设备列表",
+  "devicesThisDevice": "当前设备",
+  "devicesOnline": "在线",
+  "devicesLastSignIn": "{when}登录",
+  "@devicesLastSignIn": {
+    "placeholders": {
+      "when": {
+        "type": "String"
+      }
+    }
+  },
+  "devicesInsecure": "未加密",
+  "devicesKindPhone": "手机",
+  "devicesKindDesktop": "桌面版",
+  "devicesKindBrowser": "浏览器",
+  "devicesKindOther": "其他设备",
+  "devicesSignOut": "退出登录",
+  "devicesSignOutTitle": "让「{name}」退出登录？",
+  "@devicesSignOutTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "devicesSignOutBody": "它要重新登录才能再连这台主机。",
+  "devicesSignedOut": "「{name}」已退出登录",
+  "@devicesSignedOut": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "devicesSignOutUnconfirmed": "没能确认「{name}」已完全退出，部分登录可能已失效，稍后再看看",
+  "@devicesSignOutUnconfirmed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "devicesSignOutNotFound": "找不到这台设备，它可能已经退出了",
+  "devicesSignOutInProgress": "正在退出，稍等再看",
+  "devicesSignOutUnsupported": "这台设备的登录方式不能远程退出",
+  "devicesSignOutFailed": "没能退出，请重试"
 }

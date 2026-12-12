@@ -37128,6 +37128,138 @@ abstract class L10n {
   /// **'精简 简洁 历史 工具 传输 流量 远程 compact slim lite'**
   String get searchKwRemoteCompactHistory;
 
+  /// No description provided for @devicesTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'已登录的设备'**
+  String get devicesTitle;
+
+  /// No description provided for @devicesHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录过这台主机的手机、电脑和浏览器。不认识的设备可以让它退出。'**
+  String get devicesHint;
+
+  /// No description provided for @devicesEntryHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'看看哪些设备连着这台主机'**
+  String get devicesEntryHint;
+
+  /// No description provided for @devicesLoadFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没能读取设备列表'**
+  String get devicesLoadFailed;
+
+  /// No description provided for @devicesUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台主机不提供设备列表'**
+  String get devicesUnavailable;
+
+  /// No description provided for @devicesThisDevice.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前设备'**
+  String get devicesThisDevice;
+
+  /// No description provided for @devicesOnline.
+  ///
+  /// In zh, this message translates to:
+  /// **'在线'**
+  String get devicesOnline;
+
+  /// No description provided for @devicesLastSignIn.
+  ///
+  /// In zh, this message translates to:
+  /// **'{when}登录'**
+  String devicesLastSignIn(String when);
+
+  /// No description provided for @devicesInsecure.
+  ///
+  /// In zh, this message translates to:
+  /// **'未加密'**
+  String get devicesInsecure;
+
+  /// No description provided for @devicesKindPhone.
+  ///
+  /// In zh, this message translates to:
+  /// **'手机'**
+  String get devicesKindPhone;
+
+  /// No description provided for @devicesKindDesktop.
+  ///
+  /// In zh, this message translates to:
+  /// **'桌面版'**
+  String get devicesKindDesktop;
+
+  /// No description provided for @devicesKindBrowser.
+  ///
+  /// In zh, this message translates to:
+  /// **'浏览器'**
+  String get devicesKindBrowser;
+
+  /// No description provided for @devicesKindOther.
+  ///
+  /// In zh, this message translates to:
+  /// **'其他设备'**
+  String get devicesKindOther;
+
+  /// No description provided for @devicesSignOut.
+  ///
+  /// In zh, this message translates to:
+  /// **'退出登录'**
+  String get devicesSignOut;
+
+  /// No description provided for @devicesSignOutTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'让「{name}」退出登录？'**
+  String devicesSignOutTitle(String name);
+
+  /// No description provided for @devicesSignOutBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'它要重新登录才能再连这台主机。'**
+  String get devicesSignOutBody;
+
+  /// No description provided for @devicesSignedOut.
+  ///
+  /// In zh, this message translates to:
+  /// **'「{name}」已退出登录'**
+  String devicesSignedOut(String name);
+
+  /// No description provided for @devicesSignOutUnconfirmed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没能确认「{name}」已完全退出，部分登录可能已失效，稍后再看看'**
+  String devicesSignOutUnconfirmed(String name);
+
+  /// No description provided for @devicesSignOutNotFound.
+  ///
+  /// In zh, this message translates to:
+  /// **'找不到这台设备，它可能已经退出了'**
+  String get devicesSignOutNotFound;
+
+  /// No description provided for @devicesSignOutInProgress.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在退出，稍等再看'**
+  String get devicesSignOutInProgress;
+
+  /// No description provided for @devicesSignOutUnsupported.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台设备的登录方式不能远程退出'**
+  String get devicesSignOutUnsupported;
+
+  /// No description provided for @devicesSignOutFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没能退出，请重试'**
+  String get devicesSignOutFailed;
+
   /// No description provided for @remotePairEntry.
   ///
   /// In zh, this message translates to:

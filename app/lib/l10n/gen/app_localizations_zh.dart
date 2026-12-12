@@ -20205,6 +20205,80 @@ class L10nZh extends L10n {
   String get searchKwRemoteCompactHistory => '精简 简洁 历史 工具 传输 流量 远程 compact slim lite';
 
   @override
+  String get devicesTitle => '已登录的设备';
+
+  @override
+  String get devicesHint => '登录过这台主机的手机、电脑和浏览器。不认识的设备可以让它退出。';
+
+  @override
+  String get devicesEntryHint => '看看哪些设备连着这台主机';
+
+  @override
+  String get devicesLoadFailed => '没能读取设备列表';
+
+  @override
+  String get devicesUnavailable => '这台主机不提供设备列表';
+
+  @override
+  String get devicesThisDevice => '当前设备';
+
+  @override
+  String get devicesOnline => '在线';
+
+  @override
+  String devicesLastSignIn(String when) {
+    return '$when登录';
+  }
+
+  @override
+  String get devicesInsecure => '未加密';
+
+  @override
+  String get devicesKindPhone => '手机';
+
+  @override
+  String get devicesKindDesktop => '桌面版';
+
+  @override
+  String get devicesKindBrowser => '浏览器';
+
+  @override
+  String get devicesKindOther => '其他设备';
+
+  @override
+  String get devicesSignOut => '退出登录';
+
+  @override
+  String devicesSignOutTitle(String name) {
+    return '让「$name」退出登录？';
+  }
+
+  @override
+  String get devicesSignOutBody => '它要重新登录才能再连这台主机。';
+
+  @override
+  String devicesSignedOut(String name) {
+    return '「$name」已退出登录';
+  }
+
+  @override
+  String devicesSignOutUnconfirmed(String name) {
+    return '没能确认「$name」已完全退出，部分登录可能已失效，稍后再看看';
+  }
+
+  @override
+  String get devicesSignOutNotFound => '找不到这台设备，它可能已经退出了';
+
+  @override
+  String get devicesSignOutInProgress => '正在退出，稍等再看';
+
+  @override
+  String get devicesSignOutUnsupported => '这台设备的登录方式不能远程退出';
+
+  @override
+  String get devicesSignOutFailed => '没能退出，请重试';
+
+  @override
   String get remotePairEntry => '扫码配对电脑';
 
   @override

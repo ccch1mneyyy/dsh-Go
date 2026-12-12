@@ -477,5 +477,55 @@
   "remoteCompactHistory": "Compact history",
   "remoteErrHistoryModeChanged": "This host no longer supports compact history. Switch hosts and back, or restart the app to reload.",
   "remoteCompactHistoryHint": "Trims tool details in older messages while keeping live replies and approvals intact.\n\nApplies after switching hosts or restarting the app; older hosts still send full history.",
-  "searchKwRemoteCompactHistory": "compact slim lite history tools transfer bandwidth remote"
+  "searchKwRemoteCompactHistory": "compact slim lite history tools transfer bandwidth remote",
+  "devicesTitle": "Signed-in devices",
+  "devicesHint": "Phones, computers and browsers signed in to this host. Sign out any you don’t recognize.",
+  "devicesEntryHint": "See which devices are connected to this host",
+  "devicesLoadFailed": "Couldn’t load the device list",
+  "devicesUnavailable": "This host doesn’t provide a device list",
+  "devicesThisDevice": "This device",
+  "devicesOnline": "Online",
+  "devicesLastSignIn": "Signed in {when}",
+  "@devicesLastSignIn": {
+    "placeholders": {
+      "when": {
+        "type": "String"
+      }
+    }
+  },
+  "devicesInsecure": "Not encrypted",
+  "devicesKindPhone": "Phone",
+  "devicesKindDesktop": "Desktop app",
+  "devicesKindBrowser": "Browser",
+  "devicesKindOther": "Other device",
+  "devicesSignOut": "Sign out",
+  "devicesSignOutTitle": "Sign out “{name}”?",
+  "@devicesSignOutTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "devicesSignOutBody": "It will have to sign in again to connect to this host.",
+  "devicesSignedOut": "“{name}” has been signed out",
+  "@devicesSignedOut": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "devicesSignOutUnconfirmed": "Couldn’t confirm “{name}” is fully signed out. Some sign-ins may already be revoked; check again shortly.",
+  "@devicesSignOutUnconfirmed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "devicesSignOutNotFound": "That device couldn’t be found. It may have signed out already.",
+  "devicesSignOutInProgress": "Signing out. Check again in a moment.",
+  "devicesSignOutUnsupported": "This device’s sign-in can’t be revoked remotely",
+  "devicesSignOutFailed": "Couldn’t sign out. Try again."
 }
