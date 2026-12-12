@@ -1,4 +1,4 @@
-# Retain session-export-descendant-refs: existing behavior pending 0.3 validation; regression not rerun.
+# Collect descendant attachments from validated events: 0.3 serializes then reparses every descendant; export-descendant-read.test.mjs covers identical archives and read cleanup.
 --- a/node_modules/@deepseek-ai/dsh-session-log-export/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-session-log-export/lib/index.js
 @@ -95,6 +95,10 @@
@@ -24,7 +24,7 @@
  		await handle.close();
  	}
 @@ -285,10 +291,9 @@
- 				if (seen.has(id)) continue;
+ 				if (node.session.header.origin !== "subagent" || seen.has(id)) continue;
  				seen.add(id);
  				await flushLiveSessionLog(deps, id, signal);
 -				const content = await readSessionLogText(deps.sessionPersistence, id, signal);

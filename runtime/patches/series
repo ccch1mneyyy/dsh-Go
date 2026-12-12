@@ -57,7 +57,6 @@ dsh-tool-jobs.diff
 dsh-plugin-detail.diff
 dsh-session-stats.diff
 dsh-terminal-bash.diff
-dsh-experimental-agent-team.diff
 dsh-session-log-export.diff
 dsh-plan-mode.diff
 dsh-tool-fs.diff
