@@ -1,40 +1,19 @@
-# Retain web-fetch-unicode: existing behavior pending 0.3 validation; regression not rerun.
-# Retain web-table-pipes: existing behavior pending 0.3 validation; regression not rerun.
-# Retain ohos-web-converter-lazy: existing behavior pending 0.3 validation; regression not rerun.
+# Preserve Unicode scalar boundaries at source/output caps: 0.3 slices UTF-16 pairs; web-fetch-unicode.test.mjs covers rendered text and metadata.
+# Escape every table pipe: 0.3 collapses repeated operators; web-table-pipes.test.mjs covers a || b.
+# Load the HTML converter on first conversion: 0.3 eagerly imports the DOM parser for text-only use; ohos-web-converter-lazy.test.mjs covers module loading.
 --- a/node_modules/@deepseek-ai/dsh-tool-web/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-tool-web/lib/index.js
-@@ -566,5 +566,5 @@
- */
- function renderBody(body, maxInputChars) {
--	const content = body.content.slice(0, maxInputChars);
-+	const content = truncateWithoutSplittingSurrogatePair(body.content, maxInputChars);
- 	const sourceTruncated = content.length !== body.content.length;
- 	switch (body.kind) {
-@@ -656,5 +656,5 @@
- 	};
- 	return {
--		text: `${prefix.slice(0, maxOutputChars - 78)}${TRUNCATION_FOOTER}`,
-+		text: `${truncateWithoutSplittingSurrogatePair(prefix, maxOutputChars - 78)}${TRUNCATION_FOOTER}`,
- 		truncated
- 	};
---- a/node_modules/@deepseek-ai/dsh-tool-web/lib/index.js
-+++ b/node_modules/@deepseek-ai/dsh-tool-web/lib/index.js
-@@ -396 +396 @@
--	return `${index === 0 ? "| " : " "}${content.trim().replace(/\n\r/g, "<br>").replace(/\n/g, "<br>").replace(/\|+/g, "\\|").padEnd(3, " ")} |`;
-+	return `${index === 0 ? "| " : " "}${content.trim().replace(/\n\r/g, "<br>").replace(/\n/g, "<br>").replace(/\|/g, "\\|").padEnd(3, " ")} |`;
---- a/node_modules/@deepseek-ai/dsh-tool-web/lib/index.js
-+++ b/node_modules/@deepseek-ai/dsh-tool-web/lib/index.js
-@@ -1,8 +1,7 @@
- import z from "@deepseek-ai/schemastery";
- import { defineTool } from "@deepseek-ai/dsh-tools";
+@@ -2,8 +2,7 @@
+ import { ToolArgsError, ToolContextUnavailableError, defineTool } from "@deepseek-ai/dsh-tools";
  import { truncateWithoutSplittingSurrogatePair } from "@deepseek-ai/dsh-output-retention";
+ import { AgentToolRegistry } from "@deepseek-ai/dsh-tools/pipeline";
 -import TurndownService from "turndown";
 -import { gfm } from "@joplin/turndown-plugin-gfm";
 +import { createRequire } from "node:module";
  import { assertNever } from "@deepseek-ai/dsh-util-values";
  //#region lib/types/trust.js
  /**
-@@ -360,72 +359,83 @@
+@@ -439,72 +438,83 @@
  * elements wholesale — turndown's default keeps their text. The instance is
  * stateless across `turndown()` calls and safe to share.
  */
@@ -67,7 +46,7 @@
 -	},
 -	replacement() {
 -		return "";
-+// OH-only: registration, text and rejected deep HTML need no DOM parser.
++// Registration, text and rejected deep HTML need no DOM parser.
 +// Publish the shared converter only after every original rule is installed.
 +const requireHtmlConverter = createRequire(import.meta.url);
 +let turndown;
@@ -113,7 +92,7 @@
 -});
 -/** Render one GFM table cell without interpreting HTML span counts. */
 -function renderTableCell(content, index) {
--	return `${index === 0 ? "| " : " "}${content.trim().replace(/\n\r/g, "<br>").replace(/\n/g, "<br>").replace(/\|/g, "\\|").padEnd(3, " ")} |`;
+-	return `${index === 0 ? "| " : " "}${content.trim().replace(/\n\r/g, "<br>").replace(/\n/g, "<br>").replace(/\|+/g, "\\|").padEnd(3, " ")} |`;
 -}
 -/** Whether a row is the table's Markdown heading row. */
 -function isTableHeadingRow(row) {
@@ -180,8 +159,17 @@
 +}
  /**
  * Validate value constraints the schema DSL can't express: a non-blank `url`.
- * Throws a plain `Error` otherwise. No timeout parameter — the tool-call budget
-@@ -575,7 +585,7 @@
+ * Throws `ToolArgsError` otherwise. No timeout parameter — the tool-call budget
+@@ -644,7 +654,7 @@
+ *   raw active markup never reaches the model-facing result.
+ */
+ function renderBody(body, maxInputChars) {
+-	const content = body.content.slice(0, maxInputChars);
++	const content = truncateWithoutSplittingSurrogatePair(body.content, maxInputChars);
+ 	const sourceTruncated = content.length !== body.content.length;
+ 	switch (body.kind) {
+ 		case "html":
+@@ -654,7 +664,7 @@
  			};
  			try {
  				return {
@@ -190,3 +178,12 @@
  					sourceTruncated
  				};
  			} catch {
+@@ -734,7 +744,7 @@
+ 		truncated
+ 	};
+ 	return {
+-		text: `${prefix.slice(0, maxOutputChars - 78)}${TRUNCATION_FOOTER}`,
++		text: `${truncateWithoutSplittingSurrogatePair(prefix, maxOutputChars - 78)}${TRUNCATION_FOOTER}`,
+ 		truncated
+ 	};
+ }
