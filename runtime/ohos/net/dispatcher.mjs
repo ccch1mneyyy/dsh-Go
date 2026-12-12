@@ -171,6 +171,9 @@ export function createHttpDispatcher({
       function timer(ms, code, message) {
         return ms > 0 ? setTimeout(() => fail(transportError(code, message)), ms).unref() : undefined;
       }
+      function refreshHeadersTimer() {
+        if (!done && !response) headersTimer?.refresh();
+      }
       function armBodyTimer() {
         clearTimeout(bodyTimer);
         bodyTimer = timer(options.bodyTimeout ?? bodyTimeout, 'UND_ERR_BODY_TIMEOUT', 'HTTP response body timed out');
@@ -209,7 +212,15 @@ export function createHttpDispatcher({
         });
         request.once('error', fail);
         connectTimer = timer(connectTimeout, 'UND_ERR_CONNECT_TIMEOUT', 'HTTP connection timed out');
-        headersTimer = timer(options.headersTimeout ?? headersTimeout, 'UND_ERR_HEADERS_TIMEOUT', 'HTTP response headers timed out');
+        const headerDelay = options.headersTimeout ?? headersTimeout;
+        headersTimer = headerDelay > 0 ? setTimeout(() => {
+          // Producing a request body is not waiting for response headers.
+          // A blocked socket write still needs the upstream inactivity bound.
+          if (request.writableFinished || request.writableNeedDrain || request.socket?.writableNeedDrain) {
+            fail(transportError('UND_ERR_HEADERS_TIMEOUT', 'HTTP response headers timed out'));
+          }
+        }, headerDelay).unref() : undefined;
+        request.once('finish', refreshHeadersTimer);
         request.once('socket', (socket) => {
           const connected = () => clearTimeout(connectTimer);
           if (!socket.connecting) connected();
@@ -276,7 +287,10 @@ export function createHttpDispatcher({
             if (declaredLength !== null && written > declaredLength) {
               next(transportError('UND_ERR_REQ_CONTENT_LENGTH_MISMATCH', 'Request body exceeds Content-Length'));
             } else {
-              try { handler.onBodySent?.(chunk); next(null, chunk); }
+              try {
+                handler.onBodySent?.(chunk); next(null, chunk);
+                if (request.writableNeedDrain || request.socket?.writableNeedDrain) refreshHeadersTimer();
+              }
               catch (error) { next(error); }
             }
           },
