@@ -1,14 +1,15 @@
-# Omit store for the official Google OpenAI endpoint: pi-ai 1.9.1 still sends the rejected field; piai-google-store.test.mjs.
-# Omit store for native Mistral: pi-ai 1.9.1 still sends the rejected field; piai-mistral-openai-store.test.mjs.
-# Keep system instructions on exact DashScope endpoints even for OpenAI profiles: upstream provider detection still selects developer there; piai-dashscope-system-role.test.mjs.
-# Preserve and replay Google tool signatures only on its endpoint: pi-ai 1.9.1 loses extra_content metadata; piai-google-tool-signature.test.mjs.
-# Distinguish output-parameter limits from context overflow: pi-ai 1.9.1 matches an overbroad error fragment; piai-context-overflow.test.mjs.
-# Merge sparse cumulative OpenAI usage by response identity: 1.9.1 replaces earlier fields; piai-partial-openai-usage.test.mjs.
-# Publish Responses usage before terminal completion and on failed Codex frames: 1.9.1 loses interrupted counters; piai-partial-openai-usage.test.mjs.
-# Recover verified terminal-only plain text parts: 1.9.1 drops answers sent only in response.completed; piai-partial-openai-usage.test.mjs.
-# Tolerate a socket loss only after matching completed text over HTTP 200 SSE: 1.9.1 discards confirmed answers; piai-partial-openai-usage.test.mjs.
-# Accept omitted opening Anthropic usage: 1.9.1 dereferences an optional field; piai-usage-evidence.test.mjs.
-# Infer adaptive thinking only for the exact official Opus 5.5 route; preserve strict initial named SSE rejection evidence.
+# Omit store for the official Google OpenAI endpoint: pi-ai 1.10.0 still sends the rejected field; piai-google-store.test.mjs.
+# Omit store for native Mistral: pi-ai 1.10.0 still sends the rejected field; piai-mistral-openai-store.test.mjs.
+# Keep system instructions on exact DashScope endpoints even for OpenAI profiles: 1.10.0 provider detection still selects developer there; piai-dashscope-system-role.test.mjs.
+# Preserve and replay Google tool signatures only on its endpoint: pi-ai 1.10.0 loses extra_content metadata; piai-google-tool-signature.test.mjs.
+# Distinguish output-parameter limits from context overflow: pi-ai 1.10.0 matches an overbroad error fragment; piai-context-overflow.test.mjs.
+# Merge sparse cumulative OpenAI usage by response identity: 1.10.0 replaces earlier fields; piai-partial-openai-usage.test.mjs.
+# Publish Responses usage before terminal completion and on failed Codex frames: 1.10.0 loses interrupted counters; piai-partial-openai-usage.test.mjs.
+# Recover verified terminal-only plain text parts: 1.10.0 drops answers sent only in response.completed; piai-partial-openai-usage.test.mjs.
+# Tolerate a socket loss only after matching completed text over HTTP 200 SSE: 1.10.0 discards confirmed answers; piai-partial-openai-usage.test.mjs.
+# Accept omitted opening Anthropic usage: 1.10.0 dereferences an optional field; piai-usage-evidence.test.mjs.
+# Infer adaptive thinking only for the exact official Opus 5.5 route: 1.10.0 still requires explicit compatibility metadata; piai-anthropic-thinking.test.mjs.
+# Preserve strict initial named SSE rejection evidence: 1.10.0 throws the error without a receipt; piai-initial-rejection.test.mjs.
 --- a/node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.js
 +++ b/node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.js
 @@ -1,3 +1,4 @@
