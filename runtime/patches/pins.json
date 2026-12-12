@@ -679,20 +679,20 @@
     "ohos/dsh-app-boot.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-app-boot/lib/index.js": {
-          "after": "df33117eee4a0cdc6f3c2448fe9b0c38e9166f3599497c48f366931f13d0a046",
-          "before": "38bf4048eb3e9a74007dd0fc74226fbeb72d724eb6c9ec0424f689028aae9554"
+          "after": "26b641a67aa9349c387af7d9f6ad083d3e09341093f1d642e664781307b2d2c4",
+          "before": "fd30cbbc7095d8965e9ce9602431ffb1ee47acedabeab1102c3e52d7d1232788"
         },
         "node_modules/@deepseek-ai/dsh-app-boot/lib/worker/profile-resolution-bootstrap.js": {
-          "after": "85d7c52750fb30c37418ab32da71b6d2266d069b57dfc29bf883d527142517c3",
-          "before": "7c1300e08ddf6aabec0bda64f9ad91fb1feedb748ce51d3b1c0ab2f06427f390"
+          "after": "3a6fa8667f7c596988bf1813b1b2e85eccd4300d7b41fb924a5c3bc2289a0a4c",
+          "before": "d33fdd4534538800d211d0dd0055f9a67ba421a08ef7e2cfcfb3860e332d53a3"
         }
       }
     },
     "ohos/dsh-attachment-local.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-attachment-local/lib/index.js": {
-          "after": "a4e983ea449c6e428212eefa404407a2037e09a247e9fdb0f40decd0930cde55",
-          "before": "8eae0130e2c3f36352f3ce1aaeaed49c04886d9f77528d399612eafb06108fa9"
+          "after": "93b29cf3b533095817bb87b4ce8c57414af7cc954225c601dfca907fd61642cc",
+          "before": "a83222ab7b4bdcefd89ea4cd0bbebf0f9ed1aaa5bcf655e794e008e3c0a52864"
         }
       }
     },
@@ -755,8 +755,8 @@
     "ohos/dsh-jobs-local.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-jobs-local/lib/index.js": {
-          "after": "d10187c67c04f5403cec45a9d159efd6db715c402bf5f35ac2724f7f629006e7",
-          "before": "025488230a7e6d361b90448bd9f18d1105f50d4e74308791cf0c3cb8dfc90f28"
+          "after": "78f7ca9ed9ae1c8ca4b22b0d1e3a1c57df2c49d559221eac3c117d0e7eecb63d",
+          "before": "f6430f6423fdcb42eaac40230dc98ba1acbca6151f0e177028614eb2559be26e"
         }
       }
     },
@@ -771,20 +771,20 @@
     "ohos/dsh-mcp-client.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-mcp-client/lib/index.js": {
-          "after": "060975faa6de033419b1ad40a338fff59b178273857f50f87f1d3701114da33d",
-          "before": "2b75e7f32dd32674cc634eaadd62d51a2686c38eafc5cf9504089472cb39cd5b"
+          "after": "12d36b0410cd5425f24f4c35be1552fd9b97248c2b5864fc9956549131c1a955",
+          "before": "ae4658f99ebadbd0f54005c82792f04979c236aec0a1a355d7e24dd0da3d28a6"
         }
       }
     },
     "ohos/dsh-plugin-manager.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js": {
-          "after": "a55b9d967ed3112773435dda7eefecb54f57859de8b5baef6a5e878414761a22",
-          "before": "38c364fab0d24b29609878cd1d0538cee4c73482ef28947c763a5dd0a1080aca"
+          "after": "8ee3186748349f5581b0578f2e740a10e4034b862e6ba0c5ac2478e4a8c301bd",
+          "before": "2443a2f679a56d8be8671aaae52ecbf5ba4d56b3d8dc50ccc5d197db5a51cb50"
         },
         "node_modules/@deepseek-ai/dsh-plugin-manager/lib/types/operations.js": {
-          "after": "b045b5e5bda4ca6b5a59978c33db9d8920563b9f114d64605b59997b4c7640bc",
-          "before": "323d44253a48103e889360204f4a37cc03846c3a6a9b56057fc2d11b2986b545"
+          "after": "8e6d452a079e371d82f77c0bfc417c1f538a75ffe34741ca521cf93cd901ba8c",
+          "before": "457fc47f3db50da449b2121cdb4fd679cc96a6430f3f999742738de018a76565"
         }
       }
     },
@@ -807,8 +807,8 @@
     "ohos/dsh-session-persistence-jsonl.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js": {
-          "after": "809f0644431f84a2657a3ffa46135dc330fda948b4c4d0d3d341992fb90a8b14",
-          "before": "793211eb4950e7586112034f6009e50659cb3997ad0913331e13a329426a96cd"
+          "after": "d29b243243c6ab106973dc3fba1715e334d76992b10bd87b15b9c84410146023",
+          "before": "5fb362763cf77d8c16234b328fce48fa6ac2c86ac7749d9630f1220d41bc720f"
         }
       }
     },
@@ -879,24 +879,24 @@
     "ohos/dsh-web-fetch-http.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-web-fetch-http/lib/index.js": {
-          "after": "11ddfb2111c79e177c984e5ce156019bbeb77b87ff957779620bc9838b8b60ab",
-          "before": "6ebc3f013f4333ccca2dc08e2a876ccf7b474e1777478481295a76037650769d"
+          "after": "9ddfef59924359bf1ff1ebf75a94c48b423f90869f19eeafbd83d83a19eaff9c",
+          "before": "391e6572023d3dd0cc8bb97c4309acef8d6959d77bbee007dfd05f6a81741ec2"
         }
       }
     },
     "ohos/dsh-workspace-changes.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-workspace-changes/lib/index.js": {
-          "after": "e3d8f134c5e3b1807c1ff45cc23a7aa1d19c71f6518554e212c09e70d3246817",
-          "before": "b19b34507691e8e6eeed11a322783d4e2f52a8c969cc046e2d7f2cacfdebae5b"
+          "after": "a6c5eb32ab790a703f50e99c6b21281a6ba74ef139a554366f50e703d7f6e108",
+          "before": "b4e25fc33a75b3d022f85422a9943a774340e8f7a5e3a236514231320d44dba9"
         }
       }
     },
     "ohos/dsh-workspace.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-workspace/lib/index.js": {
-          "after": "6bc29404addde0cbf3c9f6494fd59b7da170bdfb656d742e415b3172b4034fe7",
-          "before": "cfdcbf33f6b672a99d07447db36b7bb6a6eb18848813ba4854f4ed9a5b11cda5"
+          "after": "fdbfafe06b92e47a5f149d78dc50522c0f9958c949c49786c44ab4e4086e9571",
+          "before": "ea7fd4afcc6fe5ba80faa95124d89549464ccad7cd577afcc8314207391df891"
         }
       }
     },
