@@ -12,7 +12,7 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import test from 'node:test';
 
-const harness = process.env.COMPANION_TASK_HARNESS;
+const harness = process.env.COMPANION_TASK_STORAGE_HARNESS ?? process.env.COMPANION_TASK_HARNESS;
 const integration = (name, run) => test(name, {
   skip: !harness && 'Prepare the whole-module companion task storage runtime fixture',
   concurrency: false, timeout: 15000,
@@ -157,7 +157,9 @@ integration('unprotected routes and actual unsupported media fail before task da
   const facility = new f.m.domain.DomainFacility(f.ctx, { backend: 'json', routes: { companion_tasks: 'unprotected' } });
   await assert.rejects(f.m.bridge.openCompanionTaskStore({ facility, fs: {} }), { code: 'facet-unsupported' });
   assert.equal(loads, 0);
-  const root = await mkdtemp(join(tmpdir(), 'companion-unsupported-medium-'));
+  // The system temp directory may share the supported medium used above.
+  // This Linux suite uses real shared-memory storage for the negative case.
+  const root = await mkdtemp(join('/dev/shm', 'companion-unsupported-medium-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const filesystem = await statfs(root, { bigint: true });
   assert(![0xef53n, 0x58465342n, 0x9123683en].includes(filesystem.type), 'this negative case needs a real unsupported medium');
