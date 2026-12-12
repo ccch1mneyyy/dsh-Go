@@ -911,7 +911,7 @@
     "dsh-session-query-sqlite.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-session-query-sqlite/lib/index.js": {
-          "after": "d450b3f415a4529dcf13066d86635be6284731ee4add80e6e9a3810d354880d5",
+          "after": "5c702f5f67e6ecc2f797d944efb477feffcf085c03709d2d63ceec979dc770e3",
           "before": "30e98a557f7f60502459454e86b21c4cb97632e1be71f477337054eaf986b197"
         }
       }

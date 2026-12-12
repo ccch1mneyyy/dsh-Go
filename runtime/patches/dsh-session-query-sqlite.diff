@@ -2,6 +2,7 @@
 # Count documents and highlighted matches without full-size arrays or replacement strings; retain exact Unicode ranking (sqlite-*-count).
 # Bound snippet character storage to the returned window and retry failed initialization only on a later call (search-snippet-window, query-open-retry).
 # Keep the generated deletion search-row eviction and reconciliation fence (session-deletion-*).
+# Reuse successful immutable live observations only while their index row and persistence flag agree; avoid rebuilding unused documents without retaining them (session-live-documents.test.mjs).
 --- a/node_modules/@deepseek-ai/dsh-session-query-sqlite/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-session-query-sqlite/lib/index.js
 @@ -324,47 +324,61 @@
@@ -126,7 +127,7 @@
  		try {
  			await waitWithAbort(this._ready, signal);
  		} catch (error) {
-@@ -645,7 +663,24 @@
+@@ -645,21 +663,38 @@
  			release();
  		}
  	}
@@ -151,12 +152,37 @@
  		assertNotAborted(signal);
  		const db = this._requireDb();
  		const persistedRows = db.prepare("SELECT id, revision, generation FROM persisted_sessions").all();
+ 		const liveRows = db.prepare("SELECT id, fingerprint, persisted, generation FROM temp.live_sessions").all();
+ 		const persistedById = new Map(persistedRows.map((row) => [row.id, row]));
+ 		const liveById = new Map(liveRows.map((row) => [row.id, row]));
+-		const observation = await this._observeStable(persistedById, signal);
++		const observation = await this._observeStable(persistedById, liveById, signal);
+ 		assertNotAborted(signal);
+ 		const persistentChanges = observation.persistenceBinding.service === void 0 ? [] : [...observation.persisted.values()].filter((entry) => entry.loaded !== void 0);
+ 		const persistentDeletes = observation.persistenceBinding.service === void 0 ? [] : persistedRows.filter((row) => !observation.persisted.has(row.id));
+ 		const liveChanges = [...observation.live.values()].filter((entry) => {
+ 			const indexed = liveById.get(entry.header.id);
+ 			const persisted = observation.persisted.has(entry.header.id) ? 1 : 0;
+-			return indexed?.fingerprint !== entry.fingerprint || indexed.persisted !== persisted;
++			return liveEntryChanged(indexed, entry.fingerprint, persisted);
+ 		});
+ 		const liveDeletes = liveRows.filter((row) => !observation.live.has(row.id));
+ 		const pointerChanged = this._lastPersistenceIdentity !== void 0 && this._lastPersistenceIdentity !== observation.persistenceBinding.identity;
+@@ -706,7 +741,7 @@
+ 		this._lastPersistenceIdentity = observation.persistenceBinding.identity;
+ 		return observation.persistenceBinding;
+ 	}
+-	async _observeStable(indexed, signal) {
++	async _observeStable(indexed, indexedLive, signal) {
+ 		for (let attempt = 0; attempt < STABLE_OBSERVATION_ATTEMPTS; attempt += 1) {
+ 			assertNotAborted(signal);
+ 			const persistenceBinding = this._persistenceBinding;
 @@ -742,7 +777,7 @@
  			}
  			const live = /* @__PURE__ */ new Map();
  			for (const session of this.ctx.sessions.list()) {
 -				const observed = observeLive(session);
-+				const observed = observeLive(session, this._dshGoLiveFingerprints);
++				const observed = observeLive(session, this._dshGoLiveFingerprints, indexedLive.get(session.id), persisted.has(session.id) ? 1 : 0);
  				const durable = persisted.get(session.id);
  				if (durable !== void 0) assertSessionHeadersCompatible(observed.header, durable.header);
  				live.set(session.id, observed);
@@ -226,7 +252,7 @@
        FROM candidates
      )` };
  }
-@@ -989,12 +1037,27 @@
+@@ -989,12 +1037,31 @@
  		"﷐",
  		"﷑",
  		expression,
@@ -238,14 +264,18 @@
  }
 -function observeLive(session) {
 -	return observeSession(session.header, session.inheritedEventCount, session.snapshotEvents());
-+function observeLive(session, fingerprints) {
++function liveEntryChanged(indexed, fingerprint, persisted) {
++	return indexed?.fingerprint !== fingerprint || indexed.persisted !== persisted;
++}
++function observeLive(session, fingerprints, indexed, persisted) {
 +	const header = structuredClone(session.header);
 +	const inheritedEventCount = session.inheritedEventCount;
 +	const events = session.snapshotEvents();
 +	// Session owns immutable snapshots; append creates a different array.
-+	// Keep document validation fresh and retain only the fingerprint value.
-+	const documents = buildSessionEventSearchDocuments(header.id, events);
 +	let fingerprint = fingerprints.get(events);
++	// New snapshots still validate before hashing; unchanged indexed snapshots need no documents.
++	const documents = fingerprint === void 0 || liveEntryChanged(indexed, fingerprint, persisted)
++		? buildSessionEventSearchDocuments(header.id, events) : [];
 +	if (fingerprint === void 0) {
 +		fingerprint = createHash("sha256").update(JSON.stringify({
 +			header,
@@ -258,7 +288,7 @@
  }
  function observeSession(header, inheritedEventCount, events) {
  	const detachedHeader = structuredClone(header);
-@@ -1002,12 +1065,7 @@
+@@ -1002,12 +1069,7 @@
  	return {
  		header: detachedHeader,
  		inheritedEventCount,
