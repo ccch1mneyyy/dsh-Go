@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { closeSync, constants, fstatSync, openSync } from 'node:fs';
-import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { Context } from '@deepseek-ai/cordis';
@@ -24,6 +24,7 @@ import * as toolBash from '@deepseek-ai/dsh-tool-bash';
 import Subprocess from './runtime/ohos/process/index.mjs';
 import Sandbox from './runtime/ohos/process/sandbox.mjs';
 import { GuestProvider } from './runtime/ios/guest/provider.mjs';
+import { guestFilePath } from './runtime/ios/guest/file-paths.mjs';
 import { guestDescription } from './runtime/ios/guest/metadata.mjs';
 import { createRootWriteGrants } from './runtime/ios/guest/root-grants.mjs';
 import { installSuspendedGuestOwner } from './runtime/ios/guest/suspended.mjs';
@@ -78,6 +79,7 @@ async function setup(t, { mode = 'workspace-write', guest = true, suspended = fa
     rootIdentity = Object.freeze({ expectedRootDevice: held.dev.toString(), expectedRootInode: held.ino.toString() });
     grants = createRootWriteGrants({ root: guestRoot, identity: rootIdentity, readMetadata: () => provider.metadata });
     globalThis[ownerKey] = { provider, temporaryRoot: guestTemp, description: guestDescription,
+      filePath: (path, options, subprocess, flags) => guestFilePath(path, options, subprocess, flags, guestTemp),
       authorizeRootWrite: grants.authorize, prepareRootGrant: grants.prepare, activateRootGrant: grants.activate,
       async dispose() { try { await provider.dispose(); } finally { grants.close(); } } };
   }
@@ -347,3 +349,64 @@ test(`paused owner keeps virtual shell/Node Worker and skips root approval in ${
   assert.equal(ctx.subprocess.backend.prepared.size, 0);
 });
 }
+
+test('guest workdir aliases share filesystem resolution and preserve host and relative paths', { timeout: 15000 }, async t => {
+  const { ctx, work, requests, execute } = await setup(t);
+  await mkdir(join(work, 'project'));
+  await writeFile(join(work, 'project', 'input.txt'), 'workspace bytes');
+  const file = await ctx.fs.resolve('/workspace/project/input.txt', { iosGuestWorkspaceRoot: work });
+  assert.equal(await ctx.fs.readText(file), 'workspace bytes');
+  for (const workdir of [join(work, 'project'), 'project', '/workspace/project', '/workspace']) {
+    const result = await execute('pwd', { workdir });
+    assert.equal(result.isError, false, JSON.stringify(result));
+    assert.equal(result.value.exitCode, 0);
+    const request = requests.at(-1);
+    assert.equal(request.cwd, workdir === '/workspace' ? '/workspace' : '/workspace/project');
+    assert.equal(request.rootWritable, false);
+    assert.equal(request.mounts[0].host, work);
+  }
+  assert.equal(requests.length, 4);
+  assert.equal(ctx.subprocess.backend.prepared.size, 0);
+  assert.equal(ctx.subprocess.backend.live.size, 0);
+});
+
+test('guest workdir aliases keep traversal and symlink escapes outside execution', { timeout: 15000 }, async t => {
+  const { ctx, work, requests, execute } = await setup(t);
+  const outside = join(work, '..', 'outside');
+  await mkdir(outside);
+  await writeFile(join(outside, 'marker'), 'unchanged');
+  await symlink(outside, join(work, 'escape'));
+  for (const workdir of ['/workspace/../outside', '/workspace/escape', '/', '/tmp', outside]) {
+    const result = await execute('printf changed > marker', { workdir });
+    assert.equal(result.isError, true, JSON.stringify({ workdir, result }));
+    assert.equal(requests.length, 0, workdir);
+    assert.equal(await readFile(join(outside, 'marker'), 'utf8'), 'unchanged');
+    assert.equal(ctx.subprocess.backend.prepared.size, 0);
+    assert.equal(ctx.subprocess.backend.live.size, 0);
+  }
+});
+
+test('guest workdir aliases resolve before one-call Linux root approval', { timeout: 15000 }, async t => {
+  const { ctx, work, rootIdentity, requests, execute } = await setup(t);
+  await mkdir(join(work, 'project'));
+  const asked = Promise.withResolvers(), answer = Promise.withResolvers();
+  let approvals = 0;
+  const off = ctx.on('approval/request', request => { approvals++; asked.resolve(request); return answer.promise; });
+  t.after(off);
+  const running = execute('pwd', { workdir: '/workspace/project', linux_root_write: 'Test one-call Linux root permission.' });
+  const question = await asked.promise;
+  assert.match(question.reason, /仅本次命令/);
+  assert.equal(requests.length, 0);
+  answer.resolve('allowed-once');
+  const result = await running;
+  assert.equal(result.isError, false, JSON.stringify(result));
+  assert.equal(requests[0].cwd, '/workspace/project');
+  assert.equal(requests[0].rootWritable, true);
+  assert.equal(requests[0].expectedRootDevice, rootIdentity.expectedRootDevice);
+  assert.equal(requests[0].expectedRootInode, rootIdentity.expectedRootInode);
+  const next = await execute('pwd', { workdir: '/workspace/project' });
+  assert.equal(next.isError, false, JSON.stringify(next));
+  assert.equal(requests[1].rootWritable, false);
+  assert.equal(approvals, 1);
+  assert.equal(ctx.subprocess.backend.prepared.size, 0);
+});

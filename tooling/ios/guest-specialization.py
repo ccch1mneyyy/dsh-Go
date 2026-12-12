@@ -202,6 +202,13 @@ EDITS = {'runtime/ohos/process/index.mjs': (('  get temporaryRoot() { return thi
 # Root grants exist only in exact installed-iOS replacements. Default modules stay byte-identical.
 FILES += ('runtime/ios/guest/root-grants.mjs',)
 EDITS['node_modules/@deepseek-ai/dsh-tool-bash/lib/index.js'] += (
+    ('\t\t\t\tconst workdir = resolveWorkdir(args.workdir, cwd);',
+     '\t\t\t\tlet workdir = resolveWorkdir(args.workdir, cwd);\n'
+     '\t\t\t\tif (exec.agent !== void 0 && (workdir === "/workspace" || workdir?.startsWith("/workspace/"))) {\n'
+     '\t\t\t\t\tworkdir = globalThis[Symbol.for("dsh.go.ios.guest.owner")]?.filePath?.(workdir, {\n'
+     '\t\t\t\t\t\tiosGuestWorkspaceRoot: exec.agent.session.header.cwd\n'
+     '\t\t\t\t\t}, ctx.get("subprocess")) ?? workdir;\n'
+     '\t\t\t\t}'),
     ('\t\t\t\tworkdir: {', '\t\t\t\tlinux_root_write: { type: "string", description: "Optional nonempty reason requesting one-call permission to modify the installed Linux system disk (packages/configuration). Always asks independently of workspace mode; omit for ordinary reads or workspace/tmp writes." },\n\t\t\t\tworkdir: {'),
     ('\t\t\t\tconst policy = approvedMode', '\t\t\t\tlet policy = approvedMode'),
     ('\t\t\t\tconst dshEnv = ctx.shellEnv.collect(exec);',
