@@ -1358,7 +1358,7 @@ def main():
     publication = ['publication-atomic', 'publication-atomic-fuse', 'publication-ledger', 'publication-ledger-lifecycle', 'publication-capabilities']
     g.node_tests('route-authentication', [rt + 'route-authentication.test.mjs'], mode='jitless',
                  needs=('android-targets',), extra=lambda: {'DSH_PREFIX': str(prefix())})
-    lifecycle = ['lifecycle-journal', 'lifecycle-budget', 'lifecycle-tool-budgets', 'lifecycle-transport', 'lifecycle-engine', 'lifecycle-explicit-resume', 'runtime-capabilities']
+    lifecycle = ['lifecycle-journal', 'lifecycle-budget', 'lifecycle-tool-budgets', 'lifecycle-transport', 'lifecycle-engine', 'lifecycle-abandonment', 'lifecycle-explicit-resume', 'runtime-capabilities']
     for parking_mode in ['plain', 'jitless']:
         g.run('background-parking-' + parking_mode,
               lambda m=parking_mode: g.py(rt + 'background-parking.py', '--source', s,

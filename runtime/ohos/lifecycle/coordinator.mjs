@@ -21,6 +21,30 @@ const resultFor = (identity, result) => ({
 });
 const unknownResult = event => event?.data?.error?.code === 'TOOL_OUTCOME_UNKNOWN';
 
+function validAbandonObservation(value) {
+  return value && Object.keys(value).length === 4 && value.v === 1
+    && Number.isSafeInteger(value.sessionFormatVersion) && value.sessionFormatVersion > 0
+    && Number.isSafeInteger(value.eventCount) && value.eventCount > 0
+    && /^[a-f0-9]{64}$/.test(value.prefixHash);
+}
+
+// One pass over the already validated Session read, shared by every row/count.
+// This proves an unchanged observation; it never maps an old call to a new one.
+function observedPrefixHashes(sessionId, events, counts) {
+  const requested = new Set(), hashes = new Map();
+  let limit = 0;
+  for (const count of counts) if (count <= events.length) {
+    requested.add(count); limit = Math.max(limit, count);
+  }
+  if (!limit) return hashes;
+  const state = createHash('sha256').update(JSON.stringify([sessionId, SESSION_FORMAT_VERSION]) + '\n');
+  for (let index = 0; index < limit; index++) {
+    state.update(JSON.stringify(events[index]) + '\n');
+    if (requested.has(index + 1)) hashes.set(index + 1, state.copy().digest('hex'));
+  }
+  return hashes;
+}
+
 function validateIdentity(identity) {
   if (!identity || !['sessionId', 'callId', 'name', 'originBootId'].every(key => knownString(identity[key]))
       || !Number.isSafeInteger(identity.callSeq) || identity.callSeq < 0
@@ -118,7 +142,10 @@ export class BoundaryCoordinator {
       row.phase = 'committed'; row.sessionResultSeq = body.sessionResultSeq; row.sessionResultHash = body.sessionResultHash;
     } else if (body.kind === 'reconciled') {
       if (typeof body.blocking !== 'boolean' || !knownString(body.basis)) throw fail('ERR_OHOS_LIFECYCLE_IDENTITY', 'Invalid reconciliation decision');
-      row.reconciliation = { basis: body.basis, blocking: body.blocking, bootId: body.bootId };
+      if (body.observation !== undefined && (body.basis !== 'explicit-abandon-unknown-without-replay'
+          || body.blocking || !validAbandonObservation(body.observation))) throw fail('ERR_OHOS_LIFECYCLE_IDENTITY', 'Invalid abandoned Session observation');
+      row.reconciliation = { basis: body.basis, blocking: body.blocking, bootId: body.bootId,
+        ...(body.observation === undefined ? {} : { observation: snapshot(body.observation) }) };
     } else {
       throw fail('ERR_OHOS_LIFECYCLE_SEQUENCE', 'Unknown lifecycle record kind');
     }
@@ -330,14 +357,23 @@ export class BoundaryCoordinator {
         originBootId: 'unrecorded', callHash: hash(call) } });
     }
     const sessionRows = [...this.#rows.values()].filter(row => row.identity.sessionId === sessionId);
+    const observedHashes = observedPrefixHashes(sessionId, persisted,
+      sessionRows.flatMap(row => row.reconciliation?.observation ? [row.reconciliation.observation.eventCount] : []));
     for (const row of sessionRows) {
       const identity = row.identity, call = eventsBySeq.get(identity.callSeq);
       const matches = resultsByCall.get(identity.callSeq) ?? [];
-      let basis, blocking = false, expected;
+      const abandoned = row.reconciliation?.basis === 'explicit-abandon-unknown-without-replay' && row.reconciliation.blocking === false;
+      const priorObservation = abandoned ? row.reconciliation.observation : undefined;
+      const sameObservation = priorObservation?.sessionFormatVersion === SESSION_FORMAT_VERSION
+        && observedHashes.get(priorObservation.eventCount) === priorObservation.prefixHash;
+      let basis, blocking = false, expected, observation;
       if (!call || call.type !== 'tool/call' || hash(call) !== identity.callHash || matches.length > 1) {
-        basis = 'session-identity-mismatch'; blocking = true;
-      } else if (row.reconciliation?.basis === 'explicit-abandon-unknown-without-replay' && row.reconciliation.blocking === false) {
-        basis = 'explicit-abandon-unknown-without-replay';
+        if (sameObservation) {
+          basis = 'explicit-abandon-unknown-without-replay'; observation = priorObservation;
+        } else { basis = 'session-identity-mismatch'; blocking = true; }
+      } else if (abandoned) {
+        if (priorObservation && !sameObservation) { basis = 'abandoned-session-prefix-changed'; blocking = true; }
+        else { basis = 'explicit-abandon-unknown-without-replay'; observation = priorObservation; }
       } else if (matches.length === 1) {
         basis = unknownResult(matches[0]) ? 'existing-unknown-placeholder' : 'durable-session-result';
         blocking = unknownResult(matches[0]);
@@ -394,7 +430,7 @@ export class BoundaryCoordinator {
           basis = row.returned ? 'returned-awaiting-ordered-finalization' : 'dispatch-without-outcome'; blocking = true;
         }
       }
-      decisions.push({ row, basis, blocking, expected });
+      decisions.push({ row, basis, blocking, expected, observation });
     }
     this.#recoveries.set(sessionId, decisions);
     return replacements;
@@ -413,7 +449,8 @@ export class BoundaryCoordinator {
           identity: row.identity, sessionResultSeq: matches[0].seq, sessionResultHash: hash(matches[0].data) });
       }
       await this.#record({ kind: 'reconciled', bootId: this.bootId, identity: row.identity,
-        basis: decision.basis, blocking: decision.blocking });
+        basis: decision.basis, blocking: decision.blocking,
+        ...(decision.observation === undefined ? {} : { observation: decision.observation }) });
       if (decision.blocking) this.#blocked.set(sessionId, decision.basis);
     }
     if (!decisions.some(decision => decision.blocking)) this.#blocked.delete(sessionId);
@@ -503,8 +540,27 @@ export class BoundaryCoordinator {
       if (this.#cancelling.has(sessionId) || [...this.#pending.keys()].some(key => JSON.parse(key)[0] === sessionId)) throw fail('ERR_OHOS_LIFECYCLE_STILL_RUNNING', 'Live calls and cancellation must settle before acknowledging an old unknown');
     };
     checkIdle();
-    for (const row of this.#unresolved(sessionId)) await this.#record({ kind: 'reconciled', bootId: this.bootId,
-      identity: row.identity, basis: 'explicit-abandon-unknown-without-replay', blocking: false });
+    const rows = this.#unresolved(sessionId);
+    const mismatched = new Set(rows.filter(row => row.reconciliation?.basis === 'session-identity-mismatch'));
+    let observation;
+    if (mismatched.size) {
+      // The existing adapter opens the real SessionHandle and reads its whole
+      // validated current log. Missing/corrupt reads propagate without an ack.
+      const events = await this.readEvents(sessionId);
+      checkIdle();
+      if (!Array.isArray(events) || !events.length || [...mismatched].some(row => row.identity.callSeq >= events.length)) {
+        throw fail('ERR_OHOS_LIFECYCLE_IDENTITY', 'Abandonment requires the observed Session prefix');
+      }
+      observation = { v: 1, sessionFormatVersion: SESSION_FORMAT_VERSION, eventCount: events.length,
+        prefixHash: observedPrefixHashes(sessionId, events, [events.length]).get(events.length) };
+    }
+    for (const row of rows) {
+      checkIdle();
+      await this.#record({ kind: 'reconciled', bootId: this.bootId, identity: row.identity,
+        basis: 'explicit-abandon-unknown-without-replay', blocking: false,
+        ...(mismatched.has(row) ? { observation } : {}) });
+      checkIdle();
+    }
     // A cancel may start during one of the durable reconciliation writes.
     checkIdle();
     this.#blocked.delete(sessionId); this.#cancelled.delete(sessionId);
