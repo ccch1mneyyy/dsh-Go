@@ -18259,9 +18259,7 @@ class L10nZh extends L10n {
   String get connectorsTitle => '连接器与 MCP';
 
   @override
-  String connectorsEntryHint(int connected, int running) {
-    return '$connected 个账号已连接 · $running 个 MCP 服务器在运行';
-  }
+  String get connectorsEntrySubtitle => '官方连接器的账号，和主机上的 MCP 服务器';
 
   @override
   String get connectorsHint => '官方连接器登录的账号，和主机上运行的 MCP 服务器。连接器的开关在「DSH 官方」插件里。';

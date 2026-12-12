@@ -876,17 +876,7 @@
   "pluginsWorkshopKindTheme": "主题包",
   "pluginsWorkshopInstallFailed": "没能从工坊安装",
   "connectorsTitle": "连接器与 MCP",
-  "connectorsEntryHint": "{connected} 个账号已连接 · {running} 个 MCP 服务器在运行",
-  "@connectorsEntryHint": {
-    "placeholders": {
-      "connected": {
-        "type": "int"
-      },
-      "running": {
-        "type": "int"
-      }
-    }
-  },
+  "connectorsEntrySubtitle": "官方连接器的账号，和主机上的 MCP 服务器",
   "connectorsHint": "官方连接器登录的账号，和主机上运行的 MCP 服务器。连接器的开关在「DSH 官方」插件里。",
   "connectorsAccounts": "账号",
   "connectorsServers": "MCP 服务器",

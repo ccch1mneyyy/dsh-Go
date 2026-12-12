@@ -9,10 +9,17 @@ import 'connection_state.dart' show activeConnectionProvider;
 
 /// The active Host's recovery view; null when it has none to show or does
 /// not offer one (an older Host, a tunnel without the endpoint).
-final sessionAutoResumeProvider = StreamProvider.autoDispose<SessionAutoResumeView?>((ref) {
+final sessionAutoResumeProvider = StreamProvider.autoDispose<SessionAutoResumeView?>((ref) async* {
   final client = ref.watch(activeConnectionProvider.select((c) => c.value?.client));
-  if (client == null) return Stream.value(null);
-  return client.watchSessionAutoResume();
+  if (client == null) {
+    yield null;
+    return;
+  }
+  // Follows the connection's link rather than dialing one of its own.
+  if (client.mux.state != DshConnectionState.connected) {
+    await client.mux.states.firstWhere((state) => state == DshConnectionState.connected);
+  }
+  yield* client.watchSessionAutoResume();
 });
 
 /// Whether [view] has anything worth a word in the drawer.

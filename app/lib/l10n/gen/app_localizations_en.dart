@@ -19206,9 +19206,7 @@ class L10nEn extends L10n {
   String get connectorsTitle => 'Connectors & MCP';
 
   @override
-  String connectorsEntryHint(int connected, int running) {
-    return '$connected accounts connected · $running MCP servers running';
-  }
+  String get connectorsEntrySubtitle => 'Connector accounts and the Host\'s MCP servers';
 
   @override
   String get connectorsHint =>

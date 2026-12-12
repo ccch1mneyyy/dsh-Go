@@ -5603,7 +5603,7 @@
   "pluginsWorkshopKindTheme": "Theme",
   "pluginsWorkshopInstallFailed": "Couldn’t install from Workshop",
   "connectorsTitle": "Connectors & MCP",
-  "connectorsEntryHint": "{connected} accounts connected · {running} MCP servers running",
+  "connectorsEntrySubtitle": "Connector accounts and the Host's MCP servers",
   "connectorsHint": "Accounts official connectors sign in to, and the MCP servers the host runs. Connectors are switched on in DSH Official plugins.",
   "connectorsAccounts": "Accounts",
   "connectorsServers": "MCP servers",

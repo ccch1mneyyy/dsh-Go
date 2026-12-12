@@ -50,6 +50,8 @@ class _Carrier extends DshCarrier {
   DshTracer? get tracer => null;
   @override
   Future<RpcResult> call(String endpoint, Map<String, Object?> args, {Duration? timeout}) async {
+    // The chat's panels seed themselves; this probe is about stopping, so they stay empty.
+    if (endpoint == 'session/projections') return const RpcOk(null);
     calls.add({'client': name, 'endpoint': endpoint, 'args': args});
     if (realHttp case final real?) return real.call(endpoint, args, timeout: timeout);
     switch (endpoint) {

@@ -39,18 +39,19 @@ final mcpServersProvider = StreamProvider.autoDispose<List<McpManagedServer>?>((
 
 String _text(Object? json) => LocalizedText.fromJson(json)?.resolve(AppLocale.isEnglish ? 'en' : 'zh') ?? '';
 
-/// The plugins page's way in; nothing on a Host without either.
+/// The plugins page's way in, on a link that carries either list. It opens
+/// no stream itself: the lists load when the page does.
 class ConnectorsEntry extends ConsumerWidget {
   const ConnectorsEntry({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
-    final accounts = ref.watch(connectorAccountsProvider).value;
-    final servers = ref.watch(mcpServersProvider).value;
-    if (accounts == null && servers == null) return const SizedBox.shrink();
-    final connected = accounts?.where((a) => a.display['phase'] == 'connected').length ?? 0;
-    final running = servers?.where((s) => s.status.state == 'connected').length ?? 0;
+    final client = ref.watch(activeConnectionProvider.select((c) => c.value?.client));
+    if (client == null ||
+        !(client.supportsEndpoint('connectorAccounts/watch') || client.supportsEndpoint('mcpManager/watch'))) {
+      return const SizedBox.shrink();
+    }
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
       child: ListPageCard(
@@ -58,7 +59,7 @@ class ConnectorsEntry extends ConsumerWidget {
           ListPageRow(
             icon: AppIcons.plugin,
             title: l10n.connectorsTitle,
-            subtitle: l10n.connectorsEntryHint(connected, running),
+            subtitle: l10n.connectorsEntrySubtitle,
             onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ConnectorsPage())),
           ),
         ],

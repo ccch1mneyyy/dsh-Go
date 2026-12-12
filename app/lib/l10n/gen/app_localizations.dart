@@ -33732,11 +33732,11 @@ abstract class L10n {
   /// **'连接器与 MCP'**
   String get connectorsTitle;
 
-  /// No description provided for @connectorsEntryHint.
+  /// No description provided for @connectorsEntrySubtitle.
   ///
   /// In zh, this message translates to:
-  /// **'{connected} 个账号已连接 · {running} 个 MCP 服务器在运行'**
-  String connectorsEntryHint(int connected, int running);
+  /// **'官方连接器的账号，和主机上的 MCP 服务器'**
+  String get connectorsEntrySubtitle;
 
   /// No description provided for @connectorsHint.
   ///
