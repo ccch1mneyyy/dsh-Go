@@ -782,5 +782,38 @@
         "type": "String"
       }
     }
-  }
+  },
+  "chatTimeline": "时间线",
+  "chatTimelineSemantics": "时间线：{title}，完成 {percent}",
+  "@chatTimelineSemantics": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
+  "chatTimelineTasks": "任务",
+  "chatTimelineReports": "报告",
+  "chatTimelineEmpty": "还没有任务树",
+  "chatTimelineBlockedBy": "受阻：{reason}",
+  "@chatTimelineBlockedBy": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "chatTimelineReportLevel": "第 {level} 层",
+  "@chatTimelineReportLevel": {
+    "placeholders": {
+      "level": {
+        "type": "int"
+      }
+    }
+  },
+  "chatTimelineUncertain": "还不确定的",
+  "chatTimelineForYou": "需要你做的"
 }

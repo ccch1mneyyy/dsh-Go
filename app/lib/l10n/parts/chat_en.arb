@@ -324,5 +324,38 @@
   "chatGoalStateSemantics": "Goal, {objective}, {state}",
   "chatTodoItemSemantics": "{content}, {state}",
   "chatMentionSemantics": "{kind}: {label}",
-  "chatArtifactSemantics": "{name}, {description}"
+  "chatArtifactSemantics": "{name}, {description}",
+  "chatTimeline": "Timeline",
+  "chatTimelineSemantics": "Timeline: {title}, {percent} done",
+  "@chatTimelineSemantics": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
+  "chatTimelineTasks": "Tasks",
+  "chatTimelineReports": "Reports",
+  "chatTimelineEmpty": "No task tree yet",
+  "chatTimelineBlockedBy": "Blocked: {reason}",
+  "@chatTimelineBlockedBy": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "chatTimelineReportLevel": "Level {level}",
+  "@chatTimelineReportLevel": {
+    "placeholders": {
+      "level": {
+        "type": "int"
+      }
+    }
+  },
+  "chatTimelineUncertain": "Still uncertain",
+  "chatTimelineForYou": "For you to do"
 }

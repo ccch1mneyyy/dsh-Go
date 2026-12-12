@@ -9116,6 +9116,60 @@ abstract class L10n {
   /// **'{name}，{description}'**
   String chatArtifactSemantics(String name, String description);
 
+  /// No description provided for @chatTimeline.
+  ///
+  /// In zh, this message translates to:
+  /// **'时间线'**
+  String get chatTimeline;
+
+  /// No description provided for @chatTimelineSemantics.
+  ///
+  /// In zh, this message translates to:
+  /// **'时间线：{title}，完成 {percent}'**
+  String chatTimelineSemantics(String title, String percent);
+
+  /// No description provided for @chatTimelineTasks.
+  ///
+  /// In zh, this message translates to:
+  /// **'任务'**
+  String get chatTimelineTasks;
+
+  /// No description provided for @chatTimelineReports.
+  ///
+  /// In zh, this message translates to:
+  /// **'报告'**
+  String get chatTimelineReports;
+
+  /// No description provided for @chatTimelineEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没有任务树'**
+  String get chatTimelineEmpty;
+
+  /// No description provided for @chatTimelineBlockedBy.
+  ///
+  /// In zh, this message translates to:
+  /// **'受阻：{reason}'**
+  String chatTimelineBlockedBy(String reason);
+
+  /// No description provided for @chatTimelineReportLevel.
+  ///
+  /// In zh, this message translates to:
+  /// **'第 {level} 层'**
+  String chatTimelineReportLevel(int level);
+
+  /// No description provided for @chatTimelineUncertain.
+  ///
+  /// In zh, this message translates to:
+  /// **'还不确定的'**
+  String get chatTimelineUncertain;
+
+  /// No description provided for @chatTimelineForYou.
+  ///
+  /// In zh, this message translates to:
+  /// **'需要你做的'**
+  String get chatTimelineForYou;
+
   /// No description provided for @commonCancel.
   ///
   /// In zh, this message translates to:

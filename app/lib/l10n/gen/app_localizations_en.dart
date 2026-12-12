@@ -5265,6 +5265,39 @@ class L10nEn extends L10n {
   }
 
   @override
+  String get chatTimeline => 'Timeline';
+
+  @override
+  String chatTimelineSemantics(String title, String percent) {
+    return 'Timeline: $title, $percent done';
+  }
+
+  @override
+  String get chatTimelineTasks => 'Tasks';
+
+  @override
+  String get chatTimelineReports => 'Reports';
+
+  @override
+  String get chatTimelineEmpty => 'No task tree yet';
+
+  @override
+  String chatTimelineBlockedBy(String reason) {
+    return 'Blocked: $reason';
+  }
+
+  @override
+  String chatTimelineReportLevel(int level) {
+    return 'Level $level';
+  }
+
+  @override
+  String get chatTimelineUncertain => 'Still uncertain';
+
+  @override
+  String get chatTimelineForYou => 'For you to do';
+
+  @override
   String get commonCancel => 'Cancel';
 
   @override

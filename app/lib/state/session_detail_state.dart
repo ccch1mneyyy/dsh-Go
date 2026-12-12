@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'connection_state.dart';
 import 'session_control_stream.dart';
+import 'timeline_state.dart';
 
 /// The session's goal (`goal` projection of dsh-goal), when one is set.
 class SessionGoal {
@@ -46,7 +47,14 @@ class SessionGoal {
 
 /// Session-level panels and continuation eligibility from DSH projections.
 class SessionPanels {
-  const SessionPanels({this.goal, this.planActive = false, this.planPending = false, this.todos, this.conversationContinuation});
+  const SessionPanels({
+    this.goal,
+    this.planActive = false,
+    this.planPending = false,
+    this.todos,
+    this.conversationContinuation,
+    this.timeline,
+  });
 
   static const empty = SessionPanels();
 
@@ -59,6 +67,7 @@ class SessionPanels {
       planPending: plan is Map && plan['pending'] == true,
       todos: todos is List ? todos.map(TodoItem.fromJson).toList(growable: false) : null,
       conversationContinuation: SessionProjections(-1, values).conversationContinuation,
+      timeline: TimelineView.fromJson(values['timeline']),
     );
   }
 
@@ -71,6 +80,9 @@ class SessionPanels {
 
   /// Failed turn/end that the Host currently permits an empty prompt to retry.
   final int? conversationContinuation;
+
+  /// DSH 0.3's Timeline view; null when the plugin is off or the host is older.
+  final TimelineView? timeline;
 }
 
 /// Live [SessionPanels]: seeded from `session/projections`, then kept current
@@ -87,7 +99,7 @@ class SessionPanelsController extends Notifier<SessionPanels> {
   int _seedTicket = 0;
   bool _hasControlCut = false;
 
-  static const _keys = {'goal', 'plan', 'todos', 'conversationContinuation'};
+  static const _keys = {'goal', 'plan', 'todos', 'conversationContinuation', 'timeline'};
 
   @override
   SessionPanels build() {

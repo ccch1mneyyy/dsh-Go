@@ -4946,6 +4946,39 @@ class L10nZh extends L10n {
   }
 
   @override
+  String get chatTimeline => '时间线';
+
+  @override
+  String chatTimelineSemantics(String title, String percent) {
+    return '时间线：$title，完成 $percent';
+  }
+
+  @override
+  String get chatTimelineTasks => '任务';
+
+  @override
+  String get chatTimelineReports => '报告';
+
+  @override
+  String get chatTimelineEmpty => '还没有任务树';
+
+  @override
+  String chatTimelineBlockedBy(String reason) {
+    return '受阻：$reason';
+  }
+
+  @override
+  String chatTimelineReportLevel(int level) {
+    return '第 $level 层';
+  }
+
+  @override
+  String get chatTimelineUncertain => '还不确定的';
+
+  @override
+  String get chatTimelineForYou => '需要你做的';
+
+  @override
   String get commonCancel => '取消';
 
   @override
