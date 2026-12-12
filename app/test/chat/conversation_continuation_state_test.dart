@@ -35,7 +35,7 @@ const _muxOptions = MuxOptions(
 // Only the normal-done case retires the public control stream through this
 // passive lifecycle wrapper. Its frames still use the real HTTP/Mux client.
 class _CompletableControlClient extends DshClient {
-  _CompletableControlClient(DshCarrier carrier) : super.withCarrier(carrier, muxOptions: _muxOptions);
+  _CompletableControlClient(super.carrier) : super.withCarrier(muxOptions: _muxOptions);
   bool finishControl = false;
   @override
   Stream<SessionControlUpdate> watchSessionControl() =>
