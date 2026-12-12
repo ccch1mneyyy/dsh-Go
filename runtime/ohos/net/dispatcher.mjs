@@ -2,6 +2,7 @@
 // node:http(s) owns the parser, so this path never instantiates llhttp's WASM.
 import http from 'node:http';
 import https from 'node:https';
+import { Blob } from 'node:buffer';
 import { BlockList, isIP } from 'node:net';
 import { stringify } from 'node:querystring';
 import { Readable, Transform, pipeline } from 'node:stream';
@@ -188,6 +189,11 @@ export function createHttpDispatcher({
         const protocol = origin.protocol;
         if (protocol !== 'http:' && protocol !== 'https:') throw new TypeError('HTTP transport requires http or https');
         const headers = requestHeaders(options.headers);
+        const body = options.body;
+        if (body instanceof Blob) {
+          if (headers['content-length'] === undefined) headers['content-length'] = body.size;
+          if (body.type && headers['content-type'] === undefined) headers['content-type'] = body.type;
+        }
         const declaredLength = requestContentLength(headers);
         if (options.upgrade) {
           headers.connection = 'Upgrade';
@@ -264,9 +270,8 @@ export function createHttpDispatcher({
           } catch (error) { socket.destroy(); fail(error); }
         });
         let written = 0;
-        const body = options.body;
         // Match Undici's byte view normalization, including offset and length.
-        const source = ArrayBuffer.isView(body)
+        const source = body instanceof Blob ? body.stream() : ArrayBuffer.isView(body)
           ? Buffer.from(body.buffer, body.byteOffset, body.byteLength)
           : body instanceof ArrayBuffer ? Buffer.from(body) : body;
         upload = Readable.from(source ?? [], { objectMode: false });
