@@ -107,7 +107,12 @@ async function listFiles({ ctx, options, globs, paths, sort, nullPaths }) {
   if (sort) {
     const facts = await Promise.all(listed.map(async path => {
       try {
-        return { path, key: Buffer.from(path), mtime: sort === 'modified' ? +(await ctx.fs.stat(ctx.fs.resolvePath(ctx.cwd, path))).mtime : 0 };
+        let mtime = 0;
+        if (sort === 'modified') {
+          const stat = await ctx.fs.stat(ctx.fs.resolvePath(ctx.cwd, path));
+          mtime = stat.mtimeMs ?? +stat.mtime;
+        }
+        return { path, key: Buffer.from(path), mtime };
       } catch (error) {
         if (!isRgFilesystemError(error)) throw error;
         return { error: rgDiagnostic(error) };
