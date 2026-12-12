@@ -2,12 +2,10 @@
 // Peer identities and (in the first probe) task binding files are explicit fixture boundaries;
 // no copied pending map, event scheduler, model call or external network.
 import assert from 'node:assert/strict';
-import { mkdtemp, open, readFile, realpath, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
-import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import test from 'node:test';
-import { createFixture } from './fixtures/companion-recall-engine.mjs';
+import { createTaskEngine as fixture } from './fixtures/companion-task-engine.mjs';
 import { openCompanionTaskStore } from '../bridge/dsh-go-bridge/lib/companion/task-store.js';
 import { createNotesExecutionOwner } from '../bridge/dsh-go-bridge/lib/companion/task-execution.js';
 
@@ -16,61 +14,6 @@ const integration = (name, run) => test(name, { skip: !prefix, timeout: 15000, c
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const deferred = () => Promise.withResolvers();
 
-async function fixture(t, { model = false, home } = {}) {
-  const f = await createFixture({ prefix, withRecall: false, home });
-  const clients = [], owned = [];
-  t.after(async () => {
-    for (const client of clients) client.abort.abort();
-    await Promise.allSettled(clients.map(client => client.finished));
-    for (const dispose of owned.reverse()) await dispose();
-    await f.dispose();
-  });
-  const mount = async (name, config = {}) => {
-    const id = await f.ctx.loader.create({ id: 'task-' + name,
-      name: pathToFileURL(join(f.engine.base, name, 'lib/index.js')).href, config });
-    await f.ctx.loader.resolve(id).fiber.await();
-  };
-  await mount('dsh-session-persistence-jsonl', { root: join(f.home, 'sessions'), compression: 'none' });
-  await mount('dsh-typert-registry');
-  await mount('dsh-api-remote-access');
-  await mount('dsh-user-approval');
-  await mount('dsh-api-gateway');
-  await mount('dsh-api-remotes');
-  const { agent } = await f.createAgent('task-approval-real', { preset: 'ordinary', options: model ? f.route : {} });
-  const gateway = f.ctx.get('typertGateway'), approval = agent.ctx.get('approval');
-  const require = createRequire(new URL('../bridge/dsh-go-bridge/lib/companion/task-execution.js', import.meta.url));
-  const gatewayPath = require.resolve('@deepseek-ai/dsh-api-gateway');
-  assert.equal(await realpath(gatewayPath), await realpath(join(f.engine.base, 'dsh-api-gateway/lib/index.js')));
-  const { dshGoBindTaskDelivery } = await import(pathToFileURL(gatewayPath));
-  const bindingFile = join(f.home, 'task-binding.json');
-  async function persist(binding) {
-    const handle = await open(bindingFile, 'w', 0o600);
-    try { await handle.writeFile(JSON.stringify(binding)); await handle.sync(); }
-    finally { await handle.close(); }
-  }
-  async function client(kind = 'owner') {
-    const abort = new AbortController();
-    const peer = { ctx: f.ctx, signal: abort.signal, principal: { kind }, interactions: 'answer' };
-    const source = await gateway.wireStream.open('$events', { args: {} }, undefined, peer, abort.signal);
-    const iterator = source[Symbol.asyncIterator]();
-    const first = await iterator.next();
-    assert.equal(first.value.type, 'ready');
-    const c = { abort, peer, id: first.value.clientId, frames: [], iterator, firstFrame: deferred() };
-    c.finished = (async () => { for (;;) {
-      const next = await iterator.next();
-      if (next.done) return;
-      c.frames.push(next.value);
-      c.firstFrame.resolve(next.value);
-    } })();
-    clients.push(c); return c;
-  }
-  async function answer(c, eventId, outcome = 'allowed-once') {
-    return gateway.dispatchRpc('$events/result', { args: { clientId: c.id, eventId,
-      outcome: { kind: 'result', value: outcome } } }, c.abort.signal, c.peer);
-  }
-  return { ...f, agent, gateway, approval, dshGoBindTaskDelivery, gatewayPath,
-    bindingFile, persist, client, answer, mount, cleanup: dispose => owned.push(dispose) };
-}
 
 integration('actual task audit A and transport E are persisted before initial and reconnect cards', async t => {
   const f = await fixture(t);
