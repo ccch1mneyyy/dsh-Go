@@ -184,6 +184,8 @@ class RuntimeController private constructor(private val app: Context) : DshProce
         "launchSpawned" to (lastLaunch?.spawned == true),
         "launchFailureReason" to lastLaunch?.failureReason,
         "tidyingFiles" to tidyingFiles,
+        // Root support: off unless the person turned it on in 引导 or settings.
+        "rootSupport" to RootSupport.status(app),
     )
 
     private fun directEngine() = DirectLaunch.Preference(
@@ -253,8 +255,8 @@ class RuntimeController private constructor(private val app: Context) : DshProce
 
     /**
      * The real chroot launch, off by default: it needs a root shell and runs the
-     * guest as uid 0. Same rules as [setTawcEngine]; turning it on forgets an
-     * earlier failed chroot start.
+     * guest as the app's own uid (see [ChrootLaunch]). Same rules as [setTawcEngine];
+     * turning it on forgets an earlier failed chroot start.
      */
     @Synchronized fun setChrootEngine(enabled: Boolean) {
         check(process == null && phase !in setOf(Phase.STARTING, Phase.RUNNING, Phase.STOPPING, Phase.INSTALLING) && !resetting) { "stop the engine before changing its launch method" }
@@ -262,6 +264,24 @@ class RuntimeController private constructor(private val app: Context) : DshProce
         val edit = prefs.edit().putBoolean(K_CHROOT_ENGINE, enabled).remove(K_CHROOT_FAILED)
         if (enabled) edit.putBoolean(K_DIRECT_ENGINE, false).putBoolean(K_TAWC_ENGINE, false)
         edit.apply()
+        emitStatus()
+    }
+
+    /**
+     * Root support (opt-in, off by default). Changing whether the guest runs as root
+     * needs the engine stopped, for the same reason a launch method does: one run has
+     * one user, and root-written files stay root's. The boot and watchdog switches
+     * apply at once, so they do not need a stopped engine.
+     */
+    @Synchronized fun setRootSupport(enabled: Boolean, bootStart: Boolean, daemon: Boolean, rootGuest: Boolean) {
+        if (rootGuest != RootSupport.rootGuest(app)) {
+            check(process == null && phase !in setOf(Phase.STARTING, Phase.RUNNING, Phase.STOPPING, Phase.INSTALLING) && !resetting) {
+                "stop the engine before changing its user"
+            }
+        }
+        check(!enabled || RootSupport.available()) { "this phone has no root shell" }
+        RootSupport.write(app, enabled, bootStart, daemon, rootGuest)
+        if (RootSupport.daemon(app)) RootWatchdogService.start(app) else RootWatchdogService.stop(app)
         emitStatus()
     }
 
@@ -704,7 +724,8 @@ class RuntimeController private constructor(private val app: Context) : DshProce
                 val chroot = chrootEngine()
                 p.start(env, if (storage) PhoneStorage.binds() else emptyList(), safe, phone, direct.requested, direct.failed, searchOverlay, authOverlay, speechOverlay,
                     tawcEngine = tawc.saved == true, tawcFailed = tawc.failed,
-                    chrootEngine = chroot.enabled, chrootFailed = chroot.failed) { actualDirect ->
+                    chrootEngine = chroot.enabled, chrootFailed = chroot.failed,
+                    rootGuest = RootSupport.rootGuest(app)) { actualDirect ->
                     // SafeMode.prepare writes its own briefing; leave the original home untouched.
                     if (!safe) GuestSetup.writeAgentsMd(
                         installer.rootfs, storage, phone && PhoneControl.switchedOn(app), pendingVisualReplies, actualDirect,
@@ -729,6 +750,21 @@ class RuntimeController private constructor(private val app: Context) : DshProce
                         if (prefs.getString(K_TAWC_FAILED, null) != runtime) {
                             prefs.edit().putString(K_TAWC_FAILED, runtime).apply()
                             log("[dsh-app] tawcroot launch failed (${e.message ?: e.javaClass.simpleName}); starting again with compatible launch", "system")
+                            error = null
+                            setPhase(Phase.STARTING)
+                            restartNow("with compatible launch")
+                        }
+                        return@execute
+                    }
+                    if (launched?.chroot == true && stopGen < gen && !resetting) {
+                        // The root shell refused or the guest died at once (no su grant, a
+                        // mount the kernel rejected, an SELinux denial). Untrusted-app to
+                        // root is the app's own decision to leave alone: fall back instead
+                        // of retrying, and say why.
+                        val runtime = manifest.runtimeVersion
+                        if (prefs.getString(K_CHROOT_FAILED, null) != runtime) {
+                            prefs.edit().putString(K_CHROOT_FAILED, runtime).apply()
+                            log("[dsh-app] chroot launch failed (${e.message ?: e.javaClass.simpleName}); starting again with compatible launch", "system")
                             error = null
                             setPhase(Phase.STARTING)
                             restartNow("with compatible launch")
@@ -1206,6 +1242,17 @@ class RuntimeController private constructor(private val app: Context) : DshProce
                 prefs.edit().putString(K_TAWC_FAILED, manifest.runtimeVersion).apply()
                 log("[dsh-app] tawcroot launch failed (exit $code${source.startupError?.let { ": $it" } ?: ""}); starting again with compatible launch", "system")
                 // A startup deadline already published its card and STOPPING: this retry replaces both.
+                error = null
+                setPhase(Phase.STARTING)
+                restartNow("with compatible launch")
+                return
+            }
+            if (source.chroot && readyAt == null && !expected && stopGen < runGen) {
+                // The root shell or the chroot guest never got DSH up (no su grant, a mount the
+                // kernel refused, an SELinux denial). Same retreat as tawcroot: PRoot for this
+                // runtime, no failure card, and turning the switch off and on tries again.
+                prefs.edit().putString(K_CHROOT_FAILED, manifest.runtimeVersion).apply()
+                log("[dsh-app] chroot launch failed (exit $code${source.startupError?.let { ": $it" } ?: ""}); starting again with compatible launch", "system")
                 error = null
                 setPhase(Phase.STARTING)
                 restartNow("with compatible launch")

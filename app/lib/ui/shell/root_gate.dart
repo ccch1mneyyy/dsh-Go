@@ -68,6 +68,7 @@ OnboardingStep? initialOnboardingStep({
     return switch (resume) {
       SetupStep.appearance => OnboardingStep.appearance,
       SetupStep.access => OnboardingStep.access,
+      SetupStep.root => OnboardingStep.root,
       SetupStep.connect when !connected => OnboardingStep.apiKey,
       _ => needsRuntime ? OnboardingStep.finishing : null,
     };
@@ -197,7 +198,15 @@ class _RootGateState extends ConsumerState<RootGate> {
     _goTo(OnboardingStep.access);
   }
 
+  /// 想让 DSH Go 帮你做哪些事 is done: root support comes next, on its own page
+  /// and off by default, then the connection.
   void _afterAccess() {
+    unawaited(_prefs.setSetupStep(SetupStep.root));
+    _goTo(OnboardingStep.root);
+  }
+
+  /// Root 支持 is done (turned on, left off, or skipped): on to the connection.
+  void _afterRoot() {
     final connected = ref.read(settingsProvider).hasModelAccess || ref.read(onboardingPrefsProvider).keySkipped;
     if (connected) return _finishBeside();
     unawaited(_prefs.setSetupStep(SetupStep.connect));
@@ -298,7 +307,11 @@ class _RootGateState extends ConsumerState<RootGate> {
   void _resumeBeside(SetupStep? saved, RuntimeStatus status) {
     if (saved == null) return;
     _beside = switch (_step) {
-      OnboardingStep.appearance || OnboardingStep.access || OnboardingStep.apiKey || OnboardingStep.finishing => true,
+      OnboardingStep.appearance ||
+      OnboardingStep.access ||
+      OnboardingStep.root ||
+      OnboardingStep.apiKey ||
+      OnboardingStep.finishing => true,
       _ => false,
     };
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -391,6 +404,7 @@ class _RootGateState extends ConsumerState<RootGate> {
           onTavern: _chooseRuntime ? _chooseTavern : null,
           onAppearanceDone: _afterAppearance,
           onAccessDone: _afterAccess,
+          onRootDone: _afterRoot,
           onFinished: _afterFinishing,
           onRemote: _useRemote,
           onWelcomeDone: () {

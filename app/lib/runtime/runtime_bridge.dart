@@ -148,6 +148,83 @@ class RuntimeFailure {
   List<String> get culprits => {...suspects, ...recent}.toList();
 }
 
+/// Root support: one master switch and the three things it can turn on.
+///
+/// Off by default. Nothing here runs `su`, starts the engine at boot or keeps a
+/// watchdog alive until [enabled] is true, and the only place that writes it is
+/// the first-run 「Root 支持」 page (or the settings entry that reopens it).
+class RootSupportStatus {
+  const RootSupportStatus({
+    this.enabled = false,
+    this.available = false,
+    this.suPath,
+    this.bootStart = false,
+    this.daemon = false,
+    this.rootGuest = false,
+  });
+
+  factory RootSupportStatus.fromMap(Object? value) {
+    if (value is! Map) return const RootSupportStatus();
+    return RootSupportStatus(
+      enabled: value['rootSupportEnabled'] == true,
+      available: value['rootSupportAvailable'] == true,
+      suPath: value['rootSupportSuPath'] as String?,
+      bootStart: value['rootSupportBootStart'] == true,
+      daemon: value['rootSupportDaemon'] == true,
+      rootGuest: value['rootSupportRootGuest'] == true,
+    );
+  }
+
+  /// The master switch.
+  final bool enabled;
+
+  /// Whether this phone has a root shell the app can reach.
+  final bool available;
+
+  /// The `su` the app found, when it found one.
+  final String? suPath;
+
+  /// Start the engine after a boot, through `su -c` and the chroot launch.
+  final bool bootStart;
+
+  /// Keep a foreground watchdog that restarts the engine when it stops on its own.
+  final bool daemon;
+
+  /// Run the chroot guest as uid 0, so commands inside it are root commands.
+  final bool rootGuest;
+
+  RootSupportStatus copyWith({
+    bool? enabled,
+    bool? available,
+    String? suPath,
+    bool? bootStart,
+    bool? daemon,
+    bool? rootGuest,
+  }) => RootSupportStatus(
+    enabled: enabled ?? this.enabled,
+    available: available ?? this.available,
+    suPath: suPath ?? this.suPath,
+    bootStart: bootStart ?? this.bootStart,
+    daemon: daemon ?? this.daemon,
+    rootGuest: rootGuest ?? this.rootGuest,
+  );
+}
+
+/// One `su -c` run started from the Root 支持 page.
+class RootCommandResult {
+  const RootCommandResult({required this.exitCode, required this.output, required this.timedOut});
+
+  factory RootCommandResult.fromMap(Map<Object?, Object?> map) => RootCommandResult(
+    exitCode: (map['exitCode'] as num?)?.toInt() ?? -1,
+    output: map['output'] as String? ?? '',
+    timedOut: map['timedOut'] == true,
+  );
+
+  final int exitCode;
+  final String output;
+  final bool timedOut;
+}
+
 /// Snapshot of the native runtime (see docs/architecture.md, "RuntimeStatus").
 /// HarmonyOS's background grant, as its native side reports it. Android has none.
 class RuntimeBackgroundTask {
@@ -206,6 +283,7 @@ class RuntimeStatus {
     this.chrootEngineEnabled = false,
     this.chrootEngineAvailable = false,
     this.chrootEngineActive = false,
+    this.rootSupport = const RootSupportStatus(),
     this.currentExecutionMode,
     this.launchSelectedMode,
     this.launchSpawned = false,
@@ -293,6 +371,10 @@ class RuntimeStatus {
   final bool chrootEngineEnabled;
   final bool chrootEngineAvailable;
   final bool chrootEngineActive;
+
+  /// Root support: the opt-in switch and what it gates. Off unless the person
+  /// turned it on in the first-run 「Root 支持」 page or in settings.
+  final RootSupportStatus rootSupport;
 
   /// Native process observation, never inferred from the saved direct preference.
   final String? currentExecutionMode;
@@ -386,6 +468,7 @@ class RuntimeStatus {
     chrootEngineEnabled: map['chrootEngineEnabled'] == true,
     chrootEngineAvailable: map['chrootEngineAvailable'] == true,
     chrootEngineActive: map['chrootEngineActive'] == true,
+    rootSupport: RootSupportStatus.fromMap(map['rootSupport']),
     currentExecutionMode: map['currentExecutionMode'] as String?,
     launchSelectedMode: map['launchSelectedMode'] as String?,
     launchSpawned: map['launchSpawned'] == true,
@@ -716,6 +799,32 @@ class RuntimeBridge {
   /// The real chroot launch: root shell, guest uid 0. Off by default.
   Future<void> setChrootEngine(bool enabled) =>
       _methods.invokeMethod<void>('setChrootEngine', {'enabled': enabled});
+
+  /// Writes the root support switches. Throws when the phone has no root shell,
+  /// or when the guest's user changes while the engine is running.
+  Future<void> setRootSupport({
+    required bool enabled,
+    required bool bootStart,
+    required bool daemon,
+    required bool rootGuest,
+  }) => _methods.invokeMethod<void>('setRootSupport', {
+    'enabled': enabled,
+    'bootStart': bootStart,
+    'daemon': daemon,
+    'rootGuest': rootGuest,
+  });
+
+  /// Runs one command as root, from the Root 支持 page only. Throws when root
+  /// support is off, so this cannot become a silent root channel.
+  Future<RootCommandResult> runRootCommand(String command) async {
+    final map = await _methods.invokeMapMethod<Object?, Object?>('runRootCommand', {'command': command});
+    if (map == null) throw StateError('root command returned nothing');
+    return RootCommandResult.fromMap(map);
+  }
+
+  /// The audit trail: one entry per `su -c` the app started.
+  Future<List<String>> rootSupportLog() async =>
+      (await _methods.invokeListMethod<String>('rootSupportLog')) ?? const [];
 
   /// Output around the last failure, tokens masked.
   Future<List<String>> failureLog() async => (await _methods.invokeListMethod<String>('failureLog')) ?? const [];

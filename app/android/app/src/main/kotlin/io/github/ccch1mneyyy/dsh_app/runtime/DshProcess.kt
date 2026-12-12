@@ -88,7 +88,7 @@ class DshProcess(
      * [binds] are extra proot `-b host:guest` mounts, inserted before the guest command.
      * [safe] boots the rescue profile instead of `web` (see [SafeMode.profileArg]).
      */
-    fun start(guestEnv: Map<String, String>, binds: List<String> = emptyList(), safe: Boolean = false, phone: Boolean = false, directEngine: Boolean = false, directFailed: Boolean = false, searchOverlay: Boolean = false, authOverlay: Boolean = false, speechOverlay: Boolean = false, tawcEngine: Boolean = false, tawcFailed: Boolean = false, chrootEngine: Boolean = false, chrootFailed: Boolean = false, onLaunchMethod: ((Boolean) -> Unit)? = null) {
+    fun start(guestEnv: Map<String, String>, binds: List<String> = emptyList(), safe: Boolean = false, phone: Boolean = false, directEngine: Boolean = false, directFailed: Boolean = false, searchOverlay: Boolean = false, authOverlay: Boolean = false, speechOverlay: Boolean = false, tawcEngine: Boolean = false, tawcFailed: Boolean = false, chrootEngine: Boolean = false, chrootFailed: Boolean = false, rootGuest: Boolean = false, onLaunchMethod: ((Boolean) -> Unit)? = null) {
         check(process == null) { "already started" }
         // tawcroot wins over Direct when both are on; like Direct it needs PRoot's fake hard links gone.
         val tawcWanted = tawcEngine && !safe
@@ -222,7 +222,10 @@ class DshProcess(
         // chroot runs the very same guest argv, so only the wrapper differs. Prepared
         // before `env` is cleared by the other branches above.
         val chrootPlan = if (!chroot) null else try {
-            ChrootLaunch.prepare(rootfs.canonicalPath, ChrootLaunch.suPath() ?: error("chroot: no su"), argv)
+            // Root support (opt-in) hands the guest uid 0; otherwise it stays the app's uid,
+            // so the stop path and later PRoot/Direct launches keep working.
+            val uid = if (rootGuest) 0 else AndroidProcess.myUid()
+            ChrootLaunch.prepare(rootfs.canonicalPath, ChrootLaunch.suPath() ?: error("chroot: no su"), argv, uid, uid)
         } catch (e: ChrootLaunch.Unsupported) {
             listener.onLog("[dsh-app] chroot fallback: ${e.message}; compatible launch this time", "system")
             chroot = false
@@ -254,10 +257,22 @@ class DshProcess(
         if (directFallbackReason == DirectLaunch.INCOMPATIBLE) listener.onLog("[dsh-app] direct fallback: proot hard-link backing files need compatible launch; user preference and data retained", "system")
         if (directFallbackReason == DirectLaunch.FAILED) listener.onLog("[dsh-app] direct fallback: direct launch failed before with this runtime; turn Direct on again to retry", "system")
         if (directFallbackReason == TawcrootLaunch.FAILED) listener.onLog("[dsh-app] tawcroot fallback: tawcroot failed to start before with this runtime; turn tawcroot on again to retry", "system")
-        if (directFallbackReason == ChrootLaunch.FAILED) listener.onLog("[dsh-app] chroot fallback: chroot failed to start before with this runtime; turn chroot on again to retry", "system")
-        if (directFallbackReason == ChrootLaunch.NO_ROOT) listener.onLog("[dsh-app] chroot fallback: no su in /system/bin, /system/xbin, /sbin or the Magisk/KernelSU paths; compatible launch this time", "system")
+        // One line per reason: "why is chroot off" must never need a source read.
+        if (directFallbackReason == ChrootLaunch.FAILED) listener.onLog("[dsh-app] chroot off: this runtime failed to start under chroot before; turn the switch off and on to retry", "system")
+        else if (directFallbackReason == ChrootLaunch.NO_ROOT) listener.onLog("[dsh-app] chroot off: no su found in /system/bin, /system/xbin, /sbin or the Magisk/KernelSU paths", "system")
+        else if (directFallbackReason == ChrootLaunch.MISSING_RUNTIME) listener.onLog("[dsh-app] chroot off: this runtime has no chroot binary or no /bin/sh", "system")
+        else if (directFallbackReason == ChrootLaunch.API_TOO_OLD) listener.onLog("[dsh-app] chroot off: Android ${android.os.Build.VERSION.SDK_INT} is below the API this launch needs", "system")
+        else if (directFallbackReason == ChrootLaunch.UNSUPPORTED) listener.onLog("[dsh-app] chroot off: ABI ${manifest.abi} is not one this launch supports", "system")
         listener.onLog("[dsh-app] launch method: ${if (chroot) "chroot" else if (tawc) "tawcroot" else if (direct) "direct-glibc" else "proot"}${if ((directEngine || tawcEngine || chrootEngine) && safe) " (safe recovery)" else ""}", "system")
-        listener.onLog("[dsh-app] launching ${builder.command().joinToString(" ") { redact(it) }}", "system")
+        // The chroot script is one su argument containing the whole guest environment.
+        // redact() only recognizes KEY=VALUE at the start of an argument, so printing
+        // this argv would expose API keys. Log the shape, never the script.
+        val launchLine = if (chrootPlan != null) {
+            "${chrootPlan.argv[0]} -c <script omitted: ${chrootPlan.guest.size} guest arguments>"
+        } else {
+            builder.command().joinToString(" ") { redact(it) }
+        }
+        listener.onLog("[dsh-app] launching $launchLine", "system")
         // stop() came in while this was being prepared: don't launch at all.
         if (stopping) {
             listener.onExit(this, 0, true)
@@ -386,18 +401,12 @@ class DshProcess(
         val p = process ?: return
         stopper = thread(name = "dsh-stop", isDaemon = true) {
             try {
-                // chroot: the guest is uid 0, so the app cannot signal it and cannot read
-                // its /proc entry as owned. The same root shell stops it through the pid
-                // file the launch command wrote.
-                if (chroot) {
-                    stopChroot()
-                    waitExit(p, 5000)
-                    return@thread
-                }
+                // chroot drops to the app's uid/gid with setpriv, so the same owned-guest
+                // signal path applies; only its parent is su instead of a tracer/loader.
                 val node = if (p.isAlive) guestRecord() else null
                 val proot = if (direct || tawc) null else node?.let { child -> processSnapshot().records.firstOrNull { it.pid == child.parent && it.proot } }
                 if (node != null) signalOwned(node, OsConstants.SIGTERM)
-                else if ((direct || tawc) && p.isAlive) p.destroy() // loader/preload may fail before writing its pid file
+                else if ((direct || tawc || chroot) && p.isAlive) p.destroy() // launcher may fail before writing its pid file
                 if (!waitExit(p, 5000) && proot != null) signalOwned(proot, OsConstants.SIGQUIT)
                 // Tawcroot needs no extra QUIT grace; retain PRoot and Direct's existing wait.
                 if (!tawc) waitExit(p, 2000)
@@ -412,22 +421,6 @@ class DshProcess(
                 }
             }
         }
-    }
-
-    /**
-     * Runs the chroot teardown in a root shell. Best effort: a denied `su` here
-     * only leaves the guest to be killed by the pid file on the next launch, and
-     * [stop] still destroys the local `su` process either way.
-     */
-    private fun stopChroot() {
-        val su = ChrootLaunch.suPath() ?: return
-        runCatching {
-            ProcessBuilder(listOf(su, "-c", ChrootLaunch.stopScript(rootfs.canonicalPath)))
-                .redirectErrorStream(true)
-                .start()
-                .also { it.inputStream.bufferedReader().use { reader -> reader.readText() } }
-                .waitFor()
-        }.onFailure { listener.onLog("[dsh-app] chroot stop: ${it.javaClass.simpleName}: ${it.message}", "system") }
     }
 
     private fun waitExit(p: Process, millis: Long): Boolean {

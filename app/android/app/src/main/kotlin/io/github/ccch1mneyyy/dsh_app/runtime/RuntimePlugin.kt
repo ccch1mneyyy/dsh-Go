@@ -217,6 +217,35 @@ class RuntimePlugin :
                     result.error("launch_method_unavailable", error.message, null)
                 }
             }
+            // Root support: written only from the 引导 / settings page, off by default.
+            "setRootSupport" -> {
+                try {
+                    controller.setRootSupport(
+                        enabled = call.argument<Boolean>("enabled") == true,
+                        bootStart = call.argument<Boolean>("bootStart") == true,
+                        daemon = call.argument<Boolean>("daemon") == true,
+                        rootGuest = call.argument<Boolean>("rootGuest") == true,
+                    )
+                    result.success(null)
+                } catch (error: IllegalStateException) {
+                    result.error("root_support_unavailable", error.message, null)
+                }
+            }
+            // An explicit test of the root shell, from the Root 支持 page: the command is
+            // the caller's, and the page is the only place that offers it.
+            "runRootCommand" -> {
+                val command = call.argument<String>("command")
+                if (command.isNullOrBlank()) {
+                    result.error("root_command_missing", "no command", null)
+                } else {
+                    val output = RootSupport.runCommand(appContext, command)
+                    if (output == null) result.error("root_support_off", "root support is off", null)
+                    else result.success(
+                        mapOf("exitCode" to output.exitCode, "output" to output.text, "timedOut" to output.timedOut),
+                    )
+                }
+            }
+            "rootSupportLog" -> result.success(RootSupport.recentCommands(appContext))
             "failureLog" -> result.success(controller.failureLog())
             "batteryExempt" -> {
                 val pm = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager

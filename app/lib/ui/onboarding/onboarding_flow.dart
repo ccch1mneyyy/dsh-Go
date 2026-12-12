@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'access_step.dart';
 import 'appearance_step.dart';
 import 'connect_page.dart';
+import '../settings/root_support_page.dart';
 import 'onboarding_scaffold.dart';
 import 'runtime_setup_page.dart';
 import 'welcome_page.dart';
@@ -16,7 +17,7 @@ import 'welcome_page.dart';
 /// and [apiKey] follow while it unpacks, and [finishing] waits for whatever
 /// is left of it. Upgrades, resets and a phone that only needs a key go
 /// [runtime] (the unpack itself) → [apiKey].
-enum OnboardingStep { welcome, runtime, appearance, access, apiKey, finishing }
+enum OnboardingStep { welcome, runtime, appearance, access, root, apiKey, finishing }
 
 /// Moves between the first-run pages. The step itself is owned by the root
 /// gate, which also decides where a returning user resumes.
@@ -65,6 +66,9 @@ class OnboardingFlow extends StatefulWidget {
   /// Past 想让 DSH Go 帮你做哪些事 (picked and walked, or skipped).
   final VoidCallback? onAccessDone;
 
+  /// Past Root 支持: turned on, kept off, or skipped.
+  final VoidCallback? onRootDone;
+
   /// The unpack [OnboardingStep.finishing] waited for is done.
   final VoidCallback? onFinished;
 
@@ -98,6 +102,7 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
       ),
       OnboardingStep.appearance => AppearanceStepPage(onDone: widget.onAppearanceDone ?? () {}),
       OnboardingStep.access => AccessStepPage(onDone: widget.onAccessDone ?? () {}),
+      OnboardingStep.root => RootSupportPage(onboarding: true, onDone: widget.onRootDone ?? () {}),
       OnboardingStep.apiKey => ConnectPage(onDone: widget.onKeyDone),
       OnboardingStep.finishing => RuntimeSetupPage(
         onDone: widget.onFinished ?? widget.onRuntimeDone,
@@ -109,7 +114,13 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
     // phone, first run) the look and what DSH Go should do, then the
     // connection.
     final steps = widget.chooseRuntime || widget.beside
-        ? const [OnboardingStep.runtime, OnboardingStep.appearance, OnboardingStep.access, OnboardingStep.apiKey]
+        ? const [
+            OnboardingStep.runtime,
+            OnboardingStep.appearance,
+            OnboardingStep.access,
+            OnboardingStep.root,
+            OnboardingStep.apiKey,
+          ]
         : const [OnboardingStep.runtime, OnboardingStep.apiKey];
     final index = steps.indexOf(step);
     return OnboardingSwitcher(

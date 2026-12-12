@@ -5,6 +5,7 @@ import '../../l10n/l10n.dart';
 import '../../runtime/runtime_bridge.dart';
 import '../../runtime/runtime_state.dart';
 import '../common/brief_notice.dart';
+import 'root_support_page.dart';
 import 'settings_widgets.dart';
 
 /// Direct launch (off by default), tawcroot launch (on by default) and chroot launch
@@ -108,6 +109,15 @@ class _DirectEngineSettingsState extends ConsumerState<DirectEngineSettings> {
           subtitle: chrootHint,
           value: status.chrootEngineEnabled,
           onChanged: chrootEnabled ? _changeChroot : null,
+        ),
+        // Root support has its own page: it needs the warnings and the audit
+        // trail, which a switch subtitle cannot hold.
+        SettingsTile(
+          title: l10n.rootSupportSettingsTitle,
+          subtitle: l10n.rootSupportSettingsHint,
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => const RootSupportPage()),
+          ),
         ),
       ],
     );
