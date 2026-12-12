@@ -4,7 +4,7 @@ import { GuestPaths, guestAliasPath } from './paths.mjs';
 // The iOS file tools supply the immutable session root. Ordinary provider
 // calls and remote filesystems keep their existing path contract.
 export function guestFilePath(path, options, subprocess, { followFinalLink = true } = {}, temporaryRoot) {
-  if (!options || !Object.hasOwn(options, 'iosGuestWorkspaceRoot')) return path;
+  if (!options || !Object.hasOwn(options, 'iosGuestWorkspaceRoot') || options.iosGuestWorkspaceRoot === undefined) return path;
   const alias = guestAliasPath(path);
   if (alias === undefined) return path;
   try {

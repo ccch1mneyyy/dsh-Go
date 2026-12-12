@@ -128,6 +128,22 @@ test('filesystem delegation preserves guest aliases, no-follow and cancellation'
     await assert.rejects(ctx.fs.resolve(path, options), { code: 'FS_SANDBOX_DENIED' });
   }
   assert.equal((await ctx.fs.lstat('/./workspace/outside-link', options)).type, 'symlink');
+  // Current Sessions may rely on WorkingDirectory's default without header.cwd.
+  const defaultData = await ctx.sessionData.create('ios-guest-default-directory', {});
+  const defaultSession = ctx.sessions.prepare(defaultData, { mode: 'create' });
+  await defaultData.flush();
+  const detachDefault = ctx.sessions.enter(defaultSession);
+  ctx.effect(() => async () => {
+    try { await defaultData.close(); }
+    finally { detachDefault(); }
+  });
+  ctx.sessions.announce(defaultSession);
+  defaultSession.append('turn/start', { turn: 1 });
+  const defaultAgent = { id: defaultSession.header.id, session: defaultSession, ctx, inject() {} };
+  const defaultRead = await ctx.tools.execute({ agent: defaultAgent, signal: new AbortController().signal,
+    calls: [{ id: 'file-default-root', name: 'read', arguments: JSON.stringify({ file_path: join(workspaceRoot, filename) }) }] });
+  assert.equal(defaultRead.results[0].result.isError, false, JSON.stringify(defaultRead.results[0].result));
+  assert.equal(defaultRead.results[0].result.value.lines[0].text, 'workspace literal');
   assert.equal(ctx.subprocess.backend.prepared.size, 0);
   assert.equal(ctx.subprocess.backend.live.size, 0);
 });
