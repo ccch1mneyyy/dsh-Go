@@ -240,6 +240,24 @@ INPUT_GUARDS = {'runtime/ohos/lifecycle/budget.mjs': ('export class ActiveBudget
                                             '    this.clock = new ActiveBudgetClock(bootId, () => this.#updateNativePolling());'),
  'runtime/ohos/lifecycle/index.mjs': ('Object.defineProperty(globalThis, lifecycleSymbol, { value: coordinator, '
                                       'configurable: false, writable: false });',)}
+# The optional editor resolves absolute paths without the ordinary file-tool options.
+EDITS['node_modules/@deepseek-ai/dsh-tool-str-replace-editor/lib/index.js'] = (
+    ('async function resolveTarget(ctx, path, signal) {',
+     'async function resolveTarget(ctx, path, exec) {'),
+    ('\treturn ctx.fs.resolve(path, { signal });',
+     '\treturn ctx.fs.resolve(path, {\n'
+     '\t\tsignal: exec.signal,\n'
+     '\t\t...exec.agent === void 0 ? {} : { iosGuestWorkspaceRoot: exec.agent.session.header.cwd }\n'
+     '\t});'),
+    ('resolveTarget(ctx, path, exec.signal);\n\tconst info = await statExisting(ctx, target, "view", exec);',
+     'resolveTarget(ctx, path, exec);\n\tconst info = await statExisting(ctx, target, "view", exec);'),
+    ('resolveTarget(ctx, path, exec.signal);\n\tconst alreadyExists =',
+     'resolveTarget(ctx, path, exec);\n\tconst alreadyExists ='),
+    ('resolveTarget(ctx, path, exec.signal);\n\tconst intent = await ctx.waterfall("fs/edit-intent", target, exec, () => void 0);\n\tconst oldValue =',
+     'resolveTarget(ctx, path, exec);\n\tconst intent = await ctx.waterfall("fs/edit-intent", target, exec, () => void 0);\n\tconst oldValue ='),
+    ('resolveTarget(ctx, path, exec.signal);\n\tconst intent = await ctx.waterfall("fs/edit-intent", target, exec, () => void 0);\n\tconst info =',
+     'resolveTarget(ctx, path, exec);\n\tconst intent = await ctx.waterfall("fs/edit-intent", target, exec, () => void 0);\n\tconst info ='),
+)
 def specialize(name, original):
     data = original
     for before, after in EDITS[name]:
