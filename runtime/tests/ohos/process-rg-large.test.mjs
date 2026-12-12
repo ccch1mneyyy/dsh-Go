@@ -176,3 +176,72 @@ test('真实 DSH 把超行预算传播为 SEARCH_FAILED', async () => {
     return true;
   });
 });
+
+test('JSON input roots retain readable files around missing and denied paths in rg and bash', async () => {
+  const folder = 'input-roots'; await mkdir(join(work, folder));
+  await writeFile(join(work, folder, 'hit.txt'), 'needle ordinary\n');
+  const denied = join(root, 'input-denied.txt'); await writeFile(denied, 'needle SECRET\n');
+  const rg = paths => ['rg', '--json', '--regexp=needle', '--', ...paths];
+  for (const argv of [
+    rg([folder, 'input-missing']), rg(['input-missing', folder]),
+    rg([folder + '/hit.txt', 'input-missing']), rg([folder, denied]), rg([denied, folder]),
+    ['bash', '-c', 'rg --json --regexp=needle -- input-roots input-missing'],
+  ]) {
+    const signal = new AbortController().signal;
+    const command = runtime.prepare(argv, { mode: 'read-only', workspaceRoot: work }, signal);
+    const handle = runtime.spawn({ argv: command, cwd: work, signal, graceMs: 100,
+      stdio: { stdin: 'ignore', stdout: { maxBytes: outputLimit }, stderr: { maxBytes: 65536 } } });
+    const timer = setTimeout(() => handle.terminate(), 10000);
+    const outcome = await handle.done.finally(() => clearTimeout(timer));
+    const stdout = handle.collected.stdout.readFrom(0).text, stderr = handle.collected.stderr.readFrom(0).text;
+    assert.equal(outcome.signal, null); assert.equal(outcome.exitCode, 2, stderr);
+    assert.match(stderr, /ENOENT|EACCES/);
+    assert.deepEqual(matches(stdout).map(row => row.path.text), [folder + '/hit.txt']);
+    assert.doesNotMatch(stdout, /SECRET/); assert.equal(runtime.live.size, 0);
+  }
+});
+
+test('JSON input roots keep all invalid inputs failed without searching the current directory', async () => {
+  await writeFile(join(work, 'input-cwd-sentinel.txt'), 'needle must not be searched\n');
+  await mkdir(join(work, 'input-empty'));
+  const denied = join(root, 'input-only-denied.txt'); await writeFile(denied, 'needle denied\n');
+  for (const paths of [['input-missing'], ['input-missing', 'input-other-missing'], [denied], ['input-empty', 'input-missing']]) {
+    const result = await worker(['--json', '--regexp=needle', '--', ...paths]);
+    assert.equal(result.exitCode, 2); assert.equal(result.stdout, '');
+    assert.match(result.stderr, /ENOENT|EACCES/);
+    if (paths.includes('input-other-missing')) assert.match(result.stderr, /input-other-missing/);
+  }
+});
+
+test('JSON input roots do not soften an unknown stat failure', async () => {
+  const file = 'input-unknown-valid.txt'; await writeFile(join(work, file), 'needle ordinary\n');
+  // Only this unexpected failure is injected; all other operations use the real restricted FS.
+  const fs = new Proxy(filesystem.fs, { get(target, key) {
+    if (key !== 'stat') return target[key];
+    return async path => {
+      if (path === join(work, 'input-unknown')) throw Object.assign(new Error('injected stat failure'), { code: 'ERR_TEST_STAT' });
+      return target.stat(path);
+    };
+  } });
+  const result = await executeRg(['--json', '--regexp=needle', '--', file, 'input-unknown'], {
+    fs, cwd: work, limits: { maxArrayElements: 1000000, maxOutputSize: outputLimit, maxGlobOperations: 1000000 },
+    origCommand: () => { throw new Error('unexpected origCommand'); },
+  });
+  assert.equal(result.exitCode, 2); assert.equal(result.stdout, ''); assert.match(result.stderr, /injected stat failure/);
+});
+
+test('JSON input roots preserve fatal output and match-count budgets', async () => {
+  const paths = ['input-budget-one.txt', 'input-budget-two.txt'];
+  await writeFile(join(work, paths[0]), 'needle\n'); await writeFile(join(work, paths[1]), 'needle needle\n');
+  const args = ['--json', '--regexp=needle', '--', ...paths];
+  const run = limits => executeRg(args, { fs: filesystem.fs, cwd: work,
+    limits: { maxArrayElements: 1000000, maxOutputSize: outputLimit, maxGlobOperations: 1000000, ...limits },
+    origCommand: () => { throw new Error('unexpected origCommand'); },
+  });
+  const complete = await run({}); assert.equal(complete.exitCode, 0, complete.stderr);
+  const firstRecordBytes = Buffer.byteLength(complete.stdout.split('\n')[0]) + 1;
+  for (const [limits, diagnostic] of [[{ maxOutputSize: firstRecordBytes }, /JSON 输出超过/], [{ maxArrayElements: 1 }, /单行匹配数超过/]]) {
+    const result = await run(limits);
+    assert.equal(result.exitCode, 2); assert.equal(result.stdout, ''); assert.match(result.stderr, diagnostic);
+  }
+});
