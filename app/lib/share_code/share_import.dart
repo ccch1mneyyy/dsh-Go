@@ -707,7 +707,7 @@ String _workshopEntryTitle(WorkshopEntry entry, {required String fallback}) {
 }
 
 bool _sameFiles(Map<String, String> a, Map<String, String> b) =>
-    a.length == b.length && a.entries.every((e) => b[e.key]?.trim() == e.value.trim());
+    a.length == b.length && a.entries.every((e) => b[e.key] == e.value);
 
 String _cantInstall(ImportTarget target) => target.safeMode
     ? appL10n.pluginsSafeModeInstallBlocked
