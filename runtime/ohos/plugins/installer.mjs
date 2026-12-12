@@ -108,7 +108,7 @@ export async function runProfileOperation(context, args, options) {
     if (registryFlags.length > 1) throw registryError('Multiple registry arguments are unsupported');
     const registry = registryFlags[0]?.slice(registryFlags[0].indexOf('=') + 1);
     if (registry !== undefined) secureUrl(registry);
-    const manifest = JSON.parse(await readFile(join(context.dir, 'package.json'), 'utf8'));
+    const manifest = JSON.parse((await readFile(join(context.dir, 'package.json'), 'utf8')).replace(/^\uFEFF/, ''));
     const dependencies = { ...manifest.dependencies };
     if (action === 'remove') {
       if (spec !== parsed.name) throw registryError('Removal requires a package name');
