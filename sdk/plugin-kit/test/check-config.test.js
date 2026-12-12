@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -105,4 +105,28 @@ test('rejecting async Config remains a CLI load failure without an unhandled rej
   assert.equal(result.status, 2, result.stderr)
   assert.equal(result.stderr, '')
   assert.match(JSON.parse(result.stdout).load.error, /Async config validation is not supported/)
+})
+
+test('load disposes registered effects when apply fails', async t => {
+  const dir = fixture(t, `
+    import { appendFileSync, writeFileSync } from 'node:fs';
+
+    export function apply(ctx) {
+      ctx.effect(() => {
+        const marker = new URL('./effect-state.txt', import.meta.url);
+        writeFileSync(marker, 'started');
+        return () => appendFileSync(marker, '|disposed');
+      });
+      throw new Error('ordinary initialization failure');
+    }
+  `)
+
+  const report = await check(dir)
+  assert.equal(report.load.ok, false)
+  assert.equal(exitCode(report), 2)
+  assert.match(report.load.error, /ordinary initialization failure/)
+  assert.equal(
+    readFileSync(join(dir, 'effect-state.txt'), 'utf8'),
+    'started|disposed',
+  )
 })
