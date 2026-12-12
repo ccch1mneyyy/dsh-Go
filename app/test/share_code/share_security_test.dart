@@ -53,6 +53,46 @@ void main() {
     expect(plan.changes.last.ops.single.path, ['network', 'endpoint']);
   });
 
+  test('default model changes require a choice while ordinary settings keep their defaults', () async {
+    const ns = 'agent-default-model';
+    final engine = FakeEngine()
+      ..addSettings(
+        ns,
+        base: {'provider': 'provider-a', 'model': 'model-a'},
+        user: {'rememberLastSelection': false},
+      )
+      ..addSettings('subagent', base: {'maxDepth': 1});
+    final plan = await planImport(
+      const ProfileShare(
+        settings: {
+          ns: {'provider': 'provider-b', 'model': 'model-b', 'rememberLastSelection': false},
+          'subagent': {'maxDepth': 2},
+        },
+      ),
+      _target(engine),
+      net: FakeShareNet(),
+    );
+    final model = plan.changes.singleWhere((c) => c.id == 'settings:$ns');
+    expect(model.sensitive, isTrue);
+    expect(model.toggleable, isTrue);
+    expect(plan.defaultSelection, {'settings:subagent'});
+
+    await applyImport(plan, plan.defaultSelection);
+    expect(engine.argsOf('settings/mutate').single['ns'], 'subagent');
+    expect(engine.settings[ns]!['user'], {'rememberLastSelection': false});
+    expect(engine.settings['subagent']!['user'], {'maxDepth': 2});
+
+    final selected = await applyImport(plan, {model.id});
+    expect(engine.argsOf('settings/mutate').last['ns'], ns);
+    expect(engine.settings[ns]!['user'], {
+      'rememberLastSelection': false,
+      'provider': 'provider-b',
+      'model': 'model-b',
+    });
+    expect(selected.done, 1);
+    expect(selected.failed, 0);
+  });
+
   test('secret names, schema and secret slots never produce operations', () async {
     final engine = FakeEngine()..addSettings('web-deepseek-api');
     engine.settings['web-deepseek-api']!['schema'] = {
