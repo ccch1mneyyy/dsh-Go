@@ -126,7 +126,6 @@ ohos/proxy-agent-negotiate.diff
 ohos/dsh-experimental-inspector.diff
 ohos/dsh-llm-pi-ai.diff
 ohos/dsh-experimental-liveshare.diff
-ohos/dsh-plugin-market.diff
 ohos/dsh-tool-bash.diff
 ohos/dsh-util-ripgrep.diff
 ohos/dsh-tool-fs-search.diff
