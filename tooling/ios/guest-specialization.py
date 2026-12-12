@@ -225,6 +225,15 @@ EDITS['runtime/ohos/process/runtime.mjs'] += (
     ('      policy = prepared.policy;', '      policy = prepared.policy;\n      rootPermission = this.#guestOwner?.activateRootGrant(prepared.rootGrant, argv, policy, realpathSync(resolve(spec.cwd)), spec.signal);'),
     ('state.guestContext = { argv: [name, ...argv.slice(1)], cwd, policy, env,', 'state.guestContext = { argv: [name, ...argv.slice(1)], cwd, policy, rootPermission, env,'),
 )
+# Both metadata reads use the same Session-root mapping; lstat still refuses final symlinks.
+EDITS['node_modules/@deepseek-ai/dsh-tool-present/lib/index.js'] = (
+    ('\t\t\tconst options = {\n\t\t\t\tcwd,\n\t\t\t\tsignal: exec.signal',
+     '\t\t\tconst options = {\n\t\t\t\tcwd,\n'
+     '\t\t\t\tiosGuestWorkspaceRoot: exec.agent.session.header.cwd,\n'
+     '\t\t\t\tsignal: exec.signal'),
+    ('ctx.fs.lstat(file.path, { cwd }, exec.signal)',
+     'ctx.fs.lstat(file.path, options, exec.signal)'),
+)
 INPUT_GUARDS = {
  'node_modules/@deepseek-ai/dsh-fs-local/lib/index.js': (
      '\tasync resolve(path, opts) {\n\t\tthrowIfAborted(opts?.signal, "resolve");',
