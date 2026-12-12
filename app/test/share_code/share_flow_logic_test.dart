@@ -351,6 +351,28 @@ void main() {
       expect(lkg['at'], DateTime(2026, 10, 24, 15, 30, 12).millisecondsSinceEpoch);
     });
 
+    test('a settings read failure during import is reported without writes', () async {
+      final plan = await planImport(
+        const ProfileShare(
+          settings: {
+            'subagent': {'maxDepth': 3},
+          },
+        ),
+        ImportTarget(_host(client, local: false), isActive: true),
+        net: net,
+      );
+      expect(plan.defaultSelection, contains('settings:subagent'));
+      engine.describeFails = true;
+
+      final result = await applyImport(plan, {'settings:subagent'});
+
+      expect(result.statuses['settings:subagent']!.state, ImportStepState.failed);
+      expect(result.statuses['settings:subagent']!.message, '没能读取这台主机的设置');
+      expect(result.failed, 1);
+      expect(result.done, 0);
+      expect(engine.argsOf('settings/mutate'), isEmpty);
+    });
+
     test('a failed install is reported and its presets are skipped', () async {
       engine.failInstall['dsh-notes@1.4.2'] = 'network';
       final plan = await planImport(profile(), ImportTarget(_host(client), isActive: false), net: net, fs: fs);
