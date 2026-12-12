@@ -89,18 +89,21 @@ export function adoptablePhoneSession(session) {
     session.inheritedEventCount === 0 && sequence(session.seq) && typeof session.eventAt === 'function';
 }
 
-export function validatePhoneBinding(value, { allowIfUnowned = false } = {}) {
-  const optional = allowIfUnowned ? ['ifUnowned'] : [];
+export function validatePhoneBinding(value, { rebind = false } = {}) {
+  const optional = rebind ? ['ifUnowned', 'ifOwned'] : [];
   if (!fields(value, ['sessionId', 'archiveId', 'controlRevision', 'historyAfterSeq'], optional) ||
     !contextId(value.sessionId) || !contextId(value.archiveId) ||
     !sequence(value.controlRevision) || !sequence(value.historyAfterSeq) ||
-    (value.ifUnowned !== undefined && typeof value.ifUnowned !== 'boolean')) throw invalid();
+    (value.ifUnowned !== undefined && typeof value.ifUnowned !== 'boolean') ||
+    (value.ifOwned !== undefined && typeof value.ifOwned !== 'boolean') ||
+    (value.ifUnowned === true && value.ifOwned === true)) throw invalid();
   return {
     sessionId: value.sessionId,
     archiveId: value.archiveId,
     controlRevision: value.controlRevision,
     historyAfterSeq: value.historyAfterSeq,
     ...(value.ifUnowned === true ? { ifUnowned: true } : {}),
+    ...(value.ifOwned === true ? { ifOwned: true } : {}),
   };
 }
 
@@ -374,7 +377,7 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
   }
   const samePhone = (a, b) => a != null && b != null && a.archiveId === b.archiveId &&
     a.controlRevision === b.controlRevision && a.historyAfterSeq === b.historyAfterSeq;
-  function preparePhone(current, phone, { strictPersistence = false, adopt = false, ifUnowned = false } = {}) {
+  function preparePhone(current, phone, { strictPersistence = false, adopt = false, ifUnowned = false, ifOwned = false } = {}) {
     if (!phoneSupported(current.agent)) {
       throw new CompanionError(409, 'phone-memory-unsupported', 'This engine does not support request-only phone memory');
     }
@@ -394,6 +397,15 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
         // another phone's explicit rebind or another generation.
         if (current.phone && !samePhone(current.phone, ownership)) throw stalePhone();
         if (persisted && !samePhone(persisted, ownership)) throw stalePhone();
+      }
+      if (ifOwned) {
+        // A room carried to its phone's newer control revision stays with the
+        // phone and history cutoff that hold it. Another phone's explicit
+        // rebind, or a moved cutoff, is never reversed or absorbed this way.
+        const owner = current.phone ?? persisted;
+        if (!owner || owner.archiveId !== phone.archiveId || owner.historyAfterSeq !== phone.historyAfterSeq) {
+          throw stalePhone();
+        }
       }
       const known = phoneArchives.get(phone.archiveId);
       if (olderPhone(phone, known)) throw stalePhone();
@@ -466,11 +478,13 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
     // Explicitly adopt an existing companion-full session into the current
     // phone archive, persisting v2 ownership so it survives restarts.
     rebindPhone(agent, input) {
-      const value = validatePhoneBinding(input, { allowIfUnowned: true });
+      const value = validatePhoneBinding(input, { rebind: true });
       at();
       if (value.sessionId !== agent.id) throw changed();
       const current = open(agent);
-      preparePhone(current, value, { strictPersistence: true, adopt: true, ifUnowned: value.ifUnowned === true });
+      preparePhone(current, value, {
+        strictPersistence: true, adopt: true, ifUnowned: value.ifUnowned === true, ifOwned: value.ifOwned === true,
+      });
       return { sessionId: agent.id, ...current.phone };
     },
     async flushPhone(agent, { bestEffort = false, expected } = {}) {

@@ -1063,11 +1063,13 @@ void main() {
       expect(back.sessionId, 'kept-room');
       expect(back.memoryControlRevision, 5);
       expect(host.paths, ['/api/session/projections', rebind]);
+      // Only a room this phone still holds is carried: never one another phone bound since.
       expect(host.peer.calls.last.body, {
         'sessionId': 'kept-room',
         'archiveId': archive,
         'controlRevision': 5,
         'historyAfterSeq': 0,
+        'ifOwned': true,
       });
 
       final restarted = _Room(localClient: host.peer.client);
@@ -1107,30 +1109,58 @@ void main() {
       expect(host.archived, ['kept-room']);
     });
 
-    test('a Host that refuses to carry her forward gives her a clean session, not a stuck one', () async {
+    test('a model chosen while the Host carries her forward is kept', () async {
       saved('kept-room');
-      final host = await _BridgeHost.open(refuseRebind: true);
+      final host = await _BridgeHost.open();
+      final entered = Completer<void>();
+      final release = Completer<void>();
+      host.beforeRebind = () {
+        entered.complete();
+        return release.future;
+      };
       final room = _Room(localClient: host.peer.client);
       await room.sessions.ready;
-      final clean = await send(room, revision: 5);
-      expect(clean.sessionId, 'clean-room-1');
-      expect(clean.memoryControlRevision, 5);
-      expect(host.archived, ['kept-room']);
+      final back = send(room, revision: 5);
+      await entered.future;
+      await room.sessions.rememberModel(HostRef.local, companionBundledCharacterKey, 'kept-room',
+          const ModelSelection(provider: 'p', model: 'chosen-meanwhile'));
+      release.complete();
+      final binding = await back;
+      expect(binding.memoryControlRevision, 5);
+      expect(binding.model?.model, 'chosen-meanwhile');
+      final cached = jsonDecode((await SharedPreferences.getInstance()).getString('companion_sessions')!) as Map;
+      expect(((cached['local:local'] as Map)['model'] as Map)['model'], 'chosen-meanwhile');
     });
+
+    // 409: another phone bound this room since, or the cutoff moved there.
+    // 400: an older bridge that does not know ifOwned.
+    for (final (status, code) in [(409, 'companion/memory-context-stale'), (400, 'companion/invalid-request')]) {
+      test('a Host that refuses to carry her forward ($status) gives her a clean session, not a stuck one', () async {
+        saved('kept-room');
+        final host = await _BridgeHost.open(refuseRebind: (status, code));
+        final room = _Room(localClient: host.peer.client);
+        await room.sessions.ready;
+        final clean = await send(room, revision: 5);
+        expect(clean.sessionId, 'clean-room-1');
+        expect(clean.memoryControlRevision, 5);
+        expect(host.archived, ['kept-room']);
+      });
+    }
   });
 }
 
 /// A loopback Host with the companion bridge: RPC over HTTP plus the phone
 /// memory binding routes, which the default carrier cannot reach.
 class _BridgeHost {
-  _BridgeHost._(this.peer, {required bool refuseRebind}) {
+  _BridgeHost._(this.peer, {required (int, String)? refuseRebind}) {
     peer.respond = (request, body) async {
       final path = request.uri.path;
       if (path.startsWith('/dsh-go/v1/companion/phone-memory/')) {
-        if (refuseRebind && path.endsWith('/rebind')) {
+        if (path.endsWith('/rebind')) await beforeRebind?.call();
+        if (refuseRebind case (final status, final code) when path.endsWith('/rebind')) {
           await NotesPeer.json(request, {
-            'error': {'code': 'companion/memory-context-stale'},
-          }, status: 409);
+            'error': {'code': code},
+          }, status: status);
         } else {
           await NotesPeer.json(request, body!);
         }
@@ -1161,13 +1191,14 @@ class _BridgeHost {
     };
   }
 
-  static Future<_BridgeHost> open({bool refuseRebind = false}) async {
+  static Future<_BridgeHost> open({(int, String)? refuseRebind}) async {
     final peer = await NotesPeer.open();
     addTearDown(peer.close);
     return _BridgeHost._(peer, refuseRebind: refuseRebind);
   }
 
   final NotesPeer peer;
+  Future<void> Function()? beforeRebind;
   final archived = <String>[];
   int _created = 0;
 

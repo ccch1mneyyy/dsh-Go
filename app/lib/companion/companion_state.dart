@@ -545,7 +545,8 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
         }
         // Her diary, impression and merged cards move the control revision on
         // nearly every visit. That alone never ends her conversation: the Host
-        // carries this session to the new generation. A moved history cutoff,
+        // carries this session to the new generation, if this phone still holds
+        // it (another phone may have bound it since). A moved history cutoff,
         // an older binding without one, or a Host that refuses still starts clean.
         if (!startNew && !gone && existing.full && !existing.inlinePersona &&
             replaceSessionId != existing.sessionId &&
@@ -561,6 +562,7 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
               archiveId: memoryArchiveId,
               controlRevision: memoryControlRevision,
               historyAfterSeq: memoryHistoryAfterSeq,
+              ifOwned: true,
             );
           } on DshRemoteException {
             // Refused: a clean session below, as on a Host without this route.
@@ -568,7 +570,13 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
             // Unconfirmed: the same.
           }
           checkCurrent();
-          if (moved) return await save(existing._movedOn(memoryControlRevision));
+          // A model observed while the Host answered is in the latest binding.
+          final latest = state[key];
+          if (moved) {
+            return await save(
+              (latest?.sessionId == existing.sessionId ? latest! : existing)._movedOn(memoryControlRevision),
+            );
+          }
         }
         if (requireSessionId != null) throw retired;
         if (!startNew) await archiveExisting();
