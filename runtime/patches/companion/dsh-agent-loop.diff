@@ -42,10 +42,7 @@
  	}
  	get status() {
  		return this.phase.kind === "idle" || this.phase.kind === "maintenance" ? "idle" : "running";
-@@ -607,6 +614,7 @@
- 		if (status !== previousStatus) this.dispatch.emit("agent/status", { status });
- 	}
- 	send(message, target, wakeup) {
+@@ -610,3 +617,4 @@
 +		dshGoRecall.guardSession(this.loopCtx, { sessionId: this.id, agent: this, operation: "send" });
  		if (wakeup && this.phase.kind === "idle") this.inbox.restoreInterrupted();
  		const wakingAfterAbort = wakeup && this.phase.kind !== "idle" && this.phase.abort.signal.aborted;
@@ -61,7 +58,7 @@
  		try {
  			if (!options.keepInbox) this.inbox.clear();
  		} finally {
-@@ -631,6 +643,113 @@
+@@ -631,5 +643,112 @@
  				this.phase.abort.abort(cause);
  			}
  		}
@@ -174,7 +171,6 @@
 +		}, () => false);
  	}
  	runMaintenance(job) {
- 		if (this.phase.kind !== "idle") throw new Error(`agent "${this.id}" already has active work`);
 @@ -647,12 +766,57 @@
  			try {
  				return await job(maintenance.abort.signal);
@@ -233,9 +229,7 @@
  			}
  		})();
  	}
-@@ -666,8 +830,9 @@
- 	*/
- 	wakeDriver(wakeAfterAbort = false) {
+@@ -668,6 +832,7 @@
  		if (this.lifetimeSignal.aborted) return;
 +		dshGoRecall.guardSession(this.loopCtx, { sessionId: this.id, agent: this, operation: "wake" });
  		if (this.phase.kind !== "idle") {
@@ -341,9 +335,7 @@
  			config = preparedCall.config;
  		} catch (error) {
  			if (!(error instanceof LlmError) || error.code !== "NO_ADAPTER") throw error;
-@@ -1384,6 +1558,7 @@
- 		const untrack = this.ownership.track(dispose);
- 		try {
+@@ -1386,4 +1560,5 @@
  			assertAgentOptions(agentOptions);
 +			dshGoRecall.guardSession(loopCtx, { sessionId: id, operation: source === "resume" ? "resume" : "create", recallHistory: session.dshGoRecallHistory });
  			ownerCtx.fiber.assertActive();
