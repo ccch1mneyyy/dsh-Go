@@ -176,3 +176,50 @@ test('真实 DSH 把超行预算传播为 SEARCH_FAILED', async () => {
     return true;
   });
 });
+
+
+test('glob syntax diagnostics retain the engine classification marker', async () => {
+  for (const glob of ['x}', 'x\\', '[', '{x', '[z-a]']) {
+    const result = await direct(['--json', '--regexp=needle', `--glob=${glob}`, '--', 'glob-syntax.txt']);
+    assert.equal(result.exitCode, 2, glob);
+    assert.equal(result.stdout, '', glob);
+    assert.match(result.stderr, /error parsing glob/i, glob);
+    assert.deepEqual(result.reads, [], 'invalid globs fail before content is read');
+  }
+});
+
+test('public glob and grep preserve invalid-pattern errors and ordinary results', async t => {
+  const load = name => import(pathToFileURL(require.resolve('@deepseek-ai/' + name)));
+  const [{ Context }, { SystemPrompt }, { ToolRuntime }, nativeRegistry, { SessionProjectionRegistry },
+    { LocalFileSystem }, { WorkingDirectoryService }, { default: OhSubprocessRuntime }, sessions] = await Promise.all([
+    load('cordis'), load('dsh-system-prompt'), load('dsh-tools'), load('dsh-tool-registry-native'),
+    load('dsh-session-projection'), load('dsh-fs-local'), load('dsh-working-directory'),
+    import(new URL('index.mjs', processRoot)), import('./session-fixture.mjs'),
+  ]);
+  const ctx = new Context(); t.after(() => ctx.fiber.dispose());
+  await sessions.installMemorySessions(ctx, load);
+  await ctx.plugin(SystemPrompt, {}); await ctx.plugin(ToolRuntime, {});
+  await ctx.plugin(nativeRegistry); await ctx.plugin(SessionProjectionRegistry);
+  await ctx.plugin(LocalFileSystem, { cwd: work });
+  await ctx.plugin(WorkingDirectoryService, { defaultDirectory: work });
+  await ctx.plugin(OhSubprocessRuntime, { workspaceRoots: [work], temporaryRoot: temp });
+  await ctx.plugin(search, { sampleOverCapGlobResults: false, rawOutputMaxBytes: outputLimit, graceMs: 200, stderrMaxBytes: 10000 });
+  await writeFile(join(work, 'glob-syntax.txt'), 'needle\n');
+  const id = 'glob-syntax-public', session = await sessions.createSession(ctx, id, { cwd: work });
+  const agent = { id, ctx, session, inject() {} }, signal = new AbortController().signal;
+  const results = [];
+  for (const [name, args] of [
+    ['glob', { pattern: '[' }], ['grep', { pattern: 'needle', include: '[', path: '.' }],
+    ['glob', { pattern: 'glob-syntax.txt' }], ['grep', { pattern: 'needle', include: 'glob-syntax.txt', path: '.' }],
+  ]) {
+    const batch = await ctx.tools.execute({ calls: [{ id: `syntax-${results.length}`, name, arguments: JSON.stringify(args) }], agent, signal });
+    results.push(batch.results[0].result);
+  }
+  assert.equal(ctx.subprocess.backend.live.size, 0);
+  assert.equal(results[2].isError, false); assert.deepEqual(results[2].value.paths, ['glob-syntax.txt']);
+  assert.equal(results[3].isError, false); assert.equal(results[3].value.matches.length, 1);
+  for (const result of results.slice(0, 2)) {
+    assert.equal(result.isError, true);
+    assert.equal(result.error.info.code, 'SEARCH_INVALID_PATTERN');
+  }
+});
