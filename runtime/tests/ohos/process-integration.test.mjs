@@ -162,6 +162,38 @@ test('PTY明确不可用，git解析到受限Worker而非系统可执行文件',
   assert.equal(await ctx.subprocess.resolveExecutable('bash'), '/dsh-go/ohos/bin/bash');
   assert.equal(ctx.subprocess.temporaryRoot, temp);
   assert.throws(() => { ctx.subprocess.temporaryRoot = '/tmp'; }, TypeError);
+  const { getEventListeners } = await import('node:events');
+  const prepared = ctx.subprocess.backend.prepared;
+  const initialTickets = [...prepared.keys()];
+  const terminal = new AbortController(), ordinary = new AbortController();
+  try {
+    const policy = { mode: 'workspace-write', workspaceRoot: work };
+    const argv = ctx.subprocess.prepare(['/dsh-go/ohos/bin/bash'], policy, terminal.signal);
+    const otherArgv = ctx.subprocess.prepare(['git', 'status'], policy, ordinary.signal);
+    const otherTicket = prepared.get(otherArgv[1]);
+    const otherListener = getEventListeners(ordinary.signal, 'abort')[0];
+    assert.equal(prepared.size, initialTickets.length + 2);
+    assert.equal(getEventListeners(terminal.signal, 'abort').length, 1);
+    assert.equal(getEventListeners(ordinary.signal, 'abort').length, 1);
+    await assert.rejects(ctx.subprocess.spawnTerminal({
+      argv, cwd: work, rows: 24, cols: 80, terminalType: 'xterm-256color', graceMs: 200,
+      signal: terminal.signal,
+    }), { code: 'ERR_OHOS_PTY_UNAVAILABLE' });
+    assert.equal(prepared.has(argv[1]), false, 'refused PTY must retire its prepared ticket');
+    assert.equal(getEventListeners(terminal.signal, 'abort').length, 0);
+    assert.equal(terminal.signal.aborted, false);
+    assert.equal(prepared.size, initialTickets.length + 1);
+    assert.equal(prepared.get(otherArgv[1]), otherTicket);
+    assert.deepEqual(getEventListeners(ordinary.signal, 'abort'), [otherListener]);
+    assert.equal(ordinary.signal.aborted, false);
+    assert.equal(ctx.subprocess.backend.live.size, 0);
+  } finally {
+    terminal.abort(new Error('terminal ticket fixture cleanup'));
+    ordinary.abort(new Error('ordinary ticket fixture cleanup'));
+  }
+  assert.deepEqual([...prepared.keys()], initialTickets);
+  assert.equal(getEventListeners(terminal.signal, 'abort').length, 0);
+  assert.equal(getEventListeners(ordinary.signal, 'abort').length, 0);
 });
 
 test('M4-1真实DSH include覆盖忽略文件和隐藏文件，保留被剪枝目录', async () => {
