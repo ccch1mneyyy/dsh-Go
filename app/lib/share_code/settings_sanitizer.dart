@@ -18,7 +18,17 @@ final _deniedNamespace = RegExp(
 /// Last words of a field name that holds a secret (`accessToken`,
 /// `client_secret`, `X-Api-Key`); `maxTokens`, `apiKeyEnv`, `keyId` are not.
 const _secretWords = {'token', 'secret', 'password', 'passwd', 'passphrase', 'cookie', 'authorization', 'apikey'};
-const _keyQualifiers = {'api', 'private', 'secret', 'access', 'client', 'session', 'signing', 'license'};
+const _keyQualifiers = {
+  'api',
+  'private',
+  'secret',
+  'access',
+  'client',
+  'session',
+  'signing',
+  'license',
+  'subscription',
+};
 
 /// Whether a field called [key] holds a secret.
 bool isSecretFieldName(String key) {
