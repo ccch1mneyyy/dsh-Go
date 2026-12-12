@@ -159,6 +159,48 @@ integration('0.3 compound and unknown shell commands retain exit facts without c
   assert.equal(f.records.length, 3);
 });
 
+integration('0.3 one batch preserves phone dispatch attribution and committed bash facts', async t => {
+  const f = await fixture(t), callers = [];
+  // The phone body is a controlled native peer. Batch, pipeline, Session and
+  // the registered bash producer execute unchanged production code.
+  tool(f, { name: 'mcp__phone__task', parameters: { type: 'object', properties: {
+    phoneRunId: { type: 'string' }, dispatchSeq: { type: 'number' },
+  } }, execute: async (args, exec) => {
+    callers.push({ args, caller: exec.phoneCaller }); return 'phone dispatched';
+  } });
+  const calls = [
+    { id: 'phone', name: 'mcp__phone__task', arguments: JSON.stringify({ phoneRunId: 'forged', dispatchSeq: 999 }) },
+    { id: 'bash', name: 'bash', arguments: JSON.stringify({ command: 'node --test pass.test.mjs', description: 'Verify batch facts' }) },
+  ];
+  const run = (turn, signal) => f.ctx.tools.execute({ agent: f.agent, calls, signal, log: { turn, step: 1 } });
+  const batch = await run(1, new AbortController().signal);
+  assert.deepEqual(batch.results.map(item => item.result.isError), [false, false]);
+  const events = await f.session.readEvents(), starts = events.filter(event => event.type === 'tool/call');
+  const phone = starts.find(event => event.data.callId === 'phone'), bash = starts.find(event => event.data.callId === 'bash');
+  assert.equal(callers.length, 1); assert.equal(callers[0].caller.sessionId, f.session.id);
+  assert.equal(callers[0].caller.runId, phone.data.phoneRunId);
+  assert.equal(typeof phone.data.phoneRunId, 'string'); assert.notEqual(phone.data.phoneRunId, 'forged');
+  assert.equal(callers[0].caller.dispatchSeq, phone.seq);
+  assert.deepEqual(callers[0].args, { phoneRunId: 'forged', dispatchSeq: 999 });
+  assert.equal('dispatchSeq' in phone.data, false); assert.equal('phoneRunId' in bash.data, false);
+  assert.equal(f.records.length, 1); assert.equal(f.records[0].source.callId, 'bash');
+  assert.equal(f.records[0].metadata.result, 'succeeded');
+  assert.equal(f.records[0].metadata.runId, 'bash');
+  const committed = events.find(event => event.seq === f.records[0].source.seq);
+  assert.equal(committed.type, 'tool/result'); assert.deepEqual(committed.sourceEventSeqs, [bash.seq]);
+  assert.deepEqual(committed.data.meta[SIGNAL_META], batch.results[1].result.meta[SIGNAL_META]);
+  assert.deepEqual(committed.data.meta[SIGNAL_META], f.records[0].metadata);
+  const skipped = await run(2, AbortSignal.abort());
+  assert.deepEqual(skipped.results.map(item => item.result.isError), [true, true]);
+  assert.equal(callers.length, 1); assert.equal(f.records.length, 1);
+  const skippedEvents = (await f.session.readEvents()).filter(event => event.data.turn === 2);
+  assert.equal(skippedEvents.filter(event => event.type === 'tool/call').length, 2);
+  for (const event of skippedEvents.filter(event => event.type === 'tool/call')) {
+    assert.equal('phoneRunId' in event.data, false, 'unstarted calls acquire no dispatch identity');
+  }
+  for (const item of skipped.results) assert.equal(item.result.meta?.[SIGNAL_META], undefined);
+});
+
 integration('0.3 replacement execute functions and forged reserved metadata cannot mint producer facts', async t => {
   const f = await fixture(t), bash = f.ctx.tools.get('bash');
   assert.equal(f.ctx.tools.dshGoCompanionResults.hasProducer(bash), true);

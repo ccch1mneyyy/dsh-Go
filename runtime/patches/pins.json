@@ -219,16 +219,16 @@
     "companion/dsh-tools.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-tools/lib/index.js": {
-          "after": "051324a1d6ff0bab79a2adcb611bea46c0a59e7f087131d2366f389d67d0ad7c",
-          "before": "836457f3df579106bf98dd8ce63771e0648531f2a55a03803b79841a60d7b1b2"
+          "after": "d14d4585497633637f0d88dc0599735a42c48f5fcb21b24c7d08acd76f29874c",
+          "before": "c1e65cbd54327ed315bb1f809023cf2b7cc8e3a6e08e4b20560601652926a335"
         },
         "node_modules/@deepseek-ai/dsh-tools/lib/pipeline.js": {
           "after": "c752410012472965ca78d0886612ac30fb869f90b079b078cf17d42112119c31",
           "before": "1ff5520b9aac026466be0c5db91837eb6c76bce73e79b461871d9a77e0cb35e7"
         },
         "node_modules/@deepseek-ai/dsh-tools/lib/shared-DQyaYz78.js": {
-          "after": "0244f13a7e2356ce67f1786e5528344b9142ea453c5e19d2266a78ddbb223927",
-          "before": "163e5775bcdec353b2a5065e8adcb2f2fdcc24cb9b1c65c852693f2c73fe77a8"
+          "after": "228955345449f3eba4069a0227364ff3b8dc763f8fd23e977026cf294f15d397",
+          "before": "40a8d8aa9f41c929262565a43530d59cdbfbabbd4b63e17f2e96fa9c9c9de032"
         }
       }
     },

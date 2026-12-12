@@ -155,25 +155,24 @@
  import { assertNever, deepFreeze, isJsonValue, snapshotJsonValue } from "@deepseek-ai/dsh-util-values";
  import { errorMessage } from "@deepseek-ai/dsh-error";
  //#region lib/types/registry.js
-@@ -908,7 +908,7 @@
- async function executeToolBatch(input, pipeline) {
- 	const { calls: toolCalls, signal, agent, toolStep, maxParallelToolCalls } = input;
+@@ -931,5 +931,5 @@
  	if (maxParallelToolCalls !== void 0 && (!Number.isInteger(maxParallelToolCalls) || maxParallelToolCalls < 1)) throw new RangeError("maxParallelToolCalls must be a positive integer");
--	const settlement = new BatchSettlement(input);
-+	const settlement = new BatchSettlement(input, pipeline.tools.dshGoCompanionResults);
+-	const settlement = new BatchSettlement(input, phoneCaller?.runId);
++	const settlement = new BatchSettlement(input, phoneCaller?.runId, pipeline.tools.dshGoCompanionResults);
  	try {
  		const planned = toolCalls.map((block) => ({
  			block,
-@@ -1059,8 +1059,9 @@
+@@ -1087,9 +1087,10 @@
  	input;
  	results = [];
  	contexts = [];
--	constructor(input) {
-+	constructor(input, companionResults) {
+-	constructor(input, phoneRunId) {
++	constructor(input, phoneRunId, companionResults) {
  		this.input = input;
+ 		this.phoneRunId = phoneRunId;
 +		this.companionResults = companionResults;
  	}
- 	start(block) {
+ 	start(block, skipped = false) {
  		if (this.input.log === void 0) return void 0;
 @@ -1076,7 +1077,9 @@
  	commit(block, result, callSeq) {
