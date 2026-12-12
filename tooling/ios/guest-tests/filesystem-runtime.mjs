@@ -94,6 +94,30 @@ test('filesystem delegation preserves guest aliases, no-follow and cancellation'
   ctx.sessions.announce(session);
   session.append('turn/start', { turn: 1 });
   const agent = { id: session.header.id, session, ctx, inject() {} };
+
+  const { AgentRegistry } = await import('@deepseek-ai/dsh-agent');
+  const presentTools = await import('@deepseek-ai/dsh-tool-present');
+  await ctx.plugin(AgentRegistry);
+  await ctx.agents.register(agent);
+  await ctx.plugin(presentTools, { maxFiles: 8 });
+  const present = async (id, path) => {
+    const batch = await ctx.tools.execute({ agent, signal: new AbortController().signal,
+      calls: [{ id: `present-${id}`, name: 'present', arguments: JSON.stringify({ files: [{ path }] }) }] });
+    return batch.results[0].result;
+  };
+  const presentedHost = await present('host', join(workspaceRoot, 'input.txt'));
+  const presentedGuest = await present('guest', '/workspace/input.txt');
+  assert.equal(presentedHost.isError, false, JSON.stringify(presentedHost));
+  assert.equal(presentedGuest.isError, false, JSON.stringify(presentedGuest));
+  assert.deepEqual(presentedGuest.value, presentedHost.value);
+  const presentedLink = await present('symlink', '/workspace/outside-link');
+  assert.equal(presentedLink.error.info.code, 'FS_NOT_REGULAR_FILE');
+  const presentedEscape = await present('escape', '/workspace/../outside');
+  assert.equal(presentedEscape.error.info.code, 'FS_SANDBOX_DENIED');
+  const deliveries = (await session.readEvents()).filter(event => event.type === 'deliverables/presented');
+  assert.equal(deliveries.length, 2, 'rejected paths must not publish deliverables');
+  assert.ok(deliveries.every(event => event.data.files[0].path === join(workspaceRoot, 'input.txt')));
+
   const filename = 'literal %23# line\n中文.txt';
   await writeFile(join(workspaceRoot, filename), 'workspace literal');
   await writeFile(join(temporaryRoot, filename), 'temporary literal');
