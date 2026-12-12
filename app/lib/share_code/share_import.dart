@@ -925,6 +925,19 @@ Future<ImportResult> applyImport(
         continue;
       }
       try {
+        if (ns == 'agent-preset-registry') {
+          // Check after installs: a local preset's bundle may not travel.
+          final selectedDefault = step.ops
+              .where((op) => op.op == 'set' && op.path.length == 1 && op.path.single == 'selectedDefault')
+              .map((op) => op.value)
+              .whereType<String>()
+              .firstOrNull;
+          if (selectedDefault != null &&
+              !(await target.client.listAgentPresets()).any((preset) => preset.id == selectedDefault)) {
+            set(step.id, StepStatus(ImportStepState.failed, appL10n.featuresPresetDefaultFailed));
+            continue;
+          }
+        }
         await target.client.mutateSettingsView(ns, step.ops, expectedRevision: view.revision);
         set(step.id, StepStatus.done);
       } on DshRemoteException catch (e) {
