@@ -3,7 +3,7 @@
   "scope": "Explicit model-free receipt fixture: 35 selected package entrypoints and a JSONL helper; not a complete platform bundle.",
   "sources": {
     "node_modules/@deepseek-ai/cordis/lib/index.js": "22507e8afba2c336732120c55ca7e41e9a1bba6fed727f7e01446a521b3ec243",
-    "node_modules/@deepseek-ai/dsh-agent-loop/lib/index.js": "a1ed08065aee01c4c3521546e65f1e373ff665aee0e36ffdaf6d78aec1d88ec6",
+    "node_modules/@deepseek-ai/dsh-agent-loop/lib/index.js": "a2a0ee574d08833c0665d9ed54656c9dad892bf2d0e47f5ab993ffbe70e9d3c3",
     "node_modules/@deepseek-ai/dsh-agent/lib/index.js": "337db845f34d05255be899166299be01c56b0d92c46dddcf2b7f07eafafd6587",
     "node_modules/@deepseek-ai/dsh-api-gateway/lib/index.js": "8178b32a8d1954403ff27fb86b33bf4ac54df56bc990048fcd5c13dc56224d4d",
     "node_modules/@deepseek-ai/dsh-api-remote-access/lib/index.js": "09973df0b98bcad0f5e4adb0daf05f218d733ba5e7822416c6d5a0804ca8b5d8",
@@ -23,7 +23,7 @@
     "node_modules/@deepseek-ai/dsh-session-format-v3-to-v4/lib/index.js": "9e643199d522a4fb729fe512fe60216c49cc9066ac7829590ddf27d2264e4817",
     "node_modules/@deepseek-ai/dsh-session-format/lib/index.js": "6c7417ec2cd555e2781197d91c4566c88ffcf2728f362d7a2937859be57226ec",
     "node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/dsh-go-deletion.mjs": "ec16ee9056f6f0cfedd548081a7a1b9c19a25c82eed296198fc2fb3a2a8f294e",
-    "node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js": "4e7c2b3c1250d2d09fba788ae300f5145cb6c1e9b05ec9db128a169d9f59fa09",
+    "node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js": "3fef926ad9f79d52ec1b170c1b41cea6f64c0a14003e2e220c7e2711db63addc",
     "node_modules/@deepseek-ai/dsh-session-persistence/lib/index.js": "cc0b6d3a224133af611b428d5a49020e300f86c3b4ba28037aeb219029bde3eb",
     "node_modules/@deepseek-ai/dsh-session-projection/lib/index.js": "f1ed5371f3dc1cefbbc739be8d9f1588db814ca3e915dc3d4b743c903c18a853",
     "node_modules/@deepseek-ai/dsh-session-store/lib/index.js": "3072eb5b4c544f96c7b7948ef061276e013c29de9c55cd8d5b78267175d69320",
