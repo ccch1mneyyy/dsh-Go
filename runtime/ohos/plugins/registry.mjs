@@ -82,7 +82,7 @@ export function createRegistry({ registry = 'https://registry.npmjs.org', fetchI
       if (!response.ok) {
         await response.body?.cancel();
         throw registryError(`Registry request failed (HTTP ${response.status})`,
-          response.status === 404 ? 'ERR_PNPM_FETCH_404' : 'ERR_PNPM_META_FETCH_FAIL');
+          [401, 403, 404].includes(response.status) ? `ERR_PNPM_FETCH_${response.status}` : 'ERR_PNPM_META_FETCH_FAIL');
       }
       let data;
       try { data = await readJson(response, requestSignal); }

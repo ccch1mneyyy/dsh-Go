@@ -59,3 +59,53 @@ for (const mode of ['disconnect', 'body-timeout', 'cancel', 'invalid-json']) {
     assert.deepEqual(requestedUrls, [primary + '/' + name, ...(expected ? [fallback + '/' + name] : [])]);
   });
 }
+
+for (const [resource, status] of [['metadata', 401], ['metadata', 403], ['archive', 403]]) {
+  test(`actual manager ${resource} HTTP ${status} stops registry fallback`, { timeout: 15000 }, async t => {
+    const dispatcher = createHttpDispatcher({ proxyEnv: {}, bodyTimeout: 1000, headersTimeout: 1000 });
+    t.after(() => dispatcher.destroy());
+    const requestedUrls = [];
+    const f = await fixture(t, {}, { network: {
+      fallbackRegistries: [fallback],
+      onRequest(req, res) {
+        const refusedPath = '/primary/' + (resource === 'metadata' ? name : 'tar/1.0.0');
+        if (req.url === refusedPath) {
+          res.writeHead(status, { 'content-type': 'application/json' }).end('{"error":"request refused"}');
+          return true;
+        }
+        req.url = req.url.replace(/^\/(?:primary|fallback)/, '');
+        return false;
+      },
+      createFetch(localOrigin) {
+        return (input, init) => {
+          const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url);
+          assert([primary, fallback].includes(url.origin)); assert.equal(url.protocol, 'https:');
+          requestedUrls.push(url.href);
+          return fetch(localOrigin + (url.origin === primary ? '/primary' : '/fallback') + url.pathname,
+            { ...init, dispatcher });
+        };
+      },
+    } });
+    f.facts.transport = 'real fetch with OH dispatcher; HTTPS fixture URLs mapped to own HTTP service';
+    f.facts.httpRefusal = { resource, status };
+    const before = await f.snapshot(resource === 'metadata');
+    const result = resource === 'metadata'
+      ? await f.invoke('inspect', name + '@1.0.0', { registry: primary })
+      : await f.invoke('installBundle', name + '@1.0.0', { registry: primary, enabled: false });
+    f.facts.requestedHttpsUrls = requestedUrls;
+    assert.deepEqual(await f.snapshot(resource === 'metadata'), before);
+    if (resource === 'metadata') {
+      assert.equal(result.status, 'refused', JSON.stringify(result));
+      assert.equal(result.problem, 'unknown');
+      assert.match(result.reason, new RegExp(`ERR_PNPM_FETCH_${status}`));
+    } else {
+      assert.equal(result.application, 'failed'); assert.equal(result.changed, false);
+      assert.equal(result.packageResult.kind, 'unknown', JSON.stringify(result));
+      assert.match(result.packageResult.output, new RegExp(`ERR_PNPM_FETCH_${status}`));
+      assert.equal(result.failedAt, undefined);
+    }
+    assert.deepEqual(result.registries, [primary + '/']);
+    assert.deepEqual(requestedUrls, [primary + '/' + name,
+      ...(resource === 'archive' ? [primary + '/tar/1.0.0'] : [])]);
+  });
+}
