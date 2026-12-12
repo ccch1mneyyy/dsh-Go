@@ -2,7 +2,7 @@
 # Append/flush/read back precede committed recovery; read-only snapshots never perform this write.
 --- a/node_modules/@deepseek-ai/dsh-session-data-persisted/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-session-data-persisted/lib/index.js
-@@ -4,4 +4,8 @@
+@@ -5,4 +5,8 @@
  import { SessionPersistenceNotFoundError } from "@deepseek-ai/dsh-session-persistence";
  import { validateSessionLog } from "@deepseek-ai/dsh-session-store";
 +function ohosLifecycle() {
@@ -11,9 +11,9 @@
 +}
  //#region lib/types/data.js
  /**
-@@ -144,7 +148,13 @@
- 			const read = await handle.read(0, void 0, signal === void 0 ? {} : { signal });
+@@ -149,7 +153,13 @@
  			signal?.throwIfAborted();
+ 			dshGoRecall.guardSession(this.ctx, { sessionId: id, operation: "resume", recallHistory: dshGoRecall.hasHistory(read.events) });
 -			const closers = interruptedTurnClosers(read.events);
 +			const lifecycle = ohosLifecycle();
 +			const originalClosers = interruptedTurnClosers(read.events);
@@ -26,7 +26,7 @@
 +			}
  			return new PersistedSessionData(log, this, {
  				handle,
-@@ -195,3 +205,4 @@
+@@ -200,3 +210,4 @@
  };
  //#endregion
 -export { PersistedSessionDataService, PersistedSessionDataService as default };

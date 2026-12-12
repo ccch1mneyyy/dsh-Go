@@ -3,13 +3,6 @@
 # Post-publication, partial, unknown and failed-retirement facts retain distinct public errors.
 --- a/node_modules/@deepseek-ai/dsh-fs-local/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-fs-local/lib/index.js
-@@ -6,5 +6,5 @@
- import { pathToFileURL } from "node:url";
- import z from "@deepseek-ai/schemastery";
--import { FileSystem, FsError, fsErrorFromErrno } from "@deepseek-ai/dsh-fs";
-+import { FileSystem, FsError, FsTargetKey, FsVersion, fsErrorFromErrno } from "@deepseek-ai/dsh-fs";
- import { randomUUID } from "node:crypto";
- import { createReadStream } from "node:fs";
 @@ -12,4 +12,77 @@
  import { homedir } from "node:os";
  import { fileOperation, fileOperationError, fileOperations } from "@deepseek-ai/dsh-util-file-operations";
@@ -116,7 +109,7 @@
 +		if (logical) throw ohosFileError(error, "read", target.displayPath, signal);
  		/* v8 ignore next -- a mid-stream abort needs cancellation racing an active read; pre-abort is caught by throwIfAborted. */
  		if (isAbortError(error)) throw new FsError("read aborted", "FS_ABORTED");
-@@ -332,5 +410,14 @@
+@@ -641,5 +719,14 @@
  		return acquire(0);
  	}
 -	resolve(path, opts) {
@@ -132,7 +125,7 @@
 +		}
  		return this.files.resolve(path, opts);
  	}
-@@ -348,11 +435,39 @@
+@@ -657,11 +744,39 @@
  		return path === "" || path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path);
  	}
 -	stat(target, signal) {
@@ -175,7 +168,7 @@
 +		}
  		return this.files.readText(target, signal);
  	}
-@@ -363,8 +478,27 @@
+@@ -672,8 +787,27 @@
  		}, signal));
  	}
 -	readBytes(target, signal, maxBytes) {
@@ -204,7 +197,7 @@
 +		}
  		return readByteWindow({
  			displayPath: target.displayPath,
-@@ -372,25 +506,48 @@
+@@ -681,25 +815,48 @@
  		}, range, signal);
  	}
 -	listDir(target, signal) {
