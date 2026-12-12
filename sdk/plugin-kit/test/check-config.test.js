@@ -42,6 +42,35 @@ test('load applies default Config before registering tools, through API and CLI'
   assert.deepEqual(JSON.parse(result.stdout).load.tools, ['ordinary_default'])
 })
 
+test('load applies Config and apply from a default object plugin', async t => {
+  const dir = fixture(t, `
+    let calls = 0;
+    export default {
+      name: 'default-object-fixture',
+      inject: ['tools'],
+      Config: {
+        '~standard': {
+          version: 1,
+          vendor: 'fixture',
+          validate(input) {
+            if (++calls !== 1 || Object.keys(input).length !== 0 || this.vendor !== 'fixture') {
+              throw Error('wrong validation invocation');
+            }
+            return { value: { label: 'Object_Default' } };
+          }
+        }
+      },
+      apply(ctx, config) {
+        ctx.tools.register({ name: config.label.toLowerCase() });
+      }
+    };
+  `)
+  const report = await check(dir)
+  assert.equal(report.load.ok, true)
+  assert.deepEqual(report.load.tools, ['object_default'])
+  assert.equal(exitCode(report), 0)
+})
+
 test('load preserves a normalized false config and the schema-free empty config', async t => {
   const normalized = fixture(t, `
     export const Config = { '~standard': { version: 1, vendor: 'fixture', validate: () => ({ value: false }) } };
