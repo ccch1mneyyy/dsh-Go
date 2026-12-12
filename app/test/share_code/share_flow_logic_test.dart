@@ -125,6 +125,64 @@ void main() {
       expect(source.build(selected.difference({'plugin:dsh-notes'})).presets, isEmpty);
     });
 
+    test('profile exports omit subscription keys from custom provider headers', () async {
+      const key = '0123456789abcdef0123456789abcdef'; // Synthetic, not a credential.
+      for (final headerName in ['Ocp-Apim-Subscription-Key', 'ocp-apim-subscription-key']) {
+        final headers = {headerName: key, 'X-Region': 'east'};
+        final engine = FakeEngine()
+          ..addSettings(
+            piAiSettingsNs,
+            user: {
+              'providers': {
+                'apim': {
+                  'api': 'openai-completions',
+                  'baseURL': 'https://apim.example.invalid/v1',
+                  'apiKeyEnv': 'APIM_KEY',
+                  'models': [
+                    {'id': 'example-model'},
+                  ],
+                  'headers': headers,
+                },
+              },
+            },
+          );
+        engine.settings[piAiSettingsNs]!['schema'] = {
+          'type': 'object',
+          'dict': {
+            'providers': {
+              'type': 'dict',
+              'inner': {
+                'type': 'object',
+                'dict': {
+                  'apiKeyEnv': {
+                    'type': 'string',
+                    'meta': {'role': 'credential-ref'},
+                  },
+                  'headers': {
+                    'type': 'dict',
+                    'inner': {'type': 'string'},
+                  },
+                },
+              },
+            },
+          },
+        };
+        engine.settings[piAiSettingsNs]!['secrets'] = [];
+        final client = DshClient.withCarrier(engine);
+        final source = await loadProfileExport(client, hostLabel: 'Fixture', isLocal: false);
+        final share = source.build(source.defaultSelection, now: DateTime.utc(2026, 12, 12));
+        final back = decodeShareCode(encodeShareCode(share)) as ProfileShare;
+        for (final settings in [source.settings, back.settings]) {
+          final providers = settings[piAiSettingsNs]!['providers'] as Map;
+          final provider = providers['apim'] as Map;
+          expect(provider['headers'], {'X-Region': 'east'});
+          expect(provider['apiKeyEnv'], 'APIM_KEY');
+        }
+        expect(utf8.decode(shareBodyBytes(back)), isNot(contains(key)));
+        expect(headers[headerName], key, reason: 'the local configuration keeps its credential');
+      }
+    });
+
     test('a remote engine offers no files', () async {
       final client = DshClient.withCarrier(_sourceEngine());
       final source = await loadProfileExport(client, hostLabel: 'Mac · SSH', isLocal: false, fs: fs);
