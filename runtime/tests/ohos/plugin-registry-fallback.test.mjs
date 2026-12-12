@@ -59,3 +59,39 @@ for (const mode of ['disconnect', 'body-timeout', 'cancel', 'invalid-json']) {
     assert.deepEqual(requestedUrls, [primary + '/' + name, ...(expected ? [fallback + '/' + name] : [])]);
   });
 }
+
+
+test('actual manager accepts URL-safe registry dist-tags', { timeout: 15000 }, async t => {
+  const dispatcher = createHttpDispatcher({ proxyEnv: {}, bodyTimeout: 1000, headersTimeout: 1000 });
+  t.after(() => dispatcher.destroy());
+  const packument = { name, 'dist-tags': { latest: '1.1.0', _preview: '1.0.0' },
+    versions: Object.fromEntries(['1.0.0', '1.1.0'].map(version => [version, {
+      name, version, dsh: { bundle: { patch: 'cordis.patch.yml' } },
+    }])) };
+  const requestedUrls = [];
+  const f = await fixture(t, {}, { network: {
+    onRequest(req, res) {
+      assert.equal(req.url, '/' + name);
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(packument));
+      return true;
+    },
+    createFetch(localOrigin) {
+      return (input, init) => {
+        const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url);
+        assert.equal(url.origin, primary);
+        requestedUrls.push(url.href);
+        return fetch(localOrigin + url.pathname, { ...init, dispatcher });
+      };
+    },
+  } });
+  const before = await f.snapshot(true);
+  const exact = await f.invoke('inspect', name + '@1.0.0', { registry: primary });
+  const tagged = await f.invoke('inspect', name + '@_preview', { registry: primary });
+  f.facts.registryDistTags = { exact, tagged, requestedUrls };
+  assert.deepEqual(await f.snapshot(true), before, 'inspection leaves all profile files unchanged');
+  assert.equal(exact.status, 'accepted');
+  assert.equal(exact.version, '1.0.0');
+  assert.equal(tagged.status, 'accepted', JSON.stringify(tagged));
+  assert.equal(tagged.version, '1.0.0');
+  assert.deepEqual(requestedUrls, [primary + '/' + name, primary + '/' + name]);
+});

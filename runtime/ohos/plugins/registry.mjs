@@ -8,6 +8,12 @@ export function registryError(message, code = 'ERR_OHOS_PLUGIN_PACKAGE') {
   return Object.assign(new Error(message), { code });
 }
 
+// Match npm's URL-safe tag rule; malformed UTF-16 still returns the existing unsupported-spec error.
+function registryTag(value) {
+  try { return encodeURIComponent(value) === value; }
+  catch { return false; }
+}
+
 export function parseRegistrySpec(raw) {
   if (typeof raw !== 'string') throw registryError('Unsupported registry spec');
   const spec = raw.trim();
@@ -15,7 +21,7 @@ export function parseRegistrySpec(raw) {
   const name = at < 0 ? spec : spec.slice(0, at);
   const range = at < 0 ? 'latest' : spec.slice(at + 1);
   if (!packageName.test(name) || name.length > 214 || !range ||
-      (!semver.validRange(range) && !/^[a-zA-Z][a-zA-Z0-9._-]*$/.test(range))) {
+      (!semver.validRange(range) && !registryTag(range))) {
     throw registryError('Unsupported registry spec');
   }
   return { name, range };
