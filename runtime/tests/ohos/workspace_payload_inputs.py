@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import re
+import runpy
 
 
 def workspace_payload_inputs(payload, selected):
@@ -19,3 +20,20 @@ def workspace_payload_inputs(payload, selected):
         *selected, implementation,
         'node_modules/@deepseek-ai/dsh-util-file-operations/lib/index.js',
     ]))
+
+
+def workspace_provider_pins(source, version):
+    directory = source / 'runtime/patches'
+    pins = json.loads((directory / 'pins.json').read_text())
+    patcher = runpy.run_path(str(source / 'runtime/lib/rtbuild.py'))
+    names, _ = patcher['select_dsh_patches'](pins, str(directory), 'ohos')
+    providers = {'node_modules/@deepseek-ai/' + name + '/lib/index.js' for name in
+                 ['dsh-fs-local', 'dsh-fs-sandbox', 'dsh-util-file-operations']}
+    final = {}
+    for patch in names:
+        for name, value in pins['patches'][patch].get(version, {}).items():
+            if name in providers:
+                final[name] = {'sha256': value['after'], 'patch': patch}
+    if final.keys() != providers:
+        raise ValueError('Workspace provider pins are incomplete for ' + version)
+    return final
