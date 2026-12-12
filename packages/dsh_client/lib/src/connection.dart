@@ -11,6 +11,7 @@ import 'dart:typed_data';
 import 'background_session_read.dart';
 import 'errors.dart';
 import 'json.dart';
+import 'mcp_trace.dart';
 import 'models.dart' show SessionSummary;
 
 /// A JSON body the caller already encoded, sent as these exact bytes.
@@ -87,7 +88,9 @@ class DshLaunchUrl {
 
 /// One traced wire exchange; used by `bin/probe.dart --record`.
 class DshTraceEntry {
-  DshTraceEntry(this.direction, this.channel, this.data) : time = DateTime.now();
+  DshTraceEntry(this.direction, this.channel, Object? data)
+    : time = DateTime.now(),
+      data = redactMcpTrace(channel, data);
 
   final DateTime time;
 
