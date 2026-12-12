@@ -205,7 +205,7 @@ ctx.dshGo.on('translate', (scope) => ({
 | `confirm` | `id` `confirmLabel?` `cancelLabel?` |
 | `image` | `src`：`asset:<assets 目录内的相对路径>`（png、jpg、jpeg、webp、gif），或完整字符串 ≤ 64 KiB 的 `data:image/…;base64,…`；`alt?` `aspect?` |
 
-图片不要写 HTTP(S) URL 或 `/dsh-go/v1/…` 路径；这些来源不受支持，检查器会给出提示而不判整棵视图失败，App 会显示占位。
+图片不要写 HTTP(S) URL 或 `/dsh-go/v1/…` 路径；检查器对此给出非致命提示，App 用占位代替该图片。整棵视图仍须满足其他校验与预算。
 
 `action` 写动作 id 字符串，或 `{ "id": "open", "args": { … } }`（args ≤ 1 KiB）。上限：面板 32 KiB / 120 个组件 / 8 层；工具卡 8 KiB / 40 个 / 6 层，第 0 期不能点。
 
