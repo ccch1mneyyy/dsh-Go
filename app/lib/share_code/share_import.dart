@@ -909,16 +909,20 @@ Future<ImportResult> applyImport(
   final settingsSteps = steps.where((s) => s.section == ImportSection.settings).toList();
   if (settingsSteps.isNotEmpty && target != null && !(cancelled?.call() ?? false)) {
     // Fresh revisions (and namespaces the plugins just added).
-    Map<String, SettingsNamespaceView> views = const {};
+    Map<String, SettingsNamespaceView>? views;
     try {
       views = (await target.client.describeSettings()).namespaces;
     } on DshException {
-      // Each write below reports its own failure.
+      // Each settings step below reports the read failure.
     }
     for (final step in settingsSteps) {
       if (cancelled?.call() ?? false) break;
       final ns = step.id.substring('settings:'.length);
       set(step.id, StepStatus.running);
+      if (views == null) {
+        set(step.id, StepStatus(ImportStepState.failed, appL10n.pluginsSettingsReadFailed));
+        continue;
+      }
       final view = views[ns];
       if (view == null) {
         set(step.id, StepStatus(ImportStepState.skipped, appL10n.pluginsSettingUnavailable));
