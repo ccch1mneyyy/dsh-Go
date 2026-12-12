@@ -1,8 +1,8 @@
 # OHOS: route stdio through the existing pluginProcess capability, refusing absent admission.
-# 0.3 connection and probe generations receive the same capability; OAuth/fetch paths stay intact.
+# HTTP retains tools-only admission; stdio connections and probes check the same spawn capability.
 --- a/node_modules/@deepseek-ai/dsh-mcp-client/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-mcp-client/lib/index.js
-@@ -234,5 +234,12 @@
+@@ -235,5 +235,12 @@
  * @returns an unstarted MCP transport (stdio or Streamable HTTP).
  */
 -function createTransport(config, fetch, authProvider) {
@@ -16,7 +16,7 @@
 +function createTransport(config, fetch, authProvider, spawn) {
  	switch (config.transport) {
  		case "stdio": return new StdioClientTransport({
-@@ -240,5 +247,6 @@
+@@ -241,5 +248,6 @@
  			args: config.args,
  			env: buildChildEnv(config.env),
 -			cwd: config.cwd
@@ -24,7 +24,7 @@
 +			spawn
  		});
  		case "streamable-http": return new StreamableHTTPClientTransport(new URL(config.url), {
-@@ -268,5 +276,6 @@
+@@ -269,5 +277,6 @@
  	closeObserved = false;
  	closing;
 -	constructor(client, closeTimeoutMs, diagnostic) {
@@ -32,35 +32,28 @@
 +		this.resolveSpawn = resolveSpawn;
  		this.client = client;
  		this.closeTimeoutMs = closeTimeoutMs;
-@@ -286,5 +295,5 @@
+@@ -287,5 +296,5 @@
  			token: () => this.run(() => authProvider.token()),
  			onUnauthorized: (context) => this.run(() => authProvider.onUnauthorized(context))
 -		});
 +		}, this.resolveSpawn?.());
  		const close = transport.close.bind(transport);
  		let closing;
-@@ -1549,5 +1558,5 @@
+@@ -1559,5 +1568,5 @@
  			} }
  		});
 -		const record = { wire: new McpGeneration(client, config.closeTimeoutMs, (error) => diagnostic(error, "cleanup")) };
 +		const record = { wire: new McpGeneration(client, config.closeTimeoutMs, (error) => diagnostic(error, "cleanup"), () => ohosMcpSpawn(ctx, config)) };
  		current = record;
  		status.opened();
-@@ -2641,5 +2650,5 @@
+@@ -2654,5 +2663,5 @@
  		versionNegotiation: { mode: "auto" }
  	});
 -	const generation = new McpGeneration(client, config.closeTimeoutMs, (error) => binding.diagnostic(error, "cleanup"));
 +	const generation = new McpGeneration(client, config.closeTimeoutMs, (error) => binding.diagnostic(error, "cleanup"), () => ohosMcpSpawn(ctx, config));
  	const abort = () => {
  		generation.close();
-@@ -2831,5 +2840,5 @@
- const name = "mcp-client";
- /** Services required by this plugin. */
--const inject = ["tools"];
-+const inject = process.platform === "openharmony" ? ["tools", "subprocess"] : ["tools"];
- /**
- * Live `serverName` reservations per registration scope. Agent-scoped MCP
-@@ -2849,4 +2858,5 @@
+@@ -2862,4 +2871,5 @@
  */
  async function apply(ctx, config) {
 +	ohosMcpSpawn(ctx, config);
