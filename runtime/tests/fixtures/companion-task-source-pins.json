@@ -110,7 +110,7 @@
     "scope": "WHOLE_RUNTIME; exact complete module exports and unchanged companion bridge; service/runner test peers remain explicit in each test; no source extraction",
     "engine": "0.3.0-alpha.1",
     "sources": {
-      "@deepseek-ai/cordis/lib/index.js": "29cb37b11d6eda370d8feae82f45a13c2f0b2f886a084e8da67984cb81f55212",
+      "@deepseek-ai/cordis/lib/index.js": "22507e8afba2c336732120c55ca7e41e9a1bba6fed727f7e01446a521b3ec243",
       "@deepseek-ai/cordis/package.json": "dab218ff36b96ae80476c20db341f9d97e44e514806a2f2d6fa039e89140d970",
       "@deepseek-ai/dsh-storage/lib/index.js": "1289574c24ecfa5b134e2750d578c00ae59654de7d00133e117c4cc34095f3a3",
       "@deepseek-ai/dsh-storage/package.json": "e7ae5a8b378054c6b205f54686c422c4829fb8369a4623f79a549cdb90bf70eb",
@@ -118,7 +118,7 @@
       "@deepseek-ai/dsh-storage-domain/package.json": "906c5f93d11359c0daae1d63ad238d521aca099020e8d2cfef8b2335cd6d8a5d",
       "@deepseek-ai/dsh-storage-json/lib/index.js": "671c05f4b551f2bd81236904c12dd3e622c63e5b900baaf660d1647f1a03c705",
       "@deepseek-ai/dsh-storage-json/package.json": "5d0b8283bc74d41614610186e1eca40ae1fded333a8affc76ad3462e545fad18",
-      "@deepseek-ai/dsh-atomic-write/lib/index.js": "2c8c540cafa3ba1b19c05d88aee18b334658608cbafb2bb4a502e9d4d47349a3",
+      "@deepseek-ai/dsh-atomic-write/lib/index.js": "6bb29edec9a9c96237c0613b82c6b43567568b83c67ab692f900c6cc2380cd30",
       "@deepseek-ai/dsh-atomic-write/package.json": "8d749f76e515ec00aa29f5d0c6f5c70d65c936be134b3d11d769d6896dcd1c66",
       "@deepseek-ai/dsh-agent-loop/lib/index.js": "a1ed08065aee01c4c3521546e65f1e373ff665aee0e36ffdaf6d78aec1d88ec6",
       "@deepseek-ai/dsh-agent-loop/package.json": "4f87679080d631dc208a8dc924cc0e709f29460b5697db0e48d1530a08150d56",
