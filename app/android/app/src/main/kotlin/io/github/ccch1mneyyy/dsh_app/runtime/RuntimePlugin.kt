@@ -232,17 +232,25 @@ class RuntimePlugin :
                 }
             }
             // An explicit test of the root shell, from the Root 支持 page: the command is
-            // the caller's, and the page is the only place that offers it.
+            // the caller's, and the page is the only place that offers it. `su -c` waits on
+            // a process, so it runs off the platform thread and replies from there.
             "runRootCommand" -> {
                 val command = call.argument<String>("command")
-                if (command.isNullOrBlank()) {
-                    result.error("root_command_missing", "no command", null)
-                } else {
-                    val output = RootSupport.runCommand(appContext, command)
-                    if (output == null) result.error("root_support_off", "root support is off", null)
-                    else result.success(
-                        mapOf("exitCode" to output.exitCode, "output" to output.text, "timedOut" to output.timedOut),
-                    )
+                when {
+                    command.isNullOrBlank() -> result.error("root_command_missing", "no command", null)
+                    !RootSupport.isEnabled(appContext) -> result.error("root_support_off", "root support is off", null)
+                    else -> Thread(name = "dsh-root-command") {
+                        val output = RootSupport.runCommand(appContext, command)
+                        val reply = if (output == null) null else mapOf(
+                            "exitCode" to output.exitCode,
+                            "output" to output.text,
+                            "timedOut" to output.timedOut,
+                        )
+                        Handler(Looper.getMainLooper()).post {
+                            if (reply == null) result.error("root_support_off", "root support is off", null)
+                            else result.success(reply)
+                        }
+                    }.start()
                 }
             }
             "rootSupportLog" -> result.success(RootSupport.recentCommands(appContext))
