@@ -131,9 +131,6 @@ DIAGNOSTIC_EDITS = {
     'node_modules/@deepseek-ai/dsh-workspace-changes/lib/index.js': (
         ('OHOS workspace snapshots require the subprocess private temporaryRoot', 'iOS workspace snapshots require the subprocess private temporaryRoot'),
     ),
-    'node_modules/@deepseek-ai/dsh-web-fetch-http/lib/index.js': (
-        ('OHOS network preload is required', 'iOS network preload is required'),
-    ),
 }
 ATTACHMENT_HOME_EDITS = (
     ('* Establish this process\'s proof that one DSH_HOME entry and every ancestor\n'
