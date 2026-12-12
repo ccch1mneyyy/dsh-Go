@@ -308,11 +308,10 @@
 -				const converted = attachments === void 0 ? toPiContext(request, void 0, onReplayDegrade, updates.systemPromptUpdate === "in-history", prefixDigests) : await toPiContext({
 +				const converted = screenContext ?? (attachments === void 0 ? toPiContext(request, void 0, onReplayDegrade, updates.systemPromptUpdate === "in-history", prefixDigests) : await toPiContext({
  					...request,
-@@ -2411,3 +2667,3 @@
+@@ -2411,2 +2667,2 @@
  					requestImagePolicy: resolveImageRequestBudget(model, profile)
 -				}, onReplayDegrade, updates.systemPromptUpdate === "in-history", prefixDigests);
 +				}, onReplayDegrade, updates.systemPromptUpdate === "in-history", prefixDigests));
- 				const manualThinking = model.reasoning && reasoning !== void 0 && reasoning !== "off" && model.compat?.forceAdaptiveThinking !== true;
 @@ -2426,6 +2682,13 @@
  				const usageEvidence = {};
 +				const empty = { clean: model.api === "openai-completions" || model.api === "openai-responses" || model.api === "anthropic-messages" || model.api === "google-generative-ai", stop: null };

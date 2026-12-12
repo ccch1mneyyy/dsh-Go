@@ -16,7 +16,7 @@ import { piAiCoreSourcePins } from './fixtures/companion-piai-core-pins.mjs';
 
 const prefix = process.env.DSH_COMPANION_PIAI_PREFIX;
 const integration = (name, run) => test(name, {
-  skip: !prefix && 'Set DSH_COMPANION_PIAI_PREFIX to the verified core8f8be/companion prefix',
+  skip: !prefix && 'Set DSH_COMPANION_PIAI_PREFIX to the verified core/companion 0.3 prefix',
   concurrency: false, timeout: 15000,
 }, run);
 const completed = Symbol.for('dsh-go.emptyResponseCompleted');
