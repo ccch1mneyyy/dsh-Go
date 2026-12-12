@@ -398,7 +398,7 @@ await test('completed disclosures keep their nodes between playback frames', asy
       createTextNode: (text) => node('#text', text), removeEventListener() {},
       addEventListener(type, listener) { if (type === 'keydown') documentKeydown = listener; },
     },
-    window: { addEventListener() {}, scrollTo() {} }, clearTimeout() {},
+    window: { addEventListener() {}, removeEventListener() {}, scrollTo() {} }, clearTimeout() {},
     requestAnimationFrame: (fn) => { const id = nextId++; frames.set(id, fn); return id; },
     cancelAnimationFrame: (id) => frames.delete(id),
   };
