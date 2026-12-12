@@ -155,6 +155,21 @@ class PendingPrompt {
     failureSeq: failureSeq,
   );
 
+  /// The same input under another request id: sent again, it is a new one.
+  PendingPrompt withRequestId(String requestId) => PendingPrompt(
+    requestId: requestId,
+    text: text,
+    time: time,
+    mode: mode,
+    attachments: attachments,
+    inboxId: inboxId,
+    slot: slot,
+    resendable: resendable,
+    sourceKind: sourceKind,
+    sourceForm: sourceForm,
+    failureSeq: failureSeq,
+  );
+
   PendingPrompt failedAt(int seq, {String? editedText}) => PendingPrompt(
     requestId: requestId,
     text: editedText ?? text,
@@ -434,7 +449,9 @@ class ChatState {
     turns: turns,
     todos: todos,
     goal: goal,
-    conversationContinuation: clearConversationContinuation ? null : (conversationContinuation ?? this.conversationContinuation),
+    conversationContinuation: clearConversationContinuation
+        ? null
+        : (conversationContinuation ?? this.conversationContinuation),
     clockSkew: clockSkew,
   );
 }
@@ -768,8 +785,13 @@ class ChatController extends Notifier<ChatState> {
     _stopTimeout?.cancel();
     _stoppingOperation = null;
     if (!building) {
-      state = state.copyWith(syncing: true, stopping: false, loadingOlder: false, clearSyncError: epoch != null,
-        clearConversationContinuation: true);
+      state = state.copyWith(
+        syncing: true,
+        stopping: false,
+        loadingOlder: false,
+        clearSyncError: epoch != null,
+        clearConversationContinuation: true,
+      );
     }
   }
 
@@ -1876,6 +1898,7 @@ class ChatController extends Notifier<ChatState> {
     void done() {
       if (!settled.isCompleted) settled.complete();
     }
+
     final unlisten = listenSelf((_, next) {
       if (!next.stopping) done();
     });
@@ -1934,6 +1957,7 @@ class ChatController extends Notifier<ChatState> {
       undispose();
       lease.close();
     }
+
     void check() {
       scheduled = false;
       if (closed) return;
@@ -1942,13 +1966,14 @@ class ChatController extends Notifier<ChatState> {
         return;
       }
       if (!state.controlReady) return;
-      final echo = events.whereType<UserMessageEvent>().where(
-        (e) => e.isHumanPrompt && !e.message.source.raw.containsKey('principal') && e.requestId == requestId,
-      ).firstOrNull;
+      final echo = events
+          .whereType<UserMessageEvent>()
+          .where((e) => e.isHumanPrompt && !e.message.source.raw.containsKey('principal') && e.requestId == requestId)
+          .firstOrNull;
       if (echo != null) {
-        final turn = state.turns.reversed.where(
-          (t) => t.startSeq <= echo.seq && (t.endSeq == null || echo.seq <= t.endSeq!),
-        ).firstOrNull;
+        final turn = state.turns.reversed
+            .where((t) => t.startSeq <= echo.seq && (t.endSeq == null || echo.seq <= t.endSeq!))
+            .firstOrNull;
         if (turn == null) return;
         if (turn.running && state.runningTurn?.turn == turn.turn && !state.stopping) {
           unawaited(_stop(_ChatOperation(owner, client, _syncScope), failure: appL10n.stateChatStopFailed));
@@ -1963,11 +1988,14 @@ class ChatController extends Notifier<ChatState> {
       }
       if (pending != null && pending.inboxId != null && pending.inboxId != lastSlot) {
         lastSlot = pending.inboxId;
-        unawaited(withdrawQueued(pending).then((ok) {
-          if (ok) close(); // A concurrent claim will instead arrive as an echo.
-        }));
+        unawaited(
+          withdrawQueued(pending).then((ok) {
+            if (ok) close(); // A concurrent claim will instead arrive as an echo.
+          }),
+        );
       }
     }
+
     unlisten = listenSelf((_, _) {
       if (!scheduled && !closed) {
         scheduled = true;
@@ -2093,17 +2121,20 @@ class ChatController extends Notifier<ChatState> {
     }
   }
 
-  /// Sends [prompts] again, in order, after [_takeOut]: each under its own
-  /// request id (DSH dedups those against the inbox and the log only, so the
-  /// echo still lands on its bubble), files staged anew (taking a prompt out
-  /// retired their receipts), an interjection as one again. The first to
-  /// arrive after a stop starts the next turn. Resolves to the ones that did
-  /// not make it back; their bubbles go and the banner says why.
+  /// Sends [prompts] again, in order, after [_takeOut]: each under a new
+  /// request id (the Host keeps every id it took, even once the input left
+  /// its queue, and would only acknowledge the old one again), its bubble
+  /// following it; files staged anew (taking a prompt out retired their
+  /// receipts), an interjection as one again. The first to arrive after a
+  /// stop starts the next turn. Resolves to the ones that did not make it
+  /// back; their bubbles go and the banner says why.
   Future<List<PendingPrompt>> _putBack(_ChatOperation operation, List<PendingPrompt> prompts) async {
     final lost = <PendingPrompt>[];
     Object? failure;
-    for (final prompt in prompts) {
-      if (!_currentOperation(operation)) return _retireTaken([...lost, prompt]);
+    for (final taken in prompts) {
+      if (!_currentOperation(operation)) return _retireTaken([...lost, taken]);
+      // A retry after an unclear answer keeps this id ([_unsettled]).
+      final prompt = _reissue(taken);
       try {
         await _deliver(
           operation,
@@ -2138,6 +2169,14 @@ class ChatController extends Notifier<ChatState> {
     }
     _publish();
     return lost;
+  }
+
+  /// [prompt]'s bubble and move under a new request id, for [_putBack].
+  PendingPrompt _reissue(PendingPrompt prompt) {
+    final id = _requestId();
+    _pending = List.unmodifiable([for (final p in _pending) p.requestId == prompt.requestId ? p.withRequestId(id) : p]);
+    if (_moving.remove(prompt.requestId) case final operation?) _moving[id] = operation;
+    return prompt.withRequestId(id);
   }
 
   /// Moves a queued prompt into the running turn (`session/updateQueue` steer).

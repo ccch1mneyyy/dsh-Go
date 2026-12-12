@@ -494,7 +494,9 @@ void main() {
       'itemId': 'last',
       'action': {'kind': 'remove'},
     });
-    expect((a.wire.calls[2]['args']! as Map)['request'], containsPair('requestId', 'request-last'));
+    // Back in under a new request id: the Host would only acknowledge the old one.
+    final reissued = ((a.wire.calls[2]['args']! as Map)['request'] as Map)['requestId'];
+    expect(reissued, allOf(isA<String>(), isNot('request-last')));
     expect(
       (a.wire.calls[2]['args']! as Map)['request'],
       containsPair('content', [
