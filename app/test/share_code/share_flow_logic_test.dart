@@ -366,6 +366,92 @@ void main() {
       expect(result.statuses['plugin:dsh-writer']!.state, ImportStepState.done);
     });
 
+    for (final hasPreset in [false, true]) {
+      test(
+        hasPreset
+            ? 'imports a shared default preset when the target has it'
+            : 'keeps the target default when the shared local preset cannot travel',
+        () async {
+          final sourceEngine = FakeEngine()
+            ..addSettings('agent-preset-registry', user: {'selectedDefault': 'review'})
+            ..addSettings('subagent', user: {'maxDepth': 3})
+            ..addBundle(
+              '@local/dsh-preset-review',
+              version: '1.0.0',
+              source: 'file:/root/workspace/dsh-preset-review',
+              rows: [
+                {'rowId': 'preset-review', 'moduleName': agentPresetModule},
+              ],
+            );
+          sourceEngine.presets.add({'id': 'review', 'name': 'Review'});
+          final source = await loadProfileExport(
+            DshClient.withCarrier(sourceEngine),
+            hostLabel: '本机',
+            isLocal: true,
+          );
+          expect(source.section(ExportSection.plugins).single.available, isFalse);
+          expect(source.defaultSelection, contains('settings:agent-preset-registry'));
+          final share = decodeShareCode(encodeShareCode(source.build(source.defaultSelection))) as ProfileShare;
+          expect(share.settings['agent-preset-registry'], {'selectedDefault': 'review'});
+          expect(share.plugins, isEmpty);
+          expect(share.presets, isEmpty);
+
+          engine.addSettings('agent-preset-registry', user: {'selectedDefault': 'standard'});
+          if (hasPreset) engine.presets.add({'id': 'review', 'name': 'Review'});
+          final plan = await planImport(share, ImportTarget(_host(client), isActive: true), net: net, fs: fs);
+          expect(plan.defaultSelection, containsAll(['settings:agent-preset-registry', 'settings:subagent']));
+          final result = await applyImport(plan, plan.defaultSelection, fs: fs);
+
+          final status = result.statuses['settings:agent-preset-registry']!;
+          expect(status.state, hasPreset ? ImportStepState.done : ImportStepState.failed);
+          expect(status.message, hasPreset ? isNull : '没能设为默认');
+          expect(engine.settings['agent-preset-registry']!['user'], {
+            'selectedDefault': hasPreset ? 'review' : 'standard',
+          });
+          expect(result.failed, hasPreset ? 0 : 1);
+          expect(result.done, hasPreset ? 2 : 1);
+          expect(result.statuses['settings:subagent']!.state, ImportStepState.done);
+          expect(engine.settings['subagent']!['user'], {'maxDepth': 3});
+          expect(
+            engine.argsOf('settings/mutate').map((args) => args['ns']),
+            hasPreset ? ['agent-preset-registry', 'subagent'] : ['subagent'],
+          );
+        },
+      );
+    }
+
+    test('checks the default preset after its plugin has been installed', () async {
+      engine.addSettings('agent-preset-registry', user: {'selectedDefault': 'standard'});
+      final share = ProfileShare(
+        settings: const {
+          'agent-preset-registry': {'selectedDefault': 'writer'},
+        },
+        plugins: [profile().plugins.first],
+        presets: const [SharedPreset(id: 'writer', name: '写作', bundle: 'dsh-notes')],
+      );
+      final plan = await planImport(share, ImportTarget(_host(client), isActive: true), net: net, fs: fs);
+      expect(engine.presets.any((p) => p['id'] == 'writer'), isFalse);
+      expect(plan.defaultSelection, contains('settings:agent-preset-registry'));
+
+      final result = await applyImport(
+        plan,
+        plan.defaultSelection,
+        runner: DirectPluginRunner(client, isLocal: true),
+        fs: fs,
+        onStep: (id, status) {
+          if (id == 'plugin:dsh-notes' && status.state == ImportStepState.done) {
+            engine.presets.add({'id': 'writer', 'name': '写作'});
+          }
+        },
+      );
+
+      expect(result.failed, 0);
+      expect(result.statuses['plugin:dsh-notes']!.state, ImportStepState.done);
+      expect(result.statuses['settings:agent-preset-registry']!.state, ImportStepState.done);
+      expect(engine.settings['agent-preset-registry']!['user'], {'selectedDefault': 'writer'});
+      expect(engine.argsOf('settings/mutate').single['ns'], 'agent-preset-registry');
+    });
+
     test('a single plugin share is a one-row plan without a restore point', () async {
       final plan = await planImport(
         PluginShare(profile().plugins.first),
