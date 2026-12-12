@@ -120,7 +120,6 @@ companion/dsh-llm-pi-ai.diff
 ohos/node-addon-system.diff
 ohos/node-addon-native-custom-loader.diff
 ohos/dsh-subprocess-local.diff
-ohos/dsh-experimental-forge-github.diff
 ohos/dsh-jobs-local.diff
 ohos/openai.diff
 ohos/proxy-agent-negotiate.diff
