@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { npmBomGraphArchive, npmBomDependencyArchive } from './plugin-archive-fixture.mjs';
-import { realpath, readFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { gzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { fixture, name, executeTool, selectedPackage } from './plugin-package-harness.mjs';
-import { toolSource } from './plugin-package-fixture.mjs';
+import { tarFile, toolSource } from './plugin-package-fixture.mjs';
 
 test('OH HMR removal and reinstallation load each new physical generation', { timeout: 30000 }, async t => {
   const { Context: HostContext } = await import(pathToFileURL(join(process.env.DSH_PREFIX, 'node_modules/@deepseek-ai/cordis/lib/index.js')));
@@ -93,4 +95,65 @@ test('real npm BOM bundle activates, lists without metadata error and removes', 
   const removed = await f.invoke('removeBundle', name);
   assert.equal(removed.application, 'applied', JSON.stringify(removed));
   assert.equal(f.ctx.tools.get('ohos_installed_echo'), undefined);
+});
+
+test('public install resolves an allowed tilde dependency at cold start', { timeout: 30000 }, async t => {
+  const dependency = { name: 'fixture~dependency', version: '1.0.0', type: 'module',
+    exports: { '.': { import: './index.mjs', require: './index.cjs' } } };
+  const files = {
+    'package.json': JSON.stringify(dependency),
+    'index.mjs': "export const version = '1.0.0';\n",
+    'index.cjs': "exports.version = '1.0.0';\n",
+  };
+  const archive = gzipSync(Buffer.concat([
+    ...Object.entries(files).map(([path, bytes]) => tarFile(path, bytes)), Buffer.alloc(1024),
+  ]));
+  const published = { ...dependency, dist: {
+    integrity: 'sha512-' + createHash('sha512').update(archive).digest('base64'),
+    tarball: 'https://registry.ohos-fixture.test/dependency.tgz',
+  } };
+  const { parseInstallSpec } = await import(pathToFileURL(join(process.env.DSH_PREFIX,
+    'node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js')));
+  const { parseRegistrySpec } = await import('../../ohos/plugins/registry.mjs');
+  const parsed = parseInstallSpec(dependency.name + '@1.0.0');
+  const localParsed = parseRegistrySpec(dependency.name + '@1.0.0');
+  assert.equal(parsed.kind, 'registry'); assert.equal(parsed.name, dependency.name);
+  assert.equal(localParsed.name, dependency.name);
+
+  // Ordinary Node resolves exactly these bytes outside any managed profile.
+  const native = await mkdtemp(join(tmpdir(), 'tilde-native-control-'));
+  t.after(() => rm(native, { recursive: true, force: true }));
+  const directory = join(native, 'node_modules', dependency.name);
+  await mkdir(directory, { recursive: true });
+  for (const [path, bytes] of Object.entries(files)) await writeFile(join(directory, path), bytes);
+  const importer = join(native, 'entry.mjs');
+  await writeFile(importer, `import { version } from ${JSON.stringify(dependency.name)}; export { version };\n`);
+  const nativeEsm = (await import(pathToFileURL(importer))).version;
+  const nativeCjs = createRequire(importer)(dependency.name).version;
+  assert.equal(nativeEsm, '1.0.0'); assert.equal(nativeCjs, '1.0.0');
+
+  const yaml = JSON.stringify([{ insert: [{ id: 'owned-tool', name }] }]);
+  const plugin = `import { version as esmVersion } from ${JSON.stringify(dependency.name)};\n`
+    + toolSource('1.0.0').replace("version: '1.0.0'", "version: esmVersion");
+  const f = await fixture(t, { '1.0.0': { yaml, source: plugin,
+    manifest: { dependencies: { [dependency.name]: '1.0.0' } } } }, { network: {
+    onRequest(req, res) {
+      if (req.url === '/dependency.tgz') res.end(archive);
+      else if (decodeURIComponent(req.url) === '/' + dependency.name)
+        res.end(JSON.stringify({ name: dependency.name, versions: { '1.0.0': published } }));
+      else return false;
+      return true;
+    },
+  } });
+  f.facts.spec = { parsed, localParsed };
+  f.facts.nativeControl = { esm: nativeEsm, cjs: nativeCjs,
+    files: Object.fromEntries(Object.entries(files).map(([path, bytes]) => [path,
+      createHash('sha256').update(bytes).digest('hex')])) };
+  const inspection = await f.invoke('inspect', `${name}@1.0.0`, { registry: f.registry });
+  assert.equal(inspection.status, 'accepted', JSON.stringify(inspection));
+  const installed = await f.invoke('installBundle', `${name}@1.0.0`, { registry: f.registry, enabled: true });
+  assert.equal(installed.application, 'restart-required', JSON.stringify(installed));
+  await f.restartActive();
+  await executeTool(f.ctx, '1.0.0');
+  f.facts.toolExecuted = true;
 });
