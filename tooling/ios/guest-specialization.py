@@ -203,7 +203,7 @@ EDITS = {'runtime/ohos/process/index.mjs': (('  get temporaryRoot() { return thi
 EDITS['node_modules/@deepseek-ai/dsh-tool-document/lib/index.js'] = (
     ('\t\tcwd: await ctx.workingDirectory.ensure(agent, signal),\n\t\tsignal',
      '\t\tcwd: await ctx.workingDirectory.ensure(agent, signal),\n'
-     '\t\tiosGuestWorkspaceRoot: agent.session.header.cwd,\n\t\tsignal'),
+     '\t\t...agent.session.header.cwd === void 0 ? {} : { iosGuestWorkspaceRoot: agent.session.header.cwd },\n\t\tsignal'),
 )
 # Root grants exist only in exact installed-iOS replacements. Default modules stay byte-identical.
 FILES += ('runtime/ios/guest/root-grants.mjs',)
