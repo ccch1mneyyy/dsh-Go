@@ -128,9 +128,6 @@ DIAGNOSTIC_EDITS = {
         ('OHOS network preload is required', 'iOS network preload is required'),
         ('OHOS DSH network bootstrap is required before proxy installation', 'iOS DSH network bootstrap is required before proxy installation'),
     ),
-    'node_modules/@deepseek-ai/dsh-workspace-changes/lib/index.js': (
-        ('OHOS workspace snapshots require the subprocess private temporaryRoot', 'iOS workspace snapshots require the subprocess private temporaryRoot'),
-    ),
 }
 ATTACHMENT_HOME_EDITS = (
     ('* Establish this process\'s proof that one DSH_HOME entry and every ancestor\n'
