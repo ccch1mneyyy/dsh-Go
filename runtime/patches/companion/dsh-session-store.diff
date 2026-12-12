@@ -1,3 +1,4 @@
+# Recall history: upstream does not retain companion provenance through replay, live append and message extraction or reject protected creation before publication (companion-history-runtime.test.mjs, companion-recall-engine.test.mjs).
 --- a/node_modules/@deepseek-ai/dsh-session-store/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-session-store/lib/index.js
 @@ -6,3 +6,3 @@
