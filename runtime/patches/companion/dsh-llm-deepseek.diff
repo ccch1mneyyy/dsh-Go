@@ -59,7 +59,7 @@
 +async function* parseSse(body, activity, auxiliary) {
 +	let onlyHeartbeats = true;
  	const events = body.pipeThrough(new TextDecoderStream()).pipeThrough(new EventSourceParserStream({ onComment: activity }));
-@@ -1922,2 +1968,9 @@
+@@ -1922,1 +1968,8 @@
  		const event = object(raw);
 +		const namedError = event.type === "error" && (frame.event === void 0 || frame.event === "error");
 +		const unnamedError = frame.event === void 0 && event.type === void 0 && typeof event.error?.message === "string";
@@ -68,18 +68,16 @@
 +			auxiliary?.observer.observe({ type: "initial_provider_rejection", kind });
 +		}
 +		if (event.type !== "ping") onlyHeartbeats = false;
- 		if (typeof event.type !== "string" || frame.event !== void 0 && frame.event !== event.type) throw new LlmError("DeepSeek Messages SSE event type mismatch", "MALFORMED_RESPONSE");
 @@ -2072,3 +2125,3 @@
  */
 -async function* translate(events, model) {
 +async function* translate(events, model, auxiliary, chat) {
  	const blocks = /* @__PURE__ */ new Map();
-@@ -2084,2 +2137,4 @@
+@@ -2084,1 +2137,3 @@
  			if (started) return malformed("duplicate message_start");
 +			companionAuxiliaryUsage(auxiliary, "message_start", object(event.message).usage);
 +			companionChatUsage(chat, "message_start", object(event.message).usage);
- 			updateUsage(usage, object(event.message).usage);
-@@ -2136,4 +2191,10 @@
+@@ -2136,3 +2191,9 @@
  			const delta = object(event.delta);
 +			if (delta.stop_reason != null) {
 +				auxiliary?.observer.observe({ type: "stop", stopReason: delta.stop_reason });
@@ -89,11 +87,9 @@
  			else if (delta.stop_reason != null) reason = stopReason(delta.stop_reason);
 +			companionAuxiliaryUsage(auxiliary, "message_delta", event.usage);
 +			companionChatUsage(chat, "message_delta", event.usage);
- 			if (event.usage !== void 0) updateUsage(usage, event.usage);
-@@ -2142,2 +2203,3 @@
+@@ -2142,1 +2203,2 @@
  			if (refused !== void 0) {
 +				if ([...blocks.values()].every((block) => block.closed)) companionComplete(auxiliary, chat, { kind: "error", failure: refused.failure });
- 				yield {
 @@ -2149,2 +2211,3 @@
  			if (reason === void 0 || [...blocks.values()].some((block) => !block.closed)) return malformed("message_stop without settled blocks and stop reason");
 +			companionComplete(auxiliary, chat, reason);

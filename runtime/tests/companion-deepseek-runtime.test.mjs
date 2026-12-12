@@ -14,10 +14,8 @@ import { createCompanionRoutes } from '../bridge/dsh-go-bridge/lib/companion/rou
 import { FULL_PRESET } from '../bridge/dsh-go-bridge/lib/companion/prompt-context.js';
 
 const prefix = process.env.DSH_COMPANION_DEEPSEEK_PREFIX;
-const withCore = process.env.DSH_COMPANION_DEEPSEEK_CORE === '1';
-// Exact core 645c6ab7dd0c38448735313b6136302c868657bc followed by this package.
-// This optional composition is a scoped checkpoint, not final whole-chain pins.
-const coreAfter = '3989c3b0ce297d95476306e426c00d1a6d74364ca321a900c5d836958bddba97';
+// Runtime pins identify the current complete core package followed by companion.
+// Other packages retain their individually declared scope; this is not a full Host.
 const integration = (name, run) => test(name, {
   skip: !prefix && 'Set DSH_COMPANION_DEEPSEEK_PREFIX to the verified 0.3 companion prefix',
   concurrency: false, timeout: 15000,
@@ -44,7 +42,7 @@ async function fixture(t, options = {}) {
     const relative = `node_modules/@deepseek-ai/${pkg}/lib/index.js`;
     assert.equal(JSON.parse(await readFile(join(base, pkg, 'package.json'), 'utf8')).version, '0.3.0-alpha.1');
     assert.equal(createHash('sha256').update(await readFile(join(resolve(prefix), relative))).digest('hex'),
-      pkg === 'dsh-llm-deepseek' && withCore ? coreAfter : pins.patches[`companion/${pkg}.diff`]['0.3.0-alpha.1'][relative].after);
+      pins.patches[`companion/${pkg}.diff`]['0.3.0-alpha.1'][relative].after);
   }
   const load = name => import(pathToFileURL(join(base, name, 'lib/index.js')).href);
   const [cordis, engine, data, projections, agents, provider] = await Promise.all([
@@ -390,7 +388,7 @@ integration('0.3 DeepSeek truncated SSE preserves observed usage without complet
 
 for (const [label, wire, expected, initial] of [
   ['named initial', frame('ping') + frame('error', { error: { type: 'rate_limit_error', message: 'synthetic rejected' } }), 'RATE_LIMIT', true],
-  ['unnamed initial', frame(undefined, { error: { type: 'overloaded_error', message: 'synthetic rejected' } }), withCore ? 'SERVER' : 'MALFORMED_RESPONSE', true],
+  ['unnamed initial', frame(undefined, { error: { type: 'overloaded_error', message: 'synthetic rejected' } }), 'SERVER', true],
   ['after message start', frame('message_start', { message: { usage: startUsage } }) + frame('error', { error: { type: 'overloaded_error', message: 'synthetic rejected' } }), 'SERVER', false],
   ['mismatched event', frame('error', { error: { type: 'rate_limit_error', message: 'synthetic rejected' } }, 'ping'), 'MALFORMED_RESPONSE', false],
 ]) integration(`0.3 DeepSeek initial-rejection observer distinguishes ${label}`, async t => {
