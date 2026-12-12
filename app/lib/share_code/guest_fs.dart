@@ -136,12 +136,13 @@ class GuestFs {
     final files = <String, String>{};
     final prefix = folder.path.endsWith('/') ? folder.path : '${folder.path}/';
     for (final entity in folder.listSync(recursive: true, followLinks: false)) {
-      if (entity is! File) continue;
+      if (entity is! File && entity is! Link) continue;
       final rel = entity.path.substring(prefix.length);
       if (!SharedSkill.isSafePath(rel)) {
         if (rel.split('/').any((s) => s.startsWith('.'))) continue;
         return null;
       }
+      if (entity is! File) return null;
       if (files.length >= SharedSkill.maxFiles || entity.lengthSync() > SharedSkill.maxFileChars) return null;
       try {
         files[rel] = utf8.decode(entity.readAsBytesSync());
