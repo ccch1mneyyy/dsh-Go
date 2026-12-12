@@ -1378,6 +1378,8 @@ def main():
     g.node_tests('plugin-hmr-restart', [rt + 'plugin-hmr-restart.test.mjs'],
                  needs=('prepared-inputs', 'ohos-test-helpers', 'native-loader'), extra=plugin_hmr_env)
     publication = ['publication-atomic', 'publication-atomic-fuse', 'publication-ledger', 'publication-ledger-lifecycle', 'publication-capabilities']
+    g.node_tests('route-authentication', [rt + 'route-authentication.test.mjs'], mode='jitless',
+                 needs=('android-targets',), extra=lambda: {'DSH_PREFIX': str(prefix())})
     lifecycle = ['lifecycle-journal', 'lifecycle-budget', 'lifecycle-tool-budgets', 'lifecycle-transport', 'lifecycle-engine', 'lifecycle-explicit-resume', 'runtime-capabilities']
     for parking_mode in ['plain', 'jitless']:
         g.run('background-parking-' + parking_mode,
