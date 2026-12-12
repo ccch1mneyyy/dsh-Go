@@ -257,6 +257,61 @@ void main() {
       expect(plan.defaultSelection, isNot(contains('preset:writer')), reason: 'presets follow their plugin');
     });
 
+    test('settings follow an official plugin enabled by the import', () async {
+      const name = '@deepseek-ai/dsh-experimental-cot-translation-bundle';
+      final from = FakeEngine()
+        ..addBundle(name, official: true, optional: true, installed: false)
+        ..addSettings('cot-translation', base: {'targetLanguage': 'auto'}, user: {'targetLanguage': 'en'});
+      final source = await loadProfileExport(DshClient.withCarrier(from), hostLabel: 'Source', isLocal: false);
+      final share = source.build(source.defaultSelection, now: DateTime.utc(2026, 12, 12));
+      final payload = decodeShareCode(encodeShareCode(share)) as ProfileShare;
+      engine.addBundle(name, official: true, optional: true, enabled: false, installed: false);
+      final target = ImportTarget(_host(client, local: false), isActive: false);
+      final plan = await planImport(payload, target, net: net);
+      final setting = plan.changes.singleWhere((c) => c.id == 'settings:cot-translation');
+      expect(plan.changes.firstWhere((c) => c.id == 'plugin:$name').kind, ChangeKind.enable);
+      expect(setting.kind, ChangeKind.add);
+      expect(setting.blocked, isNull);
+      expect(plan.defaultSelection, {'plugin:$name', setting.id});
+
+      final safe = await planImport(
+        payload,
+        ImportTarget(_host(client, local: false), isActive: false, safeMode: true),
+        net: net,
+      );
+      expect(safe.changes.singleWhere((c) => c.id == setting.id).kind, ChangeKind.unavailable);
+      expect(safe.defaultSelection, isEmpty);
+
+      final result = await applyImport(
+        plan,
+        plan.defaultSelection,
+        runner: DirectPluginRunner(client, isLocal: false),
+        onStep: (id, status) {
+          if (id == 'plugin:$name' && status.state == ImportStepState.done) {
+            // Model the Host exposing the activated plugin's settings.
+            engine.addSettings('cot-translation', base: {'targetLanguage': 'auto'});
+          }
+        },
+      );
+      expect(engine.argsOf('pluginManager/setBundleEnabled').single['name'], name);
+      expect(engine.argsOf('pluginManager/setBundleEnabled').single['enabled'], isTrue);
+      final write = engine.argsOf('settings/mutate').single;
+      expect(write['ns'], 'cot-translation');
+      expect(write['expectedRevision'], 1);
+      expect(write['ops'], [
+        {
+          'op': 'set',
+          'path': ['targetLanguage'],
+          'value': 'en',
+        },
+      ]);
+      expect(engine.settings['cot-translation']!['user'], {'targetLanguage': 'en'});
+      final endpoints = engine.calls.map((call) => call.$1).toList();
+      expect(endpoints.indexOf('pluginManager/setBundleEnabled'), lessThan(endpoints.indexOf('settings/mutate')));
+      expect(result.done, 2);
+      expect(result.failed, 0);
+    });
+
     test('an engine that refuses market installs blocks the plugin rows and says so', () async {
       final plan = await planImport(
         profile(),
