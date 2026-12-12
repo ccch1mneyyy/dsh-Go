@@ -289,6 +289,7 @@ async function loadIn(pkgJson, dir, w) {
     }
     await mod.apply?.(host.ctx, config)
   } catch (error) {
+    host.dispose()
     return { ok: false, error: w.loadFailed(String(error?.message ?? error).split('\n')[0]) }
   }
   if (host.pending.some((p) => p.missing.some((n) => n.endsWith('?')))) {
