@@ -146,7 +146,7 @@ test('detach unregisters listeners and method handlers; retired arrivals cannot 
   assert(f.channels.every(c => c.handler === null));
 });
 
-test('ignores non-view intents, unknown schemes, missing colon and oversize input; external files fail explicitly', async () => {
+test('ignores unsupported intents, unknown schemes, missing colon and oversize input; external files fail explicitly', async () => {
   const f = fixture();
   f.ability.launchWant = {};
   f.plugin.onAttachedToAbility(f.binding);
@@ -229,6 +229,70 @@ async function fileFixture(t, options = {}) {
     },
   };
 }
+
+for (const action of [undefined, '']) {
+  for (const delivery of ['cold', 'warm']) {
+    test(`a file with ${action === undefined ? 'missing' : 'empty'} action is copied on ${delivery} arrival before later links`, async t => {
+      const f = await fileFixture(t);
+      const bytes = Buffer.from('文件内容\n');
+      const source = await f.source('文档.txt', bytes);
+      const want = { uri: source.uri, type: 'general.plain-text', flags: 1 };
+      if (action !== undefined) want.action = action;
+      if (delivery === 'cold') {
+        f.ability.launchWant = want;
+        f.plugin.onDetachedFromAbility(); f.plugin.onAttachedToAbility(f.binding);
+      } else {
+        f.plugin.onNewWant(want, {});
+      }
+      // A later ordinary link makes rejection observable without waiting for a dropped file.
+      const later = 'dshgo://open/after-file';
+      f.plugin.onNewWant(view(later), {});
+      assert.deepEqual(f.sent, []);
+      await f.call('dsh/links', 'ready'); await f.waitSent(1);
+      assert.equal(f.sent.length, 2, 'the copied file must precede the later link');
+      const output = new URL(f.sent[0].args.uri);
+      assert.equal(output.protocol, 'file:'); assert.equal(output.host, '');
+      const path = fileURLToPath(output);
+      assert(path.startsWith(f.cacheDir + '/dsh-incoming-')); assert.equal(basename(path), '文档.txt');
+      assert.deepEqual(await fsp.readFile(path), bytes);
+      assert.deepEqual(f.sent[1].args, { uri: later });
+      assert(f.sent.every(v => v.channel === 'dsh/links' && v.method === 'link'));
+      assert.deepEqual(f.opens[0], { path: source.uri, flags: fs.constants.O_RDONLY | fs.constants.O_NONBLOCK });
+      assert.equal(f.fds.size, 0);
+    });
+  }
+}
+
+test('actionless non-file wants and file wants with another action remain ignored', async t => {
+  const f = await fileFixture(t); const source = await f.source();
+  for (const action of [undefined, '']) {
+    for (const uri of ['dshgo://open/ignored', 'https://example.test/ignored', 'http://example.test/ignored', 'content://sender.example/file']) {
+      const want = { uri };
+      if (action !== undefined) want.action = action;
+      f.plugin.onNewWant(want, {});
+    }
+  }
+  f.plugin.onNewWant({ ...source.want, action: 'ohos.want.action.sendData' }, {});
+  f.plugin.onNewWant(view('dshgo://open/after-ignored'), {});
+  await f.call('dsh/links', 'ready'); await f.waitSent(1);
+  assert.deepEqual(f.sent.map(v => v.args), [{ uri: 'dshgo://open/after-ignored' }]);
+  assert.deepEqual(f.opens, []);
+});
+
+test('actionless files still require a read grant before opening', async t => {
+  for (const flags of [undefined, 2]) {
+    const f = await fileFixture(t); const source = await f.source();
+    const want = { action: '', uri: source.uri, type: 'general.plain-text' };
+    if (flags !== undefined) want.flags = flags;
+    f.plugin.onNewWant(want, {});
+    f.plugin.onNewWant(view('dshgo://open/after-unreadable'), {});
+    await f.call('dsh/links', 'ready'); await f.waitSent(1);
+    assert.deepEqual(f.sent.map(v => v.args), [
+      { error: 'unreadable', name: null }, { uri: 'dshgo://open/after-unreadable' },
+    ]);
+    assert.deepEqual(f.opens, []);
+  }
+});
 
 test('incoming copied file is a real stable local file URI with original Chinese extension and bounded short IO', async t => {
   const f = await fileFixture(t, { maxRead: 14003, maxWrite: 7001 });
