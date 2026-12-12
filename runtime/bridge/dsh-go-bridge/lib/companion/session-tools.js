@@ -17,6 +17,7 @@ const isMap = value => value !== null && typeof value === 'object' && !Array.isA
 const asFrame = frame => JSON.stringify(frame) + '\n';
 
 export function createSessionToolRoutes({ ctx, readJson, send }) {
+  let closed = false;
   const channels = new Map();
   const claimed = new WeakMap();
   const resolving = new Map();
@@ -65,6 +66,8 @@ export function createSessionToolRoutes({ ctx, readJson, send }) {
   }
 
   async function open(body, res) {
+    // A request can finish reading its body after this bridge has unloaded.
+    if (closed) throw unavailable('原来的手机连接已结束');
     const { sessionId, requestId, tools } = body;
     if (!contextId(sessionId) || !contextId(requestId) || !Array.isArray(tools)) throw invalid();
     const names = new Set();
@@ -190,6 +193,7 @@ export function createSessionToolRoutes({ ctx, readJson, send }) {
       return true;
     },
     dispose() {
+      closed = true;
       offClaim(); offEvent(); offDispose(); resolving.clear();
       return Promise.all([...channels.values()].map(retire));
     },
