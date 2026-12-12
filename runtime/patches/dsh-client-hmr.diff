@@ -1,75 +1,74 @@
-# Retain client-hmr-closed-response: existing behavior pending 0.3 validation; regression not rerun.
-# Retain ohos-client-hmr-idle: existing behavior pending 0.3 validation; regression not rerun.
+# Poll only while pluginEvents has followers; upstream polls with none; test: client-hmr-idle.test.mjs.
+# Reconcile offline writes before the first baseline; no stale increments may follow it; same test.
+# Stop on abort, return and unload; reject late activation through the existing Fiber lifetime; same test.
+# Retire client-hmr-closed-response: upstream removed SSE and handles Remote cancellation; test: client-hmr-closed-response.test.mjs.
 --- a/node_modules/@deepseek-ai/dsh-client-hmr/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-client-hmr/lib/index.js
-@@ -124 +124,2 @@
--	const connect = (res) => {
-+	const connect = (res) => {
-+		if (res.destroyed) return;
---- a/node_modules/@deepseek-ai/dsh-client-hmr/lib/index.js
-+++ b/node_modules/@deepseek-ai/dsh-client-hmr/lib/index.js
-@@ -45,6 +45,13 @@
- function apply(ctx, config) {
+@@ -104,7 +104,9 @@
+ 		static inject = ["clientModules"];
+ 		followers = (__runInitializers(this, _instanceExtraInitializers), /* @__PURE__ */ new Set());
++		pollingChanged;
+ 		/** @param ctx - Host context with the Web client graph. */
+-		constructor(ctx) {
++		constructor(ctx, pollingChanged) {
+ 			super(ctx, "pluginEvents", { namespace: "pluginEvents" });
++			this.pollingChanged = pollingChanged;
+ 			ctx.effect(() => {
+ 				const offGraph = ctx.clientModules.onGraphChanged(() => {
+@@ -123,4 +125,5 @@
+ 					for (const follower of this.followers) follower.close();
+ 					this.followers.clear();
++					this.pollingChanged(false);
+ 				};
+ 			}, "client-hmr: plugin event followers");
+@@ -134,7 +137,9 @@
+ 			signal.throwIfAborted();
+ 			const follower = new Follower(principalOf(this.ctx.invocation));
++			if (this.followers.size === 0) this.pollingChanged(true);
+ 			this.followers.add(follower);
+ 			const abort = () => {
+ 				follower.close();
++				if (this.followers.delete(follower) && this.followers.size === 0) this.pollingChanged(false);
+ 			};
+ 			signal.addEventListener("abort", abort, { once: true });
+@@ -151,6 +156,5 @@
+ 			} finally {
+ 				signal.removeEventListener("abort", abort);
+-				this.followers.delete(follower);
+-				follower.close();
++				abort();
+ 			}
+ 		}
+@@ -203,4 +207,9 @@
  	const pollIntervalMs = config.pollIntervalMs;
  	const watched = /* @__PURE__ */ new Map();
-+	const connections = /* @__PURE__ */ new Set();
 +	let timer;
-+	let disposed = false;
 +	const stopPolling = () => {
 +		clearInterval(timer);
 +		timer = void 0;
 +	};
  	const publish = (id, watch, current) => {
  		try {
- 			ctx.clientModules.rebuilt(id);
-@@ -105,15 +112,13 @@
- 	ctx.effect(() => {
+@@ -263,13 +272,18 @@
  		syncWatches();
  		const unsubscribe = ctx.clientModules.onGraphChanged(syncWatches);
 -		const timer = setInterval(pollWatches, pollIntervalMs);
 -		timer.unref();
  		return () => {
-+			disposed = true;
  			unsubscribe();
 -			clearInterval(timer);
 +			stopPolling();
  			watched.clear();
  		};
  	}, "client-hmr: bundle watches");
--	const connections = /* @__PURE__ */ new Set();
- 	const publishGraph = () => {
- 		const line = sseData({
- 			type: "graph",
-@@ -123,6 +128,14 @@
- 	};
- 	const connect = (res) => {
- 		if (res.destroyed) return;
-+		// The web route may already be waiting for Connection when HMR retires.
-+		if (disposed) {
-+			res.writeHead(503);
-+			res.end();
-+			return;
-+		}
-+		// Reconcile offline writes before this browser receives its initial graph.
-+		if (connections.size === 0) pollWatches();
- 		res.writeHead(200, {
- 			"content-type": "text/event-stream",
- 			"cache-control": "no-cache",
-@@ -130,12 +143,17 @@
- 		});
- 		res.write(": connected\n\n");
- 		connections.add(res);
-+		if (timer === void 0) {
-+			timer = setInterval(pollWatches, pollIntervalMs);
-+			timer.unref();
-+		}
- 		res.write(sseData({
- 			type: "graph",
- 			graph: ctx.clientModules.graph()
- 		}));
- 		res.on("close", () => {
- 			connections.delete(res);
-+			if (connections.size === 0) stopPolling();
- 		});
- 	};
- 	ctx.effect(() => {
+-	ctx.plugin(PluginEvents);
++	ctx.plugin(PluginEvents, (active) => {
++		if (!active) return stopPolling();
++		ctx.fiber.assertActive();
++		// Reconcile offline writes before registering the first follower's baseline.
++		pollWatches();
++		timer = setInterval(pollWatches, pollIntervalMs);
++		timer.unref();
++	});
+ }
+ //#endregion

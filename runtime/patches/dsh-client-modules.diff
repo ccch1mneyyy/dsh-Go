@@ -1,38 +1,12 @@
-# Retain client-modules-combo-rebuild: existing behavior pending 0.3 validation; regression not rerun.
-# Retain client-modules-manifest-read: existing behavior pending 0.3 validation; regression not rerun.
-# Retain client-modules-combo-buffer: existing behavior pending 0.3 validation; regression not rerun.
-# Retain client-chunk-empty-path: existing behavior pending 0.3 validation; regression not rerun.
+# Encode combo script segments directly; upstream creates a full intermediate string; test: client-modules-combo-buffer.test.mjs.
+# Reuse the located manifest within one resolution; upstream can mix two file generations; test: client-modules-manifest-read.test.mjs.
+# Read each cached chunk URL path once during rebuild; upstream rereads it per row; test: client-modules-combo-rebuild.test.mjs.
+# Stop scanning rows for combo URLs with no package-local path; test: client-modules-combo-rebuild.test.mjs.
 --- a/node_modules/@deepseek-ai/dsh-client-modules/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-client-modules/lib/index.js
-@@ -1006,2 +1006,3 @@
--	chunkRequest(requestUrl) {
--		const resourceUrl = `${requestUrl.pathname}${requestUrl.search}`;
-+	chunkRequest({ pathname, search }) {
-+		const resourceUrl = `${pathname}${search}`;
-+		const path = pathname.startsWith(`${PLUGIN_ROUTE}/`) ? pathname.slice(PLUGIN_ROUTE.length + 1) : "";
-@@ -1009,3 +1010,3 @@
--			const prefix = `/plugins/${record.entry.id}/`;
--			if (!requestUrl.pathname.startsWith(prefix)) continue;
--			const requested = requestUrl.pathname.slice(prefix.length);
-+			const id = `${record.entry.id}`;
-+			if (!path.startsWith(id) || path[id.length] !== "/") continue;
-+			const requested = path.slice(id.length + 1);
---- a/node_modules/@deepseek-ai/dsh-client-modules/lib/index.js
-+++ b/node_modules/@deepseek-ai/dsh-client-modules/lib/index.js
-@@ -787 +787 @@
--		const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
-+		const pkg = located.manifest ?? JSON.parse(readFileSync(pkgPath, "utf8"));
-@@ -852 +852,2 @@
--				const name = JSON.parse(readFileSync(candidate, "utf8")).name;
-+				const manifest = JSON.parse(readFileSync(candidate, "utf8"));
-+				const name = manifest.name;
-@@ -855 +856,2 @@
--					packageName: name
-+					packageName: name,
-+					manifest
---- a/node_modules/@deepseek-ai/dsh-client-modules/lib/index.js
-+++ b/node_modules/@deepseek-ai/dsh-client-modules/lib/index.js
-@@ -325,2 +325,7 @@
+@@ -631,6 +631,11 @@
+ }
+ /** Stamp a combo script's source-map reference onto its executable bytes. */
 -function comboScript(input, sourceMapUrl) {
 -	return Buffer.from(sourceMapUrl === void 0 ? input : `${input}//# sourceMappingURL=${sourceMapUrl}\n`);
 +function comboScript(parts, sourceMapUrl) {
@@ -42,16 +16,58 @@
 +	let offset = 0;
 +	for (const part of parts) offset += output.write(part, offset);
 +	return output;
-@@ -396,3 +401,3 @@
+ }
+ /** Read and parse an optional source map when its combo-map endpoint is requested. */
+@@ -702,7 +707,7 @@
+ /** Concatenate one or more factory registrations without reading or composing source maps. */
+ function buildComboScript(resources, sourceMapUrl) {
 -	let source = "";
 -	for (const resource of resources) source += `${prepareSource(resource).source};\n`;
 -	return comboScript(source, sourceMapUrl);
 +	const parts = [];
 +	for (const resource of resources) parts.push(prepareSource(resource).source, ";\n");
 +	return comboScript(parts, sourceMapUrl);
---- a/node_modules/@deepseek-ai/dsh-client-modules/lib/index.js
-+++ b/node_modules/@deepseek-ai/dsh-client-modules/lib/index.js
-@@ -1015,1 +1015,2 @@
--		const path = pathname.startsWith(`${PLUGIN_ROUTE}/`) ? pathname.slice(PLUGIN_ROUTE.length + 1) : "";
+ }
+ /** Compose one indexed map from source-map files read only for this request. */
+@@ -1125,5 +1130,5 @@
+ 		if (located === void 0) return null;
+ 		const { packageName, path: pkgPath } = located;
+-		const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
++		const pkg = located.manifest ?? JSON.parse(readFileSync(pkgPath, "utf8"));
+ 		const dsh = pkg.dsh;
+ 		const decl = parseDshClient(packageName, dsh !== null && typeof dsh === "object" ? dsh.client : void 0);
+@@ -1190,11 +1195,13 @@
+ 			const candidate = join(dir, "package.json");
+ 			if (existsSync(candidate)) {
+-				let name;
++				let manifest;
+ 				try {
+-					name = JSON.parse(readFileSync(candidate, "utf8")).name;
++					manifest = JSON.parse(readFileSync(candidate, "utf8"));
+ 				} catch (_unreadableManifest) {}
++				const name = manifest?.name;
+ 				if (typeof name === "string" && (expectedPackageName === void 0 || name === expectedPackageName)) return {
+ 					path: candidate,
+-					packageName: name
++					packageName: name,
++					manifest
+ 				};
+ 			}
+@@ -1353,10 +1360,12 @@
+ 	}
+ 	/** Match an exact current-revision package-local chunk URL without reading its file. */
+-	chunkRequest(requestUrl) {
+-		const resourceUrl = `${requestUrl.pathname}${requestUrl.search}`;
++	chunkRequest({ pathname, search }) {
++		const resourceUrl = `${pathname}${search}`;
 +		const path = pathname.startsWith(`${PLUGIN_ROUTE}/`) ? pathname.slice(PLUGIN_ROUTE.length + 1) : "";
 +		if (!path) return;
+ 		for (const record of this.table.values()) {
+-			const prefix = `/plugins/${record.entry.id}/`;
+-			if (!requestUrl.pathname.startsWith(prefix)) continue;
+-			const requested = requestUrl.pathname.slice(prefix.length);
++			const id = `${record.entry.id}`;
++			if (!path.startsWith(id) || path[id.length] !== "/") continue;
++			const requested = path.slice(id.length + 1);
+ 			const sourceMap = requested.endsWith(".map");
+ 			const fileName = sourceMap ? requested.slice(0, -4) : requested;

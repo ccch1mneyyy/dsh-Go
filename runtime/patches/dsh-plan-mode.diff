@@ -1,17 +1,43 @@
-# Retain plan-pending-restore: existing behavior pending 0.3 validation; regression not rerun.
-# Retain plan-failed-command-pending: existing behavior pending 0.3 validation; regression not rerun.
+# Restore successful queued plan choices and retain them after a later failed command.
 --- a/node_modules/@deepseek-ai/dsh-plan-mode/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-plan-mode/lib/index.js
-@@ -167,7 +167,7 @@
- 		let disposed = false;
- 		ctx.on("agent/pre-step", async ({ agent, signal }, next) => {
- 			const decision = await next();
--			const pending = this.pendingIntents.get(agent.session);
-+			const pending = this.pendingIntent(agent.session);
- 			if (decision.kind === "reject" || signal.aborted || pending === void 0) return decision;
- 			const narration = this.narration(agent.session, pending.active);
- 			try {
-@@ -326,9 +326,16 @@
+@@ -83,7 +83,7 @@
+ /** Projection of logged plan selections and committed mode. */
+ const planProjectionDefinition = {
+ 	key: "plan",
+-	stateVersion: 5,
++	stateVersion: 6,
+ 	stateSchema: z.object({
+ 		active: z.boolean(),
+ 		wanted: z.boolean().nullable(),
+@@ -112,7 +112,7 @@
+ 			};
+ 		}
+ 		if (event.type === "command/done" && event.data.commandId === state.running?.commandId) {
+-			const wanted = event.data.kind === "success" && state.running.wanted !== state.active ? state.running.wanted : null;
++			const wanted = event.data.kind === "success" ? state.running.wanted !== state.active ? state.running.wanted : null : state.wanted;
+ 			return {
+ 				...state,
+ 				wanted,
+@@ -179,7 +179,7 @@
+ 			order: ctx.systemPrompt.getSectionOrder("PLAN_POLICY"),
+ 			text: (context) => {
+ 				if (context.agent === void 0) return "";
+-				const pending = this.pendingIntents.get(context.agent.session);
++				const pending = this.pendingIntent(context.agent.session);
+ 				return this.planState(context.agent.session).entered || pending?.active === true ? `The following instructions apply only while plan mode is active.\n\n${this.section}` : "";
+ 			}
+ 		});
+@@ -191,7 +191,7 @@
+ 			text: (context) => {
+ 				if (context.agent === void 0) return "";
+ 				const state = this.planState(context.agent.session);
+-				const active = this.pendingIntents.get(context.agent.session)?.active ?? state.active;
++				const active = this.pendingIntent(context.agent.session)?.active ?? state.active;
+ 				if (!state.entered && !active) return "";
+ 				return active ? "Plan mode is active. Follow the plan-mode instructions." : "Plan mode is inactive. The plan-mode instructions no longer apply.";
+ 			}
+@@ -377,9 +377,16 @@
  	loggedActive(session) {
  		return this.planState(session).active;
  	}
@@ -29,7 +55,7 @@
  	}
  	hasOpenTurn(session) {
  		return this.ctx.agents.turnBoundaryOf(session).openTurnStartSeq !== null;
-@@ -349,7 +356,7 @@
+@@ -397,7 +404,7 @@
  	*/
  	get(agent) {
  		const active = this.loggedActive(agent.session);
@@ -38,7 +64,7 @@
  		return pending === void 0 ? { active } : {
  			active,
  			pending: pending.active
-@@ -373,7 +380,7 @@
+@@ -422,7 +429,7 @@
  	*/
  	set(agent, active) {
  		const session = agent.session;
@@ -47,17 +73,17 @@
  		if (this.hasOpenTurn(session)) {
  			this.pendingIntents.set(session, {
  				active,
-@@ -382,6 +389,7 @@
+@@ -432,6 +439,7 @@
  			return this.loggedActive(session) === active ? "cancelled" : "queued";
  		}
  		if (active === this.loggedActive(session)) {
 +			if (this.planState(session).wanted !== null) session.append("plan/mode", { active });
  			this.pendingIntents.delete(session);
+ 			this.offerExit(agent);
  			return "cancelled";
- 		}
-@@ -393,10 +401,11 @@
+@@ -444,10 +452,11 @@
  	}
- 	/** Append one pending selection before the next request assembly. */
+ 	/** Commit a pending transition and return its notice for user selections. */
  	onBoundary(session) {
 -		const pending = this.pendingIntents.get(session);
 +		const pending = this.pendingIntent(session);
@@ -68,23 +94,3 @@
  			this.pendingIntents.delete(session);
  			return;
  		}
---- a/node_modules/@deepseek-ai/dsh-plan-mode/lib/index.js
-+++ b/node_modules/@deepseek-ai/dsh-plan-mode/lib/index.js
-@@ -62,7 +62,7 @@
- /** Projection of logged plan selections and committed mode. */
- const planProjectionDefinition = {
- 	key: "plan",
--	stateVersion: 4,
-+	stateVersion: 5,
- 	stateSchema: z.object({
- 		active: z.boolean(),
- 		wanted: z.boolean().nullable(),
-@@ -93,7 +93,7 @@
- 			};
- 		}
- 		if (event.type === "command/done" && event.data.commandId === state.running?.commandId) {
--			const wanted = event.data.kind === "success" && state.running.wanted !== state.active ? state.running.wanted : null;
-+			const wanted = event.data.kind === "success" ? state.running.wanted !== state.active ? state.running.wanted : null : state.wanted;
- 			return {
- 				...state,
- 				wanted,
