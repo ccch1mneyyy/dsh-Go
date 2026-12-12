@@ -559,7 +559,7 @@ export class Feed {
         try { Promise.resolve(cancel()).catch(() => {}); } catch {}
       } else this.cancel = cancel;
     }, (error) => {
-      if (this.stopped) return;
+      if (!this.checkCurrent()) return;
       this.core.violation(this.pkg, "plugin-error", `data(${this.id}) failed: ${errorText(error)}`);
       this.stop("error");
     });

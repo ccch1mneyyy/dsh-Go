@@ -8,6 +8,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { setTimeout as delay, setImmediate as immediate } from 'node:timers/promises';
 import { NativeCore } from '../bridge/dsh-go-bridge/lib/native/core.js';
 import { effectiveLimits } from '../bridge/dsh-go-bridge/lib/native/limits.js';
 import { createNativeRoutes } from '../bridge/dsh-go-bridge/lib/native/routes.js';
@@ -15,13 +16,13 @@ import { createNativeRoutes } from '../bridge/dsh-go-bridge/lib/native/routes.js
 const prefix = process.env.DSH_PREFIX;
 const PKG = 'panel-manifest-fixture';
 
-async function fixture(t, kind = 'panel') {
+async function fixture(t, kind = 'panel', realClock = false) {
   const moduleFile = name => pathToFileURL(join(resolve(prefix), 'node_modules/@deepseek-ai', name, 'lib/index.js'));
   const { boot } = await import(moduleFile('dsh-app-boot'));
-  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  if (!realClock) t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const dir = await mkdtemp(join(tmpdir(), 'panel-manifest-'));
   let ctx, core, routes, server, ws;
-  const probe = { starts: 0, cleanups: 0, emitters: [], hmrTransactions: 0 };
+  const probe = { starts: 0, cleanups: 0, emitters: [], rejectors: [], hmrTransactions: 0, dirtyEvents: 0 };
   const surface = kind === 'panel' ? 'panels' : kind === 'strip' ? 'composer.strip' : 'turn.note';
   const value = text => kind === 'note' ? { t1: { text } } : { text };
   const write = async (which, version, declared = true) => writeFile(join(dir, which, 'package.json'), JSON.stringify({
@@ -36,6 +37,9 @@ export const inject = ['dshGo', 'probe'];
 export function apply(ctx) {
   const data = (scope, emit) => {
     ctx.probe.starts++; ctx.probe.emitters.push(emit);
+    if (scope.sessionId.startsWith('pending-')) {
+      return new Promise((resolve, reject) => ctx.probe.rejectors.push(reject));
+    }
     const text = 'manifest-' + JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
     emit(${kind === 'note' ? '{ t1: { text } }' : '{ text }'});
     return () => { ctx.probe.cleanups++; };
@@ -59,6 +63,10 @@ export function apply(ctx) {
   ctx = await boot('dsh', config, [], c => {
     core = new NativeCore(c, effectiveLimits({}), 'test');
     c.provide('dshGo', core.service); c.provide('probe', probe);
+    // Match the bridge's native lifecycle invalidation, including its timers.
+    for (const name of ['internal/plugin', 'internal/status']) c.on(name, () => {
+      probe.dirtyEvents++; core.markDirty();
+    });
   });
   await ctx.loader.await();
   assert(ctx.loader.resolve('include:panel')?.fiber, 'real loader mounted the plugin');
@@ -80,7 +88,8 @@ export function apply(ctx) {
     try { await done.promise; } finally { clearTimeout(timer); }
     // Expire only the catalog's wall-clock cache; stream scheduling keeps its
     // real monotonic clock and the actual HMR transaction has already finished.
-    t.mock.timers.tick(5000);
+    if (realClock) await delay(2100);
+    else t.mock.timers.tick(5000);
   };
   routes = createNativeRoutes(core);
   server = createServer((req, res) => { const url = new URL(req.url, 'http://local'); void routes.handle(req, res, url.pathname, url); });
@@ -103,7 +112,7 @@ export function apply(ctx) {
   };
   const send = message => ws.send(JSON.stringify(message));
   await once(ws, 'open'); send({ t: 'hello', v: [1] }); await next(m => m.t === 'welcome');
-  const subscribe = sub => send({ t: 'sub', sub, pkg: PKG, id: 'info', scope: { sessionId: 'fixture' } });
+  const subscribe = (sub, sessionId = 'fixture') => send({ t: 'sub', sub, pkg: PKG, id: 'info', scope: { sessionId } });
   subscribe('old');
   const first = await next(m => m.t === 'data' && m.sub === 'old');
   const regKind = kind === 'panel' ? 'panels' : kind === 'strip' ? 'strips' : 'notes';
@@ -172,5 +181,49 @@ for (const mode of ['late', 'queued', 'withdrawn']) test(`panel ${mode} data ret
     f.send({ t: 'ping', at: 2 }); await f.next(m => m.t === 'pong' && m.at === 2);
     assert.equal(f.messages.some(m => JSON.stringify(m).includes('stale after replacement')), false);
     assert.equal(f.probe.cleanups, 1);
+  }
+});
+
+for (const change of [false, true]) test(`panel ${change ? 'obsolete' : 'current'} data rejection affects only its manifest`, { skip: !prefix, timeout: 8000 }, async t => {
+  const f = await fixture(t, 'panel', true);
+  for (let i = 0; i < 5; i++) f.subscribe(`pending-${i}`, `pending-${i}`);
+  f.send({ t: 'ping', at: 1 }); await f.next(m => m.t === 'pong' && m.at === 1);
+  assert.equal(f.probe.rejectors.length, 5);
+  // No pending producer emits or flushes. Let the boot changed timer finish;
+  // then a manifest-only watcher transaction need not retire those feeds yet.
+  await delay(350);
+  assert.equal(f.core.changedTimer, undefined);
+  const dirtyEvents = f.probe.dirtyEvents;
+  if (change) await f.changeManifest('main', '1.0.10');
+  f.subscribe('healthy', 'healthy');
+  const fresh = await f.next(m => m.t === 'data' && m.sub === 'healthy');
+  const after = f.core.plugin(PKG);
+  assert.equal(after.uid, f.before.uid);
+  assert.equal(f.core.registration(PKG, 'panels', 'info'), f.registration);
+  if (change) assert.notEqual(after.stamp, f.before.stamp);
+  else assert.equal(after.stamp, f.before.stamp);
+  assert.deepEqual(fresh.data, { text: `manifest-${change ? '1.0.10' : '1.0.0'}` });
+  assert.equal(f.probe.dirtyEvents, dirtyEvents);
+  assert.equal(f.core.changedTimer, undefined);
+  assert.equal([...f.core.feeds.values()].filter(feed => feed.scope.sessionId.startsWith('pending-')).length, 5);
+  assert.equal(f.core.health.get(PKG)?.total ?? 0, 0);
+  for (const reject of f.probe.rejectors) reject(Error('data failure from original manifest'));
+  await immediate();
+  f.send({ t: 'ping', at: 2 }); await f.next(m => m.t === 'pong' && m.at === 2);
+  const h = f.core.health.get(PKG);
+  const health = { total: h?.total ?? 0, consecutive: h?.consecutive ?? 0, degraded: h?.degraded ?? false };
+  const healthyEnd = f.messages.find(m => m.t === 'end' && m.sub === 'healthy');
+  f.subscribe('after-errors', 'after-errors');
+  const subsequent = await f.next(m => m.sub === 'after-errors');
+  console.log(JSON.stringify({ change, hmrTransactions: f.probe.hmrTransactions, before: { uid: f.before.uid, stamp: f.before.stamp }, after: { uid: after.uid, stamp: after.stamp }, fresh, health, healthyEnd, subsequent }));
+  if (change) {
+    assert.deepEqual(health, { total: 0, consecutive: 0, degraded: false }, 'old manifest errors cannot degrade the current producer');
+    assert.equal(healthyEnd, undefined);
+    assert.deepEqual(subsequent.data, { text: 'manifest-1.0.10' });
+    assert.equal(f.messages.filter(m => m.t === 'end' && m.sub.startsWith('pending-') && m.reason === 'not-found').length, 5);
+  } else {
+    assert.deepEqual(health, { total: 5, consecutive: 5, degraded: true });
+    assert.deepEqual(healthyEnd, { t: 'end', sub: 'healthy', reason: 'degraded' });
+    assert.deepEqual(subsequent, { t: 'end', sub: 'after-errors', reason: 'degraded' });
   }
 });
