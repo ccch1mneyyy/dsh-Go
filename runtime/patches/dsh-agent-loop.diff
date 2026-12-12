@@ -2,6 +2,7 @@
 # Persist explicit filter/cancel settlement and recover a refused return after failure: 0.3 drops the claim at error end; input-recovery-native covers cancellation and cold recovery.
 # Keep unadmitted claims for extensible terminal reasons and invalidate the old inbox cache: released Session/JSONL accepts plugin reasons; input-recovery-terminal-reasons covers cold recovery.
 # Checkpoint recovered input after Session publication and before Agent publication: 0.3 leaves the recovered splice buffered; input-recovery-native covers real JSONL and failed checkpoints.
+# Observe setup after synchronous cancellation: 0.3 can abandon an already-created Promise before attaching a rejection handler; agent-setup-abort covers late setup rejection.
 # Session deletion: Preflight the complete tree and retain its disposer; public idle hides maintenance (session-deletion-inbox, route).
 # Session deletion: Fence creation, input, and late wakeups; upstream retirement has no deletion fence (session-deletion-inbox, live).
 --- a/node_modules/@deepseek-ai/dsh-agent-loop/lib/index.js
@@ -154,7 +155,20 @@
  		if (decision.kind === "reject") return decision;
  		return {
  			...decision,
-@@ -1299,6 +1319,22 @@
+@@ -1220,7 +1240,11 @@
+ async function raceAbort(operation, signal, id) {
+ 	const toAbortError = () => signal.reason instanceof Error ? signal.reason : new Error(`agent "${id}" creation aborted`, { cause: signal.reason });
+-	if (signal.aborted) throw toAbortError();
++	if (signal.aborted) {
++		// setup can abort synchronously before returning its asynchronous result.
++		Promise.resolve(operation).catch(() => void 0);
++		throw toAbortError();
++	}
+ 	const aborted = Promise.withResolvers();
+ 	const listener = () => {
+ 		aborted.reject(toAbortError());
+ 	};
+@@ -1299,6 +1323,22 @@
  	* @param options - acquired Session and its data, loop options, start source, setup, and cancellation.
  	* @returns the initialized Agent and its shared disposer.
  	*/
@@ -177,7 +191,7 @@
  	async initializeAgent(ownerCtx, options) {
  		const { session, agentOptions, source, data, setup, signal: callerSignal } = options;
  		const id = session.id;
-@@ -1369,6 +1405,8 @@
+@@ -1369,6 +1409,8 @@
  		};
  		const untrack = this.ownership.track(dispose);
  		try {
@@ -186,7 +200,7 @@
  			assertAgentOptions(agentOptions);
  			ownerCtx.fiber.assertActive();
  			/* v8 ignore next -- unreachable backstop for factory ownership */
-@@ -1412,6 +1450,7 @@
+@@ -1412,6 +1454,7 @@
  			/* v8 ignore next -- a synchronous effect exhausts the generator before returning */
  			if (machine === void 0) throw new Error(`agent "${id}" lifecycle did not construct its driver`);
  			const agent = machine;
@@ -194,7 +208,7 @@
  			assertLive();
  			return await agent.runMaintenance(async () => {
  				publication = Promise.withResolvers();
-@@ -1422,7 +1461,7 @@
+@@ -1422,7 +1465,7 @@
  					detachSession = agent.ctx.sessions.enter(session);
  					agent.ctx.sessions.announce(session);
  					assertLive();
