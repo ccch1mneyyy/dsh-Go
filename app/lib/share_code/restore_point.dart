@@ -34,16 +34,14 @@ class RestorePoint {
   Directory get _profile => fs.dir('${GuestFs.dshHome}/profiles/web');
 
   Future<File?> _resolveSource(File file) async {
+    if (FileSystemEntity.typeSync(file.path, followLinks: false) == FileSystemEntityType.notFound) return null;
     try {
       final path = await const FilesChannel().resolveGuest(file.path);
       if (path != null) return File(path);
     } on MissingPluginException {
       // An absent resolver does not make an existing guest link an absent file.
     }
-    if (FileSystemEntity.typeSync(file.path, followLinks: false) != FileSystemEntityType.notFound) {
-      throw FileSystemException('Profile file is not readable', file.path);
-    }
-    return null;
+    throw FileSystemException('Profile file is not readable', file.path);
   }
 
   /// Records the main profile as the last good one. False when there is no
