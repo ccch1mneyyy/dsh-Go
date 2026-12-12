@@ -135,7 +135,6 @@ ohos/dsh-tool-fs-search.diff
 ohos/dsh-attachment-local.diff
 ohos/dsh-http-proxy.diff
 ohos/dsh-workspace-changes.diff
-ohos/dsh-experimental-speech-to-text-sensevoice.diff
 ohos/dsh-session-persistence-jsonl.diff
 ohos/client.diff
 ohos/dsh-mcp-client.diff
