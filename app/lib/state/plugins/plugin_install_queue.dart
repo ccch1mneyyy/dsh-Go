@@ -167,14 +167,23 @@ class PluginInstallsController extends Notifier<Map<String, PluginInstallJob>> {
 
   /// Queues [request]; resolves with the finished job. A plugin that is
   /// already being installed returns its running job.
-  Future<PluginInstallJob> install(PluginInstallRequest request) {
+  /// Batch callers can require [expectedClient] to keep their original target.
+  Future<PluginInstallJob> install(PluginInstallRequest request, {DshClient? expectedClient}) {
+    // Refresh a changed host before comparing the caller's target.
+    final running = state[request.name];
+    final host = _host;
+    final job = PluginInstallJob(
+      request: request,
+      requestId: 'dsh-app-${DateTime.now().microsecondsSinceEpoch}-${_random.nextInt(1 << 32)}',
+    );
+    if (expectedClient != null && !identical(host?.client, expectedClient)) {
+      return Future.value(job.copyWith(phase: PluginInstallPhase.cancelled, failure: describeCancelled));
+    }
     if (ref.exists(installedPluginsProvider)) {
       final removals = ref.read(installedPluginsProvider.notifier);
       if (removals._removals[request.name]?._committing == true) throw StateError('uninstall in progress');
       removals.cancelRemoval(request.name);
     }
-    final host = _host;
-    final running = state[request.name];
     if (running != null && running.isActive) {
       if (!request.localArchive) return _waitFor(running.requestId);
       return Future.value(
@@ -184,10 +193,6 @@ class PluginInstallsController extends Notifier<Map<String, PluginInstallJob>> {
         ),
       );
     }
-    final job = PluginInstallJob(
-      request: request,
-      requestId: 'dsh-app-${DateTime.now().microsecondsSinceEpoch}-${_random.nextInt(1 << 32)}',
-    );
     if (host == null || !host.canInstall || (request.localArchive && !host.isLocal)) {
       final failed = job.copyWith(
         phase: PluginInstallPhase.failed,
