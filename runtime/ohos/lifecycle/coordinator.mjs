@@ -540,10 +540,26 @@ export class BoundaryCoordinator {
   async result(sessionId, callSeq) {
     const row = this.#rows.get(keyOf({ sessionId, callSeq }));
     if (!row || !(row.outcome || row.returned)) throw fail('ERR_OHOS_LIFECYCLE_RESULT_ABSENT', 'No stored result for this call');
-    const saved = await this.#journal.readResult(row.outcome ?? row.returned);
-    return { identity: snapshot(row.identity), final: !!row.outcome,
-      result: row.outcome ? saved.finalResult : saved,
-      ...(row.outcome ? { sessionData: saved.sessionData, resources: saved.resources ?? [] } : {}) };
+    const identity = snapshot(row.identity), outcome = row.outcome;
+    const saved = await this.#journal.readResult(outcome ?? row.returned);
+    const response = { identity, final: !!outcome, result: outcome ? saved.finalResult : saved,
+      ...(outcome ? { sessionData: saved.sessionData, resources: saved.resources ?? [] } : {}) };
+    const message = saved.sessionData?.message;
+    if (!outcome || saved.v !== 1 || saved.sessionFormatVersion !== undefined || message?.role !== 'user'
+        || message.content?.length !== 1 || message.content[0]?.type !== 'tool-result') return response;
+    let call;
+    try { [call] = await this.readEvents(sessionId, identity.callSeq, 1); }
+    catch (cause) { throw fail('ERR_OHOS_LIFECYCLE_RESULT_CONTEXT', 'Stored result call cannot be read', cause); }
+    if (!call) throw fail('ERR_OHOS_LIFECYCLE_RESULT_CONTEXT', 'Stored result call is missing');
+    if (call.type !== 'tool/call' || call.seq !== identity.callSeq || hash(call) !== identity.callHash
+        || call.data.callId !== identity.callId || call.data.name !== identity.name
+        || call.data.turn !== identity.turn || call.data.step !== identity.step) {
+      throw fail('ERR_OHOS_LIFECYCLE_IDENTITY', 'Stored result does not match its persisted call');
+    }
+    // The result route exposes current Session data without rewriting the old
+    // audit copy or running the cold-recovery state machine on a GET.
+    const { recoverySessionData } = await import('./recovery-format.mjs');
+    return { ...response, sessionData: await recoverySessionData(saved, identity, call) };
   }
   async close() {
     clearTimeout(this.#nativeTimer);
