@@ -27,8 +27,8 @@
     "companion/dsh-api-session-controller.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js": {
-          "after": "b9d9eca36202375cf07df4a5dc1df3d62f195cbdf9a4d1ae6fbdc8d21bc22a23",
-          "before": "776ea2f89a537bdcb26c9b78dffa31e09d7dd6bf79d02ac7a377db2f56457dd7"
+          "after": "67b944fe7a150c1f930033ee7e3c7bc73ea1bb0ec75ba2947982e64f7e8fef8f",
+          "before": "fffaf754578b1de40a926d4f9bcd2a66daf7d659447a35d5f1084eefbfc3fb6a"
         },
         "node_modules/@deepseek-ai/dsh-api-session-controller/lib/typert.host.js": {
           "after": "a0a046d3992d32b6ce4a9712336e54cba813f4fc8ec0ca25fb214dd5d5a4c3e8",
@@ -315,7 +315,7 @@
     "dsh-api-session-controller.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js": {
-          "after": "776ea2f89a537bdcb26c9b78dffa31e09d7dd6bf79d02ac7a377db2f56457dd7",
+          "after": "fffaf754578b1de40a926d4f9bcd2a66daf7d659447a35d5f1084eefbfc3fb6a",
           "before": "b01d403a8519fe3f1b18fd7f4a1733b345c0465582776f594d8d13b3b0310c28"
         },
         "node_modules/@deepseek-ai/dsh-api-session-controller/lib/typert.host.js": {
@@ -869,6 +869,14 @@
         "node_modules/@deepseek-ai/dsh-schedule/lib/index.js": {
           "after": "1fcbc3589fa2b4616f7af19ab3949dfa0fd46353ade83d41cd783dd7d2fd9a07",
           "before": "0f088872a0f7295565b90c6eb7e93f6c5afd810b2904b41df795cecc0403c52f"
+        }
+      }
+    },
+    "dsh-session-auto-resume.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-session-auto-resume/lib/index.js": {
+          "after": "5384e171f24c6ae0777aed7cbf630f8fb231ed8c541e5169a422d2d196386c26",
+          "before": "d2f3edf58d59578b6c2d99ed32663a264347bc9d8448804e7b108e6638059bf8"
         }
       }
     },
@@ -1601,6 +1609,7 @@
       "dsh-storage-json.diff",
       "dsh-agent-loop.diff",
       "dsh-schedule.diff",
+      "dsh-session-auto-resume.diff",
       "dsh-session-persistence-jsonl.diff",
       "dsh-session-query-sqlite.diff",
       "dsh-session-query.diff",
@@ -1719,6 +1728,7 @@
       "dsh-storage-json.diff",
       "dsh-agent-loop.diff",
       "dsh-schedule.diff",
+      "dsh-session-auto-resume.diff",
       "dsh-session-persistence-jsonl.diff",
       "dsh-session-query-sqlite.diff",
       "dsh-session-query.diff",
