@@ -6,7 +6,18 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Context } from '@deepseek-ai/cordis';
 import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local';
+import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt';
+import { ToolRuntime } from '@deepseek-ai/dsh-tools';
+import * as nativeTools from '@deepseek-ai/dsh-tool-registry-native';
+import { ArraySessionData, SessionDataService } from '@deepseek-ai/dsh-session-data';
+import { SessionStore } from '@deepseek-ai/dsh-session-store';
+import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection';
+import { checkSessionLog } from '@deepseek-ai/dsh-session';
+import { WorkingDirectoryService } from '@deepseek-ai/dsh-working-directory';
+import * as fileTools from '@deepseek-ai/dsh-tool-fs';
+import Subprocess from './runtime/ohos/process/index.mjs';
 import { guestFilePath } from './runtime/ios/guest/file-paths.mjs';
+import { GuestPaths } from './runtime/ios/guest/paths.mjs';
 
 test('filesystem delegation preserves guest aliases, no-follow and cancellation', async t => {
   const base = await mkdtemp(join(tmpdir(), 'ios-guest-files-'));
@@ -49,4 +60,74 @@ test('filesystem delegation preserves guest aliases, no-follow and cancellation'
   await assert.rejects(ctx.fs.resolve('/workspace/outside-link', { ...options, signal }), { code: 'FS_ABORTED' });
   await assert.rejects(ctx.fs.lstat('/workspace/outside-link', options, signal), { code: 'FS_ABORTED' });
   assert.equal(mappings, before, 'cancelled calls must not resolve guest paths');
+
+  // Exercise the public tool with its real Session and working-directory options.
+  // The installed subprocess owns host-path recognition, including roots below
+  // /tmp on Linux; guest temp remains a separate mount.
+  const processTemp = join(base, 'process-temp');
+  await mkdir(processTemp);
+  await ctx.plugin(Subprocess, { workspaceRoots: [workspaceRoot], temporaryRoot: processTemp });
+  await ctx.plugin(SystemPrompt, {});
+  await ctx.plugin(ToolRuntime);
+  await ctx.plugin(nativeTools);
+  class MemorySessionDataService extends SessionDataService {
+    async createData(header, options) {
+      return new ArraySessionData(checkSessionLog(
+        header.id, header, options.seed, options.inheritedEventCount, 'snapshot',
+      ), this);
+    }
+  }
+  await ctx.plugin(MemorySessionDataService);
+  await ctx.plugin(SessionStore);
+  await ctx.plugin(SessionProjectionRegistry);
+  await ctx.plugin(WorkingDirectoryService, { defaultDirectory: workspaceRoot });
+  await ctx.plugin(fileTools, { readImage: false, write: false, edit: false, applyPatch: false });
+  const data = await ctx.sessionData.create('ios-guest-file-paths', { cwd: workspaceRoot });
+  const session = ctx.sessions.prepare(data, { mode: 'create' });
+  await data.flush();
+  const detach = ctx.sessions.enter(session);
+  ctx.effect(() => async () => {
+    try { await data.close(); }
+    finally { detach(); }
+  });
+  ctx.sessions.announce(session);
+  session.append('turn/start', { turn: 1 });
+  const agent = { id: session.header.id, session, ctx, inject() {} };
+  const filename = 'literal %23# line\n中文.txt';
+  await writeFile(join(workspaceRoot, filename), 'workspace literal');
+  await writeFile(join(temporaryRoot, filename), 'temporary literal');
+  const cases = [
+    [filename, 'workspace literal'],
+    [join(workspaceRoot, filename), 'workspace literal'],
+    ['/workspace/' + filename, 'workspace literal'],
+    ['/./workspace/' + filename, 'workspace literal'],
+    ['//./workspace/' + filename, 'workspace literal'],
+    ['/./tmp/' + filename, 'temporary literal'],
+    // With Linux's real /tmp host root, this must stay a host path rather than
+    // being remapped below temporaryRoot. Other hosts retain their native path.
+    ['/./' + join(workspaceRoot, filename).slice(1), 'workspace literal'],
+  ];
+  const results = [];
+  for (const [index, [file_path, expected]] of cases.entries()) {
+    const batch = await ctx.tools.execute({ agent, signal: new AbortController().signal,
+      calls: [{ id: `file-alias-${index}`, name: 'read', arguments: JSON.stringify({ file_path }) }] });
+    results.push({ file_path, expected, result: batch.results[0].result });
+  }
+  t.diagnostic(JSON.stringify(results.map(({ file_path, result }) => ({
+    file_path, isError: result.isError, error: result.error, path: result.value?.path,
+    lines: result.value?.lines,
+  }))));
+  for (const { file_path, expected, result } of results) {
+    assert.equal(result.isError, false, JSON.stringify({ file_path, result }));
+    assert.equal(result.value.lines[0].text, expected);
+  }
+  const paths = new GuestPaths({ workspaceRoot, temporaryRoot });
+  assert.equal(paths.toHost('/./workspace/' + filename), join(workspaceRoot, filename));
+  assert.equal(paths.toHost('//./tmp/' + filename), join(temporaryRoot, filename));
+  for (const path of ['/./workspace/../outside', '//./tmp/../outside', '/./workspace/outside-link']) {
+    await assert.rejects(ctx.fs.resolve(path, options), { code: 'FS_SANDBOX_DENIED' });
+  }
+  assert.equal((await ctx.fs.lstat('/./workspace/outside-link', options)).type, 'symlink');
+  assert.equal(ctx.subprocess.backend.prepared.size, 0);
+  assert.equal(ctx.subprocess.backend.live.size, 0);
 });
