@@ -4,6 +4,7 @@
 # Fence deletion lifecycle using the generated owner seam; upstream has no permanent deletion primitive (session-deletion-*).
 # Remove only an acquired temporary after write, sync or close failure: 0.3 leaks its path before materialize can clean it; materialize-temp.test.mjs covers retry, aggregate errors and foreign ownership.
 # Keep asynchronous schedule notices outside management leases and fence first live writes before queue publication (session-first-write.test.mjs).
+# Recheck live input after joining a drain: an already-resolved empty drain can hide newly buffered recovery from flush; input-recovery-jsonl-drain covers publication, shared failures and retry.
 --- a/node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js
 @@ -1,7 +1,8 @@
@@ -40,10 +41,11 @@
  		if (this.batchTimer !== void 0 || this.drainPaused) return;
  		this.batchTimer = setTimeout(() => {
  			this.batchTimer = void 0;
-@@ -204,7 +205,19 @@
+@@ -204,7 +205,21 @@
  	* concurrent callers join one drain, and a failure retains the batch in
  	* order so `session/flush` can retry and reject loudly.
  	*/
+-	drainLive() {
 +	dshGoFlushLive() {
 +		const flush = async () => {
 +			await this.drainLive();
@@ -51,16 +53,18 @@
 +		};
 +		return this.state.materialized ? flush() : this.storage.dshGoDeletion.withMutation(flush);
 +	}
- 	drainLive() {
-+		if (this.access === "write" && !this.state.materialized && this.buffered.length > 0)
-+			return this.storage.dshGoDeletion.withMutation(() => this.dshGoDrainLive());
-+		return this.dshGoDrainLive();
++	async drainLive() {
++		do {
++			if (this.access === "write" && !this.state.materialized && this.buffered.length > 0)
++				await this.storage.dshGoDeletion.withMutation(() => this.dshGoDrainLive());
++			else await this.dshGoDrainLive();
++		} while (this.buffered.length > 0);
 +	}
 +	dshGoDrainLive() {
  		return this.draining ??= this.drainBuffered().finally(() => {
  			this.draining = void 0;
  		});
-@@ -402,8 +415,7 @@
+@@ -402,8 +417,7 @@
  		for (const writer of [...this.writers.values()]) {
  			if (writer === null) continue;
  			try {
@@ -70,7 +74,7 @@
  			} catch (error) {
  				if (error instanceof SessionHandleClosedError) continue;
  				errors.push(error);
-@@ -442,8 +454,7 @@
+@@ -442,8 +456,7 @@
  				const writer = writers.get(session.id);
  				if (writer === null || writer === void 0) return void 0;
  				return (async () => {
@@ -80,7 +84,7 @@
  				})();
  			});
  			yield ctx.on("session/disposed", (session) => {
-@@ -816,7 +827,7 @@
+@@ -816,7 +829,7 @@
  */
  function assertNoRetiredHeaderFields(value) {
  	if (typeof value !== "object" || value === null) return;
@@ -89,7 +93,7 @@
  }
  /**
  * Build the header line object from a {@link SessionHeader}.
-@@ -1194,7 +1205,7 @@
+@@ -1194,7 +1207,7 @@
  	* @returns a shared decoder, or `undefined` when callers must use the public fallback.
  	*/
  	static create() {
@@ -98,7 +102,7 @@
  		const privateAccess = privateZstdStream(stream);
  		/* v8 ignore next -- reached only when a supported Node release changes its private stream shape. */
  		if (privateAccess !== void 0) return new NodePrivateZstdFrameDecoder(privateAccess.stream, privateAccess.errorKey);
-@@ -1628,6 +1639,7 @@
+@@ -1628,6 +1641,7 @@
  	stat: (path) => stat(path, { bigint: true }),
  	lstat: (path) => lstat(path),
  	link,
@@ -106,7 +110,7 @@
  	rm: (path) => rm(path, { force: true })
  };
  const defaultInternals = {
-@@ -2053,10 +2065,16 @@
+@@ -2053,10 +2067,16 @@
  	try {
  		await internals.fs.link(staged, currentPath);
  	} catch (error) {
@@ -126,7 +130,7 @@
  	}
  	await syncDirectory(dirname(currentPath), internals);
  	return true;
-@@ -2501,6 +2519,11 @@
+@@ -2501,6 +2521,11 @@
  			isUnsupportedMigrationError: (error) => error instanceof SessionFormatUnsupportedMigrationError
  		};
  		this.assertUsableRoot();
@@ -138,7 +142,7 @@
  	}
  	/**
  	* Refusal-diagnostics hook: the absolute target path, without touching the filesystem.
-@@ -2557,6 +2580,8 @@
+@@ -2557,6 +2582,8 @@
  	async create(header, options) {
  		options?.signal?.throwIfAborted();
  		const snapshot = materializeCreateHeader(header);
@@ -147,7 +151,7 @@
  		const seed = options?.parentSource?.events;
  		toHeaderLine(snapshot, options?.inheritedEventCount);
  		const inheritedEventCount = SessionLogOffset(options?.inheritedEventCount ?? 0);
-@@ -2564,6 +2589,8 @@
+@@ -2564,6 +2591,8 @@
  		options?.signal?.throwIfAborted();
  		if (this.tracker.hasPending(snapshot.id) || await this.findLog(snapshot.id, options?.signal) !== void 0) throw new SessionAlreadyExistsError(snapshot.id);
  		options?.signal?.throwIfAborted();
@@ -156,7 +160,7 @@
  		this.tracker.registerCreated(snapshot, inheritedEventCount);
  		const handle = this.tracker.adopt(new JsonlSessionHandle(this, snapshot.id, snapshot, "write", {
  			cursor: 0,
-@@ -2592,6 +2619,7 @@
+@@ -2592,6 +2621,7 @@
  	* @returns the open handle.
  	*/
  	async open(id, access, options) {
@@ -164,7 +168,7 @@
  		options?.signal?.throwIfAborted();
  		await this.ensureRootEncoding();
  		options?.signal?.throwIfAborted();
-@@ -2676,6 +2704,7 @@
+@@ -2676,6 +2706,7 @@
  	*   `undefined` when the session does not exist.
  	*/
  	async stat(id, options) {
@@ -172,7 +176,7 @@
  		options?.signal?.throwIfAborted();
  		await this.ensureRootEncoding();
  		options?.signal?.throwIfAborted();
-@@ -2717,7 +2746,7 @@
+@@ -2717,7 +2748,7 @@
  		const snapshots = [];
  		const listed = /* @__PURE__ */ new Set();
  		const pending = [...this.tracker.pendingEntries()];
@@ -181,7 +185,7 @@
  		const corpusRevision = artifacts.some((artifact) => artifact.sourceVersion < SESSION_FORMAT_VERSION) ? corpusDigest(revisions) : void 0;
  		for (const artifact of artifacts) {
  			const { identity } = artifact;
-@@ -2738,7 +2767,7 @@
+@@ -2738,7 +2769,7 @@
  			revision: entry.revision
  		});
  		signal?.throwIfAborted();
@@ -190,7 +194,7 @@
  	}
  	/** Resolve and read one stored log, refusing loudly when the artifact is absent. */
  	async requireStoredLog(id, signal) {
-@@ -2939,6 +2968,13 @@
+@@ -2939,6 +2970,13 @@
  	}
  	/** Decode and memoize one already-stable current physical snapshot. */
  	async decodeStoredLog(path, expectedId, buffer, revision, signal) {
@@ -204,7 +208,7 @@
  		let parsed;
  		try {
  			if (this.compression === "zstd") parsed = await this.readZstdPrefix(buffer, signal);
-@@ -2973,7 +3009,8 @@
+@@ -2973,7 +3011,8 @@
  			status: "current",
  			...rest,
  			...freezeStoredEvents(events),
@@ -214,7 +218,7 @@
  		};
  		this.memoizeStoredLog(expectedId, stored);
  		return stored;
-@@ -3067,7 +3104,7 @@
+@@ -3067,7 +3106,7 @@
  	* @returns the held lock.
  	*/
  	acquireLease(id, cwd, dir = sessionDir(this.root, cwd, id)) {
@@ -223,7 +227,7 @@
  	}
  	/**
  	* Acquire the cross-process write lock for a materializing created session,
-@@ -3077,7 +3114,7 @@
+@@ -3077,7 +3116,7 @@
  	*/
  	async acquireWriteLease(header) {
  		await this.rejectOppositeArtifact(header.cwd, header.id);
@@ -232,7 +236,7 @@
  	}
  	/** Decode complete frames and retain complete JSONL records from a torn final frame. */
  	async readZstdPrefix(buffer, signal) {
-@@ -3147,11 +3184,11 @@
+@@ -3147,11 +3186,11 @@
  		}
  	}
  	/** Enumerate selected physical generations without interpreting their headers or bodies. */
@@ -246,7 +250,7 @@
  	}
  	/**
  	* Apply `task` to every Session directory through the shared listing
-@@ -3162,9 +3199,16 @@
+@@ -3162,9 +3201,16 @@
  	* @param signal - optional cancellation for directory listings.
  	* @returns per-directory results in traversal order.
  	*/
@@ -265,7 +269,7 @@
  		const dirs = [];
  		let projectFailure;
  		for (const outcome of projects) {
-@@ -3174,7 +3218,13 @@
+@@ -3174,7 +3220,13 @@
  			}
  			for (const dir of outcome.value) dirs.push(dir);
  		}
@@ -280,7 +284,7 @@
  		if (projectFailure !== void 0) throw projectFailure.reason;
  		return results;
  	}
-@@ -3199,9 +3249,18 @@
+@@ -3199,9 +3251,18 @@
  	* @returns the readable artifacts, and the revision of every generation
  	*   (`missing` when it vanished) for {@link corpusDigest}.
  	*/
@@ -301,7 +305,7 @@
  		const previous = this.listedHeaders;
  		const listed = /* @__PURE__ */ new Map();
  		const headers = await settleLimited(this.listLimit, generations, async (selected) => {
-@@ -3211,10 +3270,10 @@
+@@ -3211,10 +3272,10 @@
  				identity = await stat(selected.sourcePath, { bigint: true });
  			} catch (error) {
  				signal?.throwIfAborted();
@@ -314,7 +318,7 @@
  					identity: void 0,
  					metadata: void 0
  				};
-@@ -3222,7 +3281,7 @@
+@@ -3222,7 +3283,7 @@
  			signal?.throwIfAborted();
  			const revision = fileRevision(identity);
  			const memo = previous.get(selected.sourcePath);
@@ -323,7 +327,7 @@
  			listed.set(selected.sourcePath, {
  				revision,
  				metadata
-@@ -3236,14 +3295,21 @@
+@@ -3236,14 +3297,21 @@
  		});
  		const artifacts = [];
  		const revisions = [];
@@ -349,7 +353,7 @@
  			artifacts.push({
  				...metadata,
  				path: selected.sourcePath,
-@@ -3254,17 +3320,20 @@
+@@ -3254,17 +3322,20 @@
  		signal?.throwIfAborted();
  		this.listedHeaders = listed;
  		return {
@@ -376,7 +380,7 @@
  		}
  	}
  	/** Read and translate one selected generation header without inspecting its body. */
-@@ -3287,7 +3356,7 @@
+@@ -3287,7 +3358,7 @@
  		}
  		assertNoRetiredHeaderFields(value);
  		const result = sessionFormatCatalog.readHeader(value);
@@ -385,7 +389,7 @@
  		if (result.status === "unsupported") {
  			const physicalId = String(value.id);
  			let reason = result.reason;
-@@ -3324,6 +3393,9 @@
+@@ -3324,6 +3395,9 @@
  	}
  	/** Atomically write the header line + first batch (temp-write, fsync, publish). */
  	async materialize(meta, inheritedEventCount, events) {
@@ -395,7 +399,7 @@
  		const project = projectDir(this.root, meta.cwd);
  		const dir = sessionDir(this.root, meta.cwd, meta.id);
  		const finalPath = logPath(this.root, meta.cwd, meta.id, this.compression);
-@@ -3354,10 +3426,21 @@
+@@ -3354,10 +3428,21 @@
  		const tmp = await this.writeSyncedTempFile(finalPath, content);
  		let linked = false;
  		try {
@@ -419,7 +423,7 @@
  			if (!linked) await rm(tmp, { force: true });
  		}
  		await this.syncDirPosix(dir);
-@@ -3389,10 +3472,19 @@
+@@ -3389,10 +3474,19 @@
  		const tmp = `${finalPath}.${randomBytes(6).toString("hex")}.tmp`;
  		const handle = await open(tmp, "wx", 384);
  		try {
@@ -443,7 +447,7 @@
  		}
  		return tmp;
  	}
-@@ -3511,7 +3603,7 @@
+@@ -3511,7 +3605,7 @@
  		const handle = await open(path, "r");
  		try {
  			signal?.throwIfAborted();
@@ -452,7 +456,7 @@
  			const chunk = Buffer.alloc(8192);
  			for (;;) {
  				signal?.throwIfAborted();
-@@ -3519,20 +3611,23 @@
+@@ -3519,20 +3613,23 @@
  				signal?.throwIfAborted();
  				if (bytesRead === 0) return void 0;
  				signal?.throwIfAborted();
@@ -482,7 +486,7 @@
  			}
  		} finally {
  			await handle.close();
-@@ -3561,6 +3656,7 @@
+@@ -3561,6 +3658,7 @@
  	}
  	/** Find the unique authoritative generation for an id across project directories. */
  	async findLog(id, signal) {
@@ -490,7 +494,7 @@
  		const matches = [];
  		for (const project of await this.listProjectDirs(signal)) {
  			signal?.throwIfAborted();
-@@ -3586,14 +3682,14 @@
+@@ -3586,14 +3684,14 @@
  	/** Reject metadata that does not identify the selected physical log. */
  	async assertStoredIdentity(path, storedVersion, meta, expectedId, signal) {
  		signal?.throwIfAborted();
@@ -509,7 +513,7 @@
  		signal?.throwIfAborted();
  	}
  	/** Validate a supported historical header against the selected source path. */
-@@ -3627,19 +3723,24 @@
+@@ -3627,19 +3725,24 @@
  			signal?.throwIfAborted();
  			const entries = await readdir(this.root, { withFileTypes: true });
  			signal?.throwIfAborted();
@@ -538,7 +542,7 @@
  		return entries.filter((entry) => entry.isDirectory()).map((entry) => join(project, entry.name));
  	}
  	/** Reject a root that already belongs to the other physical encoding. */
-@@ -3653,7 +3754,11 @@
+@@ -3653,7 +3756,11 @@
  	*/
  	checkRootEncoding() {
  		const generations = this.listGenerations();
@@ -551,7 +555,7 @@
  		return {
  			checked: this.rootEncodingCheck,
  			generations
-@@ -3707,10 +3812,10 @@
+@@ -3707,10 +3814,10 @@
  		return this.compression === "zstd" ? "none" : "zstd";
  	}
  	encodingMismatch(path) {

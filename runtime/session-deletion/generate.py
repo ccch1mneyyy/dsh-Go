@@ -71,7 +71,8 @@ def transforms():
     # A live first write must enter the mutation fence before publishing a drain
     # that a fenced Schedule delivery can join. The empty-buffer flush pair also
     # needs one fence: its second half materializes the header through run().
-    # Materialized handles only append, so their original queues stay unchanged.
+    # A completed empty drain can still own its Promise. Recheck the buffer
+    # and first-write fence together before every subsequent drain.
     add('dsh-session-persistence-jsonl', '\tdrainLive() {\n\t\treturn this.draining', '''\tdshGoFlushLive() {
 \t\tconst flush = async () => {
 \t\t\tawait this.drainLive();
@@ -79,10 +80,12 @@ def transforms():
 \t\t};
 \t\treturn this.state.materialized ? flush() : this.storage.dshGoDeletion.withMutation(flush);
 \t}
-\tdrainLive() {
-\t\tif (this.access === "write" && !this.state.materialized && this.buffered.length > 0)
-\t\t\treturn this.storage.dshGoDeletion.withMutation(() => this.dshGoDrainLive());
-\t\treturn this.dshGoDrainLive();
+\tasync drainLive() {
+\t\tdo {
+\t\t\tif (this.access === "write" && !this.state.materialized && this.buffered.length > 0)
+\t\t\t\tawait this.storage.dshGoDeletion.withMutation(() => this.dshGoDrainLive());
+\t\t\telse await this.dshGoDrainLive();
+\t\t} while (this.buffered.length > 0);
 \t}
 \tdshGoDrainLive() {
 \t\treturn this.draining''')

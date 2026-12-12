@@ -1,5 +1,6 @@
 # Keep claims until user/message admission: 0.3 settles at step/start before fallible request preparation; input-recovery-native exercises actual services and one-shot retry.
 # Persist explicit filter/cancel settlement and recover a refused return after failure: 0.3 drops the claim at error end; input-recovery-native covers cancellation and cold recovery.
+# Keep unadmitted claims for extensible terminal reasons and invalidate the old inbox cache: released Session/JSONL accepts plugin reasons; input-recovery-terminal-reasons covers cold recovery.
 # Checkpoint recovered input after Session publication and before Agent publication: 0.3 leaves the recovered splice buffered; input-recovery-native covers real JSONL and failed checkpoints.
 # Session deletion: Preflight the complete tree and retain its disposer; public idle hides maintenance (session-deletion-inbox, route).
 # Session deletion: Fence creation, input, and late wakeups; upstream retirement has no deletion fence (session-deletion-inbox, live).
@@ -44,7 +45,7 @@
  					claim: {
  						pending: [],
 -						interrupted: event.data.reason.kind === "interrupted" ? pending : []
-+						interrupted: ["interrupted", "error", "aborted"].includes(event.data.reason.kind) ? [...interrupted, ...pending] : []
++						interrupted: ["completed", "blocked", "max-tokens", "forked"].includes(event.data.reason.kind) ? [] : [...interrupted, ...pending]
  					}
  				};
  			}
@@ -53,7 +54,7 @@
  		view: ({ queues }) => toInboxWireState(queues)
  	},
 -	stateVersion: 3
-+	stateVersion: 4
++	stateVersion: 5
  };
  /**
  * Driver-owned durable Inbox implementation used by ReactLoopAgent and focused

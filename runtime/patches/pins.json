@@ -11,8 +11,8 @@
     "companion/dsh-agent-loop.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-agent-loop/lib/index.js": {
-          "after": "a1ed08065aee01c4c3521546e65f1e373ff665aee0e36ffdaf6d78aec1d88ec6",
-          "before": "efd5967c82f2f5bdf404dc67b2375277d88662a95e15c1403f120cfd0c0e8415"
+          "after": "a2a0ee574d08833c0665d9ed54656c9dad892bf2d0e47f5ab993ffbe70e9d3c3",
+          "before": "6fd93a94c59f1b4843e34bdc64246d14cca149a73b38c990bc0781a069a2a4a1"
         }
       }
     },
@@ -251,7 +251,7 @@
     "dsh-agent-loop.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-agent-loop/lib/index.js": {
-          "after": "efd5967c82f2f5bdf404dc67b2375277d88662a95e15c1403f120cfd0c0e8415",
+          "after": "6fd93a94c59f1b4843e34bdc64246d14cca149a73b38c990bc0781a069a2a4a1",
           "before": "07e844c0740a06bda2e6d5decab2fa65326d8b4e4bfd14ebe5f4dfa7300018e6"
         },
         "node_modules/@deepseek-ai/dsh-agent-loop/lib/types/inbox.d.ts": {
@@ -895,7 +895,7 @@
     "dsh-session-persistence-jsonl.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js": {
-          "after": "4e7c2b3c1250d2d09fba788ae300f5145cb6c1e9b05ec9db128a169d9f59fa09",
+          "after": "3fef926ad9f79d52ec1b170c1b41cea6f64c0a14003e2e220c7e2711db63addc",
           "before": "062bedf05da1c2963f1549e2dcdff875cee774e92aeef1493078df1309a3ff05"
         }
       }
@@ -1243,8 +1243,8 @@
     "ohos/dsh-agent-loop.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-agent-loop/lib/index.js": {
-          "after": "11454f2b7910191a62c09e4fb0447941be9447f7e94de6f56f54b664a9457037",
-          "before": "a1ed08065aee01c4c3521546e65f1e373ff665aee0e36ffdaf6d78aec1d88ec6"
+          "after": "5d5768a426ba7c7cf563dc73262ec871e7db1b45966340719925330eec4323d4",
+          "before": "a2a0ee574d08833c0665d9ed54656c9dad892bf2d0e47f5ab993ffbe70e9d3c3"
         }
       }
     },
@@ -1379,8 +1379,8 @@
     "ohos/dsh-session-persistence-jsonl.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js": {
-          "after": "de3e6e51e4f29ca9ad7a11168bc344f1031e1beb721cf534e1027f87f249f59b",
-          "before": "4e7c2b3c1250d2d09fba788ae300f5145cb6c1e9b05ec9db128a169d9f59fa09"
+          "after": "c1c5f05a0989a04c55bb488d17d5add605f7b171a6a31e9276544963754533bb",
+          "before": "3fef926ad9f79d52ec1b170c1b41cea6f64c0a14003e2e220c7e2711db63addc"
         }
       }
     },
