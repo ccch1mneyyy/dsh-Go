@@ -116,7 +116,9 @@ export class VirtualSubprocessRuntime {
     if (spec.signal?.aborted) {
       let reason = 'aborted';
       try { reason = String(spec.signal.reason ?? reason); } catch {}
-      throw new Error(`aborted before spawn: ${reason}`);
+      const error = new Error(`aborted before spawn: ${reason}`);
+      error.name = 'AbortError';
+      throw error;
     }
     validateArgv(spec.argv);
     let argv = [...spec.argv];
