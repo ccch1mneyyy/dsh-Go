@@ -1,7 +1,11 @@
 # Capture phone Agent epoch and logged turn before asynchronous policy; upstream has no per-call attribution; phone-caller-context.test.mjs.
 # Attach each direct task its committed tool/call sequence, without attributing skipped calls; upstream omits it; phone-caller-context.test.mjs.
 # Emit scoped phone run completion from committed turn/end; upstream has no native phone lifecycle; phone-caller-context.test.mjs.
-# Reuse immutable annotation/keyword tables and local intrinsic identity; retain foreign-realm validation and phone attribution.
+# Reuse annotation keys: 0.3 copies the same table for every author node; tool-author-annotation-keys.test.mjs.
+# Reuse keyword/type entries: 0.3 rebuilds them per schema node; tool-schema-keyword-types.test.mjs.
+# Keep fixed native-source literals for foreign realms without dynamic name construction; tool-schema-intrinsic-cost.test.mjs.
+# Read keyword-pair fields directly: 0.3 opens six pair iterators per scalar schema; tool-schema-intrinsic-cost.test.mjs.
+# Fast-path exact local native constructors: 0.3 converts their source repeatedly; tool-schema-intrinsic-cost.test.mjs.
 --- a/node_modules/@deepseek-ai/dsh-tools/lib/shared-DQyaYz78.js
 +++ b/node_modules/@deepseek-ai/dsh-tools/lib/shared-DQyaYz78.js
 @@ -1,3 +1,5 @@
