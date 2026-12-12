@@ -786,7 +786,7 @@ class ProviderGroup {
   final List<ModelInfo> models;
 }
 
-/// `session/modelCatalog`.
+/// `models/catalog` (older Hosts: `session/modelCatalog`).
 ///
 /// 0.2.1-rc.2 only lists providers that have a usable credential: with no
 /// DeepSeek key both [ModelCatalog] lists are empty (0.2.0-rc.2 still listed
