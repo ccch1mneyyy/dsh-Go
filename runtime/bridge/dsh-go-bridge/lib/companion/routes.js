@@ -1,3 +1,4 @@
+import { requestAdmission } from './request-admission.js';
 import { CompanionError, MAX_BODY_BYTES, invalid, ioError } from "./schema.js";
 import { createCompanionStore } from "./store.js";
 import { contextId, FULL_PRESET, validatePhoneBinding, validatePromptContext } from './prompt-context.js';
@@ -81,11 +82,10 @@ export function createCompanionRoutes({ send, store = createCompanionStore(), si
   const auxiliary = createCompanionAuxiliaryRoutes({ ctx, send, readJson });
   const lookup = createCompanionLookupRoutes({ ctx, send, readJson, resolve: auxiliary.resolve });
   function usageRoute(req) {
-    const connection = ctx?.get('connection');
-    if (typeof connection?.admit !== 'function' || typeof promptContext?.usageSnapshot !== 'function') {
+    const admission = typeof promptContext?.usageSnapshot === 'function' ? requestAdmission(ctx, req) : undefined;
+    if (admission === undefined) {
       throw new CompanionError(503, 'usage-unavailable', 'Companion usage observations are unavailable');
     }
-    const admission = connection.admit(req);
     if (admission?.peer?.principal?.kind !== 'owner') {
       throw new CompanionError(admission?.rejection ?? 403, 'usage-forbidden', 'Companion usage observations require the host owner');
     }
@@ -104,11 +104,10 @@ export function createCompanionRoutes({ send, store = createCompanionStore(), si
     const restoringModel = kind === 'restore-model';
     const bindingPhone = kind === 'phone-memory/bind';
     const rebindingPhone = kind === 'phone-memory/rebind';
-    const connection = ctx?.get('connection');
-    if (!promptContext || typeof connection?.admit !== 'function') {
+    const admission = promptContext ? requestAdmission(ctx, req) : undefined;
+    if (admission === undefined) {
       throw new CompanionError(503, 'unavailable', 'Companion prompt context is unavailable');
     }
-    const admission = connection.admit(req);
     if (admission?.peer?.principal?.kind !== 'owner') {
       throw new CompanionError(admission?.rejection ?? 403, 'forbidden', 'Companion prompt context requires the host owner');
     }
@@ -236,7 +235,7 @@ export function createCompanionRoutes({ send, store = createCompanionStore(), si
       const isRecall = path === `${ROOT}/recall` || path.startsWith(`${ROOT}/recall/`);
       try {
         if (path === `${ROOT}/screen-lines`) {
-          const admission = ctx?.get('connection')?.admit(req);
+          const admission = requestAdmission(ctx, req);
           if (admission?.peer?.principal?.kind !== 'owner') {
             throw new CompanionError(admission?.rejection ?? 403, 'forbidden', 'Screen lines require the host owner');
           }

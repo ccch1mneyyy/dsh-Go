@@ -1,3 +1,4 @@
+import { requestAdmission } from './request-admission.js';
 // A paired phone offers its current turn's actual Dart bindings. The agent's
 // normal tool loop owns every call. Neither URL input nor a model argument
 // chooses an Android method or confers companion identity.
@@ -170,7 +171,7 @@ export function createSessionToolRoutes({ ctx, readJson, send }) {
     async handle(req, res, path) {
       if (path !== ROOT + '/open' && path !== ROOT + '/result') return false;
       try {
-        const admission = ctx.get('connection')?.admit(req);
+        const admission = requestAdmission(ctx, req);
         if (admission?.peer?.principal?.kind !== 'owner') {
           throw new CompanionError(admission?.rejection ?? 403, 'forbidden', 'Only the paired owner may attach a phone');
         }
