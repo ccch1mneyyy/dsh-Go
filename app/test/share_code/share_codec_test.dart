@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:dsh_app/share_code/plugin_share.dart';
 import 'package:dsh_app/share_code/settings_sanitizer.dart';
 import 'package:dsh_app/share_code/share_codec.dart';
 import 'package:dsh_app/share_code/share_link.dart';
@@ -52,6 +53,40 @@ void main() {
       expect(profile.plugins[1].repository, 'acme/dsh-writer');
       expect(profile.plugins[1].gitRef, 'v2.0.0');
       expect(profile.skills.single.files['SKILL.md'], contains('先列提纲'));
+    });
+
+    test('profile names keep Unicode code points at the display limit', () {
+      final names = {
+        '${'a' * 38}😀x': '${'a' * 38}😀x',
+        '${'a' * 38}😀xy': '${'a' * 38}😀…',
+        'a' * 41: '${'a' * 39}…',
+      };
+      for (final entry in names.entries) {
+        final profile = ProfileShare(name: entry.key, plugins: const [_plugin]);
+        final back = decodeShareCode(encodeShareCode(profile)) as ProfileShare;
+        expect(back.name, entry.value);
+      }
+    });
+
+    test('installed plugin display text survives sharing at Unicode limits', () {
+      for (final suffix in ['x', 'xy']) {
+        final title = '${'a' * 78}😀$suffix';
+        final summary = '${'s' * 198}😀$suffix';
+        final expectedTitle = suffix == 'x' ? title : '${'a' * 78}😀…';
+        final expectedSummary = suffix == 'x' ? summary : '${'s' * 198}😀…';
+        final bundle = PluginBundle.fromJson({
+          'name': 'foo',
+          'source': 'foo@1.2.3',
+          'version': '1.2.3',
+          'installed': true,
+          'meta': {'title': title, 'description': summary},
+        });
+        final plugin = sharedPluginFromBundle(bundle)!;
+        expect(plugin.title, expectedTitle);
+        expect(plugin.summary, expectedSummary);
+        final back = (decodeShareCode(encodeShareCode(PluginShare(plugin))) as PluginShare).plugin;
+        expect(back.toJson(), plugin.toJson());
+      }
     });
 
     test('reads a code made by another implementation (zlib raw deflate + SHA-256)', () {
