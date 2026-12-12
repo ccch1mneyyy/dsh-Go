@@ -54,6 +54,8 @@ DSH 和 Node 版本统一读取 `runtime/ohos/package/composition.json`。历史
 
 `gate-coverage.json` 标明仅供历史对照的入口。它们可保留旧包名和版本；现行矩阵不会据此宣称历史命令在新版完整通过。
 
+HMR 的 plain/jitless 组调用核心 `runtime/tests/client-hmr-idle.test.mjs` 与 `client-hmr-closed-response.test.mjs`，使用 `DSH_TEST_PREFIX` 指定的实际目标前缀，覆盖 0.3 `pluginEvents.follow` 的闲置轮询、取消、迭代器退出和卸载。`runtime/tests/support/client-hmr-fixture.mjs` 随冻结源码记录指纹并列入组输入，不作为独立测试根执行；原 OH SSE 入口仅保留历史对照。
+
 ## 覆盖矩阵
 
 | 组族 | 覆盖内容 |

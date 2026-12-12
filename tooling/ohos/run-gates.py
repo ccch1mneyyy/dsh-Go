@@ -437,7 +437,7 @@ class Gates:
                 'OHOS_ESBUILD_PREFIX': str(self.path('esbuild_prefix')),
                 'NODE': str(self.path('node_root', 'bin/node'))}
 
-    def node_tests(self, label, tests, *, mode='plain', extra=None, imports=(), needs=(), timeout=180, host_links=False):
+    def node_tests(self, label, tests, *, mode='plain', extra=None, imports=(), inputs=(), needs=(), timeout=180, host_links=False):
         def argv():
             flags = []
             if mode == 'strict':
@@ -462,7 +462,7 @@ class Gates:
             if host_links and mode in ('strict', 'sim') and 'LD_PRELOAD' in value:
                 value['OHOS_TEST_LINK_LD_PRELOAD'] = value.pop('LD_PRELOAD')
             return value
-        self.run(label, argv, env=env, needs=needs, timeout=timeout, tests=tests)
+        self.run(label, argv, env=env, needs=needs, timeout=timeout, tests=[*tests, *inputs])
 
     def finish(self):
         current = source_files(REPOSITORY)
@@ -1220,8 +1220,9 @@ def main():
                      mode=mode, needs=('android-targets',), extra=lambda: {'DSH_PREFIX': str(prefix())})
     for mode in ['plain', 'jitless']:
         g.node_tests('client-hmr-idle-' + mode,
-                     [rt + 'client-hmr-idle.test.mjs', rt + 'client-hmr-disposal.test.mjs',
+                     ['runtime/tests/client-hmr-idle.test.mjs',
                       'runtime/tests/client-hmr-closed-response.test.mjs'],
+                     inputs=('runtime/tests/support/client-hmr-fixture.mjs',),
                      mode=mode, needs=('android-targets',), timeout=30)
         g.node_tests('api-gateway-idle-' + mode, [rt + 'api-gateway-idle.test.mjs'],
                      mode=mode, needs=('android-targets',), timeout=30)
