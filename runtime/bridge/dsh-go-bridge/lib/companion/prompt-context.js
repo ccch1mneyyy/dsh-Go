@@ -299,12 +299,15 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
         pending: new Map(), parked: new Map(), receipts: new Map(), seen: new Set(),
         turn: undefined, events: [], memories: [], memoryEpoch: 0, memoryDisabled: false,
         currentMemoryEpoch: 0, lastHumanAt: undefined, idleMinutes: undefined,
+        humanHistorySeq: agent.session.seq ?? 0, humanHistoryAt: undefined,
         phone: undefined, phoneStale: false, phoneAbort: undefined, activeInput: undefined,
         usageRequests: new Set() };
-      for (let seq = (agent.session.seq ?? 0) - 1; seq >= 0; seq--) {
+      let latestHuman = false;
+      for (let seq = value.humanHistorySeq - 1; seq >= 0; seq--) {
         const event = agent.session.eventAt(seq);
-        if (event?.type === 'user/message' && owner(event.data) && time(event.time)) {
-          value.lastHumanAt = event.time; break;
+        if (event?.type === 'user/message' && owner(event.data)) {
+          if (!latestHuman) { value.humanHistoryAt = event.time; latestHuman = true; }
+          if (time(event.time)) { value.lastHumanAt = event.time; break; }
         }
       }
       sessions.set(agent.id, value);
@@ -453,6 +456,25 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
     info(agent) { at(); return describe(open(agent)); },
     profile(agent) { return lookup(agent)?.profile; },
     captureMemory: capture,
+    latestHumanAt(agent) {
+      available();
+      // The route captured this slot before awaiting its query. A late query
+      // must not reopen a retired slot before prepare validates its ticket.
+      const current = lookup(agent);
+      if (!current) throw changed();
+      const session = current.session, end = session.seq;
+      // A Session only appends. Replacement identities open a fresh slot.
+      // Preserve the last owner by sequence, even when wall time goes back;
+      // prepare still decides how that observation updates its live baseline.
+      for (let seq = end - 1; seq >= current.humanHistorySeq; seq--) {
+        const event = session.eventAt(seq);
+        if (event?.type === 'user/message' && owner(event.data)) {
+          current.humanHistoryAt = event.time; break;
+        }
+      }
+      current.humanHistorySeq = end;
+      return current.humanHistoryAt;
+    },
     // A newly opened room can speak before its first user request. Establish
     // only phone ownership; no profile, pending lease, receipt or usage entry.
     bindPhone(agent, input) {

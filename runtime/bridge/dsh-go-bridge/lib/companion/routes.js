@@ -189,12 +189,7 @@ export function createCompanionRoutes({ send, store = createCompanionStore(), si
     }
     // time-context measures the preceding model-visible event (also tools or
     // assistant replies). Read the actual human baseline for the distinct gap.
-    let lastHumanAt;
-    for (let seq = found.agent.session.seq - 1; seq >= 0; seq--) {
-      const event = found.agent.session.eventAt(seq);
-      if (event?.type === 'user/message' && event.data?.source?.kind === 'user' &&
-          event.data.source.principal === undefined) { lastHumanAt = event.time; break; }
-    }
+    const lastHumanAt = promptContext.latestHumanAt(found.agent);
     const prepared = promptContext.prepare(found.agent, body, recalled, lastHumanAt, memoryTicket);
     if (body.phoneMemory) {
       await promptContext.flushPhone(found.agent, { bestEffort: true });
