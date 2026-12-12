@@ -38,6 +38,7 @@ class OnboardingFlow extends StatefulWidget {
     this.onTavern,
     this.onAppearanceDone,
     this.onAccessDone,
+    this.onRootDone,
     this.onFinished,
     this.beside = false,
   });
