@@ -116,8 +116,9 @@ export default class AppLinksPlugin implements FlutterPlugin, AbilityAware, Meth
   }
 
   private take(want: Want): boolean {
-    if (want.action !== 'ohos.want.action.viewData') return false;
     const uri = want.uri ?? '';
+    if (want.action !== 'ohos.want.action.viewData' &&
+      !((want.action ?? '') === '' && uri.startsWith('file://'))) return false;
     if (uri.length === 0 || uri.length > 64 * 1024) return false;
     const colon = uri.indexOf(':');
     if (colon < 1) return false;
