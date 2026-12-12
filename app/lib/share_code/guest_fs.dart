@@ -273,7 +273,12 @@ class GuestFs {
 
   Future<void> deleteImportedAgentsMd() async {
     final f = file(importedAgentsMd);
-    if (f.existsSync()) f.deleteSync();
+    final link = Link(f.path);
+    if (link.existsSync()) {
+      link.deleteSync();
+    } else if (f.existsSync()) {
+      f.deleteSync();
+    }
   }
 
   Future<void> writeImportedAgentsMd(String text) async {
