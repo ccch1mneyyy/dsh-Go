@@ -529,6 +529,7 @@ jobs:
             echo "DSH_TEST_PREFIX=$prefix"
             echo "COMPANION_TASK_HARNESS=$companion_task_harness"
             echo "COMPANION_TASK_STORAGE_HARNESS=$companion_task_storage_harness"
+            echo "DSH_COMPANION_TASK_IO_ROOT=$RUNNER_TEMP"
             echo "PNPM_BIN=$pnpm_prefix/node_modules/pnpm/bin/pnpm.mjs"
             echo "DSH_INSTALL=$prefix/node_modules/@deepseek-ai/dsh"
             echo "DSH_TOOLS_DIR=$prefix/node_modules/@deepseek-ai/dsh-tools"
