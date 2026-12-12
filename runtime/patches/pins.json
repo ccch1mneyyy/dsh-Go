@@ -319,8 +319,8 @@
     "companion/dsh-agent-loop.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-agent-loop/lib/index.js": {
-          "after": "a90efd020a61826fbb4a0e506c4b1b79e19e4f7a36a13ed92a9975e2114c303c",
-          "before": "1794a6d985bbfaf446266557b0bae5912c3096e8554cd4481ececea87fd06ecb"
+          "before": "efd5967c82f2f5bdf404dc67b2375277d88662a95e15c1403f120cfd0c0e8415",
+          "after": "a1ed08065aee01c4c3521546e65f1e373ff665aee0e36ffdaf6d78aec1d88ec6"
         }
       }
     },
