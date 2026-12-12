@@ -184,6 +184,7 @@ export async function selectRgFiles(ctx, options, globs, roots, sortByPath = fal
         } catch (error) {
           if (!isRgFilesystemError(error)) throw error;
           diagnostic(error);
+          checkpoint();
           continue;
         }
       }
