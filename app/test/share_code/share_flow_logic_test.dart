@@ -400,6 +400,23 @@ void main() {
     await expectLater(() => net.createGist(token: 'bad', fileName: 'x', content: ''), throwsA(isA<GistException>()));
   });
 
+  test('restore point keeps a profile without optional files', () async {
+    final fs = tempGuest();
+    addTearDown(() => fs.root.parent.deleteSync(recursive: true));
+    writeGuest(fs, '/root/.dsh/profiles/web/package.json', '{"dependencies":{"dsh-notes":"1.2.0"}}');
+    final restore = RestorePoint(fs);
+    final now = DateTime.utc(2026, 12, 12, 9);
+
+    expect(await restore.pinCurrentProfile(now: now), isTrue);
+    expect(jsonDecode(restore.lkgFile.readAsStringSync()), {
+      'at': now.millisecondsSinceEpoch,
+      'bundles': [],
+      'deps': ['dsh-notes'],
+      'versions': {},
+      'patch': null,
+    });
+  });
+
   test('restore point needs a profile', () async {
     final fs = tempGuest();
     addTearDown(() => fs.root.parent.deleteSync(recursive: true));
