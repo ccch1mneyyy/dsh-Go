@@ -4,7 +4,7 @@
 # route-probe test plugin and (unless --no-bridge) runtime/bridge/dsh-go-bridge, then runs
 # runtime/tests/route-guard.mjs. Never touches ~/.dsh.
 #
-#   runtime/tests/run-guard-tests.sh <dsh-prefix> [--port N] [--no-bridge] [--guard patched|bridge|none]
+#   runtime/tests/run-guard-tests.sh <dsh-prefix> [--port N] [--no-bridge] [--guard native|patched|bridge|none]
 #                                    [--expect-unguarded]
 #
 # <dsh-prefix> is an `npm --prefix` tree such as runtime/.work/x86_64/dsh-prefix after
@@ -19,7 +19,7 @@ while [[ $# -gt 0 ]]; do
     --port) PORT="$2"; shift 2 ;;
     --no-bridge) BRIDGE=0; shift ;;
     --expect-unguarded) TITLE_TESTS=0; EXTRA+=(--expect-unguarded); shift ;;
-    --guard) [[ "$2" == patched ]] || TITLE_TESTS=0; EXTRA+=(--guard "$2"); shift 2 ;;
+    --guard) [[ "$2" == patched || "$2" == native ]] || TITLE_TESTS=0; EXTRA+=(--guard "$2"); shift 2 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
