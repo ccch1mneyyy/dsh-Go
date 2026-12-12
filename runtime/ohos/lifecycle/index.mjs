@@ -49,9 +49,6 @@ export function registerLifecycleRoutes(ctx, coordinator, transport) {
       res.writeHead(status, headers); res.end(req.method === 'HEAD' ? undefined : JSON.stringify(body));
     };
     try {
-      const connection = ctx.get('connection');
-      const rejected = connection === undefined ? 503 : connection.requestRejection(req);
-      if (rejected !== undefined) { reply(rejected, { error: STATUS_CODES[rejected] ?? 'Request rejected' }); return; }
       const allowed = resultRoute ? ['GET'] : ['GET', 'POST'];
       if (!allowed.includes(req.method)) { headers.allow = allowed.join(', '); reply(405, { error: 'Method Not Allowed' }); return; }
       const url = new URL(req.url, 'http://localhost');
@@ -104,7 +101,7 @@ export function registerLifecycleRoutes(ctx, coordinator, transport) {
     }
   };
   for (const [path, result] of [['/dsh-go/v1/lifecycle', false], ['/dsh-go/v1/lifecycle/result', true]]) {
-    ctx.effect(() => ctx.webServer.register({ kind: 'exact', path, handler: handler(result) }), 'ohos lifecycle ' + path);
+    ctx.effect(() => ctx.webServer.register({ kind: 'exact', path, auth: 'required', handler: handler(result) }), 'ohos lifecycle ' + path);
   }
 }
 
