@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.2 — unreleased
+## 0.3.2 — 2026-12-12
 
 - Accept DSH `0.3.0-alpha.1` and later `0.3.x` hosts while preserving the two existing old-host baselines. Include the matching Cordis and Schemastery versions.
 - Prepare headless tests from the pinned 0.3 runtime lock and select its public native tool registry. Keep the old host preparation and lifecycle paths.
