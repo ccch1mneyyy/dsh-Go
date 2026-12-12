@@ -373,8 +373,8 @@ def deletion_variants(repo: Path, prefix: Path, output: Path):
     rows = [
         ('runtime/session-deletion/core.mjs',
          'node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/dsh-go-deletion.mjs', 'core.mjs',
-         '67bac449c597fe8651e6ff414cb0be9e384f2bbb63884605c6ef3ec41c891bae',
-         '7a4be0c88d2a960b02cd657b5d9852ec0abfed08fdfed6c2527ba594ba616fb4'),
+         'ec16ee9056f6f0cfedd548081a7a1b9c19a25c82eed296198fc2fb3a2a8f294e',
+         '8e90566125c80feafc17342b2bc060f7d1f60199339284fe1b15dd9dd7a7db44'),
         ('runtime/bridge/dsh-go-bridge/lib/session-deletion.js',
          'runtime/bridge/dsh-go-bridge/lib/session-deletion.js', 'session-deletion.js',
          '7966b06969266a2afefb09e3d630f82a6e436722f55a16bc296ef11682abe637',
