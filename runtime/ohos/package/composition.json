@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "target": "ohos",
-  "dshVersion": "0.2.2-rc.1",
+  "dshVersion": "0.3.0-alpha.1",
   "nodeVersion": "24.22.1",
   "installation": {
     "npmVersion": "11.9.0",
@@ -18,12 +18,14 @@
     "dshClone": "none: fresh locked npm install in a new directory",
     "hardlinks": "reject shared regular files in both prepared prefixes"
   },
-  "dshLockSha256": "9809a7a64fd5d40df441a30fb4407c037802162d75e8a8e39dc0ef2569bec2ab",
+  "dshLockSha256": "ac6f85f7a1b1012b0c9c0c8bea78774d4a4ae30aed2c3ec3eef346666cc4f8c0",
   "processLockSha256": "5a815fc00cafc62fca834fe3e2abf6792bd3263c1a386cb2948d6a4063ed8f30",
   "regexSha256": "80eaea2a9e50a2851e332fa4fccffeb01550584ad3c448a2eadd88b43373d5f1",
   "dshRemovePackages": {
     "@deepseek-ai/libreoffice-kit": "Office 转换在鸿蒙明确 unavailable；保留原文档与 PDF 打开/下载",
-    "@deepseek-ai/libreoffice-kit-wasm": "无 WebAssembly，删除完整 LibreOffice wasm 运行时",
+    "@deepseek-ai/libreoffice-kit-*": "两端没有可加载的 LibreOffice 原生库；保留 Office 服务返回 unavailable 与原文档/PDF 操作",
+    "@deepseek-ai/dsh-cua-macos": "macOS 桌面辅助进程不适用于同进程移动端；保留 CUA 服务接口与远程能力",
+    "@deepseek-ai/dsh-cua-windows": "Windows 桌面辅助进程不适用于同进程移动端；保留 CUA 服务接口与远程能力",
     "@deepseek-ai/node-addon-system-*": "系统原生 addon 使用两个固定 HAP libs，不携其他平台包",
     "@img/*": "没有已核的鸿蒙图像 codec；删除其他平台 native/wasm 产物",
     "sharp": "图像解码/重编码在鸿蒙明确拒绝，用户可连接电脑处理",
@@ -138,10 +140,8 @@
     "node_modules/@deepseek-ai/dsh-api-session-controller/lib/types/client/*": "types输出中的浏览器源码副本；公开/client入口使用已捆绑lib/client.js",
     "node_modules/@deepseek-ai/dsh-api-terminal-controller/lib/types/client/*": "types输出中的浏览器源码副本；公开/client入口使用已捆绑lib/client.js",
     "node_modules/@deepseek-ai/dsh-api-workspace-controller/lib/types/client/*": "types输出中的浏览器源码副本；公开/client入口使用已捆绑lib/client.js",
-    "node_modules/@deepseek-ai/dsh-office-to-pdf/lib/types/index.js": "types目录中的未打补丁重复入口；公开根入口是已明确拒绝OH转换的lib/index.js",
     "node_modules/json-schema-to-ts/lib/types/*": "类型输出中的原始JavaScript副本含无扩展名导入；固定Node main使用lib/cjs，正式ESM消费由Node解析CJS",
     "node_modules/rrule/dist/esm/*": "rrule 2.8.1 的 module/类型分支供 bundler 使用，含无扩展名导入；固定 Node main 与唯一 DSH 消费者实际解析到 dist/es5/rrule.js，保留主入口和许可",
-    "node_modules/@mixmark-io/domino/test/*": "固定第三方包的上游测试/示例/CI输入；当前package运行入口不在此树，保留运行实现及许可",
     "node_modules/yaml/browser/*": "固定Node的node条件使用dist；browser为非Node默认分支，保留dist及全部Node入口",
     "node_modules/undici/docs/*": "上游API说明文档；保留当前前缀固定版本的index/lib、package元数据与许可证，不合并两版本",
     "node_modules/openai/src/*.ts": "固定公开import/require入口均为已生成JS/MJS；仅删除src构建源码扩展，保留vendor许可、README与全部编译运行入口",
