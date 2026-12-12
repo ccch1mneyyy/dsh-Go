@@ -4,8 +4,8 @@
 #
 #   gh workflow run publish-dsh-media.yml --ref main
 #
-# Pull requests that touch the package manifest or this file run the same
-# steps as a dry run.
+# Pull requests that touch the package manifest or this file list what the
+# package would contain instead.
 name: Publish dsh-media
 
 on:
@@ -32,6 +32,13 @@ jobs:
         with:
           node-version: 24.22.3
           registry-url: https://registry.npmjs.org
-      - name: Publish
+      # npm publish --dry-run also refuses a version that is already out, so pull
+      # requests only pack.
+      - name: List the package contents
+        if: github.event_name == 'pull_request'
         working-directory: runtime/media/dsh-media
-        run: npm publish ${{ github.event_name == 'pull_request' && '--dry-run' || '' }}
+        run: npm pack --dry-run
+      - name: Publish
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: runtime/media/dsh-media
+        run: npm publish
