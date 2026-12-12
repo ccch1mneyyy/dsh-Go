@@ -11,7 +11,7 @@
 +}
  //#region lib/types/inbox.js
  /**
-@@ -707,4 +711,8 @@
+@@ -707,5 +711,9 @@
  		if (this.phase.kind !== "running") throw new Error(`agent "${this.id}": pre-step outside running phase`);
  		const signal = this.phase.abort.signal;
 +		const lifecycle = ohosLifecycle();
@@ -19,6 +19,7 @@
 +			do { await lifecycle.gate(this.session.id, signal); } while (!lifecycle.admit(this.session.id, signal));
 +		}
  		const claimed = this.inbox.claim(target, position.turn);
+ 		const claimedIds = claimed.map((message) => message.id);
  		const selection = this.model.current();
 @@ -1635,3 +1643,5 @@
  };
