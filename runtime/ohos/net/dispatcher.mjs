@@ -3,6 +3,7 @@
 import http from 'node:http';
 import https from 'node:https';
 import { BlockList, isIP } from 'node:net';
+import { stringify } from 'node:querystring';
 import { Readable, Transform, pipeline } from 'node:stream';
 
 const transportError = (code, message) => Object.assign(new Error(message), { code });
@@ -192,8 +193,16 @@ export function createHttpDispatcher({
           headers.connection = 'Upgrade';
           headers.upgrade = options.upgrade;
         }
+        let path = options.path;
+        if (options.query) {
+          if (path.includes('?') || path.includes('#')) {
+            throw new Error('Query params cannot be passed when url already contains "?" or "#".');
+          }
+          const query = stringify(options.query);
+          if (query) path += '?' + query;
+        }
         request = (protocol === 'https:' ? https : http).request(origin, {
-          path: options.path,
+          path,
           method: options.method,
           headers,
           agent: agentFor(origin),
