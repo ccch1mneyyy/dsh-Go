@@ -109,8 +109,8 @@ class RestorePoint {
 
   /// Copies the original AGENTS.md bytes into a new directory beside [backup].
   Future<void> backupAgentsMd(String backup) async {
-    final source = fs.file(GuestFs.importedAgentsMd);
-    if (!source.existsSync()) return;
+    final source = await fs.importedAgentsSource();
+    if (source == null) return;
     final parent = fs.dir(backup).parent;
     parent.createSync(recursive: true);
     // Two imports may share the timestamp; each copy owns a fresh directory.

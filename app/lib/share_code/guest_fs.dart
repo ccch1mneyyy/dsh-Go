@@ -7,6 +7,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -66,9 +67,9 @@ class GuestFs {
   /// else the shared agents root's. Null when there is none.
   Future<String?> readUserAgentsMd() async {
     for (final path in ['$dshHome/AGENTS.md', importedAgentsMd]) {
-      final f = file(path);
       try {
-        if (!f.existsSync() || f.lengthSync() > ProfileShare.maxAgentsMdChars * 4) continue;
+        final f = await _agentsSource(path);
+        if (f == null || f.lengthSync() > ProfileShare.maxAgentsMdChars * 4) continue;
         final text = f.readAsStringSync();
         if (text.trimLeft().startsWith(managedAgentsMarker) || text.trim().isEmpty) continue;
         return text.length <= ProfileShare.maxAgentsMdChars ? text : null;
@@ -77,14 +78,27 @@ class GuestFs {
     return null;
   }
 
-  /// The text an import would replace (null: the file doesn't exist).
+  /// The text an import would replace; null when absent or unreadable.
   Future<String?> readImportedAgentsMd() async {
-    final f = file(importedAgentsMd);
     try {
-      return f.existsSync() ? f.readAsStringSync() : null;
+      final source = await importedAgentsSource();
+      return source?.readAsStringSync();
     } catch (_) {
       return null;
     }
+  }
+
+  /// A read-only source for the imported slot, including guest-linked content.
+  /// An existing leaf that cannot be resolved must not skip its backup.
+  Future<File?> importedAgentsSource() => _agentsSource(importedAgentsMd);
+
+  Future<File?> _agentsSource(String guestPath) async {
+    final source = file(guestPath);
+    if (source.existsSync()) return source;
+    if (FileSystemEntity.typeSync(source.path, followLinks: false) == FileSystemEntityType.notFound) return null;
+    final path = await const MethodChannel('dsh/files').invokeMethod<String>('resolveGuest', {'path': source.path});
+    if (path == null) throw FileSystemException('AGENTS.md is not readable', source.path);
+    return File(path);
   }
 
   /// User skills from DSH home and the shared agents root (`<name>/SKILL.md`
