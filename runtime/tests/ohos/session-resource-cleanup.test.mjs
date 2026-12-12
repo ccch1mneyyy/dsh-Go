@@ -1,4 +1,4 @@
-// Actual generated OH deletion route, authenticated Host and JSONL-v2; local WS protocol peer.
+// Actual generated OH deletion route, authenticated Host and JSONL deletion seam v2; local WS protocol peer.
 // This host test uses the existing Linux native flock path. It is not an OH SDK/device test.
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -32,7 +32,7 @@ const originals = Object.fromEntries(['fetch', 'Request', 'Response', 'Headers',
   .map(name => [name, globalThis[name]]));
 const result = {
   source, view, out, privateRoot, sessionRoot, storageRoot, credentialPath, ids,
-  scope: 'Actual installed Cordis, AgentLoop, default first-prompt title, JSONL-v2, Storage/JSON/domain, cache/query/workspace/schedule, WebServer, Connection and generated OH bridge. Linux host marker branch, existing flock and OH HTTP dispatcher; not an OH atomic-publication/SDK/device test or full Host/compose.',
+  scope: 'Actual installed Cordis, AgentLoop, default first-prompt title, JSONL deletion seam v2, Storage/JSON/domain, cache/query/workspace/schedule, WebServer, Connection and generated OH bridge. Linux host marker branch, existing flock and OH HTTP dispatcher; not an OH atomic-publication/SDK/device test or full Host/compose.',
   trace: [], requests: [], peers: [], tcp: [], deletions: [], calls: [], publicCleanupObserver: [],
   titleSignals: [], sessionEvents: [], agentErrors: [], peerErrors: [], fixtureCleanupErrors: [],
   maxRequests: 5, maxPeers: 3, maxFrameBytes: 16384, maxResponseBytes: 4096,
@@ -231,7 +231,9 @@ try {
     const module = await load(name); const fiber = ctx.plugin(module.default ?? module, config);
     await fiber.await(); return fiber;
   };
-  for (const name of ['dsh-session-projection', 'dsh-session', 'dsh-agent', 'dsh-llm', 'dsh-storage']) await mount(name);
+  // Persisted SessionData owns each JSONL handle; SessionStore publishes the live sessions.
+  for (const name of ['dsh-session-data-persisted', 'dsh-session-store', 'dsh-session-projection',
+    'dsh-agent', 'dsh-llm', 'dsh-storage']) await mount(name);
   await mount('dsh-credentials-local', { path: credentialPath, watch: false });
   const credential = `synthetic.${Buffer.from(JSON.stringify({ 'https://api.openai.com/auth': {
     chatgpt_account_id: '1278-local-only-account' } })).toString('base64')}.not-a-signature`;
@@ -245,8 +247,9 @@ try {
   await mount('dsh-workspace');
   await mount('dsh-system-prompt', { personaPrefix: '', includeRuntimeContext: false });
   await mount('dsh-tools');
-  await mount('dsh-tool-executor-native');
-  await mount('dsh-agent-loop', { agents: [], maxParallelToolCalls: 1 });
+  await mount('dsh-tool-registry-native');
+  await mount('dsh-session-checkpoint-policy');
+  await mount('dsh-agent-loop', { maxParallelToolCalls: 1 });
   await mount('dsh-schedule', {});
   await mount('dsh-session-title', { fallbackMaxWords: 5, fallbackMaxBytes: 40, maxTitleBytes: 80 });
   await mount('dsh-session-title-first-prompt-llm', { targetWords: 5, targetCjkCharacters: 10,
@@ -299,7 +302,7 @@ try {
   const model = (await ctx.llm.listModels('openai-codex'))[0]; assert(model);
   const agents = {};
   for (const key of ['A', 'B']) {
-    agents[key] = (await ctx.agentLoop.createAgent(ctx, { sessionId: ids[key], meta: { cwd: process.cwd() },
+    agents[key] = (await ctx.agents.create({ sessionId: ids[key], meta: { cwd: process.cwd() },
       agentOptions: { provider: 'openai-codex', model: model.id, maxTokens: 16 } })).agent;
   }
   await ctx.sessionPersistence.flush();
