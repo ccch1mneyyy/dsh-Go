@@ -41,7 +41,7 @@ export function checkManifest(pkgJson: Record<string, unknown>, options?: {
 }): null | {
   state: ContributionsPlugin['state']
   title: string
-  counts: Record<'composer.actions' | 'message.actions' | 'composer.strip' | 'panels', number>
+  counts: { [K in keyof ContributionsPlugin['contributes']]: number }
   contributes: ContributionsPlugin['contributes']
   issues: Array<ContributionsIssue | { path: string; code: string; severity: 'error' | 'warn'; message: string }>
 }
