@@ -3,6 +3,9 @@
 library;
 
 import 'agents_api.dart';
+import 'endpoint_compat.dart';
+import 'errors.dart';
+import 'rpc.dart';
 import 'session_api.dart';
 
 /// A read or one `session/control` cut of the root's shared task board.
@@ -40,6 +43,25 @@ final class AgentTeamBoard {
 }
 
 extension AgentTeamApi on DshClient {
+  /// Changes the supplied root's Team mode; the Host validates ownership.
+  /// Keeps void success as [RpcOk] and refusal details as [RpcError]. Null
+  /// means the endpoint is absent or refused by the remote tunnel allow-list.
+  Future<RpcResult?> setAgentTeamEnabled(String rootSessionId, bool enabled) async {
+    const endpoint = 'agentTeams/setEnabled';
+    try {
+      final result = await rpc.callResult(endpoint, {'agentId': rootSessionId, 'enabled': enabled});
+      if (result is RpcError &&
+          (isRemoteEndpointAbsent(result.error, endpoint) ||
+              (carrier.kind == 'remote-relay' && result.error.code == 'METHOD_NOT_ALLOWED'))) {
+        return null;
+      }
+      return result;
+    } on DshHttpException catch (error) {
+      if (isRemoteEndpointAbsent(error, endpoint)) return null;
+      rethrow;
+    }
+  }
+
   /// Passive read. The caller supplies the tree root, not an arbitrary child.
   /// Null means the Session or its Team projection is absent.
   Future<AgentTeamBoard?> readAgentTeam(String rootSessionId) async {
