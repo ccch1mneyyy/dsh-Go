@@ -135,6 +135,7 @@
     "node_modules/gaxios/build/*/browser-test/*": "上游浏览器测试夹具不在设备运行",
     "node_modules/gaxios/build/*/system-test/*": "上游包安装测试夹具不在设备运行",
     "node_modules/gaxios/build/*/test/*": "上游单元测试夹具不在设备运行",
+    "node_modules/gaxios/build/*/*.tsbuildinfo": "Gaxios 的 TypeScript 增量构建缓存；运行入口仅消费已编译的 CJS/ESM 文件",
     "node_modules/node-domexception/.history/*": "上游发布的编辑器历史快照，包含不完整语法，不是运行时文件",
     "node_modules/@swc/helpers/scripts/*": "上游生成脚本依赖开发工具；已生成helpers保留",
     "node_modules/diff/eslint.config.mjs": "上游lint配置依赖开发工具；ESM/CJS API与许可证保留",
