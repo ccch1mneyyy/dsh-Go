@@ -566,3 +566,52 @@ test('character-class sets reach public grep as SEARCH_INVALID_PATTERN', async t
   assert.equal(control.isError, false); assert.equal(control.value.matches.length, 2);
   assert.equal(ctx.subprocess.backend.live.size, 0);
 });
+
+test('directional word boundaries are explicit errors without changing literal or counted forms', async () => {
+  const path='directional-boundary.txt'; await writeFile(join(work,path),'cat scatter\n');
+  for (const pattern of [String.raw`\b{start}cat`, String.raw`cat\b{end}`,
+    String.raw`\b{start-half}cat`, String.raw`cat\b{end-half}`, String.raw`\<cat`, String.raw`cat\>`]) {
+    const result=await direct(['--json','--regexp='+pattern,'--',path]);
+    assert.equal(result.exitCode,2,pattern); assert.equal(result.stdout,'');
+    assert.match(result.stderr,/regex parse error:.*unsupported directional word boundary/);
+  }
+  // Rust assertions are not valid class items; raw/hex angle brackets remain literal.
+  for (const pattern of [String.raw`[\b]`,String.raw`[\<]`,String.raw`[\>]`]) {
+    const result=await direct(['--json','--regexp='+pattern,'--',path]);
+    assert.equal(result.exitCode,2); assert.equal(result.stdout,''); assert.match(result.stderr,/regex parse error/);
+  }
+  for (const [pattern,text,expected] of [
+    [String.raw`\b{2}cat\b`,'cat scatter',['cat']],
+    [String.raw`\b\{start\}`,'x{start}',['{start}']],
+    [String.raw`\\b\{start\}`,String.raw`\b{start}`,[String.raw`\b{start}`]],
+    ['<cat>','<cat>',['<cat>']],
+    [String.raw`[\x3c\x3e]`,'<>',['<','>']],
+  ]) {
+    await writeFile(join(work,path),text+'\n');
+    const result=await direct(['--json','--regexp='+pattern,'--',path]);
+    assert.equal(result.exitCode,0,result.stderr);
+    assert.deepEqual(matches(result.stdout).flatMap(row=>row.submatches.map(match=>match.match.text)),expected,pattern);
+  }
+  const literal=String.raw`\b{start}cat\>`;await writeFile(join(work,path),literal+'\n');
+  const fixed=await direct(['--json','-F','--regexp='+literal,'--',path]);
+  assert.equal(fixed.exitCode,0,fixed.stderr);
+  assert.deepEqual(matches(fixed.stdout)[0].submatches.map(match=>match.match.text),[literal]);
+});
+
+test('directional word boundaries reach public grep as SEARCH_INVALID_PATTERN', async t => {
+  const path='directional-boundary-public.txt';await writeFile(join(work,path),'cat scatter\n');
+  const ctx=new Context();t.after(()=>ctx.fiber.dispose());
+  await installMemorySessions(ctx,load);await ctx.plugin(SystemPrompt,{});await ctx.plugin(ToolRuntime,{});
+  await ctx.plugin(nativeRegistry);await ctx.plugin(SessionProjectionRegistry);
+  await ctx.plugin(LocalFileSystem,{cwd:work});await ctx.plugin(WorkingDirectoryService,{defaultDirectory:work});
+  await ctx.plugin(OhSubprocessRuntime,{workspaceRoots:[work],temporaryRoot:temp});
+  await ctx.plugin(search,{sampleOverCapGlobResults:false,rawOutputMaxBytes:outputLimit,graceMs:200,stderrMaxBytes:10000});
+  const id='directional-boundary-public',session=await createSession(ctx,id,{cwd:work});
+  const agent={id,ctx,session,inject(){}},signal=new AbortController().signal;
+  const invoke=async pattern=>(await ctx.tools.execute({calls:[{id:id+'-grep',name:'grep',arguments:JSON.stringify({pattern,path})}],agent,signal})).results[0].result;
+  const rejected=await invoke(String.raw`\b{start}cat\b{end}`);
+  assert.equal(rejected.isError,true);assert.equal(rejected.error.info.code,'SEARCH_INVALID_PATTERN');
+  const control=await invoke(String.raw`\bcat\b`);
+  assert.equal(control.isError,false);assert.equal(control.value.matches.length,1);
+  assert.equal(ctx.subprocess.backend.live.size,0);
+});
