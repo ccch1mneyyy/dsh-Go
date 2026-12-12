@@ -107,4 +107,50 @@ void main() {
       }
     });
   }
+
+  test('import runner rejects a changed host before a queued rebuild', () async {
+    final a = FakePluginCarrier();
+    final b = FakePluginCarrier();
+    final ac = DshClient.withCarrier(a);
+    final bc = DshClient.withCarrier(b);
+    addTearDown(ac.close);
+    addTearDown(bc.close);
+    for (final carrier in [a, b]) {
+      carrier.handlers['pluginManager/listBundles'] = (_) => <Object?>[];
+      carrier.handlers['pluginManager/removeBundle'] = (args) => installResult(target: args['name'] as String);
+      carrier.handlers['pluginManager/installBundle'] = (_) => installResult(target: 'next-plugin');
+    }
+    final ah = fakeHost(ac, label: 'A');
+    final c = ProviderContainer(
+      overrides: [
+        activeHostProvider.overrideWith(FixedHost.new),
+        switchConnectionProvider.overrideWith(() => SwitchConnection(ah)),
+        activeConnectionProvider.overrideWith((ref) => ref.watch(switchConnectionProvider)),
+        readListIdentityProvider.overrideWithValue(null),
+        localSafeModeProvider.overrideWithValue(false),
+      ],
+    );
+    addTearDown(c.dispose);
+    c.listen(pluginInstallsProvider, (_, _) {});
+    final runner = c.read(pluginRunnerFactoryProvider)(c, ImportTarget(ah, isActive: true));
+    expect(runner, isA<QueuedPluginRunner>());
+
+    c.read(activeHostProvider.notifier).select(const HostRef.ssh('fake-host'));
+    c.read(switchConnectionProvider.notifier).set(fakeHost(bc, kind: HostKind.ssh, label: 'B'));
+    // No pump or queue read: enqueue must observe the changed owner itself.
+    final outcome = await runner
+        .install(
+          const PluginInstallRequest(
+            name: 'next-plugin',
+            spec: 'next-plugin@2.0.0',
+            replaceInstalled: true,
+          ),
+        )
+        .timeout(const Duration(seconds: 2));
+    expect(outcome.ok, isFalse);
+    for (final carrier in [a, b]) {
+      expect(carrier.argsOf('pluginManager/removeBundle'), isEmpty);
+      expect(carrier.argsOf('pluginManager/installBundle'), isEmpty);
+    }
+  });
 }
