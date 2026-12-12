@@ -1124,5 +1124,80 @@
   "devicesSignOutNotFound": "找不到这台设备，它可能已经退出了",
   "devicesSignOutInProgress": "正在退出，稍等再看",
   "devicesSignOutUnsupported": "这台设备的登录方式不能远程退出",
-  "devicesSignOutFailed": "没能退出，请重试"
+  "devicesSignOutFailed": "没能退出，请重试",
+  "dsImportTitle": "从 DeepSeek 导入对话",
+  "dsImportHint": "DeepSeek 里的历史对话会导进这个工作区，每段成为一个会话，一次最多 {max} 段。",
+  "@dsImportHint": {
+    "placeholders": {
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "dsImportUnavailable": "这台主机不支持导入 DeepSeek 对话",
+  "dsImportFromAccount": "从主机登录的 DeepSeek 账号导入",
+  "dsImportFromAccountHint": "主机会请 DeepSeek 打包导出，再下载导入，可能要等几分钟",
+  "dsImportFromArchive": "选择导出的 ZIP",
+  "dsImportFromArchiveHint": "在 DeepSeek 设置里「导出所有历史对话」得到的文件",
+  "dsImportStarting": "正在开始…",
+  "dsImportExporting": "DeepSeek 正在准备导出…",
+  "dsImportDownloading": "正在下载导出 {received} / {total} MB",
+  "@dsImportDownloading": {
+    "placeholders": {
+      "received": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "dsImportProgress": "正在导入 {done} / {total}",
+  "@dsImportProgress": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "dsImportKeepsWritten": "中途取消或断开，已导入的对话会保留",
+  "dsImportDone": "导入了 {count} 段对话",
+  "@dsImportDone": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "dsImportSkipped": "{count} 段没能导入",
+  "@dsImportSkipped": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "dsImportOmitted": "超过一次的上限，还有 {count} 段没导入",
+  "@dsImportOmitted": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "dsImportOpen": "打开第一段",
+  "dsImportCancelled": "已取消，已导入的对话会保留",
+  "dsImportInterrupted": "连接断了，已导入的对话会保留，可以再导一次",
+  "dsImportFailed": "导入失败，请重试",
+  "dsImportBusy": "主机上已经有一个导入在进行，稍后再试",
+  "dsImportSignedOut": "主机上没有登录 DeepSeek 账号，或这个账号没有对话",
+  "dsImportExportTimeout": "DeepSeek 导出太久没完成，请稍后再试",
+  "dsImportExportFailed": "没能从 DeepSeek 拿到导出，请稍后再试",
+  "dsImportTooLarge": "文件太大，超过了主机允许的上限",
+  "dsImportNotExport": "这不是 DeepSeek 导出的 ZIP，或者文件损坏了",
+  "dsImportEmpty": "导出里没有对话",
+  "dsImportNoWorkspace": "这个工作区已经不在了"
 }

@@ -37260,6 +37260,168 @@ abstract class L10n {
   /// **'没能退出，请重试'**
   String get devicesSignOutFailed;
 
+  /// No description provided for @dsImportTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'从 DeepSeek 导入对话'**
+  String get dsImportTitle;
+
+  /// No description provided for @dsImportHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'DeepSeek 里的历史对话会导进这个工作区，每段成为一个会话，一次最多 {max} 段。'**
+  String dsImportHint(int max);
+
+  /// No description provided for @dsImportUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台主机不支持导入 DeepSeek 对话'**
+  String get dsImportUnavailable;
+
+  /// No description provided for @dsImportFromAccount.
+  ///
+  /// In zh, this message translates to:
+  /// **'从主机登录的 DeepSeek 账号导入'**
+  String get dsImportFromAccount;
+
+  /// No description provided for @dsImportFromAccountHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'主机会请 DeepSeek 打包导出，再下载导入，可能要等几分钟'**
+  String get dsImportFromAccountHint;
+
+  /// No description provided for @dsImportFromArchive.
+  ///
+  /// In zh, this message translates to:
+  /// **'选择导出的 ZIP'**
+  String get dsImportFromArchive;
+
+  /// No description provided for @dsImportFromArchiveHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'在 DeepSeek 设置里「导出所有历史对话」得到的文件'**
+  String get dsImportFromArchiveHint;
+
+  /// No description provided for @dsImportStarting.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在开始…'**
+  String get dsImportStarting;
+
+  /// No description provided for @dsImportExporting.
+  ///
+  /// In zh, this message translates to:
+  /// **'DeepSeek 正在准备导出…'**
+  String get dsImportExporting;
+
+  /// No description provided for @dsImportDownloading.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在下载导出 {received} / {total} MB'**
+  String dsImportDownloading(String received, String total);
+
+  /// No description provided for @dsImportProgress.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在导入 {done} / {total}'**
+  String dsImportProgress(int done, int total);
+
+  /// No description provided for @dsImportKeepsWritten.
+  ///
+  /// In zh, this message translates to:
+  /// **'中途取消或断开，已导入的对话会保留'**
+  String get dsImportKeepsWritten;
+
+  /// No description provided for @dsImportDone.
+  ///
+  /// In zh, this message translates to:
+  /// **'导入了 {count} 段对话'**
+  String dsImportDone(int count);
+
+  /// No description provided for @dsImportSkipped.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 段没能导入'**
+  String dsImportSkipped(int count);
+
+  /// No description provided for @dsImportOmitted.
+  ///
+  /// In zh, this message translates to:
+  /// **'超过一次的上限，还有 {count} 段没导入'**
+  String dsImportOmitted(int count);
+
+  /// No description provided for @dsImportOpen.
+  ///
+  /// In zh, this message translates to:
+  /// **'打开第一段'**
+  String get dsImportOpen;
+
+  /// No description provided for @dsImportCancelled.
+  ///
+  /// In zh, this message translates to:
+  /// **'已取消，已导入的对话会保留'**
+  String get dsImportCancelled;
+
+  /// No description provided for @dsImportInterrupted.
+  ///
+  /// In zh, this message translates to:
+  /// **'连接断了，已导入的对话会保留，可以再导一次'**
+  String get dsImportInterrupted;
+
+  /// No description provided for @dsImportFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'导入失败，请重试'**
+  String get dsImportFailed;
+
+  /// No description provided for @dsImportBusy.
+  ///
+  /// In zh, this message translates to:
+  /// **'主机上已经有一个导入在进行，稍后再试'**
+  String get dsImportBusy;
+
+  /// No description provided for @dsImportSignedOut.
+  ///
+  /// In zh, this message translates to:
+  /// **'主机上没有登录 DeepSeek 账号，或这个账号没有对话'**
+  String get dsImportSignedOut;
+
+  /// No description provided for @dsImportExportTimeout.
+  ///
+  /// In zh, this message translates to:
+  /// **'DeepSeek 导出太久没完成，请稍后再试'**
+  String get dsImportExportTimeout;
+
+  /// No description provided for @dsImportExportFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没能从 DeepSeek 拿到导出，请稍后再试'**
+  String get dsImportExportFailed;
+
+  /// No description provided for @dsImportTooLarge.
+  ///
+  /// In zh, this message translates to:
+  /// **'文件太大，超过了主机允许的上限'**
+  String get dsImportTooLarge;
+
+  /// No description provided for @dsImportNotExport.
+  ///
+  /// In zh, this message translates to:
+  /// **'这不是 DeepSeek 导出的 ZIP，或者文件损坏了'**
+  String get dsImportNotExport;
+
+  /// No description provided for @dsImportEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'导出里没有对话'**
+  String get dsImportEmpty;
+
+  /// No description provided for @dsImportNoWorkspace.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个工作区已经不在了'**
+  String get dsImportNoWorkspace;
+
   /// No description provided for @remotePairEntry.
   ///
   /// In zh, this message translates to:

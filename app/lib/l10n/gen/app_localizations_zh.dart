@@ -20279,6 +20279,99 @@ class L10nZh extends L10n {
   String get devicesSignOutFailed => '没能退出，请重试';
 
   @override
+  String get dsImportTitle => '从 DeepSeek 导入对话';
+
+  @override
+  String dsImportHint(int max) {
+    return 'DeepSeek 里的历史对话会导进这个工作区，每段成为一个会话，一次最多 $max 段。';
+  }
+
+  @override
+  String get dsImportUnavailable => '这台主机不支持导入 DeepSeek 对话';
+
+  @override
+  String get dsImportFromAccount => '从主机登录的 DeepSeek 账号导入';
+
+  @override
+  String get dsImportFromAccountHint => '主机会请 DeepSeek 打包导出，再下载导入，可能要等几分钟';
+
+  @override
+  String get dsImportFromArchive => '选择导出的 ZIP';
+
+  @override
+  String get dsImportFromArchiveHint => '在 DeepSeek 设置里「导出所有历史对话」得到的文件';
+
+  @override
+  String get dsImportStarting => '正在开始…';
+
+  @override
+  String get dsImportExporting => 'DeepSeek 正在准备导出…';
+
+  @override
+  String dsImportDownloading(String received, String total) {
+    return '正在下载导出 $received / $total MB';
+  }
+
+  @override
+  String dsImportProgress(int done, int total) {
+    return '正在导入 $done / $total';
+  }
+
+  @override
+  String get dsImportKeepsWritten => '中途取消或断开，已导入的对话会保留';
+
+  @override
+  String dsImportDone(int count) {
+    return '导入了 $count 段对话';
+  }
+
+  @override
+  String dsImportSkipped(int count) {
+    return '$count 段没能导入';
+  }
+
+  @override
+  String dsImportOmitted(int count) {
+    return '超过一次的上限，还有 $count 段没导入';
+  }
+
+  @override
+  String get dsImportOpen => '打开第一段';
+
+  @override
+  String get dsImportCancelled => '已取消，已导入的对话会保留';
+
+  @override
+  String get dsImportInterrupted => '连接断了，已导入的对话会保留，可以再导一次';
+
+  @override
+  String get dsImportFailed => '导入失败，请重试';
+
+  @override
+  String get dsImportBusy => '主机上已经有一个导入在进行，稍后再试';
+
+  @override
+  String get dsImportSignedOut => '主机上没有登录 DeepSeek 账号，或这个账号没有对话';
+
+  @override
+  String get dsImportExportTimeout => 'DeepSeek 导出太久没完成，请稍后再试';
+
+  @override
+  String get dsImportExportFailed => '没能从 DeepSeek 拿到导出，请稍后再试';
+
+  @override
+  String get dsImportTooLarge => '文件太大，超过了主机允许的上限';
+
+  @override
+  String get dsImportNotExport => '这不是 DeepSeek 导出的 ZIP，或者文件损坏了';
+
+  @override
+  String get dsImportEmpty => '导出里没有对话';
+
+  @override
+  String get dsImportNoWorkspace => '这个工作区已经不在了';
+
+  @override
   String get remotePairEntry => '扫码配对电脑';
 
   @override

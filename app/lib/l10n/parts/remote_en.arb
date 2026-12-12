@@ -527,5 +527,80 @@
   "devicesSignOutNotFound": "That device couldn’t be found. It may have signed out already.",
   "devicesSignOutInProgress": "Signing out. Check again in a moment.",
   "devicesSignOutUnsupported": "This device’s sign-in can’t be revoked remotely",
-  "devicesSignOutFailed": "Couldn’t sign out. Try again."
+  "devicesSignOutFailed": "Couldn’t sign out. Try again.",
+  "dsImportTitle": "Import DeepSeek chats",
+  "dsImportHint": "Your DeepSeek chat history comes into this workspace, one session per chat, up to {max} at a time.",
+  "@dsImportHint": {
+    "placeholders": {
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "dsImportUnavailable": "This host can’t import DeepSeek chats",
+  "dsImportFromAccount": "From the host’s DeepSeek account",
+  "dsImportFromAccountHint": "The host asks DeepSeek for an export, then downloads and imports it. This can take a few minutes.",
+  "dsImportFromArchive": "Choose an export ZIP",
+  "dsImportFromArchiveHint": "The file from “Export all chats” in DeepSeek’s settings",
+  "dsImportStarting": "Starting…",
+  "dsImportExporting": "DeepSeek is preparing the export…",
+  "dsImportDownloading": "Downloading the export {received} / {total} MB",
+  "@dsImportDownloading": {
+    "placeholders": {
+      "received": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "dsImportProgress": "Importing {done} / {total}",
+  "@dsImportProgress": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "dsImportKeepsWritten": "If you cancel or the connection drops, chats already imported are kept",
+  "dsImportDone": "Imported {count, plural, =1{1 chat} other{{count} chats}}",
+  "@dsImportDone": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "dsImportSkipped": "{count, plural, =1{1 chat couldn’t be imported} other{{count} chats couldn’t be imported}}",
+  "@dsImportSkipped": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "dsImportOmitted": "{count, plural, =1{1 more chat is over the limit and wasn’t imported} other{{count} more chats are over the limit and weren’t imported}}",
+  "@dsImportOmitted": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "dsImportOpen": "Open the first one",
+  "dsImportCancelled": "Cancelled. Chats already imported are kept.",
+  "dsImportInterrupted": "The connection dropped. Chats already imported are kept; you can import again.",
+  "dsImportFailed": "Import failed. Try again.",
+  "dsImportBusy": "Another import is running on the host. Try again later.",
+  "dsImportSignedOut": "The host isn’t signed in to DeepSeek, or the account has no chats",
+  "dsImportExportTimeout": "DeepSeek took too long to export. Try again later.",
+  "dsImportExportFailed": "Couldn’t get the export from DeepSeek. Try again later.",
+  "dsImportTooLarge": "The file is larger than the host allows",
+  "dsImportNotExport": "This isn’t a DeepSeek export ZIP, or it’s damaged",
+  "dsImportEmpty": "The export has no chats",
+  "dsImportNoWorkspace": "This workspace no longer exists"
 }
