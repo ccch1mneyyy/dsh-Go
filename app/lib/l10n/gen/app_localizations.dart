@@ -9518,6 +9518,18 @@ abstract class L10n {
   /// **'用户留言'**
   String get chatTimelineMsgUserNote;
 
+  /// No description provided for @chatRetrying.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在重试…'**
+  String get chatRetrying;
+
+  /// No description provided for @chatContinuing.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在继续…'**
+  String get chatContinuing;
+
   /// No description provided for @commonCancel.
   ///
   /// In zh, this message translates to:

@@ -166,6 +166,9 @@ class ChatList extends ConsumerStatefulWidget {
 }
 
 class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMixin, _Landing {
+  /// A failed turn is being run again (see [_noticeAction]).
+  bool _rerunning = false;
+
   @override
   late final _scroll = _TopBoundedScrollController(_leadingBoundary, _prependCorrection);
   @override
@@ -1780,9 +1783,19 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     // DSH 0.3 主机能把它点名的这一轮原地再跑一次,不多发一条消息。
     if (s.conversationContinuation == notice.seq) {
       final chat = ref.read(chatProvider(widget.sessionId).notifier);
+      final retry = notice.kind == 'error';
+      // The label turns to say it is on its way; the Host's next frame takes
+      // the notice's button away once the turn runs again.
       return (
-        label: notice.kind == 'error' ? appL10n.commonRetry : appL10n.commonContinue,
-        onPressed: () => chat.continueFailedTurn(),
+        label: _rerunning
+            ? (retry ? appL10n.chatRetrying : appL10n.chatContinuing)
+            : (retry ? appL10n.commonRetry : appL10n.commonContinue),
+        onPressed: () async {
+          if (_rerunning) return;
+          setState(() => _rerunning = true);
+          await chat.continueFailedTurn();
+          if (mounted) setState(() => _rerunning = false);
+        },
       );
     }
     final turn = s.turns.where((turn) => turn.endSeq == notice.seq).firstOrNull;

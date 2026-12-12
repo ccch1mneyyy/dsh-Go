@@ -3248,6 +3248,8 @@
   "chatTimelineMsgControlReply": "记录任务状态的变化，再使用回复引用通过 timeline_reply 说明结果或阻碍。",
   "chatTimelineMsgNoteRequest": "请在安全节点处理用户留言，使用回复引用通过 timeline_reply 保存结果，然后继续当前工作。",
   "chatTimelineMsgUserNote": "用户留言",
+  "chatRetrying": "正在重试…",
+  "chatContinuing": "正在继续…",
   "commonCancel": "取消",
   "commonRetry": "重试",
   "commonClose": "关闭",

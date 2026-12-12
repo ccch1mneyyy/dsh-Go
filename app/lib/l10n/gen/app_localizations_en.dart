@@ -5489,6 +5489,12 @@ class L10nEn extends L10n {
   String get chatTimelineMsgUserNote => 'User message';
 
   @override
+  String get chatRetrying => 'Retrying…';
+
+  @override
+  String get chatContinuing => 'Continuing…';
+
+  @override
   String get commonCancel => 'Cancel';
 
   @override

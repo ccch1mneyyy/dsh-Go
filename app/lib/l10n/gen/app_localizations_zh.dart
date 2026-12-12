@@ -5163,6 +5163,12 @@ class L10nZh extends L10n {
   String get chatTimelineMsgUserNote => '用户留言';
 
   @override
+  String get chatRetrying => '正在重试…';
+
+  @override
+  String get chatContinuing => '正在继续…';
+
+  @override
   String get commonCancel => '取消';
 
   @override

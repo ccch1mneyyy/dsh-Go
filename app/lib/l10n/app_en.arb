@@ -1571,6 +1571,8 @@
   "chatTimelineMsgControlReply": "Record any task state changes. Use the reply reference with timeline_reply to report the outcome or blocker.",
   "chatTimelineMsgNoteRequest": "At a safe checkpoint, address the user’s message. Save the outcome with timeline_reply using the reply reference, then continue ongoing work.",
   "chatTimelineMsgUserNote": "User message",
+  "chatRetrying": "Retrying…",
+  "chatContinuing": "Continuing…",
   "commonCancel": "Cancel",
   "commonRetry": "Retry",
   "commonClose": "Close",

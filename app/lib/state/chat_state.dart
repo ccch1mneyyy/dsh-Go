@@ -1515,14 +1515,14 @@ class ChatController extends Notifier<ChatState> {
     }
   }
 
-  /// Explicit recovery for an older Host that lost a claimed input. It never
-  /// writes into the composer, and rechecks identity after the editor/sync wait.
   /// Has the Host run again, in place and with no new message, the failed
   /// turn it offered as [ChatState.conversationContinuation]. False when it
-  /// refused; the turn stays as it was and the error says why.
+  /// refused; the turn stays as it was and the error says why. A second press
+  /// while the first is on its way does nothing.
   Future<bool> continueFailedTurn() async {
     final client = _client;
-    if (client == null || state.conversationContinuation == null) return false;
+    if (client == null || state.conversationContinuation == null || _continuing) return false;
+    _continuing = true;
     try {
       await client.continueConversation(sessionId);
       return true;
@@ -1531,9 +1531,15 @@ class ChatController extends Notifier<ChatState> {
         state = state.copyWith(error: chatErrorText(e, action: appL10n.stateSendFailed));
       }
       return false;
+    } finally {
+      _continuing = false;
     }
   }
 
+  bool _continuing = false;
+
+  /// Explicit recovery for an older Host that lost a claimed input. It never
+  /// writes into the composer, and rechecks identity after the editor/sync wait.
   Future<bool> retryFailed(PendingPrompt prompt, String text) async {
     if (!_retryingFailed.add(prompt.requestId)) return false;
     try {
