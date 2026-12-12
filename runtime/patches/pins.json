@@ -994,6 +994,14 @@
     "ohos-workspace-changes.diff": {},
     "ohos-workspace-edit.diff": {},
     "ohos-workspace-grant-paths.diff": {},
+    "ohos/dsh-deepseek-chat-import.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-deepseek-chat-import/lib/index.js": {
+          "after": "af5ad67cbe70dea70bfc4a26ac78e0099c823a3e05194d571007d568dbdd5fc4",
+          "before": "0d6d285cee84eed650e5bd17a6e504cb8f14084cccaa1c3794b6a86ea7d64ff1"
+        }
+      }
+    },
     "pi-ai.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.js": {
@@ -1373,7 +1381,8 @@
       "ohos-mcp-start-close.diff",
       "ohos-jobs-active.diff",
       "ohos-piai-text-preabort.diff",
-      "ohos-inspector-unavailable.diff"
+      "ohos-inspector-unavailable.diff",
+      "ohos/dsh-deepseek-chat-import.diff"
     ]
   }
 }
