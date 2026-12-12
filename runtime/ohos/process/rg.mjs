@@ -1,6 +1,6 @@
 import { isUtf8 } from 'node:buffer';
 import { isRgFilesystemError, rgDiagnostic, selectRgFiles, validateRgGlobs } from './rg-select.mjs';
-const unsupported = detail => ({ stdout: '', stderr: `rg: 鸿蒙本机尚不支持${detail}，可以连接电脑执行\n`, exitCode: 2 });
+const unsupported = (detail, path) => ({ stdout: '', stderr: `rg: ${path === undefined ? '' : JSON.stringify(path) + ': '}鸿蒙本机尚不支持${detail}，可以连接电脑执行\n`, exitCode: 2 });
 const flags = new Set(['--files', '--json', '--no-ignore', '--hidden', '--case-sensitive', '--ignore-case', '-i', '-s', '-n', '--line-number', '-F', '--fixed-strings', '--text', '-a']);
 // UTF-8 字节预算：先检查，再展开为 RE2JS 的 number[]；不降低原 JSON 输出预算。
 const maxJsonLineBytes = 4 * 1024 * 1024;
@@ -150,6 +150,10 @@ async function searchJson({ ctx, options, rawPatterns, fixed, globs, paths }) {
   // an error remains exit 2; it must not look like a complete successful search.
   const records = [], diagnostics = selected.stderr ? [selected.stderr] : [];
   let outputBytes = 0, failed = selected.exitCode > 1;
+  const rejectFile = (path, detail) => {
+    failed = true;
+    diagnostics.push(unsupported(detail, path).stderr);
+  };
   const filePaths = [...explicit, ...selected.stdout.split('\0').filter(Boolean)];
   for (let fileIndex = 0; fileIndex < filePaths.length; fileIndex++) {
     const path = filePaths[fileIndex];
@@ -167,19 +171,26 @@ async function searchJson({ ctx, options, rawPatterns, fixed, globs, paths }) {
     // rg 的 UTF-8 BOM 探测仅移除文件最前的一枚 BOM；JSON 坐标以解码后字节计。
     if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) bytes = bytes.subarray(3);
     if (!options.includes('--text') && !options.includes('-a') && bytes.includes(0)) {
-      if (fileIndex < explicit.length) return unsupported('默认二进制文件搜索；可明确使用 --text');
+      if (fileIndex < explicit.length) rejectFile(path, '默认二进制文件搜索；可明确使用 --text');
       continue;
     }
     // 公开 API 只验证编码，不为验证分配整文件的临时 UTF-16 字符串。
-    if (!isUtf8(bytes)) return unsupported('非 UTF-8 文件的 JSON 文本搜索');
+    if (!isUtf8(bytes)) { rejectFile(path, '非 UTF-8 文件的 JSON 文本搜索'); continue; }
     let displayPath = path;
     for (const literal of paths.filter(value => value.startsWith('-'))) {
       const absolute = ctx.fs.resolvePath(ctx.cwd, literal);
       if (path === absolute || path.startsWith(absolute + '/')) { displayPath = literal + path.slice(absolute.length); break; }
     }
+    // Rejecting a file discards only that file's rows and output charge.
+    // Other readable files remain useful as an explicitly incomplete search.
+    const recordStart = records.length, bytesStart = outputBytes;
     for (let start = 0, number = 1; start < bytes.length; number++) {
       const newline = bytes.indexOf(10, start), end = newline < 0 ? bytes.length : newline;
-      if (end - start > maxJsonLineBytes) return unsupported(`超过 ${maxJsonLineBytes} 字节的 JSON 搜索单行（第 ${number} 行为 ${end - start} 字节；不含 LF，含 CR，文件首 UTF-8 BOM 不计入）`);
+      if (end - start > maxJsonLineBytes) {
+        records.length = recordStart; outputBytes = bytesStart;
+        rejectFile(path, `超过 ${maxJsonLineBytes} 字节的 JSON 搜索单行（第 ${number} 行为 ${end - start} 字节；不含 LF，含 CR，文件首 UTF-8 BOM 不计入）`);
+        break;
+      }
       const line = bytes.subarray(start, end), matcher = regex.matcher(Array.from(line)), submatches = [];
       let matched = false, nonemptyEnd = -1;
       while (matcher.find()) {

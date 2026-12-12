@@ -32,7 +32,7 @@ before(async () => {
 });
 after(async () => { await runtime?.dispose(); await rm(root, { recursive: true, force: true }); });
 const matches = text => text.trim().split('\n').filter(Boolean).map(JSON.parse).map(record => record.data);
-async function direct(args, { paddedView = false } = {}) {
+async function direct(args, { paddedView = false, maxOutputSize = outputLimit } = {}) {
   const reads = [];
   const fs = new Proxy(filesystem.fs, { get(target, key) {
     const value = target[key];
@@ -51,7 +51,7 @@ async function direct(args, { paddedView = false } = {}) {
   } });
   // resolvePath is synchronous in IFileSystem; preserve that public contract.
   const counted = new Proxy(fs, { get(target, key) { return key === 'resolvePath' ? filesystem.fs.resolvePath : target[key]; } });
-  const result = await executeRg(args, { fs: counted, cwd: work, limits: { maxArrayElements: 1000000, maxOutputSize: outputLimit, maxGlobOperations: 1000000 }, origCommand: () => { throw new Error('unexpected origCommand'); } });
+  const result = await executeRg(args, { fs: counted, cwd: work, limits: { maxArrayElements: 1000000, maxOutputSize, maxGlobOperations: 1000000 }, origCommand: () => { throw new Error('unexpected origCommand'); } });
   return { ...result, reads: reads.map(path => path.slice(work.length + 1)) };
 }
 async function worker(args) {
@@ -196,4 +196,89 @@ test('真实 DSH 把超行预算传播为 SEARCH_FAILED', async t => {
   assert.equal(result.error.info.code, 'SEARCH_FAILED');
   assert.match(JSON.stringify(result), /4194304/);
   assert.equal(ctx.subprocess.backend.live.size, 0);
+});
+
+test('mixed UTF-8 search retains valid files around an unsupported file', async () => {
+  const folder = 'mixed-utf8-partial';
+  await mkdir(join(work, folder));
+  await writeFile(join(work, folder, 'a-valid.txt'), 'needle one\n');
+  await writeFile(join(work, folder, 'm-invalid.txt'), Buffer.from([0x80, 0x0a]));
+  await writeFile(join(work, folder, 'z-valid.txt'), 'needle two\n');
+  const args = ['--json', '--regexp=needle', '--', folder];
+  const result = await worker(args);
+  assert.equal(result.exitCode, 2);
+  assert.match(result.stderr, /非 UTF-8/);
+  assert.deepEqual(matches(result.stdout).map(row => row.path.text).sort(), [folder+'/a-valid.txt', folder+'/z-valid.txt']);
+});
+
+test('mixed UTF-8 public grep preserves results with an incomplete diagnostic', async t => {
+  const loadPlugin = name => import(pathToFileURL(require.resolve('@deepseek-ai/' + name)));
+  const [{ Context }, { SystemPrompt }, { ToolRuntime }, nativeRegistry, { SessionProjectionRegistry },
+    { LocalFileSystem }, { WorkingDirectoryService }, { default: OhSubprocessRuntime },
+    { createSession, installMemorySessions }] = await Promise.all([
+    ...['cordis', 'dsh-system-prompt', 'dsh-tools', 'dsh-tool-registry-native', 'dsh-session-projection',
+      'dsh-fs-local', 'dsh-working-directory'].map(loadPlugin),
+    import(new URL('index.mjs', processRoot)), import('./session-fixture.mjs'),
+  ]);
+  const folder='mixed-public';await mkdir(join(work, folder));
+  await writeFile(join(work,folder,'a-valid.txt'),'needle first\n');
+  await writeFile(join(work,folder,'m-invalid.txt'),Buffer.from([0x80,0x0a]));
+  await writeFile(join(work,folder,'z-valid.txt'),'needle last\n');
+  const ctx=new Context();t.after(()=>ctx.fiber.dispose());
+  await installMemorySessions(ctx,load);await ctx.plugin(SystemPrompt,{});await ctx.plugin(ToolRuntime,{});
+  await ctx.plugin(nativeRegistry);await ctx.plugin(SessionProjectionRegistry);
+  await ctx.plugin(LocalFileSystem,{cwd:work});await ctx.plugin(WorkingDirectoryService,{defaultDirectory:work});
+  await ctx.plugin(OhSubprocessRuntime,{workspaceRoots:[work],temporaryRoot:temp});
+  await ctx.plugin(search,{sampleOverCapGlobResults:false,rawOutputMaxBytes:outputLimit,graceMs:200,stderrMaxBytes:10000});
+  const id='mixed-public',session=await createSession(ctx,id,{cwd:work});
+  const agent={id,ctx,session,inject(){}};const signal=new AbortController().signal;
+  const args={pattern:'needle',path:folder};
+  const raw=await search.runRipgrep(ctx,{agent,signal},'grep',search.buildGrepCommand(args),outputLimit,200,10000);
+  const batch=await ctx.tools.execute({calls:[{id:id+'-grep',name:'grep',arguments:JSON.stringify(args)}],agent,signal});
+  const result=batch.results[0].result;
+  assert.equal(raw.exitCode,2);assert.match(raw.stderr,/非 UTF-8/);
+  assert.equal(search.parseGrepMatches(raw.stdout).length,2);
+  assert.equal(result.isError,false);
+  assert.match(result.value.incomplete,/mixed-public\/m-invalid.txt/);
+  assert.deepEqual(result.value.matches.map(row=>row.path).sort(), [folder+'/a-valid.txt',folder+'/z-valid.txt']);
+  assert.equal(ctx.subprocess.backend.live.size,0);
+});
+
+
+test('mixed explicit binary rejection keeps neighboring files and the text opt-in', async () => {
+  const folder = 'mixed-binary'; await mkdir(join(work, folder));
+  const paths = ['a.txt', 'binary.txt', 'z.txt'].map(name => folder + '/' + name);
+  await writeFile(join(work, paths[0]), 'needle first\n');
+  await writeFile(join(work, paths[1]), 'needle\0binary\n');
+  await writeFile(join(work, paths[2]), 'needle last\n');
+  const args = ['--json', '--regexp=needle', '--', ...paths];
+  const rejected = await direct(args);
+  assert.equal(rejected.exitCode, 2); assert.match(rejected.stderr, /mixed-binary\/binary.txt.*默认二进制/);
+  assert.deepEqual(matches(rejected.stdout).map(row => row.path.text), [paths[0], paths[2]]);
+  assert.deepEqual(rejected.reads, paths);
+  const text = await direct(['--text', ...args]);
+  assert.equal(text.exitCode, 0, text.stderr);
+  assert.deepEqual(matches(text.stdout).map(row => row.path.text), paths);
+});
+
+test('mixed overlong file retracts its rows and budget while preserving other files', async () => {
+  const folder = 'mixed-overlong'; await mkdir(join(work, folder));
+  const paths = ['a.txt', 'overlong.txt', 'z.txt'].map(name => folder + '/' + name);
+  await writeFile(join(work, paths[0]), 'needle first\n');
+  await writeFile(join(work, paths[1]), 'needle rejected\n' + 'x'.repeat(limit + 1));
+  await writeFile(join(work, paths[2]), 'needle ' + 'z'.repeat(512) + '\n');
+  const args = ['--json', '--regexp=needle', '--'];
+  const complete = await direct([...args, paths[0], paths[2]]);
+  assert.equal(complete.exitCode, 0, complete.stderr);
+  const maxOutputSize = Buffer.byteLength(complete.stdout);
+  const incomplete = await direct([...args, ...paths], { maxOutputSize });
+  assert.equal(incomplete.exitCode, 2);
+  assert.equal(incomplete.stdout, complete.stdout, 'rejected rows must not consume the remaining output budget');
+  assert.match(incomplete.stderr, /mixed-overlong\/overlong.txt.*第 2 行为 4194305 字节/);
+  assert.deepEqual(incomplete.reads, paths);
+  const alone = await direct([...args, paths[1]], { maxOutputSize });
+  assert.equal(alone.exitCode, 2); assert.equal(alone.stdout, '', 'a rejected file contributes no partial rows');
+  const globalLimit = await direct([...args, paths[0], paths[2]], { maxOutputSize: maxOutputSize - 1 });
+  assert.equal(globalLimit.exitCode, 2); assert.equal(globalLimit.stdout, '');
+  assert.match(globalLimit.stderr, /JSON 输出超过解释器上限/);
 });
