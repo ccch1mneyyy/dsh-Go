@@ -157,3 +157,54 @@ test('public install resolves an allowed tilde dependency at cold start', { time
   await executeTool(f.ctx, '1.0.0');
   f.facts.toolExecuted = true;
 });
+
+test('public manager installs and removes an allowed tilde root bundle', { timeout: 30000 }, async t => {
+  const rootName = 'ohos~owned-js-bundle';
+  const manifest = { name: rootName, version: '1.0.0', type: 'module',
+    exports: { '.': './index.mjs', './package.json': './package.json' },
+    dsh: { bundle: { patch: 'cordis.patch.yml' } } };
+  const manifestBytes = JSON.stringify(manifest);
+  const archive = gzipSync(Buffer.concat([
+    tarFile('package.json', manifestBytes), tarFile('index.mjs', toolSource('1.0.0')),
+    tarFile('cordis.patch.yml', '[]\n'), Buffer.alloc(1024),
+  ]));
+  const published = { ...manifest, dist: {
+    integrity: 'sha512-' + createHash('sha512').update(archive).digest('base64'),
+    tarball: 'https://registry.ohos-fixture.test/root-bundle.tgz',
+  } };
+  const f = await fixture(t, {}, { network: {
+    onRequest(req, res) {
+      if (req.url === '/root-bundle.tgz') res.end(archive);
+      else if (decodeURIComponent(req.url) === '/' + rootName) res.end(JSON.stringify({
+        name: rootName, 'dist-tags': { latest: '1.0.0' }, versions: { '1.0.0': published },
+      }));
+      else return false;
+      return true;
+    },
+  } });
+  f.facts.fixturePackage = { manifest, tarballSha256: createHash('sha256').update(archive).digest('hex') };
+  const inspection = await f.invoke('inspect', rootName + '@1.0.0', { registry: f.registry });
+  assert.equal(inspection.status, 'accepted', JSON.stringify(inspection));
+  assert.equal(inspection.name, rootName);
+  f.facts.before = await f.snapshot();
+  const installed = await f.invoke('installBundle', rootName + '@1.0.0', { registry: f.registry, enabled: false });
+  f.facts.afterInstall = await f.snapshot();
+  assert.equal(installed.application, 'restart-required', JSON.stringify(installed));
+  assert.equal(installed.bundle, rootName);
+  const selected = selectedPackage(f.dir, rootName);
+  assert.equal(typeof selected, 'string');
+  assert.equal(await readFile(join(selected, 'package.json'), 'utf8'), manifestBytes);
+  const listed = (await f.manager.listBundles()).find(row => row.name === rootName);
+  f.facts.listed = listed;
+  assert.equal(listed.installed, true); assert.equal(listed.enabled, false);
+  assert.equal(listed.version, '1.0.0'); assert.equal(listed.error, undefined);
+  const removed = await f.invoke('removeBundle', rootName);
+  assert.equal(removed.application, 'restart-required', JSON.stringify(removed));
+  assert.equal(removed.packageResult.exitCode, 0);
+  const profile = JSON.parse(await readFile(f.manifestPath, 'utf8'));
+  const active = JSON.parse(await readFile(join(f.dir, '.plugin-manager/ohos/active.json'), 'utf8'));
+  assert.equal(Object.hasOwn(profile.dependencies, rootName), false);
+  assert.equal(Object.hasOwn(active.packages, rootName), false);
+  await assert.rejects(readFile(join(f.dir, '.plugin-manager/ohos/transaction.json')), { code: 'ENOENT' });
+  f.facts.removal = { profile, active, transaction: 'absent' };
+});
