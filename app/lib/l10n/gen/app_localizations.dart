@@ -33660,6 +33660,144 @@ abstract class L10n {
   /// **'没能从工坊安装'**
   String get pluginsWorkshopInstallFailed;
 
+  /// No description provided for @connectorsTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'连接器与 MCP'**
+  String get connectorsTitle;
+
+  /// No description provided for @connectorsEntryHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'{connected} 个账号已连接 · {running} 个 MCP 服务器在运行'**
+  String connectorsEntryHint(int connected, int running);
+
+  /// No description provided for @connectorsHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'官方连接器登录的账号，和主机上运行的 MCP 服务器。连接器的开关在「DSH 官方」插件里。'**
+  String get connectorsHint;
+
+  /// No description provided for @connectorsAccounts.
+  ///
+  /// In zh, this message translates to:
+  /// **'账号'**
+  String get connectorsAccounts;
+
+  /// No description provided for @connectorsServers.
+  ///
+  /// In zh, this message translates to:
+  /// **'MCP 服务器'**
+  String get connectorsServers;
+
+  /// No description provided for @connectorsEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没有连接器或 MCP 服务器'**
+  String get connectorsEmpty;
+
+  /// No description provided for @connectorsEmptyHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'在插件里打开飞书、钉钉、Notion 这类官方连接器，或在主机配置里加 MCP 服务器'**
+  String get connectorsEmptyHint;
+
+  /// No description provided for @connectorsFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没成功，请重试'**
+  String get connectorsFailed;
+
+  /// No description provided for @connectorsActions.
+  ///
+  /// In zh, this message translates to:
+  /// **'更多操作'**
+  String get connectorsActions;
+
+  /// No description provided for @connectorsProbe.
+  ///
+  /// In zh, this message translates to:
+  /// **'测试连接'**
+  String get connectorsProbe;
+
+  /// No description provided for @connectorsRestart.
+  ///
+  /// In zh, this message translates to:
+  /// **'重启'**
+  String get connectorsRestart;
+
+  /// No description provided for @connectorsStateConnected.
+  ///
+  /// In zh, this message translates to:
+  /// **'已连接'**
+  String get connectorsStateConnected;
+
+  /// No description provided for @connectorsStateConnecting.
+  ///
+  /// In zh, this message translates to:
+  /// **'连接中'**
+  String get connectorsStateConnecting;
+
+  /// No description provided for @connectorsStateAuthorize.
+  ///
+  /// In zh, this message translates to:
+  /// **'需要授权'**
+  String get connectorsStateAuthorize;
+
+  /// No description provided for @connectorsStateFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'出错了'**
+  String get connectorsStateFailed;
+
+  /// No description provided for @connectorsStateStopped.
+  ///
+  /// In zh, this message translates to:
+  /// **'已停止'**
+  String get connectorsStateStopped;
+
+  /// No description provided for @connectorsRemoved.
+  ///
+  /// In zh, this message translates to:
+  /// **'已从配置里删除，清理没完成'**
+  String get connectorsRemoved;
+
+  /// No description provided for @connectorsProbeOk.
+  ///
+  /// In zh, this message translates to:
+  /// **'连通了，用了 {ms} 毫秒'**
+  String connectorsProbeOk(int ms);
+
+  /// No description provided for @connectorsProbeFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没连通'**
+  String get connectorsProbeFailed;
+
+  /// No description provided for @connectorsTools.
+  ///
+  /// In zh, this message translates to:
+  /// **'提供 {count} 个工具'**
+  String connectorsTools(int count);
+
+  /// No description provided for @connectorsToolsTruncated.
+  ///
+  /// In zh, this message translates to:
+  /// **'工具太多，只列出了一部分'**
+  String get connectorsToolsTruncated;
+
+  /// No description provided for @connectorsStateTools.
+  ///
+  /// In zh, this message translates to:
+  /// **'已连接 · {count} 个工具'**
+  String connectorsStateTools(int count);
+
+  /// No description provided for @connectorsStateCredentials.
+  ///
+  /// In zh, this message translates to:
+  /// **'缺少凭据'**
+  String get connectorsStateCredentials;
+
   /// No description provided for @plugslotsSurfaceComposerTools.
   ///
   /// In zh, this message translates to:

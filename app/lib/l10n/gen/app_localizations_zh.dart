@@ -18221,6 +18221,83 @@ class L10nZh extends L10n {
   String get pluginsWorkshopInstallFailed => '没能从工坊安装';
 
   @override
+  String get connectorsTitle => '连接器与 MCP';
+
+  @override
+  String connectorsEntryHint(int connected, int running) {
+    return '$connected 个账号已连接 · $running 个 MCP 服务器在运行';
+  }
+
+  @override
+  String get connectorsHint => '官方连接器登录的账号，和主机上运行的 MCP 服务器。连接器的开关在「DSH 官方」插件里。';
+
+  @override
+  String get connectorsAccounts => '账号';
+
+  @override
+  String get connectorsServers => 'MCP 服务器';
+
+  @override
+  String get connectorsEmpty => '还没有连接器或 MCP 服务器';
+
+  @override
+  String get connectorsEmptyHint => '在插件里打开飞书、钉钉、Notion 这类官方连接器，或在主机配置里加 MCP 服务器';
+
+  @override
+  String get connectorsFailed => '没成功，请重试';
+
+  @override
+  String get connectorsActions => '更多操作';
+
+  @override
+  String get connectorsProbe => '测试连接';
+
+  @override
+  String get connectorsRestart => '重启';
+
+  @override
+  String get connectorsStateConnected => '已连接';
+
+  @override
+  String get connectorsStateConnecting => '连接中';
+
+  @override
+  String get connectorsStateAuthorize => '需要授权';
+
+  @override
+  String get connectorsStateFailed => '出错了';
+
+  @override
+  String get connectorsStateStopped => '已停止';
+
+  @override
+  String get connectorsRemoved => '已从配置里删除，清理没完成';
+
+  @override
+  String connectorsProbeOk(int ms) {
+    return '连通了，用了 $ms 毫秒';
+  }
+
+  @override
+  String get connectorsProbeFailed => '没连通';
+
+  @override
+  String connectorsTools(int count) {
+    return '提供 $count 个工具';
+  }
+
+  @override
+  String get connectorsToolsTruncated => '工具太多，只列出了一部分';
+
+  @override
+  String connectorsStateTools(int count) {
+    return '已连接 · $count 个工具';
+  }
+
+  @override
+  String get connectorsStateCredentials => '缺少凭据';
+
+  @override
   String get plugslotsSurfaceComposerTools => '加号面板';
 
   @override

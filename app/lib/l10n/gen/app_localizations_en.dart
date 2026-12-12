@@ -19167,6 +19167,92 @@ class L10nEn extends L10n {
   String get pluginsWorkshopInstallFailed => 'Couldn’t install from Workshop';
 
   @override
+  String get connectorsTitle => 'Connectors & MCP';
+
+  @override
+  String connectorsEntryHint(int connected, int running) {
+    return '$connected accounts connected · $running MCP servers running';
+  }
+
+  @override
+  String get connectorsHint =>
+      'Accounts official connectors sign in to, and the MCP servers the host runs. Connectors are switched on in DSH Official plugins.';
+
+  @override
+  String get connectorsAccounts => 'Accounts';
+
+  @override
+  String get connectorsServers => 'MCP servers';
+
+  @override
+  String get connectorsEmpty => 'No connectors or MCP servers yet';
+
+  @override
+  String get connectorsEmptyHint =>
+      'Switch on an official connector such as Feishu, DingTalk or Notion in plugins, or add an MCP server in the host’s config';
+
+  @override
+  String get connectorsFailed => 'That didn’t work. Try again';
+
+  @override
+  String get connectorsActions => 'More actions';
+
+  @override
+  String get connectorsProbe => 'Test connection';
+
+  @override
+  String get connectorsRestart => 'Restart';
+
+  @override
+  String get connectorsStateConnected => 'Connected';
+
+  @override
+  String get connectorsStateConnecting => 'Connecting';
+
+  @override
+  String get connectorsStateAuthorize => 'Needs authorization';
+
+  @override
+  String get connectorsStateFailed => 'Error';
+
+  @override
+  String get connectorsStateStopped => 'Stopped';
+
+  @override
+  String get connectorsRemoved => 'Removed from config; cleanup not finished';
+
+  @override
+  String connectorsProbeOk(int ms) {
+    return 'Reached in $ms ms';
+  }
+
+  @override
+  String get connectorsProbeFailed => 'Couldn’t reach it';
+
+  @override
+  String connectorsTools(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count tools', one: '1 tool');
+    return '$_temp0';
+  }
+
+  @override
+  String get connectorsToolsTruncated => 'Too many tools; only some are listed';
+
+  @override
+  String connectorsStateTools(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Connected · $count tools',
+      one: 'Connected · 1 tool',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get connectorsStateCredentials => 'Missing credentials';
+
+  @override
   String get plugslotsSurfaceComposerTools => 'Plus panel tools';
 
   @override
