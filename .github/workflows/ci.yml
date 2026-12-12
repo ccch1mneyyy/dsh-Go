@@ -518,6 +518,9 @@ jobs:
           companion_task_harness="$RUNNER_TEMP/companion-task-source"
           python3 -I runtime/tests/fixtures/prepare-companion-task-source.py \
             --prefix "$prefix" --bridge-prefix runtime/bridge/dsh-go-bridge --out "$companion_task_harness"
+          # Shipped, the bridge sits inside the DSH prefix and resolves zod, Temporal and the
+          # rest from it; tests load the bridge from the repo, so give it the same parent.
+          ln -sfn "$prefix/node_modules" runtime/bridge/node_modules
           {
             echo "DSH_PREFIX=$prefix"
             echo "DSH_TEST_PREFIX=$prefix"

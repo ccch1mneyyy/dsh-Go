@@ -28,7 +28,9 @@ class SessionControlHub {
   SessionControlHub(this.client) : _generationNumber = client.mux.lastReadyGenerationNumber {
     _stateSub = client.mux.states.listen(_onMuxState);
     _generationSub = client.mux.generations.listen(_onGeneration);
-    _attachStream();
+    // Follows the client's link rather than dialing one: the stream attaches
+    // once the mux is connected ([_onMuxState]), as its retries already do.
+    if (client.mux.state == DshConnectionState.connected) _attachStream();
   }
 
   final DshClient client;
