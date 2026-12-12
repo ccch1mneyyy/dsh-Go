@@ -173,6 +173,9 @@
     "node_modules/@protobufjs/base64/tests/*": "固定第三方包的上游测试/示例/CI输入；当前package运行入口不在此树，保留运行实现及许可",
     "node_modules/unicode-trie/test/*": "固定第三方包的上游测试/示例/CI输入；当前package运行入口不在此树，保留运行实现及许可",
     "node_modules/restructure/test/*": "固定第三方包的上游测试/示例/CI输入；当前package运行入口不在此树，保留运行实现及许可",
-    "node_modules/retry/example/*": "固定第三方包的上游测试/示例/CI输入；当前package运行入口不在此树，保留运行实现及许可"
+    "node_modules/retry/example/*": "固定第三方包的上游测试/示例/CI输入；当前package运行入口不在此树，保留运行实现及许可",
+    "node_modules/extend/.travis.yml": "extend 3.0.2 的上游 CI 配置；运行入口 index.js 不读取该文件，保留实现、包元数据与许可",
+    "node_modules/extend/.eslintrc": "extend 3.0.2 的开发期 ESLint 配置；运行入口与 Gaxios 消费者不加载此文件",
+    "node_modules/extend/.jscs.json": "extend 3.0.2 的开发期 JSCS 配置；运行入口与 Gaxios 消费者不加载此文件"
   }
 }
