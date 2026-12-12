@@ -125,7 +125,7 @@ export function createCompanionRoutes({ send, store = createCompanionStore(), si
         if (!model || !contextId(model.provider) || !contextId(model.model) ||
             (model.reasoningEffort !== undefined && !contextId(model.reasoningEffort))) throw invalid();
       } else if (bindingPhone || rebindingPhone) {
-        body = validatePhoneBinding(await readJson(req, MAX_BODY_BYTES, true), { allowIfUnowned: rebindingPhone });
+        body = validatePhoneBinding(await readJson(req, MAX_BODY_BYTES, true), { rebind: rebindingPhone });
       } else {
         body = validatePromptContext(await readJson(req, 1024 * 1024));
       }
