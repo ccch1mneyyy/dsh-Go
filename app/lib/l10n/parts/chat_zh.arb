@@ -827,5 +827,31 @@
         "type": "int"
       }
     }
-  }
+  },
+  "chatTimelineNow": "正在做",
+  "chatTimelineUpdated": "{when}更新",
+  "@chatTimelineUpdated": {
+    "placeholders": {
+      "when": {
+        "type": "String"
+      }
+    }
+  },
+  "chatTimelineShare": "占上一级 {percent}",
+  "@chatTimelineShare": {
+    "placeholders": {
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
+  "chatTimelineTaskCount": "{count} 项任务",
+  "@chatTimelineTaskCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "chatTimelineAsk": "待你处理"
 }

@@ -5316,6 +5316,28 @@ class L10nEn extends L10n {
   }
 
   @override
+  String get chatTimelineNow => 'Now';
+
+  @override
+  String chatTimelineUpdated(String when) {
+    return 'updated $when';
+  }
+
+  @override
+  String chatTimelineShare(String percent) {
+    return '$percent of its group';
+  }
+
+  @override
+  String chatTimelineTaskCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count tasks', one: '1 task');
+    return '$_temp0';
+  }
+
+  @override
+  String get chatTimelineAsk => 'For you';
+
+  @override
   String get commonCancel => 'Cancel';
 
   @override

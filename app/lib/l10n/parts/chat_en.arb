@@ -369,5 +369,31 @@
         "type": "int"
       }
     }
-  }
+  },
+  "chatTimelineNow": "Now",
+  "chatTimelineUpdated": "updated {when}",
+  "@chatTimelineUpdated": {
+    "placeholders": {
+      "when": {
+        "type": "String"
+      }
+    }
+  },
+  "chatTimelineShare": "{percent} of its group",
+  "@chatTimelineShare": {
+    "placeholders": {
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
+  "chatTimelineTaskCount": "{count, plural, =1{1 task} other{{count} tasks}}",
+  "@chatTimelineTaskCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "chatTimelineAsk": "For you"
 }

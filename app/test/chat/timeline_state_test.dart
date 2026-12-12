@@ -54,6 +54,16 @@ void main() {
     expect(done[null]!.status, 'done');
   });
 
+  test('the tasks being worked on are the active leaves, not the groups above them', () {
+    final tree = _tree([
+      _task('b', status: 'active'),
+      _task('b1', parent: 'b', status: 'active'),
+      _task('b2', parent: 'b', status: 'done'),
+      _task('c', status: 'active'),
+    ]);
+    expect(tree.working.map((t) => t.id), ['b1', 'c']);
+  });
+
   test('an older host or a session without the plugin has no timeline', () {
     expect(TimelineView.fromJson(null), isNull);
     expect(TimelineView.fromJson({'trees': [], 'reports': [], 'activeTreeId': null})!.shown, isNull);

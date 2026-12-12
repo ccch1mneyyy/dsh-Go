@@ -4996,6 +4996,27 @@ class L10nZh extends L10n {
   }
 
   @override
+  String get chatTimelineNow => '正在做';
+
+  @override
+  String chatTimelineUpdated(String when) {
+    return '$when更新';
+  }
+
+  @override
+  String chatTimelineShare(String percent) {
+    return '占上一级 $percent';
+  }
+
+  @override
+  String chatTimelineTaskCount(int count) {
+    return '$count 项任务';
+  }
+
+  @override
+  String get chatTimelineAsk => '待你处理';
+
+  @override
   String get commonCancel => '取消';
 
   @override

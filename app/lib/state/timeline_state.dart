@@ -98,6 +98,21 @@ class TimelineTree {
     for (final task in tasks)
       if (task.parent == parent && task.status != 'retired') task,
   ];
+
+  /// The tasks being worked on now: active ones with nothing under them.
+  List<TimelineTask> get working {
+    final parents = {
+      for (final task in tasks)
+        if (task.status != 'retired') task.parent,
+    };
+    return [
+      for (final task in tasks)
+        if (task.status == 'active' && !parents.contains(task.id)) task,
+    ];
+  }
+
+  /// When the agent last touched any task; 0 when none says.
+  int get updatedAt => tasks.fold(0, (latest, task) => task.updatedAt > latest ? task.updatedAt : latest);
 }
 
 class TimelineReport {
@@ -174,13 +189,16 @@ class TimelineView {
 
 /// One task's or group's completion, and the bar's four segments.
 class TimelineMeasure {
-  const TimelineMeasure({required this.progress, required this.status, required this.parts});
+  const TimelineMeasure({required this.progress, required this.status, required this.parts, required this.leaves});
 
   final double progress;
   final TimelineStatus status;
 
   /// Fractions of the bar for `done`, `active`, `pending` and `blocked`; they sum to 1.
   final Map<String, double> parts;
+
+  /// How many leaf tasks fall in each of those four.
+  final Map<String, int> leaves;
 }
 
 const timelineSegments = ['done', 'active', 'pending', 'blocked'];
@@ -216,6 +234,10 @@ Map<String?, TimelineMeasure> measureTimeline(TimelineTree tree) {
                     'done': progress,
                     _remainder(task.status): 1 - progress,
                   },
+                  leaves: {
+                    for (final s in timelineSegments) s: 0,
+                    task.status == 'done' ? 'done' : _remainder(task.status): 1,
+                  },
                 );
               }(),
         ),
@@ -238,9 +260,11 @@ Map<String?, TimelineMeasure> measureTimeline(TimelineTree tree) {
     final weighted = values.fold(0.0, (sum, v) => sum + v.task.timeShare / largest * v.value.progress);
     final progress = status == 'done' ? 1.0 : (weighted / total).clamp(0.0, 0.9999);
     final parts = {for (final s in timelineSegments) s: 0.0};
+    final leaves = {for (final s in timelineSegments) s: 0};
     for (final (:task, :value) in values) {
       for (final s in timelineSegments) {
         parts[s] = parts[s]! + task.timeShare / largest / total * value.parts[s]!;
+        leaves[s] = leaves[s]! + value.leaves[s]!;
       }
     }
     // The done share follows the capped progress; the rest keeps its proportions.
@@ -250,7 +274,7 @@ Map<String?, TimelineMeasure> measureTimeline(TimelineTree tree) {
       parts[s] = rest == 0 ? 0 : parts[s]! / rest * (1 - progress);
     }
     if (rest == 0) parts[_remainder(status)] = 1 - progress;
-    final measure = TimelineMeasure(progress: progress, status: status, parts: parts);
+    final measure = TimelineMeasure(progress: progress, status: status, parts: parts, leaves: leaves);
     result[id] = measure;
     return measure;
   }
