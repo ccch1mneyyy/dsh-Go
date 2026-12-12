@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Three ordinary reads; reuse a composed payload and five existing native libraries."""
 from pathlib import Path
-from workspace_payload_inputs import workspace_payload_inputs
+import runpy
 import argparse
 import datetime
 import hashlib
@@ -12,6 +12,7 @@ import subprocess
 import time
 
 HERE = Path(__file__).resolve().parent
+workspace_payload_inputs = runpy.run_path(str(HERE / 'workspace_payload_inputs.py'))['workspace_payload_inputs']
 CASES = ['physical-default-whole', 'selected-logical-default-whole', 'selected-logical-small-stream']
 TESTS = ['workspace_payload_inputs.py', 'session-fixture.mjs', 'workspace-read-entry.py', 'workspace-read-entry.mjs', 'workspace-read-instrumentation.mjs']
 NATIVE = ['libdsh_host.so', 'libdsh_workspace_grants.so', 'workspace-publisher.node',
