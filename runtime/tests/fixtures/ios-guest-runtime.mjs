@@ -9,7 +9,9 @@ import { join } from 'node:path';
 import { Context } from '@deepseek-ai/cordis';
 import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt';
 import { ToolRuntime } from '@deepseek-ai/dsh-tools';
-import * as nativeTools from '@deepseek-ai/dsh-tool-executor-native';
+import * as nativeTools from '@deepseek-ai/dsh-tool-registry-native';
+import { ArraySessionData, SessionDataService } from '@deepseek-ai/dsh-session-data';
+import { SessionStore } from '@deepseek-ai/dsh-session-store';
 import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection';
 import { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy';
 import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local';
@@ -17,7 +19,7 @@ import { WorkingDirectoryService } from '@deepseek-ai/dsh-working-directory';
 import { ShellEnvRegistry } from '@deepseek-ai/dsh-shell-env';
 import { ApprovalService } from '@deepseek-ai/dsh-user-approval';
 import { SandboxBashExecutor } from '@deepseek-ai/dsh-bash-sandbox';
-import { Session } from '@deepseek-ai/dsh-session';
+import { checkSessionLog } from '@deepseek-ai/dsh-session';
 import * as toolBash from '@deepseek-ai/dsh-tool-bash';
 import Subprocess from './runtime/ohos/process/index.mjs';
 import Sandbox from './runtime/ohos/process/sandbox.mjs';
@@ -28,6 +30,14 @@ import { installSuspendedGuestOwner } from './runtime/ios/guest/suspended.mjs';
 
 const ownerKey = Symbol.for('dsh.go.ios.guest.owner');
 const exists = path => stat(path).then(() => true, () => false);
+// Installed packages exclude the upstream testkit; keep its real SessionData path.
+class MemorySessionDataService extends SessionDataService {
+  async createData(header, options) {
+    return new ArraySessionData(checkSessionLog(
+      header.id, header, options.seed, options.inheritedEventCount, 'snapshot',
+    ), this);
+  }
+}
 let sequence = 0;
 async function setup(t, { mode = 'workspace-write', guest = true, suspended = false } = {}) {
   // Like an iOS container, host mounts must not overlap the virtual /tmp alias.
@@ -74,6 +84,8 @@ async function setup(t, { mode = 'workspace-write', guest = true, suspended = fa
   await ctx.plugin(SystemPrompt, {});
   await ctx.plugin(ToolRuntime);
   await ctx.plugin(nativeTools);
+  await ctx.plugin(MemorySessionDataService);
+  await ctx.plugin(SessionStore);
   await ctx.plugin(SessionProjectionRegistry);
   await ctx.plugin(SandboxPolicyService, { mode, workspaceRoot: work });
   await ctx.plugin(LocalFileSystem, { cwd: work });
@@ -86,7 +98,15 @@ async function setup(t, { mode = 'workspace-write', guest = true, suspended = fa
     maxOutputBytes: 65536, maxSpillBytes: 1048576, graceMs: 200 });
   await ctx.plugin(toolBash, { enableRunInBackground: false, promoteOnTimeout: false });
   const id = `ios-guest-${++sequence}`;
-  const session = Session.create(id, undefined, { version: 4, id, createdAt: Date.now(), isSeeded: false, cwd: work });
+  const data = await ctx.sessionData.create(id, { cwd: work });
+  const session = ctx.sessions.prepare(data, { mode: 'create' });
+  await data.flush();
+  const detach = ctx.sessions.enter(session);
+  ctx.effect(() => async () => {
+    try { await data.close(); }
+    finally { detach(); }
+  });
+  ctx.sessions.announce(session);
   session.append('turn/start', { turn: 1 });
   const agent = { id, session, ctx, inject() {} };
   const execute = async (command, args = {}) => {
