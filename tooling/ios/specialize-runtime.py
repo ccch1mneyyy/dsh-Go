@@ -136,18 +136,16 @@ DIAGNOSTIC_EDITS = {
     ),
 }
 ATTACHMENT_HOME_EDITS = (
-    ('* Establish this process\'s proof that one DSH_HOME entry and every ancestor\n* below the filesystem root (or installed Direct root) are durable.',
-     '* Sync the native iOS default DSH_HOME entry within its host-owned HOME.\n* Custom store homes retain the original Direct/filesystem-root boundary.'),
+    ('* Establish this process\'s proof that one DSH_HOME entry and every ancestor\n* below the filesystem root are durable.',
+     '* Sync the native iOS default DSH_HOME entry within its host-owned HOME.\n* Custom store homes retain the shared filesystem-root boundary.'),
     # The native host owns HOME and validates the default DSH_HOME = HOME/.dsh.
-    # Keep main's Direct-root boundary for any custom home instead of syncing
-    # container ancestors that the iOS app is not permitted to open.
-    ('\t\tconst boundary = typeof directRoot === "string" && (home === directRoot || home.startsWith(directRoot + "/")) ? directRoot : parse(home).root;',
-     '\t\tconst hostHome = process.env.HOME;\n'
-     '\t\tconst boundary = hostHome && resolve(hostHome) === hostHome && home === join(hostHome, ".dsh") && home === resolveDshHome() ? hostHome : typeof directRoot === "string" && (home === directRoot || home.startsWith(directRoot + "/")) ? directRoot : parse(home).root;'),
-    # iOS keeps the boundary above, not the OpenHarmony publication preload.
-    ('\t\tconst ohosBoundary = process.platform === "openharmony"\n'
+    # Only that default home may stop before the shared filesystem-root boundary.
+    # Publication still uses its shared owner; its OHOS boundary is not iOS HOME.
+    ('\t\tconst boundary = process.platform === "openharmony"\n'
      '\t\t\t? globalThis[Symbol.for("dsh.go.ohos.publication")]?.attachmentHomeBoundary?.(home) : void 0;\n'
-     '\t\tawait ensureDurableDirectory(home, ohosBoundary ?? boundary);',
+     '\t\tawait ensureDurableDirectory(home, boundary ?? parse(home).root);',
+     '\t\tconst hostHome = process.env.HOME;\n'
+     '\t\tconst boundary = hostHome && resolve(hostHome) === hostHome && home === join(hostHome, ".dsh") && home === resolveDshHome() ? hostHome : parse(home).root;\n'
      '\t\tawait ensureDurableDirectory(home, boundary);'),
 )
 ATTACHMENT_IMAGE_EDITS = (

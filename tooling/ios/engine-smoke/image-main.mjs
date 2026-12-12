@@ -2,7 +2,7 @@
 // image goes in the way a screenshot or an attached photo would, and comes back out the way a
 // model request would read it.
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { crc32, deflateSync } from 'node:zlib';
@@ -67,7 +67,7 @@ const exifSegment = orientation => {
 };
 
 // In the app the attachments live under DSH_HOME, on the same volume as the publisher's ledger.
-const root = mkdtempSync(join(process.env.DSH_HOME, 'attachments-'));
+const root = join(process.env.DSH_HOME, 'attachments', 'v1');
 let failures = 0;
 
 async function flow(name, data, mediaType, expect) {
