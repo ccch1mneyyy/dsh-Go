@@ -336,7 +336,7 @@ test('guest workdir aliases share filesystem resolution and preserve host and re
   await writeFile(join(work, 'project', 'input.txt'), 'workspace bytes');
   const file = await ctx.fs.resolve('/workspace/project/input.txt', { iosGuestWorkspaceRoot: work });
   assert.equal(await ctx.fs.readText(file), 'workspace bytes');
-  for (const workdir of [join(work, 'project'), 'project', '/workspace/project', '/workspace']) {
+  for (const workdir of [join(work, 'project'), 'project', '/workspace/project', '/./workspace/project', '//./workspace/project', '/workspace']) {
     const result = await execute('pwd', { workdir });
     assert.equal(result.isError, false, JSON.stringify(result));
     assert.equal(result.value.exitCode, 0);
@@ -345,7 +345,7 @@ test('guest workdir aliases share filesystem resolution and preserve host and re
     assert.equal(request.rootWritable, false);
     assert.equal(request.mounts[0].host, work);
   }
-  assert.equal(requests.length, 4);
+  assert.equal(requests.length, 6);
   assert.equal(ctx.subprocess.backend.prepared.size, 0);
   assert.equal(ctx.subprocess.backend.live.size, 0);
 });
@@ -358,7 +358,11 @@ test('guest workdir aliases keep traversal and symlink escapes outside execution
   await symlink(outside, join(work, 'escape'));
   for (const workdir of ['/workspace/../outside', '/workspace/escape', '/', '/tmp', outside]) {
     const result = await execute('printf changed > marker', { workdir });
-    assert.equal(result.isError, true, JSON.stringify({ workdir, result }));
+    if (workdir === '/tmp') {
+      assert.equal(result.isError, false, JSON.stringify({ workdir, result }));
+      assert.equal(result.value.exitCode, 2);
+      assert.match(JSON.stringify(result), /ERR_IOS_GUEST_CWD/);
+    } else assert.equal(result.isError, true, JSON.stringify({ workdir, result }));
     assert.equal(requests.length, 0, workdir);
     assert.equal(await readFile(join(outside, 'marker'), 'utf8'), 'unchanged');
     assert.equal(ctx.subprocess.backend.prepared.size, 0);
