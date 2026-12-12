@@ -108,9 +108,17 @@ DIAGNOSTIC_EDITS = {
     ),
     'node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js': (
         ('鸿蒙本机不支持安装、更新或卸载插件包', 'iOS 本机不支持安装、更新或卸载插件包'),
+        ('鸿蒙本机仅支持注册表中的纯 JS 插件；Git、本地路径和直接归档请交给已连接的电脑安装。', 'iOS 本机仅支持注册表中的纯 JS 插件；Git、本地路径和直接归档请交给已连接的电脑安装。'),
+        ('鸿蒙本机仅支持注册表纯 JS 包，不运行安装脚本；其他包请交给已连接的电脑安装。', 'iOS 本机仅支持注册表纯 JS 包，不运行安装脚本；其他包请交给已连接的电脑安装。'),
     ),
     'node_modules/@deepseek-ai/dsh-plugin-manager/lib/types/operations.js': (
         ('鸿蒙本机不支持安装、更新或卸载插件包', 'iOS 本机不支持安装、更新或卸载插件包'),
+    ),
+    'runtime/ohos/plugins/archive.mjs': (
+        ('插件包含原生 addon、binding.gyp 或 WebAssembly；鸿蒙本机仅支持纯 JS 包。', '插件包含原生 addon、binding.gyp 或 WebAssembly；iOS 本机仅支持纯 JS 包。'),
+        ('插件文件包含 ELF、Mach-O、PE 或 WebAssembly 二进制；鸿蒙本机仅支持纯 JS 包。', '插件文件包含 ELF、Mach-O、PE 或 WebAssembly 二进制；iOS 本机仅支持纯 JS 包。'),
+        ('插件需要 node-gyp 原生构建，鸿蒙本机仅支持纯 JS 包。', '插件需要 node-gyp 原生构建，iOS 本机仅支持纯 JS 包。'),
+        ('插件需要安装生命周期脚本；鸿蒙本机不会运行这些脚本，请使用预构建的纯 JS 包。', '插件需要安装生命周期脚本；iOS 本机不会运行这些脚本，请使用预构建的纯 JS 包。'),
     ),
     'runtime/ohos/process/git-index.mjs': (
         ('OHOS Git currently supports index version 2 and 3', 'iOS Git currently supports index version 2 and 3'),
