@@ -68,7 +68,7 @@ import { checkView as check, checkPlugin, SchemaSet } from '../../types/check.js
 const vc = check({ type: 'text', text: 'x' }, { budget: 'toolCard' })
 const fatal: boolean = vc.fatal
 void fatal
-void checkPlugin('.', { load: true }).then((r) => r.views.length)
+void checkPlugin('.', { load: true }).then((r) => r.views?.length)
 void new SchemaSet().validate({}, 'view.schema.json')
 
 // v1.2 additions remain opt-in; static/deferred effects do not gain audio.

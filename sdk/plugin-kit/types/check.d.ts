@@ -55,7 +55,7 @@ export interface PluginReport {
   package?: Array<{ path: string; code: string; severity: 'error' | 'warn'; message: string }>
   manifest?: ReturnType<typeof checkManifest>
   load?: null | { ok: false; error: string } | { ok: true; notes: unknown[]; tools: string[]; registered: number; row: ContributionsPlugin }
-  views: Array<ViewCheck & { where: string }>
+  views?: Array<ViewCheck & { where: string }>
 }
 
 /** Package basics, manifest, static views; `load: true` also runs the host half in a test host. */
