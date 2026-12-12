@@ -482,10 +482,10 @@ class DshClient {
   /// The Host's raw-byte upload route (streamed to disk, not buffered).
   static const _fileUploadBinaryPath = '/api/session/uploadFileBinary';
 
-  /// Set once this Host answers 404 for [_fileUploadBinaryPath]: its release
-  /// predates the route, so later uploads skip a request whose whole body the
-  /// Host would buffer only to answer 404.
+  /// A ready generation's 404 avoids sending later bodies to a missing route.
+  /// Reconnects must probe again because the Host or its composition can change.
   bool _streamedUploadMissing = false;
+  MuxGeneration? _streamedUploadGeneration;
 
   /// Stages a file for a later prompt.
   ///
@@ -512,9 +512,14 @@ class DshClient {
 
   /// The streamed route's receipt, or null when this carrier or Host lacks it.
   Future<FileReceipt?> _uploadFileBinary(String sessionId, List<int> bytes, {String? name}) async {
-    if (_streamedUploadMissing) return null;
     final carrier = this.carrier;
     if (carrier is! DshHttpCarrier) return null;
+    final generation = mux.generation;
+    if (generation == null || !identical(generation, _streamedUploadGeneration)) {
+      _streamedUploadMissing = false;
+      _streamedUploadGeneration = generation;
+    }
+    if (_streamedUploadMissing) return null;
     final response = await carrier.connection.postBytes(
       _fileUploadBinaryPath,
       bytes,
@@ -527,7 +532,12 @@ class DshClient {
     );
     // A Host from before the route answers 404: use the inline fallback.
     if (response.statusCode == 404) {
-      _streamedUploadMissing = true;
+      // A response without a current Host identity cannot seed a later one.
+      if (generation != null &&
+          identical(mux.generation, generation) &&
+          identical(_streamedUploadGeneration, generation)) {
+        _streamedUploadMissing = true;
+      }
       return null;
     }
     if (response.statusCode != 200) {
