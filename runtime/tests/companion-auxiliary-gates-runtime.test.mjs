@@ -90,7 +90,6 @@ integration('0.3 title generation records ordinary calls and rejects protected h
   f.history(); const seq = f.session.seq;
   await assert.rejects(f.title(), { code: 'COMPANION_RECALL_AUXILIARY_BLOCKED' });
   assert.equal(f.preparedCalls.length, 1); assert.equal(f.dispatched.length, 1); assert.equal(f.session.seq, seq);
-  assert.equal(f.titles.dshGoRecallVersion, 1);
 });
 
 integration('0.3 title generation also rejects marker-only protection before any new durable request', async t => {

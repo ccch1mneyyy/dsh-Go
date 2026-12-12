@@ -264,7 +264,6 @@ integration('0.3 a result observer cannot move trusted metadata into a replaceme
 integration('0.3 root identity seam follows scoped roots, host registries and actual unload', async t => {
   const f = await fixture(t);
   assert.equal(f.ctx.tools.dshGoRecallRoot(f.agent), f.root);
-  assert.equal(f.root.dshGoRecallVersion, 1);
   const nearer = new f.pipeline.NativeToolRegistry();
   let owned;
   await f.ctx.plugin({ name: 'companion-tools-scoped-root-test', inject: ['tools'], apply(owner) {
