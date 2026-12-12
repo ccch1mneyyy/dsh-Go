@@ -2,12 +2,11 @@
 # Compare saved and requested Direct cwd in one physical identity; 0.3 canonicalizes only the request and rejects old guest headers; test: direct-session-create.test.mjs.
 # Cold title cache: refresh external checkpoints; on miss observe JSONL without cache write-back.
 # Report default persistence separately from Session selection; upstream codecs strip the receipt and type modules return before saving (model-defaults.test.mjs).
-# Retain prompt-admission: existing behavior pending 0.3 validation; regression not rerun.
-# Retain session-cold-hint-stat: existing behavior pending 0.3 validation; regression not rerun.
-# Retain session-preset-resume-errors: existing behavior pending 0.3 validation; regression not rerun.
-# Retain session-format-error: existing behavior pending 0.3 validation; regression not rerun.
-# Retain session-queue-steer-deletion: existing behavior pending 0.3 validation; regression not rerun.
-# Retain fork-default-effort: existing behavior pending 0.3 validation; regression not rerun.
+# Avoid duplicate cold-log stat when no reusable hint exists; the query owns the initial revision check (session-cold-hint-stat.test.mjs).
+# Preserve declared preset failures after ownership precedence instead of masking them as generic resume errors (session-preset-resume-errors.test.mjs).
+# Distinguish unsupported required history from malformed known data on page and follow reads (session-format-error.test.mjs).
+# Check deletion admission before removing a queued prompt for steering; upstream removes it before the fenced send (prompt-admission.test.mjs).
+# Carry default reasoning effort into forks without recorded model state; upstream forwards only provider/model (session-fork-defaults.test.mjs).
 --- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
 @@ -413,7 +413,8 @@
@@ -156,17 +155,6 @@
  		*/
  		selectModel(request) {
  			return this.commands.selectModel(request);
---- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
-+++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
-@@ -853,6 +853,8 @@
- 						source
- 					});
- 					if (this.ctx.agents.get(agent.id) !== agent) throw new RemoteError("session/not-found", `session "${agent.id}" was disposed during prompt admission`, { sessionId: agent.id });
-+					// A concurrent retry may have committed while attachment admission awaited.
-+					if (hasPromptRequest(agent, request.requestId)) return { accepted: true };
- 					const binding = __addDisposableResource$5(env_2, this.ctx.fileUploads.bindPrompt(agent, admission.receiptIds, request.requestId), false);
- 					if (request.mode === "steer") agent.steer(message);
- 					else agent.followup(message);
 --- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
 @@ -2804,11 +2804,14 @@ var ApiSessionList = class {
