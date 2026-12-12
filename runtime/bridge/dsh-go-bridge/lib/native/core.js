@@ -84,7 +84,7 @@ export class NativeCore {
     }
   }
 
-  /** Package of a loader entry, resolved like dsh-client-modules does. Cached. */
+  /** Package owning a loader entry, using the Host package registry when available. Cached. */
   locate(entry) {
     const name = entry?.options?.name;
     if (typeof name !== "string" || name.startsWith("cordis:") || name.startsWith("@deepseek-ai/")) return undefined;
@@ -95,7 +95,11 @@ export class NativeCore {
     try {
       const pathLike = name.startsWith(".") || name.startsWith("file:") || isAbsolute(name);
       const expected = !pathLike && PKG.test(name) ? name : undefined;
-      if (pathLike || expected !== undefined) {
+      const packages = !pathLike && baseUrl !== undefined ? this.ctx.get("pluginPackages") : undefined;
+      if (typeof packages?.packageOf === "function") {
+        const pkg = packages.packageOf(name, baseUrl);
+        if (pkg) found = { pkg: pkg.name, pkgJsonPath: pkg.manifestPath, dir: pkg.dir };
+      } else if (pathLike || expected !== undefined) {
         const internal = this.#loader()?.internal;
         let url;
         if (internal && typeof Reflect.get(internal, "resolveSync") === "function" && baseUrl !== undefined) {
