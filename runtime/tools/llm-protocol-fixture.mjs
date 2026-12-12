@@ -23,3 +23,4 @@ export async function mountPiAi(ctx, providers = {}, id = 'llm-pi-ai') {
   await entry.fiber.await();
   return entry;
 }
+

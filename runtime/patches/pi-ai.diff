@@ -8,6 +8,198 @@
 # Recover verified terminal-only plain text parts: 1.9.1 drops answers sent only in response.completed; piai-partial-openai-usage.test.mjs.
 # Tolerate a socket loss only after matching completed text over HTTP 200 SSE: 1.9.1 discards confirmed answers; piai-partial-openai-usage.test.mjs.
 # Accept omitted opening Anthropic usage: 1.9.1 dereferences an optional field; piai-usage-evidence.test.mjs.
+# Infer adaptive thinking only for the exact official Opus 5.5 route; preserve strict initial named SSE rejection evidence.
+--- a/node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.js
++++ b/node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.js
+@@ -1,3 +1,4 @@
++import { mapThinkingLevelToEffort, usesAdaptiveThinking } from "./anthropic-messages.lazy.js";
+ import Anthropic, {} from "@anthropic-ai/sdk";
+ import { ANTHROPIC_FEDERATION_RULE_ID_ENV, ANTHROPIC_IDENTITY_TOKEN_FILE_ENV, ANTHROPIC_ORGANIZATION_ID_ENV, ANTHROPIC_SERVICE_ACCOUNT_ID_ENV, ANTHROPIC_WORKSPACE_ID_ENV, } from "../env-api-keys.js";
+ import { calculateCost } from "../models.js";
+@@ -421,19 +422,45 @@
+             }
+             yield* sse.push(value);
+         }
+-        yield* sse.end();
++        // EOF preserves upstream parsing but supplies no blank-line dispatch boundary.
++        for (const event of sse.end())
++            yield { ...event, incomplete: true };
+     }
+     finally {
+         reader.releaseLock();
+     }
+ }
+-async function* iterateAnthropicEvents(response, signal) {
++async function* iterateAnthropicEvents(response, signal, onInitialRejection) {
+     if (!response.body) {
+         throw new Error("Attempted to iterate over an Anthropic response with no body");
+     }
++    const mediaType = response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
++    let beforeMessage = response.status === 200 && mediaType === "text/event-stream";
+     let sawMessageStart = false;
+     let sawMessageEnd = false;
+     for await (const sse of iterateSseMessages(response.body, signal)) {
++        if (beforeMessage) {
++            beforeMessage = false;
++            if (!sse.incomplete && (sse.event === "ping" || sse.event === "error")) {
++                // Receipt evidence requires strict named frames, not JSON repair.
++                let body;
++                try { body = JSON.parse(sse.data); } catch {}
++                if (sse.event === "ping") {
++                    beforeMessage = body?.type === "ping" && Object.keys(body).length === 1;
++                }
++                else if (body?.type === "error" && (body.request_id == null || typeof body.request_id === "string") &&
++                    Object.keys(body).every(key => key === "type" || key === "error" || key === "request_id")) {
++                    const error = body.error;
++                    const details = error?.details;
++                    const codeOnly = details == null || (typeof details.error_code === "string" && Object.keys(details).length === 1);
++                    if (codeOnly && typeof error?.message === "string" &&
++                        (error.type === "rate_limit_error" || error.type === "overloaded_error") &&
++                        Object.keys(error).every(key => key === "type" || key === "message" || key === "details")) {
++                        onInitialRejection(error.type);
++                    }
++                }
++            }
++        }
+         if (sse.event === "error") {
+             throw new Error(sse.data);
+         }
+@@ -583,7 +610,8 @@
+                 const open = openBlocks.get(anthropicIndex);
+                 return open === undefined ? undefined : { ...open, block: output.content[open.contentIndex] };
+             };
+-            for await (const event of iterateAnthropicEvents(response, options?.signal)) {
++            for await (const event of iterateAnthropicEvents(response, options?.signal,
++                kind => { output[Symbol.for("dsh-go.initialAnthropicRejection")] = kind; })) {
+                 await options?.onProviderStreamEvent?.(event, model);
+                 if (event.type === "message_start") {
+                     output.responseId = event.message.id;
+@@ -599,11 +627,11 @@
+                     usageModel = fallbackCost ? { ...model, id: responseModel, cost: fallbackCost } : model;
+                     // Capture initial token usage from message_start event
+                     // This ensures we have input token counts even if the stream is aborted early
+-                    output.usage.input = event.message.usage.input_tokens || 0;
+-                    output.usage.output = event.message.usage.output_tokens || 0;
+-                    output.usage.cacheRead = event.message.usage.cache_read_input_tokens || 0;
+-                    output.usage.cacheWrite = event.message.usage.cache_creation_input_tokens || 0;
+-                    output.usage.cacheWrite1h = event.message.usage.cache_creation?.ephemeral_1h_input_tokens || 0;
++                    output.usage.input = event.message.usage?.input_tokens || 0;
++                    output.usage.output = event.message.usage?.output_tokens || 0;
++                    output.usage.cacheRead = event.message.usage?.cache_read_input_tokens || 0;
++                    output.usage.cacheWrite = event.message.usage?.cache_creation_input_tokens || 0;
++                    output.usage.cacheWrite1h = event.message.usage?.cache_creation?.ephemeral_1h_input_tokens || 0;
+                     // Anthropic doesn't provide total_tokens, compute from components
+                     output.usage.totalTokens =
+                         output.usage.input + output.usage.output + output.usage.cacheRead + output.usage.cacheWrite;
+@@ -815,27 +843,6 @@
+     })();
+     return stream;
+ };
+-/**
+- * Map ThinkingLevel to Anthropic effort levels for adaptive thinking.
+- * Note: effort "max" is available on all adaptive-thinking Claude models, while native
+- * "xhigh" is only available on Opus 4.7/4.8, Sonnet 5, and Fable 5.
+- */
+-function mapThinkingLevelToEffort(model, level) {
+-    const mapped = level ? model.thinkingLevelMap?.[level] : undefined;
+-    if (typeof mapped === "string")
+-        return mapped;
+-    switch (level) {
+-        case "minimal":
+-        case "low":
+-            return "low";
+-        case "medium":
+-            return "medium";
+-        case "high":
+-            return "high";
+-        default:
+-            return "high";
+-    }
+-}
+ export const streamSimple = (model, context, options) => {
+     if (!getAnthropicFederation(model, options?.apiKey, options?.headers, options?.env)) {
+         assertRequestAuth(model.provider, options?.apiKey, options?.headers);
+@@ -852,7 +859,7 @@
+     }
+     // For models with adaptive thinking: use an effort level.
+     // For older models: use budget-based thinking.
+-    if (model.compat?.forceAdaptiveThinking === true) {
++    if (usesAdaptiveThinking(model)) {
+         const effort = mapThinkingLevelToEffort(model, options.reasoning);
+         return stream(model, context, {
+             ...base,
+@@ -969,7 +976,7 @@
+     if (model.reasoning &&
+         options?.thinkingEnabled === true &&
+         (options.interleavedThinking ?? true) &&
+-        model.compat?.forceAdaptiveThinking !== true) {
++        !usesAdaptiveThinking(model)) {
+         features.push(INTERLEAVED_THINKING_BETA);
+     }
+     if (shouldUseServerSideFallbackBeta(model))
+@@ -1091,7 +1098,7 @@
+         // Default to "summarized" so Opus 4.7 and Mythos Preview behave like
+         // older Claude 4 models (whose API default is also "summarized").
+         const display = options.thinkingDisplay ?? "summarized";
+-        if (model.compat?.forceAdaptiveThinking === true) {
++        if (usesAdaptiveThinking(model)) {
+             // Adaptive thinking: Claude decides when and how much to think.
+             params.thinking = { type: "adaptive", display };
+             if (options.effort) {
+--- a/node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.lazy.d.ts
++++ b/node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.lazy.d.ts
+@@ -1,3 +1,5 @@
+ import type { ProviderStreams } from "../types.ts";
++export declare function usesAdaptiveThinking(model: { id: string; baseUrl: string; compat?: { forceAdaptiveThinking?: boolean } }): boolean;
++export declare function mapThinkingLevelToEffort(model: { thinkingLevelMap?: Partial<Record<string, string | null>> }, level: string): string;
+ export declare const anthropicMessagesApi: () => ProviderStreams;
+ //# sourceMappingURL=anthropic-messages.lazy.d.ts.map
+\ No newline at end of file
+--- a/node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.lazy.js
++++ b/node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.lazy.js
+@@ -1,3 +1,41 @@
+ import { lazyApi } from "./lazy.js";
++export function usesAdaptiveThinking(model) {
++    if (model.compat?.forceAdaptiveThinking !== undefined)
++        return model.compat.forceAdaptiveThinking === true;
++    // Hand-declared routes have no built-in compatibility metadata. Infer only
++    // the exact official route; a gateway must explicitly opt in.
++    if (model.id !== "claude-opus-5-5")
++        return false;
++    try {
++        const url = new URL(model.baseUrl);
++        return url.protocol === "https:" && url.hostname === "api.anthropic.com" &&
++            url.port === "" && url.pathname === "/" && url.username === "" &&
++            url.password === "" && url.search === "" && url.hash === "";
++    }
++    catch {
++        return false;
++    }
++}
++/**
++ * Map ThinkingLevel to Anthropic effort levels for adaptive thinking.
++ * Note: effort "max" is available on all adaptive-thinking Claude models, while native
++ * "xhigh" is only available on Opus 4.7/4.8, Sonnet 5, and Fable 5.
++ */
++export function mapThinkingLevelToEffort(model, level) {
++    const mapped = level ? model.thinkingLevelMap?.[level] : undefined;
++    if (typeof mapped === "string")
++        return mapped;
++    switch (level) {
++        case "minimal":
++        case "low":
++            return "low";
++        case "medium":
++            return "medium";
++        case "high":
++            return "high";
++        default:
++            return "high";
++    }
++}
+ export const anthropicMessagesApi = () => lazyApi(() => import("./anthropic-messages.js"));
+ //# sourceMappingURL=anthropic-messages.lazy.js.map
+\ No newline at end of file
 --- a/node_modules/@earendil-works/pi-ai/dist/api/openai-completions.js
 +++ b/node_modules/@earendil-works/pi-ai/dist/api/openai-completions.js
 @@ -16,6 +16,7 @@
@@ -422,25 +614,6 @@
                  onProviderStreamEvent: options?.onProviderStreamEvent,
                  serviceTier: options?.serviceTier,
                  grammarToolInputProperties,
---- a/node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.js
-+++ b/node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.js
-@@ -599,11 +599,11 @@
-                     usageModel = fallbackCost ? { ...model, id: responseModel, cost: fallbackCost } : model;
-                     // Capture initial token usage from message_start event
-                     // This ensures we have input token counts even if the stream is aborted early
--                    output.usage.input = event.message.usage.input_tokens || 0;
--                    output.usage.output = event.message.usage.output_tokens || 0;
--                    output.usage.cacheRead = event.message.usage.cache_read_input_tokens || 0;
--                    output.usage.cacheWrite = event.message.usage.cache_creation_input_tokens || 0;
--                    output.usage.cacheWrite1h = event.message.usage.cache_creation?.ephemeral_1h_input_tokens || 0;
-+                    output.usage.input = event.message.usage?.input_tokens || 0;
-+                    output.usage.output = event.message.usage?.output_tokens || 0;
-+                    output.usage.cacheRead = event.message.usage?.cache_read_input_tokens || 0;
-+                    output.usage.cacheWrite = event.message.usage?.cache_creation_input_tokens || 0;
-+                    output.usage.cacheWrite1h = event.message.usage?.cache_creation?.ephemeral_1h_input_tokens || 0;
-                     // Anthropic doesn't provide total_tokens, compute from components
-                     output.usage.totalTokens =
-                         output.usage.input + output.usage.output + output.usage.cacheRead + output.usage.cacheWrite;
 --- a/node_modules/@earendil-works/pi-ai/dist/utils/overflow.js
 +++ b/node_modules/@earendil-works/pi-ai/dist/utils/overflow.js
 @@ -50,7 +50,7 @@
