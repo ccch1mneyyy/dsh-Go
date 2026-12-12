@@ -912,6 +912,14 @@
         }
       }
     },
+    "ohos/dsh-mcp-client.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-mcp-client/lib/index.js": {
+          "after": "c0173ce90ff4f418785a073515c528c38bb9e27970b5691876f61ff20a4835d5",
+          "before": "ae4658f99ebadbd0f54005c82792f04979c236aec0a1a355d7e24dd0da3d28a6"
+        }
+      }
+    },
     "otel-log-transformer-imports.diff": {
       "0.2.2-rc.1": {
         "node_modules/@deepseek-ai/dsh-otel/lib/index.js": {
