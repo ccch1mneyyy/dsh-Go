@@ -94,7 +94,10 @@ internal class BackgroundInputProbe(private val context: Context, private val di
                 pending.send(context, 0, null, null, null, null, options.toBundle())
             } catch (e: PendingIntent.CanceledException) { session.rejected(); probe.fail(e) }
             catch (e: SecurityException) { session.rejected(); probe.fail(e) }
-            finally { pending.cancel() }
+            finally {
+                // A one-shot send consumes the token even when this caller cannot cancel it.
+                try { pending.cancel() } catch (_: SecurityException) { }
+            }
             probe.verify(now = SystemClock::uptimeMillis, send = { target, time ->
                 if (session.isSealed || !display.isValid) throw probe.failure("inputWindowNotReady")
                 send(target, time)
