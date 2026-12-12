@@ -20583,6 +20583,41 @@ class L10nZh extends L10n {
   String get devicesSignOutShort => '退出';
 
   @override
+  String get execHostTitle => '执行在';
+
+  @override
+  String get execHostLocal => '这台主机';
+
+  @override
+  String get execHostLocalHint => '命令和文件读写都在 DSH 所在的机器上';
+
+  @override
+  String get execHostHint => '这个会话的命令和文件读写在哪台机器上进行。远程主机通过 SSH 连接，选好主机再选目录。';
+
+  @override
+  String get execHostPickFolder => '选一个目录';
+
+  @override
+  String get execHostFailed => '没换成，请重试';
+
+  @override
+  String get execHostListFailed => '读不了这台主机的目录';
+
+  @override
+  String get execHostNoFolders => '这里没有子目录';
+
+  @override
+  String get execHostTruncated => '目录太多，只列出了一部分';
+
+  @override
+  String execHostRunHere(String folder) {
+    return '在「$folder」执行';
+  }
+
+  @override
+  String get execHostRunHereEmpty => '在这里执行';
+
+  @override
   String get remotePairEntry => '扫码配对电脑';
 
   @override

@@ -21657,6 +21657,42 @@ class L10nEn extends L10n {
   String get devicesSignOutShort => 'Sign out';
 
   @override
+  String get execHostTitle => 'Runs on';
+
+  @override
+  String get execHostLocal => 'This host';
+
+  @override
+  String get execHostLocalHint => 'Commands and files stay on the machine DSH runs on';
+
+  @override
+  String get execHostHint =>
+      'Where this session’s commands and file reads and writes happen. Remote hosts connect over SSH: pick a host, then a folder.';
+
+  @override
+  String get execHostPickFolder => 'Pick a folder';
+
+  @override
+  String get execHostFailed => 'That didn’t change. Try again';
+
+  @override
+  String get execHostListFailed => 'Couldn’t read this host’s folders';
+
+  @override
+  String get execHostNoFolders => 'No folders in here';
+
+  @override
+  String get execHostTruncated => 'Too many folders; only some are listed';
+
+  @override
+  String execHostRunHere(String folder) {
+    return 'Run in “$folder”';
+  }
+
+  @override
+  String get execHostRunHereEmpty => 'Run here';
+
+  @override
   String get remotePairEntry => 'Pair a computer by scanning';
 
   @override

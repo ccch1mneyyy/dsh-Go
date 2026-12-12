@@ -37812,6 +37812,72 @@ abstract class L10n {
   /// **'退出'**
   String get devicesSignOutShort;
 
+  /// No description provided for @execHostTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'执行在'**
+  String get execHostTitle;
+
+  /// No description provided for @execHostLocal.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台主机'**
+  String get execHostLocal;
+
+  /// No description provided for @execHostLocalHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'命令和文件读写都在 DSH 所在的机器上'**
+  String get execHostLocalHint;
+
+  /// No description provided for @execHostHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个会话的命令和文件读写在哪台机器上进行。远程主机通过 SSH 连接，选好主机再选目录。'**
+  String get execHostHint;
+
+  /// No description provided for @execHostPickFolder.
+  ///
+  /// In zh, this message translates to:
+  /// **'选一个目录'**
+  String get execHostPickFolder;
+
+  /// No description provided for @execHostFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没换成，请重试'**
+  String get execHostFailed;
+
+  /// No description provided for @execHostListFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'读不了这台主机的目录'**
+  String get execHostListFailed;
+
+  /// No description provided for @execHostNoFolders.
+  ///
+  /// In zh, this message translates to:
+  /// **'这里没有子目录'**
+  String get execHostNoFolders;
+
+  /// No description provided for @execHostTruncated.
+  ///
+  /// In zh, this message translates to:
+  /// **'目录太多，只列出了一部分'**
+  String get execHostTruncated;
+
+  /// No description provided for @execHostRunHere.
+  ///
+  /// In zh, this message translates to:
+  /// **'在「{folder}」执行'**
+  String execHostRunHere(String folder);
+
+  /// No description provided for @execHostRunHereEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'在这里执行'**
+  String get execHostRunHereEmpty;
+
   /// No description provided for @remotePairEntry.
   ///
   /// In zh, this message translates to:

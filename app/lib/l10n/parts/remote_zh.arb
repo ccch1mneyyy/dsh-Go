@@ -1204,5 +1204,23 @@
   "dsImportPhaseDownload": "下载",
   "dsImportPhaseWrite": "写入",
   "dsImportWriting": "正在写入会话",
-  "devicesSignOutShort": "退出"
+  "devicesSignOutShort": "退出",
+  "execHostTitle": "执行在",
+  "execHostLocal": "这台主机",
+  "execHostLocalHint": "命令和文件读写都在 DSH 所在的机器上",
+  "execHostHint": "这个会话的命令和文件读写在哪台机器上进行。远程主机通过 SSH 连接，选好主机再选目录。",
+  "execHostPickFolder": "选一个目录",
+  "execHostFailed": "没换成，请重试",
+  "execHostListFailed": "读不了这台主机的目录",
+  "execHostNoFolders": "这里没有子目录",
+  "execHostTruncated": "目录太多，只列出了一部分",
+  "execHostRunHere": "在「{folder}」执行",
+  "execHostRunHereEmpty": "在这里执行",
+  "@execHostRunHere": {
+    "placeholders": {
+      "folder": {
+        "type": "String"
+      }
+    }
+  }
 }
