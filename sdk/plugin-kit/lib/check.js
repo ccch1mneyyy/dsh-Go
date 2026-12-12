@@ -255,7 +255,10 @@ async function loadIn(pkgJson, dir, w) {
   await installHooks()
   let mod
   try {
-    mod = await import(pathToFileURL(entryOf(pkgJson, dir)).href)
+    const namespace = await import(pathToFileURL(entryOf(pkgJson, dir)).href)
+    mod = namespace.default !== null && typeof namespace.default === 'object'
+      ? namespace.default
+      : namespace
   } catch (error) {
     return { ok: false, error: w.loadFailed(String(error?.message ?? error).split('\n')[0]) }
   }
