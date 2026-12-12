@@ -101,11 +101,11 @@ class HttpShareNet implements ShareNet {
         ),
       );
       final response = await request.close().timeout(const Duration(seconds: 30));
-      final text = await _read(response, 1024 * 1024);
       if (response.statusCode == 401 || response.statusCode == 403) {
         throw GistException(appL10n.pluginsGistTokenInvalid, unauthorized: true);
       }
       if (response.statusCode != 201) throw GistException(appL10n.pluginsGistCreateHttpFailed(response.statusCode));
+      final text = await _read(response, 1024 * 1024).timeout(const Duration(seconds: 30));
       final json = jsonDecode(text);
       final id = json is Map ? json['id'] : null;
       if (id is! String) throw GistException(appL10n.pluginsGistCreateFailed);
@@ -160,7 +160,6 @@ class HttpShareNet implements ShareNet {
       request.headers.set(HttpHeaders.acceptHeader, 'application/json');
       final response = await request.close().timeout(timeout);
       if (response.statusCode != HttpStatus.ok) {
-        await response.drain<void>();
         throw HttpException('HTTP ${response.statusCode}', uri: url);
       }
       return await _read(response, 2 * 1024 * 1024).timeout(timeout);
