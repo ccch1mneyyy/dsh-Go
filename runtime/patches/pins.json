@@ -163,8 +163,8 @@
     "companion/dsh-session-store.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-session-store/lib/index.js": {
-          "after": "a31d69eb9b3a7742266a9d4af2cc20d199929b6f3fbda902f2a4c61cad1ec8e2",
-          "before": "0e16eb44897fd01e9c74f0ffb8df68adb328c34f0f0a217eb363636a33836cd4"
+          "after": "3072eb5b4c544f96c7b7948ef061276e013c29de9c55cd8d5b78267175d69320",
+          "before": "894748301044c1cafe55bc88cca9d42a640bb7d775bd778ad856c8bd0943eb9d"
         }
       }
     },
