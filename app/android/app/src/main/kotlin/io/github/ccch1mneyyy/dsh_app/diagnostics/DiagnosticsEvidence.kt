@@ -67,7 +67,8 @@ object DiagnosticsEvidence {
                 val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
                 manager.getHistoricalProcessExitReasons(context.packageName, 0, 8)
                     .filter { it.packageUid == context.applicationInfo.uid }
-                    .take(8).map {
+                    // History is newest-first; diagnostic consumers retain the tail.
+                    .take(8).asReversed().map {
                         mapOf(
                             "at" to it.timestamp, "reason" to it.reason, "status" to it.status,
                             "importance" to it.importance, "pssKb" to it.pss, "rssKb" to it.rss,
