@@ -108,7 +108,7 @@
   },
   "engine030": {
     "scope": "WHOLE_RUNTIME; exact complete module exports and unchanged companion bridge; service/runner test peers remain explicit in each test; no source extraction",
-    "engine": "0.3.0-alpha.1",
+    "engine": "0.3.0-rc.1",
     "sources": {
       "@deepseek-ai/cordis/lib/index.js": "22507e8afba2c336732120c55ca7e41e9a1bba6fed727f7e01446a521b3ec243",
       "@deepseek-ai/cordis/package.json": "dab218ff36b96ae80476c20db341f9d97e44e514806a2f2d6fa039e89140d970",

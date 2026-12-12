@@ -10,7 +10,7 @@ import hashlib
 import json
 from pathlib import Path
 
-DSH_VERSION = '0.3.0-alpha.1'
+DSH_VERSION = '0.3.0-rc.1'
 PURPOSES = {
     'dsh-session-persistence-jsonl': [
         'Add durable deletion leases/tombstones; upstream has no delete API (session-deletion-core, inherited).',

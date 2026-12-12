@@ -1,11 +1,11 @@
-// The official client runner catalog (DSH 0.3.0-alpha.1) and the app's seating
+// The official client runner catalog (DSH 0.3.0-rc.1) and the app's seating
 // policies (docs/design/plugin-seams.md). Keep the extracted fixture in sync
 // on an engine upgrade; unknown slots use [SeatPolicy.other].
 
 import 'package:flutter/foundation.dart';
 
 /// DSH release the table was extracted from.
-const slotCatalogRelease = '0.3.0-alpha.1';
+const slotCatalogRelease = '0.3.0-rc.1';
 
 /// How many occupants a slot holds (`slots.zh.md`, Cardinality).
 enum SlotKind { single, list, keyed, chain, hoc }
@@ -505,6 +505,12 @@ const Map<String, SlotInfo> slotCatalog = {
   ),
   'conversation.session.panel.activity.icon': SlotInfo(
     'conversation.session.panel.activity.icon',
+    SlotKind.keyed,
+    SlotScope.session,
+    replacesShippedUi: true,
+  ),
+  'conversation.session.panel.activity.item.actions': SlotInfo(
+    'conversation.session.panel.activity.item.actions',
     SlotKind.keyed,
     SlotScope.session,
     replacesShippedUi: true,

@@ -64,7 +64,7 @@
          if (sse.event === "error") {
              throw new Error(sse.data);
          }
-@@ -583,7 +610,8 @@
+@@ -584,7 +611,8 @@
                  const open = openBlocks.get(anthropicIndex);
                  return open === undefined ? undefined : { ...open, block: output.content[open.contentIndex] };
              };
@@ -74,7 +74,7 @@
                  await options?.onProviderStreamEvent?.(event, model);
                  if (event.type === "message_start") {
                      output.responseId = event.message.id;
-@@ -599,11 +627,11 @@
+@@ -600,11 +628,11 @@
                      usageModel = fallbackCost ? { ...model, id: responseModel, cost: fallbackCost } : model;
                      // Capture initial token usage from message_start event
                      // This ensures we have input token counts even if the stream is aborted early
@@ -91,7 +91,7 @@
                      // Anthropic doesn't provide total_tokens, compute from components
                      output.usage.totalTokens =
                          output.usage.input + output.usage.output + output.usage.cacheRead + output.usage.cacheWrite;
-@@ -815,27 +843,6 @@
+@@ -817,27 +845,6 @@
      })();
      return stream;
  };
@@ -116,10 +116,10 @@
 -            return "high";
 -    }
 -}
- export const streamSimple = (model, context, options) => {
-     if (!getAnthropicFederation(model, options?.apiKey, options?.headers, options?.env)) {
-         assertRequestAuth(model.provider, options?.apiKey, options?.headers);
-@@ -852,7 +859,7 @@
+ export const streamSimple = (model, context, options) => streamSimpleWith(model, context, {}, options);
+ /** `stream` and `streamSimple` with `settings` applied to every request; a request's own options win. */
+ export function anthropicMessagesStreams(settings) {
+@@ -863,7 +870,7 @@
      }
      // For models with adaptive thinking: use an effort level.
      // For older models: use budget-based thinking.
@@ -128,7 +128,7 @@
          const effort = mapThinkingLevelToEffort(model, options.reasoning);
          return stream(model, context, {
              ...base,
-@@ -969,7 +976,7 @@
+@@ -980,7 +987,7 @@
      if (model.reasoning &&
          options?.thinkingEnabled === true &&
          (options.interleavedThinking ?? true) &&
@@ -137,7 +137,7 @@
          features.push(INTERLEAVED_THINKING_BETA);
      }
      if (shouldUseServerSideFallbackBeta(model))
-@@ -1091,7 +1098,7 @@
+@@ -1103,7 +1110,7 @@
          // Default to "summarized" so Opus 4.7 and Mythos Preview behave like
          // older Claude 4 models (whose API default is also "summarized").
          const display = options.thinkingDisplay ?? "summarized";
@@ -148,16 +148,18 @@
              if (options.effort) {
 --- a/node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.lazy.d.ts
 +++ b/node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.lazy.d.ts
-@@ -1,3 +1,5 @@
+@@ -1,5 +1,7 @@
  import type { ProviderStreams } from "../types.ts";
+ import type { AnthropicMessagesSettings } from "./anthropic-messages.ts";
 +export declare function usesAdaptiveThinking(model: { id: string; baseUrl: string; compat?: { forceAdaptiveThinking?: boolean } }): boolean;
 +export declare function mapThinkingLevelToEffort(model: { thinkingLevelMap?: Partial<Record<string, string | null>> }, level: string): string;
- export declare const anthropicMessagesApi: () => ProviderStreams;
+ /** The Anthropic Messages API, loaded on its first request; `settings` apply to every request. */
+ export declare const anthropicMessagesApi: (settings?: AnthropicMessagesSettings) => ProviderStreams;
  //# sourceMappingURL=anthropic-messages.lazy.d.ts.map
 \ No newline at end of file
 --- a/node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.lazy.js
 +++ b/node_modules/@earendil-works/pi-ai/dist/api/anthropic-messages.lazy.js
-@@ -1,3 +1,41 @@
+@@ -1,4 +1,42 @@
  import { lazyApi } from "./lazy.js";
 +export function usesAdaptiveThinking(model) {
 +    if (model.compat?.forceAdaptiveThinking !== undefined)
@@ -197,9 +199,9 @@
 +            return "high";
 +    }
 +}
- export const anthropicMessagesApi = () => lazyApi(() => import("./anthropic-messages.js"));
- //# sourceMappingURL=anthropic-messages.lazy.js.map
-\ No newline at end of file
+ /** The Anthropic Messages API, loaded on its first request; `settings` apply to every request. */
+ export const anthropicMessagesApi = (settings) => {
+     if (settings === undefined)
 --- a/node_modules/@earendil-works/pi-ai/dist/api/openai-completions.js
 +++ b/node_modules/@earendil-works/pi-ai/dist/api/openai-completions.js
 @@ -16,6 +16,7 @@

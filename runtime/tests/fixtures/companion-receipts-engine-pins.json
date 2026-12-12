@@ -1,5 +1,5 @@
 {
-  "engine": "0.3.0-alpha.1",
+  "engine": "0.3.0-rc.1",
   "scope": "Explicit model-free receipt fixture: 35 selected package entrypoints and a JSONL helper; not a complete platform bundle.",
   "sources": {
     "node_modules/@deepseek-ai/cordis/lib/index.js": "22507e8afba2c336732120c55ca7e41e9a1bba6fed727f7e01446a521b3ec243",

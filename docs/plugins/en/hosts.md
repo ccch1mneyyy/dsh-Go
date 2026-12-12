@@ -9,7 +9,7 @@ dsh-go connects to three kinds of host: the on-device engine, SSH hosts and rela
 | SSH host | ✅ | Phase 2 (the bridge cannot be installed on SSH hosts yet) | ✅ |
 | Relay host | ✅ (with the log) | ❌ the relay does not pass `/dsh-go/*` | ❌ |
 
-0.3.0-alpha.1 requires Node `^24.22.3 || >=26.13.1`. Existing remote hosts keep their own engine versions; choose a manifest range that supports the intended hosts. See [Compatibility and versions](versions.md) for migration differences.
+0.3.0-rc.1 requires Node `^24.22.3 || >=26.13.1`. Existing remote hosts keep their own engine versions; choose a manifest range that supports the intended hosts. See [Compatibility and versions](versions.md) for migration differences.
 
 ## Installing a local plugin
 

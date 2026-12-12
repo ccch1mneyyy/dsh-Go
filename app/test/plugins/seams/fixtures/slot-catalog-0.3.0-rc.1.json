@@ -312,6 +312,12 @@
     "replaceRisk": "shadows-shipped-ui"
   },
   {
+    "key": "conversation.session.panel.activity.item.actions",
+    "kind": "keyed",
+    "scope": "session",
+    "replaceRisk": "shadows-shipped-ui"
+  },
+  {
     "key": "conversation.session.panel.activity.item.content",
     "kind": "keyed",
     "scope": "session",
