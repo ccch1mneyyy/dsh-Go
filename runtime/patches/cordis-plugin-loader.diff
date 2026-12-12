@@ -1,9 +1,18 @@
-# Retain loader-entry-lifecycle: existing behavior pending 0.3 validation; regression not rerun.
-# Retain loader-group-own-key: existing behavior pending 0.3 validation; regression not rerun.
+# Check entry identity and disabled owner after import/context awaits: 0.3 can publish retired entries; loader-entry-lifecycle.test.mjs.
+# Check own configuration keys: inherited constructor/toString must not recreate removed entries; loader-group-own-key.test.mjs.
 --- a/node_modules/@deepseek-ai/cordis-plugin-loader/lib/index.js
 +++ b/node_modules/@deepseek-ai/cordis-plugin-loader/lib/index.js
-@@ -585,8 +585,13 @@ var Entry = class Entry {
- 			this.ctx.logger.error(error);
+@@ -252,7 +252,7 @@
+ 			...newMap
+ 		});
+ 		await Promise.all(ids.map(async (id) => {
+-			if (newMap[id]) await this.create(newMap[id]).catch((error) => {
++			if (Object.hasOwn(newMap, id)) await this.create(newMap[id]).catch((error) => {
+ 				this.ctx.logger.error(error);
+ 			});
+ 			else this.remove(id);
+@@ -858,8 +858,13 @@
+ 			this._reportImport(error);
  			return;
  		}
 +		// Import and patch-context hooks may finish after this entry was disabled or removed.
@@ -16,14 +25,3 @@
  		this.loader.showLog(this, "apply");
  		this.fiber = this.ctx.registry.plugin(plugin, this.options.config, this.getOuterStack);
  		this.moduleNamespace = moduleNamespace;
---- a/node_modules/@deepseek-ai/cordis-plugin-loader/lib/index.js
-+++ b/node_modules/@deepseek-ai/cordis-plugin-loader/lib/index.js
-@@ -89,7 +89,7 @@ var EntryGroup = class {
- 			...newMap
- 		});
- 		await Promise.all(ids.map(async (id) => {
--			if (newMap[id]) await this.create(newMap[id]).catch((error) => {
-+			if (Object.hasOwn(newMap, id)) await this.create(newMap[id]).catch((error) => {
- 				this.ctx.logger.error(error);
- 			});
- 			else this.remove(id);

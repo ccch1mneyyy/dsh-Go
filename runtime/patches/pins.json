@@ -31,7 +31,14 @@
     "companion-task-approval-cause.diff": {},
     "companion-task-approval-turn.diff": {},
     "companion-task-storage.diff": {},
-    "cordis-plugin-loader.diff": {},
+    "cordis-plugin-loader.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/cordis-plugin-loader/lib/index.js": {
+          "after": "136a4989e9674cec848c3f05490fa01b0cf667e6512106abd30393207945cac7",
+          "before": "7d434738dbbe5b12db22aba93aa7542a5a0031d1c5340a6e55f8a5547ad8178e"
+        }
+      }
+    },
     "cordis.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/cordis/lib/index.js": {
@@ -554,7 +561,18 @@
         }
       }
     },
-    "dsh-mcp-resources.diff": {},
+    "dsh-mcp-resources.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-mcp-resources/lib/index.js": {
+          "after": "1e38846bb9f436df5e79425a0ead1e5f88c1ce1dc642d11759c4919779244cb6",
+          "before": "a7fbad88c70efcbeacc74937264b5ad096f19a1e042e70e2c8dcf9b9143d1093"
+        },
+        "node_modules/@deepseek-ai/dsh-mcp-resources/src/index.ts": {
+          "after": "3a65f14bdf52f35dff8394f590093c22a22280b5f0e0472ad0d600543d7fdfb9",
+          "before": "ad814290ae85d3ad961c82f07b39292eb1b13ae1b2f4685c13f1de29b12d3519"
+        }
+      }
+    },
     "dsh-otel.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-otel/lib/index.js": {
@@ -709,7 +727,18 @@
         }
       }
     },
-    "dsh-skill-filesystem.diff": {},
+    "dsh-skill-filesystem.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-skill-filesystem/lib/index.js": {
+          "after": "04472ebabfa9924c546be4886b159346ac84922c52a52a2e774d3bfe9c4f56ef",
+          "before": "b001247494978632a39f3e98e1d9f7c5e9635f5a0d6115d852bee4770f199e8a"
+        },
+        "node_modules/@deepseek-ai/dsh-skill-filesystem/src/index.ts": {
+          "after": "f34f9b272353a52e71ea1340cfa0cce93da1f49e24313a12ddbc956072d44ce0",
+          "before": "8c4c65d6f4dadf19bcba2b7a72be16878f2c8961e682dc64be32d38397247bd4"
+        }
+      }
+    },
     "dsh-spill-local.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-spill-local/lib/index.js": {
@@ -855,7 +884,26 @@
         }
       }
     },
-    "dsh-tools.diff": {},
+    "dsh-tools.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-tools/lib/index.js": {
+          "after": "c1e65cbd54327ed315bb1f809023cf2b7cc8e3a6e08e4b20560601652926a335",
+          "before": "836457f3df579106bf98dd8ce63771e0648531f2a55a03803b79841a60d7b1b2"
+        },
+        "node_modules/@deepseek-ai/dsh-tools/lib/shared-DQyaYz78.js": {
+          "after": "40a8d8aa9f41c929262565a43530d59cdbfbabbd4b63e17f2e96fa9c9c9de032",
+          "before": "163e5775bcdec353b2a5065e8adcb2f2fdcc24cb9b1c65c852693f2c73fe77a8"
+        },
+        "node_modules/@deepseek-ai/dsh-tools/lib/types/contracts.d.ts": {
+          "after": "2a481b0e45e365391387c7fbc971652b7998c155814e801fc87831c70569ac41",
+          "before": "ffedf2f034fcc12a9ab70afcf1d9c5eb3b9b563c6107716a7bdd273f3a71feeb"
+        },
+        "node_modules/@deepseek-ai/dsh-tools/lib/types/events.d.ts": {
+          "after": "02b929df94b42509e898c98bab4627de8b2e560231d18f57c75f86a4ad098774",
+          "before": "291c223c72bedda70fab0704b5b3f3059c45ece901cd130a21dd8a12db5649f1"
+        }
+      }
+    },
     "dsh-util-file-operations.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-util-file-operations/lib/index.js": {
