@@ -20,6 +20,7 @@
 /// `dsh-experimental-agent-team` client types).
 library;
 
+import 'endpoint_compat.dart';
 import 'errors.dart';
 import 'json.dart';
 import 'models.dart';
@@ -310,16 +311,28 @@ extension SubagentsApi on DshClient {
     return id;
   }
 
-  /// `subagents/interruptByParent`: stops a continuable child's current turn
-  /// (an idle or finished child is an accepted no-op).
+  /// Stops a continuable child's current turn (an idle or finished child is
+  /// an accepted no-op). Acceptance does not confirm that the turn has settled.
   Future<void> interruptSubagent(SubagentAddress route) async {
     final resolved = await resolveSubagentMode(route);
     if (resolved.mode == SubagentMode.oneShot) return;
-    await rpc.call('subagents/interruptByParent', {
-      'childSessionId': resolved.childSessionId,
-      'parentSessionId': resolved.parentSessionId,
-      'mode': SubagentMode.continuable.wire,
-    });
+    const legacy = 'subagents/interruptByParent';
+    const current = 'subagents/interruptByUser';
+    // Old remote plugins only admit the parent endpoint. A refusal or an
+    // uncertain outcome must not turn into a second interrupt attempt.
+    if (carrier.allowsEndpoint(legacy) || !carrier.allowsEndpoint(current)) {
+      try {
+        await rpc.call(legacy, {
+          'childSessionId': resolved.childSessionId,
+          'parentSessionId': resolved.parentSessionId,
+          'mode': SubagentMode.continuable.wire,
+        });
+        return;
+      } catch (error) {
+        if (!isRemoteEndpointAbsent(error, legacy) || !carrier.allowsEndpoint(current)) rethrow;
+      }
+    }
+    await rpc.call(current, {'childSessionId': resolved.childSessionId});
   }
 }
 
