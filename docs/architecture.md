@@ -149,6 +149,7 @@ flowchart LR
    - 语音：`app/lib/ui/speech/` + `app/lib/ui/chat/voice/` → `app/lib/speech/` + `app/lib/voice/` + `app/lib/state/streaming_asr_state.dart` ↔ 原生 `dsh/voice`、`dsh/speech`（OHOS 另有 `dsh/streaming_asr`）与 Bridge `/dsh-go/v1/speech/{tts,asr}`。
    - 媒体生成：`runtime/media/dsh-media/` ↔ `app/lib/state/media_generation.dart`。
    - **本地引擎唯一事实源在原生层**（Android `RuntimeController.kt` / iOS `EngineChannel.swift` / OHOS `RuntimeController.ets`）；Dart `app/lib/runtime/runtime_state.dart` 仅镜像 `dsh/runtime/events`。Android 分层升级由 `RuntimeInstaller.kt` + `EngineUpgrade.kt`（`ENGINE_PATHS` 须与 `runtime/lib/rtbuild.py` 一致）事务替换引擎层并保留用户 `/root`。
+   - 鸿蒙 `runtime/ohos/lifecycle/` 持有工具结果的私有日志；冷恢复经 `recovery-format.mjs` 复用官方 Session 格式转换投影旧结果。调用身份、原结果 SHA 和已提交哈希仍由原日志校验，投影不改写私有原件，也不重放工具。
 
 ### 2.4 引擎桥路由家族（`/dsh-go/v1/*`）
 
