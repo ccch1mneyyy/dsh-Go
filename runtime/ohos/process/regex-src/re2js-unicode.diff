@@ -74,3 +74,33 @@
  import { Utils } from './Utils'
  import { CharClass } from './CharClass'
  import { RE2JSSyntaxException } from './exceptions'
+@@ -112,6 +113,7 @@
+   // Parse errors
+   static ERR_INVALID_CHAR_RANGE = 'invalid character class range'
+   static ERR_INVALID_ESCAPE = 'invalid escape sequence'
++  static ERR_UNSUPPORTED_WORD_BOUNDARY = 'unsupported directional word boundary'
+   static ERR_INVALID_NAMED_CAPTURE = 'invalid named capture'
+   static ERR_INVALID_PERL_OP = 'invalid or unsupported Perl syntax'
+   static ERR_INVALID_REPEAT_OP = 'invalid nested repetition operator'
+@@ -472,6 +474,9 @@
+         }
+         return x * 16 + y
+       }
++      case Codepoint.CODES.get('<'):
++      case Codepoint.CODES.get('>'):
++        throw new RE2JSSyntaxException(Parser.ERR_UNSUPPORTED_WORD_BOUNDARY, t.from(startPos))
+       case Codepoint.CODES.get('a'):
+         return Codepoint.CODES.get('\x07')
+       case Codepoint.CODES.get('f'):
+@@ -1400,6 +1405,11 @@
+                   this.op(Regexp.Op.BEGIN_TEXT)
+                   break bigswitch
+                 case Codepoint.CODES.get('b'):
++                  // Rust names directional assertions here; numeric repeats still follow the normal path.
++                  if (t.lookingAt('{start}') || t.lookingAt('{end}') ||
++                      t.lookingAt('{start-half}') || t.lookingAt('{end-half}')) {
++                    throw new RE2JSSyntaxException(Parser.ERR_UNSUPPORTED_WORD_BOUNDARY, '\\b' + t.rest())
++                  }
+                   this.op(Regexp.Op.WORD_BOUNDARY)
+                   break bigswitch
+                 case Codepoint.CODES.get('B'):
