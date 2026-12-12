@@ -109,6 +109,28 @@ test('localize: exact, language, en, zh, first', () => {
   assert.equal(localize('en', 'plain'), 'plain')
 })
 
+test('adaptView: row fallback preserves list bindings', () => {
+  const source = list([{ title: 'count', trailing: 0 }, bind('row')])
+  assert.deepEqual(adaptView(source, { components: ['text'] }), { type: 'text', text: '- count · 0\n- —' })
+})
+
+test('adaptView: row fallback preserves table bindings', () => {
+  const source = table({ columns: ['n'], rows: [[0], bind('row')] })
+  assert.deepEqual(adaptView(source, { components: ['text'] }), { type: 'text', text: '0\n—' })
+})
+
+test('adaptView: row fallback preserves scalars and whole-array bindings', () => {
+  const caps = { components: ['text'] }
+  assert.deepEqual(adaptView(list([{ title: 0, trailing: bind('v') }, { title: bind('t') }]), caps), {
+    type: 'text', text: '- 0 · —\n- —',
+  })
+  assert.deepEqual(adaptView(table({ columns: ['a', 'b'], rows: [[0, null], [bind('cell'), '']] }), caps), {
+    type: 'text', text: '0 · \n— · ',
+  })
+  assert.deepEqual(adaptView(list(bind('items')), caps), { type: 'text', text: '—' })
+  assert.deepEqual(adaptView(table({ columns: ['a'], rows: bind('rows') }), caps), { type: 'text', text: '—' })
+})
+
 test('adaptView: newer components degrade for an app that lacks them', () => {
   const v = stack([
     list([{ title: 'a', trailing: '1' }, { title: 'b' }]),
