@@ -3697,6 +3697,28 @@ class L10nEn extends L10n {
   String get botsCreationConnectionChanged => 'The connection changed. Reopen this form to create on the current host.';
 
   @override
+  String get botsTeamModeOff => 'Team mode is off for this conversation';
+
+  @override
+  String get botsTeamModeHint =>
+      'With it on, the lead agent can bring in teammates to split the work, all sharing one task board.';
+
+  @override
+  String get botsTeamModeKept => 'Earlier teammates and tasks are still here.';
+
+  @override
+  String get botsTeamModeOn => 'Turn on team mode';
+
+  @override
+  String get botsTeamModeTurnOff => 'Turn off team mode';
+
+  @override
+  String get botsTeamModeOffDone => 'Team mode is off. Teammates and tasks are kept';
+
+  @override
+  String get botsTeamModeFailed => 'That didn’t switch. Try again';
+
+  @override
   String get brandXiaomi => 'Xiaomi / Redmi';
 
   @override

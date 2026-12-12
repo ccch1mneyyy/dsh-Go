@@ -6488,6 +6488,48 @@ abstract class L10n {
   /// **'连接已变化，请重新打开创建页面后再操作。'**
   String get botsCreationConnectionChanged;
 
+  /// No description provided for @botsTeamModeOff.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个对话没开团队模式'**
+  String get botsTeamModeOff;
+
+  /// No description provided for @botsTeamModeHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'开启后，主智能体可以招募队友分工，大家共用一块任务板。'**
+  String get botsTeamModeHint;
+
+  /// No description provided for @botsTeamModeKept.
+  ///
+  /// In zh, this message translates to:
+  /// **'之前的队友和任务都还在。'**
+  String get botsTeamModeKept;
+
+  /// No description provided for @botsTeamModeOn.
+  ///
+  /// In zh, this message translates to:
+  /// **'开启团队模式'**
+  String get botsTeamModeOn;
+
+  /// No description provided for @botsTeamModeTurnOff.
+  ///
+  /// In zh, this message translates to:
+  /// **'关闭团队模式'**
+  String get botsTeamModeTurnOff;
+
+  /// No description provided for @botsTeamModeOffDone.
+  ///
+  /// In zh, this message translates to:
+  /// **'已关闭团队模式，队友和任务都还在'**
+  String get botsTeamModeOffDone;
+
+  /// No description provided for @botsTeamModeFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没切换成，请重试'**
+  String get botsTeamModeFailed;
+
   /// No description provided for @brandXiaomi.
   ///
   /// In zh, this message translates to:

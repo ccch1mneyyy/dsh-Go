@@ -3510,6 +3510,27 @@ class L10nZh extends L10n {
   String get botsCreationConnectionChanged => '连接已变化，请重新打开创建页面后再操作。';
 
   @override
+  String get botsTeamModeOff => '这个对话没开团队模式';
+
+  @override
+  String get botsTeamModeHint => '开启后，主智能体可以招募队友分工，大家共用一块任务板。';
+
+  @override
+  String get botsTeamModeKept => '之前的队友和任务都还在。';
+
+  @override
+  String get botsTeamModeOn => '开启团队模式';
+
+  @override
+  String get botsTeamModeTurnOff => '关闭团队模式';
+
+  @override
+  String get botsTeamModeOffDone => '已关闭团队模式，队友和任务都还在';
+
+  @override
+  String get botsTeamModeFailed => '没切换成，请重试';
+
+  @override
   String get brandXiaomi => '小米 / Redmi';
 
   @override

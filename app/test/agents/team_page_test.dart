@@ -143,6 +143,15 @@ void main() {
     expect(find.textContaining('reviewer'), findsWidgets);
   });
 
+  testWidgets('DSH 0.3: team mode off says what is kept and offers the switch', (tester) async {
+    final team = sampleTeam();
+    await _pump(tester, team: TeamSnapshot(enabled: false, members: team.members, tasks: team.tasks));
+    expect(find.text('这个对话没开团队模式'), findsOneWidget);
+    expect(find.textContaining('之前的队友和任务都还在'), findsOneWidget);
+    expect(find.text('开启团队模式'), findsOneWidget);
+    expect(find.text('reviewer'), findsNothing);
+  });
+
   testWidgets('bundle off: switch it on from the page', (tester) async {
     final installed = FakeInstalled([teamBundleOff]);
     await _pump(tester, installed: installed);

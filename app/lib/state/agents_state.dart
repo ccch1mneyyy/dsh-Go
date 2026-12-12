@@ -266,7 +266,11 @@ final headerAgentsProvider = Provider.autoDispose.family<HeaderAgents, String>((
   // Teammates are the Lead's direct children: a teammate's panel is the
   // Lead's.
   final leadId = parent?.address.parentSessionId ?? sessionId;
-  final team = sessions[leadId]?.projections.agentTeam;
+  // DSH 0.3 carries the projection on every root; switched off it is no team.
+  final team = switch (sessions[leadId]?.projections.agentTeam) {
+    final t? when t.enabled != false => t,
+    _ => null,
+  };
   return HeaderAgents(
     parent: parent,
     children: children.length,
@@ -279,7 +283,15 @@ final headerAgentsProvider = Provider.autoDispose.family<HeaderAgents, String>((
 // -----------------------------------------------------------------------------
 // Agent team
 
-/// The Agent Teams bundle (Team service, tools and the official panel).
+/// Switches team mode for one root conversation (DSH 0.3, where the team is
+/// built in): its teammates keep running and its tasks stay when switched off.
+Future<void> setTeamMode(DshClient client, String leadId, {required bool enabled}) async {
+  await client.rpc.call('agentTeams/setEnabled', {'sessionId': leadId, 'enabled': enabled});
+}
+
+/// The Agent Teams bundle of DSH 0.2 (Team service, tools and the official
+/// panel). DSH 0.3 has no such bundle: every root carries the projection, with
+/// [TeamSnapshot.enabled] saying whether the conversation uses it.
 const agentTeamBundle = '@deepseek-ai/dsh-experimental-agent-team-profile';
 
 /// The bundle row on the active host; null while unknown or not offered.
@@ -505,10 +517,7 @@ final teamMessagesProvider = FutureProvider.autoDispose.family<TeamMessagesSnaps
       }(),
   ]);
   out.sort((a, b) => b.time.compareTo(a.time));
-  return TeamMessagesSnapshot(
-    messages: List.unmodifiable(out),
-    unreadableMembers: Set.unmodifiable(unreadable),
-  );
+  return TeamMessagesSnapshot(messages: List.unmodifiable(out), unreadableMembers: Set.unmodifiable(unreadable));
 });
 
 // -----------------------------------------------------------------------------
