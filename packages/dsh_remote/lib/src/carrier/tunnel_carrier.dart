@@ -32,6 +32,9 @@ const Set<String> harnessRemoteAllowlist = {
   'credentials/describe',
   'credentials/set',
   'credentials/unset',
+  'deviceHub/list',
+  'deviceHub/requestLogout',
+  'deviceHub/presence',
   'directoryPicker/list',
   DsBotRpcTransport.callEndpoint,
   DsBotRpcTransport.feedEndpoint,
@@ -489,6 +492,7 @@ class RemoteTunnelCarrier extends DshCarrier implements WorkspaceUploadCarrier {
               endpoint == 'settings/mutate' ||
               endpoint == 'settings/update' ||
               endpoint == 'settings/replace' ||
+              endpoint == 'deviceHub/requestLogout' ||
               isDsBotCall) {
             rethrow;
           }
