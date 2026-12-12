@@ -1123,6 +1123,9 @@ class L10nZh extends L10n {
   String get activityStepSuccess => '成功';
 
   @override
+  String get activityStepIncomplete => '结果不全';
+
+  @override
   String get activityStepNeedsPermission => '需要授权';
 
   @override
@@ -3507,6 +3510,27 @@ class L10nZh extends L10n {
   String get botsCreationConnectionChanged => '连接已变化，请重新打开创建页面后再操作。';
 
   @override
+  String get botsTeamModeOff => '这个对话没开团队模式';
+
+  @override
+  String get botsTeamModeHint => '开启后，主智能体可以招募队友分工，大家共用一块任务板。';
+
+  @override
+  String get botsTeamModeKept => '之前的队友和任务都还在。';
+
+  @override
+  String get botsTeamModeOn => '开启团队模式';
+
+  @override
+  String get botsTeamModeTurnOff => '关闭团队模式';
+
+  @override
+  String get botsTeamModeOffDone => '已关闭团队模式，队友和任务都还在';
+
+  @override
+  String get botsTeamModeFailed => '没切换成，请重试';
+
+  @override
   String get brandXiaomi => '小米 / Redmi';
 
   @override
@@ -4804,6 +4828,9 @@ class L10nZh extends L10n {
   String get chatNoOutput => '没有输出';
 
   @override
+  String get chatSearchIncomplete => '部分目录读不了，结果可能不全';
+
+  @override
   String get chatToolDeclined => '已拒绝这次调用';
 
   @override
@@ -4937,6 +4964,216 @@ class L10nZh extends L10n {
   @override
   String chatArtifactSemantics(String name, String description) {
     return '$name，$description';
+  }
+
+  @override
+  String get chatTimeline => '时间线';
+
+  @override
+  String chatTimelineSemantics(String title, String percent) {
+    return '时间线：$title，完成 $percent';
+  }
+
+  @override
+  String get chatTimelineTasks => '任务';
+
+  @override
+  String get chatTimelineReports => '报告';
+
+  @override
+  String get chatTimelineEmpty => '还没有任务树';
+
+  @override
+  String chatTimelineBlockedBy(String reason) {
+    return '受阻：$reason';
+  }
+
+  @override
+  String get chatTimelineUncertain => '还不确定的';
+
+  @override
+  String get chatTimelineForYou => '需要你做的';
+
+  @override
+  String get chatTimelineDone => '已完成';
+
+  @override
+  String get chatTimelineActive => '进行中';
+
+  @override
+  String get chatTimelinePending => '待开始';
+
+  @override
+  String get chatTimelineBlocked => '受阻';
+
+  @override
+  String chatTimelineReportMinutes(int minutes) {
+    return '$minutes 分钟';
+  }
+
+  @override
+  String chatTimelineReportHours(int hours) {
+    return '$hours 小时';
+  }
+
+  @override
+  String get chatTimelineNow => '正在做';
+
+  @override
+  String chatTimelineUpdated(String when) {
+    return '$when更新';
+  }
+
+  @override
+  String chatTimelineShare(String percent) {
+    return '占上一级 $percent';
+  }
+
+  @override
+  String chatTimelineTaskCount(int count) {
+    return '$count 项任务';
+  }
+
+  @override
+  String get chatTimelineAsk => '待你处理';
+
+  @override
+  String get chatTimelinePaused => '已暂停';
+
+  @override
+  String get chatTimelinePause => '暂停';
+
+  @override
+  String get chatTimelineResume => '继续';
+
+  @override
+  String get chatTimelinePausePlan => '暂停整个计划';
+
+  @override
+  String get chatTimelineResumePlan => '继续整个计划';
+
+  @override
+  String get chatTimelinePauseHint => 'DSH 会在安全的节点停下，已做的进度都保留';
+
+  @override
+  String get chatTimelineResumeHint => 'DSH 会从停下的地方接着做';
+
+  @override
+  String get chatTimelineDiscuss => '留言';
+
+  @override
+  String get chatTimelineDiscussHint => '留言存进时间线，DSH 会在安全的节点看并回复';
+
+  @override
+  String get chatTimelinePriority => '优先级';
+
+  @override
+  String get chatTimelinePriorityNone => '无';
+
+  @override
+  String get chatTimelineActions => '更多操作';
+
+  @override
+  String chatTimelineAbout(String title) {
+    return '关于「$title」';
+  }
+
+  @override
+  String get chatTimelineNoteHint => '想让 DSH 知道什么…';
+
+  @override
+  String get chatTimelineNoteSend => '发送';
+
+  @override
+  String get chatTimelineYou => '你';
+
+  @override
+  String get chatTimelineAsked => '已告诉 DSH，它会在安全的节点处理';
+
+  @override
+  String get chatTimelineNoted => '留言已发给 DSH';
+
+  @override
+  String get chatTimelineSavedOnly => '已存进时间线，但没能告诉 DSH，稍后可以再说一次';
+
+  @override
+  String get chatTimelineUnavailable => '这台主机不能在手机上改时间线';
+
+  @override
+  String get chatTimelineEditFailed => '没改成，请重试';
+
+  @override
+  String get chatTimelineReceiptWaiting => '等 DSH 处理';
+
+  @override
+  String get chatTimelineReceiptSending => '发送中';
+
+  @override
+  String get chatTimelineReceiptUnknown => '可能没送达';
+
+  @override
+  String get chatTimelineOutcomeApplied => '已处理';
+
+  @override
+  String get chatTimelineOutcomeCompleted => '已完成';
+
+  @override
+  String get chatTimelineOutcomeAnswered => '已回复';
+
+  @override
+  String get chatTimelineOutcomeUnavailable => '没法处理';
+
+  @override
+  String get chatTimelineOutcomeSuperseded => '已被新请求替代';
+
+  @override
+  String get chatTimelineMsgControls => '工作控制';
+
+  @override
+  String get chatTimelineMsgNotes => '讨论';
+
+  @override
+  String get chatTimelineMsgTask => '任务';
+
+  @override
+  String get chatTimelineMsgPlan => '计划';
+
+  @override
+  String get chatTimelineMsgLatest => '最近进展';
+
+  @override
+  String get chatTimelineMsgDetails => '详情';
+
+  @override
+  String get chatTimelineMsgReference => '回复引用';
+
+  @override
+  String get chatTimelineMsgPause => '请在安全节点暂停此范围内进行中或待开始的任务，并记录原因。保留已保存的进度和现有阻塞状态。如果还有用户要求的其他工作，请继续处理，否则结束本轮。';
+
+  @override
+  String get chatTimelineMsgResume => '继续所选范围内的任务，保留进度。先检查阻塞依赖，再将可执行叶任务设为进行中。';
+
+  @override
+  String get chatTimelineMsgControlReply => '记录任务状态的变化，再使用回复引用通过 timeline_reply 说明结果或阻碍。';
+
+  @override
+  String get chatTimelineMsgNoteRequest => '请在安全节点处理用户留言，使用回复引用通过 timeline_reply 保存结果，然后继续当前工作。';
+
+  @override
+  String get chatTimelineMsgUserNote => '用户留言';
+
+  @override
+  String get chatRetrying => '正在重试…';
+
+  @override
+  String get chatContinuing => '正在继续…';
+
+  @override
+  String get chatHtmlPage => '网页';
+
+  @override
+  String chatHtmlFixMessage(String title, String errors) {
+    return '网页「$title」运行出错：\n$errors\n请修复后重新给出完整的 HTML。';
   }
 
   @override
@@ -18019,6 +18256,83 @@ class L10nZh extends L10n {
   String get pluginsWorkshopInstallFailed => '没能从工坊安装';
 
   @override
+  String get connectorsTitle => '连接器与 MCP';
+
+  @override
+  String connectorsEntryHint(int connected, int running) {
+    return '$connected 个账号已连接 · $running 个 MCP 服务器在运行';
+  }
+
+  @override
+  String get connectorsHint => '官方连接器登录的账号，和主机上运行的 MCP 服务器。连接器的开关在「DSH 官方」插件里。';
+
+  @override
+  String get connectorsAccounts => '账号';
+
+  @override
+  String get connectorsServers => 'MCP 服务器';
+
+  @override
+  String get connectorsEmpty => '还没有连接器或 MCP 服务器';
+
+  @override
+  String get connectorsEmptyHint => '在插件里打开飞书、钉钉、Notion 这类官方连接器，或在主机配置里加 MCP 服务器';
+
+  @override
+  String get connectorsFailed => '没成功，请重试';
+
+  @override
+  String get connectorsActions => '更多操作';
+
+  @override
+  String get connectorsProbe => '测试连接';
+
+  @override
+  String get connectorsRestart => '重启';
+
+  @override
+  String get connectorsStateConnected => '已连接';
+
+  @override
+  String get connectorsStateConnecting => '连接中';
+
+  @override
+  String get connectorsStateAuthorize => '需要授权';
+
+  @override
+  String get connectorsStateFailed => '出错了';
+
+  @override
+  String get connectorsStateStopped => '已停止';
+
+  @override
+  String get connectorsRemoved => '已从配置里删除，清理没完成';
+
+  @override
+  String connectorsProbeOk(int ms) {
+    return '连通了，用了 $ms 毫秒';
+  }
+
+  @override
+  String get connectorsProbeFailed => '没连通';
+
+  @override
+  String connectorsTools(int count) {
+    return '提供 $count 个工具';
+  }
+
+  @override
+  String get connectorsToolsTruncated => '工具太多，只列出了一部分';
+
+  @override
+  String connectorsStateTools(int count) {
+    return '已连接 · $count 个工具';
+  }
+
+  @override
+  String get connectorsStateCredentials => '缺少凭据';
+
+  @override
   String get plugslotsSurfaceComposerTools => '加号面板';
 
   @override
@@ -20199,6 +20513,223 @@ class L10nZh extends L10n {
   String get searchKwRemoteCompactHistory => '精简 简洁 历史 工具 传输 流量 远程 compact slim lite';
 
   @override
+  String get devicesTitle => '已登录的设备';
+
+  @override
+  String get devicesHint => '登录过这台主机的手机、电脑和浏览器。不认识的设备可以让它退出。';
+
+  @override
+  String get devicesEntryHint => '看看哪些设备连着这台主机';
+
+  @override
+  String get devicesLoadFailed => '没能读取设备列表';
+
+  @override
+  String get devicesUnavailable => '这台主机不提供设备列表';
+
+  @override
+  String get devicesThisDevice => '当前设备';
+
+  @override
+  String get devicesOnline => '在线';
+
+  @override
+  String devicesLastSignIn(String when) {
+    return '$when登录';
+  }
+
+  @override
+  String get devicesInsecure => '未加密';
+
+  @override
+  String get devicesKindPhone => '手机';
+
+  @override
+  String get devicesKindDesktop => '桌面版';
+
+  @override
+  String get devicesKindBrowser => '浏览器';
+
+  @override
+  String get devicesKindOther => '其他设备';
+
+  @override
+  String get devicesSignOut => '退出登录';
+
+  @override
+  String devicesSignOutTitle(String name) {
+    return '让「$name」退出登录？';
+  }
+
+  @override
+  String get devicesSignOutBody => '它要重新登录才能再连这台主机。';
+
+  @override
+  String devicesSignedOut(String name) {
+    return '「$name」已退出登录';
+  }
+
+  @override
+  String devicesSignOutUnconfirmed(String name) {
+    return '没能确认「$name」已完全退出，部分登录可能已失效，稍后再看看';
+  }
+
+  @override
+  String get devicesSignOutNotFound => '找不到这台设备，它可能已经退出了';
+
+  @override
+  String get devicesSignOutInProgress => '正在退出，稍等再看';
+
+  @override
+  String get devicesSignOutUnsupported => '这台设备的登录方式不能远程退出';
+
+  @override
+  String get devicesSignOutFailed => '没能退出，请重试';
+
+  @override
+  String get dsImportTitle => '从 DeepSeek 导入对话';
+
+  @override
+  String dsImportHint(int max) {
+    return 'DeepSeek 里的历史对话会导进这个工作区，每段成为一个会话，一次最多 $max 段。';
+  }
+
+  @override
+  String get dsImportUnavailable => '这台主机不支持导入 DeepSeek 对话';
+
+  @override
+  String get dsImportFromAccount => '从主机登录的 DeepSeek 账号导入';
+
+  @override
+  String get dsImportFromAccountHint => '主机会请 DeepSeek 打包导出，再下载导入，可能要等几分钟';
+
+  @override
+  String get dsImportFromArchive => '选择导出的 ZIP';
+
+  @override
+  String get dsImportFromArchiveHint => '在 DeepSeek 设置里「导出所有历史对话」得到的文件';
+
+  @override
+  String get dsImportStarting => '正在开始…';
+
+  @override
+  String get dsImportExporting => 'DeepSeek 正在准备导出…';
+
+  @override
+  String dsImportDownloading(String received, String total) {
+    return '正在下载导出 $received / $total MB';
+  }
+
+  @override
+  String dsImportProgress(int done, int total) {
+    return '正在导入 $done / $total';
+  }
+
+  @override
+  String get dsImportKeepsWritten => '中途取消或断开，已导入的对话会保留';
+
+  @override
+  String dsImportDone(int count) {
+    return '导入了 $count 段对话';
+  }
+
+  @override
+  String dsImportSkipped(int count) {
+    return '$count 段没能导入';
+  }
+
+  @override
+  String dsImportOmitted(int count) {
+    return '超过一次的上限，还有 $count 段没导入';
+  }
+
+  @override
+  String get dsImportOpen => '打开第一段';
+
+  @override
+  String get dsImportCancelled => '已取消，已导入的对话会保留';
+
+  @override
+  String get dsImportInterrupted => '连接断了，已导入的对话会保留，可以再导一次';
+
+  @override
+  String get dsImportFailed => '导入失败，请重试';
+
+  @override
+  String get dsImportBusy => '主机上已经有一个导入在进行，稍后再试';
+
+  @override
+  String get dsImportSignedOut => '主机上没有登录 DeepSeek 账号，或这个账号没有对话';
+
+  @override
+  String get dsImportExportTimeout => 'DeepSeek 导出太久没完成，请稍后再试';
+
+  @override
+  String get dsImportExportFailed => '没能从 DeepSeek 拿到导出，请稍后再试';
+
+  @override
+  String get dsImportTooLarge => '文件太大，超过了主机允许的上限';
+
+  @override
+  String get dsImportNotExport => '这不是 DeepSeek 导出的 ZIP，或者文件损坏了';
+
+  @override
+  String get dsImportEmpty => '导出里没有对话';
+
+  @override
+  String get dsImportNoWorkspace => '这个工作区已经不在了';
+
+  @override
+  String get dsImportPhaseExport => '导出';
+
+  @override
+  String get dsImportPhaseDownload => '下载';
+
+  @override
+  String get dsImportPhaseWrite => '写入';
+
+  @override
+  String get dsImportWriting => '正在写入会话';
+
+  @override
+  String get devicesSignOutShort => '退出';
+
+  @override
+  String get execHostTitle => '执行在';
+
+  @override
+  String get execHostLocal => '这台主机';
+
+  @override
+  String get execHostLocalHint => '命令和文件读写都在 DSH 所在的机器上';
+
+  @override
+  String get execHostHint => '这个会话的命令和文件读写在哪台机器上进行。远程主机通过 SSH 连接，选好主机再选目录。';
+
+  @override
+  String get execHostPickFolder => '选一个目录';
+
+  @override
+  String get execHostFailed => '没换成，请重试';
+
+  @override
+  String get execHostListFailed => '读不了这台主机的目录';
+
+  @override
+  String get execHostNoFolders => '这里没有子目录';
+
+  @override
+  String get execHostTruncated => '目录太多，只列出了一部分';
+
+  @override
+  String execHostRunHere(String folder) {
+    return '在「$folder」执行';
+  }
+
+  @override
+  String get execHostRunHereEmpty => '在这里执行';
+
+  @override
   String get remotePairEntry => '扫码配对电脑';
 
   @override
@@ -22177,6 +22708,91 @@ class L10nZh extends L10n {
   String shellQuickPanelHint(String path) {
     return '在「$path」里调整';
   }
+
+  @override
+  String get autoResumeTitle => '重启后恢复';
+
+  @override
+  String autoResumeWaiting(int count) {
+    return '主机重启过，$count 个会话停在了半路';
+  }
+
+  @override
+  String get autoResumeWaitingBody => '接着做的话，DSH 会从断开的地方继续';
+
+  @override
+  String autoResumeMoving(int count) {
+    return '正在恢复 $count 个会话';
+  }
+
+  @override
+  String get autoResumeMovingBody => '恢复好了会在这里告诉你';
+
+  @override
+  String get autoResumeSettled => '重启后的恢复完成了';
+
+  @override
+  String autoResumeSettledBody(int resumed, int failed) {
+    return '$resumed 个接着做了，$failed 个没能恢复';
+  }
+
+  @override
+  String get autoResumeAll => '全部接着做';
+
+  @override
+  String get autoResumeDetails => '看看';
+
+  @override
+  String get autoResumeClear => '知道了';
+
+  @override
+  String get autoResumeFailed => '没发出去，请再试一次';
+
+  @override
+  String get autoResumeNothing => '现在没有要恢复的会话';
+
+  @override
+  String autoResumeSheetHint(int limit) {
+    return '主机重启时这些会话正在进行。选好要接着做的，一次最多 $limit 个，没选的就放下。';
+  }
+
+  @override
+  String get autoResumeSheetSettled => '这次重启后各个会话的恢复情况。';
+
+  @override
+  String get autoResumeGroupWaiting => '等你选';
+
+  @override
+  String get autoResumeGroupNow => '这次';
+
+  @override
+  String get autoResumeGroupEarlier => '之前';
+
+  @override
+  String get autoResumeLetGo => '都不用了';
+
+  @override
+  String autoResumeChosen(int count) {
+    return '接着做 $count 个';
+  }
+
+  @override
+  String get autoResumeQueued => '排队中';
+
+  @override
+  String get autoResumeResuming => '正在恢复';
+
+  @override
+  String get autoResumeResumed => '已接着做';
+
+  @override
+  String get autoResumeUnflushed => '已恢复，最后一点输出可能没保存下来';
+
+  @override
+  String get autoResumeFailedItem => '没能恢复';
+
+  @override
+  String get autoResumeUntitled => '未命名会话';
 
   @override
   String get slimTitle => '精简模式';

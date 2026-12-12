@@ -2282,6 +2282,12 @@ abstract class L10n {
   /// **'成功'**
   String get activityStepSuccess;
 
+  /// No description provided for @activityStepIncomplete.
+  ///
+  /// In zh, this message translates to:
+  /// **'结果不全'**
+  String get activityStepIncomplete;
+
   /// No description provided for @activityStepNeedsPermission.
   ///
   /// In zh, this message translates to:
@@ -6482,6 +6488,48 @@ abstract class L10n {
   /// **'连接已变化，请重新打开创建页面后再操作。'**
   String get botsCreationConnectionChanged;
 
+  /// No description provided for @botsTeamModeOff.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个对话没开团队模式'**
+  String get botsTeamModeOff;
+
+  /// No description provided for @botsTeamModeHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'开启后，主智能体可以招募队友分工，大家共用一块任务板。'**
+  String get botsTeamModeHint;
+
+  /// No description provided for @botsTeamModeKept.
+  ///
+  /// In zh, this message translates to:
+  /// **'之前的队友和任务都还在。'**
+  String get botsTeamModeKept;
+
+  /// No description provided for @botsTeamModeOn.
+  ///
+  /// In zh, this message translates to:
+  /// **'开启团队模式'**
+  String get botsTeamModeOn;
+
+  /// No description provided for @botsTeamModeTurnOff.
+  ///
+  /// In zh, this message translates to:
+  /// **'关闭团队模式'**
+  String get botsTeamModeTurnOff;
+
+  /// No description provided for @botsTeamModeOffDone.
+  ///
+  /// In zh, this message translates to:
+  /// **'已关闭团队模式，队友和任务都还在'**
+  String get botsTeamModeOffDone;
+
+  /// No description provided for @botsTeamModeFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没切换成，请重试'**
+  String get botsTeamModeFailed;
+
   /// No description provided for @brandXiaomi.
   ///
   /// In zh, this message translates to:
@@ -8888,6 +8936,12 @@ abstract class L10n {
   /// **'没有输出'**
   String get chatNoOutput;
 
+  /// No description provided for @chatSearchIncomplete.
+  ///
+  /// In zh, this message translates to:
+  /// **'部分目录读不了，结果可能不全'**
+  String get chatSearchIncomplete;
+
   /// No description provided for @chatToolDeclined.
   ///
   /// In zh, this message translates to:
@@ -9103,6 +9157,390 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'{name}，{description}'**
   String chatArtifactSemantics(String name, String description);
+
+  /// No description provided for @chatTimeline.
+  ///
+  /// In zh, this message translates to:
+  /// **'时间线'**
+  String get chatTimeline;
+
+  /// No description provided for @chatTimelineSemantics.
+  ///
+  /// In zh, this message translates to:
+  /// **'时间线：{title}，完成 {percent}'**
+  String chatTimelineSemantics(String title, String percent);
+
+  /// No description provided for @chatTimelineTasks.
+  ///
+  /// In zh, this message translates to:
+  /// **'任务'**
+  String get chatTimelineTasks;
+
+  /// No description provided for @chatTimelineReports.
+  ///
+  /// In zh, this message translates to:
+  /// **'报告'**
+  String get chatTimelineReports;
+
+  /// No description provided for @chatTimelineEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没有任务树'**
+  String get chatTimelineEmpty;
+
+  /// No description provided for @chatTimelineBlockedBy.
+  ///
+  /// In zh, this message translates to:
+  /// **'受阻：{reason}'**
+  String chatTimelineBlockedBy(String reason);
+
+  /// No description provided for @chatTimelineUncertain.
+  ///
+  /// In zh, this message translates to:
+  /// **'还不确定的'**
+  String get chatTimelineUncertain;
+
+  /// No description provided for @chatTimelineForYou.
+  ///
+  /// In zh, this message translates to:
+  /// **'需要你做的'**
+  String get chatTimelineForYou;
+
+  /// No description provided for @chatTimelineDone.
+  ///
+  /// In zh, this message translates to:
+  /// **'已完成'**
+  String get chatTimelineDone;
+
+  /// No description provided for @chatTimelineActive.
+  ///
+  /// In zh, this message translates to:
+  /// **'进行中'**
+  String get chatTimelineActive;
+
+  /// No description provided for @chatTimelinePending.
+  ///
+  /// In zh, this message translates to:
+  /// **'待开始'**
+  String get chatTimelinePending;
+
+  /// No description provided for @chatTimelineBlocked.
+  ///
+  /// In zh, this message translates to:
+  /// **'受阻'**
+  String get chatTimelineBlocked;
+
+  /// No description provided for @chatTimelineReportMinutes.
+  ///
+  /// In zh, this message translates to:
+  /// **'{minutes} 分钟'**
+  String chatTimelineReportMinutes(int minutes);
+
+  /// No description provided for @chatTimelineReportHours.
+  ///
+  /// In zh, this message translates to:
+  /// **'{hours} 小时'**
+  String chatTimelineReportHours(int hours);
+
+  /// No description provided for @chatTimelineNow.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在做'**
+  String get chatTimelineNow;
+
+  /// No description provided for @chatTimelineUpdated.
+  ///
+  /// In zh, this message translates to:
+  /// **'{when}更新'**
+  String chatTimelineUpdated(String when);
+
+  /// No description provided for @chatTimelineShare.
+  ///
+  /// In zh, this message translates to:
+  /// **'占上一级 {percent}'**
+  String chatTimelineShare(String percent);
+
+  /// No description provided for @chatTimelineTaskCount.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 项任务'**
+  String chatTimelineTaskCount(int count);
+
+  /// No description provided for @chatTimelineAsk.
+  ///
+  /// In zh, this message translates to:
+  /// **'待你处理'**
+  String get chatTimelineAsk;
+
+  /// No description provided for @chatTimelinePaused.
+  ///
+  /// In zh, this message translates to:
+  /// **'已暂停'**
+  String get chatTimelinePaused;
+
+  /// No description provided for @chatTimelinePause.
+  ///
+  /// In zh, this message translates to:
+  /// **'暂停'**
+  String get chatTimelinePause;
+
+  /// No description provided for @chatTimelineResume.
+  ///
+  /// In zh, this message translates to:
+  /// **'继续'**
+  String get chatTimelineResume;
+
+  /// No description provided for @chatTimelinePausePlan.
+  ///
+  /// In zh, this message translates to:
+  /// **'暂停整个计划'**
+  String get chatTimelinePausePlan;
+
+  /// No description provided for @chatTimelineResumePlan.
+  ///
+  /// In zh, this message translates to:
+  /// **'继续整个计划'**
+  String get chatTimelineResumePlan;
+
+  /// No description provided for @chatTimelinePauseHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'DSH 会在安全的节点停下，已做的进度都保留'**
+  String get chatTimelinePauseHint;
+
+  /// No description provided for @chatTimelineResumeHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'DSH 会从停下的地方接着做'**
+  String get chatTimelineResumeHint;
+
+  /// No description provided for @chatTimelineDiscuss.
+  ///
+  /// In zh, this message translates to:
+  /// **'留言'**
+  String get chatTimelineDiscuss;
+
+  /// No description provided for @chatTimelineDiscussHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'留言存进时间线，DSH 会在安全的节点看并回复'**
+  String get chatTimelineDiscussHint;
+
+  /// No description provided for @chatTimelinePriority.
+  ///
+  /// In zh, this message translates to:
+  /// **'优先级'**
+  String get chatTimelinePriority;
+
+  /// No description provided for @chatTimelinePriorityNone.
+  ///
+  /// In zh, this message translates to:
+  /// **'无'**
+  String get chatTimelinePriorityNone;
+
+  /// No description provided for @chatTimelineActions.
+  ///
+  /// In zh, this message translates to:
+  /// **'更多操作'**
+  String get chatTimelineActions;
+
+  /// No description provided for @chatTimelineAbout.
+  ///
+  /// In zh, this message translates to:
+  /// **'关于「{title}」'**
+  String chatTimelineAbout(String title);
+
+  /// No description provided for @chatTimelineNoteHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'想让 DSH 知道什么…'**
+  String get chatTimelineNoteHint;
+
+  /// No description provided for @chatTimelineNoteSend.
+  ///
+  /// In zh, this message translates to:
+  /// **'发送'**
+  String get chatTimelineNoteSend;
+
+  /// No description provided for @chatTimelineYou.
+  ///
+  /// In zh, this message translates to:
+  /// **'你'**
+  String get chatTimelineYou;
+
+  /// No description provided for @chatTimelineAsked.
+  ///
+  /// In zh, this message translates to:
+  /// **'已告诉 DSH，它会在安全的节点处理'**
+  String get chatTimelineAsked;
+
+  /// No description provided for @chatTimelineNoted.
+  ///
+  /// In zh, this message translates to:
+  /// **'留言已发给 DSH'**
+  String get chatTimelineNoted;
+
+  /// No description provided for @chatTimelineSavedOnly.
+  ///
+  /// In zh, this message translates to:
+  /// **'已存进时间线，但没能告诉 DSH，稍后可以再说一次'**
+  String get chatTimelineSavedOnly;
+
+  /// No description provided for @chatTimelineUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台主机不能在手机上改时间线'**
+  String get chatTimelineUnavailable;
+
+  /// No description provided for @chatTimelineEditFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没改成，请重试'**
+  String get chatTimelineEditFailed;
+
+  /// No description provided for @chatTimelineReceiptWaiting.
+  ///
+  /// In zh, this message translates to:
+  /// **'等 DSH 处理'**
+  String get chatTimelineReceiptWaiting;
+
+  /// No description provided for @chatTimelineReceiptSending.
+  ///
+  /// In zh, this message translates to:
+  /// **'发送中'**
+  String get chatTimelineReceiptSending;
+
+  /// No description provided for @chatTimelineReceiptUnknown.
+  ///
+  /// In zh, this message translates to:
+  /// **'可能没送达'**
+  String get chatTimelineReceiptUnknown;
+
+  /// No description provided for @chatTimelineOutcomeApplied.
+  ///
+  /// In zh, this message translates to:
+  /// **'已处理'**
+  String get chatTimelineOutcomeApplied;
+
+  /// No description provided for @chatTimelineOutcomeCompleted.
+  ///
+  /// In zh, this message translates to:
+  /// **'已完成'**
+  String get chatTimelineOutcomeCompleted;
+
+  /// No description provided for @chatTimelineOutcomeAnswered.
+  ///
+  /// In zh, this message translates to:
+  /// **'已回复'**
+  String get chatTimelineOutcomeAnswered;
+
+  /// No description provided for @chatTimelineOutcomeUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'没法处理'**
+  String get chatTimelineOutcomeUnavailable;
+
+  /// No description provided for @chatTimelineOutcomeSuperseded.
+  ///
+  /// In zh, this message translates to:
+  /// **'已被新请求替代'**
+  String get chatTimelineOutcomeSuperseded;
+
+  /// No description provided for @chatTimelineMsgControls.
+  ///
+  /// In zh, this message translates to:
+  /// **'工作控制'**
+  String get chatTimelineMsgControls;
+
+  /// No description provided for @chatTimelineMsgNotes.
+  ///
+  /// In zh, this message translates to:
+  /// **'讨论'**
+  String get chatTimelineMsgNotes;
+
+  /// No description provided for @chatTimelineMsgTask.
+  ///
+  /// In zh, this message translates to:
+  /// **'任务'**
+  String get chatTimelineMsgTask;
+
+  /// No description provided for @chatTimelineMsgPlan.
+  ///
+  /// In zh, this message translates to:
+  /// **'计划'**
+  String get chatTimelineMsgPlan;
+
+  /// No description provided for @chatTimelineMsgLatest.
+  ///
+  /// In zh, this message translates to:
+  /// **'最近进展'**
+  String get chatTimelineMsgLatest;
+
+  /// No description provided for @chatTimelineMsgDetails.
+  ///
+  /// In zh, this message translates to:
+  /// **'详情'**
+  String get chatTimelineMsgDetails;
+
+  /// No description provided for @chatTimelineMsgReference.
+  ///
+  /// In zh, this message translates to:
+  /// **'回复引用'**
+  String get chatTimelineMsgReference;
+
+  /// No description provided for @chatTimelineMsgPause.
+  ///
+  /// In zh, this message translates to:
+  /// **'请在安全节点暂停此范围内进行中或待开始的任务，并记录原因。保留已保存的进度和现有阻塞状态。如果还有用户要求的其他工作，请继续处理，否则结束本轮。'**
+  String get chatTimelineMsgPause;
+
+  /// No description provided for @chatTimelineMsgResume.
+  ///
+  /// In zh, this message translates to:
+  /// **'继续所选范围内的任务，保留进度。先检查阻塞依赖，再将可执行叶任务设为进行中。'**
+  String get chatTimelineMsgResume;
+
+  /// No description provided for @chatTimelineMsgControlReply.
+  ///
+  /// In zh, this message translates to:
+  /// **'记录任务状态的变化，再使用回复引用通过 timeline_reply 说明结果或阻碍。'**
+  String get chatTimelineMsgControlReply;
+
+  /// No description provided for @chatTimelineMsgNoteRequest.
+  ///
+  /// In zh, this message translates to:
+  /// **'请在安全节点处理用户留言，使用回复引用通过 timeline_reply 保存结果，然后继续当前工作。'**
+  String get chatTimelineMsgNoteRequest;
+
+  /// No description provided for @chatTimelineMsgUserNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'用户留言'**
+  String get chatTimelineMsgUserNote;
+
+  /// No description provided for @chatRetrying.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在重试…'**
+  String get chatRetrying;
+
+  /// No description provided for @chatContinuing.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在继续…'**
+  String get chatContinuing;
+
+  /// No description provided for @chatHtmlPage.
+  ///
+  /// In zh, this message translates to:
+  /// **'网页'**
+  String get chatHtmlPage;
+
+  /// No description provided for @chatHtmlFixMessage.
+  ///
+  /// In zh, this message translates to:
+  /// **'网页「{title}」运行出错：\n{errors}\n请修复后重新给出完整的 HTML。'**
+  String chatHtmlFixMessage(String title, String errors);
 
   /// No description provided for @commonCancel.
   ///
@@ -33288,6 +33726,144 @@ abstract class L10n {
   /// **'没能从工坊安装'**
   String get pluginsWorkshopInstallFailed;
 
+  /// No description provided for @connectorsTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'连接器与 MCP'**
+  String get connectorsTitle;
+
+  /// No description provided for @connectorsEntryHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'{connected} 个账号已连接 · {running} 个 MCP 服务器在运行'**
+  String connectorsEntryHint(int connected, int running);
+
+  /// No description provided for @connectorsHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'官方连接器登录的账号，和主机上运行的 MCP 服务器。连接器的开关在「DSH 官方」插件里。'**
+  String get connectorsHint;
+
+  /// No description provided for @connectorsAccounts.
+  ///
+  /// In zh, this message translates to:
+  /// **'账号'**
+  String get connectorsAccounts;
+
+  /// No description provided for @connectorsServers.
+  ///
+  /// In zh, this message translates to:
+  /// **'MCP 服务器'**
+  String get connectorsServers;
+
+  /// No description provided for @connectorsEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没有连接器或 MCP 服务器'**
+  String get connectorsEmpty;
+
+  /// No description provided for @connectorsEmptyHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'在插件里打开飞书、钉钉、Notion 这类官方连接器，或在主机配置里加 MCP 服务器'**
+  String get connectorsEmptyHint;
+
+  /// No description provided for @connectorsFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没成功，请重试'**
+  String get connectorsFailed;
+
+  /// No description provided for @connectorsActions.
+  ///
+  /// In zh, this message translates to:
+  /// **'更多操作'**
+  String get connectorsActions;
+
+  /// No description provided for @connectorsProbe.
+  ///
+  /// In zh, this message translates to:
+  /// **'测试连接'**
+  String get connectorsProbe;
+
+  /// No description provided for @connectorsRestart.
+  ///
+  /// In zh, this message translates to:
+  /// **'重启'**
+  String get connectorsRestart;
+
+  /// No description provided for @connectorsStateConnected.
+  ///
+  /// In zh, this message translates to:
+  /// **'已连接'**
+  String get connectorsStateConnected;
+
+  /// No description provided for @connectorsStateConnecting.
+  ///
+  /// In zh, this message translates to:
+  /// **'连接中'**
+  String get connectorsStateConnecting;
+
+  /// No description provided for @connectorsStateAuthorize.
+  ///
+  /// In zh, this message translates to:
+  /// **'需要授权'**
+  String get connectorsStateAuthorize;
+
+  /// No description provided for @connectorsStateFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'出错了'**
+  String get connectorsStateFailed;
+
+  /// No description provided for @connectorsStateStopped.
+  ///
+  /// In zh, this message translates to:
+  /// **'已停止'**
+  String get connectorsStateStopped;
+
+  /// No description provided for @connectorsRemoved.
+  ///
+  /// In zh, this message translates to:
+  /// **'已从配置里删除，清理没完成'**
+  String get connectorsRemoved;
+
+  /// No description provided for @connectorsProbeOk.
+  ///
+  /// In zh, this message translates to:
+  /// **'连通了，用了 {ms} 毫秒'**
+  String connectorsProbeOk(int ms);
+
+  /// No description provided for @connectorsProbeFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没连通'**
+  String get connectorsProbeFailed;
+
+  /// No description provided for @connectorsTools.
+  ///
+  /// In zh, this message translates to:
+  /// **'提供 {count} 个工具'**
+  String connectorsTools(int count);
+
+  /// No description provided for @connectorsToolsTruncated.
+  ///
+  /// In zh, this message translates to:
+  /// **'工具太多，只列出了一部分'**
+  String get connectorsToolsTruncated;
+
+  /// No description provided for @connectorsStateTools.
+  ///
+  /// In zh, this message translates to:
+  /// **'已连接 · {count} 个工具'**
+  String connectorsStateTools(int count);
+
+  /// No description provided for @connectorsStateCredentials.
+  ///
+  /// In zh, this message translates to:
+  /// **'缺少凭据'**
+  String get connectorsStateCredentials;
+
   /// No description provided for @plugslotsSurfaceComposerTools.
   ///
   /// In zh, this message translates to:
@@ -37116,6 +37692,396 @@ abstract class L10n {
   /// **'精简 简洁 历史 工具 传输 流量 远程 compact slim lite'**
   String get searchKwRemoteCompactHistory;
 
+  /// No description provided for @devicesTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'已登录的设备'**
+  String get devicesTitle;
+
+  /// No description provided for @devicesHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录过这台主机的手机、电脑和浏览器。不认识的设备可以让它退出。'**
+  String get devicesHint;
+
+  /// No description provided for @devicesEntryHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'看看哪些设备连着这台主机'**
+  String get devicesEntryHint;
+
+  /// No description provided for @devicesLoadFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没能读取设备列表'**
+  String get devicesLoadFailed;
+
+  /// No description provided for @devicesUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台主机不提供设备列表'**
+  String get devicesUnavailable;
+
+  /// No description provided for @devicesThisDevice.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前设备'**
+  String get devicesThisDevice;
+
+  /// No description provided for @devicesOnline.
+  ///
+  /// In zh, this message translates to:
+  /// **'在线'**
+  String get devicesOnline;
+
+  /// No description provided for @devicesLastSignIn.
+  ///
+  /// In zh, this message translates to:
+  /// **'{when}登录'**
+  String devicesLastSignIn(String when);
+
+  /// No description provided for @devicesInsecure.
+  ///
+  /// In zh, this message translates to:
+  /// **'未加密'**
+  String get devicesInsecure;
+
+  /// No description provided for @devicesKindPhone.
+  ///
+  /// In zh, this message translates to:
+  /// **'手机'**
+  String get devicesKindPhone;
+
+  /// No description provided for @devicesKindDesktop.
+  ///
+  /// In zh, this message translates to:
+  /// **'桌面版'**
+  String get devicesKindDesktop;
+
+  /// No description provided for @devicesKindBrowser.
+  ///
+  /// In zh, this message translates to:
+  /// **'浏览器'**
+  String get devicesKindBrowser;
+
+  /// No description provided for @devicesKindOther.
+  ///
+  /// In zh, this message translates to:
+  /// **'其他设备'**
+  String get devicesKindOther;
+
+  /// No description provided for @devicesSignOut.
+  ///
+  /// In zh, this message translates to:
+  /// **'退出登录'**
+  String get devicesSignOut;
+
+  /// No description provided for @devicesSignOutTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'让「{name}」退出登录？'**
+  String devicesSignOutTitle(String name);
+
+  /// No description provided for @devicesSignOutBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'它要重新登录才能再连这台主机。'**
+  String get devicesSignOutBody;
+
+  /// No description provided for @devicesSignedOut.
+  ///
+  /// In zh, this message translates to:
+  /// **'「{name}」已退出登录'**
+  String devicesSignedOut(String name);
+
+  /// No description provided for @devicesSignOutUnconfirmed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没能确认「{name}」已完全退出，部分登录可能已失效，稍后再看看'**
+  String devicesSignOutUnconfirmed(String name);
+
+  /// No description provided for @devicesSignOutNotFound.
+  ///
+  /// In zh, this message translates to:
+  /// **'找不到这台设备，它可能已经退出了'**
+  String get devicesSignOutNotFound;
+
+  /// No description provided for @devicesSignOutInProgress.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在退出，稍等再看'**
+  String get devicesSignOutInProgress;
+
+  /// No description provided for @devicesSignOutUnsupported.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台设备的登录方式不能远程退出'**
+  String get devicesSignOutUnsupported;
+
+  /// No description provided for @devicesSignOutFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没能退出，请重试'**
+  String get devicesSignOutFailed;
+
+  /// No description provided for @dsImportTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'从 DeepSeek 导入对话'**
+  String get dsImportTitle;
+
+  /// No description provided for @dsImportHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'DeepSeek 里的历史对话会导进这个工作区，每段成为一个会话，一次最多 {max} 段。'**
+  String dsImportHint(int max);
+
+  /// No description provided for @dsImportUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台主机不支持导入 DeepSeek 对话'**
+  String get dsImportUnavailable;
+
+  /// No description provided for @dsImportFromAccount.
+  ///
+  /// In zh, this message translates to:
+  /// **'从主机登录的 DeepSeek 账号导入'**
+  String get dsImportFromAccount;
+
+  /// No description provided for @dsImportFromAccountHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'主机会请 DeepSeek 打包导出，再下载导入，可能要等几分钟'**
+  String get dsImportFromAccountHint;
+
+  /// No description provided for @dsImportFromArchive.
+  ///
+  /// In zh, this message translates to:
+  /// **'选择导出的 ZIP'**
+  String get dsImportFromArchive;
+
+  /// No description provided for @dsImportFromArchiveHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'在 DeepSeek 设置里「导出所有历史对话」得到的文件'**
+  String get dsImportFromArchiveHint;
+
+  /// No description provided for @dsImportStarting.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在开始…'**
+  String get dsImportStarting;
+
+  /// No description provided for @dsImportExporting.
+  ///
+  /// In zh, this message translates to:
+  /// **'DeepSeek 正在准备导出…'**
+  String get dsImportExporting;
+
+  /// No description provided for @dsImportDownloading.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在下载导出 {received} / {total} MB'**
+  String dsImportDownloading(String received, String total);
+
+  /// No description provided for @dsImportProgress.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在导入 {done} / {total}'**
+  String dsImportProgress(int done, int total);
+
+  /// No description provided for @dsImportKeepsWritten.
+  ///
+  /// In zh, this message translates to:
+  /// **'中途取消或断开，已导入的对话会保留'**
+  String get dsImportKeepsWritten;
+
+  /// No description provided for @dsImportDone.
+  ///
+  /// In zh, this message translates to:
+  /// **'导入了 {count} 段对话'**
+  String dsImportDone(int count);
+
+  /// No description provided for @dsImportSkipped.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 段没能导入'**
+  String dsImportSkipped(int count);
+
+  /// No description provided for @dsImportOmitted.
+  ///
+  /// In zh, this message translates to:
+  /// **'超过一次的上限，还有 {count} 段没导入'**
+  String dsImportOmitted(int count);
+
+  /// No description provided for @dsImportOpen.
+  ///
+  /// In zh, this message translates to:
+  /// **'打开第一段'**
+  String get dsImportOpen;
+
+  /// No description provided for @dsImportCancelled.
+  ///
+  /// In zh, this message translates to:
+  /// **'已取消，已导入的对话会保留'**
+  String get dsImportCancelled;
+
+  /// No description provided for @dsImportInterrupted.
+  ///
+  /// In zh, this message translates to:
+  /// **'连接断了，已导入的对话会保留，可以再导一次'**
+  String get dsImportInterrupted;
+
+  /// No description provided for @dsImportFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'导入失败，请重试'**
+  String get dsImportFailed;
+
+  /// No description provided for @dsImportBusy.
+  ///
+  /// In zh, this message translates to:
+  /// **'主机上已经有一个导入在进行，稍后再试'**
+  String get dsImportBusy;
+
+  /// No description provided for @dsImportSignedOut.
+  ///
+  /// In zh, this message translates to:
+  /// **'主机上没有登录 DeepSeek 账号，或这个账号没有对话'**
+  String get dsImportSignedOut;
+
+  /// No description provided for @dsImportExportTimeout.
+  ///
+  /// In zh, this message translates to:
+  /// **'DeepSeek 导出太久没完成，请稍后再试'**
+  String get dsImportExportTimeout;
+
+  /// No description provided for @dsImportExportFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没能从 DeepSeek 拿到导出，请稍后再试'**
+  String get dsImportExportFailed;
+
+  /// No description provided for @dsImportTooLarge.
+  ///
+  /// In zh, this message translates to:
+  /// **'文件太大，超过了主机允许的上限'**
+  String get dsImportTooLarge;
+
+  /// No description provided for @dsImportNotExport.
+  ///
+  /// In zh, this message translates to:
+  /// **'这不是 DeepSeek 导出的 ZIP，或者文件损坏了'**
+  String get dsImportNotExport;
+
+  /// No description provided for @dsImportEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'导出里没有对话'**
+  String get dsImportEmpty;
+
+  /// No description provided for @dsImportNoWorkspace.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个工作区已经不在了'**
+  String get dsImportNoWorkspace;
+
+  /// No description provided for @dsImportPhaseExport.
+  ///
+  /// In zh, this message translates to:
+  /// **'导出'**
+  String get dsImportPhaseExport;
+
+  /// No description provided for @dsImportPhaseDownload.
+  ///
+  /// In zh, this message translates to:
+  /// **'下载'**
+  String get dsImportPhaseDownload;
+
+  /// No description provided for @dsImportPhaseWrite.
+  ///
+  /// In zh, this message translates to:
+  /// **'写入'**
+  String get dsImportPhaseWrite;
+
+  /// No description provided for @dsImportWriting.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在写入会话'**
+  String get dsImportWriting;
+
+  /// No description provided for @devicesSignOutShort.
+  ///
+  /// In zh, this message translates to:
+  /// **'退出'**
+  String get devicesSignOutShort;
+
+  /// No description provided for @execHostTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'执行在'**
+  String get execHostTitle;
+
+  /// No description provided for @execHostLocal.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台主机'**
+  String get execHostLocal;
+
+  /// No description provided for @execHostLocalHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'命令和文件读写都在 DSH 所在的机器上'**
+  String get execHostLocalHint;
+
+  /// No description provided for @execHostHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个会话的命令和文件读写在哪台机器上进行。远程主机通过 SSH 连接，选好主机再选目录。'**
+  String get execHostHint;
+
+  /// No description provided for @execHostPickFolder.
+  ///
+  /// In zh, this message translates to:
+  /// **'选一个目录'**
+  String get execHostPickFolder;
+
+  /// No description provided for @execHostFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没换成，请重试'**
+  String get execHostFailed;
+
+  /// No description provided for @execHostListFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'读不了这台主机的目录'**
+  String get execHostListFailed;
+
+  /// No description provided for @execHostNoFolders.
+  ///
+  /// In zh, this message translates to:
+  /// **'这里没有子目录'**
+  String get execHostNoFolders;
+
+  /// No description provided for @execHostTruncated.
+  ///
+  /// In zh, this message translates to:
+  /// **'目录太多，只列出了一部分'**
+  String get execHostTruncated;
+
+  /// No description provided for @execHostRunHere.
+  ///
+  /// In zh, this message translates to:
+  /// **'在「{folder}」执行'**
+  String execHostRunHere(String folder);
+
+  /// No description provided for @execHostRunHereEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'在这里执行'**
+  String get execHostRunHereEmpty;
+
   /// No description provided for @remotePairEntry.
   ///
   /// In zh, this message translates to:
@@ -40781,6 +41747,156 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'在「{path}」里调整'**
   String shellQuickPanelHint(String path);
+
+  /// No description provided for @autoResumeTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'重启后恢复'**
+  String get autoResumeTitle;
+
+  /// No description provided for @autoResumeWaiting.
+  ///
+  /// In zh, this message translates to:
+  /// **'主机重启过，{count} 个会话停在了半路'**
+  String autoResumeWaiting(int count);
+
+  /// No description provided for @autoResumeWaitingBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'接着做的话，DSH 会从断开的地方继续'**
+  String get autoResumeWaitingBody;
+
+  /// No description provided for @autoResumeMoving.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在恢复 {count} 个会话'**
+  String autoResumeMoving(int count);
+
+  /// No description provided for @autoResumeMovingBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'恢复好了会在这里告诉你'**
+  String get autoResumeMovingBody;
+
+  /// No description provided for @autoResumeSettled.
+  ///
+  /// In zh, this message translates to:
+  /// **'重启后的恢复完成了'**
+  String get autoResumeSettled;
+
+  /// No description provided for @autoResumeSettledBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'{resumed} 个接着做了，{failed} 个没能恢复'**
+  String autoResumeSettledBody(int resumed, int failed);
+
+  /// No description provided for @autoResumeAll.
+  ///
+  /// In zh, this message translates to:
+  /// **'全部接着做'**
+  String get autoResumeAll;
+
+  /// No description provided for @autoResumeDetails.
+  ///
+  /// In zh, this message translates to:
+  /// **'看看'**
+  String get autoResumeDetails;
+
+  /// No description provided for @autoResumeClear.
+  ///
+  /// In zh, this message translates to:
+  /// **'知道了'**
+  String get autoResumeClear;
+
+  /// No description provided for @autoResumeFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没发出去，请再试一次'**
+  String get autoResumeFailed;
+
+  /// No description provided for @autoResumeNothing.
+  ///
+  /// In zh, this message translates to:
+  /// **'现在没有要恢复的会话'**
+  String get autoResumeNothing;
+
+  /// No description provided for @autoResumeSheetHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'主机重启时这些会话正在进行。选好要接着做的，一次最多 {limit} 个，没选的就放下。'**
+  String autoResumeSheetHint(int limit);
+
+  /// No description provided for @autoResumeSheetSettled.
+  ///
+  /// In zh, this message translates to:
+  /// **'这次重启后各个会话的恢复情况。'**
+  String get autoResumeSheetSettled;
+
+  /// No description provided for @autoResumeGroupWaiting.
+  ///
+  /// In zh, this message translates to:
+  /// **'等你选'**
+  String get autoResumeGroupWaiting;
+
+  /// No description provided for @autoResumeGroupNow.
+  ///
+  /// In zh, this message translates to:
+  /// **'这次'**
+  String get autoResumeGroupNow;
+
+  /// No description provided for @autoResumeGroupEarlier.
+  ///
+  /// In zh, this message translates to:
+  /// **'之前'**
+  String get autoResumeGroupEarlier;
+
+  /// No description provided for @autoResumeLetGo.
+  ///
+  /// In zh, this message translates to:
+  /// **'都不用了'**
+  String get autoResumeLetGo;
+
+  /// No description provided for @autoResumeChosen.
+  ///
+  /// In zh, this message translates to:
+  /// **'接着做 {count} 个'**
+  String autoResumeChosen(int count);
+
+  /// No description provided for @autoResumeQueued.
+  ///
+  /// In zh, this message translates to:
+  /// **'排队中'**
+  String get autoResumeQueued;
+
+  /// No description provided for @autoResumeResuming.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在恢复'**
+  String get autoResumeResuming;
+
+  /// No description provided for @autoResumeResumed.
+  ///
+  /// In zh, this message translates to:
+  /// **'已接着做'**
+  String get autoResumeResumed;
+
+  /// No description provided for @autoResumeUnflushed.
+  ///
+  /// In zh, this message translates to:
+  /// **'已恢复，最后一点输出可能没保存下来'**
+  String get autoResumeUnflushed;
+
+  /// No description provided for @autoResumeFailedItem.
+  ///
+  /// In zh, this message translates to:
+  /// **'没能恢复'**
+  String get autoResumeFailedItem;
+
+  /// No description provided for @autoResumeUntitled.
+  ///
+  /// In zh, this message translates to:
+  /// **'未命名会话'**
+  String get autoResumeUntitled;
 
   /// No description provided for @slimTitle.
   ///
