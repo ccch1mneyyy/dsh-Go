@@ -124,3 +124,26 @@ test('disposing the real route scope terminates its outstanding HTTP long read',
   await f.ctx.fiber.dispose(); assert.equal((await read).status, 410);
   assert.equal(f.queue.status().listeners, 0);
 });
+
+test('a null phone result is rejected without consuming the claimed request', async t => {
+  const f = await fixture(t), pending = f.enqueue();
+  const task = JSON.parse((await f.post('next')).text).request;
+  const claim = await f.post('claim', { requestId: task.requestId }); assert.equal(claim.status, 200);
+  const identity = { requestId: task.requestId, executionNonce: JSON.parse(claim.text).executionNonce };
+  let settled = false; pending.result.then(() => { settled = true; });
+  const before = { queue: f.queue.status(), native: { ...f.seen }, settled };
+  const invalid = await f.post('result', { ...identity, result: null });
+  const afterInvalid = { queue: f.queue.status(), native: { ...f.seen }, settled };
+  const result = { status: 'succeeded', effect: 'opened_ui', evidence: 'opened_ui',
+    dispatched: true, code: 'ok', message: '已打开系统界面。' };
+  const valid = await f.post('result', { ...identity, result });
+  assert.equal(valid.status, 200); assert.deepEqual(await pending.result, result);
+  t.diagnostic(JSON.stringify({ invalid: { status: invalid.status, body: JSON.parse(invalid.text) },
+    before, afterInvalid, afterValid: { queue: f.queue.status(), native: { ...f.seen }, settled } }));
+  assert.equal(invalid.status, 400); assert.equal(JSON.parse(invalid.text).error.code, 'bad_result');
+  assert.deepEqual(afterInvalid, before);
+  assert.deepEqual(before, { queue: { pending: 1, recent: 0, listeners: 0, timer: true },
+    native: { claims: 1, complete: 0 }, settled: false });
+  assert.deepEqual(f.queue.status(), { pending: 0, recent: 1, listeners: 0, timer: false });
+  assert.deepEqual(f.seen, { claims: 1, complete: 1 }); assert.equal(settled, true);
+});
