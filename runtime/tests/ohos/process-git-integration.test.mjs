@@ -352,3 +352,21 @@ test('clone hard terminate 等待在途主线程metadata写入，才清理stage�
   await assert.rejects(lstat(s.target), {code: 'ENOENT'});
   await f.git(['clone', s.url, s.target]);
 })));
+
+
+test('git check-ignore stdin keeps bracket and wildcard filenames literal', async () => fixture(async f => {
+  await seed(f);
+  await mkdir(join(f.work, 'build'));
+  await writeFile(join(f.work, '.gitignore'), 'build/\n');
+  const ignored = ['build/[id].tsx', 'build/star*.txt'];
+  for (const path of ignored) await writeFile(join(f.work, path), 'generated\n');
+  const original = await hashes(join(f.work, '.git'));
+  const result = await f.run(['git', 'check-ignore', '-z', '--stdin'], {
+    stdio: { ...f.spec.stdio, stdin: { data: [...ignored, '中文.txt'].join('\0') + '\0' } },
+  });
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.equal(result.stdout, ignored.join('\0') + '\0');
+  assert.equal(result.stderr, '');
+  assert.deepEqual(await hashes(join(f.work, '.git')), original);
+  assert.equal(f.runtime.live.size, 0);
+}));
