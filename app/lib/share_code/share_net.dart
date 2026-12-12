@@ -102,7 +102,7 @@ class HttpShareNet implements ShareNet {
       );
       final response = await request.close().timeout(const Duration(seconds: 30));
       final text = await _read(response, 1024 * 1024);
-      if (response.statusCode == 401 || response.statusCode == 403) {
+      if (response.statusCode == 401) {
         throw GistException(appL10n.pluginsGistTokenInvalid, unauthorized: true);
       }
       if (response.statusCode != 201) throw GistException(appL10n.pluginsGistCreateHttpFailed(response.statusCode));
