@@ -4,9 +4,8 @@
 ///   `subagentCatalog` projection, the child's `subagentTiming` and `subagent`
 ///   identity projections, and continuing a continuable child through its
 ///   exact parent (`subagents/prompt`, `subagents/interruptByParent`).
-/// * **Agent teams** (`@deepseek-ai/dsh-experimental-client-ui-agent-team`):
-///   the Lead Session's `agentTeam` projection (roster and shared task board)
-///   and the team messages members receive in their inboxes.
+/// * **Agent teams**: the Lead Session's `agentTeam` projection (shared task
+///   board, plus historical rosters) and team messages in member inboxes.
 ///
 /// A subagent Session is owned by subagent routing: `session/follow`,
 /// `session/page`, `session/prompt` and `session/cancel` reject it under a
@@ -365,6 +364,7 @@ class TeamTask {
     required this.status,
     this.revision = 0,
     this.description = '',
+    this.ownerId,
     this.ownerName,
     this.ready = false,
     this.blockedBy = const [],
@@ -384,6 +384,7 @@ class TeamTask {
       subject: asString(map['subject']) ?? id,
       description: asString(map['description']) ?? '',
       status: status,
+      ownerId: asString(map['ownerId']),
       ownerName: asString(map['ownerName']),
       ready: map['ready'] == true,
       blockedBy: asStringList(map['blockedBy']),
@@ -400,6 +401,9 @@ class TeamTask {
 
   /// `pending`, `in_progress` or `completed`.
   final String status;
+
+  /// Stable owning Session identity; [ownerName] is its captured agent path.
+  final String? ownerId;
   final String? ownerName;
 
   /// Pending and every dependency completed.
@@ -413,12 +417,13 @@ class TeamTask {
 
 /// The `agentTeam` projection of a Lead Session.
 class TeamSnapshot {
-  const TeamSnapshot({this.members = const [], this.tasks = const [], this.failure});
+  const TeamSnapshot({this.enabled, this.members = const [], this.tasks = const [], this.failure});
 
   static TeamSnapshot? fromJson(Object? json) {
     final map = asMap(json);
     if (map == null) return null;
     return TeamSnapshot(
+      enabled: asBool(map['enabled']),
       members: [for (final m in asListOrEmpty(map['members'])) ?TeamMember.fromJson(m)],
       tasks: [for (final t in asListOrEmpty(map['tasks'])) ?TeamTask.fromJson(t)],
       failure: asString(map['failure']),
@@ -427,6 +432,10 @@ class TeamSnapshot {
 
   static const empty = TeamSnapshot();
 
+  /// Saved Team mode in 0.3; null when a historical projection omits it.
+  final bool? enabled;
+
+  /// Historical roster. In 0.3 the roster lives in `subagentCatalog`.
   final List<TeamMember> members;
   final List<TeamTask> tasks;
 
