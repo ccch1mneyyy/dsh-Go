@@ -49,7 +49,7 @@ async function readJson(response, signal) {
       if (size > metadataLimit) throw registryError('Registry metadata exceeds 16 MiB');
       chunks.push(Buffer.from(value));
     }
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    return JSON.parse(Buffer.concat(chunks).toString('utf8').replace(/^\uFEFF/, ''));
   } finally {
     await reader.cancel().catch(() => {});
     reader.releaseLock();
