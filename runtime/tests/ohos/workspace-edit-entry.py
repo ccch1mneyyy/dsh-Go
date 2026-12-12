@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Two ordinary own-file read/edit cases; reuse an official payload and existing native inputs."""
 from pathlib import Path
+import runpy
 import argparse
 import datetime
 import hashlib
@@ -11,8 +12,9 @@ import subprocess
 import time
 
 HERE = Path(__file__).resolve().parent
+workspace_payload_inputs = runpy.run_path(str(HERE / 'workspace_payload_inputs.py'))['workspace_payload_inputs']
 CASES = ['physical-read-then-edit', 'selected-logical-read-then-edit']
-TESTS = ['session-fixture.mjs', 'workspace-edit-entry.py', 'workspace-edit-entry.mjs', 'workspace-edit-instrumentation.mjs']
+TESTS = ['workspace_payload_inputs.py', 'session-fixture.mjs', 'workspace-edit-entry.py', 'workspace-edit-entry.mjs', 'workspace-edit-instrumentation.mjs']
 READ_REFERENCES = ['runtime/tests/ohos/' + name for name in
                    ['workspace-read-entry.py', 'workspace-read-entry.mjs', 'workspace-read-instrumentation.mjs']]
 NATIVE = ['libdsh_host.so', 'libdsh_workspace_grants.so', 'workspace-publisher.node',
@@ -174,14 +176,15 @@ def main():
         if len(records) != len(manifest['files']):
             raise ValueError('Manifest contains duplicate file records')
         checked = []
-        for name in PAYLOAD:
+        payload_files = workspace_payload_inputs(payload, PAYLOAD)
+        for name in payload_files:
             actual, recorded = identity(payload / name), records[name]
             if (actual['sha256'], actual['bytes']) != (recorded['sha256'], recorded['size']):
                 raise ValueError('Payload/manifest mismatch: ' + name)
             checked.append(name)
         paths = list(dict.fromkeys(
             [HERE / name for name in TESTS] + [source / name for name in SOURCE + READ_REFERENCES]
-            + [payload / name for name in PAYLOAD] + [native / name for name in NATIVE]
+            + [payload / name for name in payload_files] + [native / name for name in NATIVE]
             + [node, publication, manifest_path, typescript / 'node_modules/typescript/package.json',
                typescript / 'node_modules/typescript/lib/typescript.js']))
         before = [identity(path) for path in paths]
