@@ -79,7 +79,7 @@ const sectionChildren = (n) => ({ type: 'stack', children: rows(n.items).flatMap
 export const DEFAULT_FALLBACKS = Object.freeze({
   list: (n) => ({
     type: 'text',
-    text: rows(n.items).map((r) => `- ${str(r?.title)}${r?.trailing !== undefined ? ` · ${str(r.trailing)}` : ''}`).join('\n') || '—',
+    text: rows(n.items).map((r) => isBinding(r) ? '- —' : `- ${str(r?.title)}${r?.trailing !== undefined ? ` · ${str(r.trailing)}` : ''}`).join('\n') || '—',
   }),
   keyValue: (n) => ({
     type: 'text',
@@ -94,7 +94,7 @@ export const DEFAULT_FALLBACKS = Object.freeze({
   },
   table: (n) => ({
     type: 'text',
-    text: rows(n.rows).map((r) => rows(r).map(str).join(' · ')).join('\n') || '—',
+    text: rows(n.rows).map((r) => isBinding(r) ? '—' : rows(r).map(str).join(' · ')).join('\n') || '—',
   }),
   actions: () => null,
   image: () => null,
