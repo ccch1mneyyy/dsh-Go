@@ -40,7 +40,13 @@ async function download(node, path, options, budget) {
     file = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
     for (;;) {
       signal.throwIfAborted();
-      const { value, done } = await reader.read();
+      let chunk;
+      try { chunk = await reader.read(); }
+      catch {
+        signal.throwIfAborted();
+        throw registryError('Package download stream failed', 'ERR_PNPM_META_FETCH_FAIL');
+      }
+      const { value, done } = chunk;
       if (done) break;
       bytes += value.byteLength; budget.downloaded += value.byteLength;
       if (bytes > ARCHIVE_LIMITS.compressedBytes || budget.downloaded > generationBytes)
@@ -49,8 +55,7 @@ async function download(node, path, options, budget) {
     }
   } catch (error) {
     signal.throwIfAborted();
-    if (error.code?.startsWith('ERR_OHOS_PLUGIN_') || ['ENOSPC', 'EACCES', 'EPERM', 'EIO', 'EMFILE'].includes(error.code)) throw error;
-    throw registryError('Package download stream failed', 'ERR_PNPM_META_FETCH_FAIL');
+    throw error;
   } finally {
     await reader.cancel().catch(() => {}); reader.releaseLock(); await file?.close();
   }
