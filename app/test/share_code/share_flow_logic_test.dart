@@ -125,13 +125,15 @@ void main() {
       expect(source.build(selected.difference({'plugin:dsh-notes'})).presets, isEmpty);
     });
 
-    test('profile exports omit gateway and function keys from custom provider headers', () async {
+    test('profile exports omit credentials from custom provider headers', () async {
       // Synthetic values, not live credentials.
       for (final (headerName, key) in [
         ('Ocp-Apim-Subscription-Key', '0123456789abcdef0123456789abcdef'),
         ('ocp-apim-subscription-key', '0123456789abcdef0123456789abcdef'),
         ('x-functions-key', 'keyvalue1'),
         ('X-Functions-Key', 'keyvalue1'),
+        ('X-Auth-Key', '0123456789abcdef0123456789abcdef01234'),
+        ('x-auth-key', '0123456789abcdef0123456789abcdef01234'),
       ]) {
         final headers = {headerName: key, 'X-Region': 'east'};
         final engine = FakeEngine()
