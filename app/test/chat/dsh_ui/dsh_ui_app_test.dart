@@ -474,6 +474,40 @@ void main() {
         expect(web.apps, hasLength(2));
       });
 
+      testWidgets('a card the list is dragged past waits; it starts once the list settles', (tester) async {
+        usePhoneView(tester);
+        await tester.pumpWidget(
+          page(
+            scoped(
+              const Column(
+                children: [
+                  SizedBox(height: 2400),
+                  DshUiAppBlock(source: snake),
+                  SizedBox(height: 1200),
+                ],
+              ),
+            ),
+          ),
+        );
+        await settle(tester);
+        expect(web.apps, isEmpty);
+
+        // A finger still on the list brings the card into view: nothing starts.
+        final gesture = await tester.startGesture(const Offset(200, 600));
+        for (var i = 0; i < 12; i++) {
+          await gesture.moveBy(const Offset(0, -150));
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        expect(tester.getTopLeft(find.byType(DshUiAppBlock)).dy, lessThan(844));
+        expect(web.apps, isEmpty);
+
+        // Let go and come to rest: now it runs.
+        await gesture.up();
+        await tester.pumpAndSettle(const Duration(milliseconds: 16));
+        await tester.pump();
+        expect(web.apps, hasLength(1));
+      });
+
       testWidgets('html: asking AI to fix asks for the whole HTML', (tester) async {
         usePhoneView(tester);
         final sent = <String>[];
