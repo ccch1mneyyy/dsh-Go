@@ -211,3 +211,33 @@ test('an unconfirmed guest exit is never reported as exited, and its output erro
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(unhandled, []);
 });
+
+
+test('routed pip bootstrap preserves explicit program paths', async t => {
+  const f = await fixture(t);
+  const requests = [
+    ['pip', '--version'],
+    ['python', '-m', 'pip', '--version'],
+    ['python3', '-m', 'pip', '--version'],
+    ['/workspace/.venv/bin/python3', '-m', 'pip', '--version'],
+    ['/workspace/.venv/bin/pip', '--version'],
+  ];
+  const observed = [];
+  for (const input of requests) {
+    const argv = f.router.prepare(input, { mode: 'read-only', workspaceRoot: f.work });
+    const handle = f.router.spawn({ argv, cwd: f.work, env: {}, graceMs: 1000,
+      stdio: { stdin: 'ignore', stdout: { maxBytes: 1024 }, stderr: { maxBytes: 1024 } } });
+    const outcome = await handle.done;
+    observed.push({ input, sent: f.starts.at(-1).argv, outcome });
+  }
+  t.diagnostic(JSON.stringify({ scope: 'production router/control/runtime and actual TCP start.argv; guest/native are protocol fixtures; programs were not executed',
+    observed, live: f.router.live.size, admission: f.control.status().admission }));
+  for (const entry of observed.slice(0, 3)) {
+    assert.equal(entry.sent[0], 'python3'); assert.equal(entry.sent[1], '-c');
+    assert.match(entry.sent[2], /ensurepip/); assert.deepEqual(entry.sent.slice(3), ['--version']);
+  }
+  assert.equal(observed[3].sent[0], requests[3][0], 'the explicit Python interpreter must remain selected');
+  assert.deepEqual(observed[3].sent.slice(1), observed[2].sent.slice(1), 'only interpreter identity differs from bare bootstrap');
+  assert.deepEqual(observed[4].sent, requests[4], 'an explicit pip path is the requested program, not the bare pip alias');
+  assert.equal(f.router.live.size, 0); assert.equal(f.control.status().admission, true);
+});
