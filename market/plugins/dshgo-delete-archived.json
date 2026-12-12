@@ -1,6 +1,6 @@
 {
   "name": "dshgo-delete-archived",
-  "version": "1.0.1",
+  "version": "1.0.3",
   "title": {
     "en": "Delete All Archived",
     "zh": "删除全部归档"
