@@ -511,6 +511,8 @@ jobs:
           key: ${{ steps.runtime-prefixes.outputs.cache-primary-key }}
       - name: Install the locked bridge extraction dependency
         run: npm ci --prefix runtime/bridge/dsh-go-bridge --ignore-scripts --omit=optional --no-audit --no-fund
+      - name: Install the locked client UI test dependencies
+        run: npm ci --prefix runtime/tests/fixtures/client-ui --ignore-scripts --no-audit --no-fund
       - name: Export the runtime test paths
         run: |
           prefix="$RUNNER_TEMP/dsh"
