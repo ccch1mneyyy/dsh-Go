@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Two ordinary directory listings; reuse an official payload and five existing native libraries."""
+"""Directory watch admission and listings; reuse a payload and five native libraries."""
 from pathlib import Path
 import runpy
 import argparse
@@ -81,6 +81,8 @@ def actor_passed(report):
                     and r.get('targetEntered') is True and r.get('targetReturned') is True
                     and r.get('targetRejected') is False and r.get('result') == expected
                     and r.get('reached', {}).get('listDir') is True
+                    and r.get('reached', {}).get('watch') is True
+                    and r.get('watch', {}).get('pass') is True
                     and r.get('ownedUnchanged') is True and r.get('contextDisposed') is True
                     and not r.get('setupError') and not r.get('unexpectedError')
                     and not r.get('cleanupErrors') and not r.get('behaviorErrors') for r in rows)
@@ -215,7 +217,7 @@ def main():
         result['pass'] = result['classification'] == 'PASS_SCOPED_DIRECTORY_ENTRY'
         result['inputsUnchanged'] = unchanged
         result['cases'] = [{key: row.get(key) for key in
-                            ['name', 'status', 'pass', 'targetCallStarted', 'targetEntered', 'targetReturned', 'targetRejected', 'reached', 'notReached', 'blockedBy']}
+                            ['name', 'status', 'pass', 'targetCallStarted', 'targetEntered', 'targetReturned', 'targetRejected', 'watch', 'reached', 'notReached', 'blockedBy']}
                            for row in report.get('cases', [])]
         result['targetCallCount'] = report.get('targetCallCount', 0)
         result['cleanupCompleted'] = report.get('cleanupCompleted', False)
@@ -238,7 +240,7 @@ def main():
             save(output / 'SOURCE-AFTER.json', {'files': after, 'failures': failures,
                                                'unchanged': not failures and before == after})
     result['endedUTC'] = utc()
-    result['scope'] = 'Exactly two ordinary owned-directory API-service calls with real SessionStore and registered lookup. No full Host/RPC/UI/watch, persistent Session, OH SDK/device, failure injection or native build.'
+    result['scope'] = 'Exactly two owned-directory list calls and watch admission through real SessionStore and registered lookup. No full Host/RPC/UI, external-change delivery, persistent Session, OH SDK/device, failure injection or native build.'
     save(output / 'RESULT.json', result)
     print(json.dumps({'out': str(output), 'pass': result['pass'], 'classification': result['classification'],
                       'executed': result['executed'], 'exitCode': result.get('exitCode'),
