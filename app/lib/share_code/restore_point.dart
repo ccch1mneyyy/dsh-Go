@@ -17,6 +17,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
+
+import '../state/artifacts.dart';
 import 'guest_fs.dart';
 import 'share_models.dart';
 
@@ -30,13 +33,27 @@ class RestorePoint {
 
   Directory get _profile => fs.dir('${GuestFs.dshHome}/profiles/web');
 
+  Future<File?> _resolveSource(File file) async {
+    try {
+      final path = await const FilesChannel().resolveGuest(file.path);
+      if (path != null) return File(path);
+    } on MissingPluginException {
+      // An absent resolver does not make an existing guest link an absent file.
+    }
+    if (FileSystemEntity.typeSync(file.path, followLinks: false) != FileSystemEntityType.notFound) {
+      throw FileSystemException('Profile file is not readable', file.path);
+    }
+    return null;
+  }
+
   /// Records the main profile as the last good one. False when there is no
   /// profile yet (nothing to come back to) or it can't be read.
   Future<bool> pinCurrentProfile({DateTime? now}) async {
     try {
       final pkg = File('${_profile.path}/package.json');
-      if (!pkg.existsSync()) return false;
-      final json = jsonDecode(pkg.readAsStringSync());
+      final source = pkg.existsSync() ? pkg : await _resolveSource(pkg);
+      if (source == null) return false;
+      final json = jsonDecode(source.readAsStringSync());
       if (json is! Map) return false;
       final dsh = json['dsh'];
       final profile = dsh is Map ? dsh['profile'] : null;
@@ -54,13 +71,17 @@ class RestorePoint {
       final versions = <String, String>{};
       for (final name in deps) {
         try {
-          final manifest = jsonDecode(File('${_profile.path}/node_modules/$name/package.json').readAsStringSync());
+          final pkg = File('${_profile.path}/node_modules/$name/package.json');
+          final source = pkg.existsSync() ? pkg : await _resolveSource(pkg);
+          if (source == null) continue;
+          final manifest = jsonDecode(source.readAsStringSync());
           final version = manifest is Map ? manifest['version'] : null;
           if (version is String && version.isNotEmpty) versions[name] = version;
         } catch (_) {}
       }
       final patchFile = File('${_profile.path}/cordis.patch.yml');
-      final patch = patchFile.existsSync() ? patchFile.readAsStringSync() : null;
+      final patchSource = patchFile.existsSync() ? patchFile : await _resolveSource(patchFile);
+      final patch = patchSource?.readAsStringSync();
       final record = {
         'at': (now ?? DateTime.now()).millisecondsSinceEpoch,
         'bundles': bundles,
