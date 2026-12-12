@@ -27,6 +27,7 @@ const Set<String> harnessRemoteAllowlist = {
   'agentPresets/list',
   'agentPresets/read',
   'agentPresets/select',
+  'agentTeams/setEnabled',
   'commands/execute',
   'commands/list',
   'credentials/describe',
@@ -513,6 +514,7 @@ class RemoteTunnelCarrier extends DshCarrier implements WorkspaceUploadCarrier {
               endpoint == 'settings/update' ||
               endpoint == 'settings/replace' ||
               endpoint == 'deviceHub/requestLogout' ||
+              endpoint == 'agentTeams/setEnabled' ||
               isDsBotCall) {
             rethrow;
           }

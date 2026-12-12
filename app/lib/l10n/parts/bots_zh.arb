@@ -1072,5 +1072,6 @@
   "botsTeamModeOn": "开启团队模式",
   "botsTeamModeTurnOff": "关闭团队模式",
   "botsTeamModeOffDone": "已关闭团队模式，队友和任务都还在",
-  "botsTeamModeFailed": "没切换成，请重试"
+  "botsTeamModeFailed": "没切换成，请重试",
+  "botsTeamModeUnsupported": "这条连接还切换不了团队模式"
 }

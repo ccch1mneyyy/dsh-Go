@@ -24,6 +24,7 @@ dsh-storage-domain.diff
 dsh-storage-json.diff
 dsh-agent-loop.diff
 dsh-schedule.diff
+dsh-session-auto-resume.diff
 dsh-session-persistence-jsonl.diff
 dsh-session-query-sqlite.diff
 dsh-session-query.diff
@@ -147,3 +148,4 @@ ohos/dsh-app-boot.diff
 ohos/dsh.diff
 ohos/dsh-plugin-manager.diff
 ohos/dsh-deepseek-chat-import.diff
+ohos/dsh-file-reference-local.diff

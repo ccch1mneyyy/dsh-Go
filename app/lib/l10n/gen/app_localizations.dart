@@ -6530,6 +6530,12 @@ abstract class L10n {
   /// **'没切换成，请重试'**
   String get botsTeamModeFailed;
 
+  /// No description provided for @botsTeamModeUnsupported.
+  ///
+  /// In zh, this message translates to:
+  /// **'这条连接还切换不了团队模式'**
+  String get botsTeamModeUnsupported;
+
   /// No description provided for @brandXiaomi.
   ///
   /// In zh, this message translates to:

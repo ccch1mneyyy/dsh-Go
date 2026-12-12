@@ -512,3 +512,57 @@ test('public glob and grep preserve invalid-pattern errors and ordinary results'
     assert.equal(result.error.info.code, 'SEARCH_INVALID_PATTERN');
   }
 });
+
+test('character-class sets are explicit errors while class literals retain their grammar', async () => {
+  const path = 'class-set-syntax.txt';
+  await writeFile(join(work, path), 'aeiou\nxyz\n');
+  for (const pattern of ['[a-z&&[^aeiou]]', '[a-z&&xyz]', '[a-z~~xyz]', '[!--x]', '[[a-z]0-9]']) {
+    const result = await direct(['--json', '--regexp=' + pattern, '--', path]);
+    assert.equal(result.exitCode, 2, pattern);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /regex parse error:.*unsupported character class set syntax/);
+  }
+  // Operators are recognized between class items, not in escapes or range endpoints.
+  for (const [pattern, text, expected] of [
+    ['[a&b]', 'a&b', ['a', '&', 'b']],
+    [String.raw`[a\&\&b]`, 'a&b', ['a', '&', 'b']],
+    ['x&&y', 'x&&y', ['x&&y']],
+    [String.raw`[\[]`, '[', ['[']],
+    ['[[:alpha:]]', 'ab1', ['a', 'b']],
+    ['[--a]', '-0a', ['-', 'a']],
+    ['[0-[]', '0A[', ['0', 'A', '[']],
+    ['[!-&&]', '!&', ['!', '&']],
+  ]) {
+    await writeFile(join(work, path), text + '\n');
+    const result = await direct(['--json', '--regexp=' + pattern, '--', path]);
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.deepEqual(matches(result.stdout).flatMap(row => row.submatches.map(match => match.match.text)), expected, pattern);
+  }
+  const literal = '[a-z&&[^aeiou]]';
+  await writeFile(join(work, path), literal + '\n');
+  const fixed = await direct(['--json', '-F', '--regexp=' + literal, '--', path]);
+  assert.equal(fixed.exitCode, 0, fixed.stderr);
+  assert.deepEqual(matches(fixed.stdout)[0].submatches.map(match => match.match.text), [literal]);
+});
+
+test('character-class sets reach public grep as SEARCH_INVALID_PATTERN', async t => {
+  const path = 'class-set-public.txt'; await writeFile(join(work, path), 'aeiou\nxyz\n');
+  const ctx = new Context(); t.after(() => ctx.fiber.dispose());
+  await installMemorySessions(ctx, load);
+  await ctx.plugin(SystemPrompt, {}); await ctx.plugin(ToolRuntime, {});
+  await ctx.plugin(nativeRegistry); await ctx.plugin(SessionProjectionRegistry);
+  await ctx.plugin(LocalFileSystem, { cwd: work });
+  await ctx.plugin(WorkingDirectoryService, { defaultDirectory: work });
+  await ctx.plugin(OhSubprocessRuntime, { workspaceRoots: [work], temporaryRoot: temp });
+  await ctx.plugin(search, { sampleOverCapGlobResults: false, rawOutputMaxBytes: outputLimit, graceMs: 200, stderrMaxBytes: 10000 });
+  const id = 'class-set-public', session = await createSession(ctx, id, { cwd: work });
+  const agent = { id, ctx, session, inject() {} }, signal = new AbortController().signal;
+  const invoke = async pattern => (await ctx.tools.execute({ calls: [{ id: id + '-grep', name: 'grep',
+    arguments: JSON.stringify({ pattern, path }) }], agent, signal })).results[0].result;
+  const rejected = await invoke('[a-z&&[^aeiou]]');
+  assert.equal(rejected.isError, true);
+  assert.equal(rejected.error.info.code, 'SEARCH_INVALID_PATTERN');
+  const control = await invoke('[a-z]');
+  assert.equal(control.isError, false); assert.equal(control.value.matches.length, 2);
+  assert.equal(ctx.subprocess.backend.live.size, 0);
+});

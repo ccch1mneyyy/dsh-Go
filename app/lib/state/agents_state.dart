@@ -285,8 +285,12 @@ final headerAgentsProvider = Provider.autoDispose.family<HeaderAgents, String>((
 
 /// Switches team mode for one root conversation (DSH 0.3, where the team is
 /// built in): its teammates keep running and its tasks stay when switched off.
-Future<void> setTeamMode(DshClient client, String leadId, {required bool enabled}) async {
-  await client.rpc.call('agentTeams/setEnabled', {'sessionId': leadId, 'enabled': enabled});
+/// False when this connection cannot switch it (an older Host, or a relay
+/// that does not pass it on); throws what the Host refused with.
+Future<bool> setTeamMode(DshClient client, String leadId, {required bool enabled}) async {
+  final result = await client.setAgentTeamEnabled(leadId, enabled);
+  if (result case RpcError(:final error)) throw error;
+  return result != null;
 }
 
 /// The Agent Teams bundle of DSH 0.2 (Team service, tools and the official

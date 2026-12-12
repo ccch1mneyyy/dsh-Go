@@ -338,7 +338,7 @@ integration('real A and E persistence observer failures fail closed without a ca
 // Original-session notes policy and model ownership use real projections.
 // The notes runner and HTTP authentication remain outside this fixture.
 integration('real full-origin public context, model selection and policy overrides own notes task snapshots', async t => {
-  const home = await mkdtemp(join(process.env.DSH_TASK_FS_ROOT, 'task-full-origin-'));
+  const home = await mkdtemp(join(process.env.DSH_TASK_FS_ROOT ?? process.cwd(), 'task-full-origin-'));
   const f = await fixture(t, { home });
   await f.mount('dsh-storage');
   await f.mount('dsh-storage-json', { root: join(home, 'storage') });
