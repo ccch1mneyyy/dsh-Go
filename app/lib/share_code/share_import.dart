@@ -312,7 +312,6 @@ Future<ImportPlan> planImport(
               .then((f) => facts[p.name] = f, onError: (Object _) => facts[p.name] = null),
     ]);
   }
-  final installedAny = <String>{};
   for (final p in plugins) {
     final id = 'plugin:${p.name}';
     if (target == null) {
@@ -395,7 +394,6 @@ Future<ImportPlan> planImport(
         blocked = _cantInstall(target);
       }
     }
-    if (kind != ChangeKind.unchanged && blocked == null) installedAny.add(p.name);
     changes.add(
       ImportChange(
         id: id,
@@ -564,6 +562,7 @@ Future<ImportPlan> planImport(
         settingsWritable = false;
         settingsUnread = true;
       }
+      final later = changes.any((c) => c.section == ImportSection.plugins && c.actionable);
       for (final MapEntry(key: ns, value: values) in payload.settings.entries) {
         final id = 'settings:$ns';
         final title = namespaceLabel(ns);
@@ -574,7 +573,6 @@ Future<ImportPlan> planImport(
         // Shown in full and left for the person to tick.
         final sensitive = diffs.any((d) => d.sensitive);
         if (view == null) {
-          final later = installedAny.isNotEmpty;
           changes.add(
             ImportChange(
               id: id,
