@@ -69,10 +69,27 @@ export function createNotesExecutionOwner(ctx, store) {
           throw taskError(503, 'unavailable', 'The original task session cannot be recovered');
         const [{setSandboxMode},{setApprovalPolicy}] = await Promise.all([
           import('@deepseek-ai/dsh-sandbox-policy'), import('@deepseek-ai/dsh-user-approval')]);
+        let appendPluginRecord;
+        if (!stored) {
+          const session = await import('@deepseek-ai/dsh-session');
+          appendPluginRecord = (typeof session.appendPluginRecord === 'function' ? session :
+            await import('@deepseek-ai/dsh-session-store')).appendPluginRecord;
+        }
         const options = {signal, agentOptions: model.selected ? {...model.selected,maxTokens:3000} : {},
           setup: (_scope, agent) => {
             if (model.policy) setSandboxMode(agent.session,model.policy.mode);
             setApprovalPolicy(agent.session,model.capturedApprovalPolicy);
+            if (!stored) {
+              appendPluginRecord(agent.session, 'plugin:dsh-go/session-owner',
+                {kind:'companion-fixed-task',sessionId:agent.id});
+              // A policy event can cancel synchronously, before the factory observes a setup Promise.
+              signal?.throwIfAborted();
+              // Start flush callbacks only after the factory has received the setup Promise.
+              return Promise.resolve().then(() => sessions.flush(agent.session)).then(durable => {
+                if (durable !== true) throw taskError(503,'unavailable','Task session is not durable');
+                return {commit:model.guard};
+              });
+            }
             return {commit:model.guard};
           }};
         // A selected output folder never changes the standing workspace boundary.
