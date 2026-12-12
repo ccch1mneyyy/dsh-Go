@@ -96,7 +96,7 @@ export async function runProfileOperation(context, args, options) {
     output = bytes.subarray(Math.max(0, bytes.length - limit));
     options.onOutput?.(message, stream);
   };
-  let timedOut = false;
+  let timedOut = false, unmet;
   try {
     options.signal?.throwIfAborted();
     const [action, spec, ...flags] = args;
@@ -121,6 +121,17 @@ export async function runProfileOperation(context, args, options) {
         signal: options.signal, timeoutMs: options.lookupTimeoutMs ?? 30000 });
       const graph = await resolveGraph({ spec, registryClient: client, hostPackages: options.hostPackages,
         signal: options.signal });
+      const root = graph.nodes.find(node => node.id === graph.root);
+      if (options.expected !== undefined) {
+        if (root.name !== options.expected.name || root.version !== options.expected.version) {
+          unmet = 'unexpected-package';
+          throw registryError(`${root.id} is installed where ${options.expected.name}@${options.expected.version} was expected`);
+        }
+        if (root.manifest.dsh?.bundle === undefined) {
+          unmet = 'not-bundle';
+          throw registryError(`${root.id} declares no bundle`);
+        }
+      }
       const generation = tx.newGeneration();
       const directories = new Map();
       const budget = { downloaded: 0, expanded: 0 };
@@ -144,7 +155,6 @@ export async function runProfileOperation(context, args, options) {
       await syncTree(join(generation, 'lock.json'), budget);
       await syncTree(generation, budget, true);
       options.signal?.throwIfAborted();
-      const root = graph.nodes.find(node => node.id === graph.root);
       tx.publish(root.name, directories.get(root.id));
       Object.defineProperty(dependencies, root.name, { value: root.version, enumerable: true, configurable: true });
       tx.writeManifest({ ...manifest, dependencies });
@@ -160,6 +170,7 @@ export async function runProfileOperation(context, args, options) {
       timedOut ? 'ERR_PNPM_META_FETCH_FAIL: Package operation timed out' :
       error.name === 'AbortError' ? 'Package operation cancelled' : `Package operation failed (${error.code ?? 'invalid-data'})`;
     await emit(message + '\n', 'stderr');
-    return { exitCode: 1, output: output.toString('utf8'), truncated, logPath, ...(timedOut ? { timedOut: true } : {}) };
+    return { exitCode: 1, output: output.toString('utf8'), truncated, logPath,
+      ...(timedOut ? { timedOut: true } : {}), ...(unmet === undefined ? {} : { unmet }) };
   } finally { await log.close(); }
 }
