@@ -9,7 +9,7 @@ from unittest import mock
 
 
 GENERATOR = Path(__file__).resolve().parents[1] / 'provider-discovery/generate.py'
-# Load the production helper without starting the script's source build CLI.
+# Load the production helper without starting the generation CLI.
 definition = next(node for node in ast.parse(GENERATOR.read_text(encoding='utf-8')).body
                   if isinstance(node, ast.FunctionDef) and node.name == 'publish_patch')
 namespace = {}

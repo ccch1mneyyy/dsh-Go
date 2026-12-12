@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package generation checks; real compiler and HTTP tests run separately."""
+"""Package publication checks; real release and HTTP tests run separately."""
 import hashlib
 import importlib.util
 import json
@@ -44,7 +44,6 @@ class ProviderDiscoveryGenerator(unittest.TestCase):
             after = before.replace(b'undefined', b'[]')
             for path, data in [
                 (self.prefix / relative, before),
-                (self.build / 'pristine' / artifact, before),
                 (self.build / 'candidate' / artifact, after),
             ]:
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -71,25 +70,24 @@ class ProviderDiscoveryGenerator(unittest.TestCase):
                 seen.add(relative)
         self.assertEqual(seen, set(self.before))
 
-    def test_late_preimage_mismatch_publishes_nothing(self):
+    def test_late_missing_candidate_publishes_nothing(self):
         self.output.mkdir()
         prior = self.output / 'pins.json'
         prior.write_bytes(b'previous reviewed manifest\n')
-        # A mismatch in the final artifact must not publish earlier package diffs.
+        # An incomplete candidate must not publish earlier package diffs.
         last = list(generator.FILES)[-1]
-        (self.build / 'pristine' / last).write_bytes(b'other upstream output\n')
-        with self.assertRaisesRegex(ValueError, 'pristine source build differs'):
+        (self.build / 'candidate' / last).unlink()
+        with self.assertRaises(FileNotFoundError):
             generator.publish_artifacts(self.prefix, self.build, self.output)
         self.assertEqual(list(self.output.iterdir()), [prior])
         self.assertEqual(prior.read_bytes(), b'previous reviewed manifest\n')
 
-    def test_source_map_without_final_newline_has_a_valid_exact_patch(self):
-        artifact = 'remotes-client.js.map'
+    def test_unicode_string_without_final_newline_has_a_valid_exact_patch(self):
+        artifact = 'remotes-client.js'
         relative = 'node_modules/@deepseek-ai/' + generator.FILES[artifact]
-        before = b'{"version":3,"mappings":"AAAA"}'
-        after = b'{"version":3,"mappings":"AACA"}'
+        before = 'const text = "left\u2028right";'.encode('utf-8')
+        after = 'const text = "left\u2028changed";'.encode('utf-8')
         (self.prefix / relative).write_bytes(before)
-        (self.build / 'pristine' / artifact).write_bytes(before)
         (self.build / 'candidate' / artifact).write_bytes(after)
         names = generator.publish_artifacts(self.prefix, self.build, self.output)
         patch = ''.join((self.output / name).read_text(encoding='utf-8') for name in names)
