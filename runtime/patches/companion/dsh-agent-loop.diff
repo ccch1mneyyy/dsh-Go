@@ -4,6 +4,7 @@
 # Screen speech: record already-spoken words at synchronous closed-turn boundaries; upstream has no assistant-only admission or phase update (companion-screen-lines).
 # Screen receipts: preserve queued, visible and unflushed identities, including legacy direction corrections; upstream has no screen-ID checkpoint retry (companion-screen-lines).
 # Screen input safety: reuse the native inbox reader after core recovery so a synthetic terminal cannot settle unreturned input (companion-screen-lines).
+# Recall input restoration: refuse a retired sender before core recovery can append a durable splice (companion-recall-input-guard).
 --- a/node_modules/@deepseek-ai/dsh-agent-loop/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-agent-loop/lib/index.js
 @@ -2,7 +2,7 @@
@@ -41,14 +42,14 @@
  	}
  	get status() {
  		return this.phase.kind === "idle" || this.phase.kind === "maintenance" ? "idle" : "running";
-@@ -609,6 +616,7 @@
+@@ -607,6 +614,7 @@
+ 		if (status !== previousStatus) this.dispatch.emit("agent/status", { status });
+ 	}
  	send(message, target, wakeup) {
++		dshGoRecall.guardSession(this.loopCtx, { sessionId: this.id, agent: this, operation: "send" });
  		if (wakeup && this.phase.kind === "idle") this.inbox.restoreInterrupted();
  		const wakingAfterAbort = wakeup && this.phase.kind !== "idle" && this.phase.abort.signal.aborted;
-+		dshGoRecall.guardSession(this.loopCtx, { sessionId: this.id, agent: this, operation: "send" });
  		const resolvedTarget = wakingAfterAbort ? "next-turn" : target;
- 		this.inbox.splice(resolvedTarget, Infinity, 0, [message]);
- 		if (wakeup) this.wakeDriver(wakingAfterAbort);
 @@ -623,6 +631,10 @@
  		this.send(input, "next-step", false);
  	}
