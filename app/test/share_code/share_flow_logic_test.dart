@@ -125,6 +125,46 @@ void main() {
       expect(source.build(selected.difference({'plugin:dsh-notes'})).presets, isEmpty);
     });
 
+    test('an opaque skill resource is not exported as a partial skill', () async {
+      const root = '/root/.dsh/skills/outline';
+      final resource = fs.file('$root/scripts/count.sh');
+      final original = resource.readAsBytesSync();
+      final object = File('${fs.root.parent.path}/tawcroot/link/42');
+      object.parent.createSync(recursive: true);
+      resource.renameSync(object.path);
+      final count = File('${object.path}.cnt')..writeAsStringSync('0000000002\n');
+      final link = Link(resource.path)..createSync('tawcroot:link:42');
+      final backup = Link(fs.file('/root/count.sh.bak').path)..createSync('tawcroot:link:42');
+      final client = DshClient.withCarrier(_sourceEngine());
+      final source = await loadProfileExport(client, hostLabel: '本机', isLocal: true, fs: fs);
+
+      expect(source.section(ExportSection.skills).map((item) => item.id), ['skill:quick']);
+      expect(source.defaultSelection, isNot(contains('skill:outline')));
+      final share = source.build({'skill:outline', 'skill:quick'});
+      final back = decodeShareCode(encodeShareCode(share)) as ProfileShare;
+      expect(back.skills.map((skill) => skill.name), ['quick']);
+      expect(link.targetSync(), 'tawcroot:link:42');
+      expect(backup.targetSync(), 'tawcroot:link:42');
+      expect(object.readAsBytesSync(), original);
+      expect(count.readAsStringSync(), '0000000002\n');
+    });
+
+    test('hidden links do not exclude ordinary skill resources', () async {
+      const root = '/root/.dsh/skills/outline';
+      final original = {
+        for (final path in ['SKILL.md', 'scripts/count.sh']) path: fs.file('$root/$path').readAsStringSync(),
+      };
+      final hidden = Link(fs.file('$root/.local-reference').path)..createSync('scripts/count.sh');
+      final client = DshClient.withCarrier(_sourceEngine());
+      final source = await loadProfileExport(client, hostLabel: '本机', isLocal: true, fs: fs);
+
+      expect(source.defaultSelection, contains('skill:outline'));
+      final back = decodeShareCode(encodeShareCode(source.build({'skill:outline'}))) as ProfileShare;
+      expect(back.skills.single.name, 'outline');
+      expect(back.skills.single.files, original);
+      expect(hidden.targetSync(), 'scripts/count.sh');
+    });
+
     test('a remote engine offers no files', () async {
       final client = DshClient.withCarrier(_sourceEngine());
       final source = await loadProfileExport(client, hostLabel: 'Mac · SSH', isLocal: false, fs: fs);
