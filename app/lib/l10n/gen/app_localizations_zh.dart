@@ -5169,6 +5169,14 @@ class L10nZh extends L10n {
   String get chatContinuing => '正在继续…';
 
   @override
+  String get chatHtmlPage => '网页';
+
+  @override
+  String chatHtmlFixMessage(String title, String errors) {
+    return '网页「$title」运行出错：\n$errors\n请修复后重新给出完整的 HTML。';
+  }
+
+  @override
   String get commonCancel => '取消';
 
   @override

@@ -40,10 +40,16 @@ final _scrollingGestures = <Factory<OneSequenceGestureRecognizer>>{
 };
 
 class DshAppLive extends StatefulWidget {
-  const DshAppLive({super.key, required this.source, required this.title});
+  const DshAppLive({super.key, required this.source, required this.title, this.html = false, this.onSource});
 
   final String source;
   final String title;
+
+  /// A plain ```html block (see [DshAppSession.html]).
+  final bool html;
+
+  /// Shows the source in place of the card; null: the source opens in a sheet.
+  final VoidCallback? onSource;
 
   @override
   State<DshAppLive> createState() => _DshAppLiveState();
@@ -212,11 +218,12 @@ class _DshAppLiveState extends State<DshAppLive> {
     setState(() {
       _waiting = false;
       _ghostGone = false;
-      _session = DshAppSession(source: widget.source, title: widget.title, ticket: ticket, look: _look)
-        ..host = _host
-        ..shown = _onScreen
-        ..addListener(_onSession)
-        ..start();
+      _session =
+          DshAppSession(source: widget.source, title: widget.title, ticket: ticket, look: _look, html: widget.html)
+            ..host = _host
+            ..shown = _onScreen
+            ..addListener(_onSession)
+            ..start();
     });
   }
 
@@ -440,7 +447,7 @@ class _DshAppLiveState extends State<DshAppLive> {
             DshAppAction(
               icon: AppIcons.code,
               tooltip: l10n.viewAppSource,
-              onPressed: () => showDshAppSource(context, title: widget.title, source: widget.source),
+              onPressed: widget.onSource ?? () => showDshAppSource(context, title: widget.title, source: widget.source),
             ),
             if (session != null) ...[
               DshAppAction(

@@ -3250,6 +3250,18 @@
   "chatTimelineMsgUserNote": "用户留言",
   "chatRetrying": "正在重试…",
   "chatContinuing": "正在继续…",
+  "chatHtmlPage": "网页",
+  "chatHtmlFixMessage": "网页「{title}」运行出错：\n{errors}\n请修复后重新给出完整的 HTML。",
+  "@chatHtmlFixMessage": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "errors": {
+        "type": "String"
+      }
+    }
+  },
   "commonCancel": "取消",
   "commonRetry": "重试",
   "commonClose": "关闭",

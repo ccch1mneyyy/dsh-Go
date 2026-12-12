@@ -5495,6 +5495,14 @@ class L10nEn extends L10n {
   String get chatContinuing => 'Continuing…';
 
   @override
+  String get chatHtmlPage => 'Web page';
+
+  @override
+  String chatHtmlFixMessage(String title, String errors) {
+    return 'The page “$title” hit errors:\n$errors\nPlease fix them and give the complete HTML again.';
+  }
+
+  @override
   String get commonCancel => 'Cancel';
 
   @override

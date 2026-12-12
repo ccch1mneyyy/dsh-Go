@@ -445,5 +445,17 @@
     }
   },
   "chatRetrying": "Retrying…",
-  "chatContinuing": "Continuing…"
+  "chatContinuing": "Continuing…",
+  "chatHtmlPage": "Web page",
+  "chatHtmlFixMessage": "The page “{title}” hit errors:\n{errors}\nPlease fix them and give the complete HTML again.",
+  "@chatHtmlFixMessage": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "errors": {
+        "type": "String"
+      }
+    }
+  }
 }

@@ -1573,6 +1573,8 @@
   "chatTimelineMsgUserNote": "User message",
   "chatRetrying": "Retrying…",
   "chatContinuing": "Continuing…",
+  "chatHtmlPage": "Web page",
+  "chatHtmlFixMessage": "The page “{title}” hit errors:\n{errors}\nPlease fix them and give the complete HTML again.",
   "commonCancel": "Cancel",
   "commonRetry": "Retry",
   "commonClose": "Close",

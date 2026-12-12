@@ -9530,6 +9530,18 @@ abstract class L10n {
   /// **'正在继续…'**
   String get chatContinuing;
 
+  /// No description provided for @chatHtmlPage.
+  ///
+  /// In zh, this message translates to:
+  /// **'网页'**
+  String get chatHtmlPage;
+
+  /// No description provided for @chatHtmlFixMessage.
+  ///
+  /// In zh, this message translates to:
+  /// **'网页「{title}」运行出错：\n{errors}\n请修复后重新给出完整的 HTML。'**
+  String chatHtmlFixMessage(String title, String errors);
+
   /// No description provided for @commonCancel.
   ///
   /// In zh, this message translates to:
