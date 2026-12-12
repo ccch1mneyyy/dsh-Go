@@ -63,7 +63,7 @@ async function executeRgBody(args, ctx) {
   if (!files && !json && globs.some(value => !value.startsWith('!'))) return unsupported('非 JSON 输出的正向 include glob');
   normalized.push(...globs.map(value => `--glob=${value}`));
   for (const path of paths) {
-    if (!files && path.includes('\n')) return unsupported('含换行符的搜索路径');
+    if (!files && !json && path.includes('\n')) return unsupported('含换行符的搜索路径');
     // just-bash 3.6.0 不接受 --；绝对化以短横开头的字面路径，防止再解析成选项。
     normalized.push(path.startsWith('-') ? ctx.fs.resolvePath(ctx.cwd, path) : path);
   }

@@ -282,3 +282,62 @@ test('mixed overlong file retracts its rows and budget while preserving other fi
   assert.equal(globalLimit.exitCode, 2); assert.equal(globalLimit.stdout, '');
   assert.match(globalLimit.stderr, /JSON 输出超过解释器上限/);
 });
+
+test('literal-path: JSON Worker search preserves a newline-containing filename', async () => {
+  const path = 'literal\nname.txt';
+  await writeFile(join(work, path), 'needle literal filename\n');
+  const result = await worker(['--json', '--regexp=needle', '--', path]);
+  assert.equal(result.exitCode, 0, result.stderr);
+  const [match] = matches(result.stdout);
+  assert.equal(match.path.text, path);
+  assert.equal(match.line_number, 1);
+  assert.equal(match.lines.text, 'needle literal filename\n');
+});
+
+test('literal-path: registered grep preserves the same exact filename', async t => {
+  const load = name => import(pathToFileURL(require.resolve('@deepseek-ai/' + name)));
+  const [{ Context }, { SystemPrompt }, { ToolRuntime }, nativeRegistry, { SessionProjectionRegistry },
+    { LocalFileSystem }, { WorkingDirectoryService }, { default: OhSubprocessRuntime },
+    { createSession, installMemorySessions }] = await Promise.all([
+    ...['cordis', 'dsh-system-prompt', 'dsh-tools', 'dsh-tool-registry-native', 'dsh-session-projection',
+      'dsh-fs-local', 'dsh-working-directory'].map(load),
+    import(new URL('index.mjs', processRoot)), import('./session-fixture.mjs'),
+  ]);
+  const path = 'public\nname.txt';
+  await writeFile(join(work, path), 'needle public filename\n');
+  const ctx = new Context(); t.after(() => ctx.fiber.dispose());
+  await installMemorySessions(ctx, load);
+  await ctx.plugin(SystemPrompt, {}); await ctx.plugin(ToolRuntime, {});
+  await ctx.plugin(nativeRegistry); await ctx.plugin(SessionProjectionRegistry);
+  await ctx.plugin(LocalFileSystem, { cwd: work });
+  await ctx.plugin(WorkingDirectoryService, { defaultDirectory: work });
+  await ctx.plugin(OhSubprocessRuntime, { workspaceRoots: [work], temporaryRoot: temp });
+  await ctx.plugin(search, { sampleOverCapGlobResults: false, rawOutputMaxBytes: outputLimit,
+    graceMs: 200, stderrMaxBytes: 10000 });
+  const id = 'rg-literal-path-public', session = await createSession(ctx, id, { cwd: work });
+  const agent = { id, ctx, session, inject() {} }, signal = new AbortController().signal;
+  const args = { pattern: 'needle', path };
+  assert.deepEqual(search.buildGrepCommand(search.parseGrepArgs(args)), ['--json', '--regexp=needle', '--', path]);
+  const batch = await ctx.tools.execute({ calls: [{ id: id + '-grep', name: 'grep', arguments: JSON.stringify(args) }], agent, signal });
+  const result = batch.results[0].result;
+  assert.equal(result.isError, false, JSON.stringify(result));
+  assert.deepEqual(result.value.matches, [{ path, lineNumber: 1, line: 'needle public filename' }]);
+  assert.equal(ctx.subprocess.backend.live.size, 0);
+});
+
+test('literal-path: a leading dash and newline stay in one literal JSON path', async () => {
+  const path = '-literal\nname.txt';
+  await writeFile(join(work, path), 'needle leading dash\n');
+  const result = await worker(['--json', '--regexp=needle', '--', path]);
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.deepEqual(matches(result.stdout).map(match => match.path.text), [path]);
+});
+
+test('literal-path: delegated text search keeps its newline-path refusal', async () => {
+  const path = 'text\nname.txt';
+  await writeFile(join(work, path), 'needle text search\n');
+  const result = await worker(['--regexp=needle', '--', path]);
+  assert.equal(result.exitCode, 2);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /含换行符的搜索路径/);
+});
