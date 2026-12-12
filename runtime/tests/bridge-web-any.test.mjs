@@ -7,17 +7,38 @@ import vm from 'node:vm';
 import {injectPromiseWithResolvers} from '../bridge/dsh-go-bridge/lib/web-promise.js';
 
 const nativeAny = AbortSignal.any;
+const nativeThrow = AbortSignal.prototype.throwIfAborted;
 const listeners = signal => getEventListeners(signal, 'abort').length;
 
-function page({native = false, missingPromise = false} = {}) {
-  // Shadow the static method per page without changing the process global.
+function page({
+  native = false, missingPromise = false, missingThrow = false, missingReason = false,
+} = {}) {
+  // Isolate both the constructor and the signals it produces from the process globals.
   class PageAbortSignal extends AbortSignal {}
   Object.defineProperty(PageAbortSignal, 'any', native
     ? {value: nativeAny, configurable: false, writable: false, enumerable: true}
     : {value: undefined, configurable: true, writable: true, enumerable: false});
-  const context = vm.createContext({AbortController, AbortSignal: PageAbortSignal});
+  if (missingReason) {
+    const descriptors = Object.getOwnPropertyDescriptors(AbortSignal.prototype);
+    delete descriptors.reason;
+    Object.setPrototypeOf(PageAbortSignal.prototype,
+      Object.create(Object.getPrototypeOf(AbortSignal.prototype), descriptors));
+  }
+  if (missingThrow) {
+    Object.defineProperty(PageAbortSignal.prototype, 'throwIfAborted',
+      {value: undefined, configurable: true, writable: true});
+  }
+  class PageAbortController extends AbortController {
+    constructor() {
+      super();
+      Object.setPrototypeOf(this.signal, PageAbortSignal.prototype);
+    }
+  }
+  const context = vm.createContext({
+    AbortController: PageAbortController, AbortSignal: PageAbortSignal, DOMException,
+  });
   if (missingPromise) vm.runInContext('delete Promise.withResolvers', context);
-  return {context, Signal: PageAbortSignal};
+  return {context, Signal: PageAbortSignal, Controller: PageAbortController};
 }
 
 function scripts(html, context) {
@@ -54,6 +75,80 @@ test('an existing callable any keeps its identity and full descriptor through re
   assert.equal(Signal.any, nativeAny);
   assert.equal(vm.runInContext('Promise.withResolvers', context), promiseBefore);
   assert.equal(AbortSignal.any, nativeAny);
+});
+
+test('the production head script checks controller signals before existing page scripts', () => {
+  const processBefore = Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'throwIfAborted');
+  const {context, Signal, Controller} = page({missingThrow: true});
+  const before = new Controller().signal;
+  assert.equal(Object.getPrototypeOf(before), Signal.prototype);
+  assert.equal(typeof before.throwIfAborted, 'undefined');
+  const html = '<head><script>' +
+    'globalThis.owner = new AbortController();' +
+    'globalThis.combined = AbortSignal.any([owner.signal]);' +
+    'globalThis.checked = combined.throwIfAborted();' +
+    'globalThis.rawChecked = owner.signal.throwIfAborted();' +
+    '</script></head>';
+  scripts(injectPromiseWithResolvers(html), context);
+  assert.equal(Object.getPrototypeOf(vm.runInContext('combined', context)), Signal.prototype);
+  assert.equal(vm.runInContext('checked', context), undefined);
+  assert.equal(vm.runInContext('rawChecked', context), undefined);
+  assert.equal(before.throwIfAborted(), undefined);
+  const installed = Object.getOwnPropertyDescriptor(Signal.prototype, 'throwIfAborted');
+  assert.equal(installed.enumerable, false);
+  assert.equal(installed.writable, true);
+  assert.equal(installed.configurable, true);
+  scripts(injectPromiseWithResolvers('<head></head>'), context);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Signal.prototype, 'throwIfAborted'), installed);
+  const other = page({missingThrow: true});
+  assert.equal(typeof new other.Controller().signal.throwIfAborted, 'undefined');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'throwIfAborted'), processBefore);
+});
+
+test('page abort checks throw the original reason for direct and combined signals', () => {
+  const {context, Signal, Controller} = page({missingThrow: true});
+  scripts(injectPromiseWithResolvers('<head></head>'), context);
+  for (const reason of [null, 0, false, '', 'stopped', {owner: 'released'}, new Error('released')]) {
+    const owner = new Controller();
+    const combined = Signal.any([owner.signal]);
+    owner.abort(reason);
+    for (const signal of [owner.signal, combined]) {
+      assert.throws(() => signal.throwIfAborted(), thrown => Object.is(thrown, reason));
+    }
+  }
+  const owner = new Controller();
+  owner.abort();
+  assert.throws(() => owner.signal.throwIfAborted(),
+    thrown => thrown === owner.signal.reason && thrown.name === 'AbortError');
+});
+
+test('page abort checks use AbortError only when the reason capability is absent', () => {
+  const processBefore = Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'reason');
+  const {context, Controller} = page({missingThrow: true, missingReason: true});
+  const owner = new Controller();
+  assert.equal('reason' in owner.signal, false);
+  scripts(injectPromiseWithResolvers('<head></head>'), context);
+  assert.equal(owner.signal.throwIfAborted(), undefined);
+  owner.abort();
+  assert.throws(() => owner.signal.throwIfAborted(),
+    thrown => thrown instanceof DOMException && thrown.name === 'AbortError');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'reason'), processBefore);
+});
+
+test('an existing abort check keeps its callable identity and descriptor after repeated injection', () => {
+  const {context, Signal, Controller} = page();
+  Object.defineProperty(Signal.prototype, 'throwIfAborted',
+    {value: nativeThrow, configurable: false, writable: false, enumerable: true});
+  const before = Object.getOwnPropertyDescriptor(Signal.prototype, 'throwIfAborted');
+  scripts(injectPromiseWithResolvers('<head></head>'), context);
+  scripts(injectPromiseWithResolvers('<head></head>'), context);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(Signal.prototype, 'throwIfAborted'), before);
+  const owner = new Controller();
+  assert.equal(owner.signal.throwIfAborted, nativeThrow);
+  assert.equal(owner.signal.throwIfAborted(), undefined);
+  owner.abort(0);
+  assert.throws(() => owner.signal.throwIfAborted(), thrown => thrown === 0);
+  assert.equal(AbortSignal.prototype.throwIfAborted, nativeThrow);
 });
 
 test('64 successful calls share source listeners and all fresh outputs cancel when an owner stops', async t => {
