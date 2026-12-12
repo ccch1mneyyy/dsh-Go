@@ -1,3 +1,4 @@
+# Recall forks: upstream seed construction accepts companion recall history without its non-inheritance boundary (companion-history-runtime.test.mjs).
 --- a/node_modules/@deepseek-ai/dsh-session/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-session/lib/index.js
 @@ -877,6 +877,7 @@

@@ -1,3 +1,6 @@
+# Transient screen images: upstream durable attachment conversion has no one-request JPEG path (companion-auxiliary-integration.test.mjs).
+# Physical receipts: upstream omits companion POST, HTTP, raw usage and terminal observers at the actual provider boundary (companion-auxiliary-source.test.mjs, companion-chat-usage-integration.test.mjs).
+# Final recall admission: upstream dispatch does not recheck the accepted companion request owner after asynchronous preparation (companion-recall-engine.test.mjs).
 --- a/node_modules/@deepseek-ai/dsh-llm-deepseek/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-llm-deepseek/lib/index.js
 @@ -3,3 +3,3 @@

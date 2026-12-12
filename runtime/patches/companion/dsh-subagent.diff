@@ -1,3 +1,4 @@
+# Inherited recall: upstream has no source-owner admission around manager-owned fork history reads, including empty forks (companion-history-runtime.test.mjs).
 --- a/node_modules/@deepseek-ai/dsh-subagent/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-subagent/lib/index.js
 @@ -6,7 +6,7 @@

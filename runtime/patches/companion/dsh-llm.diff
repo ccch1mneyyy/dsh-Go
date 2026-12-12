@@ -1,3 +1,6 @@
+# Recall ownership: upstream has no companion-history quarantine or retired-origin admission before adapter preparation and dispatch (companion-recall-engine.test.mjs, companion-history-runtime.test.mjs).
+# Phone memory: upstream does not carry the app-owned context proof to final physical request admission (companion-phone-memory-integration.test.mjs).
+# Auxiliary calls: upstream prepareCall lacks a single-use bound-adapter entry with request-local JPEG capability and physical-call receipts (companion-auxiliary-integration.test.mjs, companion-chat-usage-integration.test.mjs).
 --- a/node_modules/@deepseek-ai/dsh-llm/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-llm/lib/index.js
 @@ -1,3 +1,7 @@
