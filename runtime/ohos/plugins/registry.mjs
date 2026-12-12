@@ -56,6 +56,14 @@ async function readJson(response, signal) {
   }
 }
 
+function rangeVersion(data, range) {
+  const latest = data['dist-tags']?.latest;
+  const manifest = typeof latest === 'string' && Object.hasOwn(data.versions, latest) ? data.versions[latest] : undefined;
+  // pnpm prefers a non-deprecated latest inside a range; exact versions and tags bypass this choice.
+  if (manifest && !manifest.deprecated && (range === '*' || semver.satisfies(latest, range))) return latest;
+  return semver.maxSatisfying(Object.keys(data.versions), range);
+}
+
 /** One operation owns this client: a packument is fetched at most once. */
 export function createRegistry({ registry = 'https://registry.npmjs.org', fetchImpl = globalThis.fetch,
   signal, timeoutMs = 30000 } = {}) {
@@ -102,7 +110,7 @@ export function createRegistry({ registry = 'https://registry.npmjs.org', fetchI
     const { name, range } = parseRegistrySpec(spec);
     const data = await packument(name);
     const selected = semver.valid(range) ?? (semver.validRange(range)
-      ? semver.maxSatisfying(Object.keys(data.versions), range) : data['dist-tags']?.[range]);
+      ? rangeVersion(data, range) : data['dist-tags']?.[range]);
     const manifest = selected && Object.hasOwn(data.versions, selected) ? data.versions[selected] : undefined;
     if (!manifest) throw registryError(`No matching registry version for ${name}`, 'ERR_PNPM_NO_MATCHING_VERSION');
     if (manifest.name !== name || manifest.version !== selected || !semver.valid(selected))
