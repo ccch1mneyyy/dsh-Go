@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Three ordinary reads; reuse a composed payload and five existing native libraries."""
 from pathlib import Path
+from workspace_payload_inputs import workspace_payload_inputs
 import argparse
 import datetime
 import hashlib
@@ -12,7 +13,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 CASES = ['physical-default-whole', 'selected-logical-default-whole', 'selected-logical-small-stream']
-TESTS = ['session-fixture.mjs', 'workspace-read-entry.py', 'workspace-read-entry.mjs', 'workspace-read-instrumentation.mjs']
+TESTS = ['workspace_payload_inputs.py', 'session-fixture.mjs', 'workspace-read-entry.py', 'workspace-read-entry.mjs', 'workspace-read-instrumentation.mjs']
 NATIVE = ['libdsh_host.so', 'libdsh_workspace_grants.so', 'workspace-publisher.node',
           'libdsh_flock.so', 'libdsh_require_builtin.so']
 PAYLOAD = [
@@ -130,14 +131,15 @@ def main():
         if len(rows) != len(manifest['files']):
             raise ValueError('Manifest contains duplicate file records')
         payload_checks = []
-        for name in PAYLOAD:
+        payload_files = workspace_payload_inputs(payload, PAYLOAD)
+        for name in payload_files:
             actual, recorded = identity(payload / name), rows[name]
             if (actual['sha256'], actual['bytes']) != (recorded['sha256'], recorded['size']):
                 raise ValueError('Payload/manifest mismatch: ' + name)
             payload_checks.append(name)
         paths = list(dict.fromkeys(
             [HERE / name for name in TESTS] + [source / name for name in SOURCE]
-            + [payload / name for name in PAYLOAD] + [native / name for name in NATIVE]
+            + [payload / name for name in payload_files] + [native / name for name in NATIVE]
             + [node, publication, manifest_path, typescript / 'node_modules/typescript/package.json',
                typescript / 'node_modules/typescript/lib/typescript.js']))
         before = [identity(path) for path in paths]
