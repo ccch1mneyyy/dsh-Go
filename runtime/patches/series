@@ -120,21 +120,17 @@ companion/dsh-llm-pi-ai.diff
 ohos/node-addon-system.diff
 ohos/node-addon-native-custom-loader.diff
 ohos/dsh-subprocess-local.diff
-ohos/dsh-experimental-forge-github.diff
 ohos/dsh-jobs-local.diff
 ohos/openai.diff
 ohos/proxy-agent-negotiate.diff
 ohos/dsh-experimental-inspector.diff
 ohos/dsh-llm-pi-ai.diff
 ohos/dsh-experimental-liveshare.diff
-ohos/dsh-plugin-market.diff
 ohos/dsh-tool-bash.diff
 ohos/dsh-util-ripgrep.diff
 ohos/dsh-tool-fs-search.diff
 ohos/dsh-attachment-local.diff
 ohos/dsh-http-proxy.diff
-ohos/dsh-workspace-changes.diff
-ohos/dsh-experimental-speech-to-text-sensevoice.diff
 ohos/dsh-session-persistence-jsonl.diff
 ohos/client.diff
 ohos/dsh-mcp-client.diff
@@ -150,3 +146,4 @@ ohos/dsh-workspace.diff
 ohos/dsh-app-boot.diff
 ohos/dsh.diff
 ohos/dsh-plugin-manager.diff
+ohos/dsh-deepseek-chat-import.diff

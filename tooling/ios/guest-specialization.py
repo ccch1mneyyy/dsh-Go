@@ -199,12 +199,18 @@ EDITS = {'runtime/ohos/process/index.mjs': (('  get temporaryRoot() { return thi
                                                            " + (ohos ? (guestMetadata ? '' : ohos + '\\n') + "
                                                            "guestDescription(guestMetadata) : "
                                                            "'');"))}
+# Preserve the Session root while the Office tool authorizes its source read.
+EDITS['node_modules/@deepseek-ai/dsh-tool-document/lib/index.js'] = (
+    ('\t\tcwd: await ctx.workingDirectory.ensure(agent, signal),\n\t\tsignal',
+     '\t\tcwd: await ctx.workingDirectory.ensure(agent, signal),\n'
+     '\t\t...agent.session.header.cwd === void 0 ? {} : { iosGuestWorkspaceRoot: agent.session.header.cwd },\n\t\tsignal'),
+)
 # Root grants exist only in exact installed-iOS replacements. Default modules stay byte-identical.
 FILES += ('runtime/ios/guest/root-grants.mjs',)
 EDITS['node_modules/@deepseek-ai/dsh-tool-bash/lib/index.js'] += (
     ('\t\t\t\tconst workdir = resolveWorkdir(args.workdir, cwd);',
      '\t\t\t\tlet workdir = resolveWorkdir(args.workdir, cwd);\n'
-     '\t\t\t\tif (exec.agent !== void 0 && (workdir === "/workspace" || workdir?.startsWith("/workspace/"))) {\n'
+     '\t\t\t\tif (exec.agent !== void 0) {\n'
      '\t\t\t\t\tworkdir = globalThis[Symbol.for("dsh.go.ios.guest.owner")]?.filePath?.(workdir, {\n'
      '\t\t\t\t\t\tiosGuestWorkspaceRoot: exec.agent.session.header.cwd\n'
      '\t\t\t\t\t}, ctx.get("subprocess")) ?? workdir;\n'
@@ -225,6 +231,15 @@ EDITS['runtime/ohos/process/runtime.mjs'] += (
     ('      policy = prepared.policy;', '      policy = prepared.policy;\n      rootPermission = this.#guestOwner?.activateRootGrant(prepared.rootGrant, argv, policy, realpathSync(resolve(spec.cwd)), spec.signal);'),
     ('state.guestContext = { argv: [name, ...argv.slice(1)], cwd, policy, env,', 'state.guestContext = { argv: [name, ...argv.slice(1)], cwd, policy, rootPermission, env,'),
 )
+# Both metadata reads use the same Session-root mapping; lstat still refuses final symlinks.
+EDITS['node_modules/@deepseek-ai/dsh-tool-present/lib/index.js'] = (
+    ('\t\t\tconst options = {\n\t\t\t\tcwd,\n\t\t\t\tsignal: exec.signal',
+     '\t\t\tconst options = {\n\t\t\t\tcwd,\n'
+     '\t\t\t\tiosGuestWorkspaceRoot: exec.agent.session.header.cwd,\n'
+     '\t\t\t\tsignal: exec.signal'),
+    ('ctx.fs.lstat(file.path, { cwd }, exec.signal)',
+     'ctx.fs.lstat(file.path, options, exec.signal)'),
+)
 INPUT_GUARDS = {
  'node_modules/@deepseek-ai/dsh-fs-local/lib/index.js': (
      '\tasync resolve(path, opts) {\n\t\tthrowIfAborted(opts?.signal, "resolve");',
@@ -236,6 +251,24 @@ INPUT_GUARDS = {
                                             '    this.clock = new ActiveBudgetClock(bootId, () => this.#updateNativePolling());'),
  'runtime/ohos/lifecycle/index.mjs': ('Object.defineProperty(globalThis, lifecycleSymbol, { value: coordinator, '
                                       'configurable: false, writable: false });',)}
+# The optional editor resolves absolute paths without the ordinary file-tool options.
+EDITS['node_modules/@deepseek-ai/dsh-tool-str-replace-editor/lib/index.js'] = (
+    ('async function resolveTarget(ctx, path, signal) {',
+     'async function resolveTarget(ctx, path, exec) {'),
+    ('\treturn ctx.fs.resolve(path, { signal });',
+     '\treturn ctx.fs.resolve(path, {\n'
+     '\t\tsignal: exec.signal,\n'
+     '\t\t...exec.agent === void 0 ? {} : { iosGuestWorkspaceRoot: exec.agent.session.header.cwd }\n'
+     '\t});'),
+    ('resolveTarget(ctx, path, exec.signal);\n\tconst info = await statExisting(ctx, target, "view", exec);',
+     'resolveTarget(ctx, path, exec);\n\tconst info = await statExisting(ctx, target, "view", exec);'),
+    ('resolveTarget(ctx, path, exec.signal);\n\tconst alreadyExists =',
+     'resolveTarget(ctx, path, exec);\n\tconst alreadyExists ='),
+    ('resolveTarget(ctx, path, exec.signal);\n\tconst intent = await ctx.waterfall("fs/edit-intent", target, exec, () => void 0);\n\tconst oldValue =',
+     'resolveTarget(ctx, path, exec);\n\tconst intent = await ctx.waterfall("fs/edit-intent", target, exec, () => void 0);\n\tconst oldValue ='),
+    ('resolveTarget(ctx, path, exec.signal);\n\tconst intent = await ctx.waterfall("fs/edit-intent", target, exec, () => void 0);\n\tconst info =',
+     'resolveTarget(ctx, path, exec);\n\tconst intent = await ctx.waterfall("fs/edit-intent", target, exec, () => void 0);\n\tconst info ='),
+)
 def specialize(name, original):
     data = original
     for before, after in EDITS[name]:

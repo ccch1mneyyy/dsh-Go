@@ -16,11 +16,14 @@ test('real slot owners remain distinct when the bridge loads after identically n
 }, async t => {
   const modules = join(resolve(prefix), 'node_modules');
   const require = createRequire(join(modules, '@deepseek-ai/dsh/package.json'));
+  // The browser bundles use workspace React dependencies, locked separately
+  // from the runtime. Install with npm ci --prefix runtime/tests/fixtures/client-ui.
+  const requireUi = createRequire(new URL('./fixtures/client-ui/package.json', import.meta.url));
   const { boot } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-app-boot')));
   const cordis = await import(pathToFileURL(require.resolve('@deepseek-ai/cordis')));
   const dependencies = new Map([
     ['@deepseek-ai/cordis', cordis],
-    ...['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime'].map(name => [name, require(name)]),
+    ...['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime'].map(name => [name, requireUi(name)]),
   ]);
   const posts = [];
   let pending;

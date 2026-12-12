@@ -7,9 +7,19 @@
 # Distinguish unsupported required history from malformed known data on page and follow reads (session-format-error.test.mjs).
 # Check deletion admission before removing a queued prompt for steering; upstream removes it before the fenced send (prompt-admission.test.mjs).
 # Carry default reasoning effort into forks without recorded model state; upstream forwards only provider/model (session-fork-defaults.test.mjs).
+# Fold only registered summary keys for cold fallback and expire hints on registration changes; upstream summary selection must also apply after a cache miss (session-cold-list-projections.test.mjs).
 --- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
-@@ -413,7 +413,8 @@
+@@ -202,6 +202,8 @@
+ 			const racedSession = this.ctx.sessions.get(sessionId);
+ 			if (racedSession !== void 0 && hasApiSessionSubagentOwner(racedSession)) return { error: apiSessionSubagentOwnershipError(sessionId) };
+ 			if (error instanceof Error && error.name === "SessionAlreadyOwnedError") return { error: new RemoteError("session/writer-held", error.message, { sessionId }) };
++			const presetError = remoteErrorOf(error);
++			if (presetError?.code === "agent-preset/not-found" || presetError?.code === "agent-preset/invalid") return { error: presetError };
+ 			return { error: new RemoteError("gateway/internal", `resume failed for session "${sessionId}": ${String(error)}`, {}) };
+ 		}
+ 	}
+@@ -413,7 +415,8 @@
  	}
  	async createAgent(sessionId, cwd, composition) {
  		try {
@@ -19,7 +29,7 @@
  		} catch (error) {
  			throw new Error(`failed to ensure project directory "${cwd}": ${String(error)}`, { cause: error });
  		}
-@@ -437,7 +438,10 @@
+@@ -437,7 +440,10 @@
  	* spelling such as a symlink whose canonical form the header records.
  	*/
  	async namesDirectory(recorded, requested) {
@@ -31,83 +41,7 @@
  	}
  	agentOptions() {
  		const defaults = this.ctx.agentDefaultModel;
---- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
-+++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
-@@ -2647,6 +2647,8 @@
- var ApiSessionList = class {
- 	ctx;
- 	workSliceMs;
-+	// Read-only fallback summaries for the current cold set; persistence owns revisions.
-+	coldHints = new Map();
- 	/**
- 	* @param ctx - Host context carrying Session, query, persistence, and projection services.
- 	* @param workSliceMs - Resolved positive integral list-work budget in milliseconds.
-@@ -2721,9 +2723,14 @@
- 				yieldDeadline = performance.now() + this.workSliceMs;
- 			}
- 		}
-+		const coldIds = new Set(cold.map(({ header }) => header.id));
-+		const coldHints = new Map([...this.coldHints].filter(([id]) => coldIds.has(id)));
-+		// An older overlapping list may finish later; keep its updates in its own map.
-+		this.coldHints = coldHints;
- 		for (const record of cold) {
- 			signal?.throwIfAborted();
--			items.push(this.summarizeCold(record));
-+			const item = await this.summarizeCold(record, signal, coldHints);
-+			if (item !== void 0) items.push(item);
- 			if (performance.now() >= yieldDeadline) {
- 				await scheduler.yield();
- 				signal?.throwIfAborted();
-@@ -2734,8 +2741,44 @@
- 		items.sort((left, right) => right.updatedAt - left.updatedAt);
- 		return items;
- 	}
--	summarizeCold({ header, formatStatus }) {
--		const projections = this.projectionsFor(header, void 0);
-+	async summarizeCold({ header, formatStatus }, signal, coldHints) {
-+		let projections;
-+		try {
-+			await this.ctx.get("sessionProjectionCache")?.refresh(header.id);
-+			signal?.throwIfAborted();
-+			const live = this.ctx.sessions.get(header.id);
-+			if (live !== void 0) return this.summaryFor(live);
-+			projections = this.projectionsFor(header, void 0);
-+			if (projections?.values.sessionListMetadata === void 0) {
-+				const persistence = this.ctx.get("sessionPersistence");
-+				const stored = await persistence?.stat(header.id, { signal });
-+				signal?.throwIfAborted();
-+				if (stored === void 0) return;
-+				const cached = coldHints.get(header.id);
-+				if (cached?.identity === persistence.identity && cached.revision === stored.revision) {
-+					header = cached.header;
-+					projections = cached.projections;
-+				} else {
-+					const observation = await this.ctx.sessionQuery.observeSession(header.id, { signal });
-+					try {
-+						header = observation.header;
-+						projections = hintsOf("sequenced", observation.projections);
-+						if (observation.revision !== void 0 && projections?.values.sessionListMetadata !== void 0) {
-+							coldHints.set(header.id, { identity: persistence.identity, revision: observation.revision, header, projections });
-+						}
-+					} finally {
-+						observation[Symbol.dispose]();
-+					}
-+				}
-+			} else coldHints.delete(header.id);
-+		} catch (error) {
-+			signal?.throwIfAborted();
-+			if (error instanceof SessionQueryError && error.code === "SESSION_QUERY_SESSION_NOT_FOUND") return;
-+			// Preserve the existing unavailable-row behavior for corrupt/migration-required logs.
-+			this.ctx.logger.warn(`api-session.list: cold projection refresh failed for "${header.id}": ${String(error)}`);
-+		}
-+		const live = this.ctx.sessions.get(header.id);
-+		if (live !== void 0) return this.summaryFor(live);
- 		const metadata = projections?.values.sessionListMetadata;
- 		return {
- 			sessionId: header.id,
---- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
-+++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
-@@ -685,9 +685,9 @@
+@@ -685,9 +691,9 @@
  		};
  	}
  	/**
@@ -119,7 +53,7 @@
  	*/
  	async selectModel(request) {
  		const agent = await this.resolveAgent(request.sessionId);
-@@ -701,10 +701,19 @@
+@@ -701,10 +707,19 @@
  				};
  				await this.ctx.llm.resolveCallConfig(selected);
  				agent.model.select(selected);
@@ -143,7 +77,129 @@
  			} catch (error) {
  				if (remoteErrorOf(error) !== void 0) throw error;
  				throw new RemoteError("session/model-unavailable", error instanceof Error ? error.message : String(error), {
-@@ -3780,9 +3789,9 @@
+@@ -781,7 +796,7 @@
+ 			const childId = brandString(`session-${randomUUID()}`);
+ 			const composition = await this.agents.composeAgent(this.agents.presetForObservation(source));
+ 			try {
+-				const { provider, model } = this.ctx.agentDefaultModel.currentSelection();
++				const { provider, model, reasoningEffort } = this.ctx.agentDefaultModel.currentSelection();
+ 				const agents = this.ctx.agents;
+ 				const child = await source.data.fork(childId, {
+ 					at: boundary,
+@@ -797,7 +812,8 @@
+ 					mode: "create",
+ 					agentOptions: {
+ 						provider,
+-						model
++						model,
++						reasoningEffort
+ 					},
+ 					setup: composition.setup
+ 				});
+@@ -992,6 +1008,7 @@
+ 				break;
+ 			}
+ 			case "steer":
++				this.ctx.get("sessionPersistence")?.dshGoDeletion?.assertAdmit(agent.id);
+ 				agent.inbox.remove(request.itemId);
+ 				agent.steer(message);
+ 				break;
+@@ -2007,6 +2024,7 @@
+ 				const code = error?.code;
+ 				if (code === "SESSION_QUERY_SESSION_NOT_FOUND") throw new RemoteError("session/not-found", `session "${sessionId}" not found`, { sessionId });
+ 				if (code === "SESSION_QUERY_ABORTED") throw new RemoteError("gateway/cancelled", error instanceof Error ? error.message : "Session read was cancelled", {}, { cause: error });
++				if (code === "SESSION_QUERY_PERSISTENCE_FAILED" && error instanceof Error && error.cause instanceof Error && error.cause.name === "SessionFormatUnsupportedError") throw new RemoteError("session/format-unsupported", error.message, { sessionId }, { cause: error });
+ 				throw error;
+ 			}
+ 			try {
+@@ -2643,6 +2661,8 @@
+ var ApiSessionList = class {
+ 	ctx;
+ 	workSliceMs;
++	// Read-only fallback summaries for the current cold set; persistence owns revisions.
++	coldHints = new Map();
+ 	/**
+ 	* @param ctx - Host context carrying Session, query, persistence, and projection services.
+ 	* @param workSliceMs - Resolved positive integral list-work budget in milliseconds.
+@@ -2717,9 +2737,14 @@
+ 				yieldDeadline = performance.now() + this.workSliceMs;
+ 			}
+ 		}
++		const coldIds = new Set(cold.map(({ header }) => header.id));
++		const coldHints = new Map([...this.coldHints].filter(([id]) => coldIds.has(id)));
++		// An older overlapping list may finish later; keep its updates in its own map.
++		this.coldHints = coldHints;
+ 		for (const record of cold) {
+ 			signal?.throwIfAborted();
+-			items.push(this.summarizeCold(record));
++			const item = await this.summarizeCold(record, signal, coldHints);
++			if (item !== void 0) items.push(item);
+ 			if (performance.now() >= yieldDeadline) {
+ 				await scheduler.yield();
+ 				signal?.throwIfAborted();
+@@ -2730,8 +2755,59 @@
+ 		items.sort((left, right) => right.updatedAt - left.updatedAt);
+ 		return items;
+ 	}
+-	summarizeCold({ header, formatStatus }) {
+-		const projections = this.projectionsFor(header, void 0);
++	async summarizeCold({ header, formatStatus }, signal, coldHints) {
++		let projections;
++		try {
++			await this.ctx.get("sessionProjectionCache")?.refresh(header.id);
++			signal?.throwIfAborted();
++			const live = this.ctx.sessions.get(header.id);
++			if (live !== void 0) return this.summaryFor(live);
++			projections = this.projectionsFor(header, void 0);
++			if (projections?.values.sessionListMetadata === void 0) {
++				const persistence = this.ctx.get("sessionPersistence");
++				if (persistence === void 0) return;
++				const cached = coldHints.get(header.id);
++				const currentHint = cached !== void 0 && cached.identity === persistence.identity
++					&& cached.keys === this.ctx.sessionProjections.summaryKeys();
++				// Without a reusable hint, observeSession performs the authoritative stat.
++				const stored = currentHint ? await persistence.stat(header.id, { signal }) : void 0;
++				signal?.throwIfAborted();
++				const reusable = currentHint && cached.identity === this.ctx.get("sessionPersistence")?.identity
++					&& cached.keys === this.ctx.sessionProjections.summaryKeys();
++				if (reusable && stored === void 0) return;
++				if (reusable && cached.revision === stored.revision) {
++					header = cached.header;
++					projections = cached.projections;
++				} else {
++					const observation = await this.ctx.sessionQuery.observeSession(header.id, { signal, projectionMode: "none" });
++					try {
++						header = observation.header;
++						const registry = this.ctx.sessionProjections;
++						const keys = registry.summaryKeys();
++						try {
++							const snapshot = registry.getProjections(observation.data, keys);
++							if ("error" in snapshot) throw snapshot.error;
++							projections = hintsOf("sequenced", snapshot);
++						} catch (error) {
++							throw new SessionQueryError(`failed to project session "${header.id}": ${error instanceof Error ? error.message : "unknown error"}`, "SESSION_QUERY_CORRUPT_SESSION", { cause: error });
++						}
++						if (observation.revision !== void 0 && projections?.values.sessionListMetadata !== void 0
++							&& persistence.identity === this.ctx.get("sessionPersistence")?.identity) {
++							coldHints.set(header.id, { identity: persistence.identity, revision: observation.revision, header, projections, keys });
++						}
++					} finally {
++						observation[Symbol.dispose]();
++					}
++				}
++			} else coldHints.delete(header.id);
++		} catch (error) {
++			signal?.throwIfAborted();
++			if (error instanceof SessionQueryError && error.code === "SESSION_QUERY_SESSION_NOT_FOUND") return;
++			// Preserve the existing unavailable-row behavior for corrupt/migration-required logs.
++			this.ctx.logger.warn(`api-session.list: cold projection refresh failed for "${header.id}": ${String(error)}`);
++		}
++		const live = this.ctx.sessions.get(header.id);
++		if (live !== void 0) return this.summaryFor(live);
+ 		const metadata = projections?.values.sessionListMetadata;
+ 		return {
+ 			sessionId: header.id,
+@@ -3780,9 +3856,9 @@
  			return this.commands.create(request);
  		}
  		/**
@@ -155,59 +211,6 @@
  		*/
  		selectModel(request) {
  			return this.commands.selectModel(request);
---- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
-+++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
-@@ -2804,11 +2804,14 @@ var ApiSessionList = class {
- 			projections = this.projectionsFor(header, void 0);
- 			if (projections?.values.sessionListMetadata === void 0) {
- 				const persistence = this.ctx.get("sessionPersistence");
--				const stored = await persistence?.stat(header.id, { signal });
--				signal?.throwIfAborted();
--				if (stored === void 0) return;
-+				if (persistence === void 0) return;
- 				const cached = coldHints.get(header.id);
--				if (cached?.identity === persistence.identity && cached.revision === stored.revision) {
-+				const currentHint = cached !== void 0 && cached.identity === persistence.identity;
-+				// Without a reusable hint, observeSession performs the authoritative stat.
-+				const stored = currentHint ? await persistence.stat(header.id, { signal }) : void 0;
-+				signal?.throwIfAborted();
-+				if (currentHint && stored === void 0) return;
-+				if (currentHint && cached.revision === stored.revision) {
- 					header = cached.header;
- 					projections = cached.projections;
- 				} else {
---- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
-+++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
-@@ -215,1 +215,3 @@
--			return { error: new RemoteError("gateway/internal", `resume failed for session "${sessionId}": ${String(error)}`, {}) };
-+			const presetError = remoteErrorOf(error);
-+			if (presetError?.code === "agent-preset/not-found" || presetError?.code === "agent-preset/invalid") return { error: presetError };
-+			return { error: new RemoteError("gateway/internal", `resume failed for session "${sessionId}": ${String(error)}`, {}) };
---- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
-+++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
-@@ -1947,6 +1947,7 @@
- 				const code = error?.code;
- 				if (code === "SESSION_QUERY_SESSION_NOT_FOUND") throw new RemoteError("session/not-found", `session "${sessionId}" not found`, { sessionId });
- 				if (code === "SESSION_QUERY_ABORTED") throw new RemoteError("gateway/cancelled", error instanceof Error ? error.message : "Session read was cancelled", {}, { cause: error });
-+				if (code === "SESSION_QUERY_PERSISTENCE_FAILED" && error instanceof Error && error.cause instanceof Error && error.cause.name === "SessionFormatUnsupportedError") throw new RemoteError("session/format-unsupported", error.message, { sessionId }, { cause: error });
- 				throw error;
- 			}
- 			try {
---- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
-+++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
-@@ -955 +955,2 @@
--			case "steer":
-+			case "steer":
-+				this.ctx.get("sessionPersistence")?.dshGoDeletion?.assertAdmit(agent.id);
---- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
-+++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
-@@ -796 +796 @@
--				const { provider, model } = this.ctx.agentDefaultModel.currentSelection();
-+				const { provider, model, reasoningEffort } = this.ctx.agentDefaultModel.currentSelection();
-@@ -808 +808,2 @@
--						model
-+						model,
-+						reasoningEffort
 --- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/typert.host.js
 +++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/typert.host.js
 @@ -1996,6 +1996,15 @@

@@ -98,9 +98,6 @@ DIAGNOSTIC_EDITS = {
     'node_modules/@deepseek-ai/dsh-tool-bash/lib/index.js': (
         ('鸿蒙本机使用虚拟 shell', 'iOS 本机使用虚拟 shell'),
     ),
-    'node_modules/@deepseek-ai/dsh-experimental-speech-to-text-sensevoice/lib/index.js': (
-        ('鸿蒙本机不提供 Sherpa 语音模型', 'iOS 本机不提供 Sherpa 语音模型'),
-    ),
     'node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js': (
         ('鸿蒙本机不支持安装、更新或卸载插件包', 'iOS 本机不支持安装、更新或卸载插件包'),
     ),
@@ -127,9 +124,6 @@ DIAGNOSTIC_EDITS = {
     'node_modules/@deepseek-ai/dsh-http-proxy/lib/index.js': (
         ('OHOS network preload is required', 'iOS network preload is required'),
         ('OHOS DSH network bootstrap is required before proxy installation', 'iOS DSH network bootstrap is required before proxy installation'),
-    ),
-    'node_modules/@deepseek-ai/dsh-workspace-changes/lib/index.js': (
-        ('OHOS workspace snapshots require the subprocess private temporaryRoot', 'iOS workspace snapshots require the subprocess private temporaryRoot'),
     ),
 }
 ATTACHMENT_HOME_EDITS = (

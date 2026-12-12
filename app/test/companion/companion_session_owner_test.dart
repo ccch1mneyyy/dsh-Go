@@ -303,7 +303,7 @@ void main() {
     );
     expect(room.sessions.ofCharacter(HostRef.local, role)!.phoneScreenAfterSeq, 23);
     room.a.held['session/create'] = (_) async => const RpcOk({'sessionId': 'same-archive-replacement'});
-    room.a.held['session/modelCatalog'] = (_) async => RpcOk({'default': model.toJson()});
+    room.a.held['models/catalog'] = (_) async => RpcOk({'default': model.toJson()});
     final replacement = await room.sessions.ensureForCharacter(
       role,
       memoryArchiveId: archive,
@@ -311,7 +311,7 @@ void main() {
     );
     expect(replacement.phoneScreenAfterSeq, 23, reason: 'a phone generation replacement is still after that restart');
     expect(replacement.model?.toJson(), model.toJson());
-    expect(room.a.argsOf('session/modelCatalog'), hasLength(1));
+    expect(room.a.argsOf('models/catalog'), hasLength(1));
     final stored = jsonDecode((await platform.getAll())['flutter.companion_sessions']! as String) as Map;
     expect((stored['character:"local:local":"import:screen-room"'] as Map)['phoneScreenAfterSeq'], 23);
     SharedPreferences.resetStatic();
@@ -322,7 +322,7 @@ void main() {
     expect(reopened.phoneScreenAfterSeq, 23);
     expect(reopened.memoryArchiveId, archive);
     room.a.held['session/create'] = (_) async => const RpcOk({'sessionId': 'another-archive'});
-    room.a.held['session/modelCatalog'] = (_) async => RpcOk({'default': model.toJson()});
+    room.a.held['models/catalog'] = (_) async => RpcOk({'default': model.toJson()});
     final other = await room.sessions.ensureForCharacter(
       role,
       memoryArchiveId: 'new-phone-archive',
@@ -330,7 +330,7 @@ void main() {
     );
     expect(other.phoneScreenAfterSeq, 0, reason: 'sequence numbers from another phone archive are not a cutoff here');
     expect(other.model?.toJson(), model.toJson());
-    expect(room.a.argsOf('session/modelCatalog'), hasLength(2));
+    expect(room.a.argsOf('models/catalog'), hasLength(2));
     expect(CompanionBinding.fromJson(const {'id': 'legacy', 'full': true}).phoneScreenAfterSeq, 0);
   });
 

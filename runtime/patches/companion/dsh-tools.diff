@@ -1,3 +1,6 @@
+# Recall tool admission: upstream does not bind toolkit roots and captured executions to companion owner retirement (companion-tool-boundary.test.mjs).
+# Committed bash facts: upstream tool-result values do not prove native execution outcomes and their Session commit (companion-tools-runtime.test.mjs).
+# Batch attribution: preserve phone run identity alongside companion facts in the 0.3 settlement constructor (companion-tools-runtime.test.mjs).
 --- a/node_modules/@deepseek-ai/dsh-tools/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-tools/lib/index.js
 @@ -1,9 +1,120 @@

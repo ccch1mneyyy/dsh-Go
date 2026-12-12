@@ -18259,9 +18259,7 @@ class L10nZh extends L10n {
   String get connectorsTitle => '连接器与 MCP';
 
   @override
-  String connectorsEntryHint(int connected, int running) {
-    return '$connected 个账号已连接 · $running 个 MCP 服务器在运行';
-  }
+  String get connectorsEntrySubtitle => '官方连接器的账号，和主机上的 MCP 服务器';
 
   @override
   String get connectorsHint => '官方连接器登录的账号，和主机上运行的 MCP 服务器。连接器的开关在「DSH 官方」插件里。';
@@ -31049,7 +31047,7 @@ class L10nZh extends L10n {
 
   @override
   String viewChartUnknownKind(String value) {
-    return '未知图表 $value，按柱状图画；可用：bar, hbar, line, area, donut, scatter, radar, gauge, heatmap';
+    return '未知图表 $value，按柱状图画；可用：bar, hbar, line, area, donut, scatter, radar, gauge, heatmap, gantt, funnel, waterfall, boxplot, candlestick';
   }
 
   @override
@@ -31097,6 +31095,250 @@ class L10nZh extends L10n {
   }
 
   @override
+  String get viewChartGantt => '甘特图';
+
+  @override
+  String get viewChartFunnel => '漏斗图';
+
+  @override
+  String get viewChartWaterfall => '瀑布图';
+
+  @override
+  String get viewChartBoxplot => '箱线图';
+
+  @override
+  String get viewChartCandlestick => 'K 线图';
+
+  @override
+  String get viewChartToday => '今天';
+
+  @override
+  String get viewChartMilestone => '里程碑';
+
+  @override
+  String get viewChartProgress => '进度';
+
+  @override
+  String viewChartDayCount(int count) {
+    return '$count 天';
+  }
+
+  @override
+  String viewChartHoursText(String value) {
+    return '$value 小时';
+  }
+
+  @override
+  String viewChartDateRange(String from, String to) {
+    return '$from – $to';
+  }
+
+  @override
+  String viewChartTaskSemantics(String name, String from, String to) {
+    return '$name：$from 到 $to';
+  }
+
+  @override
+  String viewChartProgressSemantics(String value) {
+    return '进度 $value';
+  }
+
+  @override
+  String viewChartMilestoneSemantics(String name, String at) {
+    return '$name：$at，里程碑';
+  }
+
+  @override
+  String viewChartSummaryGantt(int count, String from, String to) {
+    return '甘特图，$count 项，$from 到 $to';
+  }
+
+  @override
+  String get viewChartShareOfFirst => '占首层';
+
+  @override
+  String get viewChartConversion => '转化率';
+
+  @override
+  String viewChartStageSemantics(String label, String value, String rate) {
+    return '$label $value，转化 $rate';
+  }
+
+  @override
+  String get viewChartRunningTotal => '累计';
+
+  @override
+  String viewChartStepSemantics(String label, String change, String total) {
+    return '$label $change，累计 $total';
+  }
+
+  @override
+  String viewChartTotalSemantics(String label, String total) {
+    return '$label：合计 $total';
+  }
+
+  @override
+  String get viewChartMin => '最小';
+
+  @override
+  String get viewChartQ1 => '下四分位';
+
+  @override
+  String get viewChartMedian => '中位数';
+
+  @override
+  String get viewChartQ3 => '上四分位';
+
+  @override
+  String get viewChartMax => '最大';
+
+  @override
+  String viewChartOutliers(int count) {
+    return '$count 个异常值';
+  }
+
+  @override
+  String viewChartSampleCount(int count) {
+    return '共 $count 个数';
+  }
+
+  @override
+  String viewChartBoxSemantics(String label, String min, String q1, String median, String q3, String max) {
+    return '$label：最小 $min，下四分位 $q1，中位数 $median，上四分位 $q3，最大 $max';
+  }
+
+  @override
+  String viewChartMedianOf(String label, String value) {
+    return '$label 中位数 $value';
+  }
+
+  @override
+  String get viewChartOpen => '开盘';
+
+  @override
+  String get viewChartHigh => '最高';
+
+  @override
+  String get viewChartLow => '最低';
+
+  @override
+  String get viewChartClose => '收盘';
+
+  @override
+  String get viewChartVolume => '成交量';
+
+  @override
+  String get viewChartChange => '涨跌';
+
+  @override
+  String viewChartCandleSemantics(
+    int count,
+    String from,
+    String to,
+    String high,
+    String low,
+    String close,
+    String change,
+  ) {
+    return '$count 根，$from 到 $to：最高 $high，最低 $low，最后收盘 $close，涨跌 $change';
+  }
+
+  @override
+  String viewChartSummaryCandles(int count, String close, String change) {
+    return 'K 线 $count 根，最后收盘 $close（$change）';
+  }
+
+  @override
+  String get viewChartExpectedTasks => '应该是任务数组，每项有 name、start，以及 end 或 days';
+
+  @override
+  String viewChartBadTasks(int count) {
+    return '$count 项没有能读的 start 日期（如 2026-12-01），已跳过';
+  }
+
+  @override
+  String viewChartTaskSwapped(int count) {
+    return '$count 项的 end 早于 start，已对调';
+  }
+
+  @override
+  String get viewChartBadDate => '应该是日期，如 2026-12-01';
+
+  @override
+  String viewChartItemLimit(int count, int limit) {
+    return '$count 项，超过上限 $limit';
+  }
+
+  @override
+  String viewChartFirstItems(int limit) {
+    return '只画前 $limit 项';
+  }
+
+  @override
+  String get viewChartExpectedStages => '应该是阶段数组，每项有 label 和 value';
+
+  @override
+  String viewChartNegativeStages(int count) {
+    return '$count 个阶段小于 0，按 0 画';
+  }
+
+  @override
+  String get viewChartExpectedSteps => '应该是步骤数组，每项有 label 和 value，合计项写 total: true';
+
+  @override
+  String get viewChartExpectedBoxes => '应该是一组箱子，每个有 values，或 min、q1、median、q3、max';
+
+  @override
+  String viewChartBadBoxes(int count) {
+    return '$count 个箱子读不出数，已跳过';
+  }
+
+  @override
+  String viewChartBoxOrder(int count) {
+    return '$count 个箱子的五个数不是从小到大，已排序';
+  }
+
+  @override
+  String viewChartBoxValueLimit(int limit) {
+    return '每个箱子最多读 $limit 个数';
+  }
+
+  @override
+  String get viewChartExpectedCandles => '应该是 K 线数组，每根有 t、o、h、l、c';
+
+  @override
+  String viewChartBadCandles(int count) {
+    return '$count 根缺少有效的开高低收，已跳过';
+  }
+
+  @override
+  String viewChartCandleRange(int count) {
+    return '$count 根的最高 / 最低没包住开收盘，已放宽';
+  }
+
+  @override
+  String viewChartLastCandles(int limit) {
+    return '只画最近 $limit 根';
+  }
+
+  @override
+  String get viewChartOutliersName => '异常值';
+
+  @override
+  String get viewChartCountName => '个数';
+
+  @override
+  String get viewChartQuartiles => '四分位';
+
+  @override
+  String get viewChartWhiskers => '须线范围';
+
+  @override
+  String viewChartLongTasks(int count, int years) {
+    return '$count 项任务长过 $years 年，按 $years 年画';
+  }
+
+  @override
   String get viewFullOpen => '全屏查看';
 
   @override
@@ -31116,6 +31358,44 @@ class L10nZh extends L10n {
 
   @override
   String get viewFullTable => '表格';
+
+  @override
+  String get viewCardShareImage => '分享图片';
+
+  @override
+  String get viewCardCopyText => '复制文字';
+
+  @override
+  String get viewCardCopyData => '复制数据';
+
+  @override
+  String viewTimerAlarmText(String length) {
+    return '$length到了';
+  }
+
+  @override
+  String viewTimerAlarmHours(int count) {
+    return '$count 小时';
+  }
+
+  @override
+  String viewTimerAlarmMinutes(int count) {
+    return '$count 分钟';
+  }
+
+  @override
+  String viewTimerAlarmSeconds(int count) {
+    return '$count 秒';
+  }
+
+  @override
+  String get viewTimerAlarmChannel => '计时器';
+
+  @override
+  String get viewTimerAlarmOff => '通知没开，App 在后台时计时到点不会提醒你';
+
+  @override
+  String get viewTimerAlarmSettings => '去打开';
 
   @override
   String get viewUiTimerStart => '开始';

@@ -31,7 +31,8 @@ async function download(node, path, options, budget) {
   }
   if (!response.ok || response.status >= 300 && response.status < 400) {
     await response.body?.cancel();
-    throw registryError(`Package download failed (HTTP ${response.status})`, 'ERR_PNPM_META_FETCH_FAIL');
+    throw registryError(`Package download failed (HTTP ${response.status})`,
+      response.status === 401 || response.status === 403 ? `ERR_PNPM_FETCH_${response.status}` : 'ERR_PNPM_META_FETCH_FAIL');
   }
   const reader = response.body?.getReader();
   if (!reader) throw registryError('Package download returned an empty body');
@@ -40,7 +41,13 @@ async function download(node, path, options, budget) {
     file = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
     for (;;) {
       signal.throwIfAborted();
-      const { value, done } = await reader.read();
+      let chunk;
+      try { chunk = await reader.read(); }
+      catch {
+        signal.throwIfAborted();
+        throw registryError('Package download stream failed', 'ERR_PNPM_META_FETCH_FAIL');
+      }
+      const { value, done } = chunk;
       if (done) break;
       bytes += value.byteLength; budget.downloaded += value.byteLength;
       if (bytes > ARCHIVE_LIMITS.compressedBytes || budget.downloaded > generationBytes)
@@ -49,8 +56,7 @@ async function download(node, path, options, budget) {
     }
   } catch (error) {
     signal.throwIfAborted();
-    if (error.code?.startsWith('ERR_OHOS_PLUGIN_') || ['ENOSPC', 'EACCES', 'EPERM', 'EIO', 'EMFILE'].includes(error.code)) throw error;
-    throw registryError('Package download stream failed', 'ERR_PNPM_META_FETCH_FAIL');
+    throw error;
   } finally {
     await reader.cancel().catch(() => {}); reader.releaseLock(); await file?.close();
   }
@@ -166,7 +172,8 @@ export async function runProfileOperation(context, args, options) {
     tx.rollbackAttempt();
     timedOut = error.name === 'TimeoutError';
     const controlled = /^ERR_(?:OHOS_PLUGIN_|PNPM_)/.test(error.code ?? '');
-    const message = controlled ? `${error.code}: ${error.message}` :
+    const code = error.code === 'ERR_OHOS_PLUGIN_INTEGRITY' ? 'EINTEGRITY' : error.code;
+    const message = controlled ? `${code}: ${error.message}` :
       timedOut ? 'ERR_PNPM_META_FETCH_FAIL: Package operation timed out' :
       error.name === 'AbortError' ? 'Package operation cancelled' : `Package operation failed (${error.code ?? 'invalid-data'})`;
     await emit(message + '\n', 'stderr');

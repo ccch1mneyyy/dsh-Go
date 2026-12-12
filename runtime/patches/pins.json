@@ -27,8 +27,8 @@
     "companion/dsh-api-session-controller.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js": {
-          "after": "b9d9eca36202375cf07df4a5dc1df3d62f195cbdf9a4d1ae6fbdc8d21bc22a23",
-          "before": "776ea2f89a537bdcb26c9b78dffa31e09d7dd6bf79d02ac7a377db2f56457dd7"
+          "after": "67b944fe7a150c1f930033ee7e3c7bc73ea1bb0ec75ba2947982e64f7e8fef8f",
+          "before": "fffaf754578b1de40a926d4f9bcd2a66daf7d659447a35d5f1084eefbfc3fb6a"
         },
         "node_modules/@deepseek-ai/dsh-api-session-controller/lib/typert.host.js": {
           "after": "a0a046d3992d32b6ce4a9712336e54cba813f4fc8ec0ca25fb214dd5d5a4c3e8",
@@ -315,7 +315,7 @@
     "dsh-api-session-controller.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js": {
-          "after": "776ea2f89a537bdcb26c9b78dffa31e09d7dd6bf79d02ac7a377db2f56457dd7",
+          "after": "fffaf754578b1de40a926d4f9bcd2a66daf7d659447a35d5f1084eefbfc3fb6a",
           "before": "b01d403a8519fe3f1b18fd7f4a1733b345c0465582776f594d8d13b3b0310c28"
         },
         "node_modules/@deepseek-ai/dsh-api-session-controller/lib/typert.host.js": {
@@ -1268,11 +1268,11 @@
         }
       }
     },
-    "ohos/dsh-experimental-forge-github.diff": {
+    "ohos/dsh-deepseek-chat-import.diff": {
       "0.3.0-alpha.1": {
-        "node_modules/@deepseek-ai/dsh-experimental-forge-github/lib/index.js": {
-          "after": "22aedcfa6efb2d7dfcf99bf2bf27e92ac565b31f5efb309180cf3148ba825d5f",
-          "before": "fe1141546ce1bdfb2e3dd346482867439c3becd664310ecddf4354f5d36429b8"
+        "node_modules/@deepseek-ai/dsh-deepseek-chat-import/lib/index.js": {
+          "after": "af5ad67cbe70dea70bfc4a26ac78e0099c823a3e05194d571007d568dbdd5fc4",
+          "before": "0d6d285cee84eed650e5bd17a6e504cb8f14084cccaa1c3794b6a86ea7d64ff1"
         }
       }
     },
@@ -1289,14 +1289,6 @@
         "node_modules/@deepseek-ai/dsh-experimental-liveshare/lib/index.js": {
           "after": "a3936a703ef478355cd67967979d38643d378713e2ee5ed9037d88f021fbe14f",
           "before": "17e89d4e896d273ab135e8ff605430cdcea4574e0a05878c0d70cb4e207776fc"
-        }
-      }
-    },
-    "ohos/dsh-experimental-speech-to-text-sensevoice.diff": {
-      "0.3.0-alpha.1": {
-        "node_modules/@deepseek-ai/dsh-experimental-speech-to-text-sensevoice/lib/index.js": {
-          "after": "cc5bc09cf6a034694788b04980c4f9fe2c3ceaf532d7d7179ded47fe417f496e",
-          "before": "286792bd82085586fbb0869aa32b3e3733425b4059a517465abed97dd710a15a"
         }
       }
     },
@@ -1357,14 +1349,6 @@
         "node_modules/@deepseek-ai/dsh-plugin-manager/lib/types/operations.js": {
           "after": "8e6d452a079e371d82f77c0bfc417c1f538a75ffe34741ca521cf93cd901ba8c",
           "before": "457fc47f3db50da449b2121cdb4fd679cc96a6430f3f999742738de018a76565"
-        }
-      }
-    },
-    "ohos/dsh-plugin-market.diff": {
-      "0.3.0-alpha.1": {
-        "node_modules/@deepseek-ai/dsh-plugin-market/lib/index.js": {
-          "after": "17699641e349da3b877727728641fa375663b1c93ccb92b8bb3be4c51e994c78",
-          "before": "e638361ee355073d9c390cec3cd273e945666f1b82ed5c36b29fee8f82ad22c7"
         }
       }
     },
@@ -1445,14 +1429,6 @@
         "node_modules/@deepseek-ai/dsh-util-ripgrep/lib/index.js": {
           "after": "b5bdbaf6ac4b4f0e22863a29d4583c02864bfb4e86c9a59723922c2bbd4a818c",
           "before": "58f06ddafed1680885a933bcdb0afa638bf08d5bd9b9689e39cfd82daf7f5822"
-        }
-      }
-    },
-    "ohos/dsh-workspace-changes.diff": {
-      "0.3.0-alpha.1": {
-        "node_modules/@deepseek-ai/dsh-workspace-changes/lib/index.js": {
-          "after": "a6c5eb32ab790a703f50e99c6b21281a6ba74ef139a554366f50e703d7f6e108",
-          "before": "b4e25fc33a75b3d022f85422a9943a774340e8f7a5e3a236514231320d44dba9"
         }
       }
     },
@@ -1829,21 +1805,17 @@
       "ohos/node-addon-system.diff",
       "ohos/node-addon-native-custom-loader.diff",
       "ohos/dsh-subprocess-local.diff",
-      "ohos/dsh-experimental-forge-github.diff",
       "ohos/dsh-jobs-local.diff",
       "ohos/openai.diff",
       "ohos/proxy-agent-negotiate.diff",
       "ohos/dsh-experimental-inspector.diff",
       "ohos/dsh-llm-pi-ai.diff",
       "ohos/dsh-experimental-liveshare.diff",
-      "ohos/dsh-plugin-market.diff",
       "ohos/dsh-tool-bash.diff",
       "ohos/dsh-util-ripgrep.diff",
       "ohos/dsh-tool-fs-search.diff",
       "ohos/dsh-attachment-local.diff",
       "ohos/dsh-http-proxy.diff",
-      "ohos/dsh-workspace-changes.diff",
-      "ohos/dsh-experimental-speech-to-text-sensevoice.diff",
       "ohos/dsh-session-persistence-jsonl.diff",
       "ohos/client.diff",
       "ohos/dsh-mcp-client.diff",
@@ -1858,7 +1830,8 @@
       "ohos/dsh-workspace.diff",
       "ohos/dsh-app-boot.diff",
       "ohos/dsh.diff",
-      "ohos/dsh-plugin-manager.diff"
+      "ohos/dsh-plugin-manager.diff",
+      "ohos/dsh-deepseek-chat-import.diff"
     ]
   }
 }

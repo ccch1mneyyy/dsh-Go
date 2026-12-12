@@ -6,6 +6,7 @@ import net from 'node:net';
 import fs from 'node:fs';
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createHttpDispatcher } from '../../ohos/net/dispatcher.mjs';
@@ -49,6 +50,32 @@ test('locked Undici 8 and native Undici 7 share the public global dispatcher', a
   assert.equal(await (await nativeFetch(url)).text(), 'ok');
   assert.equal(await (await undici.fetch(url)).text(), 'ok');
   assert.equal(await (await fetch(url)).text(), 'ok');
+});
+
+test('locked Undici completes a slow request body before the response headers deadline', async (t) => {
+  const expected = Buffer.from('upload-first\nupload-last\n');
+  const chunks = [];
+  const { url } = await serve(t, (q, r) => {
+    q.on('data', chunk => chunks.push(chunk));
+    q.on('error', () => {});
+    q.on('end', () => r.end('accepted'));
+  });
+  await transportPolicy(t, { headersTimeout: 100, bodyTimeout: 1000 });
+  const bodyDone = Promise.withResolvers();
+  async function* body() {
+    try {
+      yield Buffer.from('upload-first\n');
+      await delay(600);
+      yield Buffer.from('upload-last\n');
+    } finally { bodyDone.resolve(); }
+  }
+  t.after(() => bodyDone.promise);
+  const response = await undici.request(url, {
+    method: 'POST', body: body(), signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(response.statusCode, 200);
+  assert.equal(await response.body.text(), 'accepted');
+  assert.deepEqual(Buffer.concat(chunks), expected);
 });
 
 test('locked Undici 8 RetryAgent retries a transport error instead of classifying it as explicit abort', async (t) => {

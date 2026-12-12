@@ -18,12 +18,12 @@ const integration = (name, run) => test(name, {
   concurrency: false, timeout: 15000,
 }, run);
 const original = {
-  cordis: '29cb37b11d6eda370d8feae82f45a13c2f0b2f886a084e8da67984cb81f55212',
+  cordis: '22507e8afba2c336732120c55ca7e41e9a1bba6fed727f7e01446a521b3ec243',
   'cordis-plugin-loader': '7d434738dbbe5b12db22aba93aa7542a5a0031d1c5340a6e55f8a5547ad8178e',
   'dsh-web': '3baf15a50bb0af333b2868ff7207ac9b271efaa42ed8f6ec9a2bbdf87d574200',
   'dsh-deepseek-auth': '1ffa573f7818e45866f66532dc9183f1379a1330ba94835db1ec5a5fdfa1e346',
   'dsh-deepseek-account': '23f282775261fc30c27c6283245f57a03db6bd2c0916ddc6dda2828e4c689742',
-  'dsh-credentials-local': 'ea1d5d514e588160490224bfec59698b6ec03dfd1acaea90b0c3ab79fc71349e',
+  'dsh-credentials-local': 'a76638918c0c9d81350abc9c5b61325a58bb8a64b6af4262dd7bc467cbc69957',
   'dsh-credentials': '6155be56e9d428fa707d2dbc4a51d90d5ea5c9ce5ae4b9157a3778b454ae3da0',
   'dsh-authorization': 'ef2905155609f020cd3daf697ee5232c7c8c8cea9c87dbad02aa80ef43954f38',
 };

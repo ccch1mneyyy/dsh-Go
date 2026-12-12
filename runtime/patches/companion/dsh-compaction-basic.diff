@@ -1,3 +1,4 @@
+# Recall isolation: upstream has no actual-source admission after answered-route resolution and before auxiliary model preparation (companion-auxiliary-gates-runtime.test.mjs).
 --- a/node_modules/@deepseek-ai/dsh-compaction-basic/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-compaction-basic/lib/index.js
 @@ -1,7 +1,7 @@
