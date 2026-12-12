@@ -525,7 +525,11 @@ class _Geometry {
     }
   }
   final step = scale * magnitude;
+  // A step down among the last digits of a double rounds to nothing (10ⁿ
+  // underflows): no ticks rather than NaN ones.
+  if (!step.isFinite || step <= 0) return (const <double>[], 0);
   final first = (lo / step - 1e-9).ceilToDouble();
+  if (!first.isFinite) return (const <double>[], 0);
   final ticks = <double>[];
   for (var i = 0; i < 64; i++) {
     final t = (first + i) * step;
@@ -539,6 +543,7 @@ class _Geometry {
 /// what that writes apart (a step under 10⁻¹², a number past 10¹⁵): as
 /// m.mm…e±n, to as many digits as the step needs.
 String _tickLabel(double t, int digits) {
+  if (!t.isFinite) return '—';
   if (digits > 12 || t.abs() >= 1e15) {
     if (t == 0) return '0';
     final exponent = (math.log(t.abs()) / math.ln10).floor();

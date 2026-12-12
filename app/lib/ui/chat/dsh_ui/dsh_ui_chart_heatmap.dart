@@ -81,6 +81,25 @@ extension on _DshUiChartViewState {
   }
 }
 
+/// The scale bar's colours (every fourth of [ramp], its ends included) and
+/// where each sits along it: in step with the cells' colours, the neutral
+/// middle over [zero] (0..1 along the bar) when the bounds sit off-centre.
+@visibleForTesting
+(List<Color>, List<double>) dshUiHeatLegend(List<Color> ramp, double zero) {
+  final last = ramp.length - 1;
+  final picks = [for (var i = 0; i < last; i += 4) i, last];
+  return (
+    [for (final i in picks) ramp[i]],
+    [
+      for (final i in picks)
+        () {
+          final t = i / last;
+          return t < 0.5 ? t * 2 * zero : zero + (t - 0.5) * 2 * (1 - zero);
+        }(),
+    ],
+  );
+}
+
 class _HeatGeometry {
   _HeatGeometry(this.chart, double width, double? fill, _Styles styles) {
     final h = chart.heatmap!;
@@ -169,21 +188,8 @@ class _HeatGeometry {
     legendBar = Rect.fromLTWH(barLeft, y - 3, barWidth, 6);
     legendLow = (low, Offset(barLeft - 6 - low.width, y - low.height / 2));
     legendHigh = (high, Offset(width - high.width, y - high.height / 2));
-    final legend = [for (var i = 0; i < _steps; i += 4) ramp[i], ramp.last];
-    // Bounds set off-centre around zero: the bar's neutral middle over 0.
-    final zero = diverging ? -scale[0] / (scale[1] - scale[0]) : 0.5;
-    legendShader = LinearGradient(
-      colors: legend,
-      stops: zero == 0.5
-          ? null
-          : [
-              for (var k = 0; k < legend.length; k++)
-                () {
-                  final t = math.min(1.0, k * 4 / (_steps - 1));
-                  return t < 0.5 ? t * 2 * zero : zero + (t - 0.5) * 2 * (1 - zero);
-                }(),
-            ],
-    ).createShader(legendBar);
+    final (colors, stops) = dshUiHeatLegend(ramp, diverging ? -scale[0] / (scale[1] - scale[0]) : 0.5);
+    legendShader = LinearGradient(colors: colors, stops: stops).createShader(legendBar);
   }
 
   static const _steps = 65;
