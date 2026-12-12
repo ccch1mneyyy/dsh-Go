@@ -26,6 +26,22 @@ function installPromiseWithResolvers() {
   });
 }
 
+function installAbortSignalThrowIfAborted() {
+  if (typeof AbortSignal.prototype.throwIfAborted === "function") return;
+  Object.defineProperty(AbortSignal.prototype, "throwIfAborted", {
+    configurable: true,
+    enumerable: false,
+    writable: true,
+    value: {
+      throwIfAborted() {
+        if (!this.aborted) return;
+        if ("reason" in this) throw this.reason;
+        throw new DOMException("The operation was aborted.", "AbortError");
+      },
+    }.throwIfAborted,
+  });
+}
+
 // One native abort listener per live source, shared by all combinations.
 // Subscribers and their output controllers are still strongly retained until
 // a source aborts. Successful operations alone do not release those objects.
@@ -88,7 +104,7 @@ function installAbortSignalAny() {
   });
 }
 
-const bootstrap = `<script>(${installPromiseWithResolvers.toString()})();(${installAbortSignalAny.toString()})();</script>`;
+const bootstrap = `<script>(${installPromiseWithResolvers.toString()})();(${installAbortSignalAny.toString()})();(${installAbortSignalThrowIfAborted.toString()})();</script>`;
 
 export function injectPromiseWithResolvers(html) {
   return html.replace(/<head(?:\s[^>]*)?>/i, open => `${open}${bootstrap}`);
