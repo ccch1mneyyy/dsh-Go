@@ -89,7 +89,7 @@ export const DEFAULT_FALLBACKS = Object.freeze({
   progress: (n) => {
     const value = Number(n.value)
     const max = n.max === undefined ? 100 : Number(n.max)
-    const pct = Number.isFinite(value) && Number.isFinite(max) && max > 0 ? `${Math.round((value / max) * 100)}%` : '—'
+    const pct = n.value !== null && Number.isFinite(value) && Number.isFinite(max) && max > 0 ? `${Math.round((value / max) * 100)}%` : '—'
     return { type: 'metric', label: str(n.label) || '—', value: pct, ...(n.caption !== undefined ? { caption: str(n.caption) } : {}) }
   },
   table: (n) => ({
