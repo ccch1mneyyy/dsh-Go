@@ -132,6 +132,7 @@
     "node_modules/fontkit/src/*": "固定fontkit Node exports使用已生成dist/module.mjs或dist/main.cjs，原src不是设备入口",
     "node_modules/json-schema-to-ts/lib/esm/*": "固定包的Node main为lib/cjs；lib/esm只为module构建字段",
     "node_modules/@agentclientprotocol/sdk/dist/*.test.js": "上游发布的开发测试依赖vitest；不在设备运行",
+    "node_modules/@agentclientprotocol/sdk/dist/examples/*": "ACP SDK 的独立演示程序；公开 exports 与 DSH ACP 消费者仅使用保留的协议实现",
     "node_modules/gaxios/build/*/browser-test/*": "上游浏览器测试夹具不在设备运行",
     "node_modules/gaxios/build/*/system-test/*": "上游包安装测试夹具不在设备运行",
     "node_modules/gaxios/build/*/test/*": "上游单元测试夹具不在设备运行",
