@@ -15,6 +15,7 @@ PURPOSES = {
     'dsh-session-persistence-jsonl': [
         'Add durable deletion leases/tombstones; upstream has no delete API (session-deletion-core, inherited).',
         'Fence late creation, writers, and discovery; upstream has no tombstone lifecycle (session-deletion-inbox, live).',
+        'Acquire the first live-write fence before sharing its drain or empty flush (session-first-write).',
     ],
     'dsh-session-store': ['Fence store entry; upstream cannot observe pending deletion (session-deletion-inbox).'],
     'dsh-agent-loop': [
@@ -27,6 +28,7 @@ PURPOSES = {
     'dsh-schedule': [
         'Inspect durable task references; public catalog only sees its cached domain (session-deletion-inherited, live).',
         'Fence target/mutation admission; upstream queue has no deletion lock (session-deletion-core, live).',
+        'Keep asynchronous notices outside their management mutation token (session-first-write).',
     ],
     'dsh-workspace': ['Forget membership/indexes and fence discovery; upstream archive remains reversible (session-deletion-route, live).'],
     'dsh-storage-json': ['Filter stale schedule/workspace writes; upstream whole-file publication can resurrect references (session-deletion-core, live).'],
@@ -66,6 +68,28 @@ def transforms():
         '\t\treturn this.dshGoDeletion.acquireWriter(id, dir);')
     add('dsh-session-persistence-jsonl', '\t\treturn this.acquireLease(header.id, header.cwd);',
         '\t\treturn this.dshGoDeletion.acquireWriter(header.id, sessionDir(this.root, header.cwd, header.id), header);')
+    # A live first write must enter the mutation fence before publishing a drain
+    # that a fenced Schedule delivery can join. The empty-buffer flush pair also
+    # needs one fence: its second half materializes the header through run().
+    # Materialized handles only append, so their original queues stay unchanged.
+    add('dsh-session-persistence-jsonl', '\tdrainLive() {\n\t\treturn this.draining', '''\tdshGoFlushLive() {
+\t\tconst flush = async () => {
+\t\t\tawait this.drainLive();
+\t\t\tawait this.flush();
+\t\t};
+\t\treturn this.state.materialized ? flush() : this.storage.dshGoDeletion.withMutation(flush);
+\t}
+\tdrainLive() {
+\t\tif (this.access === "write" && !this.state.materialized && this.buffered.length > 0)
+\t\t\treturn this.storage.dshGoDeletion.withMutation(() => this.dshGoDrainLive());
+\t\treturn this.dshGoDrainLive();
+\t}
+\tdshGoDrainLive() {
+\t\treturn this.draining''')
+    add('dsh-session-persistence-jsonl', '\t\t\t\tawait writer.drainLive();\n\t\t\t\tawait writer.flush();',
+        '\t\t\t\tawait writer.dshGoFlushLive();')
+    add('dsh-session-persistence-jsonl', '\t\t\t\t\tawait writer.drainLive();\n\t\t\t\t\tawait writer.flush();',
+        '\t\t\t\t\tawait writer.dshGoFlushLive();')
     add('dsh-session-persistence-jsonl', '\tasync materialize(meta, inheritedEventCount, events) {', '''\tasync materialize(meta, inheritedEventCount, events) {
 \t\treturn this.dshGoDeletion.materialize(meta, () => this.dshGoMaterialize(meta, inheritedEventCount, events));
 \t}
@@ -172,6 +196,9 @@ def transforms():
 \t\tserialize(work) {''')
     add('dsh-schedule', '\t\t\t\t\treturn await work();', '''\t\t\t\t\tconst seam = this.ctx.sessionPersistence.dshGoDeletion;
 \t\t\t\t\treturn seam === void 0 ? await work() : await seam.withMutation(work);''')
+    add('dsh-schedule', '\t\t\tthis.notifications = this.notifications.then(() => this.notify(task, actorSessionId, change));', '''\t\t\tconst notify = () => this.notify(task, actorSessionId, change);
+\t\t\tconst seam = this.ctx.sessionPersistence.dshGoDeletion;
+\t\t\tthis.notifications = seam === void 0 ? this.notifications.then(notify) : seam.queueScheduleNotification(this.notifications, notify);''')
     add('dsh-schedule', '\t\tasync validateTarget(target, signal) {',
         '\t\tasync validateTarget(target, signal) {\n\t\t\tif (target.kind !== "new") this.ctx.sessionPersistence.dshGoDeletion?.assertAdmit(target.sessionId);')
     add('dsh-schedule', '\t\t\t\tawait domain.table("tasks").put(id, task);',

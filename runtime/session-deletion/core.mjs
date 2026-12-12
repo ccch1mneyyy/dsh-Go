@@ -169,6 +169,12 @@ export function createDeletionSeam(storage, { acquire, parseGeneration, notFound
   };
   return {
     version: 2, pending, deleted, assertAdmit, assertParent, withMutation: mutation,
+    // Schedule notices are explicitly detached from the management operation.
+    // Register only that queue continuation outside its mutation token; the
+    // notice's first live persistence then acquires its own ordinary fence.
+    queueScheduleNotification(previous, notify) {
+      return context.exit(() => previous.then(notify));
+    },
     // Global identity lease closes the alternate-cwd create race; the original directory
     // lease also excludes older runtime writers. Neither inode is ever unlinked.
     async acquireWriter(id, dir, header) {
