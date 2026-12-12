@@ -1,3 +1,4 @@
+# Logical grants cannot be watched through Node paths; retain unsupported-watch fallback (workspace-directory-entry.mjs).
 # OHOS: preserve logical grant reads, opaque versions and original locked mutation ownership.
 # Use official 0.3 fileOperations for edits and patch hunks; the checked native scope supplies only IO.
 # Post-publication, partial, unknown and failed-retirement facts retain distinct public errors.
@@ -264,3 +265,13 @@
 +			: this.files.moveFile(source, destination, options, signal));
  	}
  };
+--- a/node_modules/@deepseek-ai/dsh-fs-local/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-fs-local/lib/index.js
+@@ -647,6 +647,7 @@
+ 	}
+ 	async watch(target, changed, signal) {
+ 		signal.throwIfAborted();
++		if (ohosWorkspacePaths?.handles(String(target.targetKey))) return super.watch(target, changed, signal);
+ 		const path = resolve(this.processPath(target));
+ 		const directory = (await this.stat(target, signal))?.type === "directory";
+ 		signal.throwIfAborted();

@@ -1311,7 +1311,7 @@
     "ohos/dsh-fs-local.diff": {
       "0.3.0-rc.1": {
         "node_modules/@deepseek-ai/dsh-fs-local/lib/index.js": {
-          "after": "d1c54d292cf4f0bfe6c15ea97d98f6931f7b20d6e5011362c4635f66cf0ffe73",
+          "after": "5e1b309f7025e3dbb0025710d8183540c0d5ac35405906df71cb7534a785dce0",
           "before": "ca69cb7d27df59fc6fec32c4f296289a6d8cdde0c95a5671b8fb3b57fa591a59"
         }
       }
