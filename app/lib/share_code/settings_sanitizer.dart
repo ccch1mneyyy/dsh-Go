@@ -32,7 +32,7 @@ const _keyQualifiers = {
 
 /// Whether a field called [key] holds a secret.
 bool isSecretFieldName(String key) {
-  if (key.toLowerCase() == 'x-functions-key') return true;
+  if (const {'x-auth-key', 'x-functions-key'}.contains(key.toLowerCase())) return true;
   final words = key
       .replaceAllMapped(RegExp(r'([a-z0-9])([A-Z])'), (m) => '${m[1]} ${m[2]}')
       .split(RegExp(r'[\s_\-.]+'))
