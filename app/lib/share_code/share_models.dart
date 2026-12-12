@@ -489,10 +489,12 @@ final class ProfileShare extends SharePayload {
 
 String? _str(Object? v) => v is String && v.isNotEmpty ? v : null;
 
-/// Display text: trimmed, one line, at most [max] characters.
+/// Display text: trimmed, one line, at most [max] Unicode code points.
 String? _text(Object? v, int max) {
   if (v is! String) return null;
   final t = v.replaceAll(RegExp(r'\s+'), ' ').trim();
   if (t.isEmpty) return null;
-  return t.length <= max ? t : '${t.substring(0, max - 1)}…';
+  if (t.length <= max) return t;
+  final runes = t.runes.take(max + 1).toList(growable: false);
+  return runes.length <= max ? t : '${String.fromCharCodes(runes.take(max - 1))}…';
 }
