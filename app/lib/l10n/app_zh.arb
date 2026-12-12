@@ -3145,16 +3145,28 @@
       }
     }
   },
-  "chatTimelineReportLevel": "第 {level} 层",
-  "@chatTimelineReportLevel": {
+  "chatTimelineUncertain": "还不确定的",
+  "chatTimelineForYou": "需要你做的",
+  "chatTimelineDone": "已完成",
+  "chatTimelineActive": "进行中",
+  "chatTimelinePending": "待开始",
+  "chatTimelineBlocked": "受阻",
+  "chatTimelineReportMinutes": "{minutes} 分钟",
+  "@chatTimelineReportMinutes": {
     "placeholders": {
-      "level": {
+      "minutes": {
         "type": "int"
       }
     }
   },
-  "chatTimelineUncertain": "还不确定的",
-  "chatTimelineForYou": "需要你做的",
+  "chatTimelineReportHours": "{hours} 小时",
+  "@chatTimelineReportHours": {
+    "placeholders": {
+      "hours": {
+        "type": "int"
+      }
+    }
+  },
   "commonCancel": "取消",
   "commonRetry": "重试",
   "commonClose": "关闭",
@@ -12266,6 +12278,11 @@
   "dsImportNotExport": "这不是 DeepSeek 导出的 ZIP，或者文件损坏了",
   "dsImportEmpty": "导出里没有对话",
   "dsImportNoWorkspace": "这个工作区已经不在了",
+  "dsImportPhaseExport": "导出",
+  "dsImportPhaseDownload": "下载",
+  "dsImportPhaseWrite": "写入",
+  "dsImportWriting": "正在写入会话",
+  "devicesSignOutShort": "退出",
   "remotePairEntry": "扫码配对电脑",
   "remotePairEntryHint": "扫电脑上 Remote 插件的二维码，免注册 Remote 账号（需先登录 DeepSeek）",
   "remotePairAddComputer": "扫码添加电脑",

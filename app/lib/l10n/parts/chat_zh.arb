@@ -806,14 +806,26 @@
       }
     }
   },
-  "chatTimelineReportLevel": "第 {level} 层",
-  "@chatTimelineReportLevel": {
+  "chatTimelineUncertain": "还不确定的",
+  "chatTimelineForYou": "需要你做的",
+  "chatTimelineDone": "已完成",
+  "chatTimelineActive": "进行中",
+  "chatTimelinePending": "待开始",
+  "chatTimelineBlocked": "受阻",
+  "chatTimelineReportMinutes": "{minutes} 分钟",
+  "@chatTimelineReportMinutes": {
     "placeholders": {
-      "level": {
+      "minutes": {
         "type": "int"
       }
     }
   },
-  "chatTimelineUncertain": "还不确定的",
-  "chatTimelineForYou": "需要你做的"
+  "chatTimelineReportHours": "{hours} 小时",
+  "@chatTimelineReportHours": {
+    "placeholders": {
+      "hours": {
+        "type": "int"
+      }
+    }
+  }
 }

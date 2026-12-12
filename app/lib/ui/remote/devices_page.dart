@@ -17,12 +17,17 @@ import '../../state/connection_state.dart' show hostNameProvider;
 import '../../state/device_hub_state.dart';
 import '../../state/hosts_state.dart';
 import '../../state/read_list_identity.dart';
-import '../../themes/semantic_colors.dart';
 import '../common/app_dialog.dart';
+import '../common/empty_view.dart';
+import '../common/expand_reveal.dart';
+import '../common/fade_in.dart';
+import '../common/list_page_row.dart';
+import '../common/status_chip.dart';
 import '../forum/forum_widgets.dart' show forumAgo;
 import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
+import '../theme/theme.dart';
 
 /// Devices signed in to the active host, and a way to sign one out.
 class DevicesPage extends ConsumerStatefulWidget {
@@ -35,6 +40,9 @@ class DevicesPage extends ConsumerStatefulWidget {
 class _DevicesPageState extends ConsumerState<DevicesPage> {
   Timer? _poll;
   final _signingOut = <String>{};
+
+  /// Signed out here: the row folds away before the next read drops it.
+  final _gone = <String>{};
 
   @override
   void dispose() {
@@ -70,7 +78,9 @@ class _DevicesPageState extends ConsumerState<DevicesPage> {
     setState(() => _signingOut.add(device.id));
     String message;
     try {
-      message = switch (await client.requestDeviceLogout(device.id)) {
+      final result = await client.requestDeviceLogout(device.id);
+      if (result is DeviceLogoutCompleted) _gone.add(device.id);
+      message = switch (result) {
         DeviceLogoutCompleted() => l10n.devicesSignedOut(name),
         DeviceLogoutFailed() => l10n.devicesSignOutUnconfirmed(name),
         DeviceLogoutRejected(:final reason) => switch (reason) {
@@ -104,30 +114,58 @@ class _DevicesPageState extends ConsumerState<DevicesPage> {
     final selected = ref.watch(activeHostProvider);
     final devices = [...?list?.devices];
     if (list != null) devices.sort((a, b) => _compare(list, a, b));
-    return AppPage.list(
-      title: l10n.devicesTitle,
-      subtitle: Text(l10n.devicesHint),
-      children: [
-        if (async.isLoading && list == null) const LinearProgressIndicator(),
-        if (async.hasError && list == null)
-          ListTile(
-            title: Text(l10n.devicesLoadFailed),
-            trailing: TextButton(onPressed: () => ref.invalidate(deviceHubProvider), child: Text(l10n.commonRetry)),
-          ),
-        if (!async.isLoading && !async.hasError && list == null) ListTile(title: Text(l10n.devicesUnavailable)),
-        if (list != null)
-          SettingsSection(
-            title: ref.watch(hostNameProvider(selected)) ?? l10n.commonRemoteHost,
-            children: [
-              for (final device in devices)
-                _DeviceRow(
+    final section = ref.watch(hostNameProvider(selected)) ?? l10n.commonRemoteHost;
+    final Widget body;
+    if (list != null) {
+      body = SettingsSection(
+        key: const ValueKey('list'),
+        title: section,
+        children: [
+          for (final (i, device) in devices.indexed)
+            FadeSlideIn(
+              key: ValueKey(device.id),
+              index: i,
+              child: ExpandReveal(
+                open: !_gone.contains(device.id),
+                child: _DeviceRow(
                   device: device,
                   current: device.id == list.currentDeviceId,
                   busy: _signingOut.contains(device.id),
                   onSignOut: client == null ? null : () => unawaited(_signOut(client, device)),
                 ),
-            ],
-          ),
+              ),
+            ),
+        ],
+      );
+    } else if (async.hasError) {
+      body = EmptyView(
+        key: const ValueKey('error'),
+        icon: AppIcons.offline,
+        title: l10n.devicesLoadFailed,
+        actionLabel: l10n.commonRetry,
+        onAction: () => ref.invalidate(deviceHubProvider),
+      );
+    } else if (async.isLoading) {
+      body = SettingsSection(
+        key: const ValueKey('loading'),
+        title: section,
+        children: const [_GhostRow(), _GhostRow(), _GhostRow()],
+      );
+    } else {
+      body = EmptyView(key: const ValueKey('none'), icon: AppIcons.remoteHosts, title: l10n.devicesUnavailable);
+    }
+    return AppPage.list(
+      title: l10n.devicesTitle,
+      subtitle: Text(l10n.devicesHint),
+      children: [
+        AnimatedSwitcher(
+          duration: AppMotion.of(context, AppMotion.standard),
+          switchInCurve: AppMotion.std,
+          switchOutCurve: AppMotion.std,
+          layoutBuilder: (current, previous) =>
+              Stack(alignment: Alignment.topCenter, children: [...previous, ?current]),
+          child: body,
+        ),
       ],
     );
   }
@@ -157,36 +195,45 @@ class _DeviceRow extends StatelessWidget {
     final l10n = context.l10n;
     final dsh = DshColors.of(context);
     final login = device.lastLoginAt;
+    final present = device.live || current;
     final details = [
-      ?_platform(device),
-      if (device.model != null) ?_browserName(device),
       if (current)
         l10n.devicesThisDevice
       else if (device.live)
         l10n.devicesOnline
       else if (login != null)
         l10n.devicesLastSignIn(forumAgo(DateTime.fromMillisecondsSinceEpoch(login))),
+      ?_platform(device),
+      if (device.model != null) ?_browserName(device),
     ];
-    return ListTile(
-      leading: Icon(_icon(device.kind), color: device.live || current ? null : dsh.textTertiary),
-      title: Text(deviceName(l10n, device), overflow: TextOverflow.ellipsis),
-      subtitle: Text.rich(
-        TextSpan(
-          children: [
-            TextSpan(text: details.join(' · ')),
-            if (!device.secure)
-              TextSpan(
-                text: ' · ${l10n.devicesInsecure}',
-                style: TextStyle(color: dsh.warning),
-              ),
-          ],
-        ),
-      ),
+    return ListPageRow(
+      leading: _DeviceGlyph(icon: _icon(device.kind), present: present),
+      title: deviceName(l10n, device),
+      badge: device.secure ? null : StatusChip(tone: StatusTone.warn, label: l10n.devicesInsecure),
+      subtitle: details.join(' · '),
       trailing: current
           ? null
-          : busy
-          ? const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2))
-          : IconButton(icon: const Icon(AppIcons.logout), tooltip: l10n.devicesSignOut, onPressed: onSignOut),
+          : AnimatedSwitcher(
+              duration: AppMotion.of(context, AppMotion.quick),
+              child: busy
+                  ? Padding(
+                      key: const ValueKey('busy'),
+                      padding: const EdgeInsets.symmetric(horizontal: 18),
+                      child: SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 1.6, color: dsh.textTertiary),
+                      ),
+                    )
+                  : TextButton(
+                      key: const ValueKey('sign-out'),
+                      onPressed: onSignOut,
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        foregroundColor: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                      child: Text(l10n.devicesSignOutShort),
+                    ),
+            ),
     );
   }
 
@@ -222,4 +269,77 @@ String? _browserName(DeviceInfo device) {
   if (browser == null) return null;
   final version = browser.version;
   return version == null ? browser.name : '${browser.name} $version';
+}
+
+/// The device's glyph, with a small green dot at its corner while it is
+/// connected (or is this one).
+class _DeviceGlyph extends StatelessWidget {
+  const _DeviceGlyph({required this.icon, required this.present});
+
+  final IconData icon;
+  final bool present;
+
+  @override
+  Widget build(BuildContext context) {
+    final dsh = DshColors.of(context);
+    return SizedBox.square(
+      dimension: 24,
+      child: Stack(
+        clipBehavior: Clip.none,
+        alignment: Alignment.center,
+        children: [
+          Icon(icon, size: 20, color: present ? Theme.of(context).colorScheme.onSurfaceVariant : dsh.textTertiary),
+          Positioned(
+            right: -1,
+            bottom: 0,
+            child: AnimatedScale(
+              scale: present ? 1 : 0,
+              duration: AppMotion.of(context, AppMotion.standard),
+              curve: AppMotion.glide,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Theme.of(context).colorScheme.surfaceContainerLow, width: 2),
+                ),
+                child: const AnimatedStatusDot(tone: StatusTone.ok, size: 7),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A row-shaped placeholder while the first read is in flight.
+class _GhostRow extends StatelessWidget {
+  const _GhostRow();
+
+  @override
+  Widget build(BuildContext context) {
+    final fill = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.06);
+    Widget bar(double width, double height) => Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(height / 2)),
+    );
+    return SizedBox(
+      height: 64,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Row(
+          children: [
+            bar(20, 20),
+            const SizedBox(width: 16),
+            Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 8,
+              children: [bar(120, 12), bar(180, 10)],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

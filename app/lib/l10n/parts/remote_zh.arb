@@ -1199,5 +1199,10 @@
   "dsImportTooLarge": "文件太大，超过了主机允许的上限",
   "dsImportNotExport": "这不是 DeepSeek 导出的 ZIP，或者文件损坏了",
   "dsImportEmpty": "导出里没有对话",
-  "dsImportNoWorkspace": "这个工作区已经不在了"
+  "dsImportNoWorkspace": "这个工作区已经不在了",
+  "dsImportPhaseExport": "导出",
+  "dsImportPhaseDownload": "下载",
+  "dsImportPhaseWrite": "写入",
+  "dsImportWriting": "正在写入会话",
+  "devicesSignOutShort": "退出"
 }

@@ -5287,15 +5287,33 @@ class L10nEn extends L10n {
   }
 
   @override
-  String chatTimelineReportLevel(int level) {
-    return 'Level $level';
-  }
-
-  @override
   String get chatTimelineUncertain => 'Still uncertain';
 
   @override
   String get chatTimelineForYou => 'For you to do';
+
+  @override
+  String get chatTimelineDone => 'Done';
+
+  @override
+  String get chatTimelineActive => 'In progress';
+
+  @override
+  String get chatTimelinePending => 'Not started';
+
+  @override
+  String get chatTimelineBlocked => 'Blocked';
+
+  @override
+  String chatTimelineReportMinutes(int minutes) {
+    return '$minutes min';
+  }
+
+  @override
+  String chatTimelineReportHours(int hours) {
+    String _temp0 = intl.Intl.pluralLogic(hours, locale: localeName, other: '$hours hours', one: '1 hour');
+    return '$_temp0';
+  }
 
   @override
   String get commonCancel => 'Cancel';
@@ -21471,6 +21489,21 @@ class L10nEn extends L10n {
 
   @override
   String get dsImportNoWorkspace => 'This workspace no longer exists';
+
+  @override
+  String get dsImportPhaseExport => 'Export';
+
+  @override
+  String get dsImportPhaseDownload => 'Download';
+
+  @override
+  String get dsImportPhaseWrite => 'Write';
+
+  @override
+  String get dsImportWriting => 'Writing sessions';
+
+  @override
+  String get devicesSignOutShort => 'Sign out';
 
   @override
   String get remotePairEntry => 'Pair a computer by scanning';

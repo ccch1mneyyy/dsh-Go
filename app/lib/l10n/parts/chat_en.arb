@@ -348,14 +348,26 @@
       }
     }
   },
-  "chatTimelineReportLevel": "Level {level}",
-  "@chatTimelineReportLevel": {
+  "chatTimelineUncertain": "Still uncertain",
+  "chatTimelineForYou": "For you to do",
+  "chatTimelineDone": "Done",
+  "chatTimelineActive": "In progress",
+  "chatTimelinePending": "Not started",
+  "chatTimelineBlocked": "Blocked",
+  "chatTimelineReportMinutes": "{minutes} min",
+  "@chatTimelineReportMinutes": {
     "placeholders": {
-      "level": {
+      "minutes": {
         "type": "int"
       }
     }
   },
-  "chatTimelineUncertain": "Still uncertain",
-  "chatTimelineForYou": "For you to do"
+  "chatTimelineReportHours": "{hours, plural, =1{1 hour} other{{hours} hours}}",
+  "@chatTimelineReportHours": {
+    "placeholders": {
+      "hours": {
+        "type": "int"
+      }
+    }
+  }
 }

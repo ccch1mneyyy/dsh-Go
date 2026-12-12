@@ -602,5 +602,10 @@
   "dsImportTooLarge": "The file is larger than the host allows",
   "dsImportNotExport": "This isn’t a DeepSeek export ZIP, or it’s damaged",
   "dsImportEmpty": "The export has no chats",
-  "dsImportNoWorkspace": "This workspace no longer exists"
+  "dsImportNoWorkspace": "This workspace no longer exists",
+  "dsImportPhaseExport": "Export",
+  "dsImportPhaseDownload": "Download",
+  "dsImportPhaseWrite": "Write",
+  "dsImportWriting": "Writing sessions",
+  "devicesSignOutShort": "Sign out"
 }

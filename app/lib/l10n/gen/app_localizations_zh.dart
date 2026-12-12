@@ -4968,15 +4968,32 @@ class L10nZh extends L10n {
   }
 
   @override
-  String chatTimelineReportLevel(int level) {
-    return '第 $level 层';
-  }
-
-  @override
   String get chatTimelineUncertain => '还不确定的';
 
   @override
   String get chatTimelineForYou => '需要你做的';
+
+  @override
+  String get chatTimelineDone => '已完成';
+
+  @override
+  String get chatTimelineActive => '进行中';
+
+  @override
+  String get chatTimelinePending => '待开始';
+
+  @override
+  String get chatTimelineBlocked => '受阻';
+
+  @override
+  String chatTimelineReportMinutes(int minutes) {
+    return '$minutes 分钟';
+  }
+
+  @override
+  String chatTimelineReportHours(int hours) {
+    return '$hours 小时';
+  }
 
   @override
   String get commonCancel => '取消';
@@ -20403,6 +20420,21 @@ class L10nZh extends L10n {
 
   @override
   String get dsImportNoWorkspace => '这个工作区已经不在了';
+
+  @override
+  String get dsImportPhaseExport => '导出';
+
+  @override
+  String get dsImportPhaseDownload => '下载';
+
+  @override
+  String get dsImportPhaseWrite => '写入';
+
+  @override
+  String get dsImportWriting => '正在写入会话';
+
+  @override
+  String get devicesSignOutShort => '退出';
 
   @override
   String get remotePairEntry => '扫码配对电脑';

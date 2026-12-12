@@ -9152,12 +9152,6 @@ abstract class L10n {
   /// **'受阻：{reason}'**
   String chatTimelineBlockedBy(String reason);
 
-  /// No description provided for @chatTimelineReportLevel.
-  ///
-  /// In zh, this message translates to:
-  /// **'第 {level} 层'**
-  String chatTimelineReportLevel(int level);
-
   /// No description provided for @chatTimelineUncertain.
   ///
   /// In zh, this message translates to:
@@ -9169,6 +9163,42 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'需要你做的'**
   String get chatTimelineForYou;
+
+  /// No description provided for @chatTimelineDone.
+  ///
+  /// In zh, this message translates to:
+  /// **'已完成'**
+  String get chatTimelineDone;
+
+  /// No description provided for @chatTimelineActive.
+  ///
+  /// In zh, this message translates to:
+  /// **'进行中'**
+  String get chatTimelineActive;
+
+  /// No description provided for @chatTimelinePending.
+  ///
+  /// In zh, this message translates to:
+  /// **'待开始'**
+  String get chatTimelinePending;
+
+  /// No description provided for @chatTimelineBlocked.
+  ///
+  /// In zh, this message translates to:
+  /// **'受阻'**
+  String get chatTimelineBlocked;
+
+  /// No description provided for @chatTimelineReportMinutes.
+  ///
+  /// In zh, this message translates to:
+  /// **'{minutes} 分钟'**
+  String chatTimelineReportMinutes(int minutes);
+
+  /// No description provided for @chatTimelineReportHours.
+  ///
+  /// In zh, this message translates to:
+  /// **'{hours} 小时'**
+  String chatTimelineReportHours(int hours);
 
   /// No description provided for @commonCancel.
   ///
@@ -37475,6 +37505,36 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'这个工作区已经不在了'**
   String get dsImportNoWorkspace;
+
+  /// No description provided for @dsImportPhaseExport.
+  ///
+  /// In zh, this message translates to:
+  /// **'导出'**
+  String get dsImportPhaseExport;
+
+  /// No description provided for @dsImportPhaseDownload.
+  ///
+  /// In zh, this message translates to:
+  /// **'下载'**
+  String get dsImportPhaseDownload;
+
+  /// No description provided for @dsImportPhaseWrite.
+  ///
+  /// In zh, this message translates to:
+  /// **'写入'**
+  String get dsImportPhaseWrite;
+
+  /// No description provided for @dsImportWriting.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在写入会话'**
+  String get dsImportWriting;
+
+  /// No description provided for @devicesSignOutShort.
+  ///
+  /// In zh, this message translates to:
+  /// **'退出'**
+  String get devicesSignOutShort;
 
   /// No description provided for @remotePairEntry.
   ///
