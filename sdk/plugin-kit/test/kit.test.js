@@ -28,6 +28,20 @@ test('builders: plain JSON, undefined props dropped, both call styles', () => {
   assert.deepEqual(options({ id: 'o', options: ['a'] }).type, 'options')
 })
 
+test('builders: progress keeps formula values and props', () => {
+  const value = { '=': 'data.p' }
+  const props = { v: 2, label: 'p' }
+  const expected = {
+    type: 'progress', v: 2, label: 'p', value: { '=': 'data.p' },
+  }
+
+  assert.deepEqual(progress({ ...props, value }), expected)
+  assert.deepEqual(progress(bind('p'), props), {
+    type: 'progress', v: 2, label: 'p', value: { $: 'data.p' },
+  })
+  assert.deepEqual(progress(value, props), expected)
+})
+
 test('bind: data prefix added once; isBinding needs exactly one key', () => {
   assert.deepEqual(bind('a.b'), { $: 'data.a.b' })
   assert.deepEqual(bind('data.a'), { $: 'data.a' })
