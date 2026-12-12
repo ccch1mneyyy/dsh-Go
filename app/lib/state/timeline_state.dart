@@ -3,6 +3,8 @@
 // session projection `timeline` carries the view; this reads it and measures
 // progress the way the plugin's own bar does (`src/tasks.ts` measureAll).
 
+import 'package:dsh_client/dsh_client.dart' show DshProtocolException, TimelineAnnotation;
+
 Map<String, Object?>? _map(Object? v) => v is Map ? v.cast<String, Object?>() : null;
 List<Object?>? _list(Object? v) => v is List ? v.cast<Object?>() : null;
 String? _str(Object? v) => v is String ? v : null;
@@ -159,7 +161,7 @@ class TimelineReport {
 }
 
 class TimelineView {
-  const TimelineView({required this.trees, required this.reports, this.activeTreeId});
+  const TimelineView({required this.trees, required this.reports, this.annotations = const [], this.activeTreeId});
 
   /// Null when the session has no Timeline (the plugin is off, or an older host).
   static TimelineView? fromJson(Object? value) {
@@ -168,13 +170,24 @@ class TimelineView {
     return TimelineView(
       trees: [...?_list(json['trees'])?.map(TimelineTree.fromJson).nonNulls],
       reports: [...?_list(json['reports'])?.map(TimelineReport.fromJson).nonNulls],
+      annotations: [...?_list(json['annotations'])?.map(_annotation).nonNulls],
       activeTreeId: _str(json['activeTreeId']),
     );
   }
 
   final List<TimelineTree> trees;
   final List<TimelineReport> reports;
+
+  /// Notes left on trees, tasks and reports, with the agent's replies and
+  /// pause/resume receipts; oldest first.
+  final List<TimelineAnnotation> annotations;
   final String? activeTreeId;
+
+  /// The notes on one tree (with [task] null) or one task of it.
+  List<TimelineAnnotation> notesOn(String tree, [String? task]) => [
+    for (final note in annotations)
+      if (note.target.treeId == tree && note.target.taskId == task) note,
+  ];
 
   /// The tree the bar shows: the active one, else the newest.
   TimelineTree? get shown {
@@ -281,4 +294,13 @@ Map<String?, TimelineMeasure> measureTimeline(TimelineTree tree) {
 
   visit(null);
   return result;
+}
+
+/// One note the Host wrote that this App cannot read is left out, not the whole view.
+TimelineAnnotation? _annotation(Object? value) {
+  try {
+    return TimelineAnnotation.fromJson(value);
+  } on DshProtocolException {
+    return null;
+  }
 }

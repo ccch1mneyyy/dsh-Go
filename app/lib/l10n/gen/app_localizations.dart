@@ -9230,6 +9230,252 @@ abstract class L10n {
   /// **'待你处理'**
   String get chatTimelineAsk;
 
+  /// No description provided for @chatTimelinePaused.
+  ///
+  /// In zh, this message translates to:
+  /// **'已暂停'**
+  String get chatTimelinePaused;
+
+  /// No description provided for @chatTimelinePause.
+  ///
+  /// In zh, this message translates to:
+  /// **'暂停'**
+  String get chatTimelinePause;
+
+  /// No description provided for @chatTimelineResume.
+  ///
+  /// In zh, this message translates to:
+  /// **'继续'**
+  String get chatTimelineResume;
+
+  /// No description provided for @chatTimelinePausePlan.
+  ///
+  /// In zh, this message translates to:
+  /// **'暂停整个计划'**
+  String get chatTimelinePausePlan;
+
+  /// No description provided for @chatTimelineResumePlan.
+  ///
+  /// In zh, this message translates to:
+  /// **'继续整个计划'**
+  String get chatTimelineResumePlan;
+
+  /// No description provided for @chatTimelinePauseHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'DSH 会在安全的节点停下，已做的进度都保留'**
+  String get chatTimelinePauseHint;
+
+  /// No description provided for @chatTimelineResumeHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'DSH 会从停下的地方接着做'**
+  String get chatTimelineResumeHint;
+
+  /// No description provided for @chatTimelineDiscuss.
+  ///
+  /// In zh, this message translates to:
+  /// **'留言'**
+  String get chatTimelineDiscuss;
+
+  /// No description provided for @chatTimelineDiscussHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'留言存进时间线，DSH 会在安全的节点看并回复'**
+  String get chatTimelineDiscussHint;
+
+  /// No description provided for @chatTimelinePriority.
+  ///
+  /// In zh, this message translates to:
+  /// **'优先级'**
+  String get chatTimelinePriority;
+
+  /// No description provided for @chatTimelinePriorityNone.
+  ///
+  /// In zh, this message translates to:
+  /// **'无'**
+  String get chatTimelinePriorityNone;
+
+  /// No description provided for @chatTimelineActions.
+  ///
+  /// In zh, this message translates to:
+  /// **'更多操作'**
+  String get chatTimelineActions;
+
+  /// No description provided for @chatTimelineAbout.
+  ///
+  /// In zh, this message translates to:
+  /// **'关于「{title}」'**
+  String chatTimelineAbout(String title);
+
+  /// No description provided for @chatTimelineNoteHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'想让 DSH 知道什么…'**
+  String get chatTimelineNoteHint;
+
+  /// No description provided for @chatTimelineNoteSend.
+  ///
+  /// In zh, this message translates to:
+  /// **'发送'**
+  String get chatTimelineNoteSend;
+
+  /// No description provided for @chatTimelineYou.
+  ///
+  /// In zh, this message translates to:
+  /// **'你'**
+  String get chatTimelineYou;
+
+  /// No description provided for @chatTimelineAsked.
+  ///
+  /// In zh, this message translates to:
+  /// **'已告诉 DSH，它会在安全的节点处理'**
+  String get chatTimelineAsked;
+
+  /// No description provided for @chatTimelineNoted.
+  ///
+  /// In zh, this message translates to:
+  /// **'留言已发给 DSH'**
+  String get chatTimelineNoted;
+
+  /// No description provided for @chatTimelineSavedOnly.
+  ///
+  /// In zh, this message translates to:
+  /// **'已存进时间线，但没能告诉 DSH，稍后可以再说一次'**
+  String get chatTimelineSavedOnly;
+
+  /// No description provided for @chatTimelineUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台主机不能在手机上改时间线'**
+  String get chatTimelineUnavailable;
+
+  /// No description provided for @chatTimelineEditFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没改成，请重试'**
+  String get chatTimelineEditFailed;
+
+  /// No description provided for @chatTimelineReceiptWaiting.
+  ///
+  /// In zh, this message translates to:
+  /// **'等 DSH 处理'**
+  String get chatTimelineReceiptWaiting;
+
+  /// No description provided for @chatTimelineReceiptSending.
+  ///
+  /// In zh, this message translates to:
+  /// **'发送中'**
+  String get chatTimelineReceiptSending;
+
+  /// No description provided for @chatTimelineReceiptUnknown.
+  ///
+  /// In zh, this message translates to:
+  /// **'可能没送达'**
+  String get chatTimelineReceiptUnknown;
+
+  /// No description provided for @chatTimelineOutcomeApplied.
+  ///
+  /// In zh, this message translates to:
+  /// **'已处理'**
+  String get chatTimelineOutcomeApplied;
+
+  /// No description provided for @chatTimelineOutcomeCompleted.
+  ///
+  /// In zh, this message translates to:
+  /// **'已完成'**
+  String get chatTimelineOutcomeCompleted;
+
+  /// No description provided for @chatTimelineOutcomeAnswered.
+  ///
+  /// In zh, this message translates to:
+  /// **'已回复'**
+  String get chatTimelineOutcomeAnswered;
+
+  /// No description provided for @chatTimelineOutcomeUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'没法处理'**
+  String get chatTimelineOutcomeUnavailable;
+
+  /// No description provided for @chatTimelineOutcomeSuperseded.
+  ///
+  /// In zh, this message translates to:
+  /// **'已被新请求替代'**
+  String get chatTimelineOutcomeSuperseded;
+
+  /// No description provided for @chatTimelineMsgControls.
+  ///
+  /// In zh, this message translates to:
+  /// **'工作控制'**
+  String get chatTimelineMsgControls;
+
+  /// No description provided for @chatTimelineMsgNotes.
+  ///
+  /// In zh, this message translates to:
+  /// **'讨论'**
+  String get chatTimelineMsgNotes;
+
+  /// No description provided for @chatTimelineMsgTask.
+  ///
+  /// In zh, this message translates to:
+  /// **'任务'**
+  String get chatTimelineMsgTask;
+
+  /// No description provided for @chatTimelineMsgPlan.
+  ///
+  /// In zh, this message translates to:
+  /// **'计划'**
+  String get chatTimelineMsgPlan;
+
+  /// No description provided for @chatTimelineMsgLatest.
+  ///
+  /// In zh, this message translates to:
+  /// **'最近进展'**
+  String get chatTimelineMsgLatest;
+
+  /// No description provided for @chatTimelineMsgDetails.
+  ///
+  /// In zh, this message translates to:
+  /// **'详情'**
+  String get chatTimelineMsgDetails;
+
+  /// No description provided for @chatTimelineMsgReference.
+  ///
+  /// In zh, this message translates to:
+  /// **'回复引用'**
+  String get chatTimelineMsgReference;
+
+  /// No description provided for @chatTimelineMsgPause.
+  ///
+  /// In zh, this message translates to:
+  /// **'请在安全节点暂停此范围内进行中或待开始的任务，并记录原因。保留已保存的进度和现有阻塞状态。如果还有用户要求的其他工作，请继续处理，否则结束本轮。'**
+  String get chatTimelineMsgPause;
+
+  /// No description provided for @chatTimelineMsgResume.
+  ///
+  /// In zh, this message translates to:
+  /// **'继续所选范围内的任务，保留进度。先检查阻塞依赖，再将可执行叶任务设为进行中。'**
+  String get chatTimelineMsgResume;
+
+  /// No description provided for @chatTimelineMsgControlReply.
+  ///
+  /// In zh, this message translates to:
+  /// **'记录任务状态的变化，再使用回复引用通过 timeline_reply 说明结果或阻碍。'**
+  String get chatTimelineMsgControlReply;
+
+  /// No description provided for @chatTimelineMsgNoteRequest.
+  ///
+  /// In zh, this message translates to:
+  /// **'请在安全节点处理用户留言，使用回复引用通过 timeline_reply 保存结果，然后继续当前工作。'**
+  String get chatTimelineMsgNoteRequest;
+
+  /// No description provided for @chatTimelineMsgUserNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'用户留言'**
+  String get chatTimelineMsgUserNote;
+
   /// No description provided for @commonCancel.
   ///
   /// In zh, this message translates to:

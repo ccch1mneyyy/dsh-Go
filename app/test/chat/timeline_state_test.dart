@@ -64,6 +64,36 @@ void main() {
     expect(tree.working.map((t) => t.id), ['b1', 'c']);
   });
 
+  test('notes are matched to the plan or the task they were left on, and an unreadable one is skipped', () {
+    final view = TimelineView.fromJson({
+      'trees': <Object?>[],
+      'reports': <Object?>[],
+      'annotations': [
+        {
+          'id': 'n1',
+          'target': {'kind': 'tree', 'tree': 't'},
+          'text': 'plan',
+          'createdAt': 1,
+        },
+        {
+          'id': 'n2',
+          'target': {'kind': 'task', 'tree': 't', 'task': 'a'},
+          'text': 'task',
+          'createdAt': 2,
+        },
+        {
+          'id': 'n3',
+          'target': {'kind': 'nonsense'},
+          'text': 'x',
+          'createdAt': 3,
+        },
+      ],
+    })!;
+    expect(view.annotations.map((n) => n.id), ['n1', 'n2']);
+    expect(view.notesOn('t').map((n) => n.text), ['plan']);
+    expect(view.notesOn('t', 'a').map((n) => n.text), ['task']);
+  });
+
   test('an older host or a session without the plugin has no timeline', () {
     expect(TimelineView.fromJson(null), isNull);
     expect(TimelineView.fromJson({'trees': [], 'reports': [], 'activeTreeId': null})!.shown, isNull);

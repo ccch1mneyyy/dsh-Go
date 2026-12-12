@@ -2,6 +2,8 @@
 // under an overview of the plan, and the timed reports on a rail. It follows
 // the session live; editing the plan stays with the agent.
 
+import 'package:dsh_client/dsh_client.dart'
+    show TimelineAnnotation, TimelineControlReceipt, TimelineIntent, TimelinePriority;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -9,10 +11,13 @@ import 'package:intl/intl.dart';
 import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../../state/session_detail_state.dart';
+import '../../../state/timeline_actions.dart';
 import '../../../state/timeline_state.dart';
 import '../../common/app_sheet.dart';
+import '../../common/brief_notice.dart';
 import '../../common/expand_reveal.dart';
 import '../../common/fade_in.dart';
+import '../../common/list_page_row.dart';
 import '../../common/segmented_pill.dart';
 import '../../common/sheet_title_bar.dart';
 import '../../forum/forum_widgets.dart' show forumAgo;
@@ -103,6 +108,8 @@ class _TimelineSheetState extends ConsumerState<TimelineSheet> {
                 key: const ValueKey(_Tab.tasks),
                 tree: tree!,
                 asks: reports.firstOrNull?.userActions ?? const [],
+                notes: view?.annotations ?? const [],
+                sessionId: widget.sessionId,
               ),
               _Tab.reports => _Reports(key: const ValueKey(_Tab.reports), reports: reports),
             },
@@ -131,19 +138,21 @@ typedef _Line = ({
   bool hidden,
 });
 
-class _TaskTree extends StatefulWidget {
-  const _TaskTree({super.key, required this.tree, required this.asks});
+class _TaskTree extends ConsumerStatefulWidget {
+  const _TaskTree({super.key, required this.tree, required this.asks, required this.notes, required this.sessionId});
 
   final TimelineTree tree;
 
   /// What the latest report asks of the person.
   final List<String> asks;
+  final List<TimelineAnnotation> notes;
+  final String sessionId;
 
   @override
-  State<_TaskTree> createState() => _TaskTreeState();
+  ConsumerState<_TaskTree> createState() => _TaskTreeState();
 }
 
-class _TaskTreeState extends State<_TaskTree> {
+class _TaskTreeState extends ConsumerState<_TaskTree> {
   /// Details open on these leaves.
   final _open = <String>{};
 
@@ -176,9 +185,51 @@ class _TaskTreeState extends State<_TaskTree> {
     setState(() => set.contains(id) ? set.remove(id) : set.add(id));
   }
 
+  /// Pause or resume, a note, or a priority for the plan ([task] null) or a
+  /// task: [choice] when a button named it, else picked from a sheet.
+  Future<void> _act(TimelineTask? task, String status, [_Choice? choice]) async {
+    Feel.tick();
+    final l10n = context.l10n;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    choice ??= await showAppSheet<_Choice>(
+      context,
+      builder: (_) => _ActionsSheet(tree: widget.tree, task: task, status: status),
+    );
+    if (choice == null || !mounted) return;
+    final editor = TimelineEditor(ref, widget.sessionId);
+    String said(TimelineSent sent, String ok) => switch (sent) {
+      TimelineSent.sent => ok,
+      TimelineSent.savedOnly => l10n.chatTimelineSavedOnly,
+      TimelineSent.unavailable => l10n.chatTimelineUnavailable,
+    };
+    try {
+      switch (choice) {
+        case _Control(:final intent):
+          final sent = await editor.control(widget.tree, task, intent);
+          messenger?.showBriefNotice(said(sent, l10n.chatTimelineAsked));
+        case _Note():
+          final text = await showAppSheet<String>(
+            context,
+            isScrollControlled: true,
+            builder: (_) => _NoteComposer(about: task?.title ?? widget.tree.title),
+          );
+          if (text == null || !mounted) return;
+          final sent = await editor.note(widget.tree, task, text);
+          messenger?.showBriefNotice(said(sent, l10n.chatTimelineNoted));
+        case _Priority(:final priority):
+          if (await editor.priority(widget.tree, task!, priority) == null) {
+            messenger?.showBriefNotice(l10n.chatTimelineUnavailable);
+          }
+      }
+    } catch (_) {
+      messenger?.showBriefNotice(l10n.chatTimelineEditFailed);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final tree = widget.tree;
+    final editable = ref.watch(timelineEditableProvider);
     final measures = measureTimeline(tree);
     final lines = <_Line>[];
     void walk(String? parent, int depth, List<bool> trail, bool hidden) {
@@ -206,7 +257,17 @@ class _TaskTreeState extends State<_TaskTree> {
       padding: const EdgeInsets.fromLTRB(_inset, 4, _inset, 40),
       children: [
         FadeSlideIn(
-          child: _Overview(tree: tree, measure: measures[null], working: working, asks: widget.asks),
+          child: _Overview(
+            tree: tree,
+            measure: measures[null],
+            working: working,
+            asks: widget.asks,
+            notes: [
+              for (final note in widget.notes)
+                if (note.target.kind == 'tree' && note.target.treeId == tree.id) note,
+            ],
+            onActions: editable ? () => _act(null, measures[null]?.status ?? 'pending') : null,
+          ),
         ),
         const SizedBox(height: 18),
         for (final (i, line) in lines.indexed)
@@ -222,7 +283,14 @@ class _TaskTreeState extends State<_TaskTree> {
                 share: shares[line.task.id] ?? 0,
                 current: line.task.id == current,
                 open: line.group ? !_folded.contains(line.task.id) : _open.contains(line.task.id),
+                notes: [
+                  for (final note in widget.notes)
+                    if (note.target.treeId == tree.id && note.target.taskId == line.task.id) note,
+                ],
                 onTap: () => _toggle(line.group ? _folded : _open, line.task.id),
+                onAct: editable
+                    ? ([choice]) => _act(line.task, measures[line.task.id]?.status ?? line.task.status, choice)
+                    : null,
               ),
             ),
           ),
@@ -235,12 +303,25 @@ class _TaskTreeState extends State<_TaskTree> {
 /// title and description, the bar with a legend of counts, then what is
 /// being worked on and what is stuck. A faint glow sits behind the ring.
 class _Overview extends StatelessWidget {
-  const _Overview({required this.tree, required this.measure, required this.working, required this.asks});
+  const _Overview({
+    required this.tree,
+    required this.measure,
+    required this.working,
+    required this.asks,
+    required this.notes,
+    this.onActions,
+  });
 
   final TimelineTree tree;
   final TimelineMeasure? measure;
   final List<TimelineTask> working;
   final List<String> asks;
+
+  /// Notes left on the whole plan.
+  final List<TimelineAnnotation> notes;
+
+  /// Pause or resume the plan, or leave a note; null where it cannot be changed.
+  final VoidCallback? onActions;
 
   @override
   Widget build(BuildContext context) {
@@ -321,11 +402,32 @@ class _Overview extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              tree.title,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.titleMedium!.copyWith(fontWeight: FontWeight.w600, height: 1.3),
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    tree.title,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.titleMedium!.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                      height: 1.3,
+                                    ),
+                                  ),
+                                ),
+                                if (onActions != null)
+                                  SizedBox.square(
+                                    dimension: 28,
+                                    child: IconButton(
+                                      padding: EdgeInsets.zero,
+                                      iconSize: 18,
+                                      tooltip: l10n.chatTimelineActions,
+                                      onPressed: onActions,
+                                      icon: Icon(AppIcons.more, color: dsh.textTertiary),
+                                    ),
+                                  ),
+                              ],
                             ),
                             if (tree.description.isNotEmpty) ...[
                               const SizedBox(height: 3),
@@ -417,6 +519,17 @@ class _Overview extends StatelessWidget {
                         extra: asks.length > 1 ? '+${asks.length - 1}' : '',
                       ),
                   ],
+                  // The latest notes on the plan, newest last, as in a conversation.
+                  if (notes.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Divider(height: 1, thickness: 0.6, color: colors.outlineVariant.withValues(alpha: 0.5)),
+                    const SizedBox(height: 10),
+                    for (final note in notes.skip(notes.length > 2 ? notes.length - 2 : 0))
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: _Thread(note: note),
+                      ),
+                  ],
                 ],
               ),
             ),
@@ -486,7 +599,9 @@ class _TaskRow extends StatelessWidget {
     required this.share,
     required this.current,
     required this.open,
+    required this.notes,
     required this.onTap,
+    this.onAct,
   });
 
   final _Line line;
@@ -500,7 +615,14 @@ class _TaskRow extends StatelessWidget {
 
   /// A group unfolded, or a leaf's details shown.
   final bool open;
+
+  /// Notes left on this task, oldest first.
+  final List<TimelineAnnotation> notes;
   final VoidCallback onTap;
+
+  /// Opens the task's actions ([choice] null) or takes one; null where the
+  /// Timeline cannot be changed.
+  final void Function([_Choice? choice])? onAct;
 
   @override
   Widget build(BuildContext context) {
@@ -524,9 +646,10 @@ class _TaskRow extends StatelessWidget {
       if (share > 0 && share < 1) l10n.chatTimelineShare('${(share * 100).round()}%'),
       if (task.updatedAt > 0) l10n.chatTimelineUpdated(_ago(task.updatedAt)),
     ].join(' · ');
-    final tappable = group || extra.isNotEmpty || meta.isNotEmpty;
-    // The caret marks what folds or has more to read; the time and share alone show on a tap.
-    final caret = group || extra.isNotEmpty;
+    final tappable = group || extra.isNotEmpty || meta.isNotEmpty || notes.isNotEmpty || onAct != null;
+    // The caret marks what folds or has more to read; the time, share and buttons alone show on a tap.
+    final caret = group || extra.isNotEmpty || notes.isNotEmpty;
+    final act = onAct;
     final duration = AppMotion.of(context, AppMotion.standard);
     return CustomPaint(
       painter: _Connectors(
@@ -540,6 +663,7 @@ class _TaskRow extends StatelessWidget {
         padding: EdgeInsets.only(left: line.depth * _indent),
         child: InkWell(
           onTap: tappable ? onTap : null,
+          onLongPress: act == null ? null : () => act(),
           borderRadius: BorderRadius.circular(12),
           child: AnimatedContainer(
             duration: duration,
@@ -578,9 +702,31 @@ class _TaskRow extends StatelessWidget {
                               child: Text(task.title, maxLines: 2, overflow: TextOverflow.ellipsis),
                             ),
                           ),
+                          if (notes.isNotEmpty) ...[
+                            const SizedBox(width: 6),
+                            Padding(
+                              padding: const EdgeInsets.only(top: 3),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(AppIcons.chat, size: 12, color: dsh.textTertiary),
+                                  const SizedBox(width: 2),
+                                  Text('${notes.length}', style: tiny),
+                                ],
+                              ),
+                            ),
+                          ],
                           if (task.priority case final priority?) ...[
                             const SizedBox(width: 6),
-                            Padding(padding: const EdgeInsets.only(top: 1), child: _PriorityTag(priority)),
+                            Padding(
+                              padding: const EdgeInsets.only(top: 1),
+                              child: AnimatedSwitcher(
+                                duration: duration,
+                                transitionBuilder: (child, animation) =>
+                                    ScaleTransition(scale: animation, child: child),
+                                child: _PriorityTag(priority, key: ValueKey(priority)),
+                              ),
+                            ),
                           ],
                           const SizedBox(width: 8),
                           Padding(
@@ -632,6 +778,26 @@ class _TaskRow extends StatelessWidget {
                               children: [
                                 for (final text in extra) SelectableText(text, style: small),
                                 if (meta.isNotEmpty) Text(meta, style: tiny),
+                                for (final note in notes) _Thread(note: note),
+                                if (act != null && !finished)
+                                  Wrap(
+                                    spacing: 6,
+                                    children: [
+                                      _ActionChip(
+                                        icon: status == 'paused' ? AppIcons.play : AppIcons.pause,
+                                        label: status == 'paused' ? l10n.chatTimelineResume : l10n.chatTimelinePause,
+                                        onTap: () => act(
+                                          _Control(status == 'paused' ? TimelineIntent.resume : TimelineIntent.pause),
+                                        ),
+                                      ),
+                                      _ActionChip(
+                                        icon: AppIcons.chat,
+                                        label: l10n.chatTimelineDiscuss,
+                                        onTap: () => act(const _Note()),
+                                      ),
+                                      _ActionChip(icon: AppIcons.more, label: l10n.chatTimelinePriority, onTap: act),
+                                    ],
+                                  ),
                               ],
                             ),
                           ),
@@ -794,7 +960,7 @@ class _Ring extends CustomPainter {
 }
 
 class _PriorityTag extends StatelessWidget {
-  const _PriorityTag(this.priority);
+  const _PriorityTag(this.priority, {super.key});
 
   final String priority;
 
@@ -871,6 +1037,333 @@ class _Connectors extends CustomPainter {
   @override
   bool shouldRepaint(_Connectors old) =>
       old.depth != depth || old.last != last || old.trunk != trunk || old.color != color || old.trail != trail;
+}
+
+// ── Changing the plan ────────────────────────────────────────────────────────
+
+sealed class _Choice {
+  const _Choice();
+}
+
+final class _Control extends _Choice {
+  const _Control(this.intent);
+
+  final TimelineIntent intent;
+}
+
+final class _Note extends _Choice {
+  const _Note();
+}
+
+final class _Priority extends _Choice {
+  const _Priority(this.priority);
+
+  final TimelinePriority? priority;
+}
+
+/// What can be done to the plan or a task: pause or pick up again, leave a
+/// note, and for a task its priority (applied on the tap).
+class _ActionsSheet extends StatelessWidget {
+  const _ActionsSheet({required this.tree, required this.task, required this.status});
+
+  final TimelineTree tree;
+  final TimelineTask? task;
+  final String status;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final theme = Theme.of(context);
+    final dsh = DshColors.of(context);
+    final task = this.task;
+    final paused = status == 'paused';
+    final current = task?.priority;
+    return SafeArea(
+      top: false,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SheetTitleBar(task?.title ?? tree.title),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(_inset, 0, _inset, 12),
+            child: Text(
+              '${task == null ? l10n.chatTimelineMsgPlan : l10n.chatTimelineMsgTask} · ${timelineStatusLabel(l10n, status)}',
+              style: theme.textTheme.bodySmall!.copyWith(color: dsh.textTertiary),
+            ),
+          ),
+          SheetGroup(
+            children: [
+              if (status != 'done')
+                ListPageRow(
+                  icon: paused ? AppIcons.play : AppIcons.pause,
+                  title: switch ((paused, task == null)) {
+                    (true, true) => l10n.chatTimelineResumePlan,
+                    (true, false) => l10n.chatTimelineResume,
+                    (false, true) => l10n.chatTimelinePausePlan,
+                    (false, false) => l10n.chatTimelinePause,
+                  },
+                  subtitle: paused ? l10n.chatTimelineResumeHint : l10n.chatTimelinePauseHint,
+                  subtitleMaxLines: 2,
+                  chevron: false,
+                  onTap: () => Navigator.pop(context, _Control(paused ? TimelineIntent.resume : TimelineIntent.pause)),
+                ),
+              ListPageRow(
+                icon: AppIcons.chat,
+                title: l10n.chatTimelineDiscuss,
+                subtitle: l10n.chatTimelineDiscussHint,
+                subtitleMaxLines: 2,
+                chevron: false,
+                onTap: () => Navigator.pop(context, const _Note()),
+              ),
+            ],
+          ),
+          if (task != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(_inset, 12, _inset, 16),
+              child: Row(
+                children: [
+                  Text(l10n.chatTimelinePriority, style: theme.textTheme.bodyMedium),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: SegmentedPill<String>(
+                      segments: [
+                        PillSegment('', l10n.chatTimelinePriorityNone),
+                        for (final p in TimelinePriority.values) PillSegment(p.wire, p.wire),
+                      ],
+                      selected: current ?? '',
+                      onChanged: (wire) {
+                        if (wire == (current ?? '')) return;
+                        Feel.tick();
+                        Navigator.pop(
+                          context,
+                          _Priority(TimelinePriority.values.where((p) => p.wire == wire).firstOrNull),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else
+            const SizedBox(height: 12),
+        ],
+      ),
+    );
+  }
+}
+
+/// A note to the agent about the plan or a task: a roomy field and a send
+/// button that wakes when there is something to send.
+class _NoteComposer extends StatefulWidget {
+  const _NoteComposer({required this.about});
+
+  final String about;
+
+  @override
+  State<_NoteComposer> createState() => _NoteComposerState();
+}
+
+class _NoteComposerState extends State<_NoteComposer> {
+  final _text = TextEditingController();
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  void _send() {
+    final text = _text.text.trim();
+    if (text.isNotEmpty) Navigator.pop(context, text);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final dsh = DshColors.of(context);
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SheetTitleBar(l10n.chatTimelineDiscuss),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(_inset, 0, _inset, 10),
+              child: Text(
+                l10n.chatTimelineAbout(widget.about),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall!.copyWith(color: dsh.textTertiary),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: _inset),
+              child: TextField(
+                controller: _text,
+                autofocus: true,
+                minLines: 3,
+                maxLines: 8,
+                textInputAction: TextInputAction.newline,
+                decoration: InputDecoration(
+                  hintText: l10n.chatTimelineNoteHint,
+                  filled: true,
+                  fillColor: colors.onSurface.withValues(alpha: 0.04),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
+                  contentPadding: const EdgeInsets.all(14),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(_inset, 12, _inset, 16),
+              child: ValueListenableBuilder(
+                valueListenable: _text,
+                builder: (context, value, _) => FilledButton.icon(
+                  style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46)),
+                  onPressed: value.text.trim().isEmpty ? null : _send,
+                  icon: const Icon(AppIcons.send, size: 18),
+                  label: Text(l10n.chatTimelineNoteSend),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 「⏸ 暂停」: a small tonal capsule under an open task.
+class _ActionChip extends StatelessWidget {
+  const _ActionChip({required this.icon, required this.label, required this.onTap});
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Material(
+      color: colors.primary.withValues(alpha: 0.08),
+      shape: const StadiumBorder(),
+      child: InkWell(
+        customBorder: const StadiumBorder(),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(9, 5, 11, 5),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 13, color: colors.primary),
+              const SizedBox(width: 4),
+              Text(label, style: theme.textTheme.labelMedium!.copyWith(color: colors.primary)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One note and what came of it: who and when, the text, a receipt for a
+/// pause or resume, and the agent's reply under a small hook.
+class _Thread extends StatelessWidget {
+  const _Thread({required this.note});
+
+  final TimelineAnnotation note;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final dsh = DshColors.of(context);
+    final tiny = AppType.tabular(theme.textTheme.labelSmall!.copyWith(color: dsh.textTertiary));
+    final body = theme.textTheme.bodySmall!.copyWith(color: colors.onSurface, height: 1.45);
+    final reply = note.reply;
+    return Container(
+      padding: const EdgeInsets.only(left: 10),
+      decoration: BoxDecoration(
+        border: Border(left: BorderSide(color: colors.primary.withValues(alpha: 0.35), width: 2)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(l10n.chatTimelineYou, style: tiny.copyWith(fontWeight: FontWeight.w600)),
+              Text(' · ${forumAgo(note.createdAt)}', style: tiny),
+              const Spacer(),
+              if (note.control case final control?) _Receipt(control: control),
+            ],
+          ),
+          const SizedBox(height: 2),
+          SelectableText(note.text, style: body),
+          if (reply != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Transform.flip(flipX: true, child: Icon(AppIcons.reply, size: 12, color: dsh.textTertiary)),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: SelectableText(reply.text, style: body.copyWith(color: dsh.textTertiary)),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Where a pause or resume request stands: sent and waiting, maybe lost, or
+/// what the agent did with it.
+class _Receipt extends StatelessWidget {
+  const _Receipt({required this.control});
+
+  final TimelineControlReceipt control;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final dsh = DshColors.of(context);
+    final colors = Theme.of(context).colorScheme;
+    final action = control.action == 'resume' ? l10n.chatTimelineResume : l10n.chatTimelinePause;
+    final (state, color) = switch (control.outcome?.status) {
+      'applied' => (l10n.chatTimelineOutcomeApplied, dsh.success),
+      'completed' => (l10n.chatTimelineOutcomeCompleted, dsh.success),
+      'answered' => (l10n.chatTimelineOutcomeAnswered, dsh.success),
+      'unavailable' => (l10n.chatTimelineOutcomeUnavailable, dsh.warning),
+      'superseded' => (l10n.chatTimelineOutcomeSuperseded, dsh.textTertiary),
+      _ => switch (control.delivery) {
+        'unknown' => (l10n.chatTimelineReceiptUnknown, dsh.warning),
+        'sending' => (l10n.chatTimelineReceiptSending, colors.primary),
+        _ => (l10n.chatTimelineReceiptWaiting, colors.primary),
+      },
+    };
+    return AnimatedContainer(
+      duration: AppMotion.of(context, AppMotion.standard),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+      decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(6)),
+      child: Text(
+        '$action · $state',
+        style: Theme.of(context).textTheme.labelSmall!.copyWith(color: color, fontWeight: FontWeight.w600),
+      ),
+    );
+  }
 }
 
 // ── Reports ──────────────────────────────────────────────────────────────────

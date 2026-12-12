@@ -5017,6 +5017,131 @@ class L10nZh extends L10n {
   String get chatTimelineAsk => '待你处理';
 
   @override
+  String get chatTimelinePaused => '已暂停';
+
+  @override
+  String get chatTimelinePause => '暂停';
+
+  @override
+  String get chatTimelineResume => '继续';
+
+  @override
+  String get chatTimelinePausePlan => '暂停整个计划';
+
+  @override
+  String get chatTimelineResumePlan => '继续整个计划';
+
+  @override
+  String get chatTimelinePauseHint => 'DSH 会在安全的节点停下，已做的进度都保留';
+
+  @override
+  String get chatTimelineResumeHint => 'DSH 会从停下的地方接着做';
+
+  @override
+  String get chatTimelineDiscuss => '留言';
+
+  @override
+  String get chatTimelineDiscussHint => '留言存进时间线，DSH 会在安全的节点看并回复';
+
+  @override
+  String get chatTimelinePriority => '优先级';
+
+  @override
+  String get chatTimelinePriorityNone => '无';
+
+  @override
+  String get chatTimelineActions => '更多操作';
+
+  @override
+  String chatTimelineAbout(String title) {
+    return '关于「$title」';
+  }
+
+  @override
+  String get chatTimelineNoteHint => '想让 DSH 知道什么…';
+
+  @override
+  String get chatTimelineNoteSend => '发送';
+
+  @override
+  String get chatTimelineYou => '你';
+
+  @override
+  String get chatTimelineAsked => '已告诉 DSH，它会在安全的节点处理';
+
+  @override
+  String get chatTimelineNoted => '留言已发给 DSH';
+
+  @override
+  String get chatTimelineSavedOnly => '已存进时间线，但没能告诉 DSH，稍后可以再说一次';
+
+  @override
+  String get chatTimelineUnavailable => '这台主机不能在手机上改时间线';
+
+  @override
+  String get chatTimelineEditFailed => '没改成，请重试';
+
+  @override
+  String get chatTimelineReceiptWaiting => '等 DSH 处理';
+
+  @override
+  String get chatTimelineReceiptSending => '发送中';
+
+  @override
+  String get chatTimelineReceiptUnknown => '可能没送达';
+
+  @override
+  String get chatTimelineOutcomeApplied => '已处理';
+
+  @override
+  String get chatTimelineOutcomeCompleted => '已完成';
+
+  @override
+  String get chatTimelineOutcomeAnswered => '已回复';
+
+  @override
+  String get chatTimelineOutcomeUnavailable => '没法处理';
+
+  @override
+  String get chatTimelineOutcomeSuperseded => '已被新请求替代';
+
+  @override
+  String get chatTimelineMsgControls => '工作控制';
+
+  @override
+  String get chatTimelineMsgNotes => '讨论';
+
+  @override
+  String get chatTimelineMsgTask => '任务';
+
+  @override
+  String get chatTimelineMsgPlan => '计划';
+
+  @override
+  String get chatTimelineMsgLatest => '最近进展';
+
+  @override
+  String get chatTimelineMsgDetails => '详情';
+
+  @override
+  String get chatTimelineMsgReference => '回复引用';
+
+  @override
+  String get chatTimelineMsgPause => '请在安全节点暂停此范围内进行中或待开始的任务，并记录原因。保留已保存的进度和现有阻塞状态。如果还有用户要求的其他工作，请继续处理，否则结束本轮。';
+
+  @override
+  String get chatTimelineMsgResume => '继续所选范围内的任务，保留进度。先检查阻塞依赖，再将可执行叶任务设为进行中。';
+
+  @override
+  String get chatTimelineMsgControlReply => '记录任务状态的变化，再使用回复引用通过 timeline_reply 说明结果或阻碍。';
+
+  @override
+  String get chatTimelineMsgNoteRequest => '请在安全节点处理用户留言，使用回复引用通过 timeline_reply 保存结果，然后继续当前工作。';
+
+  @override
+  String get chatTimelineMsgUserNote => '用户留言';
+
+  @override
   String get commonCancel => '取消';
 
   @override
