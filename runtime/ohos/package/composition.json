@@ -119,6 +119,8 @@
     "require-builtin": "libdsh_require_builtin.so"
   },
   "dshRemoveFiles": {
+    "node_modules/@deepseek-ai/dsh-app-cast/native/*": "桌面应用投射的Swift/MSVC构建输入；同进程移动端不编译或启动桌面helper，保留服务入口与不可用结果",
+    "node_modules/@deepseek-ai/dsh-cua-animations/native/*": "桌面动画的Swift/.NET构建输入与测试；移动端无animator子进程，保留插件入口及无helper时不注册监听的行为",
     "node_modules/@aws-sdk/*/dist-es/*": "固定包的Node条件选择dist-cjs；dist-es是带无扩展名导入的bundler输入，不供Node直接执行",
     "node_modules/@smithy/*/dist-es/*": "固定包的Node条件选择dist-cjs；dist-es是带无扩展名导入的bundler输入，不供Node直接执行",
     "node_modules/@opentelemetry/*/build/esm/*": "固定包的Node入口为build/src；该分支只由module/esnext构建条件选择",
