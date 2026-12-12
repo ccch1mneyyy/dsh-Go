@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createToolResultMessage } from '@deepseek-ai/dsh-llm';
+import { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session';
 import { ActiveBudgetClock } from './budget.mjs';
+import { recoverySessionData } from './recovery-format.mjs';
 import { readNativeHost, validateHostSnapshot, nativeAllows } from './native-host.mjs';
 import { snapshot } from './journal.mjs';
 import { setImmediate as nextIoTurn } from 'node:timers/promises';
@@ -271,7 +273,8 @@ export class BoundaryCoordinator {
     // once, then give the original scheduler the same bytes to append.
     const sessionData = snapshot(resultFor(row.identity, result));
     await this.#record({ kind: 'outcome', bootId: this.bootId, identity: row.identity },
-      { v: 1, finalResult: result, sessionData, resources: [...this.#resources.get(keyOf(row.identity)) ?? []] });
+      { v: 1, sessionFormatVersion: SESSION_FORMAT_VERSION, finalResult: result, sessionData,
+        resources: [...this.#resources.get(keyOf(row.identity)) ?? []] });
     return sessionData;
   }
   async committed(meta) {
@@ -340,13 +343,27 @@ export class BoundaryCoordinator {
         blocking = unknownResult(matches[0]);
         if (!blocking && row.phase === 'committed' && (row.sessionResultSeq !== matches[0].seq || row.sessionResultHash !== hash(matches[0].data))) {
           basis = 'committed-session-result-changed'; blocking = true;
-        } else if (!blocking && row.phase === 'outcome') {
-          try {
+          // A format projection is not permission to replace a committed hash.
+          // First prove the retained old bytes are the bytes we committed.
+          if (row.sessionResultSeq === matches[0].seq) try {
             const saved = await this.#journal.readResult(row.outcome);
-            if (saved.v !== 1 || hash(saved.sessionData) !== hash(matches[0].data)) {
+            if (hash(saved.sessionData) === row.sessionResultHash) {
+              const data = await recoverySessionData(saved, identity, call);
+              if (hash(data) === hash(matches[0].data)) {
+                basis = 'migrated-durable-session-result'; blocking = false; expected = data;
+              }
+            }
+          } catch {}
+        } else if (!blocking && row.phase === 'outcome') {
+          let saved;
+          try { saved = await this.#journal.readResult(row.outcome); }
+          catch { basis = 'durable-session-result-with-missing-private-copy'; }
+          if (saved !== undefined) try {
+            const data = await recoverySessionData(saved, identity, call);
+            if (hash(data) !== hash(matches[0].data)) {
               basis = 'session-final-outcome-mismatch'; blocking = true;
-            } else expected = saved.sessionData;
-          } catch { basis = 'durable-session-result-with-missing-private-copy'; }
+            } else expected = data;
+          } catch { basis = 'session-final-outcome-mismatch'; blocking = true; }
         }
       } else {
         const closer = replacements.find(event => event.type === 'tool/result' && event.sourceEventSeqs?.length === 1 && event.sourceEventSeqs[0] === identity.callSeq);
@@ -367,7 +384,7 @@ export class BoundaryCoordinator {
             // Keep the original unknown closer when the final JSON depends on
             // resources/context we cannot reconstitute. Otherwise a second cold
             // restart would mistake our own partial restoration for a commit.
-            if (!blocking) closer.data = expected = saved.sessionData;
+            if (!blocking) closer.data = expected = await recoverySessionData(saved, identity, call);
           } catch { basis = 'result-file-unavailable'; blocking = true; }
         } else if (row.phase === 'prepared') {
           closer.data = resultFor(identity, { content: [{ type: 'text', text: 'Tool was not dispatched before the prior engine stopped.' }],
