@@ -31,6 +31,7 @@ export 'src/cordis_api.dart';
 export 'src/cot_translation_api.dart';
 export 'src/deliverables.dart';
 export 'src/deepseek_import_api.dart';
+export 'src/device_hub_api.dart';
 export 'src/dsh_go_api.dart';
 export 'src/dsbot_api.dart';
 export 'src/engine_settings_api.dart';
