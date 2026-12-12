@@ -141,8 +141,9 @@ export function adaptView(view, caps, fallbacks = {}) {
     if (!hasComponent(caps, current.type) && typeof table[current.type] === 'function') {
       const replaced = table[current.type](current, caps)
       if (replaced === null || replaced === undefined) return null
-      if (current.title !== undefined && replaced.title === undefined) replaced.title = current.title
-      current = replaced
+      current = current.title !== undefined && replaced.title === undefined
+        ? { ...replaced, title: current.title }
+        : replaced
     }
     if (Array.isArray(current.children)) {
       current = { ...current, children: current.children.map(visit).filter((c) => c !== null) }
