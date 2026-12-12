@@ -20,7 +20,7 @@
   },
   "dshLockSha256": "ac6f85f7a1b1012b0c9c0c8bea78774d4a4ae30aed2c3ec3eef346666cc4f8c0",
   "processLockSha256": "5a815fc00cafc62fca834fe3e2abf6792bd3263c1a386cb2948d6a4063ed8f30",
-  "regexSha256": "202c0dc9cdc88915d7d95f137291f22336e6bd05c7dc8fb16c44bb34e3801e9c",
+  "regexSha256": "2e057267e3a1895e67ec5dd1564f8766ef018560937d79973365b38eaf7af8b5",
   "dshRemovePackages": {
     "@deepseek-ai/libreoffice-kit": "Office 转换在鸿蒙明确 unavailable；保留原文档与 PDF 打开/下载",
     "@deepseek-ai/libreoffice-kit-*": "两端没有可加载的 LibreOffice 原生库；保留 Office 服务返回 unavailable 与原文档/PDF 操作",
