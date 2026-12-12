@@ -5,8 +5,8 @@
 # Retain session-cold-hint-stat: existing behavior pending 0.3 validation; regression not rerun.
 # Retain session-preset-resume-errors: existing behavior pending 0.3 validation; regression not rerun.
 # Retain session-format-error: existing behavior pending 0.3 validation; regression not rerun.
-# Retain session-queue-steer-deletion: existing behavior pending 0.3 validation; regression not rerun.
-# Retain fork-default-effort: existing behavior pending 0.3 validation; regression not rerun.
+# Check deletion admission before removing a queued prompt for steering; upstream removes it before the fenced send (prompt-admission.test.mjs).
+# Carry default reasoning effort into forks without recorded model state; upstream forwards only provider/model (session-fork-defaults.test.mjs).
 --- a/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js
 @@ -413,7 +413,8 @@
