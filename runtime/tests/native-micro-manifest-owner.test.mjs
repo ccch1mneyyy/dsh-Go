@@ -5,6 +5,7 @@ import {mkdtemp,writeFile,rm} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
+import {performance} from 'node:perf_hooks';
 import {pathToFileURL} from 'node:url';
 import {NativeCore} from '../bridge/dsh-go-bridge/lib/native/core.js';
 import {effectiveLimits} from '../bridge/dsh-go-bridge/lib/native/limits.js';
@@ -16,6 +17,7 @@ async function fixture(t){
  const prefix=resolve(prefixArg);
  const {boot}=await import(pathToFileURL(join(prefix,'node_modules/@deepseek-ai/dsh-app-boot/lib/index.js')));
  t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.now()});
+ t.mock.method(performance,'now',()=>Date.now());
  t.after(()=>t.mock.timers.reset());
  const dir=await mkdtemp(join(tmpdir(),'micro-manifest-owner-'));
  let ctx,core,routes,server,ws;

@@ -7,6 +7,7 @@ import fs, { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, unlinkSy
 import { tmpdir } from "node:os";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
+import { performance } from "node:perf_hooks";
 import { Duplex } from "node:stream";
 
 const LIB = new URL("../bridge/dsh-go-bridge/lib/native/", import.meta.url);
@@ -306,6 +307,7 @@ test("core: scan, cache invalidation by toggle and package.json edit", async () 
 
 test("core: manifest read failures recover while malformed content stays cached", (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: 1000000 });
+  t.mock.method(performance, "now", () => Date.now());
   const a = pkgDir("manifest-retry", { v: 1, title: "Initial", contributes: {} });
   const core = new NativeCore(fakeHost([a]).ctx, LIMITS, "test");
   const path = join(a.dir, "package.json");
@@ -342,6 +344,7 @@ test("core: manifest read failures recover while malformed content stays cached"
 
 for (const code of ["EMFILE", "ENFILE"]) test(`core: first locate retries after ${code} without changing static contributions`, (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: 1000000 });
+  t.mock.method(performance, "now", () => Date.now());
   const a = pkgDir(`locate-retry-${code}`, { v: 1, contributes: {
     "composer.actions": [{ id: "draft", label: "Draft", effect: { type: "insert", text: "static text" } }],
   } });
@@ -370,6 +373,7 @@ for (const code of ["EMFILE", "ENFILE"]) test(`core: first locate retries after 
 
 test("core: first locate keeps malformed and missing package negative caches", (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: 1000000 });
+  t.mock.method(performance, "now", () => Date.now());
   const broken = pkgDir("locate-malformed", { v: 1, contributes: {} });
   const missing = pkgDir("locate-missing", { v: 1, contributes: {} });
   const plain = pkgDir("locate-no-contributions", undefined);
