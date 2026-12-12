@@ -31,7 +31,7 @@ PRELOAD_AFTER = PRELOAD_BEFORE + "await import('../ios/storage/preload.mjs');\n"
 # Keep platform diagnostics local to the iOS output; each exact edit must match once.
 DIAGNOSTIC_EDITS = {
     'runtime/ohos/process/rg.mjs': (
-        ('rg: 鸿蒙本机尚不支持', 'rg: iOS 本机尚不支持'),
+        ('鸿蒙本机尚不支持', 'iOS 本机尚不支持'),
     ),
     'runtime/ohos/process/commands.mjs': (
         ('这个命令在鸿蒙本机不可用，可以连接电脑执行', '这个命令在 iOS 本机不可用，可以连接电脑执行'),
