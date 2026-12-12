@@ -1,4 +1,4 @@
-# Retain title-cache-refresh: existing behavior pending 0.3 validation; regression not rerun.
+# Cold title cache: refresh external checkpoints; on miss observe JSONL without cache write-back.
 # Retain domain-owner-dispose: existing behavior pending 0.3 validation; regression not rerun.
 # Retain workspace-recovery-index: existing behavior pending 0.3 validation; regression not rerun.
 --- a/node_modules/@deepseek-ai/dsh-storage-domain/lib/index.js
@@ -12,7 +12,7 @@
  		if (spec.global !== void 0) {
  			this.globalValue = globalValue;
  			this.globalHandle = {
-@@ -246,11 +246,31 @@
+@@ -248,11 +248,31 @@
  	host;
  	tableName;
  	records;
@@ -45,7 +45,7 @@
  	get(key) {
  		this.host.assertReadable();
  		return this.records.get(key);
-@@ -269,6 +289,7 @@
+@@ -271,6 +291,7 @@
  	}
  	put(key, value) {
  		return this.host.enqueue(async () => {
@@ -53,7 +53,7 @@
  			await this.host.unit.putRecord(this.tableName, key, value);
  			this.records.set(key, value);
  			this.emitPut(key, value);
-@@ -277,6 +298,7 @@
+@@ -279,6 +300,7 @@
  	delete(key) {
  		return this.host.enqueue(async () => {
  			if (!this.records.has(key)) return false;
@@ -61,7 +61,7 @@
  			await this.host.unit.deleteRecord(this.tableName, key);
  			this.records.delete(key);
  			this.emitDeleted(key);
-@@ -288,7 +310,10 @@
+@@ -290,7 +312,10 @@
  			const present = [...new Set(keys)].filter((key) => this.records.has(key));
  			if (present.length === 0) return 0;
  			await this.host.unit.deleteRecords(this.tableName, present);
@@ -73,7 +73,7 @@
  			for (const key of present) this.emitDeleted(key);
  			return present.length;
  		});
-@@ -297,6 +322,7 @@
+@@ -299,6 +324,7 @@
  		return this.host.enqueue(async () => {
  			if (!this.records.has(key)) throw new DomainError("missing-key", `domain '${this.host.domainName}' table '${this.tableName}' has no record '${key}' to update`);
  			const next = fn(this.records.get(key));

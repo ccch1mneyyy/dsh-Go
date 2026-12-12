@@ -237,11 +237,74 @@
         }
       }
     },
-    "dsh-client-ui-agent-preset.diff": {},
-    "dsh-client-ui-chat.diff": {},
-    "dsh-client-ui-conversation.diff": {},
-    "dsh-client-ui-input-trigger.diff": {},
-    "dsh-client-ui-settings-web-search.diff": {},
+    "dsh-client-ui-agent-preset.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-client-ui-agent-preset/lib/client.js": {
+          "after": "50acbc09eb466d5314c00d6bc72997a4140a8c71d459a8f7ffd9b81cf85bc621",
+          "before": "9093a3ade9be610c1fb59fa3707877528dd91b23a2e2027aab539cef05879788"
+        },
+        "node_modules/@deepseek-ai/dsh-client-ui-agent-preset/src/client/section-store.ts": {
+          "after": "6901f3d3de767072afdd7aeb85c5d5b85b30551acff69ba9323848474b9ee9f8",
+          "before": "ff93e4ff85eaedb0dfbd4a2ba16d2ece4be5f71379f67afbf4f5f32077656400"
+        }
+      }
+    },
+    "dsh-client-ui-chat.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-client-ui-chat/lib/client.js": {
+          "after": "5c94af93ff96139006c53e05fa8fcce5bc964262ea07196efb9fbbadd2261359",
+          "before": "e5d7810390247698b94119560f46708b095d2c3901925c7118b583634f322e7a"
+        },
+        "node_modules/@deepseek-ai/dsh-client-ui-chat/src/client/chat/TurnProcessNodeView.tsx": {
+          "after": "bfdfe8332abc0df8fed5ffd594f3d47617208effaf622e7891cd524f319d480f",
+          "before": "51ed47186d088ec48d0cc2b8ddc3ce9e11fd422d50623de5a644b33b5d811db1"
+        },
+        "node_modules/@deepseek-ai/dsh-client-ui-chat/src/client/chat/TurnTailNodeView.tsx": {
+          "after": "5147f94cb5e620329d23e5a13303ad1a93663d3a5fdd6b9e940d57a570be7831",
+          "before": "62cfaede7ae08c8dd61d81367725e4e0d9a85c80f49c94a15a2c5d94b7959004"
+        },
+        "node_modules/@deepseek-ai/dsh-client-ui-chat/src/client/locale.ts": {
+          "after": "9701b15db55d9e90f869727885204ce72c5896f11f5e5e57cd85f41ca2fafac8",
+          "before": "85e2e628f316ae891655af0d65ba4e02feba3c8150fd563aff0d808b518e063a"
+        }
+      }
+    },
+    "dsh-client-ui-conversation.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-client-ui-conversation/lib/client.js": {
+          "after": "e6b9622cdc713a0522ba200cb53962bf997e4f91b9dd215f5aadebda6c1647b0",
+          "before": "6bc8a50d7032c42eca5ba2b16b73777a5cf3624fb1586ee1b98f0df95b623d53"
+        },
+        "node_modules/@deepseek-ai/dsh-client-ui-conversation/src/client/input/editor/keymap.ts": {
+          "after": "51c7d67b528bd331af67b6cf752ef74398f12467ea9c509ad29ad2df301823e5",
+          "before": "a283450c9ae1a14a15f90764a86fdb6f1c5e09cab2f463bef08cc00ffcb7a280"
+        }
+      }
+    },
+    "dsh-client-ui-input-trigger.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-client-ui-input-trigger/lib/client.js": {
+          "after": "e32144fc077d60c5a83a6e076caa55002cfd37058a6a4333dc55d34381443099",
+          "before": "afb3114bd869aaae46f1f4e2e17b1d69218211ec683972968339b559f39ba42b"
+        },
+        "node_modules/@deepseek-ai/dsh-client-ui-input-trigger/src/client/controller.ts": {
+          "after": "32230474fd2f43fb54d81898b51cb9abf00f908c0fc526f7325832466abb0264",
+          "before": "d20911dd24c119ce311a9eb08412dc2060087f1ca32cbad18ecd4b91736c84bb"
+        }
+      }
+    },
+    "dsh-client-ui-settings-web-search.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-client-ui-settings-web-search/lib/client.js": {
+          "after": "6e5e0430d419991463f6b7e63a72ad113a102730d0cf39dd63a50a88045fb862",
+          "before": "074eac601bcb09534bc7556ecb7f0029c2c46c5ebf47a25233b7d080d29d68c2"
+        },
+        "node_modules/@deepseek-ai/dsh-client-ui-settings-web-search/src/client/web-search-card-controller.ts": {
+          "after": "5f223eb1e6f5d73a28ed36245d22532f00350fee230d5f965751eebe48c81e6e",
+          "before": "e383c773bdcffe8a494f519fa2d16e893b8aeb5f802ba452ceef60dfbe74fe09"
+        }
+      }
+    },
     "dsh-compaction-tool-result-pruner.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-compaction-tool-result-pruner/lib/index.js": {
@@ -566,7 +629,14 @@
         }
       }
     },
-    "dsh-session-projection-cache.diff": {},
+    "dsh-session-projection-cache.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-session-projection-cache/lib/index.js": {
+          "after": "4b29f0c8b7822790ded88c0e416af5e9dd3fd1f06f73b85f34d366cb3b7a543f",
+          "before": "bf5db0c822dd9ed530e230a35c4d9533546cb0441cb8c50fe831a2feb415a5cd"
+        }
+      }
+    },
     "dsh-session-query-sqlite.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-session-query-sqlite/lib/index.js": {
@@ -602,7 +672,7 @@
     "dsh-session-store.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-session-store/lib/index.js": {
-          "after": "0e16eb44897fd01e9c74f0ffb8df68adb328c34f0f0a217eb363636a33836cd4",
+          "after": "894748301044c1cafe55bc88cca9d42a640bb7d775bd778ad856c8bd0943eb9d",
           "before": "38f111e172b6cd403808462ee049be051b4a830f91070207002e509200f64451"
         }
       }
@@ -623,7 +693,14 @@
         }
       }
     },
-    "dsh-session.diff": {},
+    "dsh-session.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@deepseek-ai/dsh-session/lib/types/types.d.ts": {
+          "after": "7d7513b74d86cdae26971942fe96d2fe3cacf1321f1749121a3aa44996d5213a",
+          "before": "929320df82b26c432c309d29c1fd3c606641ef831d838d6279d816339d085f45"
+        }
+      }
+    },
     "dsh-settings.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/dsh-settings/lib/index.js": {
@@ -823,7 +900,14 @@
         }
       }
     },
-    "genai.diff": {},
+    "genai.diff": {
+      "0.3.0-alpha.1": {
+        "node_modules/@google/genai/dist/node/index.mjs": {
+          "after": "f268496142c79f913d8fc7d40d33fe982ba54385229dd53aeb42afbeecca843e",
+          "before": "a5bd012cd2b60aea8fe5ddb2da67b0bc5aa608985e43d31640b8cbbcd3ef4266"
+        }
+      }
+    },
     "libreoffice-kit.diff": {
       "0.3.0-alpha.1": {
         "node_modules/@deepseek-ai/libreoffice-kit/lib/index.js": {
