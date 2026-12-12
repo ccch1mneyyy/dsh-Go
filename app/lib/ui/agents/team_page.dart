@@ -66,7 +66,10 @@ class _TeamPageState extends ConsumerState<TeamPage> {
     Feel.tick();
     setState(() => _switching = true);
     try {
-      await setTeamMode(client, leadId, enabled: enabled);
+      if (!await setTeamMode(client, leadId, enabled: enabled)) {
+        messenger?.showBriefNotice(l10n.botsTeamModeUnsupported);
+        return;
+      }
       if (enabled) {
         Feel.moment(Haptic.success);
       } else {

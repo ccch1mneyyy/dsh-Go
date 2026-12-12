@@ -3531,6 +3531,9 @@ class L10nZh extends L10n {
   String get botsTeamModeFailed => '没切换成，请重试';
 
   @override
+  String get botsTeamModeUnsupported => '这条连接还切换不了团队模式';
+
+  @override
   String get brandXiaomi => '小米 / Redmi';
 
   @override

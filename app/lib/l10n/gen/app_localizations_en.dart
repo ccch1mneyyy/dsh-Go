@@ -3719,6 +3719,9 @@ class L10nEn extends L10n {
   String get botsTeamModeFailed => 'That didn’t switch. Try again';
 
   @override
+  String get botsTeamModeUnsupported => 'This connection can\'t switch team mode yet';
+
+  @override
   String get brandXiaomi => 'Xiaomi / Redmi';
 
   @override

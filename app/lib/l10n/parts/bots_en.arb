@@ -460,5 +460,6 @@
   "botsTeamModeOn": "Turn on team mode",
   "botsTeamModeTurnOff": "Turn off team mode",
   "botsTeamModeOffDone": "Team mode is off. Teammates and tasks are kept",
-  "botsTeamModeFailed": "That didn’t switch. Try again"
+  "botsTeamModeFailed": "That didn’t switch. Try again",
+  "botsTeamModeUnsupported": "This connection can't switch team mode yet"
 }
