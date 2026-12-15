@@ -116,8 +116,11 @@ Future<List<String>> findOnLocalNetwork(
   });
   try {
     socket.broadcastEnabled = true;
-    socket.send(gatewayFindRequest(publicKey), to ?? InternetAddress('255.255.255.255'), port);
-    await Future<void>.delayed(wait);
+    // Datagrams get lost: ask twice.
+    for (var ask = 0; ask < 2; ask++) {
+      socket.send(gatewayFindRequest(publicKey), to ?? InternetAddress('255.255.255.255'), port);
+      await Future<void>.delayed(wait ~/ 2);
+    }
     return found;
   } finally {
     await listening.cancel();

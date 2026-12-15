@@ -256,6 +256,12 @@ void main() {
       await expectLater(stream.done, throwsA(isA<GatewayException>()));
     });
 
+    test('the first thing it sends is a ping', () async {
+      final (session, host) = await _connected();
+      await host.next(5);
+      await session.close();
+    });
+
     test('answers the host ping', () async {
       final (session, host) = await _connected();
       host.send(5, 0);
@@ -345,20 +351,24 @@ void main() {
       final keys = X25519KeyPair.generate();
       final responder = await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(responder.close);
-      responder.listen((event) {
-        final datagram = responder.receive();
-        if (datagram == null) return;
-        final question = jsonDecode(utf8.decode(datagram.data)) as Map;
-        final hash = gatewayKeyHash(keys.publicKeyBase64Url);
-        // One that is not it, then the one that is.
-        responder.send(utf8.encode('{"dshgo":1,"here":"0000000000000000","port":1}'), datagram.address, datagram.port);
-        if (question['find'] == hash) {
-          responder.send(utf8.encode('{"dshgo":1,"here":"$hash","port":47116}'), datagram.address, datagram.port);
+      responder.listen((_) {
+        for (var datagram = responder.receive(); datagram != null; datagram = responder.receive()) {
+          final question = jsonDecode(utf8.decode(datagram.data)) as Map;
+          final hash = gatewayKeyHash(keys.publicKeyBase64Url);
+          // One that is not it, then the one that is.
+          responder.send(
+            utf8.encode('{"dshgo":1,"here":"0000000000000000","port":1}'),
+            datagram.address,
+            datagram.port,
+          );
+          if (question['find'] == hash) {
+            responder.send(utf8.encode('{"dshgo":1,"here":"$hash","port":47116}'), datagram.address, datagram.port);
+          }
         }
       });
       final found = await findOnLocalNetwork(
         keys.publicKeyBase64Url,
-        wait: const Duration(milliseconds: 300),
+        wait: const Duration(milliseconds: 600),
         port: responder.port,
         to: InternetAddress.loopbackIPv4,
       );

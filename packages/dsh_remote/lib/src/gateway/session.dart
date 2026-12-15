@@ -174,6 +174,8 @@ class GatewaySession {
       final ready = GatewaySession._(channel, noise, timings, host).._subscription = subscription;
       session = ready;
       ready._watch();
+      // The host counts the connection as up once a message decrypts: a replayed hello cannot.
+      ready._send(_Frame.ping, 0);
       return ready;
     } on Object {
       noise.destroy();
