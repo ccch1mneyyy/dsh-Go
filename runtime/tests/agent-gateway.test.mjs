@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import dgram from 'node:dgram';
 import http from 'node:http';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
@@ -549,4 +550,51 @@ test('dsh: a dsh stream with nothing running is refused', TIMEOUT, async t => {
   const stream = wire.open('dsh');
   await until(() => stream.destroyed);
   assert.equal(stream.resetReason, 'DSH is not running');
+});
+
+// ── finding it again, and watching it ────────────────────────────────────────
+
+test('gateway: the host answers a discovery request for its own key only, and only while listening', TIMEOUT, async t => {
+  const undo = cleanup(t), discoveryPort = 40000 + Math.floor(Math.random() * 20000);
+  const host = await startHost(undo, { gateway: { listen: { host: '127.0.0.1', port: 0, discoveryPort } } });
+  const { state: { id, port } } = await pairing(host);
+  const ask = async find => {
+    const socket = dgram.createSocket('udp4');
+    const answer = new Promise(resolve => socket.once('message', message => resolve(JSON.parse(message))));
+    socket.bind(0, '127.0.0.1', () => socket.send(JSON.stringify({ dshgo: 1, find }), discoveryPort, '127.0.0.1'));
+    try { return await Promise.race([answer, sleep(400).then(() => null)]); } finally { socket.close(); }
+  };
+  assert.deepEqual(await ask(id), { dshgo: 1, here: id, port });
+  assert.equal(await ask('0123456789abcdef'), null);
+  await host.post({ action: 'cancel' });
+  assert.equal(await ask(id), null);
+});
+
+test('gateway: watching sends the state first and again whenever it changes', TIMEOUT, async t => {
+  const undo = cleanup(t), host = await startHost(undo), phone = device(undo);
+  const response = await fetch(`${host.url.origin}/dsh-go/v1/gateway?watch=1`, { headers: { authorization: `Bearer ${host.token}` } });
+  assert.match(response.headers.get('content-type'), /text\/event-stream/);
+  const reader = response.body.getReader(), decoder = new TextDecoder(), states = [];
+  let pending = '';
+  const pump = (async () => {
+    for (;;) {
+      const { done, value } = await reader.read().catch(() => ({ done: true }));
+      if (done) return;
+      pending += decoder.decode(value);
+      for (let end; (end = pending.indexOf('\n\n')) >= 0;) {
+        const block = pending.slice(0, end);
+        pending = pending.slice(end + 2);
+        if (block.startsWith('data: ')) states.push(JSON.parse(block.slice(6)));
+      }
+    }
+  })();
+  undo(async () => { await reader.cancel().catch(() => {}); await pump; });
+  await until(() => states.length >= 1);
+  assert.equal(states[0].pairing, null);
+  const link = await pairing(host);
+  await until(() => states.at(-1).pairing?.link === link.link);
+  await phone.dial(link, { pair: link.secret });
+  await until(() => states.at(-1).devices[0]?.online === true);
+  await host.post({ action: 'rename', name: 'desk' });
+  await until(() => states.at(-1).name === 'desk');
 });
