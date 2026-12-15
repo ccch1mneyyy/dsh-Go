@@ -9,4 +9,7 @@ import 'package:flutter/foundation.dart';
 @visibleForTesting
 bool? debugDesktop;
 
+/// The window's own title bar (desktop/ui/desktop_title_bar.dart): what a dialog leaves free.
+const desktopTitleBar = 40.0;
+
 bool get isDesktop => debugDesktop ?? (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
