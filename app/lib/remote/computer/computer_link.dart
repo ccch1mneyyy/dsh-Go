@@ -60,6 +60,7 @@ class ComputerLink implements HostLink {
   DshClient? _client;
   String? _clientKey;
   bool _hasDsh = false;
+  bool _dshInstalled = false;
   Future<DshClient>? _opening, _recovery;
   Timer? _probe;
   int _missed = 0;
@@ -68,6 +69,9 @@ class ComputerLink implements HostLink {
 
   /// The computer has a DSH and the client is of it.
   bool get hasDsh => _hasDsh;
+
+  /// A DSH is on the computer, whether or not it runs.
+  bool get dshInstalled => _dshInstalled;
 
   /// Where the agents of that computer are, while connected.
   DshConnection? get agents => _status.isConnected ? _agents : null;
@@ -214,6 +218,7 @@ class ComputerLink implements HostLink {
   Future<DshOnComputer?> _findDsh(DshConnection agents) async {
     try {
       final seen = await agents.dshOnComputer();
+      _dshInstalled = seen.installed;
       if (!seen.installed) return null;
       return seen.usable ? seen : await agents.startDshOnComputer();
     } on DshHttpException {
@@ -290,6 +295,7 @@ class ComputerLink implements HostLink {
   /// answers.
   Future<void> useDsh({bool install = false}) async {
     final agents = this.agents ?? (throw StateError('the computer is not connected'));
+    if (install) _dshInstalled = true;
     var dsh = install ? await agents.installDshOnComputer() : await agents.startDshOnComputer();
     if (!dsh.usable) dsh = await agents.startDshOnComputer();
     if (!dsh.usable) throw StateError('the DSH did not start');
