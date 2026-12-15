@@ -4,7 +4,6 @@ import 'dart:collection';
 import 'package:flutter/services.dart' show MissingPluginException, PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../desktop/platform.dart';
 import '../l10n/l10n.dart';
 import '../state/settings_state.dart';
 import '../state/read_list_epoch.dart';
@@ -145,12 +144,7 @@ class LocalRuntimeController extends Notifier<LocalRuntimeState> {
       if (!r.mounted || revision != _statusRevision) return;
       state = state.copyWith(status: status, loaded: true, clearProgress: status.phase != RuntimePhase.installing);
     } on MissingPluginException {
-      if (!r.mounted) return;
-      // A computer has no phone engine to install or start; its own host is reached through
-      // HostRef.computer('this') (docs/design/desktop.md). Until that is wired: just starting.
-      state = isDesktop
-          ? state.copyWith(status: const RuntimeStatus(phase: RuntimePhase.starting), loaded: true)
-          : state.copyWith(loaded: true, available: false);
+      if (r.mounted) state = state.copyWith(loaded: true, available: false);
     } catch (_) {
       if (r.mounted && revision == _statusRevision) state = state.copyWith(loaded: true);
     }

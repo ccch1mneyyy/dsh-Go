@@ -10,6 +10,9 @@ import '../../launch/launch_state.dart';
 import '../../launch/startup_trace.dart';
 import '../../runtime/local_footprint.dart';
 import '../../desktop/platform.dart';
+import '../../desktop/ui/desktop_layout_state.dart';
+import '../../desktop/ui/first_run.dart';
+import '../../desktop/window.dart';
 import '../../diagnostics/diagnostics_publish.dart';
 import '../../diagnostics/automatic_diagnostics.dart';
 import '../../runtime/runtime_bridge.dart';
@@ -63,7 +66,7 @@ OnboardingStep? initialOnboardingStep({
   // The phone's set-up unpacks a Linux guest and asks for a key; a computer has neither, and
   // its own first run is the desktop app's (docs/design/desktop.md).
   if (isDesktop) return null;
-  final installedCurrent =status.installedVersion != null && status.installedVersion == status.bundledVersion;
+  final installedCurrent = status.installedVersion != null && status.installedVersion == status.bundledVersion;
   final needsRuntime = switch (status.phase) {
     RuntimePhase.notInstalled || RuntimePhase.installing => true,
     RuntimePhase.error => !installedCurrent,
@@ -146,6 +149,24 @@ class _RootGateState extends ConsumerState<RootGate> {
   bool _besideEngine = false;
 
   ProviderContainer get _container => ProviderScope.containerOf(context, listen: false);
+
+  StreamSubscription<void>? _pairRequests;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!isDesktop) return;
+    // The tray's 配对手机 opens 设备; one asked for before this was built is answered now.
+    void showDevices() => ref.read(desktopSectionProvider.notifier).show(DesktopSection.devices);
+    _pairRequests = DesktopWindow.instance.onPairRequested.listen((_) => showDevices());
+    if (DesktopWindow.instance.consumePairRequest()) showDevices();
+  }
+
+  @override
+  void dispose() {
+    unawaited(_pairRequests?.cancel());
+    super.dispose();
+  }
 
   void _goTo(OnboardingStep? step) {
     if (!mounted) return;
@@ -429,7 +450,9 @@ class _RootGateState extends ConsumerState<RootGate> {
                 )
               : null);
     final waitingUiMode = pendingStep == null && !uiModeLoaded;
-    if (!settings.loaded || !runtime.loaded || !prefs.loaded || waitingUiMode) {
+    // A computer's first run is its own (scan this computer, pair a phone), never the phone's.
+    final desktopFirstRun = isDesktop && widget.home == null ? ref.watch(desktopFirstRunDoneProvider) : true;
+    if (!settings.loaded || !runtime.loaded || !prefs.loaded || waitingUiMode || desktopFirstRun == null) {
       StartupTrace.mark(
         'waiting: settings ${settings.loaded}, engine ${runtime.loaded}, setup ${prefs.loaded}, uiMode $uiModeLoaded',
       );
@@ -445,7 +468,9 @@ class _RootGateState extends ConsumerState<RootGate> {
           _resumeBeside(prefs.setupStep, runtime.status);
         }
       }
-      if (_step case final step?) {
+      if (desktopFirstRun == false) {
+        child = DesktopFirstRun(onDone: () => unawaited(ref.read(desktopFirstRunDoneProvider.notifier).finish()));
+      } else if (_step case final step?) {
         child = OnboardingFlow(
           step: step,
           chooseRuntime: _chooseRuntime,
@@ -491,7 +516,9 @@ class _RootGateState extends ConsumerState<RootGate> {
       switchInCurve: AppMotion.enter,
       switchOutCurve: AppMotion.exit,
       child: KeyedSubtree(
-        key: ValueKey(child is _Splash ? 'splash' : (_step == null ? 'home' : 'onboarding')),
+        key: ValueKey(
+          child is _Splash ? 'splash' : (_step == null && desktopFirstRun != false ? 'home' : 'onboarding'),
+        ),
         child: child,
       ),
     );

@@ -12,6 +12,7 @@
 import 'dart:async';
 import 'dart:io' show exit;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
 import 'package:screen_retriever/screen_retriever.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -20,8 +21,9 @@ import 'package:window_manager/window_manager.dart';
 
 import '../l10n/l10n.dart';
 import 'platform.dart';
+import 'ui/window_controls.dart';
 
-class DesktopWindow with WindowListener, TrayListener {
+class DesktopWindow with WindowListener, TrayListener implements WindowControls {
   DesktopWindow._();
 
   static final instance = DesktopWindow._();
@@ -34,6 +36,12 @@ class DesktopWindow with WindowListener, TrayListener {
   static const _maximizedKey = 'desktop.window_maximized';
 
   final isMaximized = ValueNotifier(false);
+
+  @override
+  ValueListenable<bool> get maximized => isMaximized;
+
+  @override
+  bool get drawsKeys => true;
 
   /// Closing the window hides it to the tray (设置). Off, closing quits.
   final closeToTray = ValueNotifier(true);
@@ -94,12 +102,18 @@ class DesktopWindow with WindowListener, TrayListener {
   /// Edges and corners that resize a window drawn without a frame.
   Widget resizeArea({required Widget child}) => isDesktop ? DragToResizeArea(child: child) : child;
 
-  Future<void> minimize() => windowManager.minimize();
+  @override
+  void minimize() => unawaited(windowManager.minimize());
 
-  Future<void> toggleMaximize() => isMaximized.value ? windowManager.unmaximize() : windowManager.maximize();
+  @override
+  void startDragging() => unawaited(windowManager.startDragging());
+
+  @override
+  void toggleMaximize() => unawaited(isMaximized.value ? windowManager.unmaximize() : windowManager.maximize());
 
   /// The close button: to the tray if that is on and there is one, else quit.
-  Future<void> close() => closeToTray.value && _trayReady ? windowManager.hide() : quit();
+  @override
+  void close() => unawaited(closeToTray.value && _trayReady ? windowManager.hide() : quit());
 
   /// Shows the window and brings it to the front, from the tray or a second start.
   Future<void> bringForward() async {
@@ -181,7 +195,7 @@ class DesktopWindow with WindowListener, TrayListener {
   }
 
   @override
-  void onWindowClose() => unawaited(close());
+  void onWindowClose() => close();
 
   @override
   void onWindowMaximize() {

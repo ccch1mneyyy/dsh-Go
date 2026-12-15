@@ -6,7 +6,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'app.dart';
+import 'desktop/local_computer.dart' show thisComputerOverrides;
 import 'desktop/platform.dart';
+import 'desktop/ui/window_controls.dart' show windowControlsProvider;
 import 'desktop/window.dart';
 import 'dev/frame_probe.dart';
 import 'diagnostics/app_error_log.dart';
@@ -48,7 +50,14 @@ Future<void> _startApp() async {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     SystemChrome.setSystemUIOverlayStyle(dshSystemOverlay(PlatformDispatcher.instance.platformBrightness));
   }
-  runApp(const ProviderScope(child: DshApp()));
+  runApp(
+    ProviderScope(
+      overrides: isDesktop
+          ? [...thisComputerOverrides(), windowControlsProvider.overrideWithValue(DesktopWindow.instance)]
+          : const [],
+      child: const DshApp(),
+    ),
+  );
   _scheduleDeferredWarmup();
 }
 
