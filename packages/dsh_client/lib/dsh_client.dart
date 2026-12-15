@@ -18,6 +18,7 @@ export 'src/exec_hosts_api.dart';
 export 'src/agents_api.dart';
 export 'src/agent_backends_api.dart';
 export 'src/agent_host_api.dart';
+export 'src/computer_api.dart';
 export 'src/gateway_api.dart';
 export 'src/agent_team_api.dart';
 export 'src/agent_transcript.dart';

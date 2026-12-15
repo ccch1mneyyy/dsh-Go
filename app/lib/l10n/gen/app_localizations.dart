@@ -18888,6 +18888,138 @@ abstract class L10n {
   /// **'连上有 Agent 的设备，就能在这里选。'**
   String get companionHiveHelpersNobody;
 
+  /// No description provided for @computerThisComputer.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台电脑'**
+  String get computerThisComputer;
+
+  /// No description provided for @computerErrUnknown.
+  ///
+  /// In zh, this message translates to:
+  /// **'{name} 已经不认识这台设备了，可能在电脑上被移除过。请重新扫码配对。'**
+  String computerErrUnknown(String name);
+
+  /// No description provided for @computerErrVersion.
+  ///
+  /// In zh, this message translates to:
+  /// **'{name} 的版本和这个 App 不兼容，请把两边都更新到最新。'**
+  String computerErrVersion(String name);
+
+  /// No description provided for @computerErrUnreachable.
+  ///
+  /// In zh, this message translates to:
+  /// **'连不上 {name}。请确认它开着，并且和这台设备在同一个网络里。'**
+  String computerErrUnreachable(String name);
+
+  /// No description provided for @computerNoDshTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台电脑上没有 DSH。其他 Agent 和蜂巢照常可用，对话、文件这些要 DSH。'**
+  String get computerNoDshTitle;
+
+  /// No description provided for @computerStartDsh.
+  ///
+  /// In zh, this message translates to:
+  /// **'启动 DSH'**
+  String get computerStartDsh;
+
+  /// No description provided for @computerInstallDsh.
+  ///
+  /// In zh, this message translates to:
+  /// **'安装 DSH'**
+  String get computerInstallDsh;
+
+  /// No description provided for @computerDshFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'DSH 没能启动：{error}'**
+  String computerDshFailed(String error);
+
+  /// No description provided for @computerSectionTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'电脑'**
+  String get computerSectionTitle;
+
+  /// No description provided for @computerSectionFooter.
+  ///
+  /// In zh, this message translates to:
+  /// **'装有 DSH Go 桌面版的电脑，扫它的配对二维码即可，不需要账号和 SSH。'**
+  String get computerSectionFooter;
+
+  /// No description provided for @computerPairEntry.
+  ///
+  /// In zh, this message translates to:
+  /// **'扫码配对电脑'**
+  String get computerPairEntry;
+
+  /// No description provided for @computerPairSubtitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'扫描电脑上 DSH Go 显示的二维码，或粘贴它的配对链接'**
+  String get computerPairSubtitle;
+
+  /// No description provided for @computerPairAddress.
+  ///
+  /// In zh, this message translates to:
+  /// **'地址'**
+  String get computerPairAddress;
+
+  /// No description provided for @computerPairHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'只配对你自己的电脑：这条链接让这台设备获得它的全部 Agent。'**
+  String get computerPairHint;
+
+  /// No description provided for @computerPairErrNotLink.
+  ///
+  /// In zh, this message translates to:
+  /// **'这不是电脑的配对链接。'**
+  String get computerPairErrNotLink;
+
+  /// No description provided for @computerPairErrExpired.
+  ///
+  /// In zh, this message translates to:
+  /// **'配对码过期或已经用过了。请在电脑上重新生成一个。'**
+  String get computerPairErrExpired;
+
+  /// No description provided for @computerPairErrUnreachable.
+  ///
+  /// In zh, this message translates to:
+  /// **'连不上这台电脑。请确认它开着，并且和这台设备在同一个网络里。'**
+  String get computerPairErrUnreachable;
+
+  /// No description provided for @computerPairErrRefused.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台电脑拒绝了配对（版本不兼容或不认识这个码）。'**
+  String get computerPairErrRefused;
+
+  /// No description provided for @computerRemoveTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'移除 {name}？'**
+  String computerRemoveTitle(String name);
+
+  /// No description provided for @computerRemoveBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'移除后这台设备不再连它；要再连需要重新配对。电脑那边的记录不会自动删除。'**
+  String get computerRemoveBody;
+
+  /// No description provided for @computerRemove.
+  ///
+  /// In zh, this message translates to:
+  /// **'移除'**
+  String get computerRemove;
+
+  /// No description provided for @computerRename.
+  ///
+  /// In zh, this message translates to:
+  /// **'名称'**
+  String get computerRename;
+
   /// No description provided for @automaticDiagnosticsRecover.
   ///
   /// In zh, this message translates to:
