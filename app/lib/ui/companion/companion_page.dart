@@ -289,7 +289,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
 
   /// What is under the open log (her input, a question of her host's), as laid out.
   double _bottomHeight = _composerRoom;
-  ({(CompanionMemoryStore, int, int, String?, String, int) key, List<CompanionLogEntry> entries})? _savedLightLog;
+  ({(CompanionMemoryStore, int, int, String?, String, String?) key, List<CompanionLogEntry> entries})? _savedLightLog;
   ({
     (CompanionMemoryStore, int, int, String?, String, String, int, HostRef, Object, bool) key,
     List<({String id, DateTime at, String text})> lines,
@@ -3028,7 +3028,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
         archive['control_revision']! as int,
         role,
         context.l10n.companionLegacyConversation,
-        hive.length,
+        hive.lastOrNull?.id,
       );
       final previous = _savedLightLog;
       if (previous != null && previous.key == key) return previous.entries;
@@ -3173,7 +3173,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
         ),
       );
     }
-    ref.watch(companionHiveProvider.select((hive) => hive.rooms.length));
+    ref.watch(companionHiveProvider.select((hive) => hive.rooms.lastOrNull?.id));
     return CompanionLog(
       key: const ValueKey('log-phone'),
       entries: _visibleLightEntries,

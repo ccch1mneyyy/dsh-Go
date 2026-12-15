@@ -1149,7 +1149,8 @@ class _CompanionAgentVisit {
         retrySource = null;
         phoneAttempt = null;
       }
-      if (submittedRun.error == null) {
+      // Stopped before a word, she has told nothing.
+      if (submittedRun.error == null && submittedRun.text.trim().isNotEmpty) {
         hive.heard([for (final id in turnContext.eventIds) if (id.startsWith('hive:')) id.substring(5)]);
       }
       queueExtraction();
