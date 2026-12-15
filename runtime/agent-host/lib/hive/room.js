@@ -12,6 +12,7 @@
 //   task: id, on: rev, change      a task moves on from the state `rev` names:
 //       {state: open|doing|need|done, who, step, result, question, options, answer, why}
 //   paused: bool                   a person stopped everybody, or lets them go on
+//   trouble: text                  why a member could not go on
 //
 // A task is a chain: each change names the one it was made on. When two were made on the
 // same one, because their authors had not heard of each other, the branch that got further

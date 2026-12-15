@@ -7,6 +7,7 @@
 //  - who rests with a task in hand is reminded once, and then the task is free again;
 //  - what the person says wakes those it is for; what agents say to everybody wakes nobody
 //    and is told at the next thing they do;
+//  - who cannot go on says why in the room, and what it had goes to another;
 //  - when everything is done, the first member is asked to look at the whole.
 // So every task ends up done, waiting for the person, or offered to all and free.
 //
@@ -181,11 +182,18 @@ export class Rooms {
     for (const [room, seat] of this.#seatsOf(key)) {
       if (outcome === 'completed' && wakes.some(wake => wake.room === room.id && wake.reply) && !seat.spoke && !/^\W*pass\W*$/i.test(str(text))) this.#say(room, seat.id, text, [YOU]);
       seat.spoke = false;
+      if (outcome === 'completed') room.opening = undefined;
       this.#passed(room, seat);
-      if (outcome === 'failed') { seat.out = true; this.#letGo(room, seat, headline(why) || 'it could not go on'); }
+      if (outcome === 'failed' && (wakes.some(wake => wake.room === room.id) || this.#held(room, seat))) this.#trouble(room, seat, why);
       // Who stops one of them wants a say in what happens next.
       if (outcome === 'stopped' && (wakes.some(wake => wake.room === room.id) || this.#held(room, seat))) this.#pause(room, YOU);
     }
+  }
+
+  /** Its session would not take what it was woken with. */
+  refused(key, wake, why) {
+    const room = this.#rooms.get(wake.room), seat = room && this.#seatOf(room, key);
+    if (seat) this.#trouble(room, seat, why);
   }
 
   /** An agent has nothing to do and nothing coming. */
@@ -267,9 +275,7 @@ export class Rooms {
       .then(key => this.#peers.wake(key, { text: `${text}\n\n${this.#view(room, seat)}`, ctx: room.ctx, room: room.id, reply }))
       .catch(error => {
         this.#logger?.warn?.(`rooms: ${seat.id} cannot be reached (${error.message})`);
-        seat.out = true;
-        this.#passed(room, seat);
-        this.#letGo(room, seat, headline(error.message));
+        this.#trouble(room, seat, error.message);
       })
       .finally(() => { seat.waking -= 1; this.#offer(room); });
   }
@@ -298,6 +304,26 @@ export class Rooms {
     const first = [...room.seats.values()].find(seat => seat.node === this.#self && !seat.out);
     room.finished = tasks.length;
     if (first) this.#wake(room, first, `Every task in ${this.#address(room)} is done. Check that the whole holds together, put right what does not, and say last what came of it.`, { reply: true });
+  }
+
+  /** It cannot go on until the person speaks again: what it had is another's. */
+  #trouble(room, seat, why) {
+    const reason = headline(why) || 'it could not go on';
+    seat.out = true;
+    this.#passed(room, seat);
+    this.#put(room, seat.id, { trouble: reason });
+    this.#letGo(room, seat, reason);
+    if (room.opening) this.#start(room);
+  }
+
+  /** What the person opened the room for, to the first member that can take it. */
+  #start(room) {
+    if (room.log.board().size > 0 || room.log.paused) return;
+    const able = [...room.seats.values()].filter(seat => seat.node === this.#self && !seat.out), [first] = able;
+    if (!first) return;
+    const others = able.slice(1).map(({ id }) => id).join(' and ');
+    const split = others ? ` If it splits into parts that touch different files, put them on the list (work with add) and take one; ${others} will be woken for the rest. If it does not, do it yourself.` : '';
+    this.#wake(room, first, `The person opened a room and wants this:\n\n${room.opening}\n\nStart on it.${split} Say last, in a line or two, how you go about it or what came of it.`, { reply: true });
   }
 
   /** The turn it had for what it was offered is over. */
@@ -473,11 +499,9 @@ export class Rooms {
     if (chosen.length === 0 || chosen.includes(undefined)) throw new PeerError('pick agents that are on this host');
     const room = this.#open(title || headline(text), cwd, YOU);
     const seats = chosen.map(({ id, label }) => this.#sit(room, YOU, { agent: id, label }));
-    const [first] = seats;
-    this.#say(room, YOU, text, [], [first]);
-    const others = seats.slice(1).map(({ id }) => id).join(' and ');
-    const split = others ? ` If it splits into parts that touch different files, put them on the list (work with add) and take one; ${others} will be woken for the rest. If it does not, do it yourself.` : '';
-    this.#wake(room, first, `The person opened a room and wants this:\n\n${text}\n\nStart on it.${split} Say last, in a line or two, how you go about it or what came of it.`, { reply: true });
+    this.#say(room, YOU, text, [], seats.slice(0, 1));
+    room.opening = text;
+    this.#start(room);
     return room.id;
   }
 

@@ -241,6 +241,8 @@ export class AgentHub {
         resumable: kindOf(backend.id) === 'acp' ? detection?.installed === true : backend.catalog !== undefined,
       };
     }));
+    // Whoever was just found, or signed in, can be asked from now on.
+    if (only?.length !== 0) this.#peers?.rooms.look();
     return rows;
   }
 

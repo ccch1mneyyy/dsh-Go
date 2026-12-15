@@ -341,6 +341,7 @@ export class Peers {
       party.delivery = undefined;
       this.#logger?.warn?.(`peers: ${party.key} did not take a message (${reason})`);
       if (isAsk(ctx) && open(ctx)) this.#settle(ctx, 'failed', reason);
+      for (const wake of wakes) this.rooms?.refused(party.key, wake, reason);
       this.#deliver(party);
     };
     driver.deliver(party.key, delivery.id, parts.join('\n\n')).then(({ accepted, reason }) => { if (!accepted) fail(reason ?? 'it was refused'); }, error => fail(error.message));

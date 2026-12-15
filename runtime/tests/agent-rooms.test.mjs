@@ -32,7 +32,7 @@ async function stage(t, agents, play, dataRoot) {
   const driver = {
     owns: () => true, agents: async () => agents.map(id => ({ id, label: id.toUpperCase() })),
     open: async (agent, cwd, session) => { const key = `${agent}/${session ?? ++opened}`; if (!sessions.has(key)) sessions.set(key, { agent, cwd, busy: false, heard: [], said: [], turns: 0, resumed: Boolean(session) }); return key; },
-    deliver: async (key, id, text) => { void run(key, id, text); return { accepted: true }; },
+    deliver: async (key, id, text) => { if (sessions.get(key).agent === 'mute') return { accepted: false, reason: 'no model is chosen' }; void run(key, id, text); return { accepted: true }; },
     stop: async key => { sessions.get(key).stop = true; }, idle: key => sessions.has(key) && !sessions.get(key).busy,
     describe: key => sessions.has(key) ? { key, agent: sessions.get(key).agent, label: sessions.get(key).agent.toUpperCase(), cwd: '/work', busy: sessions.get(key).busy } : undefined,
     sessions: () => [...sessions.keys()].map(driver.describe), read: () => [],
@@ -146,6 +146,17 @@ test('stopping holds everybody until the person speaks; a restart keeps the room
   assert(again.sessions.get('a/1').resumed, 'it goes on in the session it had');
   assert.deepEqual(again.tasks(id).map(line => line.replace(/ [ab] taken/, '')), ['one done a one is done', 'two done']);
   assert(!again.room(id).paused);
+});
+
+test('who cannot go on says why, and the next one takes over', async t => {
+  const s = await stage(t, ['mute', 'sick', 'b'], async ({ agent, text, call }) => {
+    if (agent === 'sick') throw new Error('out of credit\nand a long trace');
+    if (/opened a room/.test(text)) { assert.doesNotMatch(text, /will be woken/); await call('work', { add: { title: 'all of it' } }); await call('work', { take: idOf(await call('work', {}), 'all of it') }); await call('work', { done: 'b did it' }); }
+    return 'done';
+  });
+  const id = await s.rooms.open({ agents: ['mute', 'sick', 'b'], cwd: '/work', text: 'do it' }); await s.settle();
+  assert.deepEqual(s.room(id).all().filter(record => record.trouble).map(({ by, trouble }) => [by, trouble]), [['mute', 'no model is chosen'], ['sick', 'out of credit']]);
+  assert.deepEqual(s.tasks(id), ['all of it done b b did it']);
 });
 
 test('a room that only makes work for itself stops and asks', async t => {
