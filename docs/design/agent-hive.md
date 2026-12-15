@@ -9,7 +9,7 @@ Claude、Codex、DSH 和其他 Agent 在同一台主机上地位相同：能互�
 | 群 | 几个 Agent 怎样一起做一件事 | `lib/hive/room.js`、`lib/agents/rooms.js`，App 侧 `hive/room.dart` |
 | 界面 | 让人看懂、能插手 | `app/lib/ui/hive/`、`app/lib/ui/chat/widgets/peer_message.dart` |
 
-`lib/` 在 `runtime/agent-host` 和 `runtime/bridge/dsh-go-bridge` 各有一份，内容必须相同；桥多一个 `dsh-peer.js`，让 DSH 会话也成为其中一员。
+`lib/` 在 `runtime/agent-host` 和 `runtime/bridge/dsh-go-bridge` 各有一份，内容必须相同；桥多一个 `dsh-peer.js`，让 DSH 会话也成为其中一员。电脑上没有桥，DSH 用自己的 ACP 模式（`dsh --profile acp`）加入，在列表里是 `acp:dsh`；已经有桥的主机不再列它。
 
 ## 流
 
@@ -46,6 +46,7 @@ App 在 Agent 通道上发 `{op:"link", node}`，主机回 `{node}`，之后同�
 - 不等也可以：结束这一轮，有了回答会被叫醒。
 - 一轮的最后一段话就是对这一轮所为提问的回答。没回答也会告诉对方，每个提问都有结果。
 - 一次请求最多引出 20 次提问，用完就停下来告诉人。留言不叫醒任何人。
+- 没有在等的回答却去 `wait`，会得知眼下该做什么：自己的任务做完了就交，空着的可以拿，别盯着别人的进度。
 - 消息的**第一行写结论**，细节在后。界面的摘要就是这一行。超过 4,000 字的回答先给开头，`read(from: "a7")` 取全文。
 
 消息不携带权限。每个 Agent 能动什么仍由它自己的会话设置决定，Agent 不能替人批准。
@@ -59,7 +60,7 @@ App 在 Agent 通道上发 `{op:"link", node}`，主机回 `{node}`，之后同�
   open  {title, cwd}             这个群要做什么
   seat  {id, agent, node, label} 一个成员
   say   文字, to: [成员]          不写 to 就是对所有人
-  add   {id, title, steps, needs} 一件任务
+  add   {id, title, details, steps, needs} 一件任务；title 给人看，details 给做的人看
   task  id, on: 上一次改动, change 任务的改动：state 为 open、doing、need、done
   paused 是否都停下了
   trouble 某个成员为什么做不下去
@@ -69,21 +70,25 @@ App 在 Agent 通道上发 `{op:"link", node}`，主机回 `{node}`，之后同�
 
 主机只做不花模型额度的事：
 
-- 一件没人做的任务，每次给一个空闲成员看，每人一次；它答复之前替它留着。
+- 一件没人做的任务，每次给一个空闲成员看，每人一次；它答复之前替它留着。有人做完一件事，没接过的人可以重新看一遍。
+- 谁都不接、也没人在忙时，点名交给一个人，只点一次；还是不行就留给人，界面写「停在…」。
 - 手里有任务却停下来的，提醒一次；再停，任务放回去。
+- 操作没被允许的成员会得知这一点，再想别的办法，群不因此停下。
 - 人说的话叫醒对应的成员；Agent 对所有人说的话不叫醒谁，下次做事时一起看到。
 - 做不下去的成员会在群里写明原因，手里的活转给别人。第一个成员做不下去，就由下一个来分工。
 - 全部做完后，请第一个成员检查整体并说明结果。
 - 人停下任何一个成员，整个群都停住，等人再开口。
 - 来回满 60 次而人一直没说话，停下来问要不要继续。
 
-`work` 的参数：`title`+`with` 开群；`add` 加任务；`take` 认领；`step` 报进度；`done` 完成；`drop` 放回；`ask`+`options` 请人决定。每次都返回当前的任务和上次之后的新消息。
+`work` 的参数：`title`+`with` 开群；`add` 加任务；`take` 认领；`step` 报进度；`done` 完成；`drop` 放回；`ask`+`options` 请人决定。每次都返回当前的任务和上次之后的新消息；`details` 只给正在做或可以认领的那一位。
+
+成员自己的待办清单就是任务的进度：手里有任务时更新清单，步骤跟着变，不用另外报。
 
 ### 主机发布的流
 
 | 流 | 内容 |
 |---|---|
-| `节点/hive` | `{here:{id,name,agents,sessions}}`，以及每个群一条 `{room,title,cwd}` |
+| `节点/hive` | `{here:{id,name,agents,sessions}}`，以及每个群一条 `{room,title,cwd}`；在忙的会话带 `doing:{name,args}`，是它正在调用的工具和对象（文件、命令、查询，每项最多 200 字） |
 | `节点/talk` | 群外的来往：`{time,from,to,kind,text,ask?}`，`kind` 为 `ask`、`answer`、`silent`、`note`；留最近 500 条 |
 | `节点/t/<群>` | 群的全部记录 |
 
@@ -101,11 +106,12 @@ App 在 Agent 通道上发 `{op:"link", node}`，主机回 `{node}`，之后同�
 | `room-assign` | `room`、`task`、`to` |
 | `room-answer` | `room`、`task`、`text` |
 | `room-stop` | `room` |
+| `peer-defaults` | `defaults`：各 Agent 新会话的模型、模式等，群里叫来的成员沿用 |
 
 ## 界面
 
 - **蜂巢页**：一台设备是一小片蜂巢，一个 Agent 占一格；同一个 Agent 同时在做几件事，就多占几格。格子里的蜜是任务进度，边上转的光表示在忙，三个点表示被问到了，「?」表示在等人。消息沿着格子之间的缝隙走。时间条可以回看最近一小时，画面由同一批记录按时间重算。没有东西在动时，画面不重绘。
-- **群页**：任务钉在上面，点开能看步骤、补一句、指定谁来做。长消息先显示第一行。等人决定的问题固定在输入框上方。
+- **群页**：任务钉在上面，写着谁在做、正在改哪个文件或跑哪条命令；点开能看步骤、补一句、指定谁来做。长消息先显示第一行。等人决定的问题、等人允许的操作固定在输入框上方。
 - **对话里**：别的 Agent 发来的话是带它标志的气泡；一轮里的来往合成一条「对话条」，不收进过程里。
 
 ## 现在还没有的
