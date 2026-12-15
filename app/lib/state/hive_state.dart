@@ -1,0 +1,380 @@
+// The hive as the phone sees it: the Hosts it is connected to, the agents on them,
+// what they say to each other and the rooms they work in. Everything the hive page
+// and the room pages show is worked out here from what [HiveWatch] brings, now or at
+// an earlier moment, so playing the last hour again needs nothing more than a time.
+
+import 'dart:async';
+
+import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../l10n/l10n.dart';
+import 'connection_state.dart';
+import 'hosts_state.dart';
+
+/// A Host's hive, followed while something shows it. The stream starts with an
+/// empty view: the device is there before its agents are known.
+final hiveWatchProvider = Provider.autoDispose.family<HiveWatch, DshClient>((ref, client) {
+  final watch = HiveWatch(client.openAgentChannel());
+  ref.onDispose(() => unawaited(watch.dispose()));
+  return watch;
+});
+
+final _hiveViewProvider = StreamProvider.autoDispose.family<HiveHostView, DshClient>((ref, client) async* {
+  final watch = ref.watch(hiveWatchProvider(client));
+  yield watch.view;
+  final changes = StreamController<HiveHostView>();
+  final heard = watch.changes.listen(changes.add);
+  ref.onDispose(() {
+    unawaited(heard.cancel());
+    unawaited(changes.close());
+  });
+  // Older Hosts keep no rooms: their device stays empty.
+  unawaited(watch.start().then((_) {}, onError: (Object _) {}));
+  yield* changes.stream;
+});
+
+/// One device of the hive and what is known of it. [watch] is null where nothing can
+/// be asked of it.
+@immutable
+class HiveSource {
+  const HiveSource({
+    required this.host,
+    required this.name,
+    required this.phone,
+    required this.view,
+    this.client,
+    this.watch,
+  });
+
+  final HostRef host;
+  final String name;
+
+  /// The phone in the person's hand.
+  final bool phone;
+  final HiveHostView view;
+  final DshClient? client;
+  final HiveWatch? watch;
+}
+
+/// The phone first, then the Host the App works with when that is another device.
+final hiveSourcesProvider = Provider.autoDispose<List<HiveSource>>((ref) {
+  HiveSource source(HostRef host, HostConnection? connection, {required bool phone}) {
+    final client = connection?.client, reach = client != null && client.canReachAgentBackends;
+    final view = reach ? ref.watch(_hiveViewProvider(client)).value : null;
+    return HiveSource(
+      host: host,
+      name: phone ? appL10n.commonThisPhone : connection?.name ?? connection?.label ?? view?.name ?? '',
+      phone: phone,
+      view: view ?? HiveHostView.empty,
+      client: client,
+      watch: reach ? ref.watch(hiveWatchProvider(client)) : null,
+    );
+  }
+
+  final active = ref.watch(activeHostProvider), connection = ref.watch(activeConnectionProvider).value;
+  final remote = active.kind != HostKind.local && connection != null && !connection.isLocal;
+  return [
+    source(HostRef.local, ref.watch(localConnectionProvider).value, phone: true),
+    if (remote) source(active, connection, phone: false),
+  ];
+});
+
+/// A cell of the honeycomb: an agent, or the person.
+@immutable
+class HiveCell {
+  const HiveCell({
+    required this.id,
+    required this.device,
+    required this.agent,
+    required this.name,
+    this.session,
+    this.busy = false,
+    this.waiting = false,
+    this.asked = false,
+    this.task,
+    this.room,
+  });
+
+  /// [HiveCell.id] of the person.
+  static const you = 'you';
+
+  final String id;
+
+  /// Its place in [HiveModel.devices].
+  final int device;
+
+  /// The backend (`codex`); [you] for the person.
+  final String agent;
+  final String name;
+
+  /// The session it works in, when it has one.
+  final String? session;
+  final bool busy;
+
+  /// It cannot go on without the person.
+  final bool waiting;
+
+  /// Another agent waits for its answer.
+  final bool asked;
+
+  /// What it has in hand, and the room that is for.
+  final RoomTask? task;
+  final String? room;
+
+  bool get isYou => agent == you;
+}
+
+enum HiveEventKind { say, claim, step, done, need, back, trouble }
+
+/// Something that happened, for the map, the list and the timeline alike.
+@immutable
+class HiveEvent {
+  const HiveEvent({
+    required this.id,
+    required this.time,
+    required this.kind,
+    required this.from,
+    required this.text,
+    this.to = const [],
+    this.all = false,
+    this.ask = false,
+    this.about,
+    this.room,
+    this.task,
+  });
+
+  final String id;
+  final int time;
+  final HiveEventKind kind;
+
+  /// Cells.
+  final String from;
+  final List<String> to;
+
+  /// Said to everybody in the room.
+  final bool all;
+
+  /// It wants an answer.
+  final bool ask;
+
+  /// The ask it is, or answers.
+  final String? about;
+
+  /// What was said, or the task's title; for a step, the step that comes next.
+  final String text;
+  final String? room;
+  final RoomTask? task;
+
+  /// What a glance shows.
+  String get headline => headlineOf(text);
+}
+
+@immutable
+class HiveRoom {
+  const HiveRoom({required this.id, required this.source, required this.log, required this.view, required this.cells});
+
+  final String id;
+  final HiveSource source;
+  final RoomLog log;
+  final RoomView view;
+
+  /// Where each seat is on the map; the person is [roomYou].
+  final Map<String, String> cells;
+
+  int get last => view.records.lastOrNull?.time ?? 0;
+  int get done => view.tasks.values.where((task) => task.state == RoomTaskState.done).length;
+
+  /// The first decision that waits for the person.
+  RoomTask? get question => view.tasks.values.where((task) => task.state == RoomTaskState.need).firstOrNull;
+}
+
+@immutable
+class HiveModel {
+  const HiveModel({required this.devices, required this.cells, required this.rooms, required this.events});
+
+  final List<HiveSource> devices;
+
+  /// Cells by id: the person's first, then device by device.
+  final Map<String, HiveCell> cells;
+
+  /// The one last spoken in first.
+  final List<HiveRoom> rooms;
+
+  /// Oldest first.
+  final List<HiveEvent> events;
+
+  int get agents => cells.length - 1;
+  int get busy => cells.values.where((cell) => cell.busy).length;
+
+  HiveRoom? room(String? id) => rooms.where((room) => room.id == id).firstOrNull;
+
+  /// The cells that work with [id] on something.
+  Set<String> matesOf(String id) => {
+    for (final room in rooms)
+      if (room.cells.containsValue(id)) ...room.cells.values,
+  }..remove(id);
+
+  /// The hive now, or as it was at [until] (milliseconds).
+  factory HiveModel.of(List<HiveSource> sources, {int? until}) {
+    final cells = <String, HiveCell>{
+      HiveCell.you: HiveCell(id: HiveCell.you, device: 0, agent: HiveCell.you, name: appL10n.hiveYou),
+    };
+    final rooms = <HiveRoom>[], events = <HiveEvent>[];
+    for (final (index, source) in sources.indexed) {
+      final view = source.view, at = '${source.host.kind.name}:${source.host.id}';
+      // A cell for every agent, and one more for each further session of it at work.
+      final bySession = <String, String>{};
+      final found = <String, ({String agent, String name, HiveSession? session})>{};
+      for (final agent in view.agents) {
+        final working = [
+          for (final session in view.sessions)
+            if (session.agent == agent.id && (session.busy || session.waiting || session.room != null)) session,
+        ];
+        final name = hiveAgentName(agent.id, agent.label);
+        found['$at/${agent.id}'] = (agent: agent.id, name: name, session: working.firstOrNull);
+        for (final (n, session) in working.indexed) {
+          final id = n == 0 ? '$at/${agent.id}' : '$at/${session.key}';
+          bySession[session.key] = id;
+          found[id] = (agent: agent.id, name: name, session: session);
+        }
+      }
+      String cellOf(String key) => bySession[key] ?? '$at/${key.split('/').first}';
+
+      final held = <String, ({RoomTask task, String room})>{};
+      for (final MapEntry(key: id, value: log) in view.rooms.entries) {
+        final shown = log.view(until: until);
+        if (shown.records.isEmpty) continue;
+        final seats = {
+          roomYou: HiveCell.you,
+          for (final seat in shown.seats.values)
+            seat.id: switch (view.sessions.where((s) => s.room == id && s.seat == seat.id).firstOrNull) {
+              final session? => cellOf(session.key),
+              null => '$at/${seat.agent}',
+            },
+        };
+        rooms.add(HiveRoom(id: id, source: source, log: log, view: shown, cells: seats));
+        for (final seat in shown.seats.keys) {
+          if (shown.held(seat) case final task?) held[seats[seat]!] = (task: task, room: id);
+        }
+        events.addAll(_eventsOf(id, shown, seats));
+      }
+      final answered = {
+        for (final talk in view.talk)
+          if (talk.kind == PeerMessageKind.answer || talk.kind == PeerMessageKind.noAnswer) talk.ask,
+      };
+      final asked = <String>{};
+      for (final (n, talk) in view.talk.indexed) {
+        if (until != null && talk.time > until) continue;
+        final wants = talk.kind == PeerMessageKind.ask;
+        if (wants && until == null && !answered.contains(talk.ask)) asked.add(cellOf(talk.to));
+        if (talk.text.isEmpty) continue;
+        events.add(
+          HiveEvent(
+            id: '$at#${talk.time}#$n',
+            time: talk.time,
+            kind: HiveEventKind.say,
+            from: cellOf(talk.from),
+            to: [cellOf(talk.to)],
+            ask: wants,
+            about: talk.ask,
+            text: talk.text,
+          ),
+        );
+      }
+      found.forEach((id, cell) {
+        final (:task, :room) = held[id] ?? (task: null, room: cell.session?.room);
+        // An earlier moment is known by what was in hand, not by what ran.
+        final now = until == null, session = now ? cell.session : null;
+        cells[id] = HiveCell(
+          id: id,
+          device: index,
+          agent: cell.agent,
+          name: cell.name,
+          session: cell.session?.key,
+          busy: now ? session?.busy ?? false : task?.state == RoomTaskState.doing,
+          waiting: task?.state == RoomTaskState.need || (session?.waiting ?? false),
+          asked: asked.contains(id) && (session?.busy ?? false),
+          task: task,
+          room: room,
+        );
+      });
+    }
+    rooms.sort((a, b) => b.last - a.last);
+    events
+      ..removeWhere((event) => !cells.containsKey(event.from))
+      ..sort((a, b) => a.time - b.time);
+    return HiveModel(devices: sources, cells: cells, rooms: rooms, events: events);
+  }
+
+  static Iterable<HiveEvent> _eventsOf(String room, RoomView view, Map<String, String> cells) sync* {
+    for (final record in view.records) {
+      final from = cells[record.by];
+      if (from == null) continue;
+      HiveEvent event(
+        HiveEventKind kind,
+        String text, {
+        List<String> to = const [],
+        bool ask = false,
+        RoomTask? task,
+      }) => HiveEvent(
+        id: record.id,
+        time: record.time,
+        kind: kind,
+        from: from,
+        to: to.isNotEmpty || kind != HiveEventKind.say
+            ? to
+            : [
+                for (final cell in {...cells.values})
+                  if (cell != from) cell,
+              ],
+        all: kind == HiveEventKind.say && to.isEmpty,
+        ask: ask,
+        about: kind == HiveEventKind.say ? record.ask : null,
+        text: text,
+        room: room,
+        task: task,
+      );
+      if (record.say case final say? when say.isNotEmpty) {
+        yield event(
+          HiveEventKind.say,
+          say,
+          to: [for (final seat in record.to) ?cells[seat]],
+          ask: record.kind == 'ask',
+        );
+        continue;
+      }
+      if (record.trouble case final why?) yield event(HiveEventKind.trouble, why);
+      final change = record.change, task = view.tasks[record.task];
+      if (change == null || task == null) continue;
+      final who = cells[change['who'] ?? task.who] ?? from;
+      HiveEvent at(String cell, HiveEventKind kind, String text) =>
+          HiveEvent(id: record.id, time: record.time, kind: kind, from: cell, text: text, room: room, task: task);
+      switch (change['state']) {
+        case 'doing' when change['who'] != null:
+          yield at(who, HiveEventKind.claim, task.title);
+        case 'done':
+          yield at(from, HiveEventKind.done, task.title);
+        case 'need':
+          yield at(from, HiveEventKind.need, '${change['question'] ?? task.title}');
+        case 'open':
+          yield at(from, HiveEventKind.back, task.title);
+        case null when change['step'] is int:
+          final step = change['step'] as int;
+          yield at(from, HiveEventKind.step, step < task.steps.length ? task.steps[step] : task.title);
+      }
+    }
+  }
+}
+
+/// What people call an agent.
+String hiveAgentName(String id, String label) => switch (id) {
+  'dsh' => 'DSH',
+  'claude' => 'Claude',
+  'codex' => 'Codex',
+  _ => label,
+};
+
+/// The hive now.
+final hiveProvider = Provider.autoDispose<HiveModel>((ref) => HiveModel.of(ref.watch(hiveSourcesProvider)));

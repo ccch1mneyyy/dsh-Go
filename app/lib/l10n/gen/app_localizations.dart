@@ -24505,6 +24505,396 @@ abstract class L10n {
   /// **'这台设备不能听你开口'**
   String get harmonyPluginVoiceUnavailable;
 
+  /// No description provided for @hiveTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'蜂巢'**
+  String get hiveTitle;
+
+  /// No description provided for @hiveSubtitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'看 Agent 们在哪、在做什么，拉几个一起做事'**
+  String get hiveSubtitle;
+
+  /// No description provided for @hiveYou.
+  ///
+  /// In zh, this message translates to:
+  /// **'你'**
+  String get hiveYou;
+
+  /// No description provided for @hiveOnline.
+  ///
+  /// In zh, this message translates to:
+  /// **'在线'**
+  String get hiveOnline;
+
+  /// No description provided for @hiveBusy.
+  ///
+  /// In zh, this message translates to:
+  /// **'在忙'**
+  String get hiveBusy;
+
+  /// No description provided for @hiveIdle.
+  ///
+  /// In zh, this message translates to:
+  /// **'空闲'**
+  String get hiveIdle;
+
+  /// No description provided for @hiveWaitsForYou.
+  ///
+  /// In zh, this message translates to:
+  /// **'等你决定'**
+  String get hiveWaitsForYou;
+
+  /// No description provided for @hiveCounts.
+  ///
+  /// In zh, this message translates to:
+  /// **'{devices} 台设备 · {agents} 个 Agent · {busy} 个在忙'**
+  String hiveCounts(int devices, int agents, int busy);
+
+  /// No description provided for @hiveCountsQuiet.
+  ///
+  /// In zh, this message translates to:
+  /// **'{devices} 台设备 · {agents} 个 Agent'**
+  String hiveCountsQuiet(int devices, int agents);
+
+  /// No description provided for @hiveLastHour.
+  ///
+  /// In zh, this message translates to:
+  /// **'最近 1 小时'**
+  String get hiveLastHour;
+
+  /// No description provided for @hiveBackToNow.
+  ///
+  /// In zh, this message translates to:
+  /// **'{time} · 回到现在'**
+  String hiveBackToNow(String time);
+
+  /// No description provided for @hiveJustNow.
+  ///
+  /// In zh, this message translates to:
+  /// **'刚刚'**
+  String get hiveJustNow;
+
+  /// No description provided for @hiveSecondsAgo.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 秒前'**
+  String hiveSecondsAgo(int count);
+
+  /// No description provided for @hiveMinutesAgo.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 分钟前'**
+  String hiveMinutesAgo(int count);
+
+  /// No description provided for @hiveHoursAgo.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 小时前'**
+  String hiveHoursAgo(int count);
+
+  /// No description provided for @hiveDaysAgo.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 天前'**
+  String hiveDaysAgo(int count);
+
+  /// No description provided for @hiveClaimed.
+  ///
+  /// In zh, this message translates to:
+  /// **'认领了「{task}」'**
+  String hiveClaimed(String task);
+
+  /// No description provided for @hiveFinished.
+  ///
+  /// In zh, this message translates to:
+  /// **'做完了「{task}」'**
+  String hiveFinished(String task);
+
+  /// No description provided for @hiveGaveBack.
+  ///
+  /// In zh, this message translates to:
+  /// **'放下了「{task}」'**
+  String hiveGaveBack(String task);
+
+  /// No description provided for @hiveAsksYou.
+  ///
+  /// In zh, this message translates to:
+  /// **'问你：{question}'**
+  String hiveAsksYou(String question);
+
+  /// No description provided for @hiveWaitsOn.
+  ///
+  /// In zh, this message translates to:
+  /// **'等你：{task}'**
+  String hiveWaitsOn(String task);
+
+  /// No description provided for @hiveDoing.
+  ///
+  /// In zh, this message translates to:
+  /// **'{agent} 在{task}'**
+  String hiveDoing(String agent, String task);
+
+  /// No description provided for @hiveAllDone.
+  ///
+  /// In zh, this message translates to:
+  /// **'都做完了'**
+  String get hiveAllDone;
+
+  /// No description provided for @hiveNobodyYet.
+  ///
+  /// In zh, this message translates to:
+  /// **'等人认领'**
+  String get hiveNobodyYet;
+
+  /// No description provided for @hiveStopped.
+  ///
+  /// In zh, this message translates to:
+  /// **'停下了'**
+  String get hiveStopped;
+
+  /// No description provided for @hiveNoTasks.
+  ///
+  /// In zh, this message translates to:
+  /// **'{agent} 在看怎么分工'**
+  String hiveNoTasks(String agent);
+
+  /// No description provided for @hiveNewRoom.
+  ///
+  /// In zh, this message translates to:
+  /// **'拉一个群'**
+  String get hiveNewRoom;
+
+  /// No description provided for @hiveNewRoomHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'想做成什么？'**
+  String get hiveNewRoomHint;
+
+  /// No description provided for @hiveNewRoomWho.
+  ///
+  /// In zh, this message translates to:
+  /// **'叫上谁'**
+  String get hiveNewRoomWho;
+
+  /// No description provided for @hiveNewRoomWhere.
+  ///
+  /// In zh, this message translates to:
+  /// **'在哪个文件夹'**
+  String get hiveNewRoomWhere;
+
+  /// No description provided for @hiveNewRoomHome.
+  ///
+  /// In zh, this message translates to:
+  /// **'主目录'**
+  String get hiveNewRoomHome;
+
+  /// No description provided for @hiveNewRoomStart.
+  ///
+  /// In zh, this message translates to:
+  /// **'开始'**
+  String get hiveNewRoomStart;
+
+  /// No description provided for @hiveNewRoomAbout.
+  ///
+  /// In zh, this message translates to:
+  /// **'第一个会先看怎么分工，别的会来认领。'**
+  String get hiveNewRoomAbout;
+
+  /// No description provided for @hiveEmptyTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没有一起做过事'**
+  String get hiveEmptyTitle;
+
+  /// No description provided for @hiveEmptyText.
+  ///
+  /// In zh, this message translates to:
+  /// **'拉几个 Agent 进一个群，说说想做成什么，它们自己分工。'**
+  String get hiveEmptyText;
+
+  /// No description provided for @hiveNoAgents.
+  ///
+  /// In zh, this message translates to:
+  /// **'这里还没有 Agent'**
+  String get hiveNoAgents;
+
+  /// No description provided for @hiveNoAgentsText.
+  ///
+  /// In zh, this message translates to:
+  /// **'连上一台电脑，或在设置里装一个 Agent，它就会住进来。'**
+  String get hiveNoAgentsText;
+
+  /// No description provided for @hiveSayTo.
+  ///
+  /// In zh, this message translates to:
+  /// **'对{name}说…'**
+  String hiveSayTo(String name);
+
+  /// No description provided for @hiveEverybody.
+  ///
+  /// In zh, this message translates to:
+  /// **'大家'**
+  String get hiveEverybody;
+
+  /// No description provided for @hiveOpenChat.
+  ///
+  /// In zh, this message translates to:
+  /// **'打开会话'**
+  String get hiveOpenChat;
+
+  /// No description provided for @hiveSend.
+  ///
+  /// In zh, this message translates to:
+  /// **'发送'**
+  String get hiveSend;
+
+  /// No description provided for @hiveClose.
+  ///
+  /// In zh, this message translates to:
+  /// **'关闭'**
+  String get hiveClose;
+
+  /// No description provided for @hiveExchanged.
+  ///
+  /// In zh, this message translates to:
+  /// **'来往 {count} 条'**
+  String hiveExchanged(int count);
+
+  /// No description provided for @hiveThisDevice.
+  ///
+  /// In zh, this message translates to:
+  /// **'你手上的这台'**
+  String get hiveThisDevice;
+
+  /// No description provided for @hiveConnected.
+  ///
+  /// In zh, this message translates to:
+  /// **'已连接'**
+  String get hiveConnected;
+
+  /// No description provided for @roomMembers.
+  ///
+  /// In zh, this message translates to:
+  /// **'{agents} 个 Agent 和你'**
+  String roomMembers(int agents);
+
+  /// No description provided for @roomBoard.
+  ///
+  /// In zh, this message translates to:
+  /// **'看板'**
+  String get roomBoard;
+
+  /// No description provided for @roomProgress.
+  ///
+  /// In zh, this message translates to:
+  /// **'{total} 件做完 {done} 件'**
+  String roomProgress(int total, int done);
+
+  /// No description provided for @roomNobody.
+  ///
+  /// In zh, this message translates to:
+  /// **'没人认领'**
+  String get roomNobody;
+
+  /// No description provided for @roomYourCall.
+  ///
+  /// In zh, this message translates to:
+  /// **'等你'**
+  String get roomYourCall;
+
+  /// No description provided for @roomTook.
+  ///
+  /// In zh, this message translates to:
+  /// **'{agent} 用了 {minutes} 分钟'**
+  String roomTook(String agent, int minutes);
+
+  /// No description provided for @roomGiveTo.
+  ///
+  /// In zh, this message translates to:
+  /// **'叫谁来做'**
+  String get roomGiveTo;
+
+  /// No description provided for @roomAddTo.
+  ///
+  /// In zh, this message translates to:
+  /// **'补一句给 {agent}…'**
+  String roomAddTo(String agent);
+
+  /// No description provided for @roomAbout.
+  ///
+  /// In zh, this message translates to:
+  /// **'「{task}」{text}'**
+  String roomAbout(String task, String text);
+
+  /// No description provided for @roomWhole.
+  ///
+  /// In zh, this message translates to:
+  /// **'看原文 · {count} 字'**
+  String roomWhole(int count);
+
+  /// No description provided for @roomLess.
+  ///
+  /// In zh, this message translates to:
+  /// **'收起'**
+  String get roomLess;
+
+  /// No description provided for @roomWorking.
+  ///
+  /// In zh, this message translates to:
+  /// **'{agent} 在{task}'**
+  String roomWorking(String agent, String task);
+
+  /// No description provided for @roomPaused.
+  ///
+  /// In zh, this message translates to:
+  /// **'都停下了，说句话就接着做'**
+  String get roomPaused;
+
+  /// No description provided for @roomAddTask.
+  ///
+  /// In zh, this message translates to:
+  /// **'加一件事'**
+  String get roomAddTask;
+
+  /// No description provided for @roomStopAll.
+  ///
+  /// In zh, this message translates to:
+  /// **'全部停下'**
+  String get roomStopAll;
+
+  /// No description provided for @roomOther.
+  ///
+  /// In zh, this message translates to:
+  /// **'别的…'**
+  String get roomOther;
+
+  /// No description provided for @roomFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有送到：{reason}'**
+  String roomFailed(String reason);
+
+  /// No description provided for @roomWaitsFor.
+  ///
+  /// In zh, this message translates to:
+  /// **'要等「{task}」'**
+  String roomWaitsFor(String task);
+
+  /// No description provided for @hiveTrouble.
+  ///
+  /// In zh, this message translates to:
+  /// **'没能继续：{reason}'**
+  String hiveTrouble(String reason);
+
+  /// No description provided for @roomNewTask.
+  ///
+  /// In zh, this message translates to:
+  /// **'要做什么？'**
+  String get roomNewTask;
+
   /// No description provided for @hostDetailsConnectionType.
   ///
   /// In zh, this message translates to:

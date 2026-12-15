@@ -1,0 +1,175 @@
+// An hour of work on two devices, as their Hosts would tell it.
+import 'package:dsh_app/state/hive_state.dart';
+import 'package:dsh_app/state/hosts_state.dart';
+import 'package:dsh_client/dsh_client.dart';
+
+/// 2026-12-16 10:00 UTC, in milliseconds: the sample's present.
+const hiveNow = 1797415200000;
+
+int _ago(double minutes) => hiveNow - (minutes * 60000).round();
+
+class _Room {
+  _Room(String title, List<String> agents, double ago) {
+    put(ago, {
+      'by': 'you',
+      'open': {'title': title, 'cwd': '/work/dsh-app'},
+    });
+    for (final agent in agents) {
+      put(ago, {
+        'by': 'you',
+        'seat': {
+          'id': agent,
+          'agent': agent,
+          'node': 'pc',
+          'label': agent == 'acp:agy' ? 'Antigravity' : hiveAgentName(agent, agent),
+        },
+      });
+    }
+  }
+
+  final log = RoomLog();
+  final _rev = <String, String>{};
+  var _clock = 0;
+
+  String put(double ago, Map<String, Object?> body) {
+    final id = '${++_clock}.pc.$_clock';
+    log.know(
+      RoomRecord.fromJson({
+        'id': id,
+        'at': [_clock, 'pc'],
+        'time': _ago(ago),
+        ...body,
+      })!,
+    );
+    return id;
+  }
+
+  void say(double ago, String by, String text, {String? to, String? asks, String? answers}) => put(ago, {
+    'by': by,
+    'say': text,
+    'to': [?to],
+    if (asks ?? answers case final ask?) ...{'kind': asks == null ? 'answer' : 'ask', 'ask': ask},
+  });
+
+  void add(double ago, String by, String id, String title, List<String> steps, [List<String> needs = const []]) =>
+      _rev[id] = put(ago, {
+        'by': by,
+        'add': {'id': id, 'title': title, 'steps': steps, 'needs': needs},
+      });
+
+  void change(double ago, String by, String id, Map<String, Object?> change) =>
+      _rev[id] = put(ago, {'by': by, 'task': id, 'on': _rev[id], 'change': change});
+}
+
+HiveHostView _view(
+  String name,
+  List<String> agents, {
+  List<HiveSession> sessions = const [],
+  Map<String, RoomLog> rooms = const {},
+  List<HiveTalk> talk = const [],
+}) => HiveHostView(
+  id: name,
+  name: name,
+  agents: [for (final id in agents) (id: id, label: hiveAgentName(id, id == 'acp:agy' ? 'Antigravity' : id))],
+  sessions: sessions,
+  rooms: rooms,
+  talk: talk,
+);
+
+HiveSession _session(String key, {String? room, bool busy = false, bool waiting = false}) => (
+  key: key,
+  agent: key.split('/').first,
+  label: key,
+  title: null,
+  cwd: '/work/dsh-app',
+  busy: busy,
+  waiting: waiting,
+  room: room,
+  seat: room == null ? null : key.split('/').first,
+);
+
+const _found =
+    '找到了：连点两次会发出两个请求。\n\n'
+    '- **复现**：慢网下连点「登录」，能看到两个一样的请求，间隔约 180 毫秒。\n'
+    '- **原因**：`submit()` 等返回时没有挡住第二次点击，按钮只是变灰，点击照样进来。\n'
+    '- **影响**：第二个请求会让第一个的登录状态失效，登录后马上被退出。\n'
+    '- **建议**：进入 `submit()` 就记下正在提交，返回或出错时再放开。\n\n没有改任何代码。';
+
+/// What the hive page is drawn from.
+List<HiveSource> hiveSample({bool quiet = false, int more = 0}) {
+  final login = _Room('登录重构', ['claude', 'codex', 'dsh'], 57);
+  login
+    ..say(57, 'you', '登录重做一下，重点是别重复提交')
+    ..say(55.6, 'claude', '看完了，分成五件事，谁有空谁认领。')
+    ..add(55.5, 'claude', 't1', '找出重复提交', ['读登录代码', '找调用它的地方', '复现一次'])
+    ..add(55.5, 'claude', 't2', '给提交按钮上锁', ['加锁', '出错时解开'], ['t1'])
+    ..add(55.5, 'claude', 't3', '补登录测试', ['搭好测试', '测连点', '测超时', '测出错重试', '全部跑一遍'])
+    ..add(55.5, 'claude', 't4', '改接口超时', ['改超时', '加重试提示', '试一次'])
+    ..add(55.5, 'claude', 't5', '写更新说明', ['写草稿', '定稿'])
+    ..change(54, 'codex', 't1', {'state': 'doing', 'who': 'codex'})
+    ..change(53, 'dsh', 't4', {'state': 'doing', 'who': 'dsh'})
+    ..say(46, 'codex', '只看 lib/auth 就够吗？', to: 'claude', asks: 'a1')
+    ..say(45.4, 'claude', '够，别的地方没调用它。', to: 'codex', answers: 'a1')
+    ..change(40, 'codex', 't1', {'state': 'done', 'step': 3, 'result': '连点两次会发出两个请求'})
+    ..say(39.6, 'codex', _found)
+    ..change(38, 'claude', 't2', {'state': 'doing', 'who': 'claude'})
+    ..change(21, 'claude', 't2', {'state': 'done', 'step': 2, 'result': '锁好了，出错也会解开。'})
+    ..say(20.8, 'claude', '锁好了，出错也会解开。')
+    ..change(19, 'codex', 't3', {'state': 'doing', 'who': 'codex'})
+    ..change(15, 'dsh', 't4', {'step': 1})
+    ..say(12, 'dsh', '超时从 60 秒改成 15 秒，测试要跟着改。', to: 'codex', asks: 'a2')
+    ..say(11.4, 'codex', '好，我这边一起改。', to: 'dsh', answers: 'a2')
+    ..change(9, 'codex', 't3', {'step': 2})
+    ..change(1, 'codex', 't3', {'step': 3});
+  if (more > 0) login.say(0, 'claude', '我看过了，这样改没问题。');
+  if (more > 2) login.put(0, {'by': 'codex', 'trouble': '额度用完了'});
+  if (more > 1) login.change(0, 'dsh', 't4', {'state': 'done', 'step': 3, 'result': '失败会提示重试'});
+  final ship = _Room('发版检查', ['dsh', 'acp:agy'], 35);
+  ship
+    ..say(35, 'you', '今晚想发版，帮我过一遍')
+    ..add(34.4, 'dsh', 'r1', '查安装包大小', ['打包', '和上一版比'])
+    ..add(34.4, 'dsh', 'r2', '选签名密钥', [])
+    ..change(33, 'acp:agy', 'r1', {'state': 'doing', 'who': 'acp:agy'})
+    ..change(24, 'acp:agy', 'r1', {'state': 'done', 'step': 2, 'result': '小了 1.2 MB'})
+    ..say(23.8, 'acp:agy', '安装包小了 1.2 MB，没有异常。')
+    ..change(6, 'dsh', 'r2', {'state': 'doing', 'who': 'dsh'})
+    ..change(5.8, 'dsh', 'r2', {
+      'state': 'need',
+      'question': '这次用哪一把签名密钥？',
+      'options': ['正式密钥', '测试密钥'],
+    });
+  return [
+    HiveSource(host: HostRef.local, name: '这台手机', phone: true, view: _view('phone', ['dsh'])),
+    HiveSource(
+      host: const HostRef.ssh('pc'),
+      name: '书房电脑',
+      phone: false,
+      // Never started: it only lets the pages offer to speak.
+      watch: HiveWatch(AgentChannel(() => throw const DshClosedException('a sample'))),
+      view: quiet
+          ? _view('pc', ['dsh', 'claude', 'codex'])
+          : _view(
+              'pc',
+              ['claude', 'codex', 'dsh', 'acp:agy'],
+              sessions: [
+                _session('claude/1', room: 'r1'),
+                _session('codex/1', room: 'r1', busy: true),
+                _session('dsh/1', room: 'r1', busy: true),
+                _session('dsh/2', room: 'r2', waiting: true),
+                _session('acp:agy/1', room: 'r2'),
+              ],
+              rooms: {'r1': login.log, 'r2': ship.log},
+              talk: [
+                (
+                  time: _ago(0.05),
+                  from: 'codex/1',
+                  to: 'claude/1',
+                  kind: PeerMessageKind.ask,
+                  text: '锁放在 submit 里，还是放在按钮上？',
+                  ask: 'a9',
+                ),
+              ],
+            ),
+    ),
+  ];
+}

@@ -1,0 +1,417 @@
+// What the hive page, its panel and the rooms are made of.
+
+import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/material.dart';
+
+import '../../feel/feel.dart';
+import '../../l10n/l10n.dart';
+import '../../state/hive_state.dart';
+import '../chat/agent/agent_mark.dart';
+import '../chat/empty_actions.dart' show quietCardRim;
+import '../common/pressable.dart';
+import '../theme/app_icons.dart';
+import '../theme/theme.dart';
+import 'hive_map.dart' show HiveTint;
+
+/// How long ago [time] was at [now], both in milliseconds.
+String hiveAgo(L10n l10n, int time, int now) {
+  final seconds = (now - time) ~/ 1000;
+  return switch (seconds) {
+    < 8 => l10n.hiveJustNow,
+    < 60 => l10n.hiveSecondsAgo(seconds),
+    < 3600 => l10n.hiveMinutesAgo(seconds ~/ 60),
+    < 86400 => l10n.hiveHoursAgo(seconds ~/ 3600),
+    _ => l10n.hiveDaysAgo(seconds ~/ 86400),
+  };
+}
+
+/// What a person reads in the list for [event].
+String hiveEventText(L10n l10n, HiveEvent event) => switch (event.kind) {
+  HiveEventKind.say => event.headline,
+  HiveEventKind.claim => l10n.hiveClaimed(event.text),
+  HiveEventKind.done => l10n.hiveFinished(event.text),
+  HiveEventKind.back => l10n.hiveGaveBack(event.text),
+  HiveEventKind.need => l10n.hiveAsksYou(event.headline),
+  HiveEventKind.trouble => l10n.hiveTrouble(event.headline),
+  HiveEventKind.step => event.text,
+};
+
+/// Work going on is in the map and the tasks; the lists tell what was said and settled.
+bool hiveEventListed(HiveEvent event) => event.kind != HiveEventKind.step;
+
+/// 「对 Codex 说…」: a name in Latin letters stands apart from the Chinese around it.
+String hiveSayTo(L10n l10n, String name) =>
+    l10n.hiveSayTo(l10n.localeName.startsWith('zh') && RegExp(r'^[ -~]+$').hasMatch(name) ? ' $name ' : name);
+
+class HiveMark extends StatelessWidget {
+  const HiveMark(this.agent, {super.key, required this.name, this.size = 22});
+
+  HiveMark.of(HiveCell? cell, {super.key, this.size = 22}) : agent = cell?.agent ?? '', name = cell?.name ?? '';
+
+  final String agent;
+  final String name;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => agent == HiveCell.you
+      ? AgentMark.icon(AppIcons.account, size: size, quiet: true)
+      : AgentMark(id: agent, label: name, size: size, quiet: true);
+}
+
+/// Marks, each a little over the one before.
+class HiveMarkStack extends StatelessWidget {
+  const HiveMarkStack(this.marks, {super.key, this.size = 18, this.most = 4});
+
+  final List<({String agent, String name})> marks;
+  final double size;
+  final int most;
+
+  @override
+  Widget build(BuildContext context) {
+    final shown = marks.take(most).toList(), step = size * 0.72, page = HiveTint.of(context).solid;
+    if (shown.isEmpty) return const SizedBox.shrink();
+    return SizedBox(
+      width: size + 2 + step * (shown.length - 1),
+      height: size + 2,
+      child: Stack(
+        children: [
+          for (final (index, mark) in shown.indexed)
+            Positioned(
+              left: step * index,
+              child: DecoratedBox(
+                decoration: BoxDecoration(color: page, borderRadius: BorderRadius.circular(size * 0.3 + 1)),
+                child: Padding(
+                  padding: const EdgeInsets.all(1),
+                  child: HiveMark(mark.agent, name: mark.name, size: size),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One bar for each task, as far as it is done.
+class HiveSegments extends StatelessWidget {
+  HiveSegments(RoomView view, {super.key}) : parts = [for (final task in view.tasks.values) task.progress];
+
+  /// 0 to 1 each.
+  final List<double> parts;
+
+  @override
+  Widget build(BuildContext context) {
+    final tint = HiveTint.of(context);
+    return ExcludeSemantics(
+      child: SizedBox(
+        height: 4,
+        child: Row(
+          spacing: 3,
+          children: [
+            for (final part in parts)
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: const BorderRadius.all(Radius.circular(2)),
+                  child: ColoredBox(
+                    color: tint.ghost.withValues(alpha: 0.2),
+                    child: TweenAnimationBuilder<double>(
+                      tween: Tween(end: part.clamp(0, 1)),
+                      duration: AppMotion.of(context, AppMotion.slow),
+                      curve: AppMotion.glide,
+                      builder: (context, value, _) => FractionallySizedBox(
+                        alignment: AlignmentDirectional.centerStart,
+                        widthFactor: value,
+                        child: ColoredBox(color: tint.honey, child: const SizedBox.expand()),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A quiet pane that lifts off the page, in both themes.
+class HivePane extends StatelessWidget {
+  const HivePane({
+    super.key,
+    required this.child,
+    this.onTap,
+    this.label,
+    this.radius = AppShape.lg,
+    this.solid = false,
+  });
+
+  final Widget child;
+  final VoidCallback? onTap;
+  final String? label;
+  final double radius;
+
+  /// Over other content, not over the page.
+  final bool solid;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context), tint = HiveTint.of(context), tap = onTap == null ? null : feelTap(onTap!);
+    final shape = RoundedSuperellipseBorder(
+      borderRadius: BorderRadius.all(Radius.circular(radius)),
+      side: BorderSide(color: quietCardRim(theme), width: 0.5),
+    );
+    final pane = Material(
+      color: solid ? tint.solid : Colors.white.withValues(alpha: tint.dark ? 0.07 : 0.62),
+      shape: shape,
+      clipBehavior: Clip.antiAlias,
+      child: tap == null ? child : InkWell(onTap: tap, customBorder: shape, child: child),
+    );
+    if (tap == null) return pane;
+    return Semantics(
+      button: true,
+      label: label,
+      excludeSemantics: label != null,
+      onTap: tap,
+      child: Pressable(child: pane),
+    );
+  }
+}
+
+/// A line to write on with its send key.
+class HiveInput extends StatefulWidget {
+  const HiveInput({
+    super.key,
+    required this.hint,
+    required this.onSend,
+    this.height = 42,
+    this.focusNode,
+    this.autofocus = false,
+  });
+
+  final String hint;
+
+  /// True when it was taken: the line is empty again.
+  final Future<bool> Function(String text) onSend;
+  final double height;
+  final FocusNode? focusNode;
+  final bool autofocus;
+
+  @override
+  State<HiveInput> createState() => _HiveInputState();
+}
+
+class _HiveInputState extends State<HiveInput> {
+  final _text = TextEditingController();
+  bool _sending = false;
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send() async {
+    final text = _text.text.trim();
+    if (text.isEmpty || _sending) return;
+    Feel.tap();
+    setState(() => _sending = true);
+    final taken = await widget.onSend(text);
+    if (!mounted) return;
+    setState(() => _sending = false);
+    if (taken) _text.clear();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context), tint = HiveTint.of(context);
+    final rim = BorderSide(color: quietCardRim(theme), width: 0.5);
+    final border = OutlineInputBorder(borderRadius: BorderRadius.circular(widget.height / 2), borderSide: rim);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      spacing: 8,
+      children: [
+        Expanded(
+          child: TextField(
+            controller: _text,
+            focusNode: widget.focusNode,
+            autofocus: widget.autofocus,
+            minLines: 1,
+            maxLines: 5,
+            textInputAction: TextInputAction.send,
+            onSubmitted: (_) => _send(),
+            style: theme.textTheme.bodyMedium,
+            decoration: InputDecoration(
+              hintText: widget.hint,
+              hintMaxLines: 1,
+              hintStyle: theme.textTheme.bodyMedium?.copyWith(color: DshColors.of(context).textTertiary),
+              isDense: true,
+              filled: true,
+              fillColor: tint.solid.withValues(alpha: tint.dark ? 0.6 : 0.9),
+              contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: (widget.height - 21) / 2),
+              enabledBorder: border,
+              border: border,
+              focusedBorder: border.copyWith(
+                borderSide: BorderSide(color: theme.colorScheme.primary.withValues(alpha: 0.6)),
+              ),
+            ),
+          ),
+        ),
+        SizedBox.square(
+          dimension: widget.height,
+          child: ListenableBuilder(
+            listenable: _text,
+            builder: (context, _) => IconButton.filled(
+              tooltip: context.l10n.hiveSend,
+              style: IconButton.styleFrom(
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                padding: EdgeInsets.zero,
+                minimumSize: Size.square(widget.height),
+              ),
+              onPressed: _text.text.trim().isEmpty || _sending ? null : _send,
+              icon: Icon(AppIcons.send, size: widget.height * 0.44),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// A small key: whom to speak to, what to answer.
+class HiveKey extends StatelessWidget {
+  const HiveKey({super.key, required this.label, required this.onTap, this.leading, this.on = false, this.height = 32});
+
+  final String label;
+  final VoidCallback onTap;
+  final Widget? leading;
+  final bool on;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context), scheme = theme.colorScheme, tint = HiveTint.of(context);
+    final shape = StadiumBorder(side: on ? BorderSide.none : BorderSide(color: quietCardRim(theme), width: 0.5));
+    return Semantics(
+      selected: on,
+      button: true,
+      child: Pressable(
+        child: Material(
+          color: on ? scheme.primary.withValues(alpha: 0.14) : Colors.white.withValues(alpha: tint.dark ? 0.07 : 0.62),
+          shape: shape,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: feelTap(onTap),
+            child: SizedBox(
+              height: height,
+              child: Padding(
+                padding: EdgeInsetsDirectional.only(start: leading == null ? 13 : 7, end: 13),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  spacing: 6,
+                  children: [
+                    ?leading,
+                    Flexible(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          color: on ? scheme.primary : scheme.onSurface,
+                          fontWeight: on ? FontWeight.w600 : null,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The steps of a task: those done, the one it is at, those to come.
+class HiveSteps extends StatelessWidget {
+  const HiveSteps(this.task, {super.key});
+
+  final RoomTask task;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context), tint = HiveTint.of(context), colors = DshColors.of(context);
+    if (task.steps.isEmpty) return const SizedBox.shrink();
+    final working = task.state == RoomTaskState.doing;
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        for (final (index, step) in task.steps.indexed)
+          AnimatedContainer(
+            duration: AppMotion.of(context, AppMotion.standard),
+            curve: AppMotion.std,
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
+            decoration: ShapeDecoration(
+              color: working && index == task.step
+                  ? tint.honey
+                  : index < task.step
+                  ? tint.ghost.withValues(alpha: 0)
+                  : tint.ghost.withValues(alpha: 0.13),
+              shape: StadiumBorder(
+                side: index < task.step
+                    ? BorderSide(color: tint.ghost.withValues(alpha: 0.2), width: 0.5)
+                    : BorderSide.none,
+              ),
+            ),
+            child: Text(
+              step,
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: working && index == task.step
+                    ? (tint.dark ? const Color(0xFF2A1E05) : Colors.white)
+                    : index < task.step
+                    ? colors.textTertiary
+                    : theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// Who sits in [room], as marks.
+List<({String agent, String name})> roomMarks(HiveRoom room) => [
+  for (final seat in room.view.seats.values) (agent: seat.agent, name: hiveAgentName(seat.agent, seat.label)),
+];
+
+/// The line that matters in [room] now, and whether it is the person's to act on.
+(String, bool) roomStatus(L10n l10n, HiveRoom room, HiveModel model) {
+  final view = room.view, tasks = view.tasks.values;
+  if (room.question case final task?) return (l10n.hiveWaitsOn(task.title), true);
+  if (view.paused) return (l10n.hiveStopped, false);
+  final doing = tasks.where((task) => task.state == RoomTaskState.doing).toList()
+    ..sort((a, b) => b.progress.compareTo(a.progress));
+  String name(String? seat) => switch (view.seats[seat]) {
+    final seat? => hiveAgentName(seat.agent, seat.label),
+    null => '',
+  };
+  if (doing.firstOrNull case final task?) return (l10n.hiveDoing(name(task.who), task.title), false);
+  if (tasks.isNotEmpty) return (room.done == tasks.length ? l10n.hiveAllDone : l10n.hiveNobodyYet, false);
+  final first = view.seats.keys.firstOrNull;
+  if (model.cells[room.cells[first]]?.busy ?? false) return (l10n.hiveNoTasks(name(first)), false);
+  return (headlineOf(view.records.reversed.map((record) => record.say).nonNulls.firstOrNull ?? ''), false);
+}
+
+/// Runs [ask] on a Host; false after telling the person why it did not work.
+Future<bool> hiveTry(BuildContext context, Future<void> Function() ask) async {
+  final messenger = ScaffoldMessenger.maybeOf(context), l10n = context.l10n;
+  try {
+    await ask();
+    return true;
+  } on DshException catch (error) {
+    messenger?.showSnackBar(SnackBar(content: Text(l10n.roomFailed(error.message))));
+    return false;
+  }
+}

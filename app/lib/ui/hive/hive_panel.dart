@@ -1,0 +1,304 @@
+// What one cell or one device of the hive is about, over the foot of the page: the map
+// above stays in view, with the cell's company standing out on it.
+
+import 'dart:async';
+
+import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../l10n/l10n.dart';
+import '../../state/agent_backend_state.dart';
+import '../../state/agents_state.dart' show selectConversation;
+import '../../state/hive_state.dart';
+import '../../state/hosts_state.dart';
+import '../shell/page_frame.dart';
+import '../theme/app_icons.dart';
+import '../theme/theme.dart';
+import 'hive_bits.dart';
+import 'hive_map.dart' show HiveTint, hiveCellState;
+
+/// Shows the conversation [cell] works in: its Host becomes the App's, its agent the
+/// chat's.
+Future<void> openHiveSession(WidgetRef ref, NavigatorState navigator, HiveModel model, HiveCell cell) async {
+  final session = cell.session, host = model.devices[cell.device];
+  if (session == null) return;
+  final id = session.substring(session.indexOf('/') + 1);
+  final summary = host.view.sessions.where((each) => each.key == session).firstOrNull;
+  if (ref.read(activeHostProvider) != host.host) ref.read(activeHostProvider.notifier).select(host.host);
+  final choice = ref.read(agentBackendChoiceProvider.notifier);
+  if (cell.agent == 'dsh') {
+    await choice.select(null);
+    selectConversation(ref, id);
+  } else {
+    await choice.select(cell.agent);
+    unawaited(
+      ref
+          .read(agentChatProvider.notifier)
+          .resume(AgentSessionSummary(id: id, title: summary?.title ?? '', cwd: summary?.cwd ?? '')),
+    );
+  }
+  if (navigator.mounted) navigator.popUntil((route) => route.isFirst);
+}
+
+class HivePanel extends ConsumerStatefulWidget {
+  const HivePanel({
+    super.key,
+    required this.model,
+    required this.cell,
+    required this.device,
+    required this.now,
+    required this.onClose,
+  });
+
+  final HiveModel model;
+  final String? cell;
+  final int? device;
+  final int now;
+  final VoidCallback onClose;
+
+  @override
+  ConsumerState<HivePanel> createState() => _HivePanelState();
+}
+
+class _HivePanelState extends ConsumerState<HivePanel> {
+  /// What it showed last, while it slides away.
+  (String?, int?) _last = (null, null);
+
+  bool get _open => widget.cell != null || widget.device != null;
+
+  Future<bool> _say(HiveCell cell, String text) {
+    final model = widget.model, device = model.devices[cell.device];
+    final room = model.room(cell.room) ?? model.rooms.where((room) => room.cells.containsValue(cell.id)).firstOrNull;
+    final seat = room?.cells.entries.where((each) => each.value == cell.id).firstOrNull?.key;
+    return hiveTry(context, () async {
+      if (room != null && seat != null) return device.watch!.say(room.id, text, to: seat);
+      // Nobody has spoken to it here yet: a room of two.
+      await device.watch!.openRoom(text: text, agents: [cell.agent], cwd: ref.read(agentNewChatCwdProvider));
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_open) _last = (widget.cell, widget.device);
+    final (id, device) = _last;
+    if (id == null && device == null) return const SizedBox.shrink();
+    final cell = widget.model.cells[id];
+    final insets = MediaQuery.viewInsetsOf(context).bottom, side = AppPage.sideFor(MediaQuery.sizeOf(context).width);
+    final child = cell != null
+        ? _cell(context, cell)
+        : device != null && device < widget.model.devices.length
+        ? _device(context, device)
+        : const SizedBox.shrink();
+    return Positioned(
+      left: side + 8,
+      right: side + 8,
+      bottom: 0,
+      child: IgnorePointer(
+        ignoring: !_open,
+        child: TweenAnimationBuilder<double>(
+          // From below, also the first time.
+          tween: Tween(begin: 1.1, end: _open ? 0 : 1.1),
+          duration: AppMotion.of(context, _open ? AppMotion.sheetIn : AppMotion.sheetOut),
+          curve: _open ? AppMotion.sheetRise : AppMotion.sheetFall,
+          builder: (context, down, child) => FractionalTranslation(translation: Offset(0, down), child: child),
+          child: GestureDetector(
+            onVerticalDragEnd: (details) {
+              if ((details.primaryVelocity ?? 0) > 200) widget.onClose();
+            },
+            child: Container(
+              margin: EdgeInsets.only(bottom: insets + 8 + (insets > 0 ? 0 : MediaQuery.paddingOf(context).bottom)),
+              decoration: BoxDecoration(
+                borderRadius: AppShape.radiusXl,
+                boxShadow: [BoxShadow(color: HiveTint.of(context).shadow, blurRadius: 36, offset: const Offset(0, 8))],
+              ),
+              child: HivePane(
+                solid: true,
+                radius: AppShape.xl,
+                child: Padding(padding: const EdgeInsets.fromLTRB(16, 16, 16, 14), child: child),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _head(BuildContext context, {Widget? mark, required String name, required String about}) {
+    final theme = Theme.of(context);
+    return Row(
+      spacing: 12,
+      children: [
+        ?mark,
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(name, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+              Text(
+                about,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppType.tabular(theme.textTheme.bodySmall!.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+              ),
+            ],
+          ),
+        ),
+        IconButton(
+          tooltip: context.l10n.hiveClose,
+          visualDensity: VisualDensity.compact,
+          style: IconButton.styleFrom(backgroundColor: theme.colorScheme.onSurface.withValues(alpha: 0.06)),
+          iconSize: 16,
+          onPressed: widget.onClose,
+          icon: const Icon(AppIcons.close),
+        ),
+      ],
+    );
+  }
+
+  Widget _cell(BuildContext context, HiveCell cell) {
+    final l10n = context.l10n, theme = Theme.of(context), scheme = theme.colorScheme, model = widget.model;
+    final device = model.devices[cell.device], room = model.room(cell.room), task = cell.task;
+    final talk = [
+      for (final event in model.events.reversed)
+        if (event.kind == HiveEventKind.say && (event.from == cell.id || event.to.contains(cell.id))) event,
+    ];
+    final own = talk.where((event) => event.from == cell.id || !event.all).take(3);
+    final faint = theme.textTheme.labelSmall?.copyWith(color: DshColors.of(context).textTertiary);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _head(
+          context,
+          mark: HiveMark(cell.agent, name: cell.name, size: 42),
+          name: cell.name,
+          about: [
+            if (!cell.isYou) device.name,
+            if (task == null) hiveCellState(l10n, cell) else cell.waiting ? l10n.hiveWaitsForYou : l10n.hiveBusy,
+            if (talk.isNotEmpty) l10n.hiveExchanged(talk.length),
+          ].join(' · '),
+        ),
+        if (task != null) ...[
+          const SizedBox(height: 12),
+          Material(
+            color: scheme.primary.withValues(alpha: 0.08),
+            shape: AppShape.card,
+            clipBehavior: Clip.antiAlias,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 11),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 8,
+                children: [
+                  Row(
+                    spacing: 8,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          task.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      Text(
+                        [
+                          if (room != null) room.view.title,
+                          if (task.steps.isNotEmpty) '${task.step}/${task.steps.length}',
+                        ].join(' · '),
+                        style: AppType.tabular(theme.textTheme.bodySmall!.copyWith(color: scheme.onSurfaceVariant)),
+                      ),
+                    ],
+                  ),
+                  if (task.question case final question? when task.state == RoomTaskState.need)
+                    Text(
+                      question,
+                      style: theme.textTheme.bodySmall?.copyWith(color: scheme.primary, fontWeight: FontWeight.w600),
+                    )
+                  else if (task.steps.isNotEmpty)
+                    HiveSteps(task),
+                ],
+              ),
+            ),
+          ),
+        ],
+        if (own.isNotEmpty) const SizedBox(height: 8),
+        for (final event in own)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(
+              spacing: 9,
+              children: [
+                HiveMark.of(model.cells[event.from], size: 19),
+                Expanded(
+                  child: Text(
+                    event.headline,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                ),
+                Text(hiveAgo(l10n, event.time, widget.now), style: faint),
+              ],
+            ),
+          ),
+        if (!cell.isYou && device.watch != null) ...[
+          const SizedBox(height: 10),
+          if (cell.session != null) ...[
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: HiveKey(
+                label: l10n.hiveOpenChat,
+                leading: const Icon(AppIcons.chat, size: 16),
+                onTap: () => unawaited(openHiveSession(ref, Navigator.of(context), model, cell)),
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
+          HiveInput(key: ValueKey(cell.id), hint: hiveSayTo(l10n, cell.name), onSend: (text) => _say(cell, text)),
+        ],
+      ],
+    );
+  }
+
+  Widget _device(BuildContext context, int index) {
+    final l10n = context.l10n, theme = Theme.of(context), device = widget.model.devices[index];
+    final cells = widget.model.cells.values.where((cell) => cell.device == index);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _head(
+          context,
+          name: device.name,
+          about: device.phone
+              ? l10n.hiveThisDevice
+              : [if (device.view.name.isNotEmpty) device.view.name, l10n.hiveConnected].join(' · '),
+        ),
+        const SizedBox(height: 8),
+        for (final cell in cells)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 5),
+            child: Row(
+              spacing: 10,
+              children: [
+                HiveMark.of(cell),
+                Text(cell.name, style: theme.textTheme.bodyMedium),
+                Expanded(
+                  child: Text(
+                    hiveCellState(l10n, cell),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.end,
+                    style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        const SizedBox(height: 4),
+      ],
+    );
+  }
+}

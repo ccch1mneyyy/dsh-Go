@@ -44,6 +44,12 @@ class RoomRecord {
   /// `ask`, `answer`, `note` or `silent` for what one agent said to another.
   late final String? kind = asString(json['kind']);
 
+  /// Why its author could not go on.
+  late final String? trouble = asString(json['trouble']);
+
+  /// The ask this is, or answers.
+  late final String? ask = asString(json['ask']);
+
   /// The task it changes, or adds.
   late final String? task = asString(json['task']) ?? asString(asMap(json['add'])?['id']);
   late final JsonMap? change = asMap(json['change']);

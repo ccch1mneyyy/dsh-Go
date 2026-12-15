@@ -23,9 +23,16 @@ typedef HiveTalk = ({int time, String from, String to, PeerMessageKind kind, Str
 
 /// One Host's part of the hive, as it is known now.
 class HiveHostView {
-  HiveHostView._(this.id, this.name, this.agents, this.sessions, this.rooms, this.talk);
+  const HiveHostView({
+    required this.id,
+    required this.name,
+    required this.agents,
+    required this.sessions,
+    required this.rooms,
+    required this.talk,
+  });
 
-  static final empty = HiveHostView._('', '', const [], const [], const {}, const []);
+  static const empty = HiveHostView(id: '', name: '', agents: [], sessions: [], rooms: {}, talk: []);
 
   /// Stays the same when the Host restarts.
   final String id;
@@ -148,14 +155,14 @@ class HiveWatch {
     _soon = null;
     if (_closed) return;
     int last(RoomLog log) => log.all.lastOrNull?.time ?? 0;
-    view = HiveHostView._(
-      asString(_here['id']) ?? '',
-      asString(_here['name']) ?? '',
-      [
+    view = HiveHostView(
+      id: asString(_here['id']) ?? '',
+      name: asString(_here['name']) ?? '',
+      agents: [
         for (final agent in asListOrEmpty(_here['agents']).map(asMapOrEmpty))
           if (asString(agent['id']) case final id?) (id: id, label: asString(agent['label']) ?? id),
       ],
-      [
+      sessions: [
         for (final session in asListOrEmpty(_here['sessions']).map(asMapOrEmpty))
           if (asString(session['key']) case final key?)
             (
@@ -170,8 +177,8 @@ class HiveWatch {
               seat: asString(session['seat']),
             ),
       ],
-      Map.fromEntries(_rooms.entries.toList()..sort((a, b) => last(b.value) - last(a.value))),
-      _talk,
+      rooms: Map.fromEntries(_rooms.entries.toList()..sort((a, b) => last(b.value) - last(a.value))),
+      talk: _talk,
     );
     _changes.add(view);
   });

@@ -1,0 +1,350 @@
+// The hive: every device and agent on one honeycomb, the last hour to play back, the
+// rooms they work in, and what was last said. The map shows it happen, the cards say
+// how far things are, the list is for reading.
+//
+// ```
+//   ‹            蜂巢               ＋
+//        2 台设备 · 5 个 Agent · 3 个在忙
+//        ⬡⬡ ⬡───⬡⬡                      (hive_map.dart)
+//   ▁▃▂▅▁▁▂▃▂▁▅▂▁▁▃▂▁  最近 1 小时
+//   ╭ 登录重构   ✳◎🐋 ╮ ╭ 发版检查  🐋◎ ╮
+//   │ ▬▬▬▬ ▬▬▬▬ ▬▬    │ │ ▬▬▬▬ ▬▬▬      │
+//   ╰ Codex 在补测试  ╯ ╰ 等你：选密钥  ╯
+//   ◎ › ✳  锁放在 submit 里吗？      刚刚
+//   🐋     做完了「改接口超时」     2 分钟前
+// ```
+
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../feel/feel.dart';
+import '../../l10n/l10n.dart';
+import '../../state/hive_state.dart';
+import '../common/empty_view.dart';
+import '../shell/page_frame.dart';
+import '../theme/app_icons.dart';
+import '../theme/theme.dart';
+import 'hive_bits.dart';
+import 'hive_map.dart';
+import 'hive_panel.dart';
+import 'hive_timeline.dart';
+import 'new_room_sheet.dart';
+import 'room_page.dart';
+
+/// The present; a test sets it.
+final hiveClockProvider = Provider<int Function()>(
+  (ref) =>
+      () => DateTime.now().millisecondsSinceEpoch,
+);
+
+class HivePage extends ConsumerStatefulWidget {
+  const HivePage({super.key});
+
+  static Route<void> route() => MaterialPageRoute<void>(builder: (_) => const HivePage());
+
+  @override
+  ConsumerState<HivePage> createState() => _HivePageState();
+}
+
+class _HivePageState extends ConsumerState<HivePage> {
+  static const _span = 3600 * 1000;
+
+  /// The moment shown while the past is played; null: now.
+  int? _head;
+  bool _held = false;
+  Timer? _play;
+  late final Timer _clock;
+  String? _picked;
+  int? _device;
+
+  int get _now => ref.read(hiveClockProvider)();
+
+  @override
+  void initState() {
+    super.initState();
+    // 「刚刚」 does not stay so.
+    _clock = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (_head == null) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _play?.cancel();
+    _clock.cancel();
+    super.dispose();
+  }
+
+  void _seek(double part) {
+    _held = true;
+    final now = _now;
+    setState(() => _head = part > 0.985 ? null : now - ((1 - part) * _span).round());
+  }
+
+  /// Let go: from there it plays on, a hundred times as fast, up to now.
+  void _release() {
+    _held = false;
+    _play?.cancel();
+    if (_head == null) return;
+    const beat = Duration(milliseconds: 100);
+    _play = Timer.periodic(beat, (timer) {
+      if (_held) return;
+      final next = _head! + beat.inMilliseconds * 100;
+      if (next >= _now) timer.cancel();
+      setState(() => _head = next >= _now ? null : next);
+    });
+  }
+
+  void _live() {
+    _play?.cancel();
+    setState(() => _head = null);
+  }
+
+  void _open(String room) => unawaited(Navigator.of(context).push(RoomPage.route(room)));
+
+  Future<void> _newRoom() async {
+    final room = await showNewRoomSheet(context);
+    if (room != null && mounted) _open(room);
+  }
+
+  void _pick({String? cell, int? device}) {
+    if (cell != null || device != null) Feel.tick();
+    setState(() {
+      _picked = cell;
+      _device = device;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n, theme = Theme.of(context), now = _now, head = _head;
+    final live = ref.watch(hiveProvider), model = head == null ? live : HiveModel.of(live.devices, until: head);
+    final height = (MediaQuery.sizeOf(context).height * 0.42).clamp(290.0, 400.0);
+    final listed = model.events.reversed.where(hiveEventListed).take(24).toList();
+    final picked = model.cells.containsKey(_picked) ? _picked : null;
+    final device = _device != null && _device! < model.devices.length ? _device : null;
+
+    return Stack(
+      children: [
+        AppPage(
+          title: l10n.hiveTitle,
+          showLargeTitle: false,
+          actions: [
+            if (live.agents > 0)
+              GlassIconButton(icon: AppIcons.add, tooltip: l10n.hiveNewRoom, onPressed: () => unawaited(_newRoom())),
+          ],
+          slivers: [
+            SliverToBoxAdapter(
+              child: Text(
+                model.busy > 0
+                    ? l10n.hiveCounts(model.devices.length, model.agents, model.busy)
+                    : l10n.hiveCountsQuiet(model.devices.length, model.agents),
+                textAlign: TextAlign.center,
+                style: AppType.tabular(theme.textTheme.bodySmall!.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+              ),
+            ),
+            SliverToBoxAdapter(
+              child: HiveMap(
+                model: model,
+                height: height,
+                picked: picked,
+                onPick: (cell) => _pick(cell: cell),
+                onPickDevice: (index) => _pick(device: _device == index ? null : index),
+              ),
+            ),
+            if (live.events.isNotEmpty)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: HiveTimeline(
+                    times: [for (final event in live.events) event.time],
+                    now: now,
+                    head: head,
+                    span: _span,
+                    onSeek: _seek,
+                    onRelease: _release,
+                    onLive: _live,
+                  ),
+                ),
+              ),
+            if (model.rooms.isNotEmpty)
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                sliver: SliverGrid.builder(
+                  gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: 260,
+                    mainAxisExtent: 48 + MediaQuery.textScalerOf(context).scale(34),
+                    mainAxisSpacing: 10,
+                    crossAxisSpacing: 10,
+                  ),
+                  itemCount: model.rooms.length,
+                  itemBuilder: (context, index) {
+                    final room = model.rooms[index];
+                    return _RoomCard(key: ValueKey(room.id), room: room, model: model, onTap: () => _open(room.id));
+                  },
+                ),
+              ),
+            if (listed.isEmpty && model.rooms.isEmpty)
+              SliverToBoxAdapter(
+                child: live.agents == 0
+                    ? EmptyView(compact: true, title: l10n.hiveNoAgents, message: l10n.hiveNoAgentsText)
+                    : EmptyView(
+                        compact: true,
+                        title: l10n.hiveEmptyTitle,
+                        message: l10n.hiveEmptyText,
+                        actionLabel: l10n.hiveNewRoom,
+                        onAction: () => unawaited(_newRoom()),
+                      ),
+              )
+            else
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                sliver: SliverList.builder(
+                  itemCount: listed.length,
+                  itemBuilder: (context, index) {
+                    final event = listed[index];
+                    return _EventRow(
+                      key: ValueKey(event.id),
+                      event: event,
+                      model: model,
+                      now: now,
+                      fresh: head == null && now - event.time < 2000,
+                      onTap: () => event.room == null ? _pick(cell: event.from) : _open(event.room!),
+                    );
+                  },
+                ),
+              ),
+            if (picked != null || device != null) const SliverToBoxAdapter(child: SizedBox(height: 260)),
+          ],
+        ),
+        HivePanel(model: model, cell: picked, device: device, now: now, onClose: _pick),
+      ],
+    );
+  }
+}
+
+/// A room at a glance: what it is about, who is in it, how far each task is, and the one
+/// line that matters now.
+class _RoomCard extends StatelessWidget {
+  const _RoomCard({super.key, required this.room, required this.model, required this.onTap});
+
+  final HiveRoom room;
+  final HiveModel model;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context), scheme = theme.colorScheme;
+    final (status, mine) = roomStatus(context.l10n, room, model);
+    return HivePane(
+      onTap: onTap,
+      label: '${room.view.title}，$status',
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(13, 10, 12, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Row(
+              spacing: 6,
+              children: [
+                Expanded(
+                  child: Text(
+                    room.view.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                ),
+                HiveMarkStack(roomMarks(room), size: 17),
+              ],
+            ),
+            HiveSegments(room.view),
+            Text(
+              status,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: mine ? scheme.primary : scheme.onSurfaceVariant,
+                fontWeight: mine ? FontWeight.w600 : null,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Who, to whom, what, when: one line. A new one opens from nothing.
+class _EventRow extends StatelessWidget {
+  const _EventRow({
+    super.key,
+    required this.event,
+    required this.model,
+    required this.now,
+    required this.fresh,
+    required this.onTap,
+  });
+
+  final HiveEvent event;
+  final HiveModel model;
+  final int now;
+  final bool fresh;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n, theme = Theme.of(context), colors = DshColors.of(context);
+    final to = event.kind == HiveEventKind.say && !event.all ? model.cells[event.to.firstOrNull] : null;
+    final row = InkWell(
+      onTap: feelTap(onTap),
+      borderRadius: AppShape.radiusSm,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 7),
+        child: Row(
+          children: [
+            HiveMark.of(model.cells[event.from], size: 19),
+            if (to != null) ...[
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 3),
+                child: Icon(AppIcons.disclosure, size: 11, color: colors.textTertiary),
+              ),
+              HiveMark.of(to, size: 19),
+            ],
+            const SizedBox(width: 9),
+            Expanded(
+              child: Text(
+                hiveEventText(l10n, event),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodyMedium,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Text(
+              hiveAgo(l10n, event.time, now),
+              style: AppType.tabular(theme.textTheme.labelSmall!.copyWith(color: colors.textTertiary)),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!fresh || AppMotion.reduced(context)) return row;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: AppMotion.emphasized,
+      curve: AppMotion.enter,
+      builder: (context, value, child) => ClipRect(
+        child: Align(
+          alignment: Alignment.bottomCenter,
+          heightFactor: value,
+          child: Opacity(opacity: value, child: child),
+        ),
+      ),
+      child: row,
+    );
+  }
+}

@@ -41,10 +41,7 @@ class PeerMessage {
   final String text;
 
   /// Its point: agents are told to put it in the first line. Plain, for a glance.
-  String get headline {
-    final line = text.split('\n').map((line) => line.trim()).firstWhere((line) => line.isNotEmpty, orElse: () => '');
-    return line.replaceFirst(RegExp(r'^(?:#{1,6}|[-*>]|\d+[.)])\s+'), '').replaceAll(RegExp(r'\*\*|__|`'), '');
-  }
+  String get headline => headlineOf(text);
 
   /// How long the whole of it is, when [text] is only its beginning.
   final int? length;
@@ -100,6 +97,12 @@ class PeerMessage {
         }(),
     ];
   }
+}
+
+/// The first line of [text], without Markdown's marks.
+String headlineOf(String text) {
+  final line = text.split('\n').map((line) => line.trim()).firstWhere((line) => line.isNotEmpty, orElse: () => '');
+  return line.replaceFirst(RegExp(r'^(?:#{1,6}|[-*>]|\d+[.)])\s+'), '').replaceAll(RegExp(r'\*\*|__|`'), '');
 }
 
 /// One line of a talk between agents; [mine] when this conversation's agent
