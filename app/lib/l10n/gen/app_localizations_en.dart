@@ -15013,10 +15013,6 @@ class L10nEn extends L10n {
   String get hiveNewRoomStart => 'Start';
 
   @override
-  String get hiveNewRoomAbout =>
-      'The first one works out the parts; the others take them. Each uses the model and permissions you picked for it.';
-
-  @override
   String get hiveEmptyTitle => 'Nothing done together yet';
 
   @override
@@ -15151,6 +15147,80 @@ class L10nEn extends L10n {
   @override
   String roomStuck(String task) {
     return 'Stuck at “$task”. Say a word and it goes on';
+  }
+
+  @override
+  String hiveStill(int minutes) {
+    return 'nothing for $minutes min';
+  }
+
+  @override
+  String hiveStillWho(String agent, int minutes) {
+    return '$agent: nothing for $minutes min';
+  }
+
+  @override
+  String get hiveHow => 'How';
+
+  @override
+  String get hiveHowSplit => 'Split it';
+
+  @override
+  String get hiveHowSplitAbout => 'Parts, one each';
+
+  @override
+  String get hiveHowEach => 'Each alone';
+
+  @override
+  String get hiveHowEachAbout => 'Several answers, one conclusion';
+
+  @override
+  String hiveNewRoomSplit(String agent) {
+    return '$agent works out the parts, the others take them. Models and permissions are the ones you picked for each.';
+  }
+
+  @override
+  String hiveNewRoomEach(String agent) {
+    return 'None sees the others; when all are done, $agent puts them together.';
+  }
+
+  @override
+  String get hiveNewRoomElsewhere =>
+      'On another device: the folder of the same name, else home';
+
+  @override
+  String get hiveAcross => 'Talk across devices';
+
+  @override
+  String get hiveAcrossAbout =>
+      'Through this phone: ask each other, share rooms';
+
+  @override
+  String roomAway(String agents) {
+    return 'Out of reach: $agents. They go on when back';
+  }
+
+  @override
+  String get hiveLook => 'Have another agent look';
+
+  @override
+  String get hiveLookHint =>
+      'It looks on its own; what it finds comes back here';
+
+  @override
+  String get hiveLookFocus => 'What to look at? May be left empty';
+
+  @override
+  String get hiveLookGo => 'Ask';
+
+  @override
+  String hiveLookAsk(String agents) {
+    return 'Have $agents look over what you just did, on its own. Then tell me what it found, what you agree with and what you changed.';
+  }
+
+  @override
+  String hiveLookAskFocus(String agents, String focus) {
+    return 'Have $agents look over what you just did, on its own, above all: $focus. Then tell me what it found, what you agree with and what you changed.';
   }
 
   @override

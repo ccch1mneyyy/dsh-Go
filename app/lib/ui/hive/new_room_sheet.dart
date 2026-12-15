@@ -1,5 +1,5 @@
-// 「拉一个群」: what should come of it, who joins, and where. The first agent picked works
-// out the parts; the others take them.
+// 「拉一个群」: what should come of it, how they go about it, who joins (from any device), and
+// where.
 
 import 'dart:async';
 
@@ -10,6 +10,8 @@ import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart' show agentNewChatCwdProvider;
 import '../../state/hive_state.dart';
+import '../../state/hosts_state.dart' show activeHostProvider;
+import '../../state/settings_state.dart';
 import '../common/app_sheet.dart';
 import '../common/sheet_title_bar.dart';
 import '../theme/app_icons.dart';
@@ -17,6 +19,7 @@ import '../theme/theme.dart';
 import '../workspace/workspace_switcher.dart' show showWorkspaceSheet;
 import '../workspace/workspaces_page.dart' show WorkspacesPage;
 import 'hive_bits.dart';
+import 'hive_how.dart';
 
 /// The room opened, once it is there; null when the person left it.
 Future<String?> showNewRoomSheet(BuildContext context) =>
@@ -32,10 +35,9 @@ class _NewRoomSheet extends ConsumerStatefulWidget {
 class _NewRoomSheetState extends ConsumerState<_NewRoomSheet> {
   final _text = TextEditingController();
 
-  /// Agents in the order they were picked.
-  List<String>? _picked;
-  int? _device;
-  bool _opening = false;
+  /// Who joins, in the order they were picked.
+  List<_Pick>? _picked;
+  bool _each = false, _opening = false;
 
   @override
   void dispose() {
@@ -43,14 +45,23 @@ class _NewRoomSheetState extends ConsumerState<_NewRoomSheet> {
     super.dispose();
   }
 
-  Future<void> _start(HiveSource device, List<String> agents) async {
+  /// The room lives on the device of the first agent; the others are named with theirs.
+  Future<void> _start(List<_Pick> picked) async {
     if (_opening) return;
     Feel.press();
     setState(() => _opening = true);
     final navigator = Navigator.of(context), cwd = ref.read(agentNewChatCwdProvider);
+    final home = picked.first.device, active = ref.read(activeHostProvider);
+    final far = [for (final pick in picked) pick.device].where((device) => device != home && device.host == active);
     String? room;
     await hiveTry(context, () async {
-      room = await device.watch!.openRoom(text: _text.text.trim(), agents: agents, cwd: cwd);
+      room = await home.watch!.openRoom(
+        text: _text.text.trim(),
+        agents: [for (final (:device, :agent) in picked) device == home ? agent.id : '${agent.id}@${device.view.id}'],
+        cwd: cwd,
+        folders: {if (cwd != null && cwd.isNotEmpty && far.isNotEmpty) far.first.view.id: cwd},
+        each: _each,
+      );
     });
     if (!mounted) return;
     if (room == null) return setState(() => _opening = false);
@@ -64,19 +75,30 @@ class _NewRoomSheetState extends ConsumerState<_NewRoomSheet> {
       for (final device in ref.watch(hiveSourcesProvider))
         if (device.watch != null && device.view.agents.isNotEmpty) device,
     ];
-    // Where most can join, unless the person says otherwise.
-    final index = (_device ?? devices.length - 1).clamp(0, devices.isEmpty ? 0 : devices.length - 1);
-    final device = devices.isEmpty ? null : devices[index], agents = device?.view.agents ?? const [];
-    final picked = [
-      for (final id in _picked ?? agents.take(3).map((agent) => agent.id))
-        if (agents.any((agent) => agent.id == id)) id,
+    final across = ref.watch(settingsProvider.select((settings) => settings.hiveAcross));
+    final all = [
+      for (final device in devices)
+        for (final agent in device.view.agents) (device: device, agent: agent),
     ];
-    final cwd = ref.watch(agentNewChatCwdProvider),
-        head = theme.textTheme.labelLarge?.copyWith(color: scheme.onSurfaceVariant);
+    bool same(_Pick a, _Pick b) => a.device.host == b.device.host && a.agent.id == b.agent.id;
+    // Where most can join, unless the person says otherwise.
+    final wanted = _picked ?? all.where((pick) => pick.device == devices.last).take(3);
+    final picked = [for (final pick in wanted) ?all.where((each) => same(each, pick)).firstOrNull];
+    void toggle(_Pick pick) => setState(() {
+      final on = picked.any((each) => same(each, pick));
+      _picked = [
+        for (final each in picked)
+          if (on ? !same(each, pick) : across || each.device.host == pick.device.host) each,
+        if (!on) pick,
+      ];
+    });
+    final cwd = ref.watch(agentNewChatCwdProvider), spread = {for (final pick in picked) pick.device.host}.length > 1;
+    final head = theme.textTheme.labelLarge?.copyWith(color: scheme.onSurfaceVariant);
+    final quiet = theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant);
     Widget part(String title, Widget child) => Padding(
-      padding: const EdgeInsets.fromLTRB(SheetTitleBar.inset + 4, 14, SheetTitleBar.inset + 4, 0),
+      padding: const EdgeInsets.fromLTRB(SheetTitleBar.inset + 4, 16, SheetTitleBar.inset + 4, 0),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 8,
         children: [
           Text(title, style: head),
@@ -84,6 +106,7 @@ class _NewRoomSheetState extends ConsumerState<_NewRoomSheet> {
         ],
       ),
     );
+    final first = picked.isEmpty ? '' : hiveAgentName(picked.first.agent.id, picked.first.agent.label);
 
     return SafeArea(
       top: false,
@@ -117,79 +140,98 @@ class _NewRoomSheetState extends ConsumerState<_NewRoomSheet> {
                   ),
                 ),
               ),
-              if (devices.length > 1)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(SheetTitleBar.inset + 4, 14, SheetTitleBar.inset + 4, 0),
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final (at, each) in devices.indexed)
-                        HiveKey(
-                          label: each.name,
-                          on: at == index,
-                          onTap: () => setState(() {
-                            _device = at;
-                            _picked = null;
-                          }),
-                        ),
-                    ],
-                  ),
-                ),
               part(
-                l10n.hiveNewRoomWho,
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
+                l10n.hiveHow,
+                Row(
+                  spacing: 10,
                   children: [
-                    for (final agent in agents)
-                      HiveKey(
-                        label: hiveAgentName(agent.id, agent.label),
-                        leading: HiveMark(agent.id, name: agent.label),
-                        on: picked.contains(agent.id),
-                        height: 36,
-                        onTap: () => setState(
-                          () => _picked = picked.contains(agent.id)
-                              ? [
-                                  for (final id in picked)
-                                    if (id != agent.id) id,
-                                ]
-                              : [...picked, agent.id],
-                        ),
+                    for (final each in [false, true])
+                      Expanded(
+                        child: HiveHow(each: each, on: _each == each, onTap: () => setState(() => _each = each)),
                       ),
                   ],
                 ),
               ),
               part(
+                l10n.hiveNewRoomWho,
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 8,
+                  children: [
+                    for (final device in devices) ...[
+                      if (devices.length > 1)
+                        Row(
+                          spacing: 6,
+                          children: [
+                            Icon(device.phone ? AppIcons.thisPhone : AppIcons.computer, size: 14, color: quiet?.color),
+                            Flexible(
+                              child: Text(device.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: quiet),
+                            ),
+                          ],
+                        ),
+                      Padding(
+                        padding: EdgeInsets.only(bottom: device == devices.last ? 0 : 4),
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final pick in all.where((each) => each.device == device))
+                              HiveKey(
+                                label: hiveAgentName(pick.agent.id, pick.agent.label),
+                                leading: HiveMark(pick.agent.id, name: pick.agent.label),
+                                on: picked.any((each) => same(each, pick)),
+                                height: 36,
+                                onTap: () => toggle(pick),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              part(
                 l10n.hiveNewRoomWhere,
-                HiveKey(
-                  label: cwd == null || cwd.isEmpty ? l10n.hiveNewRoomHome : _folderName(cwd),
-                  leading: const Icon(AppIcons.folder, size: 17),
-                  height: 36,
-                  onTap: () => showWorkspaceSheet(
-                    context,
-                    onManage: () =>
-                        Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const WorkspacesPage())),
-                  ),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    HiveKey(
+                      label: cwd == null || cwd.isEmpty ? l10n.hiveNewRoomHome : _folderName(cwd),
+                      leading: const Icon(AppIcons.folder, size: 17),
+                      height: 36,
+                      onTap: () => showWorkspaceSheet(
+                        context,
+                        onManage: () =>
+                            Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const WorkspacesPage())),
+                      ),
+                    ),
+                    if (spread) Text(l10n.hiveNewRoomElsewhere, style: quiet),
+                  ],
                 ),
               ),
               const SizedBox(height: 18),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: SheetTitleBar.inset),
                 child: FilledButton(
-                  onPressed: _text.text.trim().isEmpty || picked.isEmpty || device == null || _opening
+                  onPressed: _text.text.trim().isEmpty || picked.isEmpty || _opening
                       ? null
-                      : () => unawaited(_start(device, picked)),
+                      : () => unawaited(_start(picked)),
                   child: Text(l10n.hiveNewRoomStart),
                 ),
               ),
               if (picked.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(24, 10, 24, 0),
-                  child: Text(
-                    l10n.hiveNewRoomAbout,
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                  child: AnimatedSwitcher(
+                    duration: AppMotion.of(context, AppMotion.quick),
+                    child: Text(
+                      _each ? l10n.hiveNewRoomEach(first) : l10n.hiveNewRoomSplit(first),
+                      key: ValueKey((_each, first)),
+                      textAlign: TextAlign.center,
+                      style: quiet,
+                    ),
                   ),
                 ),
             ],
@@ -199,5 +241,8 @@ class _NewRoomSheetState extends ConsumerState<_NewRoomSheet> {
     );
   }
 }
+
+/// An agent and the device it is on.
+typedef _Pick = ({HiveSource device, ({String id, String label}) agent});
 
 String _folderName(String path) => path.split(RegExp(r'[/\\]')).where((part) => part.isNotEmpty).lastOrNull ?? path;

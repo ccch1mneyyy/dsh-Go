@@ -113,8 +113,17 @@ class _RoomPageState extends ConsumerState<RoomPage> {
                   _header(context, room),
                   RoomBoard(room: room, model: model, now: now),
                   Expanded(child: _talk(context, room, model, events, now)),
-                  if (view.paused || doing.isNotEmpty || stuck != null) _working(context, model, room, doing, stuck),
+                  if (view.paused || doing.isNotEmpty || stuck != null)
+                    _working(context, model, room, doing, stuck, now),
                   for (final cell in model.heldUp(room)) _heldUp(context, model, cell),
+                  if (!room.over && room.away.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 2, 18, 8),
+                      child: Text(
+                        l10n.roomAway(room.away.map((seat) => hiveAgentName(seat.agent, seat.label)).join('、')),
+                        style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                      ),
+                    ),
                   if (question != null && watch != null)
                     _Question(key: ValueKey(question.rev), room: room, task: question, watch: watch),
                   if (watch != null) ...[
@@ -192,7 +201,13 @@ class _RoomPageState extends ConsumerState<RoomPage> {
                   ),
                 ),
                 Text(
-                  [l10n.roomMembers(room.view.seats.length), room.source.name].join(' · '),
+                  [
+                    l10n.roomMembers(room.view.seats.length),
+                    {
+                      ...room.places.values.nonNulls,
+                      if (room.places.values.nonNulls.isEmpty) room.source.name,
+                    }.join('、'),
+                  ].join(' · '),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
@@ -286,13 +301,21 @@ class _RoomPageState extends ConsumerState<RoomPage> {
     );
   }
 
-  Widget _working(BuildContext context, HiveModel model, HiveRoom room, List<RoomTask> doing, RoomTask? stuck) {
+  Widget _working(
+    BuildContext context,
+    HiveModel model,
+    HiveRoom room,
+    List<RoomTask> doing,
+    RoomTask? stuck,
+    int now,
+  ) {
     final l10n = context.l10n, theme = Theme.of(context), view = room.view, watch = room.source.watch;
     final still = view.paused || stuck != null;
     String name(String? seat) =>
         view.seats[seat] == null ? '' : hiveAgentName(view.seats[seat]!.agent, view.seats[seat]!.label);
+    final silent = doing.where((task) => model.cells[room.cells[task.who]]?.still != null).firstOrNull;
     String say(RoomTask task) => switch (model.cells[room.cells[task.who]]?.doing) {
-      final now? => '${name(task.who)} ${hiveDoingText(now)}',
+      final doing? => '${name(task.who)} ${hiveDoingText(doing)}',
       null => l10n.roomWorking(name(task.who), task.title),
     };
     return Padding(
@@ -311,6 +334,11 @@ class _RoomPageState extends ConsumerState<RoomPage> {
                   ? l10n.roomPaused
                   : stuck != null
                   ? l10n.roomStuck(stuck.title)
+                  : silent != null
+                  ? l10n.hiveStillWho(
+                      name(silent.who),
+                      hiveStillMinutes(model.cells[room.cells[silent.who]]!.still!, now),
+                    )
                   : doing.map(say).join('，'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -531,7 +559,9 @@ class _WordsState extends State<_Words> {
                     TextSpan(
                       text: cell?.name ?? '',
                       style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
-                      children: [TextSpan(text: '  ${widget.room.source.name}', style: faint)],
+                      children: [
+                        if (cell != null) TextSpan(text: '  ${widget.model.devices[cell.device].name}', style: faint),
+                      ],
                     ),
                   ),
                 ),

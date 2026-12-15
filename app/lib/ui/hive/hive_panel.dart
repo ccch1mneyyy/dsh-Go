@@ -7,11 +7,13 @@ import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/agents_state.dart' show selectConversation;
 import '../../state/hive_state.dart';
 import '../../state/hosts_state.dart';
+import '../../state/settings_state.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
@@ -224,7 +226,7 @@ class _HivePanelState extends ConsumerState<HivePanel> {
             ),
           ),
         ],
-        if (cell.doing case final doing?) ...[
+        if (hiveNowText(l10n, cell, widget.now) case final doing?) ...[
           const SizedBox(height: 10),
           Row(
             spacing: 9,
@@ -240,7 +242,7 @@ class _HivePanelState extends ConsumerState<HivePanel> {
               ),
               Expanded(
                 child: Text(
-                  hiveDoingText(doing),
+                  doing,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
@@ -323,8 +325,59 @@ class _HivePanelState extends ConsumerState<HivePanel> {
               ],
             ),
           ),
-        const SizedBox(height: 4),
+        if (widget.model.devices.length > 1) ...[
+          const SizedBox(height: 8),
+          const _Across(),
+        ] else
+          const SizedBox(height: 4),
       ],
+    );
+  }
+}
+
+/// Whether the agents of the devices on the map may talk to each other.
+class _Across extends ConsumerWidget {
+  const _Across();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n, theme = Theme.of(context);
+    final on = ref.watch(settingsProvider.select((settings) => settings.hiveAcross));
+    void change(bool next) {
+      Feel.toggle(next);
+      unawaited(ref.read(settingsProvider.notifier).setHiveAcross(next));
+    }
+
+    return MergeSemantics(
+      child: Material(
+        color: theme.colorScheme.onSurface.withValues(alpha: 0.04),
+        shape: AppShape.card,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => change(!on),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(13, 8, 8, 8),
+            child: Row(
+              spacing: 10,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(l10n.hiveAcross, style: theme.textTheme.bodyMedium),
+                      Text(
+                        l10n.hiveAcrossAbout,
+                        style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                ),
+                Switch.adaptive(value: on, onChanged: change),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

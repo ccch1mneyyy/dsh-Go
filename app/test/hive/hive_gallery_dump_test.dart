@@ -8,6 +8,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:dsh_app/state/agent_backend_state.dart' show agentNewChatCwdProvider;
+import 'package:dsh_app/state/agent_known_state.dart';
 import 'package:dsh_app/state/hive_state.dart';
 import 'package:dsh_app/ui/common/side_insets.dart';
 import 'package:dsh_app/ui/hive/hive_bits.dart';
@@ -15,6 +16,7 @@ import 'package:dsh_app/ui/hive/hive_map.dart';
 import 'package:dsh_app/ui/hive/hive_page.dart';
 import 'package:dsh_app/ui/hive/hive_timeline.dart';
 import 'package:dsh_app/ui/hive/room_page.dart';
+import 'package:dsh_app/ui/hive/second_look_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -33,6 +35,15 @@ class _More extends Notifier<int> {
   void tell() => state++;
 }
 
+class _Known extends KnownAgents {
+  @override
+  List<KnownAgent> build() => const [
+    KnownAgent(id: 'claude', label: 'Claude Code'),
+    KnownAgent(id: 'codex', label: 'Codex'),
+    KnownAgent(id: 'acp:agy', label: 'Antigravity'),
+  ];
+}
+
 /// How much more has happened since the page opened.
 final _more = NotifierProvider<_More, int>(_More.new);
 
@@ -44,7 +55,13 @@ void main() {
     });
 
     for (final brightness in Brightness.values) {
-      void shot(String name, Widget home, {bool quiet = false, Future<void> Function(WidgetTester tester)? act}) {
+      void shot(
+        String name,
+        Widget home, {
+        bool quiet = false,
+        List<HiveSource> Function()? sources,
+        Future<void> Function(WidgetTester tester)? act,
+      }) {
         testWidgets('$name ${brightness.name}', (tester) async {
           usePhoneView(tester);
           mockClipboard(tester);
@@ -54,7 +71,10 @@ void main() {
               key: key,
               child: ProviderScope(
                 overrides: [
-                  hiveSourcesProvider.overrideWith((ref) => hiveSample(quiet: quiet, more: ref.watch(_more))),
+                  hiveSourcesProvider.overrideWith(
+                    (ref) => sources?.call() ?? hiveSample(quiet: quiet, more: ref.watch(_more)),
+                  ),
+                  knownAgentsProvider.overrideWith(_Known.new),
                   hiveClockProvider.overrideWithValue(() => hiveNow),
                   agentNewChatCwdProvider.overrideWithValue('/work/dsh-app'),
                 ],
@@ -132,6 +152,47 @@ void main() {
         const HivePage(),
         act: (tester) async {
           await tester.tap(find.text('书房电脑'));
+          await run(tester, 900);
+        },
+      );
+      shot('8-across', const HivePage(), sources: hiveSampleAcross);
+      shot('8-across-room', const RoomPage(room: 'r9'), sources: hiveSampleAcross);
+      shot('8-across-away', const RoomPage(room: 'r9'), sources: () => hiveSampleAcross(away: true));
+      shot(
+        '8-across-device',
+        const HivePage(),
+        sources: hiveSampleAcross,
+        act: (tester) async {
+          await tester.tap(find.text('书房电脑'));
+          await run(tester, 900);
+        },
+      );
+      shot(
+        '8-across-new',
+        const HivePage(),
+        sources: hiveSampleAcross,
+        act: (tester) async {
+          await tester.tap(find.byTooltip('拉一个群'));
+          await run(tester, 900);
+          await tester.tap(find.text('各想各的'));
+          await tester.tap(find.text('DSH').last);
+          await run(tester, 900);
+        },
+      );
+      shot(
+        '9-look',
+        Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: TextButton(
+                onPressed: () => showSecondLookSheet(context, self: 'claude'),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+        act: (tester) async {
+          await tester.tap(find.text('open'));
           await run(tester, 900);
         },
       );

@@ -493,8 +493,15 @@ class AgentSessionCapabilities {
 /// How full the context is, by category when the backend can tell. The
 /// other lists come only with the full detail, from a backend that itemizes.
 class AgentContextUsage {
-  const AgentContextUsage({required this.used, this.max, this.categories = const [], this.sections = const [],
-    this.files = const [], this.skills = const [], this.tools = const []});
+  const AgentContextUsage({
+    required this.used,
+    this.max,
+    this.categories = const [],
+    this.sections = const [],
+    this.files = const [],
+    this.skills = const [],
+    this.tools = const [],
+  });
 
   factory AgentContextUsage.fromJson(Object? json) {
     final map = asMapOrEmpty(json);
@@ -627,8 +634,13 @@ final class AgentChannelDown extends AgentChannelPush {
 /// One connection to the Host's agent channel. Connects on first use; after
 /// it drops, the next request connects again (attachments must be renewed).
 class AgentChannel {
-  AgentChannel(this._connect) : _remote = null;
-  AgentChannel._viaRemote(DshClient client) : _connect = null, _remote = _AgentRemoteChannel(client) {
+  /// [node]: links as this one instead of as a node of its own. Hosts linked to the same
+  /// node reach each other through it.
+  AgentChannel(this._connect, {HiveNode? node}) : _remote = null, _node = node;
+  AgentChannel._viaRemote(DshClient client, {HiveNode? node})
+    : _connect = null,
+      _remote = _AgentRemoteChannel(client),
+      _node = node {
     _remote!._onUnlinked = () {
       _linked = null;
       _feeds.down();
@@ -637,12 +649,13 @@ class AgentChannel {
 
   final Future<WebSocket> Function()? _connect;
   final _AgentRemoteChannel? _remote;
+  final HiveNode? _node;
   final _pushes = StreamController<AgentChannelPush>.broadcast();
   final _installProgress = StreamController<AgentInstallProgress>.broadcast();
   final _pending = <int, Completer<Object?>>{};
   late final _feeds = _AgentFeeds((push) {
     if (!_closed) _remote == null ? _pushes.add(push) : _remote._pushes.add(push);
-  });
+  }, _node);
 
   /// Whether the Host links as a node; asked once per connection, when a
   /// session is first read. False for good once an older Host has said no.
@@ -776,7 +789,13 @@ class AgentChannel {
   /// [decision]: `allow-once`, `allow-always` (with the backend's [optionId]
   /// when it offers several) or `reject`.
   /// Null when this answer was the first; else the outcome another client's had.
-  Future<String?> respondPermission(String key, String requestId, String decision, {String? optionId, String? message}) async {
+  Future<String?> respondPermission(
+    String key,
+    String requestId,
+    String decision, {
+    String? optionId,
+    String? message,
+  }) async {
     final result = await request('permission', {
       'key': key,
       'requestId': requestId,
@@ -839,15 +858,22 @@ class AgentChannel {
 
   /// The newest page of [agentId]'s own transcript, or with [before] the
   /// [count] messages older than that page.
-  Future<AgentSubagentPage> subagentHistory(String key, String agentId, {AgentSubagentPage? before, int count = 400}) async =>
-      AgentSubagentPage.fromJson(await request('subagent-history', {
-        'key': key,
-        'agentId': agentId,
-        if (before != null)
-          'window': {'count': count, 'skipFromStart': before.skippedFromStart, 'sourceCursor': ?before.sourceCursor},
-      }));
+  Future<AgentSubagentPage> subagentHistory(
+    String key,
+    String agentId, {
+    AgentSubagentPage? before,
+    int count = 400,
+  }) async => AgentSubagentPage.fromJson(
+    await request('subagent-history', {
+      'key': key,
+      'agentId': agentId,
+      if (before != null)
+        'window': {'count': count, 'skipFromStart': before.skippedFromStart, 'sourceCursor': ?before.sourceCursor},
+    }),
+  );
 
-  Future<void> reconnectMcpServer(String key, String server) => request('mcp-reconnect', {'key': key, 'server': server});
+  Future<void> reconnectMcpServer(String key, String server) =>
+      request('mcp-reconnect', {'key': key, 'server': server});
 
   Future<void> setMcpServerEnabled(String key, String server, {required bool enabled}) =>
       request('mcp-toggle', {'key': key, 'server': server, 'enabled': enabled});
@@ -862,7 +888,8 @@ class AgentChannel {
 
   Future<JsonMap> account(String key) async => asMapOrEmpty(await request('account', {'key': key}));
 
-  Future<AgentInventory> inventory(String key) async => AgentInventory.fromJson(await request('inventory', {'key': key}));
+  Future<AgentInventory> inventory(String key) async =>
+      AgentInventory.fromJson(await request('inventory', {'key': key}));
 
   /// One of [inventory]'s instruction files; empty when it does not exist yet.
   Future<String> instructionFile(String key, String path) async =>
@@ -880,13 +907,15 @@ class AgentChannel {
     for (var at = 0; ; at += chunk) {
       final end = math.min(at + chunk, bytes.length);
       final more = end < bytes.length;
-      final reply = asMapOrEmpty(await request('put-file', {
-        'key': key,
-        'name': name,
-        'data': base64Encode(Uint8List.sublistView(bytes, at, end)),
-        'upload': ?upload,
-        if (more) 'more': true,
-      }));
+      final reply = asMapOrEmpty(
+        await request('put-file', {
+          'key': key,
+          'name': name,
+          'data': base64Encode(Uint8List.sublistView(bytes, at, end)),
+          'upload': ?upload,
+          if (more) 'more': true,
+        }),
+      );
       if (!more) return asString(reply['path']) ?? '';
       upload = asString(reply['upload']);
     }
@@ -897,22 +926,39 @@ class AgentChannel {
   ).map(AgentCommand.fromJson).toList(growable: false);
 
   /// Polls explicitly; the client does not start a login or repeat it on reconnect.
-  Future<AgentBackendAuthView> backendAuthStatus(String backend, {String? loginId}) async => AgentBackendAuthView.fromJson(
-    await request('auth', {'backend': backend, 'action': 'status', 'loginId': ?loginId}));
+  Future<AgentBackendAuthView> backendAuthStatus(String backend, {String? loginId}) async =>
+      AgentBackendAuthView.fromJson(
+        await request('auth', {'backend': backend, 'action': 'status', 'loginId': ?loginId}),
+      );
 
   /// [force] signs the current account out first (switching accounts); without it a signed-in CLI refuses.
   /// For an agent that takes many services (pi): [provider] is the one to connect, [type] `oauth` (its
   /// account sign-in) or `api_key`.
-  Future<AgentBackendAuthView> loginBackend(String backend, {bool force = false, String? provider, String? type}) async =>
-      AgentBackendAuthView.fromJson(await request('auth', {
-        'backend': backend, 'action': 'login', if (force) 'force': true, 'provider': ?provider, 'type': ?type}));
+  Future<AgentBackendAuthView> loginBackend(
+    String backend, {
+    bool force = false,
+    String? provider,
+    String? type,
+  }) async => AgentBackendAuthView.fromJson(
+    await request('auth', {
+      'backend': backend,
+      'action': 'login',
+      if (force) 'force': true,
+      'provider': ?provider,
+      'type': ?type,
+    }),
+  );
 
   /// Forgets what the Host stored for [provider] (pi); an environment variable on the Host stays.
   Future<AgentBackendAuthView> logoutBackendProvider(String backend, String provider) async =>
-      AgentBackendAuthView.fromJson(await request('auth', {'backend': backend, 'action': 'logout', 'provider': provider}));
+      AgentBackendAuthView.fromJson(
+        await request('auth', {'backend': backend, 'action': 'logout', 'provider': provider}),
+      );
 
   Future<AgentBackendAuthView> cancelBackendLogin(String backend, String loginId) async =>
-      AgentBackendAuthView.fromJson(await request('auth', {'backend': backend, 'action': 'cancel', 'loginId': loginId}));
+      AgentBackendAuthView.fromJson(
+        await request('auth', {'backend': backend, 'action': 'cancel', 'loginId': loginId}),
+      );
 
   /// Hands a login waiting for `input: 'code'` what the user brought back from the browser
   /// (agy: the code or the whole callback URL); answers once the CLI has taken or refused it.
@@ -929,17 +975,37 @@ class AgentChannel {
 
   /// Creates a channel (no [id]; [key] required) or replaces one whole: name, addresses, models and
   /// [piProvider] as given, the stored key kept when [key] is null. A change reaches every agent that uses it.
-  Future<ModelChannel> saveModelChannel({String? id, required String name, required Map<String, String> endpoints,
-    List<String> models = const [], String? key, String? piProvider}) async => ModelChannel.fromJson(asMapOrEmpty(
+  Future<ModelChannel> saveModelChannel({
+    String? id,
+    required String name,
+    required Map<String, String> endpoints,
+    List<String> models = const [],
+    String? key,
+    String? piProvider,
+  }) async => ModelChannel.fromJson(
+    asMapOrEmpty(
       await request('channel-save', {
-        'channelId': ?id, 'name': name, 'endpoints': endpoints, 'models': models, 'key': ?key, 'piProvider': ?piProvider,
-      }, timeout: const Duration(minutes: 2)))['channel']);
+        'channelId': ?id,
+        'name': name,
+        'endpoints': endpoints,
+        'models': models,
+        'key': ?key,
+        'piProvider': ?piProvider,
+      }, timeout: const Duration(minutes: 2)),
+    )['channel'],
+  );
 
   /// Hands the channel to [backend], or takes it back. An agent that runs on one route switches to it; taken
   /// back, it returns to its account sign-in.
   Future<ModelChannel> useModelChannel(String id, String backend, {required bool on}) async => ModelChannel.fromJson(
-    asMapOrEmpty(await request('channel-use', {'channelId': id, 'backend': backend, 'on': on},
-      timeout: const Duration(minutes: 2)))['channel']);
+    asMapOrEmpty(
+      await request('channel-use', {
+        'channelId': id,
+        'backend': backend,
+        'on': on,
+      }, timeout: const Duration(minutes: 2)),
+    )['channel'],
+  );
 
   /// Forgets the channel, taking it back from every agent first.
   Future<void> removeModelChannel(String id) =>
@@ -948,20 +1014,41 @@ class AgentChannel {
   /// The models the service at [endpoints] lists, asked by the Host with [key], or with the key of the saved
   /// channel [id] when none is typed. Throws `agent-backends/models-unavailable` when the service lists none.
   Future<List<String>> listChannelModels(Map<String, String> endpoints, {String? key, String? id}) async => [
-    ...?asList(asMapOrEmpty(await request('channel-models', {'channelId': ?id, 'endpoints': endpoints, 'key': ?key},
-      timeout: const Duration(seconds: 40)))['models'])?.whereType<String>(),
+    ...?asList(
+      asMapOrEmpty(
+        await request('channel-models', {
+          'channelId': ?id,
+          'endpoints': endpoints,
+          'key': ?key,
+        }, timeout: const Duration(seconds: 40)),
+      )['models'],
+    )?.whereType<String>(),
   ];
 
   /// Records the DSH engine route the App also gave the channel to (null: none any more).
-  Future<ModelChannel> noteModelChannelDsh(String id, String? route) async => ModelChannel.fromJson(
-    asMapOrEmpty(await request('channel-dsh', {'channelId': id, 'route': route}))['channel']);
+  Future<ModelChannel> noteModelChannelDsh(String id, String? route) async =>
+      ModelChannel.fromJson(asMapOrEmpty(await request('channel-dsh', {'channelId': id, 'route': route}))['channel']);
 
   /// Saves [key] (one already saved under [name] is replaced) and runs new sessions on it.
   /// An agy (Gemini) key has no [baseUrl] or [model].
   /// pi: a custom endpoint, whose [model] ids (comma-separated) are required and [api] is its protocol.
-  Future<AgentApiKeys> saveApiKey(String backend, {required String name, String? baseUrl, required String key,
-    String? model, String? api}) async => AgentApiKeys.fromJson(await request('api-key-save', {
-      'backend': backend, 'name': name, 'baseUrl': ?baseUrl, 'key': key, 'model': ?model, 'api': ?api}));
+  Future<AgentApiKeys> saveApiKey(
+    String backend, {
+    required String name,
+    String? baseUrl,
+    required String key,
+    String? model,
+    String? api,
+  }) async => AgentApiKeys.fromJson(
+    await request('api-key-save', {
+      'backend': backend,
+      'name': name,
+      'baseUrl': ?baseUrl,
+      'key': key,
+      'model': ?model,
+      'api': ?api,
+    }),
+  );
 
   /// New sessions run on the key [id]; null goes back to the account sign-in.
   Future<AgentApiKeys> useApiKey(String backend, String? id) async =>
@@ -970,16 +1057,24 @@ class AgentChannel {
   Future<AgentApiKeys> removeApiKey(String backend, String id) async =>
       AgentApiKeys.fromJson(await request('api-key-remove', {'backend': backend, 'keyId': id}));
 
-  Future<List<AgentCustomAgent>> customAgents() async => asListOrEmpty(asMapOrEmpty(await request('custom-agents', {}))['agents'])
-      .map(AgentCustomAgent.fromJson).toList(growable: false);
+  Future<List<AgentCustomAgent>> customAgents() async => asListOrEmpty(
+    asMapOrEmpty(await request('custom-agents', {}))['agents'],
+  ).map(AgentCustomAgent.fromJson).toList(growable: false);
 
-  Future<AgentCustomAgent> addCustomAgent({required String label, required String command, required List<String> args}) async =>
-      AgentCustomAgent.fromJson(await request('custom-agent-add', {'agent': {'label': label, 'command': command, 'args': args}}));
+  Future<AgentCustomAgent> addCustomAgent({
+    required String label,
+    required String command,
+    required List<String> args,
+  }) async => AgentCustomAgent.fromJson(
+    await request('custom-agent-add', {
+      'agent': {'label': label, 'command': command, 'args': args},
+    }),
+  );
 
   Future<void> removeCustomAgent(String id) => request('custom-agent-remove', {'backend': id});
 
-  Future<AgentInstallResult> installBackend(String backend) async => AgentInstallResult.fromJson(
-    await request('install', {'backend': backend}, timeout: const Duration(minutes: 10)));
+  Future<AgentInstallResult> installBackend(String backend) async =>
+      AgentInstallResult.fromJson(await request('install', {'backend': backend}, timeout: const Duration(minutes: 10)));
 
   Future<Object?> request(
     String op,
@@ -1079,7 +1174,8 @@ class AgentChannel {
 extension AgentBackendsApi on DshClient {
   /// Local routing capability. A remote Host plugin may still refuse the
   /// formal endpoints until its allowlist is upgraded.
-  bool get canReachAgentBackends => carrier is DshHttpCarrier ||
+  bool get canReachAgentBackends =>
+      carrier is DshHttpCarrier ||
       (supportsEndpoint(agentBackendsCallEndpoint) && supportsEndpoint(agentBackendsWatchEndpoint));
 
   /// [only]: detect just these backends (the rest keep what the Host last
@@ -1087,8 +1183,14 @@ extension AgentBackendsApi on DshClient {
   /// without starting anything. An older Host ignores it and detects them all.
   Future<AgentBackendsSnapshot> agentBackends({String lang = 'zh', bool refresh = false, List<String>? only}) async {
     if (carrier is! DshHttpCarrier) {
-      return AgentBackendsSnapshot.fromJson(await _agentRemoteCall(this,
-          {'op': 'list', 'lang': lang, 'refresh': refresh, 'only': ?only}, const Duration(seconds: 45)));
+      return AgentBackendsSnapshot.fromJson(
+        await _agentRemoteCall(this, {
+          'op': 'list',
+          'lang': lang,
+          'refresh': refresh,
+          'only': ?only,
+        }, const Duration(seconds: 45)),
+      );
     }
     final response = await (await _agentConnection()).get(
       agentBackendsPath,
@@ -1100,8 +1202,14 @@ extension AgentBackendsApi on DshClient {
 
   Future<List<AgentSessionSummary>> agentBackendSessions(String backend, {String? cwd, String lang = 'zh'}) async {
     if (carrier is! DshHttpCarrier) {
-      final result = asMapOrEmpty(await _agentRemoteCall(this,
-          {'op': 'sessions', 'backend': backend, 'cwd': ?cwd, 'lang': lang}, const Duration(seconds: 45)));
+      final result = asMapOrEmpty(
+        await _agentRemoteCall(this, {
+          'op': 'sessions',
+          'backend': backend,
+          'cwd': ?cwd,
+          'lang': lang,
+        }, const Duration(seconds: 45)),
+      );
       return asListOrEmpty(result['sessions']).map(AgentSessionSummary.fromJson).toList(growable: false);
     }
     const path = '$agentBackendsPath/sessions';
@@ -1130,9 +1238,9 @@ extension AgentBackendsApi on DshClient {
     return response.body;
   }
 
-  AgentChannel openAgentChannel() {
-    if (carrier is! DshHttpCarrier && canReachAgentBackends) return AgentChannel._viaRemote(this);
-    return AgentChannel(() async => (await _agentConnection()).connectWebSocket(agentBackendsChannelPath));
+  AgentChannel openAgentChannel({HiveNode? node}) {
+    if (carrier is! DshHttpCarrier && canReachAgentBackends) return AgentChannel._viaRemote(this, node: node);
+    return AgentChannel(() async => (await _agentConnection()).connectWebSocket(agentBackendsChannelPath), node: node);
   }
 
   Future<DshConnection> _agentConnection() async {

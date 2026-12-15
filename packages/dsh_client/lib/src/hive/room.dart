@@ -154,6 +154,17 @@ class RoomLog {
     return true;
   }
 
+  /// What this copy and [others] know together: one of them when it knows it all.
+  static RoomLog merged(List<RoomLog> logs) {
+    final [most, ...rest] = [...logs]..sort((a, b) => b._records.length - a._records.length);
+    if (rest.every((log) => log._records.keys.every(most._records.containsKey))) return most;
+    final all = RoomLog();
+    for (final log in logs) {
+      log._records.values.forEach(all.know);
+    }
+    return all;
+  }
+
   /// Every record, oldest first.
   List<RoomRecord> get all => _sorted ??= _records.values.toList()..sort(_before);
 
@@ -182,6 +193,9 @@ class RoomView {
   late final JsonMap? _open = records.map((record) => asMap(record.json['open'])).nonNulls.firstOrNull;
   late final String title = asString(_open?['title']) ?? '';
   late final String? cwd = asString(_open?['cwd']);
+
+  /// Everybody answers the same on their own, then one puts it together.
+  late final bool each = _open?['each'] == true;
 
   /// A person stopped everybody.
   late final bool paused = records.map((record) => record.json['paused']).whereType<bool>().lastOrNull ?? false;

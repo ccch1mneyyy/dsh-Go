@@ -11,6 +11,7 @@ import '../chat/empty_actions.dart' show quietCardRim;
 import '../common/pressable.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'hive_doing.dart';
 import 'hive_map.dart' show HiveTint;
 
 /// How long ago [time] was at [now], both in milliseconds.
@@ -399,6 +400,11 @@ List<({String agent, String name})> roomMarks(HiveRoom room) => [
     final seat? => hiveAgentName(seat.agent, seat.label),
     null => '',
   };
+  for (final task in doing) {
+    if (model.cells[room.cells[task.who]]?.still case final since? when hiveStillMinutes(since, now) >= 4) {
+      return (l10n.hiveStillWho(name(task.who), hiveStillMinutes(since, now)), true);
+    }
+  }
   if (doing.firstOrNull case final task?) return (l10n.hiveDoing(name(task.who), task.title), false);
   if (tasks.isNotEmpty) return (room.done == tasks.length ? l10n.hiveAllDone : l10n.hiveNobodyYet, false);
   final first = view.seats.keys.firstOrNull;

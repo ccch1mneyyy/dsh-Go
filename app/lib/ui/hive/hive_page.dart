@@ -182,7 +182,13 @@ class _HivePageState extends ConsumerState<HivePage> {
                   itemCount: model.rooms.length,
                   itemBuilder: (context, index) {
                     final room = model.rooms[index];
-                    return _RoomCard(key: ValueKey(room.id), room: room, model: model, onTap: () => _open(room.id));
+                    return _RoomCard(
+                      key: ValueKey(room.id),
+                      room: room,
+                      model: model,
+                      now: _now,
+                      onTap: () => _open(room.id),
+                    );
                   },
                 ),
               ),
@@ -228,16 +234,17 @@ class _HivePageState extends ConsumerState<HivePage> {
 /// A room at a glance: what it is about, who is in it, how far each task is, and the one
 /// line that matters now.
 class _RoomCard extends StatelessWidget {
-  const _RoomCard({super.key, required this.room, required this.model, required this.onTap});
+  const _RoomCard({super.key, required this.room, required this.model, required this.now, required this.onTap});
 
   final HiveRoom room;
   final HiveModel model;
+  final int now;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context), scheme = theme.colorScheme;
-    final (status, mine) = roomStatus(context.l10n, room, model, DateTime.now().millisecondsSinceEpoch);
+    final (status, mine) = roomStatus(context.l10n, room, model, now);
     return HivePane(
       onTap: onTap,
       label: '${room.view.title}，$status',

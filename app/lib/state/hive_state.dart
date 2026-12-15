@@ -13,11 +13,22 @@ import '../l10n/l10n.dart';
 import 'agent_settings_state.dart';
 import 'connection_state.dart';
 import 'hosts_state.dart';
+import 'settings_state.dart';
+
+/// This phone among the Hosts. What it passes on from one to another: who is there, the
+/// rooms, and what they say to each other; never a person's chats.
+final _hiveNodeProvider = Provider.autoDispose<HiveNode?>((ref) {
+  final across = ref.watch(settingsProvider.select((settings) => settings.loaded && settings.hiveAcross));
+  if (!across) return null;
+  return HiveNode(newHiveId(), may: (_, feed) => _passed.hasMatch(feed));
+});
+
+final _passed = RegExp(r'^[^/]+/(hive$|t/|to/)');
 
 /// A Host's hive, followed while something shows it. The stream starts with an
 /// empty view: the device is there before its agents are known.
 final hiveWatchProvider = Provider.autoDispose.family<HiveWatch, DshClient>((ref, client) {
-  final watch = HiveWatch(client.openAgentChannel());
+  final watch = HiveWatch(client.openAgentChannel(node: ref.watch(_hiveNodeProvider)));
   ref.onDispose(() => unawaited(watch.dispose()));
   return watch;
 });
@@ -114,6 +125,7 @@ class HiveCell {
     this.task,
     this.room,
     this.doing,
+    this.still,
   });
 
   /// [HiveCell.id] of the person.
@@ -144,6 +156,9 @@ class HiveCell {
 
   /// The call it makes right now.
   final HiveDoing? doing;
+
+  /// Since when nothing was heard of it, once that is long.
+  final int? still;
 
   bool get isYou => agent == you;
 }
@@ -195,15 +210,40 @@ class HiveEvent {
 
 @immutable
 class HiveRoom {
-  const HiveRoom({required this.id, required this.source, required this.log, required this.view, required this.cells});
+  const HiveRoom({
+    required this.id,
+    required this.source,
+    required this.log,
+    required this.view,
+    required this.cells,
+    this.places = const {},
+  });
 
   final String id;
+
+  /// The device through which the person takes part.
   final HiveSource source;
   final RoomLog log;
   final RoomView view;
 
   /// Where each seat is on the map; the person is [roomYou].
   final Map<String, String> cells;
+
+  /// The names of the devices its members are on, by seat; null for one out of reach.
+  final Map<String, String?> places;
+
+  /// Its members are on more than one device.
+  bool get spread => {for (final seat in view.seats.values) seat.node}.length > 1;
+
+  /// Members whose device cannot be reached now.
+  List<RoomSeat> get away => spread
+      ? [
+          for (final seat in view.seats.values)
+            if (places[seat.id] == null) seat,
+        ]
+      : const [];
+
+  bool get over => view.tasks.isNotEmpty && done == view.tasks.length;
 
   int get last => view.records.lastOrNull?.time ?? 0;
   int get done => view.tasks.values.where((task) => task.state == RoomTaskState.done).length;
@@ -260,74 +300,88 @@ class HiveModel {
       HiveCell.you: HiveCell(id: HiveCell.you, device: 0, agent: HiveCell.you, name: appL10n.hiveYou),
     };
     final rooms = <HiveRoom>[], events = <HiveEvent>[];
-    for (final (index, source) in sources.indexed) {
-      final view = source.view, at = '${source.host.kind.name}:${source.host.id}';
-      // A cell for every agent, and one more for each further session of it at work.
-      final bySession = <String, String>{};
-      final found = <String, ({String agent, String name, HiveSession? session})>{};
-      for (final agent in view.agents) {
-        final working = [
-          for (final session in view.sessions)
-            if (session.agent == agent.id && (session.busy || session.waiting || session.room != null)) session,
-        ];
-        final name = hiveAgentName(agent.id, agent.label);
-        found['$at/${agent.id}'] = (agent: agent.id, name: name, session: working.firstOrNull);
-        for (final (n, session) in working.indexed) {
-          final id = n == 0 ? '$at/${agent.id}' : '$at/${session.key}';
-          bySession[session.key] = id;
-          found[id] = (agent: agent.id, name: name, session: session);
-        }
-      }
-      String cellOf(String key) => bySession[key] ?? '$at/${key.split('/').first}';
+    final devices = [for (final (index, source) in sources.indexed) _Device(index, source)];
+    _Device? deviceOf(String host) => devices.where((device) => device.source.view.id == host).firstOrNull;
 
-      final held = <String, ({RoomTask task, String room})>{};
-      for (final MapEntry(key: id, value: log) in view.rooms.entries) {
-        final shown = log.view(until: until);
-        if (shown.records.isEmpty) continue;
-        final seats = {
-          roomYou: HiveCell.you,
-          for (final seat in shown.seats.values)
-            seat.id: switch (view.sessions.where((s) => s.room == id && s.seat == seat.id).firstOrNull) {
-              final session? => cellOf(session.key),
-              null => '$at/${seat.agent}',
-            },
-        };
-        rooms.add(HiveRoom(id: id, source: source, log: log, view: shown, cells: seats));
-        for (final seat in shown.seats.keys) {
-          if (shown.held(seat) case final task?) held[seats[seat]!] = (task: task, room: id);
-        }
-        events.addAll(_eventsOf(id, shown, seats));
-      }
-      final answered = {
-        for (final talk in view.talk)
-          if (talk.kind == PeerMessageKind.answer || talk.kind == PeerMessageKind.noAnswer) talk.ask,
+    // Every Host a room is on keeps all of it, as far as it has heard.
+    final copies = <String, List<(_Device, RoomLog)>>{};
+    for (final device in devices) {
+      device.source.view.rooms.forEach((id, log) => (copies[id] ??= []).add((device, log)));
+    }
+    final held = <String, ({RoomTask task, String room})>{};
+    copies.forEach((id, copies) {
+      final log = RoomLog.merged([for (final (_, log) in copies) log]), shown = log.view(until: until);
+      if (shown.records.isEmpty) return;
+      final homes = {for (final seat in shown.seats.values) seat.id: deviceOf(seat.node) ?? copies.first.$1};
+      final seats = {
+        roomYou: HiveCell.you,
+        for (final seat in shown.seats.values) seat.id: homes[seat.id]!.cellOfSeat(id, seat),
       };
-      final asked = <String>{};
-      for (final (n, talk) in view.talk.indexed) {
+      rooms.add(
+        HiveRoom(
+          id: id,
+          // Where what is free is given out, when that can be reached.
+          source: [for (final (device, _) in copies) device, ...homes.values]
+              .firstWhere(
+                (device) => device.source.watch != null && copies.any((copy) => copy.$1 == device),
+                orElse: () => copies.first.$1,
+              )
+              .source,
+          log: log,
+          view: shown,
+          cells: seats,
+          places: {for (final seat in shown.seats.values) seat.id: deviceOf(seat.node)?.source.name},
+        ),
+      );
+      for (final seat in shown.seats.keys) {
+        if (shown.held(seat) case final task?) held[seats[seat]!] = (task: task, room: id);
+      }
+      events.addAll(_eventsOf(id, shown, seats));
+    });
+
+    // An ask between devices goes by one name on both: `a7@host`.
+    String? askOf(_Device device, HiveTalk talk) =>
+        talk.ask == null || talk.ask!.contains('@') ? talk.ask : '${device.at}:${talk.ask}';
+    final answered = {
+      for (final device in devices)
+        for (final talk in device.source.view.talk)
+          if (talk.kind == PeerMessageKind.answer || talk.kind == PeerMessageKind.noAnswer) askOf(device, talk),
+    };
+    final asked = <String>{};
+    for (final device in devices) {
+      // `codex/<session>@host` is on another device.
+      String? cellOf(String key) => switch (key.split('@')) {
+        [final there, final host] => deviceOf(host)?.cellOf(there),
+        _ => device.cellOf(key),
+      };
+      for (final (n, talk) in device.source.view.talk.indexed) {
         if (until != null && talk.time > until) continue;
-        final wants = talk.kind == PeerMessageKind.ask;
-        if (wants && until == null && !answered.contains(talk.ask)) asked.add(cellOf(talk.to));
+        final from = cellOf(talk.from), to = cellOf(talk.to), wants = talk.kind == PeerMessageKind.ask;
+        if (from == null || to == null) continue;
+        if (wants && until == null && !answered.contains(askOf(device, talk))) asked.add(to);
         if (talk.text.isEmpty) continue;
         events.add(
           HiveEvent(
-            id: '$at#${talk.time}#$n',
+            id: '${device.at}#${talk.time}#$n',
             time: talk.time,
             kind: HiveEventKind.say,
-            from: cellOf(talk.from),
-            to: [cellOf(talk.to)],
+            from: from,
+            to: [to],
             ask: wants,
-            about: talk.ask,
+            about: askOf(device, talk),
             text: talk.text,
           ),
         );
       }
-      found.forEach((id, cell) {
+    }
+    for (final device in devices) {
+      device.found.forEach((id, cell) {
         final (:task, :room) = held[id] ?? (task: null, room: cell.session?.room);
         // An earlier moment is known by what was in hand, not by what ran.
         final now = until == null, session = now ? cell.session : null;
         cells[id] = HiveCell(
           id: id,
-          device: index,
+          device: device.index,
           agent: cell.agent,
           name: cell.name,
           session: cell.session?.key,
@@ -337,6 +391,7 @@ class HiveModel {
           task: task,
           room: room,
           doing: session?.doing,
+          still: session?.still,
         );
       });
     }
@@ -407,6 +462,39 @@ class HiveModel {
   }
 }
 
+/// The cells of one device: one for every agent, and one more for each further session of
+/// it at work.
+class _Device {
+  _Device(this.index, this.source) : at = '${source.host.kind.name}:${source.host.id}' {
+    for (final agent in source.view.agents) {
+      final working = [
+        for (final session in source.view.sessions)
+          if (session.agent == agent.id && (session.busy || session.waiting || session.room != null)) session,
+      ];
+      final name = hiveAgentName(agent.id, agent.label);
+      found['$at/${agent.id}'] = (agent: agent.id, name: name, session: working.firstOrNull);
+      for (final (n, session) in working.indexed) {
+        final id = n == 0 ? '$at/${agent.id}' : '$at/${session.key}';
+        _bySession[session.key] = id;
+        found[id] = (agent: agent.id, name: name, session: session);
+      }
+    }
+  }
+
+  final int index;
+  final HiveSource source;
+  final String at;
+  final found = <String, ({String agent, String name, HiveSession? session})>{};
+  final _bySession = <String, String>{};
+
+  String cellOf(String key) => _bySession[key] ?? '$at/${key.split('/').first}';
+
+  String cellOfSeat(String room, RoomSeat seat) {
+    final session = source.view.sessions.where((s) => s.room == room && s.seat == seat.id).firstOrNull;
+    return session == null ? '$at/${seat.agent}' : cellOf(session.key);
+  }
+}
+
 /// What people call an agent.
 String hiveAgentName(String id, String label) => switch (id) {
   'dsh' || 'acp:dsh' => 'DSH',
@@ -415,5 +503,10 @@ String hiveAgentName(String id, String label) => switch (id) {
   _ => label,
 };
 
-/// The hive now.
-final hiveProvider = Provider.autoDispose<HiveModel>((ref) => HiveModel.of(ref.watch(hiveSourcesProvider)));
+/// The hive now. While agents on several devices work together it stays, with no page open
+/// too: they hear each other through this phone.
+final hiveProvider = Provider.autoDispose<HiveModel>((ref) {
+  final model = HiveModel.of(ref.watch(hiveSourcesProvider));
+  if (model.rooms.any((room) => room.spread && !room.over && !room.view.paused)) ref.keepAlive();
+  return model;
+});

@@ -4,12 +4,12 @@ part of 'agent_backends_api.dart';
 /// What was read stays here, so coming back after a dropped socket brings only
 /// what was missed, and a slow line is sent what still matters.
 class _AgentFeeds {
-  _AgentFeeds(this._push);
+  _AgentFeeds(this._push, HiveNode? node) : node = node ?? HiveNode(newHiveId());
 
   static const _keep = 4; // sessions left behind, in case they are opened again
 
   final void Function(AgentChannelPush push) _push;
-  final node = HiveNode(newHiveId());
+  final HiveNode node;
   HiveLink? _link;
 
   /// The Host's node, as it named itself when this link began.

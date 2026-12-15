@@ -89,7 +89,7 @@ class _RoomBoardState extends State<RoomBoard> {
                           key: ValueKey(task.id),
                           task: task,
                           room: room,
-                          doing: widget.model.cells[room.cells[task.who]]?.doing,
+                          at: widget.model.cells[room.cells[task.who]],
                           now: widget.now,
                           onTap: () => setState(() => _open = _open == task.id ? null : task.id),
                         ),
@@ -148,14 +148,16 @@ class _TaskRow extends StatelessWidget {
     super.key,
     required this.task,
     required this.room,
-    required this.doing,
+    required this.at,
     required this.now,
     required this.onTap,
   });
 
   final RoomTask task;
   final HiveRoom room;
-  final HiveDoing? doing;
+
+  /// Whoever has it.
+  final HiveCell? at;
   final int now;
   final VoidCallback onTap;
 
@@ -170,8 +172,8 @@ class _TaskRow extends StatelessWidget {
     final state = switch (task.state) {
       RoomTaskState.done => hiveAgo(l10n, task.time, now),
       RoomTaskState.need => l10n.roomYourCall,
-      RoomTaskState.doing when task.step > 0 => '${task.step}/${task.steps.length}',
-      RoomTaskState.doing => doing == null ? l10n.hiveBusy : hiveDoingText(doing!),
+      RoomTaskState.doing when task.step > 0 && at?.still == null => '${task.step}/${task.steps.length}',
+      RoomTaskState.doing => hiveNowText(l10n, at, now) ?? l10n.hiveBusy,
       RoomTaskState.open => waits.isEmpty ? l10n.roomNobody : l10n.roomWaitsFor(waits.first.title),
     };
     return InkWell(

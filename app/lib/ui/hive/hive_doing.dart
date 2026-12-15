@@ -1,7 +1,11 @@
 // What an agent does right now, in the words the chats have for tools: 「编辑 cart.js」.
 
+import 'dart:math';
+
 import 'package:dsh_client/dsh_client.dart';
 
+import '../../l10n/l10n.dart';
+import '../../state/hive_state.dart';
 import '../chat/tool_view.dart';
 import '../chat/turn_summary.dart';
 
@@ -12,6 +16,15 @@ String hiveDoingText(HiveDoing doing) {
   final about = path == null ? view.command ?? view.summary : path.split(RegExp(r'[/\\\\]')).last;
   return about.isEmpty ? view.verb : '${view.verb} ${headlineOf(about)}';
 }
+
+/// What [cell] does now for a line under its name, or that nothing was heard of it for long.
+String? hiveNowText(L10n l10n, HiveCell? cell, int now) => switch (cell) {
+  HiveCell(:final still?) => l10n.hiveStill(hiveStillMinutes(still, now)),
+  HiveCell(:final doing?) => hiveDoingText(doing),
+  _ => null,
+};
+
+int hiveStillMinutes(int since, int now) => max(1, (now - since) ~/ 60_000);
 
 /// Changing something or running something is worth a word on the map; looking is not.
 bool hiveDoingShows(HiveDoing doing) => const {ToolKind.edit, ToolKind.command}.contains(toolKindOf(_call(doing)));

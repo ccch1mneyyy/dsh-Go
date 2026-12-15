@@ -111,6 +111,23 @@ void main() {
     expect(busy.stuck(busy.rooms.single, busy.rooms.single.last + 100_000), isNull);
   });
 
+  test('a room over two devices is one room, its members each where they are', () {
+    final model = HiveModel.of(hiveSampleAcross()), room = model.rooms.single;
+    expect(room.spread, isTrue);
+    expect(room.places, {'claude': '书房电脑', 'codex': '书房电脑', 'dsh': '这台手机'});
+    expect(
+      {for (final seat in room.cells.entries) seat.key: model.cells[seat.value]?.device},
+      {'you': 0, 'claude': 1, 'codex': 1, 'dsh': 0},
+    );
+    final across = model.events.firstWhere((event) => event.text.startsWith('手机上的系统'));
+    expect((model.cells[across.from]!.device, model.cells[across.to.single]!.device), (1, 0));
+    expect(room.away, isEmpty);
+
+    final alone = HiveModel.of(hiveSampleAcross(away: true)).rooms.single;
+    expect(alone.away.map((seat) => seat.id), ['dsh']);
+    expect(roomStatus(lookupL10n(const Locale('zh')), room, model, hiveNow), ('Codex 6 分钟没动静了', true));
+  });
+
   test('who waits for a permission in its own conversation is told apart from a decision', () {
     final model = HiveModel.of(hiveSample(more: 4));
     expect(model.heldUp(model.room('r1')!).map((cell) => cell.agent), ['claude']);

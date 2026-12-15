@@ -34,6 +34,7 @@ import '../../state/sessions_state.dart';
 import '../../state/settings_state.dart';
 import '../common/app_dialog.dart';
 import '../common/bleed.dart';
+import '../hive/second_look_sheet.dart';
 import '../common/fluid_bits.dart';
 import '../common/smooth_size.dart';
 import '../common/ui_trace.dart';
@@ -1276,6 +1277,9 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
       onRegenerate: prompt == null ? null : () => _regenerate(item, prompt),
       regenerating: _regeneratingId == item.id,
       onQuote: widget.onQuote == null ? null : _quote,
+      onSecondLook: prompt == null || _hers || ref.read(secondLookProvider('dsh')).isEmpty
+          ? null
+          : () => _secondLook(chat),
       footnote: footnote == null ? null : _footnote(footnote),
       onTap: stamp == null ? null : () => _toggleStamp(item.key),
       stamp: stamp == null ? null : MessageStampLine(id: item.key, open: _stamp, label: stamp),
@@ -1307,6 +1311,11 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
             )
           : message,
     );
+  }
+
+  Future<void> _secondLook(ChatController chat) async {
+    final ask = await showSecondLookSheet(context, self: 'dsh');
+    if (ask != null) await chat.send(ask);
   }
 
   Widget _footnote(TurnTrace trace) => Consumer(

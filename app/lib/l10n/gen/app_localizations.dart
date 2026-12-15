@@ -24745,12 +24745,6 @@ abstract class L10n {
   /// **'开始'**
   String get hiveNewRoomStart;
 
-  /// No description provided for @hiveNewRoomAbout.
-  ///
-  /// In zh, this message translates to:
-  /// **'第一个会先看怎么分工，别的会来认领。模型和权限沿用你平时给它们设的。'**
-  String get hiveNewRoomAbout;
-
   /// No description provided for @hiveEmptyTitle.
   ///
   /// In zh, this message translates to:
@@ -24960,6 +24954,120 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'停在「{task}」了，说句话就接着做'**
   String roomStuck(String task);
+
+  /// No description provided for @hiveStill.
+  ///
+  /// In zh, this message translates to:
+  /// **'{minutes} 分钟没动静'**
+  String hiveStill(int minutes);
+
+  /// No description provided for @hiveStillWho.
+  ///
+  /// In zh, this message translates to:
+  /// **'{agent} {minutes} 分钟没动静了'**
+  String hiveStillWho(String agent, int minutes);
+
+  /// No description provided for @hiveHow.
+  ///
+  /// In zh, this message translates to:
+  /// **'怎么做'**
+  String get hiveHow;
+
+  /// No description provided for @hiveHowSplit.
+  ///
+  /// In zh, this message translates to:
+  /// **'分工做'**
+  String get hiveHowSplit;
+
+  /// No description provided for @hiveHowSplitAbout.
+  ///
+  /// In zh, this message translates to:
+  /// **'拆成几件，各做一份'**
+  String get hiveHowSplitAbout;
+
+  /// No description provided for @hiveHowEach.
+  ///
+  /// In zh, this message translates to:
+  /// **'各想各的'**
+  String get hiveHowEach;
+
+  /// No description provided for @hiveHowEachAbout.
+  ///
+  /// In zh, this message translates to:
+  /// **'都答一遍，再合成结论'**
+  String get hiveHowEachAbout;
+
+  /// No description provided for @hiveNewRoomSplit.
+  ///
+  /// In zh, this message translates to:
+  /// **'{agent} 先看怎么分，别的来认领。模型和权限沿用你平时给它们设的。'**
+  String hiveNewRoomSplit(String agent);
+
+  /// No description provided for @hiveNewRoomEach.
+  ///
+  /// In zh, this message translates to:
+  /// **'互相看不到，都答完了由 {agent} 合成一个结论。'**
+  String hiveNewRoomEach(String agent);
+
+  /// No description provided for @hiveNewRoomElsewhere.
+  ///
+  /// In zh, this message translates to:
+  /// **'别的设备上用同名的文件夹，没有就用主目录'**
+  String get hiveNewRoomElsewhere;
+
+  /// No description provided for @hiveAcross.
+  ///
+  /// In zh, this message translates to:
+  /// **'和其他设备互通'**
+  String get hiveAcross;
+
+  /// No description provided for @hiveAcrossAbout.
+  ///
+  /// In zh, this message translates to:
+  /// **'经过这台手机传话：互相提问，进同一个群'**
+  String get hiveAcrossAbout;
+
+  /// No description provided for @roomAway.
+  ///
+  /// In zh, this message translates to:
+  /// **'{agents} 的设备没连上，回来会接着做'**
+  String roomAway(String agents);
+
+  /// No description provided for @hiveLook.
+  ///
+  /// In zh, this message translates to:
+  /// **'叫别的 Agent 看看'**
+  String get hiveLook;
+
+  /// No description provided for @hiveLookHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'请它独立看一遍，意见带回这里'**
+  String get hiveLookHint;
+
+  /// No description provided for @hiveLookFocus.
+  ///
+  /// In zh, this message translates to:
+  /// **'重点看什么？可以不填'**
+  String get hiveLookFocus;
+
+  /// No description provided for @hiveLookGo.
+  ///
+  /// In zh, this message translates to:
+  /// **'请它看看'**
+  String get hiveLookGo;
+
+  /// No description provided for @hiveLookAsk.
+  ///
+  /// In zh, this message translates to:
+  /// **'请 {agents} 独立看一遍你刚才做的。告诉我它提了什么，你同意哪些、改了哪些。'**
+  String hiveLookAsk(String agents);
+
+  /// No description provided for @hiveLookAskFocus.
+  ///
+  /// In zh, this message translates to:
+  /// **'请 {agents} 独立看一遍你刚才做的，重点看：{focus}。告诉我它提了什么，你同意哪些、改了哪些。'**
+  String hiveLookAskFocus(String agents, String focus);
 
   /// No description provided for @roomSee.
   ///

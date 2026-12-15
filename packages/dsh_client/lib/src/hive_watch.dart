@@ -19,6 +19,9 @@ typedef HiveSession = ({
 
   /// The call it makes right now, as the agent names it, with what it is about.
   HiveDoing? doing,
+
+  /// Since when nothing was heard of its running turn, in milliseconds, once that is long.
+  int? still,
 });
 
 /// A tool call in short: [args] has only the file, command or query it is about.
@@ -189,6 +192,7 @@ class HiveWatch {
                 ),
                 null => null,
               },
+              still: asInt(session['still']),
             ),
       ],
       rooms: Map.fromEntries(_rooms.entries.toList()..sort((a, b) => last(b.value) - last(a.value))),
@@ -206,11 +210,29 @@ class HiveWatch {
         ),
       });
 
-  /// Opens a room for [agents] and tells them [text]; the id it got.
-  Future<String> openRoom({required String text, required List<String> agents, String? title, String? cwd}) async {
+  /// Opens a room for [agents] and tells them [text]; the id it got. With [each] all work
+  /// on the same, each on their own, and the first puts it together.
+  ///
+  /// An agent of another Host is `<agent>@<host>`, and works in that Host's one of [folders],
+  /// else in the folder there named like [cwd].
+  Future<String> openRoom({
+    required String text,
+    required List<String> agents,
+    String? title,
+    String? cwd,
+    Map<String, String> folders = const {},
+    bool each = false,
+  }) async {
     final room = asString(
       asMap(
-        await _channel.request('room-open', {'text': text, 'agents': agents, 'title': ?title, 'cwd': ?cwd}),
+        await _channel.request('room-open', {
+          'text': text,
+          'agents': agents,
+          'title': ?title,
+          'cwd': ?cwd,
+          if (folders.isNotEmpty) 'folders': folders,
+          if (each) 'each': true,
+        }),
       )?['room'],
     )!;
     _followRoom(room);

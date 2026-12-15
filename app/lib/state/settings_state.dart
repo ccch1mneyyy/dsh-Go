@@ -25,6 +25,7 @@ class AppSettings {
     this.chatTextScale = 1.0,
     this.foldCompletedTurns = true,
     this.visualReplies = true,
+    this.hiveAcross = true,
     this.customProviderIds = const {},
     this.companionLightModel = 'deepseek-flash',
     this.loaded = false,
@@ -71,6 +72,10 @@ class AppSettings {
   /// Off only drops the instructions; views that arrive are still drawn.
   final bool visualReplies;
 
+  /// Agents on the person's devices may talk to each other. They do it through this phone,
+  /// which is linked to all of them, so this is where it is decided.
+  final bool hiveAcross;
+
   /// Custom providers created on the local engine whose key is kept on the
   /// phone ([ProviderKeyVault]). Known at launch, before the engine runs, so
   /// the first-run gate can tell "has a model to talk to" without it.
@@ -99,6 +104,7 @@ class AppSettings {
     double? chatTextScale,
     bool? foldCompletedTurns,
     bool? visualReplies,
+    bool? hiveAcross,
     Set<String>? customProviderIds,
     String? companionLightModel,
     bool? loaded,
@@ -116,6 +122,7 @@ class AppSettings {
     chatTextScale: chatTextScale ?? this.chatTextScale,
     foldCompletedTurns: foldCompletedTurns ?? this.foldCompletedTurns,
     visualReplies: visualReplies ?? this.visualReplies,
+    hiveAcross: hiveAcross ?? this.hiveAcross,
     customProviderIds: customProviderIds ?? this.customProviderIds,
     companionLightModel: companionLightModel ?? this.companionLightModel,
     loaded: loaded ?? this.loaded,
@@ -144,6 +151,7 @@ class SettingsController extends Notifier<AppSettings> {
   static const _chatTextScaleKey = 'chat_text_scale';
   static const _foldTurnsKey = 'fold_completed_turns';
   static const _visualRepliesKey = 'visual_replies';
+  static const _hiveAcrossKey = 'hive_across';
   static const _companionLightModelKey = 'companion_light_model';
   static const _secure = AppSecureStorage();
   late Future<void> _loaded;
@@ -216,6 +224,7 @@ class SettingsController extends Notifier<AppSettings> {
       chatTextScale: scale is double && ChatTextSize.isValidScale(scale) ? scale : 1.0,
       foldCompletedTurns: prefs?.getBool(_foldTurnsKey) ?? true,
       visualReplies: prefs?.getBool(_visualRepliesKey) ?? true,
+      hiveAcross: prefs?.getBool(_hiveAcrossKey) ?? true,
       customProviderIds: creds.providerIds,
       companionLightModel: prefs?.getString(_companionLightModelKey) ?? const AppSettings().companionLightModel,
       loaded: true,
@@ -320,6 +329,12 @@ class SettingsController extends Notifier<AppSettings> {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_visualRepliesKey, value);
     state = state.copyWith(visualReplies: value);
+  }
+
+  Future<void> setHiveAcross(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_hiveAcrossKey, value);
+    state = state.copyWith(hiveAcross: value);
   }
 
   Future<void> setWebPhoneLayout(bool value) async {

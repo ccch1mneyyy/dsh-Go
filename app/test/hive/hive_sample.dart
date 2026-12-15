@@ -9,7 +9,7 @@ const hiveNow = 1797415200000;
 int _ago(double minutes) => hiveNow - (minutes * 60000).round();
 
 class _Room {
-  _Room(String title, List<String> agents, double ago) {
+  _Room(String title, List<String> agents, double ago, {Set<String> onPhone = const {}}) {
     put(ago, {
       'by': 'you',
       'open': {'title': title, 'cwd': '/work/dsh-app'},
@@ -20,7 +20,7 @@ class _Room {
         'seat': {
           'id': agent,
           'agent': agent,
-          'node': 'pc',
+          'node': onPhone.contains(agent) ? 'phone' : 'pc',
           'label': agent == 'acp:agy' ? 'Antigravity' : hiveAgentName(agent, agent),
         },
       });
@@ -82,7 +82,14 @@ HiveHostView _view(
   talk: talk,
 );
 
-HiveSession hiveSession(String key, {String? room, bool busy = false, bool waiting = false, HiveDoing? doing}) => (
+HiveSession hiveSession(
+  String key, {
+  String? room,
+  bool busy = false,
+  bool waiting = false,
+  HiveDoing? doing,
+  int? still,
+}) => (
   key: key,
   agent: key.split('/').first,
   label: key,
@@ -93,6 +100,7 @@ HiveSession hiveSession(String key, {String? room, bool busy = false, bool waiti
   room: room,
   seat: room == null ? null : key.split('/').first,
   doing: doing,
+  still: still,
 );
 
 const _found =
@@ -101,6 +109,70 @@ const _found =
     '- **原因**：`submit()` 等返回时没有挡住第二次点击，按钮只是变灰，点击照样进来。\n'
     '- **影响**：第二个请求会让第一个的登录状态失效，登录后马上被退出。\n'
     '- **建议**：进入 `submit()` 就记下正在提交，返回或出错时再放开。\n\n没有改任何代码。';
+
+/// A room over both devices: DSH on the phone, the others on the computer, one of them silent.
+List<HiveSource> hiveSampleAcross({bool away = false}) {
+  final room = _Room('出差 App 上线', ['claude', 'codex', 'dsh'], 26, onPhone: {'dsh'});
+  room
+    ..say(26, 'you', '出差记账 App 今晚上线，帮我收尾')
+    ..say(25, 'claude', '分成三件：电脑上改代码，手机上试装，最后写说明。')
+    ..add(24.8, 'claude', 't1', '修导出报表', [])
+    ..add(24.8, 'claude', 't2', '手机上试装', ['装上', '记一笔', '导出'])
+    ..add(24.8, 'claude', 't3', '写上架说明', [], ['t1'])
+    ..change(24, 'codex', 't1', {'state': 'doing', 'who': 'codex'})
+    ..change(23, 'dsh', 't2', {'state': 'doing', 'who': 'dsh'})
+    ..change(15, 'dsh', 't2', {'step': 1})
+    ..say(14.6, 'dsh', '装好了，能记账；导出还是旧的，等你那边改完。', to: 'codex', asks: 'a3@phone')
+    ..say(14, 'codex', '快了，改好就告诉你。', to: 'dsh', answers: 'a3@phone');
+  const doing = (name: 'shell', args: {'command': 'npm run build'}, title: null);
+  return [
+    if (!away)
+      HiveSource(
+        host: HostRef.local,
+        name: '这台手机',
+        phone: true,
+        watch: HiveWatch(AgentChannel(() => throw const DshClosedException('a sample'))),
+        view: _view(
+          'phone',
+          ['dsh'],
+          sessions: [
+            hiveSession(
+              'dsh/1',
+              room: 'r9',
+              busy: true,
+              doing: (name: 'read', args: {'file_path': 'a.csv'}, title: null),
+            ),
+          ],
+          rooms: {'r9': room.log},
+        ),
+      ),
+    HiveSource(
+      host: const HostRef.ssh('pc'),
+      name: '书房电脑',
+      phone: false,
+      watch: HiveWatch(AgentChannel(() => throw const DshClosedException('a sample'))),
+      view: _view(
+        'pc',
+        ['claude', 'codex', 'acp:agy'],
+        sessions: [
+          hiveSession('claude/1', room: 'r9'),
+          hiveSession('codex/1', room: 'r9', busy: true, doing: doing, still: _ago(6.2)),
+        ],
+        rooms: {'r9': room.log},
+        talk: [
+          (
+            time: _ago(40),
+            from: 'claude/1',
+            to: 'dsh/1@phone',
+            kind: PeerMessageKind.ask,
+            text: '手机上的系统版本是多少？',
+            ask: 'a1@pc',
+          ),
+        ],
+      ),
+    ),
+  ];
+}
 
 /// What the hive page is drawn from.
 List<HiveSource> hiveSample({bool quiet = false, int more = 0}) {
