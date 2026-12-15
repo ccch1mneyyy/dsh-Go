@@ -40,6 +40,7 @@ import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/models_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
+import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/state/workspaces_state.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/foundation.dart';
@@ -8268,6 +8269,10 @@ void main() {
           ],
         ),
         _message(words: '所问日期闭馆；也记住了你的回答偏好。'),
+      ],
+      // Searching and reading pages ask with DeepSeek's key from 设置.
+      extra: [
+        settingsProvider.overrideWithBuild((_, _) => const AppSettings(loaded: true, apiKey: 'controlled-test-key')),
       ],
       auxiliary: (request) {
         if (request.url.path.endsWith('/search')) {

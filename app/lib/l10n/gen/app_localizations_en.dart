@@ -8880,7 +8880,7 @@ class L10nEn extends L10n {
 
   @override
   String get companionLightUnreachable =>
-      'I can\'t reach the model. Check the network and the address, then tell me again?';
+      'I can\'t reach the model. Check the network and the address.';
 
   @override
   String get companionLightBusy =>

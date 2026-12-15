@@ -8096,7 +8096,7 @@ class L10nZh extends L10n {
   String get companionLightNoCredit => '账户里没有余额了，充值后再来找我吧。';
 
   @override
-  String get companionLightUnreachable => '连不上模型那边，看看网络和地址，再和我说一次吧。';
+  String get companionLightUnreachable => '连不上模型那边，看看网络和地址对不对。';
 
   @override
   String get companionLightBusy => '那边有点忙，等一下再和我说吧。';

@@ -272,7 +272,7 @@
   "companionLightBadKey": "API Key 好像不对，或者已经失效了。",
   "companionLightNoModel": "那边找不到这个模型，看看模型名和地址对不对。",
   "companionLightNoCredit": "账户里没有余额了，充值后再来找我吧。",
-  "companionLightUnreachable": "连不上模型那边，看看网络和地址，再和我说一次吧。",
+  "companionLightUnreachable": "连不上模型那边，看看网络和地址对不对。",
   "companionLightBusy": "那边有点忙，等一下再和我说吧。",
   "companionNotConnectedTryLight": "现在连不上电脑那边。你可以检查连接，或在「对话方式」里换成轻量模式。",
   "companionHostModelUnavailable": "电脑那边还没选好模型。选好后我们再聊，或在「对话方式」里换成轻量模式。",

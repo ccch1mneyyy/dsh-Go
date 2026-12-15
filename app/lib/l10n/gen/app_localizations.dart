@@ -14720,7 +14720,7 @@ abstract class L10n {
   /// No description provided for @companionLightUnreachable.
   ///
   /// In zh, this message translates to:
-  /// **'连不上模型那边，看看网络和地址，再和我说一次吧。'**
+  /// **'连不上模型那边，看看网络和地址对不对。'**
   String get companionLightUnreachable;
 
   /// No description provided for @companionLightBusy.
