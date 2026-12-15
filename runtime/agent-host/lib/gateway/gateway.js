@@ -357,6 +357,7 @@ export class Gateway extends EventEmitter {
       messages.handler = first => {
         let plain;
         try { plain = session.decrypt(first); } catch { return socket.destroy(); }
+        if (this.#devices.get(reply.device.id) !== reply.device) return socket.destroy(); // removed meanwhile
         clearTimeout(timer);
         this.#pending.delete(socket);
         messages.max = 65535; // the limit was for strangers
