@@ -14651,10 +14651,52 @@ abstract class L10n {
   /// **'更聪明，慢一些、贵一些'**
   String get companionModelProHint;
 
+  /// No description provided for @companionMindOther.
+  ///
+  /// In zh, this message translates to:
+  /// **'别的模型'**
+  String get companionMindOther;
+
+  /// No description provided for @companionMindOtherHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'填上地址和 Key，接上任意服务'**
+  String get companionMindOtherHint;
+
+  /// No description provided for @companionMindImages.
+  ///
+  /// In zh, this message translates to:
+  /// **'能看图片'**
+  String get companionMindImages;
+
+  /// No description provided for @companionMindImagesHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'打开后，她可以帮你看相册里的照片'**
+  String get companionMindImagesHint;
+
+  /// No description provided for @companionMindWorks.
+  ///
+  /// In zh, this message translates to:
+  /// **'通了，可以用。'**
+  String get companionMindWorks;
+
+  /// No description provided for @companionMindFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没试成：{detail}'**
+  String companionMindFailed(String detail);
+
+  /// No description provided for @companionMindUse.
+  ///
+  /// In zh, this message translates to:
+  /// **'就用它'**
+  String get companionMindUse;
+
   /// No description provided for @companionLightNoKey.
   ///
   /// In zh, this message translates to:
-  /// **'轻量模式要用 DeepSeek API Key，在设置里填上就能和我聊啦。'**
+  /// **'我还没有能用的模型。在设置里填上 DeepSeek API Key，或者在「她的模型」里换一个，就能和我聊啦。'**
   String get companionLightNoKey;
 
   /// No description provided for @companionLightBadKey.
@@ -14662,6 +14704,24 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'API Key 好像不对，或者已经失效了。'**
   String get companionLightBadKey;
+
+  /// No description provided for @companionLightNoModel.
+  ///
+  /// In zh, this message translates to:
+  /// **'那边找不到这个模型，看看模型名和地址对不对。'**
+  String get companionLightNoModel;
+
+  /// No description provided for @companionLightNoCredit.
+  ///
+  /// In zh, this message translates to:
+  /// **'账户里没有余额了，充值后再来找我吧。'**
+  String get companionLightNoCredit;
+
+  /// No description provided for @companionLightUnreachable.
+  ///
+  /// In zh, this message translates to:
+  /// **'连不上模型那边，看看网络和地址对不对。'**
+  String get companionLightUnreachable;
 
   /// No description provided for @companionLightBusy.
   ///
@@ -18201,7 +18261,7 @@ abstract class L10n {
   /// No description provided for @companionNoticesFooter.
   ///
   /// In zh, this message translates to:
-  /// **'只把你选的 App 通知发给她用的模型（目前为 DeepSeek）。原文不存，只留她记下的近况（记忆页可删），本机仅存条数、用量和去重标记。锁屏时不看。'**
+  /// **'只把你选的 App 通知发给她用的模型。原文不存，只留她记下的近况（记忆页可删），本机仅存条数、用量和去重标记。锁屏时不看。'**
   String get companionNoticesFooter;
 
   /// No description provided for @companionNoticesFailed.

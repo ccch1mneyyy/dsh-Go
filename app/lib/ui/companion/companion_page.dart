@@ -105,6 +105,7 @@ import 'companion_receipt_inputs.dart';
 import 'companion_log.dart';
 import 'companion_memory_page.dart';
 import 'companion_memory_model_dialog.dart';
+import 'companion_mind_sheet.dart';
 import 'companion_notices_page.dart';
 import 'companion_persona_page.dart';
 import 'companion_room_panel.dart';
@@ -1461,7 +1462,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     final store = _store;
     if (store == null || !await companionAdaptAuto()) return;
     // Nothing to ask with: the menu says how to get it.
-    if (ref.read(settingsProvider).apiKey.trim().isEmpty) return;
+    if (!ref.read(settingsProvider).companionMind.configured) return;
     final fingerprint = await companionMocFingerprint(store.pack, probe) ?? probe.moc;
     if (await companionAdaptTried(fingerprint)) return;
     // Nothing goes out on its own until the person has said yes once.
@@ -1508,8 +1509,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     final probe = _probe;
     if (store == null || probe == null || _adapting) return;
     final l10n = context.l10n;
-    final key = ref.read(settingsProvider).apiKey.trim();
-    if (key.isEmpty) {
+    final mind = ref.read(settingsProvider).companionMind;
+    if (!mind.configured) {
       _say(l10n.companionAdaptNoKey);
       return;
     }
@@ -1520,7 +1521,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     try {
       final adapter = await companionAdaptAsk(
         client: client,
-        apiKey: key,
+        mind: mind,
         probe: probe,
         note: note,
         current: probe.adapted ? await companionAdapterRead(store.pack) : null,
@@ -1550,9 +1551,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       if (!mounted) return;
       _stage.command('mood', {'mood': 'idle'});
       _say(switch (error) {
-        CompanionLightError(failure: CompanionLightFailure.noKey) => l10n.companionAdaptNoKey,
-        CompanionLightError(failure: CompanionLightFailure.badKey) => l10n.companionLightBadKey,
-        CompanionLightError(failure: CompanionLightFailure.busy) => l10n.companionLightBusy,
+        CompanionLightError(:final failure) =>
+          companionLightFailureText(l10n, failure, mind) ?? l10n.companionAdaptFailed(l10n.companionAdaptNetwork),
         CompanionAdaptError(reason: 'empty') => l10n.companionAdaptFailed(l10n.companionAdaptEmpty),
         CompanionAdaptError() => l10n.companionAdaptFailed(l10n.companionAdaptUnreadable),
         _ => l10n.companionAdaptFailed(l10n.companionAdaptNetwork),
@@ -2131,13 +2131,13 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     final persona = ref.read(companionPersonaProvider);
     final name = ref.read(companionNameProvider) ?? _character.name;
     final locale = context.l10n.localeName;
-    final apiKey = ref.read(settingsProvider).apiKey.trim();
-    if (apiKey.isEmpty) return;
+    final mind = ref.read(settingsProvider).companionMind;
+    if (!mind.configured) return;
     final client = ref.read(companionLightClientProvider)();
     try {
       final written = await companionLinesWrite(
         client: client,
-        apiKey: apiKey,
+        mind: mind,
         character: character,
         fingerprint: fingerprint,
         persona: companionPersonaPart(
@@ -2778,9 +2778,9 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       CompanionHostError(hostFailure: CompanionHostFailure.disconnected) => l10n.companionNotConnectedTryLight,
       CompanionHostError(hostFailure: CompanionHostFailure.modelUnavailable) => l10n.companionHostModelUnavailable,
       CompanionHostError(hostFailure: CompanionHostFailure.unavailable) => l10n.companionHostUnavailable,
-      CompanionLightError(failure: CompanionLightFailure.noKey) => l10n.companionLightNoKey,
-      CompanionLightError(failure: CompanionLightFailure.badKey) => l10n.companionLightBadKey,
-      CompanionLightError(failure: CompanionLightFailure.busy) => l10n.companionLightBusy,
+      CompanionLightError(:final failure) =>
+        companionLightFailureText(l10n, failure, ref.read(settingsProvider).companionMind) ??
+            l10n.companionSendFailed,
       DshRemoteException(code: 'companion/agent-retry-closed') => l10n.companionAgentRetryClosed,
       DshRemoteException(code: 'companion/phone-run-stopped') => l10n.companionPhoneRunStopped,
       DshRemoteException(code: 'companion/cleanup-source-unknown') => l10n.companionMemoryCleanupUnknown,
@@ -3415,9 +3415,9 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   // ── Menu ─────────────────────────────────────────────────────────────────
 
   /// 她的模型: in full mode her own conversation's, which her screen remarks
-  /// and memory follow too; in light mode the DeepSeek model the phone uses.
+  /// and memory follow too; in light mode what she thinks with on the phone.
   void _chooseModel() {
-    if (_light) return _chooseLightModel();
+    if (_light) return unawaited(showCompanionMindSheet(context));
     final id = _sessionId;
     if (id == null) return;
     final scope = ref.read(modelSelectionScopeProvider);
@@ -3430,49 +3430,6 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
           if (!mounted || !identical(scope, ref.read(modelSelectionScopeProvider))) return;
           unawaited(ref.read(chatProvider(id).notifier).setModel(selection));
         },
-      ),
-    );
-  }
-
-  static String _lightModelName(L10n l10n, String model) =>
-      model == companionLightModels.last ? l10n.companionModelPro : l10n.companionModelFlash;
-
-  void _chooseLightModel() {
-    final l10n = context.l10n;
-    final current = ref.read(settingsProvider).companionLightModel;
-    unawaited(
-      showAppSheet<void>(
-        context,
-        builder: (sheet) => SafeArea(
-          top: false,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SheetTitleBar(l10n.companionModelTitle),
-              SheetGroup(
-                margin: const EdgeInsets.fromLTRB(SheetTitleBar.inset, 0, SheetTitleBar.inset, 12),
-                children: [
-                  for (final (model, hint) in [
-                    (companionLightModels.first, l10n.companionModelFlashHint),
-                    (companionLightModels.last, l10n.companionModelProHint),
-                  ])
-                    SettingsTile(
-                      tinted: false,
-                      title: _lightModelName(l10n, model),
-                      subtitle: hint,
-                      chevron: false,
-                      trailing: model == current ? const Icon(AppIcons.selected, size: 20) : null,
-                      onTap: () {
-                        Navigator.of(sheet).pop();
-                        unawaited(ref.read(settingsProvider.notifier).setCompanionLightModel(model));
-                      },
-                    ),
-                ],
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }
@@ -4250,7 +4207,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
                 ),
                 child: Text(
                   light
-                      ? _lightModelName(l10n, ref.read(settingsProvider).companionLightModel)
+                      ? companionMindLabel(l10n, ref.watch(settingsProvider.select((s) => s.companionMind)))
                       : modelShortName(ref.read(chatProvider(_sessionId!)).model, null),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,

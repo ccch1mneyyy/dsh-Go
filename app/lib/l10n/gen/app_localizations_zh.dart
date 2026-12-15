@@ -8060,10 +8060,43 @@ class L10nZh extends L10n {
   String get companionModelProHint => '更聪明，慢一些、贵一些';
 
   @override
-  String get companionLightNoKey => '轻量模式要用 DeepSeek API Key，在设置里填上就能和我聊啦。';
+  String get companionMindOther => '别的模型';
+
+  @override
+  String get companionMindOtherHint => '填上地址和 Key，接上任意服务';
+
+  @override
+  String get companionMindImages => '能看图片';
+
+  @override
+  String get companionMindImagesHint => '打开后，她可以帮你看相册里的照片';
+
+  @override
+  String get companionMindWorks => '通了，可以用。';
+
+  @override
+  String companionMindFailed(String detail) {
+    return '没试成：$detail';
+  }
+
+  @override
+  String get companionMindUse => '就用它';
+
+  @override
+  String get companionLightNoKey =>
+      '我还没有能用的模型。在设置里填上 DeepSeek API Key，或者在「她的模型」里换一个，就能和我聊啦。';
 
   @override
   String get companionLightBadKey => 'API Key 好像不对，或者已经失效了。';
+
+  @override
+  String get companionLightNoModel => '那边找不到这个模型，看看模型名和地址对不对。';
+
+  @override
+  String get companionLightNoCredit => '账户里没有余额了，充值后再来找我吧。';
+
+  @override
+  String get companionLightUnreachable => '连不上模型那边，看看网络和地址对不对。';
 
   @override
   String get companionLightBusy => '那边有点忙，等一下再和我说吧。';
@@ -9994,7 +10027,7 @@ class L10nZh extends L10n {
 
   @override
   String get companionNoticesFooter =>
-      '只把你选的 App 通知发给她用的模型（目前为 DeepSeek）。原文不存，只留她记下的近况（记忆页可删），本机仅存条数、用量和去重标记。锁屏时不看。';
+      '只把你选的 App 通知发给她用的模型。原文不存，只留她记下的近况（记忆页可删），本机仅存条数、用量和去重标记。锁屏时不看。';
 
   @override
   String get companionNoticesFailed => '没改成，再试一次';

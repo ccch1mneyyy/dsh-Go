@@ -302,7 +302,7 @@ class _CompanionAgentVisit {
     );
     subscriptions.add(ref.listen(companionModeProvider, (_, _) => connectionChanged()).close);
     subscriptions.add(
-      ref.listen(settingsProvider.select((value) => value.apiKey), (_, _) => notices?.invalidate()).close,
+      ref.listen(settingsProvider.select((value) => value.companionMind), (_, _) => notices?.invalidate()).close,
     );
     subscriptions.add(ref.listen(companionPersonaProvider, (_, _) => notices?.invalidate()).close);
     subscriptions.add(ref.listen(companionNameProvider, (_, _) => notices?.invalidate()).close);
@@ -1007,6 +1007,7 @@ class _CompanionAgentVisit {
           },
         );
       }
+      final mind = agent._mind();
       taskTools = CompanionAgentTaskTools(
         memoryTools: memoryTools,
         source: source,
@@ -1015,7 +1016,8 @@ class _CompanionAgentVisit {
         maps: ref.read(companionMapsProvider),
         mapHandoff: handoff,
         ui: taskUi,
-        apiKey: agent._apiKey(),
+        apiKey: ref.read(settingsProvider).apiKey,
+        mind: mind,
         lightClientFactory: agent._client,
         requestId: companionMemoryId,
         host: host,
@@ -1034,9 +1036,17 @@ class _CompanionAgentVisit {
         },
       );
       activePhoneTools = phoneTools;
+      // Another service's model looks at a photo itself, so it has to read pictures.
+      final ownEyes = !useSession && !mind.deepSeek;
       final photoTools = CompanionAgentPhotoTools(
         describe: (image, question) =>
-            agent.describePhoto(owner: owner, image: image, question: question, isCurrent: current),
+            agent.describePhoto(
+              owner: owner,
+              image: image,
+              question: question,
+              isCurrent: current,
+              mind: ownEyes ? mind : null,
+            ),
       );
       if (noticeReply?.draftOnly != true) await phoneTools.prepare();
       if (!current()) return;
@@ -1076,7 +1086,7 @@ class _CompanionAgentVisit {
                     ),
                 ...taskTools.bindings,
                 ...phoneTools.bindings,
-                if (ref.read(androidSystemFeaturesProvider)) ...photoTools.bindings,
+                if (ref.read(androidSystemFeaturesProvider) && (!ownEyes || mind.readsImages)) ...photoTools.bindings,
               ]
             : noticeReply.draftOnly
             ? const []
@@ -2079,7 +2089,7 @@ class _CompanionAgentVisit {
     final reminders = ref.read(companionRemindersProvider);
     final client = ref.read(activeConnectionProvider).value?.client;
     final hostKey = companionHostKey(ref.read(activeHostProvider));
-    final key = agent._apiKey();
+    final key = ref.read(settingsProvider).apiKey, mind = agent._mind();
     final operation = () async {
       try {
         final executor = await reminders.executorId();
@@ -2098,6 +2108,7 @@ class _CompanionAgentVisit {
               direct: CompanionLookupDirect(
                 client: agent._client,
                 apiKey: () => key,
+                mind: mind,
                 nowMilliseconds: owner.lookups.nowMilliseconds,
                 estimateTokens: estimateCompanionMemoryTokens,
               ),
