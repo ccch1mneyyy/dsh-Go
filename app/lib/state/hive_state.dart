@@ -11,6 +11,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../l10n/l10n.dart';
 import 'agent_settings_state.dart';
+import 'computer_introductions.dart';
+import 'computers_state.dart';
 import 'connection_state.dart';
 import 'hosts_state.dart';
 import 'settings_state.dart';
@@ -104,9 +106,17 @@ final hiveSourcesProvider = Provider.autoDispose<List<HiveSource>>((ref) {
   final remote = active.kind != HostKind.local && connection != null && !connection.isLocal;
   // The picks are kept for the Host the App works with.
   if (connection?.client case final client? when client.canReachAgentBackends) ref.watch(_hiveDefaultsProvider(client));
+  // Paired computers are devices of the hive too, connected for as long as it is shown.
+  ref.watch(computerIntroductionsProvider);
+  final others = [
+    for (final computer in ref.watch(computersProvider.select((s) => s.computers.map((c) => c.id).toList())))
+      if (HostRef.computer(computer) != active) HostRef.computer(computer),
+  ];
   return [
     source(HostRef.local, ref.watch(localConnectionProvider).value, phone: true),
     if (remote) source(active, connection, phone: false),
+    if (ref.watch(settingsProvider.select((s) => s.loaded && s.hiveAcross)))
+      for (final host in others) source(host, ref.watch(remoteConnectionProvider(host)).value, phone: false),
   ];
 });
 

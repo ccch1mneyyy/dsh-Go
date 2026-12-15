@@ -18,6 +18,7 @@ import '../engine/root_maintenance_banner.dart';
 import '../../diagnostics/app_error_log.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../remote/computer/computer_link.dart' show ComputerLink;
 import '../../notify/chat_alerts.dart' show AlertKind, approvalText, questionText;
 import '../../runtime/local_footprint.dart' show RuntimeMissing;
 import '../../runtime/runtime_bridge.dart' show RuntimePhase;
@@ -1704,14 +1705,34 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     };
   }
 
+  /// What a computer without DSH offers: start it, or install it first.
+  ChatIdleAction _noDshAction(HostRef host) {
+    final l10n = context.l10n;
+    final link = ref.read(hostLinkProvider(host));
+    final install = link is ComputerLink && !link.dshInstalled;
+    return ChatIdleAction(
+      message: l10n.computerNoDshTitle,
+      label: install ? l10n.computerInstallDsh : l10n.computerStartDsh,
+      onTap: () async {
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        try {
+          await (link as ComputerLink).useDsh(install: install);
+        } catch (e) {
+          messenger?.showSnackBar(SnackBar(content: Text(l10n.computerDshFailed('$e'))));
+        }
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final sessionId = ref.watch(currentSessionProvider);
     final connAsync = ref.watch(activeConnectionProvider);
     final conn = connAsync.value;
-    final connected = conn != null;
     final host = ref.watch(activeHostProvider);
+    // A computer without DSH is connected for its agents, not for conversations.
+    final connected = conn != null && conn.hasDsh;
     final local = host.isLocal;
     final starting = local && ref.watch(localRuntimeProvider.select((s) => s.status.phase == RuntimePhase.starting));
     final tidying = starting && ref.watch(localRuntimeProvider.select((s) => s.status.tidyingFiles));
@@ -2044,7 +2065,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                   connecting: connAsync.isLoading,
                                   starting: starting,
                                   tidying: tidying,
-                                  idle: idle,
+                                  idle: idle ?? (conn != null && !conn.hasDsh ? _noDshAction(host) : null),
                                   onReconnect: connAsync.hasError && !connAsync.isLoading && !failureCard
                                       ? _reconnect
                                       : null,
