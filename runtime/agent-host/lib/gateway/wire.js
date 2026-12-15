@@ -142,15 +142,19 @@ export class Wire extends EventEmitter {
   #lastHeard = Date.now();
   #pinged = false;
   #drain = [];
+  #messages;
+  #running = false;
   #timer;
   closed = false;
 
   /** `messages`: the Messages of the socket; `pingMs`: silence before a ping, and again before giving up. */
-  constructor({ socket, session, initiator, messages, pingMs = 20_000 }) {
+  /** Messages are taken once `run` is called, so the owner can listen first; unless `autostart` is false that is on the next turn. */
+  constructor({ socket, session, initiator, messages, pingMs = 20_000, autostart = true }) {
     super();
     Object.assign(this, { socket, session, initiator });
+    this.#messages = messages;
     this.#next = initiator ? 1 : 2;
-    messages.handler = message => this.#receive(message);
+    if (autostart) setImmediate(() => this.run());
     socket.on('drain', () => { for (const { resolve } of this.#drain.splice(0)) resolve(); });
     socket.once('close', () => this.close('connection closed'));
     socket.on('error', () => {});
@@ -159,6 +163,14 @@ export class Wire extends EventEmitter {
   }
 
   get streams() { return this.#streams.size; }
+
+  /** Starts taking messages; `first` is one already decrypted (the one that told the host this is no replay). */
+  run(first) {
+    if (this.#running || this.closed) return;
+    this.#running = true;
+    if (first) this.#handle(first);
+    this.#messages.handler = message => this.#receive(message);
+  }
 
   /** Whether the pipe took it without queueing up; `drained()` for when it does again. */
   send(type, id, content = Buffer.alloc(0)) {
@@ -214,6 +226,10 @@ export class Wire extends EventEmitter {
   #receive(sealed) {
     let message;
     try { message = this.session.decrypt(sealed); } catch { return this.close('bad message'); }
+    this.#handle(message);
+  }
+
+  #handle(message) {
     if (message.length < HEADER) return this.close('bad message');
     this.#lastHeard = Date.now();
     this.#pinged = false;

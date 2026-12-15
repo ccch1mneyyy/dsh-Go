@@ -3,7 +3,7 @@
 // reads the person's own files.
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import dgram from 'node:dgram';
 import http from 'node:http';
 import net from 'node:net';
@@ -13,7 +13,8 @@ import { after, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { AGENTS_CHANNEL_PATH } from '../agent-host/lib/agents/routes.js';
 import { dialGateway, fingerprint, parseLink } from '../agent-host/lib/gateway/gateway.js';
-import { generateKey } from '../agent-host/lib/gateway/noise.js';
+import { generateKey, NoiseSession } from '../agent-host/lib/gateway/noise.js';
+import { frame, Messages, PING } from '../agent-host/lib/gateway/wire.js';
 import { startAgentHost } from '../agent-host/lib/server.js';
 
 // Whatever looks at the home directory sees an empty one.
@@ -597,4 +598,114 @@ test('gateway: watching sends the state first and again whenever it changes', TI
   await until(() => states.at(-1).devices[0]?.online === true);
   await host.post({ action: 'rename', name: 'desk' });
   await until(() => states.at(-1).name === 'desk');
+});
+
+// ── review fixes ─────────────────────────────────────────────────────────────
+
+/** A handshake by hand, so that what follows it is ours to decide. `message1` replays a recorded one. */
+async function rawHandshake(undo, link, identity, hello, message1) {
+  const socket = net.connect(portOf(link.addresses[0]), '127.0.0.1'), received = [];
+  socket.on('error', () => {});
+  undo(() => socket.destroy());
+  const session = new NoiseSession({ initiator: true, privateKey: identity.privateKey, remotePublicKey: Buffer.from(link.publicKey, 'base64url'), prologue: Buffer.from('dsh-go-gateway/1') });
+  const messages = new Messages(socket);
+  messages.handler = message => received.push(Buffer.from(message));
+  const sent = message1 ?? frame(session.writeHandshake(Buffer.from(JSON.stringify({ v: 1, name: 'Phone', platform: 'android', ...hello }))));
+  socket.write(sent);
+  await until(() => received.length);
+  const reply = message1 ? undefined : JSON.parse(session.readHandshake(received.shift()));
+  return { socket, session, reply, sent, received };
+}
+
+test('gateway: a rejected stranger that keeps its side open is dropped when the handshake time is up', TIMEOUT, async t => {
+  const undo = cleanup(t), host = await startHost(undo, { gateway: { handshakeMs: 400, maxPending: 2 } });
+  const link = await pairing(host), strangers = [];
+  for (let i = 0; i < 2; i++) strangers.push(await rawHandshake(undo, link, generateKey(), {}));
+  assert.equal(strangers[0].reply.error, 'unknown');
+  for (const { socket } of strangers) socket.write(randomBytes(4000)); // still talking
+  await Promise.all(strangers.map(({ socket }) => until(() => socket.destroyed, 3000)));
+  const phone = device(undo);
+  assert.equal((await phone.dial(link, { pair: link.secret })).reply.id, link.state.id);
+});
+
+test('gateway: a recorded handshake replayed does not throw the device off', TIMEOUT, async t => {
+  const undo = cleanup(t), host = await startHost(undo, { gateway: { handshakeMs: 500 } });
+  const link = await pairing(host), phone = device(undo);
+  await phone.dial(link, { pair: link.secret }).then(({ wire }) => wire.close());
+  await until(async () => !(await host.state()).devices[0].online);
+  const live = await rawHandshake(undo, link, phone.identity, {});
+  live.socket.write(frame(live.session.encrypt(Buffer.from([PING, 0, 0, 0, 0]))));
+  await until(async () => (await host.state()).devices[0].online);
+
+  const replay = await rawHandshake(undo, link, phone.identity, {}, live.sent);
+  assert.ok(replay.received.length === 1);
+  assert.equal((await host.state()).devices[0].online, true);
+  await until(() => replay.socket.destroyed, 3000); // it never says anything that decrypts
+  assert.equal(live.socket.destroyed, false);
+  assert.equal((await host.state()).devices[0].online, true);
+  // Garbage as the first message is dropped at once.
+  const junk = await rawHandshake(undo, link, phone.identity, {});
+  junk.socket.write(frame(randomBytes(40)));
+  await until(() => junk.socket.destroyed, 3000);
+});
+
+test('gateway: a known id with another public key is unknown', TIMEOUT, async t => {
+  const undo = cleanup(t), root = mkdtempSync(join(tmpdir(), 'gw-host-'));
+  undo(() => rmSync(root, { recursive: true, force: true }));
+  const phone = device(undo);
+  let host = await startHost(undo, { dataRoot: root });
+  const link = await pairing(host);
+  await phone.dial(link, { pair: link.secret });
+  await host.service.close();
+  const file = join(root, 'gateway', 'devices.json'), devices = JSON.parse(readFileSync(file, 'utf8'));
+  devices[0].publicKey = generateKey().publicKey.toString('base64url');
+  writeFileSync(file, JSON.stringify(devices));
+  host = await startHost(undo, { dataRoot: root });
+  await assert.rejects(phone.dial({ ...link, addresses: (await host.state()).addresses }), { code: 'unknown' });
+});
+
+test('gateway: a pairing with less than the renewal time left gets a new secret', TIMEOUT, async t => {
+  const undo = cleanup(t), host = await startHost(undo, { gateway: { pairingMs: 1500, renewMs: 900 } });
+  const first = await pairing(host);
+  assert.equal((await pairing(host)).secret, first.secret);
+  await sleep(800);
+  const second = await pairing(host);
+  assert.notEqual(second.secret, first.secret);
+  await assert.rejects(device(undo).dial(second, { pair: first.secret }), { code: 'expired' });
+});
+
+test('dsh: the log is private, and another program on the port is not DSH', TIMEOUT, async t => {
+  const undo = cleanup(t), tools = mkdtempSync(join(tmpdir(), 'gw-dsh-'));
+  undo(() => rmSync(tools, { recursive: true, force: true }));
+  const host = await startHost(undo, { dsh: { env: { PATH: `${fakeDsh(tools)}${delimiter}${dirname(process.execPath)}` } } });
+  undo(() => host.service.dsh.stop());
+  // A stale pid file and log that name a port something else answers on, with a 401.
+  const other = http.createServer((request, response) => { response.statusCode = 401; response.end(); });
+  await new Promise(resolve => other.listen(0, '127.0.0.1', resolve));
+  undo(() => other.close());
+  mkdirSync(join(host.root, 'dsh'), { recursive: true });
+  writeFileSync(join(host.root, 'dsh', 'web.pid'), String(process.pid));
+  writeFileSync(join(host.root, 'dsh', 'web.log'), `dsh web: http://127.0.0.1:${other.address().port}/?token=stale\n`);
+  assert.equal((await host.api('/dsh-go/v1/dsh')).running, false);
+  const started = await host.api('/dsh-go/v1/dsh', { action: 'start' });
+  assert.equal(started.running, true);
+  assert.notEqual(started.port, other.address().port);
+  if (process.platform !== 'win32') {
+    assert.equal(statSync(join(host.root, 'dsh', 'web.log')).mode & 0o777, 0o600);
+    assert.equal(statSync(join(host.root, 'dsh')).mode & 0o777, 0o700);
+  }
+});
+
+test('gateway: a computer that moved is found by asking the network, and its new address is kept', TIMEOUT, async t => {
+  const undo = cleanup(t), discoveryPort = 40000 + Math.floor(Math.random() * 20000);
+  const { a, b, cut } = await joined(undo, {
+    a: { gateway: { listen: { host: '127.0.0.1', port: 0, discoveryPort } } },
+    b: { gateway: { discovery: { port: discoveryPort, targets: ['127.0.0.1'] } } },
+  });
+  await until(() => online(a));
+  await cut.stop(); // the address b knows is gone for good
+  await until(async () => !(await online(b)));
+  await until(() => online(b), 10_000);
+  const kept = JSON.parse(readFileSync(join(b.root, 'gateway', 'devices.json'), 'utf8'))[0].addresses[0];
+  assert.equal(kept, (await a.state()).addresses[0]);
 });

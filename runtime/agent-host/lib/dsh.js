@@ -3,7 +3,7 @@
 // `dsh web --host 127.0.0.1 --port 0 --no-open`, like the app does over SSH (remote_bootstrap.dart).
 import { execFile, spawn } from 'node:child_process';
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -72,7 +72,8 @@ export function createDsh({ dataRoot, home = homedir(), env = process.env, start
     try {
       const response = await fetch(`http://127.0.0.1:${port}/`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(2000), redirect: 'manual' });
       await response.body?.cancel();
-      return true;
+      // Success or the redirect it gives; a 401 is whatever else has the port now.
+      return response.status < 400;
     } catch { return false; }
   };
 
@@ -99,8 +100,11 @@ export function createDsh({ dataRoot, home = homedir(), env = process.env, start
     if (have) return have;
     const command = findDsh({ home, env });
     if (!command) throw Object.assign(new Error('DSH is not installed on this computer'), { code: 'not-installed' });
-    await mkdir(directory, { recursive: true });
-    await writeFile(logFile, '');
+    // The log holds the token of the web page.
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    await chmod(directory, 0o700);
+    await writeFile(logFile, '', { mode: 0o600 });
+    await chmod(logFile, 0o600);
     const log = openSync(logFile, 'a');
     let child;
     try {
