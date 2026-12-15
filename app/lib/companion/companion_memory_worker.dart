@@ -177,26 +177,12 @@ class CompanionLightMemoryTransport implements CompanionAgentModelTransport {
     CompanionUsage? receipt;
     var sent = false;
     try {
-      await for (final delta in streamCompanionAgentReply(
+      await for (final delta in streamCompanionReply(
         client: client,
         mind: mind,
         system: system,
-        messages: [
-          {
-            'role': 'user',
-            'content': image == null
-                ? input
-                : [
-                    {
-                      'type': 'image',
-                      'source': {'type': 'base64', 'media_type': 'image/jpeg', 'data': image.toJson()['data']},
-                    },
-                    {'type': 'text', 'text': input},
-                  ],
-          },
-        ],
-        tools: const [],
-        onMessage: (_) {},
+        lines: [CompanionLine.user(input)],
+        image: image,
         maxTokens: maxTokens,
         onSent: () {
           onSent();

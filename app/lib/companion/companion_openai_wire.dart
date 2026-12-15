@@ -25,11 +25,7 @@ Map<String, Object?> companionOpenAiBody(Map<String, Object?> body, {required Ur
         for (final tool in tools)
           {
             'type': 'function',
-            'function': {
-              'name': tool['name'],
-              'description': tool['description'],
-              'parameters': tool['input_schema'],
-            },
+            'function': {'name': tool['name'], 'description': tool['description'], 'parameters': tool['input_schema']},
           },
       ],
   };

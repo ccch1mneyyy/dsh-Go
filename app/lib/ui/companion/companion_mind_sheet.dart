@@ -63,8 +63,7 @@ class _MindSheet extends ConsumerWidget {
     final l10n = context.l10n;
     final settings = ref.watch(settingsProvider);
     final now = settings.companionMind, typed = settings.companionTyped;
-    bool isNow(CompanionMind mind) =>
-        (mind.provider, mind.model, mind.keyRef) == (now.provider, now.model, now.keyRef);
+    bool isNow(CompanionMind mind) => (mind.provider, mind.model, mind.keyRef) == (now.provider, now.model, now.keyRef);
     final offered = ref.watch(companionProviderMindsProvider).value ?? const <CompanionMind>[];
     final providers = <String, List<CompanionMind>>{};
     for (final mind in [
@@ -326,11 +325,8 @@ class _CompanionOtherMindSheetState extends ConsumerState<CompanionOtherMindShee
   Widget build(BuildContext context) {
     final l10n = context.l10n, theme = Theme.of(context), colors = DshColors.of(context);
     final mono = AppType.mono(size: 15, color: theme.colorScheme.onSurface, height: 1.4);
-    InputDecoration field(String hint, String? error, {Widget? suffix}) => InputDecoration(
-      hintText: hint,
-      error: error == null ? null : const SizedBox.shrink(),
-      suffixIcon: suffix,
-    );
+    InputDecoration field(String hint, String? error, {Widget? suffix}) =>
+        InputDecoration(hintText: hint, error: error == null ? null : const SizedBox.shrink(), suffixIcon: suffix);
     const size = Size.fromHeight(48);
     return DiscardGuard(
       listenable: _edits,

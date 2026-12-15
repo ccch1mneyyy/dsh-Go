@@ -144,21 +144,6 @@ CompanionAgentMessage _retiredToolArguments(CompanionAgentMessage message) => Co
   stopReason: message.stopReason,
 );
 
-/// The Host keeps its models' own thinking in `source` and takes no one else's.
-List<Map<String, Object?>> companionHostMessages(List<Map<String, Object?>> messages) => [
-  for (final message in messages)
-    if (message['content'] case final List<Map<String, Object?>> blocks)
-      {
-        ...message,
-        'content': [
-          for (final block in blocks)
-            if (block['type'] != 'thinking' && block['type'] != 'redacted_thinking') block,
-        ],
-      }
-    else
-      message,
-];
-
 void _retireCompanionAgentExchanges(List<CompanionAgentExchange> exchanges) {
   for (var i = 0; i < exchanges.length; i++) {
     final exchange = exchanges[i];
@@ -252,7 +237,7 @@ class CompanionAgentModelRequest {
             hostInput ??
             CompanionAgentInput(
               system: system,
-              messages: companionHostMessages(messages),
+              messages: companionMessagesFor(messages, host: true),
               tools: [for (final tool in tools) tool.toJson()],
             ),
         maxTokens: maxTokens,

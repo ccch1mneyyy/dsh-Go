@@ -702,7 +702,7 @@ class CompanionAgent extends ChangeNotifier {
     while (true) {
       if (!_current(run)) return null;
       List<Map<String, Object?>> messagesAfter(int skip) =>
-          route is CompanionHostMemoryTransport ? companionHostMessages(messagesFrom(skip)) : messagesFrom(skip);
+          companionMessagesFor(messagesFrom(skip), host: route is CompanionHostMemoryTransport);
       var messages = messagesAfter(0);
       var input = CompanionAgentInput(system: system, messages: messages, tools: toolJson);
       final source = ModelSelection(provider: route.provider, model: route.model);

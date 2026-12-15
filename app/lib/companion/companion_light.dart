@@ -12,6 +12,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:dsh_client/companion.dart' show MemorySelection;
+import 'package:dsh_client/dsh_client.dart' show CompanionScreenImage;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 
@@ -360,6 +361,7 @@ Stream<String> streamCompanionReply({
   required List<CompanionLine> lines,
   CompanionTurnContext? context,
   MemorySelection? memory,
+  CompanionScreenImage? image,
   int maxTokens = 800,
   void Function()? onSent,
   void Function(CompanionUsage usage)? onUsage,
@@ -375,6 +377,7 @@ Stream<String> streamCompanionReply({
       [for (final line in lines) (role: line.role, text: line.text)],
       context: context,
       memory: memory,
+      image: image,
     ),
     maxTokens: maxTokens,
     onSent: onSent,
@@ -415,6 +418,24 @@ Stream<String> streamCompanionAgentReply({
   ));
 }
 
+/// [messages] as the Host or the phone's own service takes them. A turn may
+/// move between the two: what a model thought goes back only where it thought
+/// it, and the Host's replay note (`source`) only to the Host.
+List<Map<String, Object?>> companionMessagesFor(List<Map<String, Object?>> messages, {required bool host}) => [
+  for (final message in messages)
+    {
+      'role': message['role'],
+      'content': switch (message['content']) {
+        final List blocks when (message['source'] != null) != host => [
+          for (final block in blocks.cast<Map<String, Object?>>())
+            if (block['type'] != 'thinking' && block['type'] != 'redacted_thinking') block,
+        ],
+        final content => content,
+      },
+      if (host) 'source': ?message['source'],
+    },
+];
+
 /// The Messages body used for dispatch and preflight accounting. This does not
 /// send, choose a route, or create another conversational protocol.
 Map<String, Object?> companionAgentRequestBody({
@@ -430,10 +451,7 @@ Map<String, Object?> companionAgentRequestBody({
   // Off, a line comes back as quickly as she would say it.
   if (mind.deepSeek) 'thinking': {'type': 'disabled'},
   'system': system,
-  'messages': [
-    // A Host's replay notes (`source`) are nobody else's.
-    for (final message in messages) {'role': message['role'], 'content': message['content']},
-  ],
+  'messages': companionMessagesFor(messages, host: false),
   if (tools.isNotEmpty) 'tools': [for (final tool in tools) tool.toJson()],
 };
 

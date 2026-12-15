@@ -15,8 +15,7 @@ import '../phone/operator/phone_operator_config.dart' show phoneOperatorEndpoint
 const companionLightModels = ['deepseek-flash', 'deepseek-v4-pro'];
 
 /// The two formats her model round can go out in.
-bool companionSpeaks(ProviderApi? api) =>
-    api == ProviderApi.anthropicMessages || api == ProviderApi.openaiCompletions;
+bool companionSpeaks(ProviderApi? api) => api == ProviderApi.anthropicMessages || api == ProviderApi.openaiCompletions;
 
 @immutable
 class CompanionMind {
