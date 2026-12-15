@@ -11444,6 +11444,18 @@ class L10nEn extends L10n {
       'Connect a device that has agents to pick from them here.';
 
   @override
+  String get desktopWindowTrayOpen => 'Open';
+
+  @override
+  String get desktopWindowTrayPair => 'Pair a phone';
+
+  @override
+  String get desktopWindowTrayQuit => 'Quit';
+
+  @override
+  String get desktopWindowTrayTip => 'DSH Go';
+
+  @override
   String get automaticDiagnosticsRecover => 'Recover local records';
 
   @override

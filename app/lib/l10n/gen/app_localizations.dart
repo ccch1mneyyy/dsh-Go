@@ -18888,6 +18888,30 @@ abstract class L10n {
   /// **'连上有 Agent 的设备，就能在这里选。'**
   String get companionHiveHelpersNobody;
 
+  /// No description provided for @desktopWindowTrayOpen.
+  ///
+  /// In zh, this message translates to:
+  /// **'打开'**
+  String get desktopWindowTrayOpen;
+
+  /// No description provided for @desktopWindowTrayPair.
+  ///
+  /// In zh, this message translates to:
+  /// **'配对手机'**
+  String get desktopWindowTrayPair;
+
+  /// No description provided for @desktopWindowTrayQuit.
+  ///
+  /// In zh, this message translates to:
+  /// **'退出'**
+  String get desktopWindowTrayQuit;
+
+  /// No description provided for @desktopWindowTrayTip.
+  ///
+  /// In zh, this message translates to:
+  /// **'DSH Go'**
+  String get desktopWindowTrayTip;
+
   /// No description provided for @automaticDiagnosticsRecover.
   ///
   /// In zh, this message translates to:

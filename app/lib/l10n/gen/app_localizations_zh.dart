@@ -10378,6 +10378,18 @@ class L10nZh extends L10n {
   String get companionHiveHelpersNobody => '连上有 Agent 的设备，就能在这里选。';
 
   @override
+  String get desktopWindowTrayOpen => '打开';
+
+  @override
+  String get desktopWindowTrayPair => '配对手机';
+
+  @override
+  String get desktopWindowTrayQuit => '退出';
+
+  @override
+  String get desktopWindowTrayTip => 'DSH Go';
+
+  @override
   String get automaticDiagnosticsRecover => '恢复本地记录';
 
   @override
