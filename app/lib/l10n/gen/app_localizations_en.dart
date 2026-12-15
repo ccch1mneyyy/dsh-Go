@@ -11444,6 +11444,91 @@ class L10nEn extends L10n {
       'Connect a device that has agents to pick from them here.';
 
   @override
+  String get computerThisComputer => 'This computer';
+
+  @override
+  String computerErrUnknown(String name) {
+    return '$name no longer knows this device; it may have been removed there. Scan its code again to pair.';
+  }
+
+  @override
+  String computerErrVersion(String name) {
+    return '$name runs a version this app cannot talk to. Update both.';
+  }
+
+  @override
+  String computerErrUnreachable(String name) {
+    return 'Cannot reach $name. Make sure it is on and on the same network as this device.';
+  }
+
+  @override
+  String get computerNoDshTitle =>
+      'This computer has no DSH. Its other agents and the hive work as usual; conversations and files need DSH.';
+
+  @override
+  String get computerStartDsh => 'Start DSH';
+
+  @override
+  String get computerInstallDsh => 'Install DSH';
+
+  @override
+  String computerDshFailed(String error) {
+    return 'DSH did not start: $error';
+  }
+
+  @override
+  String get computerSectionTitle => 'Computers';
+
+  @override
+  String get computerSectionFooter =>
+      'Computers with DSH Go for desktop: scan the pairing code it shows. No account or SSH needed.';
+
+  @override
+  String get computerPairEntry => 'Pair a computer by scanning';
+
+  @override
+  String get computerPairSubtitle =>
+      'Scan the code DSH Go shows on the computer, or paste its pairing link';
+
+  @override
+  String get computerPairAddress => 'Address';
+
+  @override
+  String get computerPairHint =>
+      'Pair only your own computer: this link gives this device all of its agents.';
+
+  @override
+  String get computerPairErrNotLink =>
+      'That is not a computer\'s pairing link.';
+
+  @override
+  String get computerPairErrExpired =>
+      'The code has expired or was used already. Make a new one on the computer.';
+
+  @override
+  String get computerPairErrUnreachable =>
+      'Cannot reach this computer. Make sure it is on and on the same network as this device.';
+
+  @override
+  String get computerPairErrRefused =>
+      'The computer refused to pair (incompatible version, or it does not know this code).';
+
+  @override
+  String computerRemoveTitle(String name) {
+    return 'Remove $name?';
+  }
+
+  @override
+  String get computerRemoveBody =>
+      'This device will no longer connect to it; pair again to reconnect. The record on the computer is not deleted for you.';
+
+  @override
+  String get computerRemove => 'Remove';
+
+  @override
+  String get computerRename => 'Name';
+
+  @override
   String get desktopChats => 'Chats';
 
   @override
@@ -11700,6 +11785,18 @@ class L10nEn extends L10n {
   String desktopReadyPhone(String name) {
     return '$name connected';
   }
+
+  @override
+  String get desktopWindowTrayOpen => 'Open';
+
+  @override
+  String get desktopWindowTrayPair => 'Pair a phone';
+
+  @override
+  String get desktopWindowTrayQuit => 'Quit';
+
+  @override
+  String get desktopWindowTrayTip => 'DSH Go';
 
   @override
   String get automaticDiagnosticsRecover => 'Recover local records';

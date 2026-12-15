@@ -10378,6 +10378,82 @@ class L10nZh extends L10n {
   String get companionHiveHelpersNobody => '连上有 Agent 的设备，就能在这里选。';
 
   @override
+  String get computerThisComputer => '这台电脑';
+
+  @override
+  String computerErrUnknown(String name) {
+    return '$name 已经不认识这台设备了，可能在电脑上被移除过。请重新扫码配对。';
+  }
+
+  @override
+  String computerErrVersion(String name) {
+    return '$name 的版本和这个 App 不兼容，请把两边都更新到最新。';
+  }
+
+  @override
+  String computerErrUnreachable(String name) {
+    return '连不上 $name。请确认它开着，并且和这台设备在同一个网络里。';
+  }
+
+  @override
+  String get computerNoDshTitle => '这台电脑上没有 DSH。其他 Agent 和蜂巢照常可用，对话、文件这些要 DSH。';
+
+  @override
+  String get computerStartDsh => '启动 DSH';
+
+  @override
+  String get computerInstallDsh => '安装 DSH';
+
+  @override
+  String computerDshFailed(String error) {
+    return 'DSH 没能启动：$error';
+  }
+
+  @override
+  String get computerSectionTitle => '电脑';
+
+  @override
+  String get computerSectionFooter => '装有 DSH Go 桌面版的电脑，扫它的配对二维码即可，不需要账号和 SSH。';
+
+  @override
+  String get computerPairEntry => '扫码配对电脑';
+
+  @override
+  String get computerPairSubtitle => '扫描电脑上 DSH Go 显示的二维码，或粘贴它的配对链接';
+
+  @override
+  String get computerPairAddress => '地址';
+
+  @override
+  String get computerPairHint => '只配对你自己的电脑：这条链接让这台设备获得它的全部 Agent。';
+
+  @override
+  String get computerPairErrNotLink => '这不是电脑的配对链接。';
+
+  @override
+  String get computerPairErrExpired => '配对码过期或已经用过了。请在电脑上重新生成一个。';
+
+  @override
+  String get computerPairErrUnreachable => '连不上这台电脑。请确认它开着，并且和这台设备在同一个网络里。';
+
+  @override
+  String get computerPairErrRefused => '这台电脑拒绝了配对（版本不兼容或不认识这个码）。';
+
+  @override
+  String computerRemoveTitle(String name) {
+    return '移除 $name？';
+  }
+
+  @override
+  String get computerRemoveBody => '移除后这台设备不再连它；要再连需要重新配对。电脑那边的记录不会自动删除。';
+
+  @override
+  String get computerRemove => '移除';
+
+  @override
+  String get computerRename => '名称';
+
+  @override
   String get desktopChats => '对话';
 
   @override
@@ -10619,6 +10695,18 @@ class L10nZh extends L10n {
   String desktopReadyPhone(String name) {
     return '已连上 $name';
   }
+
+  @override
+  String get desktopWindowTrayOpen => '打开';
+
+  @override
+  String get desktopWindowTrayPair => '配对手机';
+
+  @override
+  String get desktopWindowTrayQuit => '退出';
+
+  @override
+  String get desktopWindowTrayTip => 'DSH Go';
 
   @override
   String get automaticDiagnosticsRecover => '恢复本地记录';

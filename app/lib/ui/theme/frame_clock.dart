@@ -4,6 +4,7 @@ import 'package:flutter/services.dart' show BinaryMessenger;
 import 'package:flutter/widgets.dart';
 
 import '../../clipboard/paste_button_messenger.dart';
+import '../../desktop/channels.dart';
 import '../../desktop/platform.dart';
 import '../../desktop/wheel_glide.dart';
 
@@ -68,5 +69,5 @@ class SteadyFrameBinding extends WidgetsFlutterBinding {
 
   @override
   BinaryMessenger createBinaryMessenger() =>
-      clipboardMessengerFor(Platform.operatingSystem, super.createBinaryMessenger());
+      withDesktopChannels(clipboardMessengerFor(Platform.operatingSystem, super.createBinaryMessenger()));
 }
