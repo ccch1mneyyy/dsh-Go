@@ -121,5 +121,9 @@
   "@hiveLookAsk": {"placeholders": {"agents": {"type": "String"}}},
   "hiveLookAskFocus": "请 {agents} 独立看一遍你刚才做的，重点看：{focus}。告诉我它提了什么，你同意哪些、改了哪些。",
   "@hiveLookAskFocus": {"placeholders": {"agents": {"type": "String"}, "focus": {"type": "String"}}},
+  "hiveViewOf": "{agent} 的看法",
+  "@hiveViewOf": {"placeholders": {"agent": {"type": "String"}}},
+  "hiveThinking": "{agents} 还在想",
+  "@hiveThinking": {"placeholders": {"agents": {"type": "String"}}},
   "roomSee": "去看看"
 }

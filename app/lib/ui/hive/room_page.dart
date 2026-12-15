@@ -443,7 +443,8 @@ class _WordsState extends State<_Words> {
     final l10n = context.l10n, theme = Theme.of(context), scheme = theme.colorScheme, tint = HiveTint.of(context);
     final event = widget.event, cell = widget.model.who(event.from), you = event.from == HiveCell.you;
     final faint = theme.textTheme.labelSmall?.copyWith(color: DshColors.of(context).textTertiary);
-    final to = event.all ? null : widget.model.who(event.to.firstOrNull);
+    // To the person goes without saying.
+    final to = event.all || event.to.firstOrNull == HiveCell.you ? null : widget.model.who(event.to.firstOrNull);
     // Whom it is for leads the line, unless the words are more than a line of text.
     final plain = !_long && !event.text.trim().contains(_marked);
     final mention = Row(

@@ -334,6 +334,12 @@ class HiveModel {
     copies.forEach((id, copies) {
       final log = RoomLog.merged([for (final (_, log) in copies) log]), shown = log.view(until: until);
       if (shown.records.isEmpty) return;
+      if (shown.each) {
+        for (final task in shown.tasks.values) {
+          if (shown.seats[task.who] case final seat?)
+            task.title = appL10n.hiveViewOf(hiveAgentName(seat.agent, seat.label));
+        }
+      }
       final homes = {for (final seat in shown.seats.values) seat.id: deviceOf(seat.node)};
       final seats = {
         roomYou: HiveCell.you,
@@ -468,6 +474,19 @@ class HiveModel {
       HiveEvent at(String cell, HiveEventKind kind, String text) =>
           HiveEvent(id: record.id, time: record.time, kind: kind, from: cell, text: text, room: room, task: task);
       switch (change['state']) {
+        // Everybody was given the same, and what came of it are their own words.
+        case 'doing' when view.each:
+          break;
+        case 'done' when view.each:
+          yield HiveEvent(
+            id: record.id,
+            time: record.time,
+            kind: HiveEventKind.say,
+            from: from,
+            to: const [HiveCell.you],
+            text: task.result ?? '',
+            room: room,
+          );
         case 'doing' when change['who'] != null:
           yield at(who, HiveEventKind.claim, task.title);
         case 'done':

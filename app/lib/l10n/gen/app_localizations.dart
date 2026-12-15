@@ -25069,6 +25069,18 @@ abstract class L10n {
   /// **'请 {agents} 独立看一遍你刚才做的，重点看：{focus}。告诉我它提了什么，你同意哪些、改了哪些。'**
   String hiveLookAskFocus(String agents, String focus);
 
+  /// No description provided for @hiveViewOf.
+  ///
+  /// In zh, this message translates to:
+  /// **'{agent} 的看法'**
+  String hiveViewOf(String agent);
+
+  /// No description provided for @hiveThinking.
+  ///
+  /// In zh, this message translates to:
+  /// **'{agents} 还在想'**
+  String hiveThinking(String agents);
+
   /// No description provided for @roomSee.
   ///
   /// In zh, this message translates to:

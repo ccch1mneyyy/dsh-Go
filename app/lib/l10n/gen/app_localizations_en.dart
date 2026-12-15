@@ -15224,6 +15224,16 @@ class L10nEn extends L10n {
   }
 
   @override
+  String hiveViewOf(String agent) {
+    return 'What $agent thinks';
+  }
+
+  @override
+  String hiveThinking(String agents) {
+    return '$agents: still thinking';
+  }
+
+  @override
   String get roomSee => 'Take a look';
 
   @override

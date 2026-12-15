@@ -87,5 +87,9 @@
   "hiveLookGo": "Ask",
   "hiveLookAsk": "Have {agents} look over what you just did, on its own. Then tell me what it found, what you agree with and what you changed.",
   "hiveLookAskFocus": "Have {agents} look over what you just did, on its own, above all: {focus}. Then tell me what it found, what you agree with and what you changed.",
+  "hiveViewOf": "What {agent} thinks",
+  "@hiveViewOf": {"placeholders": {"agent": {"type": "String"}}},
+  "hiveThinking": "{agents}: still thinking",
+  "@hiveThinking": {"placeholders": {"agents": {"type": "String"}}},
   "roomSee": "Take a look"
 }

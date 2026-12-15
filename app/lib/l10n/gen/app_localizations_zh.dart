@@ -13791,6 +13791,16 @@ class L10nZh extends L10n {
   }
 
   @override
+  String hiveViewOf(String agent) {
+    return '$agent 的看法';
+  }
+
+  @override
+  String hiveThinking(String agents) {
+    return '$agents 还在想';
+  }
+
+  @override
   String get roomSee => '去看看';
 
   @override

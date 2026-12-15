@@ -111,6 +111,14 @@ void main() {
     expect(busy.stuck(busy.rooms.single, busy.rooms.single.last + 100_000), isNull);
   });
 
+  test('on their own: each answer is its author\'s words, and nobody claims anything', () {
+    final model = HiveModel.of(hiveSampleEach()), room = model.rooms.single;
+    expect(room.view.tasks.values.map((task) => task.title), ['Claude 的看法', 'Codex 的看法', 'DSH 的看法']);
+    expect(model.events.map((event) => event.kind).toSet(), {HiveEventKind.say});
+    expect(model.events.last.headline, '同一类失败在三个地方长得不一样。');
+    expect(roomStatus(lookupL10n(const Locale('zh')), room, model, hiveNow), ('DSH 还在想', false));
+  });
+
   test('a room over two devices is one room, its members each where they are', () {
     final model = HiveModel.of(hiveSampleAcross()), room = model.rooms.single;
     expect(room.spread, isTrue);

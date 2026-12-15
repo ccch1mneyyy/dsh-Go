@@ -4153,6 +4153,8 @@
   "hiveLookGo": "Ask",
   "hiveLookAsk": "Have {agents} look over what you just did, on its own. Then tell me what it found, what you agree with and what you changed.",
   "hiveLookAskFocus": "Have {agents} look over what you just did, on its own, above all: {focus}. Then tell me what it found, what you agree with and what you changed.",
+  "hiveViewOf": "What {agent} thinks",
+  "hiveThinking": "{agents}: still thinking",
   "roomSee": "Take a look",
   "hostDetailsConnectionType": "Connection type",
   "hostDetailsSshNetworkHint": "Uses an SSH tunnel. LAN / P2P route inspection and latency measurements are not available for this connection.",

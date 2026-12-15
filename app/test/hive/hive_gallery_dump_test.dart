@@ -155,6 +155,8 @@ void main() {
           await run(tester, 900);
         },
       );
+      shot('7-each', const RoomPage(room: 'r7'), sources: hiveSampleEach);
+      shot('7-each-over', const RoomPage(room: 'r7'), sources: () => hiveSampleEach(over: true));
       shot('8-across', const HivePage(), sources: hiveSampleAcross);
       shot('8-across-room', const RoomPage(room: 'r9'), sources: hiveSampleAcross);
       shot('8-across-away', const RoomPage(room: 'r9'), sources: () => hiveSampleAcross(away: true));

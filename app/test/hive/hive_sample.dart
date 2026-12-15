@@ -9,10 +9,10 @@ const hiveNow = 1797415200000;
 int _ago(double minutes) => hiveNow - (minutes * 60000).round();
 
 class _Room {
-  _Room(String title, List<String> agents, double ago, {Set<String> onPhone = const {}}) {
+  _Room(String title, List<String> agents, double ago, {Set<String> onPhone = const {}, bool each = false}) {
     put(ago, {
       'by': 'you',
-      'open': {'title': title, 'cwd': '/work/dsh-app'},
+      'open': {'title': title, 'cwd': '/work/dsh-app', if (each) 'each': true},
     });
     for (final agent in agents) {
       put(ago, {
@@ -169,6 +169,56 @@ List<HiveSource> hiveSampleAcross({bool away = false, HiveWatch? watch}) {
             ask: 'a1@pc',
           ),
         ],
+      ),
+    ),
+  ];
+}
+
+/// Everybody on the same question, one still at it; all have answered when [over].
+List<HiveSource> hiveSampleEach({bool over = false}) {
+  final room = _Room('错误处理有什么问题', ['claude', 'codex', 'dsh'], 4, each: true);
+  room.say(4, 'you', '看一下这个项目的错误处理有什么问题，先不要改代码。');
+  for (final agent in ['claude', 'codex', 'dsh']) {
+    room
+      ..add(3.9, 'you', 'e-$agent', agent, [])
+      ..change(3.9, 'you', 'e-$agent', {'state': 'doing', 'who': agent});
+  }
+  room
+    ..change(2.2, 'claude', 'e-claude', {
+      'state': 'done',
+      'result': '接口层把失败原因丢了，登录页又把错误吞掉。\n\n依据：`api.js` 只抛 `HTTP 401`，响应里的说明没带出来；`login.js` 用 `String(error)` 直接显示给用户。',
+    })
+    ..change(1.4, 'codex', 'e-codex', {
+      'state': 'done',
+      'result': '同一类失败在三个地方长得不一样。\n\n依据：超时是 `DOMException`，断网是 `TypeError`，其余是普通 `Error`。',
+    });
+  if (over) {
+    room
+      ..change(0.8, 'dsh', 'e-dsh', {'state': 'done', 'result': '连点两次会发两个请求，后到的会盖掉先到的结果。'})
+      ..say(0.2, 'claude', '先统一错误类型，再修连点，最后改提示文案。\n\n三家都认为错误信息在接口层丢了；只有 DSH 看到了连点，我核对过，确实会发生。', to: 'you');
+  }
+  HiveSession at(String agent, {bool busy = false}) => hiveSession(
+    '$agent/1',
+    room: 'r7',
+    busy: busy,
+    doing: busy ? (name: 'read', args: {'file_path': 'src/order.js'}, title: null) : null,
+  );
+  return [
+    HiveSource(host: HostRef.local, name: '这台手机', phone: true, view: _view('phone', ['dsh'])),
+    HiveSource(
+      host: const HostRef.ssh('pc'),
+      name: '书房电脑',
+      phone: false,
+      watch: HiveWatch(AgentChannel(() => throw const DshClosedException('a sample'))),
+      view: _view(
+        'pc',
+        ['claude', 'codex', 'dsh'],
+        sessions: [
+          at('claude'),
+          at('codex'),
+          at('dsh', busy: !over),
+        ],
+        rooms: {'r7': room.log},
       ),
     ),
   ];

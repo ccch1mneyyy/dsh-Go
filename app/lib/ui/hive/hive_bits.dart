@@ -405,6 +405,7 @@ List<({String agent, String name})> roomMarks(HiveRoom room) => [
       return (l10n.hiveStillWho(name(task.who), hiveStillMinutes(since, now)), true);
     }
   }
+  if (view.each && doing.isNotEmpty) return (l10n.hiveThinking(doing.map((task) => name(task.who)).join('、')), false);
   if (doing.firstOrNull case final task?) return (l10n.hiveDoing(name(task.who), task.title), false);
   if (tasks.isNotEmpty) return (room.done == tasks.length ? l10n.hiveAllDone : l10n.hiveNobodyYet, false);
   final first = view.seats.keys.firstOrNull;

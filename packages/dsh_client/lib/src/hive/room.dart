@@ -74,7 +74,9 @@ class RoomTask {
       needs = _strings(add['needs']);
 
   final String id;
-  final String title;
+
+  /// What people read; a room where everybody answers on their own names each after its member.
+  String title;
 
   /// For whoever does it: what exactly, and how to tell it is done.
   final String? details;
