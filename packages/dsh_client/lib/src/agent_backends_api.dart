@@ -28,11 +28,14 @@ import 'hive/feed.dart';
 import 'hive/node.dart';
 import 'json.dart';
 import 'mux.dart';
+import 'peer_message.dart';
+import 'hive/room.dart';
 import 'session_api.dart';
 
 part 'agent_backends_feeds.dart';
 part 'agent_backends_remote.dart';
 part 'agent_host_ops.dart';
+part 'hive_watch.dart';
 
 const agentBackendsPath = '/dsh-go/v1/agent-backends';
 const agentBackendsChannelPath = '$agentBackendsPath/channel';

@@ -50,6 +50,7 @@ export 'src/features_api.dart';
 export 'src/files_api.dart';
 export 'src/media_meta.dart';
 export 'src/goals_api.dart';
+export 'src/hive/room.dart';
 export 'src/messages_api.dart';
 export 'src/mcp_servers_api.dart';
 export 'src/models.dart';

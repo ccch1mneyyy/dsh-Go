@@ -1,0 +1,236 @@
+/// A room: where agents and people do one thing together. The Host's copy of this
+/// file is `lib/hive/room.js`, which says what the records are and why each rule is
+/// there; the two are held together by `test/fixtures/room_conformance.json`.
+///
+/// What a room looks like is worked out from its records alone, so it can also be
+/// asked how it looked at an earlier moment.
+library;
+
+import '../json.dart';
+
+enum RoomTaskState {
+  open,
+  doing,
+
+  /// Waits for the person to decide something.
+  need,
+  done,
+}
+
+class RoomRecord {
+  RoomRecord._(this.json, this.id, this.clock, this.time, this.by);
+
+  static RoomRecord? fromJson(Object? json) {
+    final map = asMap(json), id = asString(map?['id']), at = asList(map?['at']);
+    if (map == null || id == null || at == null || at.isEmpty) return null;
+    return RoomRecord._(map, id, asInt(at.first) ?? 0, asInt(map['time']) ?? 0, asString(map['by']) ?? '');
+  }
+
+  final JsonMap json;
+  final String id;
+  final int clock;
+
+  /// When it was written, in milliseconds.
+  final int time;
+
+  /// Who wrote it: a seat, or [roomYou].
+  final String by;
+
+  late final String? say = asString(json['say']);
+
+  /// Whom it is said to; empty when to everybody.
+  late final List<String> to = _strings(json['to']);
+
+  /// `ask`, `answer`, `note` or `silent` for what one agent said to another.
+  late final String? kind = asString(json['kind']);
+
+  /// The task it changes, or adds.
+  late final String? task = asString(json['task']) ?? asString(asMap(json['add'])?['id']);
+  late final JsonMap? change = asMap(json['change']);
+  late final JsonMap? add = asMap(json['add']);
+}
+
+List<String> _strings(Object? json) => [for (final each in asListOrEmpty(json)) ?asString(each)];
+
+int _before(RoomRecord a, RoomRecord b) => a.clock != b.clock ? a.clock - b.clock : a.id.compareTo(b.id);
+
+/// The person, as a member of every room.
+const roomYou = 'you';
+
+typedef RoomSeat = ({String id, String agent, String node, String label});
+
+class RoomTask {
+  RoomTask._(JsonMap add, this.by)
+    : id = asString(add['id']) ?? '',
+      title = asString(add['title']) ?? '',
+      steps = _strings(add['steps']),
+      needs = _strings(add['needs']);
+
+  final String id;
+  final String title;
+  final List<String> steps;
+
+  /// Tasks that come first.
+  final List<String> needs;
+  final String by;
+
+  RoomTaskState state = RoomTaskState.open;
+  String? who;
+
+  /// How many of [steps] are done.
+  int step = 0;
+  String? result;
+  String? question;
+  List<String> options = const [];
+  String? answer;
+
+  /// Why it was given back.
+  String? why;
+
+  /// When whoever has it took it.
+  int? since;
+
+  /// The last change: what it is, and when.
+  String rev = '';
+  int time = 0;
+
+  /// Other results for it, from members who had not heard it was done.
+  List<({String who, String result})> others = const [];
+
+  double get progress => state == RoomTaskState.done ? 1 : (steps.isEmpty ? 0 : step / steps.length);
+
+  void _apply(RoomRecord record) {
+    final change = record.change;
+    if (change == null) return;
+    if (change['state'] == 'doing' && change.containsKey('who')) since = record.time;
+    for (final MapEntry(:key, :value) in change.entries) {
+      switch (key) {
+        case 'state':
+          state = RoomTaskState.values.asNameMap()[value] ?? state;
+        case 'who':
+          who = asString(value);
+        case 'step':
+          step = asInt(value) ?? step;
+        case 'result':
+          result = asString(value);
+        case 'question':
+          question = asString(value);
+        case 'options':
+          options = _strings(value);
+        case 'answer':
+          answer = asString(value);
+        case 'why':
+          why = asString(value);
+      }
+    }
+  }
+}
+
+class RoomLog {
+  final _records = <String, RoomRecord>{};
+  List<RoomRecord>? _sorted;
+  int? _viewed;
+  RoomView? _view;
+
+  /// Whether it was news.
+  bool know(RoomRecord record) {
+    if (_records.containsKey(record.id)) return false;
+    _records[record.id] = record;
+    _sorted = _view = null;
+    return true;
+  }
+
+  /// Every record, oldest first.
+  List<RoomRecord> get all => _sorted ??= _records.values.toList()..sort(_before);
+
+  /// The room now, or as it was at [until].
+  RoomView view({int? until}) {
+    if (_view == null || _viewed != until) {
+      _viewed = until;
+      _view = RoomView._(
+        until == null
+            ? all
+            : [
+                for (final record in all)
+                  if (record.time <= until) record,
+              ],
+      );
+    }
+    return _view!;
+  }
+}
+
+class RoomView {
+  RoomView._(this.records);
+
+  final List<RoomRecord> records;
+
+  late final JsonMap? _open = records.map((record) => asMap(record.json['open'])).nonNulls.firstOrNull;
+  late final String title = asString(_open?['title']) ?? '';
+  late final String? cwd = asString(_open?['cwd']);
+
+  /// A person stopped everybody.
+  late final bool paused = records.map((record) => record.json['paused']).whereType<bool>().lastOrNull ?? false;
+
+  late final Map<String, RoomSeat> seats = () {
+    final seats = <String, RoomSeat>{};
+    for (final record in records) {
+      final seat = asMap(record.json['seat']), id = asString(seat?['id']);
+      if (id == null) continue;
+      final agent = asString(seat!['agent']) ?? id;
+      seats.putIfAbsent(
+        id,
+        () => (id: id, agent: agent, node: asString(seat['node']) ?? '', label: asString(seat['label']) ?? agent),
+      );
+    }
+    return seats;
+  }();
+
+  /// Tasks by id, in the order they were added.
+  late final Map<String, RoomTask> tasks = _tasks();
+
+  /// The task [seat] has in hand.
+  RoomTask? held(String seat) => tasks.values
+      .where((task) => task.who == seat && (task.state == RoomTaskState.doing || task.state == RoomTaskState.need))
+      .firstOrNull;
+
+  Map<String, RoomTask> _tasks() {
+    final on = <String, List<RoomRecord>>{}, adds = <String, RoomRecord>{};
+    for (final record in records) {
+      if (asString(record.add?['id']) case final id?) adds.putIfAbsent(id, () => record);
+      if (asString(record.json['on']) case final rev?) (on[rev] ??= []).add(record);
+    }
+
+    // The furthest a change was carried: its best continuation, and every finish beside it.
+    ({List<RoomRecord> path, bool done, List<RoomRecord> finishes}) follow(RoomRecord record) {
+      final ways = [for (final next in on[record.id] ?? const <RoomRecord>[]) (next: next, way: follow(next))]
+        ..sort(
+          (a, b) => a.way.done != b.way.done
+              ? (a.way.done ? -1 : 1)
+              : a.way.path.length != b.way.path.length
+              ? b.way.path.length - a.way.path.length
+              : _before(a.next, b.next),
+        );
+      final done = record.change?['state'] == 'done', best = ways.firstOrNull?.way;
+      return (
+        path: [record, ...?best?.path],
+        done: done || (best?.done ?? false),
+        finishes: [for (final way in ways) ...way.way.finishes, if (done) record],
+      );
+    }
+
+    return adds.map((id, record) {
+      final (:path, done: _, :finishes) = follow(record);
+      final task = RoomTask._(record.add!, record.by);
+      path.forEach(task._apply);
+      task
+        ..rev = path.last.id
+        ..time = path.last.time
+        ..others = [
+          for (final finish in finishes)
+            if (!path.contains(finish)) (who: finish.by, result: asString(finish.change?['result']) ?? ''),
+        ];
+      return MapEntry(id, task);
+    });
+  }
+}

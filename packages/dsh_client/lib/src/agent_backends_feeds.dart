@@ -11,10 +11,14 @@ class _AgentFeeds {
   final void Function(AgentChannelPush push) _push;
   final node = HiveNode(newHiveId());
   HiveLink? _link;
+
+  /// The Host's node, as it named itself when this link began.
+  String? host;
   final _early = <List<Object?>>[]; // frames ahead of the answer that names the Host
   final _sessions = <String, _SessionFeed>{};
 
   void linked(String host, void Function(List<Object?> frame) write) {
+    this.host = host;
     _link = node.link(host, write);
     _early
       ..forEach(_link!.receive)

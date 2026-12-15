@@ -1,0 +1,226 @@
+part of 'agent_backends_api.dart';
+
+/// Somebody at work on a Host: an agent's open session.
+typedef HiveSession = ({
+  /// `<agent>/<session>`.
+  String key,
+  String agent,
+  String label,
+  String? title,
+  String cwd,
+  bool busy,
+
+  /// It waits for a permission or an answer in its own conversation.
+  bool waiting,
+
+  /// The room it works in, and as whom.
+  String? room,
+  String? seat,
+});
+
+/// What one agent said to another outside a room. [from] and [to] are session keys.
+typedef HiveTalk = ({int time, String from, String to, PeerMessageKind kind, String text, String? ask});
+
+/// One Host's part of the hive, as it is known now.
+class HiveHostView {
+  HiveHostView._(this.id, this.name, this.agents, this.sessions, this.rooms, this.talk);
+
+  static final empty = HiveHostView._('', '', const [], const [], const {}, const []);
+
+  /// Stays the same when the Host restarts.
+  final String id;
+  final String name;
+
+  /// Agents that can be asked for something here.
+  final List<({String id, String label})> agents;
+  final List<HiveSession> sessions;
+
+  /// Rooms by id, the one last spoken in first.
+  final Map<String, RoomLog> rooms;
+  final List<HiveTalk> talk;
+}
+
+/// Follows one Host's agents, what they say to each other and their rooms
+/// (`lib/agents/rooms.js`), over a channel of its own, and speaks in the rooms.
+class HiveWatch {
+  HiveWatch(this._channel);
+
+  final AgentChannel _channel;
+  final _changes = StreamController<HiveHostView>.broadcast();
+  final _feeds = <String, FeedSubscription>{};
+  final _rooms = <String, RoomLog>{};
+  List<HiveTalk> _talk = [];
+  JsonMap _here = const {};
+  String? _host;
+  StreamSubscription<AgentChannelPush>? _pushes;
+  Timer? _again, _soon;
+  bool _closed = false;
+
+  HiveHostView view = HiveHostView.empty;
+
+  /// Every change, at most one per frame's worth of news.
+  Stream<HiveHostView> get changes => _changes.stream;
+
+  /// False when the Host keeps no rooms (an older one).
+  Future<bool> start() async {
+    _pushes = _channel.pushes.listen((push) {
+      if (push is AgentChannelDown) _retry();
+    });
+    return _join();
+  }
+
+  void _retry() {
+    if (_closed) return;
+    _again ??= Timer(const Duration(seconds: 2), () async {
+      _again = null;
+      try {
+        await _join();
+      } on DshException {
+        _retry();
+      }
+    });
+  }
+
+  Future<bool> _join() async {
+    if (!await (_channel._linked ??= _channel._link()) || _closed) return false;
+    final host = _channel._feeds.host!;
+    if (host == _host) return true; // what was followed goes on by itself
+    for (final feed in _feeds.values) {
+      feed.close();
+    }
+    _feeds.clear();
+    _talk = [];
+    _host = host;
+    final supported = Completer<bool>();
+    _follow(
+      'hive',
+      (entries, change) {
+        if (!supported.isCompleted) supported.complete(true);
+        for (final entry in entries) {
+          final body = asMapOrEmpty(entry.body);
+          if (asMap(body['here']) case final here?) _here = here;
+          if (asString(body['room']) case final room?) _followRoom(room);
+        }
+      },
+      onGone: () {
+        if (!supported.isCompleted) supported.complete(false);
+      },
+    );
+    _follow('talk', (entries, change) {
+      if (change.reset) _talk = [];
+      _talk = [..._talk, for (final entry in entries) ?_talkOf(entry.body)];
+    }, onGone: () {});
+    return supported.future.timeout(const Duration(seconds: 20), onTimeout: () => true);
+  }
+
+  void _follow(String name, void Function(List<FeedEntry>, FeedChange) take, {required void Function() onGone}) {
+    _feeds[name] = _channel._feeds.node.subscribe('$_host/$name', (entries, change) {
+      take(entries, change);
+      _tell();
+    }, onGone: onGone);
+  }
+
+  void _followRoom(String id) {
+    if (_feeds.containsKey('t/$id')) return;
+    final log = _rooms.putIfAbsent(id, RoomLog.new);
+    _follow('t/$id', (entries, _) {
+      // A record is known by its id: reading the feed again brings nothing twice.
+      for (final entry in entries) {
+        if (RoomRecord.fromJson(entry.body) case final record?) log.know(record);
+      }
+    }, onGone: () {});
+  }
+
+  static HiveTalk? _talkOf(Object? json) {
+    final map = asMap(json), from = asString(map?['from']), to = asString(map?['to']);
+    if (map == null || from == null || to == null) return null;
+    return (
+      time: asInt(map['time']) ?? 0,
+      from: from,
+      to: to,
+      kind: peerKindOf(asString(map['kind'])),
+      text: asString(map['text']) ?? '',
+      ask: asString(map['ask']),
+    );
+  }
+
+  void _tell() => _soon ??= Timer(const Duration(milliseconds: 32), () {
+    _soon = null;
+    if (_closed) return;
+    int last(RoomLog log) => log.all.lastOrNull?.time ?? 0;
+    view = HiveHostView._(
+      asString(_here['id']) ?? '',
+      asString(_here['name']) ?? '',
+      [
+        for (final agent in asListOrEmpty(_here['agents']).map(asMapOrEmpty))
+          if (asString(agent['id']) case final id?) (id: id, label: asString(agent['label']) ?? id),
+      ],
+      [
+        for (final session in asListOrEmpty(_here['sessions']).map(asMapOrEmpty))
+          if (asString(session['key']) case final key?)
+            (
+              key: key,
+              agent: asString(session['agent']) ?? key.split('/').first,
+              label: asString(session['label']) ?? key,
+              title: asString(session['title']),
+              cwd: asString(session['cwd']) ?? '',
+              busy: session['busy'] == true,
+              waiting: session['waiting'] == true,
+              room: asString(session['room']),
+              seat: asString(session['seat']),
+            ),
+      ],
+      Map.fromEntries(_rooms.entries.toList()..sort((a, b) => last(b.value) - last(a.value))),
+      _talk,
+    );
+    _changes.add(view);
+  });
+
+  /// Opens a room for [agents] and tells them [text]; the id it got.
+  Future<String> openRoom({required String text, required List<String> agents, String? title, String? cwd}) async {
+    final room = asString(
+      asMap(
+        await _channel.request('room-open', {'text': text, 'agents': agents, 'title': ?title, 'cwd': ?cwd}),
+      )?['room'],
+    )!;
+    _followRoom(room);
+    return room;
+  }
+
+  /// Speaks in a room: to everybody, or to the seat [to].
+  Future<void> say(String room, String text, {String? to}) =>
+      _channel.request('room-say', {'room': room, 'text': text, 'to': ?to});
+
+  /// Puts a task on the list, for anybody or for the seat [to].
+  Future<void> addTask(String room, String title, {String? to}) =>
+      _channel.request('room-add', {'room': room, 'title': title, 'to': ?to});
+
+  Future<void> assign(String room, String task, String to) =>
+      _channel.request('room-assign', {'room': room, 'task': task, 'to': to});
+
+  /// Decides what a task waits for.
+  Future<void> answer(String room, String task, String text) =>
+      _channel.request('room-answer', {'room': room, 'task': task, 'text': text});
+
+  /// Everybody in it stops until the person speaks there again.
+  Future<void> stopRoom(String room) => _channel.request('room-stop', {'room': room});
+
+  Future<void> dispose() async {
+    _closed = true;
+    _again?.cancel();
+    _soon?.cancel();
+    for (final feed in _feeds.values) {
+      feed.close();
+    }
+    await _pushes?.cancel();
+    await _changes.close();
+    await _channel.dispose();
+  }
+}
+
+PeerMessageKind peerKindOf(String? kind) => switch (kind) {
+  'ask' => PeerMessageKind.ask,
+  'answer' => PeerMessageKind.answer,
+  'silent' => PeerMessageKind.noAnswer,
+  _ => PeerMessageKind.note,
+};
