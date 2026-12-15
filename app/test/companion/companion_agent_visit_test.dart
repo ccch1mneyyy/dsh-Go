@@ -13329,6 +13329,8 @@ void main() {
         fixture.visit.attachment
           ..remember('pet', '摸了摸头')
           ..remember('hive', '群里有消息');
+        // What happened is before what the person says, on the same clock.
+        fixture.visit.clockAt = DateTime.now().millisecondsSinceEpoch + 1000;
         await fixture.visit.attachment.submit('他们做到哪了');
         expect(offered!.intersection(companionHiveTools), hive ? companionHiveTools : isEmpty);
         expect(offered, contains('reminder'));
