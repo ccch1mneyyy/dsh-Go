@@ -108,6 +108,30 @@ void main() {
     expect((line.message.kind, line.message.address, line.message.label), (PeerMessageKind.answer, 'codex/1', 'Codex'));
   });
 
+  test('the tools are known by their own name, also when an ACP agent only gives a title', () {
+    ToolChatItem call(String name, {String? title}) {
+      final transcript = AgentTranscript()
+        ..apply([
+          {'type': 'turn.start', 'turn': 1, 'time': 1},
+          {
+            'type': 'tool.call',
+            'callId': 'c',
+            'seq': 1,
+            'turn': 1,
+            'name': name,
+            'argsJson': '{"to":"codex","message":"hi"}',
+            'time': 2,
+            if (title != null) 'presentation': {'card': 'generic', 'title': title},
+          },
+        ]);
+      return transcript.items.whereType<ToolChatItem>().single;
+    }
+
+    expect(call('mcp__peers__send').name, 'peers_send');
+    expect(call('other', title: 'mcp__peers__work').name, 'peers_work');
+    expect(call('other', title: 'list_agents').name, isNot(startsWith('peers')));
+  });
+
   test("a person's own words are left alone", () {
     expect(read('a2 from Codex (codex/1), another agent working for the same person:\n\nhi', id: '8f1'), isEmpty);
   });

@@ -16,7 +16,13 @@ typedef HiveSession = ({
   /// The room it works in, and as whom.
   String? room,
   String? seat,
+
+  /// The call it makes right now, as the agent names it, with what it is about.
+  HiveDoing? doing,
 });
+
+/// A tool call in short: [args] has only the file, command or query it is about.
+typedef HiveDoing = ({String name, JsonMap args, String? title});
 
 /// What one agent said to another outside a room. [from] and [to] are session keys.
 typedef HiveTalk = ({int time, String from, String to, PeerMessageKind kind, String text, String? ask});
@@ -175,6 +181,14 @@ class HiveWatch {
               waiting: session['waiting'] == true,
               room: asString(session['room']),
               seat: asString(session['seat']),
+              doing: switch (asMap(session['doing'])) {
+                final doing? => (
+                  name: asString(doing['name']) ?? '',
+                  args: asMapOrEmpty(doing['args']),
+                  title: asString(doing['title']),
+                ),
+                null => null,
+              },
             ),
       ],
       rooms: Map.fromEntries(_rooms.entries.toList()..sort((a, b) => last(b.value) - last(a.value))),
@@ -182,6 +196,15 @@ class HiveWatch {
     );
     _changes.add(view);
   });
+
+  /// What sessions agents open for each other start with, by agent: the person's picks
+  /// for new chats. Hosts from before this are left alone.
+  Future<void> keepDefaults(Map<String, ({String? model, String? mode, String? effort})> defaults) =>
+      _channel.request('peer-defaults', {
+        'defaults': defaults.map(
+          (agent, picked) => MapEntry(agent, {'model': ?picked.model, 'mode': ?picked.mode, 'effort': ?picked.effort}),
+        ),
+      });
 
   /// Opens a room for [agents] and tells them [text]; the id it got.
   Future<String> openRoom({required String text, required List<String> agents, String? title, String? cwd}) async {

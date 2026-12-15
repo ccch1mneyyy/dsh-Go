@@ -29,6 +29,7 @@ void main() {
           {
             'id': task.id,
             'title': task.title,
+            'details': task.details,
             'steps': task.steps,
             'needs': task.needs,
             'by': task.by,

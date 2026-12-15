@@ -69,12 +69,18 @@ class RoomTask {
   RoomTask._(JsonMap add, this.by)
     : id = asString(add['id']) ?? '',
       title = asString(add['title']) ?? '',
+      details = asString(add['details']),
       steps = _strings(add['steps']),
       needs = _strings(add['needs']);
 
   final String id;
   final String title;
-  final List<String> steps;
+
+  /// For whoever does it: what exactly, and how to tell it is done.
+  final String? details;
+
+  /// Its stages; whoever does it may change them.
+  List<String> steps;
 
   /// Tasks that come first.
   final List<String> needs;
@@ -115,6 +121,8 @@ class RoomTask {
           state = RoomTaskState.values.asNameMap()[value] ?? state;
         case 'who':
           who = asString(value);
+        case 'steps':
+          steps = _strings(value);
         case 'step':
           step = asInt(value) ?? step;
         case 'result':

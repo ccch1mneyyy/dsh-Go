@@ -1143,6 +1143,19 @@ class AgentTranscript {
   /// `ask_user_question` / `skill` / `read_image` (MCP tools keep their
   /// `mcp__…` names) with the arguments DSH's cards read. [_Normal.hidden]:
   /// drawn elsewhere (Claude's Task* list feeds the todo dock).
+  /// A call as it would show in a chat, for a place that has nothing but its name and
+  /// what it is about.
+  static ToolChatItem callOf(String name, JsonMap args, {String? title}) {
+    final normal = _normalize(name, jsonEncode(args), title == null ? null : {'title': title});
+    return ToolChatItem(
+      callId: '',
+      name: normal.name,
+      arguments: jsonEncode(normal.args),
+      status: ToolStatus.running,
+      meta: normal.meta,
+    );
+  }
+
   static _Normal _normalize(String name, String argsJson, JsonMap? view) {
     final args = asMapOrEmpty(tryDecodeJson(argsJson));
     final title = asString(view?['title']);
@@ -1154,8 +1167,9 @@ class AgentTranscript {
     }, meta);
 
     // The Host's own tools for talking to other agents, as a DSH session has them.
-    if (name.startsWith('mcp__peers__')) {
-      final tool = name.substring('mcp__peers__'.length);
+    // An ACP agent names the tool in the title.
+    if ([name, title ?? ''].where((each) => each.startsWith('mcp__peers__')).firstOrNull case final own?) {
+      final tool = own.substring('mcp__peers__'.length);
       return _Normal(tool == 'peers' ? tool : 'peers_$tool', args, null);
     }
     switch (name) {
