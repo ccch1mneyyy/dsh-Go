@@ -46,7 +46,7 @@ class HivePage extends ConsumerStatefulWidget {
   static Route<void> route() => MaterialPageRoute<void>(builder: (_) => const HiveInFront(child: HivePage()));
 
   /// From here on the rooms, the map and what was said stand side by side.
-  static const wideMin = 1000.0;
+  static const wideMin = 960.0;
 
   @override
   ConsumerState<HivePage> createState() => _HivePageState();

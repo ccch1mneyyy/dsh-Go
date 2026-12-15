@@ -89,7 +89,9 @@ class _PairCardState extends ConsumerState<PairCard> {
   void _watch(ThisComputer? before, ThisComputer next) {
     final gateway = next.gateway;
     if (gateway == null) return;
-    if (gateway.pairing != null) _before ??= {for (final device in gateway.devices) device.id};
+    // Whichever side of the change had the code up, the devices then were the ones known.
+    final shown = before?.gateway?.pairing != null ? before!.gateway : (gateway.pairing != null ? gateway : null);
+    if (shown != null) _before ??= {for (final device in shown.devices) device.id};
     final known = _before;
     if (known != null && _arrived == null) {
       final fresh = gateway.devices.where((device) => !known.contains(device.id)).firstOrNull;
@@ -110,6 +112,13 @@ class _PairCardState extends ConsumerState<PairCard> {
     final left = pairing?.expires.difference(now);
     final live = left != null && !left.isNegative;
     final arrived = _arrived;
+    final small = TextButton.styleFrom(
+      minimumSize: const Size(0, 28),
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      visualDensity: VisualDensity.compact,
+      textStyle: theme.textTheme.labelMedium,
+    );
 
     final Widget plate = arrived != null
         ? _Arrived(key: ValueKey(arrived.id), device: arrived, size: widget.size)
@@ -138,7 +147,7 @@ class _PairCardState extends ConsumerState<PairCard> {
           height: 28,
           child: arrived != null
               ? Center(
-                  child: TextButton(onPressed: _again, child: Text(l10n.desktopPairAnother)),
+                  child: TextButton(style: small, onPressed: _again, child: Text(l10n.desktopPairAnother)),
                 )
               : Row(
                   children: [
@@ -155,14 +164,7 @@ class _PairCardState extends ConsumerState<PairCard> {
                       ),
                     ),
                     if (pairing != null)
-                      TextButton(
-                        style: TextButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                          textStyle: theme.textTheme.labelMedium,
-                        ),
-                        onPressed: _again,
-                        child: Text(l10n.desktopPairRenew),
-                      ),
+                      TextButton(style: small, onPressed: _again, child: Text(l10n.desktopPairRenew)),
                   ],
                 ),
         ),

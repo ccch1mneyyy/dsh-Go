@@ -351,7 +351,7 @@ class _Phone extends StatelessWidget {
         _Heading(title: l10n.desktopPhoneTitle, text: l10n.desktopPairHint),
         const SizedBox(height: 26),
         Center(
-          child: SizedBox(width: 260, child: PairCard(size: 236, onArrived: onArrived)),
+          child: SizedBox(width: 236, child: PairCard(size: 236, onArrived: onArrived)),
         ),
         const SizedBox(height: 28),
         Row(

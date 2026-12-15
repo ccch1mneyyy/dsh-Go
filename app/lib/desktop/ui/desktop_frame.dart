@@ -233,9 +233,12 @@ class DesktopFrameState extends ConsumerState<DesktopFrame> with SingleTickerPro
                         key: ValueKey(each),
                         front: each == section,
                         child: HeroControllerScope.none(
-                          child: Navigator(
-                            key: _navigators[each],
-                            onGenerateRoute: (_) => MaterialPageRoute<void>(builder: (_) => _Root(each)),
+                          child: Theme(
+                            data: Theme.of(context).copyWith(pageTransitionsTheme: _quietPush),
+                            child: Navigator(
+                              key: _navigators[each],
+                              onGenerateRoute: (_) => MaterialPageRoute<void>(builder: (_) => _Root(each)),
+                            ),
                           ),
                         ),
                       ),
@@ -456,4 +459,40 @@ ScrollbarThemeData desktopScrollbars(ThemeData theme) {
     ),
     trackVisibility: const WidgetStatePropertyAll(false),
   );
+}
+
+final _quietPush = PageTransitionsTheme(
+  builders: {for (final platform in TargetPlatform.values) platform: const _QuietPush()},
+);
+
+/// Pages beside the sidebar come in short and quiet: a fade and a little way from the
+/// right, the page below staying where it is.
+class _QuietPush extends PageTransitionsBuilder {
+  const _QuietPush();
+
+  @override
+  Duration get transitionDuration => AppMotion.standard;
+
+  @override
+  Duration get reverseTransitionDuration => AppMotion.quick;
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    if (AppMotion.reduced(context)) return child;
+    final curved = CurvedAnimation(parent: animation, curve: AppMotion.enter, reverseCurve: AppMotion.exit);
+    return FadeTransition(
+      opacity: curved,
+      child: AnimatedBuilder(
+        animation: curved,
+        child: child,
+        builder: (context, child) => Transform.translate(offset: Offset(24 * (1 - curved.value), 0), child: child),
+      ),
+    );
+  }
 }

@@ -75,12 +75,12 @@ class DevicesPage extends ConsumerWidget {
               final list = _DeviceList(devices: gateway?.devices ?? const []);
               if (box.maxWidth < 600) return Column(spacing: 28, children: [pair, list]);
               return Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
+                padding: const EdgeInsets.symmetric(horizontal: 24),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   spacing: 28,
                   children: [
-                    SizedBox(width: 268, child: pair),
+                    SizedBox(width: 236, child: pair),
                     Expanded(child: list),
                   ],
                 ),
