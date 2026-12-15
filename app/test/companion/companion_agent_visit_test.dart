@@ -1072,6 +1072,7 @@ class _Visit {
     HostConnection? connection,
     Map<HostRef, HostConnection>? connections,
     String apiKey = 'controlled-test-key',
+    CompanionMind? mind,
     String? memoryPath,
     CompanionSessions? sessions,
     ModelCatalog? catalog,
@@ -1118,7 +1119,7 @@ class _Visit {
         elapsedMilliseconds: screenElapsedMilliseconds,
         memoryTransport: memoryTransport ?? (() => background),
         host: () => null,
-        mind: () => CompanionMind.deepseek(apiKey: apiKey, model: _lightModel),
+        mind: () => mind ?? CompanionMind.deepseek(apiKey: apiKey, model: _lightModel),
         onUsageSettled: (counts, {required partial}) => visit.settlements.add((counts: counts, partial: partial)),
         client: () => MockClient((request) async {
           if (auxiliary?.call(request) case final response?) return response;
@@ -2674,6 +2675,45 @@ void main() {
           fresh.close();
         }
       }
+    });
+  }
+
+  for (final (who, reads, offered) in [('DeepSeek', false, true), ('Relay', false, false), ('Relay', true, true)]) {
+    test('photos are offered with $who (reads images: $reads): $offered', () async {
+      http.Response said(Map<String, Object?> delta, String finish) => http.Response.bytes(utf8.encode(
+          'data: ${jsonEncode({'choices': [{'index': 0, 'delta': delta, 'finish_reason': finish}]})}\n\ndata: [DONE]\n\n'), 200);
+      const media = MethodChannel('dsh/media');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(media, (_) async => {
+        'bytes': Uint8List.fromList([0xff, 0xd8, 0xff, 0xd9]), 'width': 2, 'height': 2, 'mime_type': 'image/jpeg',
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(media, null));
+      final relay = who == 'Relay';
+      final visit = await _Visit.open([
+        if (!relay) _message(words: '好看。')
+        else if (!reads) said({'content': '好看。'}, 'stop')
+        else ...[
+          said({'tool_calls': [{'index': 0, 'id': 'look', 'function': {'name': 'photo_view', 'arguments': '{"id":"41"}'}}]}, 'tool_calls'),
+          said({'content': '海边的日落'}, 'stop'),
+          said({'content': '好看。'}, 'stop'),
+        ],
+      ], mind: relay ? CompanionMind(provider: 'custom-relay', service: 'Relay', label: 'Big', api: ProviderApi.openaiCompletions,
+          baseUrl: 'https://relay.example/v1', model: 'big-1', readsImages: reads, apiKey: 'relay-key') : null,
+        extra: [androidSystemFeaturesProvider.overrideWithValue(true)]);
+      await visit.attachment.submit('看看我昨天拍的照片');
+      expect(visit.attachment.error, isNull);
+      final tools = [
+        for (final tool in (visit.requests.first['tools']! as List).cast<Map>()) (tool['function'] as Map? ?? tool)['name'],
+      ];
+      expect(tools.contains('photo_view'), offered);
+      expect(tools, containsAll(['remember', 'reminder']));
+      if (!relay || !reads) return;
+      // Her own model looks, then goes on with what it saw; each request has its receipt.
+      expect(((visit.requests[1]['messages']! as List).last as Map)['content'], contains(containsPair('type', 'image_url')));
+      expect((visit.requests[2]['messages']! as List).last, containsPair('content', contains('海边的日落')));
+      expect([for (final row in visit.memory.store.requests()) (row['provider'], row['model'], row['terminal'])],
+          List.filled(3, ('custom-relay', 'big-1', 'complete')));
+      expect(visit.memory.store.messages().last['text'], '好看。');
     });
   }
 
