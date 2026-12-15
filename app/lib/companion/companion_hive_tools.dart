@@ -12,6 +12,8 @@ import 'companion_agent_loop.dart' show CompanionAgentToolBinding;
 import 'companion_hive.dart';
 import 'companion_light.dart';
 
+typedef _Member = ({HiveSource device, String id, String label});
+
 const companionHiveTools = {'hive_look', 'hive_start', 'hive_say', 'hive_answer', 'hive_stop'};
 
 class CompanionHiveTools {
@@ -91,10 +93,10 @@ class CompanionHiveTools {
       'agents': {
         'type': 'array',
         'items': {'type': 'string'},
-        'description': '对方点名的 Agent，例如 Claude、Codex；第一个负责分工',
+        'description': '对方点名的 Agent，例如 Claude、Codex，哪台设备上的都行；两台都有时写「Codex@设备名」。第一个负责分工',
       },
       'device': {'type': 'string', 'description': '对方点名的设备；不填就是正在用的那台'},
-      'folder': {'type': 'string', 'description': '项目文件夹的完整路径；不填用当前工作区。拿不准是哪个项目就先问对方'},
+      'folder': {'type': 'string', 'description': '第一个 Agent 那台设备上的项目文件夹，写完整路径；不填用当前工作区。拿不准是哪个项目就先问对方'},
     },
     ['job'],
   );
@@ -267,35 +269,39 @@ class CompanionHiveTools {
     ];
     if (able.isEmpty) return _failed('no_agents', '现在没有连着能一起做事的 Agent。让对方先连上电脑，或在手机上装一个。');
     final wanted = _text(input, 'device');
-    final device = wanted == null ? able.last : able.where((each) => _isDevice(each, wanted)).firstOrNull;
-    if (device == null) {
+    final home = wanted == null ? able.last : able.where((each) => _isDevice(each, wanted)).firstOrNull;
+    if (home == null) {
       return _failed('no_such_device', '没有连着「$wanted」。现在连着：${able.map((each) => each.name).join('、')}。');
     }
-    final here = device.view.agents, named = switch (input['agents']) {
+    final named = switch (input['agents']) {
       final List<Object?> names => names.whereType<String>(),
       final String name => [name],
       _ => const <String>[],
     };
-    final picked = <({String id, String label})>{};
+    final picked = <_Member>{};
     for (final name in named) {
-      final agent = here.where((agent) => _same(name, agent.id, agent.id, agent.label)).firstOrNull;
-      if (agent == null) {
-        return _failed('no_such_agent', '${device.name} 上没有 $name。那里有：${here.map((agent) => hiveAgentName(agent.id, agent.label)).join('、')}。');
-      }
-      picked.add(agent);
+      final [who, ...where] = name.split('@');
+      // On the device the job is for, else wherever it is.
+      final member = [home, ...able]
+          .where((each) => where.isEmpty || _isDevice(each, where.last))
+          .expand((device) => device.view.agents.map((agent) => (device: device, id: agent.id, label: agent.label)))
+          .where((each) => _same(who, each.id, each.id, each.label))
+          .firstOrNull;
+      if (member == null) return _failed('no_such_agent', '没有连着 $name。${_whoIsWhere(able)}');
+      picked.add(member);
     }
-    if (picked.isEmpty) picked.addAll(here.where((agent) => helpers?.contains(agent.id) ?? true));
     if (picked.isEmpty) {
-      return _failed('helpers_not_here', '对方平时找的 Agent 不在 ${device.name} 上，问问要找谁。那里有：${here.map((agent) => hiveAgentName(agent.id, agent.label)).join('、')}。');
+      picked.addAll([
+        for (final (:id, :label) in home.view.agents)
+          if (helpers?.contains(id) ?? true) (device: home, id: id, label: label),
+      ]);
     }
-    final title = _text(input, 'title') ?? headlineOf(job), cwd = _text(input, 'folder') ?? folder(device);
-    final room = await device.watch!.openRoom(
-      text: job,
-      agents: [for (final agent in picked) agent.id],
-      title: title,
-      cwd: cwd,
-    );
-    final members = [for (final agent in picked) (agent: agent.id, name: hiveAgentName(agent.id, agent.label))];
+    if (picked.isEmpty) {
+      return _failed('helpers_not_here', '对方平时找的 Agent 不在 ${home.name} 上，问问要找谁。${_whoIsWhere(able)}');
+    }
+    final title = _text(input, 'title') ?? headlineOf(job);
+    final (:room, :device, :cwd) = await _openRoom(picked.toList(), job: job, title: title, cwd: _text(input, 'folder'));
+    final members = [for (final each in picked) (agent: each.id, name: hiveAgentName(each.id, each.label))];
     hive.opened(device, room, title: title, agents: members, from: _source);
     return _done({
       'ok': true,
@@ -306,6 +312,30 @@ class CompanionHiveTools {
       'agents': [for (final member in members) member.name],
     });
   }
+
+  /// The room is kept where its first member is; one on another device is `<agent>@<host id>`.
+  Future<({String room, HiveSource device, String? cwd})> _openRoom(
+    List<_Member> members, {
+    required String job,
+    required String title,
+    String? cwd,
+  }) async {
+    final device = members.first.device, at = cwd ?? folder(device);
+    final room = await device.watch!.openRoom(
+      text: job,
+      agents: [
+        for (final member in members)
+          identical(member.device, device) ? member.id : '${member.id}@${member.device.view.id}',
+      ],
+      title: title,
+      cwd: at,
+    );
+    return (room: room, device: device, cwd: at);
+  }
+
+  static String _whoIsWhere(List<HiveSource> devices) => devices
+      .map((each) => '${each.name}上有 ${each.view.agents.map((agent) => hiveAgentName(agent.id, agent.label)).join('、')}。')
+      .join();
 
   static bool _isDevice(HiveSource device, String wanted) {
     final name = device.name.toLowerCase(), asked = wanted.toLowerCase();
