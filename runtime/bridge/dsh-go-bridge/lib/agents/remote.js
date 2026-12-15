@@ -6,7 +6,9 @@ import { AgentError, AgentHub } from './hub.js';
 import { agentFailure, agentString, createAgentCommands, runAgentCommand } from './commands.js';
 import { takeFrames, watchFrames } from './link.js';
 import { remoteAgentError, watchAgent } from './watch.js';
+import { mountDshPeer } from './dsh-peer.js';
 import { readAgentImage } from './image-bytes.js';
+import { anyAgentInstalled } from './login.js';
 
 const SERVICE = 'dshGoAgents';
 export const AGENT_REMOTE_METADATA = {
@@ -68,14 +70,19 @@ export function createAgentRemote(ctx, { getHub }) {
   return service;
 }
 
-export function mountAgentHost(ctx, { hub: injected, mcpServers } = {}) {
+export function mountAgentHost(ctx, { hub: injected, skips } = {}) {
+  const dataRoot = join(process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), 'dsh-go', 'agents');
   let hub = injected, disposed = false;
   const getHub = () => {
     if (disposed) throw new AgentError('disposed', 'agent hub is closed');
-    return hub ??= new AgentHub({
-      dataRoot: join(process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), 'dsh-go', 'agents'), logger: ctx.logger, mcpServers,
+    if (hub) return hub;
+    hub = new AgentHub({
+      dataRoot, logger: ctx.logger, peers: [dsh.driver],
     });
+    dsh.use(hub.peers);
+    return hub;
   };
+  const dsh = mountDshPeer(ctx, { getPeers: () => getHub().peers, wanted: () => anyAgentInstalled(dataRoot), skips });
   ctx.provide(SERVICE, createAgentRemote(ctx, { getHub }));
   ctx.inject(['typert'], registryCtx => { registryCtx.get('typert').register(AGENT_REMOTE_METADATA); });
   ctx.effect(() => async () => {
