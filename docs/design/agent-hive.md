@@ -1,11 +1,12 @@
 # 蜂巢：Agent 之间的通信与协作
 
-Claude、Codex、DSH 和其他 Agent 在同一台主机上地位相同：能互相提问、留言，也能进一个群一起做完一件事。手机看得到全过程，也是群里的一员。没有固定的中心设备，也没有总管 Agent。
+Claude、Codex、DSH 和其他 Agent 地位相同，在同一台主机上、在手机和电脑之间都能互相提问、留言，也能进一个群一起做完一件事。手机看得到全过程，也是群里的一员。没有固定的中心设备，也没有总管 Agent。
 
 | 层 | 管什么 | 代码 |
 |---|---|---|
 | 流 | 设备之间怎样把内容送到、断线后怎样接上 | `lib/hive/feed.js`、`node.js`，App 侧 `hive/feed.dart`、`node.dart` |
 | 交谈 | Agent 怎样互相提问而不卡死 | `lib/agents/peers.js`、`peer-tools.js`、`peer-server.js` |
+| 设备之间 | 别的主机上的 Agent 怎样成为其中一员 | `lib/agents/neighbours.js` |
 | 群 | 几个 Agent 怎样一起做一件事 | `lib/hive/room.js`、`lib/agents/rooms.js`，App 侧 `hive/room.dart` |
 | 界面 | 让人看懂、能插手 | `app/lib/ui/hive/`、`app/lib/ui/chat/widgets/peer_message.dart` |
 
@@ -51,24 +52,51 @@ App 在 Agent 通道上发 `{op:"link", node}`，主机回 `{node}`，之后同�
 
 消息不携带权限。每个 Agent 能动什么仍由它自己的会话设置决定，Agent 不能替人批准。
 
+## 设备之间
+
+主机不必互相找得到。手机同时连着几台主机，它用同一个节点连它们，主机之间的流就经过手机转到；手机离开一会儿，消息留在流里，回来接着送。放行什么由手机决定：只有 `hive`、`t/…`、`to/…`，人的对话不会转给别的主机。设备面板里的「和其他设备互通」关掉后，每台主机连的是各自的节点，彼此就不再相通。
+
+发布 `hive` 流、里面有自己名字的节点就是一台主机。它的 Agent 在别处的地址是在后面加上主机：
+
+| 地址 | 指谁 |
+|---|---|
+| `codex@k3f9a` | 在那台主机上和 Codex 开始一次新的来往 |
+| `codex/<会话>@k3f9a` | 接着那一次 |
+| `room/<群>/<成员>@k3f9a` | 群里在那台主机上的成员 |
+
+主机之间用节点消息（`to/…`）说这些：
+
+| 消息 | 含义 |
+|---|---|
+| `{ask, from, label, to, folder, text, limit}` | 这边有 Agent 提问 |
+| `{opened, to}` | 对方接在哪个会话上 |
+| `{answer, state, text, spent}` | 结果 |
+| `{withdraw}`、`{note, …}` | 撤回；留言 |
+| `{room: {id, after, wake \| passed}}` | 叫醒你那边的成员；它这一轮没有接那件事。`after` 是发出时知道的最后一条记录，没收到它之前先不处理 |
+
+- 一次提问带走剩余次数的一半，没用完的随回答还回来，所以绕几台设备也不会越问越多。
+- 会话随主机的这次运行结束。主机以新的节点回来，或 30 分钟够不着，没答的提问就作废，并告诉等它的一方。
+- 每台设备有自己的文件。没指定文件夹时，用那台设备上同名的、最近用过的，没有就用主目录。
+
 ## 群
 
 群就是成员写下的记录，别的什么都不是；样子由记录按固定规则算出来，所以拿到同样记录的人看到同样的群，与到达顺序无关。规则写在 `room.js` 开头，`room.dart` 是同一套，由 `test/fixtures/room_conformance.json` 的录像核对。
 
 ```
 {id, at: [逻辑时钟, 节点], time, by, …}
-  open  {title, cwd}             这个群要做什么
-  seat  {id, agent, node, label} 一个成员
-  say   文字, to: [成员]          不写 to 就是对所有人
+  open  {title, cwd, each}       这个群要做什么；each 表示各答各的
+  seat  {id, agent, node, label, cwd} 一个成员，node 是它所在的主机
+  say   文字, to: [成员]          不写 to 就是对所有人；start 标出开群时说的，about 是它回答的任务
   add   {id, title, details, steps, needs} 一件任务；title 给人看，details 给做的人看
   task  id, on: 上一次改动, change 任务的改动：state 为 open、doing、need、done
   paused 是否都停下了
   trouble 某个成员为什么做不下去
+  finished 几件事都做完、已请人检查整体
 ```
 
 每次改动都写明是在哪一次改动之上做的。两个人互不知情地改了同一件任务时，走得更远的那条算数：先看做没做完，再看步数，再看先后。没有锁；多出来的一份结果也会留着。
 
-主机只做不花模型额度的事：
+主机只做不花模型额度的事。成员在几台主机上时，每台都存一份完整的群，互相补齐，只叫醒自己这边的成员；派活由「第一个够得着的成员」所在的主机负责，它断开了就由下一台接上，不用商量：
 
 - 一件没人做的任务，每次给一个空闲成员看，每人一次；它答复之前替它留着。有人做完一件事，没接过的人可以重新看一遍。
 - 谁都不接、也没人在忙时，点名交给一个人，只点一次；还是不行就留给人，界面写「停在…」。
@@ -79,6 +107,8 @@ App 在 Agent 通道上发 `{op:"link", node}`，主机回 `{node}`，之后同�
 - 全部做完后，请第一个成员检查整体并说明结果。
 - 人停下任何一个成员，整个群都停住，等人再开口。
 - 来回满 60 次而人一直没说话，停下来问要不要继续。
+- 两台主机在断线时把同一件事派给了两个人，连上后按上面的规则留一条，另一位会被告知放下。
+- 「各想各的」（`each`）：每人一件同样的事，互相看不到结果；都答完后，第一个成员拿到全部回答，合成一个结论。
 
 `work` 的参数：`title`+`with` 开群；`add` 加任务；`take` 认领；`step` 报进度；`done` 完成；`drop` 放回；`ask`+`options` 请人决定。每次都返回当前的任务和上次之后的新消息；`details` 只给正在做或可以认领的那一位。
 
@@ -88,7 +118,7 @@ App 在 Agent 通道上发 `{op:"link", node}`，主机回 `{node}`，之后同�
 
 | 流 | 内容 |
 |---|---|
-| `节点/hive` | `{here:{id,name,agents,sessions}}`，以及每个群一条 `{room,title,cwd}`；在忙的会话带 `doing:{name,args}`，是它正在调用的工具和对象（文件、命令、查询，每项最多 200 字） |
+| `节点/hive` | `{here:{id,name,agents,sessions}}`，以及每个群一条 `{room,title,cwd}`；在忙的会话带 `doing:{name,args}`，是它正在调用的工具和对象（文件、命令、查询，每项最多 200 字）；超过 90 秒没有任何动静的带 `still`，是最后一次动静的时间 |
 | `节点/talk` | 群外的来往：`{time,from,to,kind,text,ask?}`，`kind` 为 `ask`、`answer`、`silent`、`note`；留最近 500 条 |
 | `节点/t/<群>` | 群的全部记录 |
 
@@ -100,7 +130,7 @@ App 在 Agent 通道上发 `{op:"link", node}`，主机回 `{node}`，之后同�
 
 | op | 参数 |
 |---|---|
-| `room-open` | `text`、`agents`、`title?`、`cwd?` → `{room}` |
+| `room-open` | `text`、`agents`（别的设备上写 `codex@主机`）、`title?`、`cwd?`、`folders?`（主机 → 文件夹）、`each?` → `{room}` |
 | `room-say` | `room`、`text`、`to?` |
 | `room-add` | `room`、`title`、`to?` |
 | `room-assign` | `room`、`task`、`to` |
@@ -112,11 +142,14 @@ App 在 Agent 通道上发 `{op:"link", node}`，主机回 `{node}`，之后同�
 
 - **蜂巢页**：一台设备是一小片蜂巢，一个 Agent 占一格；同一个 Agent 同时在做几件事，就多占几格。格子里的蜜是任务进度，边上转的光表示在忙，三个点表示被问到了，「?」表示在等人。消息沿着格子之间的缝隙走。时间条可以回看最近一小时，画面由同一批记录按时间重算。没有东西在动时，画面不重绘。
 - **群页**：任务钉在上面，写着谁在做、正在改哪个文件或跑哪条命令；点开能看步骤、补一句、指定谁来做。长消息先显示第一行。等人决定的问题、等人允许的操作固定在输入框上方。
-- **对话里**：别的 Agent 发来的话是带它标志的气泡；一轮里的来往合成一条「对话条」，不收进过程里。
+- **拉一个群**：从任意已连接的设备挑人，选「分工做」或「各想各的」。
+- **对话里**：别的 Agent 发来的话是带它标志的气泡；一轮里的来往合成一条「对话条」，不收进过程里。最后一条回复的菜单里有「叫别的 Agent 看看」：选好人，当前 Agent 自己去请它复核，把意见带回来。
+- 在忙却很久没动静的，各处都写「N 分钟没动静」。
 
 ## 现在还没有的
 
-- 主机之间直接相连。记录格式和算法已按多台主机设计，但群的成员目前都在同一台主机上。
+- 主机之间直接相连：现在要经过开着 App 的手机。
+- 设备之间传文件。
 - 朋友的设备。
 - 各成员用各自的工作区；现在靠约定「不同的任务不碰同样的文件」。
 
@@ -124,9 +157,9 @@ App 在 Agent 通道上发 `{op:"link", node}`，主机回 `{node}`，之后同�
 
 ```sh
 node --test runtime/tests/hive-*.test.mjs runtime/tests/room-conformance.test.mjs \
-  runtime/tests/agent-peers.test.mjs runtime/tests/agent-rooms.test.mjs
+  runtime/tests/agent-peers.test.mjs runtime/tests/agent-rooms.test.mjs runtime/tests/agent-neighbours.test.mjs
 (cd packages/dsh_client && dart test test/hive_test.dart test/room_test.dart test/hive_watch_test.dart)
 (cd app && flutter test test/hive)
 ```
 
-`RUNS=2000` 让 `agent-rooms` 多跑随机场景。录像用 `UPDATE_ROOM_CONFORMANCE=1`、`UPDATE_HIVE_CONFORMANCE=1` 重新生成。
+`RUNS=2000` 让 `agent-rooms` 和 `agent-neighbours` 多跑随机场景，后者会随机掐断线路。录像用 `UPDATE_ROOM_CONFORMANCE=1`、`UPDATE_HIVE_CONFORMANCE=1` 重新生成。

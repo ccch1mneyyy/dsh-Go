@@ -111,7 +111,7 @@ const _found =
     '- **建议**：进入 `submit()` 就记下正在提交，返回或出错时再放开。\n\n没有改任何代码。';
 
 /// A room over both devices: DSH on the phone, the others on the computer, one of them silent.
-List<HiveSource> hiveSampleAcross({bool away = false}) {
+List<HiveSource> hiveSampleAcross({bool away = false, HiveWatch? watch}) {
   final room = _Room('出差 App 上线', ['claude', 'codex', 'dsh'], 26, onPhone: {'dsh'});
   room
     ..say(26, 'you', '出差记账 App 今晚上线，帮我收尾')
@@ -131,7 +131,7 @@ List<HiveSource> hiveSampleAcross({bool away = false}) {
         host: HostRef.local,
         name: '这台手机',
         phone: true,
-        watch: HiveWatch(AgentChannel(() => throw const DshClosedException('a sample'))),
+        watch: watch ?? HiveWatch(AgentChannel(() => throw const DshClosedException('a sample'))),
         view: _view(
           'phone',
           ['dsh'],
@@ -150,7 +150,7 @@ List<HiveSource> hiveSampleAcross({bool away = false}) {
       host: const HostRef.ssh('pc'),
       name: '书房电脑',
       phone: false,
-      watch: HiveWatch(AgentChannel(() => throw const DshClosedException('a sample'))),
+      watch: watch ?? HiveWatch(AgentChannel(() => throw const DshClosedException('a sample'))),
       view: _view(
         'pc',
         ['claude', 'codex', 'acp:agy'],

@@ -1,9 +1,11 @@
 // The hive page and a room in a person's hands.
 import 'package:dsh_app/state/agent_backend_state.dart' show agentNewChatCwdProvider;
 import 'package:dsh_app/state/hive_state.dart';
+import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/ui/hive/hive_map.dart';
 import 'package:dsh_app/ui/hive/hive_page.dart';
 import 'package:dsh_app/ui/hive/room_page.dart';
+import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -22,6 +24,35 @@ class _More extends Notifier<int> {
 
 final _more = NotifierProvider<_More, int>(_More.new);
 
+class _Settings extends SettingsController {
+  _Settings(this.across);
+
+  final bool across;
+
+  @override
+  AppSettings build() => AppSettings(loaded: true, hiveAcross: across);
+}
+
+/// What a room was opened with.
+class _Watch extends HiveWatch {
+  _Watch() : super(AgentChannel(() => throw const DshClosedException('a test')));
+
+  final opened = <(List<String>, bool, Map<String, String>)>[];
+
+  @override
+  Future<String> openRoom({
+    required String text,
+    required List<String> agents,
+    String? title,
+    String? cwd,
+    Map<String, String> folders = const {},
+    bool each = false,
+  }) async {
+    opened.add((agents, each, folders));
+    return 'r9';
+  }
+}
+
 void main() {
   setUpAll(loadTestFonts);
 
@@ -32,12 +63,15 @@ void main() {
     Locale locale = const Locale('zh', 'CN'),
     double scale = 1,
     bool still = false,
+    List<HiveSource>? sources,
+    bool across = true,
   }) async {
     usePhoneView(tester);
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          hiveSourcesProvider.overrideWith((ref) => hiveSample(quiet: quiet, more: ref.watch(_more))),
+          hiveSourcesProvider.overrideWith((ref) => sources ?? hiveSample(quiet: quiet, more: ref.watch(_more))),
+          settingsProvider.overrideWith(() => _Settings(across)),
           hiveClockProvider.overrideWithValue(() => hiveNow),
           agentNewChatCwdProvider.overrideWithValue('/work/dsh-app'),
         ],
@@ -89,6 +123,39 @@ void main() {
     expect(find.byType(RoomPage), findsOneWidget);
     expect(find.text('正式密钥'), findsOneWidget);
     semantics.dispose();
+  });
+
+  testWidgets('a room takes agents from any device, each on their own when asked', (tester) async {
+    final watch = _Watch();
+    await open(tester, const HivePage(), sources: hiveSampleAcross(watch: watch));
+    await tester.tap(find.byTooltip('拉一个群'));
+    await run(tester, 600);
+    await tester.enterText(find.byType(TextField).last, '这样改安全吗？');
+    await tester.tap(find.text('各想各的'));
+    await tester.tap(find.text('Antigravity'));
+    await tester.tap(find.text('DSH').last);
+    await run(tester, 400);
+    expect(find.text('别的设备上用同名的文件夹，没有就用主目录'), findsOneWidget);
+    await tester.ensureVisible(find.text('开始'));
+    await tester.tap(find.text('开始'));
+    await run(tester, 600);
+    expect(watch.opened.single.$1, ['claude', 'codex', 'dsh@phone']);
+    expect(watch.opened.single.$2, isTrue);
+    expect(find.byType(RoomPage), findsOneWidget);
+  });
+
+  testWidgets('with devices kept apart a room stays on one of them', (tester) async {
+    final watch = _Watch();
+    await open(tester, const HivePage(), sources: hiveSampleAcross(watch: watch), across: false);
+    await tester.tap(find.byTooltip('拉一个群'));
+    await run(tester, 600);
+    await tester.enterText(find.byType(TextField).last, '看看');
+    await tester.tap(find.text('DSH').last);
+    await run(tester, 400);
+    await tester.ensureVisible(find.text('开始'));
+    await tester.tap(find.text('开始'));
+    await run(tester, 600);
+    expect(watch.opened.single.$1, ['dsh']);
   });
 
   testWidgets('a room says who waits for a permission', (tester) async {
