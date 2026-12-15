@@ -253,6 +253,8 @@ export class Peers {
       return `${replyTo} is answered, back to ${this.#name(ask.from)}.`;
     }
     if (typeof to !== 'string' || !to) throw new PeerError('say whom it is for (`to`), or which ask it answers (`reply_to`)');
+    // `codex` is the one in the room, not another who knows nothing of it.
+    to = this.rooms?.member(party.key, to) ?? to;
     let as; // how the room both are in names the sender
     if (this.rooms && to.startsWith('room/')) {
       const member = await this.rooms.reach(to, party.key);

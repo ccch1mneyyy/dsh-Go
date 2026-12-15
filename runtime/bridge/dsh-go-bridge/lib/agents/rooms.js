@@ -542,6 +542,15 @@ export class Rooms {
     return `${this.#address(room, seat)}@${seat.node}`;
   }
 
+  /** The address of the member `name` means to somebody in a room with it: an agent or a seat by its plain name. */
+  member(key, name) {
+    for (const [room, me] of this.#seatsOf(key)) {
+      const seat = [...room.seats.values()].find(each => each !== me && (each.id === name || each.agent === name || `${each.agent}@${each.node}` === name));
+      if (seat) return this.#address(room, seat);
+    }
+    return undefined;
+  }
+
   /** How the others in the room `to` is about know this session; undefined when it is not in it. */
   nameIn(to, key) {
     const room = this.#rooms.get(to.split('/')[1]), seat = room && this.#seatOf(room, key);

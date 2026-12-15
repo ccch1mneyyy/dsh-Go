@@ -168,6 +168,19 @@ test('all answer the same on their own, then the first puts it together; who can
   assert.deepEqual([...s.sessions.values()].map(each => each.turns), [2, 1, 1]);
 });
 
+test('a member asked by its plain name is the one in the room', async t => {
+  const s = await stage(t, ['a', 'b'], async ({ key, text, call }) => {
+    if (/opened a room/.test(text)) {
+      assert.match(await call('send', { to: 'b', message: 'fine?' }), /is with B \(b\/2\)/);
+      return `b says ${(await call('wait')).split('\n').at(-1)}`;
+    }
+    return `yes, from ${key}`;
+  });
+  const id = await s.rooms.open({ agents: ['a', 'b'], cwd: '/work', text: 'ask b' }); await s.settle();
+  assert.deepEqual([...s.sessions.keys()], ['a/1', 'b/2']);
+  assert.match(s.said(id).at(-1), /a: b says yes, from b\/2/);
+});
+
 test('a refused permission stops nobody: it is told, and goes on', async t => {
   const s = await stage(t, ['a'], async ({ text, call }) => {
     if (/opened a room/.test(text)) { await call('work', { add: { title: 'job' } }); await call('work', { take: idOf(await call('work', {}), 'job') }); throw Object.assign(new Error('not allowed'), { outcome: 'refused' }); }
