@@ -46,6 +46,7 @@ class HiveMotion extends ChangeNotifier {
   final _shown = <String, double>{};
   final captions = ValueNotifier<List<HiveCaption>>(const []);
   final _captionEnds = <String, double>{};
+  final _noted = <String, double>{};
 
   static const ringSpan = 1500.0, _finishSpan = 1600.0, _kickSpan = 420.0;
 
@@ -97,6 +98,14 @@ class HiveMotion extends ChangeNotifier {
         _caption(event.from, event.headline, note: false);
     }
     notifyListeners();
+  }
+
+  /// A word about what [cell] is at: one at a time, and only while nothing else is there
+  /// to read.
+  void note(String cell, String text) {
+    if (captions.value.isNotEmpty || drops.isNotEmpty || now - (_noted[cell] ?? -1e9) < 6000) return;
+    _noted[cell] = now;
+    _caption(cell, text, note: true);
   }
 
   void _caption(String cell, String text, {required bool note}) {

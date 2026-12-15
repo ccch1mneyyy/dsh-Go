@@ -22,7 +22,7 @@ String _backendOf(String address) => address.split('/').first;
 
 /// What people call the agent at [address].
 String peerName(String address) => switch (_backendOf(address)) {
-  AgentMark.dshId => 'DSH',
+  AgentMark.dshId || 'acp:dsh' => 'DSH',
   'claude' => 'Claude',
   'codex' => 'Codex',
   'acp:agy' => 'Antigravity',

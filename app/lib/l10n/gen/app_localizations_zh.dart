@@ -2941,6 +2941,30 @@ class L10nZh extends L10n {
   }
 
   @override
+  String get peersWorkOpen => '拉了一个群';
+
+  @override
+  String get peersWorkDone => '做完一件事';
+
+  @override
+  String get peersWorkAsk => '请你决定';
+
+  @override
+  String get peersWorkDrop => '放下一件事';
+
+  @override
+  String get peersWorkTake => '认领一件事';
+
+  @override
+  String get peersWorkAdd => '列出要做的事';
+
+  @override
+  String get peersWorkStep => '报了进度';
+
+  @override
+  String get peersWorkLook => '看看群里的任务';
+
+  @override
   String get agentSettingsTitle => 'Agent 设置';
 
   @override
@@ -13468,7 +13492,7 @@ class L10nZh extends L10n {
   String get hiveNewRoomStart => '开始';
 
   @override
-  String get hiveNewRoomAbout => '第一个会先看怎么分工，别的会来认领。';
+  String get hiveNewRoomAbout => '第一个会先看怎么分工，别的会来认领。模型和权限沿用你平时给它们设的。';
 
   @override
   String get hiveEmptyTitle => '还没有一起做过事';
@@ -13589,6 +13613,24 @@ class L10nZh extends L10n {
 
   @override
   String get roomNewTask => '要做什么？';
+
+  @override
+  String roomHeldUp(String agent) {
+    return '$agent 在等你允许一个操作';
+  }
+
+  @override
+  String hiveStuck(String task) {
+    return '停在「$task」';
+  }
+
+  @override
+  String roomStuck(String task) {
+    return '停在「$task」了，说句话就接着做';
+  }
+
+  @override
+  String get roomSee => '去看看';
 
   @override
   String get hostDetailsConnectionType => '连接方式';

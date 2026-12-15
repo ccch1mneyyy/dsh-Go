@@ -183,7 +183,7 @@ class _NewRoomSheetState extends ConsumerState<_NewRoomSheet> {
                   child: Text(l10n.hiveNewRoomStart),
                 ),
               ),
-              if (picked.length > 1)
+              if (picked.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(24, 10, 24, 0),
                   child: Text(

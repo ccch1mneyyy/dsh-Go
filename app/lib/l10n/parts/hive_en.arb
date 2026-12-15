@@ -31,7 +31,7 @@
   "hiveNewRoomWhere": "Which folder",
   "hiveNewRoomHome": "Home folder",
   "hiveNewRoomStart": "Start",
-  "hiveNewRoomAbout": "The first one works out the parts; the others take them.",
+  "hiveNewRoomAbout": "The first one works out the parts; the others take them. Each uses the model and permissions you picked for it.",
   "hiveEmptyTitle": "Nothing done together yet",
   "hiveEmptyText": "Put a few agents in a room and say what should come of it. They split the work themselves.",
   "hiveNoAgents": "No agents here yet",
@@ -63,5 +63,11 @@
   "roomFailed": "Not delivered: {reason}",
   "roomWaitsFor": "After “{task}”",
   "hiveTrouble": "could not go on: {reason}",
-  "roomNewTask": "What needs doing?"
+  "roomNewTask": "What needs doing?",
+  "roomHeldUp": "{agent} waits for your permission",
+  "hiveStuck": "Stuck at “{task}”",
+  "@hiveStuck": {"placeholders": {"task": {"type": "String"}}},
+  "roomStuck": "Stuck at “{task}”. Say a word and it goes on",
+  "@roomStuck": {"placeholders": {"task": {"type": "String"}}},
+  "roomSee": "Take a look"
 }

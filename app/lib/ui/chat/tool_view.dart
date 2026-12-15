@@ -90,7 +90,8 @@ bool hasToolCard(ToolChatItem item) =>
 
 /// A call to another agent on this host; one that waits for the person's yes is
 /// an ordinary row, because its approval hangs there.
-bool isPeerTool(ToolChatItem item) => item.name.startsWith('peers') && item.pendingApproval == null;
+bool isPeerTool(ToolChatItem item) =>
+    item.name.startsWith('peers') && item.name != 'peers_work' && item.pendingApproval == null;
 
 /// 带原生卡片的工具调用,卡片画在哪(`ToolCallRow.card`)。
 enum ToolCardPlacement {
@@ -240,6 +241,18 @@ class ToolView {
         return args?['expect_reply'] == false ? appL10n.peersTell(who) : appL10n.peersAsk(who);
       }
     }
+    if (name == 'peers_work') {
+      return switch (args ?? const {}) {
+        {'title': String _} => appL10n.peersWorkOpen,
+        {'done': _} => appL10n.peersWorkDone,
+        {'ask': _} => appL10n.peersWorkAsk,
+        {'drop': _} => appL10n.peersWorkDrop,
+        {'take': _} => appL10n.peersWorkTake,
+        {'add': _} => appL10n.peersWorkAdd,
+        {'step': _} => appL10n.peersWorkStep,
+        _ => appL10n.peersWorkLook,
+      };
+    }
     if (name.isEmpty) return appL10n.activityToolCall;
     return ToolGlyphs.labelFor(name);
   }
@@ -356,6 +369,13 @@ class ToolView {
         return arg('from') == null ? '' : peerName(arg('from')!);
       case 'peers' || 'peers_wait':
         return '';
+      case 'peers_work':
+        final titles = switch (args?['add']) {
+          final List<Object?> list => [for (final task in list.whereType<Map<Object?, Object?>>()) ?task['title']],
+          {'title': final Object title} => [title],
+          _ => const <Object>[],
+        };
+        return headlineOf(arg('title') ?? arg('done') ?? arg('ask') ?? arg('drop') ?? titles.join(' · '));
     }
     for (final key in const [
       'command',

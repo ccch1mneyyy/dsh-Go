@@ -3252,6 +3252,30 @@ class L10nEn extends L10n {
   }
 
   @override
+  String get peersWorkOpen => 'Opened a room';
+
+  @override
+  String get peersWorkDone => 'Finished a task';
+
+  @override
+  String get peersWorkAsk => 'Asks you';
+
+  @override
+  String get peersWorkDrop => 'Gave a task back';
+
+  @override
+  String get peersWorkTake => 'Took a task';
+
+  @override
+  String get peersWorkAdd => 'Listed tasks';
+
+  @override
+  String get peersWorkStep => 'Reported progress';
+
+  @override
+  String get peersWorkLook => 'Looked at the room';
+
+  @override
   String get agentSettingsTitle => 'Agent settings';
 
   @override
@@ -14982,7 +15006,7 @@ class L10nEn extends L10n {
 
   @override
   String get hiveNewRoomAbout =>
-      'The first one works out the parts; the others take them.';
+      'The first one works out the parts; the others take them. Each uses the model and permissions you picked for it.';
 
   @override
   String get hiveEmptyTitle => 'Nothing done together yet';
@@ -15105,6 +15129,24 @@ class L10nEn extends L10n {
 
   @override
   String get roomNewTask => 'What needs doing?';
+
+  @override
+  String roomHeldUp(String agent) {
+    return '$agent waits for your permission';
+  }
+
+  @override
+  String hiveStuck(String task) {
+    return 'Stuck at “$task”';
+  }
+
+  @override
+  String roomStuck(String task) {
+    return 'Stuck at “$task”. Say a word and it goes on';
+  }
+
+  @override
+  String get roomSee => 'Take a look';
 
   @override
   String get hostDetailsConnectionType => 'Connection type';

@@ -91,6 +91,18 @@ void main() {
     semantics.dispose();
   });
 
+  testWidgets('a room says who waits for a permission', (tester) async {
+    await open(tester, const RoomPage(room: 'r1'));
+    final container = ProviderScope.containerOf(tester.element(find.byType(RoomPage)));
+    expect(find.text('Claude 在等你允许一个操作'), findsNothing);
+    for (var i = 0; i < 4; i++) {
+      container.read(_more.notifier).tell();
+    }
+    await run(tester, 500);
+    expect(find.text('Claude 在等你允许一个操作'), findsOneWidget);
+    expect(find.text('去看看'), findsOneWidget);
+  });
+
   testWidgets('the last hour can be looked at again, and plays on by itself', (tester) async {
     await open(tester, const HivePage());
     final bars = tester.getRect(find.text('最近 1 小时'));

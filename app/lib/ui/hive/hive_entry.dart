@@ -22,7 +22,9 @@ class HiveEntry extends ConsumerWidget {
     // With nobody to see there is nothing to enter.
     if (model.agents == 0) return const SizedBox.shrink();
     final room = model.rooms.where((room) => room.question != null).firstOrNull ?? model.rooms.firstOrNull;
-    final (status, mine) = room == null ? (l10n.hiveSubtitle, false) : roomStatus(l10n, room, model);
+    final (status, mine) = room == null
+        ? (l10n.hiveSubtitle, false)
+        : roomStatus(l10n, room, model, DateTime.now().millisecondsSinceEpoch);
     final marks = [
       for (final cell in model.cells.values)
         if (!cell.isYou) (agent: cell.agent, name: cell.name),

@@ -5555,6 +5555,54 @@ abstract class L10n {
   /// **'看原文 · {count} 字'**
   String peersWhole(int count);
 
+  /// No description provided for @peersWorkOpen.
+  ///
+  /// In zh, this message translates to:
+  /// **'拉了一个群'**
+  String get peersWorkOpen;
+
+  /// No description provided for @peersWorkDone.
+  ///
+  /// In zh, this message translates to:
+  /// **'做完一件事'**
+  String get peersWorkDone;
+
+  /// No description provided for @peersWorkAsk.
+  ///
+  /// In zh, this message translates to:
+  /// **'请你决定'**
+  String get peersWorkAsk;
+
+  /// No description provided for @peersWorkDrop.
+  ///
+  /// In zh, this message translates to:
+  /// **'放下一件事'**
+  String get peersWorkDrop;
+
+  /// No description provided for @peersWorkTake.
+  ///
+  /// In zh, this message translates to:
+  /// **'认领一件事'**
+  String get peersWorkTake;
+
+  /// No description provided for @peersWorkAdd.
+  ///
+  /// In zh, this message translates to:
+  /// **'列出要做的事'**
+  String get peersWorkAdd;
+
+  /// No description provided for @peersWorkStep.
+  ///
+  /// In zh, this message translates to:
+  /// **'报了进度'**
+  String get peersWorkStep;
+
+  /// No description provided for @peersWorkLook.
+  ///
+  /// In zh, this message translates to:
+  /// **'看看群里的任务'**
+  String get peersWorkLook;
+
   /// No description provided for @agentSettingsTitle.
   ///
   /// In zh, this message translates to:
@@ -24700,7 +24748,7 @@ abstract class L10n {
   /// No description provided for @hiveNewRoomAbout.
   ///
   /// In zh, this message translates to:
-  /// **'第一个会先看怎么分工，别的会来认领。'**
+  /// **'第一个会先看怎么分工，别的会来认领。模型和权限沿用你平时给它们设的。'**
   String get hiveNewRoomAbout;
 
   /// No description provided for @hiveEmptyTitle.
@@ -24894,6 +24942,30 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'要做什么？'**
   String get roomNewTask;
+
+  /// No description provided for @roomHeldUp.
+  ///
+  /// In zh, this message translates to:
+  /// **'{agent} 在等你允许一个操作'**
+  String roomHeldUp(String agent);
+
+  /// No description provided for @hiveStuck.
+  ///
+  /// In zh, this message translates to:
+  /// **'停在「{task}」'**
+  String hiveStuck(String task);
+
+  /// No description provided for @roomStuck.
+  ///
+  /// In zh, this message translates to:
+  /// **'停在「{task}」了，说句话就接着做'**
+  String roomStuck(String task);
+
+  /// No description provided for @roomSee.
+  ///
+  /// In zh, this message translates to:
+  /// **'去看看'**
+  String get roomSee;
 
   /// No description provided for @hostDetailsConnectionType.
   ///

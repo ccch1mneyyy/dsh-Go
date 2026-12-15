@@ -35,8 +35,10 @@ import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'hive_bits.dart';
+import 'hive_doing.dart';
 import 'hive_map.dart' show HiveTint;
 import 'hive_page.dart' show hiveClockProvider;
+import 'hive_panel.dart' show openHiveSession;
 import 'room_board.dart';
 
 class RoomPage extends ConsumerStatefulWidget {
@@ -95,7 +97,7 @@ class _RoomPageState extends ConsumerState<RoomPage> {
       _old.addAll(events.map((event) => event.id));
     }
     final doing = view.tasks.values.where((task) => task.state == RoomTaskState.doing).toList();
-    final question = room.question, to = view.seats[_to];
+    final question = room.question, to = view.seats[_to], stuck = model.stuck(room, now);
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: dshSystemOverlay(theme.brightness),
@@ -109,9 +111,10 @@ class _RoomPageState extends ConsumerState<RoomPage> {
               child: Column(
                 children: [
                   _header(context, room),
-                  RoomBoard(room: room, now: now),
+                  RoomBoard(room: room, model: model, now: now),
                   Expanded(child: _talk(context, room, model, events, now)),
-                  if (view.paused || doing.isNotEmpty) _working(context, room, doing),
+                  if (view.paused || doing.isNotEmpty || stuck != null) _working(context, model, room, doing, stuck),
+                  for (final cell in model.heldUp(room)) _heldUp(context, model, cell),
                   if (question != null && watch != null)
                     _Question(key: ValueKey(question.rev), room: room, task: question, watch: watch),
                   if (watch != null) ...[
@@ -249,16 +252,55 @@ class _RoomPageState extends ConsumerState<RoomPage> {
     return events.take(at).where((each) => each.ask && each.about == event.about).lastOrNull;
   }
 
-  Widget _working(BuildContext context, HiveRoom room, List<RoomTask> doing) {
+  /// It asks for a permission in its own conversation: that is where it is given.
+  Widget _heldUp(BuildContext context, HiveModel model, HiveCell cell) {
+    final l10n = context.l10n, theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+      child: HivePane(
+        solid: true,
+        onTap: () => unawaited(openHiveSession(ref, Navigator.of(context), model, cell)),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 11, 14, 11),
+          child: Row(
+            spacing: 9,
+            children: [
+              HiveMark.of(cell),
+              Expanded(
+                child: Text(
+                  l10n.roomHeldUp(cell.name),
+                  style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                ),
+              ),
+              Text(
+                l10n.roomSee,
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: theme.colorScheme.primary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _working(BuildContext context, HiveModel model, HiveRoom room, List<RoomTask> doing, RoomTask? stuck) {
     final l10n = context.l10n, theme = Theme.of(context), view = room.view, watch = room.source.watch;
+    final still = view.paused || stuck != null;
     String name(String? seat) =>
         view.seats[seat] == null ? '' : hiveAgentName(view.seats[seat]!.agent, view.seats[seat]!.label);
+    String say(RoomTask task) => switch (model.cells[room.cells[task.who]]?.doing) {
+      final now? => '${name(task.who)} ${hiveDoingText(now)}',
+      null => l10n.roomWorking(name(task.who), task.title),
+    };
     return Padding(
       padding: const EdgeInsets.fromLTRB(18, 4, 8, 6),
       child: Row(
         spacing: 8,
         children: [
-          if (!view.paused)
+          if (!still)
             HiveMarkStack([
               for (final task in doing)
                 if (view.seats[task.who] case final seat?) (agent: seat.agent, name: seat.label),
@@ -267,13 +309,15 @@ class _RoomPageState extends ConsumerState<RoomPage> {
             child: Text(
               view.paused
                   ? l10n.roomPaused
-                  : doing.map((task) => l10n.roomWorking(name(task.who), task.title)).join('，'),
+                  : stuck != null
+                  ? l10n.roomStuck(stuck.title)
+                  : doing.map(say).join('，'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
             ),
           ),
-          if (!view.paused && watch != null)
+          if (!still && watch != null)
             IconButton(
               tooltip: l10n.roomStopAll,
               visualDensity: VisualDensity.compact,

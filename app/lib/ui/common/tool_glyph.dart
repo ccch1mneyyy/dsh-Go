@@ -31,7 +31,8 @@ abstract final class ToolGlyphs {
     'peers' ||
     'peers_send' ||
     'peers_wait' ||
-    'peers_read' => ToolTone.agent,
+    'peers_read' ||
+    'peers_work' => ToolTone.agent,
     'todo_write' || 'create_goal' || 'get_goal' || 'update_goal' || 'ask_user_question' => ToolTone.plan,
     _ => ToolTone.neutral,
   };
@@ -53,7 +54,8 @@ abstract final class ToolGlyphs {
     'peers' ||
     'peers_send' ||
     'peers_wait' ||
-    'peers_read' => AppIcons.subagents,
+    'peers_read' ||
+    'peers_work' => AppIcons.subagents,
     'workflow' || 'ralph' => AppIcons.workflow,
     'skill' => AppIcons.skill,
     'todo_write' => AppIcons.todo,
@@ -94,6 +96,7 @@ abstract final class ToolGlyphs {
     'peers_send' => appL10n.peersToolSend,
     'peers_wait' => appL10n.peersToolWait,
     'peers_read' => appL10n.peersToolRead,
+    'peers_work' => appL10n.peersWorkLook,
     _ when name.startsWith('mcp__') => name.split('__').last,
     _ => name,
   };

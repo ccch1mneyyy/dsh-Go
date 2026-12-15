@@ -10,6 +10,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../l10n/l10n.dart';
+import 'agent_settings_state.dart';
 import 'connection_state.dart';
 import 'hosts_state.dart';
 
@@ -33,6 +34,21 @@ final _hiveViewProvider = StreamProvider.autoDispose.family<HiveHostView, DshCli
   // Older Hosts keep no rooms: their device stays empty.
   unawaited(watch.start().then((_) {}, onError: (Object _) {}));
   yield* changes.stream;
+});
+
+/// Tells the Host the person's picks for new chats with each agent, so sessions agents
+/// open for each other start the same way, and again when a pick changes.
+final _hiveDefaultsProvider = Provider.autoDispose.family<void, DshClient>((ref, client) {
+  final agents = ref.watch(
+    _hiveViewProvider(client).select((view) => [...?view.value?.agents.map((agent) => agent.id)].join('\n')),
+  );
+  if (agents.isEmpty) return;
+  final defaults = {
+    for (final id in agents.split('\n'))
+      if (id != 'dsh')
+        id: ref.watch(agentChatDefaultsProvider(id).select((d) => (model: d.model, mode: d.mode, effort: d.effort))),
+  };
+  unawaited(ref.read(hiveWatchProvider(client)).keepDefaults(defaults).then((_) {}, onError: (Object _) {}));
 });
 
 /// One device of the hive and what is known of it. [watch] is null where nothing can
@@ -75,6 +91,8 @@ final hiveSourcesProvider = Provider.autoDispose<List<HiveSource>>((ref) {
 
   final active = ref.watch(activeHostProvider), connection = ref.watch(activeConnectionProvider).value;
   final remote = active.kind != HostKind.local && connection != null && !connection.isLocal;
+  // The picks are kept for the Host the App works with.
+  if (connection?.client case final client? when client.canReachAgentBackends) ref.watch(_hiveDefaultsProvider(client));
   return [
     source(HostRef.local, ref.watch(localConnectionProvider).value, phone: true),
     if (remote) source(active, connection, phone: false),
@@ -95,6 +113,7 @@ class HiveCell {
     this.asked = false,
     this.task,
     this.room,
+    this.doing,
   });
 
   /// [HiveCell.id] of the person.
@@ -122,6 +141,9 @@ class HiveCell {
   /// What it has in hand, and the room that is for.
   final RoomTask? task;
   final String? room;
+
+  /// The call it makes right now.
+  final HiveDoing? doing;
 
   bool get isYou => agent == you;
 }
@@ -209,6 +231,22 @@ class HiveModel {
   int get busy => cells.values.where((cell) => cell.busy).length;
 
   HiveRoom? room(String? id) => rooms.where((room) => room.id == id).firstOrNull;
+
+  /// Who in [room] stands still in its own conversation until the person allows something.
+  List<HiveCell> heldUp(HiveRoom room) => [
+    for (final id in room.cells.values)
+      if (cells[id] case final cell?
+          when cell.waiting && cell.task?.state != RoomTaskState.need && cell.room == room.id)
+        cell,
+  ];
+
+  /// Where [room] stands still with work left: nobody is at it, and a word gets it going
+  /// again. A moment between two turns is none.
+  RoomTask? stuck(HiveRoom room, int now) {
+    if (room.view.paused || now - room.last < 90_000 || room.question != null || heldUp(room).isNotEmpty) return null;
+    if (room.cells.values.any((id) => cells[id]?.busy ?? false)) return null;
+    return room.view.tasks.values.where((task) => task.state != RoomTaskState.done).firstOrNull;
+  }
 
   /// The cells that work with [id] on something.
   Set<String> matesOf(String id) => {
@@ -298,6 +336,7 @@ class HiveModel {
           asked: asked.contains(id) && (session?.busy ?? false),
           task: task,
           room: room,
+          doing: session?.doing,
         );
       });
     }
@@ -370,7 +409,7 @@ class HiveModel {
 
 /// What people call an agent.
 String hiveAgentName(String id, String label) => switch (id) {
-  'dsh' => 'DSH',
+  'dsh' || 'acp:dsh' => 'DSH',
   'claude' => 'Claude',
   'codex' => 'Codex',
   _ => label,

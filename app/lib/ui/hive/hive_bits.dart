@@ -387,10 +387,12 @@ List<({String agent, String name})> roomMarks(HiveRoom room) => [
 ];
 
 /// The line that matters in [room] now, and whether it is the person's to act on.
-(String, bool) roomStatus(L10n l10n, HiveRoom room, HiveModel model) {
+(String, bool) roomStatus(L10n l10n, HiveRoom room, HiveModel model, int now) {
   final view = room.view, tasks = view.tasks.values;
   if (room.question case final task?) return (l10n.hiveWaitsOn(task.title), true);
+  if (model.heldUp(room).firstOrNull case final cell?) return (l10n.roomHeldUp(cell.name), true);
   if (view.paused) return (l10n.hiveStopped, false);
+  if (model.stuck(room, now) case final task?) return (l10n.hiveStuck(task.title), true);
   final doing = tasks.where((task) => task.state == RoomTaskState.doing).toList()
     ..sort((a, b) => b.progress.compareTo(a.progress));
   String name(String? seat) => switch (view.seats[seat]) {

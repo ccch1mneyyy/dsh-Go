@@ -54,7 +54,13 @@ class _Room {
   void add(double ago, String by, String id, String title, List<String> steps, [List<String> needs = const []]) =>
       _rev[id] = put(ago, {
         'by': by,
-        'add': {'id': id, 'title': title, 'steps': steps, 'needs': needs},
+        'add': {
+          'id': id,
+          'title': title,
+          'steps': steps,
+          'needs': needs,
+          if (id == 't5') 'details': '写进 CHANGELOG.md 的 1.4.1 一节，两三句话，说清用户会感觉到什么。',
+        },
       });
 
   void change(double ago, String by, String id, Map<String, Object?> change) =>
@@ -76,7 +82,7 @@ HiveHostView _view(
   talk: talk,
 );
 
-HiveSession _session(String key, {String? room, bool busy = false, bool waiting = false}) => (
+HiveSession hiveSession(String key, {String? room, bool busy = false, bool waiting = false, HiveDoing? doing}) => (
   key: key,
   agent: key.split('/').first,
   label: key,
@@ -86,6 +92,7 @@ HiveSession _session(String key, {String? room, bool busy = false, bool waiting 
   waiting: waiting,
   room: room,
   seat: room == null ? null : key.split('/').first,
+  doing: doing,
 );
 
 const _found =
@@ -116,7 +123,6 @@ List<HiveSource> hiveSample({bool quiet = false, int more = 0}) {
     ..change(21, 'claude', 't2', {'state': 'done', 'step': 2, 'result': '锁好了，出错也会解开。'})
     ..say(20.8, 'claude', '锁好了，出错也会解开。')
     ..change(19, 'codex', 't3', {'state': 'doing', 'who': 'codex'})
-    ..change(15, 'dsh', 't4', {'step': 1})
     ..say(12, 'dsh', '超时从 60 秒改成 15 秒，测试要跟着改。', to: 'codex', asks: 'a2')
     ..say(11.4, 'codex', '好，我这边一起改。', to: 'dsh', answers: 'a2')
     ..change(9, 'codex', 't3', {'step': 2})
@@ -152,11 +158,23 @@ List<HiveSource> hiveSample({bool quiet = false, int more = 0}) {
               'pc',
               ['claude', 'codex', 'dsh', 'acp:agy'],
               sessions: [
-                _session('claude/1', room: 'r1'),
-                _session('codex/1', room: 'r1', busy: true),
-                _session('dsh/1', room: 'r1', busy: true),
-                _session('dsh/2', room: 'r2', waiting: true),
-                _session('acp:agy/1', room: 'r2'),
+                hiveSession('claude/1', room: 'r1', waiting: more > 3),
+                hiveSession(
+                  'codex/1',
+                  room: 'r1',
+                  busy: true,
+                  doing: (name: 'Edit', args: {'file_path': '/work/dsh-app/test/login_test.dart'}, title: null),
+                ),
+                hiveSession(
+                  'dsh/1',
+                  room: 'r1',
+                  busy: true,
+                  doing: more > 0
+                      ? (name: 'bash', args: {'command': 'flutter test test/api_test.dart'}, title: null)
+                      : (name: 'read', args: {'file_path': 'lib/api.dart'}, title: null),
+                ),
+                hiveSession('dsh/2', room: 'r2', waiting: true),
+                hiveSession('acp:agy/1', room: 'r2'),
               ],
               rooms: {'r1': login.log, 'r2': ship.log},
               talk: [

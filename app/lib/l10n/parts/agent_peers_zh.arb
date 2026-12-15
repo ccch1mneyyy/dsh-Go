@@ -24,5 +24,13 @@
   "peersCut": "后面还有 {count} 字，在 {agent} 的对话里",
   "@peersCut": {"placeholders": {"count": {"type": "int", "format": "decimalPattern"}, "agent": {"type": "String"}}},
   "peersWhole": "看原文 · {count} 字",
-  "@peersWhole": {"placeholders": {"count": {"type": "int", "format": "decimalPattern"}}}
+  "@peersWhole": {"placeholders": {"count": {"type": "int", "format": "decimalPattern"}}},
+  "peersWorkOpen": "拉了一个群",
+  "peersWorkDone": "做完一件事",
+  "peersWorkAsk": "请你决定",
+  "peersWorkDrop": "放下一件事",
+  "peersWorkTake": "认领一件事",
+  "peersWorkAdd": "列出要做的事",
+  "peersWorkStep": "报了进度",
+  "peersWorkLook": "看看群里的任务"
 }

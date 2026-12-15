@@ -1,6 +1,10 @@
 // What the pages are told, out of what the Hosts tell.
 import 'package:dsh_app/state/hive_state.dart';
+import 'package:dsh_app/l10n/gen/app_localizations.dart';
+import 'package:dsh_app/ui/hive/hive_bits.dart';
+import 'package:dsh_app/ui/hive/hive_doing.dart';
 import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../chat/support/harness.dart';
@@ -44,6 +48,73 @@ void main() {
     expect(model.cells.values.where((cell) => cell.busy).map((cell) => cell.task!.title), ['找出重复提交', '改接口超时']);
     expect(model.events.every((event) => event.time <= hiveNow - 45 * 60000), isTrue);
     expect(model.cells.length, HiveModel.of(hiveSample()).cells.length, reason: 'the map keeps its shape');
+  });
+
+  test('what an agent does right now, in words', () {
+    final model = HiveModel.of(hiveSample(more: 1));
+    String? at(String agent) =>
+        switch (model.cells.values.firstWhere((cell) => cell.device == 1 && cell.agent == agent).doing) {
+          final doing? => hiveDoingText(doing),
+          null => null,
+        };
+    expect((at('codex'), at('dsh'), at('claude')), ('编辑 login_test.dart', '运行 flutter test test/api_test.dart', null));
+    expect(hiveDoingShows((name: 'Read', args: {'file_path': 'a'}, title: null)), isFalse);
+    expect(hiveDoingText((name: 'other', args: {}, title: 'list_agents')), isNotEmpty);
+    expect(HiveModel.of(hiveSample(), until: hiveNow - 1).cells.values.every((cell) => cell.doing == null), isTrue);
+  });
+
+  test('a room with work left where nobody is at anything asks for a word', () {
+    HiveModel at({bool busy = false}) {
+      final log = RoomLog();
+      for (final (at, body) in const [
+        {
+          'open': {'title': '三样东西', 'cwd': '/work'},
+        },
+        {
+          'seat': {'id': 'codex', 'agent': 'codex', 'node': 'pc', 'label': 'Codex'},
+        },
+        {
+          'add': {'id': 't1', 'title': '收货地址', 'steps': <String>[], 'needs': <String>[]},
+        },
+      ].indexed) {
+        log.know(
+          RoomRecord.fromJson({
+            'id': '$at',
+            'at': [at + 1, 'pc'],
+            'time': hiveNow + at,
+            'by': 'you',
+            ...body,
+          })!,
+        );
+      }
+      return HiveModel.of([
+        HiveSource(
+          host: hiveSample().last.host,
+          name: '电脑',
+          phone: false,
+          view: HiveHostView(
+            id: 'pc',
+            name: '电脑',
+            agents: const [(id: 'codex', label: 'Codex')],
+            sessions: [hiveSession('codex/1', room: 'r1', busy: busy)],
+            rooms: {'r1': log},
+            talk: const [],
+          ),
+        ),
+      ]);
+    }
+
+    final still = at(), room = still.rooms.single, l10n = lookupL10n(const Locale('zh'));
+    expect(still.stuck(room, room.last + 1000), isNull);
+    expect(roomStatus(l10n, room, still, room.last + 100_000), ('停在「收货地址」', true));
+    final busy = at(busy: true);
+    expect(busy.stuck(busy.rooms.single, busy.rooms.single.last + 100_000), isNull);
+  });
+
+  test('who waits for a permission in its own conversation is told apart from a decision', () {
+    final model = HiveModel.of(hiveSample(more: 4));
+    expect(model.heldUp(model.room('r1')!).map((cell) => cell.agent), ['claude']);
+    expect(model.heldUp(model.room('r2')!), isEmpty, reason: 'that one asked in the room');
   });
 
   test('who cannot go on says so', () {

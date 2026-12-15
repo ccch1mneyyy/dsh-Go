@@ -16,6 +16,7 @@ import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'hive_bits.dart';
+import 'hive_doing.dart';
 import 'hive_map.dart' show HiveTint, hiveCellState;
 
 /// Shows the conversation [cell] works in: its Host becomes the App's, its agent the
@@ -221,6 +222,31 @@ class _HivePanelState extends ConsumerState<HivePanel> {
                 ],
               ),
             ),
+          ),
+        ],
+        if (cell.doing case final doing?) ...[
+          const SizedBox(height: 10),
+          Row(
+            spacing: 9,
+            children: [
+              SizedBox(
+                width: 19,
+                child: Center(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(color: HiveTint.of(context).honey, shape: BoxShape.circle),
+                    child: const SizedBox.square(dimension: 7),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Text(
+                  hiveDoingText(doing),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
           ),
         ],
         if (own.isNotEmpty) const SizedBox(height: 8),

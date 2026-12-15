@@ -15,12 +15,14 @@ import '../common/expand_reveal.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'hive_bits.dart';
+import 'hive_doing.dart';
 import 'hive_map.dart' show HiveTint;
 
 class RoomBoard extends StatefulWidget {
-  const RoomBoard({super.key, required this.room, required this.now});
+  const RoomBoard({super.key, required this.room, required this.model, required this.now});
 
   final HiveRoom room;
+  final HiveModel model;
   final int now;
 
   @override
@@ -87,6 +89,7 @@ class _RoomBoardState extends State<RoomBoard> {
                           key: ValueKey(task.id),
                           task: task,
                           room: room,
+                          doing: widget.model.cells[room.cells[task.who]]?.doing,
                           now: widget.now,
                           onTap: () => setState(() => _open = _open == task.id ? null : task.id),
                         ),
@@ -141,10 +144,18 @@ class _RoomBoardState extends State<RoomBoard> {
 }
 
 class _TaskRow extends StatelessWidget {
-  const _TaskRow({super.key, required this.task, required this.room, required this.now, required this.onTap});
+  const _TaskRow({
+    super.key,
+    required this.task,
+    required this.room,
+    required this.doing,
+    required this.now,
+    required this.onTap,
+  });
 
   final RoomTask task;
   final HiveRoom room;
+  final HiveDoing? doing;
   final int now;
   final VoidCallback onTap;
 
@@ -159,7 +170,8 @@ class _TaskRow extends StatelessWidget {
     final state = switch (task.state) {
       RoomTaskState.done => hiveAgo(l10n, task.time, now),
       RoomTaskState.need => l10n.roomYourCall,
-      RoomTaskState.doing => task.steps.isEmpty ? l10n.hiveBusy : '${task.step}/${task.steps.length}',
+      RoomTaskState.doing when task.step > 0 => '${task.step}/${task.steps.length}',
+      RoomTaskState.doing => doing == null ? l10n.hiveBusy : hiveDoingText(doing!),
       RoomTaskState.open => waits.isEmpty ? l10n.roomNobody : l10n.roomWaitsFor(waits.first.title),
     };
     return InkWell(
@@ -292,6 +304,8 @@ class _More extends StatelessWidget {
         spacing: 8,
         children: [
           if (task.steps.isNotEmpty) HiveSteps(task),
+          if (task.details case final details? when task.state != RoomTaskState.done)
+            Text(details, maxLines: 6, overflow: TextOverflow.ellipsis, style: quiet),
           if (task.result case final result? when headlineOf(result).isNotEmpty)
             Text(headlineOf(result), maxLines: 3, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall),
           if (task.state == RoomTaskState.done && since != null)

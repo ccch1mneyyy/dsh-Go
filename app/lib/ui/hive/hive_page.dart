@@ -237,7 +237,7 @@ class _RoomCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context), scheme = theme.colorScheme;
-    final (status, mine) = roomStatus(context.l10n, room, model);
+    final (status, mine) = roomStatus(context.l10n, room, model, DateTime.now().millisecondsSinceEpoch);
     return HivePane(
       onTap: onTap,
       label: '${room.view.title}，$status',

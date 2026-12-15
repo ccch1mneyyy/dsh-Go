@@ -17,6 +17,7 @@ import '../../state/hive_state.dart';
 import '../chat/agent/agent_mark.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'hive_doing.dart';
 import 'hive_layout.dart';
 import 'hive_motion.dart';
 
@@ -115,6 +116,13 @@ class _HiveMapState extends State<HiveMap> with SingleTickerProviderStateMixin {
     if (!back && fresh.length <= 6 && _layout != null) {
       for (final event in fresh) {
         _motion.show(event, _layout!);
+      }
+    }
+    if (!back) {
+      for (final cell in widget.model.cells.values) {
+        final doing = cell.doing;
+        if (doing == null || doing == old.model.cells[cell.id]?.doing || !hiveDoingShows(doing)) continue;
+        _motion.note(cell.id, hiveDoingText(doing));
       }
     }
     if (back || fresh.isNotEmpty) _seen = {for (final event in events) event.id};
@@ -580,7 +588,14 @@ class _CaptionState extends State<_Caption> with SingleTickerProviderStateMixin 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context), tint = widget.tint, note = widget.caption.note, radius = widget.layout.radius;
-    final below = widget.at.dy < radius * 2.6;
+    // On the side where it covers nobody.
+    bool crowded(double side) => widget.layout.cells.values.any((other) {
+      final apart = other - widget.at;
+      return apart.dx.abs() < _width / 2 + radius * 0.6 &&
+          apart.dy * side > radius * 0.5 &&
+          apart.dy * side < radius * 3;
+    });
+    final below = widget.at.dy < radius * 2.6 || (crowded(-1) && !crowded(1));
     final left = (widget.at.dx - _width / 2).clamp(4.0, max(4.0, widget.layout.size.width - _width - 4)).toDouble();
     final words = AnimatedBuilder(
       animation: _life,
@@ -616,7 +631,7 @@ class _CaptionState extends State<_Caption> with SingleTickerProviderStateMixin 
     return Positioned(
       left: left,
       width: _width,
-      top: below ? widget.at.dy + radius + 28 : null,
+      top: below ? widget.at.dy + radius + 5 : null,
       bottom: below ? null : widget.layout.size.height - widget.at.dy + radius + 3,
       child: Align(alignment: Alignment(((widget.at.dx - left) / _width * 2 - 1).clamp(-1.0, 1.0), 0), child: words),
     );
