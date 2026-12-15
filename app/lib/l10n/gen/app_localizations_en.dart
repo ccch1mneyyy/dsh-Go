@@ -3002,7 +3002,8 @@ class L10nEn extends L10n {
   }
 
   @override
-  String get agentHostUpdating => 'A new version is ready and takes over when agents are idle';
+  String get agentHostUpdating =>
+      'A new version is ready and takes over when agents are idle';
 
   @override
   String agentHostRolledBack(String version) {
@@ -3016,22 +3017,26 @@ class L10nEn extends L10n {
   String get agentHostAutostartHint => 'Runs by itself after a restart';
 
   @override
-  String get agentHostAutostartLogin => 'Starts when you sign in to the computer, stops when you sign out';
+  String get agentHostAutostartLogin =>
+      'Starts when you sign in to the computer, stops when you sign out';
 
   @override
-  String get agentHostAutostartUnsupported => 'This computer can’t start it automatically';
+  String get agentHostAutostartUnsupported =>
+      'This computer can’t start it automatically';
 
   @override
   String get agentHostAutoUpdate => 'Update automatically';
 
   @override
-  String get agentHostAutoUpdateHint => 'Follows DSH Go; switches over when agents are idle';
+  String get agentHostAutoUpdateHint =>
+      'Follows DSH Go; switches over when agents are idle';
 
   @override
   String get agentHostRemove => 'Remove from the computer';
 
   @override
-  String get agentHostRemoveTitle => 'Remove the agent service from the computer?';
+  String get agentHostRemoveTitle =>
+      'Remove the agent service from the computer?';
 
   @override
   String get agentHostRemoveBody =>
@@ -3044,13 +3049,15 @@ class L10nEn extends L10n {
   String get agentHostStopTitle => 'Stop the agents on the computer?';
 
   @override
-  String get agentHostStopBody => 'An agent is still working, and this turn won’t finish. The conversation is kept.';
+  String get agentHostStopBody =>
+      'An agent is still working, and this turn won’t finish. The conversation is kept.';
 
   @override
   String get agentHostStopAction => 'Stop';
 
   @override
-  String get agentHostNoNode => 'Node.js was not found on the computer. Install version 22 or newer and try again';
+  String get agentHostNoNode =>
+      'Node.js was not found on the computer. Install version 22 or newer and try again';
 
   @override
   String agentHostOldNode(String version) {
@@ -3061,7 +3068,8 @@ class L10nEn extends L10n {
   String get agentHostNoShell => 'Commands can’t run on the computer';
 
   @override
-  String get agentHostFailed => 'The agent service could not run on the computer';
+  String get agentHostFailed =>
+      'The agent service could not run on the computer';
 
   @override
   String agentHostChangeFailed(String reason) {
@@ -17037,13 +17045,16 @@ class L10nEn extends L10n {
       'Enable Live Activities or Focus Notifications (Super Island) for DSH Go in system settings.';
 
   @override
-  String get liveBlockedTextOppo => 'Enable Live Alerts (Fluid Cloud) for DSH Go in system settings.';
+  String get liveBlockedTextOppo =>
+      'Enable Live Alerts (Fluid Cloud) for DSH Go in system settings.';
 
   @override
-  String get liveBlockedTextHonor => 'Enable Magic Capsule (Live Activities) for DSH Go in system settings.';
+  String get liveBlockedTextHonor =>
+      'Enable Magic Capsule (Live Activities) for DSH Go in system settings.';
 
   @override
-  String get liveBlockedTextSamsung => 'Enable Live notifications (Now Bar) for DSH Go in system settings.';
+  String get liveBlockedTextSamsung =>
+      'Enable Live notifications (Now Bar) for DSH Go in system settings.';
 
   @override
   String get liveChannelBlockedTitle => 'Live activity channel is off or muted';
@@ -23081,16 +23092,19 @@ class L10nEn extends L10n {
       'No completion or error alerts while in the background';
 
   @override
-  String get pluginsFailedNotificationsOff => '“Turn failed” notifications are off';
+  String get pluginsFailedNotificationsOff =>
+      '“Turn failed” notifications are off';
 
   @override
-  String get pluginsBackgroundNoFailedAlerts => 'No error alerts while in the background';
+  String get pluginsBackgroundNoFailedAlerts =>
+      'No error alerts while in the background';
 
   @override
   String get pluginsSendTestNotification => 'Send test notification';
 
   @override
-  String get pluginsSendTestNotificationSubtitle => 'Check sound, banners, and lock screen alerts';
+  String get pluginsSendTestNotificationSubtitle =>
+      'Check sound, banners, and lock screen alerts';
 
   @override
   String get pluginsSendTestAction => 'Send';
@@ -23099,7 +23113,8 @@ class L10nEn extends L10n {
   String get pluginsTestNotificationTitle => 'Test notification';
 
   @override
-  String get pluginsTestNotificationBody => 'Notifications, sound, and banners are working';
+  String get pluginsTestNotificationBody =>
+      'Notifications, sound, and banners are working';
 
   @override
   String get pluginsTestNotificationPublic => 'DSH notification test';
@@ -23108,7 +23123,8 @@ class L10nEn extends L10n {
   String get pluginsTestNotificationSent => 'Test notification sent';
 
   @override
-  String get pluginsTestNotificationBlocked => 'System notifications are off — couldn’t show the test notification';
+  String get pluginsTestNotificationBlocked =>
+      'System notifications are off — couldn’t show the test notification';
 
   @override
   String get pluginsTurnOn => 'Turn on';

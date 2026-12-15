@@ -2761,6 +2761,99 @@ class L10nZh extends L10n {
   String get agentCustomEntryHint => '加一个支持 ACP 的命令行 agent';
 
   @override
+  String get agentHostUse => '在这台电脑上运行 Agent';
+
+  @override
+  String get agentHostUseHint => 'Claude、Codex 等直接在电脑上工作，手机断开也会接着做';
+
+  @override
+  String get agentHostTitle => '电脑上的 Agent 服务';
+
+  @override
+  String get agentHostInstalling => '正在安装到电脑…';
+
+  @override
+  String get agentHostStarting => '正在启动…';
+
+  @override
+  String get agentHostStopping => '正在停止…';
+
+  @override
+  String get agentHostRemoving => '正在移除…';
+
+  @override
+  String agentHostRunning(String version) {
+    return '运行中 · $version';
+  }
+
+  @override
+  String get agentHostUpdating => '新版已装好，Agent 空闲时换上';
+
+  @override
+  String agentHostRolledBack(String version) {
+    return '新版没能启动，继续用 $version';
+  }
+
+  @override
+  String get agentHostAutostart => '开机自动启动';
+
+  @override
+  String get agentHostAutostartHint => '电脑重启后自己运行';
+
+  @override
+  String get agentHostAutostartLogin => '登录电脑后启动，退出登录时停止';
+
+  @override
+  String get agentHostAutostartUnsupported => '这台电脑不支持自动启动';
+
+  @override
+  String get agentHostAutoUpdate => '自动更新';
+
+  @override
+  String get agentHostAutoUpdateHint => '跟随 DSH Go，Agent 空闲时换上新版';
+
+  @override
+  String get agentHostRemove => '从电脑上移除';
+
+  @override
+  String get agentHostRemoveTitle => '从电脑上移除 Agent 服务？';
+
+  @override
+  String get agentHostRemoveBody =>
+      '正在运行的 Agent 会停止，程序和自动启动会删掉。对话记录、渠道和设置留在电脑上。';
+
+  @override
+  String get agentHostRemoveAction => '移除';
+
+  @override
+  String get agentHostStopTitle => '停止电脑上的 Agent？';
+
+  @override
+  String get agentHostStopBody => '有 Agent 还在工作，停止后这一轮不会做完。对话记录会留着。';
+
+  @override
+  String get agentHostStopAction => '停止';
+
+  @override
+  String get agentHostNoNode => '电脑上没找到 Node.js，装好 22 或更新的版本再试';
+
+  @override
+  String agentHostOldNode(String version) {
+    return '电脑上的 Node.js 是 $version，需要 22 或更新的版本';
+  }
+
+  @override
+  String get agentHostNoShell => '在电脑上运行不了命令';
+
+  @override
+  String get agentHostFailed => '没能在电脑上运行 Agent 服务';
+
+  @override
+  String agentHostChangeFailed(String reason) {
+    return '没能改：$reason';
+  }
+
+  @override
   String get agentInventoryGroup => '扩展与指令';
 
   @override
@@ -14570,6 +14663,10 @@ class L10nZh extends L10n {
   String get iosNotificationSettingsFailed => '没能打开系统设置。到「设置 → DSH Go → 通知」里开启';
 
   @override
+  String get iosRemoteAlertsRequirement =>
+      '远程主机提醒需保持 App 在前台，切到后台片刻后会被系统挂起；本机任务可借助后台保活继续运行';
+
+  @override
   String get iosVoiceSystemHint => '使用系统的语音识别';
 
   @override
@@ -15262,6 +15359,36 @@ class L10nZh extends L10n {
   String get liveChipFailed => '出错';
 
   @override
+  String get liveFocusChipThinking => '思考中';
+
+  @override
+  String get liveFocusChipWorking => '干活中';
+
+  @override
+  String get liveFocusChipJuggling => '协作中';
+
+  @override
+  String get liveFocusChipSweeping => '整理中';
+
+  @override
+  String get liveFocusChipApproval => '待确认';
+
+  @override
+  String get liveFocusChipQuestion => '待回答';
+
+  @override
+  String get liveFocusChipDone => '完成';
+
+  @override
+  String get liveFocusChipFailed => '出错';
+
+  @override
+  String get liveApprove => '允许';
+
+  @override
+  String get liveDecline => '拒绝';
+
+  @override
   String get livePublicRunning => 'DSH 正在干活';
 
   @override
@@ -15284,7 +15411,7 @@ class L10nZh extends L10n {
 
   @override
   String get liveSettingsFooter =>
-      '基于 Android 16 Live Updates：支持小米 HyperOS 3.1+、OPPO/一加 ColorOS 16、荣耀 MagicOS 10 与 Pixel。vivo 原子岛和三星 Now Bar 暂仅开放给厂商合作应用。';
+      '基于 Android 16 Live Updates 与 HyperOS 焦点通知：支持 Pixel、OPPO/一加/realme ColorOS 16（流体云）、荣耀 MagicOS 10（灵动胶囊）、小米/Redmi HyperOS 3.1+（超级岛）与焦点通知、三星 One UI 8+（Now Bar）及海外版 vivo OriginOS 6。';
 
   @override
   String get liveUnsupported => '当前系统不支持实时活动';
@@ -15294,6 +15421,57 @@ class L10nZh extends L10n {
 
   @override
   String get liveBlockedText => '请到系统设置为 DSH Go 开启「实时活动」（部分机型叫「流体云」）。';
+
+  @override
+  String get liveBlockedTextXiaomi => '请在系统设置为 DSH Go 开启「实时活动」或「焦点通知」（超级岛）。';
+
+  @override
+  String get liveBlockedTextOppo => '请在系统设置为 DSH Go 开启「流体云」（实时活动）。';
+
+  @override
+  String get liveBlockedTextHonor => '请在系统设置为 DSH Go 开启「灵动胶囊」（实时活动）。';
+
+  @override
+  String get liveBlockedTextSamsung => '请在系统设置为 DSH Go 开启「实时通知」（Now Bar）。';
+
+  @override
+  String get liveChannelBlockedTitle => '实时活动通知渠道已关闭或静默';
+
+  @override
+  String get liveChannelBlockedText => '请到系统通知设置开启「实时活动」渠道，并将重要性设为默认及以上。';
+
+  @override
+  String get liveFocusBlockedTitle => 'HyperOS 焦点通知未开启';
+
+  @override
+  String get liveFocusBlockedText => '请在系统通知设置为 DSH Go 开启「焦点通知」或「超级岛」权限。';
+
+  @override
+  String get liveDiagBackendAndroid16 => 'Android 16 Live Updates';
+
+  @override
+  String get liveDiagBackendFocus => 'HyperOS 焦点通知';
+
+  @override
+  String get liveDiagBackendBoth => 'Android 16 Live Updates + HyperOS 焦点通知';
+
+  @override
+  String get liveDiagBackendIos => 'ActivityKit 灵动岛';
+
+  @override
+  String get liveDiagBackendNone => '未检测到系统实时活动通道';
+
+  @override
+  String get liveDiagAllowed => '已就绪';
+
+  @override
+  String get liveDiagChannelMuted => '渠道已关闭或静默';
+
+  @override
+  String get liveDiagPermissionOff => '权限未开';
+
+  @override
+  String get liveDiagFocusOff => '焦点通知未开';
 
   @override
   String get liveStop => '停止';
@@ -18348,7 +18526,7 @@ class L10nZh extends L10n {
 
   @override
   String get phoneSystemIslandHint =>
-      '在小米超级岛、ColorOS 流体云和荣耀 MagicOS 上，用系统灵动岛替代悬浮条展示进度';
+      '在支持 Android 16 实时更新或 HyperOS 焦点通知的机型上（小米、OPPO/一加/realme、荣耀、Pixel、三星等），用系统灵动岛或状态栏胶囊替代悬浮条';
 
   @override
   String get phoneSystemIslandOff => '需先在通知设置开启「实时活动」，未开启时仍显示悬浮条';
@@ -20786,6 +20964,36 @@ class L10nZh extends L10n {
 
   @override
   String get pluginsBackgroundNoDoneAlerts => '后台运行时，任务完成或出错不会提醒';
+
+  @override
+  String get pluginsFailedNotificationsOff => '「出错提醒」通知已关闭';
+
+  @override
+  String get pluginsBackgroundNoFailedAlerts => '后台运行时，任务出错不会提醒';
+
+  @override
+  String get pluginsSendTestNotification => '发送测试通知';
+
+  @override
+  String get pluginsSendTestNotificationSubtitle => '验证声音、横幅和锁屏提醒是否正常';
+
+  @override
+  String get pluginsSendTestAction => '测试';
+
+  @override
+  String get pluginsTestNotificationTitle => '测试通知';
+
+  @override
+  String get pluginsTestNotificationBody => '通知、声音与横幅已正常工作';
+
+  @override
+  String get pluginsTestNotificationPublic => 'DSH 通知测试';
+
+  @override
+  String get pluginsTestNotificationSent => '已发送测试通知';
+
+  @override
+  String get pluginsTestNotificationBlocked => '系统通知未开启，无法显示测试通知';
 
   @override
   String get pluginsTurnOn => '去开启';
