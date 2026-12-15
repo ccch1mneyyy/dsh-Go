@@ -39,6 +39,7 @@ import { decodeImages, imageLimits, StagedImages } from './image-input.js';
 import { AgentLogin } from './login.js';
 import { PeerServer } from './peer-server.js';
 import { Peers } from './peers.js';
+import { Rooms } from './rooms.js';
 import { CHANNEL_TARGETS, ModelChannels, listChannelModels } from './channels.js';
 import { SessionCost } from './session-cost.js';
 import { SessionSettings } from './session-settings.js';
@@ -153,6 +154,7 @@ export class AgentHub {
     if (peers) {
       this.#peers = new Peers([this.#driver(), ...peers], { logger });
       this.#peerServer = new PeerServer(this.#peers, dataRoot);
+      this.#peers.rooms = new Rooms({ node: this.node, peers: this.#peers, dataRoot, logger });
     }
     this.#reaper = setInterval(() => this.#reap(), 60_000);
     this.#reaper.unref?.();
@@ -952,6 +954,7 @@ export class AgentHub {
     await Promise.all([this.#opening, this.#channelOps, this.#settings.pending, ...this.#detecting, ...this.#querying, ...[...this.#installing.values()].map(job => job.promise.catch(() => {})), this.#login.dispose(), ...[...this.#live.keys()].map(key => this.close(key))]);
     await Promise.all(this.#closing);
     await this.#peerServer?.close();
+    await this.#peers?.rooms.dispose();
     await Promise.all([...this.#uncleaned].map(staged => staged.dispose()));
     const loaded = await this.#module?.catch(() => undefined);
     await loaded?.module.closeAllCodexHubs?.();
@@ -1077,11 +1080,16 @@ export class AgentHub {
 
   get peers() { return this.#peers; }
 
+  get rooms() {
+    if (!this.#peers) throw new AgentError('unsupported', 'this host keeps no rooms');
+    return this.#peers.rooms;
+  }
+
   /** This hub's sessions as peers. */
   #driver() {
     const live = key => this.#live.get(key);
     const resting = ({ session, activeTurn, queue, cancellation }) => session.status === 'idle' && !activeTurn && queue.length === 0 && !cancellation;
-    const describe = ({ key, label, title, session }) => ({ key, label, title, cwd: session.cwd, busy: session.status !== 'idle' });
+    const describe = ({ key, backendId, label, title, session }) => ({ key, agent: backendId, label, title, cwd: session.cwd, busy: session.status !== 'idle', ...(session.status === 'requires-action' ? { waiting: true } : {}) });
     return {
       owns: key => !key.startsWith('dsh/'),
       agents: async () => {
@@ -1090,7 +1098,7 @@ export class AgentHub {
         if (rows.every(row => row.installed === undefined)) rows = await this.list();
         return rows.filter(row => row.installed && row.auth !== 'missing').map(({ id, label }) => ({ id, label }));
       },
-      open: (backendId, cwd) => this.start({ backendId, target: { kind: 'create', cwd: cwd ?? process.cwd() } }),
+      open: (backendId, cwd, sessionId) => this.start({ backendId, target: { kind: sessionId ? 'resume' : 'create', cwd: cwd ?? process.cwd(), ...(sessionId ? { sessionId } : {}) } }),
       deliver: (key, clientMessageId, text) => this.submit(key, { text, clientMessageId }, 'followup'),
       stop: key => live(key)?.activeTurn && this.cancel(key, 'user', { instanceId: live(key).instanceId, turnToken: live(key).activeTurn.turnToken }),
       idle: key => live(key) !== undefined && resting(live(key)),

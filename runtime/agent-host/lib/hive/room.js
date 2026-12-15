@@ -1,0 +1,102 @@
+// A room: where agents and people do one thing together. It is nobody's.
+//
+// A room is the records its members wrote, and nothing else. What it looks like is
+// worked out from them by the rules here, so whoever holds the same records sees the
+// same room, on any device and in any order of arrival (hive/room.dart is the same).
+//
+//   {id, at: [clock, node], time, by, ...}  and one of
+//   open: {title, cwd}             what it is about; the first one counts
+//   seat: {id, agent, node, label} somebody takes part; the first to use an id has it
+//   say: text, to: [seat]          to nobody in particular when `to` is empty
+//   add: {id, title, steps, needs} a task
+//   task: id, on: rev, change      a task moves on from the state `rev` names:
+//       {state: open|doing|need|done, who, step, result, question, options, answer, why}
+//   paused: bool                   a person stopped everybody, or lets them go on
+//
+// A task is a chain: each change names the one it was made on. When two were made on the
+// same one, because their authors had not heard of each other, the branch that got further
+// counts: finished, then longer, then earlier. Nothing is locked and nothing is lost: a
+// second finished result stays beside the first.
+export const before = (a, b) => a.at[0] - b.at[0] || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+export class RoomLog {
+  records = new Map();
+  clock = 0;
+  #board;
+
+  constructor(node) {
+    this.node = node;
+  }
+
+  /** A record as this node would write it now; it counts once `know` has it. */
+  draft(body) {
+    const at = [this.clock + 1, this.node];
+    return { id: `${at[0]}.${at[1]}.${Math.random().toString(36).slice(2, 6)}`, at, time: Date.now(), ...body };
+  }
+
+  know(record) {
+    if (this.records.has(record.id)) return false;
+    this.records.set(record.id, record);
+    this.clock = Math.max(this.clock, record.at[0]);
+    this.#board = undefined;
+    return true;
+  }
+
+  all() {
+    return [...this.records.values()].sort(before);
+  }
+
+  get about() {
+    return this.all().find(record => record.open)?.open;
+  }
+
+  get paused() {
+    return this.all().findLast(record => record.paused !== undefined)?.paused ?? false;
+  }
+
+  seats() {
+    const seats = new Map();
+    for (const { seat } of this.all()) if (seat && !seats.has(seat.id)) seats.set(seat.id, seat);
+    return seats;
+  }
+
+  /** Tasks by id, in the order they were added. */
+  board() {
+    if (this.#board) return this.#board;
+    const on = new Map(), adds = new Map();
+    for (const record of this.all()) {
+      if (record.add && !adds.has(record.add.id)) adds.set(record.add.id, record);
+      if (record.on) (on.get(record.on) ?? on.set(record.on, []).get(record.on)).push(record);
+    }
+    /** The furthest this change was carried: its best continuation, and every finish beside it. */
+    const follow = record => {
+      const ways = (on.get(record.id) ?? []).map(next => ({ next, ...follow(next) }));
+      ways.sort((a, b) => b.done - a.done || b.path.length - a.path.length || before(a.next, b.next));
+      const [best] = ways, finishes = ways.flatMap(way => way.finishes);
+      const done = record.change?.state === 'done';
+      if (done) finishes.push(record);
+      return { path: [record, ...(best?.path ?? [])], done: Number(done || Boolean(best?.done)), finishes };
+    };
+    this.#board = new Map();
+    for (const record of adds.values()) {
+      const { path, finishes } = follow(record);
+      const task = { steps: [], needs: [], state: 'open', who: null, step: 0, ...record.add, by: record.by };
+      for (const { change, time } of path) {
+        if (!change) continue;
+        if (change.state === 'doing' && change.who !== undefined) task.since = time;
+        Object.assign(task, change);
+      }
+      task.rev = path.at(-1).id;
+      task.time = path.at(-1).time;
+      task.others = finishes.filter(step => !path.includes(step)).map(step => ({ who: step.by, result: step.change.result }));
+      this.#board.set(task.id, task);
+    }
+    return this.#board;
+  }
+
+  /** Tasks nobody has, and that wait for no other. */
+  ready() {
+    const board = this.board();
+    return [...board.values()].filter(task => task.state === 'open' && task.needs.every(id => board.get(id)?.state === 'done'));
+  }
+}

@@ -42,11 +42,12 @@ export function mountDshPeer(ctx, { getPeers, wanted, skips = () => false }) {
   ctx.on('agent/status', ({ agent, status }) => { if (status === 'idle') peers?.rested(keyOf(agent.session)); });
   ctx.on('agent/disposed', ({ agent }) => peers?.gone(keyOf(agent.session)));
 
-  const describe = agent => ({ key: keyOf(agent.session), label: 'DSH', title: null, cwd: agent.session.header.cwd, busy: agent.status !== 'idle' });
+  const describe = agent => ({ key: keyOf(agent.session), agent: 'dsh', label: 'DSH', title: null, cwd: agent.session.header.cwd, busy: agent.status !== 'idle' });
   const driver = {
     owns: key => key.startsWith(PREFIX),
     agents: async () => (controller() ? [{ id: 'dsh', label: 'DSH, the DeepSeek agent of this host' }] : []),
-    open: async (_agent, cwd) => PREFIX + (await controller().create({ cwd })).sessionId,
+    // A session that is not loaded is loaded by the prompt it gets.
+    open: async (_agent, cwd, sessionId) => PREFIX + (sessionId ?? (await controller().create({ cwd })).sessionId),
     deliver: async (key, requestId, text) => {
       await controller().prompt({ requestId, sessionId: key.slice(PREFIX.length), mode: 'queue', content: [{ type: 'text', text }] }, AbortSignal.timeout(60_000));
       return { accepted: true };

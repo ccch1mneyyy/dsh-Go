@@ -96,6 +96,38 @@ export function createAgentCommands(hub, {
   catalog = async (backend, { cwd, locale }) => ({ sessions: await hub.sessions(backend, { cwd, locale }) }),
 } = {}) {
   return {
+    // Rooms (rooms.js): what they look like is read from their feeds.
+    async 'room-open'(message) {
+      const text = str(message.text, 100_000), agents = message.agents;
+      if (!text?.trim() || !Array.isArray(agents) || agents.length > 16 || agents.some(id => !str(id, 128))) throw bad('text and agents are required');
+      return { room: await hub.rooms.open({ title: str(message.title, 200)?.trim(), agents, cwd: folderOf(str(message.cwd)) || homedir(), text }) };
+    },
+    async 'room-say'(message) {
+      const text = str(message.text, 100_000);
+      if (!text?.trim()) throw bad('text is required');
+      await hub.rooms.say({ room: str(message.room, 64), to: str(message.to, 128), text });
+      return {};
+    },
+    async 'room-add'(message) {
+      const title = str(message.title, 1000);
+      if (!title?.trim()) throw bad('title is required');
+      await hub.rooms.add({ room: str(message.room, 64), title: title.trim(), to: str(message.to, 128) });
+      return {};
+    },
+    async 'room-assign'(message) {
+      await hub.rooms.assign({ room: str(message.room, 64), task: str(message.task, 64), to: str(message.to, 128) });
+      return {};
+    },
+    async 'room-answer'(message) {
+      const text = str(message.text, 100_000);
+      if (!text?.trim()) throw bad('text is required');
+      await hub.rooms.answer({ room: str(message.room, 64), task: str(message.task, 64), text });
+      return {};
+    },
+    async 'room-stop'(message) {
+      await hub.rooms.stop({ room: str(message.room, 64) });
+      return {};
+    },
     async 'custom-agents'() {
       return { agents: await hub.customAgents() };
     },

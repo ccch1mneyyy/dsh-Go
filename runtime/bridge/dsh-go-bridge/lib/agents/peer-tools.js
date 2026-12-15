@@ -3,7 +3,7 @@
 
 /** What an agent that looks tools up is told there is to find. */
 export const PEER_ABOUT = 'Talk to the other agents on this machine, such as Claude, Codex or DSH: ask one for a review, a second opinion '
-  + 'or a piece of work, answer what it asks you, and wait for its answer.';
+  + 'or a piece of work, answer what it asks you, wait for its answer, or do a job together from a shared task list.';
 
 export const PEER_TOOLS = [
   {
@@ -19,7 +19,7 @@ export const PEER_TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        to: { type: 'string', description: 'An agent name or an address.' },
+        to: { type: 'string', description: 'An agent name or an address. A room (room/…) tells everybody there and wakes nobody.' },
         message: { type: 'string', description: 'Its first line is the point in one sentence, for people who only glance; the rest follows.' },
         reply_to: { type: 'string', description: 'The ask this answers, such as a7, instead of `to`.' },
         expect_reply: { type: 'boolean', description: 'false: only a note, nobody is woken for it. Default true.' },
@@ -43,6 +43,39 @@ export const PEER_TOOLS = [
         before: { type: 'string', description: 'Only messages before this id.' },
       },
       required: ['from'],
+    },
+  },
+  {
+    name: 'work',
+    description: 'Do one job together with other agents, in a room with a task list. With `title` and `with` it opens a room; '
+      + 'otherwise it shows yours, with what is new. Worth it when the job splits into parts that touch different files. '
+      + 'Add the parts, take one, finish it, take the next; free ones are offered to the others.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        room: { type: 'string', description: 'room/…, when you are in several.' },
+        title: { type: 'string', description: 'Open a room for this.' },
+        with: { type: 'array', items: { type: 'string' }, description: 'Agent names or addresses to have in it.' },
+        add: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              title: { type: 'string', description: 'What to do and how to tell it is done.' },
+              steps: { type: 'array', items: { type: 'string' }, description: 'A few words each, for people to follow.' },
+              needs: { type: 'array', items: { type: 'string' }, description: 'Tasks, by id or title, that come first.' },
+              for: { type: 'string', description: 'Only this member.' },
+            },
+            required: ['title'],
+          },
+        },
+        take: { type: 'string', description: 'The id of a free task: it is yours until done or drop.' },
+        step: { type: 'number', description: 'How many steps of your task are done.' },
+        done: { type: 'string', description: 'Your task is finished: what came of it, its point in the first line.' },
+        drop: { type: 'string', description: 'Give your task back, and why.' },
+        ask: { type: 'string', description: 'A decision on your task only the person can make; give `options` if there are some.' },
+        options: { type: 'array', items: { type: 'string' } },
+      },
     },
   },
 ];
