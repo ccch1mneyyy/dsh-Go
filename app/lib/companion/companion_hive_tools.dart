@@ -329,6 +329,11 @@ class CompanionHiveTools {
       ],
       title: title,
       cwd: at,
+      folders: {
+        for (final member in members)
+          if (!identical(member.device, device))
+            if (cwd ?? folder(member.device) case final path? when path.isNotEmpty) member.device.view.id: path,
+      },
     );
     return (room: room, device: device, cwd: at);
   }

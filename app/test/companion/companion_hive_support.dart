@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:dsh_app/companion/companion_agent.dart';
 import 'package:dsh_app/companion/companion_agent_task_ui.dart';
+import 'package:dsh_app/companion/companion_mind.dart';
 import 'package:dsh_app/companion/companion_hive.dart';
 import 'package:dsh_app/companion/companion_initiative.dart';
 import 'package:dsh_app/companion/companion_initiative_owner.dart';
@@ -90,7 +91,14 @@ class TestWatch implements HiveWatch {
   }
 
   @override
-  Future<String> openRoom({required String text, required List<String> agents, String? title, String? cwd}) async {
+  Future<String> openRoom({
+    required String text,
+    required List<String> agents,
+    String? title,
+    String? cwd,
+    Map<String, String> folders = const {},
+    bool each = false,
+  }) async {
     await _take(['open', text, agents, title, cwd]);
     return 'r9';
   }
@@ -117,6 +125,7 @@ HiveSession testSession(String key, {String? room, bool busy = false, bool waiti
   room: room,
   seat: room == null ? null : key.split('/').first,
   doing: null,
+  still: null,
 );
 
 HiveSource testDevice(
@@ -287,9 +296,9 @@ class TestCompanion {
         companionAgentProvider.overrideWith((ref) {
           final agent = CompanionAgent(
             ref: ref,
-            memoryTransport: () => CompanionLightMemoryTransport(apiKey: () => ''),
+            memoryTransport: () => CompanionLightMemoryTransport(mind: const CompanionMind.deepseek()),
             host: () => null,
-            apiKey: () => 'test-key',
+            mind: () => const CompanionMind.deepseek(apiKey: 'test-key'),
             client: () => MockClient((request) async {
               requests.add(request.body);
               return requests.length > replies.length ? http.Response('', 503) : replies[requests.length - 1];
