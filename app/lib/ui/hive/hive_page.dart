@@ -45,6 +45,9 @@ class HivePage extends ConsumerStatefulWidget {
 
   static Route<void> route() => MaterialPageRoute<void>(builder: (_) => const HiveInFront(child: HivePage()));
 
+  /// From here on the rooms, the map and what was said stand side by side.
+  static const wideMin = 960.0;
+
   @override
   ConsumerState<HivePage> createState() => _HivePageState();
 }
@@ -126,6 +129,9 @@ class _HivePageState extends ConsumerState<HivePage> {
     final listed = model.events.reversed.where(hiveEventListed).take(24).toList();
     final picked = model.cells.containsKey(_picked) ? _picked : null;
     final device = _device != null && _device! < model.devices.length ? _device : null;
+    if (MediaQuery.sizeOf(context).width >= HivePage.wideMin) {
+      return _wide(context, live, model, listed, picked, device, now, head);
+    }
 
     return Stack(
       children: [
@@ -228,6 +234,199 @@ class _HivePageState extends ConsumerState<HivePage> {
         ),
         HivePanel(model: model, cell: picked, device: device, now: now, onClose: _pick),
       ],
+    );
+  }
+
+  /// A wide window: the rooms on the left, the map and the hour under it in the middle,
+  /// what was said on the right, all at once.
+  Widget _wide(
+    BuildContext context,
+    HiveModel live,
+    HiveModel model,
+    List<HiveEvent> listed,
+    String? picked,
+    int? device,
+    int now,
+    int? head,
+  ) {
+    final l10n = context.l10n, theme = Theme.of(context), colors = DshColors.of(context);
+    Widget label(String text, [int? count]) => Padding(
+      padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(text, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+          ),
+          if (count != null && count > 0)
+            Text('$count', style: AppType.tabular(theme.textTheme.labelMedium!.copyWith(color: colors.textTertiary))),
+        ],
+      ),
+    );
+    final rooms = model.rooms.isEmpty
+        ? EmptyView(
+            compact: true,
+            title: live.agents == 0 ? l10n.hiveNoAgents : l10n.hiveEmptyTitle,
+            message: live.agents == 0 ? l10n.hiveNoAgentsText : l10n.hiveEmptyText,
+            actionLabel: live.agents == 0 ? null : l10n.hiveNewRoom,
+            onAction: live.agents == 0 ? null : () => unawaited(_newRoom()),
+          )
+        : ListView.separated(
+            padding: const EdgeInsets.only(bottom: 16),
+            itemCount: model.rooms.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 10),
+            itemBuilder: (context, index) {
+              final room = model.rooms[index];
+              return SizedBox(
+                height: 48 + MediaQuery.textScalerOf(context).scale(34),
+                child: _RoomCard(
+                  key: ValueKey(room.id),
+                  room: room,
+                  model: model,
+                  now: now,
+                  onTap: () => _open(room.id),
+                ),
+              );
+            },
+          );
+    final said = listed.isEmpty
+        ? const SizedBox.shrink()
+        : ListView.builder(
+            padding: const EdgeInsets.only(bottom: 16),
+            itemCount: listed.length,
+            itemBuilder: (context, index) {
+              final event = listed[index];
+              return _EventRow(
+                key: ValueKey(event.id),
+                event: event,
+                model: model,
+                now: now,
+                fresh: head == null && now - event.time < 2000,
+                onTap: () => event.room == null ? _pick(cell: event.from) : _open(event.room!),
+              );
+            },
+          );
+    return AppBackdrop(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        body: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(28, 14, 16, 18),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Semantics(
+                          header: true,
+                          child: Text(
+                            l10n.hiveTitle,
+                            style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        Text(
+                          model.busy > 0
+                              ? l10n.hiveCounts(model.devices.length, model.agents, model.busy)
+                              : l10n.hiveCountsQuiet(model.devices.length, model.agents),
+                          style: AppType.tabular(
+                            theme.textTheme.bodySmall!.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (live.agents > 0)
+                    GlassIconButton(
+                      icon: AppIcons.add,
+                      tooltip: l10n.hiveNewRoom,
+                      onPressed: () => unawaited(_newRoom()),
+                    ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 24,
+                  children: [
+                    SizedBox(
+                      width: (MediaQuery.sizeOf(context).width * 0.2).clamp(240.0, 300.0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          label(l10n.desktopHiveRooms, model.rooms.length),
+                          Expanded(child: rooms),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: LayoutBuilder(
+                        builder: (context, box) => MediaQuery(
+                          // The panel over the map keeps to this column.
+                          data: MediaQuery.of(context).copyWith(size: box.biggest),
+                          child: Stack(
+                            children: [
+                              Column(
+                                children: [
+                                  Expanded(
+                                    child: LayoutBuilder(
+                                      // Not so tall that the devices drift apart.
+                                      builder: (context, map) => Center(
+                                        child: HiveMap(
+                                          model: model,
+                                          height: map.maxHeight.clamp(0.0, 640.0),
+                                          picked: picked,
+                                          onPick: (cell) => _pick(cell: cell),
+                                          onPickDevice: (index) => _pick(device: _device == index ? null : index),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  if (live.events.isNotEmpty)
+                                    ConstrainedBox(
+                                      constraints: const BoxConstraints(maxWidth: 560),
+                                      child: Padding(
+                                        padding: const EdgeInsets.only(bottom: 20),
+                                        child: HiveTimeline(
+                                          times: [for (final event in live.events) event.time],
+                                          now: now,
+                                          head: head,
+                                          span: _span,
+                                          onSeek: _seek,
+                                          onRelease: _release,
+                                          onLive: _live,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              HivePanel(model: model, cell: picked, device: device, now: now, onClose: _pick),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    SizedBox(
+                      width: (MediaQuery.sizeOf(context).width * 0.24).clamp(280.0, 380.0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          label(l10n.desktopHiveActivity),
+                          Expanded(child: said),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

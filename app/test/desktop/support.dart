@@ -1,0 +1,247 @@
+// The desktop window over faked providers: the home screen's (test/shell/adaptive), the
+// hive's sample hour, this computer with a phone and a computer paired, and the agents a
+// computer usually has.
+
+import 'package:dsh_app/desktop/platform.dart';
+import 'package:dsh_app/desktop/this_computer.dart';
+import 'package:dsh_app/desktop/ui/desktop_layout_state.dart';
+import 'package:dsh_app/desktop/ui/pair_card.dart';
+import 'package:dsh_app/l10n/l10n.dart';
+import 'package:dsh_app/state/adaptive_layout_state.dart';
+import 'package:dsh_app/state/agent_backend_state.dart';
+import 'package:dsh_app/state/agent_known_state.dart';
+import 'package:dsh_app/state/agent_live_state.dart';
+import 'package:dsh_app/state/hive_state.dart';
+import 'package:dsh_app/state/model_channels_state.dart';
+import 'package:dsh_app/ui/chat/chat_screen.dart';
+import 'package:dsh_app/ui/common/side_insets.dart';
+import 'package:dsh_app/ui/hive/hive_page.dart';
+import 'package:dsh_app/ui/shell/home_shell.dart';
+import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
+import 'package:flutter_test/flutter_test.dart';
+
+import '../chat/support/harness.dart';
+import '../hive/hive_sample.dart';
+import '../shell/adaptive/support.dart';
+
+final desktopNow = DateTime.fromMillisecondsSinceEpoch(hiveNow);
+
+/// A window [size] at DPR 1, no system insets, as a computer has; the desktop layout on.
+void useDesktop(WidgetTester tester, Size size) {
+  debugDesktop = true;
+  pairClock = () => desktopNow;
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = size;
+  tester.view.padding = FakeViewPadding.zero;
+  tester.view.viewPadding = FakeViewPadding.zero;
+  addTearDown(() {
+    tester.view.reset();
+    debugDesktop = false;
+    pairClock = DateTime.now;
+  });
+}
+
+GatewayPairing samplePairing([Duration left = const Duration(minutes: 4, seconds: 32)]) => GatewayPairing(
+  link:
+      'dshgo://pair?v=1&k=q3Jm0x7VQpN1fW8sKc2LrYb6TgHd9ZeA4uiOE5nSvMI&s=Hk2t9wQ'
+      '&n=%E4%B9%A6%E6%88%BF%E7%94%B5%E8%84%91&a=192.168.1.8:47120',
+  expires: desktopNow.add(left),
+);
+
+List<GatewayDevice> sampleDevices() => [
+  GatewayDevice(
+    id: 'p1',
+    name: '小米 14',
+    platform: 'android',
+    online: true,
+    path: GatewayPath.lan,
+    lastSeen: desktopNow,
+  ),
+  GatewayDevice(
+    id: 'c1',
+    name: '公司电脑',
+    platform: 'windows',
+    computer: true,
+    online: true,
+    path: GatewayPath.relay,
+    lastSeen: desktopNow,
+  ),
+  GatewayDevice(id: 'p2', name: 'iPad', platform: 'ios', lastSeen: desktopNow.subtract(const Duration(hours: 3))),
+];
+
+GatewayState sampleGateway({GatewayPairing? pairing, List<GatewayDevice>? devices}) => GatewayState(
+  id: 'k3f9a',
+  name: '书房电脑',
+  listening: true,
+  port: 47120,
+  addresses: const ['192.168.1.8:47120'],
+  pairing: pairing,
+  devices: devices ?? sampleDevices(),
+);
+
+class FakeComputer extends ThisComputerController {
+  FakeComputer(this.initial);
+
+  final ThisComputer initial;
+  final calls = <String>[];
+
+  @override
+  ThisComputer build() => initial;
+
+  GatewayState get _gateway => state.gateway ?? sampleGateway(devices: const []);
+
+  void _set({GatewayPairing? pairing, bool clearPairing = false, List<GatewayDevice>? devices, String? name}) {
+    final g = _gateway;
+    state = ThisComputer(
+      phase: ThisComputerPhase.ready,
+      gateway: GatewayState(
+        id: g.id,
+        name: name ?? g.name,
+        listening: true,
+        port: g.port,
+        addresses: g.addresses,
+        pairing: clearPairing ? null : pairing ?? g.pairing,
+        devices: devices ?? g.devices,
+      ),
+    );
+  }
+
+  /// A phone took the code.
+  void arrive(GatewayDevice device) => _set(clearPairing: true, devices: [device, ..._gateway.devices]);
+
+  @override
+  Future<void> retry() async => calls.add('retry');
+
+  @override
+  Future<void> pair() async {
+    calls.add('pair');
+    _set(pairing: samplePairing(const Duration(minutes: 5)));
+  }
+
+  @override
+  Future<void> cancelPairing() async => _set(clearPairing: true);
+
+  @override
+  Future<void> join(String link) async => calls.add('join $link');
+
+  @override
+  Future<void> rename(String name) async => _set(name: name);
+
+  @override
+  Future<void> remove(String deviceId) async {
+    calls.add('remove $deviceId');
+    _set(
+      devices: [
+        for (final d in _gateway.devices)
+          if (d.id != deviceId) d,
+      ],
+    );
+  }
+}
+
+const sampleAgents = [
+  AgentBackendInfo(id: 'claude', label: 'Claude Code', acp: false, installed: true, auth: 'ok', version: '2.1.346'),
+  AgentBackendInfo(id: 'codex', label: 'Codex', acp: false, installed: true, auth: 'missing', version: '0.177.4'),
+  AgentBackendInfo(id: 'acp:agy', label: 'Antigravity', acp: true, installed: false, installVersion: '1.4.0'),
+];
+
+class _Known extends KnownAgents {
+  @override
+  List<KnownAgent> build() => const [
+    KnownAgent(id: 'claude', label: 'Claude Code'),
+    KnownAgent(id: 'codex', label: 'Codex'),
+    KnownAgent(id: 'acp:agy', label: 'Antigravity'),
+  ];
+}
+
+class FixedDesktopLayout extends DesktopLayoutController {
+  FixedDesktopLayout(this.initial);
+
+  final DesktopLayout initial;
+
+  @override
+  DesktopLayout build() => initial;
+
+  @override
+  Future<void> keep() async {}
+
+  @override
+  Future<void> setFolded(bool folded) async => state = state.copyWith(folded: folded);
+}
+
+class FixedFirstRun extends DesktopFirstRunController {
+  FixedFirstRun(this.done);
+
+  final bool done;
+
+  @override
+  bool? build() => done;
+
+  @override
+  Future<void> finish() async => state = true;
+}
+
+List<Override> desktopOverrides({
+  String? session = 's1',
+  ThisComputer? computer,
+  FakeComputer? fake,
+  DesktopLayout layout = const DesktopLayout(loaded: true),
+  bool firstRunDone = true,
+  bool panelOpen = true,
+  List<AgentBackendInfo> agents = sampleAgents,
+  List<HiveSource> Function()? hive,
+}) => [
+  ...homeOverrides(
+    session: session,
+    prefs: LayoutPrefs(loaded: true, panelOpen: panelOpen),
+  ),
+  thisComputerProvider.overrideWith(
+    () =>
+        fake ??
+        FakeComputer(
+          computer ??
+              ThisComputer(
+                phase: ThisComputerPhase.ready,
+                gateway: sampleGateway(pairing: samplePairing()),
+              ),
+        ),
+  ),
+  desktopLayoutProvider.overrideWith(() => FixedDesktopLayout(layout)),
+  desktopFirstRunDoneProvider.overrideWith(() => FixedFirstRun(firstRunDone)),
+  hiveSourcesProvider.overrideWith((ref) => (hive ?? hiveSample)()),
+  knownAgentsProvider.overrideWith(_Known.new),
+  hiveClockProvider.overrideWithValue(() => hiveNow),
+  agentNewChatCwdProvider.overrideWithValue('/work/dsh-app'),
+  agentBackendsProvider.overrideWith((ref) async => AgentBackendsSnapshot(backends: agents, live: const [])),
+  agentLiveProvider.overrideWith((ref) async => const []),
+  agentHostSettingsProvider.overrideWith((ref) async => null),
+  modelChannelsProvider.overrideWith((ref) async => null),
+];
+
+/// The home screen as the desktop app shows it.
+Widget desktopApp({
+  Brightness brightness = Brightness.light,
+  Locale locale = AppLocale.zhCN,
+  required List<Override> overrides,
+}) {
+  AppLocale.use(locale);
+  addTearDown(() => AppLocale.use(AppLocale.zhCN));
+  return ProviderScope(
+    overrides: overrides,
+    child: MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: testTheme(Brightness.light),
+      darkTheme: testTheme(Brightness.dark),
+      themeMode: brightness == Brightness.dark ? ThemeMode.dark : ThemeMode.light,
+      locale: locale,
+      supportedLocales: AppLocale.supported,
+      localizationsDelegates: const [L10n.delegate, ...GlobalMaterialLocalizations.delegates],
+      builder: (context, child) => MirroredSideInsets(child: child!),
+      home: HomeShell(chatBuilder: (openDrawer) => ChatScreen(onOpenDrawer: openDrawer, backdrop: false)),
+    ),
+  );
+}

@@ -258,7 +258,7 @@ class SessionsDrawer extends ConsumerWidget {
       ),
     ];
     final list = ScrollEdgeFade(
-      child: _SessionList(onClose: onClose, now: now),
+      child: DrawerSessionList(onClose: onClose, now: now),
     );
 
     const radius = BorderRadius.only(topRight: Radius.circular(AppShape.xl), bottomRight: Radius.circular(AppShape.xl));
@@ -481,8 +481,9 @@ class _ViewOptionsKey extends ConsumerWidget {
   }
 }
 
-class _SessionList extends ConsumerWidget {
-  const _SessionList({required this.onClose, this.now});
+/// The active host's conversations as the drawer lists them (also the desktop sidebar's).
+class DrawerSessionList extends ConsumerWidget {
+  const DrawerSessionList({super.key, required this.onClose, this.now});
 
   final VoidCallback onClose;
   final DateTime? now;
