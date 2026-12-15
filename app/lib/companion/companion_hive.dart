@@ -169,9 +169,13 @@ class CompanionHive extends Notifier<CompanionHiveState> {
   CompanionHiveState build() {
     ref.listen(hiveFrontProvider, (_, _) => _check());
     // Nobody to tell and nothing that shows them: the rooms are read again when she is back.
-    ref.onCancel(() => _rest(true));
-    ref.onResume(() => _rest(false));
-    ref.onDispose(() => _rest(true));
+    ref.onCancel(_rest);
+    ref.onResume(() {
+      _resting = false;
+      // Not here: a page may be in the middle of building.
+      if (state.rooms.isNotEmpty) _soon ??= Timer(const Duration(milliseconds: 1500), _check);
+    });
+    ref.onDispose(_rest);
     _loaded = _load();
     return const CompanionHiveState();
   }
@@ -208,9 +212,8 @@ class CompanionHive extends Notifier<CompanionHiveState> {
 
   bool _resting = false;
 
-  void _rest(bool rest) {
-    _resting = rest;
-    if (!rest) return _check();
+  void _rest() {
+    _resting = true;
     _soon?.cancel();
     _later?.cancel();
     _soon = _later = null;
