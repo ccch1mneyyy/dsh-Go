@@ -1905,6 +1905,27 @@
       }
     }
   },
+  "peersCut": "后面还有 {count} 字，在 {agent} 的对话里",
+  "@peersCut": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "format": "decimalPattern"
+      },
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "peersWhole": "看原文 · {count} 字",
+  "@peersWhole": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "format": "decimalPattern"
+      }
+    }
+  },
   "agentSettingsTitle": "Agent 设置",
   "agentSettingsEntryHint": "登录、API Key 和新对话默认值",
   "agentSettingsSignInGroup": "账号与登录",

@@ -20,5 +20,9 @@
   "peersSays": "{agent}：{text}",
   "@peersSays": {"placeholders": {"agent": {"type": "String"}, "text": {"type": "String"}}},
   "peersReplyTo": "回答 {agent}",
-  "@peersReplyTo": {"placeholders": {"agent": {"type": "String"}}}
+  "@peersReplyTo": {"placeholders": {"agent": {"type": "String"}}},
+  "peersCut": "后面还有 {count} 字，在 {agent} 的对话里",
+  "@peersCut": {"placeholders": {"count": {"type": "int", "format": "decimalPattern"}, "agent": {"type": "String"}}},
+  "peersWhole": "看原文 · {count} 字",
+  "@peersWhole": {"placeholders": {"count": {"type": "int", "format": "decimalPattern"}}}
 }

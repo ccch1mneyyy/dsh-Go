@@ -828,7 +828,11 @@ AgentChatView _peersMany() => _sessionView([
   for (final (index, (tool, args, result)) in [
     ('send', {'to': 'codex', 'message': '找出登录里会重复提交的地方。'}, 'a1 is with Codex (codex/01a2).'),
     ('send', {'to': 'dsh', 'message': '看一下登录接口的超时设得合不合适。'}, 'a2 is with DSH (dsh/s1).'),
-    ('wait', <String, Object?>{}, 'DSH (dsh/s1) answered a2:\n\n现在是 60 秒，太长了，建议改成 15 秒。'),
+    (
+      'wait',
+      <String, Object?>{},
+      'DSH (dsh/s1) answered a2:\n\n现在是 60 秒，太长了，建议改成 15 秒。\n\n${'登录接口正常在两秒内返回。超过十五秒基本是网络断了，继续等只会让人以为卡住。' * 12}',
+    ),
     ('wait', <String, Object?>{}, null),
   ].indexed) ...[
     {

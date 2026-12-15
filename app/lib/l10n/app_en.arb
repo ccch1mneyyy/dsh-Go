@@ -907,6 +907,8 @@
   "peersWaiting": "Waiting for {agents}",
   "peersSays": "{agent}: {text}",
   "peersReplyTo": "answers {agent}",
+  "peersCut": "{count} more characters in {agent}’s conversation",
+  "peersWhole": "Read it all · {count} characters",
   "agentSettingsTitle": "Agent settings",
   "agentSettingsEntryHint": "Sign-in, API keys and new chat defaults",
   "agentSettingsSignInGroup": "Account and sign-in",

@@ -134,6 +134,23 @@ test('reading another conversation cuts long messages, and one alone comes whole
   assert.equal(await s.peers.call(a, 'read', { from: b, before: 'm1' }), '#m0 asked: short');
 });
 
+test('a long answer comes cut at a line, and whole when asked for', async () => {
+  const whole = `Two problems.\n${'x'.repeat(99)}\n`.repeat(60).trim();
+  const s = stage(['dsh', 'codex'], async ({ agent, text, call }) => {
+    if (agent === 'codex') { assert.match(text, /begin with its point in one line/); return whole; }
+    await call('send', { to: 'codex', message: 'review' });
+    const got = await call('wait');
+    const [, start, all] = /answered a1:\n\n([^]*)\n\n… \(cut; read\(from: "a1"\) gives all (\d+) characters\)$/.exec(got);
+    assert(start.length <= 4000 && start.length > 3800 && whole.startsWith(`${start}\n`));
+    assert.equal(Number(all), whole.length);
+    assert.equal(await call('read', { from: 'a1' }), whole);
+    return 'done';
+  });
+  const dsh = s.open('dsh');
+  await s.person(dsh, 'go'); await settle();
+  assert.deepEqual(s.sessions.get(dsh).said, ['done']);
+});
+
 test('at random: every ask ends, nobody is left waiting', async () => {
   const total = { asks: 0, waits: 0, forgotten: 0, parked: 0 };
   for (let seed = 0; seed < Number(process.env.RUNS ?? 300); seed++) {

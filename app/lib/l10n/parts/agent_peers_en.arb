@@ -14,5 +14,7 @@
   "peersTalk": "With {agents}",
   "peersWaiting": "Waiting for {agents}",
   "peersSays": "{agent}: {text}",
-  "peersReplyTo": "answers {agent}"
+  "peersReplyTo": "answers {agent}",
+  "peersCut": "{count} more characters in {agent}’s conversation",
+  "peersWhole": "Read it all · {count} characters"
 }

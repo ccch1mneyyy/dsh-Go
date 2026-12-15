@@ -34,6 +34,21 @@ void main() {
     );
   });
 
+  test('an answer that came cut says how long all of it is', () {
+    final message = PeerMessage.parse(
+      'Codex (codex/1) answered a1:\n\nTwo problems.\nFirst…\n\n… (cut; read(from: "a1") gives all 18000 characters)\n\nStill open: a6 (Codex (codex/3)).',
+    ).single;
+    expect((message.text, message.length), ('Two problems.\nFirst…', 18000));
+  });
+
+  test('the headline is the first line, without its marks', () {
+    String headline(String text) =>
+        PeerMessage(kind: PeerMessageKind.note, label: '', address: '', text: text).headline;
+    expect(headline('\n## Two problems in `submit()`\n\n1. …'), 'Two problems in submit()');
+    expect(headline('**锁好了**，出错也会解开。\n细节如下'), '锁好了，出错也会解开。');
+    expect(headline('3 of 5 pass'), '3 of 5 pass');
+  });
+
   ToolChatItem tool(String name, String args, [String? result]) => ToolChatItem(
     callId: args,
     name: name,

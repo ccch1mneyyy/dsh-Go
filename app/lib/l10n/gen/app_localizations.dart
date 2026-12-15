@@ -5543,6 +5543,18 @@ abstract class L10n {
   /// **'回答 {agent}'**
   String peersReplyTo(String agent);
 
+  /// No description provided for @peersCut.
+  ///
+  /// In zh, this message translates to:
+  /// **'后面还有 {count} 字，在 {agent} 的对话里'**
+  String peersCut(int count, String agent);
+
+  /// No description provided for @peersWhole.
+  ///
+  /// In zh, this message translates to:
+  /// **'看原文 · {count} 字'**
+  String peersWhole(int count);
+
   /// No description provided for @agentSettingsTitle.
   ///
   /// In zh, this message translates to:

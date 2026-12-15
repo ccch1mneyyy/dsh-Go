@@ -95,8 +95,6 @@ class _PeerBubble extends StatefulWidget {
 }
 
 class _PeerBubbleState extends State<_PeerBubble> {
-  static const _foldedHeight = 208.0;
-
   late final String? _question = switch (widget.message) {
     PeerMessage(kind: PeerMessageKind.answer || PeerMessageKind.noAnswer, :final ask?) => askedIn(widget.items, ask),
     _ => null,
@@ -185,22 +183,35 @@ class _PeerBubbleState extends State<_PeerBubble> {
                     padding: const EdgeInsets.only(bottom: 8),
                     child: _Quote(text: question),
                   ),
-                if (folded)
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: _foldedHeight),
-                    child: ShaderMask(
-                      shaderCallback: (rect) => const LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [Colors.black, Colors.black, Colors.transparent],
-                        stops: [0, 0.72, 1],
-                      ).createShader(rect),
-                      blendMode: BlendMode.dstIn,
-                      child: SingleChildScrollView(physics: const NeverScrollableScrollPhysics(), child: body),
-                    ),
-                  )
-                else
+                if (folded) ...[
+                  Text(
+                    widget.message.headline,
+                    maxLines: 4,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyLarge,
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        context.l10n.peersWhole(widget.message.length ?? widget.message.text.length),
+                        style: theme.textTheme.bodySmall?.copyWith(color: DshColors.of(context).textTertiary),
+                      ),
+                      const SizedBox(width: 4),
+                      const StreamChevron(open: false),
+                    ],
+                  ),
+                ] else
                   body,
+                if (widget.message.length case final length? when !folded)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      context.l10n.peersCut(length - widget.message.text.length, peerName(widget.message.address)),
+                      style: theme.textTheme.bodySmall?.copyWith(color: DshColors.of(context).textTertiary),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -277,10 +288,7 @@ class _PeerTalkState extends State<PeerTalk> {
     String together(Iterable<String> names) => names.toSet().join(l10n.botsNameSeparator);
     final open = _chosen ?? row.live;
     final last = switch (lines.lastOrNull) {
-      final line? => l10n.peersSays(
-        peerName(line.mine ? widget.self : line.message.address),
-        line.message.text.replaceAll(RegExp(r'\s+'), ' '),
-      ),
+      final line? => l10n.peersSays(peerName(line.mine ? widget.self : line.message.address), line.message.headline),
       null => '',
     };
     return Column(

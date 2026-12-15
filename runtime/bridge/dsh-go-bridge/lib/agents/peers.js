@@ -18,6 +18,9 @@ const BUDGET = 20;
 const WAIT_MS = 150_000;
 const MAX_TEXT = 100_000;
 const SHOWN = 2_000;
+// An answer longer than this comes cut: whoever asked carries it in its context from then on,
+// and can read the rest if the beginning does not do.
+const LONG = 4_000, LONG_KEPT = 32;
 
 export class PeerError extends Error {}
 
@@ -28,6 +31,7 @@ export class Peers {
   #drivers;
   #parties = new Map(); // session key -> party
   #asks = new Map(); // id -> ask, until its author has the answer
+  #long = new Map(); // id -> the whole of an answer that was cut
   #numbered = 0;
   #delivered = 0;
   #logger;
@@ -238,6 +242,7 @@ export class Peers {
   }
 
   #read({ from, count = 5, before } = {}) {
+    if (this.#long.has(from)) return this.#long.get(from);
     const read = typeof from === 'string' ? this.#driver(from)?.read(from) : undefined;
     if (!read) throw new PeerError(`there is no conversation ${from}; call peers to see which there are`);
     const end = before === undefined ? read.length : read.findIndex(item => item.id === before);
@@ -325,15 +330,23 @@ export class Peers {
   #asked(ask, lead) {
     const how = lead
       ? `Answer with send(reply_to: "${ask.id}") before you go on.`
-      : `What you say last in this turn goes back as the answer. If something is unclear, ask back with send(to: "${ask.from}").`;
+      : `What you say last in this turn goes back as the answer; begin with its point in one line. If something is unclear, ask back with send(to: "${ask.from}").`;
     return `${lead ? `${lead}\n\n` : ''}${ask.id} from ${this.#name(ask.from)}, another agent working for the same person:\n\n${ask.text}\n\n${how}`;
+  }
+
+  #cut({ id, answer }) {
+    if (answer.length <= LONG) return answer;
+    this.#long.set(id, answer);
+    if (this.#long.size > LONG_KEPT) this.#long.delete(this.#long.keys().next().value);
+    const line = answer.lastIndexOf('\n', LONG);
+    return `${answer.slice(0, line > LONG / 2 ? line : LONG).trimEnd()}\n\n… (cut; read(from: "${id}") gives all ${answer.length} characters)`;
   }
 
   #answered(ask) {
     this.#asks.delete(ask.id);
     const who = this.#name(ask.to);
     switch (ask.state) {
-      case 'answered': return `${who} answered ${ask.id}:\n\n${ask.answer || '(it finished without saying anything)'}`;
+      case 'answered': return `${who} answered ${ask.id}:\n\n${this.#cut(ask) || '(it finished without saying anything)'}`;
       case 'unanswered': return `${who} ended its turn without answering ${ask.id}.`;
       case 'stopped': return `${who} was stopped before it could answer ${ask.id}.`;
       default: return `${who} could not answer ${ask.id}: ${ask.answer || ask.state}`;

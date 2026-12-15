@@ -20,7 +20,7 @@ export const PEER_TOOLS = [
       type: 'object',
       properties: {
         to: { type: 'string', description: 'An agent name or an address.' },
-        message: { type: 'string' },
+        message: { type: 'string', description: 'Its first line is the point in one sentence, for people who only glance; the rest follows.' },
         reply_to: { type: 'string', description: 'The ask this answers, such as a7, instead of `to`.' },
         expect_reply: { type: 'boolean', description: 'false: only a note, nobody is woken for it. Default true.' },
         cancel: { type: 'string', description: 'Take back this ask of yours; nothing else is needed.' },
@@ -38,7 +38,7 @@ export const PEER_TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        from: { type: 'string', description: 'An address from peers.' },
+        from: { type: 'string', description: 'An address from peers, or an ask whose answer came cut.' },
         count: { type: 'number', description: 'Default 5. With 1 the message comes whole.' },
         before: { type: 'string', description: 'Only messages before this id.' },
       },

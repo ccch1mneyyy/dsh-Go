@@ -19,7 +19,14 @@ enum PeerMessageKind {
 }
 
 class PeerMessage {
-  const PeerMessage({required this.kind, required this.label, required this.address, required this.text, this.ask});
+  const PeerMessage({
+    required this.kind,
+    required this.label,
+    required this.address,
+    required this.text,
+    this.ask,
+    this.length,
+  });
 
   final PeerMessageKind kind;
 
@@ -32,6 +39,15 @@ class PeerMessage {
   /// The ask this is, or is about (`a7`).
   final String? ask;
   final String text;
+
+  /// Its point: agents are told to put it in the first line. Plain, for a glance.
+  String get headline {
+    final line = text.split('\n').map((line) => line.trim()).firstWhere((line) => line.isNotEmpty, orElse: () => '');
+    return line.replaceFirst(RegExp(r'^(?:#{1,6}|[-*>]|\d+[.)])\s+'), '').replaceAll(RegExp(r'\*\*|__|`'), '');
+  }
+
+  /// How long the whole of it is, when [text] is only its beginning.
+  final int? length;
 
   static final _starts = RegExp(
     r'^(?:'
@@ -50,6 +66,8 @@ class PeerMessage {
     r'\n\n(?:What you say last in this turn goes back as the answer\.|Answer with send\(reply_to: "a\d+"\) before you go on\.|Still open: )[^\n]*\s*$',
   );
 
+  static final _cut = RegExp(r'\n\n… \(cut; read\(from: "a\d+"\) gives all (\d+) characters\)\s*$');
+
   /// The messages in an input the Host delivered for other agents; empty when
   /// [requestId] is somebody's own words.
   static List<PeerMessage> of(String? requestId, String input) =>
@@ -63,6 +81,7 @@ class PeerMessage {
         () {
           final end = index + 1 < starts.length ? starts[index + 1].start : input.length;
           final text = input.substring(start.end, end).trimRight().replaceFirst(_how, '');
+          final cut = _cut.firstMatch(text);
           final ask = start.namedGroup('ask') ?? start.namedGroup('answered');
           final silent = start.namedGroup('missed') ?? start.namedGroup('failed');
           return PeerMessage(
@@ -75,7 +94,8 @@ class PeerMessage {
             label: (start.namedGroup('asker') ?? start.namedGroup('noter') ?? start.namedGroup('answerer'))!,
             address: (start.namedGroup('askerAt') ?? start.namedGroup('noterAt') ?? start.namedGroup('answererAt'))!,
             ask: ask ?? silent,
-            text: text,
+            text: cut == null ? text : text.substring(0, cut.start),
+            length: cut == null ? null : int.parse(cut.group(1)!),
           );
         }(),
     ];

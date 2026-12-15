@@ -2923,6 +2923,24 @@ class L10nZh extends L10n {
   }
 
   @override
+  String peersCut(int count, String agent) {
+    final intl.NumberFormat countNumberFormat =
+        intl.NumberFormat.decimalPattern(localeName);
+    final String countString = countNumberFormat.format(count);
+
+    return '后面还有 $countString 字，在 $agent 的对话里';
+  }
+
+  @override
+  String peersWhole(int count) {
+    final intl.NumberFormat countNumberFormat =
+        intl.NumberFormat.decimalPattern(localeName);
+    final String countString = countNumberFormat.format(count);
+
+    return '看原文 · $countString 字';
+  }
+
+  @override
   String get agentSettingsTitle => 'Agent 设置';
 
   @override
