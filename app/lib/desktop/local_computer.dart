@@ -8,9 +8,12 @@ import 'dart:io';
 
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 
 import '../remote/ssh/agent_host_package.dart';
 import '../state/agent_host_state.dart' show agentHostPackageProvider;
+import '../state/connection_state.dart' show thisHostPlaceProvider;
+import '../state/hosts_state.dart' show HostRef, defaultHostProvider;
 import 'this_computer.dart';
 
 enum LocalHostFailure { noNode, oldNode, failed }
@@ -301,5 +304,15 @@ class LocalComputerController extends ThisComputerController {
   Future<void> remove(String deviceId) => _do('remove', id: deviceId);
 }
 
-/// What the desktop app overrides the providers with so that this computer is a host of the app.
 final localComputerProvider = NotifierProvider<LocalComputerController, ThisComputer>(LocalComputerController.new);
+
+/// What the desktop app puts over the providers so that this computer is a host of the app, and
+/// the one it starts on.
+List<Override> thisComputerOverrides() => [
+  defaultHostProvider.overrideWithValue(HostRef.thisComputer),
+  thisComputerProvider.overrideWith(LocalComputerController.new),
+  thisHostPlaceProvider.overrideWith(
+    (ref) =>
+        () => (ref.read(thisComputerProvider.notifier) as LocalComputerController).place(),
+  ),
+];

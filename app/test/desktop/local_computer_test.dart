@@ -11,6 +11,8 @@ import 'package:dsh_app/desktop/local_computer.dart';
 import 'package:dsh_app/desktop/this_computer.dart';
 import 'package:dsh_app/remote/ssh/agent_host_package.dart';
 import 'package:dsh_app/state/agent_host_state.dart';
+import 'package:dsh_app/state/connection_state.dart' show thisHostPlaceProvider;
+import 'package:dsh_app/state/hosts_state.dart' show HostRef, activeHostProvider;
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -71,6 +73,14 @@ void main() {
     await newer.ensure();
     expect(state().readAsStringSync(), contains('2.0.1+2'));
   }, skip: skip);
+
+  test('the desktop overrides make this computer the host the app starts on', () async {
+    final container = ProviderContainer(overrides: thisComputerOverrides());
+    addTearDown(container.dispose);
+    expect(container.read(activeHostProvider), HostRef.thisComputer);
+    expect(container.read(thisHostPlaceProvider), isNotNull);
+    container.dispose();
+  });
 
   test('the controller follows the gateway and does what it is asked', () async {
     final container = ProviderContainer(

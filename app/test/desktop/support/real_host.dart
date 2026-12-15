@@ -25,8 +25,18 @@ class RealHost {
   final AgentHostPlace place;
   final DshConnection connection;
 
-  static LocalHostPlace placeIn(Directory home) =>
-      LocalHostPlace(home: home, environment: {'DSH_HOME': '${home.path}/no-dsh'});
+  /// A home that finds no DSH of anyone's: the host looks on PATH and in the usual folders under
+  /// the home, so both are only Node's and the temporary home's.
+  static LocalHostPlace placeIn(Directory home) => LocalHostPlace(
+    home: home,
+    environment: {
+      'DSH_HOME': '${home.path}/no-dsh',
+      'PATH': File('${Process.runSync('node', ['-p', 'process.execPath']).stdout}'.trim()).parent.path,
+      'APPDATA': '${home.path}/appdata',
+      'LOCALAPPDATA': '${home.path}/localappdata',
+      'PNPM_HOME': '${home.path}/pnpm',
+    },
+  );
 
   static LocalHost hostIn(Directory home, {String id = '2.0.0+1'}) => LocalHost(
     place: placeIn(home),

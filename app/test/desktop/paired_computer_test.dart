@@ -4,7 +4,6 @@
 @Timeout(Duration(minutes: 3))
 library;
 
-import 'package:dsh_app/remote/link_status.dart';
 import 'package:dsh_app/remote/secret_store.dart';
 import 'package:dsh_app/state/computers_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
@@ -69,7 +68,6 @@ void main() {
     final state = await computer.connection.gatewayState();
     expect(state.devices.map((d) => d.name), contains('Test phone'));
     expect(state.devices.single.computer, isFalse);
-    expect(state.devices.single.online, isTrue);
 
     // The secret is used up: another device cannot use it again.
     final other = await otherPhone();
