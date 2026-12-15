@@ -5,7 +5,6 @@ import 'package:flutter/widgets.dart';
 
 import '../../clipboard/paste_button_messenger.dart';
 import '../../desktop/channels.dart';
-import '../../desktop/platform.dart';
 
 /// 动画时钟防跳帧。
 ///
@@ -58,8 +57,6 @@ class SteadyFrameBinding extends WidgetsFlutterBinding {
   }
 
   @override
-  BinaryMessenger createBinaryMessenger() {
-    final messenger = clipboardMessengerFor(Platform.operatingSystem, super.createBinaryMessenger());
-    return isDesktop ? DesktopMessenger(messenger) : messenger;
-  }
+  BinaryMessenger createBinaryMessenger() =>
+      withDesktopChannels(clipboardMessengerFor(Platform.operatingSystem, super.createBinaryMessenger()));
 }

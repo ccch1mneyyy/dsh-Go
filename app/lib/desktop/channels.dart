@@ -11,6 +11,8 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
+import 'platform.dart';
+
 import 'native/app_channel.dart';
 import 'native/feel_channel.dart';
 import 'native/files_channel.dart';
@@ -47,6 +49,10 @@ abstract final class DesktopChannels {
 class _NotAvailable {
   const _NotAvailable();
 }
+
+/// [inner] with the desktop answers on a computer, as it is on a phone. Every binding's
+/// `createBinaryMessenger` goes through this.
+BinaryMessenger withDesktopChannels(BinaryMessenger inner) => isDesktop ? DesktopMessenger(inner) : inner;
 
 /// Wraps [inner], the engine's messenger, with the desktop answers above.
 class DesktopMessenger implements BinaryMessenger {
