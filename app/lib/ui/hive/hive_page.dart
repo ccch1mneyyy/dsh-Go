@@ -27,6 +27,7 @@ import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'hive_bits.dart';
+import 'hive_front.dart';
 import 'hive_map.dart';
 import 'hive_panel.dart';
 import 'hive_timeline.dart';
@@ -42,7 +43,7 @@ final hiveClockProvider = Provider<int Function()>(
 class HivePage extends ConsumerStatefulWidget {
   const HivePage({super.key});
 
-  static Route<void> route() => MaterialPageRoute<void>(builder: (_) => const HivePage());
+  static Route<void> route() => MaterialPageRoute<void>(builder: (_) => const HiveInFront(child: HivePage()));
 
   @override
   ConsumerState<HivePage> createState() => _HivePageState();

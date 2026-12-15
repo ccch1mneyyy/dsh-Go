@@ -36,6 +36,7 @@ import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'hive_bits.dart';
 import 'hive_doing.dart';
+import 'hive_front.dart';
 import 'hive_map.dart' show HiveTint;
 import 'hive_page.dart' show hiveClockProvider;
 import 'hive_panel.dart' show openHiveSession;
@@ -46,7 +47,9 @@ class RoomPage extends ConsumerStatefulWidget {
 
   final String room;
 
-  static Route<void> route(String room) => MaterialPageRoute<void>(builder: (_) => RoomPage(room: room));
+  static Route<void> route(String room) => MaterialPageRoute<void>(
+    builder: (_) => HiveInFront(room: room, child: RoomPage(room: room)),
+  );
 
   @override
   ConsumerState<RoomPage> createState() => _RoomPageState();

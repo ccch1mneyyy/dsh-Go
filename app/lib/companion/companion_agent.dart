@@ -18,11 +18,14 @@ import '../l10n/l10n.dart';
 import '../notify/chat_alerts.dart' show companionHostKey;
 import '../state/chat_state.dart';
 import '../state/connection_state.dart';
+import '../state/agent_backend_state.dart' show agentNewChatCwdProvider;
+import '../state/agent_known_state.dart' show knownAgentsProvider;
 import '../state/android_features.dart';
 import '../state/hosts_state.dart';
 import '../state/models_state.dart';
 import '../state/read_list_identity.dart';
 import '../state/run_pulse.dart' show estimateTokens;
+import '../state/sessions_state.dart' show localWorkspaceDir;
 import '../state/settings_state.dart';
 import '../state/talk_days_state.dart';
 import 'companion_agent_loop.dart';
@@ -35,6 +38,8 @@ import 'companion_agent_tools.dart';
 import 'companion_context.dart';
 import 'companion_elapsed_clock.dart';
 import 'companion_session_tools.dart';
+import 'companion_hive.dart';
+import 'companion_hive_tools.dart';
 import 'companion_host_memory_transport.dart';
 import 'companion_light.dart';
 import 'companion_memory.dart';
@@ -63,6 +68,7 @@ part 'companion_agent_full_session.dart';
 part 'companion_agent_resident.dart';
 part 'companion_agent_notices.dart';
 part 'companion_agent_screen_classifier.dart';
+part 'companion_agent_telling.dart';
 
 /// One phone loop in either room mode. The caller supplies the tool bindings
 /// once per original user source, including any genuine foreground capability.

@@ -18786,6 +18786,108 @@ abstract class L10n {
   /// **'没绑上，稍后再试一次。'**
   String get companionBindSessionFailed;
 
+  /// No description provided for @companionHiveLineDecide.
+  ///
+  /// In zh, this message translates to:
+  /// **'「{room}」那边等你拿个主意：{question}'**
+  String companionHiveLineDecide(String room, String question);
+
+  /// No description provided for @companionHiveLineChoose.
+  ///
+  /// In zh, this message translates to:
+  /// **'「{room}」那边等你拿个主意：{question}（{options}）'**
+  String companionHiveLineChoose(String room, String question, String options);
+
+  /// No description provided for @companionHiveLineAllow.
+  ///
+  /// In zh, this message translates to:
+  /// **'{agent} 在「{room}」里停着，等你点一下允许，去看看？'**
+  String companionHiveLineAllow(String room, String agent);
+
+  /// No description provided for @companionHiveLineTrouble.
+  ///
+  /// In zh, this message translates to:
+  /// **'「{room}」里 {agent} 做不下去了：{reason}'**
+  String companionHiveLineTrouble(String room, String agent, String reason);
+
+  /// No description provided for @companionHiveLineStuck.
+  ///
+  /// In zh, this message translates to:
+  /// **'「{room}」停在「{task}」了，要我去催一声吗？'**
+  String companionHiveLineStuck(String room, String task);
+
+  /// No description provided for @companionHiveLinePaused.
+  ///
+  /// In zh, this message translates to:
+  /// **'「{room}」里来回说了好多遍，先停下了。要继续吗？'**
+  String companionHiveLinePaused(String room);
+
+  /// No description provided for @companionHiveLineDone.
+  ///
+  /// In zh, this message translates to:
+  /// **'「{room}」做完啦：{result}'**
+  String companionHiveLineDone(String room, String result);
+
+  /// No description provided for @companionHiveLineDonePlain.
+  ///
+  /// In zh, this message translates to:
+  /// **'「{room}」做完啦，去看看？'**
+  String companionHiveLineDonePlain(String room);
+
+  /// No description provided for @companionHiveAway.
+  ///
+  /// In zh, this message translates to:
+  /// **'{device}没连上'**
+  String companionHiveAway(String device);
+
+  /// No description provided for @companionHiveCard.
+  ///
+  /// In zh, this message translates to:
+  /// **'群「{room}」，{status}'**
+  String companionHiveCard(String room, String status);
+
+  /// No description provided for @companionHiveHelpers.
+  ///
+  /// In zh, this message translates to:
+  /// **'默认找谁帮忙'**
+  String get companionHiveHelpers;
+
+  /// No description provided for @companionHiveHelpersAbout.
+  ///
+  /// In zh, this message translates to:
+  /// **'让她请 Agent 做事，没说找谁时，就找这几位。'**
+  String get companionHiveHelpersAbout;
+
+  /// No description provided for @companionHiveHelpersAll.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录好的都找'**
+  String get companionHiveHelpersAll;
+
+  /// No description provided for @companionHiveHelpersAllAbout.
+  ///
+  /// In zh, this message translates to:
+  /// **'在正在用的设备上'**
+  String get companionHiveHelpersAllAbout;
+
+  /// No description provided for @companionHiveHelpersCount.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 位'**
+  String companionHiveHelpersCount(int count);
+
+  /// No description provided for @companionHiveHelpersNotHere.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台设备上没有'**
+  String get companionHiveHelpersNotHere;
+
+  /// No description provided for @companionHiveHelpersNobody.
+  ///
+  /// In zh, this message translates to:
+  /// **'连上有 Agent 的设备，就能在这里选。'**
+  String get companionHiveHelpersNobody;
+
   /// No description provided for @automaticDiagnosticsRecover.
   ///
   /// In zh, this message translates to:
