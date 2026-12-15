@@ -84,6 +84,7 @@ export async function dialGateway({ addresses, hostKey, identity, hello, pingMs,
       socket.write(frame(session.writeHandshake(Buffer.from(JSON.stringify({ v: 1, ...hello })))));
     });
     if (reply.error) throw new GatewayError(reply.error);
+    messages.max = 65535;
     return { wire: new Wire({ socket, session, initiator: true, messages, pingMs }), reply, socket };
   } catch (failure) {
     socket.destroy();
@@ -132,9 +133,9 @@ export class Gateway extends EventEmitter {
    * `listen`: `{host, port, discoveryPort}` (a `discoveryPort` of null is none); `name`; `pingMs`;
    * `backoff` `{min, max}`; `handshakeMs`; `maxPending`.
    */
-  constructor({ dataRoot, version, token, target, node, dsh, name, listen = {}, pingMs, backoff = {}, handshakeMs = 10_000, maxPending = 16, logger }) {
+  constructor({ dataRoot, version, token, target, node, dsh, name, listen = {}, pingMs, backoff = {}, handshakeMs = 10_000, maxPending = 16, pairingMs = PAIRING_MS, logger }) {
     super();
-    Object.assign(this, { version, token, target, node, dsh, pingMs, handshakeMs, maxPending, logger });
+    Object.assign(this, { version, token, target, node, dsh, pingMs, handshakeMs, maxPending, pairingMs, logger });
     this.listenOptions = { host: '0.0.0.0', port: 0, discoveryPort: DISCOVERY_PORT, ...listen };
     this.backoff = { min: 1000, max: 60_000, ...backoff };
     this.#dir = join(dataRoot, 'gateway');
@@ -245,10 +246,10 @@ export class Gateway extends EventEmitter {
   async pair() {
     if (this.#pairing && this.#pairing.expires > Date.now()) return this.state();
     const secret = randomBytes(16).toString('base64url');
-    const expires = Date.now() + PAIRING_MS;
+    const expires = Date.now() + this.pairingMs;
     this.#pairing = { secret, expires, link: undefined };
     clearTimeout(this.#pairTimer);
-    this.#pairTimer = setTimeout(() => this.cancel(), PAIRING_MS);
+    this.#pairTimer = setTimeout(() => this.cancel(), this.pairingMs);
     this.#pairTimer.unref();
     this.#sync();
     await this.#whenListening();
@@ -279,6 +280,7 @@ export class Gateway extends EventEmitter {
     if (!pairing || pairing.expires <= Date.now() || typeof given !== 'string' || !same(given, pairing.secret)) return false;
     clearTimeout(this.#pairTimer);
     this.#pairing = null;
+    this.#changedSoon();
     return true;
   }
 
@@ -334,6 +336,7 @@ export class Gateway extends EventEmitter {
       if (!reply.device) return void socket.end(sealed);
       socket.write(sealed);
       this.#pending.delete(socket);
+      messages.max = 65535; // the limit was for strangers
       this.#adopt(reply.device, new Wire({ socket, session, initiator: false, messages, pingMs: this.pingMs }), false);
     };
   }
@@ -343,9 +346,11 @@ export class Gateway extends EventEmitter {
     if (hello.v !== 1) return { body: { v: 1, error: 'version' } };
     const id = fingerprint(publicKey);
     let device = this.#devices.get(id);
+    // A known device that pairs again (two computers joining each other) uses the secret up too.
+    const paired = hello.pair !== undefined && this.#takeSecret(hello.pair);
     if (!device) {
       if (hello.pair === undefined) return { body: { v: 1, error: 'unknown' } };
-      if (!this.#takeSecret(hello.pair)) return { body: { v: 1, error: 'expired' } };
+      if (!paired) return { body: { v: 1, error: 'expired' } };
       device = { id, publicKey: publicKey.toString('base64url'), name: text(hello.name, 64) || 'device', platform: text(hello.platform, 32), kind: hello.kind === 'computer' ? 'computer' : 'app', lastSeen: Date.now() };
       this.#add(device);
     }
