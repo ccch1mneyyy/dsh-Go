@@ -32,6 +32,11 @@ set(CMAKE_CXX_FLAGS_PROFILE "${CMAKE_CXX_FLAGS_RELEASE}")
 # Use Unicode for all projects.
 add_definitions(-DUNICODE -D_UNICODE)
 
+# Sources are UTF-8. Without this a machine whose code page is not UTF-8 (936 here) reads the
+# plugins' non-ASCII comments as C4819, which their /WX turns into errors.
+# /FS: flutter_webrtc compiles many files in parallel into one PDB.
+add_compile_options(/utf-8 /FS)
+
 # Compilation settings that should be applied to most targets.
 #
 # Be cautious about adding new options here, as plugins use this function by
@@ -105,4 +110,10 @@ install(DIRECTORY "${PROJECT_BUILD_DIR}/${FLUTTER_ASSET_DIR_NAME}"
 # Install the AOT library on non-Debug builds only.
 install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   CONFIGURATIONS Profile;Release
+  COMPONENT Runtime)
+
+# The tray icon: tray_manager reads it from flutter_assets, and a pubspec asset would put the
+# same bytes into the Android and HarmonyOS packages too.
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/runner/resources/app_icon.ico"
+  DESTINATION "${INSTALL_BUNDLE_DATA_DIR}/${FLUTTER_ASSET_DIR_NAME}/desktop"
   COMPONENT Runtime)

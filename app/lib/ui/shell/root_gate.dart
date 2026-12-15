@@ -9,6 +9,7 @@ import '../../l10n/l10n.dart';
 import '../../launch/launch_state.dart';
 import '../../launch/startup_trace.dart';
 import '../../runtime/local_footprint.dart';
+import '../../desktop/platform.dart';
 import '../../diagnostics/diagnostics_publish.dart';
 import '../../diagnostics/automatic_diagnostics.dart';
 import '../../runtime/runtime_bridge.dart';
@@ -59,7 +60,10 @@ OnboardingStep? initialOnboardingStep({
   required OnboardingPrefs prefs,
   bool hasCustomProvider = false,
 }) {
-  final installedCurrent = status.installedVersion != null && status.installedVersion == status.bundledVersion;
+  // The phone's set-up unpacks a Linux guest and asks for a key; a computer has neither, and
+  // its own first run is the desktop app's (docs/design/desktop.md).
+  if (isDesktop) return null;
+  final installedCurrent =status.installedVersion != null && status.installedVersion == status.bundledVersion;
   final needsRuntime = switch (status.phase) {
     RuntimePhase.notInstalled || RuntimePhase.installing => true,
     RuntimePhase.error => !installedCurrent,
