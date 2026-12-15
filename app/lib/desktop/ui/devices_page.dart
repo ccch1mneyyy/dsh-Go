@@ -79,13 +79,7 @@ class DevicesPage extends ConsumerWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Semantics(
-                    header: true,
-                    child: Text(
-                      l10n.desktopDevices,
-                      style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
-                    ),
-                  ),
+                  Semantics(header: true, child: Text(l10n.desktopDevices, style: theme.textTheme.headlineLarge)),
                   const SizedBox(height: 6),
                   Row(
                     children: [

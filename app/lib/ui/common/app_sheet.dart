@@ -241,9 +241,26 @@ class _DeskSheetRoute<T> extends PopupRoute<T> {
   }
 
   @override
-  Widget buildModalBarrier() => Padding(
-    padding: const EdgeInsets.only(top: desktopTitleBar),
-    child: super.buildModalBarrier(),
+  Widget buildModalBarrier() => Stack(
+    children: [
+      // The title bar dims with the rest but stays the window's: it still moves and closes it.
+      Positioned(
+        top: 0,
+        left: 0,
+        right: 0,
+        height: desktopTitleBar,
+        child: IgnorePointer(
+          child: FadeTransition(
+            opacity: CurvedAnimation(parent: animation!, curve: barrierCurve),
+            child: ColoredBox(color: barrierColor),
+          ),
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.only(top: desktopTitleBar),
+        child: super.buildModalBarrier(),
+      ),
+    ],
   );
 
   @override

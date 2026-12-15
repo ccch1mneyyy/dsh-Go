@@ -6449,7 +6449,7 @@
   "desktopHiveActivity": "动态",
   "desktopDshRunning": "在运行",
   "desktopDshFound": "已找到",
-  "desktopDshStart": "启动",
+  "desktopNeedsPart": "还差一个运行组件",
   "desktopWelcome": "欢迎使用 DSH Go",
   "desktopWelcomeText": "先看看这台电脑上有什么，再连上手机",
   "desktopStepComputer": "这台电脑",

@@ -11,7 +11,6 @@ import '../../launch/startup_trace.dart';
 import '../../runtime/local_footprint.dart';
 import '../../desktop/platform.dart';
 import '../../desktop/ui/desktop_layout_state.dart';
-import '../../desktop/ui/first_run.dart';
 import '../../desktop/window.dart';
 import '../../diagnostics/diagnostics_publish.dart';
 import '../../diagnostics/automatic_diagnostics.dart';
@@ -450,9 +449,7 @@ class _RootGateState extends ConsumerState<RootGate> {
                 )
               : null);
     final waitingUiMode = pendingStep == null && !uiModeLoaded;
-    // A computer's first run is its own (scan this computer, pair a phone), never the phone's.
-    final desktopFirstRun = isDesktop && widget.home == null ? ref.watch(desktopFirstRunDoneProvider) : true;
-    if (!settings.loaded || !runtime.loaded || !prefs.loaded || waitingUiMode || desktopFirstRun == null) {
+    if (!settings.loaded || !runtime.loaded || !prefs.loaded || waitingUiMode) {
       StartupTrace.mark(
         'waiting: settings ${settings.loaded}, engine ${runtime.loaded}, setup ${prefs.loaded}, uiMode $uiModeLoaded',
       );
@@ -468,9 +465,8 @@ class _RootGateState extends ConsumerState<RootGate> {
           _resumeBeside(prefs.setupStep, runtime.status);
         }
       }
-      if (desktopFirstRun == false) {
-        child = DesktopFirstRun(onDone: () => unawaited(ref.read(desktopFirstRunDoneProvider.notifier).finish()));
-      } else if (_step case final step?) {
+      // A computer's first run is the desktop frame's own, inside its window (desktop_frame.dart).
+      if (_step case final step?) {
         child = OnboardingFlow(
           step: step,
           chooseRuntime: _chooseRuntime,
@@ -516,9 +512,7 @@ class _RootGateState extends ConsumerState<RootGate> {
       switchInCurve: AppMotion.enter,
       switchOutCurve: AppMotion.exit,
       child: KeyedSubtree(
-        key: ValueKey(
-          child is _Splash ? 'splash' : (_step == null && desktopFirstRun != false ? 'home' : 'onboarding'),
-        ),
+        key: ValueKey(child is _Splash ? 'splash' : (_step == null ? 'home' : 'onboarding')),
         child: child,
       ),
     );

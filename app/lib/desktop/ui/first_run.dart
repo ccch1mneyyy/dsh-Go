@@ -470,18 +470,13 @@ class _DshRow extends ConsumerWidget {
             ? l10n.desktopDshFound
             : l10n.desktopCanInstall,
       ].join(' · '),
-      trailing: !dsh.installed
-          ? OutlinedButton(
-              style: _AgentRow._small(theme),
-              onPressed: () => unawaited(presence.install()),
-              child: Text(l10n.agentSettingsInstall),
-            )
-          : dsh.running
+      // Found is enough: the host starts it when a conversation needs it.
+      trailing: dsh.installed
           ? DrawnCheck(size: 16, color: colors.success)
           : OutlinedButton(
               style: _AgentRow._small(theme),
-              onPressed: () => unawaited(presence.start()),
-              child: Text(l10n.desktopDshStart),
+              onPressed: () => unawaited(presence.install()),
+              child: Text(l10n.agentSettingsInstall),
             ),
     );
   }
@@ -505,7 +500,11 @@ class _AgentRow extends ConsumerWidget {
       lit: lit,
       mark: AgentMark(id: backend.id, label: backend.label, size: 34),
       label: backend.label,
-      about: [?backend.version, if (installable) l10n.desktopCanInstall else state].join(' · '),
+      // Claude runs through a component of its own that the host fetches, also where Claude Code is installed.
+      about: [
+        ?backend.version,
+        if (!installable) state else if (backend.id == 'claude') l10n.desktopNeedsPart else l10n.desktopCanInstall,
+      ].join(' · '),
       trailing: installing
           ? const AgentRowSpinner()
           : installable

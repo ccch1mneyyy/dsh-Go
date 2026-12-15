@@ -85,7 +85,7 @@
   "desktopHiveActivity": "Activity",
   "desktopDshRunning": "Running",
   "desktopDshFound": "Found",
-  "desktopDshStart": "Start",
+  "desktopNeedsPart": "Needs one component",
   "desktopWelcome": "Welcome to DSH Go",
   "desktopWelcomeText": "First what this computer has, then your phone",
   "desktopStepComputer": "This computer",

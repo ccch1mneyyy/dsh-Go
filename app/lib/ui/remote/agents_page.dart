@@ -26,6 +26,7 @@ import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../desktop/platform.dart';
 import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/agent_host_state.dart';
@@ -65,7 +66,9 @@ class AgentsPage extends ConsumerWidget {
     final host = ref.watch(activeHostProvider);
     final hostView = ref.watch(agentHostProvider(host));
     // A computer where agents are off, being set up, or could not be: the switch says it.
-    if (connection != null && hostView.supported && (!hostView.on && backends == null || hostView.service == null && hostView.on)) {
+    if (connection != null &&
+        hostView.supported &&
+        (!hostView.on && backends == null || hostView.service == null && hostView.on)) {
       return AppPage.list(
         title: l10n.agentsTitle,
         subtitle: Text(connection.label, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -147,7 +150,8 @@ class AgentsPage extends ConsumerWidget {
         overflow: TextOverflow.ellipsis,
       ),
       children: [
-        const HiveEntry(),
+        // A computer's window has 蜂巢 beside this page already.
+        if (!isDesktop) const HiveEntry(),
         AgentLiveCard(
           live: ref.watch(agentLiveProvider).value ?? snapshot.value?.live ?? const [],
           labelOf: (id) => backends.where((b) => b.id == id).firstOrNull?.label ?? id,
