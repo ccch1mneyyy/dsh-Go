@@ -27,7 +27,8 @@ class _HiveInFrontState extends ConsumerState<HiveInFront> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final front = ModalRoute.isCurrentOf(context) ?? true;
+    // A part of the desktop window behind another keeps its pages but stops ticking.
+    final front = (ModalRoute.isCurrentOf(context) ?? true) && TickerMode.valuesOf(context).enabled;
     if (front != _front) _tell(_front = front);
   }
 

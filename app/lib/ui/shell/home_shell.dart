@@ -11,6 +11,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../desktop/platform.dart';
+import '../../desktop/ui/desktop_frame.dart';
 import '../../links/app_links.dart';
 import '../../pets/overlay_channel.dart' show petOverlayChannelProvider;
 import '../../pets/pet_overlay_bridge.dart';
@@ -414,6 +416,17 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                       const ForumLinkHost(),
                       // DS Bot: keeps its feed and notifications alive with the shell.
                       const BotAlertsHost(),
+                      // A computer: its own window frame; no drawer or quick panel to pull.
+                      if (isDesktop)
+                        DesktopFrame(
+                          chat: chat,
+                          panel: external
+                              ? const AgentDetailPanel(key: ValueKey('agent-detail-panel'))
+                              : sessionId == null
+                              ? null
+                              : SessionDetailPage.panel(key: ValueKey(sessionId), sessionId: sessionId),
+                        ),
+                      if (!isDesktop)
                       ListenableBuilder(
                         listenable: openSignals,
                         builder: (context, child) =>
@@ -461,6 +474,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                           ),
                         ),
                       ),
+                      if (!isDesktop)
                       Positioned.fill(
                         // The open drawer and its scrim take the swipe that pushes it
                         // back; closed, nothing here is hit.
@@ -480,6 +494,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                           ),
                         ),
                       ),
+                      if (!isDesktop)
                       Positioned.fill(
                         child: RawGestureDetector(
                           behavior: HitTestBehavior.deferToChild,

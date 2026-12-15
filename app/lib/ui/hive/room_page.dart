@@ -38,7 +38,7 @@ import 'hive_bits.dart';
 import 'hive_doing.dart';
 import 'hive_front.dart';
 import 'hive_map.dart' show HiveTint;
-import 'hive_page.dart' show hiveClockProvider;
+import 'hive_page.dart' show HivePage, hiveClockProvider;
 import 'hive_panel.dart' show openHiveSession;
 import 'room_board.dart';
 
@@ -48,7 +48,10 @@ class RoomPage extends ConsumerStatefulWidget {
   final String room;
 
   static Route<void> route(String room) => MaterialPageRoute<void>(
-    builder: (_) => HiveInFront(room: room, child: RoomPage(room: room)),
+    builder: (_) => HiveInFront(
+      room: room,
+      child: RoomPage(room: room),
+    ),
   );
 
   @override
@@ -102,6 +105,63 @@ class _RoomPageState extends ConsumerState<RoomPage> {
     final doing = view.tasks.values.where((task) => task.state == RoomTaskState.doing).toList();
     final question = room.question, to = view.seats[_to], stuck = model.stuck(room, now);
 
+    final wide = MediaQuery.sizeOf(context).width >= HivePage.wideMin;
+    // What waits under the talk: work going on, what is held up, the line to write on.
+    final foot = <Widget>[
+      if (view.paused || doing.isNotEmpty || stuck != null) _working(context, model, room, doing, stuck, now),
+      for (final cell in model.heldUp(room)) _heldUp(context, model, cell),
+      if (!room.over && room.away.isNotEmpty)
+        Container(
+          alignment: AlignmentDirectional.centerStart,
+          padding: const EdgeInsets.fromLTRB(18, 2, 18, 8),
+          child: Text(
+            l10n.roomAway(room.away.map((seat) => hiveAgentName(seat.agent, seat.label)).join('、')),
+            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          ),
+        ),
+      if (question != null && watch != null)
+        _Question(key: ValueKey(question.rev), room: room, task: question, watch: watch),
+      if (watch != null) ...[
+        SizedBox(
+          height: 32,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            children: [
+              HiveKey(label: l10n.hiveEverybody, on: to == null, onTap: () => setState(() => _to = null)),
+              for (final seat in view.seats.values)
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(start: 6),
+                  child: HiveKey(
+                    label: hiveAgentName(seat.agent, seat.label),
+                    leading: HiveMark(seat.agent, name: seat.label, size: 19),
+                    on: to?.id == seat.id,
+                    onTap: () {
+                      setState(() => _to = seat.id);
+                      _line.requestFocus();
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: EdgeInsets.fromLTRB(
+            12,
+            8,
+            12,
+            10 + (MediaQuery.viewInsetsOf(context).bottom > 0 ? 0 : MediaQuery.paddingOf(context).bottom),
+          ),
+          child: HiveInput(
+            height: 46,
+            focusNode: _line,
+            hint: hiveSayTo(l10n, to == null ? l10n.hiveEverybody : hiveAgentName(to.agent, to.label)),
+            onSend: (text) => hiveTry(context, () => watch.say(room.id, text, to: to?.id)),
+          ),
+        ),
+      ],
+    ];
+
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: dshSystemOverlay(theme.brightness),
       child: AppBackdrop(
@@ -110,64 +170,45 @@ class _RoomPageState extends ConsumerState<RoomPage> {
           body: SafeArea(
             bottom: false,
             child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: side),
+              padding: EdgeInsets.symmetric(horizontal: wide ? 16 : side),
               child: Column(
                 children: [
                   _header(context, room),
-                  RoomBoard(room: room, model: model, now: now),
-                  Expanded(child: _talk(context, room, model, events, now)),
-                  if (view.paused || doing.isNotEmpty || stuck != null)
-                    _working(context, model, room, doing, stuck, now),
-                  for (final cell in model.heldUp(room)) _heldUp(context, model, cell),
-                  if (!room.over && room.away.isNotEmpty)
-                    Container(
-                      alignment: AlignmentDirectional.centerStart,
-                      padding: const EdgeInsets.fromLTRB(18, 2, 18, 8),
-                      child: Text(
-                        l10n.roomAway(room.away.map((seat) => hiveAgentName(seat.agent, seat.label)).join('、')),
-                        style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                      ),
-                    ),
-                  if (question != null && watch != null)
-                    _Question(key: ValueKey(question.rev), room: room, task: question, watch: watch),
-                  if (watch != null) ...[
-                    SizedBox(
-                      height: 32,
-                      child: ListView(
-                        scrollDirection: Axis.horizontal,
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                  if (wide)
+                    Expanded(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        spacing: 20,
                         children: [
-                          HiveKey(label: l10n.hiveEverybody, on: to == null, onTap: () => setState(() => _to = null)),
-                          for (final seat in view.seats.values)
-                            Padding(
-                              padding: const EdgeInsetsDirectional.only(start: 6),
-                              child: HiveKey(
-                                label: hiveAgentName(seat.agent, seat.label),
-                                leading: HiveMark(seat.agent, name: seat.label, size: 19),
-                                on: to?.id == seat.id,
-                                onTap: () {
-                                  setState(() => _to = seat.id);
-                                  _line.requestFocus();
-                                },
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.topCenter,
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(maxWidth: AppSpace.readingWidth + 40),
+                                child: Column(
+                                  children: [
+                                    Expanded(child: _talk(context, room, model, events, now)),
+                                    ...foot,
+                                  ],
+                                ),
                               ),
                             ),
+                          ),
+                          // The tasks beside the talk, all of them in view.
+                          SizedBox(
+                            width: 360,
+                            child: SingleChildScrollView(
+                              padding: const EdgeInsets.only(bottom: 16),
+                              child: RoomBoard(room: room, model: model, now: now, most: double.infinity),
+                            ),
+                          ),
                         ],
                       ),
-                    ),
-                    Padding(
-                      padding: EdgeInsets.fromLTRB(
-                        12,
-                        8,
-                        12,
-                        10 + (MediaQuery.viewInsetsOf(context).bottom > 0 ? 0 : MediaQuery.paddingOf(context).bottom),
-                      ),
-                      child: HiveInput(
-                        height: 46,
-                        focusNode: _line,
-                        hint: hiveSayTo(l10n, to == null ? l10n.hiveEverybody : hiveAgentName(to.agent, to.label)),
-                        onSend: (text) => hiveTry(context, () => watch.say(room.id, text, to: to?.id)),
-                      ),
-                    ),
+                    )
+                  else ...[
+                    RoomBoard(room: room, model: model, now: now),
+                    Expanded(child: _talk(context, room, model, events, now)),
+                    ...foot,
                   ],
                 ],
               ),

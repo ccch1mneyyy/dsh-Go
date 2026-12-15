@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../desktop/platform.dart';
 import '../../l10n/l10n.dart';
 import '../../state/agents_state.dart' show headerAgentsProvider;
 import '../../state/header_schedule_state.dart';
@@ -163,6 +164,10 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
     // Wide windows: next to the rail (it has its own ≡) the key goes, and ≡
     // says what it does there (fold or unfold the list).
     final chrome = AdaptiveChrome.maybeOf(context);
+    // A computer's wide window: the keys stay near the reading column, not at its far edges.
+    final side = isDesktop
+        ? math.max(12.0, (MediaQuery.sizeOf(context).width - AppSpace.readingWidth - 240) / 2).floorToDouble()
+        : 12.0;
     // The stack is only as tall as the bar; the fade runs 14dp past it, so it
     // must not clip (a clipped fade is a hard line right under the pills).
     return Stack(
@@ -217,7 +222,7 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
                 ),
         ),
         Padding(
-          padding: EdgeInsets.fromLTRB(12, top, 12, 0),
+          padding: EdgeInsets.fromLTRB(side, top, side, 0),
           child: BackdropGroup(
             child: SizedBox(
               key: const ValueKey('chat-header-bar'),

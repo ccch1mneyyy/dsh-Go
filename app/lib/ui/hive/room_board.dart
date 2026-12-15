@@ -19,11 +19,14 @@ import 'hive_doing.dart';
 import 'hive_map.dart' show HiveTint;
 
 class RoomBoard extends StatefulWidget {
-  const RoomBoard({super.key, required this.room, required this.model, required this.now});
+  const RoomBoard({super.key, required this.room, required this.model, required this.now, this.most});
 
   final HiveRoom room;
   final HiveModel model;
   final int now;
+
+  /// The tallest its list gets; by default under half the page, so the talk stays in view.
+  final double? most;
 
   @override
   State<RoomBoard> createState() => _RoomBoardState();
@@ -40,7 +43,8 @@ class _RoomBoardState extends State<RoomBoard> {
     if (tasks.isEmpty) return const SizedBox.shrink();
     final quiet = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
     // Never more than half of the page: the talk stays in view.
-    final most = MediaQuery.sizeOf(context).height * (MediaQuery.viewInsetsOf(context).bottom > 0 ? 0.2 : 0.42);
+    final most =
+        widget.most ?? MediaQuery.sizeOf(context).height * (MediaQuery.viewInsetsOf(context).bottom > 0 ? 0.2 : 0.42);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: HivePane(
