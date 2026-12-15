@@ -87,6 +87,23 @@ void main() {
     expect(news(), isEmpty, reason: 'whoever stopped it knows');
   });
 
+  test('work on a device out of reach does not stand still', () {
+    room
+      ..put({
+        'by': 'you',
+        'seat': {'id': 'dsh', 'agent': 'dsh', 'node': 'laptop', 'label': 'DSH'},
+      })
+      ..add('t1', '补测试')
+      ..take('dsh', 't1');
+    rest();
+    now = now.add(const Duration(minutes: 2));
+    expect(news(), isEmpty);
+
+    room.change('dsh', 't1', {'state': 'open', 'who': null});
+    now = now.add(const Duration(minutes: 2));
+    expect(news().single.kind, CompanionHiveNewsKind.stuck, reason: 'nobody has it any more');
+  });
+
   test('the end comes once for each thing the person asked, with the last word on the whole', () {
     room
       ..add('t1', '给按钮上锁')
@@ -136,10 +153,7 @@ void main() {
     String line(CompanionHiveNews news) => companionHiveLine(appL10n, '发版', news);
     expect(line(choose), '「发版」那边等你拿个主意：用哪一把？（正式 / 测试）');
     expect(line(const CompanionHiveNews(key: 'paused:1', kind: CompanionHiveNewsKind.stuck)), contains('继续'));
-    expect(
-      line(const CompanionHiveNews(key: 'done:1', kind: CompanionHiveNewsKind.done, text: '')),
-      '「发版」做完啦，去看看？',
-    );
+    expect(line(const CompanionHiveNews(key: 'done:1', kind: CompanionHiveNewsKind.done, text: '')), '「发版」做完啦，去看看？');
     final note = companionHiveNote(room: 'r1', title: '发版', news: choose, said: true);
     expect(note, allOf(contains('r1'), contains('t1'), contains('只是资料'), contains('正式 / 测试')));
     final long = companionHiveNote(

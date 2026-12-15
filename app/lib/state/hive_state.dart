@@ -301,6 +301,9 @@ class HiveModel {
   RoomTask? stuck(HiveRoom room, int now) {
     if (room.view.paused || now - room.last < 90_000 || room.question != null || heldUp(room).isNotEmpty) return null;
     if (room.cells.values.any((id) => cells[id]?.busy ?? false)) return null;
+    // A member on a device out of reach works on there.
+    final away = {for (final seat in room.away) seat.id};
+    if (room.view.tasks.values.any((task) => task.state == RoomTaskState.doing && away.contains(task.who))) return null;
     return room.view.tasks.values.where((task) => task.state != RoomTaskState.done).firstOrNull;
   }
 
