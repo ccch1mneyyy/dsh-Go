@@ -42,6 +42,7 @@ import '../pets/pet_perch.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import '../update/update_sheet.dart' show checkForUpdates;
+import 'agent/agent_mark.dart';
 import 'chat_rows.dart';
 import 'chat_rows_cache.dart';
 import 'media/media_paths.dart';
@@ -60,6 +61,7 @@ import 'widgets/change_card.dart';
 import 'widgets/command_row.dart';
 import 'widgets/message_stamp.dart';
 import 'widgets/notice_row.dart';
+import 'widgets/peer_message.dart';
 import 'widgets/question_card.dart';
 import 'widgets/stream_motion.dart';
 import 'widgets/tool_row.dart';
@@ -1128,7 +1130,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
   /// 间距先按它算,交接时不跳)、斜杠指令、非错误提示。
   /// 它们自带上下 4 的留白,彼此之间不再加间距(图形块之间正好 8)。
   static bool _isProcess(ChatRow? row) => switch (row) {
-    ToolCallRow() || ToolGroupRow() || CommandNoticeRow() => true,
+    ToolCallRow() || ToolGroupRow() || PeerTalkRow() || CommandNoticeRow() => true,
     AssistantRow(:final item) => item.text.trimLeft().isEmpty && (item.reasoning.trim().isNotEmpty || item.streaming),
     NoticeRowData(:final item) => item.kind != 'error',
     _ => false,
@@ -1532,7 +1534,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     final (seq, messageKey, directTurn) = switch (row) {
       AssistantRow(:final item) => (item.seq, item.rowKey, null),
       ToolCallRow(:final item) => (item.seq, null, null),
-      ToolGroupRow(:final tools) => (tools.first.seq, null, null),
+      ToolGroupRow(:final tools) || PeerTalkRow(:final tools) => (tools.first.seq, null, null),
       TurnProcessRow(:final trace) => (null, null, trace.turn),
       _ => (null, null, null),
     };
@@ -1570,6 +1572,8 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
   }
 
   Widget _userBubble(String key, UserChatItem item) {
+    final fromPeers = PeerMessage.of(item.requestId, item.text);
+    if (fromPeers.isNotEmpty) return PeerMessages(messages: fromPeers, items: _builtState?.items ?? const []);
     final bubble = UserBubble(
       text: withoutAppNotes(item.text),
       attachments: item.images.isEmpty && item.files.isEmpty
@@ -1622,6 +1626,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
         autoAnswered: _autoAnswered,
         onOpenSubagent: _openSubagent,
       ),
+      final PeerTalkRow row => PeerTalk(row: row, self: AgentMark.dshId),
       final TurnProcessRow row => TurnProcess(
         row: row,
         settle: _settling.remove(row.key),

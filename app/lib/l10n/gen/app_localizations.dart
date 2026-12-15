@@ -5447,6 +5447,102 @@ abstract class L10n {
   /// **'没保存上：{error}'**
   String agentInstructionSaveFailed(String error);
 
+  /// No description provided for @peersToolList.
+  ///
+  /// In zh, this message translates to:
+  /// **'看看有哪些 Agent'**
+  String get peersToolList;
+
+  /// No description provided for @peersToolSend.
+  ///
+  /// In zh, this message translates to:
+  /// **'发给别的 Agent'**
+  String get peersToolSend;
+
+  /// No description provided for @peersToolWait.
+  ///
+  /// In zh, this message translates to:
+  /// **'等回复'**
+  String get peersToolWait;
+
+  /// No description provided for @peersToolRead.
+  ///
+  /// In zh, this message translates to:
+  /// **'看对话'**
+  String get peersToolRead;
+
+  /// No description provided for @peersAsk.
+  ///
+  /// In zh, this message translates to:
+  /// **'问 {agent}'**
+  String peersAsk(String agent);
+
+  /// No description provided for @peersTell.
+  ///
+  /// In zh, this message translates to:
+  /// **'留言给 {agent}'**
+  String peersTell(String agent);
+
+  /// No description provided for @peersReply.
+  ///
+  /// In zh, this message translates to:
+  /// **'回答'**
+  String get peersReply;
+
+  /// No description provided for @peersWithdraw.
+  ///
+  /// In zh, this message translates to:
+  /// **'撤回提问'**
+  String get peersWithdraw;
+
+  /// No description provided for @peersAsks.
+  ///
+  /// In zh, this message translates to:
+  /// **'问'**
+  String get peersAsks;
+
+  /// No description provided for @peersAnswers.
+  ///
+  /// In zh, this message translates to:
+  /// **'回答'**
+  String get peersAnswers;
+
+  /// No description provided for @peersNotes.
+  ///
+  /// In zh, this message translates to:
+  /// **'留言'**
+  String get peersNotes;
+
+  /// No description provided for @peersSilent.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有答复'**
+  String get peersSilent;
+
+  /// No description provided for @peersTalk.
+  ///
+  /// In zh, this message translates to:
+  /// **'和 {agents} 商量'**
+  String peersTalk(String agents);
+
+  /// No description provided for @peersWaiting.
+  ///
+  /// In zh, this message translates to:
+  /// **'等 {agents} 回复'**
+  String peersWaiting(String agents);
+
+  /// No description provided for @peersSays.
+  ///
+  /// In zh, this message translates to:
+  /// **'{agent}：{text}'**
+  String peersSays(String agent, String text);
+
+  /// No description provided for @peersReplyTo.
+  ///
+  /// In zh, this message translates to:
+  /// **'回答 {agent}'**
+  String peersReplyTo(String agent);
+
   /// No description provided for @agentSettingsTitle.
   ///
   /// In zh, this message translates to:

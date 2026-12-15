@@ -2863,6 +2863,66 @@ class L10nZh extends L10n {
   }
 
   @override
+  String get peersToolList => '看看有哪些 Agent';
+
+  @override
+  String get peersToolSend => '发给别的 Agent';
+
+  @override
+  String get peersToolWait => '等回复';
+
+  @override
+  String get peersToolRead => '看对话';
+
+  @override
+  String peersAsk(String agent) {
+    return '问 $agent';
+  }
+
+  @override
+  String peersTell(String agent) {
+    return '留言给 $agent';
+  }
+
+  @override
+  String get peersReply => '回答';
+
+  @override
+  String get peersWithdraw => '撤回提问';
+
+  @override
+  String get peersAsks => '问';
+
+  @override
+  String get peersAnswers => '回答';
+
+  @override
+  String get peersNotes => '留言';
+
+  @override
+  String get peersSilent => '没有答复';
+
+  @override
+  String peersTalk(String agents) {
+    return '和 $agents 商量';
+  }
+
+  @override
+  String peersWaiting(String agents) {
+    return '等 $agents 回复';
+  }
+
+  @override
+  String peersSays(String agent, String text) {
+    return '$agent：$text';
+  }
+
+  @override
+  String peersReplyTo(String agent) {
+    return '回答 $agent';
+  }
+
+  @override
   String get agentSettingsTitle => 'Agent 设置';
 
   @override

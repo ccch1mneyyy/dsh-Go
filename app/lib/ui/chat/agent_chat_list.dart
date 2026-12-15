@@ -21,6 +21,7 @@ import 'widgets/change_card.dart';
 import 'widgets/command_row.dart';
 import 'widgets/message_stamp.dart';
 import 'widgets/notice_row.dart';
+import 'widgets/peer_message.dart';
 import 'widgets/question_card.dart';
 import 'widgets/tool_row.dart';
 import 'widgets/turn_footnote.dart';
@@ -321,6 +322,8 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
 
   /// The files sent with a message show as cards, not as the paths the agent reads.
   Widget _sent(UserChatItem item, String key) {
+    final fromPeers = PeerMessage.of(item.requestId, item.text);
+    if (fromPeers.isNotEmpty) return PeerMessages(messages: fromPeers, items: widget.items);
     final (:text, :files) = splitUploadedFiles(item.text);
     return UserBubble(
       text: text,
@@ -374,6 +377,10 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
         onRespond: respond,
         onAllowAll: widget.readOnly ? null : widget.onAllowAlways,
         onOpenSubagent: widget.onOpenSubagent,
+      ),
+      final PeerTalkRow row => PeerTalk(
+        row: row,
+        self: ref.read(agentChatProvider).session?.backendId ?? '',
       ),
       // The list draws the fold itself, with this for the rows inside.
       TurnProcessRow() => const SizedBox.shrink(),

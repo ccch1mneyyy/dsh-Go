@@ -152,7 +152,7 @@ export class Peers {
       if (ask?.to !== party.key) throw new PeerError(`nobody asked you ${replyTo}`);
       if (!open(ask)) throw new PeerError(`${replyTo} is already settled (${ask.state})`);
       this.#settle(ask, 'answered', message);
-      return `${replyTo} is answered.`;
+      return `${replyTo} is answered, back to ${this.#name(ask.from)}.`;
     }
     if (typeof to !== 'string' || !to) throw new PeerError('say whom it is for (`to`), or which ask it answers (`reply_to`)');
     if (to === party.key) throw new PeerError('that is you');

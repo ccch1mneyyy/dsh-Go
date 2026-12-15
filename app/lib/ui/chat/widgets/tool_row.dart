@@ -26,6 +26,7 @@ import '../tool_view.dart';
 import '../turn_summary.dart';
 import 'approval_card.dart';
 import 'change_card.dart' show DiffCounts;
+import 'peer_message.dart' show peerMark;
 import 'question_reply_card.dart';
 import 'stream_motion.dart';
 import 'stream_row.dart';
@@ -150,6 +151,7 @@ class _ToolRowState extends State<ToolRow> {
     final phone = v.phoneResult;
     final heading = (
       name: v.name,
+      peer: v.peer,
       verb: v.verb,
       summary: blocked ? l10n.chatToolNeedsApproval : title ?? v.summary,
       code: v.summaryIsCode && !blocked && title == null,
@@ -226,6 +228,7 @@ typedef _TrailData = ({
 
 typedef _Heading = ({
   String name,
+  String? peer,
   String verb,
   String summary,
   bool code,
@@ -243,7 +246,7 @@ class _ToolHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dsh = DshColors.of(context);
-    final (:name, :verb, :summary, :code, :blocked, :expanded, :opens, :trail) = heading;
+    final (:name, :peer, :verb, :summary, :code, :blocked, :expanded, :opens, :trail) = heading;
     final failed = trail.status == ToolStatus.failed && !blocked && (trail.phone?.fault ?? true);
     final summaryColor = failed ? dsh.danger : dsh.textTertiary;
     final summaryStyle = code
@@ -258,7 +261,12 @@ class _ToolHeader extends StatelessWidget {
         onTap: onTap,
         child: Row(
           children: [
-            if (blocked) const _LockGlyph() else ToolGlyph(name: name, size: StreamRow.lead),
+            if (blocked)
+              const _LockGlyph()
+            else if (peer != null)
+              peerMark(peer, size: StreamRow.lead)
+            else
+              ToolGlyph(name: name, size: StreamRow.lead),
             const SizedBox(width: StreamRow.gap),
             TextShimmer(verb, style: StreamRow.label(context), active: trail.kind == 'spinner', exclusive: true),
             if (summary.isNotEmpty) ...[

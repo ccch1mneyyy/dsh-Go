@@ -3174,6 +3174,66 @@ class L10nEn extends L10n {
   }
 
   @override
+  String get peersToolList => 'See who is here';
+
+  @override
+  String get peersToolSend => 'Message an agent';
+
+  @override
+  String get peersToolWait => 'Wait for an answer';
+
+  @override
+  String get peersToolRead => 'Read a conversation';
+
+  @override
+  String peersAsk(String agent) {
+    return 'Ask $agent';
+  }
+
+  @override
+  String peersTell(String agent) {
+    return 'Note to $agent';
+  }
+
+  @override
+  String get peersReply => 'Answer';
+
+  @override
+  String get peersWithdraw => 'Withdraw the ask';
+
+  @override
+  String get peersAsks => 'asks';
+
+  @override
+  String get peersAnswers => 'answers';
+
+  @override
+  String get peersNotes => 'left a note';
+
+  @override
+  String get peersSilent => 'did not answer';
+
+  @override
+  String peersTalk(String agents) {
+    return 'With $agents';
+  }
+
+  @override
+  String peersWaiting(String agents) {
+    return 'Waiting for $agents';
+  }
+
+  @override
+  String peersSays(String agent, String text) {
+    return '$agent: $text';
+  }
+
+  @override
+  String peersReplyTo(String agent) {
+    return 'answers $agent';
+  }
+
+  @override
   String get agentSettingsTitle => 'Agent settings';
 
   @override

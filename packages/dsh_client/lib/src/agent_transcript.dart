@@ -1153,6 +1153,11 @@ class AgentTranscript {
         if (entry.value != null) entry.key: entry.value,
     }, meta);
 
+    // The Host's own tools for talking to other agents, as a DSH session has them.
+    if (name.startsWith('mcp__peers__')) {
+      final tool = name.substring('mcp__peers__'.length);
+      return _Normal(tool == 'peers' ? tool : 'peers_$tool', args, null);
+    }
     switch (name) {
       case 'Bash' || 'PowerShell' || 'execute':
         return to('bash', {

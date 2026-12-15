@@ -1,0 +1,18 @@
+{
+  "peersToolList": "See who is here",
+  "peersToolSend": "Message an agent",
+  "peersToolWait": "Wait for an answer",
+  "peersToolRead": "Read a conversation",
+  "peersAsk": "Ask {agent}",
+  "peersTell": "Note to {agent}",
+  "peersReply": "Answer",
+  "peersWithdraw": "Withdraw the ask",
+  "peersAsks": "asks",
+  "peersAnswers": "answers",
+  "peersNotes": "left a note",
+  "peersSilent": "did not answer",
+  "peersTalk": "With {agents}",
+  "peersWaiting": "Waiting for {agents}",
+  "peersSays": "{agent}: {text}",
+  "peersReplyTo": "answers {agent}"
+}
