@@ -214,6 +214,7 @@ void main() {
         for (var i = 0; i < 100 && events == null; i++) {
           await settle(tester);
         }
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
         events!.onReady();
         await settle(tester, 30);
         final container = ProviderScope.containerOf(tester.element(find.byType(CompanionPage)));

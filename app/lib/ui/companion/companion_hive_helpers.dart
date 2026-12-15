@@ -15,6 +15,10 @@ import '../hive/hive_bits.dart';
 import '../settings/settings_widgets.dart';
 import '../theme/app_icons.dart';
 
+/// What the Host in use calls [id]; its bare name when it is not there.
+String _label(List<KnownAgent> known, String id) =>
+    known.where((agent) => agent.id == id).firstOrNull?.label ?? id.replaceFirst('acp:', '');
+
 class CompanionHelpersTile extends ConsumerWidget {
   const CompanionHelpersTile({super.key, required this.onTap});
 
@@ -23,7 +27,6 @@ class CompanionHelpersTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n, picked = ref.watch(companionHiveHelpersProvider), known = ref.watch(knownAgentsProvider);
-    String name(String id) => hiveAgentName(id, known.where((agent) => agent.id == id).firstOrNull?.label ?? id);
     return SettingsTile(
       key: const ValueKey('companion-helpers'),
       icon: AppIcons.hive,
@@ -31,7 +34,7 @@ class CompanionHelpersTile extends ConsumerWidget {
       title: l10n.companionHiveHelpers,
       value: Text(switch (picked) {
         null => l10n.companionHiveHelpersAll,
-        [final one] => name(one),
+        [final one] => hiveAgentName(one, _label(known, one)),
         _ => l10n.companionHiveHelpersCount(picked.length),
       }),
       onTap: onTap,
@@ -40,7 +43,7 @@ class CompanionHelpersTile extends ConsumerWidget {
 }
 
 Future<void> showCompanionHelpersSheet(BuildContext context) =>
-    showAppSheet<void>(context, builder: (_) => const CompanionHelpersSheet());
+    showAppSheet<void>(context, isScrollControlled: true, builder: (_) => const CompanionHelpersSheet());
 
 class CompanionHelpersSheet extends ConsumerWidget {
   const CompanionHelpersSheet({super.key});
@@ -108,7 +111,7 @@ class CompanionHelpersSheet extends ConsumerWidget {
                 children: [
                   for (final (:id, :label) in here) agent(id, label),
                   for (final id in gone)
-                    agent(id, known.where((agent) => agent.id == id).firstOrNull?.label ?? id, away: true),
+                    agent(id, _label(known, id), away: true),
                 ],
               ),
           ],

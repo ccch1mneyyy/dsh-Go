@@ -49,11 +49,13 @@ class CompanionHiveCard extends ConsumerWidget {
 
     return HivePane(
       solid: solid,
+      radius: solid ? 24 : AppShape.lg,
       onTap: live == null ? null : () => unawaited(Navigator.of(context).push(RoomPage.route(room))),
       // With answers to pick inside, each part is read by itself.
       label: options.isEmpty ? l10n.companionHiveCard(title, status) : null,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(15, 12, 13, 13),
+        // In line with her words above it.
+        padding: solid ? const EdgeInsets.fromLTRB(18, 13, 18, 14) : const EdgeInsets.fromLTRB(15, 12, 15, 13),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -80,7 +82,7 @@ class CompanionHiveCard extends ConsumerWidget {
             ExpandReveal(
               open: tasks > 0,
               child: Padding(
-                padding: const EdgeInsets.only(top: 10, right: 2),
+                padding: const EdgeInsets.only(top: 10),
                 child: live == null ? const SizedBox(height: 4) : HiveSegments(live.view),
               ),
             ),
