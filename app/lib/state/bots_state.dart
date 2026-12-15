@@ -415,6 +415,8 @@ class DsBotController extends Notifier<DsBotStatus> {
       DsBotNoticeKind.message,
       DsBotNoticeKind.group,
       DsBotNoticeKind.done,
+      'failed',
+      'error',
       DsBotNoticeKind.question,
       DsBotNoticeKind.view,
       DsBotNoticeKind.approval,
@@ -611,6 +613,7 @@ final dsBotInboxProvider = NotifierProvider<DsBotInboxController, DsBotInbox>(Ds
 AlertKind _alertKind(String kind) => switch (kind) {
   DsBotNoticeKind.question || DsBotNoticeKind.view => AlertKind.question,
   DsBotNoticeKind.approval => AlertKind.approval,
+  'failed' || 'error' => AlertKind.failed,
   _ => AlertKind.done,
 };
 
@@ -625,23 +628,30 @@ String dsBotNotifyGroup(HostRef host, String conversationId) => notifyGroup(host
 NotifyPost dsBotPost(HostRef host, DsBotNotice notice) {
   final room = notice.roomId != null;
   final name = notice.name.isEmpty ? 'Bot' : notice.name;
+  final failed = notice.kind == 'failed' || notice.kind == 'error';
   final text = switch (notice.kind) {
     DsBotNoticeKind.done => appL10n.stateBotFinished(name),
+    'failed' || 'error' => notice.text.trim().isNotEmpty
+        ? appL10n.stateActionReason(name, notice.text)
+        : appL10n.stateAlertTurnFailed,
     DsBotNoticeKind.question || DsBotNoticeKind.view => appL10n.stateBotQuestion(name, notice.text),
     DsBotNoticeKind.approval => appL10n.stateBotApproval(name, notice.text),
     _ when room => appL10n.stateActionReason(name, notice.text),
     _ => notice.text,
   };
+  final maskedText = maskSecrets(text, mark: '•');
   return NotifyPost(
     group: dsBotNotifyGroup(host, notice.conversationId),
     key: 'dsbot',
     attention: DsBotNoticeKind.attention(notice.kind),
     title: maskSecrets(room ? (notice.title ?? appL10n.stateGroupChat) : name, mark: '•'),
-    text: maskSecrets(text, mark: '•'),
-    publicText: appL10n.stateBotNewMessage,
+    text: maskedText,
+    fullText: maskedText,
+    publicText: failed ? AlertKind.failed.publicText : appL10n.stateBotNewMessage,
     sessionId: notice.conversationId,
     host: host,
     kind: room ? dsBotTapRoom : dsBotTapBot,
+    reAlert: true,
   );
 }
 
