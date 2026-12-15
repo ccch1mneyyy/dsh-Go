@@ -27,6 +27,8 @@
 // prompt at a time, so the hub keeps that queue for it (#hold, #drain) and
 // announces it with the same `pending.changed` events the native queues emit.
 import { createHash, randomUUID } from 'node:crypto';
+import { stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { bundledClaude, useInstalledClaudeSdk } from './claude-sdk.js';
 import { installationOf, installAgent } from './agent-install.js';
@@ -37,6 +39,7 @@ import { AgentError } from './errors.js';
 import { createHandoff } from './handoff.js';
 import { decodeImages, imageLimits, StagedImages } from './image-input.js';
 import { AgentLogin } from './login.js';
+import { Neighbours } from './neighbours.js';
 import { PeerServer } from './peer-server.js';
 import { PeerDefaults } from './peer-defaults.js';
 import { Peers } from './peers.js';
@@ -52,6 +55,8 @@ import { Node } from '../hive/node.js';
 export { AgentError };
 
 const VENDOR = new URL('../vendor/agent-backends/agent-backends.mjs', import.meta.url);
+// What hosts tell each other is about sessions that end with this run.
+const NO_JOURNAL = { push() {}, flat: () => [] };
 const DETECT_TTL_MS = 30_000;
 const DETECT_TIMEOUT_MS = 20_000;
 const PHONE_ACP_DETECT_TIMEOUT_MS = 45_000;
@@ -135,8 +140,9 @@ export class AgentHub {
   #peerServer;
   #peerDefaults; // what sessions opened for each other start with
   #dshAgent = false; // DSH takes part as an agent process of its own
+  #neighbours;
   /** This host among the nodes it is linked to; each live session is its feed `s/<key>`. */
-  node = new Node(newId());
+  node = new Node(newId(), { journal: NO_JOURNAL });
 
   /**
    * `mcpServers(cwd, key)`: MCP servers a session opened in `cwd` gets (ask_dsh); `key` survives reopening it in this hub.
@@ -163,6 +169,8 @@ export class AgentHub {
       this.#dshAgent = !peers.some(driver => driver.owns('dsh/'));
       this.#peerServer = new PeerServer(this.#peers, dataRoot);
       this.#peers.rooms = new Rooms({ node: this.node, peers: this.#peers, dataRoot, logger });
+      this.#peers.folder = path => this.#folder(path);
+      this.#neighbours = new Neighbours({ node: this.node, peers: this.#peers, rooms: this.#peers.rooms, logger });
     }
     this.#reaper = setInterval(() => this.#reap(), 60_000);
     this.#reaper.unref?.();
@@ -961,6 +969,7 @@ export class AgentHub {
     this.#disposed = true;
     this.#catalogs.clear();
     clearInterval(this.#reaper);
+    this.#neighbours?.dispose();
     this.#stopInstall.abort();
     await Promise.all([this.#opening, this.#channelOps, this.#settings.pending, ...this.#detecting, ...this.#querying, ...[...this.#installing.values()].map(job => job.promise.catch(() => {})), this.#login.dispose(), ...[...this.#live.keys()].map(key => this.close(key))]);
     await Promise.all(this.#closing);
@@ -1102,6 +1111,15 @@ export class AgentHub {
     return this.#peers.rooms;
   }
 
+  /** Where work from another device goes: its folder if there is one here, else the one of that name agents last worked in. */
+  async #folder(path = '') {
+    if (path && await stat(path).then(entry => entry.isDirectory(), () => false)) return path;
+    const nameOf = each => each.split(/[\\/]/).filter(Boolean).at(-1)?.toLowerCase(), name = nameOf(path);
+    const recent = [...this.#live.values()].map(({ session }) => session.cwd);
+    for (const id of this.#detected.keys()) recent.push(...(await this.sessions(id, { cached: true }).catch(() => [])).map(({ cwd }) => cwd));
+    return (name && recent.find(cwd => cwd && nameOf(cwd) === name)) || homedir();
+  }
+
   /** This hub's sessions as peers. */
   #driver() {
     const live = key => this.#live.get(key);
@@ -1143,6 +1161,7 @@ export class AgentHub {
 
   #tellPeers(live, batch) {
     const { key } = live;
+    this.#peers.alive(key);
     for (const event of batch) {
       if (event.parentCallId !== undefined) continue;
       if (event.type === 'turn.start') this.#peers.started(key);

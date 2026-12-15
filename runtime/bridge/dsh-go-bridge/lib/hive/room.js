@@ -5,14 +5,17 @@
 // same room, on any device and in any order of arrival (hive/room.dart is the same).
 //
 //   {id, at: [clock, node], time, by, ...}  and one of
-//   open: {title, cwd}             what it is about; the first one counts
-//   seat: {id, agent, node, label} somebody takes part; the first to use an id has it
-//   say: text, to: [seat]          to nobody in particular when `to` is empty
+//   open: {title, cwd, each}       what it is about; the first one counts. `each`: all answer
+//                                  the same on their own, then one puts it together
+//   seat: {id, agent, node, label, cwd} somebody takes part; the first to use an id has it
+//   say: text, to: [seat]          to nobody in particular when `to` is empty; `start` marks
+//                                  what the room was opened for, `about` the task it answers
 //   add: {id, title, details, steps, needs} a task; `details` is for whoever does it
 //   task: id, on: rev, change      a task moves on from the state `rev` names:
 //       {state: open|doing|need|done, who, steps, step, result, question, options, answer, why}
 //   paused: bool                   a person stopped everybody, or lets them go on
 //   trouble: text                  why a member could not go on
+//   finished: n                    all n tasks were done and a member was asked to look at the whole
 //
 // A task is a chain: each change names the one it was made on. When two were made on the
 // same one, because their authors had not heard of each other, the branch that got further

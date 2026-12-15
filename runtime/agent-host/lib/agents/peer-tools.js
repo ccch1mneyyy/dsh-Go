@@ -20,6 +20,7 @@ export const PEER_TOOLS = [
       type: 'object',
       properties: {
         to: { type: 'string', description: 'An agent name or an address. A room (room/…) tells everybody there and wakes nobody.' },
+        folder: { type: 'string', description: 'With an agent name: where it works. Default: here, or the folder of the same name on another device.' },
         message: { type: 'string', description: 'Its first line is the point in one sentence, for people who only glance; the rest follows.' },
         reply_to: { type: 'string', description: 'The ask this answers, such as a7, instead of `to`.' },
         expect_reply: { type: 'boolean', description: 'false: only a note, nobody is woken for it. Default true.' },
@@ -62,7 +63,7 @@ export const PEER_TOOLS = [
           items: {
             type: 'object',
             properties: {
-              title: { type: 'string', description: 'What it is for the person, in their words and at most 12 characters or 4 words, such as "购物车" or "Fix the timeout". File names go in details.' },
+              title: { type: 'string', description: 'What it is for the person, in the language they wrote in and at most 12 characters or 4 words, such as "购物车" or "Fix the timeout". File names go in details.' },
               details: { type: 'string', description: 'For whoever takes it: what exactly, which files it may touch, how to tell it is done.' },
               steps: { type: 'array', items: { type: 'string' }, description: 'Optional: the stages, two or three words each, in the same language.' },
               needs: { type: 'array', items: { type: 'string' }, description: 'Tasks, by id or title, whose result this one uses: it is free once they are done.' },

@@ -107,7 +107,8 @@ export function createAgentCommands(hub, {
     async 'room-open'(message) {
       const text = str(message.text, 100_000), agents = message.agents;
       if (!text?.trim() || !Array.isArray(agents) || agents.length > 16 || agents.some(id => !str(id, 128))) throw bad('text and agents are required');
-      return { room: await hub.rooms.open({ title: str(message.title, 200)?.trim(), agents, cwd: folderOf(str(message.cwd)) || homedir(), text }) };
+      const folders = Object.fromEntries(Object.entries(message.folders ?? {}).filter(([host, cwd]) => str(host, 64) && str(cwd)));
+      return { room: await hub.rooms.open({ title: str(message.title, 200)?.trim(), agents, cwd: folderOf(str(message.cwd)) || homedir(), folders, each: message.each === true, text }) };
     },
     async 'room-say'(message) {
       const text = str(message.text, 100_000);

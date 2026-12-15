@@ -1,55 +1,8 @@
 // Agents on one host doing a job together in a room: by hand, across a restart, then at random.
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { test } from 'node:test';
-import { Node } from '../agent-host/lib/hive/node.js';
-import { RoomLog } from '../agent-host/lib/hive/room.js';
-import { Peers } from '../agent-host/lib/agents/peers.js';
-import { Rooms } from '../agent-host/lib/agents/rooms.js';
-
-const tick = () => new Promise(resolve => setImmediate(resolve));
-
-/** A host whose agents do what `play(turn)` says. */
-async function stage(t, agents, play, dataRoot) {
-  dataRoot ??= await mkdtemp(join(tmpdir(), 'dsh-go-rooms-'));
-  const sessions = new Map(), node = new Node('host'); let peers, opened = 0, running = 0;
-  const run = async (key, id, text) => {
-    const session = sessions.get(key);
-    running += 1; session.busy = true; session.heard.push(text); session.turns += 1; session.stop = false;
-    peers.started(key); if (id) peers.took(key, id);
-    await tick();
-    const call = async (tool, args) => { if (session.stop) throw Object.assign(new Error('stopped'), { outcome: 'stopped' }); return peers.call(key, tool, args); };
-    let outcome = 'completed', last;
-    try { last = await play({ key, agent: session.agent, text, n: session.turns, call }); } catch (error) { outcome = session.stop ? 'stopped' : error.outcome ?? 'failed'; last = error.message; }
-    if (outcome === 'completed') peers.said(key, last ?? '');
-    session.busy = false; session.said.push(last);
-    peers.ended(key, outcome, last);
-    running -= 1;
-    peers.rested(key);
-  };
-  const driver = {
-    owns: () => true, agents: async () => agents.map(id => ({ id, label: id.toUpperCase() })),
-    open: async (agent, cwd, session) => { const key = `${agent}/${session ?? ++opened}`; if (!sessions.has(key)) sessions.set(key, { agent, cwd, busy: false, heard: [], said: [], turns: 0, resumed: Boolean(session) }); return key; },
-    deliver: async (key, id, text) => { if (sessions.get(key).agent === 'mute') return { accepted: false, reason: 'no model is chosen' }; void run(key, id, text); return { accepted: true }; },
-    stop: async key => { sessions.get(key).stop = true; }, idle: key => sessions.has(key) && !sessions.get(key).busy,
-    describe: key => sessions.has(key) ? { key, agent: sessions.get(key).agent, label: sessions.get(key).agent.toUpperCase(), cwd: '/work', busy: sessions.get(key).busy } : undefined,
-    sessions: () => [...sessions.keys()].map(driver.describe), read: () => [],
-  };
-  peers = new Peers([driver]);
-  const rooms = peers.rooms = new Rooms({ node, peers, dataRoot });
-  t?.after(async () => { await rooms.dispose(); await rm(dataRoot, { recursive: true, force: true }); });
-  await rooms.ready;
-  const settle = async () => { for (let quiet = 0; quiet < 40;) { await tick(); quiet = running ? 0 : quiet + 1; } };
-  /** A room as its feed tells it, which is all a phone gets. */
-  const room = id => { const log = new RoomLog('reader'); for (const [, record] of node.feed(`t/${id}`).entries.values()) log.know(record); return log; };
-  const said = id => room(id).all().filter(record => record.say).map(({ by, say }) => `${by}: ${say}`);
-  const tasks = id => [...room(id).board().values()].map(({ title, state, who, result }) => [title, state, who, result].filter(Boolean).join(' '));
-  return { peers, rooms, sessions, settle, room, said, tasks, dataRoot, person: async (agent, text) => { const key = await driver.open(agent, '/work'); await run(key, undefined, text); return key; } };
-}
-const idOf = (text, title) => new RegExp(`- (t\\w+) "${title}"`).exec(text)[1];
-const offered = text => /Take it \(work with take: "(t\w+)"\)/.exec(text)?.[1];
+import { idOf, offered, stage, tick } from './fixtures/room-stage.mjs';
 
 test('a person opens a room: one splits the job, the others are woken for the rest, the first sums up', async t => {
   const order = [];
@@ -196,6 +149,23 @@ test('what everybody lets go by is given to one of them, once; after that it wai
   assert.deepEqual(given, ['a']);
   assert.deepEqual(s.tasks(id), ['dull open']);
   assert.equal([...s.room(id).board().values()][0].why, 'cannot');
+});
+
+test('all answer the same on their own, then the first puts it together; who cannot is no hindrance', async t => {
+  let sum;
+  const s = await stage(t, ['a', 'b', 'c'], async ({ agent, text, call }) => {
+    if (/has an answer of their own/.test(text)) { sum = text; return 'We agree.'; }
+    if (agent === 'c') throw new Error('out of credit');
+    assert.match(text, /each on their own/); assert.match(text, /\n  is this safe\?/);
+    await tick(); await tick();
+    const view = await call('work', { done: `${agent} says yes\nbecause` });
+    assert.doesNotMatch(view, new RegExp(`${agent === 'a' ? 'b' : 'a'} says yes`));
+    return 'PASS';
+  });
+  const id = await s.rooms.open({ agents: ['a', 'b', 'c'], cwd: '/work', each: true, text: 'is this safe?' }); await s.settle();
+  assert.match(sum, /## A\na says yes\nbecause\n\n## B\nb says yes\nbecause\n\n## C\nout of credit/);
+  assert.deepEqual(s.said(id), ['you: is this safe?', 'a: We agree.']);
+  assert.deepEqual([...s.sessions.values()].map(each => each.turns), [2, 1, 1]);
 });
 
 test('a refused permission stops nobody: it is told, and goes on', async t => {

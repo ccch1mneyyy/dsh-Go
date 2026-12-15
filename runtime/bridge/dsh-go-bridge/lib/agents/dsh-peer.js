@@ -29,6 +29,7 @@ export function mountDshPeer(ctx, { getPeers, wanted, skips = () => false }) {
   ctx.on('session/event', (session, event) => {
     const key = keyOf(session);
     if (!peers?.knows(key)) return;
+    peers.alive(key);
     switch (event.type) {
       case 'turn/start': return peers.started(key);
       case 'user/message': return event.data.source?.kind === 'user' && event.data.source.rpcId ? peers.took(key, event.data.source.rpcId) : undefined;
