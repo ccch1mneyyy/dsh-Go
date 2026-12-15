@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:clock/clock.dart' as clocks;
 import 'package:dsh_app/companion/companion_agent.dart';
 import 'package:dsh_app/companion/companion_agent_task_ui.dart';
+import 'package:dsh_app/companion/companion_hive_tools.dart' show companionHiveTools;
 import 'package:dsh_app/companion/companion_host_tasks.dart';
 import 'package:dsh_app/companion/companion_initiative.dart';
 import 'package:dsh_app/companion/companion_initiative_owner.dart';
@@ -388,6 +389,8 @@ class _FirstScreenVisit {
     int? snapshotLimit,
     Future<void> Function()? beforeHistory,
     int Function()? historyStatus,
+    bool hive = false,
+    void Function(Set<String>)? offered,
   }) async {
     final writes = <Map<String, Object?>>[];
     final preparations = <Map<String, Object?>>[];
@@ -451,7 +454,7 @@ class _FirstScreenVisit {
         request.response.write(jsonEncode({
           'v': 1, 'supported': true, 'instanceId': 'first-screen-bridge', 'sessionId': session,
           'profileRevision': preparedSessions.contains(session) ? 1 : 0, 'profileAccepted': true,
-          'phoneMemory': true, 'phoneMemoryVersion': 3,
+          'phoneMemory': true, 'phoneMemoryVersion': 3, if (hive) 'hive': true,
           'memoryMode': preparedSessions.contains(session) ? 'phone' : 'query',
         }));
       } else if (contextSupported &&
@@ -471,6 +474,10 @@ class _FirstScreenVisit {
               'error': {'code': status == 409 ? 'companion/memory-context-stale' : 'companion/not-found'},
             }));
         }
+      } else if (request.uri.path == '$dshGoCompanionPath/session-tools/open') {
+        final body = jsonDecode(await utf8.decoder.bind(request).join()) as Map;
+        offered?.call({for (final tool in body['tools']! as List) (tool as Map)['name']! as String});
+        request.response.statusCode = 404;
       } else if (request.method == 'POST' && request.uri.path == '$dshGoCompanionPath/screen-lines') {
         final body = Map<String, Object?>.from(jsonDecode(await utf8.decoder.bind(request).join()) as Map);
         writes.add(body);
@@ -13312,6 +13319,25 @@ void main() {
       }
     }, _Loopback()),
   );
+
+  for (final hive in [true, false]) {
+    test(
+      'a full turn takes her rooms in the hive to a Host that knows them (hive: $hive)',
+      () => HttpOverrides.runWithHttpOverrides(() async {
+        Set<String>? offered;
+        final fixture = await _FirstScreenVisit.open(hive: hive, offered: (names) => offered = names);
+        fixture.visit.attachment
+          ..remember('pet', '摸了摸头')
+          ..remember('hive', '群里有消息');
+        await fixture.visit.attachment.submit('他们做到哪了');
+        expect(offered!.intersection(companionHiveTools), hive ? companionHiveTools : isEmpty);
+        expect(offered, contains('reminder'));
+        final events = fixture.preparations.single['events']! as List;
+        expect(events.map((event) => (event as Map)['kind']), ['pet', if (hive) 'hive']);
+        expect(fixture.visit.ui.failures, isEmpty);
+      }, _Loopback()),
+    );
+  }
 
   test(
     'a pre-1.7.0 saved companion session with unchanged archive and control revision adopts in place instead of replacing',
