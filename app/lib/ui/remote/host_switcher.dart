@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/l10n.dart';
 import '../../runtime/local_footprint.dart';
 import '../../runtime/runtime_state.dart';
+import '../../state/computers_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/hosts_state.dart';
 import '../../state/slim_mode_state.dart';
@@ -87,6 +88,8 @@ class HostSheet extends ConsumerWidget {
     final l10n = context.l10n;
     final active = ref.watch(activeHostProvider);
     final ssh = ref.watch(hostsProvider.select((s) => s.ssh));
+    final computers = ref.watch(computersProvider.select((s) => s.computers));
+    final onThisComputer = ref.watch(thisHostPlaceProvider) != null;
     final account = ref.watch(relayAccountProvider).value;
     final relayHosts = account?.signedIn == true ? account!.hosts : const <RelayHost>[];
     final companion = ref.watch(slimModeProvider.select((s) => s.shows(SlimFeature.companion)));
@@ -132,6 +135,22 @@ class HostSheet extends ConsumerWidget {
                       subtitle: l10n.remoteThisPhoneDsh,
                       active: active.isLocal,
                       onTap: localMissing ? installLocal : () => pick(HostRef.local),
+                    ),
+                  if (onThisComputer)
+                    _HostRow(
+                      host: HostRef.thisComputer,
+                      title: l10n.computerThisComputer,
+                      subtitle: '',
+                      active: active.isThisComputer,
+                      onTap: () => pick(HostRef.thisComputer),
+                    ),
+                  for (final c in computers)
+                    _HostRow(
+                      host: HostRef.computer(c.id),
+                      title: c.name,
+                      subtitle: c.addresses.firstOrNull ?? '',
+                      active: active == HostRef.computer(c.id),
+                      onTap: () => pick(HostRef.computer(c.id)),
                     ),
                   for (final h in ssh)
                     _HostRow(
@@ -181,10 +200,14 @@ class HostSheet extends ConsumerWidget {
                       },
                     ),
                   SettingsTile(
-                    icon: ssh.isEmpty && relayHosts.isEmpty ? AppIcons.add : AppIcons.configure,
+                    icon: ssh.isEmpty && relayHosts.isEmpty && computers.isEmpty ? AppIcons.add : AppIcons.configure,
                     tinted: false,
-                    title: ssh.isEmpty && relayHosts.isEmpty ? l10n.remoteConnectComputer : l10n.remoteManageHosts,
-                    subtitle: ssh.isEmpty && relayHosts.isEmpty ? l10n.remoteConnectionMethods : null,
+                    title: ssh.isEmpty && relayHosts.isEmpty && computers.isEmpty
+                        ? l10n.remoteConnectComputer
+                        : l10n.remoteManageHosts,
+                    subtitle: ssh.isEmpty && relayHosts.isEmpty && computers.isEmpty
+                        ? l10n.remoteConnectionMethods
+                        : null,
                     onTap: () {
                       Navigator.of(context).pop();
                       onManage();
