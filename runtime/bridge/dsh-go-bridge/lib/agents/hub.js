@@ -42,6 +42,8 @@ import { SessionCost } from './session-cost.js';
 import { SessionSettings } from './session-settings.js';
 import { FileUploads } from './file-upload.js';
 import { readInstructionFile, writeInstructionFile } from './instruction-files.js';
+import { newId } from '../hive/feed.js';
+import { Node } from '../hive/node.js';
 
 export { AgentError };
 
@@ -55,6 +57,20 @@ const MAX_IMAGES = 200;
 const MAX_QUEUED = 20;
 /** What changes the context's size or its window. */
 const CONTEXT_MOVES = new Set(['turn.end', 'compaction.end', 'model.changed']);
+/** What an event supersedes in the session's feed once it is there (hive/feed.js). */
+const notesOf = event => {
+  switch (event.type) {
+    case 'assistant.delta': return { k: `a/${event.attemptId}` };
+    case 'assistant.attempt.end': return { x: `a/${event.attemptId}` };
+    case 'tool.output': return { k: `o/${event.parentCallId ?? ''}/${event.callId}` };
+    case 'tool.result': return { x: `o/${event.parentCallId ?? ''}/${event.callId}` };
+    case 'context.usage': case 'host.state': return { k: event.type, x: event.type };
+  }
+  return undefined;
+};
+/** A session's retained events, without what only feed readers are told. */
+const logOf = live => [...live.feed.entries.values()].map(([, event]) => event).filter(event => !event.type.startsWith('host.'));
+const FOLLOW_GRACE_MS = 15_000; // from a session's view to its reader
 const IMAGE_EVENTS = new Set(['user.message', 'assistant.message', 'tool.result']);
 // Capabilities the App only needs to know exist.
 const FLAGS = ['permissions', 'questions', 'compact', 'init', 'context', 'tasks', 'account', 'fork', 'rewind', 'goals', 'subagents', 'rename'];
@@ -107,6 +123,8 @@ export class AgentHub {
   #channels;
   #channelOps = Promise.resolve(); // one channel change at a time: each reads, then writes, several stores
   #disposed = false;
+  /** This host among the nodes it is linked to; each live session is its feed `s/<key>`. */
+  node = new Node(newId());
 
   /** `mcpServers(cwd, key)`: MCP servers a session opened in `cwd` gets (ask_dsh); `key` survives reopening it in this hub. */
   constructor({ dataRoot, logger, appVersion, maxLive, idleMs, load, mcpServers } = {}) {
@@ -472,7 +490,7 @@ export class AgentHub {
     }
     const startedAt = Date.now();
     const live = {
-      key, backendId, session, log: [], images: new Map(), submissions: new Map(), clients: new Set(), lastActive: startedAt, startedAt,
+      key, backendId, session, feed: this.node.feed(`s/${key}`, { maxEntries: MAX_LOG }), awaited: 0, settled: new Map(), images: new Map(), submissions: new Map(), clients: new Set(), lastActive: startedAt, startedAt,
       staged: new StagedImages(), inputImages: new Map(), cost: new SessionCost(),
       instructionPaths: new Set(),
       queue: [], // ACP only: inputs waiting for the turn to end, oldest first ({input, staged, sent})
@@ -490,6 +508,7 @@ export class AgentHub {
       if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
     } catch (error) {
       live.unsubscribe?.();
+      this.node.feeds.delete(`s/${key}`);
       await session.dispose().catch(() => {});
       throw error;
     }
@@ -498,7 +517,9 @@ export class AgentHub {
     this.#updateTurns(live, history);
     this.#updateMetadata(live, history);
     live.cost.accept(history);
-    live.log = this.#withContext(live, history).map(event => this.#relay(live, event));
+    for (const event of this.#withContext(live, history)) this.#log(live, this.#relay(live, event));
+    this.#tellState(live, { instanceId: live.instanceId, activeTurn: live.activeTurn, cost: live.cost.snapshot() });
+    live.feed.onLeft = () => { live.lastActive = Date.now(); if (this.#idleMs === 0) this.#reap(); };
     this.#live.set(key, live);
     this.#mcpKeys.set(key, mcpKey);
     for (const batch of buffered) {
@@ -517,13 +538,22 @@ export class AgentHub {
     live.clients.add(listener);
     live.lastActive = Date.now();
     return {
-      key, events: [...live.log], submissions: [...live.submissions.values()].map(entry => entry.receipt),
+      key, events: logOf(live), submissions: [...live.submissions.values()].map(entry => entry.receipt),
       ...this.#describe(live), detach: () => {
         live.clients.delete(listener);
         live.lastActive = Date.now();
         if (this.#idleMs === 0) this.#reap();
       },
     };
+  }
+
+  /** A live session for a client that reads its feed: everything but the events. */
+  async view(key) {
+    const live = this.#require(key), capabilities = await this.capabilities(key);
+    if (this.#live.get(key) !== live) throw new AgentError('not-live', 'this session is no longer running on the host');
+    live.awaited = Date.now() + FOLLOW_GRACE_MS;
+    if (this.#idleMs === 0) setTimeout(() => this.#reap(), FOLLOW_GRACE_MS + 1).unref?.();
+    return { key, feed: `${this.node.id}/s/${key}`, submissions: [...live.submissions.values()].map(entry => entry.receipt), ...this.#describe(live), capabilities };
   }
 
   // Capabilities can outlive their session. Fence the actual synchronous
@@ -568,7 +598,7 @@ export class AgentHub {
     return [...this.#live.values()]
       .sort((a, b) => b.lastActive - a.lastActive)
       .map(live => ({ key: live.key, ...this.#describe(live),
-        lastActive: live.lastActive, clients: live.clients.size, startedAt: live.startedAt }));
+        lastActive: live.lastActive, clients: live.clients.size + live.feed.readers.size, startedAt: live.startedAt }));
   }
 
   async settings(update) {
@@ -693,7 +723,7 @@ export class AgentHub {
   /** Structured facts from the retained log for another backend (docs/design/bridge-contract.md). */
   handoff(key) {
     const live = this.#require(key);
-    return createHandoff(live.log, { key, backendId: live.backendId, sessionId: live.session.ref.sessionId });
+    return createHandoff(logOf(live), { key, backendId: live.backendId, sessionId: live.session.ref.sessionId });
   }
 
   submission(key, clientMessageId) {
@@ -737,8 +767,12 @@ export class AgentHub {
     return record.promise;
   }
 
+  /** The first answer counts: a later one, from another client, is told what that was. */
   respondPermission(key, requestId, decision) {
-    this.#capability(key, 'permissions', 'has no permission prompts').respond(requestId, decision);
+    const permissions = this.#capability(key, 'permissions', 'has no permission prompts'), { settled } = this.#require(key);
+    if (settled.has(requestId)) return { already: settled.get(requestId) };
+    permissions.respond(requestId, decision);
+    return {};
   }
 
   answerQuestion(key, requestId, answers) {
@@ -876,7 +910,7 @@ export class AgentHub {
     this.#live.delete(key);
     live.unsubscribe?.();
     const closing = this.#retire(live, true);
-    for (const client of live.clients) client({ op: 'closed', key, reason: 'closed' });
+    this.#end(live, 'closed');
     await closing;
   }
 
@@ -941,7 +975,7 @@ export class AgentHub {
       this.#live.delete(live.key);
       void this.#retire(live, false);
       live.unsubscribe?.();
-      for (const client of live.clients) client({ op: 'closed', key: live.key, reason: 'ended' });
+      this.#end(live, 'ended');
     }
   }
 
@@ -993,24 +1027,35 @@ export class AgentHub {
     if (this.#live.get(live.key) !== live) return;
     live.lastActive = Date.now();
     const events = batch.map(event => this.#relay(live, event));
-    for (const event of events) {
-      if (event.type === 'assistant.attempt.end') {
-        live.log = live.log.filter(e => !(e.type === 'assistant.delta' && e.attemptId === event.attemptId));
-      } else if (event.type === 'tool.result') {
-        live.log = live.log.filter(e => !(e.type === 'tool.output' && e.callId === event.callId && e.parentCallId === event.parentCallId));
-      } else if (event.type === 'context.usage') {
-        live.log = live.log.filter(e => e.type !== 'context.usage');
-      }
-      live.log.push(event);
-    }
-    if (live.log.length > MAX_LOG) live.log.splice(0, live.log.length - MAX_LOG);
+    for (const event of events) this.#log(live, event);
     const message = { op: 'events', key: live.key, instanceId: live.instanceId, activeTurn: live.activeTurn, cost: live.cost.snapshot(), events };
+    this.#tellState(live, message);
     for (const client of live.clients) {
       if (this.#live.get(live.key) !== live) break;
       client(message);
     }
     // Prompt preparation may restore idle without a backend event; receipts observe it too.
     if (this.#idleMs === 0 && live.session.status === 'idle') this.#reap();
+  }
+
+  #log(live, event) {
+    if (event.type === 'permission.settled') live.settled.set(event.requestId, event.outcome);
+    live.feed.append(event, notesOf(event));
+  }
+
+  /** What clients get beside the events goes to feed readers as an entry of its own, when it changed. */
+  #tellState(live, { instanceId, activeTurn, cost }) {
+    const state = { type: 'host.state', instanceId, activeTurn, cost }, text = JSON.stringify(state);
+    if (text === live.state) return;
+    live.state = text;
+    this.#log(live, state);
+  }
+
+  /** The last thing a session's clients hear. */
+  #end(live, reason) {
+    live.feed.append({ type: 'host.closed', reason });
+    this.node.feeds.delete(`s/${live.key}`);
+    for (const client of live.clients) client({ op: 'closed', key: live.key, reason });
   }
 
   #updateMetadata(live, batch) {
@@ -1096,11 +1141,12 @@ export class AgentHub {
 
   #idle(live) {
     // Input still waiting in the hub's queue is work to do, not an idle session.
-    return live.clients.size === 0 && live.queue.length === 0 && (live.session.status === 'idle' || live.session.status === 'disposed');
+    return live.clients.size === 0 && live.feed.readers.size === 0 && Date.now() >= live.awaited && live.queue.length === 0 && (live.session.status === 'idle' || live.session.status === 'disposed');
   }
 
   #reap() {
     const cutoff = Date.now() - this.#idleMs;
+    for (const live of this.#live.values()) if (live.feed.readers.size > 0) live.lastActive = Date.now();
     for (const live of this.#live.values()) if (this.#idle(live) && (this.#idleMs === 0 || live.lastActive < cutoff)) void this.close(live.key);
   }
 }

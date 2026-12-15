@@ -755,6 +755,8 @@
   "agentHandoffChecks": "Commands run:",
   "agentHandoffExit": "exit code {code}",
   "agentHandoffAsk": "First look at where things stand, then tell me how you plan to continue.",
+  "agentAlreadyAllowed": "Already allowed on another device",
+  "agentAlreadyRefused": "Already declined on another device",
   "agentControlModel": "Model",
   "agentControlMode": "Permissions",
   "agentControlModeSemantics": "Permissions: {mode}",

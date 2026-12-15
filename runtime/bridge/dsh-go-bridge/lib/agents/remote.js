@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { AgentError, AgentHub } from './hub.js';
 import { agentFailure, agentString, createAgentCommands, runAgentCommand } from './commands.js';
+import { takeFrames, watchFrames } from './link.js';
 import { remoteAgentError, watchAgent } from './watch.js';
 import { readAgentImage } from './image-bytes.js';
 
@@ -35,12 +36,16 @@ export function createAgentRemote(ctx, { getHub }) {
       try {
         owner(this.ctx);
         if (signal?.aborted) throw new AgentError('cancelled', 'agent command was cancelled before dispatch');
+        // Frames from a linked node (hive/node.js); the other direction is its watch.
+        if (request?.op === 'frames') return { ok: true, result: takeFrames(getHub(), request) };
         return await runAgentCommand(createAgentCommands(getHub()), request);
       } catch (error) { return { ok: false, error: agentFailure(error) }; }
     },
     watch(request, signal) {
       try {
         const peer = owner(this.ctx);
+        const node = agentString(request?.node, 64);
+        if (node) return watchFrames(getHub(), node, [signal, peer.signal]);
         const key = agentString(request?.key, 1024);
         if (!key) throw new AgentError('bad-request', 'key is required');
         return watchAgent(getHub(), key, [signal, peer.signal]);

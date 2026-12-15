@@ -791,10 +791,16 @@ class AgentChatController extends Notifier<AgentChatView> {
 
   void _onPush(AgentChannelPush push) {
     switch (push) {
-      case AgentEventsPush(:final key, :final events, :final turn) when key == state.session?.key:
+      case AgentEventsPush(:final key, :final events, :final turn, :final reset) when key == state.session?.key:
         _turn = turn;
-        _transcript.apply(events);
-        _events.addAll(events);
+        if (reset) {
+          _transcript.reset(events);
+          _events = List.of(events);
+          _settledAt = _events.length;
+        } else {
+          _transcript.apply(events);
+          _events.addAll(events);
+        }
         _unsaved = true;
         _settlePending();
         for (final toast in _transcript.takeToasts()) {
@@ -1045,7 +1051,11 @@ class AgentChatController extends Notifier<AgentChatView> {
     if (key == null) return;
     final option = request.agentOptions.where((o) => o.kind == kind).firstOrNull;
     final fallback = kind == 'allow-always' && option == null ? 'allow-once' : kind;
-    await _guard(() => _channel!.respondPermission(key, request.eventId, fallback, optionId: option?.id));
+    await _guard(() async {
+      final already = await _channel!.respondPermission(key, request.eventId, fallback, optionId: option?.id);
+      if (already == null) return;
+      _toasts.add(already.startsWith('allow') ? appL10n.agentAlreadyAllowed : appL10n.agentAlreadyRefused);
+    });
   }
 
   Future<void> answer(UserQuestionRequest request, List<QuestionAnswer> answers) async {

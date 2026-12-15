@@ -24,10 +24,13 @@ import 'dart:typed_data';
 import 'carrier.dart';
 import 'connection.dart';
 import 'errors.dart';
+import 'hive/feed.dart';
+import 'hive/node.dart';
 import 'json.dart';
 import 'mux.dart';
 import 'session_api.dart';
 
+part 'agent_backends_feeds.dart';
 part 'agent_backends_remote.dart';
 part 'agent_host_ops.dart';
 
@@ -594,13 +597,16 @@ sealed class AgentChannelPush {
 
 /// New events of an attached session.
 final class AgentEventsPush extends AgentChannelPush {
-  const AgentEventsPush(this.key, this.events, {this.turn, this.cost});
+  const AgentEventsPush(this.key, this.events, {this.turn, this.cost, this.reset = false});
   final String key;
   final List<JsonMap> events;
 
   /// The turn running after these events (null: none).
   final AgentTurnTarget? turn;
   final AgentSessionCost? cost;
+
+  /// [events] are the whole log again, not what came after the last ones.
+  final bool reset;
 }
 
 /// The session ended on the Host (`ended`) or was closed (`closed`).
@@ -619,13 +625,25 @@ final class AgentChannelDown extends AgentChannelPush {
 /// it drops, the next request connects again (attachments must be renewed).
 class AgentChannel {
   AgentChannel(this._connect) : _remote = null;
-  AgentChannel._viaRemote(DshClient client) : _connect = null, _remote = _AgentRemoteChannel(client);
+  AgentChannel._viaRemote(DshClient client) : _connect = null, _remote = _AgentRemoteChannel(client) {
+    _remote!._onUnlinked = () {
+      _linked = null;
+      _feeds.down();
+    };
+  }
 
   final Future<WebSocket> Function()? _connect;
   final _AgentRemoteChannel? _remote;
   final _pushes = StreamController<AgentChannelPush>.broadcast();
   final _installProgress = StreamController<AgentInstallProgress>.broadcast();
   final _pending = <int, Completer<Object?>>{};
+  late final _feeds = _AgentFeeds((push) {
+    if (!_closed) _remote == null ? _pushes.add(push) : _remote._pushes.add(push);
+  });
+
+  /// Whether the Host links as a node; asked once per connection, when a
+  /// session is first read. False for good once an older Host has said no.
+  Future<bool>? _linked;
   Future<WebSocket>? _socket;
   var _nextId = 1;
   var _closed = false;
@@ -639,22 +657,18 @@ class AgentChannel {
       AgentBackendsSnapshot.fromJson(await request('list', {'lang': lang, 'refresh': refresh}));
 
   /// A null [cwd] starts in the Host's home folder.
-  Future<AgentAttachment> create(String backend, {String? cwd, String lang = 'zh'}) async => AgentAttachment.fromJson(
-    await request('open', {
-      'backend': backend,
-      'target': {'kind': 'create', 'cwd': ?cwd},
-      'lang': lang,
-    }),
-  );
+  Future<AgentAttachment> create(String backend, {String? cwd, String lang = 'zh'}) => _attachment('open', {
+    'backend': backend,
+    'target': {'kind': 'create', 'cwd': ?cwd},
+    'lang': lang,
+  });
 
-  Future<AgentAttachment> resume(String backend, String sessionId, {String? cwd, String lang = 'zh'}) async =>
-      AgentAttachment.fromJson(
-        await request('open', {
-          'backend': backend,
-          'target': {'kind': 'resume', 'sessionId': sessionId, 'cwd': ?cwd},
-          'lang': lang,
-        }),
-      );
+  Future<AgentAttachment> resume(String backend, String sessionId, {String? cwd, String lang = 'zh'}) =>
+      _attachment('open', {
+        'backend': backend,
+        'target': {'kind': 'resume', 'sessionId': sessionId, 'cwd': ?cwd},
+        'lang': lang,
+      });
 
   /// [sessionId]'s recent history without starting its agent. Null when the
   /// Host cannot read it: resuming it is the way to its history then. Throws
@@ -669,9 +683,36 @@ class AgentChannel {
     return result == null ? null : AgentSessionPreview.fromJson(result);
   }
 
-  Future<AgentAttachment> attach(String key) async => AgentAttachment.fromJson(await request('attach', {'key': key}));
+  Future<AgentAttachment> attach(String key) => _attachment('attach', {'key': key});
 
-  Future<void> detach(String key) => request('detach', {'key': key});
+  Future<void> detach(String key) async {
+    _feeds.leave(key);
+    await request('detach', {'key': key});
+  }
+
+  /// A session as [op] answers it: read as a feed where the Host links, else
+  /// with its whole log in the answer.
+  Future<AgentAttachment> _attachment(String op, Map<String, Object?> args) async {
+    if (!await (_linked ??= _link())) return AgentAttachment.fromJson(await request(op, args));
+    return _feeds.follow(asMapOrEmpty(await request(op, {...args, 'feed': true})), const Duration(seconds: 90));
+  }
+
+  Future<bool> _link() async {
+    try {
+      if (_remote case final remote?) return await remote.link(_feeds);
+      final host = asString(asMap(await request('link', {'node': _feeds.node.id}))?['node']);
+      if (host == null) return false;
+      final socket = await _socket;
+      if (socket == null) throw const DshTransportException('agent channel dropped');
+      _feeds.linked(host, (frame) => socket.add(jsonEncode(frame)));
+      return true;
+    } on DshRemoteException {
+      return false; // a Host from before links
+    } catch (_) {
+      _linked = null;
+      rethrow;
+    }
+  }
 
   /// Ends the session on the Host (its process stops).
   Future<void> close(String key) => request('close', {'key': key});
@@ -731,12 +772,15 @@ class AgentChannel {
 
   /// [decision]: `allow-once`, `allow-always` (with the backend's [optionId]
   /// when it offers several) or `reject`.
-  Future<void> respondPermission(String key, String requestId, String decision, {String? optionId, String? message}) =>
-      request('permission', {
-        'key': key,
-        'requestId': requestId,
-        'decision': {'kind': decision, 'optionId': ?optionId, 'message': ?message},
-      });
+  /// Null when this answer was the first; else the outcome another client's had.
+  Future<String?> respondPermission(String key, String requestId, String decision, {String? optionId, String? message}) async {
+    final result = await request('permission', {
+      'key': key,
+      'requestId': requestId,
+      'decision': {'kind': decision, 'optionId': ?optionId, 'message': ?message},
+    });
+    return asString(asMap(result)?['already']);
+  }
 
   /// One answer per question, in order (labels picked, free text); null
   /// cancels the ask.
@@ -968,7 +1012,9 @@ class AgentChannel {
   }
 
   void _receive(Object? data) {
-    final message = data is String ? asMap(tryDecodeJson(data)) : null;
+    final json = data is String ? tryDecodeJson(data) : null;
+    if (json is List<Object?>) return _feeds.receive(json);
+    final message = asMap(json);
     if (message == null) return;
     final id = asInt(message['id']);
     if (id != null) {
@@ -1003,6 +1049,8 @@ class AgentChannel {
 
   void _down() {
     _socket = null;
+    _linked = null;
+    _feeds.down();
     for (final reply in _pending.values) {
       if (!reply.isCompleted) reply.completeError(const DshTransportException('agent channel dropped'));
     }
@@ -1012,6 +1060,7 @@ class AgentChannel {
 
   Future<void> dispose() async {
     _closed = true;
+    _feeds.dispose();
     await _remote?.dispose();
     final socket = _socket;
     _socket = null;

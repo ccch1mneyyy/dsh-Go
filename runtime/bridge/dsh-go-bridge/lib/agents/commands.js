@@ -185,10 +185,12 @@ export function createAgentCommands(hub, {
       const backendId = str(message.backend, 128);
       if (!backendId) throw bad('backend is required');
       const key = await hub.start({ backendId, target: targetOf(message.target), locale: message.lang });
-      return attach(key);
+      return message.feed === true ? hub.view(key) : attach(key);
     },
+    // `feed`: the client reads the session's feed over its link, so only the rest is answered.
     async attach(message) {
-      return attach(str(message.key, 1024) ?? '');
+      const key = str(message.key, 1024) ?? '';
+      return message.feed === true ? hub.view(key) : attach(key);
     },
     async close(message) {
       await hub.close(str(message.key, 1024) ?? '');
@@ -222,8 +224,7 @@ export function createAgentCommands(hub, {
       return hub.submission(str(message.key, 1024) ?? '', clientMessageId);
     },
     permission(message) {
-      hub.respondPermission(str(message.key, 1024) ?? '', str(message.requestId, 512) ?? '', decisionOf(message.decision));
-      return {};
+      return hub.respondPermission(str(message.key, 1024) ?? '', str(message.requestId, 512) ?? '', decisionOf(message.decision));
     },
     question(message) {
       const answers = message.answers === null ? null : Array.isArray(message.answers?.answers) ? message.answers : undefined;
