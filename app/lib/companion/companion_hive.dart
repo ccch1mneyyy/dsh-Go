@@ -14,7 +14,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../l10n/l10n.dart';
-import '../state/companion_agent_state.dart';
 import '../state/connection_state.dart';
 import '../state/hive_front_state.dart';
 import '../state/hive_state.dart';
@@ -154,19 +153,25 @@ class CompanionHive extends Notifier<CompanionHiveState> {
   /// How much of a log had been read, and when. One arrives in pieces, so a room is judged
   /// only once a moment has brought nothing more; null count: it has all been read.
   final _read = Expando<({int? count, DateTime at})>();
+
+  /// Hosts that had their time to say who is there; an older one never does.
+  final _met = Expando<bool>();
   bool _telling = false;
   DateTime? _spokeAt;
 
   DateTime get _now => ref.read(companionHiveNowProvider)();
-  CompanionAgent get _agent => ref.read(companionAgentProvider);
+
+  /// She who speaks, as long as a window of hers is open.
+  CompanionAgent? _agent;
+  void attend(CompanionAgent agent) => _agent = agent;
 
   @override
   CompanionHiveState build() {
     ref.listen(hiveFrontProvider, (_, _) => _check());
-    ref.onDispose(() {
-      _soon?.cancel();
-      _later?.cancel();
-    });
+    // Nobody to tell and nothing that shows them: the rooms are read again when she is back.
+    ref.onCancel(() => _rest(true));
+    ref.onResume(() => _rest(false));
+    ref.onDispose(() => _rest(true));
     _loaded = _load();
     return const CompanionHiveState();
   }
@@ -201,6 +206,18 @@ class CompanionHive extends Notifier<CompanionHiveState> {
 
   // ── following ──────────────────────────────────────────────────────────────
 
+  bool _resting = false;
+
+  void _rest(bool rest) {
+    _resting = rest;
+    if (!rest) return _check();
+    _soon?.cancel();
+    _later?.cancel();
+    _soon = _later = null;
+    _sources?.close();
+    _sources = null;
+  }
+
   /// Follows the hive while there is something to hear, and no longer.
   void _follow() {
     final now = _now, at = now.millisecondsSinceEpoch;
@@ -219,6 +236,7 @@ class CompanionHive extends Notifier<CompanionHiveState> {
   }
 
   void _check() {
+    if (_resting) return;
     _soon?.cancel();
     _soon = null;
     _follow();
@@ -238,6 +256,13 @@ class CompanionHive extends Notifier<CompanionHiveState> {
       _soon ??= Timer(const Duration(milliseconds: 1500), _check);
     }
     return whole;
+  }
+
+  /// Looks now, not in a moment.
+  @visibleForTesting
+  Future<void> check() async {
+    await _loaded;
+    _check();
   }
 
   HiveModel get _model => HiveModel.of(ref.read(hiveSourcesProvider));
@@ -322,7 +347,7 @@ class CompanionHive extends Notifier<CompanionHiveState> {
         companionNightKey(now.millisecondsSinceEpoch, now.timeZoneOffset.inMinutes) == null &&
         _front == null &&
         (_spokeAt == null || now.difference(_spokeAt!) > const Duration(seconds: 20)) &&
-        _agent.canTell;
+        (_agent?.canTell ?? false);
   }
 
   Future<void> _tell() async {
@@ -336,8 +361,9 @@ class CompanionHive extends Notifier<CompanionHiveState> {
       // While she looked for words the person may have acted on it, or begun to talk.
       _refresh();
       if (!(state.room(room.id)?.waiting.contains(news) ?? false) || !_mayTell) return;
-      final told = await _agent.tell((
-        id: '${room.id}/${news.key}',
+      final told = await _agent!.tell((
+        // The same thing can come up again later (a member that waits a second time).
+        id: '${room.id}/${news.key}/${_now.millisecondsSinceEpoch}',
         text: line,
         note: companionHiveNote(room: room.id, title: room.title, news: news, said: true),
         emotion: switch (news.kind) {
@@ -359,7 +385,7 @@ class CompanionHive extends Notifier<CompanionHiveState> {
     final plain = companionHiveLine(appL10n, room.title, news), over = Completer<void>();
     try {
       final reply = await socialModel(ref)(
-        system: '${await _agent.tellingPersona()}\n\n$companionHiveTellRules',
+        system: '${await _agent!.tellingPersona()}\n\n$companionHiveTellRules',
         input: jsonEncode({
           'language': appL10n.localeName,
           'room': room.title,
@@ -416,9 +442,13 @@ class CompanionHive extends Notifier<CompanionHiveState> {
     _follow();
     bool known(HiveSource source) =>
         source.watch == null ||
-        (source.view.agents.isNotEmpty && source.view.rooms.values.every((log) => log.all.isNotEmpty));
+        ((_met[source.watch!] ?? source.view.agents.isNotEmpty) &&
+            source.view.rooms.values.every((log) => log.all.isNotEmpty));
     for (var waited = 0; waited < 5000 && !ref.read(hiveSourcesProvider).every(known); waited += 100) {
       await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    for (final source in ref.read(hiveSourcesProvider)) {
+      if (source.watch case final watch?) _met[watch] = true;
     }
     return _model;
   }

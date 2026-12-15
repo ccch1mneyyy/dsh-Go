@@ -81,7 +81,7 @@ class CompanionHiveTools {
   CompanionAgentTool get _start => _tool(
     'hive_start',
     '替对方开一个群，请 Agent 一起做一件事。开好就回来，不等做完；要对方决定、有人停住或全做完时你会知道。'
-        '对方没点名就不填 agents，会叫上$_helpers。',
+        '对方没点名就不填 agents，会叫上 $_helpers。',
     {
       'job': {
         'type': 'string',

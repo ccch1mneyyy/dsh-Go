@@ -26,9 +26,11 @@ extension CompanionAgentTelling on CompanionAgent {
   bool get canTell => _teller != null;
 
   Future<bool> tell(CompanionTelling telling) async {
-    final ui = _teller, visit = _visit!;
-    if (ui == null || !await ui.tell(telling)) return false;
-    visit.remember('hive', telling.note, id: 'hive:${telling.id}');
+    final ui = _teller;
+    if (ui == null) return false;
+    final visit = _visit!;
+    if (!await ui.tell(telling)) return false;
+    visit.remember('hive', telling.note);
     final characterId = visit.characterId, now = DateTime.now();
     try {
       // Part of their conversation, like her replies.

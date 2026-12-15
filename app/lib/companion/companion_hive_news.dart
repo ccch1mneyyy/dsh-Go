@@ -131,8 +131,9 @@ List<CompanionHiveNews> companionHiveNews(HiveRoom room, HiveModel model, int no
           text: _line(task.question ?? task.title),
           options: task.options,
         ),
-    for (final cell in held)
-      CompanionHiveNews(key: 'held:${cell.session}', kind: CompanionHiveNewsKind.allow, who: cell.name),
+    for (final MapEntry(key: seat, value: cell) in room.cells.entries)
+      if (held.any((each) => each.id == cell))
+        CompanionHiveNews(key: 'held:$seat', kind: CompanionHiveNewsKind.allow, who: name(seat)),
     if (over == null)
       for (final record in records.skip(asked + 1))
         if (record.trouble case final why?)

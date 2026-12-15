@@ -308,6 +308,7 @@ class _CompanionAgentVisit {
     subscriptions.add(ref.listen(companionNameProvider, (_, _) => notices?.invalidate()).close);
     // Her rooms in the hive are followed for as long as there is somebody to tell.
     subscriptions.add(ref.listen(companionHiveProvider, (_, _) {}).close);
+    ref.read(companionHiveProvider.notifier).attend(agent);
     _schedulePeriodicWork();
   }
 
@@ -921,7 +922,7 @@ class _CompanionAgentVisit {
       final hive = ref.read(companionHiveProvider.notifier);
       if (noticeReply == null) {
         for (final (:key, :note) in hive.untold) {
-          remember('hive', note, id: 'hive:$key');
+          remember('hive', note, id: 'hive:$key', at: now);
         }
       }
       // Every explicit user turn receives a current clock. A live retry keeps
