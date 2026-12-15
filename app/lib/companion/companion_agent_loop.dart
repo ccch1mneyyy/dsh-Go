@@ -136,10 +136,28 @@ CompanionAgentMessage _retiredToolArguments(CompanionAgentMessage message) => Co
           // Explicitly absent historical arguments, never invented replacements.
           // Matching original call IDs and actual result facts stay intact.
           'input': const {'_retired_after_memory_change': true},
-        },
+        }
+      else if (block['type'] == 'thinking')
+        // It may quote the retired text. The block stays: some services refuse calls without one.
+        const {'type': 'thinking', 'thinking': ''},
   ],
   stopReason: message.stopReason,
 );
+
+/// The Host keeps its models' own thinking in `source` and takes no one else's.
+List<Map<String, Object?>> companionHostMessages(List<Map<String, Object?>> messages) => [
+  for (final message in messages)
+    if (message['content'] case final List<Map<String, Object?>> blocks)
+      {
+        ...message,
+        'content': [
+          for (final block in blocks)
+            if (block['type'] != 'thinking' && block['type'] != 'redacted_thinking') block,
+        ],
+      }
+    else
+      message,
+];
 
 void _retireCompanionAgentExchanges(List<CompanionAgentExchange> exchanges) {
   for (var i = 0; i < exchanges.length; i++) {
@@ -154,10 +172,9 @@ void _retireCompanionAgentExchanges(List<CompanionAgentExchange> exchanges) {
 /// One physical request. Its caller reserves and settles the real receipt;
 /// cancellation always drains the first StreamIterator cancellation future.
 class CompanionAgentModelRequest {
-  CompanionAgentModelRequest(this.id, {this.lightModel});
+  CompanionAgentModelRequest(this.id);
 
   final String id;
-  final String? lightModel;
 
   /// The Host input already encoded and measured for this request, if any.
   CompanionAgentInput? hostInput;
@@ -176,7 +193,7 @@ class CompanionAgentModelRequest {
 
   Future<CompanionAgentMessage?> read({
     required http.Client client,
-    required String apiKey,
+    required CompanionMind mind,
     required String system,
     required List<Map<String, Object?>> messages,
     required List<CompanionAgentTool> tools,
@@ -192,8 +209,7 @@ class CompanionAgentModelRequest {
     final iterator = stream = StreamIterator(
       streamCompanionAgentReply(
         client: client,
-        model: lightModel,
-        apiKey: apiKey,
+        mind: mind,
         system: system,
         messages: messages,
         tools: tools,
@@ -234,7 +250,11 @@ class CompanionAgentModelRequest {
         requestId: id,
         input:
             hostInput ??
-            CompanionAgentInput(system: system, messages: messages, tools: [for (final tool in tools) tool.toJson()]),
+            CompanionAgentInput(
+              system: system,
+              messages: companionHostMessages(messages),
+              tools: [for (final tool in tools) tool.toJson()],
+            ),
         maxTokens: maxTokens,
         abort: abort,
         onDispatchUncertain: onDispatchUncertain,

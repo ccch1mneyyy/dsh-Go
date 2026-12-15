@@ -8839,12 +8839,48 @@ class L10nEn extends L10n {
   String get companionModelProHint => 'Smarter, a bit slower and costlier';
 
   @override
+  String get companionMindOther => 'Another model';
+
+  @override
+  String get companionMindOtherHint => 'Any service, by its address and key';
+
+  @override
+  String get companionMindImages => 'Reads images';
+
+  @override
+  String get companionMindImagesHint =>
+      'She can look at photos in your album for you';
+
+  @override
+  String get companionMindWorks => 'It works.';
+
+  @override
+  String companionMindFailed(String detail) {
+    return 'That didn\'t work: $detail';
+  }
+
+  @override
+  String get companionMindUse => 'Use it';
+
+  @override
   String get companionLightNoKey =>
-      'Light mode needs a DeepSeek API key. Add one in Settings and we can talk.';
+      'I don\'t have a model to think with yet. Add a DeepSeek API key in Settings, or pick another under Her model, and we can talk.';
 
   @override
   String get companionLightBadKey =>
       'The API key seems wrong, or it is no longer valid.';
+
+  @override
+  String get companionLightNoModel =>
+      'They don\'t have this model over there. Check its name and the address.';
+
+  @override
+  String get companionLightNoCredit =>
+      'The account is out of credit. Top it up and come find me.';
+
+  @override
+  String get companionLightUnreachable =>
+      'I can\'t reach the model. Check the network and the address, then tell me again?';
 
   @override
   String get companionLightBusy =>
@@ -11032,7 +11068,7 @@ class L10nEn extends L10n {
 
   @override
   String get companionNoticesFooter =>
-      'Sends notifications from selected apps only to her model (DeepSeek for now). Raw text isn’t saved—only her brief notes (deletable in Memories), plus local counts, usage, and dedup markers. Paused while locked.';
+      'Sends notifications from selected apps only to her model. Raw text isn’t saved—only her brief notes (deletable in Memories), plus local counts, usage, and dedup markers. Paused while locked.';
 
   @override
   String get companionNoticesFailed => 'That didn\'t go through; try again';
