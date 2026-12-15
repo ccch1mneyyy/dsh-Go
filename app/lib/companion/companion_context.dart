@@ -40,7 +40,7 @@ class CompanionContextEvent {
   final DateTime at;
   final String detail;
 
-  static const kinds = {'pet', 'feed', 'task-finished', 'renamed', 'screen'};
+  static const kinds = {'pet', 'feed', 'task-finished', 'renamed', 'screen', 'hive'};
 
   Map<String, Object?> toJson() {
     if (!_identifier(id) ||

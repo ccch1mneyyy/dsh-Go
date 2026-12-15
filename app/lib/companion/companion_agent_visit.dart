@@ -306,6 +306,8 @@ class _CompanionAgentVisit {
     );
     subscriptions.add(ref.listen(companionPersonaProvider, (_, _) => notices?.invalidate()).close);
     subscriptions.add(ref.listen(companionNameProvider, (_, _) => notices?.invalidate()).close);
+    // Her rooms in the hive are followed for as long as there is somebody to tell.
+    subscriptions.add(ref.listen(companionHiveProvider, (_, _) {}).close);
     _schedulePeriodicWork();
   }
 
@@ -916,6 +918,12 @@ class _CompanionAgentVisit {
       final now = sourceClock == null
           ? DateTime.now()
           : DateTime.fromMillisecondsSinceEpoch(sourceClock.utcMs, isUtc: true);
+      final hive = ref.read(companionHiveProvider.notifier);
+      if (noticeReply == null) {
+        for (final (:key, :note) in hive.untold) {
+          remember('hive', note, id: 'hive:$key');
+        }
+      }
       // Every explicit user turn receives a current clock. A live retry keeps
       // its stored source/clock identity and takes no second native sample.
       final sampledContext = companionTurnContext(
@@ -1038,6 +1046,18 @@ class _CompanionAgentVisit {
         describe: (image, question) =>
             agent.describePhoto(owner: owner, image: image, question: question, isCurrent: current),
       );
+      final hiveTools = CompanionHiveTools(
+        hive: hive,
+        source: source,
+        helpers: ref.read(companionHiveHelpersProvider),
+        known: ref.read(knownAgentsProvider),
+        folder: (device) => device.host == ref.read(activeHostProvider)
+            ? ref.read(agentNewChatCwdProvider)
+            : device.phone
+            ? localWorkspaceDir
+            : null,
+        isCurrent: current,
+      );
       if (noticeReply?.draftOnly != true) await phoneTools.prepare();
       if (!current()) return;
       if (noticeReply != null) {
@@ -1077,6 +1097,7 @@ class _CompanionAgentVisit {
                 ...taskTools.bindings,
                 ...phoneTools.bindings,
                 if (ref.read(androidSystemFeaturesProvider)) ...photoTools.bindings,
+                if (hive.reachable) ...hiveTools.bindings,
               ]
             : noticeReply.draftOnly
             ? const []
@@ -1126,6 +1147,9 @@ class _CompanionAgentVisit {
       } else if (useSession || submittedRun.text.trim().isNotEmpty || !submittedRun.toolDispatchStarted) {
         retrySource = null;
         phoneAttempt = null;
+      }
+      if (submittedRun.error == null) {
+        hive.heard([for (final id in turnContext.eventIds) if (id.startsWith('hive:')) id.substring(5)]);
       }
       queueExtraction();
     } on Object catch (error) {

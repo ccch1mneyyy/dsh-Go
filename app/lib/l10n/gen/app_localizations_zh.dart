@@ -10272,6 +10272,79 @@ class L10nZh extends L10n {
   String get companionBindSessionFailed => '没绑上，稍后再试一次。';
 
   @override
+  String companionHiveLineDecide(String room, String question) {
+    return '「$room」那边等你拿个主意：$question';
+  }
+
+  @override
+  String companionHiveLineChoose(String room, String question, String options) {
+    return '「$room」那边等你拿个主意：$question（$options）';
+  }
+
+  @override
+  String companionHiveLineAllow(String room, String agent) {
+    return '$agent 在「$room」里停着，等你点一下允许，去看看？';
+  }
+
+  @override
+  String companionHiveLineTrouble(String room, String agent, String reason) {
+    return '「$room」里 $agent 做不下去了：$reason';
+  }
+
+  @override
+  String companionHiveLineStuck(String room, String task) {
+    return '「$room」停在「$task」了，要我去催一声吗？';
+  }
+
+  @override
+  String companionHiveLinePaused(String room) {
+    return '「$room」里来回说了好多遍，先停下了。要继续吗？';
+  }
+
+  @override
+  String companionHiveLineDone(String room, String result) {
+    return '「$room」做完啦：$result';
+  }
+
+  @override
+  String companionHiveLineDonePlain(String room) {
+    return '「$room」做完啦，去看看？';
+  }
+
+  @override
+  String companionHiveAway(String device) {
+    return '$device没连上';
+  }
+
+  @override
+  String companionHiveCard(String room, String status) {
+    return '群「$room」，$status';
+  }
+
+  @override
+  String get companionHiveHelpers => '默认找谁帮忙';
+
+  @override
+  String get companionHiveHelpersAbout => '让她请 Agent 做事，没说找谁时，就找这几位。';
+
+  @override
+  String get companionHiveHelpersAll => '登录好的都找';
+
+  @override
+  String get companionHiveHelpersAllAbout => '在正在用的设备上';
+
+  @override
+  String companionHiveHelpersCount(int count) {
+    return '$count 位';
+  }
+
+  @override
+  String get companionHiveHelpersNotHere => '这台设备上没有';
+
+  @override
+  String get companionHiveHelpersNobody => '连上有 Agent 的设备，就能在这里选。';
+
+  @override
   String get automaticDiagnosticsRecover => '恢复本地记录';
 
   @override

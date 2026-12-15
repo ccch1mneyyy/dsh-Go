@@ -11333,6 +11333,81 @@ class L10nEn extends L10n {
       'Couldn’t bind that chat. Try again later.';
 
   @override
+  String companionHiveLineDecide(String room, String question) {
+    return '“$room” needs you to decide: $question';
+  }
+
+  @override
+  String companionHiveLineChoose(String room, String question, String options) {
+    return '“$room” needs you to decide: $question ($options)';
+  }
+
+  @override
+  String companionHiveLineAllow(String room, String agent) {
+    return '$agent is waiting in “$room” for you to allow something. Have a look?';
+  }
+
+  @override
+  String companionHiveLineTrouble(String room, String agent, String reason) {
+    return '$agent can’t go on in “$room”: $reason';
+  }
+
+  @override
+  String companionHiveLineStuck(String room, String task) {
+    return '“$room” has stopped at “$task”. Shall I give them a nudge?';
+  }
+
+  @override
+  String companionHiveLinePaused(String room) {
+    return 'They went back and forth a lot in “$room” and stopped. Go on?';
+  }
+
+  @override
+  String companionHiveLineDone(String room, String result) {
+    return '“$room” is done: $result';
+  }
+
+  @override
+  String companionHiveLineDonePlain(String room) {
+    return '“$room” is done. Have a look?';
+  }
+
+  @override
+  String companionHiveAway(String device) {
+    return '$device isn’t connected';
+  }
+
+  @override
+  String companionHiveCard(String room, String status) {
+    return 'Room “$room”, $status';
+  }
+
+  @override
+  String get companionHiveHelpers => 'Who she asks for help';
+
+  @override
+  String get companionHiveHelpersAbout =>
+      'When you have her put agents to work and name nobody, she asks these.';
+
+  @override
+  String get companionHiveHelpersAll => 'Everyone signed in';
+
+  @override
+  String get companionHiveHelpersAllAbout => 'On the device in use';
+
+  @override
+  String companionHiveHelpersCount(int count) {
+    return '$count picked';
+  }
+
+  @override
+  String get companionHiveHelpersNotHere => 'Not on this device';
+
+  @override
+  String get companionHiveHelpersNobody =>
+      'Connect a device that has agents to pick from them here.';
+
+  @override
   String get automaticDiagnosticsRecover => 'Recover local records';
 
   @override
