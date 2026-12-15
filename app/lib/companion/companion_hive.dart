@@ -169,11 +169,15 @@ class CompanionHive extends Notifier<CompanionHiveState> {
   CompanionHiveState build() {
     ref.listen(hiveFrontProvider, (_, _) => _check());
     // Nobody to tell and nothing that shows them: the rooms are read again when she is back.
-    ref.onCancel(_rest);
+    var followed = false;
+    ref.onCancel(() {
+      followed = _sources != null;
+      _rest();
+    });
     ref.onResume(() {
       _resting = false;
       // Not here: a page may be in the middle of building.
-      if (state.rooms.isNotEmpty) _soon ??= Timer(const Duration(milliseconds: 1500), _check);
+      if (followed) _soon ??= Timer(const Duration(milliseconds: 1500), _check);
     });
     ref.onDispose(_rest);
     _loaded = _load();
@@ -432,11 +436,8 @@ class CompanionHive extends Notifier<CompanionHiveState> {
 
   // ── for her tools ──────────────────────────────────────────────────────────
 
-  /// Whether a device is connected that could have agents.
-  bool get reachable => [
-    ref.read(localConnectionProvider),
-    ref.read(activeConnectionProvider),
-  ].any((connection) => connection.value?.client.canReachAgentBackends ?? false);
+  /// Whether the Host in use could have agents.
+  bool get reachable => ref.read(activeConnectionProvider).value?.client.canReachAgentBackends ?? false;
 
   /// The hive as it is now, once the devices have said who is there.
   Future<HiveModel> look() async {
