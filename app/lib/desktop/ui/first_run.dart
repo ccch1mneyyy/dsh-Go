@@ -25,7 +25,9 @@ import '../../ui/common/fluid_bits.dart' show DrawnCheck;
 import '../../ui/common/status_dot.dart' show StatusTone;
 import '../../ui/remote/agent_settings_page.dart' show AgentSettingsPage, agentBackendStatus, installAgentWithNotice;
 import '../../ui/remote/agent_sign_in_page.dart' show AgentRowSpinner;
+import '../../ui/shell/brand_mark.dart';
 import '../../ui/theme/theme.dart';
+import '../dsh_presence.dart';
 import '../this_computer.dart';
 import 'desktop_bits.dart';
 import 'pair_card.dart';
@@ -58,35 +60,61 @@ class _DesktopFirstRunState extends ConsumerState<DesktopFirstRun> {
       ),
       _ => _Ready(key: const ValueKey(2), phone: _phone, onStart: widget.onDone),
     };
+    final colors = DshColors.of(context);
+    // Anchored from the top, so the steps below never move the mark or the steps bar.
     return Material(
       type: MaterialType.transparency,
-      child: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 40),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 520),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _Steps(step: _step, labels: [l10n.desktopStepComputer, l10n.desktopStepPhone, l10n.desktopStepStart]),
-                const SizedBox(height: 28),
-                AnimatedSwitcher(
-                  duration: AppMotion.of(context, AppMotion.page),
-                  switchInCurve: AppMotion.enter,
-                  switchOutCurve: AppMotion.exit,
-                  layoutBuilder: (current, previous) =>
-                      Stack(alignment: Alignment.topCenter, children: [...previous, ?current]),
-                  transitionBuilder: (child, animation) => FadeTransition(
-                    opacity: animation,
-                    child: SlideTransition(
-                      position: Tween(begin: const Offset(0.04, 0), end: Offset.zero).animate(animation),
-                      child: child,
-                    ),
+      child: LayoutBuilder(
+        builder: (context, box) => SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(32, ((box.maxHeight - 640) * 0.42).clamp(28, 180), 32, 40),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const BrandMark(size: 40, tile: true),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              l10n.desktopWelcome,
+                              style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                            ),
+                            Text(
+                              l10n.desktopWelcomeText,
+                              style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                  child: DefaultTextStyle.merge(style: theme.textTheme.bodyMedium, child: page),
-                ),
-              ],
+                  const SizedBox(height: 32),
+                  _Steps(step: _step, labels: [l10n.desktopStepComputer, l10n.desktopStepPhone, l10n.desktopStepStart]),
+                  const SizedBox(height: 32),
+                  AnimatedSwitcher(
+                    duration: AppMotion.of(context, AppMotion.page),
+                    switchInCurve: AppMotion.enter,
+                    switchOutCurve: AppMotion.exit,
+                    layoutBuilder: (current, previous) =>
+                        Stack(alignment: Alignment.topCenter, children: [...previous, ?current]),
+                    transitionBuilder: (child, animation) => FadeTransition(
+                      opacity: animation,
+                      child: SlideTransition(
+                        position: Tween(begin: const Offset(0.04, 0), end: Offset.zero).animate(animation),
+                        child: child,
+                      ),
+                    ),
+                    child: DefaultTextStyle.merge(style: theme.textTheme.bodyMedium, child: page),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -189,7 +217,7 @@ class _ScanState extends ConsumerState<_Scan> {
       setState(() => _lit = count);
       return;
     }
-    _light = Timer.periodic(const Duration(milliseconds: 280), (timer) {
+    _light = Timer.periodic(const Duration(milliseconds: 320), (timer) {
       if (!mounted || _lit >= count) {
         timer.cancel();
         _light = null;
@@ -209,22 +237,30 @@ class _ScanState extends ConsumerState<_Scan> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final snapshot = ref.watch(agentBackendsProvider);
+    final dsh = ref.watch(dshPresenceProvider).value;
     final starting = ref.watch(thisComputerProvider.select((c) => c.phase == ThisComputerPhase.starting));
     final backends = [
       for (final backend in snapshot.value?.backends ?? const <AgentBackendInfo>[])
         if (!backend.acp || backend.installed || backend.id == 'acp:agy') backend,
     ];
-    if (backends.isNotEmpty) WidgetsBinding.instance.addPostFrameCallback((_) => _lightUp(backends.length));
+    final rows = <Widget Function(bool lit)>[
+      if (dsh != null) (lit) => _DshRow(dsh: dsh, lit: lit),
+      for (final backend in backends) (lit) => _AgentRow(backend: backend, lit: lit),
+    ];
     final looking = starting || snapshot.isLoading && backends.isEmpty;
+    if (!looking && rows.isNotEmpty) WidgetsBinding.instance.addPostFrameCallback((_) => _lightUp(rows.length));
+    final done = !looking && _lit >= rows.length;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _Heading(title: l10n.desktopScanTitle, text: l10n.desktopScanText),
-        const SizedBox(height: 22),
-        if (looking || backends.isEmpty)
-          for (var i = 0; i < 3; i++) _AgentRow(backend: null, lit: false, looking: looking)
+        _Heading(title: l10n.desktopScanTitle, text: done ? l10n.desktopScanText : l10n.desktopScanLooking),
+        const SizedBox(height: 14),
+        _ScanLine(progress: looking || rows.isEmpty ? null : _lit / rows.length),
+        const SizedBox(height: 10),
+        if (looking || rows.isEmpty)
+          for (var i = 0; i < 3; i++) const _FoundRow(lit: false)
         else
-          for (final (i, backend) in backends.indexed) _AgentRow(backend: backend, lit: i < _lit),
+          for (final (i, row) in rows.indexed) row(i < _lit),
         const SizedBox(height: 28),
         Align(
           alignment: AlignmentDirectional.centerEnd,
@@ -235,94 +271,258 @@ class _ScanState extends ConsumerState<_Scan> {
   }
 }
 
-/// One agent: grey while unseen, then its mark, what it is and what it needs.
-class _AgentRow extends ConsumerWidget {
-  const _AgentRow({required this.backend, required this.lit, this.looking = false});
+/// How far the look round has got: a hairline that fills, a quiet sweep while nothing is
+/// known yet, gone once it is over.
+class _ScanLine extends StatefulWidget {
+  const _ScanLine({required this.progress});
 
-  /// Null: a place for one still being looked for.
-  final AgentBackendInfo? backend;
-  final bool lit;
-  final bool looking;
+  /// Null: still waiting for the host.
+  final double? progress;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final l10n = context.l10n, theme = Theme.of(context), colors = DshColors.of(context);
-    final backend = this.backend;
-    final installing = backend != null && ref.watch(agentInstallsProvider).containsKey(backend.id);
-    final (tone, state) = backend == null
-        ? (null, looking ? l10n.desktopScanLooking : '')
-        : agentBackendStatus(l10n, backend, installing: installing);
-    final installable = backend != null && !backend.installed && backend.installVersion != null;
-    final signIn = backend != null && backend.installed && backend.signInMissing;
-    final Widget trailing = backend == null || !lit
-        ? const SizedBox.shrink()
-        : installing
-        ? const AgentRowSpinner()
-        : installable
-        ? OutlinedButton(
-            style: _small(theme),
-            onPressed: () => unawaited(installAgentWithNotice(context, ref, backend)),
-            child: Text(l10n.agentSettingsInstall),
-          )
-        : signIn
-        ? OutlinedButton(
-            style: _small(theme),
-            onPressed: () => unawaited(Navigator.of(context).push(AgentSettingsPage.route(backend.id))),
-            child: Text(l10n.desktopSignIn),
-          )
-        : tone == StatusTone.ok
-        ? DrawnCheck(size: 16, color: colors.success)
-        : const SizedBox.shrink();
-    final about = backend == null
-        ? state
-        : [?backend.version, if (installable) l10n.desktopCanInstall else state].join(' · ');
+  State<_ScanLine> createState() => _ScanLineState();
+}
+
+class _ScanLineState extends State<_ScanLine> with SingleTickerProviderStateMixin {
+  late final AnimationController _sweep = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1600),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(_ScanLine old) {
+    super.didUpdateWidget(old);
+    _sync();
+  }
+
+  void _sync() {
+    if (widget.progress == null && !AppMotion.reduced(context)) {
+      if (!_sweep.isAnimating) _sweep.repeat();
+    } else {
+      _sweep.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _sweep.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final primary = Theme.of(context).colorScheme.primary, progress = widget.progress;
     return AnimatedOpacity(
-      opacity: lit ? 1 : 0.4,
+      opacity: progress == 1 ? 0 : 1,
       duration: AppMotion.of(context, AppMotion.slow),
+      child: SizedBox(
+        height: 2,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(1),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              ColoredBox(color: desktopWell(context)),
+              if (progress == null)
+                AnimatedBuilder(
+                  animation: _sweep,
+                  builder: (context, _) => FractionallySizedBox(
+                    alignment: Alignment(-1.6 + 3.2 * Curves.easeInOut.transform(_sweep.value), 0),
+                    widthFactor: 0.28,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: [
+                            primary.withValues(alpha: 0),
+                            primary.withValues(alpha: 0.5),
+                            primary.withValues(alpha: 0),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+              else
+                TweenAnimationBuilder<double>(
+                  tween: Tween(end: progress),
+                  duration: AppMotion.of(context, AppMotion.emphasized),
+                  curve: AppMotion.glide,
+                  builder: (context, value, _) => FractionallySizedBox(
+                    alignment: Alignment.centerLeft,
+                    widthFactor: value,
+                    child: ColoredBox(color: primary.withValues(alpha: 0.55)),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One thing found: a quiet place while unseen; lit, its mark, what it is and what it
+/// needs, rising a little into place.
+class _FoundRow extends StatelessWidget {
+  const _FoundRow({required this.lit, this.mark, this.label, this.about = '', this.trailing});
+
+  final bool lit;
+  final Widget? mark;
+  final String? label;
+  final String about;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context), colors = DshColors.of(context);
+    final shown = lit && mark != null;
+    final duration = AppMotion.of(context, AppMotion.slow);
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: shown ? 1 : 0),
+      duration: duration,
       curve: AppMotion.enter,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 7),
+      builder: (context, t, child) => Opacity(
+        opacity: 0.4 + 0.6 * t,
+        child: Transform.translate(offset: Offset(0, 4 * (1 - t)), child: child),
+      ),
+      child: SizedBox(
+        height: 52,
         child: Row(
           children: [
             AnimatedSwitcher(
-              duration: AppMotion.of(context, AppMotion.standard),
-              child: backend == null || !lit
-                  ? Container(
+              duration: duration,
+              child: shown
+                  ? KeyedSubtree(key: const ValueKey('mark'), child: mark!)
+                  : Container(
                       key: const ValueKey('unseen'),
                       width: 34,
                       height: 34,
                       decoration: BoxDecoration(color: desktopWell(context), borderRadius: AppShape.radiusSm),
-                    )
-                  : AgentMark(key: ValueKey(backend.id), id: backend.id, label: backend.label, size: 34),
+                    ),
             ),
             const SizedBox(width: 14),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (backend == null)
-                    Container(
-                      width: 96,
-                      height: 10,
-                      margin: const EdgeInsets.symmetric(vertical: 5),
-                      decoration: BoxDecoration(color: desktopWell(context), borderRadius: BorderRadius.circular(5)),
-                    )
-                  else
-                    Text(backend.label, style: theme.textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.w500)),
-                  Text(
-                    about,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppType.tabular(theme.textTheme.bodySmall!.copyWith(color: colors.textTertiary)),
-                  ),
-                ],
+              child: AnimatedSwitcher(
+                duration: duration,
+                layoutBuilder: (current, previous) =>
+                    Stack(alignment: AlignmentDirectional.centerStart, children: [...previous, ?current]),
+                child: shown
+                    ? Column(
+                        key: const ValueKey('words'),
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(label!, style: theme.textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.w500)),
+                          Text(
+                            about,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppType.tabular(theme.textTheme.bodySmall!.copyWith(color: colors.textTertiary)),
+                          ),
+                        ],
+                      )
+                    : Container(
+                        key: const ValueKey('unseen'),
+                        width: 112,
+                        height: 10,
+                        decoration: BoxDecoration(color: desktopWell(context), borderRadius: BorderRadius.circular(5)),
+                      ),
               ),
             ),
             const SizedBox(width: 12),
-            AnimatedSwitcher(duration: AppMotion.of(context, AppMotion.standard), child: trailing),
+            AnimatedSwitcher(
+              duration: AppMotion.of(context, AppMotion.standard),
+              child: shown ? (trailing ?? const SizedBox.shrink()) : const SizedBox.shrink(),
+            ),
           ],
         ),
       ),
+    );
+  }
+}
+
+/// DSH, if this computer has it: found and running, found, or one the host can install.
+class _DshRow extends ConsumerWidget {
+  const _DshRow({required this.dsh, required this.lit});
+
+  final DshPresence dsh;
+  final bool lit;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n, theme = Theme.of(context), colors = DshColors.of(context);
+    final presence = ref.read(dshPresenceProvider.notifier);
+    return _FoundRow(
+      lit: lit,
+      mark: const AgentMark.dsh(size: 34),
+      label: l10n.agentBackendDsh,
+      about: [
+        ?dsh.version,
+        dsh.running
+            ? l10n.desktopDshRunning
+            : dsh.installed
+            ? l10n.desktopDshFound
+            : l10n.desktopCanInstall,
+      ].join(' · '),
+      trailing: !dsh.installed
+          ? OutlinedButton(
+              style: _AgentRow._small(theme),
+              onPressed: () => unawaited(presence.install()),
+              child: Text(l10n.agentSettingsInstall),
+            )
+          : dsh.running
+          ? DrawnCheck(size: 16, color: colors.success)
+          : OutlinedButton(
+              style: _AgentRow._small(theme),
+              onPressed: () => unawaited(presence.start()),
+              child: Text(l10n.desktopDshStart),
+            ),
+    );
+  }
+}
+
+/// One agent the host found: ready, wanting a sign-in, or one it can install.
+class _AgentRow extends ConsumerWidget {
+  const _AgentRow({required this.backend, required this.lit});
+
+  final AgentBackendInfo backend;
+  final bool lit;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n, theme = Theme.of(context), colors = DshColors.of(context);
+    final installing = ref.watch(agentInstallsProvider).containsKey(backend.id);
+    final (tone, state) = agentBackendStatus(l10n, backend, installing: installing);
+    final installable = !backend.installed && backend.installVersion != null;
+    final signIn = backend.installed && backend.signInMissing;
+    return _FoundRow(
+      lit: lit,
+      mark: AgentMark(id: backend.id, label: backend.label, size: 34),
+      label: backend.label,
+      about: [?backend.version, if (installable) l10n.desktopCanInstall else state].join(' · '),
+      trailing: installing
+          ? const AgentRowSpinner()
+          : installable
+          ? OutlinedButton(
+              style: _small(theme),
+              onPressed: () => unawaited(installAgentWithNotice(context, ref, backend)),
+              child: Text(l10n.agentSettingsInstall),
+            )
+          : signIn
+          ? OutlinedButton(
+              style: _small(theme),
+              onPressed: () => unawaited(Navigator.of(context).push(AgentSettingsPage.route(backend.id))),
+              child: Text(l10n.desktopSignIn),
+            )
+          : tone == StatusTone.ok
+          ? DrawnCheck(size: 16, color: colors.success)
+          : null,
     );
   }
 

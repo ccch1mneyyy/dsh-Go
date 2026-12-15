@@ -56,7 +56,10 @@ Future<void> _save(WidgetTester tester, GlobalKey key, String name) async {
 
 void main() {
   group('desktop gallery', skip: _out == null ? 'set DSH_DESKTOP_GALLERY_OUT=<folder> to render the PNGs' : false, () {
-    setUpAll(() => Directory(_out!).createSync(recursive: true));
+    setUpAll(() async {
+      Directory(_out!).createSync(recursive: true);
+      await loadDesktopFonts();
+    });
     setUp(() {
       SharedPreferences.setMockInitialValues({});
       freezeClocks();

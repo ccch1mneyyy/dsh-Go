@@ -70,7 +70,9 @@ class _Corner {
 }
 
 class HiveLayout {
-  HiveLayout._(this.size, this.radius);
+  HiveLayout._(this.size, this.radius, [this._spread = 1]);
+
+  final double _spread;
 
   final Size size;
 
@@ -113,12 +115,21 @@ class HiveLayout {
   static const most = 10;
 
   /// [devices]: the cells of each, in order. [joined]: which devices are linked.
-  factory HiveLayout.of(Size size, List<List<String>> devices, List<(int, int)> joined) {
+  ///
+  /// [largest]: the biggest a cell gets; [spread]: how much of the map the devices are
+  /// placed over, round its middle (a wide window keeps them together).
+  factory HiveLayout.of(
+    Size size,
+    List<List<String>> devices,
+    List<(int, int)> joined, {
+    double largest = 31,
+    double spread = 1,
+  }) {
     // A crowded hive has smaller cells.
-    final most = (size.width / 15.2).clamp(22.0, 31.0);
+    final most = min(size.width / 15.2, largest > 31 ? size.height / 10 : double.infinity).clamp(22.0, largest);
     late HiveLayout layout;
     for (var part = 1.0; part > 0.5; part -= 0.08) {
-      layout = HiveLayout._(size, most * part).._grid();
+      layout = HiveLayout._(size, most * part, spread).._grid();
       if (layout._place(devices)) break;
     }
     layout
@@ -161,7 +172,10 @@ class HiveLayout {
     for (final (index, ids) in devices.indexed) {
       final steps = _comb.take(min(ids.length, most)).map((step) => _cell(step.$1, step.$2)).toList();
       final middle = steps.reduce((a, b) => a + b) / steps.length.toDouble();
-      final place = places[index % places.length], aim = Offset(place.dx * size.width, place.dy * size.height) - middle;
+      final place = places[index % places.length];
+      final aim =
+          Offset((0.5 + (place.dx - 0.5) * _spread) * size.width, (0.5 + (place.dy - 0.5) * _spread) * size.height) -
+          middle;
       bool inside(Offset at) =>
           at.dx > radius + 4 &&
           at.dx < size.width - radius - 4 &&

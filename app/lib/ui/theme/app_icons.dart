@@ -253,6 +253,11 @@ abstract final class AppIcons {
   static const sshHost = DshGlyphs.terminalWindow;
   static const remoteHost = DshGlyphs.devices;
   static const remoteHosts = DshGlyphs.devices;
+
+  /// How a paired device is reached: the same network, straight across, through a relay.
+  static const pathLan = DshGlyphs.broadcast;
+  static const pathDirect = DshGlyphs.link;
+  static const pathRelay = DshGlyphs.cloud;
   static const webConsole = DshGlyphs.globe;
   static const checkUpdate = DshGlyphs.arrowCircleUp;
   static const autoUpdate = DshGlyphs.clockClockwise;

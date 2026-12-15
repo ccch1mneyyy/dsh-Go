@@ -52,6 +52,7 @@ double _sidebarWidth(WidgetTester tester) => tester.getSize(find.byType(DesktopS
 bool _onScreen(WidgetTester tester, Finder finder) => finder.hitTestable().evaluate().isNotEmpty;
 
 void main() {
+  setUpAll(loadDesktopFonts);
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     freezeClocks();

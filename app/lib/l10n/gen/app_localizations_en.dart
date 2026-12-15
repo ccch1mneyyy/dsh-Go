@@ -11628,6 +11628,22 @@ class L10nEn extends L10n {
   String get desktopHiveActivity => 'Activity';
 
   @override
+  String get desktopDshRunning => 'Running';
+
+  @override
+  String get desktopDshFound => 'Found';
+
+  @override
+  String get desktopDshStart => 'Start';
+
+  @override
+  String get desktopWelcome => 'Welcome to DSH Go';
+
+  @override
+  String get desktopWelcomeText =>
+      'First what this computer has, then your phone';
+
+  @override
   String get desktopStepComputer => 'This computer';
 
   @override

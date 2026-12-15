@@ -10554,6 +10554,21 @@ class L10nZh extends L10n {
   String get desktopHiveActivity => '动态';
 
   @override
+  String get desktopDshRunning => '在运行';
+
+  @override
+  String get desktopDshFound => '已找到';
+
+  @override
+  String get desktopDshStart => '启动';
+
+  @override
+  String get desktopWelcome => '欢迎使用 DSH Go';
+
+  @override
+  String get desktopWelcomeText => '先看看这台电脑上有什么，再连上手机';
+
+  @override
   String get desktopStepComputer => '这台电脑';
 
   @override

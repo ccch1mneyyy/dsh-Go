@@ -2,6 +2,10 @@
 // hive's sample hour, this computer with a phone and a computer paired, and the agents a
 // computer usually has.
 
+import 'dart:io';
+import 'dart:ui' show loadFontFromList;
+
+import 'package:dsh_app/desktop/dsh_presence.dart';
 import 'package:dsh_app/desktop/platform.dart';
 import 'package:dsh_app/desktop/this_computer.dart';
 import 'package:dsh_app/desktop/ui/desktop_layout_state.dart';
@@ -17,6 +21,7 @@ import 'package:dsh_app/ui/chat/chat_screen.dart';
 import 'package:dsh_app/ui/common/side_insets.dart';
 import 'package:dsh_app/ui/hive/hive_page.dart';
 import 'package:dsh_app/ui/shell/home_shell.dart';
+import 'package:dsh_app/ui/theme/typography.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -29,6 +34,17 @@ import '../hive/hive_sample.dart';
 import '../shell/adaptive/support.dart';
 
 final desktopNow = DateTime.fromMillisecondsSinceEpoch(hiveNow);
+
+/// The desktop's own sans (AppType.desktopFamily) from the test fonts, so a desktop test
+/// draws letters and not the test engine's boxes.
+Future<void> loadDesktopFonts() async {
+  final family = AppType.desktopFamily(Platform.operatingSystem);
+  if (family == null) return;
+  final folder = Platform.environment['DSH_TEST_FONT_DIR'] ?? '/usr/share/fonts/noto-cjk';
+  for (final weight in ['Light', 'Regular', 'Bold']) {
+    await loadFontFromList(File('$folder/NotoSansCJK-$weight.ttc').readAsBytesSync(), fontFamily: family);
+  }
+}
 
 /// A window [size] at DPR 1, no system insets, as a computer has; the desktop layout on.
 void useDesktop(WidgetTester tester, Size size) {
@@ -185,6 +201,30 @@ class FixedFirstRun extends DesktopFirstRunController {
   Future<void> finish() async => state = true;
 }
 
+class FakeDsh extends DshPresenceController {
+  FakeDsh(this.presence);
+
+  final DshPresence? presence;
+  final calls = <String>[];
+
+  @override
+  Future<DshPresence?> build() async => presence;
+
+  @override
+  Future<void> start() async {
+    calls.add('start');
+    state = AsyncData(DshPresence(installed: true, version: state.value?.version, running: true));
+  }
+
+  @override
+  Future<void> install() async {
+    calls.add('install');
+    state = const AsyncData(DshPresence(installed: true, version: '0.3.0'));
+  }
+}
+
+const sampleDsh = DshPresence(installed: true, version: '0.3.0-rc.1');
+
 List<Override> desktopOverrides({
   String? session = 's1',
   ThisComputer? computer,
@@ -194,6 +234,7 @@ List<Override> desktopOverrides({
   bool panelOpen = true,
   List<AgentBackendInfo> agents = sampleAgents,
   List<HiveSource> Function()? hive,
+  DshPresence? dsh = sampleDsh,
 }) => [
   ...homeOverrides(
     session: session,
@@ -212,7 +253,30 @@ List<Override> desktopOverrides({
   ),
   desktopLayoutProvider.overrideWith(() => FixedDesktopLayout(layout)),
   desktopFirstRunDoneProvider.overrideWith(() => FixedFirstRun(firstRunDone)),
-  hiveSourcesProvider.overrideWith((ref) => (hive ?? hiveSample)()),
+  // On a computer the App's own device is the computer (hive_state.dart names it so).
+  hiveSourcesProvider.overrideWith(
+    (ref) => [
+      for (final source in (hive ?? hiveSample)())
+        source.phone
+            ? HiveSource(
+                host: source.host,
+                name: '这台电脑',
+                phone: true,
+                view: source.view,
+                client: source.client,
+                watch: source.watch,
+              )
+            // The sample's other computer is the one paired in 设备.
+            : HiveSource(
+                host: source.host,
+                name: source.name == '书房电脑' ? '公司电脑' : source.name,
+                phone: false,
+                view: source.view,
+                client: source.client,
+                watch: source.watch,
+              ),
+    ],
+  ),
   knownAgentsProvider.overrideWith(_Known.new),
   hiveClockProvider.overrideWithValue(() => hiveNow),
   agentNewChatCwdProvider.overrideWithValue('/work/dsh-app'),
@@ -220,6 +284,7 @@ List<Override> desktopOverrides({
   agentLiveProvider.overrideWith((ref) async => const []),
   agentHostSettingsProvider.overrideWith((ref) async => null),
   modelChannelsProvider.overrideWith((ref) async => null),
+  dshPresenceProvider.overrideWith(() => FakeDsh(dsh)),
 ];
 
 /// The home screen as the desktop app shows it.

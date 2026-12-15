@@ -63,7 +63,18 @@ class HiveTint {
 }
 
 class HiveMap extends StatefulWidget {
-  const HiveMap({super.key, required this.model, required this.height, this.picked, this.onPick, this.onPickDevice});
+  const HiveMap({
+    super.key,
+    required this.model,
+    required this.height,
+    this.picked,
+    this.onPick,
+    this.onPickDevice,
+    this.roomy = false,
+  });
+
+  /// A wide window's map: bigger cells, the devices kept together in its middle.
+  final bool roomy;
 
   final HiveModel model;
   final double height;
@@ -169,13 +180,19 @@ class _HiveMapState extends State<HiveMap> with SingleTickerProviderStateMixin {
             if (cell.device == index) cell.id,
         ],
     ];
-    final key = '$size ${devices.join('|')}';
+    final key = '$size ${widget.roomy} ${devices.join('|')}';
     if (_laidOut != key) {
       _laidOut = key;
       final shown = [
         for (final ids in devices) ids.isEmpty ? [''] : ids,
       ];
-      _layout = HiveLayout.of(size, shown, [for (var i = 1; i < devices.length; i++) (0, i)]);
+      _layout = HiveLayout.of(
+        size,
+        shown,
+        [for (var i = 1; i < devices.length; i++) (0, i)],
+        largest: widget.roomy ? 50 : 31,
+        spread: widget.roomy ? 0.62 : 1,
+      );
     }
     return _layout!;
   }
@@ -227,9 +244,9 @@ class _HiveMapState extends State<HiveMap> with SingleTickerProviderStateMixin {
               ),
               for (final (index, at) in layout.names.indexed)
                 Positioned(
-                  left: at.dx - 70,
-                  top: at.dy - 14,
-                  width: 140,
+                  left: at.dx - 90,
+                  top: at.dy - 14 + (radius - 31).clamp(0.0, 20.0) * 0.3,
+                  width: 180,
                   height: 28,
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
@@ -241,7 +258,10 @@ class _HiveMapState extends State<HiveMap> with SingleTickerProviderStateMixin {
                           model.devices[index].name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.2),
+                          // The names grow a little with the cells.
+                          textScaler: TextScaler.linear(
+                            MediaQuery.textScalerOf(context).scale(1) * (radius / 31).clamp(1.0, 1.2),
+                          ).clamp(maxScaleFactor: 1.35),
                           style: theme.textTheme.labelMedium?.copyWith(color: tint.ink, fontWeight: FontWeight.w600),
                         ),
                       ),

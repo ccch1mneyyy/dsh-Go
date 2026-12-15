@@ -19224,6 +19224,36 @@ abstract class L10n {
   /// **'动态'**
   String get desktopHiveActivity;
 
+  /// No description provided for @desktopDshRunning.
+  ///
+  /// In zh, this message translates to:
+  /// **'在运行'**
+  String get desktopDshRunning;
+
+  /// No description provided for @desktopDshFound.
+  ///
+  /// In zh, this message translates to:
+  /// **'已找到'**
+  String get desktopDshFound;
+
+  /// No description provided for @desktopDshStart.
+  ///
+  /// In zh, this message translates to:
+  /// **'启动'**
+  String get desktopDshStart;
+
+  /// No description provided for @desktopWelcome.
+  ///
+  /// In zh, this message translates to:
+  /// **'欢迎使用 DSH Go'**
+  String get desktopWelcome;
+
+  /// No description provided for @desktopWelcomeText.
+  ///
+  /// In zh, this message translates to:
+  /// **'先看看这台电脑上有什么，再连上手机'**
+  String get desktopWelcomeText;
+
   /// No description provided for @desktopStepComputer.
   ///
   /// In zh, this message translates to:

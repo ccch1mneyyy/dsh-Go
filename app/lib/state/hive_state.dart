@@ -9,6 +9,7 @@ import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../desktop/platform.dart';
 import '../l10n/l10n.dart';
 import 'agent_settings_state.dart';
 import 'connection_state.dart';
@@ -92,7 +93,10 @@ final hiveSourcesProvider = Provider.autoDispose<List<HiveSource>>((ref) {
     final view = reach ? ref.watch(_hiveViewProvider(client)).value : null;
     return HiveSource(
       host: host,
-      name: phone ? appL10n.commonThisPhone : connection?.name ?? connection?.label ?? view?.name ?? '',
+      // The App's own device: on a computer, the computer.
+      name: phone
+          ? (isDesktop ? appL10n.desktopThisComputer : appL10n.commonThisPhone)
+          : connection?.name ?? connection?.label ?? view?.name ?? '',
       phone: phone,
       view: view ?? HiveHostView.empty,
       client: client,
