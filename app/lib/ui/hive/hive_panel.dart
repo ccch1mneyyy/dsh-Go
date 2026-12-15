@@ -258,7 +258,7 @@ class _HivePanelState extends ConsumerState<HivePanel> {
             child: Row(
               spacing: 9,
               children: [
-                HiveMark.of(model.cells[event.from], size: 19),
+                HiveMark.of(model.who(event.from), size: 19),
                 Expanded(
                   child: Text(
                     event.headline,

@@ -117,7 +117,8 @@ class _RoomPageState extends ConsumerState<RoomPage> {
                     _working(context, model, room, doing, stuck, now),
                   for (final cell in model.heldUp(room)) _heldUp(context, model, cell),
                   if (!room.over && room.away.isNotEmpty)
-                    Padding(
+                    Container(
+                      alignment: AlignmentDirectional.centerStart,
                       padding: const EdgeInsets.fromLTRB(18, 2, 18, 8),
                       child: Text(
                         l10n.roomAway(room.away.map((seat) => hiveAgentName(seat.agent, seat.label)).join('、')),
@@ -395,7 +396,7 @@ class _Happened extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context), cell = model.cells[event.from];
+    final theme = Theme.of(context), cell = model.who(event.from);
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       spacing: 6,
@@ -440,9 +441,9 @@ class _WordsState extends State<_Words> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n, theme = Theme.of(context), scheme = theme.colorScheme, tint = HiveTint.of(context);
-    final event = widget.event, cell = widget.model.cells[event.from], you = event.from == HiveCell.you;
+    final event = widget.event, cell = widget.model.who(event.from), you = event.from == HiveCell.you;
     final faint = theme.textTheme.labelSmall?.copyWith(color: DshColors.of(context).textTertiary);
-    final to = event.all ? null : widget.model.cells[event.to.firstOrNull];
+    final to = event.all ? null : widget.model.who(event.to.firstOrNull);
     // Whom it is for leads the line, unless the words are more than a line of text.
     final plain = !_long && !event.text.trim().contains(_marked);
     final mention = Row(
@@ -487,7 +488,7 @@ class _WordsState extends State<_Words> {
                     child: Padding(
                       padding: const EdgeInsets.only(left: 8),
                       child: Text(
-                        '${widget.model.cells[quote.from]?.name ?? ''}：${quote.headline}',
+                        '${widget.model.who(quote.from)?.name ?? ''}：${quote.headline}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
@@ -560,7 +561,8 @@ class _WordsState extends State<_Words> {
                       text: cell?.name ?? '',
                       style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
                       children: [
-                        if (cell != null) TextSpan(text: '  ${widget.model.devices[cell.device].name}', style: faint),
+                        if (cell != null)
+                          if (widget.model.placeOf(cell) case final place?) TextSpan(text: '  $place', style: faint),
                       ],
                     ),
                   ),

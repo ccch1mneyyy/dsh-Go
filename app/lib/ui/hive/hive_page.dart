@@ -305,7 +305,7 @@ class _EventRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n, theme = Theme.of(context), colors = DshColors.of(context);
-    final to = event.kind == HiveEventKind.say && !event.all ? model.cells[event.to.firstOrNull] : null;
+    final to = event.kind == HiveEventKind.say && !event.all ? model.who(event.to.firstOrNull) : null;
     final row = InkWell(
       onTap: feelTap(onTap),
       borderRadius: AppShape.radiusSm,
@@ -313,7 +313,7 @@ class _EventRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: 7),
         child: Row(
           children: [
-            HiveMark.of(model.cells[event.from], size: 19),
+            HiveMark.of(model.who(event.from), size: 19),
             if (to != null) ...[
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 3),

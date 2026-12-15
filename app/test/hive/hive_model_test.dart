@@ -125,6 +125,10 @@ void main() {
 
     final alone = HiveModel.of(hiveSampleAcross(away: true)).rooms.single;
     expect(alone.away.map((seat) => seat.id), ['dsh']);
+    final left = HiveModel.of(hiveSampleAcross(away: true));
+    expect(left.cells.values.map((cell) => cell.device), everyElement(isNonNegative));
+    final said = left.events.firstWhere((event) => event.text.startsWith('装好了'));
+    expect((left.who(said.from)?.name, left.placeOf(left.who(said.from)!)), ('DSH', null));
     expect(roomStatus(lookupL10n(const Locale('zh')), room, model, hiveNow), ('Codex 6 分钟没动静了', true));
   });
 

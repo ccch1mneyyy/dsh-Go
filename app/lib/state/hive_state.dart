@@ -254,12 +254,28 @@ class HiveRoom {
 
 @immutable
 class HiveModel {
-  const HiveModel({required this.devices, required this.cells, required this.rooms, required this.events});
+  const HiveModel({
+    required this.devices,
+    required this.cells,
+    required this.rooms,
+    required this.events,
+    this.away = const {},
+  });
 
   final List<HiveSource> devices;
 
   /// Cells by id: the person's first, then device by device.
   final Map<String, HiveCell> cells;
+
+  /// Members of rooms whose device cannot be reached now. They are nowhere on the map, but
+  /// what they said stays.
+  final Map<String, HiveCell> away;
+
+  /// Whoever [id] is, here or away.
+  HiveCell? who(String? id) => cells[id] ?? away[id];
+
+  /// The name of the device [cell] is on; null when that cannot be reached.
+  String? placeOf(HiveCell cell) => cell.device < 0 ? null : devices[cell.device].name;
 
   /// The one last spoken in first.
   final List<HiveRoom> rooms;
@@ -308,20 +324,26 @@ class HiveModel {
     for (final device in devices) {
       device.source.view.rooms.forEach((id, log) => (copies[id] ??= []).add((device, log)));
     }
-    final held = <String, ({RoomTask task, String room})>{};
+    final held = <String, ({RoomTask task, String room})>{}, away = <String, HiveCell>{};
+    String absent(RoomSeat seat) {
+      final id = 'away:${seat.node}/${seat.agent}';
+      away[id] = HiveCell(id: id, device: -1, agent: seat.agent, name: hiveAgentName(seat.agent, seat.label));
+      return id;
+    }
+
     copies.forEach((id, copies) {
       final log = RoomLog.merged([for (final (_, log) in copies) log]), shown = log.view(until: until);
       if (shown.records.isEmpty) return;
-      final homes = {for (final seat in shown.seats.values) seat.id: deviceOf(seat.node) ?? copies.first.$1};
+      final homes = {for (final seat in shown.seats.values) seat.id: deviceOf(seat.node)};
       final seats = {
         roomYou: HiveCell.you,
-        for (final seat in shown.seats.values) seat.id: homes[seat.id]!.cellOfSeat(id, seat),
+        for (final seat in shown.seats.values) seat.id: homes[seat.id]?.cellOfSeat(id, seat) ?? absent(seat),
       };
       rooms.add(
         HiveRoom(
           id: id,
           // Where what is free is given out, when that can be reached.
-          source: [for (final (device, _) in copies) device, ...homes.values]
+          source: [for (final (device, _) in copies) device, ...homes.values.nonNulls]
               .firstWhere(
                 (device) => device.source.watch != null && copies.any((copy) => copy.$1 == device),
                 orElse: () => copies.first.$1,
@@ -397,9 +419,9 @@ class HiveModel {
     }
     rooms.sort((a, b) => b.last - a.last);
     events
-      ..removeWhere((event) => !cells.containsKey(event.from))
+      ..removeWhere((event) => !cells.containsKey(event.from) && !away.containsKey(event.from))
       ..sort((a, b) => a.time - b.time);
-    return HiveModel(devices: sources, cells: cells, rooms: rooms, events: events);
+    return HiveModel(devices: sources, cells: cells, rooms: rooms, events: events, away: away);
   }
 
   static Iterable<HiveEvent> _eventsOf(String room, RoomView view, Map<String, String> cells) sync* {
