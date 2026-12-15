@@ -131,9 +131,11 @@ void main() {
     await tester.tap(find.byTooltip('拉一个群'));
     await run(tester, 600);
     await tester.enterText(find.byType(TextField).last, '这样改安全吗？');
-    await tester.tap(find.text('各想各的'));
-    await tester.tap(find.text('Antigravity'));
-    await tester.tap(find.text('DSH').last);
+    for (final tapped in ['各想各的', 'Antigravity', 'DSH']) {
+      await tester.ensureVisible(find.text(tapped).last);
+      await tester.tap(find.text(tapped).last);
+      await run(tester, 200);
+    }
     await run(tester, 400);
     expect(find.text('别的设备上用同名的文件夹，没有就用主目录'), findsOneWidget);
     await tester.ensureVisible(find.text('开始'));
