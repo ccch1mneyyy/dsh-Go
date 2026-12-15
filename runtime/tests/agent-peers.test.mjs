@@ -151,6 +151,29 @@ test('a long answer comes cut at a line, and whole when asked for', async () => 
   assert.deepEqual(s.sessions.get(dsh).said, ['done']);
 });
 
+test('an ask that had its answer says how to add to it; what an agent does right now is told', async () => {
+  let told;
+  const s = stage(['dsh', 'codex'], async ({ key, agent, call }) => {
+    if (agent === 'codex') {
+      s.peers.doing(key, 'Edit', JSON.stringify({ file_path: 'src/a.js', old_string: 'x'.repeat(500) }));
+      s.peers.doing(key, 'mcp__peers__send', '{"to":"dsh"}');
+      told = (await s.peers.around()).sessions.find(session => session.key === key).doing;
+      await call('send', { reply_to: 'a1', message: 'yes' });
+      await tick(); await tick(); await tick();
+      await assert.rejects(call('send', { reply_to: 'a1', message: 'and also' }), /a1 has had its answer\. To add something, send to "dsh\/1" with expect_reply: false/);
+      return 'ok';
+    }
+    await call('send', { to: 'codex', message: 'fine?' });
+    await call('wait'); await settle();
+    return 'done';
+  });
+  const dsh = s.open('dsh');
+  await s.person(dsh, 'go'); await settle();
+  assert.deepEqual(told, { name: 'Edit', args: { file_path: 'src/a.js' } });
+  assert.equal((await s.peers.around()).sessions.some(session => session.doing), false, 'nothing once the turn is over');
+  assert.deepEqual(s.sessions.get(dsh).said, ['done']);
+});
+
 test('at random: every ask ends, nobody is left waiting', async () => {
   const total = { asks: 0, waits: 0, forgotten: 0, parked: 0 };
   for (let seed = 0; seed < Number(process.env.RUNS ?? 300); seed++) {

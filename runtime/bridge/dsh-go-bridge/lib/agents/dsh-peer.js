@@ -33,6 +33,8 @@ export function mountDshPeer(ctx, { getPeers, wanted, skips = () => false }) {
       case 'turn/start': return peers.started(key);
       case 'user/message': return event.data.source?.kind === 'user' && event.data.source.rpcId ? peers.took(key, event.data.source.rpcId) : undefined;
       case 'assistant/message': return peers.said(key, textOf(event.data.message?.content));
+      case 'tool/call': return peers.doing(key, event.data.name ?? '', event.data.arguments ?? '');
+      case 'todo/write': return peers.planned(key, event.data.todos);
       case 'turn/end': {
         const { kind, error } = event.data.reason ?? {};
         return peers.ended(key, kind === 'completed' ? kind : kind === 'aborted' || kind === 'interrupted' ? 'stopped' : 'failed', error?.message ?? kind);

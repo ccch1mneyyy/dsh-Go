@@ -96,6 +96,13 @@ export function createAgentCommands(hub, {
   catalog = async (backend, { cwd, locale }) => ({ sessions: await hub.sessions(backend, { cwd, locale }) }),
 } = {}) {
   return {
+    /** `defaults`: agent -> {model?, mode?, effort?}, for sessions agents open for each other. */
+    async 'peer-defaults'(message) {
+      const { defaults } = message;
+      if (!defaults || typeof defaults !== 'object' || Array.isArray(defaults) || Object.keys(defaults).length > 64) throw bad('defaults is required');
+      await hub.keepPeerDefaults(defaults);
+      return {};
+    },
     // Rooms (rooms.js): what they look like is read from their feeds.
     async 'room-open'(message) {
       const text = str(message.text, 100_000), agents = message.agents;

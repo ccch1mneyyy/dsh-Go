@@ -21,6 +21,9 @@ const SHOWN = 2_000;
 // An answer longer than this comes cut: whoever asked carries it in its context from then on,
 // and can read the rest if the beginning does not do.
 const LONG = 4_000, LONG_KEPT = 32;
+const SETTLED_KEPT = 200;
+// What says which file or command a call is about; the rest may be whole files.
+const ABOUT = ['file_path', 'path', 'notebook_path', 'command', 'cmd', 'pattern', 'query', 'url', 'description'];
 
 export class PeerError extends Error {}
 
@@ -32,6 +35,7 @@ export class Peers {
   #parties = new Map(); // session key -> party
   #asks = new Map(); // id -> ask, until its author has the answer
   #long = new Map(); // id -> the whole of an answer that was cut
+  #settled = new Map(); // id -> who asked, for an ask that had its answer
   #numbered = 0;
   /** Where agents work at one thing together (rooms.js), when the host keeps rooms. */
   rooms;
@@ -73,7 +77,11 @@ export class Peers {
 
   async around() {
     const agents = (await Promise.all(this.#drivers.map(driver => driver.agents().catch(() => [])))).flat();
-    return { agents, sessions: this.#drivers.flatMap(driver => driver.sessions()) };
+    const sessions = this.#drivers.flatMap(driver => driver.sessions()).map(session => {
+      const doing = this.#parties.get(session.key)?.turn?.doing;
+      return doing ? { ...session, doing } : session;
+    });
+    return { agents, sessions };
   }
 
   describe(key) {
@@ -127,12 +135,28 @@ export class Peers {
     party.delivery = undefined;
   }
 
+  /** The call a session makes right now, for people to follow: its name and what it is about. */
+  doing(key, name, argsJson, title) {
+    const turn = this.#parties.get(key)?.turn;
+    // What it says to others is told as that.
+    if (!turn || /^(mcp__peers__|peers)/.test(title ?? name) || name.startsWith('mcp__peers__')) return;
+    let args; try { args = JSON.parse(argsJson); } catch { /* not whole: the name will do */ }
+    const about = Object.fromEntries(ABOUT.filter(part => typeof args?.[part] === 'string' && args[part]).map(part => [part, args[part].slice(0, 200)]));
+    turn.doing = { name, args: about, ...(title ? { title: title.slice(0, 200) } : {}) };
+    this.rooms?.look();
+  }
+
+  /** Its own to-do list, as `[{content, status}]`. */
+  planned(key, items) {
+    if (this.#parties.has(key)) this.rooms?.planned(key, items);
+  }
+
   said(key, text) {
     const turn = this.#parties.get(key)?.turn;
     if (turn && text.trim()) turn.text = text;
   }
 
-  /** `outcome`: completed, stopped (somebody ended it) or failed. */
+  /** `outcome`: completed, stopped (somebody ended it), refused (it was not allowed to go on) or failed. */
   ended(key, outcome = 'completed', why) {
     const party = this.#parties.get(key);
     if (!party?.turn) return;
@@ -200,8 +224,9 @@ export class Peers {
     if (message.length > MAX_TEXT) throw new PeerError(`message is longer than ${MAX_TEXT} characters; put it in a file and name the file`);
     if (replyTo !== undefined) {
       const ask = this.#asks.get(replyTo);
+      const from = ask && !open(ask) ? ask.from : this.#settled.get(replyTo);
+      if (from) throw new PeerError(`${replyTo} has had its answer. To add something, send to "${from}" with expect_reply: false`);
       if (ask?.to !== party.key) throw new PeerError(`nobody asked you ${replyTo}`);
-      if (!open(ask)) throw new PeerError(`${replyTo} is already settled (${ask.state})`);
       this.#settle(ask, 'answered', message);
       return `${replyTo} is answered, back to ${this.#name(ask.from)}.`;
     }
@@ -248,7 +273,7 @@ export class Peers {
     const ready = this.#take(party);
     if (ready) return ready;
     const coming = [...this.#asks.values()].filter(ask => open(ask) && ask.from === party.key && ask.ctx === turn.ctx);
-    if (coming.length === 0) return 'Nothing you asked for in this turn is still open.';
+    if (coming.length === 0) return ['Nothing you asked for in this turn is still open.', this.rooms?.waiting(party.key)].filter(Boolean).join(' ');
     const limit = Math.min(WAIT_MS, Math.max(1, Number(seconds) || WAIT_MS / 1000) * 1000);
     return new Promise((resolve, reject) => {
       const abort = () => { this.#release(party, undefined, true); reject(signal.reason); };
@@ -401,6 +426,8 @@ export class Peers {
 
   #answered(ask) {
     this.#asks.delete(ask.id);
+    this.#settled.set(ask.id, ask.from);
+    if (this.#settled.size > SETTLED_KEPT) this.#settled.delete(this.#settled.keys().next().value);
     const who = this.#name(ask.to);
     switch (ask.state) {
       case 'answered': return `${who} answered ${ask.id}:\n\n${this.#cut(ask) || '(it finished without saying anything)'}`;

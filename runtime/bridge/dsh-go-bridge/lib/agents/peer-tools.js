@@ -49,7 +49,8 @@ export const PEER_TOOLS = [
     name: 'work',
     description: 'Do one job together with other agents, in a room with a task list. With `title` and `with` it opens a room; '
       + 'otherwise it shows yours, with what is new. Worth it when the job splits into parts that touch different files. '
-      + 'Add the parts, take one, finish it, take the next; free ones are offered to the others.',
+      + 'Add the parts, take one, finish it, take the next; free ones are offered to the others. Do not wait for their parts '
+      + 'or watch files for them: end your turn, and you are woken when there is something for you.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -61,9 +62,10 @@ export const PEER_TOOLS = [
           items: {
             type: 'object',
             properties: {
-              title: { type: 'string', description: 'What to do and how to tell it is done.' },
-              steps: { type: 'array', items: { type: 'string' }, description: 'A few words each, for people to follow.' },
-              needs: { type: 'array', items: { type: 'string' }, description: 'Tasks, by id or title, that come first.' },
+              title: { type: 'string', description: 'What it is for the person, in their words and at most 12 characters or 4 words, such as "购物车" or "Fix the timeout". File names go in details.' },
+              details: { type: 'string', description: 'For whoever takes it: what exactly, which files it may touch, how to tell it is done.' },
+              steps: { type: 'array', items: { type: 'string' }, description: 'Optional: the stages, two or three words each, in the same language.' },
+              needs: { type: 'array', items: { type: 'string' }, description: 'Tasks, by id or title, whose result this one uses: it is free once they are done.' },
               for: { type: 'string', description: 'Only this member.' },
             },
             required: ['title'],
@@ -71,7 +73,7 @@ export const PEER_TOOLS = [
         },
         take: { type: 'string', description: 'The id of a free task: it is yours until done or drop.' },
         step: { type: 'number', description: 'How many steps of your task are done.' },
-        done: { type: 'string', description: 'Your task is finished: what came of it, its point in the first line.' },
+        done: { type: 'string', description: 'Your task is finished. First line: what came of it, one short sentence for people. Below: what the others need to know.' },
         drop: { type: 'string', description: 'Give your task back, and why.' },
         ask: { type: 'string', description: 'A decision on your task only the person can make; give `options` if there are some.' },
         options: { type: 'array', items: { type: 'string' } },

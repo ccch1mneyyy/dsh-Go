@@ -8,9 +8,9 @@
 //   open: {title, cwd}             what it is about; the first one counts
 //   seat: {id, agent, node, label} somebody takes part; the first to use an id has it
 //   say: text, to: [seat]          to nobody in particular when `to` is empty
-//   add: {id, title, steps, needs} a task
+//   add: {id, title, details, steps, needs} a task; `details` is for whoever does it
 //   task: id, on: rev, change      a task moves on from the state `rev` names:
-//       {state: open|doing|need|done, who, step, result, question, options, answer, why}
+//       {state: open|doing|need|done, who, steps, step, result, question, options, answer, why}
 //   paused: bool                   a person stopped everybody, or lets them go on
 //   trouble: text                  why a member could not go on
 //

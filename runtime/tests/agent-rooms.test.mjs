@@ -88,7 +88,8 @@ test('who walks away is reminded once, then another gets it; a question waits fo
   });
   const id = await s.rooms.open({ agents: ['a', 'b'], cwd: '/work', text: 'do it' });
   await s.settle();
-  assert.equal(s.sessions.get('a/1').turns, 2);
+  assert.equal(s.sessions.get('a/1').turns, 2, 'once to split, once reminded');
+  assert(s.sessions.get('a/1').heard[1].startsWith('You still have'));
   const [task] = s.room(id).board().values();
   assert.deepEqual([task.state, task.who, task.question, task.options], ['need', 'b', 'which key?', ['old', 'new']]);
   await s.rooms.answer({ room: id, task: task.id, text: 'new' }); await s.settle();
@@ -148,6 +149,66 @@ test('stopping holds everybody until the person speaks; a restart keeps the room
   assert(!again.room(id).paused);
 });
 
+test('its own to-do list is how far a task is; particulars go to whoever does it', async t => {
+  const s = await stage(t, ['a', 'b'], async ({ key, agent, text, call }) => {
+    if (/opened a room/.test(text)) { const view = await call('work', { add: [{ title: '购物车', details: 'src/cart.js\nonly that file' }, { title: '优惠券', details: 'src/coupon.js' }] }); assert.doesNotMatch(view, /src\//); return 'PASS'; }
+    if (!offered(text)) return 'PASS';
+    assert.match(text, /"购物车": free[^\n]*\n  src\/cart\.js\n  only that file|"优惠券": free[^\n]*\n  src\/coupon\.js/);
+    assert.equal(/src\/cart/.test(text) && /src\/coupon/.test(text), false, agent);
+    await call('work', { take: offered(text) });
+    s.peers.planned(key, [{ content: '写代码', status: 'completed' }, { content: '写测试', status: 'in_progress' }]);
+    s.peers.planned(key, [{ content: 'alone', status: 'completed' }]);
+    const [task] = [...s.room(id).board().values()].filter(each => each.who === agent);
+    assert.deepEqual([task.steps, task.step], [['写代码', '写测试'], 1]);
+    await call('work', { drop: task.id });
+    return 'PASS';
+  });
+  const id = await s.rooms.open({ agents: ['a', 'b'], cwd: '/work', text: 'two things' }); await s.settle();
+  assert([...s.room(id).board().values()].every(task => task.state === 'open' && task.why === ''));
+});
+
+test('who waits for the others is told what to do instead', async t => {
+  let told;
+  const s = await stage(t, ['a', 'b'], async ({ agent, text, call }) => {
+    if (/opened a room/.test(text)) {
+      const view = await call('work', { add: [{ title: 'one' }, { title: 'two', for: 'a' }] });
+      await call('work', { take: idOf(view, 'one') });
+      told = await call('wait', {});
+      assert.match(await call('work', { done: 'ok' }), /one is done|is done\. Take what is free, or end your turn/);
+      await call('work', { take: idOf(view, 'two') }); await call('work', { done: 'ok' });
+      told += await call('wait', {});
+    }
+    return agent === 'b' ? 'PASS' : 'done';
+  });
+  await s.rooms.open({ agents: ['a', 'b'], cwd: '/work', text: 'two things' }); await s.settle();
+  assert.match(told, /"one" is still yours: if your part is finished, say so.*"two" is free to take after that.*Do not wait for the others.*still open\. Do not wait for the others/);
+});
+
+test('what everybody lets go by is given to one of them, once; after that it waits for the person', async t => {
+  const given = [];
+  const s = await stage(t, ['a', 'b'], async ({ agent, text, call }) => {
+    if (/opened a room/.test(text)) await call('work', { add: [{ title: 'dull' }] });
+    const task = /Nobody took (t\w+)/.exec(text)?.[1];
+    if (task) { given.push(agent); await call('work', { drop: 'cannot' }); }
+    return 'PASS';
+  });
+  const id = await s.rooms.open({ agents: ['a', 'b'], cwd: '/work', text: 'a dull thing' }); await s.settle();
+  assert.deepEqual(given, ['a']);
+  assert.deepEqual(s.tasks(id), ['dull open']);
+  assert.equal([...s.room(id).board().values()][0].why, 'cannot');
+});
+
+test('a refused permission stops nobody: it is told, and goes on', async t => {
+  const s = await stage(t, ['a'], async ({ text, call }) => {
+    if (/opened a room/.test(text)) { await call('work', { add: { title: 'job' } }); await call('work', { take: idOf(await call('work', {}), 'job') }); throw Object.assign(new Error('not allowed'), { outcome: 'refused' }); }
+    assert.match(text, /^The person did not allow what you wanted to do\. .*You still have/);
+    await call('work', { done: 'another way' }); return 'PASS';
+  });
+  const id = await s.rooms.open({ agents: ['a'], cwd: '/work', text: 'do it' }); await s.settle();
+  assert(!s.room(id).paused);
+  assert.deepEqual(s.tasks(id), ['job done a another way']);
+});
+
 test('who cannot go on says why, and the next one takes over', async t => {
   const s = await stage(t, ['mute', 'sick', 'b'], async ({ agent, text, call }) => {
     if (agent === 'sick') throw new Error('out of credit\nand a long trace');
@@ -185,7 +246,7 @@ test('a person gives work out, adds some, and speaks to one; nobody else is woke
   assert.deepEqual(s.said(id).slice(1), ['you: you there?', 'b: b here']);
   await s.rooms.add({ room: id, title: 'a chore' }); await s.settle();
   const [task] = s.room(id).board().values();
-  assert.deepEqual([task.state, ...[...s.sessions.values()].map(each => each.turns)], ['open', 2, 2, 1], 'offered to each once, then left free');
+  assert.deepEqual([task.state, ...[...s.sessions.values()].map(each => each.turns)], ['open', 4, 2, 1], 'offered to each once, given to one, then left free');
   await s.rooms.assign({ room: id, task: task.id, to: 'c' }); await s.settle();
   assert.deepEqual(s.tasks(id), ['a chore done c c did it']);
 });

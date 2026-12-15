@@ -38,6 +38,7 @@ import { createHandoff } from './handoff.js';
 import { decodeImages, imageLimits, StagedImages } from './image-input.js';
 import { AgentLogin } from './login.js';
 import { PeerServer } from './peer-server.js';
+import { PeerDefaults } from './peer-defaults.js';
 import { Peers } from './peers.js';
 import { Rooms } from './rooms.js';
 import { CHANNEL_TARGETS, ModelChannels, listChannelModels } from './channels.js';
@@ -94,6 +95,9 @@ const commandOf = command => ({ name: command.name, ...optional('description', c
 const imageOf = ref => ({ id: ref.id, width: ref.width, height: ref.height, ...optional('mediaType', ref.mediaType), ...optional('name', ref.name) });
 const commandsOf = async capabilities => (capabilities.commands === undefined ? [] : (await capabilities.commands.list().catch(() => [])).map(commandOf));
 
+/** DSH as its own command offers it (`dsh --profile acp`), for a host DSH does not run in. */
+const DSH_AGENT = { key: 'dsh', label: 'DSH', command: 'dsh', args: ['--profile', 'acp'], versionArgs: ['--version'], hint: 'Install DSH: npm i -g @deepseek-ai/dsh' };
+
 export class AgentHub {
   #dataRoot;
   #logger;
@@ -129,6 +133,8 @@ export class AgentHub {
   #disposed = false;
   #peers; // how its sessions talk to each other, when the host lets them
   #peerServer;
+  #peerDefaults; // what sessions opened for each other start with
+  #dshAgent = false; // DSH takes part as an agent process of its own
   /** This host among the nodes it is linked to; each live session is its feed `s/<key>`. */
   node = new Node(newId());
 
@@ -153,6 +159,8 @@ export class AgentHub {
     this.#mcpServers = mcpServers;
     if (peers) {
       this.#peers = new Peers([this.#driver(), ...peers], { logger });
+      this.#peerDefaults = new PeerDefaults(dataRoot);
+      this.#dshAgent = !peers.some(driver => driver.owns('dsh/'));
       this.#peerServer = new PeerServer(this.#peers, dataRoot);
       this.#peers.rooms = new Rooms({ node: this.node, peers: this.#peers, dataRoot, logger });
     }
@@ -172,7 +180,7 @@ export class AgentHub {
           // ACP catalogs retain this object; read the selected key when spawn copies it.
           get GEMINI_API_KEY() { return agyEnv().GEMINI_API_KEY ?? spec.env?.GEMINI_API_KEY ?? process.env.GEMINI_API_KEY; },
         },
-      }), ...await this.#custom.list()];
+      }), ...this.#dshAgent ? [DSH_AGENT] : [], ...await this.#custom.list()];
       const backends = [module.claudeBackend, module.codexBackend, ...specs.map(spec => module.createAcpBackend(spec))];
       return { module, backends: new Map(backends.map(backend => [backend.id, backend])) };
     }).catch(error => {
@@ -786,6 +794,7 @@ export class AgentHub {
       return this.#finishCancel(live, record, waiting.length === 0 ? receipt : { ...receipt, stillQueued: [...(receipt.stillQueued ?? []), ...waiting] });
     });
     live.cancellation = record;
+    live.stoppedTurn = record.turn;
     this.#publish(live, [request]);
     return record.promise;
   }
@@ -1082,6 +1091,12 @@ export class AgentHub {
 
   get peers() { return this.#peers; }
 
+  /** What the person lets sessions of each agent start with, also when an agent opens them. */
+  async keepPeerDefaults(defaults) {
+    if (!this.#peerDefaults) throw new AgentError('unsupported', 'agents of this host do not talk to each other');
+    await this.#peerDefaults.keep(defaults);
+  }
+
   get rooms() {
     if (!this.#peers) throw new AgentError('unsupported', 'this host keeps no rooms');
     return this.#peers.rooms;
@@ -1100,7 +1115,11 @@ export class AgentHub {
         if (rows.every(row => row.installed === undefined)) rows = await this.list();
         return rows.filter(row => row.installed && row.auth !== 'missing').map(({ id, label }) => ({ id, label }));
       },
-      open: (backendId, cwd, sessionId) => this.start({ backendId, target: { kind: sessionId ? 'resume' : 'create', cwd: cwd ?? process.cwd(), ...(sessionId ? { sessionId } : {}) } }),
+      open: async (backendId, cwd, sessionId) => {
+        const key = await this.start({ backendId, target: { kind: sessionId ? 'resume' : 'create', cwd: cwd ?? process.cwd(), ...(sessionId ? { sessionId } : {}) } });
+        if (!sessionId) await this.#setUp(key, await this.#peerDefaults.of(backendId));
+        return key;
+      },
       deliver: (key, clientMessageId, text) => this.submit(key, { text, clientMessageId }, 'followup'),
       stop: key => live(key)?.activeTurn && this.cancel(key, 'user', { instanceId: live(key).instanceId, turnToken: live(key).activeTurn.turnToken }),
       idle: key => live(key) !== undefined && resting(live(key)),
@@ -1115,6 +1134,13 @@ export class AgentHub {
     };
   }
 
+  /** A session another agent opened starts as the person's own new ones do; what it cannot take is left. */
+  async #setUp(key, { model, mode, effort } = {}) {
+    for (const [what, value, set] of [['model', model, () => this.setModel(key, model)], ['mode', mode, () => this.setMode(key, mode)], ['effort', effort, () => this.setEffort(key, effort)]]) {
+      if (value) await Promise.resolve().then(set).catch(error => this.#logger?.warn?.(`agents: ${key} did not take its usual ${what} (${cleanAgentDiagnostic(error.message)})`));
+    }
+  }
+
   #tellPeers(live, batch) {
     const { key } = live;
     for (const event of batch) {
@@ -1122,9 +1148,13 @@ export class AgentHub {
       if (event.type === 'turn.start') this.#peers.started(key);
       else if (event.type === 'user.message') this.#peers.took(key, event.id);
       else if (event.type === 'assistant.message') this.#peers.said(key, textOf(event));
+      else if (event.type === 'tool.call') this.#peers.doing(key, event.name, event.argsJson, event.presentation?.title);
+      else if (event.type === 'todo.write') this.#peers.planned(key, event.items);
       else if (event.type === 'turn.end') {
         const { kind, message, detail, label } = event.reason ?? {};
-        this.#peers.ended(key, kind === 'completed' ? kind : kind === 'interrupted' || kind === 'aborted' ? 'stopped' : 'failed', message ?? detail ?? label);
+        // Codex breaks its turn off when a permission is refused: nobody stopped it.
+        const broken = kind === 'interrupted' || kind === 'aborted', outcome = kind === 'completed' ? kind : !broken ? 'failed' : live.stoppedTurn === event.turn ? 'stopped' : 'refused';
+        this.#peers.ended(key, outcome, outcome === 'refused' ? 'the person did not allow what it wanted to do' : message ?? detail ?? label);
       }
     }
   }

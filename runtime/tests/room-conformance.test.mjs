@@ -18,14 +18,14 @@ function record(seed) {
   for (let step = 0; step < 30; step++) {
     const log = logs[int(logs.length)], me = log.node, tasks = [...log.board().values()], what = r();
     if (what < .15) for (const entry of all) if (r() < .6) log.know(entry); else;
-    else if (what < .35 || tasks.length === 0) put(log, { by: me, add: { id: r() < .1 ? 't0' : `t${n}`, title: `do ${n}`, steps: ['x', 'y', 'z'].slice(0, int(4)), needs: tasks.length && r() < .4 ? [tasks[int(tasks.length)].id] : [] } });
+    else if (what < .35 || tasks.length === 0) put(log, { by: me, add: { id: r() < .1 ? 't0' : `t${n}`, title: `do ${n}`, ...(r() < .5 ? { details: `how ${n}` } : {}), steps: ['x', 'y', 'z'].slice(0, int(4)), needs: tasks.length && r() < .4 ? [tasks[int(tasks.length)].id] : [] } });
     else if (what < .45) put(log, { by: me, say: `words ${n}`, to: r() < .5 ? [] : ['a'], ...(r() < .3 ? { kind: 'ask', ask: `a${n}` } : {}) });
     else if (what < .48) put(log, { by: 'you', paused: r() < .5 });
-    else { const task = tasks[int(tasks.length)]; put(log, { by: me, task: task.id, on: task.rev, change: [{ state: 'doing', who: me }, { step: 1 + int(3) }, { state: 'done', result: `${me} did it`, step: 3 }, { state: 'open', who: null, why: 'too hard' }, { state: 'need', question: 'which?', options: ['p', 'q'] }, { state: 'doing', answer: 'p' }][int(6)] }); }
+    else { const task = tasks[int(tasks.length)]; put(log, { by: me, task: task.id, on: task.rev, change: [{ state: 'doing', who: me }, r() < .5 ? { step: 1 + int(3) } : { steps: ['p', 'q'], step: int(3) }, { state: 'done', result: `${me} did it`, step: 3 }, { state: 'open', who: null, why: 'too hard' }, { state: 'need', question: 'which?', options: ['p', 'q'] }, { state: 'doing', answer: 'p' }][int(6)] }); }
   }
   const order = all.map(entry => [r(), entry]).sort((a, b) => a[0] - b[0]).map(([, entry]) => entry), last = new RoomLog('z');
   for (const entry of order) last.know(entry);
-  const board = [...last.board().values()].map(({ id, title, steps, needs, by, state, who, step, result, question, options, answer, why, since, rev, time, others }) => ({ id, title, steps, needs, by, state, who, step, result: result ?? null, question: question ?? null, options: options ?? [], answer: answer ?? null, why: why ?? null, since: since ?? null, rev, time, others }));
+  const board = [...last.board().values()].map(({ id, title, details, steps, needs, by, state, who, step, result, question, options, answer, why, since, rev, time, others }) => ({ id, title, details: details ?? null, steps, needs, by, state, who, step, result: result ?? null, question: question ?? null, options: options ?? [], answer: answer ?? null, why: why ?? null, since: since ?? null, rev, time, others }));
   return { records: order, title: last.about.title, paused: last.paused, seats: [...last.seats().values()], order: last.all().map(({ id }) => id), board };
 }
 
