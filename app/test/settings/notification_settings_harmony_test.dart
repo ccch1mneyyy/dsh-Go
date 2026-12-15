@@ -395,6 +395,16 @@ void main() {
       expect(find.text(zh.pluginsTestNotificationSent), findsOneWidget);
     });
 
+    testWidgets('blocked HarmonyOS slot does not report test notification as sent', (tester) async {
+      final ch = _SlotOff();
+      await pump(tester, 'ohos', channel: ch);
+      await tester.tap(find.widgetWithText(TextButton, zh.pluginsSendTestAction));
+      await tester.pumpAndSettle();
+      expect(ch.shown, isEmpty);
+      expect(find.text(zh.pluginsTestNotificationSent), findsNothing);
+      expect(find.text(zh.pluginsTestNotificationBlocked), findsOneWidget);
+    });
+
     testWidgets('on iOS: shows honest remote background footer and requests permission directly before settings', (
       tester,
     ) async {

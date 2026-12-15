@@ -82,6 +82,29 @@ class LiveContentTest {
         assertFalse(c.canApprove)
     }
 
+    @Test fun canStopFollowsDartEligibilityFlagAndNonBlankTarget() {
+        // Legacy callers omitting canStop default to allowed when host & sessionId are present.
+        val defaultAllowed = LiveContent.fromMap(running)!!
+        assertTrue(defaultAllowed.stopAllowed)
+        assertTrue(defaultAllowed.canStop)
+
+        // Explicit top-level canStop = false suppresses the Stop action and participates in equality.
+        val blockedTopLevel = LiveContent.fromMap(running, mapOf("canStop" to false))!!
+        assertFalse(blockedTopLevel.stopAllowed)
+        assertFalse(blockedTopLevel.canStop)
+        assertNotEquals(defaultAllowed, blockedTopLevel)
+
+        // Explicit nested canStop = false also suppresses Stop.
+        val blockedNested = LiveContent.fromMap(running + ("canStop" to false))!!
+        assertFalse(blockedNested.canStop)
+
+        // Blank host or sessionId suppresses Stop even when canStop = true.
+        val blankHost = LiveContent.fromMap(running + ("host" to "   "), mapOf("canStop" to true))!!
+        assertFalse(blankHost.canStop)
+        val blankSession = LiveContent.fromMap(running + ("sessionId" to "   "), mapOf("canStop" to true))!!
+        assertFalse(blankSession.canStop)
+    }
+
     @Test fun equalityTracksAccentRequestBadgeFocusChipAndLocale() {
         val base = LiveContent.fromMap(running + ("kind" to "waiting") + ("requestId" to "r1"))!!
         assertNotEquals(base, base.copy(accentArgb = 0xFF123456.toInt()))

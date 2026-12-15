@@ -50,6 +50,8 @@ data class LiveContent(
     val badgeCount: Int = 0,
     /** App locale ("zh" | "en"); part of equality so language changes trigger immediate repost. */
     val locale: String? = null,
+    /** Whether Dart permits stopping this running session inline (defaults true for legacy callers). */
+    val stopAllowed: Boolean = true,
 ) {
     enum class Kind(val wire: String) {
         PHONE("phone"),
@@ -73,7 +75,11 @@ data class LiveContent(
     val chipWords: String? get() = if (kind == Kind.RUNNING && sinceMs != null) null else chip
 
     /** Whether an inline Stop action can be shown on this agent run. */
-    val canStop: Boolean get() = kind == Kind.RUNNING && !host.isNullOrEmpty() && !sessionId.isNullOrEmpty()
+    val canStop: Boolean
+        get() = kind == Kind.RUNNING &&
+            stopAllowed &&
+            !host.isNullOrBlank() &&
+            !sessionId.isNullOrBlank()
 
     /** Whether inline Approve / Decline actions can be shown (unlocked only). */
     val canApprove: Boolean
@@ -118,6 +124,7 @@ data class LiveContent(
                 accentArgb = (raw("accentArgb") as? Number)?.toInt(),
                 badgeCount = (raw("badgeCount") as? Number)?.toInt()?.coerceAtLeast(0) ?: 0,
                 locale = trimmed("locale", 16)?.takeIf { it == "zh" || it == "en" },
+                stopAllowed = (raw("canStop") as? Boolean) ?: true,
             )
         }
 

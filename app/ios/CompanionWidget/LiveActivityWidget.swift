@@ -303,8 +303,9 @@ private struct LiveApprovalButtons: View {
   }
 }
 
-/// The lock screen: the pet, conversation title (marked `.privacySensitive()` so iOS
-/// redacts it while locked), status text, clock/badge, and inline Stop or Allow/Deny.
+/// The lock screen: the pet, conversation title and status/preview text (both marked
+/// `.privacySensitive()` so iOS redacts private details while locked), clock/badge,
+/// and inline Stop or Allow/Deny.
 @available(iOS 16.2, *)
 private struct LiveLockScreen: View {
   let state: DSHLiveAttributes.ContentState
@@ -330,6 +331,7 @@ private struct LiveLockScreen: View {
             .font(.system(size: state.title.isEmpty ? 15 : 13, weight: state.title.isEmpty ? .semibold : .regular))
             .foregroundStyle(state.title.isEmpty ? .primary : .secondary)
             .lineLimit(2)
+            .privacySensitive()
         }
         Spacer(minLength: 8)
         VStack(alignment: .trailing, spacing: 6) {

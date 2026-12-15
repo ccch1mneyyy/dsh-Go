@@ -264,6 +264,7 @@ class LivePush {
     this.approveLabel,
     this.declineLabel,
     this.hasActiveRuns,
+    this.canStop,
     this.accentArgb,
     this.badgeCount,
     this.locale,
@@ -278,6 +279,7 @@ class LivePush {
   final String? approveLabel;
   final String? declineLabel;
   final bool? hasActiveRuns;
+  final bool? canStop;
   final int? accentArgb;
   final int? badgeCount;
   final String? locale;
@@ -292,6 +294,7 @@ class LivePush {
     'approveLabel': ?approveLabel,
     'declineLabel': ?declineLabel,
     'hasActiveRuns': ?hasActiveRuns,
+    'canStop': ?canStop,
     'accentArgb': ?accentArgb,
     'badgeCount': ?badgeCount,
     'locale': ?locale,
@@ -309,6 +312,7 @@ class LivePush {
       other.approveLabel == approveLabel &&
       other.declineLabel == declineLabel &&
       other.hasActiveRuns == hasActiveRuns &&
+      other.canStop == canStop &&
       other.accentArgb == accentArgb &&
       other.badgeCount == badgeCount &&
       other.locale == locale &&
@@ -324,6 +328,7 @@ class LivePush {
     approveLabel,
     declineLabel,
     hasActiveRuns,
+    canStop,
     accentArgb,
     badgeCount,
     locale,

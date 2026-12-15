@@ -1121,10 +1121,14 @@ final class NotifyChannel {
     content.title = args["title"] as? String ?? ""
     content.body = fullText ?? text ?? body ?? ""
     content.threadIdentifier = group
-    content.sound = .default
+    content.sound = reAlert ? .default : nil
     content.categoryIdentifier = categoryId
     if #available(iOS 15.0, *) {
-      content.interruptionLevel = attention ? .timeSensitive : .active
+      if reAlert {
+        content.interruptionLevel = attention ? .timeSensitive : .active
+      } else {
+        content.interruptionLevel = .passive
+      }
       content.relevanceScore = attention ? 1.0 : (kind == "failed" ? 0.85 : 0.5)
     }
     var info: [String: String] = [:]
@@ -1140,7 +1144,25 @@ final class NotifyChannel {
       // Clear any prior delivered item sharing this identifier (e.g. `group|turn` or `group|dsbot`)
       // so Turn 2+ completions and failures always trigger a fresh banner and sound.
       center.removeDeliveredNotifications(withIdentifiers: [id])
+      Self.addNotification(center, id: id, content: content, result: result)
+    } else {
+      // Reconnect reconciliation must not re-alert an already-delivered notification.
+      center.getDeliveredNotifications { delivered in
+        if delivered.contains(where: { $0.request.identifier == id }) {
+          onMain { result(nil) }
+        } else {
+          Self.addNotification(center, id: id, content: content, result: result)
+        }
+      }
     }
+  }
+
+  private static func addNotification(
+    _ center: UNUserNotificationCenter,
+    id: String,
+    content: UNNotificationContent,
+    result: @escaping FlutterResult
+  ) {
     center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) { error in
       onMain {
         if let error {

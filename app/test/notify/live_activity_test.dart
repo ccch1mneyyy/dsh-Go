@@ -4,14 +4,15 @@
 import 'dart:async';
 
 import 'package:dsh_app/l10n/l10n.dart';
-import 'package:dsh_app/notify/live_activity.dart';
-import 'package:dsh_app/notify/notify_channel.dart';
 import 'package:dsh_app/pets/pet_mood.dart';
 import 'package:dsh_app/pets/pet_signals.dart';
 import 'package:dsh_app/pets/pet_state.dart';
-import 'package:dsh_app/state/bots_state.dart' show dsBotSessionFilterProvider;
+import 'package:dsh_app/state/android_features.dart';
+import 'package:dsh_app/state/bots_state.dart' show dsBotApiFactoryProvider, dsBotProvider, dsBotSessionFilterProvider;
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
+import 'package:dsh_app/state/live_activity_state.dart';
+import 'package:dsh_app/state/notify_state.dart';
 import 'package:dsh_app/state/session_attention_state.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/services.dart';
@@ -431,6 +432,34 @@ void main() {
     expect(signals.pending.map((p) => p.sessionId), ['normal']);
   });
 
+  test('petSignalsProvider stays passive and never eagerly opens dsBotProvider when DS Bot is unmounted', () {
+    SharedPreferences.setMockInitialValues({});
+    var apiFactoryCalls = 0;
+    final client = _PendingClient();
+    addTearDown(() async {
+      await client.mux.controller.close();
+      await client.close();
+    });
+    final conn = HostConnection(client: client, label: '本机', isLocal: true);
+    final container = ProviderContainer(
+      overrides: [
+        activeConnectionProvider.overrideWithValue(AsyncData(conn)),
+        dsBotApiFactoryProvider.overrideWithValue((_) {
+          apiFactoryCalls++;
+          return null;
+        }),
+        petRunsProvider.overrideWith(() => _StaticRuns([_run('normal', title: 'User')])),
+        petPendingProvider.overrideWithValue(const []),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final signals = container.read(petSignalsProvider);
+    expect(signals.runs.map((r) => r.sessionId), ['normal']);
+    expect(container.exists(dsBotProvider), isFalse);
+    expect(apiFactoryCalls, 0);
+  });
+
   test('LiveSystemStatus parses diagnostic fields and NotifyChannel sends fresh/forceRefresh/updateChannels/liveStop', () async {
     final parsed = LiveSystemStatus.fromMap({
       'supported': true,
@@ -495,6 +524,41 @@ void main() {
     );
     expect(stops, [('{"kind":"local","id":"local"}', 's1'), (null, null)]);
   });
+
+  test('Android livePushProvider sends target-matched canStop eligibility and LivePush serializes it', () {
+    SharedPreferences.setMockInitialValues({});
+    final live = liveActivityOf(
+      pet: _pet(PetStateName.working, target: a),
+      runs: [_run('a', title: 'A')],
+      pending: const [],
+    )!;
+    expect(const LivePush(enabled: true).toMap().containsKey('canStop'), isFalse);
+    expect(LivePush(enabled: true, activity: live, canStop: false).toMap(), containsPair('canStop', false));
+    expect(LivePush(enabled: true, activity: live, canStop: true).toMap(), containsPair('canStop', true));
+
+    bool? androidCanStop(PetState pet) {
+      final c = ProviderContainer(
+        overrides: [
+          operatingSystemProvider.overrideWithValue('android'),
+          notifyPrefsProvider.overrideWith(_StaticNotifyPrefs.new),
+          liveActivityProvider.overrideWithValue(live),
+          petStateProvider.overrideWithValue(pet),
+        ],
+      );
+      addTearDown(c.dispose);
+      return c.read(livePushProvider).canStop;
+    }
+
+    expect(androidCanStop(const PetState(target: a, canStop: true)), isTrue);
+    expect(androidCanStop(const PetState(target: a)), isFalse);
+    expect(androidCanStop(const PetState(target: PetTarget(_ssh, 'a'), canStop: true)), isFalse);
+    expect(androidCanStop(const PetState(canStop: true)), isFalse);
+  });
+}
+
+class _StaticNotifyPrefs extends NotifyPrefsController {
+  @override
+  NotifyPrefs build() => const NotifyPrefs(loaded: true);
 }
 
 class _StaticRuns extends PetRunsController {

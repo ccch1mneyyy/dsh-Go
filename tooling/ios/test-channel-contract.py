@@ -233,10 +233,13 @@ class IOSLiveActivityAndNotifyContract(unittest.TestCase):
         self.assertIn('.lineLimit(2)', center)
         # No cramped hardcoded 42pt compact timer width.
         self.assertNotIn('.frame(width: 42)', widget)
-        # Lock screen shows title with .privacySensitive(), plus badge & inline approval buttons.
+        # Lock screen shows title and detail text both marked .privacySensitive(), plus badge & inline approval buttons.
         lock_screen = widget.split('private struct LiveLockScreen: View {', 1)[1]
         self.assertIn('Text(state.title)', lock_screen)
-        self.assertIn('.privacySensitive()', lock_screen)
+        self.assertIn('Text(showStale ? state.staleLabel : state.text)', lock_screen)
+        self.assertGreaterEqual(lock_screen.count('.privacySensitive()'), 2)
+        detail_section = lock_screen.split('Text(showStale ? state.staleLabel : state.text)', 1)[1].split('Spacer(', 1)[0]
+        self.assertIn('.privacySensitive()', detail_section)
         self.assertIn('LiveApprovalButtons(state: state, dark: dark)', lock_screen)
         self.assertIn('LiveBadge(count: state.badgeCount, dark: dark)', lock_screen)
         # Inline approval buttons invoke DSHLiveApprovalIntent with both decisions.
@@ -275,10 +278,14 @@ class IOSLiveActivityAndNotifyContract(unittest.TestCase):
         # actionResult resolves pending Live Activity approval continuations on cold launch.
         action_result = notify_code.split('case "actionResult":', 1)[1].split('case "liveStatus":', 1)[0]
         self.assertIn('IOSLiveActivity.shared.completeApproval(requestId: requestId)', action_result)
-        # Re-alerting clears prior delivered notification before adding the new request.
+        # Re-alerting clears prior delivered notification; reAlert == false skips already-delivered items and stays silent/passive.
         show_body = notify_code.split('private static func show(', 1)[1].split('final class NotifyActions', 1)[0]
         self.assertIn('categoryId = attentionReadOnlyCategoryId', show_body)
         self.assertIn('let reAlert = (args["reAlert"] as? Bool) ?? true', show_body)
+        self.assertIn('content.sound = reAlert ? .default : nil', show_body)
+        self.assertIn('content.interruptionLevel = .passive', show_body)
+        self.assertIn('center.getDeliveredNotifications', show_body)
+        self.assertIn('delivered.contains(where: { $0.request.identifier == id })', show_body)
         self.assertLess(
             show_body.index('center.removeDeliveredNotifications(withIdentifiers: [id])'),
             show_body.index('center.add(UNNotificationRequest(identifier: id'),

@@ -138,18 +138,12 @@ class _NotificationSettingsPageState extends ConsumerState<NotificationSettingsP
 
   Future<void> _sendTestNotification() async {
     final channel = ref.read(notifyChannelProvider);
-    var system = await channel.status();
-    if (_ios && !system.enabled) {
-      final granted = await channel.requestPermission();
+    if (_ios && !(await channel.status()).enabled) {
+      await channel.requestPermission();
       if (mounted) ref.invalidate(notifySystemStatusProvider);
-      if (granted) system = await channel.status();
     }
     if (!mounted) return;
-    if (!system.enabled || (!_ios && !_ohos && !system.done)) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(appL10n.pluginsTestNotificationBlocked)));
-      return;
-    }
-    await channel.show(
+    final sent = await channel.tryShow(
       NotifyPost(
         group: notifyGroup(HostRef.local, 'test'),
         key: 'test',
@@ -163,9 +157,12 @@ class _NotificationSettingsPageState extends ConsumerState<NotificationSettingsP
         kind: 'test',
         reAlert: true,
       ),
+      stillCurrent: () => mounted,
     );
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(appL10n.pluginsTestNotificationSent)));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(sent ? appL10n.pluginsTestNotificationSent : appL10n.pluginsTestNotificationBlocked)),
+    );
   }
 
   /// On HarmonyOS a half-sheet over the app, closed by now: there may be no resume to read again on.

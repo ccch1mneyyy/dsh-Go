@@ -765,9 +765,9 @@ object LiveActivity {
                 val stopLabel = AppStrings.getForLocale(ctx, c.locale, R.string.service_stop_phone)
                 registerAction(stopLabel, Notification.Action.Builder(null, PhoneNotificationMarker.label(stopLabel), stop).build())
             }
-            c.canStop -> {
+            c.canStop && !c.host.isNullOrBlank() && !c.sessionId.isNullOrBlank() -> {
                 val stopLabel = AppStrings.getForLocale(ctx, c.locale, R.string.overlay_stop)
-                val stopPi = liveStopIntent(ctx, c.host!!, c.sessionId!!)
+                val stopPi = liveStopIntent(ctx, c.host, c.sessionId)
                 registerAction(stopLabel, Notification.Action.Builder(null, PhoneNotificationMarker.label(stopLabel), stopPi).build())
             }
             c.canApprove && !locked && !processingApproval -> {
