@@ -1,13 +1,15 @@
-// Whom the next words are for, in one key at the composer's edge instead of a row of chips.
-//
-// The key shows who it is. Held, a strip of everybody opens out of it and the finger slides
-// along: whoever is under it rises and grows, its name over it, a tick in the hand; lifting
-// the finger picks. Tapped, the strip stays open to be tapped. It takes no line of its own.
+// Whom the next words are for, picked on a dial: the room's members key at the top right,
+// held, opens a quarter circle out of the corner; the finger slides along it, whoever is
+// under it rises and grows, the name stands inside the curve, a tick in the hand; lifting
+// the finger picks. A plain tap on the key stays what it was (the members). Held and let go
+// without sliding, the dial stays open to be tapped.
 //
 // ```
-//            ╭ Codex ╮
-//   ╭ ◌  ✳  (◉)  ◌ ╮          held: under the finger it grows
-//   (✳) 对 Claude 说…      ↑
+//                      (✳ ◉ ◌)   the key
+//               ◌  ·  ·
+//            ✳   Codex   ·
+//           (◉)           ·      under the finger it grows
+//            ◌
 // ```
 
 import 'dart:async';
@@ -16,51 +18,62 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../feel/feel.dart';
-import '../../l10n/l10n.dart';
+import '../chat/empty_actions.dart' show quietCardRim;
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
-import '../chat/empty_actions.dart' show quietCardRim;
 import 'hive_bits.dart';
 import 'hive_map.dart' show HiveTint;
 
 /// One who can be spoken to; [id] null is everybody.
 typedef HiveRecipient = ({String? id, String agent, String name});
 
-class HiveRecipientKey extends StatefulWidget {
-  const HiveRecipientKey({
+class HiveDial extends StatefulWidget {
+  const HiveDial({
     super.key,
     required this.options,
     required this.selected,
     required this.onChanged,
-    this.size = 36,
+    required this.child,
+    this.onTap,
+    this.semanticLabel,
   });
 
   /// Everybody first, then each member.
   final List<HiveRecipient> options;
   final String? selected;
   final ValueChanged<String?> onChanged;
-  final double size;
+
+  /// A plain tap on the key.
+  final VoidCallback? onTap;
+  final String? semanticLabel;
+  final Widget child;
 
   @override
-  State<HiveRecipientKey> createState() => _HiveRecipientKeyState();
+  State<HiveDial> createState() => _HiveDialState();
 }
 
-class _HiveRecipientKeyState extends State<HiveRecipientKey> with SingleTickerProviderStateMixin {
-  static const _item = 44.0;
-  static const _gap = 4.0;
-  static const _pad = 8.0;
+class _HiveDialState extends State<HiveDial> with SingleTickerProviderStateMixin {
+  static const _item = 46.0;
+
+  /// The band the faces sit on, half its width.
+  static const _band = 31.0;
+
+  /// From the line to the left of the key round to the line under it, a little short of both.
+  static const _from = 6 * math.pi / 180, _to = 84 * math.pi / 180;
 
   /// How long a press is a tap; after it the finger is choosing.
-  static const _hold = Duration(milliseconds: 170);
+  static const _hold = Duration(milliseconds: 180);
 
   final _portal = OverlayPortalController();
-  late final _open = AnimationController(vsync: this, duration: AppMotion.standard);
+  late final _open = AnimationController(vsync: this, duration: AppMotion.emphasized, reverseDuration: AppMotion.quick);
 
-  /// Where the finger is, for the strip to answer; null while it only stays open.
-  final _finger = ValueNotifier<Offset?>(null);
+  /// The finger's angle on the dial while it is on it; null off it.
+  final _finger = ValueNotifier<double?>(null);
   Timer? _holding;
+  Offset? _downAt;
   bool _down = false;
   bool _sliding = false;
+  bool _moved = false;
   int? _over;
 
   @override
@@ -71,15 +84,17 @@ class _HiveRecipientKeyState extends State<HiveRecipientKey> with SingleTickerPr
     super.dispose();
   }
 
-  double get _width => widget.options.length * _item + (widget.options.length - 1) * _gap + 2 * _pad;
+  int get _count => widget.options.length;
 
-  /// The strip's left edge in the window: over the key, pulled in from the window's right edge.
-  double _left() {
-    final box = context.findRenderObject()! as RenderBox, at = box.localToGlobal(Offset.zero).dx - 6;
-    return math.max(8, math.min(at, MediaQuery.sizeOf(context).width - _width - 8));
+  /// Wide enough that neighbours do not touch.
+  double get _radius => math.max(116, _count * (_item + 6) / (_to - _from));
+
+  double _angleOf(int index) => _count == 1 ? (_from + _to) / 2 : _from + (_to - _from) * index / (_count - 1);
+
+  Offset _centre() {
+    final box = context.findRenderObject()! as RenderBox;
+    return box.localToGlobal(box.size.center(Offset.zero));
   }
-
-  double _centre(int index) => _left() + _pad + index * (_item + _gap) + _item / 2;
 
   void _show() {
     if (_portal.isShowing) return;
@@ -106,190 +121,259 @@ class _HiveRecipientKeyState extends State<HiveRecipientKey> with SingleTickerPr
     unawaited(_hide());
   }
 
-  void _pointerDown(PointerDownEvent event) {
-    setState(() => _down = true);
-    _holding?.cancel();
-    // Open already: this finger is choosing at once.
-    if (_portal.isShowing) return _slide(event.position);
-    _holding = Timer(_hold, () {
-      _holding = null;
-      if (!mounted || !_down) return;
-      Feel.press();
-      _show();
-      _slide(event.position);
-    });
-  }
-
   void _slide(Offset at) {
-    _sliding = true;
-    _finger.value = at;
-    // Whoever is nearest along the strip, while the finger keeps near it.
-    final box = context.findRenderObject()! as RenderBox, top = box.localToGlobal(Offset.zero).dy;
-    final near = (top - at.dy).abs() < 150;
+    final off = at - _centre(), far = off.distance, radius = _radius;
+    // 0 to the left of the key, a quarter turn straight under it.
+    final angle = math.atan2(off.dy, -off.dx);
+    final on = far > radius * 0.42 && far < radius + 96 && angle > _from - 0.35 && angle < _to + 0.35;
     int? over;
-    if (near) {
-      over = (((at.dx - _left() - _pad) / (_item + _gap)).floor()).clamp(0, widget.options.length - 1);
+    if (on) {
+      over = _count == 1 ? 0 : ((angle - _from) / (_to - _from) * (_count - 1)).round().clamp(0, _count - 1);
     }
+    _finger.value = on ? angle.clamp(_from, _to) : null;
     if (over != _over) {
       _over = over;
       if (over != null) Feel.tick();
     }
   }
 
+  void _pointerDown(PointerDownEvent event) {
+    setState(() => _down = true);
+    _downAt = event.position;
+    _moved = false;
+    _holding?.cancel();
+    if (_portal.isShowing) {
+      _sliding = true;
+      return _slide(event.position);
+    }
+    _holding = Timer(_hold, () {
+      _holding = null;
+      if (!mounted || !_down) return;
+      Feel.press();
+      _show();
+      _sliding = true;
+    });
+  }
+
   void _pointerMove(PointerMoveEvent event) {
-    if (_sliding) _slide(event.position);
+    if ((event.position - (_downAt ?? event.position)).distance > 10) _moved = true;
+    if (_sliding && _moved) _slide(event.position);
   }
 
   void _pointerUp(PointerUpEvent event) {
     setState(() => _down = false);
     if (_holding != null) {
-      // Let go before it opened: a tap, which opens it to be tapped.
       _holding!.cancel();
       _holding = null;
-      Feel.tick();
-      _portal.isShowing ? unawaited(_hide()) : _show();
+      if (!_moved) widget.onTap?.call();
       return;
     }
     if (!_sliding) return;
+    _sliding = false;
+    // Held and let go where it was: the dial stays, to be tapped.
+    if (!_moved) return;
     final over = _over;
     over == null ? unawaited(_hide()) : _pick(over);
   }
 
   @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n, theme = Theme.of(context), scheme = theme.colorScheme;
-    final current = widget.options.firstWhere(
-      (option) => option.id == widget.selected,
-      orElse: () => widget.options.first,
-    );
-    return Semantics(
-      button: true,
-      label: l10n.hiveRecipientKey(current.name),
-      onTap: () => _portal.isShowing ? unawaited(_hide()) : _show(),
-      excludeSemantics: true,
-      child: OverlayPortal(
-        controller: _portal,
-        overlayChildBuilder: _strip,
-        child: Listener(
-          behavior: HitTestBehavior.opaque,
-          onPointerDown: _pointerDown,
-          onPointerMove: _pointerMove,
-          onPointerUp: _pointerUp,
-          onPointerCancel: (_) {
-            _holding?.cancel();
-            _holding = null;
-            setState(() => _down = false);
-            unawaited(_hide());
-          },
-          child: MouseRegion(
-            cursor: SystemMouseCursors.click,
-            child: AnimatedScale(
-              scale: _down ? 0.9 : 1,
-              duration: AppMotion.of(context, AppMotion.press),
-              curve: AppMotion.std,
-              child: SizedBox.square(
-                dimension: widget.size,
-                child: DecoratedBox(
-                  decoration: ShapeDecoration(
-                    shape: const CircleBorder(),
-                    color: scheme.onSurface.withValues(alpha: 0.06),
-                  ),
-                  // Who it is now: the next one turns in as the last one turns out.
-                  child: AnimatedSwitcher(
-                    duration: AppMotion.of(context, AppMotion.standard),
-                    switchInCurve: AppMotion.enter,
-                    transitionBuilder: (child, animation) => ScaleTransition(
-                      scale: Tween(begin: 0.6, end: 1.0).animate(animation),
-                      child: FadeTransition(opacity: animation, child: child),
-                    ),
-                    child: KeyedSubtree(
-                      key: ValueKey(current.id),
-                      child: Center(child: _Face(current, size: widget.size * 0.68)),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    label: widget.semanticLabel,
+    onTap: widget.onTap,
+    onLongPress: _show,
+    child: OverlayPortal(
+      controller: _portal,
+      overlayChildBuilder: _dial,
+      child: Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: _pointerDown,
+        onPointerMove: _pointerMove,
+        onPointerUp: _pointerUp,
+        onPointerCancel: (_) {
+          _holding?.cancel();
+          _holding = null;
+          setState(() => _down = false);
+          unawaited(_hide());
+        },
+        child: AnimatedScale(
+          scale: _down ? 0.94 : 1,
+          duration: AppMotion.of(context, AppMotion.press),
+          curve: AppMotion.std,
+          // The key's own tap is taken here: a press may turn into a slide.
+          child: IgnorePointer(child: widget.child),
         ),
       ),
-    );
-  }
+    ),
+  );
 
-  Widget _strip(BuildContext context) {
+  Widget _dial(BuildContext context) {
     final theme = Theme.of(context), scheme = theme.colorScheme, tint = HiveTint.of(context);
-    final left = _left();
-    final keyBox = this.context.findRenderObject()! as RenderBox, keyAt = keyBox.localToGlobal(Offset.zero);
-    final curve = CurvedAnimation(parent: _open, curve: AppMotion.enter, reverseCurve: AppMotion.exit);
+    final centre = _centre(), radius = _radius;
+    final grow = CurvedAnimation(parent: _open, curve: AppMotion.glide, reverseCurve: AppMotion.exit);
+    Offset at(double angle, double far) => centre + Offset(-math.cos(angle), math.sin(angle)) * far;
     return Stack(
       children: [
-        // A tap beside it puts it away.
+        // The page steps back a little; a tap on it puts the dial away.
         Positioned.fill(
-          child: GestureDetector(behavior: HitTestBehavior.translucent, onTap: () => unawaited(_hide())),
-        ),
-        Positioned(
-          left: left,
-          top: keyAt.dy - _item - 2 * _pad - 8,
-          child: AnimatedBuilder(
-            animation: curve,
-            builder: (context, child) => Opacity(
-              opacity: curve.value.clamp(0.0, 1.0),
-              child: Transform.scale(
-                // Out of the key it came from.
-                alignment: Alignment((keyAt.dx + widget.size / 2 - left) / _width * 2 - 1, 1.6),
-                scale: 0.6 + 0.4 * curve.value,
-                child: child,
-              ),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => unawaited(_hide()),
+            child: FadeTransition(
+              opacity: grow,
+              child: ColoredBox(color: Colors.black.withValues(alpha: tint.dark ? 0.32 : 0.12)),
             ),
-            // The shadow under the strip, the strip on it.
-            child: DecoratedBox(
-              decoration: const ShapeDecoration(
-                shape: StadiumBorder(),
-                shadows: [BoxShadow(color: Color(0x29000000), blurRadius: 28, offset: Offset(0, 10))],
-              ),
-              child: Material(
-                color: tint.dark ? scheme.surfaceContainerHigh : scheme.surfaceContainerLowest,
-                shape: StadiumBorder(side: BorderSide(color: quietCardRim(theme), width: 0.5)),
-                child: Padding(
-                  padding: const EdgeInsets.all(_pad),
-                  child: ValueListenableBuilder(
-                    valueListenable: _finger,
-                    builder: (context, finger, _) => Row(
-                      mainAxisSize: MainAxisSize.min,
-                      spacing: _gap,
-                      children: [
-                        for (final (index, option) in widget.options.indexed)
-                          _Choice(
-                            option: option,
-                            size: _item,
-                            // Near the finger it grows; next to it, a little.
-                            near: finger == null || _over == null
-                                ? 0
-                                : math.exp(-math.pow((finger.dx - _centre(index)) / (_item * 0.9), 2).toDouble()),
-                            over: _over == index,
-                            selected: option.id == widget.selected,
-                            // Each comes a moment after the one before.
-                            arrive: CurvedAnimation(
-                              parent: _open,
-                              curve: Interval(
-                                math.min(0.5, index * 0.07),
-                                math.min(1, 0.55 + index * 0.07),
-                                curve: AppMotion.enter,
-                              ),
-                            ),
-                            onTap: () => _pick(index),
-                          ),
-                      ],
-                    ),
-                  ),
+          ),
+        ),
+        Positioned.fill(
+          child: IgnorePointer(
+            child: AnimatedBuilder(
+              animation: Listenable.merge([grow, _finger]),
+              builder: (context, _) => CustomPaint(
+                painter: _DialPainter(
+                  centre: centre,
+                  radius: radius,
+                  band: _band,
+                  from: _from,
+                  to: _to,
+                  open: grow.value,
+                  finger: _finger.value,
+                  fill: tint.dark ? scheme.surfaceContainerHigh : scheme.surfaceContainerLowest,
+                  rim: quietCardRim(theme),
+                  thumb: scheme.primary.withValues(alpha: tint.dark ? 0.3 : 0.16),
                 ),
               ),
             ),
           ),
         ),
+        // Who it would be, inside the curve where no finger is.
+        ValueListenableBuilder(
+          valueListenable: _finger,
+          builder: (context, _, _) {
+            final name = _over == null ? null : widget.options[_over!].name;
+            final spot = at((_from + _to) / 2, radius * 0.46);
+            return Positioned(
+              left: spot.dx - 80,
+              top: spot.dy - 14,
+              width: 160,
+              child: IgnorePointer(
+                child: AnimatedSwitcher(
+                  duration: AppMotion.of(context, AppMotion.quick),
+                  child: name == null
+                      ? const SizedBox(key: ValueKey('nobody'), height: 28)
+                      : Center(
+                          key: ValueKey(name),
+                          child: DecoratedBox(
+                            decoration: ShapeDecoration(color: scheme.inverseSurface, shape: const StadiumBorder()),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                              child: Text(
+                                name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelLarge?.copyWith(
+                                  color: scheme.onInverseSurface,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                ),
+              ),
+            );
+          },
+        ),
+        for (final (index, option) in widget.options.indexed)
+          AnimatedBuilder(
+            animation: Listenable.merge([_open, _finger]),
+            builder: (context, child) {
+              // Each comes a moment after the one before, out along its own line.
+              final arrive = Interval(
+                math.min(0.45, index * 0.06),
+                math.min(1.0, 0.6 + index * 0.06),
+                curve: AppMotion.glide,
+              ).transform(_open.value);
+              final angle = _angleOf(index), finger = _finger.value;
+              // Near the finger it grows and leans out; next to it, a little.
+              final near = finger == null ? 0.0 : math.exp(-math.pow((finger - angle) * radius / (_item * 0.85), 2));
+              final spot = at(angle, radius * (0.3 + 0.7 * arrive) + 9 * near);
+              return Positioned(
+                left: spot.dx - _item / 2,
+                top: spot.dy - _item / 2,
+                child: Opacity(
+                  opacity: arrive.clamp(0.0, 1.0),
+                  child: Transform.scale(scale: (0.6 + 0.4 * arrive) * (1 + 0.3 * near), child: child),
+                ),
+              );
+            },
+            child: _Choice(
+              option: option,
+              size: _item,
+              selected: option.id == widget.selected,
+              onTap: () => _pick(index),
+            ),
+          ),
       ],
     );
   }
+}
+
+/// The band the faces sit on: a quarter ring out of the corner, and under the finger a soft
+/// mark that follows it.
+class _DialPainter extends CustomPainter {
+  _DialPainter({
+    required this.centre,
+    required this.radius,
+    required this.band,
+    required this.from,
+    required this.to,
+    required this.open,
+    required this.finger,
+    required this.fill,
+    required this.rim,
+    required this.thumb,
+  });
+
+  final Offset centre;
+  final double radius;
+  final double band;
+  final double from;
+  final double to;
+  final double open;
+  final double? finger;
+  final Color fill;
+  final Color rim;
+  final Color thumb;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (open <= 0) return;
+    final far = radius * (0.3 + 0.7 * open);
+    // Angles here run from the left of the key down; the canvas counts from the right, clockwise.
+    final start = math.pi - (from + (to - from) * open) - 0.12, sweep = (to - from) * open + 0.24;
+    final arc = Path()..addArc(Rect.fromCircle(center: centre, radius: far), start, sweep);
+    Paint stroke(Color color, double width) => Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = width
+      ..color = color;
+    canvas.drawPath(
+      arc.shift(const Offset(0, 8)),
+      stroke(Colors.black.withValues(alpha: 0.16 * open), 2 * band)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 16),
+    );
+    canvas.drawPath(arc, stroke(rim.withValues(alpha: rim.a * open), 2 * band + 1));
+    canvas.drawPath(arc, stroke(fill.withValues(alpha: open.clamp(0.0, 1.0)), 2 * band));
+    if (finger case final finger?) {
+      final spot = centre + Offset(-math.cos(finger), math.sin(finger)) * far;
+      canvas.drawCircle(spot, band - 3, Paint()..color = thumb);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DialPainter old) =>
+      old.open != open || old.finger != finger || old.centre != centre || old.radius != radius || old.fill != fill;
 }
 
 /// Everybody, or one agent's mark.
@@ -306,29 +390,16 @@ class _Face extends StatelessWidget {
 }
 
 class _Choice extends StatelessWidget {
-  const _Choice({
-    required this.option,
-    required this.size,
-    required this.near,
-    required this.over,
-    required this.selected,
-    required this.arrive,
-    required this.onTap,
-  });
+  const _Choice({required this.option, required this.size, required this.selected, required this.onTap});
 
   final HiveRecipient option;
   final double size;
-
-  /// How near the finger is, from 0 to 1.
-  final double near;
-  final bool over;
   final bool selected;
-  final Animation<double> arrive;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context), scheme = theme.colorScheme;
+    final scheme = Theme.of(context).colorScheme;
     return Semantics(
       button: true,
       selected: selected,
@@ -338,57 +409,13 @@ class _Choice extends StatelessWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
-        child: AnimatedBuilder(
-          animation: arrive,
-          builder: (context, child) => Opacity(
-            opacity: arrive.value.clamp(0.0, 1.0),
-            child: Transform.translate(offset: Offset(0, 10 * (1 - arrive.value)), child: child),
-          ),
-          child: SizedBox.square(
-            dimension: size,
-            child: Stack(
-              clipBehavior: Clip.none,
-              alignment: Alignment.center,
-              children: [
-                // The name over whoever the finger is on.
-                Positioned(
-                  bottom: size + 16,
-                  child: IgnorePointer(
-                    child: AnimatedOpacity(
-                      opacity: over ? 1 : 0,
-                      duration: AppMotion.of(context, AppMotion.quick),
-                      child: DecoratedBox(
-                        decoration: ShapeDecoration(color: scheme.inverseSurface, shape: const StadiumBorder()),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                          child: Text(
-                            option.name,
-                            maxLines: 1,
-                            softWrap: false,
-                            style: theme.textTheme.labelMedium?.copyWith(color: scheme.onInverseSurface),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                AnimatedContainer(
-                  duration: AppMotion.of(context, AppMotion.quick),
-                  curve: AppMotion.std,
-                  transformAlignment: Alignment.bottomCenter,
-                  transform: Matrix4.translationValues(0, -8 * near, 0)
-                    ..scaleByDouble(1 + 0.34 * near, 1 + 0.34 * near, 1, 1),
-                  decoration: ShapeDecoration(
-                    shape: const CircleBorder(),
-                    color: selected ? scheme.primary.withValues(alpha: 0.14) : Colors.transparent,
-                  ),
-                  width: size,
-                  height: size,
-                  alignment: Alignment.center,
-                  child: _Face(option, size: size * 0.72),
-                ),
-              ],
+        child: SizedBox.square(
+          dimension: size,
+          child: DecoratedBox(
+            decoration: ShapeDecoration(
+              shape: CircleBorder(side: selected ? BorderSide(color: scheme.primary, width: 1.5) : BorderSide.none),
             ),
+            child: Center(child: _Face(option, size: size * 0.74)),
           ),
         ),
       ),

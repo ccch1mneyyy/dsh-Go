@@ -161,27 +161,11 @@ class _RoomPageState extends ConsumerState<RoomPage> {
             tier: GlassTier.chrome,
             borderRadius: const BorderRadius.all(Radius.circular(AppShape.xl)),
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(7, 7, 7, 7),
+              padding: const EdgeInsets.fromLTRB(14, 7, 7, 7),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 spacing: 8,
                 children: [
-                  // Whom the words are for: held and slid over, or tapped (hive_recipient.dart).
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 2),
-                    child: HiveRecipientKey(
-                      options: [
-                        (id: null, agent: '', name: l10n.hiveEverybody),
-                        for (final seat in view.seats.values)
-                          (id: seat.id, agent: seat.agent, name: hiveAgentName(seat.agent, seat.label)),
-                      ],
-                      selected: to?.id,
-                      onChanged: (id) {
-                        setState(() => _to = id);
-                        _line.requestFocus();
-                      },
-                    ),
-                  ),
                   Expanded(
                     child: HiveInput(
                       height: 40,
@@ -293,7 +277,7 @@ class _RoomPageState extends ConsumerState<RoomPage> {
   }
 
   Widget _header(BuildContext context, HiveRoom room, HiveModel model) {
-    final l10n = context.l10n, theme = Theme.of(context);
+    final l10n = context.l10n, theme = Theme.of(context), to = room.view.seats[_to];
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 6, 16, 10),
       child: Row(
@@ -345,16 +329,47 @@ class _RoomPageState extends ConsumerState<RoomPage> {
               ),
             ),
           ),
-          // Everybody in the room: a tap shows who is at what, another goes to that one.
-          Tooltip(
-            message: l10n.roomMembersTitle,
+          // Everybody in the room. A tap shows who is at what; held, it is the dial that picks
+          // whom the next words are for (hive_recipient.dart).
+          HiveDial(
+            semanticLabel: l10n.hiveRecipientKey(to == null ? l10n.hiveEverybody : hiveAgentName(to.agent, to.label)),
+            options: [
+              (id: null, agent: '', name: l10n.hiveEverybody),
+              for (final seat in room.view.seats.values)
+                (id: seat.id, agent: seat.agent, name: hiveAgentName(seat.agent, seat.label)),
+            ],
+            selected: to?.id,
+            onChanged: (id) {
+              setState(() => _to = id);
+              _line.requestFocus();
+            },
+            onTap: () => unawaited(_members(model, room)),
             child: GlassSurface(
               tier: GlassTier.chrome,
               stadium: true,
-              onTap: () => unawaited(_members(model, room)),
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
-                child: HiveMarkStack(roomMarks(room), size: 27),
+                // One picked: that one alone, ringed; else everybody.
+                child: AnimatedSwitcher(
+                  duration: AppMotion.of(context, AppMotion.standard),
+                  switchInCurve: AppMotion.enter,
+                  transitionBuilder: (child, animation) => ScaleTransition(
+                    scale: Tween(begin: 0.7, end: 1.0).animate(animation),
+                    child: FadeTransition(opacity: animation, child: child),
+                  ),
+                  child: to == null
+                      ? HiveMarkStack(roomMarks(room), key: const ValueKey('all'), size: 27)
+                      : DecoratedBox(
+                          key: ValueKey(to.id),
+                          decoration: ShapeDecoration(
+                            shape: CircleBorder(side: BorderSide(color: theme.colorScheme.primary, width: 1.5)),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.all(3),
+                            child: HiveMark(to.agent, name: to.label, size: 23),
+                          ),
+                        ),
+                ),
               ),
             ),
           ),

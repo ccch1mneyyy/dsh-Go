@@ -246,11 +246,11 @@ void main() {
         '5-room-to',
         const RoomPage(room: 'r1'),
         act: (tester) async {
-          // Held, and slid along to Codex.
-          final key = tester.getCenter(find.byType(HiveRecipientKey));
+          // Held, and slid along the dial to Codex.
+          final key = tester.getCenter(find.byType(HiveDial));
           final finger = await tester.startGesture(key);
-          await run(tester, 700);
-          await finger.moveTo(Offset(tester.getCenter(find.bySemanticsLabel('Codex').last).dx, key.dy - 30));
+          await run(tester, 800);
+          await finger.moveTo(tester.getCenter(find.bySemanticsLabel('Codex').last));
           await run(tester, 400);
         },
       );
