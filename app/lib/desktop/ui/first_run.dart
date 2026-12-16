@@ -61,67 +61,96 @@ class _DesktopFirstRunState extends ConsumerState<DesktopFirstRun> {
       _ => _Ready(key: const ValueKey(2), phone: _phone, onStart: widget.onDone),
     };
     final colors = DshColors.of(context);
-    // Anchored from the top, so the steps below never move the mark or the steps bar.
     return Material(
       type: MaterialType.transparency,
       child: LayoutBuilder(
-        builder: (context, box) => SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(32, ((box.maxHeight - 640) * 0.42).clamp(28, 180), 32, 40),
-          child: Center(
+        builder: (context, box) {
+          // The bare 40px title bar sits above this body; a slight upward shift balances
+          // top and bottom margins against the full window frame.
+          final lift = box.maxHeight >= 560 ? 20.0 : 0.0;
+          return SingleChildScrollView(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 520),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      const BrandMark(size: 40, tile: true),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              l10n.desktopWelcome,
-                              style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+              constraints: BoxConstraints(minHeight: box.maxHeight),
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(40, 24, 40, 28 + lift),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 660),
+                    child: GlassSurface(
+                      tier: GlassTier.card,
+                      borderRadius: AppShape.radiusXl,
+                      padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 34),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              const BrandMark(size: 44, tile: true),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      l10n.desktopWelcome,
+                                      style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      l10n.desktopWelcomeText,
+                                      style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 24),
+                          _Steps(
+                            step: _step,
+                            labels: [l10n.desktopStepComputer, l10n.desktopStepPhone, l10n.desktopStepStart],
+                          ),
+                          const SizedBox(height: 26),
+                          AnimatedSwitcher(
+                            duration: AppMotion.of(context, AppMotion.page),
+                            switchInCurve: AppMotion.enter,
+                            switchOutCurve: AppMotion.exit,
+                            layoutBuilder: (current, previous) =>
+                                Stack(alignment: Alignment.topCenter, children: [...previous, ?current]),
+                            transitionBuilder: (child, animation) => FadeTransition(
+                              opacity: animation,
+                              child: SlideTransition(
+                                position: Tween(begin: const Offset(0.04, 0), end: Offset.zero).animate(animation),
+                                child: child,
+                              ),
                             ),
-                            Text(
-                              l10n.desktopWelcomeText,
-                              style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 32),
-                  _Steps(step: _step, labels: [l10n.desktopStepComputer, l10n.desktopStepPhone, l10n.desktopStepStart]),
-                  const SizedBox(height: 32),
-                  AnimatedSwitcher(
-                    duration: AppMotion.of(context, AppMotion.page),
-                    switchInCurve: AppMotion.enter,
-                    switchOutCurve: AppMotion.exit,
-                    layoutBuilder: (current, previous) =>
-                        Stack(alignment: Alignment.topCenter, children: [...previous, ?current]),
-                    transitionBuilder: (child, animation) => FadeTransition(
-                      opacity: animation,
-                      child: SlideTransition(
-                        position: Tween(begin: const Offset(0.04, 0), end: Offset.zero).animate(animation),
-                        child: child,
+                            child: DefaultTextStyle.merge(style: theme.textTheme.bodyMedium, child: page),
+                          ),
+                        ],
                       ),
                     ),
-                    child: DefaultTextStyle.merge(style: theme.textTheme.bodyMedium, child: page),
                   ),
-                ],
+                ),
               ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }
 }
+
+ButtonStyle _primaryButtonStyle(ThemeData theme) => FilledButton.styleFrom(
+  minimumSize: const Size(108, 42),
+  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 10),
+  textStyle: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
+);
+
+ButtonStyle _secondaryButtonStyle(ThemeData theme) => TextButton.styleFrom(
+  minimumSize: const Size(72, 42),
+  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+);
 
 /// Three short lines, the one in hand drawn in, those behind filled.
 class _Steps extends StatelessWidget {
@@ -134,7 +163,7 @@ class _Steps extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context), scheme = theme.colorScheme, colors = DshColors.of(context);
     return Row(
-      spacing: 10,
+      spacing: 12,
       children: [
         for (final (i, label) in labels.indexed)
           Expanded(
@@ -250,21 +279,49 @@ class _ScanState extends ConsumerState<_Scan> {
     final looking = starting || snapshot.isLoading && backends.isEmpty;
     if (!looking && rows.isNotEmpty) WidgetsBinding.instance.addPostFrameCallback((_) => _lightUp(rows.length));
     final done = !looking && _lit >= rows.length;
+    final hairline = DshSurfaces.of(context).card.hairline;
+    final items = <Widget>[
+      if (looking || rows.isEmpty)
+        for (var i = 0; i < 3; i++) const _FoundRow(lit: false)
+      else
+        for (final (i, row) in rows.indexed) row(i < _lit),
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _Heading(title: l10n.desktopScanTitle, text: done ? l10n.desktopScanText : l10n.desktopScanLooking),
-        const SizedBox(height: 14),
+        const SizedBox(height: 12),
         _ScanLine(progress: looking || rows.isEmpty ? null : _lit / rows.length),
         const SizedBox(height: 10),
-        if (looking || rows.isEmpty)
-          for (var i = 0; i < 3; i++) const _FoundRow(lit: false)
-        else
-          for (final (i, row) in rows.indexed) row(i < _lit),
-        const SizedBox(height: 28),
+        DecoratedBox(
+          decoration: ShapeDecoration(
+            color: desktopWell(context),
+            shape: RoundedSuperellipseBorder(
+              borderRadius: AppShape.radiusMd,
+              side: BorderSide(color: hairline, width: 0.5),
+            ),
+          ),
+          child: ClipRSuperellipse(
+            borderRadius: AppShape.radiusMd,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var i = 0; i < items.length; i++) ...[
+                  if (i > 0) Divider(height: 1, thickness: 0.5, indent: 16, endIndent: 16, color: hairline),
+                  items[i],
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 24),
         Align(
           alignment: AlignmentDirectional.centerEnd,
-          child: FilledButton(onPressed: widget.onNext, child: Text(l10n.desktopNext)),
+          child: FilledButton(
+            style: _primaryButtonStyle(Theme.of(context)),
+            onPressed: widget.onNext,
+            child: Text(l10n.desktopNext),
+          ),
         ),
       ],
     );
@@ -392,55 +449,69 @@ class _FoundRow extends StatelessWidget {
         child: Transform.translate(offset: Offset(0, 4 * (1 - t)), child: child),
       ),
       child: SizedBox(
-        height: 52,
-        child: Row(
-          children: [
-            AnimatedSwitcher(
-              duration: duration,
-              child: shown
-                  ? KeyedSubtree(key: const ValueKey('mark'), child: mark!)
-                  : Container(
-                      key: const ValueKey('unseen'),
-                      width: 34,
-                      height: 34,
-                      decoration: BoxDecoration(color: desktopWell(context), borderRadius: AppShape.radiusSm),
-                    ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: AnimatedSwitcher(
+        height: 58,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Row(
+            children: [
+              AnimatedSwitcher(
                 duration: duration,
-                layoutBuilder: (current, previous) =>
-                    Stack(alignment: AlignmentDirectional.centerStart, children: [...previous, ?current]),
                 child: shown
-                    ? Column(
-                        key: const ValueKey('words'),
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(label!, style: theme.textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.w500)),
-                          Text(
-                            about,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: AppType.tabular(theme.textTheme.bodySmall!.copyWith(color: colors.textTertiary)),
-                          ),
-                        ],
-                      )
+                    ? KeyedSubtree(key: const ValueKey('mark'), child: mark!)
                     : Container(
                         key: const ValueKey('unseen'),
-                        width: 112,
-                        height: 10,
-                        decoration: BoxDecoration(color: desktopWell(context), borderRadius: BorderRadius.circular(5)),
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(color: desktopWell(context), borderRadius: AppShape.radiusSm),
                       ),
               ),
-            ),
-            const SizedBox(width: 12),
-            AnimatedSwitcher(
-              duration: AppMotion.of(context, AppMotion.standard),
-              child: shown ? (trailing ?? const SizedBox.shrink()) : const SizedBox.shrink(),
-            ),
-          ],
+              const SizedBox(width: 14),
+              Expanded(
+                child: AnimatedSwitcher(
+                  duration: duration,
+                  layoutBuilder: (current, previous) =>
+                      Stack(alignment: AlignmentDirectional.centerStart, children: [...previous, ?current]),
+                  child: shown
+                      ? Column(
+                          key: const ValueKey('words'),
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              label!,
+                              style: theme.textTheme.bodyLarge?.copyWith(
+                                fontSize: 15,
+                                height: 1.35,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                            const SizedBox(height: 1),
+                            Text(
+                              about,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppType.tabular(theme.textTheme.bodySmall!.copyWith(color: colors.textTertiary)),
+                            ),
+                          ],
+                        )
+                      : Container(
+                          key: const ValueKey('unseen'),
+                          width: 112,
+                          height: 10,
+                          decoration: BoxDecoration(
+                            color: desktopWell(context),
+                            borderRadius: BorderRadius.circular(5),
+                          ),
+                        ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              AnimatedSwitcher(
+                duration: AppMotion.of(context, AppMotion.standard),
+                child: shown ? (trailing ?? const SizedBox.shrink()) : const SizedBox.shrink(),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -543,22 +614,23 @@ class _Phone extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = context.l10n;
+    final l10n = context.l10n, theme = Theme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _Heading(title: l10n.desktopPhoneTitle, text: l10n.desktopPairHint),
-        const SizedBox(height: 26),
+        const SizedBox(height: 22),
         Center(
           child: SizedBox(width: 236, child: PairCard(size: 236, onArrived: onArrived)),
         ),
-        const SizedBox(height: 28),
+        const SizedBox(height: 24),
         Row(
           children: [
             const Spacer(),
-            if (phone == null) TextButton(onPressed: onNext, child: Text(l10n.desktopSkip)),
+            if (phone == null)
+              TextButton(style: _secondaryButtonStyle(theme), onPressed: onNext, child: Text(l10n.desktopSkip)),
             const SizedBox(width: 8),
-            FilledButton(onPressed: onNext, child: Text(l10n.desktopNext)),
+            FilledButton(style: _primaryButtonStyle(theme), onPressed: onNext, child: Text(l10n.desktopNext)),
           ],
         ),
       ],
@@ -574,7 +646,7 @@ class _Ready extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final l10n = context.l10n;
+    final l10n = context.l10n, theme = Theme.of(context);
     final backends = ref.watch(agentBackendsProvider).value?.backends ?? const <AgentBackendInfo>[];
     final ready = backends.where((b) => agentBackendStatus(l10n, b).$1 == StatusTone.ok).length;
     final said = [
@@ -585,10 +657,15 @@ class _Ready extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _Heading(title: l10n.desktopReadyTitle, text: said.isEmpty ? l10n.desktopReadyText : said),
-        const SizedBox(height: 32),
+        const SizedBox(height: 28),
         Align(
           alignment: AlignmentDirectional.centerEnd,
-          child: FilledButton(autofocus: true, onPressed: onStart, child: Text(l10n.desktopStart)),
+          child: FilledButton(
+            style: _primaryButtonStyle(theme),
+            autofocus: true,
+            onPressed: onStart,
+            child: Text(l10n.desktopStart),
+          ),
         ),
       ],
     );
