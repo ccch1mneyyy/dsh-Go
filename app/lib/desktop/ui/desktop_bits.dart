@@ -165,14 +165,17 @@ class KeyCaps extends StatelessWidget {
 }
 
 /// Shift+Enter breaks the line in any text field with more than one line, whatever its
-/// Enter does (sends, mostly).
+/// Enter does (sends, mostly). IME composition is never interrupted.
 KeyEventResult desktopNewLine(FocusNode node, KeyEvent event) {
-  if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.enter) return KeyEventResult.ignored;
+  if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
+  final key = event.logicalKey;
+  if (key != LogicalKeyboardKey.enter && key != LogicalKeyboardKey.numpadEnter) return KeyEventResult.ignored;
   if (!HardwareKeyboard.instance.isShiftPressed) return KeyEventResult.ignored;
   // The field's focus node is built inside its EditableText.
   final editable = FocusManager.instance.primaryFocus?.context?.findAncestorStateOfType<EditableTextState>();
   if (editable == null || editable.widget.maxLines == 1 || editable.widget.readOnly) return KeyEventResult.ignored;
   final value = editable.textEditingValue;
+  if (value.composing.isValid && !value.composing.isCollapsed) return KeyEventResult.ignored;
   final selection = value.selection.isValid ? value.selection : TextSelection.collapsed(offset: value.text.length);
   editable.userUpdateTextEditingValue(
     value
@@ -184,4 +187,11 @@ KeyEventResult desktopNewLine(FocusNode node, KeyEvent event) {
     SelectionChangedCause.keyboard,
   );
   return KeyEventResult.handled;
+}
+
+/// Whether the currently focused text editor has an active IME composition (e.g. Pinyin/Kana).
+bool desktopImeComposing() {
+  final editable = FocusManager.instance.primaryFocus?.context?.findAncestorStateOfType<EditableTextState>();
+  final composing = editable?.textEditingValue.composing;
+  return composing != null && composing.isValid && !composing.isCollapsed;
 }

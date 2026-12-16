@@ -16,6 +16,7 @@ import '../agents/header_agents.dart' show HeaderBack;
 import '../engine/file_sharing_actions.dart';
 import '../engine/root_maintenance_banner.dart';
 import '../../diagnostics/app_error_log.dart';
+import '../../desktop/platform.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../remote/computer/computer_link.dart' show ComputerLink;
@@ -278,14 +279,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         );
 
   KeyEventResult _composerKey(FocusNode node, KeyEvent event) {
+    final composing = _input.value.composing;
+    if (composing.isValid && !composing.isCollapsed) return KeyEventResult.ignored;
     if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.escape && _sendToolbar != null) {
       _dismissSendToolbar();
       return KeyEventResult.handled;
     }
     final mention = _mentions.handleKey(node, event);
     if (mention != KeyEventResult.ignored) return mention;
-    final composing = _input.value.composing;
-    if (composing.isValid && !composing.isCollapsed) return KeyEventResult.ignored;
     if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.escape && _slashContent(_commands) != null) {
       _dismissSlashPalette();
       return KeyEventResult.handled;
@@ -1186,7 +1187,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         sessionId: sessionId,
         contextUse: (fraction: usage?.contextFraction, used: usage?.contextTokens, window: usage?.contextWindow),
         generate: ref.read(mediaPluginProvider) != MediaPluginState.absent,
-        call: true,
+        call: !isDesktop,
       );
       if (choice is CallChoice) {
         if (ownsDraft() && mounted) await _startCall(ownsDraft);
@@ -2154,7 +2155,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                           Feel.tick();
                           ref.read(currentSessionProvider.notifier).select(null);
                         },
-                  onCall: isChild ? null : _callFromHeader,
+                  onCall: isChild || isDesktop ? null : _callFromHeader,
                   // The title pill opens the whole session's details (on a
                   // wide window it folds and unfolds the panel beside us).
                   onTitleTap: sessionId == null ? null : () => SessionDetailPage.open(context, sessionId, toggle: true),

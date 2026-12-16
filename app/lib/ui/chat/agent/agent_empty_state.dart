@@ -22,6 +22,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../desktop/platform.dart';
 import '../../../l10n/l10n.dart';
 import '../../../state/agent_backend_state.dart';
 import '../../../state/agent_settings_state.dart';
@@ -105,8 +106,11 @@ class AgentEmptyState extends ConsumerWidget {
     l10n.agentTipHistory,
     l10n.viewTipSlash,
     l10n.viewTipContextRing,
-    l10n.viewTipQuickPanel,
-    if (!backendId.startsWith('acp:')) ...[l10n.viewTipSteer, l10n.viewTipMidRun],
+    if (isDesktop) l10n.desktopTipShortcuts else l10n.viewTipQuickPanel,
+    if (!backendId.startsWith('acp:')) ...[
+      isDesktop ? l10n.desktopTipSteer : l10n.viewTipSteer,
+      l10n.viewTipMidRun,
+    ],
   ];
 
   @override

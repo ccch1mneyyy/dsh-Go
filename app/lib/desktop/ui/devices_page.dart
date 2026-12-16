@@ -22,6 +22,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/l10n.dart';
 import '../../ui/common/app_dialog.dart';
 import '../../ui/common/empty_view.dart';
+import '../../ui/common/expand_reveal.dart';
 import '../../ui/common/list_page_row.dart';
 import '../../ui/common/status_dot.dart';
 import '../../ui/hive/hive_bits.dart' show hiveAgo;
@@ -100,7 +101,9 @@ class DevicesPage extends ConsumerWidget {
                         ),
                     ],
                   ),
-                  const SizedBox(height: 28),
+                  const SizedBox(height: 20),
+                  _FirewallNotice(firewall: gateway?.firewall),
+                  const SizedBox(height: 8),
                   if (side)
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -171,9 +174,17 @@ class _ComputerNameState extends ConsumerState<_ComputerName> {
   }
 
   void _save() {
+    if (!_editing) return;
     final next = _text.text.trim();
     setState(() => _editing = false);
     if (next.isNotEmpty && next != widget.name) unawaited(ref.read(thisComputerProvider.notifier).rename(next));
+  }
+
+  void _cancel() {
+    if (!_editing) return;
+    _text.text = widget.name;
+    setState(() => _editing = false);
+    _focus.unfocus();
   }
 
   @override
@@ -184,19 +195,22 @@ class _ComputerNameState extends ConsumerState<_ComputerName> {
       return SizedBox(
         width: 220,
         height: 30,
-        child: CallbackShortcuts(
-          bindings: {
-            const SingleActivator(LogicalKeyboardKey.escape): () {
-              _text.text = widget.name;
-              _focus.unfocus();
-            },
+        child: Focus(
+          canRequestFocus: false,
+          skipTraversal: true,
+          onKeyEvent: (_, event) {
+            if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.escape) return KeyEventResult.ignored;
+            final composing = _text.value.composing;
+            if (composing.isValid && !composing.isCollapsed) return KeyEventResult.ignored;
+            _cancel();
+            return KeyEventResult.handled;
           },
           child: TextField(
             controller: _text,
             focusNode: _focus,
             maxLength: 40,
             style: style,
-            onSubmitted: (_) => _focus.unfocus(),
+            onSubmitted: (_) => _save(),
             decoration: InputDecoration(
               isDense: true,
               counterText: '',
@@ -205,6 +219,10 @@ class _ComputerNameState extends ConsumerState<_ComputerName> {
               hintText: l10n.desktopComputerName,
               contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
               border: OutlineInputBorder(borderRadius: AppShape.radiusSm, borderSide: BorderSide.none),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: AppShape.radiusSm,
+                borderSide: BorderSide(color: desktopFocusRing(context), width: 1.5),
+              ),
             ),
           ),
         ),
@@ -226,6 +244,172 @@ class _ComputerNameState extends ConsumerState<_ComputerName> {
               Text(widget.name, style: style),
               Icon(AppIcons.rename, size: 13, color: DshColors.of(context).textTertiary),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Calm Windows Firewall notice (docs/design/desktop.md): shown only when the
+/// gateway reports `missing` or `blocked`, disappears once `allowed` or `null`.
+class _FirewallNotice extends ConsumerStatefulWidget {
+  const _FirewallNotice({required this.firewall});
+
+  final String? firewall;
+
+  @override
+  ConsumerState<_FirewallNotice> createState() => _FirewallNoticeState();
+}
+
+class _FirewallNoticeState extends ConsumerState<_FirewallNotice> {
+  bool _allowing = false;
+  WindowsFirewallResult? _feedback;
+  String? _lastVisibleState;
+
+  bool get _visible => widget.firewall == 'missing' || widget.firewall == 'blocked';
+
+  @override
+  void didUpdateWidget(_FirewallNotice oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_visible) {
+      _lastVisibleState = widget.firewall;
+    } else if (_feedback != null) {
+      _feedback = null;
+    }
+  }
+
+  Future<void> _allow() async {
+    if (_allowing) return;
+    setState(() {
+      _allowing = true;
+      _feedback = null;
+    });
+    WindowsFirewallResult result;
+    try {
+      result = await ref.read(thisComputerProvider.notifier).allowFirewall();
+    } catch (_) {
+      result = const WindowsFirewallResult(outcome: WindowsFirewallOutcome.failed, code: 'failed');
+    }
+    if (!mounted) return;
+    setState(() {
+      _allowing = false;
+      _feedback = result.isAllowed ? null : result;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n, theme = Theme.of(context), colors = DshColors.of(context);
+    final effective = _visible ? widget.firewall! : _lastVisibleState;
+    if (!_visible && effective == null) return const SizedBox.shrink();
+    final blocked = effective == 'blocked';
+    final title = blocked ? l10n.desktopFirewallBlockedTitle : l10n.desktopFirewallMissingTitle;
+    final body = blocked ? l10n.desktopFirewallBlockedBody : l10n.desktopFirewallMissingBody;
+    final actionLabel = _allowing
+        ? l10n.desktopFirewallAllowing
+        : blocked
+        ? l10n.desktopFirewallBlockedAction
+        : l10n.desktopFirewallMissingAction;
+    final feedbackText = switch (_feedback?.outcome) {
+      WindowsFirewallOutcome.cancelled => l10n.desktopFirewallCancelled,
+      WindowsFirewallOutcome.failed || WindowsFirewallOutcome.unavailable => l10n.desktopFirewallFailed,
+      _ => null,
+    };
+    final feedbackColor = _feedback?.outcome == WindowsFirewallOutcome.cancelled ? colors.textTertiary : colors.danger;
+    final tint = blocked ? colors.warning.withValues(alpha: 0.08) : desktopWell(context);
+    final border = blocked
+        ? colors.warning.withValues(alpha: 0.28)
+        : DshSurfaces.of(context).card.hairline;
+    final iconColor = blocked ? colors.warning : theme.colorScheme.primary;
+    final buttonChild = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (_allowing) ...[
+          const SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 1.8)),
+          const SizedBox(width: 8),
+        ],
+        Text(actionLabel),
+      ],
+    );
+    final button = blocked
+        ? FilledButton(
+            key: const ValueKey('devices-firewall-allow'),
+            onPressed: _allowing ? null : () => unawaited(_allow()),
+            child: buttonChild,
+          )
+        : FilledButton.tonal(
+            key: const ValueKey('devices-firewall-allow'),
+            onPressed: _allowing ? null : () => unawaited(_allow()),
+            child: buttonChild,
+          );
+    final copy = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(title, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+        const SizedBox(height: 3),
+        Text(body, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.45)),
+        if (feedbackText != null) ...[
+          const SizedBox(height: 6),
+          Text(
+            feedbackText,
+            key: const ValueKey('devices-firewall-feedback'),
+            style: theme.textTheme.bodySmall?.copyWith(color: feedbackColor, height: 1.4),
+          ),
+        ],
+      ],
+    );
+    return ExpandReveal(
+      open: _visible,
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 20),
+        child: DecoratedBox(
+          key: const ValueKey('devices-firewall-notice'),
+          decoration: ShapeDecoration(
+            color: tint,
+            shape: RoundedSuperellipseBorder(
+              borderRadius: AppShape.radiusLg,
+              side: BorderSide(color: border),
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final icon = Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: Icon(blocked ? AppIcons.securityWarning : AppIcons.permissions, size: 20, color: iconColor),
+                );
+                if (constraints.maxWidth >= 560) {
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      icon,
+                      const SizedBox(width: 14),
+                      Expanded(child: copy),
+                      const SizedBox(width: 20),
+                      button,
+                    ],
+                  );
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        icon,
+                        const SizedBox(width: 12),
+                        Expanded(child: copy),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Padding(padding: const EdgeInsets.only(left: 32), child: button),
+                  ],
+                );
+              },
+            ),
           ),
         ),
       ),
@@ -349,6 +533,7 @@ class _DeviceListState extends ConsumerState<_DeviceList> {
       hint: l10n.desktopJoinHint,
       confirm: l10n.desktopJoinAction,
       mono: true,
+      validate: (text) => text.isEmpty ? l10n.desktopJoinHint : null,
     );
     if (link == null || link.trim().isEmpty) return;
     try {

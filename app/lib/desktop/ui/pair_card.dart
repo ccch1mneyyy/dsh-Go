@@ -187,7 +187,13 @@ class _PairCardState extends ConsumerState<PairCard> {
         AnimatedOpacity(
           opacity: arrived == null && live ? 1 : 0,
           duration: AppMotion.of(context, AppMotion.quick),
-          child: _LinkField(link: pairing?.link ?? ''),
+          child: IgnorePointer(
+            ignoring: arrived != null || !live,
+            child: ExcludeSemantics(
+              excluding: arrived != null || !live,
+              child: _LinkField(link: pairing?.link ?? ''),
+            ),
+          ),
         ),
       ],
     );
@@ -365,10 +371,33 @@ class _LinkFieldState extends State<_LinkField> {
               ),
             ),
           ),
-          DesktopKey(
-            icon: _copied ? AppIcons.done : AppIcons.copy,
-            tooltip: _copied ? l10n.commonCopied : l10n.desktopPairCopy,
-            onPressed: widget.link.isEmpty ? null : _copy,
+          AnimatedSwitcher(
+            duration: AppMotion.of(context, AppMotion.quick),
+            child: _copied
+                ? Padding(
+                    key: const ValueKey('copied'),
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 4,
+                      children: [
+                        Icon(AppIcons.done, size: 14, color: colors.success),
+                        Text(
+                          l10n.commonCopied,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: colors.success,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                : DesktopKey(
+                    key: const ValueKey('copy'),
+                    icon: AppIcons.copy,
+                    tooltip: l10n.desktopPairCopy,
+                    onPressed: widget.link.isEmpty ? null : _copy,
+                  ),
           ),
         ],
       ),

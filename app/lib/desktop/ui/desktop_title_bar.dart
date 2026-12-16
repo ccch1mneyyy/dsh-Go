@@ -90,30 +90,34 @@ class _SearchField extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context), colors = DshColors.of(context);
     final width = (MediaQuery.sizeOf(context).width * 0.32).clamp(220.0, 380.0);
-    return DesktopHover(
-      onTap: onTap,
-      semanticLabel: label,
-      borderRadius: AppShape.radiusSm,
-      rest: desktopWell(context),
-      child: SizedBox(
-        width: width,
-        height: 28,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          child: Row(
-            children: [
-              Icon(AppIcons.search, size: 15, color: colors.textTertiary),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
+    return Tooltip(
+      message: '$label  $keys',
+      waitDuration: const Duration(milliseconds: 600),
+      child: DesktopHover(
+        onTap: onTap,
+        semanticLabel: label,
+        borderRadius: AppShape.radiusSm,
+        rest: desktopWell(context),
+        child: SizedBox(
+          width: width,
+          height: 28,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Row(
+              children: [
+                Icon(AppIcons.search, size: 15, color: colors.textTertiary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
+                  ),
                 ),
-              ),
-              KeyCaps(keys),
-            ],
+                KeyCaps(keys),
+              ],
+            ),
           ),
         ),
       ),
@@ -176,27 +180,31 @@ class _WindowKeyState extends State<_WindowKey> {
         ? _closeRed.withValues(alpha: _down ? 0.88 : (_hover ? 1 : 0))
         : scheme.onSurface.withValues(alpha: _down ? 0.1 : (_hover ? 0.06 : 0));
     final ink = widget.closing && _hover ? Colors.white : scheme.onSurface.withValues(alpha: 0.82);
-    return Semantics(
-      button: true,
-      label: widget.tooltip,
-      child: MouseRegion(
-        onEnter: (_) => setState(() => _hover = true),
-        onExit: (_) => setState(() => _hover = _down = false),
-        child: GestureDetector(
-          onTapDown: (_) => setState(() => _down = true),
-          onTapCancel: () => setState(() => _down = false),
-          onTap: () {
-            setState(() => _down = false);
-            widget.onTap();
-          },
-          child: RepaintBoundary(
-            child: AnimatedContainer(
-              duration: AppMotion.of(context, AppMotion.quick),
-              curve: AppMotion.std,
-              width: 46,
-              height: DesktopTitleBar.height,
-              color: fill,
-              child: CustomPaint(painter: _GlyphPainter(widget.glyph, ink)),
+    return Tooltip(
+      message: widget.tooltip,
+      waitDuration: const Duration(milliseconds: 600),
+      child: Semantics(
+        button: true,
+        label: widget.tooltip,
+        child: MouseRegion(
+          onEnter: (_) => setState(() => _hover = true),
+          onExit: (_) => setState(() => _hover = _down = false),
+          child: GestureDetector(
+            onTapDown: (_) => setState(() => _down = true),
+            onTapCancel: () => setState(() => _down = false),
+            onTap: () {
+              setState(() => _down = false);
+              widget.onTap();
+            },
+            child: RepaintBoundary(
+              child: AnimatedContainer(
+                duration: AppMotion.of(context, AppMotion.quick),
+                curve: AppMotion.std,
+                width: 46,
+                height: DesktopTitleBar.height,
+                color: fill,
+                child: CustomPaint(painter: _GlyphPainter(widget.glyph, ink)),
+              ),
             ),
           ),
         ),

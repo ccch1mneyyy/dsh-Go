@@ -11794,6 +11794,108 @@ class L10nEn extends L10n {
   }
 
   @override
+  String get desktopTipSteer =>
+      'While it works, right-click Send to steer, queue or interrupt';
+
+  @override
+  String get desktopTipReplyMenu =>
+      'Right-click a reply to copy, quote or regenerate it';
+
+  @override
+  String get desktopTipEditResend =>
+      'Right-click your message to edit and resend — the original stays';
+
+  @override
+  String get desktopTipDrawerMenu =>
+      'Right-click a chat in the sidebar to pin, rename or archive it';
+
+  @override
+  String get desktopTipCopyPath =>
+      'Right-click a file in a changes card to copy its path';
+
+  @override
+  String get desktopTipShortcuts =>
+      'Enter sends, Shift+Enter adds a line — press Ctrl+/ for all shortcuts';
+
+  @override
+  String get desktopTipSearch =>
+      'Press Ctrl+K to search chats, then use arrows and Enter to open';
+
+  @override
+  String get desktopAgentRunningHintBusy =>
+      'Working · right-click send to interrupt';
+
+  @override
+  String get desktopActivityTipSpeed => 'Right-click pill for live speed';
+
+  @override
+  String get desktopActivityTipSendModes => 'Right-click Send to queue/stop';
+
+  @override
+  String get desktopActivityTipFork => 'Right-click reply to fork/retry';
+
+  @override
+  String get desktopActivityTipEditResend => 'Right-click message to edit';
+
+  @override
+  String get desktopActivityTipSearch => 'Press Ctrl+K to search chats';
+
+  @override
+  String get desktopActivityTipShortcuts => 'Press Ctrl+/ for all shortcuts';
+
+  @override
+  String get desktopFirewallMissingTitle => 'Allow local network access';
+
+  @override
+  String get desktopFirewallMissingBody =>
+      'For phones on the same Wi-Fi to find this computer, Windows needs to allow the DSH Go host on private networks (one-time confirmation).';
+
+  @override
+  String get desktopFirewallMissingAction => 'Allow in Firewall';
+
+  @override
+  String get desktopFirewallBlockedTitle => 'Blocked by Windows Firewall';
+
+  @override
+  String get desktopFirewallBlockedBody =>
+      'A Windows Firewall block rule is stopping phones on the same Wi-Fi from finding this computer. Confirm to replace it with a private-network allow rule.';
+
+  @override
+  String get desktopFirewallBlockedAction => 'Fix Firewall Rule';
+
+  @override
+  String get desktopFirewallAllowing => 'Waiting for confirmation…';
+
+  @override
+  String get desktopFirewallCancelled =>
+      'Confirmation cancelled. This computer works as usual, though phones on Wi-Fi can’t connect yet — you can try again anytime.';
+
+  @override
+  String get desktopFirewallFailed =>
+      'Couldn’t add the firewall rule. Please try again.';
+
+  @override
+  String get desktopCloseToTray => 'Minimize to tray on close';
+
+  @override
+  String get desktopCloseToTrayHint =>
+      'Keep the host running in the tray; turn off to quit when closing the window';
+
+  @override
+  String get desktopFeelSoundsHint =>
+      'Short sounds when you send, when a reply finishes or stops, for approvals, questions, errors and switches';
+
+  @override
+  String get desktopEnterSends => 'Send with Enter';
+
+  @override
+  String get desktopEnterSendsHint =>
+      'When on, Enter sends and Shift+Enter inserts a new line. When off, Ctrl/⌘+Enter sends.';
+
+  @override
+  String get desktopSoundsSection => 'Sounds';
+
+  @override
   String get desktopWindowTrayOpen => 'Open';
 
   @override

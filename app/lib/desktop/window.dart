@@ -133,7 +133,19 @@ class DesktopWindow with WindowListener, TrayListener implements WindowControls 
   void startDragging() => unawaited(windowManager.startDragging());
 
   @override
-  void toggleMaximize() => unawaited(isMaximized.value ? windowManager.unmaximize() : windowManager.maximize());
+  void toggleMaximize() => unawaited(_toggleMaximize());
+
+  Future<void> _toggleMaximize() async {
+    // Query live native state so Aero Snap / Win+Up never leaves isMaximized stale.
+    final maximized = await windowManager.isMaximized();
+    if (maximized) {
+      await windowManager.unmaximize();
+      isMaximized.value = false;
+    } else {
+      await windowManager.maximize();
+      isMaximized.value = true;
+    }
+  }
 
   /// The close button: to the tray if that is on and there is one, else quit.
   @override
