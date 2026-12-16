@@ -47,7 +47,7 @@ $env:LOCALAPPDATA = Join-Path $env:USERPROFILE 'AppData/Local'
 $env:DSH_GO_GATEWAY_HOST = '127.0.0.1'
 foreach ($dir in $env:USERPROFILE, $env:APPDATA, $env:LOCALAPPDATA, $env:DSH_REAL_SPARE) { New-Item -ItemType Directory -Force $dir | Out-Null }
 try {
-  $process = Start-Process -FilePath $Exe -WorkingDirectory (Split-Path $Exe) -PassThru
+  $process = Start-Process -FilePath $Exe -WorkingDirectory (Split-Path $Exe) -PassThru -RedirectStandardError (Join-Path $Out 'app-stderr.txt') -RedirectStandardOutput (Join-Path $Out 'app-stdout.txt')
   if (-not $process.WaitForExit(600000)) { $process.Kill(); 'timed out' }
   "exit $($process.ExitCode); report: $(Join-Path $Out 'real.json')"
 } finally {
