@@ -57,14 +57,20 @@ void main() {
       ],
     );
     addTearDown(() async {
-      final connection = container.read(localComputerProvider.notifier).connection;
+      // The controller would bring a stopped host up again: it goes first.
+      final place = await container.read(localComputerProvider.notifier).place().timeout(const Duration(seconds: 90));
+      container.dispose();
+      final connection = place.connection(Uri(scheme: 'http', host: '127.0.0.1', port: place.port));
       try {
-        await connection?.changeAgentHost(action: 'stop');
+        await connection.changeAgentHost(action: 'stop');
       } on Object {
         // Gone already.
       }
-      container.dispose();
-      for (var i = 0; home.existsSync() && i < 20; i++) {
+      connection.close();
+      // The DSH the host started outlives it by design.
+      final pid = File('${home.path}/.dsh-go/agents/dsh/web.pid');
+      if (pid.existsSync()) Process.killPid(int.tryParse(pid.readAsStringSync()) ?? 0);
+      for (var i = 0; home.existsSync() && i < 40; i++) {
         try {
           home.deleteSync(recursive: true);
         } on FileSystemException {
@@ -109,10 +115,7 @@ void main() {
   }, skip: skip);
 
   test('it is unknown while the host is not up', () async {
-    final container = ProviderContainer(
-      overrides: [...thisComputerOverrides(), localHostPlaceProvider.overrideWithValue(RealHost.placeIn(home))],
-    );
-    addTearDown(container.dispose);
+    final container = open(RealHost.placeIn(home));
     expect(await container.read(dshPresenceProvider.future), isNull);
     expect(container.read(thisComputerProvider).phase, ThisComputerPhase.starting);
   }, skip: skip);
