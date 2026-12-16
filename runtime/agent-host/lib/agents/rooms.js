@@ -22,7 +22,7 @@
 // Feeds people follow (hive/node.js): `hive`, who is here and which rooms there are;
 // `talk`, what agents say to each other outside rooms; `t/<room>`, a room's records.
 import { randomBytes } from 'node:crypto';
-import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { before, RoomLog } from '../hive/room.js';
@@ -42,6 +42,9 @@ const headline = text => {
 };
 const kept = text => (text.length > TEXT_KEPT ? `${text.slice(0, TEXT_KEPT)}…` : text);
 const str = value => (typeof value === 'string' ? value.trim() : '');
+/** The file is what it was or what it is to be, never some of each. */
+const replace = async (file, text) => { await writeFile(`${file}.new`, text, { mode: 0o600 }); await rename(`${file}.new`, file); };
+const lines = list => list.map(row => `${JSON.stringify(row)}\n`).join('');
 const rows = text => text.split('\n').flatMap(line => { try { return line ? [JSON.parse(line)] : []; } catch { return []; } });
 
 export class Rooms {
@@ -77,12 +80,12 @@ export class Rooms {
     await mkdir(this.#dir, { recursive: true, mode: 0o700 });
     const read = name => readFile(join(this.#dir, name), 'utf8').catch(() => '');
     this.#self = str(await read('id'));
-    if (!this.#self) await writeFile(join(this.#dir, 'id'), this.#self = shortId(), { mode: 0o600 });
+    if (!this.#self) await replace(join(this.#dir, 'id'), this.#self = shortId());
     const talk = rows(await read('talk.jsonl')).slice(-TALK_KEPT);
     for (const entry of talk) this.#node.feed('talk').append(entry);
-    await writeFile(join(this.#dir, 'talk.jsonl'), talk.map(entry => `${JSON.stringify(entry)}\n`).join(''), { mode: 0o600 });
-    const rooms = new Map();
-    for (const row of rows(await read('rooms.jsonl'))) (rooms.get(row.room) ?? rooms.set(row.room, []).get(row.room)).push(row);
+    await replace(join(this.#dir, 'talk.jsonl'), lines(talk));
+    const rooms = new Map(), stored = await read('rooms.jsonl');
+    for (const row of rows(stored)) (rooms.get(row.room) ?? rooms.set(row.room, []).get(row.room)).push(row);
     const live = [...rooms].filter(([, list]) => list.some(({ record }) => record?.time > Date.now() - KEEP_ROOMS));
     for (const [id, list] of live) {
       const room = this.#room(id);
@@ -94,7 +97,8 @@ export class Rooms {
       this.#index(room);
     }
     await this.#files.keepOnly(new Set(live.map(([id]) => id)));
-    if (live.length < rooms.size) await writeFile(join(this.#dir, 'rooms.jsonl'), live.flatMap(([, list]) => list).map(row => `${JSON.stringify(row)}\n`).join(''), { mode: 0o600 });
+    // A line the host was cut off in would take the next one written with it.
+    if (live.length < rooms.size || (stored && !stored.endsWith('\n'))) await replace(join(this.#dir, 'rooms.jsonl'), lines(live.flatMap(([, list]) => list)));
     this.look();
   }
 

@@ -3,7 +3,7 @@
 // The bytes stay on the host the person sent them to: the room's records pass on a description,
 // never the bytes. Each file is kept in a folder of the room under the host's data directory,
 // where the agents on this host can open it, and goes away with the room.
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { AgentError } from './errors.js';
 import { dimensions, MEDIA_TYPES } from './image-input.js';
@@ -59,7 +59,9 @@ export class RoomFiles {
 
   async put(room, file) {
     await mkdir(this.dir(room), { recursive: true, mode: 0o700 });
-    await writeFile(this.path(room, file), file.bytes, { mode: 0o600 });
+    // Whole or not there: the record that names it is written after.
+    await writeFile(`${this.path(room, file)}.new`, file.bytes, { mode: 0o600 });
+    await rename(`${this.path(room, file)}.new`, this.path(room, file));
   }
 
   read(room, file) {

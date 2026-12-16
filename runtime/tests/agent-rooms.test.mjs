@@ -1,6 +1,7 @@
 // Agents on one host doing a job together in a room: by hand, across a restart, then at random.
 import assert from 'node:assert/strict';
-import { rm } from 'node:fs/promises';
+import { appendFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { idOf, offered, stage, tick } from './fixtures/room-stage.mjs';
 
@@ -100,6 +101,25 @@ test('stopping holds everybody until the person speaks; a restart keeps the room
   assert(again.sessions.get('a/1').resumed, 'it goes on in the session it had');
   assert.deepEqual(again.tasks(id).map(line => line.replace(/ [ab] taken/, '')), ['one done a one is done', 'two done']);
   assert(!again.room(id).paused);
+});
+
+test('a record the host was cut off in costs only itself', async t => {
+  const play = async ({ text, agent }) => (/says to you/.test(text) ? `${agent} here` : 'PASS');
+  const s = await stage(undefined, ['a', 'b'], play);
+  const id = await s.rooms.open({ agents: ['a', 'b'], cwd: '/work', text: 'wait for me' }); await s.settle();
+  await s.rooms.dispose();
+  await appendFile(join(s.dataRoot, 'hive', 'rooms.jsonl'), `{"room":"${id}","record":{"id":"9`);
+
+  const again = await stage(undefined, ['a', 'b'], play, s.dataRoot);
+  await again.settle();
+  await again.rooms.say({ room: id, to: 'b', text: 'you there?' }); await again.settle();
+  const said = again.said(id);
+  assert.deepEqual(said.slice(-2), ['you: you there?', 'b: b here']);
+  await again.rooms.dispose();
+
+  const third = await stage(t, ['a', 'b'], play, s.dataRoot);
+  await third.settle();
+  assert.deepEqual(third.said(id), said, 'what was said after it is all there');
 });
 
 test('its own to-do list is how far a task is; particulars go to whoever does it', async t => {

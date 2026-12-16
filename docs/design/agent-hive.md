@@ -125,7 +125,7 @@ App 在 Agent 通道上发 `{op:"link", node}`，主机回 `{node}`，之后同�
 
 会话在等人决定的事放在它的 `asks` 里（没有就没有这个字段；`waiting` 照旧）：`{id, kind: 'permission' | 'question', title, text?, options: [{id, label, kind}], free}`。权限的 `kind` 是 Agent 自己给的（`allow-once`、`allow-always`、`reject`），问题的选项是 `choice`；`free` 表示问题也收人自己的话。多个部分的问题一次只给一个，`id` 是 `<请求>#<第几个>`，答完下一个才出现。在这里答了、在 Agent 自己的对话里答了、伴侣答了、这一轮结束或会话没了，`asks` 里的就没了；后一个答案不算错，什么也不做。登录用的密钥和链接不在其中。主机来源：外部 Agent（Claude、Codex、ACP 的 `acp:dsh`）由 `hub.js` 从 `permission.request`、`question.request` 记下；手机上 DSH 自己的会话由 `dsh-peer.js` 站在 `approval/request`、`user-questions/request` 链的最前面记下，再原样传下去，两边谁先答谁算。
 
-记录写在 `<数据目录>/hive/`：`id`、`talk.jsonl`、`rooms.jsonl`。30 天没有动静的群在启动时清掉。主机重启后群和成员的会话都在，但没人说话就不会自己动起来。
+记录写在 `<数据目录>/hive/`：`id`、`talk.jsonl`、`rooms.jsonl`。30 天没有动静的群在启动时清掉。整份重写和附件都是先写旁边的 `.new` 再改名，文件要么是旧的要么是新的；主机被打断时写了半截的最后一行，下次启动时去掉，丢的只有那一条。主机重启后群和成员的会话都在，但没人说话就不会自己动起来。
 
 ### 图片和文件
 
@@ -165,7 +165,7 @@ App 在 Agent 通道上发 `{op:"link", node}`，主机回 `{node}`，之后同�
 ## 现在还没有的
 
 - 主机之间直接相连：现在要经过开着 App 的手机。
-- 设备之间传文件。
+- 设备之间传文件。到时按这条规矩做：**发出去不等于到了**。文件的描述带内容的摘要，哪台主机存下并核对过，由那台主机自己记一笔；`ack` 只说明记录收到了，任务的「完成」只说明做的人说做完了，都不能当成文件已经在对方设备上。现在 `files` 里的 `host` 就是这个意思的雏形。
 - 朋友的设备。
 - 各成员用各自的工作区；现在靠约定「不同的任务不碰同样的文件」。
 
