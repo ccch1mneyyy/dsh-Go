@@ -13,13 +13,27 @@ enum ThisComputerPhase { starting, ready, failed }
 
 @immutable
 class ThisComputer {
-  const ThisComputer({this.phase = ThisComputerPhase.starting, this.gateway, this.error});
+  const ThisComputer({this.phase = ThisComputerPhase.starting, this.gateway, this.error, this.hostEpoch = 0});
 
   final ThisComputerPhase phase;
 
   /// Null until the host answers.
   final GatewayState? gateway;
   final Object? error;
+
+  /// Incremented whenever the local host restarts so listeners (e.g. DSH presence) notice a fresh host even if its gateway state matches.
+  final int hostEpoch;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ThisComputer &&
+      phase == other.phase &&
+      gateway == other.gateway &&
+      error == other.error &&
+      hostEpoch == other.hostEpoch;
+
+  @override
+  int get hashCode => Object.hash(phase, gateway, error, hostEpoch);
 }
 
 abstract class ThisComputerController extends Notifier<ThisComputer> {

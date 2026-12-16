@@ -388,9 +388,11 @@ class _RootGateState extends ConsumerState<RootGate> {
   @override
   Widget build(BuildContext context) {
     ref.watch(automaticDiagnosticsProvider);
-    final settings = ref.watch(settingsProvider);
-    final runtime = ref.watch(localRuntimeProvider.select((s) => (status: s.status, loaded: s.loaded)));
-    final prefs = ref.watch(onboardingPrefsProvider);
+    // Watch only the one-way startup readiness flags so post-launch setting or
+    // runtime-field edits do not rebuild the app root.
+    final settingsLoaded = ref.watch(settingsProvider.select((s) => s.loaded));
+    final runtimeLoaded = ref.watch(localRuntimeProvider.select((s) => s.loaded));
+    final prefsLoaded = ref.watch(onboardingPrefsProvider.select((p) => p.loaded));
     // Pre-warm the stored UI mode (native / web) alongside settings & runtime
     // so ModeHome does not flash an extra blank AppBackdrop after _Splash.
     final uiModeLoaded = widget.home != null || ref.watch(uiModeProvider.select((m) => m.loaded));
@@ -435,34 +437,42 @@ class _RootGateState extends ConsumerState<RootGate> {
         _publishedDiagnostics = false;
       }
     });
-    if (runtime.status.phase == RuntimePhase.running) _publishDiagnostics();
+    if (!_publishedDiagnostics && ref.read(localRuntimeProvider).status.phase == RuntimePhase.running) {
+      _publishDiagnostics();
+    }
 
     final Widget child;
+    final loaded = settingsLoaded && runtimeLoaded && prefsLoaded;
+    final RuntimeStatus? runtimeStatus = !_decided && loaded ? ref.read(localRuntimeProvider).status : null;
+    final OnboardingPrefs? onboardingPrefs = !_decided && loaded ? ref.read(onboardingPrefsProvider) : null;
     final pendingStep = _decided
         ? _step
-        : (settings.loaded && runtime.loaded && prefs.loaded
-              ? initialOnboardingStep(
-                  status: runtime.status,
-                  hasApiKey: settings.hasApiKey,
-                  hasCustomProvider: settings.customProviderIds.isNotEmpty,
-                  prefs: prefs,
-                )
+        : (loaded
+              ? () {
+                  final settings = ref.read(settingsProvider);
+                  return initialOnboardingStep(
+                    status: runtimeStatus!,
+                    hasApiKey: settings.hasApiKey,
+                    hasCustomProvider: settings.customProviderIds.isNotEmpty,
+                    prefs: onboardingPrefs!,
+                  );
+                }()
               : null);
     final waitingUiMode = pendingStep == null && !uiModeLoaded;
-    if (!settings.loaded || !runtime.loaded || !prefs.loaded || waitingUiMode) {
+    if (!loaded || waitingUiMode) {
       StartupTrace.mark(
-        'waiting: settings ${settings.loaded}, engine ${runtime.loaded}, setup ${prefs.loaded}, uiMode $uiModeLoaded',
+        'waiting: settings $settingsLoaded, engine $runtimeLoaded, setup $prefsLoaded, uiMode $uiModeLoaded',
       );
       child = const _Splash();
     } else {
       if (!_decided) {
         _decided = true;
         _step = pendingStep;
-        _chooseRuntime = runtimeStepAsks(runtime.status);
+        _chooseRuntime = runtimeStepAsks(runtimeStatus!);
         // The choice shows what installing costs: read it before it opens.
         if (_chooseRuntime && _step != null) ref.read(localFootprintProvider);
         if (_step != OnboardingStep.officialChannels) {
-          _resumeBeside(prefs.setupStep, runtime.status);
+          _resumeBeside(onboardingPrefs!.setupStep, runtimeStatus);
         }
       }
       // A computer's first run is the desktop frame's own, inside its window (desktop_frame.dart).
@@ -489,9 +499,11 @@ class _RootGateState extends ConsumerState<RootGate> {
           onKeyDone: _afterKey,
         );
       } else {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _maybeAutoStart();
-        });
+        if (!_autoStartDone) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _maybeAutoStart();
+          });
+        }
         // The native shell or the web page, by 界面 (ui_mode_state.dart); an
         // install from before usage statistics is told about them there, once.
         child = UsageUpgradeNotice(child: widget.home ?? const ModeHome());

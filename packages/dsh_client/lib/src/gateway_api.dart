@@ -9,6 +9,12 @@ class GatewayPairing {
   /// `dshgo://pair?…`, what the QR code holds.
   final String link;
   final DateTime expires;
+
+  @override
+  bool operator ==(Object other) => other is GatewayPairing && link == other.link && expires == other.expires;
+
+  @override
+  int get hashCode => Object.hash(link, expires);
 }
 
 enum GatewayPath { lan, p2p, relay }
@@ -35,6 +41,20 @@ class GatewayDevice {
   /// How it is reached now; null while away.
   final GatewayPath? path;
   final DateTime? lastSeen;
+
+  @override
+  bool operator ==(Object other) =>
+      other is GatewayDevice &&
+      id == other.id &&
+      name == other.name &&
+      platform == other.platform &&
+      computer == other.computer &&
+      online == other.online &&
+      path == other.path &&
+      lastSeen == other.lastSeen;
+
+  @override
+  int get hashCode => Object.hash(id, name, platform, computer, online, path, lastSeen);
 }
 
 class GatewayState {
@@ -60,6 +80,39 @@ class GatewayState {
   final String? firewall;
   final GatewayPairing? pairing;
   final List<GatewayDevice> devices;
+
+  @override
+  bool operator ==(Object other) =>
+      other is GatewayState &&
+      id == other.id &&
+      name == other.name &&
+      listening == other.listening &&
+      port == other.port &&
+      _listEquals(addresses, other.addresses) &&
+      firewall == other.firewall &&
+      pairing == other.pairing &&
+      _listEquals(devices, other.devices);
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    name,
+    listening,
+    port,
+    Object.hashAll(addresses),
+    firewall,
+    pairing,
+    Object.hashAll(devices),
+  );
+
+  static bool _listEquals<T>(List<T> a, List<T> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
 
   static GatewayState fromJson(JsonMap json) {
     DateTime? time(Object? value) => value is int ? DateTime.fromMillisecondsSinceEpoch(value) : null;

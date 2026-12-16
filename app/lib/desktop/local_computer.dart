@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/misc.dart' show Override;
 
 import '../remote/ssh/agent_host_package.dart';
 import '../state/agent_host_state.dart' show agentHostPackageProvider;
+import '../state/app_info.dart';
 import '../state/connection_state.dart' show thisHostPlaceProvider;
 import '../state/hosts_state.dart' show HostRef, defaultHostProvider;
 import 'dsh_presence.dart';
@@ -62,27 +63,37 @@ class LocalHostPlace {
 
 /// The agent host of this computer.
 class LocalHost {
-  LocalHost({required this.place, required this.loadPackage, this.probeAttempts = 3});
+  LocalHost({required this.place, required this.loadPackage, this.packageId, this.probeAttempts = 3});
 
   final LocalHostPlace place;
   final Future<AgentHostPackage> Function() loadPackage;
+
+  /// When set, lets [ensure] skip loading the bundled asset package once an equal or newer version is already installed.
+  final String? packageId;
   final int probeAttempts;
 
   /// A running host, installed and started first when there is none, and brought up to the
   /// version this app carries (it takes over itself once no agent works).
   Future<AgentHostPlace> ensure() async {
-    final node = await _findNode();
-    var installed = await _installed();
-    var running = await _running();
-    final package = await loadPackage();
-    final newer =
-        installed == null ||
-        installed.hash != package.hash && installed.failed != package.hash && package.isNewerThan(installed.id);
-    if (newer) {
-      await _install(node, package);
-      installed = await _installed() ?? (throw const LocalHostException(LocalHostFailure.failed, 'nothing installed'));
+    final (initialInstalled, running) = await (_installed(), _running()).wait;
+    var installed = initialInstalled;
+    final needsPackage =
+        installed == null || packageId == null || AgentHostPackage.isVersionNewer(packageId!, installed.id);
+    String? node;
+    if (needsPackage) {
+      final package = await loadPackage();
+      final newer =
+          installed == null ||
+          installed.hash != package.hash && installed.failed != package.hash && package.isNewerThan(installed.id);
+      if (newer) {
+        node = await _findNode();
+        await _install(node, package);
+        installed =
+            await _installed() ?? (throw const LocalHostException(LocalHostFailure.failed, 'nothing installed'));
+      }
     }
     if (running != null) return running;
+    node ??= await _findNode();
     final printed = await _node(node, [
       '${place.root.path}/host/versions/${installed.hash}/bin/dsh-go-agents.js',
       'start',
@@ -113,7 +124,7 @@ class LocalHost {
     try {
       for (var attempt = 0; ; attempt++) {
         try {
-          await connection.agentHostService();
+          await connection.agentHostPing();
           return found;
         } on DshException catch (error) {
           // Changing over (not there yet, or closing) is given a moment; anything else is no.
@@ -192,8 +203,13 @@ class LocalHost {
 }
 
 /// Calls [onState] for each gateway state [connection] watches (an SSE stream) until it ends.
-Future<void> watchGateway(DshConnection connection, void Function(GatewayState state) onState) async {
+Future<void> watchGateway(
+  DshConnection connection,
+  void Function(GatewayState state) onState, {
+  void Function(void Function() cancel)? onCancel,
+}) async {
   final client = HttpClient();
+  onCancel?.call(() => client.close(force: true));
   try {
     final request = await client.getUrl(connection.resolve('/dsh-go/v1/gateway', const {'watch': '1'}));
     request.headers.set('Cookie', connection.cookie!.header);
@@ -218,8 +234,11 @@ Future<void> watchGateway(DshConnection connection, void Function(GatewayState s
 final localHostPlaceProvider = Provider<LocalHostPlace>((ref) => LocalHostPlace.ofThisComputer());
 
 final localHostProvider = Provider<LocalHost>(
-  (ref) =>
-      LocalHost(place: ref.watch(localHostPlaceProvider), loadPackage: () => ref.read(agentHostPackageProvider.future)),
+  (ref) => LocalHost(
+    place: ref.watch(localHostPlaceProvider),
+    loadPackage: () => ref.read(agentHostPackageProvider.future),
+    packageId: AppInfo.version,
+  ),
 );
 
 /// How long to wait before looking for the host again after its watch ended.
@@ -229,6 +248,7 @@ class LocalComputerController extends ThisComputerController {
   int _round = 0;
   int _ups = 0;
   DshConnection? _connection;
+  void Function()? _cancelWatch;
   AgentHostPlace? _place;
   Completer<AgentHostPlace> _placed = Completer<AgentHostPlace>();
 
@@ -236,6 +256,8 @@ class LocalComputerController extends ThisComputerController {
   ThisComputer build() {
     ref.onDispose(() {
       _round++;
+      _cancelWatch?.call();
+      _cancelWatch = null;
       _connection?.close();
     });
     unawaited(_run(++_round));
@@ -255,6 +277,8 @@ class LocalComputerController extends ThisComputerController {
 
   @override
   Future<void> retry() {
+    _cancelWatch?.call();
+    _cancelWatch = null;
     state = const ThisComputer();
     return _run(++_round);
   }
@@ -265,18 +289,31 @@ class LocalComputerController extends ThisComputerController {
       try {
         final found = await ref.read(localHostProvider).ensure();
         if (!_current(round)) return;
+        _cancelWatch?.call();
+        _cancelWatch = null;
         _connection?.close();
         final connection = _connection = found.connection(Uri(scheme: 'http', host: '127.0.0.1', port: found.port));
         _place = found;
         _ups++;
         if (!_placed.isCompleted) _placed.complete(found);
-        final gateway = await connection.gatewayState();
-        if (!_current(round)) return;
-        announced = true;
-        state = ThisComputer(phase: ThisComputerPhase.ready, gateway: gateway);
-        await watchGateway(connection, (next) {
-          if (_current(round)) state = ThisComputer(phase: ThisComputerPhase.ready, gateway: next);
-        });
+        // The SSE watch sends the current gateway state immediately as its first event.
+        final epoch = _ups;
+        await watchGateway(
+          connection,
+          (next) {
+            if (!_current(round)) return;
+            announced = true;
+            state = ThisComputer(phase: ThisComputerPhase.ready, gateway: next, hostEpoch: epoch);
+          },
+          onCancel: (cancel) {
+            if (_current(round)) {
+              _cancelWatch = cancel;
+            } else {
+              cancel();
+            }
+          },
+        );
+        if (!announced) throw const HttpException('watch closed before initial state');
       } on Object catch (error) {
         if (!_current(round)) return;
         // Before the first answer the person is told; after it the host may only be restarting.
@@ -296,7 +333,7 @@ class LocalComputerController extends ThisComputerController {
   Future<void> _do(String action, {String? link, String? name, String? id}) async {
     final connection = _connection ?? (throw StateError('the host is not up'));
     final gateway = await connection.gatewayDo(action, link: link, name: name, id: id);
-    if (ref.mounted) state = ThisComputer(phase: ThisComputerPhase.ready, gateway: gateway);
+    if (ref.mounted) state = ThisComputer(phase: ThisComputerPhase.ready, gateway: gateway, hostEpoch: _ups);
   }
 
   @override

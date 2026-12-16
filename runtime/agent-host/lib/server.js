@@ -60,7 +60,7 @@ export async function startAgentHost({ host = '127.0.0.1', port = 0, dataRoot = 
   const hub = new AgentHub({ dataRoot, logger: diagnosticLog, appVersion: VERSION, mcpServers: dshMcpServers, peers: [] });
   const routes = createAgentRoutes({ send, getHub: () => hub });
   const startedAt = Date.now();
-  let closing, release, restarting, gateway;
+  let closing, release, restarting, gateway, autostartReading;
   const dsh = createDsh({ dataRoot, ...dshOptions });
 
   const server = createServer((req, res) => {
@@ -91,14 +91,15 @@ export async function startAgentHost({ host = '127.0.0.1', port = 0, dataRoot = 
       send(res, 200, { name: 'dsh-go-agent-host', version: VERSION });
       return;
     }
-    if (url.pathname === SERVICE_PATH) return service(req, res);
+    if (url.pathname === SERVICE_PATH) return service(req, res, url);
     if (url.pathname === GATEWAY_PATH) return gateway.handle(req, res, url, { send, readJson, error });
     if (url.pathname === DSH_PATH) return dshRoute(req, res);
     if (!await routes.handle(req, res, url.pathname, url)) error(res, 404, 'not-found', 'no such route');
   }
 
   /** The host itself rather than its agents: what it is, whether it starts with the computer, ending and restarting it. */
-  async function service(req, res) {
+  async function service(req, res, url) {
+    let autostartChanged = false;
     if (req.method === 'POST') {
       const { action, autostart } = await readJson(req);
       // Asked for here: a signal would end the process on Windows before it could tidy up.
@@ -106,13 +107,30 @@ export async function startAgentHost({ host = '127.0.0.1', port = 0, dataRoot = 
       else if (action === 'restart' && onRestart) res.once('close', restart);
       else if (action === 'restart-idle' && onRestart) restarting ??= setInterval(restartIfIdle, 2000);
       else if (typeof autostart === 'boolean' && build) {
-        try { await setAutostart(autostart, RUNNER); }
+        try {
+          await setAutostart(autostart, RUNNER);
+          autostartChanged = true;
+          autostartReading = undefined;
+        }
         catch (failure) { return error(res, 500, failure.code === 'unsupported' ? 'unsupported' : 'failed', failure.message); }
       } else return error(res, 400, 'bad-request', 'action must be stop, restart or restart-idle, or autostart a boolean; only an installed host restarts or starts by itself');
     } else if (req.method !== 'GET') return error(res, 405, 'method-not-allowed', 'method not allowed');
+    else if (url.searchParams.get('ping') === '1') {
+      // Liveness probes only check reachability: avoid spawning OS login-item tools (reg.exe on Windows).
+      return send(res, 200, { v: 1, version: VERSION, build, startedAt, restarting: restarting !== undefined });
+    }
+    const readCurrentAutostart = () => {
+      if (!build) return Promise.resolve({ supported: false, on: false });
+      if (autostartChanged) return readAutostart();
+      const pending = autostartReading ??= readAutostart().finally(() => {
+        if (autostartReading === pending) autostartReading = undefined;
+      });
+      return pending;
+    };
+    const [installed, autostart] = await Promise.all([readInstalled(), readCurrentAutostart()]);
     send(res, 200, {
-      v: 1, version: VERSION, build, startedAt, installed: await readInstalled(), restarting: restarting !== undefined,
-      autostart: build ? await readAutostart() : { supported: false, on: false },
+      v: 1, version: VERSION, build, startedAt, installed, restarting: restarting !== undefined,
+      autostart,
     });
   }
 

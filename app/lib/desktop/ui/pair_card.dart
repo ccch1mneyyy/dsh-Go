@@ -55,15 +55,23 @@ class _PairCardState extends ConsumerState<PairCard> {
     super.initState();
     // Opening the card is what opens the computer to pairing (docs/design/desktop.md).
     WidgetsBinding.instance.addPostFrameCallback((_) => _ask());
-    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (ref.read(thisComputerProvider).gateway?.pairing != null && mounted) setState(() {});
-    });
   }
 
   @override
   void dispose() {
     _tick?.cancel();
     super.dispose();
+  }
+
+  void _syncTick(bool active) {
+    if (active) {
+      _tick ??= Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted) setState(() {});
+      });
+    } else {
+      _tick?.cancel();
+      _tick = null;
+    }
   }
 
   void _ask() {
@@ -117,6 +125,8 @@ class _PairCardState extends ConsumerState<PairCard> {
     final left = pairing?.expires.difference(now);
     final live = left != null && !left.isNegative;
     final arrived = _arrived;
+    // Only tick the countdown while this tab is active and a live pairing code is shown.
+    _syncTick(TickerMode.valuesOf(context).enabled && arrived == null && live);
     final small = TextButton.styleFrom(
       minimumSize: const Size(0, 28),
       padding: const EdgeInsets.symmetric(horizontal: 8),

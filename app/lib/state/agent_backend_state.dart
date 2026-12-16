@@ -271,10 +271,14 @@ class AgentChatController extends Notifier<AgentChatView> {
 
   final _transcript = AgentTranscript();
   final _toasts = StreamController<String>.broadcast();
+  /// Coalescing window for pure streaming deltas, matching [ChatController].
+  static const _streamBatchWindow = Duration(milliseconds: 32);
+
   AgentChannel? _channel;
   StreamSubscription<AgentChannelPush>? _pushes;
   PendingPrompt? _pending;
   Timer? _retryTimer;
+  Timer? _flushTimer;
   var _revision = 0;
   var _commandsRevision = 0;
   Completer<void>? _idle;
@@ -338,6 +342,7 @@ class AgentChatController extends Notifier<AgentChatView> {
     ref.onDispose(() {
       lifecycle.dispose();
       _retryTimer?.cancel();
+      _cancelFlush();
       _save();
       unawaited(_cache.flush());
       unawaited(_pushes?.cancel());
@@ -356,6 +361,7 @@ class AgentChatController extends Notifier<AgentChatView> {
 
   /// Nothing of a conversation in hand.
   void _blank() {
+    _cancelFlush();
     _transcript.reset(const []);
     _events = [];
     _key = null;
@@ -789,6 +795,23 @@ class AgentChatController extends Notifier<AgentChatView> {
     return state.connected;
   }
 
+  void _cancelFlush() {
+    _flushTimer?.cancel();
+    _flushTimer = null;
+  }
+
+  void _scheduleFlush() {
+    _flushTimer ??= Timer(_streamBatchWindow, () {
+      _flushTimer = null;
+      if (ref.mounted) state = _view(stopping: state.stopping && _transcript.running);
+    });
+  }
+
+  static bool _isStreamDelta(AgentEvent event) => switch (event['type']) {
+    'assistant.delta' || 'tool.output' || 'task.output' => true,
+    _ => false,
+  };
+
   void _onPush(AgentChannelPush push) {
     switch (push) {
       case AgentEventsPush(:final key, :final events, :final turn, :final reset) when key == state.session?.key:
@@ -802,11 +825,37 @@ class AgentChatController extends Notifier<AgentChatView> {
           _events.addAll(events);
         }
         _unsaved = true;
+        final hadPending = _pending != null;
         _settlePending();
+        final pendingSettled = hadPending && _pending == null;
+        var hasToast = false;
         for (final toast in _transcript.takeToasts()) {
+          hasToast = true;
           _toasts.add(toast.text);
         }
-        state = _view(stopping: state.stopping && _transcript.running);
+        final commandsChanged = _transcript.commandsRevision != _commandsRevision;
+        final stopping = state.stopping && _transcript.running;
+        // Coalesce bursty streaming deltas so fast output does not rebuild the
+        // transcript on every socket frame; flush immediately for structural or
+        // terminal events.
+        final pureDelta =
+            !reset &&
+            events.isNotEmpty &&
+            events.every(_isStreamDelta) &&
+            _transcript.running &&
+            !pendingSettled &&
+            !hasToast &&
+            !commandsChanged &&
+            stopping == state.stopping &&
+            state.error == null &&
+            !state.opening &&
+            !state.loading &&
+            !state.waking;
+        if (pureDelta) {
+          _scheduleFlush();
+        } else {
+          state = _view(stopping: stopping);
+        }
         if (!_transcript.running) {
           // A turn ended, or a fact arrived between turns (the title): kept.
           _save();
@@ -816,7 +865,7 @@ class AgentChatController extends Notifier<AgentChatView> {
           _events = settleAgentEvents(_events);
           _settledAt = _events.length;
         }
-        if (_transcript.commandsRevision != _commandsRevision) {
+        if (commandsChanged) {
           _commandsRevision = _transcript.commandsRevision;
           unawaited(_refreshCommands());
         }
@@ -846,23 +895,26 @@ class AgentChatController extends Notifier<AgentChatView> {
     bool? stopping,
     String? error,
     bool retryable = false,
-  }) => AgentChatView(
-    backendId: _backend,
-    transcript: _transcript,
-    revision: ++_revision,
-    pending: _pending,
-    session: identical(session, _same) ? state.session : session as AgentLiveSession?,
-    saved: identical(saved, _same) ? state.saved : saved as AgentConversation?,
-    capabilities: capabilities ?? state.capabilities,
-    opening: opening ?? false,
-    waking: waking && (opening ?? false),
-    loading: (loading ?? false) && _events.isEmpty,
-    stopping: stopping ?? false,
-    connected: connected ?? state.connected,
-    error: error,
-    retryable: retryable && error != null,
-    conversation: _conversation,
-  );
+  }) {
+    _cancelFlush();
+    return AgentChatView(
+      backendId: _backend,
+      transcript: _transcript,
+      revision: ++_revision,
+      pending: _pending,
+      session: identical(session, _same) ? state.session : session as AgentLiveSession?,
+      saved: identical(saved, _same) ? state.saved : saved as AgentConversation?,
+      capabilities: capabilities ?? state.capabilities,
+      opening: opening ?? false,
+      waking: waking && (opening ?? false),
+      loading: (loading ?? false) && _events.isEmpty,
+      stopping: stopping ?? false,
+      connected: connected ?? state.connected,
+      error: error,
+      retryable: retryable && error != null,
+      conversation: _conversation,
+    );
+  }
 
   String? _cwd() => ref.read(agentNewChatCwdProvider);
 

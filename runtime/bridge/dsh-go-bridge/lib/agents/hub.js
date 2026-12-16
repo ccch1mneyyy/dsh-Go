@@ -118,6 +118,8 @@ export class AgentHub {
   #settings;
   #detected = new Map();
   #detecting = new Set();
+  #detectPending = new Map();
+  #detectSeq = new Map();
   #querying = new Set();
   #catalogs = new Map();
   #live = new Map();
@@ -127,7 +129,7 @@ export class AgentHub {
   #installing = new Map();
   #stopInstall = new AbortController();
   #login = new AgentLogin({ onComplete: id => {
-    this.#detected.delete(id);
+    this.#invalidateDetection(id);
     this.#catalogs.delete(id);
   }, bundledClaude: () => bundledClaude(this.#dataRoot) });
   #reaper;
@@ -232,13 +234,13 @@ export class AgentHub {
     const { module, backends } = await this.#backends();
     const rows = await Promise.all([...backends.values()].map(async backend => {
       const host = this.#host(backend.id, cwd, locale);
+      const lang = host.locale();
       const cached = this.#detected.get(backend.id);
       const selected = only === undefined || only.includes(backend.id);
       let detection = cached?.detection;
-      if (selected && (detection === undefined || refresh || cached.cwd !== cwd || cached.locale !== host.locale()
+      if (selected && (detection === undefined || refresh || cached.cwd !== cwd || cached.locale !== lang
         || Date.now() - cached.at >= DETECT_TTL_MS)) {
-        detection = await this.#detect(backend, host);
-        this.#detected.set(backend.id, { at: Date.now(), cwd, locale: host.locale(), detection });
+        detection = await this.#detect(backend, host, { refresh, cwd, locale: lang });
       }
       const install = detection?.installed === false && installationOf(backend.id, module);
       const apiKey = API_KEY_BACKENDS.has(backend.id) ? activeApiKey(this.#dataDir(backend.id), backend.id) : undefined;
@@ -263,16 +265,38 @@ export class AgentHub {
     return rows;
   }
 
-  #detect(backend, host) {
+  #invalidateDetection(id) {
+    this.#detected.delete(id);
+    this.#detectSeq.set(id, (this.#detectSeq.get(id) ?? 0) + 1);
+    for (const key of this.#detectPending.keys()) {
+      if (key.startsWith(`${id}\0`)) this.#detectPending.delete(key);
+    }
+  }
+
+  #detect(backend, host, { refresh = false, cwd, locale } = {}) {
     if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+    const key = `${backend.id}\0${cwd}\0${locale}`;
+    const existing = refresh ? undefined : this.#detectPending.get(key);
+    if (existing !== undefined) return existing;
+    const seq = (this.#detectSeq.get(backend.id) ?? 0) + 1;
+    this.#detectSeq.set(backend.id, seq);
     const detecting = backend.detect(host).catch(() => ({ installed: false }))
       .finally(() => this.#detecting.delete(detecting));
     this.#detecting.add(detecting);
-    return withTimeout(
+    const pending = withTimeout(
       detecting,
       this.#phone && kindOf(backend.id) === 'acp' ? PHONE_ACP_DETECT_TIMEOUT_MS : DETECT_TIMEOUT_MS,
       { installed: false, hint: 'detection timed out' },
-    );
+    ).then(detection => {
+      if (!this.#disposed && this.#detectSeq.get(backend.id) === seq) {
+        this.#detected.set(backend.id, { at: Date.now(), cwd, locale, detection });
+      }
+      return detection;
+    }).finally(() => {
+      if (this.#detectPending.get(key) === pending) this.#detectPending.delete(key);
+    });
+    this.#detectPending.set(key, pending);
+    return pending;
   }
 
   /** Configuration queries never probe the configured commands. */
@@ -290,7 +314,7 @@ export class AgentHub {
     const { backends } = await this.#backends();
     await this.#custom.remove(id);
     backends.delete(id);
-    this.#detected.delete(id);
+    this.#invalidateDetection(id);
     this.#catalogs.delete(id);
   }
 
@@ -315,7 +339,7 @@ export class AgentHub {
   async #changeApiKeys(backendId, change) {
     const result = change((await this.#backends()).module, this.#dataDir(backendId));
     // Detection read the route this change replaced.
-    this.#detected.delete(backendId);
+    this.#invalidateDetection(backendId);
     this.#catalogs.delete(backendId);
     return result;
   }
@@ -364,7 +388,7 @@ export class AgentHub {
     try { return await this.#channelOp(run); }
     finally {
       for (const id of CHANNEL_TARGETS) {
-        this.#detected.delete(id);
+        this.#invalidateDetection(id);
         this.#catalogs.delete(id);
       }
     }
@@ -381,7 +405,7 @@ export class AgentHub {
       job = { listeners: new Set(), progress: undefined };
       this.#installing.set(backendId, job);
       job.promise = this.#installBackend(backend, module, job).finally(() => {
-        this.#detected.delete(backendId);
+        this.#invalidateDetection(backendId);
         this.#catalogs.delete(backendId);
         this.#installing.delete(backendId);
       });
@@ -984,6 +1008,7 @@ export class AgentHub {
 
   async dispose() {
     this.#disposed = true;
+    this.#detectPending.clear();
     this.#catalogs.clear();
     clearInterval(this.#reaper);
     this.#neighbours?.dispose();
