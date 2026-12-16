@@ -25573,6 +25573,60 @@ abstract class L10n {
   /// **'新对话'**
   String get hiveNewChatWith;
 
+  /// No description provided for @hiveAsksTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'等你决定'**
+  String get hiveAsksTitle;
+
+  /// No description provided for @hiveAsksMore.
+  ///
+  /// In zh, this message translates to:
+  /// **'还有 {count} 条'**
+  String hiveAsksMore(int count);
+
+  /// No description provided for @hiveAskWantsLeave.
+  ///
+  /// In zh, this message translates to:
+  /// **'等你允许'**
+  String get hiveAskWantsLeave;
+
+  /// No description provided for @hiveAskAsksYou.
+  ///
+  /// In zh, this message translates to:
+  /// **'问你'**
+  String get hiveAskAsksYou;
+
+  /// No description provided for @hiveAskAllow.
+  ///
+  /// In zh, this message translates to:
+  /// **'允许'**
+  String get hiveAskAllow;
+
+  /// No description provided for @hiveAskAlways.
+  ///
+  /// In zh, this message translates to:
+  /// **'总是允许'**
+  String get hiveAskAlways;
+
+  /// No description provided for @hiveAskDeny.
+  ///
+  /// In zh, this message translates to:
+  /// **'拒绝'**
+  String get hiveAskDeny;
+
+  /// No description provided for @hiveAskOwnWords.
+  ///
+  /// In zh, this message translates to:
+  /// **'用你的话回答…'**
+  String get hiveAskOwnWords;
+
+  /// No description provided for @hiveAskFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没送到，再试一次'**
+  String get hiveAskFailed;
+
   /// No description provided for @hiveKeyTooltip.
   ///
   /// In zh, this message translates to:
