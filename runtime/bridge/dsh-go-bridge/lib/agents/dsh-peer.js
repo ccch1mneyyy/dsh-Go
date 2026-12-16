@@ -1,15 +1,21 @@
 // DSH sessions as peers (peers.js): other agents can ask them, and they get the same
 // tools, registered in each session as it is created. A session that is a subagent's,
 // or the companion's, is left out.
+import { aboutOf, Asks } from './asks.js';
 import { PEER_TOOLS } from './peer-tools.js';
 
 const PREFIX = 'dsh/';
 const keyOf = session => PREFIX + session.id;
+const CALLS = 8;
 const textOf = content => (Array.isArray(content) ? content : []).filter(part => part.type === 'text').map(part => part.text).join('');
 
 /** `getPeers` may open the hub; `wanted()` says whether there is anybody else to talk to. */
 export function mountDshPeer(ctx, { getPeers, wanted, skips = () => false }) {
-  let peers;
+  let peers, numbered = 0;
+  const asked = new Map(); // session key -> what it waits for the person to decide (asks.js)
+  const held = new Map(); // ask id -> settles the request it stands for
+  const calls = new Map(); // session key -> call id -> what that call is about, for what a permission is about
+  const asksOf = key => asked.get(key) ?? asked.set(key, new Asks(() => peers?.asked())).get(key);
   const agents = () => ctx.get('agents'), controller = () => ctx.get('sessionController');
   const liveAgent = key => agents()?.get(key.slice(PREFIX.length));
   const belongs = agent => agent.session.header.origin !== 'subagent' && !skips(agent);
@@ -26,8 +32,35 @@ export function mountDshPeer(ctx, { getPeers, wanted, skips = () => false }) {
     } });
   });
 
+  // `approval/request` and `user-questions/request` go down a chain of answerers (the clients of the
+  // app, then a fallback). This one stands first and passes the request on, so the person's answer
+  // here races theirs and either settles it; the chain is not told who won.
+  const hold = (name, tell) => ctx.on(name, (request, next) => {
+    const { agent, signal } = request;
+    if (!agent || !belongs(agent) || signal?.aborted || !(peers || wanted())) return next();
+    const key = keyOf(agent.session), asks = asksOf(key), id = `r${++numbered}`;
+    return new Promise((resolve, reject) => {
+      const release = () => { held.delete(id); asks.settle(id); signal?.removeEventListener('abort', release); };
+      const settle = (done, value) => { release(); done(value); };
+      held.set(id, outcome => settle(resolve, outcome));
+      signal?.addEventListener('abort', release, { once: true });
+      tell(asks, id, request, key);
+      next().then(outcome => settle(resolve, outcome), error => settle(reject, error));
+    });
+  }, true);
+  hold('approval/request', (asks, id, { toolName, callId, reason }, key) => asks.permission({
+    id, title: toolName ?? 'tool', text: calls.get(key)?.get(callId) ?? reason,
+    options: [{ id: 'allowed-once', kind: 'allow-once', label: 'Allow' }, { id: 'rejected', kind: 'reject', label: 'Reject' }],
+  }));
+  hold('user-questions/request', (asks, id, { questions }) => asks.question({ requestId: id, questions }));
+
   ctx.on('session/event', (session, event) => {
     const key = keyOf(session);
+    if (event.type === 'tool/call') {
+      const known = calls.get(key) ?? calls.set(key, new Map()).get(key);
+      known.set(event.data.callId, aboutOf(event.data.arguments ?? ''));
+      if (known.size > CALLS) known.delete(known.keys().next().value);
+    } else if (event.type === 'turn/end') asked.get(key)?.clear();
     if (!peers?.knows(key)) return;
     peers.alive(key);
     switch (event.type) {
@@ -43,9 +76,18 @@ export function mountDshPeer(ctx, { getPeers, wanted, skips = () => false }) {
     }
   });
   ctx.on('agent/status', ({ agent, status }) => { if (status === 'idle') peers?.rested(keyOf(agent.session)); });
-  ctx.on('agent/disposed', ({ agent }) => peers?.gone(keyOf(agent.session)));
+  ctx.on('agent/disposed', ({ agent }) => {
+    const key = keyOf(agent.session);
+    asked.get(key)?.clear();
+    asked.delete(key);
+    calls.delete(key);
+    peers?.gone(key);
+  });
 
-  const describe = agent => ({ key: keyOf(agent.session), agent: 'dsh', label: 'DSH', title: null, cwd: agent.session.header.cwd, busy: agent.status !== 'idle' });
+  const describe = agent => {
+    const key = keyOf(agent.session), asks = asked.get(key)?.list() ?? [];
+    return { key, agent: 'dsh', label: 'DSH', title: null, cwd: agent.session.header.cwd, busy: agent.status !== 'idle', ...(asks.length > 0 ? { waiting: true, asks } : {}) };
+  };
   const driver = {
     owns: key => key.startsWith(PREFIX),
     agents: async () => (controller() ? [{ id: 'dsh', label: 'DSH, the DeepSeek agent of this host' }] : []),
@@ -56,6 +98,14 @@ export function mountDshPeer(ctx, { getPeers, wanted, skips = () => false }) {
       return { accepted: true };
     },
     stop: key => controller().cancel({ sessionId: key.slice(PREFIX.length) }),
+    // The person's answer to a request that is still held; one that is gone is nothing to complain about.
+    answer: (key, askId, answer) => {
+      const taken = asked.get(key)?.answer(askId, answer);
+      if (!taken) return { already: true };
+      if (taken.option) held.get(taken.id)?.(taken.option.id);
+      else if (taken.answers) held.get(taken.id)?.({ answers: taken.answers });
+      return {};
+    },
     idle: key => (liveAgent(key)?.status ?? 'idle') === 'idle',
     describe: key => { const agent = liveAgent(key); return agent && describe(agent); },
     sessions: () => (agents()?.list() ?? []).filter(belongs).map(describe),

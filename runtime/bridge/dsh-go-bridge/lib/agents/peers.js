@@ -149,6 +149,16 @@ export class Peers {
     turn.heard = Date.now();
   }
 
+  /** What a session waits for the person to decide changed: the hive shows it. */
+  asked() {
+    this.rooms?.look();
+  }
+
+  /** The person's answer to an ask of a session (asks.js), by the driver that owns it. */
+  answer(key, ask, answer) {
+    return this.#driver(key)?.answer?.(key, ask, answer);
+  }
+
   /** An input is in the running turn, or in the one about to start. */
   took(key, id) {
     const party = this.#parties.get(key);
