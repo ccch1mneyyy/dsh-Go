@@ -545,7 +545,7 @@ class ChatEmptyState extends StatelessWidget {
       if (suggestions.isNotEmpty)
         SuggestionCards(suggestions: suggestions, enabled: connected, onSuggestion: onSuggestion, firstIndex: order),
       if (connected && tipList.isNotEmpty) ...[
-        const SizedBox(height: tipGap),
+        SizedBox(height: isDesktop ? 10 : tipGap),
         FadeSlideIn(
           index: order + suggestions.length,
           // The tip's bulb sits 10 inside its tap area.

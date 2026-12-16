@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../desktop/platform.dart';
+import '../../desktop/ui/desktop_bits.dart';
 import '../../desktop/window.dart';
 import '../../l10n/l10n.dart';
 import '../../runtime/local_footprint.dart';
@@ -148,12 +149,18 @@ class SettingsScreen extends ConsumerWidget {
       title: l10n.commonSettings,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          child: SearchCapsuleButton(
-            key: const ValueKey('settings-search'),
-            hint: l10n.searchSettingsHint,
-            onTap: () => Navigator.of(context).push(SettingsSearchPage.route()),
-          ),
+          padding: EdgeInsets.fromLTRB(16, desktop ? 4 : 0, 16, desktop ? 20 : 16),
+          child: desktop
+              ? _DesktopSettingsSearch(
+                  key: const ValueKey('settings-search'),
+                  hint: l10n.searchSettingsHint,
+                  onTap: () => Navigator.of(context).push(SettingsSearchPage.route()),
+                )
+              : SearchCapsuleButton(
+                  key: const ValueKey('settings-search'),
+                  hint: l10n.searchSettingsHint,
+                  onTap: () => Navigator.of(context).push(SettingsSearchPage.route()),
+                ),
         ),
         const SettingsOverview(),
         if (slim.shows(SlimFeature.whaleIsland)) const WhaleIslandSettingsBanner(),
@@ -380,17 +387,26 @@ class SettingsScreen extends ConsumerWidget {
           ],
         ),
         Padding(
-          padding: const EdgeInsets.only(top: 8),
+          padding: EdgeInsets.only(top: desktop ? 12 : 8, bottom: desktop ? 8 : 0),
           child: Center(child: BrandMark(size: 18, color: colors.textDisabled)),
         ),
       ],
     );
+    final themedPage = desktop
+        ? Theme(
+            data: Theme.of(context).copyWith(
+              hoverColor: desktopHoverFill(context),
+              highlightColor: desktopHoverFill(context, pressed: true),
+            ),
+            child: page,
+          )
+        : page;
     // Reads which plugins sit where when the engine hasn't said yet; outside
     // the list, so it is built at once and never part of its layout.
     return Stack(
       fit: StackFit.expand,
       children: [
-        page,
+        themedPage,
         const Positioned(left: 0, top: 0, child: SeatProbe()),
       ],
     );
@@ -528,6 +544,56 @@ class _SettingsOverviewState extends ConsumerState<SettingsOverview> {
                 text: [l10n.hubSettingsEngine, engine.label, if (dsh != null) 'DSH $dsh'].join(' · '),
               ),
         onFooterTap: isDesktop ? null : () => _push(const EngineScreen()),
+      ),
+    );
+  }
+}
+
+/// Desktop settings search capsule: frosted [GlassTier.card] surface with 0.5px
+/// hairline, pointer cursor, and subtle hover fill cohesive with [DevicesPage]
+/// and [DesktopFirstRun].
+class _DesktopSettingsSearch extends StatelessWidget {
+  const _DesktopSettingsSearch({super.key, required this.hint, required this.onTap});
+
+  final String hint;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final dsh = DshColors.of(context);
+    final style = theme.textTheme.bodyMedium!;
+    final height = SearchCapsule.heightOf(context);
+    return GlassSurface(
+      tier: GlassTier.card,
+      stadium: true,
+      child: DesktopHover(
+        onTap: onTap,
+        semanticLabel: hint,
+        borderRadius: BorderRadius.circular(999),
+        cursor: SystemMouseCursors.click,
+        child: SizedBox(
+          height: height,
+          child: Row(
+            children: [
+              SizedBox(
+                width: SearchCapsule.slot,
+                height: height,
+                child: Icon(AppIcons.search, size: 19, color: dsh.textTertiary),
+              ),
+              const SizedBox(width: SearchCapsule.textGap),
+              Expanded(
+                child: Text(
+                  hint,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: style.copyWith(color: dsh.textTertiary),
+                ),
+              ),
+              const SizedBox(width: 16),
+            ],
+          ),
+        ),
       ),
     );
   }

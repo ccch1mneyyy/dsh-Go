@@ -135,7 +135,8 @@ class AgentEmptyState extends ConsumerWidget {
       alignment: DshThemeStyle.of(context).emptyState.layout == ThemeEmptyLayout.editorial
           ? WrapAlignment.start
           : WrapAlignment.center,
-      spacing: 2,
+      spacing: isDesktop ? 6 : 2,
+      runSpacing: isDesktop ? 4 : 0,
       children: [
         ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 190),

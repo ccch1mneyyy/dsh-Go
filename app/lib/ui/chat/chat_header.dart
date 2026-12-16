@@ -180,8 +180,10 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
                   valueListenable: widget.scrolledUnder!,
                   builder: (context, t, child) {
                     if (t <= 0) return const SizedBox.shrink();
-                    final fadeHeight = top + barHeight + 24;
-                    final feather = math.min(fadeHeight, 56.0);
+                    // On desktop the chat list starts cleanly below [barHeight], so keep
+                    // the top veil solid across the header and feather softly below it.
+                    final feather = isDesktop ? 18.0 : math.min(top + barHeight + 24, 56.0);
+                    final fadeHeight = top + barHeight + (isDesktop ? feather : 24.0);
                     final blurOverlap = math.min(math.max(0.0, fadeHeight - feather), 6.0);
                     final blurHeight = math.min(fadeHeight, feather + blurOverlap);
                     final blurTop = fadeHeight - blurHeight;
@@ -215,7 +217,10 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
                       ),
                     );
                   },
-                  child: TopFade(height: top + barHeight + 24, feather: math.min(top + barHeight + 24, 56.0)),
+                  child: TopFade(
+                    height: top + barHeight + (isDesktop ? 18.0 : 24.0),
+                    feather: isDesktop ? 18.0 : math.min(top + barHeight + 24, 56.0),
+                  ),
                 ),
         ),
         // A computer's wide window: keep the keys near the reading column purely in layout

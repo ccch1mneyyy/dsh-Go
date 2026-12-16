@@ -129,10 +129,11 @@ class _PairCardState extends ConsumerState<PairCard> {
     _syncTick(TickerMode.valuesOf(context).enabled && arrived == null && live);
     final small = TextButton.styleFrom(
       minimumSize: const Size(0, 28),
-      padding: const EdgeInsets.symmetric(horizontal: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 9),
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       visualDensity: VisualDensity.compact,
-      textStyle: theme.textTheme.labelMedium,
+      textStyle: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w500),
+      shape: const RoundedSuperellipseBorder(borderRadius: AppShape.radiusSm),
     );
 
     final Widget plate = arrived != null
@@ -351,10 +352,17 @@ class _LinkFieldState extends State<_LinkField> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n, theme = Theme.of(context), colors = DshColors.of(context);
+    final hairline = DshSurfaces.of(context).card.hairline;
     return Container(
-      height: 34,
-      padding: const EdgeInsets.only(left: 12, right: 3),
-      decoration: BoxDecoration(color: desktopWell(context), borderRadius: AppShape.radiusSm),
+      height: 36,
+      padding: const EdgeInsets.only(left: 12, right: 4),
+      decoration: ShapeDecoration(
+        color: desktopWell(context),
+        shape: RoundedSuperellipseBorder(
+          borderRadius: AppShape.radiusSm,
+          side: BorderSide(color: hairline, width: 0.5),
+        ),
+      ),
       child: Row(
         children: [
           Expanded(
