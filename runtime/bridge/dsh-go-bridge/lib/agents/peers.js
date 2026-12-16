@@ -229,7 +229,7 @@ export class Peers {
       case 'peers': return this.#list(key);
       case 'send': return this.#send(party, args);
       case 'wait': return this.#wait(party, args, signal);
-      case 'read': return this.#read(args);
+      case 'read': return this.#read(key, args);
       case 'work': if (this.rooms) return this.rooms.work(key, args); // falls through
       default: throw new PeerError(`unknown tool ${tool}`);
     }
@@ -318,11 +318,23 @@ export class Peers {
     const limit = Math.min(WAIT_MS, Math.max(1, Number(seconds) || WAIT_MS / 1000) * 1000);
     return new Promise((resolve, reject) => {
       const abort = () => { this.#release(party, undefined, true); reject(signal.reason); };
-      const timer = setTimeout(() => this.#release(party, `Still waiting for ${coming.map(ask => `${ask.id} (${this.#name(ask.to)})`).join(', ')}. Call wait again, or end your turn: you will be woken with the answer.`), limit);
+      const timer = setTimeout(() => this.#release(party, `Still waiting for ${coming.filter(open).map(ask => `${ask.id} (${this.#name(ask.to)}: ${this.#stateOf(ask.to)})`).join(', ')}. Call wait again, or end your turn: you will be woken with the answer.`), limit);
       timer.unref?.();
       party.waiter = { resolve, stop: () => { clearTimeout(timer); signal?.removeEventListener('abort', abort); } };
       signal?.addEventListener('abort', abort, { once: true });
     });
+  }
+
+  /** What the one an ask is with is at, so whoever waits can tell slow from stuck. */
+  #stateOf(key) {
+    const known = this.describe(key), turn = this.#parties.get(key)?.turn;
+    if (!known) return 'gone';
+    if (known.out) return 'its device cannot be reached right now';
+    if (known.waiting) return 'waits for the person to allow or answer something';
+    const still = known.still ?? (known.busy && turn && Date.now() - turn.heard > STILL ? turn.heard : undefined), doing = turn?.doing ?? known.doing;
+    if (still) return `silent for ${Math.round((Date.now() - still) / 60_000)} min`;
+    if (doing) return `working, now at ${doing.title ?? doing.name}`;
+    return known.busy || turn ? 'working' : 'has not started on it yet';
   }
 
   #release(party, text, silent = false) {
@@ -344,6 +356,7 @@ export class Peers {
       return false;
     });
     if (parts.length === 0) parts.push(...this.#aside(party));
+    if (parts.length > 0) parts.push(...[this.rooms?.news(party.key)].filter(Boolean));
     return parts.length > 0 ? parts.join('\n\n') : undefined;
   }
 
@@ -362,8 +375,9 @@ export class Peers {
     return [`Meanwhile, for ${ctx.id}, which you had put aside:`, ...parts, this.#asked(ctx, 'You can answer it now:')];
   }
 
-  #read({ from, count = 5, before } = {}) {
+  #read(key, { from, count = 5, before } = {}) {
     if (this.#long.has(from)) return this.#long.get(from);
+    if (this.rooms && typeof from === 'string' && from.startsWith('room/')) return this.rooms.read(key, from, { count, before });
     if (typeof from === 'string' && this.#away(from)) throw new PeerError(`${from} is on another device; ask it instead`);
     const read = typeof from === 'string' ? this.#driver(from)?.read(from) : undefined;
     if (!read) throw new PeerError(`there is no conversation ${from}; call peers to see which there are`);
@@ -402,6 +416,8 @@ export class Peers {
     });
     const left = [...this.#asks.values()].filter(ask => open(ask) && ask.from === party.key && ask.ctx === ctx);
     if (first.kind === 'reply' && left.length > 0) parts.push(`Still open: ${left.map(ask => `${ask.id} (${this.#name(ask.to)})`).join(', ')}.`);
+    // A wake from a room brings the room with it; anything else brings what the rooms said meanwhile.
+    if (first.kind !== 'wake') parts.push(...[this.rooms?.news(party.key)].filter(Boolean));
     const delivery = party.delivery = { id: `peer-${++this.#delivered}-${Date.now().toString(36)}`, ctx, wakes };
     const fail = reason => {
       if (party.delivery !== delivery) return;

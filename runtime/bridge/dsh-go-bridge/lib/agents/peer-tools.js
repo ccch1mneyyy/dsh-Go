@@ -35,11 +35,11 @@ export const PEER_TOOLS = [
   },
   {
     name: 'read',
-    description: 'Read the last messages of another conversation, oldest first.',
+    description: 'Read the last messages of another conversation, or of a room you are in, oldest first.',
     inputSchema: {
       type: 'object',
       properties: {
-        from: { type: 'string', description: 'An address from peers, or an ask whose answer came cut.' },
+        from: { type: 'string', description: 'An address from peers, a room (room/…), or an ask whose answer came cut.' },
         count: { type: 'number', description: 'Default 5. With 1 the message comes whole.' },
         before: { type: 'string', description: 'Only messages before this id.' },
       },

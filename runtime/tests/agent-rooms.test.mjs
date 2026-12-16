@@ -104,6 +104,26 @@ test('stopping holds everybody until the person speaks; a restart keeps the room
   assert(!again.room(id).paused);
 });
 
+test('what an agent told the room reaches a member with the next thing that does, and a member can read back', async t => {
+  const s = await stage(t, ['a', 'b', 'c'], async ({ agent, text, call }) => {
+    if (agent === 'b' && /tell them/.test(text)) {
+      const [room] = /room\/\w+/.exec(text);
+      assert.match(await call('send', { to: room, message: 'the plan is blue' }), /It wakes nobody/);
+      await call('send', { to: `${room}/a`, message: 'did you see it?' });
+      return `a says: ${/answered a\d+:\n\n(.*)/.exec(await call('wait'))[1]}`;
+    }
+    return /did you see it/.test(text) ? 'yes' : 'PASS';
+  });
+  const id = await s.rooms.open({ agents: ['a', 'b'], cwd: '/work', text: 'go' }); await s.settle();
+  await s.rooms.say({ room: id, to: 'b', text: 'tell them' }); await s.settle();
+  const asked = s.sessions.get('a/1').heard.find(text => /did you see it/.test(text));
+  assert.match(asked, new RegExp(`Said in room/${id} since you last looked:\\n[^]*- b: the plan is blue`), 'an ask alone would come before what it is about');
+  assert.deepEqual(s.said(id).slice(-3), ['b: the plan is blue', 'b: did you see it?', 'a: yes']);
+
+  assert.match(await s.peers.call('a/1', 'read', { from: `room/${id}`, count: 10 }), /the person: go\n\n#\S+ the person to b: tell them\n\n#\S+ b: the plan is blue/);
+  await assert.rejects(s.peers.call(await s.open('c'), 'read', { from: `room/${id}` }), /you are not in/);
+});
+
 test('those the person has start are woken at once: the first works out the parts, the rest read up', async t => {
   const heard = {};
   const s = await stage(t, ['a', 'b', 'c'], async ({ agent, text }) => { (heard[agent] ??= []).push(text); return 'PASS'; });

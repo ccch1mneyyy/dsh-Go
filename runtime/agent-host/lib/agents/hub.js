@@ -27,7 +27,7 @@
 // prompt at a time, so the hub keeps that queue for it (#hold, #drain) and
 // announces it with the same `pending.changed` events the native queues emit.
 import { createHash, randomUUID } from 'node:crypto';
-import { stat } from 'node:fs/promises';
+import { mkdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { bundledClaude, useInstalledClaudeSdk } from './claude-sdk.js';
@@ -1129,13 +1129,22 @@ export class AgentHub {
     return this.#peers.rooms;
   }
 
-  /** Where work from another device goes: its folder if there is one here, else the one of that name agents last worked in. */
+  /**
+   * Where work from another device goes: its folder if there is one here, else the one of that
+   * name agents last worked in, else one made for it. Not the home folder: what agents write
+   * would land among everything the person keeps, and an agent that fences its work in (DSH on
+   * Windows) cannot have a workspace its own temporary files lie under.
+   */
   async #folder(path = '') {
     if (path && await stat(path).then(entry => entry.isDirectory(), () => false)) return path;
     const nameOf = each => each.split(/[\\/]/).filter(Boolean).at(-1)?.toLowerCase(), name = nameOf(path);
     const recent = [...this.#live.values()].map(({ session }) => session.cwd);
     for (const id of this.#detected.keys()) recent.push(...(await this.sessions(id, { cached: true }).catch(() => [])).map(({ cwd }) => cwd));
-    return (name && recent.find(cwd => cwd && nameOf(cwd) === name)) || homedir();
+    const known = name && recent.find(cwd => cwd && nameOf(cwd) === name);
+    if (known) return known;
+    const own = join(homedir(), 'dsh-go-work', (name ?? 'room').replace(/[^\w.-]/g, '-'));
+    await mkdir(own, { recursive: true });
+    return own;
   }
 
   /** This hub's sessions as peers. */

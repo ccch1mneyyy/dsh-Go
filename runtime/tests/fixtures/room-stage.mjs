@@ -41,7 +41,13 @@ export async function stage(t, agents, play, dataRoot, id = 'host') {
   const others = new Neighbours({ node, peers, rooms });
   t?.after(async () => { others.dispose(); await rooms.dispose(); await rm(dataRoot, { recursive: true, force: true }); });
   await rooms.ready;
-  const settle = async () => { for (let quiet = 0; quiet < 40;) { await tick(); quiet = running ? 0 : quiet + 1; } };
+  // Quiet for a while, and still quiet after a pause: on a busy machine a turn's next step may be a timer away.
+  const settle = async () => {
+    for (let quiet = 0; quiet < 40;) {
+      await tick(); quiet = running ? 0 : quiet + 1;
+      if (quiet === 40) { await new Promise(resolve => setTimeout(resolve, 25)); if (running) quiet = 0; }
+    }
+  };
   /** A room as its feed tells it, which is all a phone gets. */
   const room = id => { const log = new RoomLog('reader'); for (const [, record] of node.feed(`t/${id}`).entries.values()) log.know(record); return log; };
   const said = id => room(id).all().filter(record => record.say).map(({ by, say }) => `${by}: ${say}`);

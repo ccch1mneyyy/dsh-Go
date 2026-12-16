@@ -34,6 +34,22 @@ function stage(agents, play) {
 }
 const idOf = text => /\b(a\d+) from/.exec(text)[1];
 
+test('who waits is told what the one it waits for is at', async () => {
+  let done;
+  const s = stage(['a', 'b'], async ({ key, agent, call }) => {
+    if (agent === 'b') { s.peers.doing(key, 'Bash', '{"command":"make test"}', 'make test'); await new Promise(resolve => { done = resolve; }); return 'ok'; }
+    await call('send', { to: 'b', message: 'does it build?' });
+    const waited = await call('wait', { seconds: 1 });
+    done();
+    return waited;
+  });
+  // The wait's own clock does not keep a process alive.
+  const a = s.open('a'), alive = setInterval(() => {}, 50);
+  await s.person(a, 'ask b');
+  clearInterval(alive);
+  assert.match(s.sessions.get(a).said[0], /^Still waiting for a\d+ \(B \(b\/2\): working, now at make test\)\. Call wait again/);
+});
+
 test('one asks, the other asks back, and the answer comes home, all in one turn', async () => {
   const s = stage(['dsh', 'codex'], async ({ agent, text, call }) => {
     if (agent === 'codex') {

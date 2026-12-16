@@ -734,9 +734,7 @@ export class Rooms {
       if (offer && offer !== seat.id) return `being given to ${offer}`;
       return ready.has(task.id) ? `free${task.why ? ` (${task.why})` : ''}` : `free after ${waits.join(', ')}`;
     };
-    const news = log.all().filter(record => record.say && record.by !== seat.id && (record.to.length === 0 || record.to.includes(seat.id) || record.by === YOU) && !(record.kind && record.to.includes(seat.id)));
-    const seen = room.told.get(seat.id) ?? new Set(), fresh = news.filter(({ id }) => !seen.has(id));
-    room.told.set(seat.id, new Set(news.map(({ id }) => id)));
+    const fresh = this.#fresh(room, seat);
     const called = each => (each.name ? `${each.id} "${each.name}"` : each.id);
     const cwd = (seat.key && this.#peers.describe(seat.key)?.cwd) ?? about.cwd, others = [...room.seats.values()].filter(each => each !== seat), far = others.some(each => each.node !== seat.node);
     return [
@@ -746,8 +744,36 @@ export class Rooms {
         const mine = (task.who === seat.id && task.state !== 'done') || room.offers.get(task.id) === seat.id;
         return [`- ${task.id} "${task.title}": ${place(task)}`, ...mine && task.details ? [`  ${task.details.replaceAll('\n', '\n  ')}`] : []];
       })] : ['No tasks yet.'],
-      ...fresh.length > 0 ? ['New:', ...fresh.slice(-12).map(({ by, say, to, files }) => `- ${by === YOU ? 'the person' : by}${to.length > 0 && !to.includes(seat.id) ? ` to ${to.join(', ')}` : ''}: ${headline(say)}${files?.length ? ` (with ${files.map(file => `${file.name}: ${this.#where(room, file)}`).join(', ')})` : ''}`)] : [],
+      ...fresh.length > 0 ? ['New:', ...fresh] : [],
     ].join('\n');
+  }
+
+  /** What was said in the room that this member has not been shown, a line each; it has been shown now. */
+  #fresh(room, seat) {
+    const news = room.log.all().filter(record => record.say && record.by !== seat.id && (record.to.length === 0 || record.to.includes(seat.id) || record.by === YOU) && !(record.kind && record.to.includes(seat.id)));
+    const seen = room.told.get(seat.id) ?? new Set(), fresh = news.filter(({ id }) => !seen.has(id));
+    room.told.set(seat.id, new Set(news.map(({ id }) => id)));
+    return fresh.slice(-12).map(({ by, say, to, files }) => `- ${by === YOU ? 'the person' : by}${to.length > 0 && !to.includes(seat.id) ? ` to ${to.join(', ')}` : ''}: ${headline(say)}${files?.length ? ` (with ${files.map(file => `${file.name}: ${this.#where(room, file)}`).join(', ')})` : ''}`);
+  }
+
+  /**
+   * What its rooms have said since this session last saw them, for when something else
+   * reaches it: an ask from one who has just told the room something is about that.
+   */
+  news(key) {
+    return this.#seatsOf(key).map(([room, seat]) => [room, this.#fresh(room, seat)]).filter(([, fresh]) => fresh.length > 0)
+      .map(([room, fresh]) => [`Said in ${this.#address(room)} since you last looked:`, ...fresh].join('\n')).join('\n\n') || undefined;
+  }
+
+  /** What was said in a room, oldest first, for a member that looks back. */
+  read(key, address, { count = 5, before } = {}) {
+    const room = this.#known(address.slice(5).split('/')[0], key);
+    if (!this.#seatOf(room, key)) throw new PeerError(`you are not in ${this.#address(room)}`);
+    const said = room.log.all().filter(record => record.say), end = before === undefined ? said.length : said.findIndex(({ id }) => id === before);
+    if (end < 0) throw new PeerError(`${this.#address(room)} has no message ${before}`);
+    const shown = said.slice(Math.max(0, end - Math.min(50, Math.max(1, Number(count) || 5))), end), one = before === undefined && Number(count) === 1;
+    if (shown.length === 0) return 'Nothing before that.';
+    return shown.map(({ id, by, to, say }) => `#${id} ${by === YOU ? 'the person' : by}${to.length > 0 ? ` to ${to.map(each => (each === YOU ? 'the person' : each)).join(', ')}` : ''}: ${!one && say.length > 2_000 ? `${say.slice(0, 2_000)}… (${say.length} characters)` : say}`).join('\n\n');
   }
 
   // ── for people ─────────────────────────────────────────────────────────────

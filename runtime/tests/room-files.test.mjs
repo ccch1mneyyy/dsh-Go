@@ -140,7 +140,13 @@ test('a second host holds the record, not the bytes: its members are told so and
   const [home, desk] = await Promise.all([stage(t, ['claude'], async () => 'PASS', undefined, 'n-home'), stage(t, ['codex'], async () => 'PASS', undefined, 'n-desk')]);
   join2(phone, home.node); join2(phone, desk.node);
   for (let n = 0; n < 400 && !(home.rooms.others.agents().length && desk.rooms.others.agents().length); n++) await sleep(5);
-  const settle = async () => { for (let quiet = 0; quiet < 80;) { await tick(); quiet = home.running() || desk.running() ? 0 : quiet + 1; } };
+  // Between two hosts a step may be a file read or a timer away, not only a tick.
+  const settle = async () => {
+    for (let quiet = 0; quiet < 80;) {
+      await tick(); quiet = home.running() || desk.running() ? 0 : quiet + 1;
+      if (quiet === 80) { await sleep(40); if (home.running() || desk.running()) quiet = 0; }
+    }
+  };
   const id = await home.rooms.open({ agents: ['claude', home.rooms.others.agents()[0].id], cwd: '/work', text: 'go' });
   await settle();
   await home.rooms.say({ room: id, text: 'both of you', files: [picture(), notes()] });

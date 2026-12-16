@@ -64,7 +64,7 @@ export class Neighbours {
         const before = this.#hosts.get(here.id)?.at;
         if (before && before !== entry) this.#forget(before);
         entry.host = here.id;
-        this.#hosts.set(here.id, { id: here.id, name: here.name, agents: here.agents ?? [], at: entry });
+        this.#hosts.set(here.id, { id: here.id, name: here.name, agents: here.agents ?? [], sessions: here.sessions ?? [], at: entry });
         entry.inbox ??= this.#node.listen(entry.node);
         if (before !== entry) queueMicrotask(() => this.#rooms.reachChanged(here.id, true));
       }
@@ -110,7 +110,10 @@ export class Neighbours {
     const [there, host] = split(address), known = this.#hosts.get(host);
     if (!known) return undefined;
     const label = there.startsWith('room/') ? this.#rooms.labelOf(there) : known.agents.find(({ id }) => id === there.split('/')[0])?.label;
-    return label && { key: address, label: `${label} on ${known.name}` };
+    // What its host last told of it, as far as it tells: whether it works, and on what.
+    const [, room, seat] = /^room\/([^/]+)\/(.+)$/.exec(there) ?? [], session = known.sessions.find(each => (room ? each.room === room && each.seat === seat : each.key === there));
+    const { busy, waiting, doing, still } = session ?? {};
+    return label && { key: address, label: `${label} on ${known.name}`, ...(this.reaches(host) ? { busy, waiting, doing, still } : { out: true }) };
   }
 
   /** Our own sessions as others know them. */
