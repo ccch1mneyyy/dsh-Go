@@ -47,7 +47,7 @@ function tunnel(stream, socket) {
 function allowedFeed(name) {
   if (typeof name !== 'string') return false;
   const own = name.slice(name.indexOf('/') + 1);
-  return own === 'hive' || own.startsWith('t/') || own.startsWith('to/');
+  return own === 'hive' || own === 'talk' || own.startsWith('t/') || own.startsWith('to/');
 }
 
 function connectAny(addresses, timeoutMs) {

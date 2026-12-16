@@ -399,11 +399,14 @@ test('gateway: two computers pair by link, show up as computers on both sides, a
   await until(() => gone.length);
   assert.deepEqual(peek, []);
 
-  // The other way, and a feed of the hive's own.
+  // The other way, and feeds of the hive's own (hive + talk).
   nodeB.feed('hive').append({ here: { id: nodeB.id } });
-  const seen = [];
+  nodeB.feed('talk').append({ time: 1, from: 'codex/1', to: 'claude/1', kind: 'note', text: 'hi' });
+  const seen = [], talks = [];
   nodeA.subscribe(`${nodeB.id}/hive`, {}, entries => seen.push(...entries));
-  await until(() => seen.length);
+  nodeA.subscribe(`${nodeB.id}/talk`, {}, entries => talks.push(...entries));
+  await until(() => seen.length && talks.length);
+  assert.equal(talks[0][1].text, 'hi');
 });
 
 test('gateway: a computer comes back after the connection is cut, also after being refused for a while', TIMEOUT, async t => {

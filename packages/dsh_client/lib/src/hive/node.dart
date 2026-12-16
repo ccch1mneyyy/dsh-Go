@@ -212,6 +212,7 @@ class HiveNode {
   final cards = <String, NodeCard>{};
   final _copies = <String, _Copy>{};
   final _subscriptions = <FeedSubscription>{};
+  final _nodesListeners = <void Function(Map<String, NodeCard> cards)>{};
   final _taken = <String, (FeedPosition, Map<String, int>)>{};
   List<JsonMap>? _writing;
 
@@ -321,6 +322,16 @@ class HiveNode {
     }
     _reroute();
     onNodes?.call(cards);
+    for (final listener in _nodesListeners.toList(growable: false)) {
+      listener(cards);
+    }
+  }
+
+  /// Calls [listener] whenever [cards] updates (new, changed, or dropped links).
+  /// Returns a disposer that removes [listener].
+  void Function() listenNodes(void Function(Map<String, NodeCard> cards) listener) {
+    _nodesListeners.add(listener);
+    return () => _nodesListeners.remove(listener);
   }
 
   void _retire() {
@@ -352,6 +363,10 @@ class HiveNode {
   }
 
   bool reaches(String other) => other == id || _next(other) != null;
+
+  /// The directly linked neighbour on the route to [other], or null when [other]
+  /// is this node or cannot be reached.
+  String? nextHop(String other) => other == id ? null : _next(other)?.peer;
 
   void _reroute() {
     for (final sub in _subscriptions.toList(growable: false)) {

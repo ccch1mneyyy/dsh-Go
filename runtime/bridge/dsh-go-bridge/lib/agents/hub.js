@@ -58,6 +58,9 @@ export { AgentError };
 const VENDOR = new URL('../vendor/agent-backends/agent-backends.mjs', import.meta.url);
 // What hosts tell each other is about sessions that end with this run.
 const NO_JOURNAL = { push() {}, flat: () => [] };
+// Feeds this host may relay for another node: hive presence, agent-to-agent talk, rooms, and
+// node messages; never another host's private session feeds (`s/...`).
+const RELAYED_FEED = /^(?:hive$|talk$|t\/|to\/)/;
 const DETECT_TTL_MS = 30_000;
 const DETECT_TIMEOUT_MS = 20_000;
 const PHONE_ACP_DETECT_TIMEOUT_MS = 45_000;
@@ -145,7 +148,16 @@ export class AgentHub {
   #dshAgent = false; // DSH takes part as an agent process of its own
   #neighbours;
   /** This host among the nodes it is linked to; each live session is its feed `s/<key>`. */
-  node = new Node(newId(), { journal: NO_JOURNAL });
+  node = (() => {
+    const id = newId();
+    return new Node(id, {
+      journal: NO_JOURNAL,
+      may: (_peer, feed) => {
+        const i = feed.indexOf('/');
+        return i > 0 && (feed.slice(0, i) === id || RELAYED_FEED.test(feed.slice(i + 1)));
+      },
+    });
+  })();
 
   /**
    * `mcpServers(cwd, key)`: MCP servers a session opened in `cwd` gets (ask_dsh); `key` survives reopening it in this hub.
@@ -171,7 +183,7 @@ export class AgentHub {
       this.#peerDefaults = new PeerDefaults(dataRoot);
       this.#dshAgent = !peers.some(driver => driver.owns('dsh/'));
       this.#peerServer = new PeerServer(this.#peers, dataRoot);
-      this.#peers.rooms = new Rooms({ node: this.node, peers: this.#peers, dataRoot, logger });
+      this.#peers.rooms = new Rooms({ node: this.node, peers: this.#peers, dataRoot, logger, phone: this.#phone });
       this.#peers.folder = path => this.#folder(path);
       this.#neighbours = new Neighbours({ node: this.node, peers: this.#peers, rooms: this.#peers.rooms, logger });
     }
