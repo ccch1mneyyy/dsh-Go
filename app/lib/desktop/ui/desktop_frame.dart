@@ -122,14 +122,18 @@ class DesktopFrameState extends ConsumerState<DesktopFrame> with SingleTickerPro
   }
 
   Future<void> _search() async {
-    if (_searching) return;
     ref.read(desktopSectionProvider.notifier).show(DesktopSection.chat);
+    if (_searching) return;
     final navigator = _navigators[DesktopSection.chat]!.currentState;
     if (navigator == null) return;
     _searching = true;
     try {
       final id = await showSessionSearch(navigator.context);
       if (id == null || !mounted) return;
+      if (ref.read(agentBackendChoiceProvider) != null) {
+        await ref.read(agentBackendChoiceProvider.notifier).select(null);
+        if (!mounted) return;
+      }
       ref.read(currentSessionProvider.notifier).select(id);
       _showChat();
     } finally {

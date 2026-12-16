@@ -14,12 +14,15 @@ import 'package:dsh_app/state/agent_live_state.dart';
 import 'package:dsh_app/state/agent_settings_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
+import 'package:dsh_app/state/model_channels_state.dart';
+import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/ui/common/status_dot.dart';
 import 'package:dsh_app/ui/remote/agent_settings_page.dart';
 import 'package:dsh_app/ui/remote/agents_page.dart';
 import 'package:dsh_app/ui/settings/settings_screen.dart';
 import 'package:dsh_app/ui/shell/drawer/agent_session_list.dart';
 import 'package:dsh_app/ui/shell/drawer/drawer_filter_bar.dart';
+import 'package:dsh_app/ui/shell/session_search_page.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -194,51 +197,80 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('desktop without native DSH routes single DSH pill to acp:dsh', (tester) async {
-    useDesktop(tester, const Size(640, 480));
-    final noDshConn = HostConnection(
-      client: fakeConnection.client,
-      isLocal: false,
-      kind: HostKind.computer,
-      hasDsh: false,
-    );
-    var chatShown = 0;
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          activeConnectionProvider.overrideWithValue(AsyncData<HostConnection?>(noDshConn)),
-          dshPresenceProvider.overrideWith(() => FakeDsh(null)),
-          knownAgentsProvider.overrideWith(() => _FixedKnown(_knownWithAcpDsh)),
-          agentBackendsProvider.overrideWith(
-            (ref) async => const AgentBackendsSnapshot(backends: _allInstalledWithAcpDsh, live: []),
-          ),
-          agentLiveProvider.overrideWith((ref) async => const []),
-        ],
-        child: MaterialApp(
-          theme: testTheme(Brightness.light),
-          locale: AppLocale.zhCN,
-          supportedLocales: AppLocale.supported,
-          localizationsDelegates: const [L10n.delegate, ...GlobalMaterialLocalizations.delegates],
-          home: Scaffold(
-            body: SizedBox(
-              width: 256,
-              child: DesktopAgentSwitcher(onChatShown: () => chatShown++),
+  testWidgets(
+    'active host without native DSH routes single DSH entry to acp:dsh even when local DSH is installed',
+    (tester) async {
+      useDesktop(tester, const Size(1000, 700));
+      final noDshConn = HostConnection(
+        client: fakeConnection.client,
+        isLocal: false,
+        kind: HostKind.computer,
+        hasDsh: false,
+      );
+      var switcherShown = 0;
+      var pageShown = 0;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            activeConnectionProvider.overrideWithValue(AsyncData<HostConnection?>(noDshConn)),
+            // Local computer has DSH installed, but the active connection has hasDsh: false.
+            dshPresenceProvider.overrideWith(() => FakeDsh(sampleDsh)),
+            knownAgentsProvider.overrideWith(() => _FixedKnown(_knownWithAcpDsh)),
+            agentBackendsProvider.overrideWith(
+              (ref) async => const AgentBackendsSnapshot(backends: _allInstalledWithAcpDsh, live: []),
+            ),
+            agentLiveProvider.overrideWith((ref) async => const []),
+            agentHostSettingsProvider.overrideWith((ref) async => null),
+            modelChannelsProvider.overrideWith((ref) async => null),
+          ],
+          child: MaterialApp(
+            theme: testTheme(Brightness.light),
+            locale: AppLocale.zhCN,
+            supportedLocales: AppLocale.supported,
+            localizationsDelegates: const [L10n.delegate, ...GlobalMaterialLocalizations.delegates],
+            home: Scaffold(
+              body: Row(
+                children: [
+                  SizedBox(
+                    width: 256,
+                    child: DesktopAgentSwitcher(onChatShown: () => switcherShown++),
+                  ),
+                  Expanded(child: AgentsPage(onSelected: () => pageShown++)),
+                ],
+              ),
             ),
           ),
         ),
-      ),
-    );
-    await _settle(tester);
+      );
+      await _settle(tester);
 
-    final container = ProviderScope.containerOf(tester.element(find.byType(Scaffold).first));
-    final switcher = find.byType(DesktopAgentSwitcher);
-    expect(find.descendant(of: switcher, matching: find.text('DSH')), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('desktop-agent-pill-acp:dsh')));
-    await _settle(tester);
-    expect(container.read(agentBackendChoiceProvider), 'acp:dsh');
-    expect(chatShown, 1);
-    expect(tester.takeException(), isNull);
-  });
+      final container = ProviderScope.containerOf(tester.element(find.byType(Scaffold).first));
+      final switcher = find.byType(DesktopAgentSwitcher);
+      final page = find.byType(AgentsPage);
+      expect(find.descendant(of: switcher, matching: find.text('DSH')), findsOneWidget);
+      expect(find.descendant(of: page, matching: find.text('DSH')), findsOneWidget);
+      // Native DSH quick-switch key must NOT appear when the active host has hasDsh: false.
+      expect(find.byKey(const ValueKey('agent-use-dsh')), findsNothing);
+      expect(find.byKey(const ValueKey('agent-use-acp:dsh')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('desktop-agent-pill-acp:dsh')));
+      await _settle(tester);
+      expect(container.read(agentBackendChoiceProvider), 'acp:dsh');
+      expect(switcherShown, 1);
+
+      // Switch to Claude via AgentsPage, then back to DSH via AgentsPage's acp:dsh quick-switch.
+      await tester.tap(find.byKey(const ValueKey('agent-use-claude')));
+      await _settle(tester);
+      expect(container.read(agentBackendChoiceProvider), 'claude');
+      expect(pageShown, 1);
+
+      await tester.tap(find.byKey(const ValueKey('agent-use-acp:dsh')));
+      await _settle(tester);
+      expect(container.read(agentBackendChoiceProvider), 'acp:dsh');
+      expect(pageShown, 2);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('AgentsPage dedupes acp:dsh, switches in 1 click without drilling in, and row tap opens settings', (
     tester,
@@ -384,6 +416,55 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await _settle(tester);
     expect(find.byType(SettingsScreen), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Ctrl+K resurfaces open search from another tab and picking a DSH session switches back from agent', (
+    tester,
+  ) async {
+    Future<void> ctrl(LogicalKeyboardKey key) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(key);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await _settle(tester);
+    }
+
+    final container = await _pumpDesktop(tester);
+    // Start on Antigravity while DSH's remembered currentSessionProvider is still 's1'.
+    await container.read(agentBackendChoiceProvider.notifier).select('acp:agy');
+    await _settle(tester);
+    expect(container.read(agentBackendChoiceProvider), 'acp:agy');
+    expect(container.read(currentSessionProvider), 's1');
+
+    // Open search via Ctrl+K, switch to 蜂巢, then press Ctrl+K again: brings search back without stacking.
+    await ctrl(LogicalKeyboardKey.keyK);
+    expect(find.byType(SessionSearchPage), findsOneWidget);
+
+    container.read(desktopSectionProvider.notifier).show(DesktopSection.hive);
+    await _settle(tester);
+    expect(container.read(desktopSectionProvider), DesktopSection.hive);
+
+    await ctrl(LogicalKeyboardKey.keyK);
+    expect(container.read(desktopSectionProvider), DesktopSection.chat);
+    expect(find.byType(SessionSearchPage), findsOneWidget);
+
+    // Type query and pick the already-selected DSH session 's1': must switch agentBackendChoiceProvider back to null.
+    await tester.enterText(
+      find.descendant(of: find.byType(SessionSearchPage), matching: find.byType(TextField)),
+      '修复',
+    );
+    await _settle(tester);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(SessionSearchPage),
+        matching: find.text('修复登录重复提交', findRichText: true),
+      ),
+    );
+    await _settle(tester);
+    expect(find.byType(SessionSearchPage), findsNothing);
+    expect(container.read(agentBackendChoiceProvider), isNull);
+    expect(container.read(currentSessionProvider), 's1');
+    expect(container.read(desktopSectionProvider), DesktopSection.chat);
     expect(tester.takeException(), isNull);
   });
 }

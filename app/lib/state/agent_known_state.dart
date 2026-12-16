@@ -17,9 +17,8 @@ import 'hosts_state.dart';
 const acpDshBackendId = 'acp:dsh';
 
 /// Whether the active host offers native DSH web (local/SSH/relay, or a computer
-/// where DSH is installed or connected).
-bool hostHasNativeDsh({required bool? connectionHasDsh, bool dshInstalled = false}) =>
-    dshInstalled || (connectionHasDsh ?? true);
+/// whose active connection includes DSH). Falls back to true while disconnected.
+bool hostHasNativeDsh({required bool? connectionHasDsh}) => connectionHasDsh ?? true;
 
 /// One engine capsule in the switcher (DSH or an installed external agent).
 @immutable

@@ -41,7 +41,6 @@ import '../../ui/shell/sessions_drawer.dart';
 import '../../ui/theme/app_icons.dart';
 import '../../ui/theme/theme.dart';
 import '../../ui/workspace/workspace_switcher.dart';
-import '../dsh_presence.dart';
 import '../this_computer.dart';
 import 'desktop_bits.dart';
 import 'desktop_layout_state.dart';
@@ -402,7 +401,6 @@ class DesktopAgentSwitcher extends ConsumerWidget {
         : knownAgentsFromBackends(backends ?? const <AgentBackendInfo>[]);
     final hasNativeDsh = hostHasNativeDsh(
       connectionHasDsh: ref.watch(activeConnectionProvider.select((c) => c.value?.hasDsh)),
-      dshInstalled: ref.watch(dshPresenceProvider.select((d) => d.value?.installed == true)),
     );
     final options = resolveAgentEngineOptions(
       known: effectiveKnown,

@@ -12,7 +12,6 @@ import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../desktop/dsh_presence.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart';
@@ -48,7 +47,6 @@ class AgentEngineBar extends ConsumerWidget {
     final agents = ref.watch(knownAgentsProvider);
     final hasNativeDsh = hostHasNativeDsh(
       connectionHasDsh: ref.watch(activeConnectionProvider.select((c) => c.value?.hasDsh)),
-      dshInstalled: ref.watch(dshPresenceProvider.select((d) => d.value?.installed == true)),
     );
     final options = resolveAgentEngineOptions(
       known: agents,

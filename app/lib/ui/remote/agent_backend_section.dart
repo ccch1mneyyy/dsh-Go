@@ -4,7 +4,6 @@ import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../desktop/dsh_presence.dart';
 import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/agent_install_state.dart';
@@ -39,7 +38,6 @@ class AgentBackendSection extends ConsumerWidget {
     final backends = snapshot.value?.backends ?? const <AgentBackendInfo>[];
     final hasNativeDsh = hostHasNativeDsh(
       connectionHasDsh: ref.watch(activeConnectionProvider.select((c) => c.value?.hasDsh)),
-      dshInstalled: ref.watch(dshPresenceProvider.select((d) => d.value?.installed == true)),
     );
     final acpDshInstalled = backends.any((b) => b.id == acpDshBackendId && b.installed);
     final showNativeDsh = hasNativeDsh || !acpDshInstalled;
