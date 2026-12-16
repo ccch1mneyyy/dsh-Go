@@ -1159,7 +1159,10 @@ export class AgentHub {
         if (!sessionId) await this.#setUp(key, await this.#peerDefaults.of(backendId));
         return key;
       },
-      deliver: (key, clientMessageId, text) => this.submit(key, { text, clientMessageId }, 'followup'),
+      deliver: (key, clientMessageId, text, pictures = []) => {
+        const images = this.#seen(live(key), pictures);
+        return this.submit(key, { text, clientMessageId, ...(images.length > 0 ? { images } : {}) }, 'followup');
+      },
       stop: key => live(key)?.activeTurn && this.cancel(key, 'user', { instanceId: live(key).instanceId, turnToken: live(key).activeTurn.turnToken }),
       idle: key => live(key) !== undefined && resting(live(key)),
       describe: key => live(key) && describe(live(key)),
@@ -1171,6 +1174,17 @@ export class AgentHub {
         return text ? [{ id: event.anchor ?? event.attemptId, who: 'said', text }] : [];
       }),
     };
+  }
+
+  /** The pictures this session can take as image input, within its limits; the rest reach it by path. */
+  #seen(live, pictures) {
+    const limits = live?.session.capabilities.images?.limits, images = [];
+    if (limits === undefined) return images;
+    for (const { name, mediaType, bytes } of pictures) {
+      const image = { name, mediaType, base64: bytes.toString('base64') };
+      try { decodeImages([...images, image], limits); images.push(image); } catch { /* over a limit: it stays a file */ }
+    }
+    return images;
   }
 
   /** A session another agent opened starts as the person's own new ones do; what it cannot take is left. */

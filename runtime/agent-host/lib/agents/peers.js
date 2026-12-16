@@ -53,7 +53,7 @@ export class Peers {
 
   /**
    * A driver runs the sessions it `owns`, whose keys are `<agent>/<session>`: `open(agent, cwd,
-   * session)` opens one, or that one again, and gives its key, `deliver(key, id, text)` starts a turn with an input, `stop(key)` ends the
+   * session)` opens one, or that one again, and gives its key, `deliver(key, id, text, images)` starts a turn with an input and pictures {name, mediaType, bytes}, `stop(key)` ends the
    * running one, `idle(key)`, `describe(key)` and `read(key)` tell about it, and `agents()`
    * lists who can be opened. It reports back through started/took/said/ended/gone.
    */
@@ -411,7 +411,8 @@ export class Peers {
       for (const wake of wakes) this.rooms?.refused(party.key, wake, reason);
       this.#deliver(party);
     };
-    driver.deliver(party.key, delivery.id, parts.join('\n\n')).then(({ accepted, reason }) => { if (!accepted) fail(reason ?? 'it was refused'); }, error => fail(error.message));
+    // Pictures that came with a wake go on as images; a driver whose agent cannot see them leaves them to the paths in the words.
+    driver.deliver(party.key, delivery.id, parts.join('\n\n'), wakes.flatMap(wake => wake.images ?? [])).then(({ accepted, reason }) => { if (!accepted) fail(reason ?? 'it was refused'); }, error => fail(error.message));
   }
 
   /** Try again for a session that has come to rest on its own. */

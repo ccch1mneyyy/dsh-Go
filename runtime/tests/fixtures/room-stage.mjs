@@ -30,8 +30,8 @@ export async function stage(t, agents, play, dataRoot, id = 'host') {
   };
   const driver = {
     owns: () => true, agents: async () => agents.map(id => ({ id, label: id.toUpperCase() })),
-    open: async (agent, cwd, session) => { const key = `${agent}/${session ?? ++opened}`; if (!sessions.has(key)) sessions.set(key, { agent, cwd, busy: false, heard: [], said: [], turns: 0, resumed: Boolean(session) }); return key; },
-    deliver: async (key, id, text) => { if (sessions.get(key).agent === 'mute') return { accepted: false, reason: 'no model is chosen' }; void run(key, id, text); return { accepted: true }; },
+    open: async (agent, cwd, session) => { const key = `${agent}/${session ?? ++opened}`; if (!sessions.has(key)) sessions.set(key, { agent, cwd, busy: false, heard: [], pictures: [], said: [], turns: 0, resumed: Boolean(session) }); return key; },
+    deliver: async (key, id, text, pictures = []) => { if (sessions.get(key).agent === 'mute') return { accepted: false, reason: 'no model is chosen' }; sessions.get(key).pictures.push(pictures); void run(key, id, text); return { accepted: true }; },
     stop: async key => { sessions.get(key).stop = true; }, idle: key => sessions.has(key) && !sessions.get(key).busy,
     describe: key => sessions.has(key) ? { key, agent: sessions.get(key).agent, label: sessions.get(key).agent.toUpperCase(), cwd: '/work', busy: sessions.get(key).busy } : undefined,
     sessions: () => [...sessions.keys()].map(driver.describe), read: () => [],

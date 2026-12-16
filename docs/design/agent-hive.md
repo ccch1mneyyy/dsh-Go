@@ -86,7 +86,8 @@ App 在 Agent 通道上发 `{op:"link", node}`，主机回 `{node}`，之后同�
 {id, at: [逻辑时钟, 节点], time, by, …}
   open  {title, cwd, each}       这个群要做什么；each 表示各答各的
   seat  {id, agent, node, label, cwd} 一个成员，node 是它所在的主机
-  say   文字, to: [成员]          不写 to 就是对所有人；start 标出开群时说的，about 是它回答的任务
+  say   文字, to: [成员]          不写 to 就是对所有人；start 标出开群时说的，about 是它回答的任务；
+                                 files 是人随话附上的图片和文件，见下「图片和文件」
   add   {id, title, details, steps, needs} 一件任务；title 给人看，details 给做的人看
   task  id, on: 上一次改动, change 任务的改动：state 为 open、doing、need、done
   paused 是否都停下了
@@ -126,6 +127,16 @@ App 在 Agent 通道上发 `{op:"link", node}`，主机回 `{node}`，之后同�
 
 记录写在 `<数据目录>/hive/`：`id`、`talk.jsonl`、`rooms.jsonl`。30 天没有动静的群在启动时清掉。主机重启后群和成员的会话都在，但没人说话就不会自己动起来。
 
+### 图片和文件
+
+人在群里说话时可以附上图片和文件，只限群里的成员和群在同一台设备上（字节不出这台主机）。
+
+- 记录里 `say` 多一个 `files: [{id, name, mediaType, size, width?, height?, host}]`，只描述不带字节；`host` 是存着字节的主机（`here.id`）。别的主机拿到的记录里 `host` 不是自己，那个文件就是「知道有、取不到」：`room-file` 回 `not-found`，那边的成员只会被告知「不在这台设备上」。
+- 字节写在 `<数据目录>/rooms/<群>/files/<id>-<名字>`，不碰人的仓库；群过期被清掉时（或重启时发现没有对应的群）一起删。
+- 成员得到的话里列出每个文件的名字、类型、大小和路径；图片另外在成员的后端接受图片时作为图像输入送去（限额同单人对话的图片：`image-input.js`），否则只有路径。外部 Agent 和电脑上的 `acp:dsh` 走 `hub.js`；手机上的 DSH 走 `dsh-peer.js`，图片作为 `image` 内容送去，模型不收就只用文字。
+- 限额：一条话最多 6 个，每个 2 MiB，合计 2.5 MiB（一帧上限 4 MiB，base64 会大三分之一）；名字只取最后一段，去掉控制字符和 `<>:"|?*`、开头的点、超过 100 字的部分（保留扩展名）；`png`、`jpeg`、`gif`、`webp` 的类型必须和字节相符，其他类型都当普通文件。有一个不合格整条不收。
+- 能力：`节点/hive` 的 `here.files = {maxFiles, maxFileBytes, maxMessageBytes}`。没有这个字段的主机不读 `files`，App 不要给它附件。
+
 ### 人的操作
 
 在 Agent 通道（或 Remote 的 `call`）上：
@@ -133,7 +144,8 @@ App 在 Agent 通道上发 `{op:"link", node}`，主机回 `{node}`，之后同�
 | op | 参数 |
 |---|---|
 | `room-open` | `text`、`agents`（别的设备上写 `codex@主机`）、`title?`、`cwd?`、`folders?`（主机 → 文件夹）、`each?` → `{room}` |
-| `room-say` | `room`、`text`、`to?` |
+| `room-say` | `room`、`text`、`to?`、`files?`：`[{name, mediaType, data}]`，`data` 是 base64 |
+| `room-file` | `room`、`file` → `{name, mediaType, size, data}`；这台主机没有它的字节得 `not-found` |
 | `room-add` | `room`、`title`、`to?` |
 | `room-assign` | `room`、`task`、`to` |
 | `room-answer` | `room`、`task`、`text` |

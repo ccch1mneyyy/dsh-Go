@@ -17,14 +17,23 @@ enum RoomTaskState {
   done,
 }
 
-class RoomRecord {
-  RoomRecord._(this.json, this.id, this.clock, this.time, this.by);
+/// Something said along with the words, as the room's record keeps it: enough to show it and to fetch it.
+/// [here] is false when the Host this copy of the record came from does not hold the bytes: rooms over
+/// several devices pass records on, never the bytes.
+typedef RoomFile = ({String id, String name, String mediaType, int size, int? width, int? height, bool here});
 
-  static RoomRecord? fromJson(Object? json) {
+class RoomRecord {
+  RoomRecord._(this.json, this.id, this.clock, this.time, this.by, this._host);
+
+  /// [host] names the Host whose copy of the record this is (its `here.id`), when it is known by the time
+  /// [files] is read; it tells which files that Host holds.
+  static RoomRecord? fromJson(Object? json, {String? Function()? host}) {
     final map = asMap(json), id = asString(map?['id']), at = asList(map?['at']);
     if (map == null || id == null || at == null || at.isEmpty) return null;
-    return RoomRecord._(map, id, asInt(at.first) ?? 0, asInt(map['time']) ?? 0, asString(map['by']) ?? '');
+    return RoomRecord._(map, id, asInt(at.first) ?? 0, asInt(map['time']) ?? 0, asString(map['by']) ?? '', host);
   }
+
+  final String? Function()? _host;
 
   final JsonMap json;
   final String id;
@@ -37,6 +46,21 @@ class RoomRecord {
   final String by;
 
   late final String? say = asString(json['say']);
+
+  /// Pictures and files the person said along with it; empty when none, and from a Host that has no files.
+  List<RoomFile> get files => [
+    for (final file in asListOrEmpty(json['files']).map(asMapOrEmpty))
+      if (asString(file['id']) case final id?)
+        (
+          id: id,
+          name: asString(file['name']) ?? id,
+          mediaType: asString(file['mediaType']) ?? 'application/octet-stream',
+          size: asInt(file['size']) ?? 0,
+          width: asInt(file['width']),
+          height: asInt(file['height']),
+          here: asString(file['host']) != null && file['host'] == _host?.call(),
+        ),
+  ];
 
   /// Whom it is said to; empty when to everybody.
   late final List<String> to = _strings(json['to']);

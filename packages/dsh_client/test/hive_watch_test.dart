@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dsh_client/dsh_client.dart';
 import 'package:dsh_client/src/hive/node.dart';
@@ -30,7 +31,7 @@ class _Socket extends StreamView<dynamic> implements WebSocket {
       link = host.node.link(request['node']! as String, send);
     } else {
       host.asked.add(request);
-      answer({'room': 'r2'});
+      answer(host.replies[request['op']] ?? {'room': 'r2'});
     }
   }
 
@@ -47,14 +48,16 @@ class _Socket extends StreamView<dynamic> implements WebSocket {
 class _Host {
   var node = HiveNode('host-1');
   final asked = <Map<String, Object?>>[];
+  final replies = <Object?, Object?>{};
   _Socket? socket;
 
-  void here(bool busy, {List<Map<String, Object?>>? asks}) => node.append(
+  void here(bool busy, {List<Map<String, Object?>>? asks, Map<String, Object?>? files}) => node.append(
     'hive',
     {
       'here': {
         'id': 'pc',
         'name': 'study',
+        'files': ?files,
         'agents': [
           {'id': 'codex', 'label': 'Codex'},
         ],
@@ -143,6 +146,67 @@ void main() {
       [for (final each in host.asked) (each['op'], each['to'] ?? each['cwd'])],
       [('room-open', '/w'), ('room-say', 'codex')],
     );
+  });
+
+  test(
+    'pictures and files said along: sent as base64, kept in the record, fetched back from the Host that has them',
+    () async {
+      host.here(false, files: {'maxFiles': 6, 'maxFileBytes': 2097152, 'maxMessageBytes': 2621440});
+      host.room('r1');
+      host.record('r1', 2, {
+        'by': 'you',
+        'say': 'look',
+        'to': <String>[],
+        'files': [
+          {'id': 'f1', 'name': 'pic.png', 'mediaType': 'image/png', 'size': 70, 'width': 2, 'height': 3, 'host': 'pc'},
+          {'id': 'f2', 'name': 'a.txt', 'mediaType': 'text/plain', 'size': 3, 'host': 'laptop'},
+          {'name': 'has no id'},
+        ],
+      });
+      host.record('r1', 3, {'by': 'codex', 'say': 'no files', 'to': <String>[]});
+      await watch.start();
+      final view = await until((view) => view.rooms['r1']?.all.length == 3 && view.attachments != null);
+      expect(view.attachments, (maxFiles: 6, maxFileBytes: 2097152, maxMessageBytes: 2621440));
+      final [pic, text] = view.rooms['r1']!.all[1].files;
+      expect(
+        (pic.name, pic.mediaType, pic.size, pic.width, pic.height, pic.here),
+        ('pic.png', 'image/png', 70, 2, 3, true),
+      );
+      expect(
+        (text.name, text.width, text.here),
+        ('a.txt', null, false),
+        reason: 'known, but its bytes are on another device',
+      );
+      expect(view.rooms['r1']!.all.last.files, isEmpty);
+
+      await watch.say(
+        'r1',
+        'see',
+        to: 'codex',
+        attachments: [
+          (name: 'pic.png', mediaType: 'image/png', bytes: Uint8List.fromList([1, 2, 3])),
+        ],
+      );
+      await watch.say('r1', 'plain');
+      final [withFiles, plain] = host.asked.where((each) => each['op'] == 'room-say').toList();
+      expect(withFiles['files'], [
+        {'name': 'pic.png', 'mediaType': 'image/png', 'data': 'AQID'},
+      ]);
+      expect(plain.containsKey('files'), isFalse, reason: 'an older Host sees what it always saw');
+
+      host.replies['room-file'] = {'name': 'pic.png', 'mediaType': 'image/png', 'size': 3, 'data': 'AQID'};
+      expect(await watch.roomFile('r1', 'f1'), [1, 2, 3]);
+      expect(host.asked.last, containsPair('file', 'f1'));
+    },
+  );
+
+  test('an older Host takes no attachments: nothing in its entry says it does', () async {
+    host
+      ..here(false)
+      ..room('r1');
+    await watch.start();
+    final view = await until((view) => view.rooms['r1'] != null);
+    expect(view.attachments, isNull);
   });
 
   test('what a session waits for, as it is asked and answered; an older Host says nothing of it', () async {
