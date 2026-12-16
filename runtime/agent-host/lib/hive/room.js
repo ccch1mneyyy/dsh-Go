@@ -12,7 +12,8 @@
 //                                  what the room was opened for, `about` the task it answers
 //   add: {id, title, details, steps, needs} a task; `details` is for whoever does it
 //   task: id, on: rev, change      a task moves on from the state `rev` names:
-//       {state: open|doing|need|done, who, steps, step, result, question, options, answer, why}
+//       {state: open|doing|need|done, who, steps, step, result, made, question, options, answer, why}
+//       `made`, with done: [{path, size, host}] the files it produced; the bytes stay on `host`
 //   paused: bool                   a person stopped everybody, or lets them go on
 //   trouble: text                  why a member could not go on
 //   finished: n                    all n tasks were done and a member was asked to look at the whole

@@ -75,6 +75,7 @@ export const PEER_TOOLS = [
         take: { type: 'string', description: 'The id of a free task: it is yours until done or drop.' },
         step: { type: 'number', description: 'How many steps of your task are done.' },
         done: { type: 'string', description: 'Your task is finished. First line: what came of it, one short sentence for people. Below: what the others need to know.' },
+        made: { type: 'array', items: { type: 'string' }, description: 'With done: up to 12 files you created or changed as the result of this task, not every file you touched. Paths from your working folder, or absolute.' },
         drop: { type: 'string', description: 'Give your task back, and why.' },
         ask: { type: 'string', description: 'A decision on your task only the person can make; give `options` if there are some.' },
         options: { type: 'array', items: { type: 'string' } },

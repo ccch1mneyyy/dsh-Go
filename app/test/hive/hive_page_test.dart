@@ -306,6 +306,8 @@ void main() {
 
   testWidgets('who works shows under the talk; the tasks open upwards from the capsule', (tester) async {
     await open(tester, const RoomPage(room: 'r1'));
+    // A task that is done names what it made, the first few of it.
+    expect(find.text('submit_button.dart'), findsOneWidget);
     // Nobody has said a word about it, and still it is there.
     expect(find.text('编辑 login_test.dart'), findsOneWidget);
     expect(find.text('写更新说明').hitTestable(), findsNothing);
@@ -335,6 +337,10 @@ void main() {
     expect(find.byType(RoomSide), findsOneWidget);
     expect(find.text('工作目录'), findsOneWidget);
     expect(find.text('57 分钟'), findsOneWidget);
+    // What the tasks came to is all there: what was said of each, and the files it named.
+    expect(find.text('产出'), findsOneWidget);
+    expect(find.text('trace.png'), findsOneWidget);
+    expect(find.text('submit_button.dart'), findsWidgets);
 
     await tester.binding.handlePopRoute();
     await run(tester, 600);

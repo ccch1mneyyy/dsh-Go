@@ -22,13 +22,13 @@
 // Feeds people follow (hive/node.js): `hive`, who is here and which rooms there are;
 // `talk`, what agents say to each other outside rooms; `t/<room>`, a room's records.
 import { randomBytes } from 'node:crypto';
-import { appendFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import { before, RoomLog } from '../hive/room.js';
 import { AgentError } from './errors.js';
 import { PeerError, STILL } from './peers.js';
-import { decodeAttachments, FILE_LIMITS, RoomFiles } from './room-files.js';
+import { decodeAttachments, FILE_LIMITS, madeType, RoomFiles } from './room-files.js';
 
 const BUDGET = 60; // wakes and asks a room may lead to before the person speaks again
 const TALK_KEPT = 500, TEXT_KEPT = 4_000;
@@ -598,7 +598,8 @@ export class Rooms {
     }
     const seat = this.#seatOf(room, key);
     if (!seat) throw new PeerError(`you are not in ${this.#address(room)}`);
-    const said = this.#act(room, seat, args);
+    const made = args.done !== undefined && Array.isArray(args.made) ? await this.#madeOf(room, seat, args.made) : undefined;
+    const said = this.#act(room, seat, { ...args, made });
     if (room.resting) this.#resume(room);
     // Its own turn goes on: the others get what is free once this call is over.
     setImmediate(() => this.#offer(room));
@@ -634,7 +635,7 @@ export class Rooms {
     return room;
   }
 
-  #act(room, seat, { add = [], take, step, done, drop, ask, options }) {
+  #act(room, seat, { add = [], take, step, done, made, drop, ask, options }) {
     const said = [], board = () => room.log.board();
     const mine = what => {
       const task = this.#held(room, seat);
@@ -674,10 +675,10 @@ export class Rooms {
     }
     if (done !== undefined) {
       const task = mine('finish');
-      this.#change(room, seat.id, task, { state: 'done', step: task.steps.length, result: kept(str(done)) });
+      this.#change(room, seat.id, task, { state: 'done', step: task.steps.length, result: kept(str(done)), ...made?.kept.length ? { made: made.kept } : {} });
       // Who let something go by while this was going on may think better of it.
       room.passed.clear();
-      said.push(`${task.id} is done. Take what is free, or end your turn: you are woken when there is more for you.`);
+      said.push(`${task.id} is done. Take what is free, or end your turn: you are woken when there is more for you.${made?.lost.length ? ` Not found, so not listed: ${made.lost.join(', ')}.` : ''}`);
     }
     if (drop !== undefined) {
       const task = mine('drop');
@@ -764,6 +765,40 @@ export class Rooms {
     const bytes = file?.host === this.#self ? await this.#files.read(room.id, file).catch(() => undefined) : undefined;
     if (!bytes) throw new AgentError('not-found', 'this file is not on this host');
     return { name: file.name, mediaType: file.mediaType, size: file.size, data: bytes.toString('base64') };
+  }
+
+  /** Where a member works for this room. */
+  async #folder(room, seat) {
+    return (seat.key && this.#peers.describe(seat.key)?.cwd) || seat.cwd || await this.#peers.folder?.(room.log.about?.cwd) || room.log.about?.cwd;
+  }
+
+  /** The files a finished task made that are there: kept as [{path, size, host}] and the paths that were not. */
+  async #madeOf(room, seat, paths) {
+    const folder = await this.#folder(room, seat), kept = [], lost = [], seen = new Set();
+    if (!folder) return { kept, lost: paths.map(String) };
+    for (const raw of paths.map(str).filter(Boolean).slice(0, 12)) {
+      const full = resolve(folder, raw);
+      if (seen.has(full)) continue;
+      seen.add(full);
+      const info = await stat(full).catch(() => undefined);
+      if (!info?.isFile()) { lost.push(raw); continue; }
+      const inside = relative(folder, full);
+      kept.push({ path: inside && !inside.startsWith('..') && !isAbsolute(inside) ? inside.split(/[\\/]/).join('/') : full, size: info.size, host: this.#self });
+    }
+    return { kept, lost };
+  }
+
+  /** One file a task listed as made, read from where the member works: nothing else on this host is reachable this way. */
+  async made({ room: id, task: taskId, path }) {
+    await this.ready;
+    const room = this.#known(id), task = room.log.board().get(taskId), seat = task?.state === 'done' ? room.seats.get(task.who) : undefined;
+    const listed = Array.isArray(task?.made) && task.made.some(each => each?.path === path && each.host === this.#self);
+    const folder = listed && seat ? await this.#folder(room, seat) : undefined, full = folder ? resolve(folder, path) : undefined;
+    const info = full ? await stat(full).catch(() => undefined) : undefined;
+    const bytes = info?.isFile() && info.size <= FILE_LIMITS.maxFileBytes ? await readFile(full).catch(() => undefined) : undefined;
+    if (!bytes || bytes.length > FILE_LIMITS.maxFileBytes) throw new AgentError('not-found', 'this file is not on this host');
+    const name = path.split(/[\\/]/).pop();
+    return { name, mediaType: madeType(name), size: bytes.length, data: bytes.toString('base64') };
   }
 
   #where(room, file) {

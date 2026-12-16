@@ -200,6 +200,49 @@ void main() {
     },
   );
 
+  test(
+    'the files a finished task made: listed in its record, `here` by the Host, the bytes fetched with room-made',
+    () async {
+      host.here(false);
+      host.room('r1');
+      host.record('r1', 2, {
+        'by': 'codex',
+        'add': {'id': 't1', 'title': 'write it'},
+      });
+      host.record('r1', 3, {
+        'by': 'codex',
+        'task': 't1',
+        'on': '2.pc.2',
+        'change': {
+          'state': 'done',
+          'who': 'codex',
+          'result': 'ok',
+          'made': [
+            {'path': 'out/a.md', 'size': 6, 'host': 'pc'},
+            {'path': '/x/b.txt', 'size': 2, 'host': 'laptop'},
+            {'size': 1},
+          ],
+        },
+      });
+      host.record('r1', 4, {
+        'by': 'codex',
+        'add': {'id': 't2', 'title': 'plain'},
+      });
+      await watch.start();
+      final view = await until((view) => view.rooms['r1']?.all.length == 4);
+      final tasks = view.rooms['r1']!.view().tasks;
+      expect(tasks['t1']!.made, [(path: 'out/a.md', size: 6, here: true), (path: '/x/b.txt', size: 2, here: false)]);
+      expect(tasks['t2']!.made, isEmpty);
+
+      host.replies['room-made'] = {'name': 'a.md', 'mediaType': 'text/markdown', 'size': 3, 'data': 'AQID'};
+      expect(await watch.roomMade('r1', 't1', 'out/a.md'), [1, 2, 3]);
+      expect(
+        host.asked.last,
+        allOf(containsPair('op', 'room-made'), containsPair('task', 't1'), containsPair('path', 'out/a.md')),
+      );
+    },
+  );
+
   test('an older Host takes no attachments: nothing in its entry says it does', () async {
     host
       ..here(false)

@@ -117,4 +117,57 @@ void main() {
     expect(picked, ['dsh'], reason: 'far off the dial');
     expect(find.bySemanticsLabel('Codex'), findsNothing);
   });
+
+  testWidgets('with more to choose from than the dial has places, the last place is "more"', (tester) async {
+    const many = <HiveRecipient>[
+      (id: null, agent: '', name: '大家'),
+      (id: 'a', agent: 'claude', name: 'Claude'),
+      (id: 'b', agent: 'codex', name: 'Codex'),
+      (id: 'c', agent: 'dsh', name: 'DSH'),
+      (id: 'd', agent: 'acp:gemini', name: 'Gemini'),
+      (id: 'e', agent: 'acp:qwen', name: 'Qwen'),
+      (id: 'f', agent: 'acp:pi', name: 'Pi'),
+    ];
+    var more = 0;
+    final picked = <String?>[];
+    usePhoneView(tester);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: testTheme(Brightness.light),
+        home: Scaffold(
+          body: SafeArea(
+            child: Align(
+              alignment: Alignment.topRight,
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: HiveDial(
+                  options: many,
+                  // Whoever is picked has a place, far down the list as it is.
+                  selected: 'f',
+                  onChanged: picked.add,
+                  onMore: () => more++,
+                  moreLabel: '更多',
+                  child: const SizedBox(width: 60, height: 44, child: ColoredBox(color: Colors.black12)),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final finger = await tester.startGesture(tester.getCenter(find.byType(HiveDial)));
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump(const Duration(milliseconds: 500));
+    for (final name in ['大家', 'Claude', 'Codex', 'Pi', '更多']) {
+      expect(find.bySemanticsLabel(name), findsOneWidget, reason: name);
+    }
+    expect(find.bySemanticsLabel('DSH'), findsNothing, reason: 'its place went to whoever is picked');
+    expect(find.bySemanticsLabel('Gemini'), findsNothing);
+    await finger.moveTo(tester.getCenter(find.bySemanticsLabel('更多')));
+    await tester.pump(const Duration(milliseconds: 200));
+    await finger.up();
+    await tester.pumpAndSettle();
+    expect(more, 1);
+    expect(picked, isEmpty);
+  });
 }

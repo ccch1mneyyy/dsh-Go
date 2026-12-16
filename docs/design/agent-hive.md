@@ -111,7 +111,9 @@ App 在 Agent 通道上发 `{op:"link", node}`，主机回 `{node}`，之后同�
 - 两台主机在断线时把同一件事派给了两个人，连上后按上面的规则留一条，另一位会被告知放下。
 - 「各想各的」（`each`）：每人一件同样的事，互相看不到结果；都答完后，第一个成员拿到全部回答，合成一个结论。
 
-`work` 的参数：`title`+`with` 开群；`add` 加任务；`take` 认领；`step` 报进度；`done` 完成；`drop` 放回；`ask`+`options` 请人决定。每次都返回当前的任务和上次之后的新消息；`details` 只给正在做或可以认领的那一位。
+`work` 的参数：`title`+`with` 开群；`add` 加任务；`take` 认领；`step` 报进度；`done` 完成（可附 `made`：这件事产出的文件，至多 12 个，相对成员的工作文件夹或绝对路径）；`drop` 放回；`ask`+`options` 请人决定。每次都返回当前的任务和上次之后的新消息；`details` 只给正在做或可以认领的那一位。
+
+任务完成时，主机把 `made` 里真实存在的普通文件记成任务改动里的 `made: [{path, size, host}]`：`path` 在工作文件夹内时是相对路径（正斜杠），否则是绝对路径；`host` 同附件的 `host`，是字节所在的主机；记录里没有字节，找不到的路径不记，`work` 的回复里会说一声，任务照样完成。
 
 成员自己的待办清单就是任务的进度：手里有任务时更新清单，步骤跟着变，不用另外报。
 
@@ -146,6 +148,7 @@ App 在 Agent 通道上发 `{op:"link", node}`，主机回 `{node}`，之后同�
 | `room-open` | `text`、`agents`（别的设备上写 `codex@主机`）、`title?`、`cwd?`、`folders?`（主机 → 文件夹）、`each?` → `{room}` |
 | `room-say` | `room`、`text`、`to?`、`files?`：`[{name, mediaType, data}]`，`data` 是 base64 |
 | `room-file` | `room`、`file` → `{name, mediaType, size, data}`；这台主机没有它的字节得 `not-found` |
+| `room-made` | `room`、`task`、`path` → `{name, mediaType, size, data}`；只给该任务 `made` 里列出、`host` 是这台主机、且仍是不超过 2 MiB 的普通文件的路径，其余一律 `not-found` |
 | `room-add` | `room`、`title`、`to?` |
 | `room-assign` | `room`、`task`、`to` |
 | `room-answer` | `room`、`task`、`text` |

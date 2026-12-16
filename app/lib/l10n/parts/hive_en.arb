@@ -141,5 +141,8 @@
   "roomSideCopyFolder": "Copy working folder",
   "roomLiveThinking": "Thinking…",
   "roomLiveBefore": "Before: {what}",
-  "@roomLiveBefore": {"placeholders": {"what": {"type": "String"}}}
+  "@roomLiveBefore": {"placeholders": {"what": {"type": "String"}}},
+  "roomMade": "Results",
+  "roomMadeGone": "The file is gone, or too large to show here",
+  "roomMadeNoPreview": "This kind of file cannot be shown here"
 }

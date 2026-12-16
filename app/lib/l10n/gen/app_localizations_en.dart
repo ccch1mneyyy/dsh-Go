@@ -15848,6 +15848,15 @@ class L10nEn extends L10n {
   }
 
   @override
+  String get roomMade => 'Results';
+
+  @override
+  String get roomMadeGone => 'The file is gone, or too large to show here';
+
+  @override
+  String get roomMadeNoPreview => 'This kind of file cannot be shown here';
+
+  @override
   String get hostDetailsConnectionType => 'Connection type';
 
   @override

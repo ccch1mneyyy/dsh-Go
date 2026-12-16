@@ -26107,6 +26107,24 @@ abstract class L10n {
   /// **'刚才：{what}'**
   String roomLiveBefore(String what);
 
+  /// No description provided for @roomMade.
+  ///
+  /// In zh, this message translates to:
+  /// **'产出'**
+  String get roomMade;
+
+  /// No description provided for @roomMadeGone.
+  ///
+  /// In zh, this message translates to:
+  /// **'文件不在了，或者太大，这里看不了'**
+  String get roomMadeGone;
+
+  /// No description provided for @roomMadeNoPreview.
+  ///
+  /// In zh, this message translates to:
+  /// **'这种文件在这里看不了'**
+  String get roomMadeNoPreview;
+
   /// No description provided for @hostDetailsConnectionType.
   ///
   /// In zh, this message translates to:

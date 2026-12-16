@@ -124,6 +124,12 @@ export function createAgentCommands(hub, {
       if (!room || !id) throw bad('room and file are required');
       return fitting(message, await hub.rooms.file({ room, id }), 'too-large', 'file');
     },
+    // The bytes of a file a finished task listed as made, from the host where it was made.
+    async 'room-made'(message) {
+      const room = str(message.room, 64), task = str(message.task, 64), path = str(message.path, 4096);
+      if (!room || !task || !path) throw bad('room, task and path are required');
+      return fitting(message, await hub.rooms.made({ room, task, path }), 'too-large', 'file');
+    },
     async 'room-add'(message) {
       const title = str(message.title, 1000);
       if (!title?.trim()) throw bad('title is required');

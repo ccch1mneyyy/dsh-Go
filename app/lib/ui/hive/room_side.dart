@@ -29,6 +29,7 @@ import 'hive_doing.dart';
 import 'hive_files.dart';
 import 'hive_map.dart' show hiveCellState;
 import 'room_live.dart' show roomSpan;
+import 'room_made.dart';
 
 /// [child] with [side] a pull to the left away. Without [side] it is [child] alone.
 class RoomSideSheet extends StatefulWidget {
@@ -253,6 +254,8 @@ class RoomSide extends StatelessWidget {
                 onTap: cell.device < 0 ? null : () => onEnter(cell),
                 onSayTo: watch == null ? null : () => onSayTo(seat.id),
               ),
+          // What the tasks came to: what was said of each, and the files it named.
+          if (RoomMadeList.of(room).isNotEmpty) ...[title(l10n.roomMade), RoomMadeList(room: room, now: now)],
           if (files.isNotEmpty) ...[
             title(l10n.roomSideFiles),
             Padding(

@@ -323,6 +323,16 @@ class HiveWatch {
     return base64Decode(data);
   }
 
+  /// The bytes of a file the finished [task] of [room] made ([RoomTask.made]), for a preview. Throws when
+  /// this Host does not hold it ([RoomMade.here] is false), it is gone, or over 2 MiB, or the Host is too old.
+  Future<Uint8List> roomMade(String room, String task, String path) async {
+    final data = asString(
+      asMap(await _channel.request('room-made', {'room': room, 'task': task, 'path': path}))?['data'],
+    );
+    if (data == null) throw const DshProtocolException('room-made: the reply has no data');
+    return base64Decode(data);
+  }
+
   /// Puts a task on the list, for anybody or for the seat [to].
   Future<void> addTask(String room, String title, {String? to}) =>
       _channel.request('room-add', {'room': room, 'title': title, 'to': ?to});

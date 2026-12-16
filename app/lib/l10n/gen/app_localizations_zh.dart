@@ -14385,6 +14385,15 @@ class L10nZh extends L10n {
   }
 
   @override
+  String get roomMade => '产出';
+
+  @override
+  String get roomMadeGone => '文件不在了，或者太大，这里看不了';
+
+  @override
+  String get roomMadeNoPreview => '这种文件在这里看不了';
+
+  @override
   String get hostDetailsConnectionType => '连接方式';
 
   @override

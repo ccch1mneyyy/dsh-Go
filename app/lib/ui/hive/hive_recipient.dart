@@ -43,6 +43,9 @@ class HiveDial extends StatefulWidget {
     required this.child,
     this.onTap,
     this.semanticLabel,
+    this.most = 5,
+    this.onMore,
+    this.moreLabel = '',
   });
 
   /// Everybody first, then each member.
@@ -52,6 +55,12 @@ class HiveDial extends StatefulWidget {
 
   /// A plain tap on the key.
   final VoidCallback? onTap;
+
+  /// How many places the dial has. With more to choose from than that, its last place is
+  /// "more" ([moreLabel]), which leads to [onMore]: everybody, with room for what each is at.
+  final int most;
+  final VoidCallback? onMore;
+  final String moreLabel;
   final String? semanticLabel;
   final Widget child;
 
@@ -127,7 +136,21 @@ class _HiveDialState extends State<HiveDial> with TickerProviderStateMixin {
     _glyphs.clear();
   }
 
-  int get _count => widget.options.length;
+  /// The last place when not everybody has one.
+  static const _more = '\u0000more';
+
+  /// Who is on the dial: all, or the first of them, whoever is picked now, and "more".
+  List<HiveRecipient> get _shown {
+    final all = widget.options;
+    if (all.length <= widget.most || widget.onMore == null) return all;
+    final on = all.take(widget.most - 1).toList();
+    if (all.skip(widget.most - 1).where((each) => each.id == widget.selected).firstOrNull case final picked?) {
+      on.last = picked;
+    }
+    return [...on, (id: _more, agent: '', name: widget.moreLabel)];
+  }
+
+  int get _count => _shown.length;
 
   /// Wide enough that neighbours do not touch, and no wider.
   double get _radius => math.max(78, (_count - 1) * (_item + 4) / (_to - _from));
@@ -184,9 +207,14 @@ class _HiveDialState extends State<HiveDial> with TickerProviderStateMixin {
   }
 
   void _pick(int index) {
-    final id = widget.options[index].id;
+    final id = _shown[index].id;
     _aim = _angleOf(index);
     _wake();
+    if (id == _more) {
+      Feel.tap();
+      _hide(picked: true);
+      return widget.onMore!();
+    }
     if (id != widget.selected) {
       Feel.tap();
       widget.onChanged(id);
@@ -349,7 +377,7 @@ class _HiveDialState extends State<HiveDial> with TickerProviderStateMixin {
     // What each name has of the outer ring, less a little air.
     final room = _step * (radius + _marks + _names) - 8;
     final names = [
-      for (final option in widget.options)
+      for (final option in _shown)
         (
           plain: _letters(
             option.name,
@@ -455,7 +483,7 @@ class _HiveDialState extends State<HiveDial> with TickerProviderStateMixin {
             ),
           ),
         ),
-        for (final (index, option) in widget.options.indexed)
+        for (final (index, option) in _shown.indexed)
           AnimatedBuilder(
             animation: Listenable.merge([_open, _focus]),
             builder: (context, child) {
@@ -680,8 +708,12 @@ class _Face extends StatelessWidget {
   final double size;
 
   @override
-  Widget build(BuildContext context) => who.id == null
-      ? Icon(AppIcons.team, size: size, color: Theme.of(context).colorScheme.onSurfaceVariant)
+  Widget build(BuildContext context) => who.id == null || who.agent.isEmpty
+      ? Icon(
+          who.id == null ? AppIcons.team : AppIcons.more,
+          size: size,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        )
       : AgentGlyph(id: who.agent, label: who.name, size: size);
 }
 

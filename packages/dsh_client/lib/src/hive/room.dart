@@ -22,6 +22,10 @@ enum RoomTaskState {
 /// several devices pass records on, never the bytes.
 typedef RoomFile = ({String id, String name, String mediaType, int size, int? width, int? height, bool here});
 
+/// A file a finished task made: [path] is relative to the working folder of whoever made it, or absolute.
+/// [here] is false when the Host this copy came from is not the one holding the file.
+typedef RoomMade = ({String path, int size, bool here});
+
 class RoomRecord {
   RoomRecord._(this.json, this.id, this.clock, this.time, this.by, this._host);
 
@@ -132,6 +136,20 @@ class RoomTask {
   String rev = '';
   int time = 0;
 
+  /// The files it made, as the member that finished it listed them; empty when none.
+  List<RoomMade> get made => [
+    for (final file in _made)
+      if (asString(file['path']) case final path?)
+        (
+          path: path,
+          size: asInt(file['size']) ?? 0,
+          here: asString(file['host']) != null && file['host'] == _madeHost?.call(),
+        ),
+  ];
+
+  List<JsonMap> _made = const [];
+  String? Function()? _madeHost;
+
   /// Other results for it, from members who had not heard it was done.
   List<({String who, String result})> others = const [];
 
@@ -157,6 +175,9 @@ class RoomTask {
           question = asString(value);
         case 'options':
           options = _strings(value);
+        case 'made':
+          _made = asListOrEmpty(value).map(asMapOrEmpty).toList();
+          _madeHost = record._host;
         case 'answer':
           answer = asString(value);
         case 'why':

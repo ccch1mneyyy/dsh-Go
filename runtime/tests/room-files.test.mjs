@@ -12,7 +12,7 @@ import { Peers } from '../agent-host/lib/agents/peers.js';
 import { FILE_LIMITS, fileName } from '../agent-host/lib/agents/room-files.js';
 import { Node } from '../agent-host/lib/hive/node.js';
 import { mountDshPeer } from '../bridge/dsh-go-bridge/lib/agents/dsh-peer.js';
-import { stage, tick } from './fixtures/room-stage.mjs';
+import { idOf, stage, tick } from './fixtures/room-stage.mjs';
 
 // A valid 2 x 3 PNG, as agent-host-images.test.mjs has it.
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAYAAAC56t6BAAAAFklEQVR4nGP8z8Dwn4GBgYGJAQrgDAAxOwIE7x6DkQAAAABJRU5ErkJggg==', 'base64');
@@ -263,4 +263,58 @@ test('DSH on a phone: pictures go as image parts, and as words only when the mod
   refuse = true;
   assert.deepEqual(await driver.deliver('dsh/s1', 'r3', 'again', pictures), { accepted: true });
   assert.deepEqual(prompts.slice(2), [[{ type: 'text', text: 'again' }, prompts[2][1]], [{ type: 'text', text: 'again' }]]);
+});
+
+// ── what a finished task made ───────────────────────────────────────────────
+
+test('a finished task lists the files it made: those that are there, and room-made reads only those', async t => {
+  const base = mkdtempSync(join(tmpdir(), 'room-made-')), work = join(base, 'work'), outside = join(base, 'elsewhere');
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  await mkdir(join(work, 'out'), { recursive: true });
+  await mkdir(outside);
+  await writeFile(join(work, 'out', 'report.md'), '# done');
+  await writeFile(join(outside, 'notes.txt'), 'elsewhere');
+  await writeFile(join(work, 'secret.txt'), 'not listed');
+  await writeFile(join(work, 'big.bin'), Buffer.alloc(FILE_LIMITS.maxFileBytes + 1));
+  let reply;
+  const s = await stage(t, ['a'], async ({ text, call }) => {
+    if (!/opened a room/.test(text)) return 'PASS';
+    const id = idOf(await call('work', { add: [{ title: 'write it' }] }), 'write it');
+    await call('work', { take: id });
+    reply = await call('work', { done: 'written', made: ['out/report.md', 'gone.md', join(outside, 'notes.txt'), './out/../out/report.md', 'big.bin', 'out'] });
+    return 'PASS';
+  });
+  const id = await s.rooms.open({ agents: ['a'], cwd: work, text: 'write' });
+  await s.settle();
+  const [task] = s.room(id).board().values(), host = s.rooms.self;
+  assert.equal(task.state, 'done');
+  assert.deepEqual(task.made, [
+    { path: 'out/report.md', size: 6, host },
+    { path: join(outside, 'notes.txt'), size: 9, host },
+    { path: 'big.bin', size: FILE_LIMITS.maxFileBytes + 1, host },
+  ]);
+  assert.match(reply, /t\w+ is done\./);
+  assert.match(reply, /Not found, so not listed: gone\.md, out\./);
+  assert.doesNotMatch(JSON.stringify(task.made), /"data"|# done/, 'the record carries no bytes');
+
+  const commands = createAgentCommands({ rooms: s.rooms }), ask = path => commands['room-made']({ room: id, task: task.id, path });
+  const report = await ask('out/report.md');
+  assert.deepEqual([report.name, report.mediaType, report.size, Buffer.from(report.data, 'base64').toString()], ['report.md', 'text/markdown', 6, '# done']);
+  const elsewhere = await ask(join(outside, 'notes.txt'));
+  assert.deepEqual([elsewhere.mediaType, Buffer.from(elsewhere.data, 'base64').toString()], ['text/plain', 'elsewhere']);
+  for (const path of ['secret.txt', '../work/secret.txt', 'big.bin', 'gone.md', 'out']) await assert.rejects(ask(path), { code: 'not-found' }, path);
+  await assert.rejects(commands['room-made']({ room: id, task: 'nope', path: 'out/report.md' }), { code: 'not-found' });
+  await assert.rejects(commands['room-made']({ room: id, task: task.id }), { code: 'bad-request' });
+  await rm(join(work, 'out', 'report.md'));
+  await assert.rejects(ask('out/report.md'), { code: 'not-found' }, 'a file that is gone');
+});
+
+test('a task finished without made has none', async t => {
+  const s = await stage(t, ['a'], async ({ text, call }) => {
+    if (/opened a room/.test(text)) { await call('work', { take: idOf(await call('work', { add: [{ title: 'x' }] }), 'x') }); await call('work', { done: 'ok', made: [] }); }
+    return 'PASS';
+  });
+  const id = await s.rooms.open({ agents: ['a'], cwd: tmpdir(), text: 'go' });
+  await s.settle();
+  assert.equal([...s.room(id).board().values()][0].made, undefined);
 });

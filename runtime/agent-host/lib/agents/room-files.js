@@ -11,6 +11,15 @@ import { dimensions, MEDIA_TYPES } from './image-input.js';
 export const FILE_LIMITS = { maxFiles: 6, maxFileBytes: 2 * 1024 * 1024, maxMessageBytes: 2.5 * 1024 * 1024 };
 const MAX_NAME = 100;
 
+/** What a person may preview of the files a task made: by extension, anything else is bytes. */
+const MADE_TYPES = new Map([
+  ...['md', 'txt', 'json', 'yaml', 'yml', 'js', 'ts', 'dart', 'py', 'go', 'rs', 'java', 'kt', 'c', 'cpp', 'h', 'sh', 'html', 'css', 'xml', 'toml'].map(ext => [ext, `text/${{ md: 'markdown', txt: 'plain', yml: 'yaml', js: 'javascript', ts: 'typescript', sh: 'x-shellscript' }[ext] ?? ext}`]),
+  ['png', 'image/png'], ['jpg', 'image/jpeg'], ['jpeg', 'image/jpeg'], ['gif', 'image/gif'], ['webp', 'image/webp'], ['svg', 'image/svg+xml'], ['pdf', 'application/pdf'],
+]);
+export function madeType(name) {
+  return MADE_TYPES.get(String(name).split('.').pop().toLowerCase()) ?? 'application/octet-stream';
+}
+
 const bad = message => new AgentError('bad-request', message);
 
 /** A file name, never a path: its last segment, safe on every system, with its extension kept when it is cut short. */

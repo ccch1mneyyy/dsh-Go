@@ -175,5 +175,8 @@
   "roomSideCopyFolder": "复制工作目录",
   "roomLiveThinking": "在想…",
   "roomLiveBefore": "刚才：{what}",
-  "@roomLiveBefore": {"placeholders": {"what": {"type": "String"}}}
+  "@roomLiveBefore": {"placeholders": {"what": {"type": "String"}}},
+  "roomMade": "产出",
+  "roomMadeGone": "文件不在了，或者太大，这里看不了",
+  "roomMadeNoPreview": "这种文件在这里看不了"
 }

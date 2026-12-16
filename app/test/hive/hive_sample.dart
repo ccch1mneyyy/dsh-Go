@@ -39,7 +39,7 @@ class _Room {
         'at': [_clock, 'pc'],
         'time': _ago(ago),
         ...body,
-      })!,
+      }, host: () => 'pc')!,
     );
     return id;
   }
@@ -255,10 +255,27 @@ List<HiveSource> hiveSample({bool quiet = false, int more = 0, bool asking = fal
     ..change(53, 'dsh', 't4', {'state': 'doing', 'who': 'dsh'})
     ..say(46, 'codex', '只看 lib/auth 就够吗？', to: 'claude', asks: 'a1')
     ..say(45.4, 'claude', '够，别的地方没调用它。', to: 'codex', answers: 'a1')
-    ..change(40, 'codex', 't1', {'state': 'done', 'step': 3, 'result': '连点两次会发出两个请求'})
+    ..change(40, 'codex', 't1', {
+      'state': 'done',
+      'step': 3,
+      'result': '连点两次会发出两个请求',
+      'made': [
+        {'path': 'notes/duplicate-submit.md', 'size': 2140, 'host': 'pc'},
+        {'path': 'lib/auth/submit.dart', 'size': 5310, 'host': 'pc'},
+        {'path': 'test/submit_twice_test.dart', 'size': 1890, 'host': 'pc'},
+        {'path': 'notes/trace.png', 'size': 48200, 'host': 'pc'},
+      ],
+    })
     ..say(39.6, 'codex', _found)
     ..change(38, 'claude', 't2', {'state': 'doing', 'who': 'claude'})
-    ..change(21, 'claude', 't2', {'state': 'done', 'step': 2, 'result': '锁好了，出错也会解开。'})
+    ..change(21, 'claude', 't2', {
+      'state': 'done',
+      'step': 2,
+      'result': '锁好了，出错也会解开。',
+      'made': [
+        {'path': 'lib/auth/submit_button.dart', 'size': 3020, 'host': 'elsewhere'},
+      ],
+    })
     ..say(20.8, 'claude', '锁好了，出错也会解开。')
     ..change(19, 'codex', 't3', {'state': 'doing', 'who': 'codex'})
     ..say(12, 'dsh', '超时从 60 秒改成 15 秒，测试要跟着改。', to: 'codex', asks: 'a2')
