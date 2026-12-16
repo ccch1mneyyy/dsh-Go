@@ -320,11 +320,19 @@ final localComputerProvider = NotifierProvider<LocalComputerController, ThisComp
 class LocalDshPresence extends DshPresenceController {
   String? _host;
   int _looks = 0;
+  Timer? _poll;
 
   LocalComputerController get _computer => ref.read(thisComputerProvider.notifier) as LocalComputerController;
 
+  void _cancelPoll() {
+    _poll?.cancel();
+    _poll = null;
+  }
+
   @override
   Future<DshPresence?> build() async {
+    _cancelPoll();
+    ref.onDispose(_cancelPoll);
     ref.listen(thisComputerProvider, (_, _) {
       if (_computer.hostKey != _host) ref.invalidateSelf();
     });
@@ -334,10 +342,10 @@ class LocalDshPresence extends DshPresenceController {
     _host = _computer.hostKey;
     if (connection == null) return null;
     final found = _presence(await connection.dshOnComputer());
+    if (!ref.mounted) return found;
     // The connection to this computer starts DSH by itself, which this does not see happen: look again for a while.
-    if (found.installed && !found.running && _looks++ < 6) {
-      final timer = Timer(const Duration(seconds: 10), ref.invalidateSelf);
-      ref.onDispose(timer.cancel);
+    if (found.installed && !found.running && _looks++ < 20) {
+      _poll = Timer(const Duration(seconds: 3), ref.invalidateSelf);
     }
     return found;
   }
@@ -357,6 +365,7 @@ class LocalDshPresence extends DshPresenceController {
     if (connection == null) return;
     try {
       final found = await action(connection);
+      if (found.running) _cancelPoll();
       if (ref.mounted) state = AsyncData(_presence(found));
     } on Object catch (error, stack) {
       if (ref.mounted) state = AsyncError<DshPresence?>(error, stack);

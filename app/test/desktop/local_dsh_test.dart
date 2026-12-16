@@ -23,15 +23,33 @@ const _fake = '''
 const args = process.argv.slice(2);
 if (args.includes('--version')) { console.log('0.9.9'); process.exit(0); }
 if (args[0] === 'web') {
-  const server = require('node:http').createServer((req, res) => { res.end('ok'); });
+  const server = require('node:http').createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (req.method === 'GET' && url.pathname === '/' && url.searchParams.get('token') === 'fake-token') {
+      res.writeHead(303, { location: './', 'set-cookie': 'dsh-auth-fake=v1.fake; Path=/; HttpOnly; SameSite=Strict' });
+      res.end();
+      return;
+    }
+    res.statusCode = 401;
+    res.end('unauthorized');
+  });
   server.listen(0, '127.0.0.1', () => console.log('DSH web: http://127.0.0.1:' + server.address().port + '/?token=fake-token'));
 }
 ''';
 
+const _brokenFake = '''
+const args = process.argv.slice(2);
+if (args.includes('--version')) { console.log('0.9.9'); process.exit(0); }
+if (args[0] === 'web') {
+  console.log('dsh web: http://127.0.0.1:9/?token=leaked-secret-token');
+  process.exit(1);
+}
+''';
+
 /// A `dsh` in [folder]: `--version` answers, `web` serves until it is killed.
-void _installFakeDsh(Directory folder) {
+void _installFakeDsh(Directory folder, {String script = _fake}) {
   folder.createSync(recursive: true);
-  File('${folder.path}/fake-dsh.js').writeAsStringSync(_fake);
+  File('${folder.path}/fake-dsh.js').writeAsStringSync(script);
   if (Platform.isWindows) {
     File('${folder.path}/dsh.cmd').writeAsStringSync('@node "%~dp0\\fake-dsh.js" %*\r\n');
   } else {
@@ -132,6 +150,19 @@ void main() {
     final state = container.read(dshPresenceProvider);
     expect(state.hasError, isTrue, reason: 'there is no DSH to start');
     expect(state.value?.installed, isFalse);
+  }, skip: skip);
+
+  test('a broken DSH that exits after printing a URL reports failure and redacts the token', () async {
+    final bin = Directory('${home.path}/bin');
+    _installFakeDsh(bin, script: _brokenFake);
+    final container = open(RealHost.placeIn(home, onPath: [bin.path]));
+    container.listen(dshPresenceProvider, (_, _) {});
+    await _until(() => container.read(dshPresenceProvider).value?.installed == true, 'installed seen');
+    await container.read(dshPresenceProvider.notifier).start();
+    final state = container.read(dshPresenceProvider);
+    expect(state.hasError, isTrue, reason: 'start must fail instead of returning running=false');
+    expect('${state.error}', isNot(contains('leaked-secret-token')));
+    expect(state.value?.running, isFalse);
   }, skip: skip);
 
   test('it is unknown while the host is not up', () async {
