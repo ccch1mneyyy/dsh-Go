@@ -17,6 +17,7 @@ import 'package:flutter/material.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../state/hive_state.dart';
 import '../common/expand_reveal.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
@@ -57,6 +58,35 @@ class HiveAskView {
 
   /// A question that also takes the person's own words.
   final bool free;
+}
+
+/// What waits for the person in [model], newest device first: all of it, or only what [room]'s
+/// members or one [cell] ask.
+List<HiveAskView> hiveAsksOf(HiveModel model, {String? room, String? cell}) => [
+  for (final each in model.cells.values)
+    if ((room == null || each.room == room) && (cell == null || each.id == cell))
+      for (final ask in each.asks)
+        HiveAskView(
+          id: ask.id,
+          cell: each.id,
+          agent: each.agent,
+          name: each.name,
+          where: [?model.room(each.room)?.view.title, model.devices[each.device].name].join(' · '),
+          permission: ask.kind == 'permission',
+          title: ask.title,
+          text: ask.text,
+          options: ask.options,
+          free: ask.free,
+        ),
+];
+
+/// Sends an answer to the Host the asking agent is on.
+Future<bool> answerHiveAsk(HiveModel model, HiveAskView ask, {String? option, String? text}) async {
+  final cell = model.cells[ask.cell], watch = cell == null ? null : model.devices[cell.device].watch;
+  final session = cell?.session;
+  if (watch == null || session == null) return false;
+  await watch.answerAsk(session, ask.id, option: option, text: text);
+  return true;
 }
 
 /// True when the Host took it.
@@ -190,8 +220,12 @@ class _HiveAskCardState extends State<HiveAskCard> {
     final l10n = context.l10n, theme = Theme.of(context), scheme = theme.colorScheme, colors = DshColors.of(context);
     final ask = widget.ask, busy = _sending != null;
     HiveAskOption? first(String kind) => ask.options.where((option) => option.kind.startsWith(kind)).firstOrNull;
-    final once = ask.options.where((option) => option.kind == 'allow_once').firstOrNull ?? first('allow');
-    final always = ask.options.where((option) => option.kind == 'allow_always').firstOrNull;
+    final once =
+        ask.options.where((option) => option.kind == 'allow-once' || option.kind == 'allow_once').firstOrNull ??
+        first('allow');
+    final always = ask.options
+        .where((option) => option.kind == 'allow-always' || option.kind == 'allow_always')
+        .firstOrNull;
     final reject = first('reject');
     // Whatever a backend offers beyond those three stays reachable.
     final others = ask.permission

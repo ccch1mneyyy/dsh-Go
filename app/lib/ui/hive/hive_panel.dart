@@ -18,6 +18,7 @@ import '../../state/settings_state.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'hive_ask.dart';
 import 'hive_bits.dart';
 import 'hive_doing.dart';
 import 'hive_map.dart' show HiveTint, hiveCellState;
@@ -207,6 +208,12 @@ class _HivePanelState extends ConsumerState<HivePanel> {
                   icon: const Icon(AppIcons.disclosure, size: 13),
                   label: Text(cell.session == null ? l10n.hiveNewChatWith : l10n.hiveOpenChat),
                 ),
+        ),
+        HiveAsks(
+          asks: hiveAsksOf(model, cell: cell.id),
+          titled: false,
+          padding: const EdgeInsets.only(top: 12),
+          onAnswer: (ask, {option, text}) => answerHiveAsk(model, ask, option: option, text: text),
         ),
         if (task != null) ...[
           const SizedBox(height: 12),

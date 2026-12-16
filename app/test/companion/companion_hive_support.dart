@@ -126,6 +126,7 @@ HiveSession testSession(String key, {String? room, bool busy = false, bool waiti
   seat: room == null ? null : key.split('/').first,
   doing: null,
   still: null,
+  asks: const [],
 );
 
 HiveSource testDevice(

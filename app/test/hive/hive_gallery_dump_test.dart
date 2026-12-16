@@ -213,6 +213,8 @@ void main() {
         },
       );
       shot('5-room', const RoomPage(room: 'r1'));
+      shot('10-ask-hive', const HivePage(), sources: () => hiveSample(asking: true));
+      shot('10-ask-room', const RoomPage(room: 'r1'), sources: () => hiveSample(asking: true));
       shot(
         '5-room-task',
         const RoomPage(room: 'r1'),

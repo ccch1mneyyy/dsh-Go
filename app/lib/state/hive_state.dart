@@ -150,6 +150,7 @@ class HiveCell {
     this.room,
     this.doing,
     this.still,
+    this.asks = const [],
   });
 
   /// [HiveCell.id] of the person.
@@ -183,6 +184,9 @@ class HiveCell {
 
   /// Since when nothing was heard of it, once that is long.
   final int? still;
+
+  /// What it waits for the person to decide in its own conversation, answered from here too.
+  final List<HiveAsk> asks;
 
   bool get isYou => agent == you;
 }
@@ -447,6 +451,7 @@ class HiveModel {
           room: room,
           doing: session?.doing,
           still: session?.still,
+          asks: session?.asks ?? const [],
         );
       });
     }

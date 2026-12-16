@@ -54,6 +54,17 @@ class _Watch extends HiveWatch {
   }
 }
 
+/// What was answered through the hive.
+class _Asked extends HiveWatch {
+  _Asked(this.given) : super(AgentChannel(() => throw const DshClosedException('a test')));
+
+  final List<(String, String, String?)> given;
+
+  @override
+  Future<void> answerAsk(String session, String ask, {String? option, String? text}) async =>
+      given.add((session, ask, option));
+}
+
 void main() {
   setUpAll(loadTestFonts);
 
@@ -182,6 +193,35 @@ void main() {
     await tester.tap(find.text('开始'));
     await run(tester, 600);
     expect(watch.opened.single.$1, ['dsh']);
+  });
+
+  testWidgets('what an agent waits to be allowed is answered from the hive and from its room', (tester) async {
+    final given = <(String, String, String?)>[];
+    final sources = hiveSample(asking: true);
+    final watched = [
+      for (final source in sources)
+        HiveSource(
+          host: source.host,
+          name: source.name,
+          phone: source.phone,
+          view: source.view,
+          client: source.client,
+          watch: source.watch == null ? null : _Asked(given),
+        ),
+    ];
+    await open(tester, const HivePage(), sources: watched);
+    expect(find.text('等你决定'), findsOneWidget);
+    expect(find.text('flutter test test/auth/login_controller_test.dart'), findsOneWidget);
+    await tester.tap(find.text('允许'));
+    await run(tester, 300);
+    expect(given, [('claude/1', 'p1', 'a')]);
+
+    await tester.tap(find.text('登录重构'));
+    await run(tester, 900);
+    expect(find.byType(RoomPage), findsOneWidget);
+    await tester.tap(find.text('拒绝'));
+    await run(tester, 300);
+    expect(given.last, ('claude/1', 'p1', 'c'));
   });
 
   testWidgets('a room says who waits for a permission', (tester) async {

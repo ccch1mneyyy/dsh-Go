@@ -31,6 +31,7 @@ import '../theme/theme.dart';
 import 'hive_bits.dart';
 import 'hive_front.dart';
 import 'hive_map.dart';
+import 'hive_ask.dart';
 import 'hive_panel.dart';
 import 'hive_timeline.dart';
 import 'new_room_sheet.dart';
@@ -110,6 +111,12 @@ class _HivePageState extends ConsumerState<HivePage> {
 
   void _open(String room) => unawaited(Navigator.of(context).push(RoomPage.route(room)));
 
+  /// Into the conversation of the one that asks.
+  void _enter(HiveAskView ask) {
+    final model = ref.read(hiveProvider), cell = model.cells[ask.cell];
+    if (cell != null) unawaited(openHiveSession(ref, Navigator.of(context), model, cell));
+  }
+
   Future<void> _newRoom() async {
     final room = await showNewRoomSheet(context);
     if (room != null && mounted) _open(room);
@@ -162,6 +169,15 @@ class _HivePageState extends ConsumerState<HivePage> {
                     : l10n.hiveCountsQuiet(model.devices.length, model.agents),
                 textAlign: TextAlign.center,
                 style: AppType.tabular(theme.textTheme.bodySmall!.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+              ),
+            ),
+            // What stands still until the person decides comes before everything else.
+            SliverToBoxAdapter(
+              child: HiveAsks(
+                asks: head == null ? hiveAsksOf(live) : const [],
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+                onAnswer: (ask, {option, text}) => answerHiveAsk(live, ask, option: option, text: text),
+                onOpen: _enter,
               ),
             ),
             SliverToBoxAdapter(
@@ -353,6 +369,18 @@ class _HivePageState extends ConsumerState<HivePage> {
                           ),
                         ),
                         const SizedBox(height: 22),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxHeight: 360),
+                          child: SingleChildScrollView(
+                            child: HiveAsks(
+                              asks: head == null ? hiveAsksOf(live) : const [],
+                              shown: 1,
+                              padding: const EdgeInsets.only(bottom: 18),
+                              onAnswer: (ask, {option, text}) => answerHiveAsk(live, ask, option: option, text: text),
+                              onOpen: _enter,
+                            ),
+                          ),
+                        ),
                         label(l10n.desktopHiveRooms, model.rooms.length),
                         const SizedBox(height: 8),
                         Expanded(child: rooms),

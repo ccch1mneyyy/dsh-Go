@@ -34,6 +34,7 @@ import '../common/expand_reveal.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'hive_ask.dart';
 import 'hive_bits.dart';
 import 'hive_doing.dart';
 import 'hive_front.dart';
@@ -109,7 +110,20 @@ class _RoomPageState extends ConsumerState<RoomPage> {
     // What waits under the talk: work going on, what is held up, the line to write on.
     final foot = <Widget>[
       if (view.paused || doing.isNotEmpty || stuck != null) _working(context, model, room, doing, stuck, now),
-      for (final cell in model.heldUp(room)) _heldUp(context, model, cell),
+      // Answered here; a Host that does not say what is asked still names who waits.
+      HiveAsks(
+        asks: hiveAsksOf(model, room: room.id),
+        titled: false,
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+        onAnswer: (ask, {option, text}) => answerHiveAsk(model, ask, option: option, text: text),
+        onOpen: (ask) {
+          if (model.cells[ask.cell] case final cell?) {
+            unawaited(openHiveSession(ref, Navigator.of(context), model, cell));
+          }
+        },
+      ),
+      for (final cell in model.heldUp(room))
+        if (cell.asks.isEmpty) _heldUp(context, model, cell),
       if (!room.over && room.away.isNotEmpty)
         Container(
           alignment: AlignmentDirectional.centerStart,

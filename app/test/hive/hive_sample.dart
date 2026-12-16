@@ -89,6 +89,7 @@ HiveSession hiveSession(
   bool waiting = false,
   HiveDoing? doing,
   int? still,
+  List<HiveAsk> asks = const [],
 }) => (
   key: key,
   agent: key.split('/').first,
@@ -101,6 +102,7 @@ HiveSession hiveSession(
   seat: room == null ? null : key.split('/').first,
   doing: doing,
   still: still,
+  asks: asks,
 );
 
 const _found =
@@ -225,7 +227,21 @@ List<HiveSource> hiveSampleEach({bool over = false}) {
 }
 
 /// What the hive page is drawn from.
-List<HiveSource> hiveSample({bool quiet = false, int more = 0}) {
+/// What Claude waits to be allowed, when [hiveSample] is [asking].
+const HiveAsk hiveSampleAsk = (
+  id: 'p1',
+  kind: 'permission',
+  title: '运行命令',
+  text: 'flutter test test/auth/login_controller_test.dart',
+  options: [
+    (id: 'a', label: 'Allow', kind: 'allow-once'),
+    (id: 'b', label: 'Always allow', kind: 'allow-always'),
+    (id: 'c', label: 'Reject', kind: 'reject-once'),
+  ],
+  free: false,
+);
+
+List<HiveSource> hiveSample({bool quiet = false, int more = 0, bool asking = false}) {
   final login = _Room('登录重构', ['claude', 'codex', 'dsh'], 57);
   login
     ..say(57, 'you', '登录重做一下，重点是别重复提交')
@@ -280,7 +296,12 @@ List<HiveSource> hiveSample({bool quiet = false, int more = 0}) {
               'pc',
               ['claude', 'codex', 'dsh', 'acp:agy'],
               sessions: [
-                hiveSession('claude/1', room: 'r1', waiting: more > 3),
+                hiveSession(
+                  'claude/1',
+                  room: 'r1',
+                  waiting: more > 3 || asking,
+                  asks: asking ? const [hiveSampleAsk] : const [],
+                ),
                 hiveSession(
                   'codex/1',
                   room: 'r1',
