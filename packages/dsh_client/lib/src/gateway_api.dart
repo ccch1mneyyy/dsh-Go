@@ -44,6 +44,7 @@ class GatewayState {
     this.listening = false,
     this.port,
     this.addresses = const [],
+    this.firewall,
     this.pairing,
     this.devices = const [],
   });
@@ -53,6 +54,10 @@ class GatewayState {
   final bool listening;
   final int? port;
   final List<String> addresses;
+
+  /// Windows only, once it listens beyond this computer: `allowed`, `blocked` (a block rule wins) or `missing`
+  /// (the firewall will ask, or phones will not get in); null when unknown or not applicable.
+  final String? firewall;
   final GatewayPairing? pairing;
   final List<GatewayDevice> devices;
 
@@ -65,6 +70,7 @@ class GatewayState {
       listening: json['listening'] == true,
       port: json['port'] is int ? json['port'] as int : null,
       addresses: [for (final each in asListOrEmpty(json['addresses'])) ?asString(each)],
+      firewall: asString(json['firewall']),
       pairing: switch ((asString(pairing['link']), time(pairing['expires']))) {
         (final link?, final expires?) => GatewayPairing(link: link, expires: expires),
         _ => null,

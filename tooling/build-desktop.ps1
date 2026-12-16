@@ -1,8 +1,11 @@
-# Builds the Windows desktop app and zips it: tooling/build-desktop.ps1 [-Out dist]
+# Builds the Windows desktop app and zips it: tooling/build-desktop.ps1 [-Out dist] [-Entry <dart file>]
+# -Entry builds another entry point (app/integration_test/desktop_real.dart, for tooling/desktop/run-real.ps1 -Exe) and
+# names the zip with -entry; the shipped zip is the build without it.
 # The zip holds the release folder plus data/node/node.exe (Node 22 LTS, win-x64, the host's runtime).
 # An installer comes later.
 param(
   [string]$Out = (Join-Path $PSScriptRoot '../dist'),
+  [string]$Entry = '',
   [string]$Flutter = $(if ($env:FLUTTER_BIN) { $env:FLUTTER_BIN } else { 'flutter' })
 )
 $ErrorActionPreference = 'Stop'
@@ -20,7 +23,8 @@ try {
   # pub get ends non-zero when it cannot create symlinks; the junctions below stand in for them.
   & $Flutter pub get
   & (Join-Path $PSScriptRoot 'desktop/link-plugins.ps1') -App $app
-  & $Flutter build windows --release --no-pub
+  $entryArgs = if ($Entry) { @('-t', $Entry) } else { @() }
+  & $Flutter build windows --release --no-pub @entryArgs
   if ($LASTEXITCODE -ne 0) { throw 'flutter build windows failed' }
 } finally { Pop-Location }
 
@@ -45,7 +49,7 @@ Remove-Item $tmp -Recurse -Force
 
 $version = (Select-String -Path (Join-Path $app 'pubspec.yaml') -Pattern '^version:\s*([\d.]+)').Matches[0].Groups[1].Value
 New-Item -ItemType Directory -Force $Out | Out-Null
-$target = Join-Path (Resolve-Path $Out) "dsh-go-windows-x64-$version.zip"
+$target = Join-Path (Resolve-Path $Out) "dsh-go-windows-x64-$version$(if ($Entry) { '-entry' }).zip"
 Remove-Item $target -ErrorAction SilentlyContinue
 Compress-Archive -Path (Join-Path $release '*') -DestinationPath $target
 "built $target"

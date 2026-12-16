@@ -161,7 +161,9 @@ export async function startAgentHost({ host = '127.0.0.1', port = 0, dataRoot = 
   const local = { '0.0.0.0': '127.0.0.1', '::': '[::1]' }[address.address] ?? hostname;
   gateway = new Gateway({
     dataRoot, version: VERSION, token: () => token, node: () => hub.node, dsh, logger: diagnosticLog,
-    target: () => ({ host: local.replace(/^\[|\]$/g, ''), port: address.port }), ...gatewayOptions,
+    target: () => ({ host: local.replace(/^\[|\]$/g, ''), port: address.port }),
+    // DSH_GO_GATEWAY_HOST: where the gateway listens (default every interface); 127.0.0.1 for runs that must not meet a firewall.
+    ...process.env.DSH_GO_GATEWAY_HOST ? { listen: { host: process.env.DSH_GO_GATEWAY_HOST } } : {}, ...gatewayOptions,
   });
   try {
     release = await claimHost(dataRoot, { v: 1, url: `http://${local}:${address.port}`, token, pid: process.pid, version: VERSION, build });
