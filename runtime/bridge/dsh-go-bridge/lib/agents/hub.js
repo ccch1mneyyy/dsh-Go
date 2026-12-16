@@ -636,7 +636,7 @@ export class AgentHub {
         options.push(SYNTHETIC_BYPASS_OPTION);
       }
       modes = { current: live.desiredMode ?? capabilities.modes.current(), options };
-    } else if (capabilities.permissions !== undefined || live.desiredMode !== undefined) {
+    } else if (capabilities.permissions !== undefined) {
       modes = { current: live.desiredMode ?? 'default', options: [DEFAULT_MODE_OPTION, SYNTHETIC_BYPASS_OPTION] };
     }
     return {
@@ -875,20 +875,31 @@ export class AgentHub {
   }
 
   async setMode(key, mode) {
+    if (!this.#live.has(key) && key.startsWith('dsh/') && this.#peers?.describe(key)) {
+      const result = await this.#peers.setMode(key, mode);
+      if (result !== undefined) return result;
+      throw new AgentError('unsupported', 'this session has no modes');
+    }
     const live = this.#require(key);
     const modes = live.session.capabilities.modes;
+    const canSyntheticBypass = live.session.capabilities.permissions !== undefined;
     const bypass = isBypassMode(mode);
     const wasSynthetic = live.syntheticBypass;
     const beforeEvents = live.modeEvents;
     if (bypass) {
-      let synthetic = modes === undefined;
-      if (!synthetic) {
+      let synthetic = false;
+      if (modes !== undefined) {
         try { await modes.set(mode); }
         catch (error) {
           if (this.#live.get(key) !== live) throw new AgentError('not-live', 'this session is no longer running on the host');
+          if (!canSyntheticBypass) throw error;
           synthetic = true;
           this.#logger?.warn?.(`agents: ${key} native bypass (${mode}) failed (${cleanAgentDiagnostic(error?.message ?? error)}); using synthetic bypass`);
         }
+      } else if (canSyntheticBypass) {
+        synthetic = true;
+      } else {
+        throw new AgentError('unsupported', 'this session has no modes');
       }
       if (this.#live.get(key) !== live) throw new AgentError('not-live', 'this session is no longer running on the host');
       live.autoApprove = true;
@@ -1145,7 +1156,10 @@ export class AgentHub {
           live.autoApprovedIds.add(requestId);
           try {
             const result = live.session.capabilities.permissions.respond(requestId, { kind: 'allow-once' });
-            Promise.resolve(result).catch(error => this.#logger?.warn?.(`agents: ${live.key} auto-approve failed (${cleanAgentDiagnostic(error?.message ?? error)})`));
+            Promise.resolve(result).catch(error => {
+              live.autoApprovedIds.delete(requestId);
+              this.#logger?.warn?.(`agents: ${live.key} auto-approve failed (${cleanAgentDiagnostic(error?.message ?? error)})`);
+            });
             continue;
           } catch (error) {
             live.autoApprovedIds.delete(requestId);
@@ -1198,7 +1212,7 @@ export class AgentHub {
     if (!modes) return;
     Promise.resolve().then(() => modes.set(mode)).catch(error => {
       if (this.#live.get(live.key) !== live || live.desiredMode !== mode) return;
-      if (isBypassMode(mode)) {
+      if (isBypassMode(mode) && live.session.capabilities.permissions !== undefined) {
         live.syntheticBypass = true;
         live.autoApprove = true;
         this.#logger?.warn?.(`agents: ${live.key} re-applying ${mode} failed (${cleanAgentDiagnostic(error?.message ?? error)}); using synthetic bypass`);
