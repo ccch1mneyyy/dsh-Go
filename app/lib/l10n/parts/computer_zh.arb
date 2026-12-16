@@ -7,6 +7,8 @@
   "computerErrUnreachable": "连不上 {name}。请确认它开着，并且和这台设备在同一个网络里。",
   "@computerErrUnreachable": {"placeholders": {"name": {"type": "String"}}},
   "computerNoDshTitle": "这台电脑上没有 DSH。其他 Agent 和蜂巢照常可用，对话、文件这些要 DSH。",
+  "computerDshIdleTitle": "DSH 还没启动。其他 Agent 和蜂巢照常可用，对话和文件要先启动它。",
+  "computerNoChatsYet": "启动 DSH 后，对话会列在这里",
   "computerStartDsh": "启动 DSH",
   "computerInstallDsh": "安装 DSH",
   "computerDshFailed": "DSH 没能启动：{error}",

@@ -19,6 +19,7 @@ import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import '../../desktop/platform.dart';
+import '../../desktop/ui/desktop_layout_state.dart';
 import 'hive_ask.dart';
 import 'hive_key.dart' show hiveConversationRoute;
 import 'hive_bits.dart';
@@ -40,6 +41,8 @@ Future<void> openHiveSession(
     if (!navigator.mounted) return;
     if (isDesktop) {
       navigator.popUntil((route) => route.isFirst);
+      // 对话 is another part of a computer's window.
+      ref.read(desktopSectionProvider.notifier).show(DesktopSection.chat);
     } else {
       unawaited(navigator.push(hiveConversationRoute(from)));
     }

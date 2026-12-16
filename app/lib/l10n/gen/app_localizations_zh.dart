@@ -10399,6 +10399,12 @@ class L10nZh extends L10n {
   String get computerNoDshTitle => '这台电脑上没有 DSH。其他 Agent 和蜂巢照常可用，对话、文件这些要 DSH。';
 
   @override
+  String get computerDshIdleTitle => 'DSH 还没启动。其他 Agent 和蜂巢照常可用，对话和文件要先启动它。';
+
+  @override
+  String get computerNoChatsYet => '启动 DSH 后，对话会列在这里';
+
+  @override
   String get computerStartDsh => '启动 DSH';
 
   @override

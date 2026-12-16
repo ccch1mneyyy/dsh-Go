@@ -503,6 +503,10 @@ class DrawerSessionList extends ConsumerWidget {
     final scope = ref.watch(drawerScopeProvider);
     if (scope == null) {
       if (ref.watch(readListLiveConnectionProvider) == null && !sessions.isLoading) return const _EmptyState();
+      // A computer whose DSH does not run has no conversations to list: that is no failure.
+      if (ref.watch(activeConnectionProvider.select((c) => c.value?.hasDsh == false))) {
+        return _Centered(child: EmptyView(compact: true, title: l10n.computerNoChatsYet));
+      }
       if (sessions.hasError) {
         return _Centered(
           child: EmptyView(

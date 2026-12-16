@@ -113,19 +113,23 @@ List<HiveSource> _hiveSources(Ref ref, {required bool across}) {
   }
 
   final active = ref.watch(activeHostProvider), connection = ref.watch(activeConnectionProvider).value;
-  final remote = active.kind != HostKind.local && connection != null && !connection.isLocal;
+  // The App's own device: the phone's engine, or on a computer that computer's host.
+  final here = isDesktop ? const HostRef.computer('this') : HostRef.local;
+  final own = !isDesktop
+      ? ref.watch(localConnectionProvider).value
+      : active == here
+      ? connection
+      : ref.watch(remoteConnectionProvider(here)).value;
+  final remote = active != here && active.kind != HostKind.local && connection != null && !connection.isLocal;
   // The picks are kept for the Host the App works with.
   if (connection?.client case final client? when client.canReachAgentBackends) ref.watch(_hiveDefaultsProvider(client));
-  final near = [
-    source(HostRef.local, ref.watch(localConnectionProvider).value, phone: true),
-    if (remote) source(active, connection, phone: false),
-  ];
+  final near = [source(here, own, phone: true), if (remote) source(active, connection, phone: false)];
   if (!across) return near;
   // Paired computers are devices of the hive too, connected for as long as it is shown.
   ref.watch(computerIntroductionsProvider);
   final others = [
     for (final computer in ref.watch(computersProvider.select((s) => s.computers.map((c) => c.id).toList())))
-      if (HostRef.computer(computer) != active) HostRef.computer(computer),
+      if (HostRef.computer(computer) != active && HostRef.computer(computer) != here) HostRef.computer(computer),
   ];
   return [
     ...near,

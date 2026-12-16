@@ -1711,7 +1711,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final link = ref.read(hostLinkProvider(host));
     final install = link is ComputerLink && !link.dshInstalled;
     return ChatIdleAction(
-      message: l10n.computerNoDshTitle,
+      message: install ? l10n.computerNoDshTitle : l10n.computerDshIdleTitle,
       label: install ? l10n.computerInstallDsh : l10n.computerStartDsh,
       onTap: () async {
         final messenger = ScaffoldMessenger.maybeOf(context);

@@ -3130,6 +3130,8 @@
   "computerErrVersion": "{name} runs a version this app cannot talk to. Update both.",
   "computerErrUnreachable": "Cannot reach {name}. Make sure it is on and on the same network as this device.",
   "computerNoDshTitle": "This computer has no DSH. Its other agents and the hive work as usual; conversations and files need DSH.",
+  "computerDshIdleTitle": "DSH is not running. Other agents and the hive work as usual; chats and files need it started.",
+  "computerNoChatsYet": "Chats appear here once DSH runs",
   "computerStartDsh": "Start DSH",
   "computerInstallDsh": "Install DSH",
   "computerDshFailed": "DSH did not start: {error}",

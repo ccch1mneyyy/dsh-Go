@@ -11466,6 +11466,13 @@ class L10nEn extends L10n {
       'This computer has no DSH. Its other agents and the hive work as usual; conversations and files need DSH.';
 
   @override
+  String get computerDshIdleTitle =>
+      'DSH is not running. Other agents and the hive work as usual; chats and files need it started.';
+
+  @override
+  String get computerNoChatsYet => 'Chats appear here once DSH runs';
+
+  @override
   String get computerStartDsh => 'Start DSH';
 
   @override

@@ -92,6 +92,11 @@ class _PairCardState extends ConsumerState<PairCard> {
     // Whichever side of the change had the code up, the devices then were the ones known.
     final shown = before?.gateway?.pairing != null ? before!.gateway : (gateway.pairing != null ? gateway : null);
     if (shown != null) _before ??= {for (final device in shown.devices) device.id};
+    // The one that took the code was removed again: a new code, not a device that is gone.
+    if (_arrived case final arrived? when !gateway.devices.any((device) => device.id == arrived.id)) {
+      _again();
+      return;
+    }
     final known = _before;
     if (known != null && _arrived == null) {
       final fresh = gateway.devices.where((device) => !known.contains(device.id)).firstOrNull;

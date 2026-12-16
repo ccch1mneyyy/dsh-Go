@@ -18918,6 +18918,18 @@ abstract class L10n {
   /// **'这台电脑上没有 DSH。其他 Agent 和蜂巢照常可用，对话、文件这些要 DSH。'**
   String get computerNoDshTitle;
 
+  /// No description provided for @computerDshIdleTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'DSH 还没启动。其他 Agent 和蜂巢照常可用，对话和文件要先启动它。'**
+  String get computerDshIdleTitle;
+
+  /// No description provided for @computerNoChatsYet.
+  ///
+  /// In zh, this message translates to:
+  /// **'启动 DSH 后，对话会列在这里'**
+  String get computerNoChatsYet;
+
   /// No description provided for @computerStartDsh.
   ///
   /// In zh, this message translates to:
