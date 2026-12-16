@@ -63,7 +63,7 @@ export const KINDS = [
     en: ['Cumin', 'Clove', 'Nutmeg', 'Ginger', 'Pepper', 'Paprika', 'Anise', 'Cardamom', 'Turmeric', 'Vanilla', 'Cinnamon', 'Caraway', 'Tarragon', 'Oregano', 'Dill', 'Mace'],
   },
   { // the hours of the day; Greek letters
-    zh: ['夜半', '鸡鸣', '平旦', '日出', '食时', '隅中', '日中', '日昳', '晡时', '日入', '黄昏', '人定', '破晓', '拂晓', '晌午', '薄暮'],
+    zh: ['夜半', '鸡鸣', '平旦', '日出', '子夜', '清晨', '日中', '午后', '傍晚', '日入', '黄昏', '人定', '破晓', '拂晓', '晌午', '薄暮'],
     en: ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon', 'Zeta', 'Eta', 'Theta', 'Iota', 'Kappa', 'Lambda', 'Sigma', 'Omega', 'Omicron', 'Upsilon', 'Rho'],
   },
   { // creatures of myth; gods
@@ -83,11 +83,11 @@ export const KINDS = [
     en: ['Kyoto', 'Vienna', 'Lisbon', 'Prague', 'Florence', 'Venice', 'Oslo', 'Cairo', 'Athens', 'Geneva', 'Havana', 'Seville', 'Bruges', 'Lima', 'Porto', 'Verona'],
   },
   { // coffee
-    zh: ['拿铁', '摩卡', '美式', '澳白', '手冲', '冷萃', '浓缩', '瑰夏', '曼宁', '耶加', '肯亚', '蓝山', '可娜', '冰滴', '馥白', '短笛'],
+    zh: ['拿铁', '摩卡', '美式', '澳白', '手冲', '冷萃', '浓缩', '瑰夏', '浅烘', '深烘', '水洗', '蓝山', '日晒', '冰滴', '馥白', '短笛'],
     en: ['Latte', 'Mocha', 'Espresso', 'Cortado', 'Macchiato', 'Ristretto', 'Lungo', 'Affogato', 'Doppio', 'Americano', 'Arabica', 'Robusta', 'Geisha', 'Bourbon', 'Typica', 'Kona'],
   },
   { // cloth
-    zh: ['云锦', '蜀锦', '宋锦', '缂丝', '香云', '素纱', '绫罗', '棉麻', '亚麻', '羊绒', '丝绒', '雪纺', '牛仔', '粗呢', '提花', '蜡染'],
+    zh: ['云锦', '蜀锦', '宋锦', '缂丝', '香云', '素纱', '绫罗', '棉麻', '亚麻', '羊绒', '丝绒', '雪纺', '织锦', '软缎', '提花', '蜡染'],
     en: ['Linen', 'Silk', 'Velvet', 'Denim', 'Tweed', 'Satin', 'Wool', 'Cotton', 'Cashmere', 'Chiffon', 'Flannel', 'Corduroy', 'Muslin', 'Brocade', 'Damask', 'Taffeta'],
   },
   { // spacecraft
