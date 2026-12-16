@@ -3,11 +3,13 @@
 # Nothing is sent through the operating system: no clicks, no keys, no UI Automation. The profile
 # (USERPROFILE, APPDATA, LOCALAPPDATA) is new, the PATH is yours, so installed agents are found and
 # signed in nowhere. Gateways listen on 127.0.0.1 only, so the firewall is never asked.
-# With -Exe the entry is a release folder (the zip's), else the debug build of the entry above.
+# With -Exe the entry is a release folder (build-desktop.ps1 -Entry integration_test/desktop_real.dart, unzipped);
+# -WithoutNodeOnPath takes node off the PATH so that only the one in the folder can start the host.
 param(
   [string]$Out = (Join-Path $PSScriptRoot '../../dist/real'),
   [string]$Exe,
   [switch]$Build,
+  [switch]$WithoutNodeOnPath,
   [string]$Flutter = $(if ($env:FLUTTER_BIN) { $env:FLUTTER_BIN } else { 'flutter' })
 )
 $ErrorActionPreference = 'Stop'
@@ -29,7 +31,12 @@ if (-not $Exe) {
   $Exe = Join-Path $app 'build/windows/x64/runner/Debug/dsh_go.exe'
 }
 
-$profileDir = (& node -e "console.log(require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'dsh-real-')))").Trim()
+$nodeExe = (Get-Command node).Source
+if ($WithoutNodeOnPath) {
+  # Proves the Node that ships with the app is the one that starts the host.
+  $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'node.exe')) }) -join ';'
+}
+$profileDir = (& $nodeExe -e "console.log(require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'dsh-real-')))").Trim()
 $env:DSH_REAL_OUT = $Out
 $env:DSH_REAL_REPO = $repo
 $env:DSH_REAL_SPARE = Join-Path $profileDir 'spare'
@@ -54,5 +61,5 @@ try {
   if (Test-Path $pidFile) { Stop-Process -Id ([int](Get-Content $pidFile -Raw)) -Force -ErrorAction SilentlyContinue }
   Start-Sleep -Seconds 3
   # Junctions inside would make Remove-Item walk out of the folder; Node's rmSync does not.
-  & node -e "require('fs').rmSync(process.argv[1], { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })" $profileDir
+  & $nodeExe -e "require('fs').rmSync(process.argv[1], { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })" $profileDir
 }

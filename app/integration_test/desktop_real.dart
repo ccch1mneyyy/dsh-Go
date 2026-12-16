@@ -109,6 +109,7 @@ Future<void> _walk() async {
   }
 
   await step('the app starts and the first run opens', () async {
+    _facts['bundled node'] = LocalHostPlace.ofThisComputer().bundledNode;
     await _until(() => _texts().contains('欢迎使用 DSH Go'), 60, 'the welcome of the first run');
     return {'language': Platform.localeName};
   });
@@ -238,8 +239,9 @@ Future<DshConnection> _startSecond() async {
   final repo = _env['DSH_REAL_REPO'] ?? (throw StateError('DSH_REAL_REPO'));
   final spare = _env['DSH_REAL_SPARE'] ?? (throw StateError('DSH_REAL_SPARE'));
   final home = Directory('$spare/home')..createSync(recursive: true);
+  final node = LocalHostPlace.ofThisComputer().bundledNode ?? 'node';
   final process = _second = await Process.start(
-    'node',
+    node,
     ['$repo/runtime/agent-host/bin/dsh-go-agents.js', 'serve', '--data', '$spare/data', '--host', '127.0.0.1'],
     environment: {
       'HOME': home.path,
