@@ -179,3 +179,5 @@ node --test runtime/tests/hive-*.test.mjs runtime/tests/room-conformance.test.mj
 ```
 
 `RUNS=2000` 让 `agent-rooms` 和 `agent-neighbours` 多跑随机场景，后者会随机掐断线路。录像用 `UPDATE_ROOM_CONFORMANCE=1`、`UPDATE_HIVE_CONFORMANCE=1` 重新生成。
+
+`hive-edges` 里是录像和随机场景抓不到的几条：链路上先送什么、一次送多少，经别的节点转读时放不放行，两条记录说同一件事时群取哪条。它们是把 `feed.js`、`node.js`、`room.js` 逐行故意改坏、看哪些改动没有测试失败找出来的；以后动这三个文件，照这个办法再查一遍。

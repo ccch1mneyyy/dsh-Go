@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -89,4 +90,41 @@ void main() {
     expect([for (final entry in feed.after(1)) entry.body], ['ab', 'next']);
     expect([for (final entry in feed.after(0)) entry.pos], [3, 4]);
   });
+
+  test('who may not read a feed does not get it through this node either', () async {
+    final a = HiveNode('A'), c = HiveNode('C');
+    final b = HiveNode('B', may: (peer, feed) => peer != 'C' || !feed.endsWith('/s'));
+    a.feed('s').append('not for C');
+    a.feed('hive').append('for all');
+    _wire(a, b);
+    _wire(b, c);
+    await _settle();
+    final got = <Object?>[];
+    var gone = false;
+    c
+      ..subscribe(
+        'A/s',
+        (entries, _) => got.addAll([for (final entry in entries) entry.body]),
+        onGone: () => gone = true,
+      )
+      ..subscribe('A/hive', (entries, _) => got.addAll([for (final entry in entries) entry.body]));
+    await _settle();
+    expect(got, ['for all']);
+    expect(gone, isTrue, reason: 'to C there is no such feed');
+  });
+}
+
+void _wire(HiveNode x, HiveNode y) {
+  late final HiveLink toX;
+  final toY = x.link(
+    y.id,
+    (frame) => scheduleMicrotask(() => toX.receive(jsonDecode(jsonEncode(frame)) as List<Object?>)),
+  );
+  toX = y.link(x.id, (frame) => scheduleMicrotask(() => toY.receive(jsonDecode(jsonEncode(frame)) as List<Object?>)));
+}
+
+Future<void> _settle() async {
+  for (var i = 0; i < 12; i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
 }
