@@ -164,7 +164,7 @@ class _RoomPageState extends ConsumerState<RoomPage> {
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: dshSystemOverlay(theme.brightness),
-      child: AppBackdrop(
+      child: HiveBackdrop(
         child: Scaffold(
           backgroundColor: Colors.transparent,
           body: SafeArea(

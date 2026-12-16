@@ -89,7 +89,13 @@ class HiveSource {
 }
 
 /// The phone first, then the Host the App works with when that is another device.
-final hiveSourcesProvider = Provider.autoDispose<List<HiveSource>>((ref) {
+final hiveSourcesProvider = Provider.autoDispose<List<HiveSource>>((ref) => _hiveSources(ref, across: true));
+
+/// The same without the paired computers: nothing is connected for it that the chat does
+/// not hold already. What the key in the chat's header goes by.
+final hiveNearProvider = Provider.autoDispose<HiveModel>((ref) => HiveModel.of(_hiveSources(ref, across: false)));
+
+List<HiveSource> _hiveSources(Ref ref, {required bool across}) {
   HiveSource source(HostRef host, HostConnection? connection, {required bool phone}) {
     final client = connection?.client, reach = client != null && client.canReachAgentBackends;
     final view = reach ? ref.watch(_hiveViewProvider(client)).value : null;
@@ -110,6 +116,11 @@ final hiveSourcesProvider = Provider.autoDispose<List<HiveSource>>((ref) {
   final remote = active.kind != HostKind.local && connection != null && !connection.isLocal;
   // The picks are kept for the Host the App works with.
   if (connection?.client case final client? when client.canReachAgentBackends) ref.watch(_hiveDefaultsProvider(client));
+  final near = [
+    source(HostRef.local, ref.watch(localConnectionProvider).value, phone: true),
+    if (remote) source(active, connection, phone: false),
+  ];
+  if (!across) return near;
   // Paired computers are devices of the hive too, connected for as long as it is shown.
   ref.watch(computerIntroductionsProvider);
   final others = [
@@ -117,12 +128,11 @@ final hiveSourcesProvider = Provider.autoDispose<List<HiveSource>>((ref) {
       if (HostRef.computer(computer) != active) HostRef.computer(computer),
   ];
   return [
-    source(HostRef.local, ref.watch(localConnectionProvider).value, phone: true),
-    if (remote) source(active, connection, phone: false),
+    ...near,
     if (ref.watch(settingsProvider.select((s) => s.loaded && s.hiveAcross)))
       for (final host in others) source(host, ref.watch(remoteConnectionProvider(host)).value, phone: false),
   ];
-});
+}
 
 /// A cell of the honeycomb: an agent, or the person.
 @immutable

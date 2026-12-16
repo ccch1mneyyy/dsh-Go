@@ -3,6 +3,9 @@
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 
+import '../../desktop/platform.dart';
+import '../wallpaper/wallpaper_backdrop.dart';
+
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/hive_state.dart';
@@ -423,4 +426,15 @@ Future<bool> hiveTry(BuildContext context, Future<void> Function() ask) async {
     messenger?.showSnackBar(SnackBar(content: Text(l10n.roomFailed(error.message))));
     return false;
   }
+}
+
+/// What the hive's pages stand on: the person's wallpaper, as the chat does. A computer's
+/// window draws it once behind all its pages.
+class HiveBackdrop extends StatelessWidget {
+  const HiveBackdrop({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => isDesktop ? child : WallpaperBackdrop(child: child);
 }

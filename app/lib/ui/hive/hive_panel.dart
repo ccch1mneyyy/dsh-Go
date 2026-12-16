@@ -13,6 +13,7 @@ import '../../state/agent_backend_state.dart';
 import '../../state/agents_state.dart' show selectConversation;
 import '../../state/hive_state.dart';
 import '../../state/hosts_state.dart';
+import '../../state/sessions_state.dart';
 import '../../state/settings_state.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
@@ -21,16 +22,26 @@ import 'hive_bits.dart';
 import 'hive_doing.dart';
 import 'hive_map.dart' show HiveTint, hiveCellState;
 
-/// Shows the conversation [cell] works in: its Host becomes the App's, its agent the
-/// chat's.
+/// Shows the conversation [cell] works in, or a new one with it when it has none: its Host
+/// becomes the App's, its agent the chat's.
 Future<void> openHiveSession(WidgetRef ref, NavigatorState navigator, HiveModel model, HiveCell cell) async {
   final session = cell.session, host = model.devices[cell.device];
-  if (session == null) return;
-  final id = session.substring(session.indexOf('/') + 1);
-  final summary = host.view.sessions.where((each) => each.key == session).firstOrNull;
   if (ref.read(activeHostProvider) != host.host) ref.read(activeHostProvider.notifier).select(host.host);
   final choice = ref.read(agentBackendChoiceProvider.notifier);
-  if (cell.agent == 'dsh') {
+  final dsh = cell.agent == 'dsh';
+  if (session == null) {
+    await choice.select(dsh ? null : cell.agent);
+    if (dsh) {
+      ref.read(currentSessionProvider.notifier).select(null);
+    } else {
+      unawaited(ref.read(agentChatProvider.notifier).newChat());
+    }
+    if (navigator.mounted) navigator.popUntil((route) => route.isFirst);
+    return;
+  }
+  final id = session.substring(session.indexOf('/') + 1);
+  final summary = host.view.sessions.where((each) => each.key == session).firstOrNull;
+  if (dsh) {
     await choice.select(null);
     selectConversation(ref, id);
   } else {
@@ -127,7 +138,7 @@ class _HivePanelState extends ConsumerState<HivePanel> {
     );
   }
 
-  Widget _head(BuildContext context, {Widget? mark, required String name, required String about}) {
+  Widget _head(BuildContext context, {Widget? mark, required String name, required String about, Widget? action}) {
     final theme = Theme.of(context);
     return Row(
       spacing: 12,
@@ -147,6 +158,7 @@ class _HivePanelState extends ConsumerState<HivePanel> {
             ],
           ),
         ),
+        ?action,
         IconButton(
           tooltip: context.l10n.hiveClose,
           visualDensity: VisualDensity.compact,
@@ -179,8 +191,22 @@ class _HivePanelState extends ConsumerState<HivePanel> {
           about: [
             if (!cell.isYou) device.name,
             if (task == null) hiveCellState(l10n, cell) else cell.waiting ? l10n.hiveWaitsForYou : l10n.hiveBusy,
-            if (talk.isNotEmpty) l10n.hiveExchanged(talk.length),
           ].join(' · '),
+          // The way into its conversation, where the thumb already is.
+          action: cell.isYou || device.watch == null
+              ? null
+              : FilledButton.tonalIcon(
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 36),
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.fromLTRB(12, 0, 8, 0),
+                    textStyle: theme.textTheme.labelLarge,
+                  ),
+                  onPressed: () => unawaited(openHiveSession(ref, Navigator.of(context), model, cell)),
+                  iconAlignment: IconAlignment.end,
+                  icon: const Icon(AppIcons.disclosure, size: 13),
+                  label: Text(cell.session == null ? l10n.hiveNewChatWith : l10n.hiveOpenChat),
+                ),
         ),
         if (task != null) ...[
           const SizedBox(height: 12),
@@ -273,17 +299,6 @@ class _HivePanelState extends ConsumerState<HivePanel> {
           ),
         if (!cell.isYou && device.watch != null) ...[
           const SizedBox(height: 10),
-          if (cell.session != null) ...[
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: HiveKey(
-                label: l10n.hiveOpenChat,
-                leading: const Icon(AppIcons.chat, size: 16),
-                onTap: () => unawaited(openHiveSession(ref, Navigator.of(context), model, cell)),
-              ),
-            ),
-            const SizedBox(height: 10),
-          ],
           HiveInput(key: ValueKey(cell.id), hint: hiveSayTo(l10n, cell.name), onSend: (text) => _say(cell, text)),
         ],
       ],

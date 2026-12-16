@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../state/hive_front_state.dart';
+import '../../state/settings_state.dart';
 
 /// Says that the person has [room] before them ('' for the whole hive) while the page is on
 /// top, so that nobody tells them what they can see.
@@ -22,7 +23,15 @@ class _HiveInFrontState extends ConsumerState<HiveInFront> {
   bool _front = false;
 
   /// Not while the tree is being built.
-  void _tell(bool front) => scheduleMicrotask(() => front ? _pages.show(this, widget.room) : _pages.hide(this));
+  void _tell(bool front) => scheduleMicrotask(() {
+    if (front) {
+      _pages.show(this, widget.room);
+      // From now on every conversation shows the way back here (hive_key.dart).
+      unawaited(ref.read(settingsProvider.notifier).markHiveSeen());
+    } else {
+      _pages.hide(this);
+    }
+  });
 
   @override
   void didChangeDependencies() {

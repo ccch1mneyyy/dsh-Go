@@ -8522,7 +8522,17 @@
     }
   },
   "hiveEverybody": "大家",
-  "hiveOpenChat": "打开会话",
+  "hiveOpenChat": "进入对话",
+  "hiveNewChatWith": "新对话",
+  "hiveKeyTooltip": "蜂巢",
+  "hiveKeyRoom": "回到群「{room}」",
+  "@hiveKeyRoom": {
+    "placeholders": {
+      "room": {
+        "type": "String"
+      }
+    }
+  },
   "hiveSend": "发送",
   "hiveClose": "关闭",
   "hiveExchanged": "来往 {count} 条",

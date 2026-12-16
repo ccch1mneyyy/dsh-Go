@@ -232,7 +232,7 @@ class _HiveMapState extends State<HiveMap> with SingleTickerProviderStateMixin {
                       motion: _motion,
                       size: radius * 0.92,
                       label: hiveCellLabel(l10n, model, cell),
-                      onTap: () => widget.onPick?.call(widget.picked == cell.id ? null : cell.id),
+                      onTap: () => widget.onPick?.call(cell.id),
                     ),
                   ),
               Positioned.fill(

@@ -11,6 +11,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../chat/support/harness.dart';
 import 'hive_sample.dart';
@@ -115,13 +116,36 @@ void main() {
     await tester.tap(find.bySemanticsLabel(RegExp('^Codex，书房电脑，补登录测试')));
     await run(tester, 600);
     expect(find.text('测出错重试'), findsOneWidget);
-    expect(find.text('打开会话'), findsOneWidget);
+    expect(find.text('进入对话'), findsOneWidget, reason: 'the first thing the panel offers');
     await tester.tap(find.byTooltip('关闭'));
     await run(tester, 600);
     await tester.tap(find.text('发版检查'));
     await run(tester, 900);
     expect(find.byType(RoomPage), findsOneWidget);
     expect(find.text('正式密钥'), findsOneWidget);
+    semantics.dispose();
+  });
+
+  testWidgets('the cell in hand, tapped again, is entered: the hive gives way to its conversation', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final semantics = tester.ensureSemantics();
+    await open(
+      tester,
+      Builder(
+        builder: (context) =>
+            TextButton(onPressed: () => Navigator.of(context).push(HivePage.route()), child: const Text('chat')),
+      ),
+    );
+    await tester.tap(find.text('chat'));
+    await run(tester, 600);
+    final codex = find.bySemanticsLabel(RegExp('^Codex，书房电脑，补登录测试'));
+    await tester.tap(codex);
+    await run(tester, 600);
+    expect(find.byType(HivePage), findsOneWidget);
+    await tester.tap(codex);
+    await run(tester, 900);
+    expect(find.byType(HivePage), findsNothing);
+    expect(find.text('chat'), findsOneWidget);
     semantics.dispose();
   });
 

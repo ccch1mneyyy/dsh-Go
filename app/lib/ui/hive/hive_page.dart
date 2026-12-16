@@ -116,6 +116,16 @@ class _HivePageState extends ConsumerState<HivePage> {
   }
 
   void _pick({String? cell, int? device}) {
+    // The cell in hand, tapped again: into its conversation.
+    if (cell != null && cell == _picked) {
+      final model = ref.read(hiveProvider), picked = model.cells[cell];
+      if (picked != null && !picked.isYou && model.devices[picked.device].watch != null) {
+        unawaited(openHiveSession(ref, Navigator.of(context), model, picked));
+        return;
+      }
+      // Nothing to enter (the person, a device out of reach): put down again.
+      cell = null;
+    }
     if (cell != null || device != null) Feel.tick();
     setState(() {
       _picked = cell;
@@ -309,7 +319,7 @@ class _HivePageState extends ConsumerState<HivePage> {
         );
       },
     );
-    return AppBackdrop(
+    return HiveBackdrop(
       child: Scaffold(
         backgroundColor: Colors.transparent,
         // Past this the three columns stop growing apart and stand together in the middle.
