@@ -5,6 +5,10 @@ import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'windows_firewall.dart';
+
+export 'windows_firewall.dart' show WindowsFirewallOutcome, WindowsFirewallResult;
+
 enum ThisComputerPhase { starting, ready, failed }
 
 @immutable
@@ -30,6 +34,13 @@ abstract class ThisComputerController extends Notifier<ThisComputer> {
   Future<void> join(String link);
   Future<void> rename(String name);
   Future<void> remove(String deviceId);
+
+  /// Elevates (Windows UAC, after user consent) to add the Private-network inbound allow rule
+  /// for the bundled `node.exe` and refreshes [GatewayState.firewall].
+  Future<WindowsFirewallResult> allowFirewall() async => const WindowsFirewallResult.unavailable();
+
+  /// Re-reads [GatewayState.firewall] from the host without elevating.
+  Future<void> refreshFirewall() async {}
 }
 
 /// The desktop app gives the real one (app/lib/desktop/local_computer.dart); tests a fake.

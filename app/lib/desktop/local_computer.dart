@@ -16,6 +16,7 @@ import '../state/connection_state.dart' show thisHostPlaceProvider;
 import '../state/hosts_state.dart' show HostRef, defaultHostProvider;
 import 'dsh_presence.dart';
 import 'this_computer.dart';
+import 'windows_firewall.dart';
 
 enum LocalHostFailure { noNode, oldNode, failed }
 
@@ -312,6 +313,21 @@ class LocalComputerController extends ThisComputerController {
 
   @override
   Future<void> remove(String deviceId) => _do('remove', id: deviceId);
+
+  @override
+  Future<WindowsFirewallResult> allowFirewall() async {
+    final program = ref.read(localHostPlaceProvider).bundledNode;
+    final result = await ref.read(windowsFirewallProvider).allowHost(program: program);
+    if (result.isAllowed && ref.mounted && _connection != null) {
+      await _do('firewall');
+    }
+    return result;
+  }
+
+  @override
+  Future<void> refreshFirewall() async {
+    if (_connection != null) await _do('firewall');
+  }
 }
 
 final localComputerProvider = NotifierProvider<LocalComputerController, ThisComputer>(LocalComputerController.new);
