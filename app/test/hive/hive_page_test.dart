@@ -11,6 +11,7 @@ import 'package:dsh_app/ui/hive/hive_page.dart';
 import 'package:dsh_app/ui/hive/hive_timeline.dart';
 import 'package:dsh_app/ui/hive/room_page.dart';
 import 'package:dsh_app/ui/hive/hive_recipient.dart';
+import 'package:dsh_app/ui/hive/room_dock.dart';
 import 'package:dsh_app/ui/hive/room_side.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
@@ -321,12 +322,20 @@ void main() {
     expect(said, hasLength(1));
   });
 
-  testWidgets('who works shows under the talk; the tasks open upwards from the capsule', (tester) async {
+  testWidgets('over the composer: who is at what in front, the tasks behind; each opens upwards once laid out', (
+    tester,
+  ) async {
     await open(tester, const RoomPage(room: 'r1'));
     // A task that is done names what it made, the first few of it.
     expect(find.text('submit_button.dart'), findsOneWidget);
-    // Nobody has said a word about it, and still it is there.
+    // Nobody has said a word about it, and still it is there: one of them on the line, the rest counted.
     expect(find.text('编辑 login_test.dart'), findsOneWidget);
+    final more = find.descendant(of: find.byType(RoomDock), matching: find.text('+1'));
+    expect(more, findsOneWidget);
+    expect(find.text('读取 api.dart'), findsNothing);
+    // Folded, a tap lays the two cards out; then each answers for itself.
+    await tester.tap(find.text('编辑 login_test.dart'), warnIfMissed: false);
+    await run(tester, 900);
     expect(find.text('写更新说明').hitTestable(), findsNothing);
     await tester.tap(find.text('2/5'));
     await run(tester, 600);
@@ -335,6 +344,10 @@ void main() {
     await tester.tap(find.text('2/5'));
     await run(tester, 600);
     expect(find.text('写更新说明').hitTestable(), findsNothing);
+
+    await tester.tap(more);
+    await run(tester, 600);
+    expect(find.text('读取 api.dart').hitTestable(), findsOneWidget, reason: 'everybody at work, a line each');
   });
 
   testWidgets('the rest of a room is a pull to the left away, and "back" puts it away first', (tester) async {

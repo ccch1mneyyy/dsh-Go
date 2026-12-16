@@ -30,37 +30,57 @@ String roomSpan(L10n l10n, int from, int to) {
 }
 
 /// Something an agent did or does: its sign and its words.
-typedef _Deed = ({IconData icon, String text});
+typedef HiveDeed = ({IconData icon, String text});
 
 /// One who shows in the pane: its cell, the task it has in hand, and (outside a room) where it is.
 typedef HiveLiveOf = ({HiveCell cell, RoomTask? task, String? where});
 
 /// The members of [room] that are at work.
-class RoomLive extends StatelessWidget {
-  const RoomLive({super.key, required this.room, required this.model, required this.now, required this.onOpen});
+List<HiveLiveOf> roomWorkers(HiveRoom room, HiveModel model) => [
+  for (final seat in room.view.seats.values)
+    if (model.cells[room.cells[seat.id]] case final cell? when cell.busy)
+      (cell: cell, task: room.view.held(seat.id), where: null),
+];
 
-  final HiveRoom room;
-  final HiveModel model;
-  final int now;
+/// What each of those watched does now, what it did just before (the latest last), and since
+/// when it is at it. The Host tells only what goes on now; what went before is what was seen
+/// here, so this is kept by whoever stays while the lines themselves come and go.
+class HiveLiveMemory {
+  final doing = <String, HiveDeed>{}, before = <String, List<HiveDeed>>{}, since = <String, int>{};
 
-  /// Into that one's own conversation, where all of it is.
-  final ValueChanged<HiveCell> onOpen;
-
-  @override
-  Widget build(BuildContext context) => HiveLive(
-    who: [
-      for (final seat in room.view.seats.values)
-        if (model.cells[room.cells[seat.id]] case final cell? when cell.busy)
-          (cell: cell, task: room.view.held(seat.id), where: null),
-    ],
-    now: now,
-    onOpen: onOpen,
-  );
+  void note(List<HiveLiveOf> who, int now) {
+    final here = {for (final each in who) each.cell.id};
+    for (final gone in since.keys.where((id) => !here.contains(id)).toList()) {
+      doing.remove(gone);
+      before.remove(gone);
+      since.remove(gone);
+    }
+    for (final (:cell, task: _, where: _) in who) {
+      since.putIfAbsent(cell.id, () => now);
+      final call = cell.doing;
+      if (call == null) continue;
+      final deed = (icon: hiveDoingIcon(call), text: hiveDoingText(call));
+      if (deed.text == doing[cell.id]?.text) continue;
+      if (doing[cell.id] case final was?) {
+        final earlier = before.putIfAbsent(cell.id, () => [])..add(was);
+        if (earlier.length > 2) earlier.removeAt(0);
+      }
+      doing[cell.id] = deed;
+    }
+  }
 }
 
 /// Whoever of [who] is at work or waits, a line each in one quiet pane.
 class HiveLive extends StatefulWidget {
-  const HiveLive({super.key, required this.who, required this.now, required this.onOpen, this.top = 12});
+  const HiveLive({
+    super.key,
+    required this.who,
+    required this.now,
+    required this.onOpen,
+    this.top = 12,
+    this.memory,
+    this.bare = false,
+  });
 
   final List<HiveLiveOf> who;
   final int now;
@@ -69,13 +89,19 @@ class HiveLive extends StatefulWidget {
   /// The air over the pane while there is one.
   final double top;
 
+  /// Kept by the one that shows this, when the lines may go while that one stays.
+  final HiveLiveMemory? memory;
+
+  /// The lines alone, for a place that is a pane already.
+  final bool bare;
+
   @override
   State<HiveLive> createState() => _HiveLiveState();
 }
 
 class _HiveLiveState extends State<HiveLive> with SingleTickerProviderStateMixin {
-  /// What each does now, what it did just before (the latest last), and since when it is at it.
-  final _doing = <String, _Deed>{}, _before = <String, List<_Deed>>{}, _since = <String, int>{};
+  late final _own = HiveLiveMemory();
+  HiveLiveMemory get _memory => widget.memory ?? _own;
 
   /// One turn of the light round whoever works.
   late final _turn = AnimationController(vsync: this, duration: const Duration(milliseconds: 1800));
@@ -114,31 +140,39 @@ class _HiveLiveState extends State<HiveLive> with SingleTickerProviderStateMixin
     alive ? _turn.repeat() : _turn.stop();
   }
 
-  /// The Host tells only what goes on now; what went before is what was seen here.
-  void _note() {
-    final here = {for (final each in widget.who) each.cell.id};
-    for (final gone in _since.keys.where((id) => !here.contains(id)).toList()) {
-      _doing.remove(gone);
-      _before.remove(gone);
-      _since.remove(gone);
-    }
-    for (final (:cell, task: _, where: _) in widget.who) {
-      _since.putIfAbsent(cell.id, () => widget.now);
-      final doing = cell.doing;
-      if (doing == null) continue;
-      final deed = (icon: hiveDoingIcon(doing), text: hiveDoingText(doing));
-      if (deed.text == _doing[cell.id]?.text) continue;
-      if (_doing[cell.id] case final was?) {
-        final before = _before.putIfAbsent(cell.id, () => [])..add(was);
-        if (before.length > 2) before.removeAt(0);
-      }
-      _doing[cell.id] = deed;
-    }
-  }
+  void _note() => _memory.note(widget.who, widget.now);
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context), who = widget.who;
+    final lines = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final (index, (:cell, :task, :where)) in who.indexed) ...[
+          if (index > 0)
+            Divider(
+              height: 1,
+              thickness: 0.5,
+              indent: 46,
+              endIndent: 12,
+              color: DshColors.of(context).textTertiary.withValues(alpha: 0.22),
+            ),
+          _Line(
+            key: ValueKey(cell.id),
+            cell: cell,
+            task: task,
+            where: where,
+            doing: _memory.doing[cell.id],
+            before: _memory.before[cell.id] ?? const [],
+            since: task?.since ?? _memory.since[cell.id] ?? widget.now,
+            now: widget.now,
+            turn: _turn,
+            onTap: () => widget.onOpen(cell),
+          ),
+        ],
+      ],
+    );
+    if (widget.bare) return lines;
     final pane = who.isEmpty
         ? const SizedBox(width: double.infinity)
         : Padding(
@@ -151,33 +185,7 @@ class _HiveLiveState extends State<HiveLive> with SingleTickerProviderStateMixin
                 ),
                 shape: const RoundedSuperellipseBorder(borderRadius: AppShape.radiusMd),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (final (index, (:cell, :task, :where)) in who.indexed) ...[
-                    if (index > 0)
-                      Divider(
-                        height: 1,
-                        thickness: 0.5,
-                        indent: 46,
-                        endIndent: 12,
-                        color: DshColors.of(context).textTertiary.withValues(alpha: 0.22),
-                      ),
-                    _Line(
-                      key: ValueKey(cell.id),
-                      cell: cell,
-                      task: task,
-                      where: where,
-                      doing: _doing[cell.id],
-                      before: _before[cell.id] ?? const [],
-                      since: task?.since ?? _since[cell.id] ?? widget.now,
-                      now: widget.now,
-                      turn: _turn,
-                      onTap: () => widget.onOpen(cell),
-                    ),
-                  ],
-                ],
-              ),
+              child: lines,
             ),
           );
     // With motion off there is nothing to ease: it is simply there, or not.
@@ -210,8 +218,8 @@ class _Line extends StatelessWidget {
 
   /// The device it is on and the room it works in, where that is not plain from the page.
   final String? where;
-  final _Deed? doing;
-  final List<_Deed> before;
+  final HiveDeed? doing;
+  final List<HiveDeed> before;
   final int since;
   final int now;
   final Animation<double> turn;
@@ -245,7 +253,7 @@ class _Line extends StatelessWidget {
               SizedBox.square(
                 dimension: 26,
                 child: CustomPaint(
-                  painter: _Ring(
+                  painter: HiveLiveRing(
                     turn: alive ? turn : null,
                     track: colors.textTertiary.withValues(alpha: 0.3),
                     light: tint.honey,
@@ -382,8 +390,9 @@ class _Line extends StatelessWidget {
 }
 
 /// A thin ring, and while [turn] runs a short light going round it.
-class _Ring extends CustomPainter {
-  _Ring({required this.turn, required this.track, required this.light}) : super(repaint: turn);
+/// A ring a light goes round while [turn] runs.
+class HiveLiveRing extends CustomPainter {
+  HiveLiveRing({required this.turn, required this.track, required this.light}) : super(repaint: turn);
 
   final Animation<double>? turn;
   final Color track;
@@ -404,5 +413,5 @@ class _Ring extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_Ring old) => old.turn != turn || old.track != track || old.light != light;
+  bool shouldRepaint(HiveLiveRing old) => old.turn != turn || old.track != track || old.light != light;
 }

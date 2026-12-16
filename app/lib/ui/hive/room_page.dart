@@ -40,12 +40,12 @@ import 'hive_ask.dart';
 import '../../state/attachments.dart';
 import 'hive_bits.dart';
 import 'hive_files.dart';
-import 'hive_doing.dart';
 import 'hive_front.dart';
 import 'hive_map.dart' show HiveTint;
 import 'hive_page.dart' show HivePage, hiveClockProvider;
 import 'hive_panel.dart' show openHiveSession;
-import 'room_live.dart';
+import 'room_dock.dart';
+import 'room_live.dart' show roomSpan;
 import 'room_made.dart';
 import 'room_side.dart';
 import 'hive_recipient.dart';
@@ -72,9 +72,6 @@ class _RoomPageState extends ConsumerState<RoomPage> {
   final _line = FocusNode();
   final _side = GlobalKey<RoomSideSheetState>();
   final _dial = GlobalKey();
-
-  /// The tasks are open over the capsule.
-  bool _board = false;
 
   /// Pictures and files that go with the next words.
   final _files = <DraftAttachment>[];
@@ -125,14 +122,19 @@ class _RoomPageState extends ConsumerState<RoomPage> {
       _opened = true;
       _old.addAll(events.map((event) => event.id));
     }
-    final doing = view.tasks.values.where((task) => task.state == RoomTaskState.doing).toList();
     final question = room.question, to = view.seats[_to], stuck = model.stuck(room, now);
 
     final wide = MediaQuery.sizeOf(context).width >= HivePage.wideMin;
     // What waits under the talk: work going on, what is held up, the line to write on.
     final foot = <Widget>[
-      if (view.paused || doing.isNotEmpty || stuck != null || view.tasks.isNotEmpty)
-        _working(context, model, room, doing, stuck, now, folds: !wide),
+      RoomDock(
+        room: room,
+        model: model,
+        now: now,
+        stuck: stuck,
+        opens: !wide,
+        onOpen: (cell) => _enter(model, room, cell),
+      ),
       // Answered here; a Host that does not say what is asked still names who waits.
       HiveAsks(
         asks: hiveAsksOf(model, room: room.id),
@@ -479,13 +481,9 @@ class _RoomPageState extends ConsumerState<RoomPage> {
         reverse: true,
         physics: AppMotion.scrollPhysics(context),
         padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
-        itemCount: events.length + 1,
+        itemCount: events.length,
         itemBuilder: (context, index) {
-          // Under the last words: who is at work now, and on what.
-          if (index == 0) {
-            return RoomLive(room: room, model: model, now: now, onOpen: (cell) => _enter(model, room, cell));
-          }
-          final at = events.length - index, event = events[at], before = at == 0 ? null : events[at - 1];
+          final at = events.length - 1 - index, event = events[at], before = at == 0 ? null : events[at - 1];
           final goesOn =
               before != null &&
               before.kind == HiveEventKind.say &&
@@ -552,145 +550,6 @@ class _RoomPageState extends ConsumerState<RoomPage> {
               ),
             ],
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _working(
-    BuildContext context,
-    HiveModel model,
-    HiveRoom room,
-    List<RoomTask> doing,
-    RoomTask? stuck,
-    int now, {
-    required bool folds,
-  }) {
-    final l10n = context.l10n, theme = Theme.of(context), view = room.view, watch = room.source.watch;
-    final still = view.paused || stuck != null, tasks = view.tasks.length;
-    String name(String? seat) => view.seats[seat] == null ? '' : hiveSeatName(view.seats[seat]!);
-    final silent = doing.where((task) => model.cells[room.cells[task.who]]?.still != null).firstOrNull;
-    final opens = folds && tasks > 0, open = opens && _board;
-    final line = Padding(
-      padding: const EdgeInsets.fromLTRB(12, 5, 5, 5),
-      child: Row(
-        spacing: 8,
-        children: [
-          if (!still)
-            HiveMarkStack([
-              for (final task in doing)
-                if (view.seats[task.who] case final seat?) (agent: seat.agent, name: seat.label),
-            ]),
-          Expanded(
-            child: Text(
-              view.paused
-                  ? l10n.roomPaused
-                  : stuck != null
-                  ? l10n.roomStuck(stuck.title)
-                  : silent != null
-                  ? l10n.hiveStillWho(
-                      name(silent.who),
-                      hiveStillMinutes(model.cells[room.cells[silent.who]]!.still!, now),
-                    )
-                  // What each one is at this moment is under the talk; here, how the tasks stand.
-                  : roomStatus(l10n, room, model, now).$1,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-            ),
-          ),
-          if (tasks > 0) ...[
-            Text(
-              '${room.done}/$tasks',
-              style: AppType.tabular(theme.textTheme.labelMedium!.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-            ),
-            SizedBox(width: 34, child: HiveSegments(view)),
-          ],
-          if (!still && watch != null)
-            IconButton(
-              tooltip: l10n.roomStopAll,
-              visualDensity: VisualDensity.compact,
-              iconSize: 14,
-              style: IconButton.styleFrom(backgroundColor: theme.colorScheme.onSurface.withValues(alpha: 0.06)),
-              color: theme.colorScheme.onSurfaceVariant,
-              onPressed: () {
-                Feel.press();
-                unawaited(hiveTry(context, () => watch.stopRoom(room.id)));
-              },
-              icon: const Icon(AppIcons.stop),
-            )
-          else if (!opens)
-            const SizedBox(width: 8, height: 30),
-          if (opens)
-            Padding(
-              padding: EdgeInsetsDirectional.only(start: still || watch == null ? 9 : 1, end: 9, top: 9, bottom: 9),
-              child: AnimatedRotation(
-                // Up while folded, down once open.
-                turns: open ? 0.25 : -0.25,
-                duration: AppMotion.of(context, AppMotion.collapse),
-                curve: AppMotion.collapseCurve,
-                child: Icon(AppIcons.disclosure, size: 12, color: DshColors.of(context).textTertiary),
-              ),
-            ),
-        ],
-      ),
-    );
-    // The capsule over the composer, as the chat has one: how the tasks stand. A tap opens them
-    // upwards, where they are; the rest of the room is at the side.
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 2, 12, 2),
-      child: GlassSurface(
-        tier: GlassTier.chrome,
-        borderRadius: const BorderRadius.all(Radius.circular(21)),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (opens)
-              ExpandReveal(
-                open: open,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: RoomTaskList(
-                        room: room,
-                        model: model,
-                        now: now,
-                        most:
-                            MediaQuery.sizeOf(context).height *
-                            (MediaQuery.viewInsetsOf(context).bottom > 0 ? 0.2 : 0.44),
-                      ),
-                    ),
-                    Divider(
-                      height: 1,
-                      thickness: 0.5,
-                      indent: 14,
-                      endIndent: 14,
-                      color: DshColors.of(context).textTertiary.withValues(alpha: 0.28),
-                    ),
-                  ],
-                ),
-              ),
-            if (opens)
-              Semantics(
-                button: true,
-                expanded: open,
-                label: l10n.roomBoard,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () {
-                    Feel.tap();
-                    setState(() => _board = !_board);
-                  },
-                  child: line,
-                ),
-              )
-            else
-              line,
-          ],
         ),
       ),
     );
@@ -826,16 +685,30 @@ class _WordsState extends State<_Words> {
     final to = event.all || event.to.firstOrNull == HiveCell.you ? null : widget.model.who(event.to.firstOrNull);
     // Whom it is for leads the line, unless the words are more than a line of text.
     final plain = !_long && !event.text.trim().contains(_marked);
-    final mention = Row(
-      mainAxisSize: MainAxisSize.min,
-      spacing: 4,
-      children: [
-        HiveMark.of(to, size: 17),
-        Text(
-          to?.name ?? '',
-          style: theme.textTheme.bodyMedium?.copyWith(color: scheme.primary, fontWeight: FontWeight.w600),
+    // "@椴树" on a tint: a mark and a name alone would read as who says it, as the line over a bubble does.
+    final mention = DecoratedBox(
+      decoration: ShapeDecoration(
+        color: scheme.primary.withValues(alpha: tint.dark ? 0.2 : 0.1),
+        shape: const RoundedSuperellipseBorder(borderRadius: BorderRadius.all(Radius.circular(7))),
+      ),
+      child: Padding(
+        padding: const EdgeInsetsDirectional.fromSTEB(3, 2, 7, 2),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 4,
+          children: [
+            HiveMark.of(to, size: 17),
+            Text(
+              '@${to?.name ?? ''}',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: scheme.primary,
+                fontWeight: FontWeight.w600,
+                height: 1.3,
+              ),
+            ),
+          ],
         ),
-      ],
+      ),
     );
     final bubble = Material(
       color: you ? scheme.primary.withValues(alpha: 0.13) : Colors.white.withValues(alpha: tint.dark ? 0.08 : 0.64),
