@@ -14,11 +14,12 @@
 
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
 import '../../feel/feel.dart';
-import '../chat/empty_actions.dart' show quietCardRim;
+import '../common/progressive_blur.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'hive_bits.dart';
@@ -209,28 +210,66 @@ class _HiveDialState extends State<HiveDial> with SingleTickerProviderStateMixin
 
   Widget _dial(BuildContext context) {
     final theme = Theme.of(context), scheme = theme.colorScheme, tint = HiveTint.of(context);
-    final centre = _centre(), radius = _radius;
+    final centre = _centre(), radius = _radius, size = MediaQuery.sizeOf(context);
+    final fill = tint.dark ? scheme.surfaceContainerHigh : scheme.surfaceContainerLowest;
+    // Real glass where the theme blurs; the plain surface where it does not.
+    final glass = DshSurfaces.of(context).blurEnabled && !(MediaQuery.maybeHighContrastOf(context) ?? false);
     final grow = CurvedAnimation(parent: _open, curve: AppMotion.glide, reverseCurve: AppMotion.exit);
     Offset at(double angle, double far) => centre + Offset(-math.cos(angle), math.sin(angle)) * far;
     return Stack(
       children: [
-        // The page steps back a little; a tap on it puts the dial away.
+        // The page steps back where the dial is: blurred and dimmed out of the corner, clear again
+        // further off. A tap on it puts the dial away.
         Positioned.fill(
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: () => unawaited(_hide()),
-            child: FadeTransition(
-              opacity: grow,
-              child: ColoredBox(color: Colors.black.withValues(alpha: tint.dark ? 0.32 : 0.12)),
+            child: AnimatedBuilder(
+              animation: grow,
+              builder: (context, _) => Stack(
+                children: [
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    height: centre.dy + radius + 150,
+                    child: ProgressiveBlur(
+                      direction: AxisDirection.up,
+                      height: centre.dy + radius + 150,
+                      maxSigma: 12,
+                      intensity: grow.value.clamp(0.0, 1.0),
+                    ),
+                  ),
+                  Positioned.fill(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: RadialGradient(
+                          center: Alignment(centre.dx / size.width * 2 - 1, centre.dy / size.height * 2 - 1),
+                          radius: (radius + 230) / size.shortestSide,
+                          colors: [
+                            Colors.black.withValues(alpha: (tint.dark ? 0.5 : 0.24) * grow.value.clamp(0.0, 1.0)),
+                            Colors.black.withValues(alpha: (tint.dark ? 0.26 : 0.1) * grow.value.clamp(0.0, 1.0)),
+                            Colors.black.withValues(alpha: 0),
+                          ],
+                          stops: const [0, 0.6, 1],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
+        // The band: its shadow, then glass over the blurred page, then its rim and the light
+        // that follows the finger.
         Positioned.fill(
           child: IgnorePointer(
             child: AnimatedBuilder(
               animation: Listenable.merge([grow, _finger]),
-              builder: (context, _) => CustomPaint(
-                painter: _DialPainter(
+              builder: (context, _) {
+                _DialPainter layer(_DialLayer which) => _DialPainter(
+                  layer: which,
                   centre: centre,
                   radius: radius,
                   band: _band,
@@ -238,11 +277,30 @@ class _HiveDialState extends State<HiveDial> with SingleTickerProviderStateMixin
                   to: _to,
                   open: grow.value,
                   finger: _finger.value,
-                  fill: tint.dark ? scheme.surfaceContainerHigh : scheme.surfaceContainerLowest,
-                  rim: quietCardRim(theme),
-                  thumb: scheme.primary.withValues(alpha: tint.dark ? 0.3 : 0.16),
-                ),
-              ),
+                  fill: fill,
+                  rim: Colors.white.withValues(alpha: tint.dark ? 0.16 : 0.7),
+                  thumb: scheme.primary,
+                );
+                return Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    CustomPaint(painter: layer(_DialLayer.shadow)),
+                    if (glass)
+                      ClipPath(
+                        clipper: _BandClipper(layer(_DialLayer.fill)),
+                        child: BackdropFilter(
+                          filter: ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+                          child: ColoredBox(
+                            color: fill.withValues(alpha: (tint.dark ? 0.62 : 0.7) * grow.value.clamp(0.0, 1.0)),
+                          ),
+                        ),
+                      )
+                    else
+                      CustomPaint(painter: layer(_DialLayer.fill)),
+                    CustomPaint(painter: layer(_DialLayer.over)),
+                  ],
+                );
+              },
             ),
           ),
         ),
@@ -319,10 +377,13 @@ class _HiveDialState extends State<HiveDial> with SingleTickerProviderStateMixin
   }
 }
 
-/// The band the faces sit on: a quarter ring out of the corner, and under the finger a soft
-/// mark that follows it.
+enum _DialLayer { shadow, fill, over }
+
+/// The band the faces sit on: a quarter ring out of the corner. Painted in layers, so glass
+/// can lie between its shadow and its rim; under the finger a soft light follows it.
 class _DialPainter extends CustomPainter {
   _DialPainter({
+    required this.layer,
     required this.centre,
     required this.radius,
     required this.band,
@@ -335,6 +396,7 @@ class _DialPainter extends CustomPainter {
     required this.thumb,
   });
 
+  final _DialLayer layer;
   final Offset centre;
   final double radius;
   final double band;
@@ -346,34 +408,91 @@ class _DialPainter extends CustomPainter {
   final Color rim;
   final Color thumb;
 
+  double get _far => radius * (0.3 + 0.7 * open);
+
+  /// The band's outline: two arcs joined by round ends.
+  Path outline() {
+    final far = _far, half = band * (0.55 + 0.45 * open);
+    // Angles here run from the left of the key down; the canvas counts from the right, clockwise.
+    final start = math.pi - (from + (to - from) * open) - 0.1, sweep = (to - from) * open + 0.2;
+    Offset on(double r, double angle) => centre + Offset(math.cos(angle), math.sin(angle)) * r;
+    final outer = Rect.fromCircle(center: centre, radius: far + half);
+    final inner = Rect.fromCircle(center: centre, radius: far - half);
+    return Path()
+      ..moveTo(on(far + half, start).dx, on(far + half, start).dy)
+      ..arcTo(outer, start, sweep, false)
+      ..arcToPoint(on(far - half, start + sweep), radius: Radius.circular(half))
+      ..arcTo(inner, start + sweep, -sweep, false)
+      ..arcToPoint(on(far + half, start), radius: Radius.circular(half))
+      ..close();
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
     if (open <= 0) return;
-    final far = radius * (0.3 + 0.7 * open);
-    // Angles here run from the left of the key down; the canvas counts from the right, clockwise.
-    final start = math.pi - (from + (to - from) * open) - 0.12, sweep = (to - from) * open + 0.24;
-    final arc = Path()..addArc(Rect.fromCircle(center: centre, radius: far), start, sweep);
-    Paint stroke(Color color, double width) => Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeWidth = width
-      ..color = color;
-    canvas.drawPath(
-      arc.shift(const Offset(0, 8)),
-      stroke(Colors.black.withValues(alpha: 0.16 * open), 2 * band)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 16),
-    );
-    canvas.drawPath(arc, stroke(rim.withValues(alpha: rim.a * open), 2 * band + 1));
-    canvas.drawPath(arc, stroke(fill.withValues(alpha: open.clamp(0.0, 1.0)), 2 * band));
-    if (finger case final finger?) {
-      final spot = centre + Offset(-math.cos(finger), math.sin(finger)) * far;
-      canvas.drawCircle(spot, band - 3, Paint()..color = thumb);
+    final path = outline(), shown = open.clamp(0.0, 1.0);
+    switch (layer) {
+      case _DialLayer.shadow:
+        canvas.drawPath(
+          path.shift(const Offset(0, 10)),
+          Paint()
+            ..color = Colors.black.withValues(alpha: 0.2 * shown)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 22),
+        );
+      case _DialLayer.fill:
+        canvas.drawPath(path, Paint()..color = fill.withValues(alpha: shown));
+      case _DialLayer.over:
+        // A lit edge, brighter where the light comes from.
+        canvas.drawPath(
+          path,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1
+            ..shader = ui.Gradient.linear(path.getBounds().topLeft, path.getBounds().bottomRight, [
+              rim.withValues(alpha: rim.a * shown),
+              rim.withValues(alpha: rim.a * 0.25 * shown),
+            ]),
+        );
+        if (finger case final finger?) {
+          final spot = centre + Offset(-math.cos(finger), math.sin(finger)) * _far;
+          canvas.drawCircle(
+            spot,
+            band + 6,
+            Paint()
+              ..shader = ui.Gradient.radial(
+                spot,
+                band + 6,
+                [thumb.withValues(alpha: 0.34), thumb.withValues(alpha: 0.12), thumb.withValues(alpha: 0)],
+                const [0, 0.62, 1],
+              ),
+          );
+          canvas.drawCircle(
+            spot,
+            band - 4,
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.2
+              ..color = thumb.withValues(alpha: 0.45),
+          );
+        }
     }
   }
 
   @override
   bool shouldRepaint(_DialPainter old) =>
       old.open != open || old.finger != finger || old.centre != centre || old.radius != radius || old.fill != fill;
+}
+
+class _BandClipper extends CustomClipper<Path> {
+  _BandClipper(this.band);
+
+  final _DialPainter band;
+
+  @override
+  Path getClip(Size size) => band.open <= 0 ? Path() : band.outline();
+
+  @override
+  bool shouldReclip(_BandClipper old) => band.shouldRepaint(old.band);
 }
 
 /// Everybody, or one agent's mark.
