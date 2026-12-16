@@ -812,9 +812,11 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
     // Mirrors _send: pictures and a quote stay a message while a question waits.
     final answerInComposer = _composerQuestion(view) != null && _drafts.isEmpty && quote == null;
     final toolbarOpen = _sendToolbar != null && connected && view.running && AppMotion.dynamicToolbar(context);
-    // A new chat's mode is the one it will start on, as DSH's permission pill.
+    // Permission mode stays accessible above the composer (or beside the run strip)
+    // even in default/auto mode so users can always inspect or switch it.
     final modes = ref.watch(agentChatControlsProvider).view;
-    final modeBesideStrip = activity != null && !typing && agentShowsMode(modes);
+    final hasModeEntry = agentShowsMode(modes);
+    final modeBesideStrip = activity != null && !typing && hasModeEntry;
 
     final scaffold = Scaffold(
       backgroundColor: Colors.transparent,
@@ -858,6 +860,7 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
                           pending: view.pending,
                           onRespond: controller.respond,
                           onAllowAlways: controller.allowAlways,
+                          onAllowForSession: controller.allowForSession,
                           onAnswer: controller.answer,
                           onDismissQuestion: controller.dismissQuestion,
                           onOpenSubagent: _openLane,
@@ -945,14 +948,13 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
                       ),
               ),
             ),
-            // Off the default permission mode, the mode rides above the
-            // composer like DSH's 「完全权限」 pill (beside the strip while a
-            // turn runs).
+            // Always show the compact permission entry above the composer when idle
+            // (calm on default, highlighted with quick-reset on bypass).
             SmoothSize(
               duration: AppMotion.of(context, AppMotion.standard),
               curve: AppMotion.std,
               alignment: Alignment.bottomLeft,
-              child: activity == null && agentShowsMode(modes)
+              child: activity == null && !typing && !awaited && hasModeEntry
                   ? Padding(
                       padding: const EdgeInsets.only(bottom: 8),
                       child: Align(

@@ -44,6 +44,7 @@ class AgentChatList extends ConsumerStatefulWidget {
     this.pending,
     this.onRespond,
     this.onAllowAlways,
+    this.onAllowForSession,
     this.onAnswer,
     this.onDismissQuestion,
     this.onOpenSubagent,
@@ -69,6 +70,7 @@ class AgentChatList extends ConsumerStatefulWidget {
   final PendingPrompt? pending;
   final ApprovalResponder? onRespond;
   final ApprovalAllowAll? onAllowAlways;
+  final ApprovalAllowForSession? onAllowForSession;
   final QuestionResponder? onAnswer;
   final Future<void> Function(UserQuestionRequest request)? onDismissQuestion;
   final SubagentOpener? onOpenSubagent;
@@ -372,9 +374,10 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
           item: item,
           card: card,
           onRespond: respond,
-          onAllowAll: widget.readOnly || !(item.pendingApproval?.offersAllowAlways ?? false)
+          onAllowAlways: widget.readOnly || !(item.pendingApproval?.offersAllowAlways ?? false)
               ? null
               : widget.onAllowAlways,
+          onAllowForSession: widget.readOnly ? null : widget.onAllowForSession,
           onOpenSubagent: widget.onOpenSubagent,
         ),
         item.key,
@@ -383,7 +386,8 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
         tools: tools,
         live: live,
         onRespond: respond,
-        onAllowAll: widget.readOnly ? null : widget.onAllowAlways,
+        onAllowAlways: widget.readOnly ? null : widget.onAllowAlways,
+        onAllowForSession: widget.readOnly ? null : widget.onAllowForSession,
         onOpenSubagent: widget.onOpenSubagent,
       ),
       final PeerTalkRow row => PeerTalk(row: row, self: ref.read(agentChatProvider).session?.backendId ?? ''),
@@ -396,7 +400,8 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
       ApprovalRow(:final request) => ApprovalCard(
         request: request,
         onRespond: respond,
-        onAllowAll: widget.readOnly || !request.offersAllowAlways ? null : widget.onAllowAlways,
+        onAllowAlways: widget.readOnly || !request.offersAllowAlways ? null : widget.onAllowAlways,
+        onAllowForSession: widget.readOnly ? null : widget.onAllowForSession,
       ),
       QuestionRow(:final request) => agentQuestionCard(
         request: request,

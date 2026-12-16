@@ -92,7 +92,8 @@ void main() {
     expect(find.text('flutter test test/auth/login_controller_test.dart'), findsOneWidget);
     await tester.tap(find.text('允许'));
     await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.text('总是允许'));
+    // Generic allow-always label renders honestly as 允许此类 rather than 总是允许.
+    await tester.tap(find.text('允许此类'));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.text('拒绝'));
     await tester.pump(const Duration(milliseconds: 300));

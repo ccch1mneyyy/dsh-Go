@@ -42,6 +42,7 @@ import 'hive_bits.dart';
 import 'hive_files.dart';
 import 'hive_front.dart';
 import 'hive_map.dart' show HiveTint;
+import 'hive_mode_badge.dart';
 import 'hive_page.dart' show HivePage, hiveClockProvider;
 import 'hive_panel.dart' show openHiveSession;
 import 'room_dock.dart';
@@ -141,6 +142,8 @@ class _RoomPageState extends ConsumerState<RoomPage> {
         titled: false,
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
         onAnswer: (ask, {option, text}) => answerHiveAsk(model, ask, option: option, text: text),
+        onAllowForRoom: (ask) => allowHiveAskForRoom(model, ask, room: room),
+        onApproveAllOnce: (asks) => approveAllHiveAskViewsOnce(model, asks),
         onOpen: (ask) {
           if (model.cells[ask.cell] case final cell?) {
             _enter(model, room, cell);
@@ -320,39 +323,59 @@ class _RoomPageState extends ConsumerState<RoomPage> {
     final picked = await showAppSheet<({HiveCell? enter, String? sayTo})>(
       context,
       isScrollControlled: true,
-      builder: (context) {
-        final l10n = context.l10n;
-        final now = ref.read(hiveClockProvider)();
-        return ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.76),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SheetHeader(l10n.roomMembersTitle),
-              Flexible(
-                child: ListView(
-                  shrinkWrap: true,
-                  padding: const EdgeInsets.only(bottom: 12),
-                  children: [
-                    for (final seat in room.view.seats.values)
-                      if (model.who(room.cells[seat.id]) case final cell?)
-                        RoomMemberRow(
-                          cell: cell,
-                          place: room.places[seat.id],
-                          now: now,
-                          onTap: cell.device < 0 ? null : () => Navigator.of(context).pop((enter: cell, sayTo: null)),
-                          onSayTo: room.source.watch == null
-                              ? null
-                              : () => Navigator.of(context).pop((enter: null, sayTo: seat.id)),
-                        ),
-                  ],
+      builder: (context) => Consumer(
+        builder: (context, ref, _) {
+          final l10n = context.l10n;
+          final liveModel = ref.watch(hiveProvider);
+          final liveRoom = liveModel.room(room.id) ?? room;
+          final now = ref.read(hiveClockProvider)();
+          return ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.76),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SheetHeader(l10n.roomMembersTitle),
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.only(bottom: 12),
+                    children: [
+                      for (final seat in liveRoom.view.seats.values)
+                        if (liveModel.who(liveRoom.cells[seat.id]) case final cell?)
+                          RoomMemberRow(
+                            cell: cell,
+                            place: liveRoom.places[seat.id],
+                            now: now,
+                            mode: cell.mode ?? seat.mode,
+                            syntheticBypass: cell.syntheticBypass,
+                            onTap: cell.device < 0
+                                ? null
+                                : () => Navigator.of(context).pop((enter: cell, sayTo: null)),
+                            onSayTo: liveRoom.source.watch == null
+                                ? null
+                                : () => Navigator.of(context).pop((enter: null, sayTo: seat.id)),
+                            onModeTap: liveRoom.source.watch == null || cell.device < 0 || cell.isYou
+                                ? null
+                                : () => unawaited(
+                                    showHiveSeatModeSheet(
+                                      context,
+                                      agentId: seat.agent,
+                                      name: cell.name,
+                                      currentMode: cell.mode ?? seat.mode,
+                                      syntheticBypass: cell.syntheticBypass,
+                                      onApply: (next) => setHiveSeatMode(liveRoom, seat.id, next),
+                                    ),
+                                  ),
+                          ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
-          ),
-        );
-      },
+              ],
+            ),
+          );
+        },
+      ),
     );
     if (picked == null || !mounted) return;
     if (picked.enter case final cell?) return _enter(model, room, cell);

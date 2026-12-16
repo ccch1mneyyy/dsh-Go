@@ -25,6 +25,7 @@ import 'hive_key.dart' show hiveConversationRoute;
 import 'hive_bits.dart';
 import 'hive_doing.dart';
 import 'hive_map.dart' show HiveTint, hiveCellState;
+import 'hive_mode_badge.dart';
 
 /// Shows the conversation [cell] works in, or a new one with it when it has none: its Host
 /// becomes the App's, its agent the chat's. It is laid over the page it was asked from
@@ -161,7 +162,14 @@ class _HivePanelState extends ConsumerState<HivePanel> {
     );
   }
 
-  Widget _head(BuildContext context, {Widget? mark, required String name, required String about, Widget? action}) {
+  Widget _head(
+    BuildContext context, {
+    Widget? mark,
+    required String name,
+    required String about,
+    Widget? badge,
+    Widget? action,
+  }) {
     final theme = Theme.of(context);
     return Row(
       spacing: 12,
@@ -170,8 +178,17 @@ class _HivePanelState extends ConsumerState<HivePanel> {
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 2,
             children: [
-              Text(name, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  Text(name, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+                  ?badge,
+                ],
+              ),
               Text(
                 about,
                 maxLines: 1,
@@ -196,7 +213,44 @@ class _HivePanelState extends ConsumerState<HivePanel> {
 
   Widget _cell(BuildContext context, HiveCell cell) {
     final l10n = context.l10n, theme = Theme.of(context), scheme = theme.colorScheme, model = widget.model;
-    final device = model.devices[cell.device], room = model.room(cell.room), task = cell.task;
+    final device = model.devices[cell.device], task = cell.task;
+    final room = model.room(cell.room) ?? model.rooms.where((r) => r.cells.containsValue(cell.id)).firstOrNull;
+    final seatId = room?.cells.entries.where((e) => e.key != roomYou && e.value == cell.id).firstOrNull?.key;
+    final seat = seatId == null ? null : room?.view.seats[seatId];
+    final effectiveMode = cell.mode ?? seat?.mode;
+    VoidCallback? modeTap;
+    if (!cell.isYou) {
+      if (room != null && seatId != null && room.source.watch != null) {
+        modeTap = () => unawaited(
+          showHiveSeatModeSheet(
+            context,
+            agentId: cell.agent,
+            name: cell.name,
+            currentMode: effectiveMode,
+            syntheticBypass: cell.syntheticBypass,
+            onApply: (next) => setHiveSeatMode(room, seatId, next),
+          ),
+        );
+      } else if (cell.session != null && device.client != null && device.client!.canReachAgentBackends) {
+        modeTap = () => unawaited(
+          showHiveSeatModeSheet(
+            context,
+            agentId: cell.agent,
+            name: cell.name,
+            currentMode: effectiveMode,
+            syntheticBypass: cell.syntheticBypass,
+            onApply: (next) async {
+              final channel = device.client!.openAgentChannel();
+              try {
+                await channel.setMode(cell.session!, next);
+              } finally {
+                unawaited(channel.dispose());
+              }
+            },
+          ),
+        );
+      }
+    }
     final talk = [
       for (final event in model.events.reversed)
         if (event.kind == HiveEventKind.say && (event.from == cell.id || event.to.contains(cell.id))) event,
@@ -211,6 +265,15 @@ class _HivePanelState extends ConsumerState<HivePanel> {
           context,
           mark: HiveMark(cell.agent, name: cell.name, size: 42),
           name: cell.name,
+          badge: cell.isYou
+              ? null
+              : HiveModeBadge(
+                  mode: effectiveMode,
+                  memberName: cell.name,
+                  syntheticBypass: cell.syntheticBypass,
+                  compact: true,
+                  onTap: modeTap,
+                ),
           about: [
             if (!cell.isYou) device.name,
             if (task == null) hiveCellState(l10n, cell) else cell.waiting ? l10n.hiveWaitsForYou : l10n.hiveBusy,
@@ -237,6 +300,8 @@ class _HivePanelState extends ConsumerState<HivePanel> {
           titled: false,
           padding: const EdgeInsets.only(top: 12),
           onAnswer: (ask, {option, text}) => answerHiveAsk(model, ask, option: option, text: text),
+          onAllowForRoom: (ask) => allowHiveAskForRoom(model, ask, room: room),
+          onApproveAllOnce: (asks) => approveAllHiveAskViewsOnce(model, asks),
         ),
         if (task != null) ...[
           const SizedBox(height: 12),

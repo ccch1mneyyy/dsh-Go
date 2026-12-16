@@ -21,6 +21,7 @@ import '../workspace/workspace_switcher.dart' show showWorkspaceSheet;
 import '../workspace/workspaces_page.dart' show WorkspacesPage;
 import 'hive_bits.dart';
 import 'hive_how.dart';
+import 'hive_mode_badge.dart';
 
 /// The room opened, once it is there; null when the person left it.
 Future<String?> showNewRoomSheet(BuildContext context) =>
@@ -41,7 +42,30 @@ class _NewRoomSheetState extends ConsumerState<_NewRoomSheet> {
 
   /// Who of them starts on it at once; the first who joins while the person names none.
   List<_Pick> _first = const [];
+
+  /// Per-agent permission mode overrides keyed by [_pickKey].
+  final _modes = <String, String>{};
   bool _each = false, _opening = false;
+
+  String _pickKey(_Pick pick) => '${pick.device.host.kind.name}:${pick.device.host.id}/${pick.agent.id}';
+
+  String _modeOf(_Pick pick) {
+    final key = _pickKey(pick);
+    if (_modes[key] case final chosen?) return chosen;
+    final saved = pick.device.defaultModes[pick.agent.id];
+    if (saved != null && saved.isNotEmpty) return saved;
+    return hiveDefaultModeFor(pick.agent.id);
+  }
+
+  Future<void> _pickMode(_Pick pick) async {
+    final chosen = await showHiveSeatModeSheet(
+      context,
+      agentId: pick.agent.id,
+      name: hiveAgentName(pick.agent.id, pick.agent.label),
+      currentMode: _modeOf(pick),
+    );
+    if (chosen != null && mounted) setState(() => _modes[_pickKey(pick)] = chosen);
+  }
 
   @override
   void dispose() {
@@ -65,6 +89,7 @@ class _NewRoomSheetState extends ConsumerState<_NewRoomSheet> {
         agents: picked.map(name).toList(),
         cwd: cwd,
         folders: {if (cwd != null && cwd.isNotEmpty && far.isNotEmpty) far.first.view.id: cwd},
+        modes: {for (final pick in picked) name(pick): _modeOf(pick)},
         each: _each,
         first: _each ? const [] : first.map(name).toList(),
       );
@@ -205,6 +230,68 @@ class _NewRoomSheetState extends ConsumerState<_NewRoomSheet> {
                   ],
                 ),
               ),
+              // Per-agent permission setup: independent per selected member in both
+              // normal (split) and each modes.
+              if (picked.isNotEmpty)
+                part(
+                  l10n.hiveNewRoomPermissions,
+                  HivePane(
+                    key: const ValueKey('new-room-modes'),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (final (index, pick) in picked.indexed) ...[
+                            if (index > 0)
+                              Divider(
+                                height: 1,
+                                thickness: 0.5,
+                                indent: 12,
+                                endIndent: 12,
+                                color: DshColors.of(context).textTertiary.withValues(alpha: 0.2),
+                              ),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                              child: Row(
+                                spacing: 8,
+                                children: [
+                                  HiveMark(pick.agent.id, name: pick.agent.label, size: 22),
+                                  Expanded(
+                                    child: Text.rich(
+                                      TextSpan(
+                                        children: [
+                                          TextSpan(
+                                            text: named(pick),
+                                            style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500),
+                                          ),
+                                          if (spread)
+                                            TextSpan(
+                                              text: ' · ${pick.device.name}',
+                                              style: quiet,
+                                            ),
+                                        ],
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  HiveModeBadge(
+                                    key: ValueKey('new-room-mode-${pick.device.view.id}/${pick.agent.id}'),
+                                    mode: _modeOf(pick),
+                                    memberName: named(pick),
+                                    onTap: () => unawaited(_pickMode(pick)),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
               // Who starts on it, when there is somebody to leave out.
               ExpandReveal(
                 open: !_each && picked.length > 1,

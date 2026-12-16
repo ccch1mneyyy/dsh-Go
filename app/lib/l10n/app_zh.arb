@@ -1564,6 +1564,10 @@
   "agentControlModeFullAccess": "不受沙箱限制，也不再请求同意，请谨慎使用",
   "agentControlModeCodexPlan": "先调研和规划，沿用当前的权限",
   "agentControlModeCustom": "沿用配置文件里的沙箱和审批设置",
+  "agentControlModeCodexPhone": "手机无沙箱，运行命令仍会询问；免确认请选「完全访问」",
+  "agentControlModeAsleepHint": "当前对话休眠中，切换仅在本对话唤醒后生效",
+  "agentControlModeSyntheticNote": "当前由主机自动放行工具权限，提问与方案确认仍会由你决定。",
+  "agentControlModeResetBypass": "关闭全部放行",
   "agentControlCompact": "压缩上下文",
   "agentControlCompactHint": "把之前的对话总结成摘要，腾出空间",
   "agentControlCompactTitle": "压缩上下文？",
@@ -3883,6 +3887,16 @@
   },
   "chatDecline": "拒绝",
   "chatAllowOnce": "允许本次",
+  "chatAllowSimilar": "允许此类",
+  "chatAllowSimilarRule": "允许此类 · {rule}",
+  "@chatAllowSimilarRule": {
+    "placeholders": {
+      "rule": {
+        "type": "String"
+      }
+    }
+  },
+  "chatAllowSessionBypass": "本对话全部放行",
   "chatAllowForChat": "本对话都允许",
   "chatSaveToDownloads": "存到「下载」",
   "chatCopyPath": "复制路径",
@@ -8583,13 +8597,56 @@
       }
     }
   },
+  "hiveAsksApproveAllOnce": "全部允许本次 ({count})",
+  "@hiveAsksApproveAllOnce": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "hiveAskWantsLeave": "等你允许",
   "hiveAskAsksYou": "问你",
   "hiveAskAllow": "允许",
   "hiveAskAlways": "总是允许",
   "hiveAskDeny": "拒绝",
+  "hiveAskAllowForRoom": "本房间放行 {name}",
+  "@hiveAskAllowForRoom": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "hiveAskRejectWithReason": "拒绝并说明原因",
+  "hiveAskRejectReasonHint": "说明拒绝原因…",
   "hiveAskOwnWords": "用你的话回答…",
   "hiveAskFailed": "没送到，再试一次",
+  "hiveModeAsk": "每次询问",
+  "hiveModeAuto": "自动编辑",
+  "hiveModePlan": "计划",
+  "hiveModeReadOnly": "只读",
+  "hiveModeBypass": "全部放行",
+  "hiveModeSemantics": "{name}的权限：{mode}",
+  "@hiveModeSemantics": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "mode": {
+        "type": "String"
+      }
+    }
+  },
+  "hiveSeatModeTitle": "{name} 的权限",
+  "@hiveSeatModeTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "hiveNewRoomPermissions": "各成员权限",
   "hiveKeyTooltip": "蜂巢",
   "hiveKeyRoom": "回到群「{room}」",
   "@hiveKeyRoom": {
@@ -8762,7 +8819,7 @@
   "hiveHowSplitAbout": "拆成几件，各做一份",
   "hiveHowEach": "各想各的",
   "hiveHowEachAbout": "都答一遍，再合成结论",
-  "hiveNewRoomSplit": "{agent} 先看怎么分，别的来认领。模型和权限沿用你平时给它们设的。",
+  "hiveNewRoomSplit": "{agent} 先看怎么分，别的来认领。可按成员单独设置权限，进群后也能随时改。",
   "@hiveNewRoomSplit": {
     "placeholders": {
       "agent": {
@@ -8771,7 +8828,7 @@
     }
   },
   "hiveNewRoomFirst": "由谁开头",
-  "hiveNewRoomSplitWith": "{agent} 先看怎么分，{others} 同时开始熟悉情况，别的来认领。模型和权限沿用你平时给它们设的。",
+  "hiveNewRoomSplitWith": "{agent} 先看怎么分，{others} 同时开始熟悉情况，别的来认领。可按成员单独设置权限，进群后也能随时改。",
   "@hiveNewRoomSplitWith": {
     "placeholders": {
       "agent": {
@@ -8782,7 +8839,7 @@
       }
     }
   },
-  "hiveNewRoomEach": "互相看不到，都答完了由 {agent} 合成一个结论。",
+  "hiveNewRoomEach": "互相看不到，都答完了由 {agent} 合成一个结论。可按成员单独设置权限。",
   "@hiveNewRoomEach": {
     "placeholders": {
       "agent": {
@@ -15150,6 +15207,30 @@
   "riskAllowForChatTitle": "本对话都允许？",
   "riskAllowForChatBody": "这个对话之后的命令和改动都直接放行，可在输入框上方随时关闭。",
   "riskAllowForChatAction": "全部允许",
+  "riskAllowForRoomTitle": "本房间放行 {name}？",
+  "@riskAllowForRoomTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "riskAllowForRoomBody": "这个房间里 {name} 之后的操作将直接放行，可在成员权限里随时改回。",
+  "@riskAllowForRoomBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "riskAllowForRoomAction": "放行 {name}",
+  "@riskAllowForRoomAction": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "riskPetOverlayTitle": "显示在其他应用上层？",
   "riskPetOverlayBody": "在系统设置给 DSH Go 开「显示在其他应用上层」，宠物就能跨 App 出现。",
   "riskPetOverlayAction": "去设置",

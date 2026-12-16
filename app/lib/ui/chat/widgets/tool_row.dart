@@ -71,6 +71,8 @@ class ToolRow extends StatefulWidget {
     required this.item,
     required this.onRespond,
     this.onAllowAll,
+    this.onAllowAlways,
+    this.onAllowForSession,
     this.autoAnswered = const {},
     this.onOpenSubagent,
     this.card = ToolCardPlacement.inline,
@@ -83,8 +85,14 @@ class ToolRow extends StatefulWidget {
   /// 不带卡片的调用不受影响。
   final ToolCardPlacement card;
 
-  /// 审批卡上的"本对话都允许";null 时不显示。
+  /// 审批卡上的"本对话都允许"(DSH 原生对话);null 时不显示。
   final ApprovalAllowAll? onAllowAll;
+
+  /// 外部 Agent 的"允许此类"(按请求 offersAllowAlways 门控);null 时不显示。
+  final ApprovalAllowAll? onAllowAlways;
+
+  /// 外部 Agent 的"本对话全部放行";null 时不显示。
+  final ApprovalAllowForSession? onAllowForSession;
 
   /// 本机已自动允许、正等 Host 撤回的审批:不再出卡片,行尾按运行中显示。
   final Set<String> autoAnswered;
@@ -210,6 +218,8 @@ class _ToolRowState extends State<ToolRow> {
                 view: v,
                 onRespond: widget.onRespond,
                 onAllowAll: widget.onAllowAll,
+                onAllowAlways: pending.offersAllowAlways ? widget.onAllowAlways : null,
+                onAllowForSession: widget.onAllowForSession,
               ),
             ),
           ),
@@ -707,6 +717,8 @@ class ToolGroup extends StatefulWidget {
     required this.tools,
     required this.onRespond,
     this.onAllowAll,
+    this.onAllowAlways,
+    this.onAllowForSession,
     this.autoAnswered = const {},
     this.onOpenSubagent,
     this.live = false,
@@ -716,6 +728,8 @@ class ToolGroup extends StatefulWidget {
   final bool live;
   final ApprovalResponder onRespond;
   final ApprovalAllowAll? onAllowAll;
+  final ApprovalAllowAll? onAllowAlways;
+  final ApprovalAllowForSession? onAllowForSession;
   final Set<String> autoAnswered;
   final SubagentOpener? onOpenSubagent;
 
@@ -762,6 +776,8 @@ class _ToolGroupState extends State<ToolGroup> {
     item: tool,
     onRespond: widget.onRespond,
     onAllowAll: widget.onAllowAll,
+    onAllowAlways: tool.pendingApproval?.offersAllowAlways == true ? widget.onAllowAlways : null,
+    onAllowForSession: widget.onAllowForSession,
     autoAnswered: widget.autoAnswered,
     onOpenSubagent: widget.onOpenSubagent,
   );

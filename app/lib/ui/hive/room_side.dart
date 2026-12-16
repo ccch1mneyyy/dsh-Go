@@ -29,6 +29,7 @@ import 'hive_bits.dart';
 import 'hive_doing.dart';
 import 'hive_files.dart';
 import 'hive_map.dart' show hiveCellState;
+import 'hive_mode_badge.dart';
 import 'room_chronicle.dart';
 import 'room_live.dart' show roomSpan;
 import 'room_made.dart';
@@ -283,11 +284,25 @@ class RoomSide extends StatelessWidget {
                 cell: cell,
                 place: room.places[seat.id],
                 now: now,
+                mode: cell.mode ?? seat.mode,
+                syntheticBypass: cell.syntheticBypass,
                 // What it has brought to the room so far.
                 done: view.tasks.values.where((task) => task.who == seat.id && task.state == RoomTaskState.done).length,
                 said: view.records.where((record) => record.by == seat.id && record.say != null).length,
                 onTap: cell.device < 0 ? null : () => onEnter(cell),
                 onSayTo: watch == null ? null : () => onSayTo(seat.id),
+                onModeTap: watch == null || cell.device < 0 || cell.isYou
+                    ? null
+                    : () => unawaited(
+                        showHiveSeatModeSheet(
+                          context,
+                          agentId: seat.agent,
+                          name: cell.name,
+                          currentMode: cell.mode ?? seat.mode,
+                          syntheticBypass: cell.syntheticBypass,
+                          onApply: (next) => setHiveSeatMode(room, seat.id, next),
+                        ),
+                      ),
               ),
           // What the tasks came to: what was said of each, and the files it named.
           if (RoomMadeList.of(room).isNotEmpty) ...[title(l10n.roomMade), RoomMadeList(room: room, now: now)],
@@ -403,10 +418,13 @@ class RoomMemberRow extends StatelessWidget {
     required this.cell,
     required this.place,
     required this.now,
+    this.mode,
+    this.syntheticBypass = false,
     this.done = 0,
     this.said = 0,
     this.onTap,
     this.onSayTo,
+    this.onModeTap,
   });
 
   final HiveCell cell;
@@ -414,8 +432,11 @@ class RoomMemberRow extends StatelessWidget {
   /// The device it is on, as the person calls it; null while that is out of reach.
   final String? place;
   final int now;
+  final String? mode;
+  final bool syntheticBypass;
   final VoidCallback? onTap;
   final VoidCallback? onSayTo;
+  final VoidCallback? onModeTap;
 
   /// Tasks it finished and times it spoke in the room; shown when there are any.
   final int done;
@@ -443,8 +464,24 @@ class RoomMemberRow extends StatelessWidget {
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 2,
                 children: [
-                  Text(cell.name, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+                  Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      Text(cell.name, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+                      if (!cell.isYou)
+                        HiveModeBadge(
+                          mode: mode ?? cell.mode,
+                          memberName: cell.name,
+                          syntheticBypass: syntheticBypass || cell.syntheticBypass,
+                          compact: true,
+                          onTap: onModeTap,
+                        ),
+                    ],
+                  ),
                   Text(
                     [
                       place ?? l10n.roomMemberAway,
