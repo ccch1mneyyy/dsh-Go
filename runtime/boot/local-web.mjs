@@ -2,8 +2,8 @@
 // Keep this outside the optional boot cache: a failed profile write must fail startup.
 import './boot-cache.mjs';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, stat } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 
 const [{ initProfile, readProfileManifest, resolveProfileDir }, { PROFILE_TEMPLATES }, { withFileLock, writeFileAtomic }, { isMap, isSeq, parseDocument }] =
   await Promise.all([
@@ -61,6 +61,29 @@ async function migratePatchFile(patchPath) {
   await writeFileAtomic(patchPath, after, { mode });
 }
 
+// A local engine killed while it held a profile lock leaves the lock behind. The
+// CLI's takeover only proves death on records that carry a process identity, and
+// its legacy lease is 60 s while the launch deadline is a few seconds, so one
+// crash turns the next minute of retries into FILE_LOCK_TIMEOUT. The app stops the
+// previous runtime before it launches the single local engine, so that launch
+// clears leftover locks itself; every other invocation keeps the CLI's own rules.
+async function clearLeftoverLocks(paths) {
+  for (const lock of paths) {
+    const parent = dirname(lock);
+    const name = basename(lock);
+    let entries;
+    try {
+      entries = await readdir(parent);
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (entry !== name && !entry.startsWith(`${name}.takeover-`)) continue;
+      await rm(join(parent, entry), { force: true }).catch(() => {});
+    }
+  }
+}
+
 // The shim also admits Android's exact rescue invocation. Consume its official
 // reset before adding the bundle, so the CLI cannot replace the result again.
 const name = process.argv[2] === '--profile' ? process.argv[3] : 'web';
@@ -73,6 +96,13 @@ const dir = resolveProfileDir(name);
 const filename = join(dir, 'package.json');
 const bundle = '@deepseek-ai/dsh-client-ui-exec-host';
 await mkdir(dir, { recursive: true });
+if (process.argv[2] === 'web') {
+  await clearLeftoverLocks([
+    join(dir, 'package.json.lock'),
+    join(dir, 'cordis.patch.yml.lock'),
+    join(dirname(dirname(dir)), 'cordis.patch.yml.lock'),
+  ]);
+}
 await withFileLock(filename, async () => {
   if (!existsSync(filename)) initProfile(dir, PROFILE_TEMPLATES.web.bundles);
   if (name === 'web') await migratePatchFile(join(dir, 'cordis.patch.yml'));
