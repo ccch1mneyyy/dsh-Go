@@ -686,26 +686,27 @@ class _WordsState extends State<_Words> {
     // Whom it is for leads the line, unless the words are more than a line of text.
     final plain = !_long && !event.text.trim().contains(_marked);
     // "@椴树" on a tint: a mark and a name alone would read as who says it, as the line over a bubble does.
+    final marked = theme.textTheme.bodyMedium?.copyWith(
+      color: scheme.primary,
+      fontWeight: FontWeight.w600,
+      height: 1.3,
+    );
     final mention = DecoratedBox(
       decoration: ShapeDecoration(
         color: scheme.primary.withValues(alpha: tint.dark ? 0.2 : 0.1),
         shape: const RoundedSuperellipseBorder(borderRadius: BorderRadius.all(Radius.circular(7))),
       ),
       child: Padding(
-        padding: const EdgeInsetsDirectional.fromSTEB(3, 2, 7, 2),
+        padding: const EdgeInsetsDirectional.fromSTEB(6, 2, 7, 2),
+        // The sign first, as it is written; then who, by mark and by name.
         child: Row(
           mainAxisSize: MainAxisSize.min,
-          spacing: 4,
           children: [
+            Text('@', style: marked),
+            const SizedBox(width: 3),
             HiveMark.of(to, size: 17),
-            Text(
-              '@${to?.name ?? ''}',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: scheme.primary,
-                fontWeight: FontWeight.w600,
-                height: 1.3,
-              ),
-            ),
+            const SizedBox(width: 4),
+            Text(to?.name ?? '', style: marked),
           ],
         ),
       ),
