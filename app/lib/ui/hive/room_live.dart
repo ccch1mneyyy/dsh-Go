@@ -32,7 +32,11 @@ String roomSpan(L10n l10n, int from, int to) {
 /// Something an agent did or does: its sign and its words.
 typedef _Deed = ({IconData icon, String text});
 
-class RoomLive extends StatefulWidget {
+/// One who shows in the pane: its cell, the task it has in hand, and (outside a room) where it is.
+typedef HiveLiveOf = ({HiveCell cell, RoomTask? task, String? where});
+
+/// The members of [room] that are at work.
+class RoomLive extends StatelessWidget {
   const RoomLive({super.key, required this.room, required this.model, required this.now, required this.onOpen});
 
   final HiveRoom room;
@@ -43,11 +47,34 @@ class RoomLive extends StatefulWidget {
   final ValueChanged<HiveCell> onOpen;
 
   @override
-  State<RoomLive> createState() => _RoomLiveState();
+  Widget build(BuildContext context) => HiveLive(
+    who: [
+      for (final seat in room.view.seats.values)
+        if (model.cells[room.cells[seat.id]] case final cell? when cell.busy)
+          (cell: cell, task: room.view.held(seat.id), where: null),
+    ],
+    now: now,
+    onOpen: onOpen,
+  );
 }
 
-class _RoomLiveState extends State<RoomLive> with SingleTickerProviderStateMixin {
-  /// What each seat does now, what it did just before (the latest last), and since when it is at it.
+/// Whoever of [who] is at work or waits, a line each in one quiet pane.
+class HiveLive extends StatefulWidget {
+  const HiveLive({super.key, required this.who, required this.now, required this.onOpen, this.top = 12});
+
+  final List<HiveLiveOf> who;
+  final int now;
+  final ValueChanged<HiveCell> onOpen;
+
+  /// The air over the pane while there is one.
+  final double top;
+
+  @override
+  State<HiveLive> createState() => _HiveLiveState();
+}
+
+class _HiveLiveState extends State<HiveLive> with SingleTickerProviderStateMixin {
+  /// What each does now, what it did just before (the latest last), and since when it is at it.
   final _doing = <String, _Deed>{}, _before = <String, List<_Deed>>{}, _since = <String, int>{};
 
   /// One turn of the light round whoever works.
@@ -66,7 +93,7 @@ class _RoomLiveState extends State<RoomLive> with SingleTickerProviderStateMixin
   }
 
   @override
-  void didUpdateWidget(RoomLive old) {
+  void didUpdateWidget(HiveLive old) {
     super.didUpdateWidget(old);
     _note();
     _run();
@@ -78,94 +105,88 @@ class _RoomLiveState extends State<RoomLive> with SingleTickerProviderStateMixin
     super.dispose();
   }
 
-  HiveCell? _cell(String seat) => widget.model.cells[widget.room.cells[seat]];
-
   /// The light turns only while somebody it is for can be seen at work.
   void _run() {
     final alive =
         !AppMotion.reduced(context) &&
-        widget.room.view.seats.keys.any((seat) {
-          final cell = _cell(seat);
-          return cell != null && cell.busy && cell.still == null && !cell.waiting;
-        });
+        widget.who.any((each) => each.cell.busy && each.cell.still == null && !each.cell.waiting);
     if (alive == _turn.isAnimating) return;
     alive ? _turn.repeat() : _turn.stop();
   }
 
   /// The Host tells only what goes on now; what went before is what was seen here.
   void _note() {
-    for (final seat in widget.room.view.seats.keys) {
-      final cell = _cell(seat);
-      if (cell == null || !cell.busy) {
-        _doing.remove(seat);
-        _before.remove(seat);
-        _since.remove(seat);
-        continue;
-      }
-      _since.putIfAbsent(seat, () => widget.now);
+    final here = {for (final each in widget.who) each.cell.id};
+    for (final gone in _since.keys.where((id) => !here.contains(id)).toList()) {
+      _doing.remove(gone);
+      _before.remove(gone);
+      _since.remove(gone);
+    }
+    for (final (:cell, task: _, where: _) in widget.who) {
+      _since.putIfAbsent(cell.id, () => widget.now);
       final doing = cell.doing;
       if (doing == null) continue;
       final deed = (icon: hiveDoingIcon(doing), text: hiveDoingText(doing));
-      if (deed.text == _doing[seat]?.text) continue;
-      if (_doing[seat] case final was?) {
-        final before = _before.putIfAbsent(seat, () => [])..add(was);
+      if (deed.text == _doing[cell.id]?.text) continue;
+      if (_doing[cell.id] case final was?) {
+        final before = _before.putIfAbsent(cell.id, () => [])..add(was);
         if (before.length > 2) before.removeAt(0);
       }
-      _doing[seat] = deed;
+      _doing[cell.id] = deed;
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final room = widget.room, theme = Theme.of(context);
-    final busy = [
-      for (final seat in room.view.seats.values)
-        if (_cell(seat.id) case final cell? when cell.busy) (seat: seat, cell: cell),
-    ];
-    return AnimatedSize(
-      duration: AppMotion.of(context, AppMotion.collapse),
-      curve: AppMotion.collapseCurve,
-      alignment: Alignment.bottomCenter,
-      child: busy.isEmpty
-          ? const SizedBox(width: double.infinity)
-          : Padding(
-              padding: const EdgeInsets.only(top: 12),
-              // One quiet pane for all of them: it is the room's pulse, not more talk.
-              child: DecoratedBox(
-                decoration: ShapeDecoration(
-                  color: theme.colorScheme.onSurface.withValues(
-                    alpha: theme.brightness == Brightness.dark ? 0.05 : 0.035,
-                  ),
-                  shape: const RoundedSuperellipseBorder(borderRadius: AppShape.radiusMd),
+    final theme = Theme.of(context), who = widget.who;
+    final pane = who.isEmpty
+        ? const SizedBox(width: double.infinity)
+        : Padding(
+            padding: EdgeInsets.only(top: widget.top),
+            // One quiet pane for all of them: it is the pulse of the place, not more talk.
+            child: DecoratedBox(
+              decoration: ShapeDecoration(
+                color: theme.colorScheme.onSurface.withValues(
+                  alpha: theme.brightness == Brightness.dark ? 0.05 : 0.035,
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final (index, (:seat, :cell)) in busy.indexed) ...[
-                      if (index > 0)
-                        Divider(
-                          height: 1,
-                          thickness: 0.5,
-                          indent: 46,
-                          endIndent: 12,
-                          color: DshColors.of(context).textTertiary.withValues(alpha: 0.22),
-                        ),
-                      _Line(
-                        key: ValueKey(seat.id),
-                        cell: cell,
-                        task: room.view.held(seat.id),
-                        doing: _doing[seat.id],
-                        before: _before[seat.id] ?? const [],
-                        since: room.view.held(seat.id)?.since ?? _since[seat.id] ?? widget.now,
-                        now: widget.now,
-                        turn: _turn,
-                        onTap: () => widget.onOpen(cell),
+                shape: const RoundedSuperellipseBorder(borderRadius: AppShape.radiusMd),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final (index, (:cell, :task, :where)) in who.indexed) ...[
+                    if (index > 0)
+                      Divider(
+                        height: 1,
+                        thickness: 0.5,
+                        indent: 46,
+                        endIndent: 12,
+                        color: DshColors.of(context).textTertiary.withValues(alpha: 0.22),
                       ),
-                    ],
+                    _Line(
+                      key: ValueKey(cell.id),
+                      cell: cell,
+                      task: task,
+                      where: where,
+                      doing: _doing[cell.id],
+                      before: _before[cell.id] ?? const [],
+                      since: task?.since ?? _since[cell.id] ?? widget.now,
+                      now: widget.now,
+                      turn: _turn,
+                      onTap: () => widget.onOpen(cell),
+                    ),
                   ],
-                ),
+                ],
               ),
             ),
+          );
+    // With motion off there is nothing to ease: it is simply there, or not.
+    if (AppMotion.reduced(context)) return pane;
+    return AnimatedSize(
+      duration: AppMotion.collapse,
+      curve: AppMotion.collapseCurve,
+      alignment: Alignment.bottomCenter,
+      child: pane,
     );
   }
 }
@@ -175,6 +196,7 @@ class _Line extends StatelessWidget {
     super.key,
     required this.cell,
     required this.task,
+    required this.where,
     required this.doing,
     required this.before,
     required this.since,
@@ -185,6 +207,9 @@ class _Line extends StatelessWidget {
 
   final HiveCell cell;
   final RoomTask? task;
+
+  /// The device it is on and the room it works in, where that is not plain from the page.
+  final String? where;
   final _Deed? doing;
   final List<_Deed> before;
   final int since;
@@ -245,7 +270,7 @@ class _Line extends StatelessWidget {
                             children: [
                               Flexible(
                                 child: Text(
-                                  task?.title ?? '',
+                                  [?task?.title, ?where].join(' · '),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: quiet,

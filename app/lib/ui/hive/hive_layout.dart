@@ -117,16 +117,18 @@ class HiveLayout {
   /// [devices]: the cells of each, in order. [joined]: which devices are linked.
   ///
   /// [largest]: the biggest a cell gets; [spread]: how much of the map the devices are
-  /// placed over, round its middle (a wide window keeps them together).
+  /// placed over, round its middle (a wide window keeps them together); [across]: how many
+  /// cells' radii the map is wide, fewer for a hive of few cells so they are drawn larger.
   factory HiveLayout.of(
     Size size,
     List<List<String>> devices,
     List<(int, int)> joined, {
     double largest = 31,
     double spread = 1,
+    double across = 15.2,
   }) {
     // A crowded hive has smaller cells.
-    final most = min(size.width / 15.2, largest > 31 ? size.height / 10 : double.infinity).clamp(22.0, largest);
+    final most = min(size.width / across, largest > 31 ? size.height / 10 : double.infinity).clamp(22.0, largest);
     late HiveLayout layout;
     for (var part = 1.0; part > 0.5; part -= 0.08) {
       layout = HiveLayout._(size, most * part, spread).._grid();

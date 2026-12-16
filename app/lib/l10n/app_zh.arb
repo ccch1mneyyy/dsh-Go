@@ -8882,6 +8882,15 @@
   "roomMade": "产出",
   "roomMadeGone": "文件不在了，或者太大，这里看不了",
   "roomMadeNoPreview": "这种文件在这里看不了",
+  "hiveNowTitle": "正在进行",
+  "hiveLastHourCount": "{count} 条动态",
+  "@hiveLastHourCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "hostDetailsConnectionType": "连接方式",
   "hostDetailsSshNetworkHint": "通过 SSH 隧道连接。此连接不提供 LAN / P2P 路径检测或延迟测量。",
   "hubSessionDetails": "对话详情",

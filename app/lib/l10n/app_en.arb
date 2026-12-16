@@ -4329,6 +4329,8 @@
   "roomMade": "Results",
   "roomMadeGone": "The file is gone, or too large to show here",
   "roomMadeNoPreview": "This kind of file cannot be shown here",
+  "hiveNowTitle": "Now",
+  "hiveLastHourCount": "{count} events",
   "hostDetailsConnectionType": "Connection type",
   "hostDetailsSshNetworkHint": "Uses an SSH tunnel. LAN / P2P route inspection and latency measurements are not available for this connection.",
   "hubSessionDetails": "Chat details",

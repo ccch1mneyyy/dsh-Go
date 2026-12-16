@@ -15857,6 +15857,14 @@ class L10nEn extends L10n {
   String get roomMadeNoPreview => 'This kind of file cannot be shown here';
 
   @override
+  String get hiveNowTitle => 'Now';
+
+  @override
+  String hiveLastHourCount(int count) {
+    return '$count events';
+  }
+
+  @override
   String get hostDetailsConnectionType => 'Connection type';
 
   @override

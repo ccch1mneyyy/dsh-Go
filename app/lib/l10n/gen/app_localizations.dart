@@ -26125,6 +26125,18 @@ abstract class L10n {
   /// **'这种文件在这里看不了'**
   String get roomMadeNoPreview;
 
+  /// No description provided for @hiveNowTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在进行'**
+  String get hiveNowTitle;
+
+  /// No description provided for @hiveLastHourCount.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 条动态'**
+  String hiveLastHourCount(int count);
+
   /// No description provided for @hostDetailsConnectionType.
   ///
   /// In zh, this message translates to:

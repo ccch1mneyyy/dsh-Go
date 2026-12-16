@@ -204,13 +204,21 @@ void main() {
         const HivePage(),
         act: (tester) async {
           final bar = tester.getRect(find.byType(HiveTimeline));
-          final drag = await tester.startGesture(Offset(bar.left + 200, bar.center.dy));
-          await drag.moveTo(Offset(bar.left + 110, bar.center.dy));
-          await drag.moveTo(Offset(bar.left + 85, bar.center.dy));
+          final drag = await tester.startGesture(Offset(bar.left + 200, bar.bottom - 20));
+          await drag.moveTo(Offset(bar.left + 110, bar.bottom - 20));
+          await drag.moveTo(Offset(bar.left + 85, bar.bottom - 20));
           await run(tester, 600);
           await drag.cancel();
           await run(tester, 300);
           addTearDown(() {});
+        },
+      );
+      shot(
+        '1-hive-below',
+        const HivePage(),
+        act: (tester) async {
+          await tester.drag(find.byType(HiveTimeline), const Offset(0, -560));
+          await run(tester, 900);
         },
       );
       shot('5-room', const RoomPage(room: 'r1'));

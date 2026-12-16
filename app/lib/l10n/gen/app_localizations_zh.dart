@@ -14394,6 +14394,14 @@ class L10nZh extends L10n {
   String get roomMadeNoPreview => '这种文件在这里看不了';
 
   @override
+  String get hiveNowTitle => '正在进行';
+
+  @override
+  String hiveLastHourCount(int count) {
+    return '$count 条动态';
+  }
+
+  @override
   String get hostDetailsConnectionType => '连接方式';
 
   @override

@@ -178,5 +178,8 @@
   "@roomLiveBefore": {"placeholders": {"what": {"type": "String"}}},
   "roomMade": "产出",
   "roomMadeGone": "文件不在了，或者太大，这里看不了",
-  "roomMadeNoPreview": "这种文件在这里看不了"
+  "roomMadeNoPreview": "这种文件在这里看不了",
+  "hiveNowTitle": "正在进行",
+  "hiveLastHourCount": "{count} 条动态",
+  "@hiveLastHourCount": {"placeholders": {"count": {"type": "int"}}}
 }

@@ -8,6 +8,7 @@ import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/ui/hive/hive_key.dart';
 import 'package:dsh_app/ui/hive/hive_map.dart';
 import 'package:dsh_app/ui/hive/hive_page.dart';
+import 'package:dsh_app/ui/hive/hive_timeline.dart';
 import 'package:dsh_app/ui/hive/room_page.dart';
 import 'package:dsh_app/ui/hive/room_side.dart';
 import 'package:dsh_client/dsh_client.dart';
@@ -95,6 +96,12 @@ class _Picker implements AttachmentPicker {
 
 const _png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
+/// Down the page until [what] is there to be seen.
+Future<void> reach(WidgetTester tester, Finder what) async {
+  await tester.dragUntilVisible(what, find.byType(CustomScrollView).first, const Offset(0, -160));
+  await tester.pump(const Duration(milliseconds: 300));
+}
+
 void main() {
   setUpAll(loadTestFonts);
 
@@ -148,8 +155,11 @@ void main() {
     ProviderScope.containerOf(tester.element(find.byType(HiveMap))).read(_more.notifier).tell();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
-    expect(find.text('我看过了，这样改没问题。'), findsNWidgets(2), reason: 'in the list, and over the map');
+    expect(find.text('我看过了，这样改没问题。'), findsOneWidget, reason: 'over the map');
     await run(tester, 4000);
+    expect(find.text('我看过了，这样改没问题。'), findsNothing);
+    // And it stays in the list, further down the page.
+    await reach(tester, find.text('我看过了，这样改没问题。'));
     expect(find.text('我看过了，这样改没问题。'), findsOneWidget);
   });
 
@@ -161,6 +171,11 @@ void main() {
     expect(find.text('测出错重试'), findsOneWidget);
     expect(find.text('进入对话'), findsOneWidget, reason: 'the first thing the panel offers');
     await tester.tap(find.byTooltip('关闭'));
+    await run(tester, 600);
+    // Who is at work is named under the map, with what it does.
+    expect(find.text('编辑 login_test.dart'), findsWidgets);
+    await reach(tester, find.text('登录重构'));
+    await tester.drag(find.text('登录重构'), const Offset(-260, 0));
     await run(tester, 600);
     await tester.tap(find.text('发版检查'));
     await run(tester, 900);
@@ -249,12 +264,13 @@ void main() {
         ),
     ];
     await open(tester, const HivePage(), sources: watched);
-    expect(find.text('等你决定'), findsOneWidget);
+    expect(find.text('等你决定'), findsWidgets);
     expect(find.text('flutter test test/auth/login_controller_test.dart'), findsOneWidget);
     await tester.tap(find.text('允许'));
     await run(tester, 300);
     expect(given, [('claude/1', 'p1', 'a')]);
 
+    await reach(tester, find.text('登录重构'));
     await tester.tap(find.text('登录重构'));
     await run(tester, 900);
     expect(find.byType(RoomPage), findsOneWidget);
@@ -369,13 +385,16 @@ void main() {
 
   testWidgets('the last hour can be looked at again, and plays on by itself', (tester) async {
     await open(tester, const HivePage());
-    final bars = tester.getRect(find.text('最近 1 小时'));
-    await tester.tapAt(Offset(110, bars.center.dy));
+    final bars = tester.getRect(find.byType(HiveTimeline));
+    await tester.tapAt(Offset(110, bars.bottom - 20));
     await run(tester, 200);
     expect(find.textContaining('回到现在'), findsOneWidget);
-    expect(find.text('发版检查'), findsNothing, reason: 'it was not there yet');
+    expect(find.bySemanticsLabel(RegExp('^发版检查')), findsNothing, reason: 'it was not there yet');
     await run(tester, 30000, step: 400);
-    expect(find.text('最近 1 小时'), findsOneWidget);
+    expect(find.textContaining('回到现在'), findsNothing);
+    await reach(tester, find.text('登录重构'));
+    await tester.drag(find.text('登录重构'), const Offset(-260, 0));
+    await run(tester, 600);
     expect(find.text('发版检查'), findsOneWidget);
   });
 

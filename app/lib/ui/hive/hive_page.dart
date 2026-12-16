@@ -29,12 +29,14 @@ import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'hive_bits.dart';
+import 'hive_doing.dart';
 import 'hive_front.dart';
 import 'hive_map.dart';
 import 'hive_ask.dart';
 import 'hive_panel.dart';
 import 'hive_timeline.dart';
 import 'new_room_sheet.dart';
+import 'room_live.dart';
 import 'room_page.dart';
 
 /// The present; a test sets it.
@@ -144,8 +146,25 @@ class _HivePageState extends ConsumerState<HivePage> {
   Widget build(BuildContext context) {
     final l10n = context.l10n, theme = Theme.of(context), now = _now, head = _head;
     final live = ref.watch(hiveProvider), model = head == null ? live : HiveModel.of(live.devices, until: head);
-    final height = (MediaQuery.sizeOf(context).height * 0.42).clamp(290.0, 400.0);
-    final listed = model.events.reversed.where(hiveEventListed).take(24).toList();
+    final height = (MediaQuery.sizeOf(context).height * 0.38).clamp(270.0, 360.0);
+    // That a task was taken says nothing more once it is done.
+    final finished = {
+      for (final event in model.events)
+        if (event.kind == HiveEventKind.done) (event.from, event.room, event.task?.id),
+    };
+    final listed = model.events.reversed
+        .where(hiveEventListed)
+        .where(
+          (event) => event.kind != HiveEventKind.claim || !finished.contains((event.from, event.room, event.task?.id)),
+        )
+        .take(24)
+        .toList();
+    // Whoever is at work, or waits for the person: a line each under the map.
+    final atWork = <HiveLiveOf>[
+      for (final cell in model.cells.values)
+        if (!cell.isYou && (cell.busy || cell.waiting))
+          (cell: cell, task: cell.task, where: model.devices.length > 1 ? model.devices[cell.device].name : null),
+    ];
     final picked = model.cells.containsKey(_picked) ? _picked : null;
     final device = _device != null && _device! < model.devices.length ? _device : null;
     if (MediaQuery.sizeOf(context).width >= HivePage.wideMin) {
@@ -192,7 +211,8 @@ class _HivePageState extends ConsumerState<HivePage> {
             if (live.events.isNotEmpty)
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  // The hour belongs to the map: dragging along it shows the map as it was.
+                  padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
                   child: HiveTimeline(
                     times: [for (final event in live.events) event.time],
                     now: now,
@@ -204,29 +224,53 @@ class _HivePageState extends ConsumerState<HivePage> {
                   ),
                 ),
               ),
-            if (model.rooms.isNotEmpty)
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                sliver: SliverGrid.builder(
-                  gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 260,
-                    mainAxisExtent: 48 + MediaQuery.textScalerOf(context).scale(34),
-                    mainAxisSpacing: 10,
-                    crossAxisSpacing: 10,
+            if (atWork.isNotEmpty) ...[
+              SliverToBoxAdapter(child: _Label(l10n.hiveNowTitle, atWork.length)),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: HiveLive(
+                    who: atWork,
+                    now: now,
+                    top: 0,
+                    onOpen: (cell) => _pick(cell: cell.id),
                   ),
-                  itemCount: model.rooms.length,
-                  itemBuilder: (context, index) {
-                    final room = model.rooms[index];
-                    return _RoomCard(
-                      key: ValueKey(room.id),
-                      room: room,
-                      model: model,
-                      now: _now,
-                      onTap: () => _open(room.id),
-                    );
-                  },
                 ),
               ),
+            ],
+            if (model.rooms.isNotEmpty) ...[
+              SliverToBoxAdapter(child: _Label(l10n.desktopHiveRooms, model.rooms.length)),
+              SliverToBoxAdapter(
+                child: SizedBox(
+                  height: 132 + MediaQuery.textScalerOf(context).scale(46).clamp(46.0, 62.0),
+                  // Rooms side by side, each wide enough to say who is at what; one alone has the page.
+                  child: LayoutBuilder(
+                    builder: (context, box) => ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      physics: AppMotion.scrollPhysics(context),
+                      itemCount: model.rooms.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 10),
+                      itemBuilder: (context, index) {
+                        final room = model.rooms[index];
+                        return SizedBox(
+                          width: model.rooms.length == 1
+                              ? box.maxWidth - 32
+                              : (box.maxWidth * 0.74).clamp(240.0, 320.0),
+                          child: _RoomCard(
+                            key: ValueKey(room.id),
+                            room: room,
+                            model: model,
+                            now: _now,
+                            onTap: () => _open(room.id),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ],
             if (listed.isEmpty && model.rooms.isEmpty)
               SliverToBoxAdapter(
                 child: live.agents == 0
@@ -239,9 +283,10 @@ class _HivePageState extends ConsumerState<HivePage> {
                         onAction: () => unawaited(_newRoom()),
                       ),
               )
-            else
+            else if (listed.isNotEmpty) ...[
+              SliverToBoxAdapter(child: _Label(l10n.desktopHiveActivity)),
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                 sliver: SliverList.builder(
                   itemCount: listed.length,
                   itemBuilder: (context, index) {
@@ -251,12 +296,15 @@ class _HivePageState extends ConsumerState<HivePage> {
                       event: event,
                       model: model,
                       now: now,
+                      // With several rooms, which one it happened in.
+                      room: model.rooms.length > 1 ? model.room(event.room)?.view.title : null,
                       fresh: head == null && now - event.time < 2000,
                       onTap: () => event.room == null ? _pick(cell: event.from) : _open(event.room!),
                     );
                   },
                 ),
               ),
+            ],
             if (picked != null || device != null) const SliverToBoxAdapter(child: SizedBox(height: 260)),
           ],
         ),
@@ -453,8 +501,35 @@ class _HivePageState extends ConsumerState<HivePage> {
   }
 }
 
-/// A room at a glance: what it is about, who is in it, how far each task is, and the one
-/// line that matters now.
+/// A head line over a part of the page, and how many there are of what it heads.
+class _Label extends StatelessWidget {
+  const _Label(this.text, [this.count]);
+
+  final String text;
+  final int? count;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+      child: Row(
+        spacing: 7,
+        children: [
+          Text(text, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+          if (count case final count? when count > 0)
+            Text(
+              '$count',
+              style: AppType.tabular(theme.textTheme.labelMedium!.copyWith(color: DshColors.of(context).textTertiary)),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A room at a glance: what it is about and when it last moved, how far its tasks are, what
+/// each member is at, and the one line that matters now.
 class _RoomCard extends StatelessWidget {
   const _RoomCard({super.key, required this.room, required this.model, required this.now, required this.onTap});
 
@@ -465,19 +540,22 @@ class _RoomCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context), scheme = theme.colorScheme;
-    final (status, mine) = roomStatus(context.l10n, room, model, now);
+    final l10n = context.l10n, theme = Theme.of(context), scheme = theme.colorScheme, colors = DshColors.of(context);
+    final (status, mine) = roomStatus(l10n, room, model, now);
+    final seats = room.view.seats.values.toList(), tasks = room.view.tasks.length;
+    final faint = theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary);
+    final last = room.view.records.reversed.where((record) => record.say != null).firstOrNull;
+    final speaker = last == null ? null : room.view.seats[last.by];
     return HivePane(
       onTap: onTap,
       label: '${room.view.title}，$status',
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(13, 10, 12, 10),
+        padding: const EdgeInsets.fromLTRB(14, 11, 14, 11),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
-              spacing: 6,
+              spacing: 8,
               children: [
                 Expanded(
                   child: Text(
@@ -487,19 +565,84 @@ class _RoomCard extends StatelessWidget {
                     style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
                   ),
                 ),
-                HiveMarkStack(roomMarks(room), size: 17),
+                Text(hiveAgo(l10n, room.last, now), style: AppType.tabular(faint!)),
               ],
             ),
-            HiveSegments(room.view),
-            Text(
-              status,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: mine ? scheme.primary : scheme.onSurfaceVariant,
-                fontWeight: mine ? FontWeight.w600 : null,
+            const SizedBox(height: 7),
+            if (tasks > 0)
+              Row(
+                spacing: 9,
+                children: [
+                  Expanded(child: HiveSegments(room.view)),
+                  Text(
+                    '${room.done}/$tasks',
+                    style: AppType.tabular(theme.textTheme.labelMedium!.copyWith(color: scheme.onSurfaceVariant)),
+                  ),
+                ],
               ),
-            ),
+            const SizedBox(height: 8),
+            // Who is in it, and what each is at this moment.
+            for (final seat in seats.take(3))
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2.5),
+                child: Row(
+                  spacing: 7,
+                  children: [
+                    HiveMark(seat.agent, name: seat.label, size: 17),
+                    Text(
+                      hiveAgentName(seat.agent, seat.label),
+                      style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600),
+                    ),
+                    Expanded(
+                      child: switch (model.who(room.cells[seat.id])) {
+                        final cell? => Text(
+                          hiveNowText(l10n, cell, now) ?? hiveCellState(l10n, cell),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: cell.waiting
+                              ? faint.copyWith(color: scheme.primary)
+                              : cell.busy
+                              ? faint.copyWith(color: scheme.onSurfaceVariant)
+                              : faint,
+                        ),
+                        null => const SizedBox.shrink(),
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            const Spacer(),
+            // What waits for the person, else the last thing said.
+            if (mine || last == null)
+              Text(
+                seats.length > 3 && !mine ? '+${seats.length - 3}  $status' : status,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: mine ? scheme.primary : scheme.onSurfaceVariant,
+                  fontWeight: mine ? FontWeight.w600 : null,
+                ),
+              )
+            else
+              Text.rich(
+                TextSpan(
+                  children: [
+                    if (seats.length > 3) TextSpan(text: '+${seats.length - 3}  ', style: faint),
+                    TextSpan(
+                      text: speaker != null
+                          ? '${hiveAgentName(speaker.agent, speaker.label)}  '
+                          : last.by == HiveCell.you
+                          ? '${l10n.hiveYou}  '
+                          : '',
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    TextSpan(text: headlineOf(last.say!)),
+                  ],
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+              ),
           ],
         ),
       ),
@@ -516,11 +659,15 @@ class _EventRow extends StatelessWidget {
     required this.now,
     required this.fresh,
     required this.onTap,
+    this.room,
   });
 
   final HiveEvent event;
   final HiveModel model;
   final int now;
+
+  /// The room it happened in, named where there is more than one.
+  final String? room;
   final bool fresh;
   final VoidCallback onTap;
 
@@ -553,6 +700,17 @@ class _EventRow extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 10),
+            if (room case final room?)
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 76),
+                child: Text(
+                  '$room · ',
+                  maxLines: 1,
+                  overflow: TextOverflow.fade,
+                  softWrap: false,
+                  style: theme.textTheme.labelSmall?.copyWith(color: colors.textTertiary),
+                ),
+              ),
             Text(
               hiveAgo(l10n, event.time, now),
               style: AppType.tabular(theme.textTheme.labelSmall!.copyWith(color: colors.textTertiary)),

@@ -144,5 +144,8 @@
   "@roomLiveBefore": {"placeholders": {"what": {"type": "String"}}},
   "roomMade": "Results",
   "roomMadeGone": "The file is gone, or too large to show here",
-  "roomMadeNoPreview": "This kind of file cannot be shown here"
+  "roomMadeNoPreview": "This kind of file cannot be shown here",
+  "hiveNowTitle": "Now",
+  "hiveLastHourCount": "{count} events",
+  "@hiveLastHourCount": {"placeholders": {"count": {"type": "int"}}}
 }
