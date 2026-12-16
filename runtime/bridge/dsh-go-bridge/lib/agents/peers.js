@@ -123,6 +123,7 @@ export class Peers {
 
   /** Change the permission mode of a live session through its driver. */
   setMode(key, mode) {
+    if (this.#away(key)) return undefined;
     return this.#driver(key)?.setMode?.(key, mode);
   }
 

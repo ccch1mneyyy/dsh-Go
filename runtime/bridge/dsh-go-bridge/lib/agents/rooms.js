@@ -946,10 +946,8 @@ export class Rooms {
     if (!seat) throw new PeerError(`there is no ${seatId} in this room`);
     const clean = str(mode);
     if (!clean) throw new PeerError('mode is required');
+    if (seat.node === this.#self && seat.key) await this.#peers.setMode(seat.key, clean);
     this.#put(room, YOU, { seatMode: { seat: seat.id, mode: clean } }, { applyMode: false });
-    if (seat.node === this.#self && seat.key) {
-      await this.#peers.setMode(seat.key, seat.mode ?? clean);
-      this.look();
-    }
+    if (seat.node === this.#self && seat.key) this.look();
   }
 }
