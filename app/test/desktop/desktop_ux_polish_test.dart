@@ -581,6 +581,61 @@ void main() {
       expect(picked, isNull);
     });
 
+    testWidgets('SessionSearchPage keeps visual highlight and Enter target synced when query changes after arrow navigation', (
+      tester,
+    ) async {
+      useDesktop(tester, const Size(1180, 760));
+      final backend = FakeContentSearch(results: {'登录': (items: loginHits, hasMore: false)});
+      String? picked;
+
+      await tester.pumpWidget(
+        goldenApp(
+          brightness: Brightness.light,
+          overrides: [
+            sessionsProvider.overrideWith(() => SearchSessions(sampleSearchSessions(), sampleArchivedSessions())),
+            sessionContentSearchProvider.overrideWithValue(backend),
+            currentSessionProvider.overrideWith(() => FakeCurrentSession(null)),
+          ],
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: TextButton(
+                  onPressed: () async => picked = await showSessionSearch(context),
+                  child: const Text('open-search'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('open-search'));
+      await _settle(tester);
+
+      // Search '登录' and move highlight down to index 1 ('s2').
+      await tester.enterText(find.byType(TextField), '登录');
+      await tester.pump(SessionSearchController.debounce);
+      await _settle(tester, 6);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      var tiles = tester.widgetList<SearchResultTile>(find.byType(SearchResultTile)).toList();
+      expect(tiles.where((t) => t.highlighted).map((t) => t.result.session.sessionId).toList(), ['s2']);
+
+      // Edit query to '加' -> produces new list [s2, s3, s4]; highlight must reset to index 0 ('s2'), not stale index 1 ('s3').
+      await tester.enterText(find.byType(TextField), '加');
+      await tester.pump(SessionSearchController.debounce);
+      await _settle(tester, 6);
+      tiles = tester.widgetList<SearchResultTile>(find.byType(SearchResultTile)).toList();
+      expect(tiles.map((t) => t.result.session.sessionId).toList(), ['s2', 's3', 's4']);
+      final highlightedIds = tiles.where((t) => t.highlighted).map((t) => t.result.session.sessionId).toList();
+      expect(highlightedIds, ['s2']);
+
+      // Pressing Enter opens the exact visually highlighted session.
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await _settle(tester);
+      expect(picked, highlightedIds.single);
+    });
+
     testWidgets('Alt+Left and mouse side back button navigate back; Esc ignores active IME composition on subpage', (
       tester,
     ) async {

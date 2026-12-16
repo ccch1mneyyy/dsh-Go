@@ -173,7 +173,7 @@ class _SessionSearchPageState extends ConsumerState<SessionSearchPage> {
     _focus.requestFocus();
   }
 
-  void _syncResults(List<SessionSearchResult> flat) {
+  int _syncResults(List<SessionSearchResult> flat) {
     _flatResults = flat;
     final signature = flat.map((r) => '${r.archived ? 'a' : 'c'}:${r.session.sessionId}').join('\u0000');
     if (signature != _resultSignature) {
@@ -184,16 +184,19 @@ class _SessionSearchPageState extends ConsumerState<SessionSearchPage> {
     } else if (_selectedIndex < 0 || _selectedIndex >= flat.length) {
       _selectedIndex = 0;
     }
+    return _selectedIndex;
   }
 
-  void _scrollHighlightedIntoView() {
+  void _scrollHighlightedIntoView(bool toStart) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final ctx = _highlightedKey.currentContext;
       if (!mounted || ctx == null) return;
       unawaited(
         Scrollable.ensureVisible(
           ctx,
-          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+          alignmentPolicy: toStart
+              ? ScrollPositionAlignmentPolicy.keepVisibleAtStart
+              : ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
           duration: AppMotion.of(context, AppMotion.quick),
           curve: AppMotion.std,
         ),
@@ -204,12 +207,12 @@ class _SessionSearchPageState extends ConsumerState<SessionSearchPage> {
   void _moveSelection(int delta) {
     final count = _flatResults.length;
     if (count == 0) return;
-    setState(() {
-      final base = _selectedIndex < 0 ? 0 : _selectedIndex;
-      _selectedIndex = (base + delta) % count;
-      if (_selectedIndex < 0) _selectedIndex += count;
-    });
-    _scrollHighlightedIntoView();
+    final base = _selectedIndex < 0 ? 0 : _selectedIndex;
+    var next = (base + delta) % count;
+    if (next < 0) next += count;
+    setState(() => _selectedIndex = next);
+    final toStart = next != base ? next < base : delta < 0;
+    _scrollHighlightedIntoView(toStart);
   }
 
   bool _activateHighlighted() {
@@ -324,7 +327,6 @@ class _SessionSearchPageState extends ConsumerState<SessionSearchPage> {
                       child: _SearchBody(
                         now: widget.now,
                         archivedOnly: widget.archivedOnly,
-                        highlightedIndex: isDesktop ? _selectedIndex : null,
                         highlightedKey: _highlightedKey,
                         onResults: _syncResults,
                         onPick: (id) => Navigator.of(context).pop(id),
@@ -421,16 +423,14 @@ class _SearchBody extends ConsumerWidget {
   const _SearchBody({
     required this.onPick,
     required this.onResults,
-    this.highlightedIndex,
     this.highlightedKey,
     this.now,
     this.archivedOnly = false,
   });
 
   final bool archivedOnly;
-  final int? highlightedIndex;
   final GlobalKey? highlightedKey;
-  final ValueChanged<List<SessionSearchResult>> onResults;
+  final int Function(List<SessionSearchResult>) onResults;
 
   final ValueChanged<String> onPick;
   final DateTime? now;
@@ -514,8 +514,8 @@ class _SearchBody extends ConsumerWidget {
     }
 
     final flat = [...results.active, ...results.archived];
-    onResults(flat);
-    final activeHighlight = highlightedIndex == null ? -1 : highlightedIndex!.clamp(0, flat.length - 1);
+    final synced = onResults(flat);
+    final activeHighlight = isDesktop && synced >= 0 ? synced.clamp(0, flat.length - 1) : -1;
     final current = ref.watch(currentSessionProvider);
     final clock = now ?? DateTime.now();
     Widget tile(SessionSearchResult r, int flatIndex) {
