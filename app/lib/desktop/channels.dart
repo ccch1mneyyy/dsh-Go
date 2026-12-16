@@ -10,6 +10,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show WidgetsBinding;
 
 import 'platform.dart';
 import 'window.dart';
@@ -30,7 +31,8 @@ Future<Object?> _handleNotifyChannel(String method, Object? arguments) async {
     final resolved = switch (locale) {
       'en' => AppLocale.en,
       'zh' => AppLocale.zhCN,
-      _ => null,
+      // AppLanguage.system sends null before MaterialApp rebuilds AppLocale.current.
+      _ => AppLocale.resolve(null, WidgetsBinding.instance.platformDispatcher.locales),
     };
     await DesktopWindow.instance.refreshTrayMenu(locale: resolved);
     return null;

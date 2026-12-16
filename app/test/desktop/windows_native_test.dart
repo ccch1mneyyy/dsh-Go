@@ -273,6 +273,17 @@ void main() {
       expect(updateCall.method, 'trayUpdate');
       final enItems = ((updateCall.arguments! as Map)['items'] as List).cast<Map>();
       expect(enItems.map((e) => e['label']).whereType<String>().toList(), ['Open', 'Pair a phone', 'Quit']);
+
+      // Switching back to AppLanguage.system sends `locale: null` before MaterialApp updates AppLocale.current;
+      // channels.dart must resolve the system locale directly instead of keeping the previous `en` labels.
+      AppLocale.use(AppLocale.en);
+      final binding = TestWidgetsFlutterBinding.instance;
+      binding.platformDispatcher.localesTestValue = const [AppLocale.zhCN];
+      addTearDown(binding.platformDispatcher.clearLocalesTestValue);
+
+      await DesktopChannels.handlers['dsh/notify']!('updateChannels', const <String, Object?>{});
+      final sysItems = ((winCalls.last.arguments! as Map)['items'] as List).cast<Map>();
+      expect(sysItems.map((e) => e['label']).whereType<String>().toList(), ['打开', '配对手机', '退出']);
     });
 
     test('tray actions open, pair, and quit drive window lifecycle and clean up tray once', () async {

@@ -73,6 +73,9 @@ bool RunNetshCommand(const std::wstring& netsh_exe,
   DWORD code = 1;
   bool finished = (wait == WAIT_OBJECT_0) &&
                   (::GetExitCodeProcess(pi.hProcess, &code) != FALSE);
+  if (wait == WAIT_TIMEOUT) {
+    ::TerminateProcess(pi.hProcess, 1);
+  }
   ::CloseHandle(pi.hThread);
   ::CloseHandle(pi.hProcess);
   if (exit_code != nullptr) {

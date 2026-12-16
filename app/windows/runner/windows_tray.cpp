@@ -56,6 +56,9 @@ bool WindowsTray::Init(HWND hwnd,
                        const std::wstring& tooltip,
                        const std::vector<WindowsTrayMenuItem>& items,
                        ActionCallback on_action) {
+  if (menu_open_) {
+    return false;
+  }
   Destroy();
   if (hwnd == nullptr) {
     return false;
@@ -152,6 +155,14 @@ bool WindowsTray::SetToolTip(const std::wstring& tooltip) {
 }
 
 bool WindowsTray::SetMenu(const std::vector<WindowsTrayMenuItem>& items) {
+  if (menu_open_) {
+    // TrackPopupMenuEx runs a nested modal loop; defer HMENU replacement until it returns.
+    pending_items_ = items;
+    has_pending_items_ = true;
+    return true;
+  }
+  has_pending_items_ = false;
+  pending_items_.clear();
   HMENU next = ::CreatePopupMenu();
   if (next == nullptr) {
     return false;
@@ -188,6 +199,16 @@ void WindowsTray::Destroy() {
     ::Shell_NotifyIconW(NIM_DELETE, &nid_);
     added_ = false;
   }
+  on_action_ = nullptr;
+  has_pending_items_ = false;
+  pending_items_.clear();
+  if (menu_open_) {
+    // Keep HMENU alive until TrackPopupMenuEx unwinds; EndMenu exits the modal loop cleanly.
+    pending_destroy_ = true;
+    ::EndMenu();
+    return;
+  }
+  pending_destroy_ = false;
   if (icon_ != nullptr) {
     ::DestroyIcon(icon_);
     icon_ = nullptr;
@@ -195,7 +216,6 @@ void WindowsTray::Destroy() {
   ClearMenu();
   ::ZeroMemory(&nid_, sizeof(nid_));
   hwnd_ = nullptr;
-  on_action_ = nullptr;
 }
 
 void WindowsTray::ShowContextMenu() {
@@ -213,13 +233,28 @@ void WindowsTray::ShowContextMenu() {
   ::PostMessageW(hwnd_, WM_NULL, 0, 0);
   menu_open_ = false;
 
-  if (chosen >= kFirstMenuCommandId) {
+  if (pending_destroy_) {
+    Destroy();
+    return;
+  }
+
+  std::string chosen_key;
+  if (added_ && chosen >= kFirstMenuCommandId) {
     size_t index = static_cast<size_t>(chosen - kFirstMenuCommandId);
-    if (index < items_.size() && !items_[index].separator &&
-        !items_[index].key.empty() && on_action_) {
-      std::string key = items_[index].key;
-      on_action_(key);
+    if (index < items_.size() && !items_[index].separator) {
+      chosen_key = items_[index].key;
     }
+  }
+
+  if (has_pending_items_) {
+    auto deferred = std::move(pending_items_);
+    has_pending_items_ = false;
+    pending_items_.clear();
+    SetMenu(deferred);
+  }
+
+  if (added_ && !chosen_key.empty() && on_action_) {
+    on_action_(chosen_key);
   }
 }
 

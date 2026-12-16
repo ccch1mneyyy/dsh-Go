@@ -65,10 +65,13 @@ class WindowsTray {
   HMENU menu_ = nullptr;
   bool added_ = false;
   bool menu_open_ = false;
+  bool pending_destroy_ = false;
+  bool has_pending_items_ = false;
   UINT taskbar_created_msg_ = 0;
   std::wstring icon_path_;
   std::wstring tooltip_;
   std::vector<WindowsTrayMenuItem> items_;
+  std::vector<WindowsTrayMenuItem> pending_items_;
   ActionCallback on_action_;
 };
 
