@@ -14,6 +14,7 @@
 
 import 'dart:async';
 
+import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -251,6 +252,9 @@ class RoomSide extends StatelessWidget {
                 cell: cell,
                 place: room.places[seat.id],
                 now: now,
+                // What it has brought to the room so far.
+                done: view.tasks.values.where((task) => task.who == seat.id && task.state == RoomTaskState.done).length,
+                said: view.records.where((record) => record.by == seat.id && record.say != null).length,
                 onTap: cell.device < 0 ? null : () => onEnter(cell),
                 onSayTo: watch == null ? null : () => onSayTo(seat.id),
               ),
@@ -362,6 +366,8 @@ class RoomMemberRow extends StatelessWidget {
     required this.cell,
     required this.place,
     required this.now,
+    this.done = 0,
+    this.said = 0,
     this.onTap,
     this.onSayTo,
   });
@@ -374,9 +380,21 @@ class RoomMemberRow extends StatelessWidget {
   final VoidCallback? onTap;
   final VoidCallback? onSayTo;
 
+  /// Tasks it finished and times it spoke in the room; shown when there are any.
+  final int done;
+  final int said;
+
   @override
   Widget build(BuildContext context) {
-    final l10n = context.l10n, theme = Theme.of(context);
+    final l10n = context.l10n, theme = Theme.of(context), faint = DshColors.of(context).textTertiary;
+    Widget count(IconData icon, int n) => Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 3,
+      children: [
+        Icon(icon, size: 11.5, color: faint),
+        Text('$n', style: AppType.tabular(theme.textTheme.labelSmall!.copyWith(color: faint))),
+      ],
+    );
     return InkWell(
       onTap: onTap,
       child: Padding(
@@ -404,6 +422,8 @@ class RoomMemberRow extends StatelessWidget {
                 ],
               ),
             ),
+            if (done > 0) count(AppIcons.done, done),
+            if (said > 0) count(AppIcons.conversations, said),
             if (onSayTo != null && !cell.isYou)
               IconButton(
                 tooltip: l10n.roomSideSayTo(cell.name),

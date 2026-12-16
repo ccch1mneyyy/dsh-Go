@@ -3,11 +3,13 @@
 import 'dart:math';
 
 import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/widgets.dart' show IconData;
 
 import '../../l10n/l10n.dart';
 import '../../state/hive_state.dart';
 import '../chat/tool_view.dart';
 import '../chat/turn_summary.dart';
+import '../theme/app_icons.dart';
 
 ToolChatItem _call(HiveDoing doing) => AgentTranscript.callOf(doing.name, doing.args, title: doing.title);
 
@@ -28,3 +30,15 @@ int hiveStillMinutes(int since, int now) => max(1, (now - since) ~/ 60_000);
 
 /// Changing something or running something is worth a word on the map; looking is not.
 bool hiveDoingShows(HiveDoing doing) => const {ToolKind.edit, ToolKind.command}.contains(toolKindOf(_call(doing)));
+
+/// The sign for the sort of thing [doing] is: changing, running, reading, looking for, the web.
+IconData hiveDoingIcon(HiveDoing doing) => switch (toolKindOf(_call(doing))) {
+  ToolKind.command => AppIcons.terminal,
+  ToolKind.edit => AppIcons.edit,
+  ToolKind.read => AppIcons.preview,
+  ToolKind.search => AppIcons.search,
+  ToolKind.web => AppIcons.web,
+  ToolKind.agent => AppIcons.team,
+  ToolKind.todo => AppIcons.done,
+  ToolKind.other => AppIcons.more,
+};

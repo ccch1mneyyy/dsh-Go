@@ -114,6 +114,12 @@ class _RoomPageState extends ConsumerState<RoomPage> {
 
     final view = room.view, watch = room.source.watch, limits = room.source.view.attachments;
     final events = model.events.where((event) => event.room == room.id && hiveEventListed(event)).toList();
+    // That somebody took a task says nothing more once it is done: the line that it is done says both.
+    final finished = {
+      for (final event in events)
+        if (event.kind == HiveEventKind.done) (event.from, event.task?.id),
+    };
+    events.removeWhere((event) => event.kind == HiveEventKind.claim && finished.contains((event.from, event.task?.id)));
     if (!_opened) {
       _opened = true;
       _old.addAll(events.map((event) => event.id));
@@ -490,6 +496,7 @@ class _RoomPageState extends ConsumerState<RoomPage> {
                   model: model,
                   room: room,
                   goesOn: goesOn,
+                  now: now,
                   quote: _quoted(events, at),
                   onOpen: (cell) => _enter(model, room, cell),
                 )
@@ -722,15 +729,27 @@ class _Happened extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context), cell = model.who(event.from);
+    final l10n = context.l10n, theme = Theme.of(context), cell = model.who(event.from);
+    final task = event.kind == HiveEventKind.done ? room.view.tasks[event.task?.id] ?? event.task : null;
+    // Done, and how long it took from when it was taken.
+    final took = task?.since == null ? 0 : event.time - task!.since!;
     final line = Row(
       mainAxisAlignment: MainAxisAlignment.center,
       spacing: 6,
       children: [
         HiveMark.of(cell, size: 18),
         Flexible(
-          child: Text(
-            '${cell?.name ?? ''} ${hiveEventText(context.l10n, event)}',
+          child: Text.rich(
+            TextSpan(
+              text: '${cell?.name ?? ''} ${hiveEventText(l10n, event)}',
+              children: [
+                if (took >= 60_000)
+                  TextSpan(
+                    text: ' · ${roomSpan(l10n, 0, took)}',
+                    style: TextStyle(color: DshColors.of(context).textTertiary),
+                  ),
+              ],
+            ),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
@@ -739,7 +758,6 @@ class _Happened extends StatelessWidget {
       ],
     );
     // A task that is done names what it made: the first few here, all of it at the side.
-    final task = event.kind == HiveEventKind.done ? room.view.tasks[event.task?.id] ?? event.task : null;
     if (task == null || task.made.isEmpty) return line;
     return Column(
       spacing: 7,
@@ -758,9 +776,12 @@ class _Words extends StatefulWidget {
     required this.model,
     required this.room,
     required this.goesOn,
+    required this.now,
     this.quote,
     this.onOpen,
   });
+
+  final int now;
 
   /// Into the conversation of whoever said it.
   final ValueChanged<HiveCell>? onOpen;
@@ -926,8 +947,12 @@ class _WordsState extends State<_Words> {
                         text: cell?.name ?? '',
                         style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
                         children: [
-                          if (cell != null)
-                            if (widget.model.placeOf(cell) case final place?) TextSpan(text: '  $place', style: faint),
+                          // Where it is, and when this was said.
+                          TextSpan(
+                            text:
+                                '  ${[if (cell != null) ?widget.model.placeOf(cell), hiveAgo(context.l10n, event.time, widget.now)].join(' · ')}',
+                            style: faint,
+                          ),
                         ],
                       ),
                       maxLines: 1,
