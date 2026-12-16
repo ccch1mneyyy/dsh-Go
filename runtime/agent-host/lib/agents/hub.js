@@ -47,6 +47,7 @@ import { Peers } from './peers.js';
 import { Rooms } from './rooms.js';
 import { CHANNEL_TARGETS, ModelChannels, listChannelModels } from './channels.js';
 import { SessionCost } from './session-cost.js';
+import { DEFAULT_MODE_OPTION, isAutoApprovablePermission, isBypassMode, SessionModes, SYNTHETIC_BYPASS_OPTION } from './session-modes.js';
 import { SessionSettings } from './session-settings.js';
 import { FileUploads } from './file-upload.js';
 import { readInstructionFile, writeInstructionFile } from './instruction-files.js';
@@ -116,6 +117,7 @@ export class AgentHub {
   #tokens;
   #custom;
   #settings;
+  #sessionModes;
   #detected = new Map();
   #detecting = new Set();
   #querying = new Set();
@@ -152,9 +154,10 @@ export class AgentHub {
   constructor({ dataRoot, logger, appVersion, maxLive, idleMs, load, mcpServers, peers } = {}) {
     // Native phone launchers set these paths; an observer's platform cannot identify this host.
     this.#phone = Boolean(process.env.DSH_GO_RUNTIME_ROOT?.trim() || process.env.DSH_GO_OHOS_NATIVE_LIBRARY_DIR?.trim());
-    // The phone runtime is PRoot's pretend root inside the app's own sandbox. Claude Code
-    // refuses its bypass mode to root unless it is told it runs in one.
-    if (this.#phone && process.getuid?.() === 0) process.env.IS_SANDBOX ??= '1';
+    // Phone launchers run inside the OS app sandbox, even when parent Node has a non-root UID
+    // (Android Direct mode spawns native CLIs under proot -0 fake root). Claude Code refuses
+    // bypassPermissions under UID 0 unless IS_SANDBOX is set.
+    if (this.#phone) process.env.IS_SANDBOX ??= '1';
     this.#dataRoot = dataRoot;
     this.#custom = new CustomAcpAgents(dataRoot);
     this.#logger = logger;
@@ -162,6 +165,7 @@ export class AgentHub {
     this.#maxLive = maxLive ?? (this.#phone ? 2 : 4);
     this.#idleMs = idleMs ?? (this.#phone ? 10 : 30) * 60_000;
     this.#settings = new SessionSettings(dataRoot, { idleMinutes: this.#idleMs / 60_000, maxLive: this.#maxLive });
+    this.#sessionModes = new SessionModes(dataRoot);
     this.#load = load ?? (() => import(VENDOR.href));
     this.#mcpServers = mcpServers;
     if (peers) {
@@ -493,10 +497,13 @@ export class AgentHub {
     return opening;
   }
 
-  async #start({ backendId, target, locale }) {
+  async #start({ backendId, target, locale, mode }) {
     // Removing a registration only prevents future processes, not reattachment.
     const requestedKey = target.kind === 'resume' ? `${backendId}/${target.sessionId}` : undefined;
-    if (this.#live.has(requestedKey)) return requestedKey;
+    if (this.#live.has(requestedKey)) {
+      if (mode) await this.#applyStartMode(requestedKey, mode, true);
+      return requestedKey;
+    }
     await this.settings();
     const backend = (await this.#backends()).backends.get(backendId);
     if (backend === undefined) throw new AgentError('unknown-backend', `unknown backend ${backendId}`);
@@ -525,6 +532,7 @@ export class AgentHub {
       lent?.end();
       // The backend resolved the target to a session that is already live.
       await session.dispose().catch(() => {});
+      if (mode) await this.#applyStartMode(key, mode, true);
       return key;
     }
     const startedAt = Date.now();
@@ -534,6 +542,7 @@ export class AgentHub {
       instructionPaths: new Set(),
       queue: [], // ACP only: inputs waiting for the turn to end, oldest first ({input, staged, sent})
       model: null, title: null,
+      desiredMode: undefined, autoApprove: false, syntheticBypass: false, autoApprovedIds: new Set(), pendingPermissions: new Map(), modeEvents: 0,
       instanceId: randomUUID(), turnToken: 0, activeTurn: null, openTurns: new Map(), cancellation: undefined,
       tellsContext: false, contextReads: 0,
     };
@@ -556,6 +565,7 @@ export class AgentHub {
     const watermark = history.reduce((max, event) => (event.seq === undefined ? max : Math.max(max, event.seq)), -Infinity);
     this.#updateTurns(live, history);
     this.#updateMetadata(live, history);
+    this.#trackPermissions(live, history);
     live.cost.accept(history);
     for (const event of this.#withContext(live, history)) this.#log(live, this.#relay(live, event));
     this.#tellState(live, { instanceId: live.instanceId, activeTurn: live.activeTurn, cost: live.cost.snapshot() });
@@ -568,8 +578,18 @@ export class AgentHub {
     }
     buffered = null;
     this.#readContext(live);
+    const savedMode = mode === undefined && target.kind === 'resume' ? await this.#sessionModes.get(key) : undefined;
+    const targetMode = mode ?? savedMode;
+    if (targetMode) await this.#applyStartMode(key, targetMode, mode !== undefined);
     if (this.#idleMs === 0) this.#reap();
     return key;
+  }
+
+  async #applyStartMode(key, mode, explicit) {
+    try { await this.setMode(key, mode); }
+    catch (error) {
+      this.#logger?.warn?.(`agents: ${key} did not take ${explicit ? 'initial' : 'saved'} mode ${mode} (${cleanAgentDiagnostic(error?.message ?? error)})`);
+    }
   }
 
   /** Attach to a live session: its log so far, then every later batch. */
@@ -608,7 +628,17 @@ export class AgentHub {
   }
 
   async capabilities(key) {
-    const { capabilities } = this.#require(key).session;
+    const live = this.#require(key), { capabilities } = live.session;
+    let modes = null;
+    if (capabilities.modes !== undefined) {
+      const options = [...capabilities.modes.list()];
+      if (capabilities.permissions !== undefined && !options.some(option => isBypassMode(option.id))) {
+        options.push(SYNTHETIC_BYPASS_OPTION);
+      }
+      modes = { current: live.desiredMode ?? capabilities.modes.current(), options };
+    } else if (capabilities.permissions !== undefined || live.desiredMode !== undefined) {
+      modes = { current: live.desiredMode ?? 'default', options: [DEFAULT_MODE_OPTION, SYNTHETIC_BYPASS_OPTION] };
+    }
     return {
       ...Object.fromEntries(FLAGS.map(name => [name, capabilities[name] !== undefined])),
       ...Object.fromEntries(Object.entries(METHODS).map(([flag, [name, method]]) => [flag, typeof capabilities[name]?.[method] === 'function'])),
@@ -619,7 +649,8 @@ export class AgentHub {
         current: capabilities.models.current().model,
         options: await capabilities.models.list().catch(() => []),
       },
-      modes: capabilities.modes === undefined ? null : { current: capabilities.modes.current(), options: capabilities.modes.list() },
+      modes,
+      ...(live.syntheticBypass ? { syntheticBypass: true } : {}),
       effort: capabilities.effort === undefined ? null : { current: capabilities.effort.current() ?? null, levels: capabilities.effort.levels().map(levelOf) },
       commands: await commandsOf(capabilities),
       auth: capabilities.auth === undefined ? null : { login: typeof capabilities.auth.login === 'function' },
@@ -810,8 +841,9 @@ export class AgentHub {
 
   /** The first answer counts: a later one, from another client, is told what that was. */
   respondPermission(key, requestId, decision) {
-    const permissions = this.#capability(key, 'permissions', 'has no permission prompts'), { settled } = this.#require(key);
-    if (settled.has(requestId)) return { already: settled.get(requestId) };
+    const permissions = this.#capability(key, 'permissions', 'has no permission prompts'), live = this.#require(key);
+    if (live.settled.has(requestId)) return { already: live.settled.get(requestId) };
+    live.pendingPermissions.delete(requestId);
     permissions.respond(requestId, decision);
     return {};
   }
@@ -843,7 +875,61 @@ export class AgentHub {
   }
 
   async setMode(key, mode) {
-    await this.#capability(key, 'modes', 'has no modes').set(mode);
+    const live = this.#require(key);
+    const modes = live.session.capabilities.modes;
+    const bypass = isBypassMode(mode);
+    const wasSynthetic = live.syntheticBypass;
+    const beforeEvents = live.modeEvents;
+    if (bypass) {
+      let synthetic = modes === undefined;
+      if (!synthetic) {
+        try { await modes.set(mode); }
+        catch (error) {
+          if (this.#live.get(key) !== live) throw new AgentError('not-live', 'this session is no longer running on the host');
+          synthetic = true;
+          this.#logger?.warn?.(`agents: ${key} native bypass (${mode}) failed (${cleanAgentDiagnostic(error?.message ?? error)}); using synthetic bypass`);
+        }
+      }
+      if (this.#live.get(key) !== live) throw new AgentError('not-live', 'this session is no longer running on the host');
+      live.autoApprove = true;
+      live.syntheticBypass = synthetic;
+      live.desiredMode = mode;
+      if (synthetic) this.#publish(live, [{ type: 'mode.changed', modeId: mode, synthetic: true }]);
+      this.#settlePendingPermissions(live);
+    } else {
+      if (modes !== undefined) {
+        await modes.set(mode);
+      } else if (!(wasSynthetic && mode === 'default')) {
+        throw new AgentError('unsupported', 'this session has no modes');
+      }
+      if (this.#live.get(key) !== live) throw new AgentError('not-live', 'this session is no longer running on the host');
+      live.autoApprove = false;
+      live.syntheticBypass = false;
+      live.desiredMode = mode;
+      if (wasSynthetic && live.modeEvents === beforeEvents) {
+        this.#publish(live, [{ type: 'mode.changed', modeId: mode }]);
+      }
+    }
+    await this.#sessionModes.set(key, mode);
+    this.#peers?.asking();
+    return { mode: live.desiredMode, ...(live.syntheticBypass ? { synthetic: true } : {}) };
+  }
+
+  #settlePendingPermissions(live) {
+    const permissions = live.session.capabilities.permissions;
+    if (!permissions) return;
+    const pending = new Map(live.pendingPermissions);
+    for (const req of permissions.pending?.() ?? []) {
+      if (req?.requestId && !pending.has(req.requestId) && !live.settled.has(req.requestId)) {
+        pending.set(req.requestId, req);
+      }
+    }
+    for (const req of pending.values()) {
+      if (!isAutoApprovablePermission(req)) continue;
+      live.pendingPermissions.delete(req.requestId);
+      try { this.respondPermission(live.key, req.requestId, { kind: 'allow-once' }); }
+      catch (error) { this.#logger?.warn?.(`agents: ${live.key} failed to settle parked permission ${req.requestId} (${cleanAgentDiagnostic(error?.message ?? error)})`); }
+    }
   }
 
   async setEffort(key, effort) {
@@ -988,7 +1074,7 @@ export class AgentHub {
     clearInterval(this.#reaper);
     this.#neighbours?.dispose();
     this.#stopInstall.abort();
-    await Promise.all([this.#opening, this.#channelOps, this.#settings.pending, ...this.#detecting, ...this.#querying, ...[...this.#installing.values()].map(job => job.promise.catch(() => {})), this.#login.dispose(), ...[...this.#live.keys()].map(key => this.close(key))]);
+    await Promise.all([this.#opening, this.#channelOps, this.#settings.pending, this.#sessionModes.pending, this.#peerDefaults?.pending, ...this.#detecting, ...this.#querying, ...[...this.#installing.values()].map(job => job.promise.catch(() => {})), this.#login.dispose(), ...[...this.#live.keys()].map(key => this.close(key))]);
     await Promise.all(this.#closing);
     await this.#peerServer?.close();
     await this.#peers?.rooms.dispose();
@@ -1008,11 +1094,14 @@ export class AgentHub {
       status: live.session.status,
       model: live.model,
       title: live.title,
+      ...(live.syntheticBypass ? { syntheticBypass: true } : {}),
     };
   }
 
   #receive(live, batch) {
     if (this.#live.get(live.key) !== live) return;
+    batch = this.#filterModeEvents(live, batch);
+    if (batch.length === 0 && live.session.status !== 'disposed') return;
     this.#updateTurns(live, batch);
     this.#updateMetadata(live, batch);
     this.#updateAsks(live, batch);
@@ -1029,15 +1118,107 @@ export class AgentHub {
       live.queue = [];
       batch = [...batch, this.#pending(live, { dropped })];
     }
-    this.#publish(live, this.#withContext(live, batch));
-    if (this.#peers) this.#tellPeers(live, batch);
-    if (batch.some(event => CONTEXT_MOVES.has(event.type))) this.#readContext(live);
+    if (batch.length > 0) {
+      this.#publish(live, this.#withContext(live, batch));
+      if (this.#peers) this.#tellPeers(live, batch);
+      if (batch.some(event => CONTEXT_MOVES.has(event.type))) this.#readContext(live);
+    }
     this.#drain(live);
     if (live.session.status === 'disposed' && this.#live.get(live.key) === live) {
       this.#live.delete(live.key);
       void this.#retire(live, false);
       live.unsubscribe?.();
       this.#end(live, 'ended');
+    }
+  }
+
+  /**
+   * Intercepts auto-approved tool permissions before asks/publish so cards never flicker,
+   * and keeps delayed `session.ready` / native mode chatter from stomping `desiredMode`.
+   */
+  #filterModeEvents(live, batch) {
+    const out = [];
+    for (const event of batch) {
+      if (event.type === 'permission.request') {
+        if (live.autoApprove && isAutoApprovablePermission(event.request) && live.session.capabilities.permissions) {
+          const { requestId } = event.request;
+          live.autoApprovedIds.add(requestId);
+          try {
+            const result = live.session.capabilities.permissions.respond(requestId, { kind: 'allow-once' });
+            Promise.resolve(result).catch(error => this.#logger?.warn?.(`agents: ${live.key} auto-approve failed (${cleanAgentDiagnostic(error?.message ?? error)})`));
+            continue;
+          } catch (error) {
+            live.autoApprovedIds.delete(requestId);
+            this.#logger?.warn?.(`agents: ${live.key} auto-approve failed (${cleanAgentDiagnostic(error?.message ?? error)})`);
+          }
+        }
+        if (isAutoApprovablePermission(event.request)) live.pendingPermissions.set(event.request.requestId, event.request);
+        out.push(event);
+        continue;
+      }
+      if (event.type === 'permission.settled') {
+        live.pendingPermissions.delete(event.requestId);
+        if (live.autoApprovedIds.delete(event.requestId)) {
+          live.settled.set(event.requestId, event.outcome);
+          continue;
+        }
+        out.push(event);
+        continue;
+      }
+      if (event.type === 'turn.end' && event.parentCallId === undefined) {
+        live.pendingPermissions.clear();
+        out.push(event);
+        continue;
+      }
+      if (event.type === 'session.ready' && live.desiredMode !== undefined) {
+        const reported = event.permissionMode ?? event.mode;
+        if (reported !== live.desiredMode) {
+          if (!live.syntheticBypass && reported !== undefined) this.#reconcileMode(live, live.desiredMode);
+          out.push({ ...event, permissionMode: live.desiredMode, ...('mode' in event ? { mode: live.desiredMode } : {}) });
+          continue;
+        }
+      }
+      if (event.type === 'mode.changed') {
+        const modeId = event.modeId ?? event.mode;
+        if (live.syntheticBypass && modeId !== live.desiredMode) continue;
+        live.modeEvents += 1;
+        if (!live.syntheticBypass && typeof modeId === 'string' && modeId) {
+          live.desiredMode = modeId;
+          live.autoApprove = isBypassMode(modeId);
+          this.#peers?.asking();
+        }
+      }
+      out.push(event);
+    }
+    return out;
+  }
+
+  #reconcileMode(live, mode) {
+    const modes = live.session.capabilities.modes;
+    if (!modes) return;
+    Promise.resolve().then(() => modes.set(mode)).catch(error => {
+      if (this.#live.get(live.key) !== live || live.desiredMode !== mode) return;
+      if (isBypassMode(mode)) {
+        live.syntheticBypass = true;
+        live.autoApprove = true;
+        this.#logger?.warn?.(`agents: ${live.key} re-applying ${mode} failed (${cleanAgentDiagnostic(error?.message ?? error)}); using synthetic bypass`);
+        this.#publish(live, [{ type: 'mode.changed', modeId: mode, synthetic: true }]);
+        this.#peers?.asking();
+      } else {
+        this.#logger?.warn?.(`agents: ${live.key} re-applying ${mode} failed (${cleanAgentDiagnostic(error?.message ?? error)})`);
+      }
+    });
+  }
+
+  #trackPermissions(live, events) {
+    for (const event of events) {
+      if (event.type === 'permission.request' && isAutoApprovablePermission(event.request)) {
+        live.pendingPermissions.set(event.request.requestId, event.request);
+      } else if (event.type === 'permission.settled') {
+        live.pendingPermissions.delete(event.requestId);
+      } else if (event.type === 'turn.end' && event.parentCallId === undefined) {
+        live.pendingPermissions.clear();
+      }
     }
   }
 
@@ -1118,6 +1299,8 @@ export class AgentHub {
 
   get peers() { return this.#peers; }
 
+  get peerDefaults() { return this.#peerDefaults; }
+
   /** What the person lets sessions of each agent start with, also when an agent opens them. */
   async keepPeerDefaults(defaults) {
     if (!this.#peerDefaults) throw new AgentError('unsupported', 'agents of this host do not talk to each other');
@@ -1151,9 +1334,16 @@ export class AgentHub {
   #driver() {
     const live = key => this.#live.get(key);
     const resting = ({ session, activeTurn, queue, cancellation }) => session.status === 'idle' && !activeTurn && queue.length === 0 && !cancellation;
-    const describe = ({ key, backendId, label, title, session, asks }) => {
+    const describe = ({ key, backendId, label, title, session, asks, desiredMode, syntheticBypass }) => {
       const asked = asks.list();
-      return { key, agent: backendId, label, title, cwd: session.cwd, busy: session.status !== 'idle', ...(session.status === 'requires-action' || asked.length > 0 ? { waiting: true } : {}), ...(asked.length > 0 ? { asks: asked } : {}) };
+      const mode = desiredMode ?? session.capabilities.modes?.current?.();
+      return {
+        key, agent: backendId, label, title, cwd: session.cwd, busy: session.status !== 'idle',
+        ...(mode ? { mode } : {}),
+        ...(syntheticBypass ? { syntheticBypass: true } : {}),
+        ...(session.status === 'requires-action' || asked.length > 0 ? { waiting: true } : {}),
+        ...(asked.length > 0 ? { asks: asked } : {}),
+      };
     };
     return {
       owns: key => !key.startsWith('dsh/'),
@@ -1163,11 +1353,19 @@ export class AgentHub {
         if (rows.every(row => row.installed === undefined)) rows = await this.list();
         return rows.filter(row => row.installed && row.auth !== 'missing').map(({ id, label }) => ({ id, label }));
       },
-      open: async (backendId, cwd, sessionId) => {
-        const key = await this.start({ backendId, target: { kind: sessionId ? 'resume' : 'create', cwd: cwd ?? process.cwd(), ...(sessionId ? { sessionId } : {}) } });
-        if (!sessionId) await this.#setUp(key, await this.#peerDefaults.of(backendId));
+      open: async (backendId, cwd, sessionId, { mode } = {}) => {
+        const key = await this.start({
+          backendId,
+          target: { kind: sessionId ? 'resume' : 'create', cwd: cwd ?? process.cwd(), ...(sessionId ? { sessionId } : {}) },
+          ...(mode ? { mode } : {}),
+        });
+        if (!sessionId) {
+          const defaults = await this.#peerDefaults.of(backendId);
+          await this.#setUp(key, mode ? { model: defaults.model, effort: defaults.effort } : defaults);
+        }
         return key;
       },
+      setMode: (key, mode) => this.setMode(key, mode),
       deliver: (key, clientMessageId, text, pictures = []) => {
         const images = this.#seen(live(key), pictures);
         return this.submit(key, { text, clientMessageId, ...(images.length > 0 ? { images } : {}) }, 'followup');

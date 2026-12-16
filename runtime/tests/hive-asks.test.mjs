@@ -279,5 +279,5 @@ test('DSH on a phone: a subagent, the companion and a host nobody else is on pas
   const alone = engine(), dsh = mountDshPeer(alone.ctx, { getPeers: () => undefined, wanted: () => false });
   alone.ctx.on('approval/request', () => 'rejected');
   assert.equal(await alone.ctx.waterfall('approval/request', { agent: alone.agent('s1'), toolName: 'x', signal: new AbortController().signal }, () => 'unavailable'), 'rejected');
-  assert.deepEqual(dsh.driver.sessions(), [{ key: 'dsh/s1', agent: 'dsh', label: 'DSH', title: null, cwd: '/phone', busy: true }], 'no asks field without asks');
+  assert.deepEqual(dsh.driver.sessions(), [{ key: 'dsh/s1', agent: 'dsh', label: 'DSH', title: null, cwd: '/phone', busy: true, mode: 'default' }], 'no asks field without asks');
 });

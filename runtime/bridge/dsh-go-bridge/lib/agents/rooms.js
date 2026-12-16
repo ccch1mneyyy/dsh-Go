@@ -130,28 +130,44 @@ export class Rooms {
   /** False when it was known. */
   #take(room, record) {
     if (!room.log.know(record)) return false;
-    const { seat } = record;
+    const { seat, seatMode } = record;
     if (seat && !room.seats.has(seat.id)) {
-      room.seats.set(seat.id, { ...seat, key: undefined, handle: undefined });
+      const mode = room.log.seats().get(seat.id)?.mode;
+      room.seats.set(seat.id, { ...seat, ...(mode !== undefined ? { mode } : {}), key: undefined, handle: undefined });
       if (seat.node === this.#self) room.since ??= record;
+    }
+    if (seatMode && room.seats.has(seatMode.seat)) {
+      const mode = room.log.seats().get(seatMode.seat)?.mode;
+      if (mode !== undefined) room.seats.get(seatMode.seat).mode = mode;
     }
     if (record.finished) room.finished = record.finished;
     this.#node.feed(`t/${room.id}`).append(record);
     return true;
   }
 
-  #put(room, by, body) {
+  #put(room, by, body, options) {
     const record = room.log.draft({ by, ...body });
-    this.#write(room, record);
+    this.#write(room, record, options);
     return record;
   }
 
   /** A new record, ours or another host's: kept, passed on and acted on. */
-  #write(room, record) {
+  #write(room, record, { applyMode = true } = {}) {
     const here = [...room.seats.values()].filter(seat => seat.node === this.#self).map(seat => [seat, this.#held(room, seat)]);
+    const prevMode = record.seatMode ? room.seats.get(record.seatMode.seat)?.mode : undefined;
     if (!this.#take(room, record)) return;
     this.#store('rooms.jsonl', { room: room.id, record });
     if (record.seat || record.open) this.#index(room);
+    if (record.seatMode) {
+      const seat = room.seats.get(record.seatMode.seat);
+      if (seat && seat.mode !== prevMode) {
+        this.look();
+        if (applyMode && seat.node === this.#self && seat.key && seat.mode) {
+          void Promise.resolve(this.#peers.setMode(seat.key, seat.mode))
+            .then(() => this.look(), error => this.#logger?.warn?.(`rooms: ${seat.id} did not take mode ${seat.mode} (${error?.message ?? error})`));
+        }
+      }
+    }
     // What a room was before one of ours was in it is only read.
     if (room.since && before(record, room.since) >= 0) this.#heed(room, record, here);
   }
@@ -281,7 +297,7 @@ export class Rooms {
     const seats = [...this.#rooms.values()].flatMap(room => [...room.seats.values()].filter(seat => seat.node === this.#self && (seat.key ?? seat.handle)).map(seat => ({ key: seat.key ?? seat.handle, room, seat })));
     const seatOf = key => seats.filter(each => each.key === key).map(({ room, seat }) => ({ room: room.id, seat: seat.id }))[0] ?? {};
     const asleep = seats.filter(({ key }) => !sessions.some(session => session.key === key))
-      .map(({ key, room, seat }) => ({ key, agent: seat.agent, label: seat.label, cwd: seat.at ?? seat.cwd ?? room.log.about?.cwd, busy: false, room: room.id, seat: seat.id }));
+      .map(({ key, room, seat }) => ({ key, agent: seat.agent, label: seat.label, cwd: seat.at ?? seat.cwd ?? room.log.about?.cwd, busy: false, ...(seat.mode ? { mode: seat.mode } : {}), room: room.id, seat: seat.id }));
     const here = { id: this.#self, name: hostname(), files: FILE_LIMITS, agents, sessions: [...sessions.map(session => ({ ...session, ...seatOf(session.key) })), ...asleep] }, text = JSON.stringify(here);
     // Who falls silent says nothing that would make anybody look.
     clearTimeout(this.#again);
@@ -399,12 +415,12 @@ export class Rooms {
     return this.#holds(room, seat)[0];
   }
 
-  #sit(room, by, { agent, label, key, host = this.#self, cwd }) {
+  #sit(room, by, { agent, label, key, host = this.#self, cwd, mode }) {
     let id = agent.replace(/^acp:/, '').replace(/[^\w-]/g, '-');
     for (let n = 2; room.seats.has(id) || id === YOU; n++) id = `${id.replace(/-\d+$/, '')}-${n}`;
     const named = each => new Set([...each.seats.values()].map(seat => seat.name));
     const name = seatName(room.log.about?.title, named(room), new Set([...this.#rooms.values()].flatMap(each => [...named(each)])));
-    this.#put(room, by, { seat: { id, agent, node: host, label, ...(name ? { name } : {}), ...(cwd ? { cwd } : {}) } });
+    this.#put(room, by, { seat: { id, agent, node: host, label, ...(name ? { name } : {}), ...(cwd ? { cwd } : {}), ...(mode ? { mode } : {}) } });
     const seat = room.seats.get(id);
     if (key) this.#bind(room, seat, key);
     return seat;
@@ -427,10 +443,17 @@ export class Rooms {
   /** The session behind a seat, opened or opened again when there is none. */
   async #session(room, seat) {
     if (seat.key) return seat.key;
-    seat.opening ??= Promise.resolve(seat.at ?? seat.cwd ?? this.#peers.folder?.(room.log.about?.cwd) ?? room.log.about?.cwd)
-      .then(cwd => this.#peers.open(seat.agent, cwd, seat.handle, () => this.#lost(room, seat)))
-      .then(key => { this.#bind(room, seat, key); return key; })
-      .finally(() => { seat.opening = undefined; });
+    seat.opening ??= (async () => {
+      const cwd = await Promise.resolve(seat.at ?? seat.cwd ?? this.#peers.folder?.(room.log.about?.cwd) ?? room.log.about?.cwd);
+      const initialMode = seat.mode;
+      const key = await this.#peers.open(seat.agent, cwd, seat.handle, () => this.#lost(room, seat), initialMode ? { mode: initialMode } : undefined);
+      this.#bind(room, seat, key);
+      if (seat.mode && seat.mode !== initialMode) {
+        await Promise.resolve(this.#peers.setMode(key, seat.mode))
+          .then(() => this.look(), error => this.#logger?.warn?.(`rooms: ${seat.id} did not take mode ${seat.mode} (${error?.message ?? error})`));
+      }
+      return key;
+    })().finally(() => { seat.opening = undefined; });
     return seat.opening;
   }
 
@@ -778,13 +801,14 @@ export class Rooms {
 
   // ── for people ─────────────────────────────────────────────────────────────
 
-  /** `folders`: where members on other hosts work, by host. `each`: all answer the same on their own, then one puts it together. `first`: those of `agents` that start on it at once, when it is not the first alone. */
-  async open({ title, agents, cwd, folders = {}, each = false, first = [], text }) {
+  /** `folders`: where members on other hosts work, by host. `modes`: initial permission mode per agent spec. `each`: all answer the same on their own, then one puts it together. `first`: those of `agents` that start on it at once, when it is not the first alone. */
+  async open({ title, agents, cwd, folders = {}, modes = {}, each = false, first = [], text }) {
     await this.ready;
     const there = await this.#agents();
     if (agents.length === 0 || agents.some(name => !there.some(({ id }) => id === name))) throw new PeerError('pick agents that can be reached');
     const room = this.#open(title || headline(text), cwd, YOU, each ? { each } : {});
-    const seats = agents.map(name => this.#seatFor(there, name)).map(seat => this.#sit(room, YOU, { ...seat, cwd: folders[seat.host] }));
+    const seats = agents.map(name => ({ ...this.#seatFor(there, name), ...(modes[name] ? { mode: modes[name] } : {}) }))
+      .map(seat => this.#sit(room, YOU, { ...seat, cwd: folders[seat.host] }));
     const starters = each ? [] : seats.filter((seat, at) => first.includes(agents[at])), said = this.#say(room, YOU, text, [], { start: true });
     for (const seat of starters.length > 0 ? starters : seats.slice(0, 1)) this.#tell(room, seat, said.id);
     if (each) {
@@ -913,5 +937,19 @@ export class Rooms {
   async stop({ room: id }) {
     await this.ready;
     this.#pause(this.#known(id), YOU);
+  }
+
+  /** Change one seat's permission mode across the room, and apply it immediately if live here. */
+  async setSeatMode({ room: id, seat: seatId, mode }) {
+    await this.ready;
+    const room = this.#known(id), seat = room.seats.get(seatId);
+    if (!seat) throw new PeerError(`there is no ${seatId} in this room`);
+    const clean = str(mode);
+    if (!clean) throw new PeerError('mode is required');
+    this.#put(room, YOU, { seatMode: { seat: seat.id, mode: clean } }, { applyMode: false });
+    if (seat.node === this.#self && seat.key) {
+      await this.#peers.setMode(seat.key, seat.mode ?? clean);
+      this.look();
+    }
   }
 }

@@ -7,8 +7,9 @@
 //   {id, at: [clock, node], time, by, ...}  and one of
 //   open: {title, cwd, each}       what it is about; the first one counts. `each`: all answer
 //                                  the same on their own, then one puts it together
-//   seat: {id, agent, node, label, name, cwd} somebody takes part; the first to use an id has it.
+//   seat: {id, agent, node, label, name, cwd, mode?} somebody takes part; the first to use an id has it.
 //                                  `name` is what people call this one (room-names.js)
+//   seatMode: {seat, mode}         permission mode for a seat; last one in `before` order wins
 //   say: text, to: [seat]          to nobody in particular when `to` is empty; `start` marks
 //                                  what the room was opened for, `about` the task it answers
 //   add: {id, title, details, steps, needs} a task; `details` is for whoever does it
@@ -62,8 +63,13 @@ export class RoomLog {
   }
 
   seats() {
-    const seats = new Map();
-    for (const { seat } of this.all()) if (seat && !seats.has(seat.id)) seats.set(seat.id, seat);
+    const seats = new Map(), all = this.all();
+    for (const { seat } of all) if (seat && !seats.has(seat.id)) seats.set(seat.id, { ...seat });
+    for (const { seatMode } of all) {
+      if (!seatMode || typeof seatMode.seat !== 'string' || typeof seatMode.mode !== 'string') continue;
+      const seat = seats.get(seatMode.seat);
+      if (seat) seat.mode = seatMode.mode;
+    }
     return seats;
   }
 

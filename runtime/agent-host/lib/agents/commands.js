@@ -109,8 +109,12 @@ export function createAgentCommands(hub, {
       const text = str(message.text, 100_000), agents = message.agents;
       if (!text?.trim() || !Array.isArray(agents) || agents.length > 16 || agents.some(id => !str(id, 128))) throw bad('text and agents are required');
       const folders = Object.fromEntries(Object.entries(message.folders ?? {}).filter(([host, cwd]) => str(host, 64) && str(cwd)));
+      if (message.modes !== undefined && (!message.modes || typeof message.modes !== 'object' || Array.isArray(message.modes))) {
+        throw bad('modes must be an object');
+      }
+      const modes = Object.fromEntries(Object.entries(message.modes ?? {}).filter(([agent, mode]) => str(agent, 128) && str(mode, 128)));
       const first = Array.isArray(message.first) ? message.first.filter(id => agents.includes(id)) : [];
-      return { room: await hub.rooms.open({ title: str(message.title, 200)?.trim(), agents, cwd: folderOf(str(message.cwd)) || homedir(), folders, each: message.each === true, first, text }) };
+      return { room: await hub.rooms.open({ title: str(message.title, 200)?.trim(), agents, cwd: folderOf(str(message.cwd)) || homedir(), folders, ...(Object.keys(modes).length > 0 ? { modes } : {}), each: message.each === true, first, text }) };
     },
     async 'room-say'(message) {
       const text = str(message.text, 100_000);
@@ -149,6 +153,12 @@ export function createAgentCommands(hub, {
     },
     async 'room-stop'(message) {
       await hub.rooms.stop({ room: str(message.room, 64) });
+      return {};
+    },
+    async 'room-seat-mode'(message) {
+      const room = str(message.room, 64), seat = str(message.seat, 128), mode = str(message.mode, 128);
+      if (!room || !seat || !mode?.trim()) throw bad('room, seat and mode are required');
+      await hub.rooms.setSeatMode({ room, seat, mode: mode.trim() });
       return {};
     },
     // What a session waits for the person to decide (asks.js): `ask` is the id the hive showed.
@@ -245,7 +255,8 @@ export function createAgentCommands(hub, {
     async open(message) {
       const backendId = str(message.backend, 128);
       if (!backendId) throw bad('backend is required');
-      const key = await hub.start({ backendId, target: targetOf(message.target), locale: message.lang });
+      const mode = str(message.mode, 128) || undefined;
+      const key = await hub.start({ backendId, target: targetOf(message.target), locale: message.lang, ...(mode ? { mode } : {}) });
       return message.feed === true ? hub.view(key) : attach(key);
     },
     // `feed`: the client reads the session's feed over its link, so only the rest is answered.
@@ -301,8 +312,7 @@ export function createAgentCommands(hub, {
     async mode(message) {
       const mode = str(message.mode, 256);
       if (!mode) throw bad('mode is required');
-      await hub.setMode(str(message.key, 1024) ?? '', mode);
-      return {};
+      return hub.setMode(str(message.key, 1024) ?? '', mode);
     },
     async effort(message) {
       const effort = message.effort === null ? null : str(message.effort, 256);

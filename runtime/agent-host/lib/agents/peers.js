@@ -108,14 +108,22 @@ export class Peers {
   }
 
   /** A session with `agent`: the one `key` names while it can be had, else a new one, of which `afresh` is told. */
-  async open(agent, cwd, key, afresh) {
-    if (key && this.describe(key)) return key;
+  async open(agent, cwd, key, afresh, options) {
+    if (key && this.describe(key)) {
+      if (options?.mode) await this.setMode(key, options.mode);
+      return key;
+    }
     for (const driver of this.#drivers) {
       if (!(await driver.agents()).some(({ id }) => id === agent)) continue;
-      if (key) try { return await driver.open(agent, cwd, key.slice(key.indexOf('/') + 1)); } catch { afresh?.(); }
-      return driver.open(agent, cwd);
+      if (key) try { return await (options ? driver.open(agent, cwd, key.slice(key.indexOf('/') + 1), options) : driver.open(agent, cwd, key.slice(key.indexOf('/') + 1))); } catch { afresh?.(); }
+      return options ? driver.open(agent, cwd, undefined, options) : driver.open(agent, cwd);
     }
     throw new PeerError(`there is no ${agent} on this host`);
+  }
+
+  /** Change the permission mode of a live session through its driver. */
+  setMode(key, mode) {
+    return this.#driver(key)?.setMode?.(key, mode);
   }
 
   /** Start a turn, or the next one, with words that are no other agent's. `ctx` carries the budget. */
