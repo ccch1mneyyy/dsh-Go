@@ -14,6 +14,7 @@ import '../remote/ssh/agent_host_package.dart';
 import '../state/agent_host_state.dart' show agentHostPackageProvider;
 import '../state/connection_state.dart' show thisHostPlaceProvider;
 import '../state/hosts_state.dart' show HostRef, defaultHostProvider;
+import 'dsh_presence.dart';
 import 'this_computer.dart';
 
 enum LocalHostFailure { noNode, oldNode, failed }
@@ -225,6 +226,7 @@ final localComputerRetryProvider = Provider<Duration>((ref) => const Duration(se
 
 class LocalComputerController extends ThisComputerController {
   int _round = 0;
+  int _ups = 0;
   DshConnection? _connection;
   AgentHostPlace? _place;
   Completer<AgentHostPlace> _placed = Completer<AgentHostPlace>();
@@ -238,6 +240,12 @@ class LocalComputerController extends ThisComputerController {
     unawaited(_run(++_round));
     return const ThisComputer();
   }
+
+  /// The connection to the host that is up now, else null.
+  DshConnection? get connection => _connection != null && _place != null ? _connection : null;
+
+  /// Which run of the host this is (it changes whenever the host comes up again, even on its old port), else null.
+  String? get hostKey => _place == null ? null : '$_round/$_ups';
 
   /// Where the host is, once it is up: for the link of this computer.
   Future<AgentHostPlace> place() => _place != null ? Future.value(_place) : _placed.future;
@@ -259,6 +267,7 @@ class LocalComputerController extends ThisComputerController {
         _connection?.close();
         final connection = _connection = found.connection(Uri(scheme: 'http', host: '127.0.0.1', port: found.port));
         _place = found;
+        _ups++;
         if (!_placed.isCompleted) _placed.complete(found);
         final gateway = await connection.gatewayState();
         if (!_current(round)) return;
@@ -276,6 +285,7 @@ class LocalComputerController extends ThisComputerController {
         }
       }
       // The host went away or the watch ended: look for it again, which starts it when it is gone.
+      if (!_current(round)) return;
       _place = null;
       _placed = Completer<AgentHostPlace>();
       await Future<void>.delayed(ref.read(localComputerRetryProvider));
@@ -306,11 +316,51 @@ class LocalComputerController extends ThisComputerController {
 
 final localComputerProvider = NotifierProvider<LocalComputerController, ThisComputer>(LocalComputerController.new);
 
+/// The DSH of this computer as its host tells it. Read again whenever the host is another one.
+class LocalDshPresence extends DshPresenceController {
+  String? _host;
+
+  LocalComputerController get _computer => ref.read(thisComputerProvider.notifier) as LocalComputerController;
+
+  @override
+  Future<DshPresence?> build() async {
+    ref.listen(thisComputerProvider, (_, _) {
+      if (_computer.hostKey != _host) ref.invalidateSelf();
+    });
+    final computer = ref.watch(thisComputerProvider.select((c) => c.phase));
+    final connection = computer == ThisComputerPhase.ready ? _computer.connection : null;
+    _host = _computer.hostKey;
+    return connection == null ? null : _presence(await connection.dshOnComputer());
+  }
+
+  static DshPresence _presence(DshOnComputer found) =>
+      DshPresence(installed: found.installed, version: found.version, running: found.running);
+
+  @override
+  Future<void> start() => _do((connection) => connection.startDshOnComputer());
+
+  @override
+  Future<void> install() => _do((connection) => connection.installDshOnComputer());
+
+  /// A refusal or a failure is kept as the error of the state, beside what was known before.
+  Future<void> _do(Future<DshOnComputer> Function(DshConnection connection) action) async {
+    final connection = _computer.connection;
+    if (connection == null) return;
+    try {
+      final found = await action(connection);
+      if (ref.mounted) state = AsyncData(_presence(found));
+    } on Object catch (error, stack) {
+      if (ref.mounted) state = AsyncError<DshPresence?>(error, stack);
+    }
+  }
+}
+
 /// What the desktop app puts over the providers so that this computer is a host of the app, and
 /// the one it starts on.
 List<Override> thisComputerOverrides() => [
   defaultHostProvider.overrideWithValue(HostRef.thisComputer),
   thisComputerProvider.overrideWith(LocalComputerController.new),
+  dshPresenceProvider.overrideWith(LocalDshPresence.new),
   thisHostPlaceProvider.overrideWith(
     (ref) =>
         () => (ref.read(thisComputerProvider.notifier) as LocalComputerController).place(),

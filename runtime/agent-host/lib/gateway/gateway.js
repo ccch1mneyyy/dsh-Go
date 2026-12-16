@@ -138,6 +138,7 @@ export class Gateway extends EventEmitter {
   #server;
   #udp;
   #dials = new Map(); // id -> { timer, wait }
+  #watching = new Set(); // responses of open `?watch` streams
   #closed = false;
   #changed = false;
 
@@ -540,8 +541,9 @@ export class Gateway extends EventEmitter {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
       const push = () => res.write(`data: ${JSON.stringify(this.state())}\n\n`);
       const beat = setInterval(() => res.write(': \n\n'), 15_000);
-      const done = () => { clearInterval(beat); this.off('change', push); };
+      const done = () => { clearInterval(beat); this.off('change', push); this.#watching.delete(res); };
       this.on('change', push);
+      this.#watching.add(res);
       res.on('close', done);
       return push();
     }
@@ -565,6 +567,8 @@ export class Gateway extends EventEmitter {
     clearTimeout(this.#pairTimer);
     for (const { timer } of this.#dials.values()) clearTimeout(timer);
     for (const { wire } of this.#connections.values()) wire.close('closing');
+    // A watcher left open would keep the host's HTTP server from closing.
+    for (const res of this.#watching) res.end();
     this.#sync();
   }
 }

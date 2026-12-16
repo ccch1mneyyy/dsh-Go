@@ -1,0 +1,126 @@
+// The DSH of this computer as the app learns it from the real host (lib/desktop/local_computer.dart):
+// a temporary home and a fake `dsh` on PATH.
+
+@Timeout(Duration(minutes: 3))
+library;
+
+import 'dart:io';
+
+import 'package:dsh_app/desktop/dsh_presence.dart';
+import 'package:dsh_app/desktop/local_computer.dart';
+import 'package:dsh_app/desktop/this_computer.dart';
+import 'package:dsh_app/remote/ssh/agent_host_package.dart';
+import 'package:dsh_app/state/agent_host_state.dart';
+import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../remote/support/agent_host_sources.dart';
+import 'support/real_host.dart';
+
+const _fake = '''
+const args = process.argv.slice(2);
+if (args.includes('--version')) { console.log('0.9.9'); process.exit(0); }
+if (args[0] === 'web') {
+  const server = require('node:http').createServer((req, res) => { res.end('ok'); });
+  server.listen(0, '127.0.0.1', () => console.log('DSH web: http://127.0.0.1:' + server.address().port + '/?token=fake-token'));
+}
+''';
+
+/// A `dsh` in [folder]: `--version` answers, `web` serves until it is killed.
+void _installFakeDsh(Directory folder) {
+  folder.createSync(recursive: true);
+  File('${folder.path}/fake-dsh.js').writeAsStringSync(_fake);
+  if (Platform.isWindows) {
+    File('${folder.path}/dsh.cmd').writeAsStringSync('@node "%~dp0\\fake-dsh.js" %*\r\n');
+  } else {
+    final file = File('${folder.path}/dsh')
+      ..writeAsStringSync('#!/bin/sh\nexec node "\$(dirname "\$0")/fake-dsh.js" "\$@"\n');
+    Process.runSync('chmod', ['+x', file.path]);
+  }
+}
+
+void main() {
+  final skip = missingForRealHost();
+  late Directory home;
+  setUp(() => home = Directory.systemTemp.createTempSync('local dsh '));
+
+  ProviderContainer open(LocalHostPlace place) {
+    final container = ProviderContainer(
+      overrides: [
+        ...thisComputerOverrides(),
+        localHostPlaceProvider.overrideWithValue(place),
+        localComputerRetryProvider.overrideWithValue(const Duration(milliseconds: 200)),
+        agentHostPackageProvider.overrideWith(
+          (ref) async => AgentHostPackage(id: '2.0.0+1', files: agentHostSources()),
+        ),
+      ],
+    );
+    addTearDown(() async {
+      final connection = container.read(localComputerProvider.notifier).connection;
+      try {
+        await connection?.changeAgentHost(action: 'stop');
+      } on Object {
+        // Gone already.
+      }
+      container.dispose();
+      for (var i = 0; home.existsSync() && i < 20; i++) {
+        try {
+          home.deleteSync(recursive: true);
+        } on FileSystemException {
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+        }
+      }
+    });
+    return container;
+  }
+
+  test('a computer without DSH says so, and one with it can start it', () async {
+    final bin = Directory('${home.path}/bin');
+    final container = open(RealHost.placeIn(home, onPath: [bin.path]));
+    final computer = container.read(thisComputerProvider.notifier) as LocalComputerController;
+    container.listen(dshPresenceProvider, (_, _) {});
+    await _until(() => container.read(dshPresenceProvider).value != null, 'first answer');
+    final none = container.read(dshPresenceProvider).value!;
+    expect((none.installed, none.running, none.version), (false, false, null));
+
+    // It turns up on PATH and the host is another one: the answer is read again.
+    _installFakeDsh(bin);
+    final before = computer.hostKey;
+    await computer.connection!.changeAgentHost(action: 'stop');
+    await _until(() => computer.hostKey != null && computer.hostKey != before, 'host again');
+    await _until(() => container.read(dshPresenceProvider).value?.installed == true, 'installed seen');
+    final found = container.read(dshPresenceProvider).value!;
+    expect((found.version, found.running), ('0.9.9', false));
+
+    await container.read(dshPresenceProvider.notifier).start();
+    final started = container.read(dshPresenceProvider).value!;
+    expect((started.installed, started.running), (true, true));
+  }, skip: skip);
+
+  test('installing without a way to install keeps what was known and says why', () async {
+    final container = open(RealHost.placeIn(home));
+    container.listen(dshPresenceProvider, (_, _) {});
+    await _until(() => container.read(dshPresenceProvider).value != null);
+    await container.read(dshPresenceProvider.notifier).start();
+    final state = container.read(dshPresenceProvider);
+    expect(state.hasError, isTrue, reason: 'there is no DSH to start');
+    expect(state.value?.installed, isFalse);
+  }, skip: skip);
+
+  test('it is unknown while the host is not up', () async {
+    final container = ProviderContainer(
+      overrides: [...thisComputerOverrides(), localHostPlaceProvider.overrideWithValue(RealHost.placeIn(home))],
+    );
+    addTearDown(container.dispose);
+    expect(await container.read(dshPresenceProvider.future), isNull);
+    expect(container.read(thisComputerProvider).phase, ThisComputerPhase.starting);
+  }, skip: skip);
+}
+
+Future<void> _until(bool Function() done, [String what = 'the wait']) async {
+  for (var i = 0; i < 400 && !done(); i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+  }
+  expect(done(), isTrue, reason: '$what: waited 40 s');
+}
