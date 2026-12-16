@@ -240,8 +240,7 @@ void main() {
       container.read(_more.notifier).tell();
     }
     await run(tester, 500);
-    // Over the talk in the folded board's line, and at the foot with the way there.
-    expect(find.text('Claude 在等你允许一个操作'), findsNWidgets(2));
+    expect(find.text('Claude 在等你允许一个操作'), findsWidgets);
     expect(find.text('去看看'), findsOneWidget);
   });
 

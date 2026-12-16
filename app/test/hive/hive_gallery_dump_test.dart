@@ -219,7 +219,7 @@ void main() {
         '5-room-task',
         const RoomPage(room: 'r1'),
         act: (tester) async {
-          await tester.tap(find.text('看板'));
+          await tester.tap(find.text('2/5'));
           await run(tester, 600);
           await tester.tap(find.text('补登录测试').first);
           await run(tester, 600);
@@ -237,7 +237,7 @@ void main() {
         '5-room-board',
         const RoomPage(room: 'r1'),
         act: (tester) async {
-          await tester.tap(find.text('看板'));
+          await tester.tap(find.text('2/5'));
           await run(tester, 600);
         },
       );
