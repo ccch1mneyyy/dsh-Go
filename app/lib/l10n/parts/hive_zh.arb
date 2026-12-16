@@ -54,6 +54,8 @@
   "hiveEverybody": "大家",
   "hiveOpenChat": "进入对话",
   "hiveNewChatWith": "新对话",
+  "hiveRecipientKey": "对谁说：{name}",
+  "@hiveRecipientKey": {"placeholders": {"name": {"type": "String"}}},
   "roomMembersTitle": "成员",
   "roomMemberAway": "没连上",
   "hiveOpenChatOf": "进入 {name} 的对话",

@@ -43,6 +43,7 @@ import 'hive_front.dart';
 import 'hive_map.dart' show HiveTint, hiveCellState;
 import 'hive_page.dart' show HivePage, hiveClockProvider;
 import 'hive_panel.dart' show openHiveSession;
+import 'hive_recipient.dart';
 import 'room_board.dart';
 
 class RoomPage extends ConsumerStatefulWidget {
@@ -159,43 +160,39 @@ class _RoomPageState extends ConsumerState<RoomPage> {
           child: GlassSurface(
             tier: GlassTier.chrome,
             borderRadius: const BorderRadius.all(Radius.circular(AppShape.xl)),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox(
-                  height: 44,
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.fromLTRB(10, 10, 10, 2),
-                    children: [
-                      HiveKey(label: l10n.hiveEverybody, on: to == null, onTap: () => setState(() => _to = null)),
-                      for (final seat in view.seats.values)
-                        Padding(
-                          padding: const EdgeInsetsDirectional.only(start: 6),
-                          child: HiveKey(
-                            label: hiveAgentName(seat.agent, seat.label),
-                            leading: HiveMark(seat.agent, name: seat.label, size: 19),
-                            on: to?.id == seat.id,
-                            onTap: () {
-                              setState(() => _to = seat.id);
-                              _line.requestFocus();
-                            },
-                          ),
-                        ),
-                    ],
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(7, 7, 7, 7),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                spacing: 8,
+                children: [
+                  // Whom the words are for: held and slid over, or tapped (hive_recipient.dart).
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: HiveRecipientKey(
+                      options: [
+                        (id: null, agent: '', name: l10n.hiveEverybody),
+                        for (final seat in view.seats.values)
+                          (id: seat.id, agent: seat.agent, name: hiveAgentName(seat.agent, seat.label)),
+                      ],
+                      selected: to?.id,
+                      onChanged: (id) {
+                        setState(() => _to = id);
+                        _line.requestFocus();
+                      },
+                    ),
                   ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 0, 7, 7),
-                  child: HiveInput(
-                    height: 40,
-                    bare: true,
-                    focusNode: _line,
-                    hint: hiveSayTo(l10n, to == null ? l10n.hiveEverybody : hiveAgentName(to.agent, to.label)),
-                    onSend: (text) => hiveTry(context, () => watch.say(room.id, text, to: to?.id)),
+                  Expanded(
+                    child: HiveInput(
+                      height: 40,
+                      bare: true,
+                      focusNode: _line,
+                      hint: hiveSayTo(l10n, to == null ? l10n.hiveEverybody : hiveAgentName(to.agent, to.label)),
+                      onSend: (text) => hiveTry(context, () => watch.say(room.id, text, to: to?.id)),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

@@ -25585,6 +25585,12 @@ abstract class L10n {
   /// **'新对话'**
   String get hiveNewChatWith;
 
+  /// No description provided for @hiveRecipientKey.
+  ///
+  /// In zh, this message translates to:
+  /// **'对谁说：{name}'**
+  String hiveRecipientKey(String name);
+
   /// No description provided for @roomMembersTitle.
   ///
   /// In zh, this message translates to:

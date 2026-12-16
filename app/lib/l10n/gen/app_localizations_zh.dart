@@ -14054,6 +14054,11 @@ class L10nZh extends L10n {
   String get hiveNewChatWith => '新对话';
 
   @override
+  String hiveRecipientKey(String name) {
+    return '对谁说：$name';
+  }
+
+  @override
   String get roomMembersTitle => '成员';
 
   @override

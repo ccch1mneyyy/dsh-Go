@@ -14,6 +14,7 @@ import 'package:dsh_app/ui/common/side_insets.dart';
 import 'package:dsh_app/ui/hive/hive_bits.dart';
 import 'package:dsh_app/ui/hive/hive_map.dart';
 import 'package:dsh_app/ui/hive/hive_page.dart';
+import 'package:dsh_app/ui/hive/hive_recipient.dart';
 import 'package:dsh_app/ui/hive/hive_timeline.dart';
 import 'package:dsh_app/ui/hive/room_page.dart';
 import 'package:dsh_app/ui/hive/second_look_sheet.dart';
@@ -239,6 +240,18 @@ void main() {
         act: (tester) async {
           await tester.tap(find.text('2/5'));
           await run(tester, 600);
+        },
+      );
+      shot(
+        '5-room-to',
+        const RoomPage(room: 'r1'),
+        act: (tester) async {
+          // Held, and slid along to Codex.
+          final key = tester.getCenter(find.byType(HiveRecipientKey));
+          final finger = await tester.startGesture(key);
+          await run(tester, 700);
+          await finger.moveTo(Offset(tester.getCenter(find.bySemanticsLabel('Codex').last).dx, key.dy - 30));
+          await run(tester, 400);
         },
       );
       shot('6-question', const RoomPage(room: 'r2'));

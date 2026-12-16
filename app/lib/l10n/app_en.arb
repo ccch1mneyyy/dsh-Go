@@ -4239,6 +4239,7 @@
   "hiveEverybody": "everybody",
   "hiveOpenChat": "Open chat",
   "hiveNewChatWith": "New chat",
+  "hiveRecipientKey": "To: {name}",
   "roomMembersTitle": "Members",
   "roomMemberAway": "Out of reach",
   "hiveOpenChatOf": "Open {name}'s chat",
