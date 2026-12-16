@@ -26029,6 +26029,84 @@ abstract class L10n {
   /// **'去看看'**
   String get roomSee;
 
+  /// No description provided for @roomSideOpen.
+  ///
+  /// In zh, this message translates to:
+  /// **'群的详情'**
+  String get roomSideOpen;
+
+  /// No description provided for @roomSideStarted.
+  ///
+  /// In zh, this message translates to:
+  /// **'{ago}开始'**
+  String roomSideStarted(String ago);
+
+  /// No description provided for @roomSideTasks.
+  ///
+  /// In zh, this message translates to:
+  /// **'任务'**
+  String get roomSideTasks;
+
+  /// No description provided for @roomSideSaid.
+  ///
+  /// In zh, this message translates to:
+  /// **'发言'**
+  String get roomSideSaid;
+
+  /// No description provided for @roomSideTime.
+  ///
+  /// In zh, this message translates to:
+  /// **'用时'**
+  String get roomSideTime;
+
+  /// No description provided for @roomSpanMinutes.
+  ///
+  /// In zh, this message translates to:
+  /// **'{minutes} 分钟'**
+  String roomSpanMinutes(int minutes);
+
+  /// No description provided for @roomSpanHours.
+  ///
+  /// In zh, this message translates to:
+  /// **'{hours} 小时 {minutes} 分'**
+  String roomSpanHours(int hours, int minutes);
+
+  /// No description provided for @roomSideSayTo.
+  ///
+  /// In zh, this message translates to:
+  /// **'对{agent}说'**
+  String roomSideSayTo(String agent);
+
+  /// No description provided for @roomSideFiles.
+  ///
+  /// In zh, this message translates to:
+  /// **'图片和文件'**
+  String get roomSideFiles;
+
+  /// No description provided for @roomSideFolder.
+  ///
+  /// In zh, this message translates to:
+  /// **'工作目录'**
+  String get roomSideFolder;
+
+  /// No description provided for @roomSideCopyFolder.
+  ///
+  /// In zh, this message translates to:
+  /// **'复制工作目录'**
+  String get roomSideCopyFolder;
+
+  /// No description provided for @roomLiveThinking.
+  ///
+  /// In zh, this message translates to:
+  /// **'在想…'**
+  String get roomLiveThinking;
+
+  /// No description provided for @roomLiveBefore.
+  ///
+  /// In zh, this message translates to:
+  /// **'刚才：{what}'**
+  String roomLiveBefore(String what);
+
   /// No description provided for @hostDetailsConnectionType.
   ///
   /// In zh, this message translates to:

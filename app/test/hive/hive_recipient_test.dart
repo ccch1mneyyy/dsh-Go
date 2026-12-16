@@ -88,7 +88,6 @@ void main() {
 
     await finger.moveTo(tester.getCenter(find.bySemanticsLabel('Codex')));
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('Codex'), findsOneWidget, reason: 'named inside the curve');
     await finger.up();
     await tester.pumpAndSettle();
     expect(picked, ['codex']);

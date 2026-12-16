@@ -8828,6 +8828,57 @@
     }
   },
   "roomSee": "去看看",
+  "roomSideOpen": "群的详情",
+  "roomSideStarted": "{ago}开始",
+  "@roomSideStarted": {
+    "placeholders": {
+      "ago": {
+        "type": "String"
+      }
+    }
+  },
+  "roomSideTasks": "任务",
+  "roomSideSaid": "发言",
+  "roomSideTime": "用时",
+  "roomSpanMinutes": "{minutes} 分钟",
+  "@roomSpanMinutes": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "roomSpanHours": "{hours} 小时 {minutes} 分",
+  "@roomSpanHours": {
+    "placeholders": {
+      "hours": {
+        "type": "int"
+      },
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "roomSideSayTo": "对{agent}说",
+  "@roomSideSayTo": {
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "roomSideFiles": "图片和文件",
+  "roomSideFolder": "工作目录",
+  "roomSideCopyFolder": "复制工作目录",
+  "roomLiveThinking": "在想…",
+  "roomLiveBefore": "刚才：{what}",
+  "@roomLiveBefore": {
+    "placeholders": {
+      "what": {
+        "type": "String"
+      }
+    }
+  },
   "hostDetailsConnectionType": "连接方式",
   "hostDetailsSshNetworkHint": "通过 SSH 隧道连接。此连接不提供 LAN / P2P 路径检测或延迟测量。",
   "hubSessionDetails": "对话详情",

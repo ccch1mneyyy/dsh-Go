@@ -255,6 +255,21 @@ void main() {
         },
       );
       shot('5-room-plus', const RoomPage(room: 'r1'), sources: hiveSampleFiles);
+      shot(
+        '5-room-side',
+        const RoomPage(room: 'r1'),
+        sources: hiveSampleFiles,
+        act: (tester) async {
+          // Pulled to the left, from the middle of the page.
+          final finger = await tester.startGesture(const Offset(300, 400));
+          for (var i = 0; i < 12; i++) {
+            await finger.moveBy(const Offset(-16, 0));
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+          await finger.up();
+          await run(tester, 900);
+        },
+      );
       shot('6-question', const RoomPage(room: 'r2'));
       shot(
         '7-new',

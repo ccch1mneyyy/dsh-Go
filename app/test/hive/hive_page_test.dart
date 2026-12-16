@@ -9,6 +9,7 @@ import 'package:dsh_app/ui/hive/hive_key.dart';
 import 'package:dsh_app/ui/hive/hive_map.dart';
 import 'package:dsh_app/ui/hive/hive_page.dart';
 import 'package:dsh_app/ui/hive/room_page.dart';
+import 'package:dsh_app/ui/hive/room_side.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -301,6 +302,51 @@ void main() {
     await tester.tap(find.byTooltip('发送'));
     await run(tester, 300);
     expect(said, hasLength(1));
+  });
+
+  testWidgets('who works shows under the talk; the tasks open upwards from the capsule', (tester) async {
+    await open(tester, const RoomPage(room: 'r1'));
+    // Nobody has said a word about it, and still it is there.
+    expect(find.text('编辑 login_test.dart'), findsOneWidget);
+    expect(find.text('写更新说明').hitTestable(), findsNothing);
+    await tester.tap(find.text('2/5'));
+    await run(tester, 600);
+    expect(find.text('写更新说明').hitTestable(), findsOneWidget);
+    expect(find.byType(RoomSide), findsNothing, reason: 'where they are, not at the side');
+    await tester.tap(find.text('2/5'));
+    await run(tester, 600);
+    expect(find.text('写更新说明').hitTestable(), findsNothing);
+  });
+
+  testWidgets('the rest of a room is a pull to the left away, and "back" puts it away first', (tester) async {
+    await open(tester, const RoomPage(room: 'r1'));
+    Future<void> pull() async {
+      final finger = await tester.startGesture(const Offset(300, 400));
+      for (var i = 0; i < 12; i++) {
+        await finger.moveBy(const Offset(-16, 0));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await finger.up();
+      await run(tester, 900);
+    }
+
+    expect(find.byType(RoomSide), findsNothing);
+    await pull();
+    expect(find.byType(RoomSide), findsOneWidget);
+    expect(find.text('工作目录'), findsOneWidget);
+    expect(find.text('57 分钟'), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await run(tester, 600);
+    expect(find.byType(RoomSide), findsNothing);
+    expect(find.byType(RoomPage), findsOneWidget, reason: 'the room itself stays');
+
+    // From a member there, the next words are that one's.
+    await pull();
+    await tester.tap(find.byTooltip('对Codex说'));
+    await run(tester, 600);
+    expect(find.byType(RoomSide), findsNothing);
+    expect(find.text('对 Codex 说…'), findsOneWidget);
   });
 
   testWidgets('a room says who waits for a permission', (tester) async {
