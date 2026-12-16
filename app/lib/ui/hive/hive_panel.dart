@@ -18,14 +18,33 @@ import '../../state/settings_state.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import '../../desktop/platform.dart';
 import 'hive_ask.dart';
+import 'hive_key.dart' show hiveConversationRoute;
 import 'hive_bits.dart';
 import 'hive_doing.dart';
 import 'hive_map.dart' show HiveTint, hiveCellState;
 
 /// Shows the conversation [cell] works in, or a new one with it when it has none: its Host
-/// becomes the App's, its agent the chat's.
-Future<void> openHiveSession(WidgetRef ref, NavigatorState navigator, HiveModel model, HiveCell cell) async {
+/// becomes the App's, its agent the chat's. It is laid over the page it was asked from
+/// ([from], as that page is called), which stays as it was to come back to; a computer's
+/// window shows it in its own part.
+Future<void> openHiveSession(
+  WidgetRef ref,
+  NavigatorState navigator,
+  HiveModel model,
+  HiveCell cell, {
+  required String from,
+}) async {
+  void show() {
+    if (!navigator.mounted) return;
+    if (isDesktop) {
+      navigator.popUntil((route) => route.isFirst);
+    } else {
+      unawaited(navigator.push(hiveConversationRoute(from)));
+    }
+  }
+
   final session = cell.session, host = model.devices[cell.device];
   if (ref.read(activeHostProvider) != host.host) ref.read(activeHostProvider.notifier).select(host.host);
   final choice = ref.read(agentBackendChoiceProvider.notifier);
@@ -37,7 +56,7 @@ Future<void> openHiveSession(WidgetRef ref, NavigatorState navigator, HiveModel 
     } else {
       unawaited(ref.read(agentChatProvider.notifier).newChat());
     }
-    if (navigator.mounted) navigator.popUntil((route) => route.isFirst);
+    show();
     return;
   }
   final id = session.substring(session.indexOf('/') + 1);
@@ -53,7 +72,7 @@ Future<void> openHiveSession(WidgetRef ref, NavigatorState navigator, HiveModel 
           .resume(AgentSessionSummary(id: id, title: summary?.title ?? '', cwd: summary?.cwd ?? '')),
     );
   }
-  if (navigator.mounted) navigator.popUntil((route) => route.isFirst);
+  show();
 }
 
 class HivePanel extends ConsumerStatefulWidget {
@@ -203,7 +222,8 @@ class _HivePanelState extends ConsumerState<HivePanel> {
                     padding: const EdgeInsets.fromLTRB(12, 0, 8, 0),
                     textStyle: theme.textTheme.labelLarge,
                   ),
-                  onPressed: () => unawaited(openHiveSession(ref, Navigator.of(context), model, cell)),
+                  onPressed: () =>
+                      unawaited(openHiveSession(ref, Navigator.of(context), model, cell, from: l10n.hiveTitle)),
                   iconAlignment: IconAlignment.end,
                   icon: const Icon(AppIcons.disclosure, size: 13),
                   label: Text(cell.session == null ? l10n.hiveNewChatWith : l10n.hiveOpenChat),

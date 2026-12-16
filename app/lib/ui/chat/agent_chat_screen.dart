@@ -28,6 +28,7 @@ import '../../state/run_activity.dart';
 import '../../state/session_search.dart' show folderLabel;
 import '../../state/settings_state.dart';
 import '../../state/voice_state.dart';
+import '../agents/header_agents.dart' show HeaderBack;
 import '../common/brief_notice.dart';
 import '../common/expandable_toolbar.dart';
 import '../common/fluid_bits.dart';
@@ -90,9 +91,12 @@ final _busySendProvider = Provider.autoDispose<String?>((ref) {
 /// held: the full-screen editor), the tray, the quote, dictation, send modes
 /// while a turn runs, the model at its foot, a draft kept per conversation.
 class AgentChatScreen extends ConsumerStatefulWidget {
-  const AgentChatScreen({super.key, this.onOpenDrawer});
+  const AgentChatScreen({super.key, this.onOpenDrawer, this.back});
 
   final VoidCallback? onOpenDrawer;
+
+  /// Opened over another page (the hive, a room): the header's 「‹」 returns to it.
+  final HeaderBack? back;
 
   @override
   ConsumerState<AgentChatScreen> createState() => _AgentChatScreenState();
@@ -877,6 +881,7 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
             status: status,
             detail: headerDetails.isEmpty ? null : headerDetails.join(' · '),
             onOpenDrawer: widget.onOpenDrawer,
+            back: widget.back,
             onNewChat: started
                 ? () {
                     Feel.tick();

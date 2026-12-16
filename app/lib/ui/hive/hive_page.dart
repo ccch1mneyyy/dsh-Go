@@ -114,7 +114,7 @@ class _HivePageState extends ConsumerState<HivePage> {
   /// Into the conversation of the one that asks.
   void _enter(HiveAskView ask) {
     final model = ref.read(hiveProvider), cell = model.cells[ask.cell];
-    if (cell != null) unawaited(openHiveSession(ref, Navigator.of(context), model, cell));
+    if (cell != null) unawaited(openHiveSession(ref, Navigator.of(context), model, cell, from: context.l10n.hiveTitle));
   }
 
   Future<void> _newRoom() async {
@@ -127,7 +127,7 @@ class _HivePageState extends ConsumerState<HivePage> {
     if (cell != null && cell == _picked) {
       final model = ref.read(hiveProvider), picked = model.cells[cell];
       if (picked != null && !picked.isYou && model.devices[picked.device].watch != null) {
-        unawaited(openHiveSession(ref, Navigator.of(context), model, picked));
+        unawaited(openHiveSession(ref, Navigator.of(context), model, picked, from: context.l10n.hiveTitle));
         return;
       }
       // Nothing to enter (the person, a device out of reach): put down again.

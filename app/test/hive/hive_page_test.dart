@@ -2,6 +2,7 @@
 import 'package:dsh_app/state/agent_backend_state.dart' show agentNewChatCwdProvider;
 import 'package:dsh_app/state/hive_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
+import 'package:dsh_app/ui/hive/hive_key.dart';
 import 'package:dsh_app/ui/hive/hive_map.dart';
 import 'package:dsh_app/ui/hive/hive_page.dart';
 import 'package:dsh_app/ui/hive/room_page.dart';
@@ -137,7 +138,9 @@ void main() {
     semantics.dispose();
   });
 
-  testWidgets('the cell in hand, tapped again, is entered: the hive gives way to its conversation', (tester) async {
+  testWidgets('the cell in hand, tapped again, is entered; from there one step leads back to the hive as it was', (
+    tester,
+  ) async {
     SharedPreferences.setMockInitialValues({});
     final semantics = tester.ensureSemantics();
     await open(
@@ -155,8 +158,13 @@ void main() {
     expect(find.byType(HivePage), findsOneWidget);
     await tester.tap(codex);
     await run(tester, 900);
-    expect(find.byType(HivePage), findsNothing);
-    expect(find.text('chat'), findsOneWidget);
+    // Its conversation lies over the hive, which is still there under it.
+    expect(find.byType(HiveOver), findsOneWidget);
+    expect(find.byType(HivePage, skipOffstage: false), findsOneWidget);
+    await tester.tap(find.text('蜂巢').last);
+    await run(tester, 900);
+    expect(find.byType(HiveOver), findsNothing);
+    expect(find.text('测出错重试'), findsOneWidget, reason: 'the panel that was open is open');
     semantics.dispose();
   });
 

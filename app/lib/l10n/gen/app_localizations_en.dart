@@ -15507,6 +15507,17 @@ class L10nEn extends L10n {
   String get hiveNewChatWith => 'New chat';
 
   @override
+  String get roomMembersTitle => 'Members';
+
+  @override
+  String get roomMemberAway => 'Out of reach';
+
+  @override
+  String hiveOpenChatOf(String name) {
+    return 'Open $name\'s chat';
+  }
+
+  @override
   String get hiveAsksTitle => 'Waiting for you';
 
   @override

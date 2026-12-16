@@ -264,16 +264,35 @@ class _HiveInputState extends State<HiveInput> {
           dimension: widget.height,
           child: ListenableBuilder(
             listenable: _text,
-            builder: (context, _) => IconButton.filled(
-              tooltip: context.l10n.hiveSend,
-              style: IconButton.styleFrom(
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                padding: EdgeInsets.zero,
-                minimumSize: Size.square(widget.height),
-              ),
-              onPressed: _text.text.trim().isEmpty || _sending ? null : _send,
-              icon: Icon(AppIcons.send, size: widget.height * 0.44),
-            ),
+            builder: (context, _) {
+              // Quiet while there is nothing to send, the chat's own blue once there is.
+              final ready = _text.text.trim().isNotEmpty && !_sending, scheme = theme.colorScheme;
+              return Tooltip(
+                message: context.l10n.hiveSend,
+                child: Semantics(
+                  button: true,
+                  enabled: ready,
+                  onTap: ready ? _send : null,
+                  excludeSemantics: true,
+                  child: Pressable(
+                    onTap: ready ? _send : null,
+                    child: AnimatedContainer(
+                      duration: AppMotion.of(context, AppMotion.quick),
+                      curve: AppMotion.std,
+                      decoration: ShapeDecoration(
+                        shape: CircleBorder(side: ready ? BorderSide.none : rim),
+                        color: ready ? scheme.primary : tint.solid.withValues(alpha: tint.dark ? 0.6 : 0.9),
+                      ),
+                      child: Icon(
+                        AppIcons.send,
+                        size: widget.height * 0.44,
+                        color: ready ? scheme.onPrimary : DshColors.of(context).textTertiary,
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
           ),
         ),
       ],

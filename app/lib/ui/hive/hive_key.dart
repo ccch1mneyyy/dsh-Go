@@ -13,12 +13,41 @@ import '../../state/agent_backend_state.dart';
 import '../../state/hive_state.dart';
 import '../../state/sessions_state.dart';
 import '../../state/settings_state.dart';
+import '../agents/header_agents.dart' show HeaderBack;
+import '../chat/agent_chat_screen.dart';
+import '../chat/chat_screen.dart';
 import '../common/smooth_size.dart';
+import '../wallpaper/wallpaper_backdrop.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'hive_map.dart' show HiveTint;
 import 'hive_page.dart';
 import 'room_page.dart';
+
+/// Marks a conversation opened from the hive or a room: its way back is one step.
+class HiveOver extends InheritedWidget {
+  const HiveOver({super.key, required super.child});
+
+  static bool of(BuildContext context) => context.getInheritedWidgetOfExactType<HiveOver>() != null;
+
+  @override
+  bool updateShouldNotify(HiveOver oldWidget) => false;
+}
+
+/// The conversation the App has in hand, laid over the page it was opened from; 「‹ [from]」
+/// in its header and the hive key both lead back there, to where the person was.
+Route<void> hiveConversationRoute(String from) => MaterialPageRoute<void>(
+  builder: (context) => HiveOver(
+    child: Consumer(
+      builder: (context, ref, _) {
+        final HeaderBack back = (label: from, onTap: () => unawaited(Navigator.of(context).maybePop()));
+        return ref.watch(activeAgentBackendProvider) == null
+            ? ChatScreen(back: back)
+            : WallpaperBackdrop(child: AgentChatScreen(back: back));
+      },
+    ),
+  ),
+);
 
 /// What the key shows: whether there is a hive to go to, the room of the conversation on
 /// screen, and what goes on.
@@ -73,9 +102,13 @@ class HeaderHiveKey extends ConsumerWidget {
                   style: style,
                   circle: true,
                   grouped: true,
-                  onTap: () => unawaited(
-                    Navigator.of(context).push(glance.room == null ? HivePage.route() : RoomPage.route(glance.room!)),
-                  ),
+                  // Opened from there: back to it, as it was left.
+                  onTap: HiveOver.of(context)
+                      ? () => unawaited(Navigator.of(context).maybePop())
+                      : () => unawaited(
+                          Navigator.of(context)
+                              .push(glance.room == null ? HivePage.route() : RoomPage.route(glance.room!)),
+                        ),
                   // The whole hive also from a room's conversation.
                   onLongPress: glance.room == null
                       ? null

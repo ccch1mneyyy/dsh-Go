@@ -14048,6 +14048,17 @@ class L10nZh extends L10n {
   String get hiveNewChatWith => '新对话';
 
   @override
+  String get roomMembersTitle => '成员';
+
+  @override
+  String get roomMemberAway => '没连上';
+
+  @override
+  String hiveOpenChatOf(String name) {
+    return '进入 $name 的对话';
+  }
+
+  @override
   String get hiveAsksTitle => '等你决定';
 
   @override

@@ -25573,6 +25573,24 @@ abstract class L10n {
   /// **'新对话'**
   String get hiveNewChatWith;
 
+  /// No description provided for @roomMembersTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'成员'**
+  String get roomMembersTitle;
+
+  /// No description provided for @roomMemberAway.
+  ///
+  /// In zh, this message translates to:
+  /// **'没连上'**
+  String get roomMemberAway;
+
+  /// No description provided for @hiveOpenChatOf.
+  ///
+  /// In zh, this message translates to:
+  /// **'进入 {name} 的对话'**
+  String hiveOpenChatOf(String name);
+
   /// No description provided for @hiveAsksTitle.
   ///
   /// In zh, this message translates to:

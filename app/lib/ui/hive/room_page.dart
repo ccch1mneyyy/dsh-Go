@@ -34,11 +34,13 @@ import '../common/expand_reveal.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import '../common/app_sheet.dart';
+import '../common/pressable.dart';
 import 'hive_ask.dart';
 import 'hive_bits.dart';
 import 'hive_doing.dart';
 import 'hive_front.dart';
-import 'hive_map.dart' show HiveTint;
+import 'hive_map.dart' show HiveTint, hiveCellState;
 import 'hive_page.dart' show HivePage, hiveClockProvider;
 import 'hive_panel.dart' show openHiveSession;
 import 'room_board.dart';
@@ -118,7 +120,7 @@ class _RoomPageState extends ConsumerState<RoomPage> {
         onAnswer: (ask, {option, text}) => answerHiveAsk(model, ask, option: option, text: text),
         onOpen: (ask) {
           if (model.cells[ask.cell] case final cell?) {
-            unawaited(openHiveSession(ref, Navigator.of(context), model, cell));
+            _enter(model, room, cell);
           }
         },
       ),
@@ -187,7 +189,7 @@ class _RoomPageState extends ConsumerState<RoomPage> {
               padding: EdgeInsets.symmetric(horizontal: wide ? 16 : side),
               child: Column(
                 children: [
-                  _header(context, room),
+                  _header(context, room, model),
                   if (wide)
                     Expanded(
                       child: Row(
@@ -233,48 +235,132 @@ class _RoomPageState extends ConsumerState<RoomPage> {
     );
   }
 
-  Widget _header(BuildContext context, HiveRoom room) {
+  /// Into [cell]'s own conversation, laid over this room: the room stays as it is to come back to.
+  void _enter(HiveModel model, HiveRoom room, HiveCell cell) {
+    if (cell.isYou || model.devices.length <= cell.device || cell.device < 0) return;
+    unawaited(openHiveSession(ref, Navigator.of(context), model, cell, from: room.view.title));
+  }
+
+  /// Who is in the room and what each is at; a tap goes to that one's conversation.
+  Future<void> _members(HiveModel model, HiveRoom room) async {
+    final picked = await showAppSheet<HiveCell>(
+      context,
+      builder: (context) {
+        final l10n = context.l10n, theme = Theme.of(context), colors = DshColors.of(context);
+        final now = ref.read(hiveClockProvider)();
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SheetHeader(l10n.roomMembersTitle),
+            for (final seat in room.view.seats.values)
+              if (model.who(room.cells[seat.id]) case final cell?)
+                InkWell(
+                  onTap: cell.device < 0 ? null : () => Navigator.of(context).pop(cell),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(kSheetGutter, 10, kSheetGutter - 4, 10),
+                    child: Row(
+                      spacing: 12,
+                      children: [
+                        HiveMark.of(cell, size: 34),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(cell.name, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+                              Text(
+                                [
+                                  room.places[seat.id] ?? l10n.roomMemberAway,
+                                  hiveNowText(l10n, cell, now) ?? hiveCellState(l10n, cell),
+                                ].join(' · '),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: cell.waiting ? theme.colorScheme.primary : theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (cell.device >= 0) Icon(AppIcons.disclosure, size: 14, color: colors.textTertiary),
+                      ],
+                    ),
+                  ),
+                ),
+            const SizedBox(height: 12),
+          ],
+        );
+      },
+    );
+    if (picked != null && mounted) _enter(model, room, picked);
+  }
+
+  Widget _header(BuildContext context, HiveRoom room, HiveModel model) {
     final l10n = context.l10n, theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 6, 16, 10),
       child: Row(
-        spacing: 12,
+        spacing: 8,
         children: [
           GlassIconButton(
             icon: AppIcons.back,
             tooltip: l10n.commonBack,
             onPressed: () => Navigator.of(context).maybePop(),
           ),
+          // The same glass pill the chat's title has, as wide as its words and no wider than the room.
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Semantics(
-                  header: true,
-                  namesRoute: true,
-                  child: Text(
-                    room.view.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: GlassSurface(
+                tier: GlassTier.chrome,
+                stadium: true,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 5, 16, 6),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Semantics(
+                        header: true,
+                        namesRoute: true,
+                        child: Text(
+                          room.view.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      Text(
+                        [
+                          l10n.roomMembers(room.view.seats.length),
+                          {
+                            ...room.places.values.nonNulls,
+                            if (room.places.values.nonNulls.isEmpty) room.source.name,
+                          }.join('、'),
+                        ].join(' · '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                      ),
+                    ],
                   ),
                 ),
-                Text(
-                  [
-                    l10n.roomMembers(room.view.seats.length),
-                    {
-                      ...room.places.values.nonNulls,
-                      if (room.places.values.nonNulls.isEmpty) room.source.name,
-                    }.join('、'),
-                  ].join(' · '),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                ),
-              ],
+              ),
             ),
           ),
-          HiveMarkStack(roomMarks(room), size: 27),
+          // Everybody in the room: a tap shows who is at what, another goes to that one.
+          Tooltip(
+            message: l10n.roomMembersTitle,
+            child: GlassSurface(
+              tier: GlassTier.chrome,
+              stadium: true,
+              onTap: () => unawaited(_members(model, room)),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+                child: HiveMarkStack(roomMarks(room), size: 27),
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -304,7 +390,14 @@ class _RoomPageState extends ConsumerState<RoomPage> {
               event.kind == HiveEventKind.say &&
               event.time - before.time < 3 * 60 * 1000;
           final row = event.kind == HiveEventKind.say
-              ? _Words(event: event, model: model, room: room, goesOn: goesOn, quote: _quoted(events, at))
+              ? _Words(
+                  event: event,
+                  model: model,
+                  room: room,
+                  goesOn: goesOn,
+                  quote: _quoted(events, at),
+                  onOpen: (cell) => _enter(model, room, cell),
+                )
               : _Happened(event: event, model: model);
           return _Arriving(
             key: ValueKey(event.id),
@@ -333,7 +426,7 @@ class _RoomPageState extends ConsumerState<RoomPage> {
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
       child: HivePane(
         solid: true,
-        onTap: () => unawaited(openHiveSession(ref, Navigator.of(context), model, cell)),
+        onTap: () => _enter(model, model.room(widget.room)!, cell),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(14, 11, 14, 11),
           child: Row(
@@ -475,7 +568,17 @@ class _Happened extends StatelessWidget {
 
 /// What somebody said: its point, and the whole of it at a tap.
 class _Words extends StatefulWidget {
-  const _Words({required this.event, required this.model, required this.room, required this.goesOn, this.quote});
+  const _Words({
+    required this.event,
+    required this.model,
+    required this.room,
+    required this.goesOn,
+    this.quote,
+    this.onOpen,
+  });
+
+  /// Into the conversation of whoever said it.
+  final ValueChanged<HiveCell>? onOpen;
 
   final HiveEvent event;
   final HiveModel model;
@@ -606,7 +709,13 @@ class _WordsState extends State<_Words> {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        widget.goesOn ? const SizedBox(width: 28) : HiveMark.of(cell, size: 28),
+        widget.goesOn
+            ? const SizedBox(width: 28)
+            : Pressable(
+                onTap: cell == null || widget.onOpen == null ? null : () => widget.onOpen!(cell),
+                semanticLabel: cell == null ? null : context.l10n.hiveOpenChatOf(cell.name),
+                child: HiveMark.of(cell, size: 28),
+              ),
         const SizedBox(width: 9),
         Expanded(
           child: Column(
