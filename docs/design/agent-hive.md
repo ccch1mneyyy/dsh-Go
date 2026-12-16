@@ -122,6 +122,8 @@ App 在 Agent 通道上发 `{op:"link", node}`，主机回 `{node}`，之后同�
 | `节点/talk` | 群外的来往：`{time,from,to,kind,text,ask?}`，`kind` 为 `ask`、`answer`、`silent`、`note`；留最近 500 条 |
 | `节点/t/<群>` | 群的全部记录 |
 
+会话在等人决定的事放在它的 `asks` 里（没有就没有这个字段；`waiting` 照旧）：`{id, kind: 'permission' | 'question', title, text?, options: [{id, label, kind}], free}`。权限的 `kind` 是 Agent 自己给的（`allow-once`、`allow-always`、`reject`），问题的选项是 `choice`；`free` 表示问题也收人自己的话。多个部分的问题一次只给一个，`id` 是 `<请求>#<第几个>`，答完下一个才出现。在这里答了、在 Agent 自己的对话里答了、伴侣答了、这一轮结束或会话没了，`asks` 里的就没了；后一个答案不算错，什么也不做。登录用的密钥和链接不在其中。主机来源：外部 Agent（Claude、Codex、ACP 的 `acp:dsh`）由 `hub.js` 从 `permission.request`、`question.request` 记下；手机上 DSH 自己的会话由 `dsh-peer.js` 站在 `approval/request`、`user-questions/request` 链的最前面记下，再原样传下去，两边谁先答谁算。
+
 记录写在 `<数据目录>/hive/`：`id`、`talk.jsonl`、`rooms.jsonl`。30 天没有动静的群在启动时清掉。主机重启后群和成员的会话都在，但没人说话就不会自己动起来。
 
 ### 人的操作
@@ -136,6 +138,7 @@ App 在 Agent 通道上发 `{op:"link", node}`，主机回 `{node}`，之后同�
 | `room-assign` | `room`、`task`、`to` |
 | `room-answer` | `room`、`task`、`text` |
 | `room-stop` | `room` |
+| `ask-answer` | `key`、`ask`、`option?`（`asks` 里选项的 `id`）、`text?`（问题收人的话时）→ `{}`；已经没人问了得 `{already: true}`；选项不对才是 `bad-request` |
 | `peer-defaults` | `defaults`：各 Agent 新会话的模型、模式等，群里叫来的成员沿用 |
 
 ## 界面
