@@ -19,7 +19,14 @@ import 'hive_doing.dart';
 import 'hive_map.dart' show HiveTint;
 
 class RoomBoard extends StatefulWidget {
-  const RoomBoard({super.key, required this.room, required this.model, required this.now, this.most});
+  const RoomBoard({
+    super.key,
+    required this.room,
+    required this.model,
+    required this.now,
+    this.most,
+    this.folded = false,
+  });
 
   final HiveRoom room;
   final HiveModel model;
@@ -28,12 +35,15 @@ class RoomBoard extends StatefulWidget {
   /// The tallest its list gets; by default under half the page, so the talk stays in view.
   final double? most;
 
+  /// Starts as one line that says how far things are, so the talk has the page; a tap opens it.
+  final bool folded;
+
   @override
   State<RoomBoard> createState() => _RoomBoardState();
 }
 
 class _RoomBoardState extends State<RoomBoard> {
-  bool _folded = false;
+  late bool _folded = widget.folded;
   String? _open;
   bool _adding = false;
 
@@ -71,9 +81,37 @@ class _RoomBoardState extends State<RoomBoard> {
                             ),
                           ),
                           Text(l10n.roomProgress(tasks.length, room.done), style: quiet),
+                          const SizedBox(width: 6),
+                          AnimatedRotation(
+                            turns: _folded ? 0 : 0.25,
+                            duration: AppMotion.of(context, AppMotion.standard),
+                            curve: AppMotion.glide,
+                            child: Icon(AppIcons.disclosure, size: 12, color: DshColors.of(context).textTertiary),
+                          ),
                         ],
                       ),
                       HiveSegments(room.view),
+                      // Folded, it still says what is going on now.
+                      ExpandReveal(
+                        open: _folded,
+                        child: Builder(
+                          builder: (context) {
+                            final (status, mine) = roomStatus(l10n, room, widget.model, widget.now);
+                            return Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              child: Text(
+                                status,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: mine ? theme.colorScheme.primary : theme.colorScheme.onSurfaceVariant,
+                                  fontWeight: mine ? FontWeight.w600 : null,
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
                     ],
                   ),
                 ),

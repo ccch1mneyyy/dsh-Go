@@ -137,45 +137,58 @@ class _RoomPageState extends ConsumerState<RoomPage> {
         ),
       if (question != null && watch != null)
         _Question(key: ValueKey(question.rev), room: room, task: question, watch: watch),
-      if (watch != null) ...[
-        SizedBox(
-          height: 32,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            children: [
-              HiveKey(label: l10n.hiveEverybody, on: to == null, onTap: () => setState(() => _to = null)),
-              for (final seat in view.seats.values)
-                Padding(
-                  padding: const EdgeInsetsDirectional.only(start: 6),
-                  child: HiveKey(
-                    label: hiveAgentName(seat.agent, seat.label),
-                    leading: HiveMark(seat.agent, name: seat.label, size: 19),
-                    on: to?.id == seat.id,
-                    onTap: () {
-                      setState(() => _to = seat.id);
-                      _line.requestFocus();
-                    },
-                  ),
-                ),
-            ],
-          ),
-        ),
+      // One composer, as the chat has one: whom the words are for, the words, and sending them.
+      if (watch != null)
         Padding(
           padding: EdgeInsets.fromLTRB(
             12,
-            8,
+            6,
             12,
             10 + (MediaQuery.viewInsetsOf(context).bottom > 0 ? 0 : MediaQuery.paddingOf(context).bottom),
           ),
-          child: HiveInput(
-            height: 46,
-            focusNode: _line,
-            hint: hiveSayTo(l10n, to == null ? l10n.hiveEverybody : hiveAgentName(to.agent, to.label)),
-            onSend: (text) => hiveTry(context, () => watch.say(room.id, text, to: to?.id)),
+          child: GlassSurface(
+            tier: GlassTier.chrome,
+            borderRadius: const BorderRadius.all(Radius.circular(AppShape.xl)),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  height: 44,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.fromLTRB(10, 10, 10, 2),
+                    children: [
+                      HiveKey(label: l10n.hiveEverybody, on: to == null, onTap: () => setState(() => _to = null)),
+                      for (final seat in view.seats.values)
+                        Padding(
+                          padding: const EdgeInsetsDirectional.only(start: 6),
+                          child: HiveKey(
+                            label: hiveAgentName(seat.agent, seat.label),
+                            leading: HiveMark(seat.agent, name: seat.label, size: 19),
+                            on: to?.id == seat.id,
+                            onTap: () {
+                              setState(() => _to = seat.id);
+                              _line.requestFocus();
+                            },
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 0, 7, 7),
+                  child: HiveInput(
+                    height: 40,
+                    bare: true,
+                    focusNode: _line,
+                    hint: hiveSayTo(l10n, to == null ? l10n.hiveEverybody : hiveAgentName(to.agent, to.label)),
+                    onSend: (text) => hiveTry(context, () => watch.say(room.id, text, to: to?.id)),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
-      ],
     ];
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -222,7 +235,8 @@ class _RoomPageState extends ConsumerState<RoomPage> {
                       ),
                     )
                   else ...[
-                    RoomBoard(room: room, model: model, now: now),
+                    // With talk to read the tasks are one line; a room that has only tasks shows them.
+                    RoomBoard(room: room, model: model, now: now, folded: events.length > 2),
                     Expanded(child: _talk(context, room, model, events, now)),
                     ...foot,
                   ],
@@ -501,7 +515,8 @@ class _RoomPageState extends ConsumerState<RoomPage> {
             IconButton(
               tooltip: l10n.roomStopAll,
               visualDensity: VisualDensity.compact,
-              iconSize: 17,
+              iconSize: 14,
+              style: IconButton.styleFrom(backgroundColor: theme.colorScheme.onSurface.withValues(alpha: 0.06)),
               color: theme.colorScheme.onSurfaceVariant,
               onPressed: () {
                 Feel.press();

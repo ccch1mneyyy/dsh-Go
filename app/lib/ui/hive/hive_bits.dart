@@ -190,9 +190,13 @@ class HiveInput extends StatefulWidget {
     this.height = 42,
     this.focusNode,
     this.autofocus = false,
+    this.bare = false,
   });
 
   final String hint;
+
+  /// Inside a surface of its own (the room's composer): no field of its own is drawn.
+  final bool bare;
 
   /// True when it was taken: the line is empty again.
   final Future<bool> Function(String text) onSend;
@@ -229,7 +233,9 @@ class _HiveInputState extends State<HiveInput> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context), tint = HiveTint.of(context);
     final rim = BorderSide(color: quietCardRim(theme), width: 0.5);
-    final border = OutlineInputBorder(borderRadius: BorderRadius.circular(widget.height / 2), borderSide: rim);
+    final InputBorder border = widget.bare
+        ? InputBorder.none
+        : OutlineInputBorder(borderRadius: BorderRadius.circular(widget.height / 2), borderSide: rim);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       spacing: 8,
@@ -249,14 +255,20 @@ class _HiveInputState extends State<HiveInput> {
               hintMaxLines: 1,
               hintStyle: theme.textTheme.bodyMedium?.copyWith(color: DshColors.of(context).textTertiary),
               isDense: true,
-              filled: true,
+              filled: !widget.bare,
               fillColor: tint.solid.withValues(alpha: tint.dark ? 0.6 : 0.9),
-              contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: (widget.height - 21) / 2),
+              contentPadding: EdgeInsets.symmetric(
+                horizontal: widget.bare ? 4 : 16,
+                vertical: (widget.height - 21) / 2,
+              ),
               enabledBorder: border,
               border: border,
-              focusedBorder: border.copyWith(
-                borderSide: BorderSide(color: theme.colorScheme.primary.withValues(alpha: 0.6)),
-              ),
+              focusedBorder: widget.bare
+                  ? border
+                  : OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(widget.height / 2),
+                      borderSide: BorderSide(color: theme.colorScheme.primary.withValues(alpha: 0.6)),
+                    ),
             ),
           ),
         ),
