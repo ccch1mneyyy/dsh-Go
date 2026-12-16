@@ -98,6 +98,8 @@ HiveSession hiveSession(
   HiveDoing? doing,
   int? still,
   List<HiveAsk> asks = const [],
+  String? mode,
+  bool syntheticBypass = false,
 }) => (
   key: key,
   agent: key.split('/').first,
@@ -111,6 +113,8 @@ HiveSession hiveSession(
   doing: doing,
   still: still,
   asks: asks,
+  mode: mode,
+  syntheticBypass: syntheticBypass,
 );
 
 const _found =

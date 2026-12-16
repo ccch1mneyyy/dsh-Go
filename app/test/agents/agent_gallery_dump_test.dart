@@ -954,7 +954,7 @@ class _FakeAgentChat extends AgentChatController {
   Future<void> setModel(String model) async {}
 
   @override
-  Future<void> setMode(String mode) async {}
+  Future<String?> setMode(String mode) async => null;
 
   @override
   Future<void> setEffort(String? effort) async {}
