@@ -1,5 +1,8 @@
 // The hive page and a room in a person's hands.
+import 'dart:convert';
+
 import 'package:dsh_app/state/agent_backend_state.dart' show agentNewChatCwdProvider;
+import 'package:dsh_app/state/attachments.dart';
 import 'package:dsh_app/state/hive_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/ui/hive/hive_key.dart';
@@ -11,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -66,6 +70,30 @@ class _Asked extends HiveWatch {
       given.add((session, ask, option));
 }
 
+/// What was said in a room, and how much came with it.
+class _Said extends HiveWatch {
+  _Said(this.said) : super(AgentChannel(() => throw const DshClosedException('a test')));
+
+  final List<(String, int, String)> said;
+
+  @override
+  Future<void> say(String room, String text, {String? to, List<HiveAttachment> attachments = const []}) async =>
+      said.add((room, attachments.length, text));
+}
+
+/// Hands over one small picture.
+class _Picker implements AttachmentPicker {
+  @override
+  Future<List<DraftAttachment>> pickImages({required int limit}) async => [
+    DraftAttachment(name: 'shot.png', bytes: base64Decode(_png), mediaType: 'image/png'),
+  ];
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+const _png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
 void main() {
   setUpAll(loadTestFonts);
 
@@ -78,6 +106,7 @@ void main() {
     bool still = false,
     List<HiveSource>? sources,
     bool across = true,
+    List<Override> more = const [],
   }) async {
     usePhoneView(tester);
     await tester.pumpWidget(
@@ -87,6 +116,7 @@ void main() {
           settingsProvider.overrideWith(() => _Settings(across)),
           hiveClockProvider.overrideWithValue(() => hiveNow),
           agentNewChatCwdProvider.overrideWithValue('/work/dsh-app'),
+          ...more,
         ],
         child: MaterialApp(
           theme: testTheme(Brightness.light),
@@ -230,6 +260,47 @@ void main() {
     await tester.tap(find.text('拒绝'));
     await run(tester, 300);
     expect(given.last, ('claude/1', 'p1', 'c'));
+  });
+
+  testWidgets('pictures go with the words from the + at the composer, and alone too', (tester) async {
+    final said = <(String, int, String)>[];
+    final sources = [
+      for (final source in hiveSample())
+        HiveSource(
+          host: source.host,
+          name: source.name,
+          phone: source.phone,
+          client: source.client,
+          watch: source.watch == null ? null : _Said(said),
+          view: HiveHostView(
+            id: source.view.id,
+            name: source.view.name,
+            agents: source.view.agents,
+            sessions: source.view.sessions,
+            rooms: source.view.rooms,
+            talk: source.view.talk,
+            attachments: (maxFiles: 6, maxFileBytes: 2 << 20, maxMessageBytes: 5 << 19),
+          ),
+        ),
+    ];
+    await open(
+      tester,
+      const RoomPage(room: 'r1'),
+      sources: sources,
+      more: [attachmentPickerProvider.overrideWithValue(_Picker())],
+    );
+    await tester.tap(find.byTooltip('加图片或文件'));
+    await run(tester, 600);
+    await tester.tap(find.text('图片'));
+    await run(tester, 800);
+    expect(find.byTooltip('发送'), findsOneWidget);
+    await tester.tap(find.byTooltip('发送'));
+    await run(tester, 500);
+    expect(said, [('r1', 1, '见附件')]);
+    // The tray is empty again: another send has nothing to go with.
+    await tester.tap(find.byTooltip('发送'));
+    await run(tester, 300);
+    expect(said, hasLength(1));
   });
 
   testWidgets('a room says who waits for a permission', (tester) async {

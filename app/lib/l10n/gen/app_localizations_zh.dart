@@ -14054,6 +14054,39 @@ class L10nZh extends L10n {
   String get hiveNewChatWith => '新对话';
 
   @override
+  String get hiveFilesAdd => '加图片或文件';
+
+  @override
+  String get hiveFilesPictures => '图片';
+
+  @override
+  String get hiveFilesFiles => '文件';
+
+  @override
+  String hiveFilesTooMany(int count) {
+    return '一次最多带 $count 个';
+  }
+
+  @override
+  String hiveFilesTooBig(String size) {
+    return '超过 $size 的没有加上';
+  }
+
+  @override
+  String get hiveFilesFailed => '没能读取';
+
+  @override
+  String hiveFilesRemove(String name) {
+    return '去掉 $name';
+  }
+
+  @override
+  String get hiveFilesElsewhere => '在另一台设备上';
+
+  @override
+  String get hiveFilesOnly => '见附件';
+
+  @override
   String hiveRecipientKey(String name) {
     return '对谁说：$name';
   }

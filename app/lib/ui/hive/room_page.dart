@@ -37,7 +37,9 @@ import '../theme/theme.dart';
 import '../common/app_sheet.dart';
 import '../common/pressable.dart';
 import 'hive_ask.dart';
+import '../../state/attachments.dart';
 import 'hive_bits.dart';
+import 'hive_files.dart';
 import 'hive_doing.dart';
 import 'hive_front.dart';
 import 'hive_map.dart' show HiveTint, hiveCellState;
@@ -66,6 +68,9 @@ class _RoomPageState extends ConsumerState<RoomPage> {
   late final Timer _clock;
   final _line = FocusNode();
   final _scaffold = GlobalKey<ScaffoldState>();
+
+  /// Pictures and files that go with the next words.
+  final _files = <DraftAttachment>[];
 
   /// Whom the next words are for: a seat; null: everybody.
   String? _to;
@@ -101,7 +106,7 @@ class _RoomPageState extends ConsumerState<RoomPage> {
       );
     }
 
-    final view = room.view, watch = room.source.watch;
+    final view = room.view, watch = room.source.watch, limits = room.source.view.attachments;
     final events = model.events.where((event) => event.room == room.id && hiveEventListed(event)).toList();
     if (!_opened) {
       _opened = true;
@@ -160,23 +165,60 @@ class _RoomPageState extends ConsumerState<RoomPage> {
           child: GlassSurface(
             tier: GlassTier.chrome,
             borderRadius: const BorderRadius.all(Radius.circular(AppShape.xl)),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(14, 7, 7, 7),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                spacing: 8,
-                children: [
-                  Expanded(
-                    child: HiveInput(
-                      height: 40,
-                      bare: true,
-                      focusNode: _line,
-                      hint: hiveSayTo(l10n, to == null ? l10n.hiveEverybody : hiveAgentName(to.agent, to.label)),
-                      onSend: (text) => hiveTry(context, () => watch.say(room.id, text, to: to?.id)),
-                    ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                HiveFileTray(files: _files, onRemove: (file) => setState(() => _files.remove(file))),
+                Padding(
+                  padding: EdgeInsets.fromLTRB(limits == null ? 14 : 7, 7, 7, 7),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    spacing: 8,
+                    children: [
+                      // Pictures and files, where this Host takes them.
+                      if (limits != null)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 2),
+                          child: HiveAttachKey(
+                            limits: limits,
+                            held: _files,
+                            onPicked: (picked) => setState(() => _files.addAll(picked)),
+                          ),
+                        ),
+                      Expanded(
+                        child: HiveInput(
+                          height: 40,
+                          bare: true,
+                          focusNode: _line,
+                          sendEmpty: _files.isNotEmpty,
+                          hint: hiveSayTo(l10n, to == null ? l10n.hiveEverybody : hiveAgentName(to.agent, to.label)),
+                          onSend: (text) async {
+                            final sent = await hiveTry(
+                              context,
+                              () => watch.say(
+                                room.id,
+                                text.isEmpty ? l10n.hiveFilesOnly : text,
+                                to: to?.id,
+                                attachments: [
+                                  for (final file in _files)
+                                    (
+                                      name: file.name,
+                                      mediaType: file.mediaType ?? 'application/octet-stream',
+                                      bytes: file.bytes,
+                                    ),
+                                ],
+                              ),
+                            );
+                            if (sent && mounted) setState(_files.clear);
+                            return sent;
+                          },
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
@@ -790,10 +832,24 @@ class _WordsState extends State<_Words> {
         ),
       ),
     );
+    // What came with the words: pictures to look at, files by name.
+    final files =
+        widget.room.view.records.where((record) => record.id == event.id).firstOrNull?.files ?? const <RoomFile>[];
+    final said = files.isEmpty
+        ? bubble
+        : Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: you ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+            spacing: 6,
+            children: [
+              bubble,
+              HiveSaidFiles(room: widget.room.id, files: files, watch: widget.room.source.watch),
+            ],
+          );
     if (you) {
       return Align(
         alignment: Alignment.centerRight,
-        child: Padding(padding: const EdgeInsets.only(left: 56), child: bubble),
+        child: Padding(padding: const EdgeInsets.only(left: 56), child: said),
       );
     }
     return Row(
@@ -825,7 +881,7 @@ class _WordsState extends State<_Words> {
                     ),
                   ),
                 ),
-              Padding(padding: const EdgeInsets.only(right: 24), child: bubble),
+              Padding(padding: const EdgeInsets.only(right: 24), child: said),
             ],
           ),
         ),

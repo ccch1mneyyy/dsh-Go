@@ -191,9 +191,13 @@ class HiveInput extends StatefulWidget {
     this.focusNode,
     this.autofocus = false,
     this.bare = false,
+    this.sendEmpty = false,
   });
 
   final String hint;
+
+  /// Something else goes with the words (pictures, files): they may be sent without any.
+  final bool sendEmpty;
 
   /// Inside a surface of its own (the room's composer): no field of its own is drawn.
   final bool bare;
@@ -220,7 +224,7 @@ class _HiveInputState extends State<HiveInput> {
 
   Future<void> _send() async {
     final text = _text.text.trim();
-    if (text.isEmpty || _sending) return;
+    if (text.isEmpty && !widget.sendEmpty || _sending) return;
     Feel.tap();
     setState(() => _sending = true);
     final taken = await widget.onSend(text);
@@ -278,7 +282,7 @@ class _HiveInputState extends State<HiveInput> {
             listenable: _text,
             builder: (context, _) {
               // Quiet while there is nothing to send, the chat's own blue once there is.
-              final ready = _text.text.trim().isNotEmpty && !_sending, scheme = theme.colorScheme;
+              final ready = (_text.text.trim().isNotEmpty || widget.sendEmpty) && !_sending, scheme = theme.colorScheme;
               return Tooltip(
                 message: context.l10n.hiveSend,
                 child: Semantics(

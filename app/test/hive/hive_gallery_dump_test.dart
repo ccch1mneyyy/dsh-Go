@@ -254,6 +254,7 @@ void main() {
           await run(tester, 400);
         },
       );
+      shot('5-room-plus', const RoomPage(room: 'r1'), sources: hiveSampleFiles);
       shot('6-question', const RoomPage(room: 'r2'));
       shot(
         '7-new',

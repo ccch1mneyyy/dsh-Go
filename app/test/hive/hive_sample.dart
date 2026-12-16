@@ -334,3 +334,24 @@ List<HiveSource> hiveSample({bool quiet = false, int more = 0, bool asking = fal
     ),
   ];
 }
+
+/// [hiveSample] on Hosts that take pictures and files with what is said.
+List<HiveSource> hiveSampleFiles() => [
+  for (final source in hiveSample())
+    HiveSource(
+      host: source.host,
+      name: source.name,
+      phone: source.phone,
+      client: source.client,
+      watch: source.watch,
+      view: HiveHostView(
+        id: source.view.id,
+        name: source.view.name,
+        agents: source.view.agents,
+        sessions: source.view.sessions,
+        rooms: source.view.rooms,
+        talk: source.view.talk,
+        attachments: (maxFiles: 6, maxFileBytes: 2 << 20, maxMessageBytes: 5 << 19),
+      ),
+    ),
+];

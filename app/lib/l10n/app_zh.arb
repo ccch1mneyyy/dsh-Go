@@ -8526,6 +8526,36 @@
   "hiveEverybody": "大家",
   "hiveOpenChat": "进入对话",
   "hiveNewChatWith": "新对话",
+  "hiveFilesAdd": "加图片或文件",
+  "hiveFilesPictures": "图片",
+  "hiveFilesFiles": "文件",
+  "hiveFilesTooMany": "一次最多带 {count} 个",
+  "@hiveFilesTooMany": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "hiveFilesTooBig": "超过 {size} 的没有加上",
+  "@hiveFilesTooBig": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "hiveFilesFailed": "没能读取",
+  "hiveFilesRemove": "去掉 {name}",
+  "@hiveFilesRemove": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "hiveFilesElsewhere": "在另一台设备上",
+  "hiveFilesOnly": "见附件",
   "hiveRecipientKey": "对谁说：{name}",
   "@hiveRecipientKey": {
     "placeholders": {
