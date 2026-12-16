@@ -7,7 +7,8 @@
 //   {id, at: [clock, node], time, by, ...}  and one of
 //   open: {title, cwd, each}       what it is about; the first one counts. `each`: all answer
 //                                  the same on their own, then one puts it together
-//   seat: {id, agent, node, label, cwd} somebody takes part; the first to use an id has it
+//   seat: {id, agent, node, label, name, cwd} somebody takes part; the first to use an id has it.
+//                                  `name` is what people call this one (room-names.js)
 //   say: text, to: [seat]          to nobody in particular when `to` is empty; `start` marks
 //                                  what the room was opened for, `about` the task it answers
 //   add: {id, title, details, steps, needs} a task; `details` is for whoever does it

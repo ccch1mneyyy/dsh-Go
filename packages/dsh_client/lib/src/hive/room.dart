@@ -94,7 +94,8 @@ int _before(RoomRecord a, RoomRecord b) => a.clock != b.clock ? a.clock - b.cloc
 /// The person, as a member of every room.
 const roomYou = 'you';
 
-typedef RoomSeat = ({String id, String agent, String node, String label});
+/// [name] is what people call this member, one session of [agent]; empty from a Host that gives none.
+typedef RoomSeat = ({String id, String agent, String node, String label, String name});
 
 class RoomTask {
   RoomTask._(JsonMap add, this.by)
@@ -258,7 +259,13 @@ class RoomView {
       final agent = asString(seat!['agent']) ?? id;
       seats.putIfAbsent(
         id,
-        () => (id: id, agent: agent, node: asString(seat['node']) ?? '', label: asString(seat['label']) ?? agent),
+        () => (
+          id: id,
+          agent: agent,
+          node: asString(seat['node']) ?? '',
+          label: asString(seat['label']) ?? agent,
+          name: asString(seat['name']) ?? '',
+        ),
       );
     }
     return seats;

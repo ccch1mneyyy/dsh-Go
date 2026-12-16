@@ -56,7 +56,7 @@ test('an agent opens a room itself; what they ask each other there is heard ther
   const s = await stage(t, ['dsh', 'codex'], async ({ agent, text, call }) => {
     if (/together/.test(text)) {
       const view = await call('work', { title: 'both', with: ['codex'] }), room = /(room\/\w+) "both"/.exec(view)[1];
-      assert.match(view, /You are dsh\. Also here: codex, the person/);
+      assert.match(view, /You are dsh "(\w+)"\. Also here: codex "(?!\1)\w+", the person\. The names in quotes/);
       await call('send', { to: room, message: 'hello all' });
       await call('send', { to: `${room}/codex`, message: 'which branch?' });
       assert.match(await call('wait'), /answered a\d+:\n\nmain/);
@@ -101,6 +101,16 @@ test('stopping holds everybody until the person speaks; a restart keeps the room
   assert(again.sessions.get('a/1').resumed, 'it goes on in the session it had');
   assert.deepEqual(again.tasks(id).map(line => line.replace(/ [ab] taken/, '')), ['one done a one is done', 'two done']);
   assert(!again.room(id).paused);
+});
+
+test('each member has a name of its own, in the language the room is opened in', async t => {
+  const s = await stage(t, ['a', 'b', 'c'], async () => 'PASS');
+  const names = async text => [...s.room(await s.rooms.open({ agents: ['a', 'b', 'c'], cwd: '/work', text })).seats().values()].map(({ name }) => name);
+  const first = await names('把登录重做一下'), second = await names('再查一遍超时'), third = await names('fix the login');
+  for (const name of [...first, ...second]) assert.match(name, /^[\u3400-\u9fff]{2}$/);
+  for (const name of third) assert.match(name, /^[A-Z][a-z]+$/);
+  assert.equal(new Set([...first, ...second, ...third]).size, 9, 'nobody on the host shares one while there are enough');
+  await s.settle();
 });
 
 test('a seat keeps its session while that one sleeps, and says so when it is lost', async t => {

@@ -128,8 +128,7 @@ class RoomDigest extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n, theme = Theme.of(context), tint = HiveTint.of(context), view = room.view;
-    String nameOf(String? seat) =>
-        view.seats[seat] == null ? '' : hiveAgentName(view.seats[seat]!.agent, view.seats[seat]!.label);
+    String nameOf(String? seat) => view.seats[seat] == null ? '' : hiveSeatName(view.seats[seat]!);
     final done = view.tasks.values.where((task) => task.state == RoomTaskState.done).toList()
       ..sort((a, b) => b.time.compareTo(a.time));
     final held = <String>[
@@ -139,8 +138,7 @@ class RoomDigest extends StatelessWidget {
           if (model.cells[room.cells[task.who]]?.still case final since?)
             l10n.roomDigestSilent(nameOf(task.who), task.title, hiveStillMinutes(since, now)),
       if (model.stuck(room, now) case final task?) l10n.roomStuck(task.title),
-      if (!room.over && room.away.isNotEmpty)
-        l10n.roomAway(room.away.map((seat) => hiveAgentName(seat.agent, seat.label)).join('、')),
+      if (!room.over && room.away.isNotEmpty) l10n.roomAway(room.away.map((seat) => hiveSeatName(seat)).join('、')),
       // What cannot start before something else is done, the first two of them.
       ...[
         for (final task in view.tasks.values)

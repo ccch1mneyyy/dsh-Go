@@ -146,6 +146,13 @@ void main() {
     expect(model.heldUp(model.room('r2')!), isEmpty, reason: 'that one asked in the room');
   });
 
+  test('a member goes by its own name, in the room and as a cell; its agent keeps its own elsewhere', () {
+    final model = HiveModel.of(hiveSample(named: true)), room = model.room('r1')!;
+    expect(room.view.seats.values.map(hiveSeatName), ['洋槐', '椴树', '枇杷']);
+    expect([for (final seat in room.view.seats.keys) model.cells[room.cells[seat]]!.name], ['洋槐', '椴树', '枇杷']);
+    expect(model.room('r2')!.view.seats.values.map(hiveSeatName), ['DSH', 'Antigravity']);
+  });
+
   test('who cannot go on says so', () {
     final event = HiveModel.of(hiveSample(more: 3)).events.singleWhere((event) => event.kind == HiveEventKind.trouble);
     expect((event.from, event.text, event.to.length), ('ssh:pc/codex', '额度用完了', 0));

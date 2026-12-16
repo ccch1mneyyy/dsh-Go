@@ -589,10 +589,7 @@ class _RoomCard extends StatelessWidget {
                   spacing: 7,
                   children: [
                     HiveMark(seat.agent, name: seat.label, size: 17),
-                    Text(
-                      hiveAgentName(seat.agent, seat.label),
-                      style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600),
-                    ),
+                    Text(hiveSeatName(seat), style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600)),
                     Expanded(
                       child: switch (model.who(room.cells[seat.id])) {
                         final cell? => Text(
@@ -630,7 +627,7 @@ class _RoomCard extends StatelessWidget {
                     if (seats.length > 3) TextSpan(text: '+${seats.length - 3}  ', style: faint),
                     TextSpan(
                       text: speaker != null
-                          ? '${hiveAgentName(speaker.agent, speaker.label)}  '
+                          ? '${hiveSeatName(speaker)}  '
                           : last.by == HiveCell.you
                           ? '${l10n.hiveYou}  '
                           : '',
@@ -786,7 +783,7 @@ class _RoomCardWide extends StatelessWidget {
                   children: [
                     HiveMark(seat.agent, name: seat.label, size: 17),
                     const SizedBox(width: 8),
-                    Text(hiveAgentName(seat.agent, seat.label), style: theme.textTheme.bodySmall),
+                    Text(hiveSeatName(seat), style: theme.textTheme.bodySmall),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
@@ -820,7 +817,7 @@ class _RoomCardWide extends StatelessWidget {
                   children: [
                     if (speaker != null)
                       TextSpan(
-                        text: '${hiveAgentName(speaker.agent, speaker.label)}  ',
+                        text: '${hiveSeatName(speaker)}  ',
                         style: const TextStyle(fontWeight: FontWeight.w600),
                       )
                     else if (last.by == HiveCell.you)

@@ -483,7 +483,7 @@ class HiveSteps extends StatelessWidget {
 
 /// Who sits in [room], as marks.
 List<({String agent, String name})> roomMarks(HiveRoom room) => [
-  for (final seat in room.view.seats.values) (agent: seat.agent, name: hiveAgentName(seat.agent, seat.label)),
+  for (final seat in room.view.seats.values) (agent: seat.agent, name: hiveSeatName(seat)),
 ];
 
 /// The line that matters in [room] now, and whether it is the person's to act on.
@@ -496,7 +496,7 @@ List<({String agent, String name})> roomMarks(HiveRoom room) => [
   final doing = tasks.where((task) => task.state == RoomTaskState.doing).toList()
     ..sort((a, b) => b.progress.compareTo(a.progress));
   String name(String? seat) => switch (view.seats[seat]) {
-    final seat? => hiveAgentName(seat.agent, seat.label),
+    final seat? => hiveSeatName(seat),
     null => '',
   };
   for (final task in doing) {

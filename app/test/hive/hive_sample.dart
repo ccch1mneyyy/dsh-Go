@@ -9,7 +9,14 @@ const hiveNow = 1797415200000;
 int _ago(double minutes) => hiveNow - (minutes * 60000).round();
 
 class _Room {
-  _Room(String title, List<String> agents, double ago, {Set<String> onPhone = const {}, bool each = false}) {
+  _Room(
+    String title,
+    List<String> agents,
+    double ago, {
+    Set<String> onPhone = const {},
+    bool each = false,
+    Map<String, String> names = const {},
+  }) {
     put(ago, {
       'by': 'you',
       'open': {'title': title, 'cwd': '/work/dsh-app', if (each) 'each': true},
@@ -22,6 +29,7 @@ class _Room {
           'agent': agent,
           'node': onPhone.contains(agent) ? 'phone' : 'pc',
           'label': agent == 'acp:agy' ? 'Antigravity' : hiveAgentName(agent, agent),
+          'name': ?names[agent],
         },
       });
     }
@@ -241,8 +249,14 @@ const HiveAsk hiveSampleAsk = (
   free: false,
 );
 
-List<HiveSource> hiveSample({bool quiet = false, int more = 0, bool asking = false}) {
-  final login = _Room('登录重构', ['claude', 'codex', 'dsh'], 57);
+/// [named]: the members of 登录重构 have names of their own, as a Host that gives them tells it.
+List<HiveSource> hiveSample({bool quiet = false, int more = 0, bool asking = false, bool named = false}) {
+  final login = _Room(
+    '登录重构',
+    ['claude', 'codex', 'dsh'],
+    57,
+    names: named ? const {'claude': '洋槐', 'codex': '椴树', 'dsh': '枇杷'} : const {},
+  );
   login
     ..say(57, 'you', '登录重做一下，重点是别重复提交')
     ..say(55.6, 'claude', '看完了，分成五件事，谁有空谁认领。')

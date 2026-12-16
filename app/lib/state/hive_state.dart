@@ -360,9 +360,11 @@ class HiveModel {
       device.source.view.rooms.forEach((id, log) => (copies[id] ??= []).add((device, log)));
     }
     final held = <String, ({RoomTask task, String room})>{}, away = <String, HiveCell>{};
+    // A cell that is a member's session goes by that member's name.
+    final named = <String, String>{};
     String absent(RoomSeat seat) {
       final id = 'away:${seat.node}/${seat.agent}';
-      away[id] = HiveCell(id: id, device: -1, agent: seat.agent, name: hiveAgentName(seat.agent, seat.label));
+      away[id] = HiveCell(id: id, device: -1, agent: seat.agent, name: hiveSeatName(seat));
       return id;
     }
 
@@ -371,8 +373,7 @@ class HiveModel {
       if (shown.records.isEmpty) return;
       if (shown.each) {
         for (final task in shown.tasks.values) {
-          if (shown.seats[task.who] case final seat?)
-            task.title = appL10n.hiveViewOf(hiveAgentName(seat.agent, seat.label));
+          if (shown.seats[task.who] case final seat?) task.title = appL10n.hiveViewOf(hiveSeatName(seat));
         }
       }
       final homes = {for (final seat in shown.seats.values) seat.id: deviceOf(seat.node)};
@@ -396,8 +397,9 @@ class HiveModel {
           places: {for (final seat in shown.seats.values) seat.id: deviceOf(seat.node)?.source.name},
         ),
       );
-      for (final seat in shown.seats.keys) {
-        if (shown.held(seat) case final task?) held[seats[seat]!] = (task: task, room: id);
+      for (final seat in shown.seats.values) {
+        if (shown.held(seat.id) case final task?) held[seats[seat.id]!] = (task: task, room: id);
+        if (seat.name.isNotEmpty && (homes[seat.id]?.sits(id, seat) ?? false)) named[seats[seat.id]!] = seat.name;
       }
       events.addAll(_eventsOf(id, shown, seats));
     });
@@ -446,7 +448,7 @@ class HiveModel {
           id: id,
           device: device.index,
           agent: cell.agent,
-          name: cell.name,
+          name: named[id] ?? cell.name,
           session: cell.session?.key,
           busy: now ? session?.busy ?? false : task?.state == RoomTaskState.doing,
           waiting: task?.state == RoomTaskState.need || (session?.waiting ?? false),
@@ -567,11 +569,17 @@ class _Device {
 
   String cellOf(String key) => _bySession[key] ?? '$at/${key.split('/').first}';
 
+  /// [seat] of [room] has a session here.
+  bool sits(String room, RoomSeat seat) => source.view.sessions.any((s) => s.room == room && s.seat == seat.id);
+
   String cellOfSeat(String room, RoomSeat seat) {
     final session = source.view.sessions.where((s) => s.room == room && s.seat == seat.id).firstOrNull;
     return session == null ? '$at/${seat.agent}' : cellOf(session.key);
   }
 }
+
+/// What people call a member of a room: its own name, else its agent's.
+String hiveSeatName(RoomSeat seat) => seat.name.isEmpty ? hiveAgentName(seat.agent, seat.label) : seat.name;
 
 /// What people call an agent.
 String hiveAgentName(String id, String label) => switch (id) {

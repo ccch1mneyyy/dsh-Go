@@ -152,7 +152,7 @@ class _RoomPageState extends ConsumerState<RoomPage> {
           alignment: AlignmentDirectional.centerStart,
           padding: const EdgeInsets.fromLTRB(18, 2, 18, 8),
           child: Text(
-            l10n.roomAway(room.away.map((seat) => hiveAgentName(seat.agent, seat.label)).join('、')),
+            l10n.roomAway(room.away.map((seat) => hiveSeatName(seat)).join('、')),
             style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
           ),
         ),
@@ -197,7 +197,7 @@ class _RoomPageState extends ConsumerState<RoomPage> {
                           bare: true,
                           focusNode: _line,
                           sendEmpty: _files.isNotEmpty,
-                          hint: hiveSayTo(l10n, to == null ? l10n.hiveEverybody : hiveAgentName(to.agent, to.label)),
+                          hint: hiveSayTo(l10n, to == null ? l10n.hiveEverybody : hiveSeatName(to)),
                           onSend: (text) async {
                             final sent = await hiveTry(
                               context,
@@ -417,11 +417,10 @@ class _RoomPageState extends ConsumerState<RoomPage> {
           // whom the next words are for (hive_recipient.dart).
           HiveDial(
             key: _dial,
-            semanticLabel: l10n.hiveRecipientKey(to == null ? l10n.hiveEverybody : hiveAgentName(to.agent, to.label)),
+            semanticLabel: l10n.hiveRecipientKey(to == null ? l10n.hiveEverybody : hiveSeatName(to)),
             options: [
               (id: null, agent: '', name: l10n.hiveEverybody),
-              for (final seat in room.view.seats.values)
-                (id: seat.id, agent: seat.agent, name: hiveAgentName(seat.agent, seat.label)),
+              for (final seat in room.view.seats.values) (id: seat.id, agent: seat.agent, name: hiveSeatName(seat)),
             ],
             selected: to?.id,
             onChanged: (id) {
@@ -569,8 +568,7 @@ class _RoomPageState extends ConsumerState<RoomPage> {
   }) {
     final l10n = context.l10n, theme = Theme.of(context), view = room.view, watch = room.source.watch;
     final still = view.paused || stuck != null, tasks = view.tasks.length;
-    String name(String? seat) =>
-        view.seats[seat] == null ? '' : hiveAgentName(view.seats[seat]!.agent, view.seats[seat]!.label);
+    String name(String? seat) => view.seats[seat] == null ? '' : hiveSeatName(view.seats[seat]!);
     final silent = doing.where((task) => model.cells[room.cells[task.who]]?.still != null).firstOrNull;
     final opens = folds && tasks > 0, open = opens && _board;
     final line = Padding(

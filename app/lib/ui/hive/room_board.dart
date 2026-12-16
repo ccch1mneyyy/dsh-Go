@@ -364,7 +364,7 @@ class _More extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n, theme = Theme.of(context), watch = room.source.watch, seat = room.view.seats[task.who];
     final quiet = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
-    final name = seat == null ? '' : hiveAgentName(seat.agent, seat.label), since = task.since;
+    final name = seat == null ? '' : hiveSeatName(seat), since = task.since;
     return Padding(
       padding: const EdgeInsets.fromLTRB(40, 2, 15, 10),
       child: Column(
@@ -387,7 +387,7 @@ class _More extends StatelessWidget {
                   if (room.view.held(each.id) == null)
                     Semantics(
                       button: true,
-                      label: hiveAgentName(each.agent, each.label),
+                      label: hiveSeatName(each),
                       child: GestureDetector(
                         onTap: () {
                           Feel.tap();

@@ -29,6 +29,7 @@ import { before, RoomLog } from '../hive/room.js';
 import { AgentError } from './errors.js';
 import { PeerError, STILL } from './peers.js';
 import { decodeAttachments, FILE_LIMITS, madeType, RoomFiles } from './room-files.js';
+import { seatName } from './room-names.js';
 
 const BUDGET = 60; // wakes and asks a room may lead to before the person speaks again
 const TALK_KEPT = 500, TEXT_KEPT = 4_000;
@@ -401,7 +402,9 @@ export class Rooms {
   #sit(room, by, { agent, label, key, host = this.#self, cwd }) {
     let id = agent.replace(/^acp:/, '').replace(/[^\w-]/g, '-');
     for (let n = 2; room.seats.has(id) || id === YOU; n++) id = `${id.replace(/-\d+$/, '')}-${n}`;
-    this.#put(room, by, { seat: { id, agent, node: host, label, ...(cwd ? { cwd } : {}) } });
+    const named = each => new Set([...each.seats.values()].map(seat => seat.name));
+    const name = seatName(room.log.about?.title, named(room), new Set([...this.#rooms.values()].flatMap(each => [...named(each)])));
+    this.#put(room, by, { seat: { id, agent, node: host, label, ...(name ? { name } : {}), ...(cwd ? { cwd } : {}) } });
     const seat = room.seats.get(id);
     if (key) this.#bind(room, seat, key);
     return seat;
@@ -721,9 +724,10 @@ export class Rooms {
     const news = log.all().filter(record => record.say && record.by !== seat.id && (record.to.length === 0 || record.to.includes(seat.id) || record.by === YOU) && !(record.kind && record.to.includes(seat.id)));
     const seen = room.told.get(seat.id) ?? new Set(), fresh = news.filter(({ id }) => !seen.has(id));
     room.told.set(seat.id, new Set(news.map(({ id }) => id)));
+    const called = each => (each.name ? `${each.id} "${each.name}"` : each.id);
     const cwd = (seat.key && this.#peers.describe(seat.key)?.cwd) ?? about.cwd, others = [...room.seats.values()].filter(each => each !== seat), far = others.some(each => each.node !== seat.node);
     return [
-      `${this.#address(room)} "${about.title}"${cwd ? `, in ${cwd}` : ''}. You are ${seat.id}. Also here: ${others.map(each => (each.node === seat.node ? each.id : `${each.id} (on ${this.others?.nameOf(each.node) ?? 'another device'})`)).concat('the person').join(', ')}.${far ? ' Who is on another device has its own files: put what they need of yours into your words.' : ''}`,
+      `${this.#address(room)} "${about.title}"${cwd ? `, in ${cwd}` : ''}. You are ${called(seat)}. Also here: ${others.map(each => (each.node === seat.node ? called(each) : `${called(each)} (on ${this.others?.nameOf(each.node) ?? 'another device'})`)).concat('the person').join(', ')}.${seat.name ? ' The names in quotes are what the person calls each of you.' : ''}${far ? ' Who is on another device has its own files: put what they need of yours into your words.' : ''}`,
       ...board.size > 0 ? ['Tasks:', ...[...board.values()].flatMap(task => {
         // Only who has it, or may take it now, needs the particulars.
         const mine = (task.who === seat.id && task.state !== 'done') || room.offers.get(task.id) === seat.id;
