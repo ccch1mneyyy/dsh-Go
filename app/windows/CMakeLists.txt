@@ -92,25 +92,51 @@ if(PLUGIN_BUNDLED_LIBRARIES)
     COMPONENT Runtime)
 endif()
 
-# Copy the native assets provided by the build.dart from all packages.
+# Copy only the native asset DLLs: native_assets.json embeds absolute build-machine
+# paths and is unused at runtime (data/flutter_assets/NativeAssetsManifest.json maps sqlite3.dll).
 set(NATIVE_ASSETS_DIR "${PROJECT_BUILD_DIR}native_assets/windows/")
+install(CODE "
+  file(REMOVE \"${INSTALL_BUNDLE_LIB_DIR}/native_assets.json\")
+  " COMPONENT Runtime)
 install(DIRECTORY "${NATIVE_ASSETS_DIR}"
-   DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
-   COMPONENT Runtime)
+  DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+  COMPONENT Runtime
+  FILES_MATCHING PATTERN "*.dll")
 
 # Fully re-copy the assets directory on each build to avoid having stale files
-# from a previous install.
+# from a previous install. Profile/Release run from data/app.so and must not
+# ship debug blobs left in build/flutter_assets by earlier Debug builds.
 set(FLUTTER_ASSET_DIR_NAME "flutter_assets")
 install(CODE "
   file(REMOVE_RECURSE \"${INSTALL_BUNDLE_DATA_DIR}/${FLUTTER_ASSET_DIR_NAME}\")
   " COMPONENT Runtime)
 install(DIRECTORY "${PROJECT_BUILD_DIR}/${FLUTTER_ASSET_DIR_NAME}"
-  DESTINATION "${INSTALL_BUNDLE_DATA_DIR}" COMPONENT Runtime)
+  DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
+  CONFIGURATIONS Debug
+  COMPONENT Runtime)
+install(DIRECTORY "${PROJECT_BUILD_DIR}/${FLUTTER_ASSET_DIR_NAME}"
+  DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
+  CONFIGURATIONS Profile;Release
+  COMPONENT Runtime
+  PATTERN "kernel_blob.bin" EXCLUDE
+  PATTERN "isolate_snapshot_data" EXCLUDE
+  PATTERN "vm_snapshot_data" EXCLUDE)
 
 # Install the AOT library on non-Debug builds only.
 install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   CONFIGURATIONS Profile;Release
   COMPONENT Runtime)
+
+# Bundle MSVC C++ runtime DLLs alongside Profile/Release builds so the portable
+# archive runs on clean Windows machines without requiring VC++ Redistributable.
+set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP TRUE)
+include(InstallRequiredSystemLibraries)
+if(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS)
+  install(FILES ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS}
+    DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+    CONFIGURATIONS Profile;Release
+    COMPONENT Runtime)
+endif()
 
 # The tray icon: tray_manager reads it from flutter_assets, and a pubspec asset would put the
 # same bytes into the Android and HarmonyOS packages too.
