@@ -132,6 +132,7 @@ void main() {
       server.listen((req) async {
         if (req.uri.path == '/dsh-go/v1/gateway' && req.method == 'GET') {
           if (req.uri.queryParameters['watch'] == '1') {
+            req.response.bufferOutput = false;
             req.response.headers.contentType = ContentType('text', 'event-stream', charset: 'utf-8');
             req.response.write('data: ${jsonEncode(snapshot())}\n\n');
             await req.response.flush();

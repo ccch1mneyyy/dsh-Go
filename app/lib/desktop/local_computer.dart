@@ -208,12 +208,14 @@ Future<void> watchGateway(
   void Function(GatewayState state) onState, {
   void Function(void Function() cancel)? onCancel,
 }) async {
-  final client = HttpClient();
+  // Disable gzip on SSE so servers/proxies flush each event immediately instead of buffering inside a compressor.
+  final client = HttpClient()..autoUncompress = false;
   onCancel?.call(() => client.close(force: true));
   try {
     final request = await client.getUrl(connection.resolve('/dsh-go/v1/gateway', const {'watch': '1'}));
     request.headers.set('Cookie', connection.cookie!.header);
     request.headers.set('Accept', 'text/event-stream');
+    request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
     final response = await request.close();
     if (response.statusCode != 200) throw HttpException('watch answered ${response.statusCode}');
     final data = StringBuffer();
