@@ -89,8 +89,8 @@ export class Rooms {
     const live = [...rooms].filter(([, list]) => list.some(({ record }) => record?.time > Date.now() - KEEP_ROOMS));
     for (const [id, list] of live) {
       const room = this.#room(id);
-      for (const { record, seat, handle } of list) {
-        if (record) this.#take(room, record); else if (room.seats.has(seat)) room.seats.get(seat).handle = handle;
+      for (const { record, seat, handle, cwd } of list) {
+        if (record) this.#take(room, record); else if (room.seats.has(seat)) Object.assign(room.seats.get(seat), { handle, at: cwd });
       }
       // What ran when the host went away does not run now: it starts again when somebody speaks.
       room.resting = true;
@@ -280,7 +280,7 @@ export class Rooms {
     const seats = [...this.#rooms.values()].flatMap(room => [...room.seats.values()].filter(seat => seat.node === this.#self && (seat.key ?? seat.handle)).map(seat => ({ key: seat.key ?? seat.handle, room, seat })));
     const seatOf = key => seats.filter(each => each.key === key).map(({ room, seat }) => ({ room: room.id, seat: seat.id }))[0] ?? {};
     const asleep = seats.filter(({ key }) => !sessions.some(session => session.key === key))
-      .map(({ key, room, seat }) => ({ key, agent: seat.agent, label: seat.label, cwd: seat.cwd ?? room.log.about?.cwd, busy: false, room: room.id, seat: seat.id }));
+      .map(({ key, room, seat }) => ({ key, agent: seat.agent, label: seat.label, cwd: seat.at ?? seat.cwd ?? room.log.about?.cwd, busy: false, room: room.id, seat: seat.id }));
     const here = { id: this.#self, name: hostname(), files: FILE_LIMITS, agents, sessions: [...sessions.map(session => ({ ...session, ...seatOf(session.key) })), ...asleep] }, text = JSON.stringify(here);
     // Who falls silent says nothing that would make anybody look.
     clearTimeout(this.#again);
@@ -414,15 +414,17 @@ export class Rooms {
   }
 
   #bind(room, seat, key) {
-    Object.assign(seat, { key, handle: key });
-    this.#store('rooms.jsonl', { room: room.id, seat: seat.id, handle: key });
+    // Where it works goes with it: a session is opened again in its folder.
+    const cwd = this.#peers.describe(key)?.cwd;
+    Object.assign(seat, { key, handle: key, at: cwd });
+    this.#store('rooms.jsonl', { room: room.id, seat: seat.id, handle: key, cwd });
     this.look();
   }
 
   /** The session behind a seat, opened or opened again when there is none. */
   async #session(room, seat) {
     if (seat.key) return seat.key;
-    seat.opening ??= Promise.resolve(seat.cwd ?? this.#peers.folder?.(room.log.about?.cwd) ?? room.log.about?.cwd)
+    seat.opening ??= Promise.resolve(seat.at ?? seat.cwd ?? this.#peers.folder?.(room.log.about?.cwd) ?? room.log.about?.cwd)
       .then(cwd => this.#peers.open(seat.agent, cwd, seat.handle, () => this.#lost(room, seat)))
       .then(key => { this.#bind(room, seat, key); return key; })
       .finally(() => { seat.opening = undefined; });
