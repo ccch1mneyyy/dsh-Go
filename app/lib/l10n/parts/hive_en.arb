@@ -147,5 +147,22 @@
   "roomMadeNoPreview": "This kind of file cannot be shown here",
   "hiveNowTitle": "Now",
   "hiveLastHourCount": "{count} events",
-  "@hiveLastHourCount": {"placeholders": {"count": {"type": "int"}}}
+  "@hiveLastHourCount": {"placeholders": {"count": {"type": "int"}}},
+  "roomDigestProgress": "Progress",
+  "roomDigestStuck": "Held up",
+  "roomDigestYours": "Yours",
+  "roomDigestNothing": "Nothing is done yet",
+  "roomDigestSilent": "{agent} has been silent on “{task}” for {minutes} min",
+  "@roomDigestSilent": {"placeholders": {"agent": {"type": "String"}, "task": {"type": "String"}, "minutes": {"type": "int"}}},
+  "roomDigestWaits": "“{task}” waits for “{other}”",
+  "@roomDigestWaits": {"placeholders": {"task": {"type": "String"}, "other": {"type": "String"}}},
+  "roomChronicleTitle": "Chronicle",
+  "roomChronicleGap": "Idle for {span}",
+  "@roomChronicleGap": {"placeholders": {"span": {"type": "String"}}},
+  "roomChronicleSteps": "{count} steps on",
+  "@roomChronicleSteps": {"placeholders": {"count": {"type": "int"}}},
+  "roomChronicleSaid": "{count} messages",
+  "@roomChronicleSaid": {"placeholders": {"count": {"type": "int"}}},
+  "roomChronicleMore": "{count} earlier",
+  "@roomChronicleMore": {"placeholders": {"count": {"type": "int"}}}
 }

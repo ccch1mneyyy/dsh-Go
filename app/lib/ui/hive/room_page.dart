@@ -748,6 +748,17 @@ class _Happened extends StatelessWidget {
                     text: ' · ${roomSpan(l10n, 0, took)}',
                     style: TextStyle(color: DshColors.of(context).textTertiary),
                   ),
+                // How far that brought the room: 「1→2/5」.
+                if (task != null && room.view.tasks.length > 1)
+                  TextSpan(
+                    text: () {
+                      final by = room.view.tasks.values
+                          .where((each) => each.state == RoomTaskState.done && each.time <= event.time)
+                          .length;
+                      return ' · ${by - 1}→$by/${room.view.tasks.length}';
+                    }(),
+                    style: AppType.tabular(TextStyle(color: HiveTint.of(context).honey)),
+                  ),
               ],
             ),
             maxLines: 1,

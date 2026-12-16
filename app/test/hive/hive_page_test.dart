@@ -353,6 +353,8 @@ void main() {
     expect(find.byType(RoomSide), findsOneWidget);
     expect(find.text('工作目录'), findsOneWidget);
     expect(find.text('57 分钟'), findsOneWidget);
+    // Where it stands, worked out from the records: what got done first.
+    expect(find.text('进展'), findsOneWidget);
     // What the tasks came to is all there: what was said of each, and the files it named.
     expect(find.text('产出'), findsOneWidget);
     expect(find.text('trace.png'), findsOneWidget);
@@ -362,6 +364,14 @@ void main() {
     await run(tester, 600);
     expect(find.byType(RoomSide), findsNothing);
     expect(find.byType(RoomPage), findsOneWidget, reason: 'the room itself stays');
+
+    // Further down, its hours on an axis: work and talk, the latest first.
+    await pull();
+    await tester.dragUntilVisible(find.text('时间脉络'), find.byType(RoomSide), const Offset(0, -200));
+    await run(tester, 300);
+    expect(find.text('时间脉络'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await run(tester, 600);
 
     // From a member there, the next words are that one's.
     await pull();

@@ -96,38 +96,98 @@ class HiveMarkStack extends StatelessWidget {
   }
 }
 
-/// One bar for each task, as far as it is done.
-class HiveSegments extends StatelessWidget {
-  HiveSegments(RoomView view, {super.key}) : parts = [for (final task in view.tasks.values) task.progress];
+/// How far a room is, a piece a task, in the four states a task has: done is honey, the one
+/// being worked on fills as it goes and a light runs over it, the one that waits for the
+/// person is theirs in colour, and what nobody has is left pale.
+class HiveSegments extends StatefulWidget {
+  HiveSegments(RoomView view, {super.key, this.height = 4})
+    : parts = [for (final task in view.tasks.values) (part: task.progress, state: task.state)];
 
-  /// 0 to 1 each.
-  final List<double> parts;
+  /// 0 to 1 each, and what state it is in.
+  final List<({double part, RoomTaskState state})> parts;
+  final double height;
+
+  @override
+  State<HiveSegments> createState() => _HiveSegmentsState();
+}
+
+class _HiveSegmentsState extends State<HiveSegments> with SingleTickerProviderStateMixin {
+  late final _light = AnimationController(vsync: this, duration: const Duration(milliseconds: 2600));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _run();
+  }
+
+  @override
+  void didUpdateWidget(HiveSegments old) {
+    super.didUpdateWidget(old);
+    _run();
+  }
+
+  @override
+  void dispose() {
+    _light.dispose();
+    super.dispose();
+  }
+
+  /// The light runs only while something is being worked on.
+  void _run() {
+    final alive = !AppMotion.reduced(context) && widget.parts.any((each) => each.state == RoomTaskState.doing);
+    if (alive == _light.isAnimating) return;
+    alive ? _light.repeat() : _light.stop();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final tint = HiveTint.of(context);
+    final tint = HiveTint.of(context), round = BorderRadius.all(Radius.circular(widget.height / 2));
     return ExcludeSemantics(
       child: SizedBox(
-        height: 4,
+        height: widget.height,
         child: Row(
           spacing: 3,
           children: [
-            for (final part in parts)
+            for (final (:part, :state) in widget.parts)
               Expanded(
                 child: ClipRRect(
-                  borderRadius: const BorderRadius.all(Radius.circular(2)),
-                  child: ColoredBox(
-                    color: tint.ghost.withValues(alpha: 0.2),
-                    child: TweenAnimationBuilder<double>(
-                      tween: Tween(end: part.clamp(0, 1)),
-                      duration: AppMotion.of(context, AppMotion.slow),
-                      curve: AppMotion.glide,
-                      builder: (context, value, _) => FractionallySizedBox(
-                        alignment: AlignmentDirectional.centerStart,
-                        widthFactor: value,
-                        child: ColoredBox(color: tint.honey, child: const SizedBox.expand()),
-                      ),
-                    ),
+                  borderRadius: round,
+                  child: AnimatedContainer(
+                    duration: AppMotion.of(context, AppMotion.standard),
+                    color: state == RoomTaskState.need
+                        ? tint.accent.withValues(alpha: 0.9)
+                        : tint.ghost.withValues(alpha: state == RoomTaskState.doing ? 0.26 : 0.2),
+                    child: state == RoomTaskState.need
+                        ? const SizedBox.expand()
+                        : TweenAnimationBuilder<double>(
+                            tween: Tween(end: part.clamp(0, 1)),
+                            duration: AppMotion.of(context, AppMotion.slow),
+                            curve: AppMotion.glide,
+                            builder: (context, value, _) => FractionallySizedBox(
+                              alignment: AlignmentDirectional.centerStart,
+                              // Taken and not a step done yet: a sliver, so it reads as begun.
+                              widthFactor: state == RoomTaskState.doing ? value.clamp(0.12, 1.0) : value,
+                              child: state != RoomTaskState.doing
+                                  ? ColoredBox(color: tint.honey, child: const SizedBox.expand())
+                                  : AnimatedBuilder(
+                                      animation: _light,
+                                      builder: (context, _) => DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          gradient: LinearGradient(
+                                            begin: Alignment(-3 + _light.value * 6, 0),
+                                            end: Alignment(-1 + _light.value * 6, 0),
+                                            colors: [
+                                              tint.honey.withValues(alpha: 0.78),
+                                              Color.lerp(tint.honey, Colors.white, 0.55)!,
+                                              tint.honey.withValues(alpha: 0.78),
+                                            ],
+                                          ),
+                                        ),
+                                        child: const SizedBox.expand(),
+                                      ),
+                                    ),
+                            ),
+                          ),
                   ),
                 ),
               ),

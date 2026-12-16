@@ -29,6 +29,7 @@ import 'hive_bits.dart';
 import 'hive_doing.dart';
 import 'hive_files.dart';
 import 'hive_map.dart' show hiveCellState;
+import 'room_chronicle.dart';
 import 'room_live.dart' show roomSpan;
 import 'room_made.dart';
 
@@ -233,7 +234,6 @@ class RoomSide extends StatelessWidget {
                       _Figure(
                         value: view.tasks.isEmpty ? '–' : '${room.done}/${view.tasks.length}',
                         label: l10n.roomSideTasks,
-                        under: view.tasks.isEmpty ? null : HiveSegments(view),
                       ),
                       VerticalDivider(width: 1, thickness: 0.5, color: colors.textTertiary.withValues(alpha: 0.3)),
                       _Figure(value: '$said', label: l10n.roomSideSaid),
@@ -244,6 +244,11 @@ class RoomSide extends StatelessWidget {
                 ),
               ),
             ),
+          ),
+          // Where it stands: what got done, what is held up, what waits for the person.
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+            child: RoomDigest(room: room, model: model, now: now),
           ),
           title(l10n.roomMembersTitle),
           for (final seat in view.seats.values)
@@ -320,6 +325,14 @@ class RoomSide extends StatelessWidget {
                 ),
               ),
             ),
+          // Its hours read back, the latest first.
+          if (model.events.any((event) => event.room == room.id)) ...[
+            title(l10n.roomChronicleTitle),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 16, 0),
+              child: RoomChronicle(room: room, model: model, now: now),
+            ),
+          ],
         ],
       ),
     );
@@ -327,11 +340,10 @@ class RoomSide extends StatelessWidget {
 }
 
 class _Figure extends StatelessWidget {
-  const _Figure({required this.value, required this.label, this.under});
+  const _Figure({required this.value, required this.label});
 
   final String value;
   final String label;
-  final Widget? under;
 
   @override
   Widget build(BuildContext context) {
@@ -350,7 +362,6 @@ class _Figure extends StatelessWidget {
               style: AppType.tabular(theme.textTheme.titleSmall!.copyWith(fontWeight: FontWeight.w600)),
             ),
             Text(label, style: theme.textTheme.labelSmall?.copyWith(color: DshColors.of(context).textTertiary)),
-            if (under case final under?) SizedBox(width: 44, child: under),
           ],
         ),
       ),

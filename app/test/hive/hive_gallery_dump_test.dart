@@ -278,6 +278,35 @@ void main() {
           await run(tester, 900);
         },
       );
+      shot(
+        '5-room-side-below',
+        const RoomPage(room: 'r1'),
+        sources: hiveSampleFiles,
+        act: (tester) async {
+          final finger = await tester.startGesture(const Offset(300, 400));
+          for (var i = 0; i < 12; i++) {
+            await finger.moveBy(const Offset(-16, 0));
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+          await finger.up();
+          await run(tester, 900);
+          await tester.drag(find.text('成员'), const Offset(0, -640));
+          await run(tester, 900);
+        },
+      );
+      shot(
+        '6-question-side',
+        const RoomPage(room: 'r2'),
+        act: (tester) async {
+          final finger = await tester.startGesture(const Offset(300, 400));
+          for (var i = 0; i < 12; i++) {
+            await finger.moveBy(const Offset(-16, 0));
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+          await finger.up();
+          await run(tester, 900);
+        },
+      );
       shot('6-question', const RoomPage(room: 'r2'));
       shot(
         '7-new',
