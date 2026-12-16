@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../theme/theme.dart';
 import 'hive_bits.dart';
 import 'hive_map.dart' show HiveTint;
 
@@ -55,53 +56,73 @@ class HiveTimeline extends StatelessWidget {
       onRelease();
     }
 
-    return SizedBox(
-      height: height,
-      child: Row(
-        spacing: 12,
-        children: [
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                void seek(double x) => onSeek((x / constraints.maxWidth).clamp(0.0, 1.0));
-                return Semantics(
-                  slider: true,
-                  label: l10n.hiveLastHour,
-                  value: hiveAgo(l10n, head ?? now, now),
-                  increasedValue: hiveAgo(l10n, moment(1 / 12), now),
-                  decreasedValue: hiveAgo(l10n, moment(-1 / 12), now),
-                  onDecrease: () => step(-1 / 12),
-                  onIncrease: () => step(1 / 12),
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onHorizontalDragStart: (details) {
-                      Feel.tick();
-                      seek(details.localPosition.dx);
-                    },
-                    onHorizontalDragUpdate: (details) => seek(details.localPosition.dx),
-                    onHorizontalDragEnd: (_) => onRelease(),
-                    onHorizontalDragCancel: onRelease,
-                    onTapUp: (details) {
-                      seek(details.localPosition.dx);
-                      onRelease();
-                    },
-                    child: CustomPaint(
-                      size: Size.infinite,
-                      painter: _Bars(counts, head == null ? null : part, tint, theme.colorScheme.onSurface),
+    // The hour as a thing of its own: what it is, how much went on in it, and the bars to drag along.
+    return HivePane(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 9, 12, 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              height: 28,
+              child: Row(
+                spacing: 8,
+                children: [
+                  Expanded(
+                    child: Text(
+                      l10n.hiveLastHour,
+                      style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
                     ),
                   ),
-                );
-              },
+                  if (head == null)
+                    Text(
+                      l10n.hiveLastHourCount(counts.fold(0, (sum, count) => sum + count)),
+                      style: AppType.tabular(
+                        theme.textTheme.labelMedium!.copyWith(color: DshColors.of(context).textTertiary),
+                      ),
+                    )
+                  else
+                    HiveKey(label: l10n.hiveBackToNow(hiveAgo(l10n, head, now)), onTap: onLive, on: true, height: 26),
+                ],
+              ),
             ),
-          ),
-          if (head == null)
-            Text(
-              l10n.hiveLastHour,
-              style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-            )
-          else
-            HiveKey(label: l10n.hiveBackToNow(hiveAgo(l10n, head, now)), onTap: onLive, on: true, height: 28),
-        ],
+            SizedBox(
+              height: height,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  void seek(double x) => onSeek((x / constraints.maxWidth).clamp(0.0, 1.0));
+                  return Semantics(
+                    slider: true,
+                    label: l10n.hiveLastHour,
+                    value: hiveAgo(l10n, head ?? now, now),
+                    increasedValue: hiveAgo(l10n, moment(1 / 12), now),
+                    decreasedValue: hiveAgo(l10n, moment(-1 / 12), now),
+                    onDecrease: () => step(-1 / 12),
+                    onIncrease: () => step(1 / 12),
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onHorizontalDragStart: (details) {
+                        Feel.tick();
+                        seek(details.localPosition.dx);
+                      },
+                      onHorizontalDragUpdate: (details) => seek(details.localPosition.dx),
+                      onHorizontalDragEnd: (_) => onRelease(),
+                      onHorizontalDragCancel: onRelease,
+                      onTapUp: (details) {
+                        seek(details.localPosition.dx);
+                        onRelease();
+                      },
+                      child: CustomPaint(
+                        size: Size.infinite,
+                        painter: _Bars(counts, head == null ? null : part, tint, theme.colorScheme.onSurface),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

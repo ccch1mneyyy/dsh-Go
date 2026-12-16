@@ -22,11 +22,14 @@
 // Feeds people follow (hive/node.js): `hive`, who is here and which rooms there are;
 // `talk`, what agents say to each other outside rooms; `t/<room>`, a room's records.
 import { randomBytes } from 'node:crypto';
-import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import { before, RoomLog } from '../hive/room.js';
+import { AgentError } from './errors.js';
 import { PeerError, STILL } from './peers.js';
+import { decodeAttachments, FILE_LIMITS, madeType, RoomFiles } from './room-files.js';
+import { seatName } from './room-names.js';
 
 const BUDGET = 60; // wakes and asks a room may lead to before the person speaks again
 const TALK_KEPT = 500, TEXT_KEPT = 4_000;
@@ -40,12 +43,16 @@ const headline = text => {
 };
 const kept = text => (text.length > TEXT_KEPT ? `${text.slice(0, TEXT_KEPT)}…` : text);
 const str = value => (typeof value === 'string' ? value.trim() : '');
+/** The file is what it was or what it is to be, never some of each. */
+const replace = async (file, text) => { await writeFile(`${file}.new`, text, { mode: 0o600 }); await rename(`${file}.new`, file); };
+const lines = list => list.map(row => `${JSON.stringify(row)}\n`).join('');
 const rows = text => text.split('\n').flatMap(line => { try { return line ? [JSON.parse(line)] : []; } catch { return []; } });
 
 export class Rooms {
   #node;
   #peers;
   #dir;
+  #files;
   #logger;
   #rooms = new Map(); // id -> { id, log, seats: Map(id -> seat), ctx, tried, nudged, told }
   #writing = Promise.resolve();
@@ -60,6 +67,7 @@ export class Rooms {
     this.#node = node;
     this.#peers = peers;
     this.#dir = join(dataRoot, 'hive');
+    this.#files = new RoomFiles(join(dataRoot, 'rooms'));
     this.#logger = logger;
     node.feed('talk', { maxEntries: TALK_KEPT });
     node.feed('hive');
@@ -73,23 +81,25 @@ export class Rooms {
     await mkdir(this.#dir, { recursive: true, mode: 0o700 });
     const read = name => readFile(join(this.#dir, name), 'utf8').catch(() => '');
     this.#self = str(await read('id'));
-    if (!this.#self) await writeFile(join(this.#dir, 'id'), this.#self = shortId(), { mode: 0o600 });
+    if (!this.#self) await replace(join(this.#dir, 'id'), this.#self = shortId());
     const talk = rows(await read('talk.jsonl')).slice(-TALK_KEPT);
     for (const entry of talk) this.#node.feed('talk').append(entry);
-    await writeFile(join(this.#dir, 'talk.jsonl'), talk.map(entry => `${JSON.stringify(entry)}\n`).join(''), { mode: 0o600 });
-    const rooms = new Map();
-    for (const row of rows(await read('rooms.jsonl'))) (rooms.get(row.room) ?? rooms.set(row.room, []).get(row.room)).push(row);
+    await replace(join(this.#dir, 'talk.jsonl'), lines(talk));
+    const rooms = new Map(), stored = await read('rooms.jsonl');
+    for (const row of rows(stored)) (rooms.get(row.room) ?? rooms.set(row.room, []).get(row.room)).push(row);
     const live = [...rooms].filter(([, list]) => list.some(({ record }) => record?.time > Date.now() - KEEP_ROOMS));
     for (const [id, list] of live) {
       const room = this.#room(id);
-      for (const { record, seat, handle } of list) {
-        if (record) this.#take(room, record); else if (room.seats.has(seat)) room.seats.get(seat).handle = handle;
+      for (const { record, seat, handle, cwd } of list) {
+        if (record) this.#take(room, record); else if (room.seats.has(seat)) Object.assign(room.seats.get(seat), { handle, at: cwd });
       }
       // What ran when the host went away does not run now: it starts again when somebody speaks.
       room.resting = true;
       this.#index(room);
     }
-    if (live.length < rooms.size) await writeFile(join(this.#dir, 'rooms.jsonl'), live.flatMap(([, list]) => list).map(row => `${JSON.stringify(row)}\n`).join(''), { mode: 0o600 });
+    await this.#files.keepOnly(new Set(live.map(([id]) => id)));
+    // A line the host was cut off in would take the next one written with it.
+    if (live.length < rooms.size || (stored && !stored.endsWith('\n'))) await replace(join(this.#dir, 'rooms.jsonl'), lines(live.flatMap(([, list]) => list)));
     this.look();
   }
 
@@ -147,7 +157,7 @@ export class Rooms {
   }
 
   /** What a record means for the members here, whichever host it was written on. */
-  #heed(room, { id, by, say, to, start, about, change, task: taskId, add, paused, trouble }, here) {
+  #heed(room, { id, by, say, to, start, about, files, change, task: taskId, add, paused, trouble }, here) {
     const mine = [...room.seats.values()].filter(seat => seat.node === this.#self);
     if (trouble && room.seats.has(by)) { room.seats.get(by).out = true; this.#passed(room, room.seats.get(by)); }
     if (change?.state === 'doing') room.offers.delete(taskId);
@@ -158,8 +168,8 @@ export class Rooms {
         if (to.length > 0 && !to.includes(seat.id)) continue;
         this.#tell(room, seat, id);
         this.#wake(room, seat, to.length > 0
-          ? `The person says to you in ${this.#address(room)}:\n\n${say}\n\nWhat you say last goes back to the person.`
-          : `The person says to everybody in ${this.#address(room)}:\n\n${say}\n\nIf it is for you, act on it, and what you say last goes back to the person. If it is not, say only PASS.`, { reply: true });
+          ? `The person says to you in ${this.#address(room)}:\n\n${say}${this.#filesNote(room, files)}\n\nWhat you say last goes back to the person.`
+          : `The person says to everybody in ${this.#address(room)}:\n\n${say}${this.#filesNote(room, files)}\n\nIf it is for you, act on it, and what you say last goes back to the person. If it is not, say only PASS.`, { reply: true, files });
       }
     }
     if (taskId) {
@@ -195,6 +205,7 @@ export class Rooms {
   /** These words reach this member some other way than as news. */
   #tell(room, seat, id) {
     (room.told.get(seat.id) ?? room.told.set(seat.id, new Set()).get(seat.id)).add(id);
+    seat.direct = id;
   }
 
   // ── other hosts ────────────────────────────────────────────────────────────
@@ -266,11 +277,12 @@ export class Rooms {
   async #tellHere() {
     await this.ready;
     const { agents, sessions } = await this.#peers.around();
-    const seatOf = key => {
-      for (const room of this.#rooms.values()) for (const seat of room.seats.values()) if (seat.key === key) return { room: room.id, seat: seat.id };
-      return {};
-    };
-    const here = { id: this.#self, name: hostname(), agents, sessions: sessions.map(session => ({ ...session, ...seatOf(session.key) })) }, text = JSON.stringify(here);
+    // A seat's session is its own while it sleeps too: closed to make room, or not opened since the host came back.
+    const seats = [...this.#rooms.values()].flatMap(room => [...room.seats.values()].filter(seat => seat.node === this.#self && (seat.key ?? seat.handle)).map(seat => ({ key: seat.key ?? seat.handle, room, seat })));
+    const seatOf = key => seats.filter(each => each.key === key).map(({ room, seat }) => ({ room: room.id, seat: seat.id }))[0] ?? {};
+    const asleep = seats.filter(({ key }) => !sessions.some(session => session.key === key))
+      .map(({ key, room, seat }) => ({ key, agent: seat.agent, label: seat.label, cwd: seat.at ?? seat.cwd ?? room.log.about?.cwd, busy: false, room: room.id, seat: seat.id }));
+    const here = { id: this.#self, name: hostname(), files: FILE_LIMITS, agents, sessions: [...sessions.map(session => ({ ...session, ...seatOf(session.key) })), ...asleep] }, text = JSON.stringify(here);
     // Who falls silent says nothing that would make anybody look.
     clearTimeout(this.#again);
     if (sessions.some(({ busy }) => busy)) (this.#again = setTimeout(() => this.look(), STILL / 3)).unref?.();
@@ -390,23 +402,33 @@ export class Rooms {
   #sit(room, by, { agent, label, key, host = this.#self, cwd }) {
     let id = agent.replace(/^acp:/, '').replace(/[^\w-]/g, '-');
     for (let n = 2; room.seats.has(id) || id === YOU; n++) id = `${id.replace(/-\d+$/, '')}-${n}`;
-    this.#put(room, by, { seat: { id, agent, node: host, label, ...(cwd ? { cwd } : {}) } });
+    const named = each => new Set([...each.seats.values()].map(seat => seat.name));
+    const name = seatName(room.log.about?.title, named(room), new Set([...this.#rooms.values()].flatMap(each => [...named(each)])));
+    this.#put(room, by, { seat: { id, agent, node: host, label, ...(name ? { name } : {}), ...(cwd ? { cwd } : {}) } });
     const seat = room.seats.get(id);
     if (key) this.#bind(room, seat, key);
     return seat;
   }
 
+  /** Its session is lost and it goes on in a new one, which knows of the room only what it is told now: everybody may know. */
+  #lost(room, seat) {
+    seat.lost = true;
+    this.#put(room, seat.id, { afresh: true });
+  }
+
   #bind(room, seat, key) {
-    Object.assign(seat, { key, handle: key });
-    this.#store('rooms.jsonl', { room: room.id, seat: seat.id, handle: key });
+    // Where it works goes with it: a session is opened again in its folder.
+    const cwd = this.#peers.describe(key)?.cwd;
+    Object.assign(seat, { key, handle: key, at: cwd });
+    this.#store('rooms.jsonl', { room: room.id, seat: seat.id, handle: key, cwd });
     this.look();
   }
 
   /** The session behind a seat, opened or opened again when there is none. */
   async #session(room, seat) {
     if (seat.key) return seat.key;
-    seat.opening ??= Promise.resolve(seat.cwd ?? this.#peers.folder?.(room.log.about?.cwd) ?? room.log.about?.cwd)
-      .then(cwd => this.#peers.open(seat.agent, cwd, seat.handle))
+    seat.opening ??= Promise.resolve(seat.at ?? seat.cwd ?? this.#peers.folder?.(room.log.about?.cwd) ?? room.log.about?.cwd)
+      .then(cwd => this.#peers.open(seat.agent, cwd, seat.handle, () => this.#lost(room, seat)))
       .then(key => { this.#bind(room, seat, key); return key; })
       .finally(() => { seat.opening = undefined; });
     return seat.opening;
@@ -414,7 +436,7 @@ export class Rooms {
 
   // ── keeping it going ───────────────────────────────────────────────────────
 
-  #wake(room, seat, text, { reply = false, offer } = {}) {
+  #wake(room, seat, text, { reply = false, offer, files } = {}) {
     if (room.ctx.spent >= BUDGET) {
       if (!room.log.paused) {
         this.#pause(room, seat.id);
@@ -426,7 +448,14 @@ export class Rooms {
     if (seat.node !== this.#self) return void this.#toHost(room, seat.node, { wake: { seat: seat.id, text, reply, offer } });
     seat.waking = (seat.waking ?? 0) + 1;
     this.#session(room, seat)
-      .then(key => this.#peers.wake(key, { text: `${text}\n\n${this.#view(room, seat)}`, ctx: room.ctx, room: room.id, reply }))
+      .then(async key => {
+        const lost = seat.lost ? 'The session you worked in here could not be opened again: this one is new. Of the room you know what follows, and what is in its folder.\n\n' : '';
+        // All that was said is news to it, but for what it is woken with.
+        if (seat.lost) room.told.set(seat.id, new Set([seat.direct]));
+        seat.lost = false;
+        seat.direct = undefined;
+        return this.#peers.wake(key, { text: `${lost}${text}\n\n${this.#view(room, seat)}`, ctx: room.ctx, room: room.id, reply, images: await this.#pictures(room, files) });
+      })
       .catch(error => {
         this.#logger?.warn?.(`rooms: ${seat.id} cannot be reached (${error.message})`);
         this.#trouble(room, seat, error.message);
@@ -589,7 +618,8 @@ export class Rooms {
     }
     const seat = this.#seatOf(room, key);
     if (!seat) throw new PeerError(`you are not in ${this.#address(room)}`);
-    const said = this.#act(room, seat, args);
+    const made = args.done !== undefined && Array.isArray(args.made) ? await this.#madeOf(room, seat, args.made) : undefined;
+    const said = this.#act(room, seat, { ...args, made });
     if (room.resting) this.#resume(room);
     // Its own turn goes on: the others get what is free once this call is over.
     setImmediate(() => this.#offer(room));
@@ -625,7 +655,7 @@ export class Rooms {
     return room;
   }
 
-  #act(room, seat, { add = [], take, step, done, drop, ask, options }) {
+  #act(room, seat, { add = [], take, step, done, made, drop, ask, options }) {
     const said = [], board = () => room.log.board();
     const mine = what => {
       const task = this.#held(room, seat);
@@ -665,10 +695,10 @@ export class Rooms {
     }
     if (done !== undefined) {
       const task = mine('finish');
-      this.#change(room, seat.id, task, { state: 'done', step: task.steps.length, result: kept(str(done)) });
+      this.#change(room, seat.id, task, { state: 'done', step: task.steps.length, result: kept(str(done)), ...made?.kept.length ? { made: made.kept } : {} });
       // Who let something go by while this was going on may think better of it.
       room.passed.clear();
-      said.push(`${task.id} is done. Take what is free, or end your turn: you are woken when there is more for you.`);
+      said.push(`${task.id} is done. Take what is free, or end your turn: you are woken when there is more for you.${made?.lost.length ? ` Not found, so not listed: ${made.lost.join(', ')}.` : ''}`);
     }
     if (drop !== undefined) {
       const task = mine('drop');
@@ -694,15 +724,16 @@ export class Rooms {
     const news = log.all().filter(record => record.say && record.by !== seat.id && (record.to.length === 0 || record.to.includes(seat.id) || record.by === YOU) && !(record.kind && record.to.includes(seat.id)));
     const seen = room.told.get(seat.id) ?? new Set(), fresh = news.filter(({ id }) => !seen.has(id));
     room.told.set(seat.id, new Set(news.map(({ id }) => id)));
+    const called = each => (each.name ? `${each.id} "${each.name}"` : each.id);
     const cwd = (seat.key && this.#peers.describe(seat.key)?.cwd) ?? about.cwd, others = [...room.seats.values()].filter(each => each !== seat), far = others.some(each => each.node !== seat.node);
     return [
-      `${this.#address(room)} "${about.title}"${cwd ? `, in ${cwd}` : ''}. You are ${seat.id}. Also here: ${others.map(each => (each.node === seat.node ? each.id : `${each.id} (on ${this.others?.nameOf(each.node) ?? 'another device'})`)).concat('the person').join(', ')}.${far ? ' Who is on another device has its own files: put what they need of yours into your words.' : ''}`,
+      `${this.#address(room)} "${about.title}"${cwd ? `, in ${cwd}` : ''}. You are ${called(seat)}. Also here: ${others.map(each => (each.node === seat.node ? called(each) : `${called(each)} (on ${this.others?.nameOf(each.node) ?? 'another device'})`)).concat('the person').join(', ')}.${seat.name ? ' The names in quotes are what the person calls each of you.' : ''}${far ? ' Who is on another device has its own files: put what they need of yours into your words.' : ''}`,
       ...board.size > 0 ? ['Tasks:', ...[...board.values()].flatMap(task => {
         // Only who has it, or may take it now, needs the particulars.
         const mine = (task.who === seat.id && task.state !== 'done') || room.offers.get(task.id) === seat.id;
         return [`- ${task.id} "${task.title}": ${place(task)}`, ...mine && task.details ? [`  ${task.details.replaceAll('\n', '\n  ')}`] : []];
       })] : ['No tasks yet.'],
-      ...fresh.length > 0 ? ['New:', ...fresh.slice(-12).map(({ by, say, to }) => `- ${by === YOU ? 'the person' : by}${to.length > 0 && !to.includes(seat.id) ? ` to ${to.join(', ')}` : ''}: ${headline(say)}`)] : [],
+      ...fresh.length > 0 ? ['New:', ...fresh.slice(-12).map(({ by, say, to, files }) => `- ${by === YOU ? 'the person' : by}${to.length > 0 && !to.includes(seat.id) ? ` to ${to.join(', ')}` : ''}: ${headline(say)}${files?.length ? ` (with ${files.map(file => `${file.name}: ${this.#where(room, file)}`).join(', ')})` : ''}`)] : [],
     ].join('\n');
   }
 
@@ -728,12 +759,85 @@ export class Rooms {
     return room.id;
   }
 
-  async say({ room: id, to, text }) {
+  /** `files` as the channel carries them (room-files.js): they are kept here, and the record only describes them. */
+  async say({ room: id, to, text, files = [] }) {
     await this.ready;
     const room = this.#known(id), seat = to ? room.seats.get(to) : undefined;
     if (to && !seat) throw new PeerError(`there is no ${to} in this room`);
+    const kept = await this.#keep(room, decodeAttachments(files));
     this.#resume(room);
-    this.#say(room, YOU, text, seat ? [seat.id] : []);
+    this.#say(room, YOU, text, seat ? [seat.id] : [], kept.length > 0 ? { files: kept } : {});
+  }
+
+  async #keep(room, files) {
+    const kept = [];
+    for (const { bytes, ...file } of files) {
+      const own = { id: `f${shortId()}`, ...file, size: bytes.length, host: this.#self };
+      await this.#files.put(room.id, { ...own, bytes });
+      kept.push(own);
+    }
+    return kept;
+  }
+
+  /** One file of a room, if this host has its bytes: the record of another host's does not make it ours. */
+  async file({ room: id, id: fileId }) {
+    await this.ready;
+    const room = this.#known(id), file = room.log.all().flatMap(record => record.files ?? []).find(each => each.id === fileId);
+    const bytes = file?.host === this.#self ? await this.#files.read(room.id, file).catch(() => undefined) : undefined;
+    if (!bytes) throw new AgentError('not-found', 'this file is not on this host');
+    return { name: file.name, mediaType: file.mediaType, size: file.size, data: bytes.toString('base64') };
+  }
+
+  /** Where a member works for this room. */
+  async #folder(room, seat) {
+    return (seat.key && this.#peers.describe(seat.key)?.cwd) || seat.cwd || await this.#peers.folder?.(room.log.about?.cwd) || room.log.about?.cwd;
+  }
+
+  /** The files a finished task made that are there: kept as [{path, size, host}] and the paths that were not. */
+  async #madeOf(room, seat, paths) {
+    const folder = await this.#folder(room, seat), kept = [], lost = [], seen = new Set();
+    if (!folder) return { kept, lost: paths.map(String) };
+    for (const raw of paths.map(str).filter(Boolean).slice(0, 12)) {
+      const full = resolve(folder, raw);
+      if (seen.has(full)) continue;
+      seen.add(full);
+      const info = await stat(full).catch(() => undefined);
+      if (!info?.isFile()) { lost.push(raw); continue; }
+      const inside = relative(folder, full);
+      kept.push({ path: inside && !inside.startsWith('..') && !isAbsolute(inside) ? inside.split(/[\\/]/).join('/') : full, size: info.size, host: this.#self });
+    }
+    return { kept, lost };
+  }
+
+  /** One file a task listed as made, read from where the member works: nothing else on this host is reachable this way. */
+  async made({ room: id, task: taskId, path }) {
+    await this.ready;
+    const room = this.#known(id), task = room.log.board().get(taskId), seat = task?.state === 'done' ? room.seats.get(task.who) : undefined;
+    const listed = Array.isArray(task?.made) && task.made.some(each => each?.path === path && each.host === this.#self);
+    const folder = listed && seat ? await this.#folder(room, seat) : undefined, full = folder ? resolve(folder, path) : undefined;
+    const info = full ? await stat(full).catch(() => undefined) : undefined;
+    const bytes = info?.isFile() && info.size <= FILE_LIMITS.maxFileBytes ? await readFile(full).catch(() => undefined) : undefined;
+    if (!bytes || bytes.length > FILE_LIMITS.maxFileBytes) throw new AgentError('not-found', 'this file is not on this host');
+    const name = path.split(/[\\/]/).pop();
+    return { name, mediaType: madeType(name), size: bytes.length, data: bytes.toString('base64') };
+  }
+
+  #where(room, file) {
+    return file.host === this.#self ? this.#files.path(room.id, file) : 'not on this device';
+  }
+
+  /** Where the files that came with words are, for a member that opens them by path. */
+  #filesNote(room, files = []) {
+    if (files.length === 0) return '';
+    const lines = files.map(file => `- ${file.name} (${file.mediaType}, ${file.size} bytes): ${this.#where(room, file)}`);
+    return `\n\nFiles that came with it:\n${lines.join('\n')}${files.some(file => file.width && file.host === this.#self) ? '\nPictures are also attached as images, if you can see them.' : ''}`;
+  }
+
+  /** The pictures among them, as bytes, for a member whose backend takes images. */
+  async #pictures(room, files = []) {
+    const pictures = await Promise.all(files.filter(file => file.width && file.host === this.#self)
+      .map(file => this.#files.read(room.id, file).then(bytes => ({ name: file.name, mediaType: file.mediaType, bytes }), () => undefined)));
+    return pictures.filter(Boolean);
   }
 
   async add({ room: id, title, to }) {

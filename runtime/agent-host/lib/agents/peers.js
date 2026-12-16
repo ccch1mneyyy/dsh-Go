@@ -53,7 +53,7 @@ export class Peers {
 
   /**
    * A driver runs the sessions it `owns`, whose keys are `<agent>/<session>`: `open(agent, cwd,
-   * session)` opens one, or that one again, and gives its key, `deliver(key, id, text)` starts a turn with an input, `stop(key)` ends the
+   * session)` opens one, or that one again, and gives its key, `deliver(key, id, text, images)` starts a turn with an input and pictures {name, mediaType, bytes}, `stop(key)` ends the
    * running one, `idle(key)`, `describe(key)` and `read(key)` tell about it, and `agents()`
    * lists who can be opened. It reports back through started/took/said/ended/gone.
    */
@@ -107,12 +107,12 @@ export class Peers {
     return !this.expects(key) && !this.#parties.get(key)?.turn && Boolean(this.#driver(key)?.idle(key));
   }
 
-  /** A session with `agent`: the one `key` names while it can be had, else a new one. */
-  async open(agent, cwd, key) {
+  /** A session with `agent`: the one `key` names while it can be had, else a new one, of which `afresh` is told. */
+  async open(agent, cwd, key, afresh) {
     if (key && this.describe(key)) return key;
     for (const driver of this.#drivers) {
       if (!(await driver.agents()).some(({ id }) => id === agent)) continue;
-      if (key) try { return await driver.open(agent, cwd, key.slice(key.indexOf('/') + 1)); } catch { /* it is not kept any more */ }
+      if (key) try { return await driver.open(agent, cwd, key.slice(key.indexOf('/') + 1)); } catch { afresh?.(); }
       return driver.open(agent, cwd);
     }
     throw new PeerError(`there is no ${agent} on this host`);
@@ -411,7 +411,8 @@ export class Peers {
       for (const wake of wakes) this.rooms?.refused(party.key, wake, reason);
       this.#deliver(party);
     };
-    driver.deliver(party.key, delivery.id, parts.join('\n\n')).then(({ accepted, reason }) => { if (!accepted) fail(reason ?? 'it was refused'); }, error => fail(error.message));
+    // Pictures that came with a wake go on as images; a driver whose agent cannot see them leaves them to the paths in the words.
+    driver.deliver(party.key, delivery.id, parts.join('\n\n'), wakes.flatMap(wake => wake.images ?? [])).then(({ accepted, reason }) => { if (!accepted) fail(reason ?? 'it was refused'); }, error => fail(error.message));
   }
 
   /** Try again for a session that has come to rest on its own. */

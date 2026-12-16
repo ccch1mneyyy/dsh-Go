@@ -1,16 +1,24 @@
 // The hive page and a room in a person's hands.
+import 'dart:convert';
+
 import 'package:dsh_app/state/agent_backend_state.dart' show agentNewChatCwdProvider;
+import 'package:dsh_app/state/attachments.dart';
 import 'package:dsh_app/state/hive_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/ui/hive/hive_key.dart';
 import 'package:dsh_app/ui/hive/hive_map.dart';
 import 'package:dsh_app/ui/hive/hive_page.dart';
+import 'package:dsh_app/ui/hive/hive_timeline.dart';
 import 'package:dsh_app/ui/hive/room_page.dart';
+import 'package:dsh_app/ui/hive/hive_recipient.dart';
+import 'package:dsh_app/ui/hive/room_dock.dart';
+import 'package:dsh_app/ui/hive/room_side.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -66,6 +74,36 @@ class _Asked extends HiveWatch {
       given.add((session, ask, option));
 }
 
+/// What was said in a room, and how much came with it.
+class _Said extends HiveWatch {
+  _Said(this.said) : super(AgentChannel(() => throw const DshClosedException('a test')));
+
+  final List<(String, int, String)> said;
+
+  @override
+  Future<void> say(String room, String text, {String? to, List<HiveAttachment> attachments = const []}) async =>
+      said.add((room, attachments.length, text));
+}
+
+/// Hands over one small picture.
+class _Picker implements AttachmentPicker {
+  @override
+  Future<List<DraftAttachment>> pickImages({required int limit}) async => [
+    DraftAttachment(name: 'shot.png', bytes: base64Decode(_png), mediaType: 'image/png'),
+  ];
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+const _png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+/// Down the page until [what] is there to be seen.
+Future<void> reach(WidgetTester tester, Finder what) async {
+  await tester.dragUntilVisible(what, find.byType(CustomScrollView).first, const Offset(0, -160));
+  await tester.pump(const Duration(milliseconds: 300));
+}
+
 void main() {
   setUpAll(loadTestFonts);
 
@@ -78,6 +116,7 @@ void main() {
     bool still = false,
     List<HiveSource>? sources,
     bool across = true,
+    List<Override> more = const [],
   }) async {
     usePhoneView(tester);
     await tester.pumpWidget(
@@ -87,6 +126,7 @@ void main() {
           settingsProvider.overrideWith(() => _Settings(across)),
           hiveClockProvider.overrideWithValue(() => hiveNow),
           agentNewChatCwdProvider.overrideWithValue('/work/dsh-app'),
+          ...more,
         ],
         child: MaterialApp(
           theme: testTheme(Brightness.light),
@@ -117,8 +157,11 @@ void main() {
     ProviderScope.containerOf(tester.element(find.byType(HiveMap))).read(_more.notifier).tell();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
-    expect(find.text('我看过了，这样改没问题。'), findsNWidgets(2), reason: 'in the list, and over the map');
+    expect(find.text('我看过了，这样改没问题。'), findsOneWidget, reason: 'over the map');
     await run(tester, 4000);
+    expect(find.text('我看过了，这样改没问题。'), findsNothing);
+    // And it stays in the list, further down the page.
+    await reach(tester, find.text('我看过了，这样改没问题。'));
     expect(find.text('我看过了，这样改没问题。'), findsOneWidget);
   });
 
@@ -130,6 +173,11 @@ void main() {
     expect(find.text('测出错重试'), findsOneWidget);
     expect(find.text('进入对话'), findsOneWidget, reason: 'the first thing the panel offers');
     await tester.tap(find.byTooltip('关闭'));
+    await run(tester, 600);
+    // Who is at work is named under the map, with what it does.
+    expect(find.text('编辑 login_test.dart'), findsWidgets);
+    await reach(tester, find.text('登录重构'));
+    await tester.drag(find.text('登录重构'), const Offset(-260, 0));
     await run(tester, 600);
     await tester.tap(find.text('发版检查'));
     await run(tester, 900);
@@ -218,18 +266,148 @@ void main() {
         ),
     ];
     await open(tester, const HivePage(), sources: watched);
-    expect(find.text('等你决定'), findsOneWidget);
+    expect(find.text('等你决定'), findsWidgets);
     expect(find.text('flutter test test/auth/login_controller_test.dart'), findsOneWidget);
     await tester.tap(find.text('允许'));
     await run(tester, 300);
     expect(given, [('claude/1', 'p1', 'a')]);
 
+    await reach(tester, find.text('登录重构'));
     await tester.tap(find.text('登录重构'));
     await run(tester, 900);
     expect(find.byType(RoomPage), findsOneWidget);
     await tester.tap(find.text('拒绝'));
     await run(tester, 300);
     expect(given.last, ('claude/1', 'p1', 'c'));
+  });
+
+  testWidgets('pictures go with the words from the + at the composer, and alone too', (tester) async {
+    final said = <(String, int, String)>[];
+    final sources = [
+      for (final source in hiveSample())
+        HiveSource(
+          host: source.host,
+          name: source.name,
+          phone: source.phone,
+          client: source.client,
+          watch: source.watch == null ? null : _Said(said),
+          view: HiveHostView(
+            id: source.view.id,
+            name: source.view.name,
+            agents: source.view.agents,
+            sessions: source.view.sessions,
+            rooms: source.view.rooms,
+            talk: source.view.talk,
+            attachments: (maxFiles: 6, maxFileBytes: 2 << 20, maxMessageBytes: 5 << 19),
+          ),
+        ),
+    ];
+    await open(
+      tester,
+      const RoomPage(room: 'r1'),
+      sources: sources,
+      more: [attachmentPickerProvider.overrideWithValue(_Picker())],
+    );
+    await tester.tap(find.byTooltip('加图片或文件'));
+    await run(tester, 600);
+    await tester.tap(find.text('图片'));
+    await run(tester, 800);
+    expect(find.byTooltip('发送'), findsOneWidget);
+    await tester.tap(find.byTooltip('发送'));
+    await run(tester, 500);
+    expect(said, [('r1', 1, '见附件')]);
+    // The tray is empty again: another send has nothing to go with.
+    await tester.tap(find.byTooltip('发送'));
+    await run(tester, 300);
+    expect(said, hasLength(1));
+  });
+
+  testWidgets('over the composer: who is at what in front, the tasks behind; each opens upwards once laid out', (
+    tester,
+  ) async {
+    await open(tester, const RoomPage(room: 'r1'));
+    // A task that is done names what it made, the first few of it.
+    expect(find.text('submit_button.dart'), findsOneWidget);
+    // Nobody has said a word about it, and still it is there: one of them on the line, the rest counted.
+    expect(find.text('编辑 login_test.dart'), findsOneWidget);
+    final more = find.descendant(of: find.byType(RoomDock), matching: find.text('+1'));
+    expect(more, findsOneWidget);
+    expect(find.text('读取 api.dart'), findsNothing);
+    // Folded, a tap lays the two cards out; then each answers for itself.
+    await tester.tap(find.text('编辑 login_test.dart'), warnIfMissed: false);
+    await run(tester, 900);
+    expect(find.text('写更新说明').hitTestable(), findsNothing);
+    await tester.tap(find.text('2/5'));
+    await run(tester, 600);
+    expect(find.text('写更新说明').hitTestable(), findsOneWidget);
+    expect(find.byType(RoomSide), findsNothing, reason: 'where they are, not at the side');
+    await tester.tap(find.text('2/5'));
+    await run(tester, 600);
+    expect(find.text('写更新说明').hitTestable(), findsNothing);
+
+    await tester.tap(more);
+    await run(tester, 600);
+    expect(find.text('读取 api.dart').hitTestable(), findsOneWidget, reason: 'everybody at work, a line each');
+  });
+
+  testWidgets('the rest of a room is a pull to the left away, and "back" puts it away first', (tester) async {
+    await open(tester, const RoomPage(room: 'r1'));
+    Future<void> pull() async {
+      final finger = await tester.startGesture(const Offset(300, 400));
+      for (var i = 0; i < 12; i++) {
+        await finger.moveBy(const Offset(-16, 0));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await finger.up();
+      await run(tester, 900);
+    }
+
+    expect(find.byType(RoomSide), findsNothing);
+    await pull();
+    expect(find.byType(RoomSide), findsOneWidget);
+    expect(find.text('工作目录'), findsOneWidget);
+    expect(find.text('57 分钟'), findsOneWidget);
+    // Where it stands, worked out from the records: what got done first.
+    expect(find.text('进展'), findsOneWidget);
+    // What the tasks came to is all there: what was said of each, and the files it named.
+    expect(find.text('产出'), findsOneWidget);
+    expect(find.text('trace.png'), findsOneWidget);
+    expect(find.text('submit_button.dart'), findsWidgets);
+
+    await tester.binding.handlePopRoute();
+    await run(tester, 600);
+    expect(find.byType(RoomSide), findsNothing);
+    expect(find.byType(RoomPage), findsOneWidget, reason: 'the room itself stays');
+
+    // Further down, its hours on an axis: work and talk, the latest first.
+    await pull();
+    await tester.dragUntilVisible(find.text('时间脉络'), find.byType(RoomSide), const Offset(0, -200));
+    await run(tester, 300);
+    expect(find.text('时间脉络'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await run(tester, 600);
+
+    // From a member there, the next words are that one's.
+    await pull();
+    await tester.tap(find.byTooltip('对Codex说'));
+    await run(tester, 600);
+    expect(find.byType(RoomSide), findsNothing);
+    expect(find.text('对 Codex 说…'), findsOneWidget);
+  });
+
+  testWidgets('sliding left over the dial picks, and does not pull the side out', (tester) async {
+    await open(tester, const RoomPage(room: 'r1'));
+    final finger = await tester.startGesture(tester.getCenter(find.byType(HiveDial)));
+    await tester.pump(const Duration(milliseconds: 500));
+    for (var i = 0; i < 8; i++) {
+      await finger.moveBy(const Offset(-15, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await run(tester, 600);
+    expect(find.byType(RoomSide), findsNothing, reason: 'the finger belongs to the dial');
+    await finger.up();
+    await run(tester, 900);
+    expect(find.byType(RoomSide), findsNothing);
   });
 
   testWidgets('a room says who waits for a permission', (tester) async {
@@ -246,13 +424,16 @@ void main() {
 
   testWidgets('the last hour can be looked at again, and plays on by itself', (tester) async {
     await open(tester, const HivePage());
-    final bars = tester.getRect(find.text('最近 1 小时'));
-    await tester.tapAt(Offset(110, bars.center.dy));
+    final bars = tester.getRect(find.byType(HiveTimeline));
+    await tester.tapAt(Offset(110, bars.bottom - 20));
     await run(tester, 200);
     expect(find.textContaining('回到现在'), findsOneWidget);
-    expect(find.text('发版检查'), findsNothing, reason: 'it was not there yet');
+    expect(find.bySemanticsLabel(RegExp('^发版检查')), findsNothing, reason: 'it was not there yet');
     await run(tester, 30000, step: 400);
-    expect(find.text('最近 1 小时'), findsOneWidget);
+    expect(find.textContaining('回到现在'), findsNothing);
+    await reach(tester, find.text('登录重构'));
+    await tester.drag(find.text('登录重构'), const Offset(-260, 0));
+    await run(tester, 600);
     expect(find.text('发版检查'), findsOneWidget);
   });
 

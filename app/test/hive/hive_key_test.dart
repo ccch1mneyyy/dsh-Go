@@ -3,6 +3,7 @@ import 'package:dsh_app/state/agent_backend_state.dart';
 import 'package:dsh_app/state/hive_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
+import 'package:dsh_app/ui/hive/hive_entry.dart';
 import 'package:dsh_app/ui/hive/hive_key.dart';
 import 'package:dsh_app/ui/hive/hive_page.dart';
 import 'package:dsh_app/ui/hive/room_page.dart';
@@ -105,5 +106,47 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 900));
     expect(find.byType(RoomPage), findsOneWidget);
+  });
+
+  testWidgets('where Hosts are switched there is a row into the hive; it watches nothing for who never went', (
+    tester,
+  ) async {
+    Future<void> sheet({required bool seen}) async {
+      usePhoneView(tester);
+      await tester.pumpWidget(
+        ProviderScope(
+          key: ValueKey(seen),
+          overrides: overrides(seen: seen),
+          child: MaterialApp(
+            theme: testTheme(Brightness.light),
+            locale: const Locale('zh', 'CN'),
+            supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () => showModalBottomSheet<void>(context: context, builder: (_) => const HiveEntryTile()),
+                  child: const Text('open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+    }
+
+    await sheet(seen: false);
+    expect(find.text('看 Agent 们在哪、在做什么，拉几个一起做事'), findsOneWidget);
+
+    await sheet(seen: true);
+    expect(find.text('看 Agent 们在哪、在做什么，拉几个一起做事'), findsNothing, reason: 'it says what goes on');
+    await tester.tap(find.byKey(const ValueKey('hive-entry-tile')));
+    await tester.pump(const Duration(milliseconds: 800));
+    await tester.pump(const Duration(milliseconds: 800));
+    expect(find.byType(HivePage), findsOneWidget);
+    expect(find.byType(HiveEntryTile), findsNothing, reason: 'the sheet is gone');
   });
 }

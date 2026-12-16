@@ -17,14 +17,27 @@ enum RoomTaskState {
   done,
 }
 
-class RoomRecord {
-  RoomRecord._(this.json, this.id, this.clock, this.time, this.by);
+/// Something said along with the words, as the room's record keeps it: enough to show it and to fetch it.
+/// [here] is false when the Host this copy of the record came from does not hold the bytes: rooms over
+/// several devices pass records on, never the bytes.
+typedef RoomFile = ({String id, String name, String mediaType, int size, int? width, int? height, bool here});
 
-  static RoomRecord? fromJson(Object? json) {
+/// A file a finished task made: [path] is relative to the working folder of whoever made it, or absolute.
+/// [here] is false when the Host this copy came from is not the one holding the file.
+typedef RoomMade = ({String path, int size, bool here});
+
+class RoomRecord {
+  RoomRecord._(this.json, this.id, this.clock, this.time, this.by, this._host);
+
+  /// [host] names the Host whose copy of the record this is (its `here.id`), when it is known by the time
+  /// [files] is read; it tells which files that Host holds.
+  static RoomRecord? fromJson(Object? json, {String? Function()? host}) {
     final map = asMap(json), id = asString(map?['id']), at = asList(map?['at']);
     if (map == null || id == null || at == null || at.isEmpty) return null;
-    return RoomRecord._(map, id, asInt(at.first) ?? 0, asInt(map['time']) ?? 0, asString(map['by']) ?? '');
+    return RoomRecord._(map, id, asInt(at.first) ?? 0, asInt(map['time']) ?? 0, asString(map['by']) ?? '', host);
   }
+
+  final String? Function()? _host;
 
   final JsonMap json;
   final String id;
@@ -38,6 +51,21 @@ class RoomRecord {
 
   late final String? say = asString(json['say']);
 
+  /// Pictures and files the person said along with it; empty when none, and from a Host that has no files.
+  List<RoomFile> get files => [
+    for (final file in asListOrEmpty(json['files']).map(asMapOrEmpty))
+      if (asString(file['id']) case final id?)
+        (
+          id: id,
+          name: asString(file['name']) ?? id,
+          mediaType: asString(file['mediaType']) ?? 'application/octet-stream',
+          size: asInt(file['size']) ?? 0,
+          width: asInt(file['width']),
+          height: asInt(file['height']),
+          here: asString(file['host']) != null && file['host'] == _host?.call(),
+        ),
+  ];
+
   /// Whom it is said to; empty when to everybody.
   late final List<String> to = _strings(json['to']);
 
@@ -46,6 +74,9 @@ class RoomRecord {
 
   /// Why its author could not go on.
   late final String? trouble = asString(json['trouble']);
+
+  /// Its author's session was lost: it goes on in a new one, knowing what the room tells it.
+  late final bool afresh = json['afresh'] == true;
 
   /// The ask this is, or answers.
   late final String? ask = asString(json['ask']);
@@ -63,7 +94,8 @@ int _before(RoomRecord a, RoomRecord b) => a.clock != b.clock ? a.clock - b.cloc
 /// The person, as a member of every room.
 const roomYou = 'you';
 
-typedef RoomSeat = ({String id, String agent, String node, String label});
+/// [name] is what people call this member, one session of [agent]; empty from a Host that gives none.
+typedef RoomSeat = ({String id, String agent, String node, String label, String name});
 
 class RoomTask {
   RoomTask._(JsonMap add, this.by)
@@ -108,6 +140,20 @@ class RoomTask {
   String rev = '';
   int time = 0;
 
+  /// The files it made, as the member that finished it listed them; empty when none.
+  List<RoomMade> get made => [
+    for (final file in _made)
+      if (asString(file['path']) case final path?)
+        (
+          path: path,
+          size: asInt(file['size']) ?? 0,
+          here: asString(file['host']) != null && file['host'] == _madeHost?.call(),
+        ),
+  ];
+
+  List<JsonMap> _made = const [];
+  String? Function()? _madeHost;
+
   /// Other results for it, from members who had not heard it was done.
   List<({String who, String result})> others = const [];
 
@@ -133,6 +179,9 @@ class RoomTask {
           question = asString(value);
         case 'options':
           options = _strings(value);
+        case 'made':
+          _made = asListOrEmpty(value).map(asMapOrEmpty).toList();
+          _madeHost = record._host;
         case 'answer':
           answer = asString(value);
         case 'why':
@@ -210,7 +259,13 @@ class RoomView {
       final agent = asString(seat!['agent']) ?? id;
       seats.putIfAbsent(
         id,
-        () => (id: id, agent: agent, node: asString(seat['node']) ?? '', label: asString(seat['label']) ?? agent),
+        () => (
+          id: id,
+          agent: agent,
+          node: asString(seat['node']) ?? '',
+          label: asString(seat['label']) ?? agent,
+          name: asString(seat['name']) ?? '',
+        ),
       );
     }
     return seats;

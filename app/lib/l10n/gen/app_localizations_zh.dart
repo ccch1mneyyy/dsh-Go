@@ -14054,6 +14054,44 @@ class L10nZh extends L10n {
   String get hiveNewChatWith => '新对话';
 
   @override
+  String get hiveFilesAdd => '加图片或文件';
+
+  @override
+  String get hiveFilesPictures => '图片';
+
+  @override
+  String get hiveFilesFiles => '文件';
+
+  @override
+  String hiveFilesTooMany(int count) {
+    return '一次最多带 $count 个';
+  }
+
+  @override
+  String hiveFilesTooBig(String size) {
+    return '超过 $size 的没有加上';
+  }
+
+  @override
+  String get hiveFilesFailed => '没能读取';
+
+  @override
+  String hiveFilesRemove(String name) {
+    return '去掉 $name';
+  }
+
+  @override
+  String get hiveFilesElsewhere => '在另一台设备上';
+
+  @override
+  String get hiveFilesOnly => '见附件';
+
+  @override
+  String hiveRecipientKey(String name) {
+    return '对谁说：$name';
+  }
+
+  @override
   String get roomMembersTitle => '成员';
 
   @override
@@ -14196,6 +14234,9 @@ class L10nZh extends L10n {
   }
 
   @override
+  String get hiveAfresh => '原来的对话打不开了，换了一个新的接着做';
+
+  @override
   String get roomNewTask => '要做什么？';
 
   @override
@@ -14296,6 +14337,117 @@ class L10nZh extends L10n {
 
   @override
   String get roomSee => '去看看';
+
+  @override
+  String get roomSideOpen => '群的详情';
+
+  @override
+  String roomSideStarted(String ago) {
+    return '$ago开始';
+  }
+
+  @override
+  String get roomSideTasks => '任务';
+
+  @override
+  String get roomSideSaid => '发言';
+
+  @override
+  String get roomSideTime => '用时';
+
+  @override
+  String roomSpanMinutes(int minutes) {
+    return '$minutes 分钟';
+  }
+
+  @override
+  String roomSpanHours(int hours, int minutes) {
+    return '$hours 小时 $minutes 分';
+  }
+
+  @override
+  String roomSideSayTo(String agent) {
+    return '对$agent说';
+  }
+
+  @override
+  String get roomSideFiles => '图片和文件';
+
+  @override
+  String get roomSideFolder => '工作目录';
+
+  @override
+  String get roomSideCopyFolder => '复制工作目录';
+
+  @override
+  String get roomLiveThinking => '在想…';
+
+  @override
+  String roomLiveBefore(String what) {
+    return '刚才：$what';
+  }
+
+  @override
+  String get roomMade => '产出';
+
+  @override
+  String get roomMadeGone => '文件不在了，或者太大，这里看不了';
+
+  @override
+  String get roomMadeNoPreview => '这种文件在这里看不了';
+
+  @override
+  String get hiveNowTitle => '正在进行';
+
+  @override
+  String hiveLastHourCount(int count) {
+    return '$count 条动态';
+  }
+
+  @override
+  String get roomDigestProgress => '进展';
+
+  @override
+  String get roomDigestStuck => '卡着';
+
+  @override
+  String get roomDigestYours => '等你';
+
+  @override
+  String get roomDigestNothing => '还没有做完的事';
+
+  @override
+  String roomDigestSilent(String agent, String task, int minutes) {
+    return '$agent 在「$task」上 $minutes 分钟没动静';
+  }
+
+  @override
+  String roomDigestWaits(String task, String other) {
+    return '「$task」在等「$other」';
+  }
+
+  @override
+  String get roomChronicleTitle => '时间脉络';
+
+  @override
+  String roomChronicleGap(String span) {
+    return '休止 $span';
+  }
+
+  @override
+  String roomChronicleSteps(int count) {
+    return '推进了 $count 步';
+  }
+
+  @override
+  String roomChronicleSaid(int count) {
+    return '$count 句话';
+  }
+
+  @override
+  String roomChronicleMore(int count) {
+    return '更早的 $count 条';
+  }
 
   @override
   String get hostDetailsConnectionType => '连接方式';

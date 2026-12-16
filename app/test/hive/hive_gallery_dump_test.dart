@@ -14,6 +14,7 @@ import 'package:dsh_app/ui/common/side_insets.dart';
 import 'package:dsh_app/ui/hive/hive_bits.dart';
 import 'package:dsh_app/ui/hive/hive_map.dart';
 import 'package:dsh_app/ui/hive/hive_page.dart';
+import 'package:dsh_app/ui/hive/hive_recipient.dart';
 import 'package:dsh_app/ui/hive/hive_timeline.dart';
 import 'package:dsh_app/ui/hive/room_page.dart';
 import 'package:dsh_app/ui/hive/second_look_sheet.dart';
@@ -203,22 +204,35 @@ void main() {
         const HivePage(),
         act: (tester) async {
           final bar = tester.getRect(find.byType(HiveTimeline));
-          final drag = await tester.startGesture(Offset(bar.left + 200, bar.center.dy));
-          await drag.moveTo(Offset(bar.left + 110, bar.center.dy));
-          await drag.moveTo(Offset(bar.left + 85, bar.center.dy));
+          final drag = await tester.startGesture(Offset(bar.left + 200, bar.bottom - 20));
+          await drag.moveTo(Offset(bar.left + 110, bar.bottom - 20));
+          await drag.moveTo(Offset(bar.left + 85, bar.bottom - 20));
           await run(tester, 600);
           await drag.cancel();
           await run(tester, 300);
           addTearDown(() {});
         },
       );
+      shot(
+        '1-hive-below',
+        const HivePage(),
+        act: (tester) async {
+          await tester.drag(find.byType(HiveTimeline), const Offset(0, -560));
+          await run(tester, 900);
+        },
+      );
       shot('5-room', const RoomPage(room: 'r1'));
+      shot('5-room-named', const RoomPage(room: 'r1'), sources: () => hiveSample(named: true));
+      shot('1-hive-named', const HivePage(), sources: () => hiveSample(named: true));
       shot('10-ask-hive', const HivePage(), sources: () => hiveSample(asking: true));
       shot('10-ask-room', const RoomPage(room: 'r1'), sources: () => hiveSample(asking: true));
       shot(
         '5-room-task',
         const RoomPage(room: 'r1'),
         act: (tester) async {
+          // Folded, the first tap lays the cards out.
+          await tester.tap(find.text('2/5'), warnIfMissed: false);
+          await run(tester, 900);
           await tester.tap(find.text('2/5'));
           await run(tester, 600);
           await tester.tap(find.text('补登录测试').first);
@@ -237,8 +251,78 @@ void main() {
         '5-room-board',
         const RoomPage(room: 'r1'),
         act: (tester) async {
+          // Folded, the first tap lays the cards out.
+          await tester.tap(find.text('2/5'), warnIfMissed: false);
+          await run(tester, 900);
           await tester.tap(find.text('2/5'));
           await run(tester, 600);
+        },
+      );
+      shot(
+        '5-room-live',
+        const RoomPage(room: 'r1'),
+        act: (tester) async {
+          await tester.tap(find.text('2/5'), warnIfMissed: false);
+          await run(tester, 900);
+          await tester.tap(find.text('编辑 login_test.dart'));
+          await run(tester, 600);
+        },
+      );
+      shot(
+        '5-room-to',
+        const RoomPage(room: 'r1'),
+        act: (tester) async {
+          // Held, and slid along the dial to Codex.
+          final key = tester.getCenter(find.byType(HiveDial));
+          final finger = await tester.startGesture(key);
+          await run(tester, 800);
+          await finger.moveTo(tester.getCenter(find.bySemanticsLabel('Codex').last));
+          await run(tester, 400);
+        },
+      );
+      shot('5-room-plus', const RoomPage(room: 'r1'), sources: hiveSampleFiles);
+      shot(
+        '5-room-side',
+        const RoomPage(room: 'r1'),
+        sources: hiveSampleFiles,
+        act: (tester) async {
+          // Pulled to the left, from the middle of the page.
+          final finger = await tester.startGesture(const Offset(300, 400));
+          for (var i = 0; i < 12; i++) {
+            await finger.moveBy(const Offset(-16, 0));
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+          await finger.up();
+          await run(tester, 900);
+        },
+      );
+      shot(
+        '5-room-side-below',
+        const RoomPage(room: 'r1'),
+        sources: hiveSampleFiles,
+        act: (tester) async {
+          final finger = await tester.startGesture(const Offset(300, 400));
+          for (var i = 0; i < 12; i++) {
+            await finger.moveBy(const Offset(-16, 0));
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+          await finger.up();
+          await run(tester, 900);
+          await tester.drag(find.text('成员'), const Offset(0, -640));
+          await run(tester, 900);
+        },
+      );
+      shot(
+        '6-question-side',
+        const RoomPage(room: 'r2'),
+        act: (tester) async {
+          final finger = await tester.startGesture(const Offset(300, 400));
+          for (var i = 0; i < 12; i++) {
+            await finger.moveBy(const Offset(-16, 0));
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+          await finger.up();
+          await run(tester, 900);
         },
       );
       shot('6-question', const RoomPage(room: 'r2'));

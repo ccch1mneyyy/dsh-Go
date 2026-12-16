@@ -7,14 +7,17 @@
 //   {id, at: [clock, node], time, by, ...}  and one of
 //   open: {title, cwd, each}       what it is about; the first one counts. `each`: all answer
 //                                  the same on their own, then one puts it together
-//   seat: {id, agent, node, label, cwd} somebody takes part; the first to use an id has it
+//   seat: {id, agent, node, label, name, cwd} somebody takes part; the first to use an id has it.
+//                                  `name` is what people call this one (room-names.js)
 //   say: text, to: [seat]          to nobody in particular when `to` is empty; `start` marks
 //                                  what the room was opened for, `about` the task it answers
 //   add: {id, title, details, steps, needs} a task; `details` is for whoever does it
 //   task: id, on: rev, change      a task moves on from the state `rev` names:
-//       {state: open|doing|need|done, who, steps, step, result, question, options, answer, why}
+//       {state: open|doing|need|done, who, steps, step, result, made, question, options, answer, why}
+//       `made`, with done: [{path, size, host}] the files it produced; the bytes stay on `host`
 //   paused: bool                   a person stopped everybody, or lets them go on
 //   trouble: text                  why a member could not go on
+//   afresh: true                   its session was lost: it goes on in a new one, knowing what the room tells it
 //   finished: n                    all n tasks were done and a member was asked to look at the whole
 //
 // A task is a chain: each change names the one it was made on. When two were made on the

@@ -114,8 +114,21 @@ export function createAgentCommands(hub, {
     async 'room-say'(message) {
       const text = str(message.text, 100_000);
       if (!text?.trim()) throw bad('text is required');
-      await hub.rooms.say({ room: str(message.room, 64), to: str(message.to, 128), text });
+      // `files`: [{name, mediaType, data}] with base64 data (room-files.js). An older host does not read them.
+      await hub.rooms.say({ room: str(message.room, 64), to: str(message.to, 128), text, ...(message.files === undefined ? {} : { files: message.files }) });
       return {};
+    },
+    // The bytes of a file said in a room, from the host that kept them.
+    async 'room-file'(message) {
+      const room = str(message.room, 64), id = str(message.file, 64);
+      if (!room || !id) throw bad('room and file are required');
+      return fitting(message, await hub.rooms.file({ room, id }), 'too-large', 'file');
+    },
+    // The bytes of a file a finished task listed as made, from the host where it was made.
+    async 'room-made'(message) {
+      const room = str(message.room, 64), task = str(message.task, 64), path = str(message.path, 4096);
+      if (!room || !task || !path) throw bad('room, task and path are required');
+      return fitting(message, await hub.rooms.made({ room, task, path }), 'too-large', 'file');
     },
     async 'room-add'(message) {
       const title = str(message.title, 1000);

@@ -104,7 +104,8 @@ class TestWatch implements HiveWatch {
   }
 
   @override
-  Future<void> say(String room, String text, {String? to}) => _take(['say', room, text, to]);
+  Future<void> say(String room, String text, {String? to, List<HiveAttachment> attachments = const []}) =>
+      _take(['say', room, text, to]);
   @override
   Future<void> answer(String room, String task, String text) => _take(['answer', room, task, text]);
   @override

@@ -44,8 +44,6 @@ class RoomBoard extends StatefulWidget {
 
 class _RoomBoardState extends State<RoomBoard> {
   late bool _folded = widget.folded;
-  String? _open;
-  bool _adding = false;
 
   @override
   Widget build(BuildContext context) {
@@ -119,65 +117,91 @@ class _RoomBoardState extends State<RoomBoard> {
             ),
             ExpandReveal(
               open: !_folded,
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: most),
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (final task in tasks) ...[
-                        _TaskRow(
-                          key: ValueKey(task.id),
-                          task: task,
-                          room: room,
-                          at: widget.model.cells[room.cells[task.who]],
-                          now: widget.now,
-                          onTap: () => setState(() => _open = _open == task.id ? null : task.id),
-                        ),
-                        ExpandReveal(
-                          key: ValueKey('${task.id}+'),
-                          open: _open == task.id,
-                          child: _More(task: task, room: room),
-                        ),
-                      ],
-                      if (room.source.watch case final watch?)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(15, 4, 15, 4),
-                          child: _adding
-                              ? HiveInput(
-                                  height: 36,
-                                  autofocus: true,
-                                  hint: l10n.roomNewTask,
-                                  onSend: (text) async {
-                                    final added = await hiveTry(context, () => watch.addTask(room.id, text));
-                                    if (added && mounted) setState(() => _adding = false);
-                                    return added;
-                                  },
-                                )
-                              : GestureDetector(
-                                  behavior: HitTestBehavior.opaque,
-                                  onTap: feelTap(() => setState(() => _adding = true)),
-                                  child: Semantics(
-                                    button: true,
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(vertical: 4),
-                                      child: Row(
-                                        spacing: 9,
-                                        children: [
-                                          Icon(AppIcons.add, size: 16, color: DshColors.of(context).textTertiary),
-                                          Text(l10n.roomAddTask, style: quiet),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
+              child: RoomTaskList(room: room, model: widget.model, now: widget.now, most: most),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The tasks one under another, each opening to its steps and what can be done about it, and
+/// a line to add one. Scrolls once it is taller than [most].
+class RoomTaskList extends StatefulWidget {
+  const RoomTaskList({super.key, required this.room, required this.model, required this.now, required this.most});
+
+  final HiveRoom room;
+  final HiveModel model;
+  final int now;
+  final double most;
+
+  @override
+  State<RoomTaskList> createState() => _RoomTaskListState();
+}
+
+class _RoomTaskListState extends State<RoomTaskList> {
+  String? _open;
+  bool _adding = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n, theme = Theme.of(context), room = widget.room, tasks = room.view.tasks.values.toList();
+    final quiet = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: widget.most),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final task in tasks) ...[
+              _TaskRow(
+                key: ValueKey(task.id),
+                task: task,
+                room: room,
+                at: widget.model.cells[room.cells[task.who]],
+                now: widget.now,
+                onTap: () => setState(() => _open = _open == task.id ? null : task.id),
+              ),
+              ExpandReveal(
+                key: ValueKey('${task.id}+'),
+                open: _open == task.id,
+                child: _More(task: task, room: room),
+              ),
+            ],
+            if (room.source.watch case final watch?)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(15, 4, 15, 4),
+                child: _adding
+                    ? HiveInput(
+                        height: 36,
+                        autofocus: true,
+                        hint: l10n.roomNewTask,
+                        onSend: (text) async {
+                          final added = await hiveTry(context, () => watch.addTask(room.id, text));
+                          if (added && mounted) setState(() => _adding = false);
+                          return added;
+                        },
+                      )
+                    : GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: feelTap(() => setState(() => _adding = true)),
+                        child: Semantics(
+                          button: true,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: Row(
+                              spacing: 9,
+                              children: [
+                                Icon(AppIcons.add, size: 16, color: DshColors.of(context).textTertiary),
+                                Text(l10n.roomAddTask, style: quiet),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+              ),
           ],
         ),
       ),
@@ -340,7 +364,7 @@ class _More extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n, theme = Theme.of(context), watch = room.source.watch, seat = room.view.seats[task.who];
     final quiet = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
-    final name = seat == null ? '' : hiveAgentName(seat.agent, seat.label), since = task.since;
+    final name = seat == null ? '' : hiveSeatName(seat), since = task.since;
     return Padding(
       padding: const EdgeInsets.fromLTRB(40, 2, 15, 10),
       child: Column(
@@ -363,7 +387,7 @@ class _More extends StatelessWidget {
                   if (room.view.held(each.id) == null)
                     Semantics(
                       button: true,
-                      label: hiveAgentName(each.agent, each.label),
+                      label: hiveSeatName(each),
                       child: GestureDetector(
                         onTap: () {
                           Feel.tap();

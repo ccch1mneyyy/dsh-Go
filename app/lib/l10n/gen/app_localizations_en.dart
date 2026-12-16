@@ -15514,6 +15514,44 @@ class L10nEn extends L10n {
   String get hiveNewChatWith => 'New chat';
 
   @override
+  String get hiveFilesAdd => 'Add pictures or files';
+
+  @override
+  String get hiveFilesPictures => 'Pictures';
+
+  @override
+  String get hiveFilesFiles => 'Files';
+
+  @override
+  String hiveFilesTooMany(int count) {
+    return 'Up to $count at a time';
+  }
+
+  @override
+  String hiveFilesTooBig(String size) {
+    return 'Those over $size were left out';
+  }
+
+  @override
+  String get hiveFilesFailed => 'Could not be read';
+
+  @override
+  String hiveFilesRemove(String name) {
+    return 'Remove $name';
+  }
+
+  @override
+  String get hiveFilesElsewhere => 'On another device';
+
+  @override
+  String get hiveFilesOnly => 'See attached';
+
+  @override
+  String hiveRecipientKey(String name) {
+    return 'To: $name';
+  }
+
+  @override
   String get roomMembersTitle => 'Members';
 
   @override
@@ -15656,6 +15694,9 @@ class L10nEn extends L10n {
   }
 
   @override
+  String get hiveAfresh => 'lost its conversation and goes on in a new one';
+
+  @override
   String get roomNewTask => 'What needs doing?';
 
   @override
@@ -15759,6 +15800,117 @@ class L10nEn extends L10n {
 
   @override
   String get roomSee => 'Take a look';
+
+  @override
+  String get roomSideOpen => 'Room details';
+
+  @override
+  String roomSideStarted(String ago) {
+    return 'Started $ago';
+  }
+
+  @override
+  String get roomSideTasks => 'Tasks';
+
+  @override
+  String get roomSideSaid => 'Messages';
+
+  @override
+  String get roomSideTime => 'Time';
+
+  @override
+  String roomSpanMinutes(int minutes) {
+    return '$minutes min';
+  }
+
+  @override
+  String roomSpanHours(int hours, int minutes) {
+    return '$hours h $minutes min';
+  }
+
+  @override
+  String roomSideSayTo(String agent) {
+    return 'Speak to $agent';
+  }
+
+  @override
+  String get roomSideFiles => 'Pictures and files';
+
+  @override
+  String get roomSideFolder => 'Working folder';
+
+  @override
+  String get roomSideCopyFolder => 'Copy working folder';
+
+  @override
+  String get roomLiveThinking => 'Thinking…';
+
+  @override
+  String roomLiveBefore(String what) {
+    return 'Before: $what';
+  }
+
+  @override
+  String get roomMade => 'Results';
+
+  @override
+  String get roomMadeGone => 'The file is gone, or too large to show here';
+
+  @override
+  String get roomMadeNoPreview => 'This kind of file cannot be shown here';
+
+  @override
+  String get hiveNowTitle => 'Now';
+
+  @override
+  String hiveLastHourCount(int count) {
+    return '$count events';
+  }
+
+  @override
+  String get roomDigestProgress => 'Progress';
+
+  @override
+  String get roomDigestStuck => 'Held up';
+
+  @override
+  String get roomDigestYours => 'Yours';
+
+  @override
+  String get roomDigestNothing => 'Nothing is done yet';
+
+  @override
+  String roomDigestSilent(String agent, String task, int minutes) {
+    return '$agent has been silent on “$task” for $minutes min';
+  }
+
+  @override
+  String roomDigestWaits(String task, String other) {
+    return '“$task” waits for “$other”';
+  }
+
+  @override
+  String get roomChronicleTitle => 'Chronicle';
+
+  @override
+  String roomChronicleGap(String span) {
+    return 'Idle for $span';
+  }
+
+  @override
+  String roomChronicleSteps(int count) {
+    return '$count steps on';
+  }
+
+  @override
+  String roomChronicleSaid(int count) {
+    return '$count messages';
+  }
+
+  @override
+  String roomChronicleMore(int count) {
+    return '$count earlier';
+  }
 
   @override
   String get hostDetailsConnectionType => 'Connection type';

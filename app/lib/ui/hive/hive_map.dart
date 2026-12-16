@@ -190,8 +190,16 @@ class _HiveMapState extends State<HiveMap> with SingleTickerProviderStateMixin {
         size,
         shown,
         [for (var i = 1; i < devices.length; i++) (0, i)],
-        largest: widget.roomy ? 50 : 31,
+        // A few cells have the map to themselves: they are drawn larger.
+        largest: widget.roomy
+            ? 50
+            : switch (model.cells.length) {
+                <= 8 => 40,
+                <= 14 => 35,
+                _ => 31,
+              },
         spread: widget.roomy ? 0.62 : 1,
+        across: widget.roomy || model.cells.length > 14 ? 15.2 : 11.6,
       );
     }
     return _layout!;
@@ -205,11 +213,24 @@ class _HiveMapState extends State<HiveMap> with SingleTickerProviderStateMixin {
       child: LayoutBuilder(
         builder: (context, constraints) {
           final layout = _layOut(Size(constraints.maxWidth, widget.height)), radius = layout.radius;
+          // Where each device's cells lie, and how far they reach: the ground it stands on.
+          final nests = <({Offset at, double reach})>[
+            for (final index in Iterable<int>.generate(model.devices.length))
+              if ([
+                    for (final cell in model.cells.values)
+                      if (cell.device == index) ?layout.cells[cell.id],
+                  ]
+                  case final spots when spots.isNotEmpty)
+                () {
+                  final at = spots.reduce((a, b) => a + b) / spots.length.toDouble();
+                  return (at: at, reach: spots.map((spot) => (spot - at).distance).reduce(max) + radius * 2.3);
+                }(),
+          ];
           return Stack(
             clipBehavior: Clip.none,
             children: [
               Positioned.fill(
-                child: RepaintBoundary(child: CustomPaint(painter: _Ground(layout, tint))),
+                child: RepaintBoundary(child: CustomPaint(painter: _Ground(layout, tint, nests))),
               ),
               Positioned.fill(
                 child: RepaintBoundary(
@@ -244,27 +265,17 @@ class _HiveMapState extends State<HiveMap> with SingleTickerProviderStateMixin {
               ),
               for (final (index, at) in layout.names.indexed)
                 Positioned(
-                  left: at.dx - 90,
-                  top: at.dy - 14 + (radius - 31).clamp(0.0, 20.0) * 0.3,
-                  width: 180,
+                  left: at.dx - 110,
+                  top: at.dy - 13 + (radius - 31).clamp(0.0, 20.0) * 0.3,
+                  width: 220,
                   height: 28,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => widget.onPickDevice?.call(index),
-                    child: Semantics(
-                      button: true,
-                      child: Center(
-                        child: Text(
-                          model.devices[index].name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          // The names grow a little with the cells.
-                          textScaler: TextScaler.linear(
-                            MediaQuery.textScalerOf(context).scale(1) * (radius / 31).clamp(1.0, 1.2),
-                          ).clamp(maxScaleFactor: 1.35),
-                          style: theme.textTheme.labelMedium?.copyWith(color: tint.ink, fontWeight: FontWeight.w600),
-                        ),
-                      ),
+                  child: Center(
+                    child: _DeviceTag(
+                      device: model.devices[index],
+                      busy: model.cells.values.where((cell) => cell.device == index && cell.busy).length,
+                      waiting: model.cells.values.any((cell) => cell.device == index && cell.waiting),
+                      tint: tint,
+                      onTap: () => widget.onPickDevice?.call(index),
                     ),
                   ),
                 ),
@@ -286,6 +297,74 @@ class _HiveMapState extends State<HiveMap> with SingleTickerProviderStateMixin {
             ],
           );
         },
+      ),
+    );
+  }
+}
+
+/// A device's name under its cells, as a tag: what kind it is, what it is called, and how many
+/// of its agents are at work.
+class _DeviceTag extends StatelessWidget {
+  const _DeviceTag({
+    required this.device,
+    required this.busy,
+    required this.waiting,
+    required this.tint,
+    required this.onTap,
+  });
+
+  final HiveSource device;
+  final int busy;
+  final bool waiting;
+  final HiveTint tint;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n, theme = Theme.of(context);
+    final name = theme.textTheme.labelMedium?.copyWith(color: tint.ink, fontWeight: FontWeight.w600);
+    return Semantics(
+      button: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: DecoratedBox(
+          decoration: ShapeDecoration(
+            color: tint.plate,
+            shape: StadiumBorder(side: BorderSide(color: tint.rim, width: 0.5)),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(8, 4, 10, 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 5,
+              children: [
+                Icon(device.phone ? AppIcons.thisPhone : AppIcons.computer, size: 13, color: tint.ink),
+                Flexible(
+                  child: Text(
+                    device.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.3),
+                    style: name,
+                  ),
+                ),
+                if (busy > 0)
+                  Text(
+                    '$busy ${l10n.hiveBusy}',
+                    textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.3),
+                    style: AppType.tabular(name!.copyWith(color: tint.honey)),
+                  ),
+                // Somebody there waits for the person.
+                if (waiting)
+                  DecoratedBox(
+                    decoration: ShapeDecoration(shape: const CircleBorder(), color: tint.accent),
+                    child: const SizedBox.square(dimension: 6),
+                  ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -341,14 +420,31 @@ class _Mark extends StatelessWidget {
 
 /// What never moves: the honeycomb, the links, the ground under each device.
 class _Ground extends CustomPainter {
-  _Ground(this.layout, this.tint);
+  _Ground(this.layout, this.tint, this.nests);
 
   final HiveLayout layout;
   final HiveTint tint;
+  final List<({Offset at, double reach})> nests;
 
   @override
   void paint(Canvas canvas, Size size) {
     final radius = layout.radius, line = Paint()..style = PaintingStyle.stroke;
+    // A warm light under every device, so its cells are a place and not marks adrift.
+    for (final nest in nests) {
+      canvas.drawCircle(
+        nest.at,
+        nest.reach,
+        Paint()
+          ..shader = RadialGradient(
+            colors: [
+              tint.honey.withValues(alpha: tint.dark ? 0.13 : 0.17),
+              tint.honey.withValues(alpha: tint.dark ? 0.05 : 0.07),
+              tint.honey.withValues(alpha: 0),
+            ],
+            stops: const [0, 0.55, 1],
+          ).createShader(Rect.fromCircle(center: nest.at, radius: nest.reach)),
+      );
+    }
     for (final ghost in layout.ghosts) {
       final alpha = (tint.dark ? 0.085 : 0.11) * ghost.fade;
       if (alpha <= 0.01) continue;

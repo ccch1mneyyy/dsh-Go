@@ -9,7 +9,14 @@ const hiveNow = 1797415200000;
 int _ago(double minutes) => hiveNow - (minutes * 60000).round();
 
 class _Room {
-  _Room(String title, List<String> agents, double ago, {Set<String> onPhone = const {}, bool each = false}) {
+  _Room(
+    String title,
+    List<String> agents,
+    double ago, {
+    Set<String> onPhone = const {},
+    bool each = false,
+    Map<String, String> names = const {},
+  }) {
     put(ago, {
       'by': 'you',
       'open': {'title': title, 'cwd': '/work/dsh-app', if (each) 'each': true},
@@ -22,6 +29,7 @@ class _Room {
           'agent': agent,
           'node': onPhone.contains(agent) ? 'phone' : 'pc',
           'label': agent == 'acp:agy' ? 'Antigravity' : hiveAgentName(agent, agent),
+          'name': ?names[agent],
         },
       });
     }
@@ -39,7 +47,7 @@ class _Room {
         'at': [_clock, 'pc'],
         'time': _ago(ago),
         ...body,
-      })!,
+      }, host: () => 'pc')!,
     );
     return id;
   }
@@ -241,8 +249,14 @@ const HiveAsk hiveSampleAsk = (
   free: false,
 );
 
-List<HiveSource> hiveSample({bool quiet = false, int more = 0, bool asking = false}) {
-  final login = _Room('登录重构', ['claude', 'codex', 'dsh'], 57);
+/// [named]: the members of 登录重构 have names of their own, as a Host that gives them tells it.
+List<HiveSource> hiveSample({bool quiet = false, int more = 0, bool asking = false, bool named = false}) {
+  final login = _Room(
+    '登录重构',
+    ['claude', 'codex', 'dsh'],
+    57,
+    names: named ? const {'claude': '洋槐', 'codex': '椴树', 'dsh': '枇杷'} : const {},
+  );
   login
     ..say(57, 'you', '登录重做一下，重点是别重复提交')
     ..say(55.6, 'claude', '看完了，分成五件事，谁有空谁认领。')
@@ -255,10 +269,27 @@ List<HiveSource> hiveSample({bool quiet = false, int more = 0, bool asking = fal
     ..change(53, 'dsh', 't4', {'state': 'doing', 'who': 'dsh'})
     ..say(46, 'codex', '只看 lib/auth 就够吗？', to: 'claude', asks: 'a1')
     ..say(45.4, 'claude', '够，别的地方没调用它。', to: 'codex', answers: 'a1')
-    ..change(40, 'codex', 't1', {'state': 'done', 'step': 3, 'result': '连点两次会发出两个请求'})
+    ..change(40, 'codex', 't1', {
+      'state': 'done',
+      'step': 3,
+      'result': '连点两次会发出两个请求',
+      'made': [
+        {'path': 'notes/duplicate-submit.md', 'size': 2140, 'host': 'pc'},
+        {'path': 'lib/auth/submit.dart', 'size': 5310, 'host': 'pc'},
+        {'path': 'test/submit_twice_test.dart', 'size': 1890, 'host': 'pc'},
+        {'path': 'notes/trace.png', 'size': 48200, 'host': 'pc'},
+      ],
+    })
     ..say(39.6, 'codex', _found)
     ..change(38, 'claude', 't2', {'state': 'doing', 'who': 'claude'})
-    ..change(21, 'claude', 't2', {'state': 'done', 'step': 2, 'result': '锁好了，出错也会解开。'})
+    ..change(21, 'claude', 't2', {
+      'state': 'done',
+      'step': 2,
+      'result': '锁好了，出错也会解开。',
+      'made': [
+        {'path': 'lib/auth/submit_button.dart', 'size': 3020, 'host': 'elsewhere'},
+      ],
+    })
     ..say(20.8, 'claude', '锁好了，出错也会解开。')
     ..change(19, 'codex', 't3', {'state': 'doing', 'who': 'codex'})
     ..say(12, 'dsh', '超时从 60 秒改成 15 秒，测试要跟着改。', to: 'codex', asks: 'a2')
@@ -334,3 +365,24 @@ List<HiveSource> hiveSample({bool quiet = false, int more = 0, bool asking = fal
     ),
   ];
 }
+
+/// [hiveSample] on Hosts that take pictures and files with what is said.
+List<HiveSource> hiveSampleFiles() => [
+  for (final source in hiveSample())
+    HiveSource(
+      host: source.host,
+      name: source.name,
+      phone: source.phone,
+      client: source.client,
+      watch: source.watch,
+      view: HiveHostView(
+        id: source.view.id,
+        name: source.view.name,
+        agents: source.view.agents,
+        sessions: source.view.sessions,
+        rooms: source.view.rooms,
+        talk: source.view.talk,
+        attachments: (maxFiles: 6, maxFileBytes: 2 << 20, maxMessageBytes: 5 << 19),
+      ),
+    ),
+];

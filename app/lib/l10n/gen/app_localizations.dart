@@ -25585,6 +25585,66 @@ abstract class L10n {
   /// **'新对话'**
   String get hiveNewChatWith;
 
+  /// No description provided for @hiveFilesAdd.
+  ///
+  /// In zh, this message translates to:
+  /// **'加图片或文件'**
+  String get hiveFilesAdd;
+
+  /// No description provided for @hiveFilesPictures.
+  ///
+  /// In zh, this message translates to:
+  /// **'图片'**
+  String get hiveFilesPictures;
+
+  /// No description provided for @hiveFilesFiles.
+  ///
+  /// In zh, this message translates to:
+  /// **'文件'**
+  String get hiveFilesFiles;
+
+  /// No description provided for @hiveFilesTooMany.
+  ///
+  /// In zh, this message translates to:
+  /// **'一次最多带 {count} 个'**
+  String hiveFilesTooMany(int count);
+
+  /// No description provided for @hiveFilesTooBig.
+  ///
+  /// In zh, this message translates to:
+  /// **'超过 {size} 的没有加上'**
+  String hiveFilesTooBig(String size);
+
+  /// No description provided for @hiveFilesFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没能读取'**
+  String get hiveFilesFailed;
+
+  /// No description provided for @hiveFilesRemove.
+  ///
+  /// In zh, this message translates to:
+  /// **'去掉 {name}'**
+  String hiveFilesRemove(String name);
+
+  /// No description provided for @hiveFilesElsewhere.
+  ///
+  /// In zh, this message translates to:
+  /// **'在另一台设备上'**
+  String get hiveFilesElsewhere;
+
+  /// No description provided for @hiveFilesOnly.
+  ///
+  /// In zh, this message translates to:
+  /// **'见附件'**
+  String get hiveFilesOnly;
+
+  /// No description provided for @hiveRecipientKey.
+  ///
+  /// In zh, this message translates to:
+  /// **'对谁说：{name}'**
+  String hiveRecipientKey(String name);
+
   /// No description provided for @roomMembersTitle.
   ///
   /// In zh, this message translates to:
@@ -25813,6 +25873,12 @@ abstract class L10n {
   /// **'没能继续：{reason}'**
   String hiveTrouble(String reason);
 
+  /// No description provided for @hiveAfresh.
+  ///
+  /// In zh, this message translates to:
+  /// **'原来的对话打不开了，换了一个新的接着做'**
+  String get hiveAfresh;
+
   /// No description provided for @roomNewTask.
   ///
   /// In zh, this message translates to:
@@ -25968,6 +26034,180 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'去看看'**
   String get roomSee;
+
+  /// No description provided for @roomSideOpen.
+  ///
+  /// In zh, this message translates to:
+  /// **'群的详情'**
+  String get roomSideOpen;
+
+  /// No description provided for @roomSideStarted.
+  ///
+  /// In zh, this message translates to:
+  /// **'{ago}开始'**
+  String roomSideStarted(String ago);
+
+  /// No description provided for @roomSideTasks.
+  ///
+  /// In zh, this message translates to:
+  /// **'任务'**
+  String get roomSideTasks;
+
+  /// No description provided for @roomSideSaid.
+  ///
+  /// In zh, this message translates to:
+  /// **'发言'**
+  String get roomSideSaid;
+
+  /// No description provided for @roomSideTime.
+  ///
+  /// In zh, this message translates to:
+  /// **'用时'**
+  String get roomSideTime;
+
+  /// No description provided for @roomSpanMinutes.
+  ///
+  /// In zh, this message translates to:
+  /// **'{minutes} 分钟'**
+  String roomSpanMinutes(int minutes);
+
+  /// No description provided for @roomSpanHours.
+  ///
+  /// In zh, this message translates to:
+  /// **'{hours} 小时 {minutes} 分'**
+  String roomSpanHours(int hours, int minutes);
+
+  /// No description provided for @roomSideSayTo.
+  ///
+  /// In zh, this message translates to:
+  /// **'对{agent}说'**
+  String roomSideSayTo(String agent);
+
+  /// No description provided for @roomSideFiles.
+  ///
+  /// In zh, this message translates to:
+  /// **'图片和文件'**
+  String get roomSideFiles;
+
+  /// No description provided for @roomSideFolder.
+  ///
+  /// In zh, this message translates to:
+  /// **'工作目录'**
+  String get roomSideFolder;
+
+  /// No description provided for @roomSideCopyFolder.
+  ///
+  /// In zh, this message translates to:
+  /// **'复制工作目录'**
+  String get roomSideCopyFolder;
+
+  /// No description provided for @roomLiveThinking.
+  ///
+  /// In zh, this message translates to:
+  /// **'在想…'**
+  String get roomLiveThinking;
+
+  /// No description provided for @roomLiveBefore.
+  ///
+  /// In zh, this message translates to:
+  /// **'刚才：{what}'**
+  String roomLiveBefore(String what);
+
+  /// No description provided for @roomMade.
+  ///
+  /// In zh, this message translates to:
+  /// **'产出'**
+  String get roomMade;
+
+  /// No description provided for @roomMadeGone.
+  ///
+  /// In zh, this message translates to:
+  /// **'文件不在了，或者太大，这里看不了'**
+  String get roomMadeGone;
+
+  /// No description provided for @roomMadeNoPreview.
+  ///
+  /// In zh, this message translates to:
+  /// **'这种文件在这里看不了'**
+  String get roomMadeNoPreview;
+
+  /// No description provided for @hiveNowTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在进行'**
+  String get hiveNowTitle;
+
+  /// No description provided for @hiveLastHourCount.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 条动态'**
+  String hiveLastHourCount(int count);
+
+  /// No description provided for @roomDigestProgress.
+  ///
+  /// In zh, this message translates to:
+  /// **'进展'**
+  String get roomDigestProgress;
+
+  /// No description provided for @roomDigestStuck.
+  ///
+  /// In zh, this message translates to:
+  /// **'卡着'**
+  String get roomDigestStuck;
+
+  /// No description provided for @roomDigestYours.
+  ///
+  /// In zh, this message translates to:
+  /// **'等你'**
+  String get roomDigestYours;
+
+  /// No description provided for @roomDigestNothing.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没有做完的事'**
+  String get roomDigestNothing;
+
+  /// No description provided for @roomDigestSilent.
+  ///
+  /// In zh, this message translates to:
+  /// **'{agent} 在「{task}」上 {minutes} 分钟没动静'**
+  String roomDigestSilent(String agent, String task, int minutes);
+
+  /// No description provided for @roomDigestWaits.
+  ///
+  /// In zh, this message translates to:
+  /// **'「{task}」在等「{other}」'**
+  String roomDigestWaits(String task, String other);
+
+  /// No description provided for @roomChronicleTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'时间脉络'**
+  String get roomChronicleTitle;
+
+  /// No description provided for @roomChronicleGap.
+  ///
+  /// In zh, this message translates to:
+  /// **'休止 {span}'**
+  String roomChronicleGap(String span);
+
+  /// No description provided for @roomChronicleSteps.
+  ///
+  /// In zh, this message translates to:
+  /// **'推进了 {count} 步'**
+  String roomChronicleSteps(int count);
+
+  /// No description provided for @roomChronicleSaid.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 句话'**
+  String roomChronicleSaid(int count);
+
+  /// No description provided for @roomChronicleMore.
+  ///
+  /// In zh, this message translates to:
+  /// **'更早的 {count} 条'**
+  String roomChronicleMore(int count);
 
   /// No description provided for @hostDetailsConnectionType.
   ///

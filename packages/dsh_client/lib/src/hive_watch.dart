@@ -55,6 +55,12 @@ typedef HiveDoing = ({String name, JsonMap args, String? title});
 /// What one agent said to another outside a room. [from] and [to] are session keys.
 typedef HiveTalk = ({int time, String from, String to, PeerMessageKind kind, String text, String? ask});
 
+/// Something said along with the words: a picture or any file.
+typedef HiveAttachment = ({String name, String mediaType, Uint8List bytes});
+
+/// What a Host takes with one message, from its `here.files`; a Host without it takes no attachments.
+typedef HiveAttachmentLimits = ({int maxFiles, int maxFileBytes, int maxMessageBytes});
+
 /// One Host's part of the hive, as it is known now.
 class HiveHostView {
   const HiveHostView({
@@ -64,6 +70,7 @@ class HiveHostView {
     required this.sessions,
     required this.rooms,
     required this.talk,
+    this.attachments,
   });
 
   static const empty = HiveHostView(id: '', name: '', agents: [], sessions: [], rooms: {}, talk: []);
@@ -79,6 +86,10 @@ class HiveHostView {
   /// Rooms by id, the one last spoken in first.
   final Map<String, RoomLog> rooms;
   final List<HiveTalk> talk;
+
+  /// What this Host takes along with words said in a room; null when it takes none (an older Host).
+  /// Offer attachments only when this is set.
+  final HiveAttachmentLimits? attachments;
 }
 
 /// Follows one Host's agents, what they say to each other and their rooms
@@ -167,7 +178,7 @@ class HiveWatch {
     _follow('t/$id', (entries, _) {
       // A record is known by its id: reading the feed again brings nothing twice.
       for (final entry in entries) {
-        if (RoomRecord.fromJson(entry.body) case final record?) log.know(record);
+        if (RoomRecord.fromJson(entry.body, host: () => asString(_here['id'])) case final record?) log.know(record);
       }
     }, onGone: () {});
   }
@@ -240,6 +251,14 @@ class HiveWatch {
       ],
       rooms: Map.fromEntries(_rooms.entries.toList()..sort((a, b) => last(b.value) - last(a.value))),
       talk: _talk,
+      attachments: switch (asMap(_here['files'])) {
+        final files? => (
+          maxFiles: asInt(files['maxFiles']) ?? 0,
+          maxFileBytes: asInt(files['maxFileBytes']) ?? 0,
+          maxMessageBytes: asInt(files['maxMessageBytes']) ?? 0,
+        ),
+        null => null,
+      },
     );
     _changes.add(view);
   });
@@ -282,9 +301,37 @@ class HiveWatch {
     return room;
   }
 
-  /// Speaks in a room: to everybody, or to the seat [to].
-  Future<void> say(String room, String text, {String? to}) =>
-      _channel.request('room-say', {'room': room, 'text': text, 'to': ?to});
+  /// Speaks in a room: to everybody, or to the seat [to], with [attachments] if any. Only for a Host
+  /// that takes them ([HiveHostView.attachments]): an older one would drop them without a word.
+  Future<void> say(String room, String text, {String? to, List<HiveAttachment> attachments = const []}) =>
+      _channel.request('room-say', {
+        'room': room,
+        'text': text,
+        'to': ?to,
+        if (attachments.isNotEmpty)
+          'files': [
+            for (final file in attachments)
+              {'name': file.name, 'mediaType': file.mediaType, 'data': base64Encode(file.bytes)},
+          ],
+      });
+
+  /// The bytes of a file said in [room] ([RoomFile.id]). Throws when this Host does not hold them
+  /// ([RoomFile.here] is false), or is too old to know of files.
+  Future<Uint8List> roomFile(String room, String id) async {
+    final data = asString(asMap(await _channel.request('room-file', {'room': room, 'file': id}))?['data']);
+    if (data == null) throw const DshProtocolException('room-file: the reply has no data');
+    return base64Decode(data);
+  }
+
+  /// The bytes of a file the finished [task] of [room] made ([RoomTask.made]), for a preview. Throws when
+  /// this Host does not hold it ([RoomMade.here] is false), it is gone, or over 2 MiB, or the Host is too old.
+  Future<Uint8List> roomMade(String room, String task, String path) async {
+    final data = asString(
+      asMap(await _channel.request('room-made', {'room': room, 'task': task, 'path': path}))?['data'],
+    );
+    if (data == null) throw const DshProtocolException('room-made: the reply has no data');
+    return base64Decode(data);
+  }
 
   /// Puts a task on the list, for anybody or for the seat [to].
   Future<void> addTask(String room, String title, {String? to}) =>

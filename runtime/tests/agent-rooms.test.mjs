@@ -1,7 +1,9 @@
 // Agents on one host doing a job together in a room: by hand, across a restart, then at random.
 import assert from 'node:assert/strict';
-import { rm } from 'node:fs/promises';
+import { appendFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { KINDS } from '../agent-host/lib/agents/room-names.js';
 import { idOf, offered, stage, tick } from './fixtures/room-stage.mjs';
 
 test('a person opens a room: one splits the job, the others are woken for the rest, the first sums up', async t => {
@@ -55,7 +57,7 @@ test('an agent opens a room itself; what they ask each other there is heard ther
   const s = await stage(t, ['dsh', 'codex'], async ({ agent, text, call }) => {
     if (/together/.test(text)) {
       const view = await call('work', { title: 'both', with: ['codex'] }), room = /(room\/\w+) "both"/.exec(view)[1];
-      assert.match(view, /You are dsh\. Also here: codex, the person/);
+      assert.match(view, /You are dsh "(\w+)"\. Also here: codex "(?!\1)\w+", the person\. The names in quotes/);
       await call('send', { to: room, message: 'hello all' });
       await call('send', { to: `${room}/codex`, message: 'which branch?' });
       assert.match(await call('wait'), /answered a\d+:\n\nmain/);
@@ -100,6 +102,72 @@ test('stopping holds everybody until the person speaks; a restart keeps the room
   assert(again.sessions.get('a/1').resumed, 'it goes on in the session it had');
   assert.deepEqual(again.tasks(id).map(line => line.replace(/ [ab] taken/, '')), ['one done a one is done', 'two done']);
   assert(!again.room(id).paused);
+});
+
+test('each member has a name of its own, of one kind in a room, in the language the room is opened in', async t => {
+  const s = await stage(t, ['a', 'b', 'c'], async () => 'PASS');
+  const names = async text => [...s.room(await s.rooms.open({ agents: ['a', 'b', 'c'], cwd: '/work', text })).seats().values()].map(({ name }) => name);
+  const first = await names('把登录重做一下'), second = await names('再查一遍超时'), third = await names('fix the login');
+  const kindOf = (names, lang) => KINDS.findIndex(kind => names.every(name => kind[lang].includes(name)));
+  for (const name of [...first, ...second]) assert.match(name, /^[\u3400-\u9fff]{2}$/);
+  for (const name of third) assert.match(name, /^[A-Z][a-z]+$/);
+  assert.equal(new Set([...first, ...second, ...third]).size, 9);
+  assert(kindOf(first, 'zh') >= 0 && kindOf(second, 'zh') >= 0 && kindOf(third, 'en') >= 0, 'the names of a room are of one kind');
+  assert.notEqual(kindOf(first, 'zh'), kindOf(second, 'zh'), 'and another room is of another kind');
+  for (const lang of ['zh', 'en']) {
+    const all = KINDS.flatMap(kind => kind[lang]);
+    assert.equal(new Set(all).size, all.length, 'a name tells its kind');
+  }
+  await s.settle();
+});
+
+test('a seat keeps its session while that one sleeps, and says so when it is lost', async t => {
+  const play = async ({ text, agent }) => (/says to you/.test(text) ? `${agent} here` : 'PASS');
+  const s = await stage(undefined, ['a', 'b'], play);
+  const id = await s.rooms.open({ agents: ['a', 'b'], cwd: '/work', text: 'wait for me' }); await s.settle();
+  await s.rooms.say({ room: id, to: 'b', text: 'remember the blue door' }); await s.settle();
+  await s.rooms.dispose();
+
+  const again = await stage(t, ['a', 'b'], play, s.dataRoot);
+  const here = async sessions => {
+    let last;
+    for (let n = 0; n < 100; n++) {
+      last = [...again.node.feed('hive').entries.values()].map(([, body]) => body.here).findLast(Boolean)?.sessions.map(({ key, busy, room, seat }) => `${key} ${busy ? 'busy' : 'idle'} ${room === id ? seat : '-'}`);
+      if (String(last) === String(sessions)) return;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.deepEqual(last, sessions);
+  };
+  await here(['a/1 idle a', 'b/2 idle b']);
+  assert.equal(again.sessions.size, 0, 'none of them was opened for it');
+
+  again.forgotten.add('b/2');
+  await again.rooms.say({ room: id, to: 'b', text: 'which door?' }); await again.settle();
+  const [heard] = again.sessions.get('b/1').heard;
+  assert.match(heard, /^The session you worked in here could not be opened again/);
+  assert.match(heard, /New:\n- the person: wait for me\n- the person: remember the blue door$/, 'what the room knows is told again, and what it is woken with once');
+  assert.deepEqual(again.room(id).all().filter(record => record.afresh).map(({ by }) => by), ['b']);
+  assert.equal(again.said(id).at(-1), 'b: b here');
+  await here(['b/1 idle b', 'a/1 idle a']);
+});
+
+test('a record the host was cut off in costs only itself', async t => {
+  const play = async ({ text, agent }) => (/says to you/.test(text) ? `${agent} here` : 'PASS');
+  const s = await stage(undefined, ['a', 'b'], play);
+  const id = await s.rooms.open({ agents: ['a', 'b'], cwd: '/work', text: 'wait for me' }); await s.settle();
+  await s.rooms.dispose();
+  await appendFile(join(s.dataRoot, 'hive', 'rooms.jsonl'), `{"room":"${id}","record":{"id":"9`);
+
+  const again = await stage(undefined, ['a', 'b'], play, s.dataRoot);
+  await again.settle();
+  await again.rooms.say({ room: id, to: 'b', text: 'you there?' }); await again.settle();
+  const said = again.said(id);
+  assert.deepEqual(said.slice(-2), ['you: you there?', 'b: b here']);
+  await again.rooms.dispose();
+
+  const third = await stage(t, ['a', 'b'], play, s.dataRoot);
+  await third.settle();
+  assert.deepEqual(third.said(id), said, 'what was said after it is all there');
 });
 
 test('its own to-do list is how far a task is; particulars go to whoever does it', async t => {
