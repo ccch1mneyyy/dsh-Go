@@ -109,6 +109,8 @@
   "hiveHowEach": "Each alone",
   "hiveHowEachAbout": "Several answers, one conclusion",
   "hiveNewRoomSplit": "{agent} works out the parts, the others take them. Models and permissions are the ones you picked for each.",
+  "hiveNewRoomFirst": "Who starts",
+  "hiveNewRoomSplitWith": "{agent} works out the parts while {others} read up on it; the others take what is left. Models and permissions are the ones you picked for each.",
   "hiveNewRoomEach": "None sees the others; when all are done, {agent} puts them together.",
   "hiveNewRoomElsewhere": "On another device: the folder of the same name, else home",
   "hiveAcross": "Talk across devices",

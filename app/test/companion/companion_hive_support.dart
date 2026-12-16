@@ -98,6 +98,7 @@ class TestWatch implements HiveWatch {
     String? cwd,
     Map<String, String> folders = const {},
     bool each = false,
+    List<String> first = const [],
   }) async {
     await _take(['open', text, agents, title, cwd]);
     return 'r9';

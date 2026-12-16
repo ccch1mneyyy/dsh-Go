@@ -273,7 +273,9 @@ class HiveWatch {
       });
 
   /// Opens a room for [agents] and tells them [text]; the id it got. With [each] all work
-  /// on the same, each on their own, and the first puts it together.
+  /// on the same, each on their own, and the first puts it together. Else those of [agents]
+  /// in [first] start on it at once, the first of them working out the parts; with none
+  /// named it is the first of [agents] alone.
   ///
   /// An agent of another Host is `<agent>@<host>`, and works in that Host's one of [folders],
   /// else in the folder there named like [cwd].
@@ -284,6 +286,7 @@ class HiveWatch {
     String? cwd,
     Map<String, String> folders = const {},
     bool each = false,
+    List<String> first = const [],
   }) async {
     final room = asString(
       asMap(
@@ -294,6 +297,7 @@ class HiveWatch {
           'cwd': ?cwd,
           if (folders.isNotEmpty) 'folders': folders,
           if (each) 'each': true,
+          if (first.isNotEmpty) 'first': first,
         }),
       )?['room'],
     )!;

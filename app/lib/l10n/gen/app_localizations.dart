@@ -25951,6 +25951,18 @@ abstract class L10n {
   /// **'{agent} 先看怎么分，别的来认领。模型和权限沿用你平时给它们设的。'**
   String hiveNewRoomSplit(String agent);
 
+  /// No description provided for @hiveNewRoomFirst.
+  ///
+  /// In zh, this message translates to:
+  /// **'由谁开头'**
+  String get hiveNewRoomFirst;
+
+  /// No description provided for @hiveNewRoomSplitWith.
+  ///
+  /// In zh, this message translates to:
+  /// **'{agent} 先看怎么分，{others} 同时开始熟悉情况，别的来认领。模型和权限沿用你平时给它们设的。'**
+  String hiveNewRoomSplitWith(String agent, String others);
+
   /// No description provided for @hiveNewRoomEach.
   ///
   /// In zh, this message translates to:

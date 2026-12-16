@@ -12,6 +12,7 @@ import '../../state/agent_backend_state.dart' show agentNewChatCwdProvider;
 import '../../state/hive_state.dart';
 import '../../state/hosts_state.dart' show activeHostProvider;
 import '../../state/settings_state.dart';
+import '../common/expand_reveal.dart';
 import '../common/app_sheet.dart';
 import '../common/sheet_title_bar.dart';
 import '../theme/app_icons.dart';
@@ -37,6 +38,9 @@ class _NewRoomSheetState extends ConsumerState<_NewRoomSheet> {
 
   /// Who joins, in the order they were picked.
   List<_Pick>? _picked;
+
+  /// Who of them starts on it at once; the first who joins while the person names none.
+  List<_Pick> _first = const [];
   bool _each = false, _opening = false;
 
   @override
@@ -46,21 +50,23 @@ class _NewRoomSheetState extends ConsumerState<_NewRoomSheet> {
   }
 
   /// The room lives on the device of the first agent; the others are named with theirs.
-  Future<void> _start(List<_Pick> picked) async {
+  Future<void> _start(List<_Pick> picked, List<_Pick> first) async {
     if (_opening) return;
     Feel.press();
     setState(() => _opening = true);
     final navigator = Navigator.of(context), cwd = ref.read(agentNewChatCwdProvider);
     final home = picked.first.device, active = ref.read(activeHostProvider);
     final far = [for (final pick in picked) pick.device].where((device) => device != home && device.host == active);
+    String name(_Pick pick) => pick.device == home ? pick.agent.id : '${pick.agent.id}@${pick.device.view.id}';
     String? room;
     await hiveTry(context, () async {
       room = await home.watch!.openRoom(
         text: _text.text.trim(),
-        agents: [for (final (:device, :agent) in picked) device == home ? agent.id : '${agent.id}@${device.view.id}'],
+        agents: picked.map(name).toList(),
         cwd: cwd,
         folders: {if (cwd != null && cwd.isNotEmpty && far.isNotEmpty) far.first.view.id: cwd},
         each: _each,
+        first: _each ? const [] : first.map(name).toList(),
       );
     });
     if (!mounted) return;
@@ -106,7 +112,15 @@ class _NewRoomSheetState extends ConsumerState<_NewRoomSheet> {
         ],
       ),
     );
-    final first = picked.isEmpty ? '' : hiveAgentName(picked.first.agent.id, picked.first.agent.label);
+    String named(_Pick pick) => hiveAgentName(pick.agent.id, pick.agent.label);
+    // In the order they joined: the first of them works out the parts.
+    final chosen = [
+      for (final pick in picked)
+        if (_first.any((each) => same(each, pick))) pick,
+    ];
+    final starters = chosen.isEmpty ? picked.take(1).toList() : chosen;
+    final first = picked.isEmpty ? '' : named(_each ? picked.first : starters.first);
+    final along = starters.skip(1).map(named).join(l10n.localeName.startsWith('zh') ? '、' : ', ');
 
     return SafeArea(
       top: false,
@@ -155,6 +169,7 @@ class _NewRoomSheetState extends ConsumerState<_NewRoomSheet> {
               part(
                 l10n.hiveNewRoomWho,
                 Column(
+                  key: const ValueKey('new-room-who'),
                   crossAxisAlignment: CrossAxisAlignment.start,
                   spacing: 8,
                   children: [
@@ -190,6 +205,37 @@ class _NewRoomSheetState extends ConsumerState<_NewRoomSheet> {
                   ],
                 ),
               ),
+              // Who starts on it, when there is somebody to leave out.
+              ExpandReveal(
+                open: !_each && picked.length > 1,
+                child: part(
+                  l10n.hiveNewRoomFirst,
+                  Wrap(
+                    key: const ValueKey('new-room-first'),
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final pick in picked)
+                        HiveKey(
+                          label: named(pick),
+                          leading: HiveMark(pick.agent.id, name: pick.agent.label),
+                          on: starters.any((each) => same(each, pick)),
+                          height: 36,
+                          onTap: () => setState(() {
+                            final on = starters.any((each) => same(each, pick));
+                            // Somebody has to.
+                            if (on && starters.length == 1) return;
+                            _first = [
+                              for (final each in starters)
+                                if (!on || !same(each, pick)) each,
+                              if (!on) pick,
+                            ];
+                          }),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
               part(
                 l10n.hiveNewRoomWhere,
                 Wrap(
@@ -217,7 +263,7 @@ class _NewRoomSheetState extends ConsumerState<_NewRoomSheet> {
                 child: FilledButton(
                   onPressed: _text.text.trim().isEmpty || picked.isEmpty || _opening
                       ? null
-                      : () => unawaited(_start(picked)),
+                      : () => unawaited(_start(picked, starters)),
                   child: Text(l10n.hiveNewRoomStart),
                 ),
               ),
@@ -227,8 +273,12 @@ class _NewRoomSheetState extends ConsumerState<_NewRoomSheet> {
                   child: AnimatedSwitcher(
                     duration: AppMotion.of(context, AppMotion.quick),
                     child: Text(
-                      _each ? l10n.hiveNewRoomEach(first) : l10n.hiveNewRoomSplit(first),
-                      key: ValueKey((_each, first)),
+                      _each
+                          ? l10n.hiveNewRoomEach(first)
+                          : along.isEmpty
+                          ? l10n.hiveNewRoomSplit(first)
+                          : l10n.hiveNewRoomSplitWith(first, along),
+                      key: ValueKey((_each, first, along)),
                       textAlign: TextAlign.center,
                       style: quiet,
                     ),

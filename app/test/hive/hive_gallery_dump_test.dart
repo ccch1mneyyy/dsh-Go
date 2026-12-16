@@ -335,6 +335,18 @@ void main() {
           expect(find.byType(HiveKey), findsWidgets);
         },
       );
+      shot(
+        '7-new-first',
+        const HivePage(),
+        act: (tester) async {
+          await tester.tap(find.byTooltip('拉一个群'));
+          await run(tester, 900);
+          final codex = find.descendant(of: find.byKey(const ValueKey('new-room-first')), matching: find.text('Codex'));
+          await tester.ensureVisible(codex);
+          await tester.tap(codex);
+          await run(tester, 600);
+        },
+      );
     }
   });
 }

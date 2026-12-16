@@ -104,6 +104,7 @@ App 在 Agent 通道上发 `{op:"link", node}`，主机回 `{node}`，之后同�
 - 手里有任务却停下来的，提醒一次；再停，任务放回去。
 - 操作没被允许的成员会得知这一点，再想别的办法，群不因此停下。
 - 人说的话叫醒对应的成员；Agent 对所有人说的话不叫醒谁，下次做事时一起看到。
+- 开场白默认只叫醒第一个成员。人可以在开群时指定由谁开头，可以几个：他们同时被叫醒，其中排最前的负责分工，其余的先读代码熟悉情况，任务板上一有适合的就认领，认领之前不改文件。没被点到的等有任务了再被叫醒。
 - 做不下去的成员会在群里写明原因，手里的活转给别人。第一个成员做不下去，就由下一个来分工。
 - 全部做完后，请第一个成员检查整体并说明结果。
 - 人停下任何一个成员，整个群都停住，等人再开口。
@@ -147,7 +148,7 @@ App 在 Agent 通道上发 `{op:"link", node}`，主机回 `{node}`，之后同�
 
 | op | 参数 |
 |---|---|
-| `room-open` | `text`、`agents`（别的设备上写 `codex@主机`）、`title?`、`cwd?`、`folders?`（主机 → 文件夹）、`each?` → `{room}` |
+| `room-open` | `text`、`agents`（别的设备上写 `codex@主机`）、`title?`、`cwd?`、`folders?`（主机 → 文件夹）、`each?`、`first?`（`agents` 里由谁开头，可以几个）→ `{room}` |
 | `room-say` | `room`、`text`、`to?`、`files?`：`[{name, mediaType, data}]`，`data` 是 base64 |
 | `room-file` | `room`、`file` → `{name, mediaType, size, data}`；这台主机没有它的字节得 `not-found` |
 | `room-made` | `room`、`task`、`path` → `{name, mediaType, size, data}`；只给该任务 `made` 里列出、`host` 是这台主机、且仍是不超过 2 MiB 的普通文件的路径，其余一律 `not-found` |

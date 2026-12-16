@@ -104,6 +104,22 @@ test('stopping holds everybody until the person speaks; a restart keeps the room
   assert(!again.room(id).paused);
 });
 
+test('those the person has start are woken at once: the first works out the parts, the rest read up', async t => {
+  const heard = {};
+  const s = await stage(t, ['a', 'b', 'c'], async ({ agent, text }) => { (heard[agent] ??= []).push(text); return 'PASS'; });
+  await s.rooms.open({ agents: ['a', 'b', 'c'], first: ['c', 'a'], cwd: '/work', text: 'three things' }); await s.settle();
+  assert.equal(heard.a.length, 1);
+  assert.match(heard.a[0], /three things\n\nStart on it\..* b and c will be woken for the rest\. c starts on it with you /);
+  assert.equal(heard.c.length, 1);
+  assert.match(heard.c[0], /three things\n\na works out its parts and puts them on the list\. You start on it at the same time/);
+  assert.equal(heard.b, undefined, 'who was not picked waits for a part');
+
+  const alone = await stage(t, ['a', 'b'], async ({ agent, text }) => { (heard[`${agent}'`] ??= []).push(text); return 'PASS'; });
+  await alone.rooms.open({ agents: ['a', 'b'], cwd: '/work', text: 'one thing' }); await alone.settle();
+  assert.match(heard["a'"][0], /Start on it\./);
+  assert.equal(heard["b'"], undefined, 'with nobody named it is the first member alone');
+});
+
 test('each member has a name of its own, of one kind in a room, in the language the room is opened in', async t => {
   const s = await stage(t, ['a', 'b', 'c'], async () => 'PASS');
   const names = async text => [...s.room(await s.rooms.open({ agents: ['a', 'b', 'c'], cwd: '/work', text })).seats().values()].map(({ name }) => name);

@@ -8770,6 +8770,18 @@
       }
     }
   },
+  "hiveNewRoomFirst": "由谁开头",
+  "hiveNewRoomSplitWith": "{agent} 先看怎么分，{others} 同时开始熟悉情况，别的来认领。模型和权限沿用你平时给它们设的。",
+  "@hiveNewRoomSplitWith": {
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      },
+      "others": {
+        "type": "String"
+      }
+    }
+  },
   "hiveNewRoomEach": "互相看不到，都答完了由 {agent} 合成一个结论。",
   "@hiveNewRoomEach": {
     "placeholders": {

@@ -122,7 +122,7 @@ export class Rooms {
   // ── records ────────────────────────────────────────────────────────────────
 
   #room(id) {
-    const room = { id, log: new RoomLog(this.#self), seats: new Map(), ctx: { spent: 0, limit: BUDGET, room: id }, tried: new Set(), passed: new Set(), offers: new Map(), nudged: new Set(), told: new Map(), finished: 0, read: new Map(), later: [] };
+    const room = { id, log: new RoomLog(this.#self), seats: new Map(), ctx: { spent: 0, limit: BUDGET, room: id }, tried: new Set(), passed: new Set(), started: new Set(), offers: new Map(), nudged: new Set(), told: new Map(), finished: 0, read: new Map(), later: [] };
     this.#rooms.set(id, room);
     return room;
   }
@@ -515,13 +515,26 @@ export class Rooms {
   }
 
   /** What the person opened the room for, to the first member that can take it. */
+  /**
+   * The room is told what it was opened for. Those the person has start on it are all woken
+   * at once: the first of them works out the parts, the rest read up on it meanwhile and take
+   * a part as soon as there is one. Without any named it is the first member alone. Whoever
+   * of them cannot go on leaves it to the next, and nobody is told twice.
+   */
   #start(room) {
     if (room.log.board().size > 0 || room.log.paused) return;
-    const able = [...room.seats.values()].filter(seat => this.#reached(seat) && !seat.out), [first] = able;
+    const able = [...room.seats.values()].filter(seat => this.#reached(seat) && !seat.out);
+    const [first = able[0], ...along] = able.filter(seat => room.starters?.includes(seat.id));
     if (!first) return;
-    const others = able.slice(1).map(({ id }) => id);
-    const split = others.length > 0 ? ` If it splits into parts that touch different files, put them on the list (work with add) and take one; ${others.join(' and ')} will be woken for the rest. If it does not, do it yourself, and before you finish have one of them look over what you did (send to ${this.#address(room)}/${others[0]}): fresh eyes see more.` : '';
-    this.#wake(room, first, `The person opened a room and wants this:\n\n${room.opening}\n\nStart on it.${split} Say last how you go about it or what came of it: the point in one short sentence on a line of its own, then what the person has to know.`, { reply: true });
+    const fresh = [first, ...along].filter(seat => !room.started.has(seat.id));
+    for (const seat of fresh) room.started.add(seat.id);
+    const others = able.filter(seat => seat !== first).map(({ id }) => id), opening = `The person opened a room and wants this:\n\n${room.opening}\n\n`;
+    const also = along.length > 0 ? ` ${along.map(({ id }) => id).join(' and ')} ${along.length > 1 ? 'start' : 'starts'} on it with you and will take parts as soon as the list has some, so put them there first thing.` : '';
+    const split = others.length > 0 ? ` If it splits into parts that touch different files, put them on the list (work with add) and take one; ${others.join(' and ')} will be woken for the rest.${also} If it does not, do it yourself, and before you finish have one of them look over what you did (send to ${this.#address(room)}/${others[0]}): fresh eyes see more.` : '';
+    if (fresh.includes(first)) this.#wake(room, first, `${opening}Start on it.${split} Say last how you go about it or what came of it: the point in one short sentence on a line of its own, then what the person has to know.`, { reply: true });
+    for (const seat of fresh) {
+      if (seat !== first) this.#wake(room, seat, `${opening}${first.id} works out its parts and puts them on the list. You start on it at the same time: read up on it now, and take a part as soon as the list has one for you (work), or add one that is missing. Change no files before you have taken a part. Say last what you took and what came of it; if there was nothing for you, say only PASS.`, { reply: true });
+    }
   }
 
   /** The turn it had for what it was offered is over. */
@@ -739,14 +752,15 @@ export class Rooms {
 
   // ── for people ─────────────────────────────────────────────────────────────
 
-  /** `folders`: where members on other hosts work, by host. `each`: all answer the same on their own, then one puts it together. */
-  async open({ title, agents, cwd, folders = {}, each = false, text }) {
+  /** `folders`: where members on other hosts work, by host. `each`: all answer the same on their own, then one puts it together. `first`: those of `agents` that start on it at once, when it is not the first alone. */
+  async open({ title, agents, cwd, folders = {}, each = false, first = [], text }) {
     await this.ready;
     const there = await this.#agents();
     if (agents.length === 0 || agents.some(name => !there.some(({ id }) => id === name))) throw new PeerError('pick agents that can be reached');
     const room = this.#open(title || headline(text), cwd, YOU, each ? { each } : {});
-    const [first] = agents.map(name => this.#seatFor(there, name)).map(seat => this.#sit(room, YOU, { ...seat, cwd: folders[seat.host] }));
-    this.#tell(room, first, this.#say(room, YOU, text, [], { start: true }).id);
+    const seats = agents.map(name => this.#seatFor(there, name)).map(seat => this.#sit(room, YOU, { ...seat, cwd: folders[seat.host] }));
+    const starters = each ? [] : seats.filter((seat, at) => first.includes(agents[at])), said = this.#say(room, YOU, text, [], { start: true });
+    for (const seat of starters.length > 0 ? starters : seats.slice(0, 1)) this.#tell(room, seat, said.id);
     if (each) {
       for (const { id, label } of room.seats.values()) {
         const { add } = this.#put(room, YOU, { add: { id: `t${shortId().slice(0, 3)}`, title: label, details: kept(text), steps: [], needs: [], for: id } });
@@ -755,6 +769,7 @@ export class Rooms {
       return room.id;
     }
     room.opening = text;
+    room.starters = starters.map(seat => seat.id);
     this.#start(room);
     return room.id;
   }

@@ -15745,6 +15745,14 @@ class L10nEn extends L10n {
   }
 
   @override
+  String get hiveNewRoomFirst => 'Who starts';
+
+  @override
+  String hiveNewRoomSplitWith(String agent, String others) {
+    return '$agent works out the parts while $others read up on it; the others take what is left. Models and permissions are the ones you picked for each.';
+  }
+
+  @override
   String hiveNewRoomEach(String agent) {
     return 'None sees the others; when all are done, $agent puts them together.';
   }

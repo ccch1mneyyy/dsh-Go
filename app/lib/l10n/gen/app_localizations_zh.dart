@@ -14285,6 +14285,14 @@ class L10nZh extends L10n {
   }
 
   @override
+  String get hiveNewRoomFirst => '由谁开头';
+
+  @override
+  String hiveNewRoomSplitWith(String agent, String others) {
+    return '$agent 先看怎么分，$others 同时开始熟悉情况，别的来认领。模型和权限沿用你平时给它们设的。';
+  }
+
+  @override
   String hiveNewRoomEach(String agent) {
     return '互相看不到，都答完了由 $agent 合成一个结论。';
   }
