@@ -93,8 +93,13 @@ export function mountDshPeer(ctx, { getPeers, wanted, skips = () => false }) {
     agents: async () => (controller() ? [{ id: 'dsh', label: 'DSH, the DeepSeek agent of this host' }] : []),
     // A session that is not loaded is loaded by the prompt it gets.
     open: async (_agent, cwd, sessionId) => PREFIX + (sessionId ?? (await controller().create({ cwd })).sessionId),
-    deliver: async (key, requestId, text) => {
-      await controller().prompt({ requestId, sessionId: key.slice(PREFIX.length), mode: 'queue', content: [{ type: 'text', text }] }, AbortSignal.timeout(60_000));
+    // Pictures go as image parts. A model that cannot take them refuses the prompt: it is sent again as words,
+    // which name where the files are.
+    deliver: async (key, requestId, text, pictures = []) => {
+      const send = content => controller().prompt({ requestId, sessionId: key.slice(PREFIX.length), mode: 'queue', content }, AbortSignal.timeout(60_000));
+      const words = { type: 'text', text };
+      if (pictures.length === 0) await send([words]);
+      else await send([words, ...pictures.map(({ name, mediaType, bytes }) => ({ type: 'image', mediaType, data: bytes.toString('base64'), name }))]).catch(() => send([words]));
       return { accepted: true };
     },
     stop: key => controller().cancel({ sessionId: key.slice(PREFIX.length) }),
