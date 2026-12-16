@@ -669,6 +669,11 @@ class AgentChannel {
     return result == null ? null : AgentSessionPreview.fromJson(result);
   }
 
+  /// Deletes one of [backend]'s saved sessions on the Host. A running session
+  /// is refused with `session-active`; the caller stops it first.
+  Future<void> deleteSession(String backend, String sessionId, {String? cwd}) =>
+      request('delete-session', {'backend': backend, 'sessionId': sessionId, 'cwd': ?cwd});
+
   Future<AgentAttachment> attach(String key) async => AgentAttachment.fromJson(await request('attach', {'key': key}));
 
   Future<void> detach(String key) => request('detach', {'key': key});

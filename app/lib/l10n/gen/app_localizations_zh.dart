@@ -2218,6 +2218,24 @@ class L10nZh extends L10n {
   String get agentSessionEnded => '这个会话在主机上停了，再发消息会接着它继续';
 
   @override
+  String agentSessionDeleteTitle(String title) {
+    return '删除「$title」？';
+  }
+
+  @override
+  String agentSessionDeleteWarning(String name) {
+    return '会从这台主机的 $name 历史会话中移除，之后无法在这里继续。运行中的会话要先停止。';
+  }
+
+  @override
+  String get agentSessionDeleteRunning => '这个会话正在运行，先停止再删除';
+
+  @override
+  String agentSessionDeleteFailed(String detail) {
+    return '没能删除：$detail';
+  }
+
+  @override
   String get agentOpeningSession => '正在打开会话';
 
   @override

@@ -195,6 +195,31 @@
   "agentSettingsChannels": "Model channels",
   "agentOpenGone": "The host no longer has this session; start a new chat",
   "agentSessionEnded": "This session has stopped on the host; your next message picks it up again",
+  "agentSessionDeleteTitle": "Delete \"{title}\"?",
+  "@agentSessionDeleteTitle": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "agentSessionDeleteWarning": "Removes this session from {name}'s history on this host; it can't be continued here afterward. Stop a running session first.",
+  "@agentSessionDeleteWarning": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "agentSessionDeleteRunning": "This session is running; stop it before deleting",
+  "agentSessionDeleteFailed": "Couldn't delete: {detail}",
+  "@agentSessionDeleteFailed": {
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
   "agentOpeningSession": "Opening the session",
   "agentAsleep": "Asleep",
   "agentWaking": "Waking",

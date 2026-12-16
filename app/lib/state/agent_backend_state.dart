@@ -1200,6 +1200,23 @@ class AgentChatController extends Notifier<AgentChatView> {
     await _guard(() => action(key));
   }
 
+  /// Deletes one of the backend's saved sessions on the Host. The conversation
+  /// on screen becomes a new chat when it is the one deleted.
+  Future<void> deleteSession(AgentSessionSummary summary) async {
+    final channel = _channel;
+    if (channel == null) throw const DshTransportException('agent channel is not connected');
+    final key = '$_backend/${summary.id}';
+    final current = summary.id == state.sessionId;
+    await channel.deleteSession(_backend, summary.id, cwd: summary.cwd.isEmpty ? null : summary.cwd);
+    _cache.drop(_hostKey, key);
+    if (!current) return;
+    _generation++;
+    _conversation++;
+    _blank();
+    state = _fresh(connected: state.connected);
+    await _remember(null);
+  }
+
   /// Leaves the session running on the Host and starts a new conversation.
   Future<void> newChat() async {
     final key = state.session?.key;

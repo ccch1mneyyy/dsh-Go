@@ -15,6 +15,7 @@ import '../../common/empty_view.dart';
 import '../../common/sheet_title_bar.dart';
 import '../../common/status_dot.dart';
 import '../../settings/settings_widgets.dart' show SettingsTile;
+import '../../shell/drawer/agent_session_deletion.dart';
 import '../../shell/drawer/agent_session_list.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
@@ -82,6 +83,13 @@ class _AgentHistorySheetState extends ConsumerState<AgentHistorySheet> {
                 },
                 value: row.running ? const StatusDot(tone: StatusTone.busy, size: 7) : null,
                 onTap: () => widget.onPick(row.session),
+                onLongPress: () => unawaited(deleteAgentSessionFlow(
+                  context,
+                  ref,
+                  row,
+                  cwd: null,
+                  backendLabel: widget.label,
+                )),
               ),
           ],
         ),

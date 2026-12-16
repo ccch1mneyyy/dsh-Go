@@ -1373,6 +1373,31 @@
   "agentSettingsChannels": "模型渠道",
   "agentOpenGone": "这个会话在主机上已经不在了，开个新对话吧",
   "agentSessionEnded": "这个会话在主机上停了，再发消息会接着它继续",
+  "agentSessionDeleteTitle": "删除「{title}」？",
+  "@agentSessionDeleteTitle": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "agentSessionDeleteWarning": "会从这台主机的 {name} 历史会话中移除，之后无法在这里继续。运行中的会话要先停止。",
+  "@agentSessionDeleteWarning": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "agentSessionDeleteRunning": "这个会话正在运行，先停止再删除",
+  "agentSessionDeleteFailed": "没能删除：{detail}",
+  "@agentSessionDeleteFailed": {
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
   "agentOpeningSession": "正在打开会话",
   "agentAsleep": "已休眠",
   "agentWaking": "正在唤醒",

@@ -4136,6 +4136,30 @@ abstract class L10n {
   /// **'这个会话在主机上停了，再发消息会接着它继续'**
   String get agentSessionEnded;
 
+  /// No description provided for @agentSessionDeleteTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'删除「{title}」？'**
+  String agentSessionDeleteTitle(String title);
+
+  /// No description provided for @agentSessionDeleteWarning.
+  ///
+  /// In zh, this message translates to:
+  /// **'会从这台主机的 {name} 历史会话中移除，之后无法在这里继续。运行中的会话要先停止。'**
+  String agentSessionDeleteWarning(String name);
+
+  /// No description provided for @agentSessionDeleteRunning.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个会话正在运行，先停止再删除'**
+  String get agentSessionDeleteRunning;
+
+  /// No description provided for @agentSessionDeleteFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没能删除：{detail}'**
+  String agentSessionDeleteFailed(String detail);
+
   /// No description provided for @agentOpeningSession.
   ///
   /// In zh, this message translates to:

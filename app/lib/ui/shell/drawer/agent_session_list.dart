@@ -20,6 +20,7 @@ import '../../features/feature_format.dart' show formatWhen;
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../sessions_drawer.dart' show sessionSelectionColor;
+import 'agent_session_deletion.dart';
 import 'session_tile.dart';
 
 /// An external agent's saved sessions on the active Host, as last read.
@@ -195,6 +196,39 @@ class AgentSessionsController extends Notifier<AgentSessionsState> {
       await prefs.setString(name, jsonEncode(lists));
     } catch (_) {}
   }
+
+  /// Drops [sessionId] from the lists kept for this Host and backend after the
+  /// Host confirmed its deletion.
+  Future<void> remove(String sessionId) async {
+    if (_prefName.isEmpty) return;
+    final prefix = '$_prefName\n';
+    for (final entry in _memory.entries.toList()) {
+      if (entry.key.startsWith(prefix)) {
+        _memory[entry.key] = entry.value.where((session) => session.id != sessionId).toList();
+      }
+    }
+    if (state.sessions.any((session) => session.id == sessionId)) {
+      state = AgentSessionsState(
+        sessions: state.sessions.where((session) => session.id != sessionId).toList(),
+        loaded: state.loaded,
+        refreshing: state.refreshing,
+        failed: state.failed,
+      );
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final stored = prefs.getString(_prefName);
+      if (stored == null) return;
+      final lists = jsonDecode(stored) as Map<String, Object?>;
+      for (final value in lists.values) {
+        final rows = (value as Map<String, Object?>)['rows'];
+        if (rows is List) {
+          value['rows'] = [for (final row in rows) if ((row as Map)['id'] != sessionId) row];
+        }
+      }
+      await prefs.setString(_prefName, jsonEncode(lists));
+    } catch (_) {}
+  }
 }
 
 final agentSessionsProvider = NotifierProvider.autoDispose.family<AgentSessionsController, AgentSessionsState, String?>(
@@ -341,6 +375,13 @@ class _AgentSessionDrawerListState extends ConsumerState<AgentSessionDrawerList>
                 if (!row.current) unawaited(ref.read(agentChatProvider.notifier).resume(row.session));
                 widget.onClose();
               },
+              onLongPress: () => unawaited(deleteAgentSessionFlow(
+                context,
+                ref,
+                row,
+                cwd: cwd,
+                backendLabel: label ?? backend,
+              )),
             ),
         ],
       ),
@@ -357,10 +398,11 @@ String agentSessionDetail(AgentSessionSummary session, {bool folder = true, bool
 /// One of an agent's sessions in the drawer: [SessionTile]'s row with a quiet
 /// line under the title (时间 · 文件夹).
 class AgentSessionTile extends StatelessWidget {
-  const AgentSessionTile({super.key, required this.row, required this.onTap, this.folder = true});
+  const AgentSessionTile({super.key, required this.row, required this.onTap, this.onLongPress, this.folder = true});
 
   final AgentSessionRow row;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
 
   /// Whether the second line names the folder.
   final bool folder;
@@ -376,6 +418,7 @@ class AgentSessionTile extends StatelessWidget {
     final title = row.session.title.isEmpty ? l10n.commonNewChat : row.session.title;
     final detail = agentSessionDetail(row.session, folder: folder);
     final tap = feelTap(onTap);
+    final press = feelPress(onLongPress);
     return Semantics(
       selected: row.current,
       label: [
@@ -385,6 +428,7 @@ class AgentSessionTile extends StatelessWidget {
       ].join(l10n.shellSemanticsSeparator),
       button: true,
       onTap: tap,
+      onLongPress: press,
       excludeSemantics: true,
       child: Pressable(
         scale: 0.985,
@@ -393,6 +437,7 @@ class AgentSessionTile extends StatelessWidget {
           type: MaterialType.transparency,
           child: InkWell(
             onTap: tap,
+            onLongPress: press,
             customBorder: shape,
             // Ink, so the splash draws over the fill; the fill fades in and out.
             child: TweenAnimationBuilder<double>(

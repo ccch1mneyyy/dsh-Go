@@ -372,6 +372,37 @@ export class AgentHub {
     };
   }
 
+  /** Deletes a saved session from the backend's own store (archive where that is all it has). */
+  async deleteSession(backendId, sessionId, { cwd } = {}) {
+    if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+    const backend = (await this.#backends()).backends.get(backendId);
+    if (backend === undefined) throw new AgentError('unknown-backend', `unknown backend ${backendId}`);
+    if (backend.catalog?.delete === undefined) throw new AgentError('unsupported', `${backendId} cannot delete a saved session`);
+    const key = `${backendId}/${sessionId}`;
+    const live = this.#live.get(key);
+    if (live !== undefined) {
+      // Deleting under a running turn would lose work the person may still be watching.
+      if (live.session.status === 'running' || live.session.status === 'requires-action' || live.activeTurn != null) {
+        throw new AgentError('session-active', 'stop the running turn before deleting this session');
+      }
+      await this.close(key);
+    }
+    try {
+      await backend.catalog.delete(sessionId, cwd);
+    } catch (error) {
+      if (error instanceof AgentError) throw error;
+      const message = String(error?.message ?? error);
+      throw new AgentError(/not found|no such|不存在|找不到/iu.test(message) ? 'not-found' : 'failed', message);
+    }
+    this.#catalogs.delete(backendId);
+    try {
+      backend.launch?.sessionPrefs?.(this.#host(backendId, cwd ?? process.cwd(), undefined, undefined))?.forget?.(sessionId);
+    } catch (error) {
+      this.#logger?.debug?.(`agents: could not forget ${backendId}/${sessionId} (${error?.message ?? error})`);
+    }
+    return { deleted: true };
+  }
+
   /** The backend's own session catalog (resume picker), when it has one. */
   async sessions(backendId, { cwd, locale, cached = false, onRefresh, signal } = {}) {
     const backend = (await this.#backends()).backends.get(backendId);

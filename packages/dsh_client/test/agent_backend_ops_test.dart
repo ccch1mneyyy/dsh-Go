@@ -406,6 +406,17 @@ void main() {
     expect((await channel.preview('claude', 's3'))!.events, isEmpty);
   });
 
+  test('deleting a saved session names its backend, id and folder, and omits a missing folder', () async {
+    final (socket, channel) = fixture();
+    socket.result = {'deleted': true};
+    await channel.deleteSession('claude', 's1', cwd: '/work');
+    await channel.deleteSession('claude', 's2');
+    expect(socket.sent.map((r) => {...r}..remove('id')), [
+      {'op': 'delete-session', 'backend': 'claude', 'sessionId': 's1', 'cwd': '/work'},
+      {'op': 'delete-session', 'backend': 'claude', 'sessionId': 's2'},
+    ]);
+  });
+
   test('model channels: one key, who can use it and who does; changes name the channel, never the request', () async {
     final (socket, channel) = fixture();
     const row = {'id': 'deepseek', 'name': 'DeepSeek', 'endpoints': {'anthropic': 'https://api.deepseek.com/anthropic'},

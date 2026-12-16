@@ -2300,6 +2300,24 @@ class L10nEn extends L10n {
   String get agentSessionEnded => 'This session has stopped on the host; your next message picks it up again';
 
   @override
+  String agentSessionDeleteTitle(String title) {
+    return 'Delete \"$title\"?';
+  }
+
+  @override
+  String agentSessionDeleteWarning(String name) {
+    return 'Removes this session from $name\'s history on this host; it can\'t be continued here afterward. Stop a running session first.';
+  }
+
+  @override
+  String get agentSessionDeleteRunning => 'This session is running; stop it before deleting';
+
+  @override
+  String agentSessionDeleteFailed(String detail) {
+    return 'Couldn\'t delete: $detail';
+  }
+
+  @override
   String get agentOpeningSession => 'Opening the session';
 
   @override

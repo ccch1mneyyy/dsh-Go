@@ -188,6 +188,12 @@ ACP 重新检测期间可能暂时没有 catalog。此时 cached 请求仍回同
 
 客户端拿到真正恢复出来的历史后，整体替换预览，不做合并。
 
+## 外部 Agent 会话删除
+
+`{op:'delete-session',backend,sessionId,cwd?}` 删除后端自己保存的一个会话，回 `{deleted:true}`。`sessionId` 缺失或为空回 `bad-request`；未知后端回 `unknown-backend`；后端目录没有删除能力回 `unsupported`；后端报告会话不存在回 `not-found`；其余删除失败回 `failed`，消息来自后端且不重试。
+
+正在运行或等待动作的 live 会话回 `session-active`，不改动会话或存储；空闲的 live 会话先按现有 `close` 流程关闭并等后端释放，再调用目录的删除。删除成功后清掉该后端的目录缓存并让后端忘记最近使用记录，已连接观察者会先收到既有的 `closed {reason:'closed'}`。后端目录的删除可以是归档（Codex），语义以后端为准。客户端删除当前对话时回到新对话并清理本地转写缓存。
+
 ## App 执行主机通道
 
 本机 profile 启用上游 `@deepseek-ai/dsh-client-ui-exec-host` 套件，并将桥配置 `appExecHosts` 设为 `true`，才会把 App 保存的 SSH 电脑登记进上游 `execHosts`。桥默认不开启此通道；远程 DSH 仍沿用上游 SSH config provider。App 使用 `localConnectionProvider` 的 HTTP carrier，目标必须是 loopback；不会随当前选中的远程 DSH 连接发送手机主机列表。Android 与 OHOS 由 `app/lib/app.dart` 自动订阅 `app/lib/state/exec_host_bridge_state.dart` 的通道，iOS 不自动启用。通道随前台生命周期工作：进入 hidden/paused/detached 时关闭 WS 并收尾 App 持有的 SSH 作业，回前台重新握手、同步主机清单，不重放旧命令。OHOS 既有远程连接后台服务不为该通道保活；关闭 SSH 通道不证明远端进程已经退出。
