@@ -32,6 +32,9 @@ class DesktopHover extends StatefulWidget {
     this.selected = false,
     this.borderRadius = AppShape.radiusSm,
     this.rest,
+    this.border,
+    this.hoverBorder,
+    this.duration,
     this.cursor,
   });
 
@@ -46,6 +49,15 @@ class DesktopHover extends StatefulWidget {
 
   /// The fill when nothing is on it.
   final Color? rest;
+
+  /// Quiet hairline border at rest (overridden by the keyboard focus ring when focused).
+  final BorderSide? border;
+
+  /// Optional border when hovered or pressed while enabled and unselected.
+  final BorderSide? hoverBorder;
+
+  /// Hover/press transition duration; defaults to [AppMotion.quick].
+  final Duration? duration;
   final MouseCursor? cursor;
 
   @override
@@ -68,6 +80,9 @@ class _DesktopHoverState extends State<DesktopHover> {
         : _hover
         ? Color.alphaBlend(desktopHoverFill(context), rest)
         : rest;
+    final side = _focus
+        ? BorderSide(color: desktopFocusRing(context), width: 1.5, strokeAlign: BorderSide.strokeAlignOutside)
+        : (enabled && !widget.selected && (_hover || _down) ? widget.hoverBorder : null) ?? widget.border;
     final surface = Semantics(
       button: enabled,
       selected: widget.selected,
@@ -91,18 +106,12 @@ class _DesktopHoverState extends State<DesktopHover> {
           onSecondaryTapUp: widget.onSecondary == null ? null : (d) => widget.onSecondary!(d.globalPosition),
           child: RepaintBoundary(
             child: AnimatedContainer(
-              duration: AppMotion.of(context, AppMotion.quick),
+              duration: AppMotion.of(context, widget.duration ?? AppMotion.quick),
               curve: AppMotion.std,
               decoration: BoxDecoration(
                 color: fill,
                 borderRadius: widget.borderRadius,
-                border: _focus
-                    ? Border.all(
-                        color: desktopFocusRing(context),
-                        width: 1.5,
-                        strokeAlign: BorderSide.strokeAlignOutside,
-                      )
-                    : null,
+                border: side == null ? null : Border.fromBorderSide(side),
               ),
               child: widget.child,
             ),
@@ -150,11 +159,14 @@ class KeyCaps extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context), colors = DshColors.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final hairline = DshSurfaces.maybeOf(context)?.card.hairline ?? colors.textTertiary.withValues(alpha: 0.28);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 1.5),
       decoration: BoxDecoration(
+        color: dark ? Colors.white.withValues(alpha: 0.055) : Colors.white.withValues(alpha: 0.58),
         borderRadius: BorderRadius.circular(5),
-        border: Border.all(color: colors.textTertiary.withValues(alpha: 0.35), width: 0.8),
+        border: Border.all(color: hairline, width: 0.5),
       ),
       child: Text(
         keys,

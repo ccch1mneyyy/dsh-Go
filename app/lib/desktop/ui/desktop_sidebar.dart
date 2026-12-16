@@ -114,7 +114,9 @@ class DesktopSidebar extends ConsumerWidget {
       children: [
         const SizedBox(height: 4),
         _Nav(section: section, onSection: onSection, fold: foldAnim),
-        const SizedBox(height: 18),
+        const SizedBox(height: 10),
+        const _SidebarDivider(key: ValueKey('desktop-sidebar-nav-divider')),
+        const SizedBox(height: 10),
         Expanded(
           child: AnimatedBuilder(
             animation: foldAnim,
@@ -151,6 +153,7 @@ class DesktopSidebar extends ConsumerWidget {
             },
           ),
         ),
+        const _SidebarDivider(key: ValueKey('desktop-sidebar-footer-divider')),
         _Foot(fold: foldAnim, onDevices: () => onSection(DesktopSection.devices), onSettings: onSettings),
       ],
     );
@@ -180,6 +183,9 @@ class _Nav extends ConsumerWidget {
       (DesktopSection.agents, AppIcons.subagents, l10n.desktopAgents, null),
     ];
     final index = items.indexWhere((item) => item.$1 == section);
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
     return SizedBox(
       height: items.length * (_row + _gap) - _gap,
       child: Stack(
@@ -192,7 +198,14 @@ class _Nav extends ConsumerWidget {
             right: DesktopSidebar.edge,
             height: _row,
             child: DecoratedBox(
-              decoration: BoxDecoration(color: sessionSelectionColor(context), borderRadius: AppShape.radiusSm),
+              decoration: BoxDecoration(
+                color: sessionSelectionColor(context),
+                borderRadius: AppShape.radiusSm,
+                border: Border.all(
+                  color: scheme.primary.withValues(alpha: dark ? 0.22 : 0.14),
+                  width: 0.5,
+                ),
+              ),
             ),
           ),
           for (final (i, (place, icon, label, count)) in items.indexed)
@@ -372,7 +385,7 @@ class _Chats extends ConsumerWidget {
             const SizedBox(height: 6),
             const DrawerFilterBar(),
           ],
-          const SizedBox(height: 2),
+          const SizedBox(height: 4),
           Expanded(
             child: ScrollEdgeFade(child: DrawerSessionList(onClose: onChatShown)),
           ),
@@ -430,21 +443,48 @@ class DesktopAgentSwitcher extends ConsumerWidget {
       onChatShown();
     }
 
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(DesktopSidebar.edge, 0, DesktopSidebar.edge, 10),
+          child: Wrap(
+            spacing: 5,
+            runSpacing: 5,
+            children: [
+              for (final option in options)
+                _DesktopAgentPill(
+                  key: ValueKey('desktop-agent-pill-${option.backendId ?? AgentMark.dshId}'),
+                  option: option,
+                  selected: choice == option.backendId,
+                  tone: option.backendId == null ? null : toneOf(option.backendId!),
+                  onTap: () => pick(option),
+                ),
+            ],
+          ),
+        ),
+        const _SidebarDivider(key: ValueKey('desktop-sidebar-switcher-divider')),
+        const SizedBox(height: 8),
+      ],
+    );
+  }
+}
+
+/// Whisper-thin 0.5px hairline separating sidebar zones cleanly in Light and Dark themes.
+class _SidebarDivider extends StatelessWidget {
+  const _SidebarDivider({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final hairline =
+        DshSurfaces.maybeOf(context)?.card.hairline ??
+        Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.45);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(DesktopSidebar.edge, 0, DesktopSidebar.edge, 10),
-      child: Wrap(
-        spacing: 5,
-        runSpacing: 5,
-        children: [
-          for (final option in options)
-            _DesktopAgentPill(
-              key: ValueKey('desktop-agent-pill-${option.backendId ?? AgentMark.dshId}'),
-              option: option,
-              selected: choice == option.backendId,
-              tone: option.backendId == null ? null : toneOf(option.backendId!),
-              onTap: () => pick(option),
-            ),
-        ],
+      padding: const EdgeInsets.symmetric(horizontal: DesktopSidebar.edge),
+      child: SizedBox(
+        height: 0.5,
+        child: ColoredBox(color: hairline),
       ),
     );
   }
@@ -471,26 +511,46 @@ class _DesktopAgentPill extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
-    final ink = selected ? scheme.surface : scheme.onSurfaceVariant;
+    final surfaces = DshSurfaces.maybeOf(context);
+    final pillSurface =
+        surfaces?.pill.fill ??
+        (dark ? Colors.white.withValues(alpha: 0.08) : Colors.white.withValues(alpha: 0.72));
+    final hairline =
+        surfaces?.pill.hairline ?? scheme.outlineVariant.withValues(alpha: dark ? 0.34 : 0.55);
+    final ink = selected ? scheme.surface : scheme.onSurface.withValues(alpha: dark ? 0.84 : 0.78);
     final rest = selected
         ? scheme.onSurface
-        : dark
-        ? Colors.white.withValues(alpha: 0.07)
-        : scheme.onSurface.withValues(alpha: 0.05);
+        : Color.alphaBlend(scheme.primary.withValues(alpha: dark ? 0.055 : 0.035), pillSurface);
+    final border = selected
+        ? BorderSide(color: scheme.onSurface.withValues(alpha: dark ? 0.16 : 0.08), width: 0.5)
+        : BorderSide(
+            color: Color.alphaBlend(scheme.primary.withValues(alpha: dark ? 0.16 : 0.12), hairline),
+            width: 0.5,
+          );
+    final hoverBorder = selected
+        ? border
+        : BorderSide(
+            color: Color.alphaBlend(scheme.primary.withValues(alpha: dark ? 0.32 : 0.26), hairline),
+            width: 0.5,
+          );
     return DesktopHover(
       onTap: onTap,
       selected: selected,
       semanticLabel: option.label,
       borderRadius: _pillRadius,
       rest: rest,
+      border: border,
+      hoverBorder: hoverBorder,
+      duration: const Duration(milliseconds: 120),
+      cursor: SystemMouseCursors.click,
       child: SizedBox(
-        height: 28,
+        height: 27,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 9),
+          padding: const EdgeInsets.symmetric(horizontal: 9.5),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              AgentGlyph(id: option.iconId, label: option.label, size: 14, color: ink),
+              AgentGlyph(id: option.iconId, label: option.label, size: 13.5, color: ink),
               const SizedBox(width: 5),
               Flexible(
                 child: Text(
@@ -499,8 +559,9 @@ class _DesktopAgentPill extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   softWrap: false,
                   style: theme.textTheme.labelMedium?.copyWith(
-                    fontSize: 12.5,
+                    fontSize: 12,
                     height: 1.1,
+                    letterSpacing: 0.1,
                     fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                     color: ink,
                   ),
@@ -568,7 +629,7 @@ class _Foot extends ConsumerWidget {
       onPressed: onSettings,
     );
     return Padding(
-      padding: const EdgeInsets.fromLTRB(DesktopSidebar.edge, 6, DesktopSidebar.edge, 10),
+      padding: const EdgeInsets.fromLTRB(DesktopSidebar.edge, 8, DesktopSidebar.edge, 10),
       child: AnimatedBuilder(
         animation: fold,
         builder: (context, _) {

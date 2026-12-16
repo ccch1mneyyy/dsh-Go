@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../desktop/platform.dart';
+import '../../../desktop/ui/desktop_bits.dart' show desktopHoverFill;
 import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../../state/agent_backend_state.dart';
@@ -385,6 +387,8 @@ class AgentSessionTile extends StatelessWidget {
     final title = row.session.title.isEmpty ? l10n.commonNewChat : row.session.title;
     final detail = agentSessionDetail(row.session, folder: folder);
     final tap = feelTap(onTap);
+    final desktop = isDesktop;
+    final dark = theme.brightness == Brightness.dark;
     return Semantics(
       selected: row.current,
       label: [
@@ -403,6 +407,9 @@ class AgentSessionTile extends StatelessWidget {
           child: InkWell(
             onTap: tap,
             customBorder: shape,
+            mouseCursor: desktop ? SystemMouseCursors.click : null,
+            hoverColor: desktop ? desktopHoverFill(context) : null,
+            highlightColor: desktop ? desktopHoverFill(context, pressed: true) : null,
             // Ink, so the splash draws over the fill; the fill fades in and out.
             child: TweenAnimationBuilder<double>(
               tween: Tween(end: row.current ? 1 : 0),
@@ -410,10 +417,19 @@ class AgentSessionTile extends StatelessWidget {
               curve: AppMotion.std,
               builder: (context, t, child) {
                 final fill = sessionSelectionColor(context);
+                final activeShape = desktop && t > 0
+                    ? RoundedSuperellipseBorder(
+                        borderRadius: AppShape.radiusMd,
+                        side: BorderSide(
+                          color: scheme.primary.withValues(alpha: (dark ? 0.22 : 0.14) * t),
+                          width: 0.5,
+                        ),
+                      )
+                    : shape;
                 return Ink(
                   decoration: ShapeDecoration(
                     color: fill.withValues(alpha: fill.a * t),
-                    shape: shape,
+                    shape: activeShape,
                   ),
                   height: detail.isEmpty ? SessionTile.height : height,
                   padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -531,7 +547,10 @@ class _AgentSessionSkeletonState extends State<AgentSessionSkeleton> with Single
               physics: const NeverScrollableScrollPhysics(),
               padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
               children: [
-                Padding(padding: const EdgeInsets.only(top: 19, bottom: 9), child: bar(28, 8)),
+                Padding(
+                  padding: const EdgeInsets.only(top: 19, bottom: 9),
+                  child: Align(alignment: Alignment.centerLeft, child: bar(28, 8)),
+                ),
                 for (final w in widths)
                   SizedBox(
                     height: AgentSessionTile.height,
