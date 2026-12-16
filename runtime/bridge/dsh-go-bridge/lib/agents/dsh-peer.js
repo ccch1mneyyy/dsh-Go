@@ -15,7 +15,7 @@ export function mountDshPeer(ctx, { getPeers, wanted, skips = () => false }) {
   const asked = new Map(); // session key -> what it waits for the person to decide (asks.js)
   const held = new Map(); // ask id -> settles the request it stands for
   const calls = new Map(); // session key -> call id -> what that call is about, for what a permission is about
-  const asksOf = key => asked.get(key) ?? asked.set(key, new Asks(() => peers?.asked())).get(key);
+  const asksOf = key => asked.get(key) ?? asked.set(key, new Asks(() => peers?.asking())).get(key);
   const agents = () => ctx.get('agents'), controller = () => ctx.get('sessionController');
   const liveAgent = key => agents()?.get(key.slice(PREFIX.length));
   const belongs = agent => agent.session.header.origin !== 'subagent' && !skips(agent);

@@ -150,7 +150,7 @@ export class Peers {
   }
 
   /** What a session waits for the person to decide changed: the hive shows it. */
-  asked() {
+  asking() {
     this.rooms?.look();
   }
 
