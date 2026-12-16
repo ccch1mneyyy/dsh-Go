@@ -20,6 +20,29 @@ import '../shell/adaptive/adaptive_layout.dart' show WindowClass;
 import '../theme/theme.dart';
 import 'chat_header.dart';
 
+/// Viewport size breakpoints for chat screens: isolates [ChatScreen] and
+/// [AgentChatScreen] from per-pixel [MediaQuery.sizeOf] rebuilds during desktop
+/// sidebar folding and window resizing while still updating immediately when a
+/// breakpoint is crossed.
+class ChatViewport extends InheritedWidget {
+  const ChatViewport({super.key, required this.narrow, required this.composerOpens, required super.child});
+
+  final bool narrow;
+  final bool composerOpens;
+
+  static ({bool narrow, bool composerOpens}) of(BuildContext context) {
+    final inherited = context.dependOnInheritedWidgetOfExactType<ChatViewport>();
+    if (inherited != null) return (narrow: inherited.narrow, composerOpens: inherited.composerOpens);
+    final size = MediaQuery.sizeOf(context);
+    final narrow = size.width < WindowClass.mediumMin;
+    return (narrow: narrow, composerOpens: narrow && size.height >= WindowClass.compactHeight);
+  }
+
+  @override
+  bool updateShouldNotify(ChatViewport oldWidget) =>
+      oldWidget.narrow != narrow || oldWidget.composerOpens != composerOpens;
+}
+
 /// 聊天页的整页框架:消息列表铺满整页,玻璃顶栏、斜杠面板和浮动输入条叠在上面;
 /// 输入条后面的底色遮罩和渐进模糊让滚到它下面的内容淡掉。DSH 自己的对话和外部
 /// agent 的对话都用它,所以两边的玻璃、留白和动效是同一套。
@@ -72,7 +95,7 @@ class ChatChrome extends StatelessWidget {
   /// header and the dock step aside until the keyboard goes, so the latest
   /// messages stay in sight above the composer.
   static bool typingOf(BuildContext context) =>
-      MediaQuery.sizeOf(context).height < WindowClass.compactHeight && MediaQuery.viewInsetsOf(context).bottom > 0;
+      MediaQuery.viewInsetsOf(context).bottom > 0 && MediaQuery.sizeOf(context).height < WindowClass.compactHeight;
 
   /// Where the list's content starts: below the header, or only below the
   /// status bar while the header is aside ([typing]).
@@ -84,7 +107,7 @@ class ChatChrome extends StatelessWidget {
     return CustomMultiChildLayout(
       delegate: ChatLayout(edges.veilHeight),
       children: [
-        LayoutId(id: _Slot.body, child: body),
+        LayoutId(id: _Slot.body, child: RepaintBoundary(child: body)),
         LayoutId(id: _Slot.pluginOverlay, child: pluginOverlay),
         // Progressive blur aligned 1:1 with the bottom veil's dynamic feather
         // band (+6dp tucked behind the solid composer veil), positioned

@@ -91,7 +91,9 @@ const wchar_t* WindowClassRegistrar::GetWindowClass() {
     WNDCLASS window_class{};
     window_class.hCursor = LoadCursor(nullptr, IDC_ARROW);
     window_class.lpszClassName = kWindowClassName;
-    window_class.style = CS_HREDRAW | CS_VREDRAW;
+    // Skip CS_HREDRAW|CS_VREDRAW: WM_SIZE resizes the child Flutter surface directly
+    // without forcing a redundant GDI full-client invalidation on every resize tick.
+    window_class.style = 0;
     window_class.cbClsExtra = 0;
     window_class.cbWndExtra = 0;
     window_class.hInstance = GetModuleHandle(nullptr);
@@ -206,6 +208,14 @@ Win32Window::MessageHandler(HWND hwnd,
       }
       return 0;
     }
+
+    case WM_ERASEBKGND:
+      // The Flutter child HWND covers the full client area; avoid synchronous GDI
+      // background erasure flicker and overhead during live resize.
+      if (child_content_ != nullptr) {
+        return 1;
+      }
+      break;
 
     case WM_ACTIVATE:
       if (child_content_ != nullptr) {

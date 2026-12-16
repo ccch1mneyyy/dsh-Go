@@ -189,13 +189,15 @@ class _WindowKeyState extends State<_WindowKey> {
             setState(() => _down = false);
             widget.onTap();
           },
-          child: AnimatedContainer(
-            duration: AppMotion.of(context, AppMotion.quick),
-            curve: AppMotion.std,
-            width: 46,
-            height: DesktopTitleBar.height,
-            color: fill,
-            child: CustomPaint(painter: _GlyphPainter(widget.glyph, ink)),
+          child: RepaintBoundary(
+            child: AnimatedContainer(
+              duration: AppMotion.of(context, AppMotion.quick),
+              curve: AppMotion.std,
+              width: 46,
+              height: DesktopTitleBar.height,
+              color: fill,
+              child: CustomPaint(painter: _GlyphPainter(widget.glyph, ink)),
+            ),
           ),
         ),
       ),

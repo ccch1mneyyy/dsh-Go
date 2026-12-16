@@ -81,6 +81,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
+  // Disable Impeller on Windows: Flutter's OpenGL ES backend over ANGLE leaks
+  // gigabytes of host RAM and stalls rasterization on Intel iGPUs; Skia matches
+  // the UI look at a fraction of the memory and frame time.
+  project.set_impeller_switch(flutter::ImpellerSwitch::Disabled);
+
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);

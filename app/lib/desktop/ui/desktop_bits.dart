@@ -89,19 +89,23 @@ class _DesktopHoverState extends State<DesktopHover> {
                 }
               : null,
           onSecondaryTapUp: widget.onSecondary == null ? null : (d) => widget.onSecondary!(d.globalPosition),
-          child: AnimatedContainer(
-            duration: AppMotion.of(context, AppMotion.quick),
-            curve: AppMotion.std,
-            decoration: BoxDecoration(
-              color: fill,
-              borderRadius: widget.borderRadius,
-              border: Border.all(
-                color: _focus ? desktopFocusRing(context) : Colors.transparent,
-                width: 1.5,
-                strokeAlign: BorderSide.strokeAlignOutside,
+          child: RepaintBoundary(
+            child: AnimatedContainer(
+              duration: AppMotion.of(context, AppMotion.quick),
+              curve: AppMotion.std,
+              decoration: BoxDecoration(
+                color: fill,
+                borderRadius: widget.borderRadius,
+                border: _focus
+                    ? Border.all(
+                        color: desktopFocusRing(context),
+                        width: 1.5,
+                        strokeAlign: BorderSide.strokeAlignOutside,
+                      )
+                    : null,
               ),
+              child: widget.child,
             ),
-            child: widget.child,
           ),
         ),
       ),

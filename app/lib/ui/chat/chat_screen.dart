@@ -1933,7 +1933,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
               },
       ),
     };
-    final narrow = MediaQuery.sizeOf(context).width < WindowClass.mediumMin;
+    final viewport = ChatViewport.of(context);
+    final narrow = viewport.narrow;
     // Where a new conversation starts (the drawer's workspace, else the one a
     // remote host falls back to, so the host's start directory is never silent).
     final newChat = sessionId == null;
@@ -2138,13 +2139,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                           ),
                         ),
                       ),
-                pluginOverlay: ClipRect(
-                  child: MediaQuery(
-                    // The layout already reserves the native chrome and keyboard.
-                    data: MediaQuery.of(context).copyWith(padding: EdgeInsets.zero, viewInsets: EdgeInsets.zero),
-                    child: PluginOverlayLayer(sessionId: sessionId),
-                  ),
-                ),
+                pluginOverlay: _ZeroInsetPluginOverlay(sessionId: sessionId),
                 header: ChatHeader(
                   scrolledUnder: sessionId == null ? null : _edges.scrolledUnder,
                   title: title,
@@ -2485,7 +2480,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                             ),
                           ),
                           keyboardInset: MediaQuery.viewInsetsOf(context).bottom,
-                          footer: _composerOpens(context) && !isChild
+                          footer: viewport.composerOpens && !isChild
                               ? ComposerModelPill(
                                   selection: sessionId == null ? pendingModel : chat?.model,
                                   onSelected: _modelTarget(),
@@ -2663,6 +2658,23 @@ class _BalanceBannerSlot extends ConsumerWidget {
     if (!show) return const SizedBox(width: double.infinity);
     return const Padding(padding: EdgeInsets.only(bottom: 8), child: LowBalanceBanner());
   }
+}
+
+/// Strips outer padding and keyboard viewInsets for [PluginOverlayLayer] inside
+/// its own build scope so [ChatScreen.build] does not subscribe to [MediaQuery.of].
+class _ZeroInsetPluginOverlay extends StatelessWidget {
+  const _ZeroInsetPluginOverlay({required this.sessionId});
+
+  final String? sessionId;
+
+  @override
+  Widget build(BuildContext context) => ClipRect(
+    child: MediaQuery(
+      // The layout already reserves the native chrome and keyboard.
+      data: MediaQuery.of(context).copyWith(padding: EdgeInsets.zero, viewInsets: EdgeInsets.zero),
+      child: PluginOverlayLayer(sessionId: sessionId),
+    ),
+  );
 }
 
 /// Captures the exact draft & connection ownership when opening the send-mode menu.

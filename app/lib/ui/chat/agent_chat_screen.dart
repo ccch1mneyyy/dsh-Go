@@ -7,7 +7,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../shell/adaptive/adaptive_layout.dart' show WindowClass;
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../notify/chat_alerts.dart' show AlertKind, approvalText, questionText;
@@ -745,10 +744,10 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
     // title, and the agent's name is what tells this chat apart.
     final started = view.started || view.saved != null || view.items.isNotEmpty;
     final connected = view.connected && connection != null;
-    final size = MediaQuery.sizeOf(context);
-    final narrow = size.width < WindowClass.mediumMin;
+    final viewport = ChatViewport.of(context);
+    final narrow = viewport.narrow;
     // DSH's rule for the model at the composer's foot: a phone held upright.
-    final composerOpens = narrow && size.height >= WindowClass.compactHeight;
+    final composerOpens = viewport.composerOpens;
     final approval = view.approvals.firstOrNull;
     final question = view.questions.firstOrNull;
     // As DSH's header: what waits on you, else how the turn went, read out.
