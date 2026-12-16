@@ -62,6 +62,7 @@ class _Watch extends HiveWatch {
     String? title,
     String? cwd,
     Map<String, String> folders = const {},
+    Map<String, String> modes = const {},
     bool each = false,
     List<String> first = const [],
   }) async {

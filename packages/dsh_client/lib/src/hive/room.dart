@@ -95,7 +95,8 @@ int _before(RoomRecord a, RoomRecord b) => a.clock != b.clock ? a.clock - b.cloc
 const roomYou = 'you';
 
 /// [name] is what people call this member, one session of [agent]; empty from a Host that gives none.
-typedef RoomSeat = ({String id, String agent, String node, String label, String name});
+/// [mode] is its room-configured permission mode, when set.
+typedef RoomSeat = ({String id, String agent, String node, String label, String name, String? mode});
 
 class RoomTask {
   RoomTask._(JsonMap add, this.by)
@@ -265,8 +266,17 @@ class RoomView {
           node: asString(seat['node']) ?? '',
           label: asString(seat['label']) ?? agent,
           name: asString(seat['name']) ?? '',
+          mode: asString(seat['mode']),
         ),
       );
+    }
+    for (final record in records) {
+      final change = asMap(record.json['seatMode']);
+      final id = asString(change?['seat']), mode = asString(change?['mode']);
+      if (id == null || mode == null || mode.isEmpty) continue;
+      final seat = seats[id];
+      if (seat == null) continue;
+      seats[id] = (id: seat.id, agent: seat.agent, node: seat.node, label: seat.label, name: seat.name, mode: mode);
     }
     return seats;
   }();

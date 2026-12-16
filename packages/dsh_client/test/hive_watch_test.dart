@@ -51,7 +51,13 @@ class _Host {
   final replies = <Object?, Object?>{};
   _Socket? socket;
 
-  void here(bool busy, {List<Map<String, Object?>>? asks, Map<String, Object?>? files}) => node.append(
+  void here(
+    bool busy, {
+    List<Map<String, Object?>>? asks,
+    Map<String, Object?>? files,
+    String? mode,
+    bool syntheticBypass = false,
+  }) => node.append(
     'hive',
     {
       'here': {
@@ -70,6 +76,8 @@ class _Host {
             'busy': busy,
             'room': 'r1',
             'seat': 'codex',
+            'mode': ?mode,
+            if (syntheticBypass) 'syntheticBypass': true,
             if (asks != null) ...{'waiting': true, 'asks': asks},
           },
         ],
@@ -312,5 +320,34 @@ void main() {
 
   test('a Host without rooms is told apart', () async {
     expect(await watch.start(), isFalse);
+  });
+
+  test('room-open carries per-agent modes, setSeatMode sends room-seat-mode, and HiveSession reads mode/syntheticBypass', () async {
+    host.here(false, mode: 'bypassPermissions', syntheticBypass: true);
+    await watch.start();
+    final view = await until((view) => view.sessions.isNotEmpty);
+    expect((view.sessions.single.mode, view.sessions.single.syntheticBypass), ('bypassPermissions', true));
+
+    await watch.openRoom(
+      text: 'ship',
+      agents: ['claude', 'codex'],
+      cwd: '/w',
+      modes: {'claude': 'bypassPermissions', 'codex': 'full-access'},
+    );
+    await watch.openRoom(text: 'plain', agents: ['codex'], cwd: '/w');
+    await watch.setSeatMode('r2', 'claude', 'acceptEdits');
+    await watch.answerAsk('codex/1', 'p1', option: 'reject', text: 'do not delete');
+
+    final [withModes, withoutModes, seatMode, rejectAsk] = host.asked.skip(host.asked.length - 4).toList();
+    expect(withModes['op'], 'room-open');
+    expect(withModes['modes'], {'claude': 'bypassPermissions', 'codex': 'full-access'});
+    expect(withoutModes.containsKey('modes'), isFalse, reason: 'older Hosts see no extra key when modes is empty');
+    expect((seatMode['op'], seatMode['room'], seatMode['seat'], seatMode['mode']), (
+      'room-seat-mode',
+      'r2',
+      'claude',
+      'acceptEdits',
+    ));
+    expect((rejectAsk['op'], rejectAsk['option'], rejectAsk['text']), ('ask-answer', 'reject', 'do not delete'));
   });
 }

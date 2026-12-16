@@ -50,19 +50,32 @@ final _hiveViewProvider = StreamProvider.autoDispose.family<HiveHostView, DshCli
   yield* changes.stream;
 });
 
-/// Tells the Host the person's picks for new chats with each agent, so sessions agents
-/// open for each other start the same way, and again when a pick changes.
-final _hiveDefaultsProvider = Provider.autoDispose.family<void, DshClient>((ref, client) {
+typedef _HiveHostClient = ({HostRef host, DshClient client});
+
+/// Tells each Host the person's picks for new chats with each agent on that Host
+/// once local preferences have loaded, so sessions agents open for each other
+/// start the same way, and again whenever a pick changes.
+final _hiveDefaultsProvider = Provider.autoDispose.family<void, _HiveHostClient>((ref, target) {
   final agents = ref.watch(
-    _hiveViewProvider(client).select((view) => [...?view.value?.agents.map((agent) => agent.id)].join('\n')),
+    _hiveViewProvider(target.client).select((view) => [...?view.value?.agents.map((agent) => agent.id)].join('\n')),
   );
   if (agents.isEmpty) return;
-  final defaults = {
-    for (final id in agents.split('\n'))
-      if (id != 'dsh')
-        id: ref.watch(agentChatDefaultsProvider(id).select((d) => (model: d.model, mode: d.mode, effort: d.effort))),
-  };
-  unawaited(ref.read(hiveWatchProvider(client)).keepDefaults(defaults).then((_) {}, onError: (Object _) {}));
+  final defaults = <String, ({String? model, String? mode, String? effort})>{};
+  var allLoaded = true;
+  for (final id in agents.split('\n')) {
+    final picked = ref.watch(
+      agentHostDefaultsProvider((host: target.host, backend: id)).select(
+        (d) => (loaded: d.loaded, model: d.model, mode: d.mode, effort: d.effort),
+      ),
+    );
+    if (!picked.loaded) {
+      allLoaded = false;
+    } else {
+      defaults[id] = (model: picked.model, mode: picked.mode, effort: picked.effort);
+    }
+  }
+  if (!allLoaded) return;
+  unawaited(ref.read(hiveWatchProvider(target.client)).keepDefaults(defaults).then((_) {}, onError: (Object _) {}));
 });
 
 /// One device of the hive and what is known of it. [watch] is null where nothing can
@@ -76,6 +89,7 @@ class HiveSource {
     required this.view,
     this.client,
     this.watch,
+    this.defaultModes = const {},
   });
 
   final HostRef host;
@@ -86,6 +100,9 @@ class HiveSource {
   final HiveHostView view;
   final DshClient? client;
   final HiveWatch? watch;
+
+  /// Saved new-chat permission mode on this Host, by agent id.
+  final Map<String, String> defaultModes;
 }
 
 /// The phone first, then the Host the App works with when that is another device.
@@ -98,7 +115,12 @@ final hiveNearProvider = Provider.autoDispose<HiveModel>((ref) => HiveModel.of(_
 List<HiveSource> _hiveSources(Ref ref, {required bool across}) {
   HiveSource source(HostRef host, HostConnection? connection, {required bool phone}) {
     final client = connection?.client, reach = client != null && client.canReachAgentBackends;
+    if (reach) ref.watch(_hiveDefaultsProvider((host: host, client: client)));
     final view = reach ? ref.watch(_hiveViewProvider(client)).value : null;
+    final defaultModes = <String, String>{
+      for (final agent in view?.agents ?? const <({String id, String label})>[])
+        agent.id: ?ref.watch(agentHostDefaultsProvider((host: host, backend: agent.id)).select((d) => d.mode)),
+    };
     return HiveSource(
       host: host,
       // The App's own device: on a computer, the computer.
@@ -109,6 +131,7 @@ List<HiveSource> _hiveSources(Ref ref, {required bool across}) {
       view: view ?? HiveHostView.empty,
       client: client,
       watch: reach ? ref.watch(hiveWatchProvider(client)) : null,
+      defaultModes: defaultModes,
     );
   }
 
@@ -121,8 +144,6 @@ List<HiveSource> _hiveSources(Ref ref, {required bool across}) {
       ? connection
       : ref.watch(remoteConnectionProvider(here)).value;
   final remote = active != here && active.kind != HostKind.local && connection != null && !connection.isLocal;
-  // The picks are kept for the Host the App works with.
-  if (connection?.client case final client? when client.canReachAgentBackends) ref.watch(_hiveDefaultsProvider(client));
   final near = [source(here, own, phone: true), if (remote) source(active, connection, phone: false)];
   if (!across) return near;
   // Paired computers are devices of the hive too, connected for as long as it is shown.
@@ -155,6 +176,8 @@ class HiveCell {
     this.doing,
     this.still,
     this.asks = const [],
+    this.mode,
+    this.syntheticBypass = false,
   });
 
   /// [HiveCell.id] of the person.
@@ -192,6 +215,13 @@ class HiveCell {
   /// What it waits for the person to decide in its own conversation, answered from here too.
   final List<HiveAsk> asks;
 
+  /// Effective permission mode of this agent/session, when known.
+  final String? mode;
+
+  /// True when bypass runs via Host-side synthetic auto-approval.
+  final bool syntheticBypass;
+
+  bool get isBypassMode => agentModeIsBypass(mode);
   bool get isYou => agent == you;
 }
 
@@ -362,9 +392,10 @@ class HiveModel {
     final held = <String, ({RoomTask task, String room})>{}, away = <String, HiveCell>{};
     // A cell that is a member's session goes by that member's name.
     final named = <String, String>{};
+    final seatModes = <(String, String), String>{};
     String absent(RoomSeat seat) {
       final id = 'away:${seat.node}/${seat.agent}';
-      away[id] = HiveCell(id: id, device: -1, agent: seat.agent, name: hiveSeatName(seat));
+      away[id] = HiveCell(id: id, device: -1, agent: seat.agent, name: hiveSeatName(seat), mode: seat.mode);
       return id;
     }
 
@@ -398,8 +429,10 @@ class HiveModel {
         ),
       );
       for (final seat in shown.seats.values) {
-        if (shown.held(seat.id) case final task?) held[seats[seat.id]!] = (task: task, room: id);
-        if (seat.name.isNotEmpty && (homes[seat.id]?.sits(id, seat) ?? false)) named[seats[seat.id]!] = seat.name;
+        final cellId = seats[seat.id]!;
+        if (shown.held(seat.id) case final task?) held[cellId] = (task: task, room: id);
+        if (seat.name.isNotEmpty && (homes[seat.id]?.sits(id, seat) ?? false)) named[cellId] = seat.name;
+        if (seat.mode case final mode?) seatModes[(id, cellId)] = mode;
       }
       events.addAll(_eventsOf(id, shown, seats));
     });
@@ -444,6 +477,7 @@ class HiveModel {
         final (:task, :room) = held[id] ?? (task: null, room: cell.session?.room);
         // An earlier moment is known by what was in hand, not by what ran.
         final now = until == null, session = now ? cell.session : null;
+        final seatMode = room == null ? null : seatModes[(room, id)];
         cells[id] = HiveCell(
           id: id,
           device: device.index,
@@ -458,6 +492,8 @@ class HiveModel {
           doing: session?.doing,
           still: session?.still,
           asks: session?.asks ?? const [],
+          mode: session?.mode ?? seatMode ?? device.source.defaultModes[cell.agent],
+          syntheticBypass: session?.syntheticBypass ?? false,
         );
       });
     }
@@ -596,3 +632,61 @@ final hiveProvider = Provider.autoDispose<HiveModel>((ref) {
   if (model.rooms.any((room) => room.spread && !room.over && !room.view.paused)) ref.keepAlive();
   return model;
 });
+
+/// Changes [seatId]'s permission mode in [room] (persisted in the room log and
+/// applied to its live session). Throws when the room's Host is unreachable.
+Future<void> setHiveSeatMode(HiveRoom room, String seatId, String mode) async {
+  final watch = room.source.watch;
+  if (watch == null) throw const DshClosedException('room host is not connected');
+  await watch.setSeatMode(room.id, seatId, mode);
+}
+
+/// Escalates [cell] to its backend's bypass mode (per-seat in [room] when it
+/// sits in [room], else on its live session), falling back to answering [ask]
+/// once on older Hosts that predate seat/session mode switching.
+Future<void> allowHiveCellForRoom(HiveRoom? room, HiveSource source, HiveCell cell, HiveAsk ask) async {
+  final bypassMode = agentBypassModeFor(cell.agent);
+  final allowOnce = ask.options.where((o) => o.kind == 'allow-once').firstOrNull?.id;
+  final seatId = room?.cells.entries.where((e) => e.key != roomYou && e.value == cell.id).firstOrNull?.key;
+  if (room != null && seatId != null && room.source.watch != null) {
+    try {
+      await setHiveSeatMode(room, seatId, bypassMode);
+      return;
+    } on DshRemoteException catch (error) {
+      if (!agentOpUnsupported(error)) rethrow;
+    }
+  }
+  final session = cell.session;
+  if (session != null && source.client != null && source.client!.canReachAgentBackends) {
+    final channel = source.client!.openAgentChannel();
+    try {
+      await channel.setMode(session, bypassMode);
+      if (allowOnce != null && source.watch != null) {
+        await source.watch!.answerAsk(session, ask.id, option: allowOnce);
+      }
+      return;
+    } on DshRemoteException catch (error) {
+      if (!agentOpUnsupported(error) && error.code != 'agent-backends/not-live') rethrow;
+    } finally {
+      unawaited(channel.dispose());
+    }
+  }
+  if (session != null && allowOnce != null && source.watch != null) {
+    await source.watch!.answerAsk(session, ask.id, option: allowOnce);
+  }
+}
+
+/// Answers every pending permission ask in [items] with its `allow-once`
+/// option; question asks are left untouched.
+Future<void> approveAllHiveAsksOnce(List<({HiveSource source, HiveCell cell, HiveAsk ask})> items) async {
+  final pending = <Future<void>>[];
+  for (final (:source, :cell, :ask) in items) {
+    if (ask.kind != 'permission') continue;
+    final watch = source.watch;
+    final session = cell.session;
+    final allowOnce = ask.options.where((o) => o.kind == 'allow-once').firstOrNull?.id;
+    if (watch == null || session == null || allowOnce == null) continue;
+    pending.add(watch.answerAsk(session, ask.id, option: allowOnce));
+  }
+  if (pending.isNotEmpty) await Future.wait(pending);
+}

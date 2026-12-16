@@ -97,6 +97,7 @@ class TestWatch implements HiveWatch {
     String? title,
     String? cwd,
     Map<String, String> folders = const {},
+    Map<String, String> modes = const {},
     bool each = false,
     List<String> first = const [],
   }) async {
@@ -116,7 +117,14 @@ class TestWatch implements HiveWatch {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-HiveSession testSession(String key, {String? room, bool busy = false, bool waiting = false}) => (
+HiveSession testSession(
+  String key, {
+  String? room,
+  bool busy = false,
+  bool waiting = false,
+  String? mode,
+  bool syntheticBypass = false,
+}) => (
   key: key,
   agent: key.split('/').first,
   label: key,
@@ -129,6 +137,8 @@ HiveSession testSession(String key, {String? room, bool busy = false, bool waiti
   doing: null,
   still: null,
   asks: const [],
+  mode: mode,
+  syntheticBypass: syntheticBypass,
 );
 
 HiveSource testDevice(

@@ -62,4 +62,73 @@ void main() {
     expect(early.records.length, lessThan(log.view().records.length));
     expect(identical(log.view(), log.view()), isTrue);
   });
+
+  test('seat initial mode and seatMode records follow last-writer-wins in causal order', () {
+    final records = [
+      {
+        'id': '1.pc.a',
+        'at': [1, 'pc'],
+        'time': 1000,
+        'by': 'you',
+        'open': {'title': 'fix', 'cwd': '/w'},
+      },
+      {
+        'id': '2.pc.a',
+        'at': [2, 'pc'],
+        'time': 2000,
+        'by': 'you',
+        'seat': {'id': 'claude', 'agent': 'claude', 'node': 'pc', 'label': 'Claude', 'mode': 'acceptEdits'},
+      },
+      {
+        'id': '3.pc.a',
+        'at': [3, 'pc'],
+        'time': 3000,
+        'by': 'you',
+        'seat': {'id': 'codex', 'agent': 'codex', 'node': 'pc', 'label': 'Codex'},
+      },
+      {
+        'id': '4.pc.a',
+        'at': [4, 'pc'],
+        'time': 4000,
+        'by': 'you',
+        'seatMode': {'seat': 'claude', 'mode': 'bypassPermissions'},
+      },
+      {
+        'id': '4.pc.z',
+        'at': [4, 'pc'],
+        'time': 4001,
+        'by': 'you',
+        'seatMode': {'seat': 'claude', 'mode': 'plan'},
+      },
+      {
+        'id': '5.pc.a',
+        'at': [5, 'pc'],
+        'time': 5000,
+        'by': 'you',
+        'seatMode': {'seat': 'codex', 'mode': 'full-access'},
+      },
+      {
+        'id': '6.pc.a',
+        'at': [6, 'pc'],
+        'time': 6000,
+        'by': 'you',
+        'seatMode': {'seat': 'ghost', 'mode': 'bypassPermissions'},
+      },
+    ];
+
+    // Feed records in reverse order to verify CRDT order-independence.
+    final log = RoomLog();
+    for (final raw in records.reversed) {
+      log.know(RoomRecord.fromJson(raw)!);
+    }
+
+    final view = log.view();
+    expect(view.seats['claude']?.mode, 'plan', reason: 'same clock tie breaks by id (4.pc.z > 4.pc.a)');
+    expect(view.seats['codex']?.mode, 'full-access');
+    expect(view.seats.containsKey('ghost'), isFalse);
+
+    // Time-travel before seatMode records sees initial seat mode.
+    final early = log.view(until: 3500);
+    expect((early.seats['claude']?.mode, early.seats['codex']?.mode), ('acceptEdits', null));
+  });
 }

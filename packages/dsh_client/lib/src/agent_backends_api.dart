@@ -349,6 +349,7 @@ class AgentSessionCapabilities {
     this.models = const [],
     this.mode,
     this.modes = const [],
+    this.syntheticBypass = false,
     this.effort,
     this.efforts = const [],
     this.commands = const [],
@@ -380,8 +381,9 @@ class AgentSessionCapabilities {
       imageLimits: AgentImageLimits.fromJson(map['images']),
       model: asString(models?['current']),
       models: asListOrEmpty(models?['options']).map(AgentOption.fromJson).toList(growable: false),
-      mode: asString(modes?['current']),
+      mode: asString(modes?['current']) ?? asString(map['mode']),
       modes: asListOrEmpty(modes?['options']).map(AgentOption.fromJson).toList(growable: false),
+      syntheticBypass: asBool(map['syntheticBypass']) ?? asBool(modes?['syntheticBypass']) ?? false,
       effort: asString(effort?['current']),
       efforts: asListOrEmpty(effort?['levels']).map(AgentOption.fromJson).toList(growable: false),
       commands: asListOrEmpty(map['commands']).map(AgentCommand.fromJson).toList(growable: false),
@@ -415,6 +417,10 @@ class AgentSessionCapabilities {
   final List<AgentOption> models;
   final String? mode;
   final List<AgentOption> modes;
+
+  /// True when bypass runs via Host-side synthetic auto-approval rather than
+  /// the backend's native bypass mode.
+  final bool syntheticBypass;
 
   /// Reasoning effort; empty [efforts] when the model has no such knob.
   final String? effort;
@@ -459,6 +465,7 @@ class AgentSessionCapabilities {
   AgentSessionCapabilities copyWith({
     String? model,
     String? mode,
+    bool? syntheticBypass,
     Object? effort = _keep,
     List<AgentCommand>? commands,
   }) => AgentSessionCapabilities(
@@ -469,6 +476,7 @@ class AgentSessionCapabilities {
     models: models,
     mode: mode ?? this.mode,
     modes: modes,
+    syntheticBypass: syntheticBypass ?? this.syntheticBypass,
     effort: identical(effort, _keep) ? this.effort : effort as String?,
     efforts: efforts,
     commands: commands ?? this.commands,
@@ -547,9 +555,12 @@ class AgentAttachment {
 
   factory AgentAttachment.fromJson(Object? json) {
     final map = asMapOrEmpty(json);
+    final caps = AgentSessionCapabilities.fromJson(map['capabilities']);
     return AgentAttachment(
       session: AgentLiveSession.fromJson(map),
-      capabilities: AgentSessionCapabilities.fromJson(map['capabilities']),
+      capabilities: asBool(map['syntheticBypass']) == true && !caps.syntheticBypass
+          ? caps.copyWith(syntheticBypass: true)
+          : caps,
       events: asListOrEmpty(map['events']).map(asMapOrEmpty).toList(growable: false),
     );
   }
@@ -673,17 +684,20 @@ class AgentChannel {
       AgentBackendsSnapshot.fromJson(await request('list', {'lang': lang, 'refresh': refresh}));
 
   /// A null [cwd] starts in the Host's home folder.
-  Future<AgentAttachment> create(String backend, {String? cwd, String lang = 'zh'}) => _attachment('open', {
-    'backend': backend,
-    'target': {'kind': 'create', 'cwd': ?cwd},
-    'lang': lang,
-  });
+  Future<AgentAttachment> create(String backend, {String? cwd, String lang = 'zh', String? mode}) =>
+      _attachment('open', {
+        'backend': backend,
+        'target': {'kind': 'create', 'cwd': ?cwd},
+        'lang': lang,
+        'mode': ?mode,
+      });
 
-  Future<AgentAttachment> resume(String backend, String sessionId, {String? cwd, String lang = 'zh'}) =>
+  Future<AgentAttachment> resume(String backend, String sessionId, {String? cwd, String lang = 'zh', String? mode}) =>
       _attachment('open', {
         'backend': backend,
         'target': {'kind': 'resume', 'sessionId': sessionId, 'cwd': ?cwd},
         'lang': lang,
+        'mode': ?mode,
       });
 
   /// [sessionId]'s recent history without starting its agent. Null when the
@@ -796,10 +810,15 @@ class AgentChannel {
     String? optionId,
     String? message,
   }) async {
+    final trimmed = message?.trim();
     final result = await request('permission', {
       'key': key,
       'requestId': requestId,
-      'decision': {'kind': decision, 'optionId': ?optionId, 'message': ?message},
+      'decision': {
+        'kind': decision,
+        'optionId': ?optionId,
+        if (trimmed != null && trimmed.isNotEmpty) 'message': trimmed,
+      },
     });
     return asString(asMap(result)?['already']);
   }
@@ -823,7 +842,15 @@ class AgentChannel {
   Future<bool> setModel(String key, String model) async =>
       asMapOrEmpty(await request('model', {'key': key, 'model': model}))['kind'] == 'switched';
 
-  Future<void> setMode(String key, String mode) => request('mode', {'key': key, 'mode': mode});
+  /// Switches permission mode and returns the effective mode plus whether the
+  /// Host enabled synthetic auto-approval fallback (defaults for older Hosts).
+  Future<({String mode, bool synthetic})> setMode(String key, String mode) async {
+    final reply = asMap(await request('mode', {'key': key, 'mode': mode}));
+    return (
+      mode: asString(reply?['mode']) ?? mode,
+      synthetic: asBool(reply?['synthetic']) ?? asBool(reply?['syntheticBypass']) ?? false,
+    );
+  }
 
   /// Null goes back to the backend's default.
   Future<void> setEffort(String key, String? effort) => request('effort', {'key': key, 'effort': effort});

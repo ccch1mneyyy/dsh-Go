@@ -47,6 +47,12 @@ typedef HiveSession = ({
 
   /// Since when nothing was heard of its running turn, in milliseconds, once that is long.
   int? still,
+
+  /// The session's effective permission mode, when the Host reports it.
+  String? mode,
+
+  /// True when bypass runs via Host-side synthetic auto-approval.
+  bool syntheticBypass,
 });
 
 /// A tool call in short: [args] has only the file, command or query it is about.
@@ -247,6 +253,8 @@ class HiveWatch {
                 null => null,
               },
               still: asInt(session['still']),
+              mode: asString(session['mode']),
+              syntheticBypass: session['syntheticBypass'] == true,
             ),
       ],
       rooms: Map.fromEntries(_rooms.entries.toList()..sort((a, b) => last(b.value) - last(a.value))),
@@ -285,6 +293,7 @@ class HiveWatch {
     String? title,
     String? cwd,
     Map<String, String> folders = const {},
+    Map<String, String> modes = const {},
     bool each = false,
     List<String> first = const [],
   }) async {
@@ -296,6 +305,7 @@ class HiveWatch {
           'title': ?title,
           'cwd': ?cwd,
           if (folders.isNotEmpty) 'folders': folders,
+          if (modes.isNotEmpty) 'modes': modes,
           if (each) 'each': true,
           if (first.isNotEmpty) 'first': first,
         }),
@@ -304,6 +314,10 @@ class HiveWatch {
     _followRoom(room);
     return room;
   }
+
+  /// Changes [seat]'s permission mode in [room] and applies it to its session.
+  Future<void> setSeatMode(String room, String seat, String mode) =>
+      _channel.request('room-seat-mode', {'room': room, 'seat': seat, 'mode': mode});
 
   /// Speaks in a room: to everybody, or to the seat [to], with [attachments] if any. Only for a Host
   /// that takes them ([HiveHostView.attachments]): an older one would drop them without a word.
@@ -354,8 +368,15 @@ class HiveWatch {
   /// part once one is answered.
   ///
   /// Not `answer`: that name is the room task's above, and Dart cannot have both.
-  Future<void> answerAsk(String session, String ask, {String? option, String? text}) =>
-      _channel.request('ask-answer', {'key': session, 'ask': ask, 'option': ?option, 'text': ?text});
+  Future<void> answerAsk(String session, String ask, {String? option, String? text}) {
+    final trimmed = text?.trim();
+    return _channel.request('ask-answer', {
+      'key': session,
+      'ask': ask,
+      'option': ?option,
+      if (trimmed != null && trimmed.isNotEmpty) 'text': trimmed,
+    });
+  }
 
   /// Everybody in it stops until the person speaks there again.
   Future<void> stopRoom(String room) => _channel.request('room-stop', {'room': room});
