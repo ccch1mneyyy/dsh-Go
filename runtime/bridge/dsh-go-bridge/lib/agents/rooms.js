@@ -204,6 +204,7 @@ export class Rooms {
   /** These words reach this member some other way than as news. */
   #tell(room, seat, id) {
     (room.told.get(seat.id) ?? room.told.set(seat.id, new Set()).get(seat.id)).add(id);
+    seat.direct = id;
   }
 
   // ── other hosts ────────────────────────────────────────────────────────────
@@ -275,11 +276,12 @@ export class Rooms {
   async #tellHere() {
     await this.ready;
     const { agents, sessions } = await this.#peers.around();
-    const seatOf = key => {
-      for (const room of this.#rooms.values()) for (const seat of room.seats.values()) if (seat.key === key) return { room: room.id, seat: seat.id };
-      return {};
-    };
-    const here = { id: this.#self, name: hostname(), files: FILE_LIMITS, agents, sessions: sessions.map(session => ({ ...session, ...seatOf(session.key) })) }, text = JSON.stringify(here);
+    // A seat's session is its own while it sleeps too: closed to make room, or not opened since the host came back.
+    const seats = [...this.#rooms.values()].flatMap(room => [...room.seats.values()].filter(seat => seat.node === this.#self && (seat.key ?? seat.handle)).map(seat => ({ key: seat.key ?? seat.handle, room, seat })));
+    const seatOf = key => seats.filter(each => each.key === key).map(({ room, seat }) => ({ room: room.id, seat: seat.id }))[0] ?? {};
+    const asleep = seats.filter(({ key }) => !sessions.some(session => session.key === key))
+      .map(({ key, room, seat }) => ({ key, agent: seat.agent, label: seat.label, cwd: seat.cwd ?? room.log.about?.cwd, busy: false, room: room.id, seat: seat.id }));
+    const here = { id: this.#self, name: hostname(), files: FILE_LIMITS, agents, sessions: [...sessions.map(session => ({ ...session, ...seatOf(session.key) })), ...asleep] }, text = JSON.stringify(here);
     // Who falls silent says nothing that would make anybody look.
     clearTimeout(this.#again);
     if (sessions.some(({ busy }) => busy)) (this.#again = setTimeout(() => this.look(), STILL / 3)).unref?.();
@@ -405,6 +407,12 @@ export class Rooms {
     return seat;
   }
 
+  /** Its session is lost and it goes on in a new one, which knows of the room only what it is told now: everybody may know. */
+  #lost(room, seat) {
+    seat.lost = true;
+    this.#put(room, seat.id, { afresh: true });
+  }
+
   #bind(room, seat, key) {
     Object.assign(seat, { key, handle: key });
     this.#store('rooms.jsonl', { room: room.id, seat: seat.id, handle: key });
@@ -415,7 +423,7 @@ export class Rooms {
   async #session(room, seat) {
     if (seat.key) return seat.key;
     seat.opening ??= Promise.resolve(seat.cwd ?? this.#peers.folder?.(room.log.about?.cwd) ?? room.log.about?.cwd)
-      .then(cwd => this.#peers.open(seat.agent, cwd, seat.handle))
+      .then(cwd => this.#peers.open(seat.agent, cwd, seat.handle, () => this.#lost(room, seat)))
       .then(key => { this.#bind(room, seat, key); return key; })
       .finally(() => { seat.opening = undefined; });
     return seat.opening;
@@ -435,7 +443,14 @@ export class Rooms {
     if (seat.node !== this.#self) return void this.#toHost(room, seat.node, { wake: { seat: seat.id, text, reply, offer } });
     seat.waking = (seat.waking ?? 0) + 1;
     this.#session(room, seat)
-      .then(async key => this.#peers.wake(key, { text: `${text}\n\n${this.#view(room, seat)}`, ctx: room.ctx, room: room.id, reply, images: await this.#pictures(room, files) }))
+      .then(async key => {
+        const lost = seat.lost ? 'The session you worked in here could not be opened again: this one is new. Of the room you know what follows, and what is in its folder.\n\n' : '';
+        // All that was said is news to it, but for what it is woken with.
+        if (seat.lost) room.told.set(seat.id, new Set([seat.direct]));
+        seat.lost = false;
+        seat.direct = undefined;
+        return this.#peers.wake(key, { text: `${lost}${text}\n\n${this.#view(room, seat)}`, ctx: room.ctx, room: room.id, reply, images: await this.#pictures(room, files) });
+      })
       .catch(error => {
         this.#logger?.warn?.(`rooms: ${seat.id} cannot be reached (${error.message})`);
         this.#trouble(room, seat, error.message);

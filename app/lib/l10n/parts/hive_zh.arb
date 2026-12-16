@@ -119,6 +119,7 @@
   "roomWaitsFor": "要等「{task}」",
   "@roomWaitsFor": {"placeholders": {"task": {"type": "String"}}},
   "hiveTrouble": "没能继续：{reason}",
+  "hiveAfresh": "原来的对话打不开了，换了一个新的接着做",
   "@hiveTrouble": {"placeholders": {"reason": {"type": "String"}}},
   "roomNewTask": "要做什么？",
   "roomHeldUp": "{agent} 在等你允许一个操作",

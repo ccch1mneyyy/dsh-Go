@@ -10,6 +10,7 @@ import 'package:dsh_app/ui/hive/hive_map.dart';
 import 'package:dsh_app/ui/hive/hive_page.dart';
 import 'package:dsh_app/ui/hive/hive_timeline.dart';
 import 'package:dsh_app/ui/hive/room_page.dart';
+import 'package:dsh_app/ui/hive/hive_recipient.dart';
 import 'package:dsh_app/ui/hive/room_side.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
@@ -379,6 +380,21 @@ void main() {
     await run(tester, 600);
     expect(find.byType(RoomSide), findsNothing);
     expect(find.text('对 Codex 说…'), findsOneWidget);
+  });
+
+  testWidgets('sliding left over the dial picks, and does not pull the side out', (tester) async {
+    await open(tester, const RoomPage(room: 'r1'));
+    final finger = await tester.startGesture(tester.getCenter(find.byType(HiveDial)));
+    await tester.pump(const Duration(milliseconds: 500));
+    for (var i = 0; i < 8; i++) {
+      await finger.moveBy(const Offset(-15, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await run(tester, 600);
+    expect(find.byType(RoomSide), findsNothing, reason: 'the finger belongs to the dial');
+    await finger.up();
+    await run(tester, 900);
+    expect(find.byType(RoomSide), findsNothing);
   });
 
   testWidgets('a room says who waits for a permission', (tester) async {

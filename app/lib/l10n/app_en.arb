@@ -4287,6 +4287,7 @@
   "roomFailed": "Not delivered: {reason}",
   "roomWaitsFor": "After “{task}”",
   "hiveTrouble": "could not go on: {reason}",
+  "hiveAfresh": "lost its conversation and goes on in a new one",
   "roomNewTask": "What needs doing?",
   "roomHeldUp": "{agent} waits for your permission",
   "hiveStuck": "Stuck at “{task}”",

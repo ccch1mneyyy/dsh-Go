@@ -15694,6 +15694,9 @@ class L10nEn extends L10n {
   }
 
   @override
+  String get hiveAfresh => 'lost its conversation and goes on in a new one';
+
+  @override
   String get roomNewTask => 'What needs doing?';
 
   @override

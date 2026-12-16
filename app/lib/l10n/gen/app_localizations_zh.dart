@@ -14234,6 +14234,9 @@ class L10nZh extends L10n {
   }
 
   @override
+  String get hiveAfresh => '原来的对话打不开了，换了一个新的接着做';
+
+  @override
   String get roomNewTask => '要做什么？';
 
   @override

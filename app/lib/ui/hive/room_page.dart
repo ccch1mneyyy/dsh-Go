@@ -71,6 +71,7 @@ class _RoomPageState extends ConsumerState<RoomPage> {
   late final Timer _clock;
   final _line = FocusNode();
   final _side = GlobalKey<RoomSideSheetState>();
+  final _dial = GlobalKey();
 
   /// The tasks are open over the capsule.
   bool _board = false;
@@ -234,6 +235,7 @@ class _RoomPageState extends ConsumerState<RoomPage> {
         // On a phone everything else about the room is at the side, a pull to the left away.
         child: RoomSideSheet(
           key: _side,
+          keepOut: _dial,
           side: wide
               ? null
               : RoomSide(
@@ -414,6 +416,7 @@ class _RoomPageState extends ConsumerState<RoomPage> {
           // Everybody in the room. A tap shows who is at what; held, it is the dial that picks
           // whom the next words are for (hive_recipient.dart).
           HiveDial(
+            key: _dial,
             semanticLabel: l10n.hiveRecipientKey(to == null ? l10n.hiveEverybody : hiveAgentName(to.agent, to.label)),
             options: [
               (id: null, agent: '', name: l10n.hiveEverybody),

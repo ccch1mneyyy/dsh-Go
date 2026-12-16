@@ -107,12 +107,12 @@ export class Peers {
     return !this.expects(key) && !this.#parties.get(key)?.turn && Boolean(this.#driver(key)?.idle(key));
   }
 
-  /** A session with `agent`: the one `key` names while it can be had, else a new one. */
-  async open(agent, cwd, key) {
+  /** A session with `agent`: the one `key` names while it can be had, else a new one, of which `afresh` is told. */
+  async open(agent, cwd, key, afresh) {
     if (key && this.describe(key)) return key;
     for (const driver of this.#drivers) {
       if (!(await driver.agents()).some(({ id }) => id === agent)) continue;
-      if (key) try { return await driver.open(agent, cwd, key.slice(key.indexOf('/') + 1)); } catch { /* it is not kept any more */ }
+      if (key) try { return await driver.open(agent, cwd, key.slice(key.indexOf('/') + 1)); } catch { afresh?.(); }
       return driver.open(agent, cwd);
     }
     throw new PeerError(`there is no ${agent} on this host`);

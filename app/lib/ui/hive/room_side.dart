@@ -35,10 +35,14 @@ import 'room_made.dart';
 
 /// [child] with [side] a pull to the left away. Without [side] it is [child] alone.
 class RoomSideSheet extends StatefulWidget {
-  const RoomSideSheet({super.key, required this.child, required this.side});
+  const RoomSideSheet({super.key, required this.child, required this.side, this.keepOut});
 
   final Widget child;
   final Widget? side;
+
+  /// A widget the pull never starts on: its own gestures run on raw pointers (the dial's slide to the left),
+  /// which no arena can tell from this pull.
+  final GlobalKey? keepOut;
 
   @override
   State<RoomSideSheet> createState() => RoomSideSheetState();
@@ -94,8 +98,9 @@ class RoomSideSheetState extends State<RoomSideSheet> with SingleTickerProviderS
       },
       child: RawGestureDetector(
         gestures: {
-          QuickPanelDragRecognizer: GestureRecognizerFactoryWithHandlers<QuickPanelDragRecognizer>(
-            () => QuickPanelDragRecognizer(
+          _SideDrag: GestureRecognizerFactoryWithHandlers<_SideDrag>(
+            () => _SideDrag(
+              keepOut: widget.keepOut,
               isOpen: () => _side.value > 0,
               onStart: () {
                 _side.stop();
@@ -163,6 +168,27 @@ class RoomSideSheetState extends State<RoomSideSheet> with SingleTickerProviderS
         ),
       ),
     );
+  }
+}
+
+class _SideDrag extends QuickPanelDragRecognizer {
+  _SideDrag({
+    required this.keepOut,
+    required super.isOpen,
+    required super.onStart,
+    required super.onDelta,
+    required super.onEnd,
+    super.debugOwner,
+  });
+
+  final GlobalKey? keepOut;
+
+  @override
+  bool isPointerAllowed(PointerDownEvent event) {
+    final box = keepOut?.currentContext?.findRenderObject();
+    final out =
+        box is RenderBox && box.attached && (box.localToGlobal(Offset.zero) & box.size).contains(event.position);
+    return !out && super.isPointerAllowed(event);
   }
 }
 

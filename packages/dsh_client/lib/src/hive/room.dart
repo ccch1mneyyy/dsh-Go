@@ -75,6 +75,9 @@ class RoomRecord {
   /// Why its author could not go on.
   late final String? trouble = asString(json['trouble']);
 
+  /// Its author's session was lost: it goes on in a new one, knowing what the room tells it.
+  late final bool afresh = json['afresh'] == true;
+
   /// The ask this is, or answers.
   late final String? ask = asString(json['ask']);
 

@@ -103,6 +103,36 @@ test('stopping holds everybody until the person speaks; a restart keeps the room
   assert(!again.room(id).paused);
 });
 
+test('a seat keeps its session while that one sleeps, and says so when it is lost', async t => {
+  const play = async ({ text, agent }) => (/says to you/.test(text) ? `${agent} here` : 'PASS');
+  const s = await stage(undefined, ['a', 'b'], play);
+  const id = await s.rooms.open({ agents: ['a', 'b'], cwd: '/work', text: 'wait for me' }); await s.settle();
+  await s.rooms.say({ room: id, to: 'b', text: 'remember the blue door' }); await s.settle();
+  await s.rooms.dispose();
+
+  const again = await stage(t, ['a', 'b'], play, s.dataRoot);
+  const here = async sessions => {
+    let last;
+    for (let n = 0; n < 100; n++) {
+      last = [...again.node.feed('hive').entries.values()].map(([, body]) => body.here).findLast(Boolean)?.sessions.map(({ key, busy, room, seat }) => `${key} ${busy ? 'busy' : 'idle'} ${room === id ? seat : '-'}`);
+      if (String(last) === String(sessions)) return;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.deepEqual(last, sessions);
+  };
+  await here(['a/1 idle a', 'b/2 idle b']);
+  assert.equal(again.sessions.size, 0, 'none of them was opened for it');
+
+  again.forgotten.add('b/2');
+  await again.rooms.say({ room: id, to: 'b', text: 'which door?' }); await again.settle();
+  const [heard] = again.sessions.get('b/1').heard;
+  assert.match(heard, /^The session you worked in here could not be opened again/);
+  assert.match(heard, /New:\n- the person: wait for me\n- the person: remember the blue door$/, 'what the room knows is told again, and what it is woken with once');
+  assert.deepEqual(again.room(id).all().filter(record => record.afresh).map(({ by }) => by), ['b']);
+  assert.equal(again.said(id).at(-1), 'b: b here');
+  await here(['b/1 idle b', 'a/1 idle a']);
+});
+
 test('a record the host was cut off in costs only itself', async t => {
   const play = async ({ text, agent }) => (/says to you/.test(text) ? `${agent} here` : 'PASS');
   const s = await stage(undefined, ['a', 'b'], play);

@@ -25873,6 +25873,12 @@ abstract class L10n {
   /// **'没能继续：{reason}'**
   String hiveTrouble(String reason);
 
+  /// No description provided for @hiveAfresh.
+  ///
+  /// In zh, this message translates to:
+  /// **'原来的对话打不开了，换了一个新的接着做'**
+  String get hiveAfresh;
+
   /// No description provided for @roomNewTask.
   ///
   /// In zh, this message translates to:

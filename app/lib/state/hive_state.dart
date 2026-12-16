@@ -195,7 +195,7 @@ class HiveCell {
   bool get isYou => agent == you;
 }
 
-enum HiveEventKind { say, claim, step, done, need, back, trouble }
+enum HiveEventKind { say, claim, step, done, need, back, trouble, afresh }
 
 /// Something that happened, for the map, the list and the timeline alike.
 @immutable
@@ -504,6 +504,7 @@ class HiveModel {
         continue;
       }
       if (record.trouble case final why?) yield event(HiveEventKind.trouble, why);
+      if (record.afresh) yield event(HiveEventKind.afresh, '');
       final change = record.change, task = view.tasks[record.task];
       if (change == null || task == null) continue;
       final who = cells[change['who'] ?? task.who] ?? from;

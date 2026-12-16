@@ -96,6 +96,8 @@ class HiveMotion extends ChangeNotifier {
         _caption(event.from, event.headline, note: true);
       case HiveEventKind.need || HiveEventKind.back || HiveEventKind.trouble:
         _caption(event.from, event.headline, note: false);
+      case HiveEventKind.afresh:
+        break;
     }
     notifyListeners();
   }

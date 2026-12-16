@@ -37,6 +37,7 @@ String hiveEventText(L10n l10n, HiveEvent event) => switch (event.kind) {
   HiveEventKind.back => l10n.hiveGaveBack(event.text),
   HiveEventKind.need => l10n.hiveAsksYou(event.headline),
   HiveEventKind.trouble => l10n.hiveTrouble(event.headline),
+  HiveEventKind.afresh => l10n.hiveAfresh,
   HiveEventKind.step => event.text,
 };
 
