@@ -2,6 +2,7 @@
 // never reconnect, retry an input, or choose another backend.
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { BadAnswer } from './asks.js';
 import { AgentError } from './hub.js';
 
 const MAX_MESSAGE = 4 * 1024 * 1024;
@@ -135,6 +136,12 @@ export function createAgentCommands(hub, {
     async 'room-stop'(message) {
       await hub.rooms.stop({ room: str(message.room, 64) });
       return {};
+    },
+    // What a session waits for the person to decide (asks.js): `ask` is the id the hive showed.
+    async 'ask-answer'(message) {
+      const key = str(message.key, 1024), ask = str(message.ask, 1024), option = str(message.option, 512), text = str(message.text, 100_000);
+      if (!key || !ask) throw bad('key and ask are required');
+      try { return await hub.answerAsk(key, ask, { option, text }); } catch (error) { throw error instanceof BadAnswer ? bad(error.message) : error; }
     },
     async 'custom-agents'() {
       return { agents: await hub.customAgents() };

@@ -49,7 +49,7 @@ class _Host {
   final asked = <Map<String, Object?>>[];
   _Socket? socket;
 
-  void here(bool busy) => node.append(
+  void here(bool busy, {List<Map<String, Object?>>? asks}) => node.append(
     'hive',
     {
       'here': {
@@ -67,6 +67,7 @@ class _Host {
             'busy': busy,
             'room': 'r1',
             'seat': 'codex',
+            if (asks != null) ...{'waiting': true, 'asks': asks},
           },
         ],
       },
@@ -141,6 +142,64 @@ void main() {
     expect(
       [for (final each in host.asked) (each['op'], each['to'] ?? each['cwd'])],
       [('room-open', '/w'), ('room-say', 'codex')],
+    );
+  });
+
+  test('what a session waits for, as it is asked and answered; an older Host says nothing of it', () async {
+    host.here(false);
+    await watch.start();
+    var view = await until((view) => view.sessions.isNotEmpty);
+    expect(view.sessions.single.waiting, isFalse);
+    expect(view.sessions.single.asks, isEmpty);
+
+    host.here(
+      true,
+      asks: [
+        {
+          'id': 'p1',
+          'kind': 'permission',
+          'title': 'Run a command',
+          'text': 'npm test',
+          'free': false,
+          'options': [
+            {'id': 'allow-once', 'label': 'Allow', 'kind': 'allow-once'},
+            {'id': 'reject', 'label': 'Reject', 'kind': 'reject'},
+          ],
+        },
+        {
+          'id': 'q1#0',
+          'kind': 'question',
+          'title': 'Branch',
+          'free': true,
+          'options': [
+            {'id': '0', 'label': 'main', 'kind': 'choice'},
+            {'label': 'has no id'},
+          ],
+        },
+        {'title': 'has no id either'},
+      ],
+    );
+    view = await until((view) => view.sessions.single.asks.isNotEmpty);
+    final [permission, question] = view.sessions.single.asks;
+    expect(view.sessions.single.waiting, isTrue);
+    expect(
+      (permission.id, permission.kind, permission.title, permission.text, permission.free),
+      ('p1', 'permission', 'Run a command', 'npm test', false),
+    );
+    expect(
+      [for (final option in permission.options) (option.id, option.label, option.kind)],
+      [('allow-once', 'Allow', 'allow-once'), ('reject', 'Reject', 'reject')],
+    );
+    expect((question.id, question.text, question.free, question.options.single.kind), ('q1#0', null, true, 'choice'));
+
+    await watch.answerAsk('codex/1', 'p1', option: 'allow-once');
+    await watch.answerAsk('codex/1', 'q1#0', text: 'my own words');
+    expect(
+      [
+        for (final each in host.asked.skip(host.asked.length - 2))
+          (each['op'], each['ask'], each['option'], each['text']),
+      ],
+      [('ask-answer', 'p1', 'allow-once', null), ('ask-answer', 'q1#0', null, 'my own words')],
     );
   });
 

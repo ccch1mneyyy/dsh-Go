@@ -1,5 +1,27 @@
 part of 'agent_backends_api.dart';
 
+/// What a session waits for the person to decide.
+typedef HiveAsk = ({
+  /// The request's id; answer with [HiveWatch.answer].
+  String id,
+
+  /// `permission` or `question`.
+  String kind,
+
+  /// A permission: what it wants to do, as the agent names it. A question: its header or first words.
+  String title,
+
+  /// The command, file or address a permission is about; a question: the whole question.
+  String? text,
+
+  /// A permission's kinds are the agent's own (`allow-once`, `allow-always`, `reject`); a question's
+  /// choices have the kind `choice`.
+  List<({String id, String label, String kind})> options,
+
+  /// A question that also takes the person's own words.
+  bool free,
+});
+
 /// Somebody at work on a Host: an agent's open session.
 typedef HiveSession = ({
   /// `<agent>/<session>`.
@@ -12,6 +34,9 @@ typedef HiveSession = ({
 
   /// It waits for a permission or an answer in its own conversation.
   bool waiting,
+
+  /// What it waits for, which [HiveWatch.answer] answers. Empty from a Host that does not tell.
+  List<HiveAsk> asks,
 
   /// The room it works in, and as whom.
   String? room,
@@ -147,6 +172,23 @@ class HiveWatch {
     }, onGone: () {});
   }
 
+  static HiveAsk? _askOf(Object? json) {
+    final map = asMap(json), id = asString(map?['id']);
+    if (map == null || id == null) return null;
+    return (
+      id: id,
+      kind: asString(map['kind']) ?? 'permission',
+      title: asString(map['title']) ?? '',
+      text: asString(map['text']),
+      options: [
+        for (final option in asListOrEmpty(map['options']).map(asMapOrEmpty))
+          if (asString(option['id']) case final id?)
+            (id: id, label: asString(option['label']) ?? id, kind: asString(option['kind']) ?? ''),
+      ],
+      free: map['free'] == true,
+    );
+  }
+
   static HiveTalk? _talkOf(Object? json) {
     final map = asMap(json), from = asString(map?['from']), to = asString(map?['to']);
     if (map == null || from == null || to == null) return null;
@@ -182,6 +224,7 @@ class HiveWatch {
               cwd: asString(session['cwd']) ?? '',
               busy: session['busy'] == true,
               waiting: session['waiting'] == true,
+              asks: [for (final ask in asListOrEmpty(session['asks'])) ?_askOf(ask)],
               room: asString(session['room']),
               seat: asString(session['seat']),
               doing: switch (asMap(session['doing'])) {
@@ -253,6 +296,15 @@ class HiveWatch {
   /// Decides what a task waits for.
   Future<void> answer(String room, String task, String text) =>
       _channel.request('room-answer', {'room': room, 'task': task, 'text': text});
+
+  /// Answers what [session] asks ([HiveSession.asks]): the [option] chosen, or the person's own
+  /// [text] for a question that takes it. Somebody may have answered already, here or in the
+  /// agent's own conversation; that is no failure. A question with several parts shows the next
+  /// part once one is answered.
+  ///
+  /// Not `answer`: that name is the room task's above, and Dart cannot have both.
+  Future<void> answerAsk(String session, String ask, {String? option, String? text}) =>
+      _channel.request('ask-answer', {'key': session, 'ask': ask, 'option': ?option, 'text': ?text});
 
   /// Everybody in it stops until the person speaks there again.
   Future<void> stopRoom(String room) => _channel.request('room-stop', {'room': room});

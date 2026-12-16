@@ -35,6 +35,7 @@ import { installationOf, installAgent } from './agent-install.js';
 import { CustomAcpAgents, customAgentRow } from './custom-acp.js';
 import { cleanAgentDiagnostic } from './diagnostics.js';
 import { activeApiKey, agyApiKeyEnv, API_KEY_BACKENDS, listApiKeys, removeApiKey, saveApiKey, useApiKey } from './api-keys.js';
+import { Asks, permissionOf } from './asks.js';
 import { AgentError } from './errors.js';
 import { createHandoff } from './handoff.js';
 import { decodeImages, imageLimits, StagedImages } from './image-input.js';
@@ -529,7 +530,7 @@ export class AgentHub {
     const startedAt = Date.now();
     const live = {
       key, backendId, label: backend.descriptor?.label ?? backendId, session, feed: this.node.feed(`s/${key}`, { maxEntries: MAX_LOG }), awaited: 0, settled: new Map(), lent, images: new Map(), submissions: new Map(), clients: new Set(), lastActive: startedAt, startedAt,
-      staged: new StagedImages(), inputImages: new Map(), cost: new SessionCost(),
+      staged: new StagedImages(), inputImages: new Map(), cost: new SessionCost(), asks: new Asks(() => this.#peers?.asking()),
       instructionPaths: new Set(),
       queue: [], // ACP only: inputs waiting for the turn to end, oldest first ({input, staged, sent})
       model: null, title: null,
@@ -821,6 +822,22 @@ export class AgentHub {
     else questions.respond(requestId, answers);
   }
 
+  /**
+   * Answers what a session asks the person (asks.js). An ask that is gone, because somebody else
+   * answered it or the turn ended, is nothing to complain about: the answer is simply not needed.
+   */
+  async answerAsk(key, askId, answer) {
+    const live = this.#live.get(key);
+    if (!live) return (await this.#peers?.answer(key, askId, answer)) ?? { already: true };
+    const taken = live.asks.answer(askId, answer);
+    if (!taken) return { already: true };
+    if (taken.option) {
+      const { kind, id } = taken.option;
+      this.respondPermission(key, taken.id, kind === 'reject' ? { kind, ...(taken.text ? { message: taken.text } : {}) } : kind === 'allow-always' ? { kind, optionId: id } : { kind });
+    } else if (taken.answers) this.answerQuestion(key, taken.id, { answers: taken.answers });
+    return {};
+  }
+
   async setModel(key, model) {
     return this.#capability(key, 'models', 'cannot switch models').set({ model });
   }
@@ -998,6 +1015,7 @@ export class AgentHub {
     if (this.#live.get(live.key) !== live) return;
     this.#updateTurns(live, batch);
     this.#updateMetadata(live, batch);
+    this.#updateAsks(live, batch);
     live.cost.accept(batch);
     const sent = live.queue[0]?.sent ? live.queue[0].input.clientMessageId : undefined;
     if (sent !== undefined && batch.some(event => event.type === 'user.message' && event.id === sent)) {
@@ -1124,7 +1142,10 @@ export class AgentHub {
   #driver() {
     const live = key => this.#live.get(key);
     const resting = ({ session, activeTurn, queue, cancellation }) => session.status === 'idle' && !activeTurn && queue.length === 0 && !cancellation;
-    const describe = ({ key, backendId, label, title, session }) => ({ key, agent: backendId, label, title, cwd: session.cwd, busy: session.status !== 'idle', ...(session.status === 'requires-action' ? { waiting: true } : {}) });
+    const describe = ({ key, backendId, label, title, session, asks }) => {
+      const asked = asks.list();
+      return { key, agent: backendId, label, title, cwd: session.cwd, busy: session.status !== 'idle', ...(session.status === 'requires-action' || asked.length > 0 ? { waiting: true } : {}), ...(asked.length > 0 ? { asks: asked } : {}) };
+    };
     return {
       owns: key => !key.startsWith('dsh/'),
       agents: async () => {
@@ -1192,6 +1213,17 @@ export class AgentHub {
       if ((event.type === 'session.ready' || event.type === 'model.changed') && event.model !== undefined) live.model = event.model;
       if ((event.type === 'session.ready' || event.type === 'session.title') && event.title !== undefined) live.title = event.title;
     }
+  }
+
+  /** What the session waits for the person to decide, from its requests and when they end. */
+  #updateAsks(live, batch) {
+    for (const event of batch) {
+      if (event.type === 'permission.request') live.asks.permission(permissionOf(event.request));
+      else if (event.type === 'question.request') live.asks.question(event.request);
+      else if (event.type === 'permission.settled' || event.type === 'question.settled') live.asks.settle(event.requestId);
+      else if (event.type === 'turn.end' && event.parentCallId === undefined) live.asks.clear();
+    }
+    if (live.session.status === 'disposed') live.asks.clear();
   }
 
   #updateTurns(live, batch) {
