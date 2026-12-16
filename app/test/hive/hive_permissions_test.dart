@@ -422,4 +422,129 @@ void main() {
     ]);
     expect(watch.answered, [('claude/1', 'p1', 'opt-once', null)]);
   });
+
+  test('hiveSeatEffectiveMode and hiveSeatSyntheticBypass are not shadowed by defaults or another room', () {
+    final r1Log = RoomLog();
+    for (final raw in [
+      {
+        'id': '1.pc.a',
+        'at': [1, 'pc'],
+        'time': 100,
+        'by': 'you',
+        'open': {'title': 'room 1', 'cwd': '/w'},
+      },
+      {
+        'id': '2.pc.a',
+        'at': [2, 'pc'],
+        'time': 101,
+        'by': 'you',
+        'seat': {'id': 'claude', 'agent': 'claude', 'node': 'pc', 'label': 'Claude', 'mode': 'acceptEdits'},
+      },
+      {
+        'id': '3.pc.a',
+        'at': [3, 'pc'],
+        'time': 102,
+        'by': 'you',
+        'seat': {'id': 'codex', 'agent': 'codex', 'node': 'pc', 'label': 'Codex', 'mode': 'read-only'},
+      },
+      {
+        'id': '4.pc.a',
+        'at': [4, 'pc'],
+        'time': 103,
+        'by': 'you',
+        'seat': {'id': 'dsh', 'agent': 'dsh', 'node': 'pc', 'label': 'DSH'},
+      },
+    ]) {
+      r1Log.know(RoomRecord.fromJson(raw)!);
+    }
+
+    final r2Log = RoomLog();
+    for (final raw in [
+      {
+        'id': '1.pc.b',
+        'at': [1, 'pc'],
+        'time': 200,
+        'by': 'you',
+        'open': {'title': 'room 2', 'cwd': '/w'},
+      },
+      {
+        'id': '2.pc.b',
+        'at': [2, 'pc'],
+        'time': 201,
+        'by': 'you',
+        'seat': {'id': 'codex', 'agent': 'codex', 'node': 'pc', 'label': 'Codex', 'mode': 'auto'},
+      },
+    ]) {
+      r2Log.know(RoomRecord.fromJson(raw)!);
+    }
+
+    HiveModel buildModel() => HiveModel.of([
+      HiveSource(
+        host: const HostRef.ssh('pc'),
+        name: 'PC',
+        phone: false,
+        defaultModes: const {'claude': 'default', 'codex': 'auto', 'dsh': 'bypassPermissions'},
+        view: HiveHostView(
+          id: 'pc',
+          name: 'PC',
+          agents: const [
+            (id: 'claude', label: 'Claude'),
+            (id: 'codex', label: 'Codex'),
+            (id: 'dsh', label: 'DSH'),
+          ],
+          sessions: [
+            // Codex has a live synthetic-bypass session in room r2 (NOT r1).
+            hiveSession('codex/1', room: 'r2', busy: true, mode: 'full-access', syntheticBypass: true),
+          ],
+          rooms: {'r1': r1Log, 'r2': r2Log},
+          talk: const [],
+        ),
+      ),
+    ]);
+
+    var model = buildModel();
+    var r1 = model.room('r1')!;
+    final r2 = model.room('r2')!;
+
+    // 1. Unstarted Claude seat keeps initial seat.mode ('acceptEdits'), not global default ('default').
+    final claudeSeat = r1.view.seats['claude']!;
+    final claudeCell = model.cells[r1.cells['claude']];
+    expect(claudeCell?.mode, 'default');
+    expect(hiveSeatEffectiveMode(r1, claudeSeat, claudeCell), 'acceptEdits');
+    expect(hiveSeatSyntheticBypass(r1, claudeCell), isFalse);
+
+    // 2. Unstarted Codex seat in r1 keeps 'read-only' and syntheticBypass=false, NOT shadowed by r2's live session!
+    final r1CodexSeat = r1.view.seats['codex']!;
+    final codexCell = model.cells[r1.cells['codex']];
+    expect(hiveSeatEffectiveMode(r1, r1CodexSeat, codexCell), 'read-only');
+    expect(hiveSeatSyntheticBypass(r1, codexCell), isFalse);
+
+    // 3. Live Codex seat in r2 uses live session mode ('full-access') and syntheticBypass=true.
+    final r2CodexSeat = r2.view.seats['codex']!;
+    final r2CodexCell = model.cells[r2.cells['codex']];
+    expect(hiveSeatEffectiveMode(r2, r2CodexSeat, r2CodexCell), 'full-access');
+    expect(hiveSeatSyntheticBypass(r2, r2CodexCell), isTrue);
+
+    // 4. Unstarted DSH seat with no seat.mode falls back to host default mode ('bypassPermissions').
+    final dshSeat = r1.view.seats['dsh']!;
+    final dshCell = model.cells[r1.cells['dsh']];
+    expect(hiveSeatEffectiveMode(r1, dshSeat, dshCell), 'bypassPermissions');
+    expect(hiveSeatSyntheticBypass(r1, dshCell), isFalse);
+
+    // 5. Updating asleep Claude seat via CRDT seatMode is immediately reflected over global default.
+    r1Log.know(
+      RoomRecord.fromJson({
+        'id': '5.pc.a',
+        'at': [5, 'pc'],
+        'time': 300,
+        'by': 'you',
+        'seatMode': {'seat': 'claude', 'mode': 'bypassPermissions'},
+      })!,
+    );
+    model = buildModel();
+    r1 = model.room('r1')!;
+    expect(hiveSeatEffectiveMode(r1, r1.view.seats['claude']!, model.cells[r1.cells['claude']]), 'bypassPermissions');
+    expect(hiveSeatEffectiveMode(r1, r1.view.seats['claude']!, null), 'bypassPermissions');
+    expect(hiveSeatSyntheticBypass(r1, null), isFalse);
+  });
 }

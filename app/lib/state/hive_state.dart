@@ -641,6 +641,20 @@ Future<void> setHiveSeatMode(HiveRoom room, String seatId, String mode) async {
   await watch.setSeatMode(room.id, seatId, mode);
 }
 
+/// Effective permission mode of [seat] in [room]: uses [cell.mode] only when
+/// [cell] has a live session in [room], otherwise prefers the room's recorded
+/// [seat.mode] so global defaults or another room's session never shadow it.
+String? hiveSeatEffectiveMode(HiveRoom room, RoomSeat seat, HiveCell? cell) {
+  if (cell != null && cell.session != null && cell.room == room.id && cell.mode != null) {
+    return cell.mode;
+  }
+  return seat.mode ?? cell?.mode;
+}
+
+/// Whether [cell] is running Host-side synthetic bypass specifically for [room].
+bool hiveSeatSyntheticBypass(HiveRoom room, HiveCell? cell) =>
+    cell != null && cell.session != null && cell.room == room.id && cell.syntheticBypass;
+
 /// Escalates [cell] to its backend's bypass mode (per-seat in [room] when it
 /// sits in [room], else on its live session), falling back to answering [ask]
 /// once on older Hosts that predate seat/session mode switching.
