@@ -17,15 +17,22 @@
 //     2 台设备在线                   ⚙
 // ```
 
+import 'dart:async';
 import 'dart:ui' show lerpDouble;
 
+import 'package:dsh_client/dsh_client.dart' show AgentBackendInfo, AgentLiveSession;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/agent_backend_state.dart';
+import '../../state/agent_known_state.dart';
+import '../../state/agent_live_state.dart';
+import '../../state/connection_state.dart';
 import '../../state/drawer_view_state.dart';
 import '../../state/hive_state.dart';
 import '../../state/workspaces_state.dart';
+import '../../ui/chat/agent/agent_mark.dart';
 import '../../ui/common/scroll_edge_fade.dart';
 import '../../ui/common/status_dot.dart';
 import '../../ui/shell/drawer/drawer_actions.dart' show openDrawerViewOptions;
@@ -34,6 +41,7 @@ import '../../ui/shell/sessions_drawer.dart';
 import '../../ui/theme/app_icons.dart';
 import '../../ui/theme/theme.dart';
 import '../../ui/workspace/workspace_switcher.dart';
+import '../dsh_presence.dart';
 import '../this_computer.dart';
 import 'desktop_bits.dart';
 import 'desktop_layout_state.dart';
@@ -51,6 +59,7 @@ class DesktopSidebar extends ConsumerWidget {
     required this.onChatShown,
     required this.onSettings,
     required this.onManageWorkspaces,
+    this.onAgentSignIn,
   });
 
   /// 0 open, 1 folded; anything between while it moves (used when [foldListenable] is omitted).
@@ -65,10 +74,13 @@ class DesktopSidebar extends ConsumerWidget {
   final ValueChanged<DesktopSection> onSection;
   final VoidCallback onNewChat;
 
-  /// A conversation was picked in the list.
+  /// A conversation was picked in the list, or an agent engine pill was clicked.
   final VoidCallback onChatShown;
   final VoidCallback onSettings;
   final VoidCallback onManageWorkspaces;
+
+  /// Opens sign-in beside the sidebar when an agent needs an account before use.
+  final ValueChanged<String>? onAgentSignIn;
 
   /// Every icon in the column stands on this line, folded or not.
   static const iconCentre = DesktopTitleBar.foldKeyCentre;
@@ -92,6 +104,7 @@ class DesktopSidebar extends ConsumerWidget {
             onNewChat: onNewChat,
             onChatShown: onChatShown,
             onManageWorkspaces: onManageWorkspaces,
+            onAgentSignIn: onAgentSignIn,
           ),
         ),
       ),
@@ -297,17 +310,24 @@ class _NavRow extends StatelessWidget {
   }
 }
 
-/// The drawer's list and filters, under a line with the workspace and new chat.
+/// The drawer's list and filters, under the agent engine switcher and the workspace row.
 class _Chats extends ConsumerWidget {
-  const _Chats({required this.onNewChat, required this.onChatShown, required this.onManageWorkspaces});
+  const _Chats({
+    required this.onNewChat,
+    required this.onChatShown,
+    required this.onManageWorkspaces,
+    this.onAgentSignIn,
+  });
 
   final VoidCallback onNewChat;
   final VoidCallback onChatShown;
   final VoidCallback onManageWorkspaces;
+  final ValueChanged<String>? onAgentSignIn;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n, theme = Theme.of(context), colors = DshColors.of(context);
+    final external = ref.watch(activeAgentBackendProvider) != null;
     final switcher =
         ref.watch(workspacesProvider.select((s) => s.ready)) || ref.watch(drawerScopeProvider)?.readOnly == true;
     return Material(
@@ -315,6 +335,9 @@ class _Chats extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          RepaintBoundary(
+            child: DesktopAgentSwitcher(onChatShown: onChatShown, onSignIn: onAgentSignIn),
+          ),
           Padding(
             padding: const EdgeInsets.only(right: DesktopSidebar.edge),
             child: Row(
@@ -330,12 +353,14 @@ class _Chats extends ConsumerWidget {
                           ),
                         ),
                 ),
-                DesktopKey(
-                  icon: AppIcons.more,
-                  tooltip: l10n.shellChatList,
-                  onPressed: () => openDrawerViewOptions(context, ref),
-                ),
-                const SizedBox(width: 2),
+                if (!external) ...[
+                  DesktopKey(
+                    icon: AppIcons.more,
+                    tooltip: l10n.shellChatList,
+                    onPressed: () => openDrawerViewOptions(context, ref),
+                  ),
+                  const SizedBox(width: 2),
+                ],
                 DesktopKey(
                   icon: AppIcons.newChat,
                   tooltip: '${l10n.commonNewChat}  ${commandKeys('N')}',
@@ -344,13 +369,149 @@ class _Chats extends ConsumerWidget {
               ],
             ),
           ),
-          const SizedBox(height: 6),
-          const DrawerFilterBar(),
+          if (!external) ...[
+            const SizedBox(height: 6),
+            const DrawerFilterBar(),
+          ],
           const SizedBox(height: 2),
           Expanded(
             child: ScrollEdgeFade(child: DrawerSessionList(onClose: onChatShown)),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Compact mouse-friendly agent switcher above the desktop sidebar's conversation list.
+class DesktopAgentSwitcher extends ConsumerWidget {
+  const DesktopAgentSwitcher({super.key, required this.onChatShown, this.onSignIn});
+
+  final VoidCallback onChatShown;
+  final ValueChanged<String>? onSignIn;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    // Trigger cached agent detection promptly on desktop startup so the switcher
+    // populates without requiring a visit to AgentsPage first.
+    final backends = ref.watch(agentBackendsProvider.select((s) => s.value?.backends));
+    final known = ref.watch(knownAgentsProvider);
+    final effectiveKnown = known.isNotEmpty
+        ? known
+        : knownAgentsFromBackends(backends ?? const <AgentBackendInfo>[]);
+    final hasNativeDsh = hostHasNativeDsh(
+      connectionHasDsh: ref.watch(activeConnectionProvider.select((c) => c.value?.hasDsh)),
+      dshInstalled: ref.watch(dshPresenceProvider.select((d) => d.value?.installed == true)),
+    );
+    final options = resolveAgentEngineOptions(
+      known: effectiveKnown,
+      dshLabel: l10n.agentBackendDsh,
+      hasNativeDsh: hasNativeDsh,
+    );
+    if (options.isEmpty) return const SizedBox.shrink();
+
+    final choice = ref.watch(agentBackendChoiceProvider);
+    final live = TickerMode.valuesOf(context).enabled
+        ? ref.watch(agentLiveProvider).value ?? const <AgentLiveSession>[]
+        : const <AgentLiveSession>[];
+    StatusTone? toneOf(String id) {
+      final mine = live.where((s) => s.backendId == id);
+      if (mine.any((s) => s.status == 'requires-action')) return StatusTone.warn;
+      return mine.any((s) => s.status == 'running') ? StatusTone.busy : null;
+    }
+
+    void pick(AgentEngineOption option) {
+      if (option.signInMissing && option.backendId != null) {
+        onSignIn?.call(option.backendId!);
+        return;
+      }
+      if (choice != option.backendId) {
+        unawaited(ref.read(agentBackendChoiceProvider.notifier).select(option.backendId));
+      }
+      onChatShown();
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(DesktopSidebar.edge, 0, DesktopSidebar.edge, 10),
+      child: Wrap(
+        spacing: 5,
+        runSpacing: 5,
+        children: [
+          for (final option in options)
+            _DesktopAgentPill(
+              key: ValueKey('desktop-agent-pill-${option.backendId ?? AgentMark.dshId}'),
+              option: option,
+              selected: choice == option.backendId,
+              tone: option.backendId == null ? null : toneOf(option.backendId!),
+              onTap: () => pick(option),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DesktopAgentPill extends StatelessWidget {
+  const _DesktopAgentPill({
+    super.key,
+    required this.option,
+    required this.selected,
+    required this.onTap,
+    this.tone,
+  });
+
+  final AgentEngineOption option;
+  final bool selected;
+  final StatusTone? tone;
+  final VoidCallback onTap;
+
+  static final _pillRadius = BorderRadius.circular(999);
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final ink = selected ? scheme.surface : scheme.onSurfaceVariant;
+    final rest = selected
+        ? scheme.onSurface
+        : dark
+        ? Colors.white.withValues(alpha: 0.07)
+        : scheme.onSurface.withValues(alpha: 0.05);
+    return DesktopHover(
+      onTap: onTap,
+      selected: selected,
+      semanticLabel: option.label,
+      borderRadius: _pillRadius,
+      rest: rest,
+      child: SizedBox(
+        height: 28,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 9),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AgentGlyph(id: option.iconId, label: option.label, size: 14, color: ink),
+              const SizedBox(width: 5),
+              Flexible(
+                child: Text(
+                  option.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  softWrap: false,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    fontSize: 12.5,
+                    height: 1.1,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    color: ink,
+                  ),
+                ),
+              ),
+              if (tone case final tone?) ...[const SizedBox(width: 5), StatusDot(tone: tone, size: 6)],
+            ],
+          ),
+        ),
       ),
     );
   }

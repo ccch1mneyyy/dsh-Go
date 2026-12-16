@@ -128,10 +128,11 @@ class AgentSessionsController extends Notifier<AgentSessionsState> {
   }
 
   /// [refresh], unless the Host was asked a moment ago and nothing has
-  /// happened since: the list coming into view.
+  /// happened since: the list coming into view. Always fetches when nothing is loaded yet.
   void refreshIfStale() {
+    if (_id == null || _client == null) return;
     final at = _askedAt[_id];
-    if (at == null || DateTime.now().difference(at) > _fresh) unawaited(refresh());
+    if (!state.loaded || at == null || DateTime.now().difference(at) > _fresh) unawaited(refresh());
   }
 
   /// [refresh] in a second (what just happened has reached the agent's
@@ -151,7 +152,6 @@ class AgentSessionsController extends Notifier<AgentSessionsState> {
     final client = _client;
     final backend = _backend;
     if (id == null || client == null) return;
-    _askedAt[id] = DateTime.now();
     if (!state.refreshing) state = AgentSessionsState(sessions: state.sessions, loaded: state.loaded, refreshing: true);
     final lang = appL10n.localeName.startsWith('zh') ? 'zh' : 'en';
     try {
@@ -159,6 +159,9 @@ class AgentSessionsController extends Notifier<AgentSessionsState> {
       if (!ref.mounted || id != _id) return;
       final sessions = [...listed]..sort((a, b) => (b.updatedAt ?? DateTime(0)).compareTo(a.updatedAt ?? DateTime(0)));
       _memory[id] = sessions;
+      // Stamp freshness only after a completed fetch so a cancelled or disposed request never
+      // suppresses the next mount's load and leaves the skeleton stuck.
+      _askedAt[id] = DateTime.now();
       state = AgentSessionsState(sessions: sessions, loaded: true);
       unawaited(_keep(sessions));
     } catch (_) {
@@ -293,11 +296,17 @@ class _AgentSessionDrawerListState extends ConsumerState<AgentSessionDrawerList>
     final rows = ref.watch(agentSessionRowsProvider(cwd));
     final sessions = ref.read(agentSessionsProvider(cwd).notifier);
 
-    // Opened, or on another list while open: what changed on the Host
+    // Opened, reconnected, or on another list while open: what changed on the Host
     // meanwhile is asked for behind the rows. Closed, nothing is asked.
     final shown = TickerMode.valuesOf(context).enabled && ModalRoute.isCurrentOf(context) != false;
-    final which = (ref.watch(activeHostProvider), backend, cwd);
-    if (shown && (!_shown || which != _list)) scheduleMicrotask(sessions.refreshIfStale);
+    final client = ref.watch(activeConnectionProvider.select((c) => c.value?.client));
+    final which = (ref.watch(activeHostProvider), client, backend, cwd);
+    final needsInitialLoad = client != null && !list.loaded && !list.refreshing && !list.failed;
+    if (shown && (!_shown || which != _list || needsInitialLoad)) {
+      scheduleMicrotask(() {
+        if (mounted) ref.read(agentSessionsProvider(cwd).notifier).refreshIfStale();
+      });
+    }
     _shown = shown;
     _list = which;
     // A turn's end changes the list: a new session, a title, the order.

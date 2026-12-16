@@ -20,6 +20,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/agent_install_state.dart';
+import '../../state/agent_known_state.dart' show acpDshBackendId;
 import '../../ui/chat/agent/agent_mark.dart';
 import '../../ui/common/fluid_bits.dart' show DrawnCheck;
 import '../../ui/common/status_dot.dart' show StatusTone;
@@ -268,9 +269,12 @@ class _ScanState extends ConsumerState<_Scan> {
     final snapshot = ref.watch(agentBackendsProvider);
     final dsh = ref.watch(dshPresenceProvider).value;
     final starting = ref.watch(thisComputerProvider.select((c) => c.phase == ThisComputerPhase.starting));
+    final hideAcpDsh = dsh != null && dsh.installed;
     final backends = [
       for (final backend in snapshot.value?.backends ?? const <AgentBackendInfo>[])
-        if (!backend.acp || backend.installed || backend.id == 'acp:agy') backend,
+        if ((!hideAcpDsh || backend.id != acpDshBackendId) &&
+            (!backend.acp || backend.installed || backend.id == 'acp:agy'))
+          backend,
     ];
     final rows = <Widget Function(bool lit)>[
       if (dsh != null) (lit) => _DshRow(dsh: dsh, lit: lit),
@@ -647,8 +651,12 @@ class _Ready extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n, theme = Theme.of(context);
+    final dsh = ref.watch(dshPresenceProvider).value;
+    final hideAcpDsh = dsh != null && dsh.installed;
     final backends = ref.watch(agentBackendsProvider).value?.backends ?? const <AgentBackendInfo>[];
-    final ready = backends.where((b) => agentBackendStatus(l10n, b).$1 == StatusTone.ok).length;
+    final ready = backends
+        .where((b) => (!hideAcpDsh || b.id != acpDshBackendId) && agentBackendStatus(l10n, b).$1 == StatusTone.ok)
+        .length;
     final said = [
       if (ready > 0) l10n.desktopReadyAgents(ready),
       if (phone != null) l10n.desktopReadyPhone(phone!.name),

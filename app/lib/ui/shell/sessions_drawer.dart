@@ -250,12 +250,13 @@ class SessionsDrawer extends ConsumerWidget {
             ],
           ),
         ),
-      SmoothSize(
-        duration: AppMotion.of(context, AppMotion.standard),
-        curve: AppMotion.std,
-        alignment: Alignment.topCenter,
-        child: const DrawerFilterBar(),
-      ),
+      if (ref.watch(activeAgentBackendProvider) == null)
+        SmoothSize(
+          duration: AppMotion.of(context, AppMotion.standard),
+          curve: AppMotion.std,
+          alignment: Alignment.topCenter,
+          child: const DrawerFilterBar(),
+        ),
     ];
     final list = ScrollEdgeFade(
       child: DrawerSessionList(onClose: onClose, now: now),
@@ -469,6 +470,7 @@ class _ViewOptionsKey extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(activeAgentBackendProvider) != null) return const SizedBox.shrink();
     final scope = ref.watch(drawerScopeProvider);
     final filtered = ref.watch(drawerFilterProvider) != DrawerFilter.all;
     ref.watch(sessionsProvider);

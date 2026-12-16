@@ -26,11 +26,14 @@ import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../desktop/dsh_presence.dart';
 import '../../desktop/platform.dart';
+import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/agent_host_state.dart';
 import '../../state/agent_install_state.dart';
+import '../../state/agent_known_state.dart';
 import '../../state/agent_live_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/hosts_state.dart';
@@ -53,9 +56,12 @@ import 'model_channels_page.dart';
 import 'agent_sign_in_page.dart' show AgentRowSpinner, agentSignInSummary;
 
 class AgentsPage extends ConsumerWidget {
-  const AgentsPage({super.key});
+  const AgentsPage({super.key, this.onSelected});
 
   static Route<void> route() => MaterialPageRoute<void>(builder: (_) => const AgentsPage());
+
+  /// Called after switching to an agent (or DSH) in one click; desktop jumps straight to chat.
+  final VoidCallback? onSelected;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -97,24 +103,45 @@ class AgentsPage extends ConsumerWidget {
 
     final choice = ref.watch(agentBackendChoiceProvider);
     final installs = ref.watch(agentInstallsProvider);
+    final hasNativeDsh = hostHasNativeDsh(
+      connectionHasDsh: connection.hasDsh,
+      dshInstalled: ref.watch(dshPresenceProvider.select((d) => d.value?.installed == true)),
+    );
+    final acpDshInstalled = backends.any((b) => b.id == acpDshBackendId && b.installed);
+    final showNativeDsh = hasNativeDsh || !acpDshInstalled;
+    final visibleBackends = [
+      for (final b in backends)
+        if (!showNativeDsh || b.id != acpDshBackendId) b,
+    ];
     // The host sheet's split: the native adapters and agy first, other ACP
     // agents with them once installed.
     final main = [
-      for (final b in backends)
+      for (final b in visibleBackends)
         if (!b.acp || b.id == 'acp:agy' || b.installed || b.id == choice) b,
     ];
     final more = [
-      for (final b in backends)
+      for (final b in visibleBackends)
         if (!main.contains(b)) b,
     ];
     final ready = main.where((b) => agentBackendStatus(l10n, b).$1 == StatusTone.ok).length;
     void push(Route<void> route) => unawaited(Navigator.of(context).push(route));
+    Future<void> useEngine(String? backendId) async {
+      final navigator = Navigator.of(context);
+      Feel.tick();
+      await ref.read(agentBackendChoiceProvider.notifier).select(backendId);
+      if (onSelected != null) {
+        onSelected!();
+      } else if (navigator.mounted && navigator.canPop()) {
+        navigator.popUntil((route) => route.isFirst);
+      }
+    }
 
     Widget row(AgentBackendInfo backend) {
       final progress = installs[backend.id];
       final installing = progress != null;
       final (tone, state) = agentBackendStatus(l10n, backend, installing: installing);
       final signIn = agentSignInSummary(l10n, backend);
+      final canQuickUse = !installing && backend.installed && choice != backend.id && tone == StatusTone.ok;
       final about = installing
           ? (progress.isEmpty ? state : progress)
           : !backend.installed
@@ -135,6 +162,19 @@ class AgentsPage extends ConsumerWidget {
             ? FormSmallButton(
                 label: l10n.agentSettingsInstall,
                 onPressed: () => unawaited(installAgentWithNotice(context, ref, backend)),
+              )
+            : canQuickUse
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ProviderDot(tone),
+                  const SizedBox(width: 6),
+                  FormSmallButton(
+                    key: ValueKey('agent-use-${backend.id}'),
+                    label: l10n.agentsUse,
+                    onPressed: () => unawaited(useEngine(backend.id)),
+                  ),
+                ],
               )
             : ProviderDot(tone),
         chevron: !installing && (backend.installed || backend.installVersion == null),
@@ -173,14 +213,30 @@ class AgentsPage extends ConsumerWidget {
         ],
         ListPageCard(
           children: [
-            ListPageRow(
-              leading: const AgentMark.dsh(),
-              title: l10n.agentBackendDsh,
-              subtitle: l10n.agentBackendDshSubtitle,
-              badge: choice == null ? BotTag(l10n.agentsInUse) : null,
-              // DSH's own accounts and keys are the model channels.
-              onTap: () => push(MaterialPageRoute<void>(builder: (_) => const ProvidersPage())),
-            ),
+            if (showNativeDsh)
+              ListPageRow(
+                leading: const AgentMark.dsh(),
+                title: l10n.agentBackendDsh,
+                subtitle: l10n.agentBackendDshSubtitle,
+                badge: choice == null ? BotTag(l10n.agentsInUse) : null,
+                trailing: choice != null && hasNativeDsh
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const ProviderDot(StatusTone.ok),
+                          const SizedBox(width: 6),
+                          FormSmallButton(
+                            key: const ValueKey('agent-use-dsh'),
+                            label: l10n.agentsUse,
+                            onPressed: () => unawaited(useEngine(null)),
+                          ),
+                        ],
+                      )
+                    : null,
+                chevron: true,
+                // DSH's own accounts and keys are the model channels.
+                onTap: () => push(MaterialPageRoute<void>(builder: (_) => const ProvidersPage())),
+              ),
             for (final backend in main) row(backend),
           ],
         ),

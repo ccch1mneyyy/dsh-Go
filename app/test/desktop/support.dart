@@ -185,13 +185,19 @@ const sampleAgents = [
 ];
 
 class _Known extends KnownAgents {
+  _Known(this.items);
+
+  final List<KnownAgent> items;
+
   @override
-  List<KnownAgent> build() => const [
-    KnownAgent(id: 'claude', label: 'Claude Code'),
-    KnownAgent(id: 'codex', label: 'Codex'),
-    KnownAgent(id: 'acp:agy', label: 'Antigravity'),
-  ];
+  List<KnownAgent> build() => items;
 }
+
+const sampleKnownAgents = [
+  KnownAgent(id: 'claude', label: 'Claude Code'),
+  KnownAgent(id: 'codex', label: 'Codex'),
+  KnownAgent(id: 'acp:agy', label: 'Antigravity'),
+];
 
 class FixedDesktopLayout extends DesktopLayoutController {
   FixedDesktopLayout(this.initial);
@@ -252,6 +258,8 @@ List<Override> desktopOverrides({
   bool firstRunDone = true,
   bool panelOpen = true,
   List<AgentBackendInfo> agents = sampleAgents,
+  List<KnownAgent> knownAgents = sampleKnownAgents,
+  List<AgentLiveSession> liveAgents = const [],
   List<HiveSource> Function()? hive,
   DshPresence? dsh = sampleDsh,
 }) => [
@@ -296,11 +304,11 @@ List<Override> desktopOverrides({
               ),
     ],
   ),
-  knownAgentsProvider.overrideWith(_Known.new),
+  knownAgentsProvider.overrideWith(() => _Known(knownAgents)),
   hiveClockProvider.overrideWithValue(() => hiveNow),
   agentNewChatCwdProvider.overrideWithValue('/work/dsh-app'),
-  agentBackendsProvider.overrideWith((ref) async => AgentBackendsSnapshot(backends: agents, live: const [])),
-  agentLiveProvider.overrideWith((ref) async => const []),
+  agentBackendsProvider.overrideWith((ref) async => AgentBackendsSnapshot(backends: agents, live: liveAgents)),
+  agentLiveProvider.overrideWith((ref) async => liveAgents),
   agentHostSettingsProvider.overrideWith((ref) async => null),
   modelChannelsProvider.overrideWith((ref) async => null),
   dshPresenceProvider.overrideWith(() => FakeDsh(dsh)),

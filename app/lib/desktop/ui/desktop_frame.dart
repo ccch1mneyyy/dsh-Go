@@ -28,6 +28,7 @@ import '../../state/sessions_state.dart' show currentSessionProvider;
 import '../../ui/chat/chat_chrome.dart' show ChatViewport;
 import '../../ui/hive/hive_front.dart';
 import '../../ui/hive/hive_page.dart';
+import '../../ui/remote/agent_sign_in_page.dart';
 import '../../ui/remote/agents_page.dart';
 import '../../ui/settings/settings_screen.dart';
 import '../../ui/shell/adaptive/adaptive_layout.dart';
@@ -66,6 +67,8 @@ class DesktopFrameState extends ConsumerState<DesktopFrame> with SingleTickerPro
 
   /// Built once first shown, then kept: each part stays as it was left.
   final _shown = <DesktopSection>{};
+  bool _searching = false;
+  final _settingsOn = <DesktopSection>{};
 
   // Memoize derived desktop themes: desktopScrollbars() allocates fresh
   // WidgetStateProperty closures on each call, which would otherwise invalidate
@@ -104,6 +107,11 @@ class DesktopFrameState extends ConsumerState<DesktopFrame> with SingleTickerPro
     _navigators[DesktopSection.chat]!.currentState?.popUntil((route) => route.isFirst);
   }
 
+  void _signInAgent(String backendId) {
+    _showChat();
+    unawaited(_navigators[DesktopSection.chat]!.currentState?.push(AgentSignInPage.route(backendId, choose: true)));
+  }
+
   void _newChat() {
     if (ref.read(activeAgentBackendProvider) != null) {
       unawaited(ref.read(agentChatProvider.notifier).newChat());
@@ -114,17 +122,36 @@ class DesktopFrameState extends ConsumerState<DesktopFrame> with SingleTickerPro
   }
 
   Future<void> _search() async {
+    if (_searching) return;
     ref.read(desktopSectionProvider.notifier).show(DesktopSection.chat);
     final navigator = _navigators[DesktopSection.chat]!.currentState;
     if (navigator == null) return;
-    final id = await showSessionSearch(navigator.context);
-    if (id == null || !mounted) return;
-    ref.read(currentSessionProvider.notifier).select(id);
-    _showChat();
+    _searching = true;
+    try {
+      final id = await showSessionSearch(navigator.context);
+      if (id == null || !mounted) return;
+      ref.read(currentSessionProvider.notifier).select(id);
+      _showChat();
+    } finally {
+      _searching = false;
+    }
   }
 
   /// Settings, and every other page, open beside the sidebar over the part in front.
   void push(Widget page) => unawaited(_front?.push(MaterialPageRoute<void>(builder: (_) => page)));
+
+  void _openSettings() {
+    final section = ref.read(desktopSectionProvider);
+    if (_settingsOn.contains(section)) return;
+    final front = _front;
+    if (front == null) return;
+    _settingsOn.add(section);
+    unawaited(
+      front.push(MaterialPageRoute<void>(builder: (_) => const SettingsScreen())).whenComplete(() {
+        _settingsOn.remove(section);
+      }),
+    );
+  }
 
   void _back() => unawaited(_front?.maybePop());
 
@@ -143,16 +170,29 @@ class DesktopFrameState extends ConsumerState<DesktopFrame> with SingleTickerPro
       chat: widget.chat,
       panel: widget.panel,
       section: section,
+      onChatShown: _showChat,
       child: Theme(
         data: _desktopTheme,
         child: RightClickAsLongPress(
           child: DesktopShortcuts(
-            onSearch: _search,
-            onNewChat: _newChat,
-            onSection: show,
-            onFold: _toggleFold,
-            onSettings: () => push(const SettingsScreen()),
-            onBack: _back,
+            onSearch: () {
+              if (!firstRun) unawaited(_search());
+            },
+            onNewChat: () {
+              if (!firstRun) _newChat();
+            },
+            onSection: (s) {
+              if (!firstRun) show(s);
+            },
+            onFold: () {
+              if (!firstRun) _toggleFold();
+            },
+            onSettings: () {
+              if (!firstRun) _openSettings();
+            },
+            onBack: () {
+              if (!firstRun) _back();
+            },
             child: Focus(
               autofocus: true,
               onKeyEvent: desktopNewLine,
@@ -225,8 +265,9 @@ class DesktopFrameState extends ConsumerState<DesktopFrame> with SingleTickerPro
         onSection: show,
         onNewChat: _newChat,
         onChatShown: _showChat,
-        onSettings: () => push(const SettingsScreen()),
+        onSettings: _openSettings,
         onManageWorkspaces: () => push(const WorkspacesPage()),
+        onAgentSignIn: _signInAgent,
       ),
     );
     return Row(
@@ -277,11 +318,18 @@ class DesktopFrameState extends ConsumerState<DesktopFrame> with SingleTickerPro
 /// What the pages at the bottom of each stack show; they read it from here, so the
 /// conversation they hold follows the shell.
 class _FrameContent extends InheritedWidget {
-  const _FrameContent({required this.chat, required this.panel, required this.section, required super.child});
+  const _FrameContent({
+    required this.chat,
+    required this.panel,
+    required this.section,
+    required this.onChatShown,
+    required super.child,
+  });
 
   final Widget chat;
   final Widget? panel;
   final DesktopSection section;
+  final VoidCallback onChatShown;
 
   static _FrameContent of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<_FrameContent>()!;
 
@@ -299,7 +347,7 @@ class _Root extends StatelessWidget {
     DesktopSection.chat => const _ChatColumns(),
     DesktopSection.hive => const HiveInFront(child: HivePage()),
     DesktopSection.devices => const DevicesPage(),
-    DesktopSection.agents => const AgentsPage(),
+    DesktopSection.agents => AgentsPage(onSelected: _FrameContent.of(context).onChatShown),
   };
 }
 
