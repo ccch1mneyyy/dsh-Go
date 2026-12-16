@@ -273,21 +273,26 @@ export class AgentHub {
     }
   }
 
-  #detect(backend, host, { refresh = false, cwd, locale } = {}) {
+  #probe(backend, host) {
+    if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+    const detecting = backend.detect(host).catch(() => ({ installed: false }))
+      .finally(() => this.#detecting.delete(detecting));
+    this.#detecting.add(detecting);
+    return withTimeout(
+      detecting,
+      this.#phone && kindOf(backend.id) === 'acp' ? PHONE_ACP_DETECT_TIMEOUT_MS : DETECT_TIMEOUT_MS,
+      { installed: false, hint: 'detection timed out' },
+    );
+  }
+
+  #detect(backend, host, { refresh = false, cwd, locale }) {
     if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
     const key = `${backend.id}\0${cwd}\0${locale}`;
     const existing = refresh ? undefined : this.#detectPending.get(key);
     if (existing !== undefined) return existing;
     const seq = (this.#detectSeq.get(backend.id) ?? 0) + 1;
     this.#detectSeq.set(backend.id, seq);
-    const detecting = backend.detect(host).catch(() => ({ installed: false }))
-      .finally(() => this.#detecting.delete(detecting));
-    this.#detecting.add(detecting);
-    const pending = withTimeout(
-      detecting,
-      this.#phone && kindOf(backend.id) === 'acp' ? PHONE_ACP_DETECT_TIMEOUT_MS : DETECT_TIMEOUT_MS,
-      { installed: false, hint: 'detection timed out' },
-    ).then(detection => {
+    const pending = this.#probe(backend, host).then(detection => {
       if (!this.#disposed && this.#detectSeq.get(backend.id) === seq) {
         this.#detected.set(backend.id, { at: Date.now(), cwd, locale, detection });
       }
@@ -421,7 +426,7 @@ export class AgentHub {
   async #installBackend(backend, module, job) {
     const result = await installAgent(backend.id, module, this.#dataRoot, {
       signal: this.#stopInstall.signal,
-      verify: () => this.#detect(backend, this.#host(backend.id, process.cwd())),
+      verify: () => this.#probe(backend, this.#host(backend.id, process.cwd())),
       onProgress: progress => {
         if (progress.stage === 'output') this.#logger?.debug?.(`agents[${backend.id}] install: ${progress.text}`);
         job.progress = progress;
