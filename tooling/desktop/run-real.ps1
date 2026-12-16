@@ -44,6 +44,14 @@ try {
   if (-not $process.WaitForExit(600000)) { $process.Kill(); 'timed out' }
   "exit $($process.ExitCode); report: $(Join-Path $Out 'real.json')"
 } finally {
+  # What the host and the DSH it started said, for the report; then the DSH it started goes (a host leaves it running).
+  $agents = Join-Path $env:USERPROFILE '.dsh-go/agents'
+  foreach ($log in 'logs/agent-host.log', 'dsh/web.log') {
+    $from = Join-Path $agents $log
+    if (Test-Path $from) { Copy-Item $from (Join-Path $Out ('host-' + ($log -replace '/', '-'))) -Force }
+  }
+  $pidFile = Join-Path $agents 'dsh/web.pid'
+  if (Test-Path $pidFile) { Stop-Process -Id ([int](Get-Content $pidFile -Raw)) -Force -ErrorAction SilentlyContinue }
   Start-Sleep -Seconds 3
   # Junctions inside would make Remove-Item walk out of the folder; Node's rmSync does not.
   & node -e "require('fs').rmSync(process.argv[1], { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })" $profileDir

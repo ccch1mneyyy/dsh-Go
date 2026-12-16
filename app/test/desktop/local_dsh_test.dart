@@ -4,6 +4,7 @@
 @Timeout(Duration(minutes: 3))
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dsh_app/desktop/dsh_presence.dart';
@@ -41,6 +42,16 @@ void _installFakeDsh(Directory folder) {
 }
 
 void main() {
+  test('the firewall of this computer can be read without asking for anything', () async {
+    final result = await Process.run('node', [
+      '--input-type=module',
+      '-e',
+      "import { firewallState } from './../runtime/agent-host/lib/gateway/firewall.js'; console.log(String(await firewallState()))",
+    ]);
+    expect(result.exitCode, 0, reason: '${result.stderr}');
+    expect('${result.stdout}'.trim(), Platform.isWindows ? anyOf('allowed', 'blocked', 'missing', 'null') : 'null');
+  }, skip: missingForRealHost());
+
   final skip = missingForRealHost();
   late Directory home;
   setUp(() => home = Directory.systemTemp.createTempSync('local dsh '));
@@ -58,15 +69,24 @@ void main() {
     );
     addTearDown(() async {
       // The controller would bring a stopped host up again: it goes first.
-      final place = await container.read(localComputerProvider.notifier).place().timeout(const Duration(seconds: 90));
-      container.dispose();
-      final connection = place.connection(Uri(scheme: 'http', host: '127.0.0.1', port: place.port));
+      AgentHostPlace? place;
       try {
-        await connection.changeAgentHost(action: 'stop');
-      } on Object {
-        // Gone already.
+        place = await (container.read(thisComputerProvider.notifier) as LocalComputerController).place().timeout(
+          const Duration(seconds: 90),
+        );
+      } on TimeoutException {
+        // It never came up.
       }
-      connection.close();
+      container.dispose();
+      if (place != null) {
+        final connection = place.connection(Uri(scheme: 'http', host: '127.0.0.1', port: place.port));
+        try {
+          await connection.changeAgentHost(action: 'stop');
+        } on Object {
+          // Gone already.
+        }
+        connection.close();
+      }
       // The DSH the host started outlives it by design.
       final pid = File('${home.path}/.dsh-go/agents/dsh/web.pid');
       if (pid.existsSync()) Process.killPid(int.tryParse(pid.readAsStringSync()) ?? 0);

@@ -26,6 +26,7 @@ import 'package:dsh_app/desktop/ui/window_controls.dart' show windowControlsProv
 import 'package:dsh_app/launch/launch_state.dart';
 import 'package:dsh_app/runtime/local_paths.dart';
 import 'package:dsh_app/state/agent_backend_state.dart';
+import 'package:dsh_app/state/connection_state.dart' show activeConnectionProvider;
 import 'package:dsh_app/state/locale_state.dart';
 import 'package:dsh_app/ui/theme/frame_clock.dart';
 import 'package:dsh_client/dsh_client.dart';
@@ -145,8 +146,10 @@ Future<void> _walk() async {
     await _tap('开始', last: true);
     await _until(() => !_texts().contains('准备好了'), 10, 'the first run to close');
     await _wait(1500);
+    await _wait(8000);
+    _facts['dsh answering after the frame (s)'] = await _waitFor(() => _connection()['has dsh'] == true, 90);
     await _shot('04-frame');
-    return {'on screen': _texts()};
+    return {'connection': _connection(), 'on screen': _texts()};
   });
 
   await step('设备 shows a pairing code', () async {
@@ -188,12 +191,15 @@ Future<void> _walk() async {
   });
 
   await step('a conversation with one agent opens', () async {
-    await _tap('Agent');
+    // The first agent cell of the hive map (the picture 07 shows where).
+    await _clickAtFraction(0.615, 0.394);
+    await _wait(1500);
+    await _shot('08-hive-agent');
+    await _tap('新对话', last: true);
     await _wait(2500);
-    await _shot('08-agents');
-    final texts = _texts();
-    _facts['agents page'] = texts;
-    return {'on screen': texts};
+    await _shot('08b-conversation');
+    // Nothing is sent: no agent here is signed in (the profile is new), and a message would be for nothing.
+    return {'connection': _connection(), 'on screen': _texts()};
   });
 
   await step('the device is removed', () async {
@@ -258,6 +264,18 @@ Future<DshConnection> _startSecond() async {
   return place.connection(Uri(scheme: 'http', host: '127.0.0.1', port: place.port));
 }
 
+/// What the app's own connection to this computer is, and what the host says of DSH.
+Map<String, Object?> _connection() {
+  final active = _container.read(activeConnectionProvider);
+  final dsh = _container.read(dshPresenceProvider);
+  return {
+    'has dsh': active.value?.hasDsh,
+    'error': active.hasError ? '${active.error}' : null,
+    'loading': active.isLoading,
+    'presence': dsh.value == null ? null : {'installed': dsh.value!.installed, 'running': dsh.value!.running},
+  };
+}
+
 // ── looking and pressing, from the inside ───────────────────────────────────
 
 ProviderContainer get _container => ProviderScope.containerOf(find.byType(DshApp).evaluate().first);
@@ -265,6 +283,16 @@ ProviderContainer get _container => ProviderScope.containerOf(find.byType(DshApp
 GatewayState get _computer => _container.read(thisComputerProvider).gateway ?? const GatewayState(id: '', name: '');
 
 Future<void> _wait([int ms = 500]) => Future<void>.delayed(Duration(milliseconds: ms));
+
+/// Seconds until [done], or null if it did not come.
+Future<double?> _waitFor(bool Function() done, int seconds) async {
+  final clock = Stopwatch()..start();
+  while (clock.elapsed.inSeconds < seconds) {
+    if (done()) return clock.elapsedMilliseconds / 1000;
+    await _wait(250);
+  }
+  return null;
+}
 
 Future<void> _until(bool Function() done, int seconds, String what) async {
   for (var i = 0; i < seconds * 10; i++) {
@@ -325,6 +353,12 @@ Future<void> _tapIcon(String tooltip) async {
   final Finder finder = find.byTooltip(tooltip);
   final box = finder.evaluate().first.renderObject! as RenderBox;
   await _click(box.localToGlobal(box.size.center(Offset.zero)));
+}
+
+Future<void> _clickAtFraction(double x, double y) {
+  final view = WidgetsBinding.instance.platformDispatcher.views.first;
+  final size = view.physicalSize / view.devicePixelRatio;
+  return _click(Offset(size.width * x, size.height * y));
 }
 
 Future<void> _click(Offset at) async {

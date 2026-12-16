@@ -2,6 +2,7 @@
 // other computers) hold a key that the host knows; a Noise IK handshake over TCP proves it, and inside
 // that connection streams carry the host's own HTTP port (`agents`), the DSH on this computer (`dsh`)
 // and the hive between two computers (`hive`). Nothing listens until the first pairing.
+import { firewallState } from './firewall.js';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import dgram from 'node:dgram';
@@ -138,6 +139,8 @@ export class Gateway extends EventEmitter {
   #server;
   #udp;
   #dials = new Map(); // id -> { timer, wait }
+  #firewall = null;
+  #checkFirewall;
   #watching = new Set(); // responses of open `?watch` streams
   #closed = false;
   #changed = false;
@@ -148,11 +151,12 @@ export class Gateway extends EventEmitter {
    * `listen`: `{host, port, discoveryPort}` (a `discoveryPort` of null is none); `name`; `pingMs`;
    * `backoff` `{min, max}`; `handshakeMs`; `maxPending`.
    */
-  constructor({ dataRoot, version, token, target, node, dsh, name, listen = {}, pingMs, backoff = {}, handshakeMs = 10_000, maxPending = 16, pairingMs = PAIRING_MS, renewMs = 60_000, discovery = {}, logger }) {
+  constructor({ dataRoot, version, token, target, node, dsh, name, listen = {}, firewall = firewallState, pingMs, backoff = {}, handshakeMs = 10_000, maxPending = 16, pairingMs = PAIRING_MS, renewMs = 60_000, discovery = {}, logger }) {
     super();
     Object.assign(this, { version, token, target, node, dsh, pingMs, handshakeMs, maxPending, pairingMs, renewMs, logger });
     // Where a computer that was out of reach asks for the other (docs/design/desktop.md, "Finding it again").
     this.discovery = { port: DISCOVERY_PORT, targets: undefined, ...discovery };
+    this.#checkFirewall = firewall;
     this.listenOptions = { host: '0.0.0.0', port: 0, discoveryPort: DISCOVERY_PORT, ...listen };
     this.backoff = { min: 1000, max: 60_000, ...backoff };
     this.#dir = join(dataRoot, 'gateway');
@@ -203,7 +207,7 @@ export class Gateway extends EventEmitter {
   state() {
     const online = id => this.#connections.has(id);
     return {
-      v: 1, id: this.id, name: this.name, listening: this.#server?.listening ?? false, port: this.#server?.address()?.port ?? null, addresses: this.addresses(),
+      v: 1, id: this.id, name: this.name, listening: this.#server?.listening ?? false, port: this.#server?.address()?.port ?? null, addresses: this.addresses(), firewall: this.#firewall,
       pairing: this.#pairing?.link ? { link: this.#pairing.link, expires: this.#pairing.expires } : null,
       devices: [...this.#devices.values()].map(({ id, name, platform, kind, lastSeen }) => ({
         id, name, platform, kind, online: online(id), path: online(id) ? 'lan' : null, lastSeen: online(id) ? Date.now() : lastSeen ?? null,
@@ -232,11 +236,24 @@ export class Gateway extends EventEmitter {
       if (bound !== this.#identity.port) { this.#identity.port = bound; this.#saveIdentity(); }
       this.#discover(bound);
       this.#changedSoon();
+      this.#lookAtFirewall(server);
     });
     bind(this.#identity.port || port);
   }
 
+  /** Only where something outside can reach the listener: on the loopback there is nothing to ask. */
+  #lookAtFirewall(server) {
+    const { host } = this.listenOptions;
+    if (host === '127.0.0.1' || host === '::1' || host === 'localhost') return;
+    void Promise.resolve(this.#checkFirewall()).catch(() => null).then(state => {
+      if (this.#server !== server || state === this.#firewall) return;
+      this.#firewall = state;
+      this.#changedSoon();
+    });
+  }
+
   #unlisten() {
+    this.#firewall = null;
     this.#server.close();
     this.#server = undefined;
     for (const socket of this.#pending) socket.destroy();

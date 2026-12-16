@@ -110,6 +110,7 @@ void main() {
     final pairing = container.read(localComputerProvider).gateway!.pairing!;
     expect(pairing.link, startsWith('dshgo://pair?'));
     expect(container.read(localComputerProvider).gateway!.listening, isTrue);
+    expect(container.read(localComputerProvider).gateway!.firewall, isNull, reason: 'on the loopback it is not asked');
     await controller.rename('Desk');
     expect(container.read(localComputerProvider).gateway!.name, 'Desk');
     await controller.cancelPairing();

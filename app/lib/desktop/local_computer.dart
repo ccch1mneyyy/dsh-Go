@@ -319,6 +319,7 @@ final localComputerProvider = NotifierProvider<LocalComputerController, ThisComp
 /// The DSH of this computer as its host tells it. Read again whenever the host is another one.
 class LocalDshPresence extends DshPresenceController {
   String? _host;
+  int _looks = 0;
 
   LocalComputerController get _computer => ref.read(thisComputerProvider.notifier) as LocalComputerController;
 
@@ -329,8 +330,16 @@ class LocalDshPresence extends DshPresenceController {
     });
     final computer = ref.watch(thisComputerProvider.select((c) => c.phase));
     final connection = computer == ThisComputerPhase.ready ? _computer.connection : null;
+    if (_host != _computer.hostKey) _looks = 0;
     _host = _computer.hostKey;
-    return connection == null ? null : _presence(await connection.dshOnComputer());
+    if (connection == null) return null;
+    final found = _presence(await connection.dshOnComputer());
+    // The connection to this computer starts DSH by itself, which this does not see happen: look again for a while.
+    if (found.installed && !found.running && _looks++ < 6) {
+      final timer = Timer(const Duration(seconds: 10), ref.invalidateSelf);
+      ref.onDispose(timer.cancel);
+    }
+    return found;
   }
 
   static DshPresence _presence(DshOnComputer found) =>
