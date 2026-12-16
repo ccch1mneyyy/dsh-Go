@@ -42,6 +42,74 @@ export const KINDS = [
     zh: ['昆仑', '太行', '祁连', '秦岭', '天山', '衡山', '泰山', '华山', '嵩山', '峨眉', '武夷', '雁荡', '黄山', '庐山', '长白', '贺兰'],
     en: ['Denali', 'Fuji', 'Etna', 'Olympus', 'Rainier', 'Shasta', 'Elbrus', 'Matterhorn', 'Eiger', 'Logan', 'Whitney', 'Kenya', 'Atlas', 'Hood', 'Sinai', 'Teide'],
   },
+  { // rivers and lakes
+    zh: ['洞庭', '鄱阳', '太湖', '洱海', '漓江', '湘江', '钱塘', '澜沧', '怒江', '汾河', '渭水', '洛水', '淮河', '赣江', '岷江', '沅江'],
+    en: ['Danube', 'Rhine', 'Seine', 'Thames', 'Nile', 'Volga', 'Loire', 'Tiber', 'Ganges', 'Indus', 'Amazon', 'Yukon', 'Shannon', 'Tagus', 'Elbe', 'Rhone'],
+  },
+  { // instruments
+    zh: ['古琴', '琵琶', '箜篌', '竹笛', '洞箫', '编钟', '扬琴', '二胡', '月琴', '阮咸', '唢呐', '古筝', '芦笙', '柳琴', '排箫', '陶埙'],
+    en: ['Cello', 'Viola', 'Oboe', 'Harp', 'Lute', 'Fife', 'Piano', 'Banjo', 'Bugle', 'Tuba', 'Flute', 'Organ', 'Sitar', 'Zither', 'Cornet', 'Bassoon'],
+  },
+  { // skies
+    zh: ['朝霞', '晚霞', '薄雾', '微风', '细雨', '初雪', '晴空', '流云', '霜华', '骤雨', '彩虹', '星夜', '月晕', '晨露', '暮云', '清风'],
+    en: ['Cirrus', 'Nimbus', 'Stratus', 'Cumulus', 'Aurora', 'Drizzle', 'Tempest', 'Thunder', 'Rainbow', 'Frost', 'Mist', 'Haze', 'Dew', 'Sleet', 'Dawn', 'Dusk'],
+  },
+  { // the sea
+    zh: ['海星', '海马', '水母', '鲸鲨', '蝠鲼', '海葵', '砗磲', '玳瑁', '儒艮', '飞鱼', '鹦螺', '海兔', '旗鱼', '翻车', '电鳐', '章鱼'],
+    en: ['Marlin', 'Nautilus', 'Urchin', 'Manta', 'Dugong', 'Squid', 'Kelp', 'Conch', 'Oyster', 'Limpet', 'Krill', 'Tuna', 'Cod', 'Bass', 'Seal', 'Orca'],
+  },
+  { // spices
+    zh: ['肉桂', '八角', '花椒', '豆蔻', '草果', '陈皮', '姜黄', '香茅', '紫苏', '罗勒', '迷迭', '番红', '胡椒', '山奈', '白芷', '甘草'],
+    en: ['Cumin', 'Clove', 'Nutmeg', 'Ginger', 'Pepper', 'Paprika', 'Anise', 'Cardamom', 'Turmeric', 'Vanilla', 'Cinnamon', 'Caraway', 'Tarragon', 'Oregano', 'Dill', 'Mace'],
+  },
+  { // the hours of the day; Greek letters
+    zh: ['夜半', '鸡鸣', '平旦', '日出', '食时', '隅中', '日中', '日昳', '晡时', '日入', '黄昏', '人定', '破晓', '拂晓', '晌午', '薄暮'],
+    en: ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon', 'Zeta', 'Eta', 'Theta', 'Iota', 'Kappa', 'Lambda', 'Sigma', 'Omega', 'Omicron', 'Upsilon', 'Rho'],
+  },
+  { // creatures of myth; gods
+    zh: ['白泽', '麒麟', '凤凰', '玄武', '朱雀', '青龙', '白虎', '貔貅', '鲲鹏', '饕餮', '烛龙', '毕方', '重明', '应龙', '狻猊', '獬豸'],
+    en: ['Apollo', 'Athena', 'Hermes', 'Artemis', 'Hera', 'Iris', 'Orion', 'Helios', 'Selene', 'Eos', 'Nyx', 'Pan', 'Echo', 'Gaia', 'Hestia', 'Triton'],
+  },
+  { // trees
+    zh: ['银杏', '梧桐', '香樟', '白桦', '水杉', '红枫', '垂柳', '青松', '翠柏', '榕树', '楠木', '黄杨', '合欢', '紫荆', '玉兰', '海棠'],
+    en: ['Oak', 'Elm', 'Ash', 'Birch', 'Cedar', 'Alder', 'Aspen', 'Beech', 'Larch', 'Spruce', 'Rowan', 'Cypress', 'Juniper', 'Poplar', 'Hickory', 'Sequoia'],
+  },
+  { // fruit
+    zh: ['杨梅', '樱桃', '石榴', '柿子', '山竹', '芒果', '青提', '蜜桃', '甜橙', '柠檬', '椰子', '菠萝', '蓝莓', '草莓', '木瓜', '葡萄'],
+    en: ['Mango', 'Peach', 'Plum', 'Cherry', 'Lemon', 'Lime', 'Fig', 'Guava', 'Papaya', 'Lychee', 'Melon', 'Quince', 'Apricot', 'Kiwi', 'Pomelo', 'Citron'],
+  },
+  { // old cities
+    zh: ['长安', '洛阳', '金陵', '姑苏', '临安', '汴梁', '扬州', '成都', '大理', '敦煌', '楼兰', '凉州', '幽州', '荆州', '襄阳', '岳阳'],
+    en: ['Kyoto', 'Vienna', 'Lisbon', 'Prague', 'Florence', 'Venice', 'Oslo', 'Cairo', 'Athens', 'Geneva', 'Havana', 'Seville', 'Bruges', 'Lima', 'Porto', 'Verona'],
+  },
+  { // coffee
+    zh: ['拿铁', '摩卡', '美式', '澳白', '手冲', '冷萃', '浓缩', '瑰夏', '曼宁', '耶加', '肯亚', '蓝山', '可娜', '冰滴', '馥白', '短笛'],
+    en: ['Latte', 'Mocha', 'Espresso', 'Cortado', 'Macchiato', 'Ristretto', 'Lungo', 'Affogato', 'Doppio', 'Americano', 'Arabica', 'Robusta', 'Geisha', 'Bourbon', 'Typica', 'Kona'],
+  },
+  { // cloth
+    zh: ['云锦', '蜀锦', '宋锦', '缂丝', '香云', '素纱', '绫罗', '棉麻', '亚麻', '羊绒', '丝绒', '雪纺', '牛仔', '粗呢', '提花', '蜡染'],
+    en: ['Linen', 'Silk', 'Velvet', 'Denim', 'Tweed', 'Satin', 'Wool', 'Cotton', 'Cashmere', 'Chiffon', 'Flannel', 'Corduroy', 'Muslin', 'Brocade', 'Damask', 'Taffeta'],
+  },
+  { // spacecraft
+    zh: ['嫦娥', '玉兔', '天宫', '神舟', '天问', '祝融', '北斗', '悟空', '墨子', '羲和', '夸父', '鹊桥', '天舟', '梦天', '问天', '巡天'],
+    en: ['Voyager', 'Pioneer', 'Cassini', 'Galileo', 'Hubble', 'Kepler', 'Juno', 'Rosetta', 'Sputnik', 'Vostok', 'Gemini', 'Mercury', 'Viking', 'Mariner', 'Ranger', 'Skylab'],
+  },
+  { // constellations
+    zh: ['猎户', '天琴', '天鹅', '仙后', '仙女', '天蝎', '狮子', '金牛', '双子', '白羊', '天秤', '射手', '摩羯', '水瓶', '双鱼', '巨蟹'],
+    en: ['Lyra', 'Cygnus', 'Draco', 'Aquila', 'Hydra', 'Perseus', 'Andromeda', 'Cassiopeia', 'Pegasus', 'Phoenix', 'Lupus', 'Corvus', 'Vela', 'Carina', 'Leo', 'Aries'],
+  },
+  { // what old poems see; kinds of poem
+    zh: ['听雨', '观潮', '望舒', '扶摇', '青冥', '流萤', '飞鸿', '归雁', '孤舟', '残荷', '疏影', '暗香', '落梅', '折柳', '踏歌', '采薇'],
+    en: ['Sonnet', 'Haiku', 'Ballad', 'Ode', 'Elegy', 'Lyric', 'Epic', 'Verse', 'Stanza', 'Rhyme', 'Canto', 'Idyll', 'Limerick', 'Villanelle', 'Sestina', 'Couplet'],
+  },
+  { // parts of a house
+    zh: ['飞檐', '斗拱', '回廊', '水榭', '月洞', '花窗', '影壁', '藻井', '雀替', '垂花', '抱厦', '游廊', '照壁', '漏窗', '栏杆', '天井'],
+    en: ['Arch', 'Dome', 'Spire', 'Vault', 'Atrium', 'Portico', 'Gable', 'Cornice', 'Pergola', 'Loggia', 'Turret', 'Oriel', 'Belfry', 'Cloister', 'Rotunda', 'Gazebo'],
+  },
+  { // old tunes; how music is played
+    zh: ['流水', '高山', '广陵', '阳春', '白雪', '渔樵', '平沙', '潇湘', '酒狂', '关山', '幽兰', '阳关', '汉宫', '长清', '鸥鹭', '梅花'],
+    en: ['Allegro', 'Adagio', 'Andante', 'Presto', 'Largo', 'Vivace', 'Forte', 'Legato', 'Staccato', 'Tempo', 'Rubato', 'Dolce', 'Lento', 'Scherzo', 'Cadenza', 'Sonata'],
+  },
 ];
 
 const any = from => from[Math.floor(Math.random() * from.length)];
