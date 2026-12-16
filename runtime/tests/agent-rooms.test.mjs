@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { appendFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { KINDS } from '../agent-host/lib/agents/room-names.js';
 import { idOf, offered, stage, tick } from './fixtures/room-stage.mjs';
 
 test('a person opens a room: one splits the job, the others are woken for the rest, the first sums up', async t => {
@@ -103,13 +104,20 @@ test('stopping holds everybody until the person speaks; a restart keeps the room
   assert(!again.room(id).paused);
 });
 
-test('each member has a name of its own, in the language the room is opened in', async t => {
+test('each member has a name of its own, of one kind in a room, in the language the room is opened in', async t => {
   const s = await stage(t, ['a', 'b', 'c'], async () => 'PASS');
   const names = async text => [...s.room(await s.rooms.open({ agents: ['a', 'b', 'c'], cwd: '/work', text })).seats().values()].map(({ name }) => name);
   const first = await names('把登录重做一下'), second = await names('再查一遍超时'), third = await names('fix the login');
+  const kindOf = (names, lang) => KINDS.findIndex(kind => names.every(name => kind[lang].includes(name)));
   for (const name of [...first, ...second]) assert.match(name, /^[\u3400-\u9fff]{2}$/);
   for (const name of third) assert.match(name, /^[A-Z][a-z]+$/);
-  assert.equal(new Set([...first, ...second, ...third]).size, 9, 'nobody on the host shares one while there are enough');
+  assert.equal(new Set([...first, ...second, ...third]).size, 9);
+  assert(kindOf(first, 'zh') >= 0 && kindOf(second, 'zh') >= 0 && kindOf(third, 'en') >= 0, 'the names of a room are of one kind');
+  assert.notEqual(kindOf(first, 'zh'), kindOf(second, 'zh'), 'and another room is of another kind');
+  for (const lang of ['zh', 'en']) {
+    const all = KINDS.flatMap(kind => kind[lang]);
+    assert.equal(new Set(all).size, all.length, 'a name tells its kind');
+  }
   await s.settle();
 });
 
