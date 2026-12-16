@@ -17,6 +17,7 @@ import 'package:dsh_app/ui/hive/hive_bits.dart';
 import 'package:dsh_app/ui/hive/hive_mode_badge.dart';
 import 'package:dsh_app/ui/hive/hive_page.dart';
 import 'package:dsh_app/ui/hive/hive_panel.dart';
+import 'package:dsh_app/ui/hive/hive_recipient.dart' show HiveDial;
 import 'package:dsh_app/ui/hive/room_page.dart';
 import 'package:dsh_app/ui/hive/room_side.dart';
 import 'package:dsh_client/dsh_client.dart';
@@ -468,5 +469,183 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('risk-confirm')));
     await pumpFrames(tester);
     expect(watch.seatModes, [('r1', 'claude', 'bypassPermissions')]);
+  });
+
+  testWidgets('unstarted room seat mode is not shadowed by global defaultModes or another room session', (
+    tester,
+  ) async {
+    usePhoneView(tester);
+    final watch = _RecordingHiveWatch();
+    final sample = hiveSample();
+    final pc = sample[1];
+
+    // Room `r-sleep` has two unstarted seats with explicit seat modes:
+    // - claude: bypassPermissions (while global defaultModes['claude'] is 'default')
+    // - codex: read-only (while codex has a live full-access + syntheticBypass session in `r-other`)
+    final sleepLog = RoomLog();
+    for (final (seq, body) in <(int, Map<String, Object?>)>[
+      (1, {'by': 'you', 'open': {'title': '待唤醒房间', 'cwd': '/work/dsh-app'}}),
+      (
+        2,
+        {
+          'by': 'you',
+          'seat': {'id': 'claude', 'agent': 'claude', 'node': 'pc', 'label': 'Claude', 'mode': 'bypassPermissions'},
+        },
+      ),
+      (
+        3,
+        {
+          'by': 'you',
+          'seat': {'id': 'codex', 'agent': 'codex', 'node': 'pc', 'label': 'Codex', 'mode': 'read-only'},
+        },
+      ),
+    ]) {
+      sleepLog.know(
+        RoomRecord.fromJson({'id': '$seq.pc.$seq', 'at': [seq, 'pc'], 'time': hiveNow - 60000, ...body}, host: () => 'pc')!,
+      );
+    }
+
+    final otherLog = RoomLog();
+    for (final (seq, body) in <(int, Map<String, Object?>)>[
+      (1, {'by': 'you', 'open': {'title': '另一间房', 'cwd': '/work/other'}}),
+      (
+        2,
+        {
+          'by': 'you',
+          'seat': {'id': 'codex', 'agent': 'codex', 'node': 'pc', 'label': 'Codex', 'mode': 'full-access'},
+        },
+      ),
+      (3, {'by': 'codex', 'handle': 'codex/other'}),
+    ]) {
+      otherLog.know(
+        RoomRecord.fromJson({'id': '$seq.pc.$seq', 'at': [seq, 'pc'], 'time': hiveNow - 30000, ...body}, host: () => 'pc')!,
+      );
+    }
+
+    final sources = [
+      sample[0],
+      HiveSource(
+        host: pc.host,
+        name: pc.name,
+        phone: pc.phone,
+        watch: watch,
+        defaultModes: const {'claude': 'default', 'codex': 'auto'},
+        view: HiveHostView(
+          id: pc.view.id,
+          name: pc.view.name,
+          agents: pc.view.agents,
+          sessions: [
+            hiveSession('codex/other', room: 'r-other', busy: true, mode: 'full-access', syntheticBypass: true),
+          ],
+          rooms: {'r-sleep': sleepLog, 'r-other': otherLog},
+          talk: const [],
+        ),
+      ),
+    ];
+
+    await tester.pumpWidget(
+      testApp(
+        overrides: [
+          hiveSourcesProvider.overrideWith((ref) => sources),
+          settingsProvider.overrideWith(_Settings.new),
+          hiveClockProvider.overrideWithValue(() => hiveNow),
+          riskNoticeStoreProvider.overrideWithValue(_TestRiskStore()),
+        ],
+        const RoomPage(room: 'r-sleep'),
+      ),
+    );
+    await pumpFrames(tester);
+
+    // 1) RoomPage members sheet (opened via HiveDial) shows seat.mode, not global default or r-other's mode.
+    await tester.tap(find.byType(HiveDial));
+    await pumpFrames(tester);
+    expect(find.byType(RoomMemberRow), findsNWidgets(2));
+    expect(find.text('全部放行'), findsOneWidget);
+    expect(find.text('只读'), findsOneWidget);
+    expect(find.text('每次询问'), findsNothing);
+    Navigator.of(tester.element(find.byType(RoomMemberRow).first)).pop();
+    await pumpFrames(tester);
+
+    // 2) RoomSide shows seat.mode (全部放行 / 只读), not global default or r-other's full-access.
+    await tester.tap(find.text('待唤醒房间'));
+    await pumpFrames(tester);
+    expect(find.byType(RoomSide), findsOneWidget);
+    expect(find.descendant(of: find.byType(RoomSide), matching: find.text('全部放行')), findsOneWidget);
+    expect(find.descendant(of: find.byType(RoomSide), matching: find.text('只读')), findsOneWidget);
+    expect(find.descendant(of: find.byType(RoomSide), matching: find.text('每次询问')), findsNothing);
+
+    // Opening Codex's sheet does NOT inherit r-other's syntheticBypass note.
+    await tester.tap(find.descendant(of: find.byType(RoomSide), matching: find.text('只读')));
+    await pumpFrames(tester);
+    expect(find.text('Codex 的权限'), findsOneWidget);
+    expect(find.byKey(const ValueKey('hive-seat-mode-synthetic-note')), findsNothing);
+    // Tapping the current mode pops cleanly without issuing a redundant RPC.
+    await tester.tap(find.text('只读').last);
+    await pumpFrames(tester);
+    expect(find.text('Codex 的权限'), findsNothing);
+    expect(watch.seatModes, isEmpty);
+  });
+
+  testWidgets('HivePanel shows unstarted room seat mode instead of global defaultModes', (tester) async {
+    usePhoneView(tester);
+    final watch = _RecordingHiveWatch();
+    final sample = hiveSample();
+    final pc = sample[1];
+
+    final sleepLog = RoomLog();
+    for (final (seq, body) in <(int, Map<String, Object?>)>[
+      (1, {'by': 'you', 'open': {'title': '待唤醒房间', 'cwd': '/work/dsh-app'}}),
+      (
+        2,
+        {
+          'by': 'you',
+          'seat': {'id': 'claude', 'agent': 'claude', 'node': 'pc', 'label': 'Claude', 'mode': 'bypassPermissions'},
+        },
+      ),
+    ]) {
+      sleepLog.know(
+        RoomRecord.fromJson({'id': '$seq.pc.$seq', 'at': [seq, 'pc'], 'time': hiveNow - 60000, ...body}, host: () => 'pc')!,
+      );
+    }
+
+    final sources = [
+      sample[0],
+      HiveSource(
+        host: pc.host,
+        name: pc.name,
+        phone: pc.phone,
+        watch: watch,
+        defaultModes: const {'claude': 'default'},
+        view: HiveHostView(
+          id: pc.view.id,
+          name: pc.view.name,
+          agents: pc.view.agents,
+          sessions: const [],
+          rooms: {'r-sleep': sleepLog},
+          talk: const [],
+        ),
+      ),
+    ];
+
+    final model = HiveModel.of(sources);
+    final claudeCell = model.cells.values.firstWhere((c) => c.agent == 'claude' && !c.isYou);
+    await tester.pumpWidget(
+      testApp(
+        overrides: [
+          hiveSourcesProvider.overrideWith((ref) => sources),
+          riskNoticeStoreProvider.overrideWithValue(_TestRiskStore()),
+        ],
+        Scaffold(
+          body: Stack(
+            children: [
+              HivePanel(model: model, cell: claudeCell.id, device: null, now: hiveNow, onClose: () {}),
+            ],
+          ),
+        ),
+      ),
+    );
+    await pumpFrames(tester);
+    expect(find.descendant(of: find.byType(HivePanel), matching: find.text('全部放行')), findsOneWidget);
+    expect(find.descendant(of: find.byType(HivePanel), matching: find.text('每次询问')), findsNothing);
   });
 }

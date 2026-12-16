@@ -217,7 +217,10 @@ class _HivePanelState extends ConsumerState<HivePanel> {
     final room = model.room(cell.room) ?? model.rooms.where((r) => r.cells.containsValue(cell.id)).firstOrNull;
     final seatId = room?.cells.entries.where((e) => e.key != roomYou && e.value == cell.id).firstOrNull?.key;
     final seat = seatId == null ? null : room?.view.seats[seatId];
-    final effectiveMode = cell.mode ?? seat?.mode;
+    final effectiveMode = room != null && seat != null ? hiveSeatEffectiveMode(room, seat, cell) : cell.mode;
+    final effectiveSynthetic = room != null && seat != null
+        ? hiveSeatSyntheticBypass(room, cell)
+        : cell.syntheticBypass;
     VoidCallback? modeTap;
     if (!cell.isYou) {
       if (room != null && seatId != null && room.source.watch != null) {
@@ -227,7 +230,7 @@ class _HivePanelState extends ConsumerState<HivePanel> {
             agentId: cell.agent,
             name: cell.name,
             currentMode: effectiveMode,
-            syntheticBypass: cell.syntheticBypass,
+            syntheticBypass: effectiveSynthetic,
             onApply: (next) => setHiveSeatMode(room, seatId, next),
           ),
         );
@@ -238,7 +241,7 @@ class _HivePanelState extends ConsumerState<HivePanel> {
             agentId: cell.agent,
             name: cell.name,
             currentMode: effectiveMode,
-            syntheticBypass: cell.syntheticBypass,
+            syntheticBypass: effectiveSynthetic,
             onApply: (next) async {
               final channel = device.client!.openAgentChannel();
               try {
@@ -270,7 +273,7 @@ class _HivePanelState extends ConsumerState<HivePanel> {
               : HiveModeBadge(
                   mode: effectiveMode,
                   memberName: cell.name,
-                  syntheticBypass: cell.syntheticBypass,
+                  syntheticBypass: effectiveSynthetic,
                   compact: true,
                   onTap: modeTap,
                 ),
