@@ -1,6 +1,6 @@
 // Installs a backend's command on the host: the Claude SDK into the bridge's
-// data directory, Codex and Pi with `npm install --global` (on a phone that is
-// /usr/local, kept across engine upgrades), agy from its release manifest the
+// data directory, Codex, Pi and MiniMax Code with `npm install --global` (on a
+// phone that is /usr/local, kept across engine upgrades), agy from its release manifest the
 // way its official install.sh does, in Node because a phone has no curl. No
 // login, session or input here.
 import { createHash } from 'node:crypto';
@@ -16,6 +16,7 @@ import { installPackages, runManager } from './package-install.js';
 const CODEX_VERSION = '0.177.4';
 const PI_VERSION = '1.10.0';
 const PI_ACP_VERSION = '0.0.36';
+const MINIMAX_CODE_VERSION = '0.8.8';
 const MB = 1 << 20;
 
 /** install.sh's Linux platform names. Its musl probes, with the musl loader standing in for `ldd /bin/ls`. */
@@ -41,6 +42,10 @@ export function installationOf(id, module) {
   if (id === 'acp:pi') {
     return { kind: 'npm-global', version: PI_VERSION,
       packages: [{ name: '@earendil-works/pi-coding-agent', version: PI_VERSION }, { name: 'pi-acp', version: PI_ACP_VERSION }] };
+  }
+  if (id === 'acp:minimax') {
+    return { kind: 'npm-global', version: MINIMAX_CODE_VERSION,
+      packages: [{ name: '@minimax-ai/code', version: MINIMAX_CODE_VERSION }] };
   }
   // The release manifest names the version, so there is none to pin.
   if (id === 'acp:agy' && agyRelease.platform) return { kind: 'agy-release', version: 'latest' };

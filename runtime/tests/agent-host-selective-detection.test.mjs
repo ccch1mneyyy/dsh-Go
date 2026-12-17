@@ -51,7 +51,7 @@ for (const [name, Hub, commands, routes] of [
     const f = fixture(t, Hub, commands);
     const { backends } = await f.commands.list({ only: ['codex'] });
     assert.deepEqual(f.calls.map(call => call.id), ['codex']);
-    assert.deepEqual(backends.map(row => row.id), ['claude', 'codex', 'acp:agy']);
+    assert.deepEqual(backends.map(row => row.id), ['claude', 'codex', 'acp:agy', 'acp:minimax']);
     assert.equal(backends[1].installed, true);
     unknown(backends[0]);
     unknown(backends[2]);
@@ -63,7 +63,7 @@ for (const [name, Hub, commands, routes] of [
     assert.deepEqual(f.calls, []);
     empty.backends.forEach(unknown);
     const checked = await f.commands.list({});
-    assert.deepEqual(f.calls.map(call => call.id), ['claude', 'codex', 'acp:agy']);
+    assert.deepEqual(f.calls.map(call => call.id), ['claude', 'codex', 'acp:agy', 'acp:minimax']);
     assert.equal(checked.backends[0].installed, false);
     assert.deepEqual(checked.backends[0].install, { kind: 'claude-sdk', version: 'fixture-version' });
     assert.equal(checked.backends[0].unknown, undefined);
@@ -76,7 +76,7 @@ for (const [name, Hub, commands, routes] of [
     const before = await f.hub.list({ cwd: '/first', locale: 'zh' });
     t.mock.timers.tick(31_000);
     const after = await f.hub.list({ only: ['codex'], refresh: true, cwd: '/second', locale: 'en' });
-    assert.deepEqual(f.calls.map(call => call.id), ['claude', 'codex', 'acp:agy', 'codex']);
+    assert.deepEqual(f.calls.map(call => call.id), ['claude', 'codex', 'acp:agy', 'acp:minimax', 'codex']);
     assert.deepEqual(after[0], before[0]);
     assert.deepEqual(after[2], before[2]);
     assert.equal(after[1].version, '2');

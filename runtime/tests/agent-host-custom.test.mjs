@@ -69,7 +69,7 @@ test('custom agents survive hub restart and preserve literal argv without extra 
   assert.deepEqual(Object.keys(custom).sort(), ['args', 'command', 'key', 'label']);
   assert.deepEqual(await makeHub().customAgents(), [row]);
   const rows = await hub.list();
-  assert.deepEqual(rows.map(item => item.id), ['claude', 'codex', 'acp:agy', row.id]);
+  assert.deepEqual(rows.map(item => item.id), ['claude', 'codex', 'acp:agy', 'acp:minimax', row.id]);
   assert.equal(rows.at(-1).custom, true);
   assert.equal(rows[2].custom, undefined);
 });

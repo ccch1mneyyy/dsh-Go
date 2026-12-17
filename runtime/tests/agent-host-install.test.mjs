@@ -29,8 +29,8 @@ if (args[0] === 'config') {
   return;
 }
 if (args[0] === 'root') { console.log(path.join(root, 'global', 'node_modules')); return; }
-const packages = args.filter(arg => ['@openai/codex@', '@earendil-works/pi-coding-agent@', 'pi-acp@'].some(prefix => arg.startsWith(prefix)));
-const id = packages.some(p => p.startsWith('@openai/')) ? 'codex' : 'pi';
+const packages = args.filter(arg => ['@openai/codex@', '@earendil-works/pi-coding-agent@', 'pi-acp@', '@minimax-ai/code@'].some(prefix => arg.startsWith(prefix)));
+const id = packages.some(p => p.startsWith('@openai/')) ? 'codex' : packages.some(p => p.startsWith('@minimax-ai/code@')) ? 'minimax' : 'pi';
 if (process.env.STUBBORN) {
   process.on('SIGTERM', () => {});
   fs.writeFileSync(path.join(root, id + '.pid'), String(process.pid));
@@ -47,7 +47,7 @@ for (const spec of packages) {
   const dir = path.join(root, 'global', 'node_modules', pkg);
   fs.mkdirSync(dir, {recursive:true});
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({name:pkg,version}));
-  const command = pkg === '@openai/codex' ? 'codex' : pkg === 'pi-acp' ? 'pi-acp' : 'pi';
+  const command = pkg === '@openai/codex' ? 'codex' : pkg === 'pi-acp' ? 'pi-acp' : pkg === '@minimax-ai/code' ? 'mcode' : 'pi';
   if (process.env.SKIP_COMMAND === command) continue;
   fs.writeFileSync(path.join(root, 'bin', command + (process.platform === 'win32' ? '.cmd' : '')), '', {mode:0o755});
 }
@@ -90,7 +90,7 @@ async function fixture(body, options = {}) {
             firstCodex = false;
             return new Promise(resolve => { releaseOld = resolve; enteredOld(); });
           }
-          const name = id.startsWith('acp:') ? id === 'acp:pi' ? 'pi-acp' : 'agy' : id;
+          const name = id.startsWith('acp:') ? id === 'acp:pi' ? 'pi-acp' : id === 'acp:minimax' ? 'mcode' : 'agy' : id;
           return {installed:fs.existsSync(name === 'agy' ? join(agyDir,'agy') : command(name)), ...(id === 'codex' ? {version:'0.177.4'} : {})};
         },
         async open() {throw new Error('installation must not open a session');},
@@ -121,10 +121,22 @@ async function fixture(body, options = {}) {
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
-test('missing Codex and Pi advertise their fixed installation versions', async () => {
+test('missing Codex, Pi and MiniMax Code advertise their fixed installation versions', async () => {
   const { rows } = await fixture('console.log(JSON.stringify({rows:await hub.list()}));');
   assert.equal(rows.find(row => row.id === 'codex').install.version, '0.177.4');
   assert.equal(rows.find(row => row.id === 'acp:pi').install.version, '1.10.0');
+  assert.equal(rows.find(row => row.id === 'acp:minimax').install.version, '0.8.8');
+});
+
+test('MiniMax Code installs its npm global CLI and detection finds mcode', async () => {
+  const r = await fixture(`
+    const result = await hub.install('acp:minimax', () => {});
+    console.log(JSON.stringify({ result, after: await hub.list() }));
+  `);
+  assert.deepEqual(r.result, { ok: true });
+  const install = r.calls.find(call => call.args[0] === 'install');
+  assert.ok(install.args.includes('@minimax-ai/code@0.8.8'));
+  assert.equal(r.after.find(row => row.id === 'acp:minimax').installed, true);
 });
 
 test('per-backend installs coalesce requests and isolate progress while refreshing detection', async () => {

@@ -262,6 +262,7 @@ HTTP `GET/HEAD /dsh-go/v1/agent-backends` 使用单个 `only` 查询值编码 JS
 | Claude | agents 数据目录内的 Claude Agent SDK，沿用 npm/pnpm 选择 | vendor 公布的 SDK 版本 |
 | Codex | `npm install --global @openai/codex`，包含 optional 平台包 | 0.177.4 |
 | Pi | 同一次 npm global 安装 Pi 和 pi-acp | `@earendil-works/pi-coding-agent` 1.10.0、`pi-acp` 0.0.36 |
+| MiniMax Code | `npm install --global @minimax-ai/code` | 0.8.8 |
 | agy | Linux x64/arm64 上照官方 `install.sh` 装发布版，放到 `/usr/local/bin/agy` | `latest`（由发布清单决定） |
 
 全局 npm 沿用宿主 prefix、registry、HOME、PATH 和代理环境，不改写用户环境或认证配置。手机 rootfs 的 prefix 是 `/usr/local`，该目录已在启动 PATH；新增包与命令会跨 APK 引擎升级保留，完整重置 rootfs 仍会丢失。只有公共默认 registry 的明确下载失败允许一次 npmmirror 下载尝试；各包作用域的私有 registry、鉴权或 lifecycle 错误不切源。Codex 不省略 optional 依赖。

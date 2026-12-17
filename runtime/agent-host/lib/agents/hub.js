@@ -115,6 +115,8 @@ const commandsOf = async capabilities => (capabilities.commands === undefined ? 
 
 /** DSH as its own command offers it (`dsh --profile acp`), for a host DSH does not run in. */
 const DSH_AGENT = { key: 'dsh', label: 'DSH', command: 'dsh', args: ['--profile', 'acp'], versionArgs: ['--version'], hint: 'Install DSH: npm i -g @deepseek-ai/dsh' };
+/** MiniMax Code as its own ACP agent (`mcode acp`). */
+const MINIMAX_AGENT = { key: 'minimax', label: 'MiniMax Code', command: 'mcode', args: ['acp'], versionArgs: ['--version'], hint: 'Install MiniMax Code: npm i -g @minimax-ai/code' };
 
 export class AgentHub {
   #dataRoot;
@@ -218,7 +220,7 @@ export class AgentHub {
           // ACP catalogs retain this object; read the selected key when spawn copies it.
           get GEMINI_API_KEY() { return agyEnv().GEMINI_API_KEY ?? spec.env?.GEMINI_API_KEY ?? process.env.GEMINI_API_KEY; },
         },
-      }), ...this.#dshAgent ? [DSH_AGENT] : [], ...await this.#custom.list()];
+      }), ...module.createAcpBackend === undefined ? [] : [MINIMAX_AGENT], ...this.#dshAgent ? [DSH_AGENT] : [], ...await this.#custom.list()];
       const backends = [module.claudeBackend, module.codexBackend, ...specs.map(spec => module.createAcpBackend(spec))];
       return { module, backends: new Map(backends.map(backend => [backend.id, backend])) };
     }).catch(error => {
