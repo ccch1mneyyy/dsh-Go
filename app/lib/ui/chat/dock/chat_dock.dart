@@ -69,10 +69,10 @@ class GoalDockSlot extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final hidden = ref.watch(uiHiddenProvider(UiHideItem.goalBar));
-    final goal = hidden ? null : ref.watch(goalDockProvider(sessionId));
+    final goal = ref.watch(goalDockProvider(sessionId));
     return DockSlot(
       key: const ValueKey('goal'),
-      child: goal == null ? null : GoalBar(goal: goal, onTap: () => runGoalActions(context, ref, sessionId)),
+      child: hidden || goal == null ? null : GoalBar(goal: goal, onTap: () => runGoalActions(context, ref, sessionId)),
     );
   }
 }

@@ -139,6 +139,26 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('opening all features from Devices switches to Chat so conversation shortcuts return to chat', (
+    tester,
+  ) async {
+    final container = await _pump(tester);
+    await _command(tester, LogicalKeyboardKey.digit3);
+    expect(container.read(desktopSectionProvider), DesktopSection.devices);
+
+    await tester.tap(find.byKey(const ValueKey('desktop-sidebar-features')));
+    await _settle(tester);
+    expect(container.read(desktopSectionProvider), DesktopSection.chat);
+    expect(_onScreen(tester, find.byType(AllFeaturesPage)), isTrue);
+
+    // Tapping the current-conversation card pops back into the active Chat section, not Devices.
+    await tester.tap(find.descendant(of: find.byType(AllFeaturesPage), matching: find.text('修复登录重复提交')));
+    await _settle(tester);
+    expect(find.byType(AllFeaturesPage), findsNothing);
+    expect(container.read(desktopSectionProvider), DesktopSection.chat);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Ctrl+N starts a new conversation', (tester) async {
     final container = await _pump(tester);
     expect(container.read(currentSessionProvider), 's1');

@@ -44,6 +44,8 @@ Future<void> _openProbe(
   WidgetTester tester,
   SeatInventory? inventory, {
   Brightness brightness = Brightness.light,
+  IslandBudget budget = const NoIslandBudget(),
+  SeatRenderers? renderers,
   List<Override> extra = const [],
 }) async {
   await tester.runAsync(loadGoldenFonts);
@@ -54,7 +56,7 @@ Future<void> _openProbe(
       brightness: brightness,
       overrides: [
         ..._pluginHost(),
-        ...seatOverrides(inventory: inventory, budget: const NoIslandBudget()),
+        ...seatOverrides(inventory: inventory, budget: budget, renderers: renderers),
         ...extra,
       ],
     ),
@@ -143,30 +145,14 @@ void main() {
       expect(WebPlace.of('workspace.toast'), WebPlace.elsewhere);
     });
 
-    test('opted-in shell.overlay disappears from web places and stays visible otherwise', () {
+    test('seated shell.overlay disappears from web places and stays visible otherwise', () {
       final inventory = seatInventory(occupancy: _spread);
       expect(
-        pluginWebPlaces(inventory, probe, overrides: SeatOverrides.none),
+        pluginWebPlaces(inventory, probe),
         [WebPlace.besideComposer, WebPlace.messages, WebPlace.overlay],
       );
       expect(
-        pluginWebPlaces(
-          inventory,
-          probe,
-          overrides: const SeatOverrides({
-            Slots.shellOverlay: {probe: SeatOverride.hidden},
-          }),
-        ),
-        [WebPlace.besideComposer, WebPlace.messages, WebPlace.overlay],
-      );
-      expect(
-        pluginWebPlaces(
-          inventory,
-          probe,
-          overrides: const SeatOverrides({
-            Slots.shellOverlay: {probe: SeatOverride.island},
-          }),
-        ),
+        pluginWebPlaces(inventory, probe, overlaySeated: true),
         [WebPlace.besideComposer, WebPlace.messages],
       );
       final overlayOnly = seatInventory(
@@ -174,16 +160,7 @@ void main() {
           Slots.shellOverlay: [occupant(Slots.shellOverlay, probe, 'k4-toast')],
         },
       );
-      expect(
-        pluginWebPlaces(
-          overlayOnly,
-          probe,
-          overrides: const SeatOverrides({
-            Slots.shellOverlay: {probe: SeatOverride.island},
-          }),
-        ),
-        isEmpty,
-      );
+      expect(pluginWebPlaces(overlayOnly, probe, overlaySeated: true), isEmpty);
       final withOtherShell = seatInventory(
         occupancy: {
           Slots.shellOverlay: [occupant(Slots.shellOverlay, probe, 'k4-toast')],
@@ -191,13 +168,7 @@ void main() {
         },
       );
       expect(
-        pluginWebPlaces(
-          withOtherShell,
-          probe,
-          overrides: const SeatOverrides({
-            Slots.shellOverlay: {probe: SeatOverride.island},
-          }),
-        ),
+        pluginWebPlaces(withOtherShell, probe, overlaySeated: true),
         [WebPlace.overlay],
         reason: 'other unseated shell.* slots remain visible',
       );
@@ -218,10 +189,13 @@ void main() {
       expect(openedWeb.single.isHome, isTrue);
     });
 
-    testWidgets('opted-in shell.overlay hides the overlay row while keeping other web places', (tester) async {
+    testWidgets('renderable opted-in shell.overlay hides the overlay row while keeping other web places', (
+      tester,
+    ) async {
       await _openProbe(
         tester,
         seatInventory(occupancy: _spread),
+        budget: const PickyBudget(),
         extra: [
           seatOverridesProvider.overrideWithValue(
             const SeatOverrides({
@@ -236,6 +210,44 @@ void main() {
       expect(find.byKey(const ValueKey('web-place-besideComposer')), findsOneWidget);
       expect(find.byKey(const ValueKey('web-place-messages')), findsOneWidget);
       expect(find.byKey(const ValueKey('web-place-overlay')), findsNothing);
+    });
+
+    testWidgets('opted-in shell.overlay keeps the web fallback when budget rejects the island', (tester) async {
+      await _openProbe(
+        tester,
+        seatInventory(occupancy: _spread),
+        extra: [
+          seatOverridesProvider.overrideWithValue(
+            const SeatOverrides({
+              Slots.shellOverlay: {probe: SeatOverride.island},
+            }),
+          ),
+        ],
+      );
+      final section = find.byKey(const ValueKey('plugin-web-places'));
+      await tester.scrollUntilVisible(section, 200, scrollable: find.byType(Scrollable).last);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const ValueKey('web-place-overlay')), findsOneWidget);
+    });
+
+    testWidgets('opted-in shell.overlay keeps the web fallback when island renderer is absent', (tester) async {
+      await _openProbe(
+        tester,
+        seatInventory(occupancy: _spread),
+        budget: const PickyBudget(),
+        renderers: const SeatRenderers(),
+        extra: [
+          seatOverridesProvider.overrideWithValue(
+            const SeatOverrides({
+              Slots.shellOverlay: {probe: SeatOverride.island},
+            }),
+          ),
+        ],
+      );
+      final section = find.byKey(const ValueKey('plugin-web-places'));
+      await tester.scrollUntilVisible(section, 200, scrollable: find.byType(Scrollable).last);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const ValueKey('web-place-overlay')), findsOneWidget);
     });
 
     testWidgets('a plugin whose web part is all seated has no section', (tester) async {

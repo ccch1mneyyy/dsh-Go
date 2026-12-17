@@ -7,6 +7,8 @@ import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/goal_dock_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/run_pulse.dart';
+import 'package:dsh_app/themes/theme_pack.dart';
+import 'package:dsh_app/ui/theme/theme_style.dart';
 import 'package:dsh_app/ui/chat/chat_list.dart';
 import 'package:dsh_app/ui/chat/dock/chat_dock.dart';
 import 'package:dsh_app/ui/chat/dock/dock_pill.dart';
@@ -231,6 +233,74 @@ void main() {
       expect(find.byType(WhaleTail), findsNothing);
       expect(find.text('下午好'), findsOneWidget);
     });
+
+    testWidgets('hides WhaleTail on badge heroStyle while keeping explicit glyph heroes', (tester) async {
+      usePhoneView(tester);
+      final source = FakeUiSource()..push(const UiConfigAbsent());
+      final badgeTheme = ThemeData.light().copyWith(
+        extensions: [
+          ...testTheme(Brightness.light).extensions.values,
+          const DshThemeStyle(pack: ThemePack.amberCafe),
+        ],
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: sourceOverrides({HostRef.local: source}),
+          child: MaterialApp(
+            theme: badgeTheme,
+            locale: const Locale('zh', 'CN'),
+            supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: Scaffold(
+              body: Center(
+                child: ChatEmptyState(
+                  connected: true,
+                  now: DateTime(2026, 10, 23, 15, 20),
+                  tipStart: 0,
+                  onSuggestion: (_) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await pumpFrames(tester, 8);
+      expect(find.byType(WhaleTail), findsOneWidget);
+
+      source.text('{"version": 1, "hide": ["whaleTail"]}');
+      await pumpFrames(tester, 6);
+      expect(find.byType(WhaleTail), findsNothing);
+
+      final glyphTheme = ThemeData.light().copyWith(
+        extensions: [
+          ...testTheme(Brightness.light).extensions.values,
+          const DshThemeStyle(pack: ThemePack.terminalNoir),
+        ],
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: sourceOverrides({HostRef.local: source}),
+          child: MaterialApp(
+            theme: glyphTheme,
+            locale: const Locale('zh', 'CN'),
+            supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: Scaffold(
+              body: Center(
+                child: ChatEmptyState(
+                  connected: true,
+                  now: DateTime(2026, 10, 23, 15, 20),
+                  tipStart: 0,
+                  onSuggestion: (_) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await pumpFrames(tester, 6);
+      expect(find.text('>_'), findsOneWidget);
+    });
   });
 
   group('todoPill & goalBar', () {
@@ -294,6 +364,9 @@ void main() {
       await pumpFrames(tester, 10);
       expect(find.byType(GoalBar), findsNothing);
       expect(tester.getSize(find.byType(DockSlot)).height, 0);
+      // Provider stays watched so an open goal confirmation dialog does not throw on a disposed notifier.
+      final container = ProviderScope.containerOf(tester.element(find.byType(GoalDockSlot)));
+      expect(container.exists(goalDockProvider('s1')), isTrue);
     });
   });
 

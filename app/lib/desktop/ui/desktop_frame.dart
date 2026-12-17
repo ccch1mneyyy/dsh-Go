@@ -69,7 +69,7 @@ class DesktopFrameState extends ConsumerState<DesktopFrame> with SingleTickerPro
   /// Built once first shown, then kept: each part stays as it was left.
   final _shown = <DesktopSection>{};
   bool _searching = false;
-  final _featuresOn = <DesktopSection>{};
+  bool _featuresOn = false;
   final _settingsOn = <DesktopSection>{};
 
   // Memoize derived desktop themes: desktopScrollbars() allocates fresh
@@ -147,14 +147,19 @@ class DesktopFrameState extends ConsumerState<DesktopFrame> with SingleTickerPro
   void push(Widget page) => unawaited(_front?.push(MaterialPageRoute<void>(builder: (_) => page)));
 
   void _openFeatures() {
-    final section = ref.read(desktopSectionProvider);
-    if (_featuresOn.contains(section)) return;
-    final front = _front;
-    if (front == null) return;
-    _featuresOn.add(section);
+    ref.read(desktopSectionProvider.notifier).show(DesktopSection.chat);
+    if (_featuresOn) return;
+    final navigator = _navigators[DesktopSection.chat]!.currentState;
+    if (navigator == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && ref.read(desktopSectionProvider) == DesktopSection.chat) _openFeatures();
+      });
+      return;
+    }
+    _featuresOn = true;
     unawaited(
-      front.push(MaterialPageRoute<void>(builder: (_) => const AllFeaturesPage())).whenComplete(() {
-        _featuresOn.remove(section);
+      navigator.push(MaterialPageRoute<void>(builder: (_) => const AllFeaturesPage())).whenComplete(() {
+        _featuresOn = false;
       }),
     );
   }

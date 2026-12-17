@@ -339,4 +339,71 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('static drawer action stops remaining effects if active host changes mid-sequence', (tester) async {
+    usePhoneView(tester);
+    final bridge = FakeBridge(
+      contributions([
+        _sessionPlugin(
+          'toolbox',
+          title: '工具箱',
+          actions: [
+            {
+              'id': 'switch-then-insert',
+              'label': '打开并插入',
+              'effect': [
+                {'type': 'open', 'page': 'settings'},
+                {'type': 'insert', 'text': '不应跨主机写入'},
+              ],
+            },
+          ],
+        ),
+      ]),
+    );
+    final host = FakeWorkspaceHost()..seedSession('s2', '远端对话', DateTime(2026, 10, 24, 8, 0));
+    final ui = ChatHarness(session: 's1');
+    final connection = workspaceHost(host);
+    addTearDown(connection.client.close);
+
+    await tester.pumpWidget(
+      testApp(
+        Scaffold(
+          body: SizedBox(
+            width: 320,
+            height: 700,
+            child: DrawerSessionList(onClose: () {}, now: DateTime(2026, 10, 24, 10, 0)),
+          ),
+        ),
+        overrides: [
+          for (final o in ui.overrides)
+            if (o.origin != activeConnectionProvider && o.origin != sessionsProvider && o.origin != activeHostProvider)
+              o,
+          ...nativeOverrides(bridge),
+          activeConnectionProvider.overrideWithValue(AsyncData(connection)),
+          workspacePrefsProvider.overrideWith(() => FixedWorkspacePrefs(const WorkspacePrefs(loaded: true))),
+        ],
+      ),
+    );
+    final container = ProviderScope.containerOf(tester.element(find.byType(DrawerSessionList)));
+    for (var i = 0; i < 50 && container.read(drawerScopeProvider)?.readOnly != false; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await pumpFrames(tester);
+    await tester.pumpAndSettle();
+
+    await tester.longPress(find.widgetWithText(SessionTile, '远端对话'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('drawer-session-action|toolbox|switch-then-insert')));
+    await tester.pumpAndSettle();
+
+    // While the opened page (settings) is on top, switch active host before popping back.
+    final nav = Navigator.of(tester.element(find.byType(DrawerSessionList, skipOffstage: false)));
+    expect(nav.canPop(), isTrue);
+    container.read(activeHostProvider.notifier).select(const HostRef.ssh('other-host'));
+    nav.pop();
+    await tester.pumpAndSettle();
+
+    expect(container.read(composerInsertProvider), isNull);
+    expect(tester.takeException(), isNull);
+  });
 }

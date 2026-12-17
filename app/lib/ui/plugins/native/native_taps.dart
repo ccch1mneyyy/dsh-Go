@@ -199,7 +199,13 @@ Future<void> runNativeAction(
   // next frame. Do not send that scope with the new composer's contents.
   if (targetComposer != null && targetComposer.sessionId != scope.sessionId) return;
   final owner = targetComposer?.draftOwner;
-  bool current() => ref.context.mounted && (targetComposer == null || identical(targetComposer.draftOwner, owner));
+  final host = ref.read(activeHostProvider);
+  final bridge = ref.read(nativeBridgeProvider);
+  bool current() =>
+      ref.context.mounted &&
+      ref.read(activeHostProvider) == host &&
+      identical(ref.read(nativeBridgeProvider), bridge) &&
+      (targetComposer == null || identical(targetComposer.draftOwner, owner));
   if (action.effects.isNotEmpty) {
     Feel.tick();
     final plugin = ref.read(nativeContributionsProvider).plugin(action.package);
