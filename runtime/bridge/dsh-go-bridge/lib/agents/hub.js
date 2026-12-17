@@ -257,7 +257,10 @@ export class AgentHub {
     if (!Object.hasOwn(base, 'GEMINI_API_KEY')) return {};
     const resolved = this.#getChannels(module).resolveForBackend('acp:agy');
     if (!resolved) return base;
-    const gw = resolved.channel.transport === 'gateway' ? this.#gateway?.endpointFor('acp:agy') : undefined;
+    const isGateway = resolved.channel.transport === 'gateway';
+    const gw = isGateway ? this.#gateway?.endpointFor('acp:agy') : undefined;
+    // Never fall back to direct mode or leak a stale loopback token before the gateway starts.
+    if (isGateway && !gw) return {};
     return resolveAcpChannelEnv({
       dataRoot: this.#dataRoot,
       backendId: 'acp:agy',
@@ -271,7 +274,10 @@ export class AgentHub {
     if (typeof module.fileChannelTokens !== 'function') return {};
     const resolved = this.#getChannels(module).resolveForBackend(backendId);
     if (!resolved) return {};
-    const gw = resolved.channel.transport === 'gateway' ? this.#gateway?.endpointFor(backendId) : undefined;
+    const isGateway = resolved.channel.transport === 'gateway';
+    const gw = isGateway ? this.#gateway?.endpointFor(backendId) : undefined;
+    // Never fall back to direct mode or inject the real upstream API key before the gateway starts.
+    if (isGateway && !gw) return {};
     return resolveAcpChannelEnv({
       dataRoot: this.#dataRoot,
       backendId,
@@ -297,9 +303,12 @@ export class AgentHub {
     if (spec.key === 'qwen') {
       return attachPresetAcpChannel(spec, {
         resolveEnv: () => this.#resolveAcpEnv(module, backendId),
-        resolveArgs: baseArgs => (typeof module.fileChannelTokens !== 'function'
-          ? [...baseArgs]
-          : resolveQwenArgs(baseArgs, this.#getChannels(module).resolveForBackend(backendId)?.channel)),
+        resolveArgs: baseArgs => {
+          if (typeof module.fileChannelTokens !== 'function') return [...baseArgs];
+          const ch = this.#getChannels(module).resolveForBackend(backendId)?.channel;
+          if (ch?.transport === 'gateway' && !this.#gateway?.endpointFor(backendId)) return [...baseArgs];
+          return resolveQwenArgs(baseArgs, ch);
+        },
       });
     }
     return spec;
@@ -765,6 +774,10 @@ export class AgentHub {
     const current = () => this.#catalogs.get(backendId) === scopes;
     const query = async () => {
       const sequence = ++entry.sequence;
+      if (kindOf(backendId) === 'acp' && typeof this.#vendor?.fileChannelTokens === 'function') {
+        await this.#channelOp(channels =>
+          channels.syncGatewayForBackend(backendId, target => this.#ensureGateway(target)));
+      }
       const query = backend.catalog.list(cwd ? { cwd } : { allProjects: true });
       const querying = query.catch(() => {}).finally(() => this.#querying.delete(querying));
       this.#querying.add(querying);

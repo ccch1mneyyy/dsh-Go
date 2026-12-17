@@ -220,14 +220,20 @@ function noteOf(raw) {
 // that speak its protocol often take a bearer instead.
 const bearer = key => ({ authorization: `Bearer ${key}` });
 const MODEL_LISTS = {
-  openai: (base, key) => [`${base || OFFICIAL_BASE.openai}/models`, [bearer(key)]],
-  responses: (base, key) => [`${base || OFFICIAL_BASE.responses}/models`, [bearer(key)]],
+  openai: (base, key) => [[`${base || OFFICIAL_BASE.openai}/models`], [bearer(key)]],
+  responses: (base, key) => [[`${base || OFFICIAL_BASE.responses}/models`], [bearer(key)]],
   anthropic: (base, key) => {
     const root = base || OFFICIAL_BASE.anthropic;
-    return [`${root}${root.endsWith('/v1') ? '' : '/v1'}/models?limit=1000`,
+    return [[`${root}${root.endsWith('/v1') ? '' : '/v1'}/models?limit=1000`],
       [{ 'x-api-key': key, 'anthropic-version': '2023-06-01' }, bearer(key)]];
   },
-  gemini: (base, key) => [`${base || GOOGLE}/models?pageSize=1000`, [{ 'x-goog-api-key': key }]],
+  gemini: (base, key) => {
+    if (!base) return [[`${GOOGLE}/models?pageSize=1000`], [{ 'x-goog-api-key': key }]];
+    const urls = /\/v1(?:beta)?$/i.test(base)
+      ? [`${base}/models?pageSize=1000`]
+      : [`${base}/v1beta/models?pageSize=1000`, `${base}/models?pageSize=1000`];
+    return [urls, [{ 'x-goog-api-key': key }]];
+  },
 };
 
 function authCandidates(protocol, defaultAuths, key, authHeader) {
@@ -260,23 +266,28 @@ function modelIds(body) {
 export async function listChannelModels({ endpoints, key, authHeader, headers: extraHeaders }, { timeoutMs = 15_000 } = {}) {
   let failure;
   for (const protocol of Object.keys(MODEL_LISTS).filter(each => endpoints[each] !== undefined)) {
-    const [url, defaultAuths] = MODEL_LISTS[protocol](endpoints[protocol], key);
+    const [urls, defaultAuths] = MODEL_LISTS[protocol](endpoints[protocol], key);
     const auths = authCandidates(protocol, defaultAuths, key, authHeader);
-    for (const auth of auths) {
-      const headers = extraHeaders ? { ...extraHeaders, ...auth } : auth;
-      try {
-        const response = await fetch(url, { headers, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) });
-        if (!response.ok) {
-          failure ??= `HTTP ${response.status}`;
-          continue;
+    for (const url of urls) {
+      let tryNextUrl = false;
+      for (const auth of auths) {
+        const headers = extraHeaders ? { ...extraHeaders, ...auth } : auth;
+        try {
+          const response = await fetch(url, { headers, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) });
+          if (!response.ok) {
+            failure ??= `HTTP ${response.status}`;
+            if (response.status === 404 || response.status === 405) tryNextUrl = true;
+            continue;
+          }
+          const ids = modelIds(await response.json());
+          if (ids.length > 0) return ids.slice(0, 1000);
+          failure ??= 'no model list';
+        } catch (error) {
+          failure ??= error.name === 'TimeoutError' ? 'timeout' : error.name === 'SyntaxError' ? 'no model list' : 'unreachable';
         }
-        const ids = modelIds(await response.json());
-        if (ids.length > 0) return ids.slice(0, 1000);
-        failure ??= 'no model list';
-      } catch (error) {
-        failure ??= error.name === 'TimeoutError' ? 'timeout' : error.name === 'SyntaxError' ? 'no model list' : 'unreachable';
+        break;
       }
-      break;
+      if (!tryNextUrl) break;
     }
   }
   throw new AgentError('models-unavailable', failure ?? 'no address to ask');
@@ -525,10 +536,10 @@ export class ModelChannels {
   /** What to ask for a model list: the addresses as sent (or saved channel's), with the typed or saved key. */
   modelSource(raw) {
     const saved = raw.channelId === undefined ? undefined : this.#find(this.#readStore().channels, raw.channelId);
-    const allowGatewayUrls = saved?.transport === 'gateway';
-    const endpoints = raw.endpoints !== undefined
-      ? endpointsOf(this.#module, raw.endpoints, { allowEmpty: allowGatewayUrls, allowLanHttp: true })
-      : saved?.endpoints;
+    const hasRawEndpoints = raw.endpoints !== undefined && (!isObject(raw.endpoints) || Object.keys(raw.endpoints).length > 0);
+    const endpoints = hasRawEndpoints
+      ? endpointsOf(this.#module, raw.endpoints, { allowEmpty: true, allowLanHttp: true })
+      : (saved?.endpoints ?? (raw.endpoints !== undefined ? endpointsOf(this.#module, raw.endpoints, { allowEmpty: true, allowLanHttp: true }) : undefined));
     if (!endpoints) throw bad('endpoints or channelId is required');
     const key = keyOf(raw) ?? (saved ? this.#key(saved) : undefined);
     if (!key) throw bad('listing models needs the key');
@@ -656,8 +667,6 @@ export class ModelChannels {
   }
 
   isBackendGatewayActive(backendId) {
-    const resolved = this.resolveForBackend(backendId);
-    if (resolved) return resolved.channel.transport === 'gateway';
     if (backendId === 'acp:pi') {
       const store = this.#readStore();
       const providers = (() => {
@@ -665,7 +674,8 @@ export class ModelChannels {
       })();
       return store.channels.some(ch => ch.transport === 'gateway' && Object.hasOwn(providers, `dsh-go-${nativeId(ch, 'acp:pi')}`));
     }
-    return false;
+    const resolved = this.resolveForBackend(backendId);
+    return resolved?.channel.transport === 'gateway';
   }
 
   /**
@@ -694,6 +704,9 @@ export class ModelChannels {
   }
 
   async #apply(backend, channel, key, offers, natives, store, { ensureGateway } = {}) {
+    if (typeof key !== 'string' || !key) {
+      throw new AgentError('missing-key', 'this channel has no saved API key on this host; save a key first');
+    }
     const isGateway = channel.transport === 'gateway';
     const gw = isGateway ? await ensureGateway?.(backend === 'acp:pi' ? `acp:pi:${channel.id}` : backend) : undefined;
     if (isGateway && !gw) throw new AgentError('gateway-unavailable', 'local channel gateway is not available');
@@ -855,13 +868,17 @@ export class ModelChannels {
     }
     const channel = this.#find(store.channels, id);
     if (on) {
+      const key = this.#key(channel);
+      if (typeof key !== 'string' || !key) {
+        throw new AgentError('missing-key', 'this channel has no saved API key on this host; save a key first');
+      }
       // Adopt unadopted native rows before switching a one-route backend so nothing is lost.
       if (isNativeBacked(backend)) this.#adopt(store, natives);
       const offers = await this.#offers([channel]);
       if (!fitsOf(channel, offers, targetIds, natives.auth).includes(backend)) {
         throw new AgentError('channel-unfit', `${backend} cannot use this channel`);
       }
-      await this.#apply(backend, channel, this.#key(channel), offers, natives, store, { ensureGateway });
+      await this.#apply(backend, channel, key, offers, natives, store, { ensureGateway });
     } else {
       await this.#unapply(backend, channel, this.#key(channel), natives, store);
     }

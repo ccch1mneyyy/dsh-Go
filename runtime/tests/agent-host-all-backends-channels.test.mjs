@@ -696,5 +696,132 @@ test('hot-switch vs restartRequired vs restartLive, channel-use(null), channel-m
   assert.deepEqual(modelsRes.result, { models: ['custom-m1'] });
   assert.equal(seenHeaders[0]['x-api-key'], KEY_A);
   assert.equal(seenHeaders[0]['x-custom-header'], 'hello');
+  // P2-7: passing empty endpoints `{}` with channelId falls back to saved channel endpoints.
+  const emptyEpRes = await f.run({ op: 'channel-models', channelId: 'headered', endpoints: {} });
+  assert.deepEqual(emptyEpRes.result, { models: ['custom-m1'] });
   assert.equal(liveKey, 'claude/claude-1');
+});
+
+test('P1-1 regression: after hub restart, list({refresh:true}) never leaks real upstream key or rewrites opencode.json to direct, and sessions() syncs gateway', { timeout: 25_000 }, async t => {
+  const f = fixture(t, { realAcp: true });
+  // Bind an Anthropic-only gateway channel to agy, gemini, opencode, and qwen.
+  await f.run({
+    op: 'channel-save',
+    name: 'Anthropic GW',
+    endpoints: { anthropic: 'https://anthropic.upstream.example.com' },
+    models: ['claude-sonnet-4-5'],
+    transport: 'gateway',
+    key: KEY_A,
+  });
+  for (const backend of ['acp:agy', 'acp:gemini', 'acp:opencode', 'acp:qwen']) {
+    assert.equal((await f.run({ op: 'channel-use', channelId: 'anthropic-gw', backend, on: true })).ok, true, backend);
+  }
+  const opencodeFile = join(f.dataRoot, 'channel-homes', 'opencode', 'opencode.json');
+  const opencodeBefore = JSON.parse(readFileSync(opencodeFile, 'utf8'));
+  assert.equal(opencodeBefore.provider['dsh-go-anthropic-gw'].npm, '@ai-sdk/openai-compatible');
+  assert.equal(opencodeBefore.provider['dsh-go-anthropic-gw'].options.baseURL, 'http://127.0.0.1:43210/gw/opencode/v1');
+
+  // Restart with a fresh hub whose gateway has NOT started yet.
+  const gw2 = createMockGatewayModule({ port: 55111, token: 'freshgwtoken11223344556677889900' });
+  const hub2 = f.makeHub(f.dataRoot, gw2);
+  const callsBefore = f.calls().length;
+
+  await hub2.list({ refresh: true });
+  const detectCalls = f.calls().slice(callsBefore);
+  assert.ok(detectCalls.length >= 4, 'all ACP backends ran version detection');
+  for (const call of detectCalls) {
+    assert.doesNotMatch(JSON.stringify(call.env), /dsh-test-key/, `${call.tag} detect must never leak real upstream key`);
+    assert.doesNotMatch(JSON.stringify(call.env), /gwloopbacktoken/, `${call.tag} detect must not inject dead loopback token`);
+    assert.equal(call.env.OPENAI_BASE_URL, undefined, `${call.tag} detect must not fall back to direct OpenAI URL`);
+    assert.equal(call.env.OPENCODE_CONFIG, undefined, `${call.tag} detect must not inject direct OpenCode config`);
+  }
+  // opencode.json must remain gateway config, never overwritten with @ai-sdk/anthropic.
+  const opencodeAfterList = JSON.parse(readFileSync(opencodeFile, 'utf8'));
+  assert.equal(opencodeAfterList.provider['dsh-go-anthropic-gw'].npm, '@ai-sdk/openai-compatible');
+  assert.equal(hub2.gatewayStatus().running, false, 'list() alone does not start gateway');
+
+  // Calling sessions() on an ACP backend with a gateway channel starts and syncs the gateway before catalog spawn.
+  await hub2.sessions('acp:opencode');
+  assert.equal(hub2.gatewayStatus().running, true);
+  assert.equal(hub2.gatewayStatus().port, 55111);
+  const opencodeSynced = JSON.parse(readFileSync(opencodeFile, 'utf8'));
+  assert.equal(opencodeSynced.provider['dsh-go-anthropic-gw'].options.baseURL, 'http://127.0.0.1:55111/gw/opencode/v1');
+});
+
+test('P1-2 regression: acp:pi with both direct and gateway channels still starts gateway and refreshes models.json after restart', async t => {
+  const f = fixture(t);
+  await f.run({
+    op: 'channel-save',
+    name: 'AAA Direct',
+    endpoints: { openai: 'https://direct.example.com/v1' },
+    models: ['direct-m1'],
+    key: KEY_A,
+  });
+  await f.run({
+    op: 'channel-save',
+    name: 'ZZZ Gateway',
+    endpoints: { anthropic: 'https://gateway.example.com' },
+    models: ['gw-m1'],
+    transport: 'gateway',
+    key: KEY_B,
+  });
+  assert.equal((await f.run({ op: 'channel-use', channelId: 'aaa-direct', backend: 'acp:pi', on: true })).ok, true);
+  assert.equal((await f.run({ op: 'channel-use', channelId: 'zzz-gateway', backend: 'acp:pi', on: true })).ok, true);
+  assert.match(f.piModels()['dsh-go-zzz-gateway'].baseUrl, /:43210\/gw\//);
+
+  // Restart with new gateway port & token -> hub2.start('acp:pi') must start gateway and refresh zzz-gateway while keeping aaa-direct.
+  const gw2 = createMockGatewayModule({ port: 56222, token: 'newpitoken00112233445566778899aa' });
+  const hub2 = f.makeHub(f.dataRoot, gw2);
+  await hub2.start({ backendId: 'acp:pi', target: { kind: 'create', cwd: f.root } });
+  assert.equal(hub2.gatewayStatus().running, true);
+  assert.equal(hub2.gatewayStatus().port, 56222);
+  const models = f.piModels();
+  assert.equal(models['dsh-go-aaa-direct'].baseUrl, 'https://direct.example.com/v1');
+  assert.match(models['dsh-go-zzz-gateway'].baseUrl, /:56222\/gw\//);
+  assert.equal(models['dsh-go-zzz-gateway'].apiKey, 'newpitoken00112233445566778899aa');
+});
+
+test('P2-6 & P2-7 regressions: missing-key channel refuses activation cleanly, and Gemini root URL auto-appends /v1beta in channel-models', async t => {
+  const f = fixture(t);
+  await f.run({
+    op: 'channel-save',
+    name: 'Lost Key',
+    endpoints: { anthropic: 'https://lost.example.com', openai: 'https://lost.example.com/v1' },
+    models: ['m1'],
+    key: KEY_A,
+  });
+  // Wipe all tokens in .credentials.yaml to simulate missing credential (hasKey: false).
+  writeFileSync(join(process.env.DSH_HOME, '.credentials.yaml'), 'refs: {}\n');
+  const listed = (await f.run({ op: 'channels' })).result.channels.find(c => c.id === 'lost-key');
+  assert.equal(listed.hasKey, false);
+
+  for (const backend of ['claude', 'acp:pi', 'acp:qwen']) {
+    const res = await f.run({ op: 'channel-use', channelId: 'lost-key', backend, on: true });
+    assert.equal(res.ok, false, `${backend} must reject missing-key activation`);
+    assert.equal(res.error.code, 'missing-key', `${backend} error code`);
+  }
+  assert.equal(f.native('claude'), undefined, 'claude must not activate a keyless channel');
+  assert.deepEqual(f.piModels(), {}, 'pi must not write a keyless provider');
+
+  // Removing a keyless channel still succeeds cleanly.
+  assert.equal((await f.run({ op: 'channel-remove', channelId: 'lost-key' })).ok, true);
+
+  // P2-7: Gemini root URL without /v1beta resolves /v1beta/models?pageSize=1000 automatically.
+  const seenUrls = [];
+  const server = createServer((req, res) => {
+    seenUrls.push(req.url);
+    if (req.url === '/v1beta/models?pageSize=1000') {
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
+        models: [{ name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] }],
+      }));
+      return;
+    }
+    res.writeHead(404).end('{}');
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const geminiModels = await f.run({ op: 'channel-models', endpoints: { gemini: base }, key: KEY_A });
+  assert.deepEqual(geminiModels.result, { models: ['gemini-2.5-flash'] });
+  assert.deepEqual(seenUrls, ['/v1beta/models?pageSize=1000']);
 });

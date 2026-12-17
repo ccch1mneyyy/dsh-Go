@@ -364,6 +364,7 @@ function piView() {
 
 /** Adds or replaces the hub-owned provider `dsh-go-<id>`. */
 export function putPiEndpoint({ id, name, key, url, api, models }) {
+  if (typeof key !== 'string' || !key) throw new AgentError('missing-key', 'the channel API key is missing on this host');
   const file = piModelsFile();
   const data = readPiJson(file);
   data.providers = { ...data.providers, [PI_OWNED + id]: {
@@ -444,6 +445,7 @@ function codexModelsOf({ model, models, modelSlots }) {
 
 /** Stores a checked key under `id` and makes it the backend's active one. */
 export function putApiKey(module, backend, dir, { id, name, key, url, model, models, modelSlots, headers, extraEnv, gateway = false }, debug, { scope } = {}) {
+  if (typeof key !== 'string' || !key) throw new AgentError('missing-key', 'the channel API key is missing on this host');
   const stores = storesOf(module, backend, dir, debug, scope);
   const tokenRef = stores.ref(id);
   stores.tokens.write(tokenRef, key);

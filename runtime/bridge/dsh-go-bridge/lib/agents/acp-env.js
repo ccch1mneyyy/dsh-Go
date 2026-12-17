@@ -167,6 +167,8 @@ export function syncAcpChannelFiles(dataRoot, backendId, channel, { gatewayEndpo
     if (backendId === 'acp:gemini' || backendId === 'acp:opencode') cleanChannelHome(dataRoot, backendId);
     return;
   }
+  // Never rewrite isolated configs into direct mode while a gateway channel awaits gateway startup.
+  if (channel.transport === 'gateway' && !gatewayEndpoint) return;
   if (backendId === 'acp:gemini') ensureGeminiHome(dataRoot);
   else if (backendId === 'acp:opencode') ensureOpenCodeConfig(dataRoot, channel, gatewayEndpoint);
 }
@@ -184,11 +186,15 @@ export function resolveQwenArgs(baseArgs, channel) {
 /**
  * Resolves the child environment overrides for a bound ACP backend.
  * Returns `{}` when no channel is active so the CLI uses its own OAuth/env.
+ * Never falls back to direct mode (or injects a real upstream key) when a
+ * gateway-mode channel has no running gateway endpoint yet.
  */
 export function resolveAcpChannelEnv({ dataRoot, backendId, channel, key, gatewayEndpoint }) {
   if (!channel) return {};
   const isGateway = Boolean(gatewayEndpoint);
+  if (channel.transport === 'gateway' && !isGateway) return {};
   const effectiveKey = isGateway ? gatewayEndpoint.token : key;
+  if (!effectiveKey) return {};
   const primaryModel = primaryModelOf(channel);
   const extra = channel.extraEnv ?? {};
 
