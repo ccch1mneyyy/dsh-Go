@@ -231,12 +231,12 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
       }
       return r.read(readListCacheProvider).stamp(<SessionSummary>[], null, Object());
     }
-    if (_origin != null && !identical(_origin!.client, conn.client)) {
+    final identity = r.watch(readListIdentityProvider);
+    if (_origin != null && _origin!.identity != identity) {
       _all = const [];
       _archived = const {};
       _origin = null;
     }
-    final identity = r.watch(readListIdentityProvider);
     // Only a waiting or sending archive has anything to retire; otherwise a
     // mux state change must not republish the list mid-load.
     final muxChanges = conn.client.mux.states.listen((_) {

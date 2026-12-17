@@ -209,7 +209,7 @@ if (args[0] === '--version') {
 }
 process.exit(1);
 `;
-  const { bin, entry } = writeFakeDsh(root, makeScript('0.3.0-a'));
+  const { bin, entry } = writeFakeDsh(root, makeScript('0.3.0-a'), { shimStyle: WINDOWS ? 'npm' : 'env-node' });
   const dsh = createDsh({ dataRoot, home, env: { PATH: bin } });
 
   const [first, second] = await Promise.all([dsh.status(), dsh.status()]);
@@ -220,9 +220,11 @@ process.exit(1);
   assert.equal(readFileSync(countFile, 'utf8').trim().split('\n').length, 1, 'coalesced and cached');
 
   // Replacing the binary updates mtime/size and invalidates the cache.
-  writeFileSync(entry, makeScript('0.3.1-b'), { mode: 0o755 });
+  const target = WINDOWS ? entry : join(bin, 'dsh');
+  const nextScript = WINDOWS ? makeScript('0.3.1-b') : `#!/usr/bin/env node\n${makeScript('0.3.1-b')}`;
+  writeFileSync(target, nextScript, { mode: 0o755 });
   const future = new Date(Date.now() + 5000);
-  utimesSync(entry, future, future);
+  utimesSync(target, future, future);
   const updated = await dsh.status();
   assert.equal(updated.version, '0.3.1-b');
   assert.equal(readFileSync(countFile, 'utf8').trim().split('\n').length, 2);

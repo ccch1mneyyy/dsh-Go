@@ -25332,6 +25332,9 @@ class L10nZh extends L10n {
   String get searchKwChatLogUpload => '隐私,日志,上传日志,对话日志';
 
   @override
+  String get searchKwPairComputer => '电脑,扫码,配对,桌面端,局域网';
+
+  @override
   String get searchKwAddSshHost => 'SSH,添加主机,连接电脑';
 
   @override

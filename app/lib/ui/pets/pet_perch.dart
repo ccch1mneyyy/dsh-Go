@@ -63,14 +63,20 @@ class PerchRegistry extends ChangeNotifier {
 
   void _remove(PetPerchState p) {
     _perches.remove(p);
-    notifyListeners();
+    if (!_disposed) notifyListeners();
   }
 
-  void _changed() => notifyListeners();
+  bool _disposed = false;
+
+  void _changed() {
+    if (!_disposed) notifyListeners();
+  }
 
   /// Called by perches, avoids, or the stage when layout/paint geometry changes,
   /// waking the pet layer's post-frame poll without keeping an infinite per-frame loop.
-  void notifyGeometryChanged() => notifyListeners();
+  void notifyGeometryChanged() {
+    if (!_disposed) notifyListeners();
+  }
 
   /// The live perches with a box on screen, in [stage]'s coordinates.
   List<PerchSpot> spots(RenderBox stage) => [
@@ -90,6 +96,7 @@ class PerchRegistry extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     occupied.dispose();
     leading.dispose();
     super.dispose();

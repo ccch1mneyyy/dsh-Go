@@ -92,7 +92,7 @@
     },
     {
       "path": "app/test/flutter_test_config.dart",
-      "sha256": "16b5eeafdad695f862a923ddcae1d46c750f81bf8ba03a7bb2752d09def3faa9"
+      "sha256": "5b6fa71667d72acd9d29a0b4c79c5bb0a16f643cc677c8d6f8c2b141e00e3656"
     },
     {
       "path": "app/test/support/bundle.dart",
@@ -112,7 +112,7 @@
     },
     {
       "path": "app/test/support/test_defaults.dart",
-      "sha256": "5ee71d775f7e4ed373ea6b3b90bc9c6b191a53ebbcc08ec04f4c9d3299ae1753"
+      "sha256": "2d742de600a5d5c81f91ae335d5c5de89abc6b7b3abd3d783ee09419923ee904"
     },
     {
       "path": "app/test/support/test_fonts.dart",

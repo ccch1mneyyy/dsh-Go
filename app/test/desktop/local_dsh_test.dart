@@ -54,7 +54,7 @@ void _installFakeDsh(Directory folder, {String script = _fake}) {
     File('${folder.path}/dsh.cmd').writeAsStringSync('@node "%~dp0\\fake-dsh.js" %*\r\n');
   } else {
     final file = File('${folder.path}/dsh')
-      ..writeAsStringSync('#!/bin/sh\nexec node "\$(dirname "\$0")/fake-dsh.js" "\$@"\n');
+      ..writeAsStringSync('#!/bin/sh\nexec node "${folder.path}/fake-dsh.js" "\$@"\n');
     Process.runSync('chmod', ['+x', file.path]);
   }
 }

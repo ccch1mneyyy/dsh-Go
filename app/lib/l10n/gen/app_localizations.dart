@@ -46332,6 +46332,12 @@ abstract class L10n {
   /// **'隐私,日志,上传日志,对话日志'**
   String get searchKwChatLogUpload;
 
+  /// No description provided for @searchKwPairComputer.
+  ///
+  /// In zh, this message translates to:
+  /// **'电脑,扫码,配对,桌面端,局域网'**
+  String get searchKwPairComputer;
+
   /// No description provided for @searchKwAddSshHost.
   ///
   /// In zh, this message translates to:

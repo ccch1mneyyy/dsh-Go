@@ -360,7 +360,8 @@ class _GlassEdgePainter extends CustomPainter {
     final rect = Offset.zero & size;
     final width = math.max(hairlineWidth, 0.5);
     final insetRect = rect.deflate(width / 2);
-    final exactRRect = _exactRRectFor(shape, insetRect, textDirection);
+    final desktopSkia = GlassSurface._useDesktopSkiaFilter;
+    final exactRRect = desktopSkia ? _exactRRectFor(shape, insetRect, textDirection) : null;
     final path = exactRRect == null ? _cachedOuterPath(shape, insetRect, textDirection) : null;
     if (hairline.a > 0) {
       final stroke = Paint()
@@ -377,11 +378,18 @@ class _GlassEdgePainter extends CustomPainter {
       final highlight = Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = math.max(width, 0.8)
-        ..shader = ui.Gradient.linear(
-          Offset(0, rect.top),
-          Offset(0, rect.top + rect.height * 0.45),
-          [rim, rim.withValues(alpha: 0)],
-        );
+        ..shader = desktopSkia
+            ? ui.Gradient.linear(
+                Offset(0, rect.top),
+                Offset(0, rect.top + rect.height * 0.45),
+                [rim, rim.withValues(alpha: 0)],
+              )
+            : LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [rim, rim.withValues(alpha: 0)],
+                stops: const [0, 0.45],
+              ).createShader(rect);
       if (exactRRect != null) {
         canvas.drawRRect(exactRRect, highlight);
       } else {
@@ -415,13 +423,20 @@ class _GlassShadowPainter extends CustomPainter {
     for (final s in shadows) {
       extent = math.max(extent, s.blurRadius * 2 + s.spreadRadius.abs() + s.offset.distance);
     }
-    final outside = _cachedShadowClipPath(shape, rect, extent, textDirection);
+    final desktopSkia = GlassSurface._useDesktopSkiaFilter;
+    final outside = desktopSkia
+        ? _cachedShadowClipPath(shape, rect, extent, textDirection)
+        : (Path()
+            ..fillType = PathFillType.evenOdd
+            ..addRect(rect.inflate(extent + 2))
+            ..addPath(_cachedOuterPath(shape, rect, textDirection), Offset.zero));
     canvas.save();
     canvas.clipPath(outside);
     for (final s in shadows) {
       final shadowRect = rect.shift(s.offset).inflate(s.spreadRadius);
       final paint = s.toPaint();
-      if (_shadowRRectFor(shape, shadowRect, textDirection) case final rrect?) {
+      final rrect = desktopSkia ? _shadowRRectFor(shape, shadowRect, textDirection) : null;
+      if (rrect != null) {
         canvas.drawRRect(rrect, paint);
       } else {
         canvas.drawPath(_cachedOuterPath(shape, shadowRect, textDirection), paint);

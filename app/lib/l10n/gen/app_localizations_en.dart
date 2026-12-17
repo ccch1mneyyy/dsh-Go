@@ -26556,6 +26556,9 @@ class L10nEn extends L10n {
   String get searchKwChatLogUpload => 'privacy,logs,upload logs,telemetry';
 
   @override
+  String get searchKwPairComputer => 'computer,desktop,scan,pair,qr,lan';
+
+  @override
   String get searchKwAddSshHost => 'ssh,add host,connect computer';
 
   @override

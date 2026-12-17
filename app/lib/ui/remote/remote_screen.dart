@@ -546,6 +546,7 @@ class _ComputersSection extends ConsumerWidget {
         SettingsTile(
           icon: AppIcons.qrCode,
           tinted: false,
+          spot: Spots.pairComputer,
           title: l10n.computerPairEntry,
           onTap: () => Navigator.of(context).push(RemotePairingPage.route(computers: true)),
         ),
