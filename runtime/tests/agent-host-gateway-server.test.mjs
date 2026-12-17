@@ -931,3 +931,308 @@ test('Malformed percent-encoded Gemini path never throws unhandledRejection (401
     await mockChat.close();
   }
 });
+
+test('Same-protocol hot-switch and failover remap stale models to candidate models[0] when no default slot exists, while keeping steady-state custom models', async () => {
+  const seenA = [];
+  const seenB = [];
+  const mockA = await startMockServer(async (req, res) => {
+    const body = await readJson(req);
+    seenA.push(body.model);
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ id: 'msg_a', type: 'message', role: 'assistant', model: body.model, content: [{ type: 'text', text: `A:${body.model}` }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } }));
+  });
+  const mockB = await startMockServer(async (req, res) => {
+    const body = await readJson(req);
+    seenB.push(body.model);
+    if (body.model === 'model-a') {
+      res.writeHead(404, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ type: 'error', error: { type: 'not_found_error', message: 'model-a not found' } }));
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ id: 'msg_b', type: 'message', role: 'assistant', model: body.model, content: [{ type: 'text', text: `B:${body.model}` }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } }));
+  });
+
+  const seenFb = [];
+  const mockPrimaryFail = await startMockServer(async (req, res) => {
+    await readJson(req);
+    res.writeHead(503, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: { message: 'overloaded' } }));
+  });
+  const mockFallbackOk = await startMockServer(async (req, res) => {
+    const body = await readJson(req);
+    seenFb.push(body.model);
+    if (body.model !== 'fb-model-1') {
+      res.writeHead(404, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: `unknown model ${body.model}` } }));
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ id: 'c-fb', object: 'chat.completion', model: body.model, choices: [{ index: 0, message: { role: 'assistant', content: `FB:${body.model}` }, finish_reason: 'stop' }] }));
+  });
+
+  let activeClaude = 'a';
+  const gw = createChannelGateway({
+    resolveRoute: slug => {
+      if (slug === 'claude') {
+        return activeClaude === 'a'
+          ? {
+              backendId: 'claude',
+              nativeProtocol: 'anthropic',
+              token: 'sk-a',
+              channel: { id: 'ch-a', name: 'Ch A', endpoints: { anthropic: mockA.url }, models: ['model-a'] },
+              fallbacks: [],
+            }
+          : {
+              backendId: 'claude',
+              nativeProtocol: 'anthropic',
+              token: 'sk-b',
+              channel: { id: 'ch-b', name: 'Ch B', endpoints: { anthropic: mockB.url }, models: ['model-b-1', 'model-b-2'] },
+              fallbacks: [],
+            };
+      }
+      if (slug === 'qwen') {
+        return {
+          backendId: 'acp:qwen',
+          nativeProtocol: 'openai',
+          token: 'sk-p',
+          channel: { id: 'p-oa', name: 'Primary OA', endpoints: { openai: `${mockPrimaryFail.url}/v1` }, models: ['primary-model'] },
+          fallbacks: [
+            { token: 'sk-fb', channel: { id: 'fb-oa', name: 'Fallback OA', endpoints: { openai: `${mockFallbackOk.url}/v1` }, models: ['fb-model-1', 'fb-model-2'] } },
+          ],
+        };
+      }
+      return null;
+    },
+  });
+
+  try {
+    await gw.ensureStarted();
+    const claudeEp = gw.endpointFor('claude');
+    const postClaude = model => fetch(`${claudeEp.v1Url}/messages`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': claudeEp.token },
+      body: JSON.stringify({ model, max_tokens: 32, messages: [{ role: 'user', content: 'hi' }], stream: false }),
+    });
+
+    // 1) Steady-state primary channel preserves unlisted custom model passthrough.
+    const rCustom = await postClaude('custom-unlisted-model');
+    assert.equal(rCustom.status, 200);
+    assert.equal((await rCustom.json()).content[0].text, 'A:custom-unlisted-model');
+
+    // Normal request on channel A.
+    const rA = await postClaude('model-a');
+    assert.equal(rA.status, 200);
+    assert.deepEqual(seenA, ['custom-unlisted-model', 'model-a']);
+
+    // 2) Same-protocol hot-switch to channel B (disjoint models, no modelSlots.default): old model remaps to model-b-1 across subsequent turns.
+    activeClaude = 'b';
+    gw.notifyRouteChange('claude');
+    const rB1 = await postClaude('model-a');
+    assert.equal(rB1.status, 200);
+    assert.equal((await rB1.json()).content[0].text, 'B:model-b-1');
+
+    const rB2 = await postClaude('model-a');
+    assert.equal(rB2.status, 200);
+    assert.equal((await rB2.json()).content[0].text, 'B:model-b-1');
+
+    // A brand-new unlisted custom model chosen on channel B still passes through untouched.
+    const rBCustom = await postClaude('custom-on-b');
+    assert.equal(rBCustom.status, 200);
+    assert.equal((await rBCustom.json()).content[0].text, 'B:custom-on-b');
+    assert.deepEqual(seenB, ['model-b-1', 'model-b-1', 'custom-on-b']);
+
+    // 3) Same-protocol failover with disjoint models and no default slot remaps old model both on failover and while primary is cooling down.
+    const qwenEp = gw.endpointFor('acp:qwen');
+    const postQwen = () => fetch(`${qwenEp.v1Url}/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${qwenEp.token}` },
+      body: JSON.stringify({ model: 'primary-model', messages: [{ role: 'user', content: 'hi' }], stream: false }),
+    });
+    const f1 = await postQwen();
+    assert.equal(f1.status, 200);
+    assert.equal((await f1.json()).choices[0].message.content, 'FB:fb-model-1');
+    const f2 = await postQwen();
+    assert.equal(f2.status, 200);
+    assert.equal((await f2.json()).choices[0].message.content, 'FB:fb-model-1');
+    assert.deepEqual(seenFb, ['fb-model-1', 'fb-model-1']);
+  } finally {
+    await gw.close();
+    await mockA.close();
+    await mockB.close();
+    await mockPrimaryFail.close();
+    await mockFallbackOk.close();
+  }
+});
+
+test('Cross-protocol empty HTTP 200 stream fails over to healthy fallback instead of synthesizing empty completion', async () => {
+  let emptyMode = 'zero-bytes';
+  let fallbackHits = 0;
+
+  const emptyPrimary = await startMockServer(async (req, res) => {
+    await readJson(req);
+    res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
+    if (emptyMode === 'comment-only') {
+      res.write(': keep-alive\n\n');
+    } else if (emptyMode === 'bare-done') {
+      res.write('data: [DONE]\n\n');
+    }
+    res.end();
+  });
+
+  let fallbackEmpty = false;
+  const healthyFallback = await startMockServer(async (req, res) => {
+    fallbackHits += 1;
+    const body = await readJson(req);
+    res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
+    if (!fallbackEmpty) {
+      res.write(`data: ${JSON.stringify({ id: 'fb1', model: body.model, choices: [{ index: 0, delta: { role: 'assistant', content: 'healthy fallback reply' }, finish_reason: null }] })}\n\n`);
+      res.write(`data: ${JSON.stringify({ id: 'fb1', model: body.model, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`);
+      res.write('data: [DONE]\n\n');
+    }
+    res.end();
+  });
+
+  const gw = createChannelGateway({
+    resolveRoute: () => ({
+      backendId: 'claude',
+      nativeProtocol: 'anthropic',
+      token: 'sk-empty-primary',
+      channel: { id: 'p-empty', name: 'Empty Primary', endpoints: { openai: `${emptyPrimary.url}/v1` }, models: ['m1'] },
+      fallbacks: [
+        { token: 'sk-healthy-fb', channel: { id: 'fb-ok', name: 'Healthy FB', endpoints: { openai: `${healthyFallback.url}/v1` }, models: ['m2'] } },
+      ],
+    }),
+  });
+
+  try {
+    await gw.ensureStarted();
+    const ep = gw.endpointFor('claude');
+    const postStream = () => fetch(`${ep.v1Url}/messages`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': ep.token },
+      body: JSON.stringify({ model: 'claude-sonnet-4-6', max_tokens: 64, messages: [{ role: 'user', content: 'hi' }], stream: true }),
+    });
+
+    for (const mode of ['zero-bytes', 'comment-only', 'bare-done']) {
+      emptyMode = mode;
+      gw.notifyRouteChange('claude');
+      const hitsBefore = fallbackHits;
+      const r = await postStream();
+      assert.equal(r.status, 200, mode);
+      const events = parseSse(await r.text()).map(f => JSON.parse(f.data));
+      assert.equal(events.find(e => e.type === 'content_block_delta')?.delta?.text, 'healthy fallback reply', mode);
+      assert.equal(fallbackHits, hitsBefore + 1, `${mode} must fail over to healthy fallback`);
+    }
+
+    // When every candidate closes empty before any valid event, return 502 empty_stream (never fake 200).
+    emptyMode = 'zero-bytes';
+    fallbackEmpty = true;
+    gw.notifyRouteChange('claude');
+    const allEmpty = await postStream();
+    assert.equal(allEmpty.status, 502);
+    const errJson = await allEmpty.json();
+    assert.equal(errJson.error.type, 'empty_stream');
+  } finally {
+    await gw.close();
+    await emptyPrimary.close();
+    await healthyFallback.close();
+  }
+});
+
+test('Upstream SSE error and non-2xx responses strictly redact candidate.token before forwarding downstream', async () => {
+  const UPSTREAM_SECRET = 'sk-upstream-super-secret-xyz987';
+  let mode = 'translated-sse-error';
+
+  const leakyUpstream = await startMockServer(async (req, res) => {
+    await readJson(req);
+    if (mode === 'translated-sse-error') {
+      res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
+      res.write(`data: ${JSON.stringify({ error: { type: 'authentication_error', message: `Invalid key ${UPSTREAM_SECRET} rejected` } })}\n\n`);
+      res.end();
+      return;
+    }
+    if (mode === 'passthrough-sse-split-secret') {
+      res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
+      res.write('event: error\ndata: {"type":"error","error":{"type":"api_error","message":"Bad token sk-upstream-super-');
+      await new Promise(r => setTimeout(r, 15));
+      res.write('secret-xyz987"}}\n\n');
+      res.end();
+      return;
+    }
+    res.writeHead(401, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: { message: `Unauthorized api key: ${UPSTREAM_SECRET}` } }));
+  });
+
+  const gw = createChannelGateway({
+    resolveRoute: slug => {
+      if (slug === 'claude') {
+        return {
+          backendId: 'claude',
+          nativeProtocol: 'anthropic',
+          token: UPSTREAM_SECRET,
+          channel: { id: 'tr-err', name: 'TranslatedErr', endpoints: { openai: `${leakyUpstream.url}/v1` }, models: ['m1'] },
+          fallbacks: [],
+        };
+      }
+      if (slug === 'codex') {
+        return {
+          backendId: 'codex',
+          nativeProtocol: 'responses',
+          token: UPSTREAM_SECRET,
+          channel: { id: 'pt-err', name: 'PassthroughErr', endpoints: { anthropic: leakyUpstream.url }, models: ['m1'] },
+          fallbacks: [],
+        };
+      }
+      return null;
+    },
+  });
+
+  try {
+    await gw.ensureStarted();
+    const claudeEp = gw.endpointFor('claude');
+
+    // 1) Cross-protocol SSE error (OpenAI -> Anthropic) redacts candidate.token.
+    mode = 'translated-sse-error';
+    const r1 = await fetch(`${claudeEp.v1Url}/messages`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': claudeEp.token },
+      body: JSON.stringify({ model: 'm1', max_tokens: 32, messages: [{ role: 'user', content: 'hi' }], stream: true }),
+    });
+    assert.equal(r1.status, 200);
+    const body1 = await r1.text();
+    assert.equal(body1.includes(UPSTREAM_SECRET), false, 'translated SSE error must never leak candidate.token');
+    assert.match(body1, /\[REDACTED\]/);
+    const errFrame1 = parseSse(body1).find(f => f.event === 'error');
+    assert.ok(errFrame1);
+    assert.match(JSON.parse(errFrame1.data).error.message, /\[REDACTED\]/);
+
+    // 2) Same-protocol passthrough SSE error (even split across TCP chunks) redacts candidate.token.
+    const codexEp = gw.endpointFor('codex');
+    mode = 'passthrough-sse-split-secret';
+    const r2 = await fetch(`${codexEp.v1Url}/messages`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': codexEp.token },
+      body: JSON.stringify({ model: 'm1', max_tokens: 32, messages: [{ role: 'user', content: 'hi' }], stream: true }),
+    });
+    assert.equal(r2.status, 200);
+    const body2 = await r2.text();
+    assert.equal(body2.includes(UPSTREAM_SECRET), false, 'passthrough SSE error must never leak candidate.token');
+    assert.match(body2, /\[REDACTED\]/);
+
+    // 3) Non-2xx upstream error body redacts candidate.token.
+    mode = 'http-401';
+    const r3 = await fetch(`${claudeEp.v1Url}/messages`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': claudeEp.token },
+      body: JSON.stringify({ model: 'm1', max_tokens: 32, messages: [{ role: 'user', content: 'hi' }], stream: false }),
+    });
+    assert.equal(r3.status, 401);
+    const body3 = await r3.text();
+    assert.equal(body3.includes(UPSTREAM_SECRET), false, 'non-2xx error body must never leak candidate.token');
+    assert.match(body3, /\[REDACTED\]/);
+  } finally {
+    await gw.close();
+    await leakyUpstream.close();
+  }
+});

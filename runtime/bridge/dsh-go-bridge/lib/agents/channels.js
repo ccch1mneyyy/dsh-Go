@@ -758,10 +758,11 @@ export class ModelChannels {
         });
       } else {
         const hadOAuth = piHasOAuth(natives.auth, channel.piProvider);
-        if (hadOAuth) backupPiOAuth(this.#dirOf('acp:pi'), channel.piProvider, natives.auth[channel.piProvider]);
+        const backupOpts = { tokens: this.#tokens, scope: this.#scope };
+        if (hadOAuth) backupPiOAuth(this.#dirOf('acp:pi'), channel.piProvider, natives.auth[channel.piProvider], backupOpts);
         const ok = await this.#login.piApiKey(channel.piProvider, piKey(key));
         if (!ok) {
-          if (hadOAuth) restorePiOAuth(this.#dirOf('acp:pi'), channel.piProvider);
+          if (hadOAuth) restorePiOAuth(this.#dirOf('acp:pi'), channel.piProvider, backupOpts);
           throw new AgentError('channel-unfit', `pi's ${channel.piProvider} sign-in asks for more than a key`);
         }
       }
@@ -791,7 +792,7 @@ export class ModelChannels {
       }
       if (piSignedIn(channel, key, natives.auth)) {
         await this.#login.auth('acp:pi', 'logout', undefined, false, undefined, channel.piProvider);
-        restorePiOAuth(this.#dirOf('acp:pi'), channel.piProvider);
+        restorePiOAuth(this.#dirOf('acp:pi'), channel.piProvider, { tokens: this.#tokens, scope: this.#scope });
       }
       return;
     }

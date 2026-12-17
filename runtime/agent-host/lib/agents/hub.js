@@ -180,6 +180,7 @@ export class AgentHub {
   #gatewayFactory;
   #gatewayModule;
   #gateway;
+  #pinnedGatewayRoutes = new Map(); // backendId -> pre-switch gateway route snapshot kept alive for running gateway sessions
   #backendMap;
   #specs = new Map();
   #agyOauthStatus;
@@ -505,6 +506,19 @@ export class AgentHub {
     return count;
   }
 
+  #hasLiveGateway(backendId) {
+    for (const live of this.#live.values()) {
+      if (live.backendId === backendId && live.viaGateway === true) return true;
+    }
+    return false;
+  }
+
+  #prunePinnedGatewayRoute(backendId) {
+    if (!this.#pinnedGatewayRoutes.has(backendId) || this.#hasLiveGateway(backendId)) return;
+    this.#pinnedGatewayRoutes.delete(backendId);
+    this.#gateway?.notifyRouteChange(backendId);
+  }
+
   #installedOnDisk(id) {
     if (id === 'claude' || id === 'codex' || id === 'acp:agy' || id === 'acp:pi') return this.#login.installed(id);
     const command = this.#specs.get(id)?.command;
@@ -559,14 +573,19 @@ export class AgentHub {
     for (const backendId of targetIdsOf(this.#backendMap)) {
       if (slugOf(backendId) !== slug) continue;
       const resolved = channels.resolveForBackend(backendId);
-      if (!resolved) return null;
-      return {
-        backendId,
-        channel: resolved.channel,
-        token: resolved.token,
-        fallbacks: resolved.fallbacks,
-        nativeProtocol: nativeProtocolOf(backendId),
-      };
+      if (resolved?.channel.transport === 'gateway') {
+        return {
+          backendId,
+          channel: resolved.channel,
+          token: resolved.token,
+          fallbacks: resolved.fallbacks,
+          nativeProtocol: nativeProtocolOf(backendId),
+        };
+      }
+      const pinned = this.#pinnedGatewayRoutes.get(backendId);
+      if (pinned && this.#hasLiveGateway(backendId)) return pinned;
+      this.#pinnedGatewayRoutes.delete(backendId);
+      return null;
     }
     const pi = channels.resolvePiBySlug(slug, slugOf);
     if (pi) {
@@ -617,18 +636,40 @@ export class AgentHub {
     const livesBefore = [...this.#live.values()].filter(live => live.backendId === backendId);
     const outcome = await this.#changeChannels(async (channels, backends) => {
       const targetIds = targetIdsOf(backends);
+      const prevResolved = backendId !== 'acp:pi' ? channels.resolveForBackend(backendId) : null;
+      const prevGatewayRoute = prevResolved?.channel.transport === 'gateway'
+        ? {
+            backendId,
+            channel: prevResolved.channel,
+            token: prevResolved.token,
+            fallbacks: prevResolved.fallbacks,
+            nativeProtocol: nativeProtocolOf(backendId),
+          }
+        : null;
       const used = await channels.use(id, backendId, on, {
         targetIds,
         ensureGateway: target => this.#ensureGateway(target),
       });
-      this.#gateway?.notifyRouteChange(backendId);
-      if (backendId === 'acp:pi' && id) this.#gateway?.notifyRouteChange(`acp:pi:${id}`);
       const { channels: rows, activeByBackend, gatewayByBackend } = await channels.snapshot(targetIds);
+      const nowGateway = gatewayByBackend[backendId] === true;
+      let keptPinnedRoute = false;
+      if (backendId !== 'acp:pi') {
+        if (nowGateway || restartLive) {
+          this.#pinnedGatewayRoutes.delete(backendId);
+        } else if (this.#hasLiveGateway(backendId)) {
+          if (prevGatewayRoute) this.#pinnedGatewayRoutes.set(backendId, prevGatewayRoute);
+          keptPinnedRoute = this.#pinnedGatewayRoutes.has(backendId);
+        } else {
+          this.#pinnedGatewayRoutes.delete(backendId);
+        }
+      }
+      if (!keptPinnedRoute) this.#gateway?.notifyRouteChange(backendId);
+      if (backendId === 'acp:pi' && id) this.#gateway?.notifyRouteChange(`acp:pi:${id}`);
       return {
         channel: used.channel,
         channels: rows,
         targets: targetIds.map(tid => this.#targetView(tid, backends.get(tid), activeByBackend[tid] ?? null, gatewayByBackend[tid] === true)),
-        nowGateway: gatewayByBackend[backendId] === true,
+        nowGateway,
       };
     });
     const canHotSwitch = livesBefore.length > 0
@@ -642,6 +683,7 @@ export class AgentHub {
       hotSwitched = true;
     } else if (livesBefore.length > 0) {
       if (restartLive) {
+        this.#pinnedGatewayRoutes.delete(backendId);
         closedLive = (await this.closeAll(backendId)).closed;
       } else {
         restartRequired = true;
@@ -664,6 +706,13 @@ export class AgentHub {
   removeChannel(id) {
     return this.#changeChannels(async (channels, backends) => {
       const result = await channels.remove(id, { targetIds: targetIdsOf(backends) });
+      for (const [backendId, pinned] of this.#pinnedGatewayRoutes) {
+        if (pinned.channel.id === id) {
+          this.#pinnedGatewayRoutes.delete(backendId);
+        } else if (pinned.fallbacks?.some(fb => fb.channel.id === id)) {
+          pinned.fallbacks = pinned.fallbacks.filter(fb => fb.channel.id !== id);
+        }
+      }
       for (const backendId of targetIdsOf(backends)) this.#gateway?.notifyRouteChange(backendId);
       this.#gateway?.notifyRouteChange(`acp:pi:${id}`);
       return result;
@@ -1456,6 +1505,7 @@ export class AgentHub {
     const live = this.#live.get(key);
     if (live === undefined) return;
     this.#live.delete(key);
+    this.#prunePinnedGatewayRoute(live.backendId);
     live.unsubscribe?.();
     const closing = this.#retire(live, true);
     this.#end(live, 'closed', { park });
@@ -1476,6 +1526,7 @@ export class AgentHub {
 
   async dispose() {
     this.#disposed = true;
+    this.#pinnedGatewayRoutes.clear();
     this.#notifySlot();
     this.#detectPending.clear();
     this.#catalogs.clear();
@@ -1538,6 +1589,7 @@ export class AgentHub {
     this.#drain(live);
     if (live.session.status === 'disposed' && this.#live.get(live.key) === live) {
       this.#live.delete(live.key);
+      this.#prunePinnedGatewayRoute(live.backendId);
       void this.#retire(live, false);
       live.unsubscribe?.();
       this.#end(live, 'ended');

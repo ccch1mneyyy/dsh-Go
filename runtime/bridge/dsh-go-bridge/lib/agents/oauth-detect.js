@@ -1,9 +1,10 @@
 // Read-only local official OAuth probe per external agent backend.
 // Inspects only each CLI's own local credential store without spawning
 // processes or letting an active third-party channel mask sign-in state.
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 const NATIVE_PROTOCOL = {
   claude: 'anthropic',
@@ -78,13 +79,25 @@ function detectCodex(env, home) {
   return { status: 'missing' };
 }
 
+function detectPiBackedUpProviders(env, home, dataDir) {
+  if (!dataDir) return [];
+  const dshHome = expandTilde(env.DSH_HOME?.trim(), home) || join(home, '.dsh');
+  const credsText = readTextQuiet(join(dshHome, '.credentials.yaml'));
+  if (!credsText) return [];
+  const scope = createHash('sha256').update(resolve(dirname(dirname(dataDir)))).digest('hex').slice(0, 8).toUpperCase();
+  const re = new RegExp(`^[ \\t]+["']?CHANNEL_DSH_GO_${scope}_PI_OAUTH_BACKUP_([A-Z0-9_]+)_TOKEN["']?[ \\t]*:[ \\t]*\\S`, 'gm');
+  const providers = [];
+  for (const match of credsText.matchAll(re)) providers.push(match[1].toLowerCase());
+  return providers;
+}
+
 function detectPi(env, home, dataDir) {
   const configured = expandTilde(env.PI_CODING_AGENT_DIR?.trim(), home);
   const agentDir = configured || join(home, '.pi', 'agent');
   const auth = readJsonQuiet(join(agentDir, 'auth.json'), { jsonc: true }) ?? {};
-  const backup = dataDir ? (readJsonQuiet(join(dataDir, 'oauth-backup.json')) ?? {}) : {};
-  const providers = new Set();
-  for (const source of [auth, backup]) {
+  const legacyBackup = dataDir ? (readJsonQuiet(join(dataDir, 'oauth-backup.json')) ?? {}) : {};
+  const providers = new Set(detectPiBackedUpProviders(env, home, dataDir));
+  for (const source of [auth, legacyBackup]) {
     for (const [provider, entry] of Object.entries(source)) {
       if (entry === 'oauth' || (isRecord(entry) && entry.type === 'oauth')) providers.add(provider);
     }

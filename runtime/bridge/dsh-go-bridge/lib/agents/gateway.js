@@ -94,14 +94,79 @@ function extractInboundToken(req, url) {
   return null;
 }
 
-function redactSecrets(text, secrets) {
-  let out = String(text ?? '');
+function secretNeedlesOf(secrets) {
+  const out = [];
+  const seen = new Set();
   for (const secret of secrets) {
-    if (typeof secret === 'string' && secret.length >= 4 && out.includes(secret)) {
-      out = out.split(secret).join('[REDACTED]');
+    if (typeof secret !== 'string' || secret.length < 4) continue;
+    if (!seen.has(secret)) {
+      seen.add(secret);
+      out.push(secret);
+    }
+    const escaped = JSON.stringify(secret).slice(1, -1);
+    if (escaped !== secret && !seen.has(escaped)) {
+      seen.add(escaped);
+      out.push(escaped);
     }
   }
   return out;
+}
+
+function redactSecrets(text, secrets) {
+  let out = String(text ?? '');
+  for (const needle of secretNeedlesOf(secrets)) {
+    if (out.includes(needle)) out = out.split(needle).join('[REDACTED]');
+  }
+  return out;
+}
+
+function redactBuffer(buf, secrets) {
+  const needles = secretNeedlesOf(secrets);
+  if (needles.length === 0 || buf.length === 0) return buf;
+  if (!needles.some(needle => buf.includes(needle))) return buf;
+  return Buffer.from(redactSecrets(buf.toString('utf8'), needles), 'utf8');
+}
+
+function createStreamSecretRedactor(secrets) {
+  const needles = secretNeedlesOf(secrets);
+  const needleBufs = needles.map(needle => Buffer.from(needle, 'utf8'));
+  let pending = Buffer.alloc(0);
+
+  const suffixPrefixOverlap = buf => {
+    let maxOverlap = 0;
+    for (const needle of needleBufs) {
+      const maxLen = Math.min(buf.length, needle.length - 1);
+      for (let len = maxLen; len > maxOverlap; len -= 1) {
+        if (buf.subarray(buf.length - len).equals(needle.subarray(0, len))) {
+          maxOverlap = len;
+          break;
+        }
+      }
+    }
+    return maxOverlap;
+  };
+
+  return {
+    push(chunk) {
+      if (needles.length === 0) return chunk;
+      const raw = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      const combined = pending.length > 0 ? Buffer.concat([pending, raw]) : raw;
+      pending = Buffer.alloc(0);
+      const redacted = redactBuffer(combined, needles);
+      const overlap = suffixPrefixOverlap(redacted);
+      if (overlap > 0) {
+        pending = Buffer.from(redacted.subarray(redacted.length - overlap));
+        return redacted.subarray(0, redacted.length - overlap);
+      }
+      return redacted;
+    },
+    flush() {
+      if (pending.length === 0) return Buffer.alloc(0);
+      const tail = redactBuffer(pending, needles);
+      pending = Buffer.alloc(0);
+      return tail;
+    },
+  };
 }
 
 function normalizeBaseUrl(protocol, raw) {
@@ -170,7 +235,7 @@ function selectUpstreamProtocol(inboundProtocol, channel) {
   return null;
 }
 
-function resolveTargetModel(requestedModel, channel, translated) {
+function resolveTargetModel(requestedModel, channel, translated, { routeChanged = false } = {}) {
   const reqModel = typeof requestedModel === 'string' ? requestedModel.trim() : '';
   const slots = channel?.modelSlots && typeof channel.modelSlots === 'object' ? channel.modelSlots : null;
   const models = Array.isArray(channel?.models) ? channel.models : [];
@@ -190,7 +255,7 @@ function resolveTargetModel(requestedModel, channel, translated) {
 
   if (reqModel && models.includes(reqModel)) return reqModel;
   if (slots && typeof slots.default === 'string' && slots.default.trim()) return slots.default.trim();
-  if ((!reqModel || translated) && models.length > 0) return models[0];
+  if ((!reqModel || translated || routeChanged) && models.length > 0) return models[0];
   return reqModel;
 }
 
@@ -395,6 +460,48 @@ export function createChannelGateway({
   const cooldowns = new Map(); // `${backendKey}::${candidateId}` -> { until, failures, lastFailureAt }
   const routeStats = new Map(); // backendId -> stats object
   const slugToBackend = new Map();
+  const lastChannelByBackend = new Map(); // backendKey -> last committed primary channelId
+  const switchedBackends = new Set(); // backendKeys notified of a route change since their last request
+  const remappedModelsByBackend = new Map(); // backendKey -> { channelId, models: Set<string> }
+
+  const routeChangeState = (backendKey, cand, route, idx, requestedModel) => {
+    const isFailover = idx > 0 || cand.channel !== route.channel;
+    if (isFailover) return { isFailover: true, routeChanged: true };
+    const prevChannelId = lastChannelByBackend.get(backendKey);
+    const candChannelId = cand.channel?.id ?? null;
+    const remapped = remappedModelsByBackend.get(backendKey);
+    const isStaleModel = Boolean(
+      requestedModel
+      && remapped
+      && remapped.channelId === candChannelId
+      && remapped.models.has(requestedModel),
+    );
+    const switched = (prevChannelId !== undefined && prevChannelId !== candChannelId)
+      || switchedBackends.has(backendKey)
+      || isStaleModel;
+    return { isFailover: false, routeChanged: switched };
+  };
+
+  const recordCommittedRoute = (backendKey, cand, isFailover, requestedModel, targetModel) => {
+    if (isFailover) return;
+    const prevId = lastChannelByBackend.get(backendKey);
+    const curId = cand.channel?.id ?? null;
+    const wasSwitched = (prevId !== undefined && prevId !== curId) || switchedBackends.has(backendKey);
+    lastChannelByBackend.set(backendKey, curId);
+    switchedBackends.delete(backendKey);
+    if (wasSwitched) {
+      if (requestedModel && targetModel && targetModel !== requestedModel) {
+        const existing = remappedModelsByBackend.get(backendKey);
+        const models = existing?.channelId === curId ? existing.models : new Set();
+        models.add(requestedModel);
+        remappedModelsByBackend.set(backendKey, { channelId: curId, models });
+      } else {
+        remappedModelsByBackend.delete(backendKey);
+      }
+    } else if (remappedModelsByBackend.get(backendKey)?.channelId !== curId) {
+      remappedModelsByBackend.delete(backendKey);
+    }
+  };
 
   const safeLog = (msg, meta) => {
     if (typeof log !== 'function') return;
@@ -582,7 +689,8 @@ export function createChannelGateway({
       const url = upstreamCountTokensUrl(chosen.baseUrl);
       if (!url) return sendJson(res, 200, { input_tokens: estimateAnthropicInputTokens(body) });
 
-      const targetModel = resolveTargetModel(body.model, cand.channel, false);
+      const { routeChanged } = routeChangeState(backendKey, cand, route, i, body.model);
+      const targetModel = resolveTargetModel(body.model, cand.channel, false, { routeChanged });
       const outBody = targetModel && targetModel !== body.model ? JSON.stringify({ ...body, model: targetModel }) : rawBody;
       const headers = buildUpstreamHeaders('anthropic', cand.token, cand.channel, req.headers, false, true);
       const t0 = performance.now();
@@ -665,7 +773,8 @@ export function createChannelGateway({
       if (!chosen) continue;
 
       const { protocol: upstreamProtocol, baseUrl, translated } = chosen;
-      const targetModel = resolveTargetModel(requestedModel, cand.channel, translated);
+      const { isFailover, routeChanged } = routeChangeState(backendKey, cand, route, i, requestedModel);
+      const targetModel = resolveTargetModel(requestedModel, cand.channel, translated, { routeChanged });
       statFor(backendKey, cand.channel, upstreamProtocol, translated);
 
       const url = upstreamInferenceUrl(upstreamProtocol, baseUrl, targetModel, isStream);
@@ -795,13 +904,14 @@ export function createChannelGateway({
           }
 
           cooldowns.delete(key);
+          recordCommittedRoute(backendKey, cand, isFailover, requestedModel, targetModel);
           stat.lastLatencyMs = Math.max(0, Math.round(performance.now() - t0));
           stat.lastError = null;
           committed = true;
 
           if (!translated) {
             res.writeHead(upRes.status, copyPassthroughHeaders(upRes.headers, 'application/json; charset=utf-8'));
-            res.end(bodyBuf);
+            res.end(redactBuffer(bodyBuf, secrets));
             return;
           }
 
@@ -832,11 +942,13 @@ export function createChannelGateway({
 
         const reader = upRes.body.getReader();
         const textDecoder = translated ? new TextDecoder() : null;
+        const streamRedactor = translated ? null : createStreamSecretRedactor(secrets);
         const translator = translated
           ? createStreamTranslator(upstreamProtocol, inboundProtocol, {
               model: requestedModel || targetModel,
               thoughtSignatureStore,
               onResponsesCompleted,
+              redactError: msg => redactSecrets(msg, secrets),
             })
           : null;
 
@@ -844,6 +956,7 @@ export function createChannelGateway({
           clearTtfb();
           committed = true;
           cooldowns.delete(key);
+          recordCommittedRoute(backendKey, cand, isFailover, requestedModel, targetModel);
           stat.lastLatencyMs = Math.max(0, Math.round(performance.now() - t0));
           stat.lastError = null;
           const resHeaders = translated
@@ -853,7 +966,26 @@ export function createChannelGateway({
           if (firstPayload && firstPayload.length > 0) res.write(firstPayload);
         };
 
+        const failoverOnSseError = async (error, cancelReader) => {
+          clearTtfb();
+          if (cancelReader) await reader.cancel().catch(() => {});
+          stat.lastError = redactSecrets(error.message || 'upstream stream error', secrets);
+          lastStatus = 502;
+          lastErrorBody = JSON.stringify(formatProtocolError(inboundProtocol, 502, error.code || 'upstream_error', stat.lastError));
+          recordCooldown(key, 502, null);
+          stat.failovers += 1;
+        };
+
+        const flushTranslatedFrames = (frames, error) => {
+          if (frames.length === 0) return;
+          const joined = frames.join('');
+          const payload = error ? redactSecrets(joined, secrets) : joined;
+          if (!committed) commitStream(payload);
+          else if (!res.writableEnded) res.write(payload);
+        };
+
         let shouldFailover = false;
+        let receivedUpstreamEvent = false;
         try {
           while (true) {
             const { value, done } = await reader.read();
@@ -861,50 +993,59 @@ export function createChannelGateway({
             if (!value || value.byteLength === 0) continue;
 
             if (!translated) {
-              if (!committed) commitStream(value);
-              else if (!res.writableEnded) res.write(value);
+              const safeChunk = streamRedactor.push(value);
+              if (safeChunk.byteLength > 0) {
+                if (!committed) commitStream(safeChunk);
+                else if (!res.writableEnded) res.write(safeChunk);
+              }
             } else {
               const chunkStr = textDecoder.decode(value, { stream: true });
-              const { frames, error } = translator.push(chunkStr);
+              const { frames, error, receivedUpstreamEvent: hasEvent } = translator.push(chunkStr);
+              if (hasEvent) receivedUpstreamEvent = true;
               if (!committed && error && RETRYABLE_SSE_ERROR_RE.test(error.message || '') && i + 1 < candidates.length) {
                 // Retryable in-band error before any byte was flushed downstream.
-                clearTtfb();
-                await reader.cancel().catch(() => {});
-                stat.lastError = redactSecrets(error.message || 'upstream stream error', secrets);
-                lastStatus = 502;
-                lastErrorBody = JSON.stringify(formatProtocolError(inboundProtocol, 502, error.code || 'upstream_error', stat.lastError));
-                recordCooldown(key, 502, null);
-                stat.failovers += 1;
+                await failoverOnSseError(error, true);
                 shouldFailover = true;
                 break;
               }
-              if (frames.length > 0) {
-                const payload = frames.join('');
-                if (!committed) commitStream(payload);
-                else if (!res.writableEnded) res.write(payload);
-              }
+              flushTranslatedFrames(frames, error);
             }
           }
 
           if (shouldFailover) break;
 
-          if (translated) {
+          if (!translated) {
+            const tailBuf = streamRedactor.flush();
+            if (tailBuf.byteLength > 0) {
+              if (!committed) commitStream(tailBuf);
+              else if (!res.writableEnded) res.write(tailBuf);
+            }
+          } else {
             const tail = textDecoder.decode();
             if (tail) {
-              const { frames } = translator.push(tail);
-              if (frames.length > 0) {
-                const payload = frames.join('');
-                if (!committed) commitStream(payload);
-                else if (!res.writableEnded) res.write(payload);
+              const { frames, error, receivedUpstreamEvent: hasEvent } = translator.push(tail);
+              if (hasEvent) receivedUpstreamEvent = true;
+              if (!committed && error && RETRYABLE_SSE_ERROR_RE.test(error.message || '') && i + 1 < candidates.length) {
+                await failoverOnSseError(error, false);
+                shouldFailover = true;
+              } else {
+                flushTranslatedFrames(frames, error);
               }
             }
-            const { frames: endFrames } = translator.finish();
-            if (endFrames.length > 0) {
-              const payload = endFrames.join('');
-              if (!committed) commitStream(payload);
-              else if (!res.writableEnded) res.write(payload);
+            if (!shouldFailover) {
+              // Flush buffered SSE text; translator.finish() never synthesizes completion frames without a real upstream event.
+              const { frames: endFrames, error: endError, receivedUpstreamEvent: hasEndEvent } = translator.finish();
+              if (hasEndEvent) receivedUpstreamEvent = true;
+              if (!committed && endError && RETRYABLE_SSE_ERROR_RE.test(endError.message || '') && i + 1 < candidates.length) {
+                await failoverOnSseError(endError, false);
+                shouldFailover = true;
+              } else if (receivedUpstreamEvent) {
+                flushTranslatedFrames(endFrames, endError);
+              }
             }
           }
+
+          if (shouldFailover) break;
 
           clearTtfb();
           if (!committed) {
@@ -1081,12 +1222,16 @@ export function createChannelGateway({
     notifyRouteChange(backendId) {
       if (!backendId) {
         cooldowns.clear();
+        for (const key of lastChannelByBackend.keys()) switchedBackends.add(key);
         return;
       }
       const slug = backendSlugFor(backendId);
       const prefixes = [`${backendId}::`, `${slug}::`];
       for (const k of [...cooldowns.keys()]) {
         if (prefixes.some(p => k.startsWith(p))) cooldowns.delete(k);
+      }
+      for (const key of [backendId, slug]) {
+        if (lastChannelByBackend.has(key)) switchedBackends.add(key);
       }
     },
 

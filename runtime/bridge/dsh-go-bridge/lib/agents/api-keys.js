@@ -309,42 +309,80 @@ export const piHasOAuth = (auth, provider) => {
   return entry === 'oauth' || (isObject(entry) && entry.type === 'oauth');
 };
 
-/** Saves a pi provider's OAuth entry before a key login replaces it, so unbinding restores it. */
-export function backupPiOAuth(dir, provider, entry) {
+export function piOAuthBackupRef(dir, provider, scope) {
+  const sanitized = String(provider ?? '').toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'PROVIDER';
+  const derivedScope = (scope ?? credentialScopeOf(dirname(dirname(dir)))).toUpperCase();
+  return `CHANNEL_DSH_GO_${derivedScope}_PI_OAUTH_BACKUP_${sanitized}_TOKEN`;
+}
+
+function readLegacyPiOAuthBackups(dir) {
   const file = join(dir, 'oauth-backup.json');
-  let data = {};
   try {
     const parsed = JSON.parse(readFileSync(file, 'utf8'));
-    if (isObject(parsed)) data = parsed;
+    return isObject(parsed) ? { file, backups: parsed } : { file, backups: null };
   } catch (error) {
-    if (error.code !== 'ENOENT') throw storeFailed();
+    if (error.code === 'ENOENT') return { file, backups: null };
+    throw storeFailed();
   }
+}
+
+function dropLegacyPiOAuthBackup(file, backups, provider) {
+  if (!backups || !Object.hasOwn(backups, provider)) return;
+  delete backups[provider];
+  if (Object.keys(backups).length === 0) {
+    try { rmSync(file, { force: true }); } catch {}
+  } else {
+    writeJson(file, backups);
+  }
+}
+
+/** Saves a pi provider's OAuth entry in the DSH credential store before a key login replaces it. */
+export function backupPiOAuth(dir, provider, entry, { tokens, module, debug, scope } = {}) {
+  const tokenStore = tokens ?? module?.fileChannelTokens?.(undefined, debug);
+  if (!tokenStore) throw storeFailed();
+  const ref = piOAuthBackupRef(dir, provider, scope);
   // Never overwrite an already-saved OAuth backup with a non-OAuth value.
-  if (Object.hasOwn(data, provider)) return;
-  data[provider] = entry;
-  writeJson(file, data);
+  if (tokenStore.read(ref) !== undefined) return;
+  const legacy = readLegacyPiOAuthBackups(dir);
+  const toStore = legacy.backups && Object.hasOwn(legacy.backups, provider) ? legacy.backups[provider] : entry;
+  const serialized = JSON.stringify(toStore);
+  tokenStore.write(ref, serialized);
+  if (tokenStore.read(ref) !== serialized) throw storeFailed();
+  if (legacy.backups && Object.hasOwn(legacy.backups, provider)) {
+    dropLegacyPiOAuthBackup(legacy.file, legacy.backups, provider);
+  }
 }
 
 /** Restores a previously backed-up pi OAuth entry into pi's auth.json and clears the backup. */
-export function restorePiOAuth(dir, provider) {
-  const backupFile = join(dir, 'oauth-backup.json');
-  let backups;
-  try {
-    backups = JSON.parse(readFileSync(backupFile, 'utf8'));
-  } catch {
-    return false;
+export function restorePiOAuth(dir, provider, { tokens, module, debug, scope } = {}) {
+  const tokenStore = tokens ?? module?.fileChannelTokens?.(undefined, debug);
+  const ref = piOAuthBackupRef(dir, provider, scope);
+  let saved;
+  let fromTokens = false;
+  const raw = tokenStore?.read(ref);
+  if (typeof raw === 'string') {
+    try {
+      saved = JSON.parse(raw);
+      fromTokens = true;
+    } catch {
+      tokenStore.erase(ref);
+    }
   }
-  if (!isObject(backups) || !Object.hasOwn(backups, provider)) return false;
-  const saved = backups[provider];
+  let legacy = { file: join(dir, 'oauth-backup.json'), backups: null };
+  try {
+    legacy = readLegacyPiOAuthBackups(dir);
+  } catch { /* ignore unreadable legacy file if tokenStore holds the backup */ }
+  if (!fromTokens) {
+    if (!legacy.backups || !Object.hasOwn(legacy.backups, provider)) return false;
+    saved = legacy.backups[provider];
+  }
   const authFile = piFile('auth.json');
   const auth = readPiJson(authFile);
   auth[provider] = saved;
   writeJson(authFile, auth);
-  delete backups[provider];
-  if (Object.keys(backups).length === 0) {
-    try { rmSync(backupFile, { force: true }); } catch {}
-  } else {
-    writeJson(backupFile, backups);
+  if (fromTokens) tokenStore.erase(ref);
+  if (legacy.backups && Object.hasOwn(legacy.backups, provider)) {
+    dropLegacyPiOAuthBackup(legacy.file, legacy.backups, provider);
   }
   return true;
 }

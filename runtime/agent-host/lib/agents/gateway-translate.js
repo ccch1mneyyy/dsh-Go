@@ -1476,7 +1476,7 @@ export function createUpstreamStreamDecoder(protocol, opts = {}) {
         return events;
       },
       finish() {
-        if (finished) return [];
+        if (finished || !started) return [];
         finished = true;
         const events = [];
         for (const [idx, state] of openTools) {
@@ -1573,7 +1573,7 @@ export function createUpstreamStreamDecoder(protocol, opts = {}) {
         return events;
       },
       finish() {
-        if (finished) return [];
+        if (finished || !started) return [];
         finished = true;
         return [{ type: 'finish', reason: normalizeFinishReason(pendingFinishReason ?? 'stop', hadToolCalls) }];
       },
@@ -1648,7 +1648,7 @@ export function createUpstreamStreamDecoder(protocol, opts = {}) {
         return events;
       },
       finish() {
-        if (finished) return [];
+        if (finished || !started) return [];
         finished = true;
         const events = [];
         for (const state of openCalls.values()) {
@@ -1712,7 +1712,7 @@ export function createUpstreamStreamDecoder(protocol, opts = {}) {
         return events;
       },
       finish() {
-        if (finished) return [];
+        if (finished || !started) return [];
         finished = true;
         return [{ type: 'finish', reason: normalizeFinishReason(pendingFinishReason ?? 'stop', hadToolCalls) }];
       },
@@ -2232,37 +2232,50 @@ export function createDownstreamStreamEncoder(protocol, opts = {}) {
 export function createStreamTranslator(fromProtocol, toProtocol, opts = {}) {
   const decoder = createUpstreamStreamDecoder(fromProtocol, opts);
   const encoder = createDownstreamStreamEncoder(toProtocol, opts);
+  const redactError = typeof opts.redactError === 'function' ? opts.redactError : null;
   const pendingOut = [];
   let streamError = null;
+  let receivedUpstreamEvent = false;
+
+  const emitEvent = ev => {
+    const safeEv = ev.type === 'error' && redactError
+      ? { ...ev, message: redactError(ev.message), ...(ev.code ? { code: redactError(ev.code) } : {}) }
+      : ev;
+    if (safeEv.type === 'error') streamError = safeEv;
+    pendingOut.push(...encoder.push(safeEv));
+  };
 
   const parser = createSseParser(frame => {
     const events = decoder.push(frame);
-    for (const ev of events) {
-      if (ev.type === 'error') streamError = ev;
-      pendingOut.push(...encoder.push(ev));
-    }
+    if (events.length > 0) receivedUpstreamEvent = true;
+    for (const ev of events) emitEvent(ev);
   });
 
   return {
+    get receivedUpstreamEvent() {
+      return receivedUpstreamEvent;
+    },
     push(chunk) {
       pendingOut.length = 0;
       streamError = null;
       parser.push(chunk);
-      return { frames: [...pendingOut], error: streamError };
+      return { frames: [...pendingOut], error: streamError, receivedUpstreamEvent };
     },
     finish() {
       pendingOut.length = 0;
       streamError = null;
       parser.flush();
-      for (const ev of decoder.finish()) {
-        if (ev.type === 'error') streamError = ev;
-        pendingOut.push(...encoder.push(ev));
+      if (!receivedUpstreamEvent) {
+        return { frames: [], error: streamError, receivedUpstreamEvent: false };
       }
+      for (const ev of decoder.finish()) emitEvent(ev);
       pendingOut.push(...encoder.finish());
-      return { frames: [...pendingOut], error: streamError };
+      return { frames: [...pendingOut], error: streamError, receivedUpstreamEvent: true };
     },
     encodeError(message, code = 'upstream_error') {
-      return encoder.push({ type: 'error', message, code });
+      const safeMessage = redactError ? redactError(message) : message;
+      const safeCode = redactError ? redactError(code) : code;
+      return encoder.push({ type: 'error', message: safeMessage, code: safeCode });
     },
   };
 }

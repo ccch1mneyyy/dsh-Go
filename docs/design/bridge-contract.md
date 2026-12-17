@@ -398,7 +398,7 @@ models.json 里写成：
 
 `fits`（哪些 Agent 能用）由 `transport` 与协议决定：
 - `transport:'gateway'`：只要渠道含至少一个端点，全部单路由后端及自定义 ACP 均可跨协议接入本地回环网关（`http://127.0.0.1:<port>/gw/<slug>` + 回环令牌）；`acp:pi` 还需至少一个模型 id（`models` 或 `modelSlots.default`）。
-- `transport:'direct'`（缺省）：`claude` 要 `anthropic`，`codex` 要 `responses`，`acp:agy` 与 `acp:gemini` 要 `gemini`（空串表官方，非空表自定义基址），`acp:qwen` 要 `openai`，`acp:opencode` 与 `acp:custom-*` 有任一端点即可；`acp:pi` 优先保留 `auth.json` 中已有 OAuth（有 OAuth 且带端点与模型时改写 `models.json`，纯 `piProvider` 写入前备份至 `backends/acp-pi/oauth-backup.json` 并在解绑时恢复）。
+- `transport:'direct'`（缺省）：`claude` 要 `anthropic`，`codex` 要 `responses`，`acp:agy` 与 `acp:gemini` 要 `gemini`（空串表官方，非空表自定义基址），`acp:qwen` 要 `openai`，`acp:opencode` 与 `acp:custom-*` 有任一端点即可；`acp:pi` 优先保留 `auth.json` 中已有 OAuth（有 OAuth 且带端点与模型时改写 `models.json`，纯 `piProvider` 写入前备份至 DSH 凭据库并在解绑时恢复与清除）。
 
 `channel-use` 生效与热切语义：
 - `claude` / `codex` / `acp:agy`：切换渠道时清理同一后端下其他托管渠道的残留行与孤儿 tokenRef。Claude 将 6 槽 `modelSlots` 分别映射至 `ANTHROPIC_MODEL`、`ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU,FABLE}_MODEL`、`CLAUDE_CODE_SUBAGENT_MODEL`，直连模式同时将 `headers` 写入 `ANTHROPIC_CUSTOM_HEADERS`；网关模式下原生存储只写入回环地址与回环令牌，且每次开新会话前自动同步主机重启后的新回环端口与令牌。

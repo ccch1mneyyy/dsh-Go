@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createAgentCommands, runAgentCommand } from '../agent-host/lib/agents/commands.js';
+import { piOAuthBackupRef } from '../agent-host/lib/agents/api-keys.js';
 import { AgentHub } from '../agent-host/lib/agents/hub.js';
 import { detectOAuth } from '../agent-host/lib/agents/oauth-detect.js';
 import { channelHomeSlug } from '../agent-host/lib/agents/acp-env.js';
@@ -419,7 +420,10 @@ test('acp:pi preserves OAuth in gateway mode (loopback token only) and backs up/
   assert.equal(resolved.token, KEY_A);
   await f.run({ op: 'channel-use', channelId: 'pi-gateway', backend: 'acp:pi', on: false });
 
-  // 2. Direct channel with piProvider ONLY (no endpoints) when OAuth exists -> backs up OAuth and restores on unbind.
+  // 2. Direct channel with piProvider ONLY (no endpoints) when OAuth exists -> backs up OAuth in DSH credential store (no plaintext file) and restores on unbind.
+  const piDataDir = join(f.dataRoot, 'backends', 'acp-pi');
+  const legacyBackupFile = join(piDataDir, 'oauth-backup.json');
+  const backupRef = piOAuthBackupRef(piDataDir, 'anthropic');
   await f.run({
     op: 'channel-save',
     name: 'Pi Anthropic Direct',
@@ -429,11 +433,30 @@ test('acp:pi preserves OAuth in gateway mode (loopback token only) and backs up/
   });
   assert.equal((await f.run({ op: 'channel-use', channelId: 'pi-anthropic-direct', backend: 'acp:pi', on: true })).ok, true);
   assert.deepEqual(f.piAuth().anthropic, { type: 'api_key', key: KEY_B });
+  assert.equal(existsSync(legacyBackupFile), false, 'OAuth backup must never be written to plaintext oauth-backup.json');
+  assert.deepEqual(JSON.parse(f.token(backupRef)), { type: 'oauth', access: 'oauth-secret-token' });
   // Independent OAuth probe still sees backed-up OAuth as ok.
-  assert.equal(detectOAuth('acp:pi', { home: f.home, env: process.env, dataDir: join(f.dataRoot, 'backends', 'acp-pi') }).status, 'ok');
-  // Unbinding restores exact original OAuth entry!
+  assert.equal(detectOAuth('acp:pi', { home: f.home, env: process.env, dataDir: piDataDir }).status, 'ok');
+  // Unbinding restores exact original OAuth entry and erases the backup ref!
   await f.run({ op: 'channel-use', channelId: 'pi-anthropic-direct', backend: 'acp:pi', on: false });
   assert.deepEqual(f.piAuth().anthropic, { type: 'oauth', access: 'oauth-secret-token' });
+  assert.equal(f.token(backupRef), undefined, 'backup credential ref must be erased after restore');
+  assert.equal(existsSync(legacyBackupFile), false);
+
+  // 3. Legacy oauth-backup.json migration: restoring reads and deletes the legacy plaintext file.
+  mkdirSync(piDataDir, { recursive: true });
+  writeFileSync(legacyBackupFile, JSON.stringify({ deepseek: { type: 'oauth', access: 'legacy-ds-oauth' } }));
+  await f.run({
+    op: 'channel-save',
+    name: 'Pi DeepSeek Direct',
+    endpoints: {},
+    piProvider: 'deepseek',
+    key: KEY_B,
+  });
+  assert.equal((await f.run({ op: 'channel-use', channelId: 'pi-deepseek-direct', backend: 'acp:pi', on: true })).ok, true);
+  await f.run({ op: 'channel-use', channelId: 'pi-deepseek-direct', backend: 'acp:pi', on: false });
+  assert.deepEqual(f.piAuth().deepseek, { type: 'oauth', access: 'legacy-ds-oauth' });
+  assert.equal(existsSync(legacyBackupFile), false, 'legacy oauth-backup.json must be removed once restored');
 });
 
 test('acp:gemini, acp:opencode, acp:qwen, and acp:custom-* inject isolated env/config/args without touching user OAuth', { timeout: 25_000 }, async t => {
@@ -824,4 +847,71 @@ test('P2-6 & P2-7 regressions: missing-key channel refuses activation cleanly, a
   const geminiModels = await f.run({ op: 'channel-models', endpoints: { gemini: base }, key: KEY_A });
   assert.deepEqual(geminiModels.result, { models: ['gemini-2.5-flash'] });
   assert.deepEqual(seenUrls, ['/v1beta/models?pageSize=1000']);
+});
+
+test('pinned gateway route stays alive during Gateway -> OAuth and Gateway -> Direct switches with restartLive:false and clears once live gateway sessions end', async t => {
+  const f = fixture(t);
+
+  await f.run({ op: 'channel-save', name: 'GW One', endpoints: { anthropic: 'https://gw-one.example.com' }, models: ['m-gw-1'], transport: 'gateway', key: KEY_A });
+  await f.run({ op: 'channel-save', name: 'GW Two', endpoints: { openai: 'https://gw-two.example.com/v1' }, models: ['m-gw-2'], transport: 'gateway', key: KEY_B });
+  await f.run({ op: 'channel-save', name: 'Direct Anth', endpoints: { anthropic: 'https://direct.example.com' }, models: ['m-direct'], transport: 'direct', key: KEY_B });
+
+  // 1) Gateway -> OAuth (restartLive: false): running gateway session keeps its pinned route until closed.
+  assert.equal((await f.run({ op: 'channel-use', channelId: 'gw-one', backend: 'claude', on: true })).ok, true);
+  const k1 = await f.hub.start({ backendId: 'claude', target: { kind: 'create', cwd: f.root } });
+  assert.equal(f.gw.resolveRoute('claude')?.channel.id, 'gw-one');
+
+  const toOAuth = await f.run({ op: 'channel-use', channelId: null, backend: 'claude', restartLive: false });
+  assert.equal(toOAuth.ok, true);
+  assert.equal(toOAuth.result.restartRequired, true);
+  assert.equal(toOAuth.result.closedLive, 0);
+  const pinnedOAuth = f.gw.resolveRoute('claude');
+  assert.equal(pinnedOAuth?.channel.id, 'gw-one', 'live gateway session must keep pinned route after switching to OAuth');
+  assert.equal(pinnedOAuth?.token, KEY_A);
+
+  await f.hub.close(k1);
+  assert.equal(f.gw.resolveRoute('claude'), null, 'pinned route must clear when last live gateway session closes');
+
+  // 2) Gateway -> Direct (restartLive: false): old gateway session keeps pinned gateway route and is never misrouted to direct channel.
+  assert.equal((await f.run({ op: 'channel-use', channelId: 'gw-one', backend: 'claude', on: true })).ok, true);
+  const k2 = await f.hub.start({ backendId: 'claude', target: { kind: 'create', cwd: f.root } });
+
+  const toDirect = await f.run({ op: 'channel-use', channelId: 'direct-anth', backend: 'claude', on: true, restartLive: false });
+  assert.equal(toDirect.ok, true);
+  assert.equal(toDirect.result.restartRequired, true);
+  assert.equal(toDirect.result.closedLive, 0);
+  const pinnedDirect = f.gw.resolveRoute('claude');
+  assert.equal(pinnedDirect?.channel.id, 'gw-one', 'old gateway session must stay on pinned gateway channel instead of misrouting to direct channel');
+  assert.equal(pinnedDirect?.token, KEY_A);
+
+  // Opening a new direct session while old gateway session is still live keeps pinned route until the gateway session closes.
+  const k3 = await f.hub.start({ backendId: 'claude', target: { kind: 'create', cwd: f.root } });
+  assert.equal(f.gw.resolveRoute('claude')?.channel.id, 'gw-one');
+  await f.hub.close(k2);
+  assert.equal(f.gw.resolveRoute('claude'), null, 'pinned route clears as soon as the live gateway session closes even if a direct session remains');
+  await f.hub.close(k3);
+
+  // 3) Pinned route clears when switching to a new gateway channel, removing the pinned channel, or restarting live sessions.
+  assert.equal((await f.run({ op: 'channel-use', channelId: 'gw-one', backend: 'claude', on: true })).ok, true);
+  const k4 = await f.hub.start({ backendId: 'claude', target: { kind: 'create', cwd: f.root } });
+  await f.run({ op: 'channel-use', channelId: null, backend: 'claude', restartLive: false });
+  assert.equal(f.gw.resolveRoute('claude')?.channel.id, 'gw-one');
+
+  // Switching to a new gateway channel replaces the pinned route cleanly.
+  const hotToGw2 = await f.run({ op: 'channel-use', channelId: 'gw-two', backend: 'claude', on: true, restartLive: false });
+  assert.equal(hotToGw2.result.hotSwitched, true);
+  assert.equal(f.gw.resolveRoute('claude')?.channel.id, 'gw-two');
+
+  // Removing a pinned channel immediately revokes its pinned route.
+  await f.run({ op: 'channel-use', channelId: null, backend: 'claude', restartLive: false });
+  assert.equal(f.gw.resolveRoute('claude')?.channel.id, 'gw-two');
+  await f.run({ op: 'channel-remove', channelId: 'gw-two' });
+  assert.equal(f.gw.resolveRoute('claude'), null, 'removing pinned channel must immediately clear pinned route');
+
+  // Switching with restartLive:true closes live sessions and leaves no pinned route.
+  await f.run({ op: 'channel-use', channelId: 'gw-one', backend: 'claude', on: true });
+  const restarted = await f.run({ op: 'channel-use', channelId: null, backend: 'claude', restartLive: true });
+  assert.equal(restarted.result.closedLive, 1);
+  assert.equal(f.gw.resolveRoute('claude'), null);
+  assert.equal(k4, 'claude/claude-4');
 });
