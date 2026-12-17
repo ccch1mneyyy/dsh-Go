@@ -53,7 +53,7 @@ Future<void> loadTestFonts() async {
   // `AppType.mono` falls back through `monospace` and `Noto Sans Mono CJK SC`, which the
   // test engine would answer with its box font for part of CJK: regular and bold for those.
   const sans = [sansFamily, cjkFamily];
-  const aliases = [...sans, 'monospace', 'Noto Sans Mono CJK SC'];
+  const aliases = [...sans, 'serif', 'monospace', 'Noto Sans Mono CJK SC'];
   await face('$fontDir/NotoSansCJK-Light.ttc', sans);
   await face('$fontDir/NotoSansCJK-Regular.ttc', aliases);
   await face('$fontDir/NotoSansCJK-Bold.ttc', aliases);
