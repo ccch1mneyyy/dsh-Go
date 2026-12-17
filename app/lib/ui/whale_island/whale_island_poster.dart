@@ -1029,6 +1029,14 @@ class _CardCanvas extends StatelessWidget {
                           child: _footerText(item, ink, useSubset: useSubset),
                         ),
                       )
+                    else if (!useSubset)
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: i == footer.length - 1 ? 130 : 100),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: _footerText(item, ink, useSubset: useSubset),
+                        ),
+                      )
                     else
                       _footerText(item, ink, useSubset: useSubset),
                   ],
