@@ -766,7 +766,8 @@ final petPendingProvider = Provider<List<PetPending>>((ref) {
   final covered = <(HostRef, String)>{};
   // Branch before looping: Dart 3.13 AOT LICM hoists `focus.host.kind` out of
   // `for (...) if (focus != null && item.host == focus.host)` into the loop
-  // pre-header, causing an access violation (0xC0000005) when `focus == null`.
+  // pre-header, causing a null dereference at 0x7 (SIGSEGV / 0xC0000005) on
+  // iOS and Windows Release startup when `focus == null`.
   if (focus != null && own != null) {
     final matched = hostPending
         .where((p) => p.host == focus.host && p.sessionId == focus.sessionId && p.key == own)
