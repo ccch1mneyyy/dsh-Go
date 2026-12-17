@@ -78,7 +78,9 @@ extension AgentChannelModelChannelsApi on AgentChannel {
       request('channel-remove', {'channelId': id}, timeout: const Duration(minutes: 2));
 
   /// The models the service at [endpoints] lists, asked by the Host with [key], or with the saved channel's key
-  /// when [channelId] (or legacy [id]) is given. Throws `agent-backends/models-unavailable` when none are listed.
+  /// when [channelId] (or legacy [id]) is given. When [endpoints] is empty for a saved channel, `endpoints` is
+  /// omitted so the Host queries the channel's stored endpoints. Throws `agent-backends/models-unavailable` when
+  /// none are listed.
   Future<List<String>> listChannelModels(
     Map<String, String> endpoints, {
     String? key,
@@ -88,12 +90,13 @@ extension AgentChannelModelChannelsApi on AgentChannel {
     Map<String, String>? headers,
   }) async {
     final resolvedId = channelId ?? id;
+    final omitEndpoints = resolvedId != null && resolvedId.isNotEmpty && endpoints.isEmpty;
     return [
       ...?asList(
         asMapOrEmpty(
           await request('channel-models', {
             'channelId': ?resolvedId,
-            'endpoints': endpoints,
+            if (!omitEndpoints) 'endpoints': endpoints,
             'key': ?key,
             'authHeader': ?authHeader,
             'headers': ?headers,

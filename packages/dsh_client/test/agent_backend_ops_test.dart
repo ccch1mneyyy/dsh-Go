@@ -944,6 +944,23 @@ void main() {
       {'op': 'channel-use', 'channelId': null, 'backend': 'claude', 'on': false, 'restartLive': false},
     ]);
   });
+
+  test('listChannelModels omits empty endpoints for a saved channel so the Host uses stored endpoints', () async {
+    final (socket, channel) = fixture();
+    socket.result = {'models': ['m1']};
+
+    expect(await channel.listChannelModels(const {}, channelId: 'relay'), ['m1']);
+    expect(await channel.listChannelModels(const {}, id: 'relay', authHeader: 'bearer'), ['m1']);
+    expect(await channel.listChannelModels(const {}, key: 'sk-draft'), ['m1']);
+    expect(await channel.listChannelModels({'openai': 'https://override.example.com/v1'}, channelId: 'relay'), ['m1']);
+
+    expect(socket.sent.map((r) => {...r}..remove('id')), [
+      {'op': 'channel-models', 'channelId': 'relay'},
+      {'op': 'channel-models', 'channelId': 'relay', 'authHeader': 'bearer'},
+      {'op': 'channel-models', 'endpoints': <String, String>{}, 'key': 'sk-draft'},
+      {'op': 'channel-models', 'channelId': 'relay', 'endpoints': {'openai': 'https://override.example.com/v1'}},
+    ]);
+  });
 }
 
 class _RemoteCarrier extends DshCarrier {
