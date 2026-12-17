@@ -4694,6 +4694,48 @@ abstract class L10n {
   /// **'子代理'**
   String get channelSlotSubagent;
 
+  /// No description provided for @channelSlotFast.
+  ///
+  /// In zh, this message translates to:
+  /// **'快速'**
+  String get channelSlotFast;
+
+  /// No description provided for @channelOauthFromFile.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录凭据在本机配置文件里'**
+  String get channelOauthFromFile;
+
+  /// No description provided for @channelOauthFromEnv.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录令牌来自环境变量'**
+  String get channelOauthFromEnv;
+
+  /// No description provided for @channelOauthFromKeychain.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录凭据在系统钥匙串里'**
+  String get channelOauthFromKeychain;
+
+  /// No description provided for @channelOauthFromCli.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录状态由 CLI 报告'**
+  String get channelOauthFromCli;
+
+  /// No description provided for @channelKeyLost.
+  ///
+  /// In zh, this message translates to:
+  /// **'主机上找不到这条渠道的 Key，请重新填写'**
+  String get channelKeyLost;
+
+  /// No description provided for @channelKeyLostShort.
+  ///
+  /// In zh, this message translates to:
+  /// **'缺少 API Key'**
+  String get channelKeyLostShort;
+
   /// No description provided for @channelAuthHeader.
   ///
   /// In zh, this message translates to:

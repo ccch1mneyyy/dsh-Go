@@ -62,17 +62,27 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
   Future<void> _switch(ModelChannel? channel) async {
     if (_busy != null) return;
     setState(() => _busy = channel?.id ?? '');
-    final switched = await switchChannelWithNotice(
-      context,
-      ref,
-      backend: _backend,
-      agentLabel: _target.label,
-      channel: channel,
-      current: _current,
-    );
-    await ref.read(modelChannelsProvider.future).catchError((_) => null);
-    if (mounted) setState(() => _busy = null);
+    var switched = false;
+    try {
+      switched = await switchChannelWithNotice(
+        context,
+        ref,
+        backend: _backend,
+        agentLabel: _target.label,
+        channel: channel,
+        current: _current,
+      );
+      await ref.read(modelChannelsProvider.future).catchError((_) => null);
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
     if (switched && mounted) widget.onSwitched?.call();
+  }
+
+  /// Signs in on its own page; its state is read again on the way back.
+  Future<void> _signIn() async {
+    await Navigator.of(context).push(AgentSignInPage.route(_backend));
+    if (mounted) ref.invalidate(modelChannelsProvider);
   }
 
   /// pi holds several: each one is handed over or taken back on its own.
@@ -122,7 +132,6 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
     final current = _current;
     final idle = _busy == null;
     final compact = widget.compact;
-    void push(Route<void> route) => unawaited(Navigator.of(context).push(route));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -134,7 +143,7 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
               selected: !_target.many && current == null,
               busy: _busy == '',
               onSelect: idle ? () => unawaited(_switch(null)) : null,
-              onSignIn: idle ? () => push(AgentSignInPage.route(_backend)) : null,
+              onSignIn: idle ? () => unawaited(_signIn()) : null,
             ),
           ],
         ),

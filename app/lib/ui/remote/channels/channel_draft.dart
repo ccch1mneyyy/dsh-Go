@@ -5,6 +5,7 @@
 import 'dart:convert';
 
 import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/widgets.dart';
 
 import '../../../state/model_channels_state.dart';
@@ -43,6 +44,8 @@ class ChannelDraft extends ChangeNotifier {
     } else {
       preset = presetOf(channel);
       piProvider = channel.piProvider;
+      _savedEndpoints = channel.endpoints;
+      _savedPi = channel.piProvider;
       name.text = channel.name;
       note.text = channel.note;
       endpoints.addAll([for (final entry in channel.endpoints.entries) _endpoint(entry.key, entry.value)]);
@@ -50,6 +53,11 @@ class ChannelDraft extends ChangeNotifier {
       for (final slot in channelModelSlots) {
         slots[slot]!.text = channel.modelSlots[slot] ?? '';
       }
+      // A slot this form has no field for (a newer Host's) is saved back as it was.
+      _otherSlots = {
+        for (final entry in channel.modelSlots.entries)
+          if (!channelModelSlots.contains(entry.key)) entry.key: entry.value,
+      };
       authHeader = channel.authHeader;
       transport = channel.transport;
       fallbackIds.addAll(channel.fallbackIds);
@@ -61,9 +69,15 @@ class ChannelDraft extends ChangeNotifier {
     }
   }
 
-  /// The preset last filled from; null for an address of the person's own.
+  /// The preset the addresses match; null for an address of the person's own.
   ChannelPreset? preset;
+
+  /// pi's own provider for the key: the matched preset's, or the saved
+  /// channel's while its addresses are unchanged. Any other address is not it.
   String? piProvider;
+  Map<String, String>? _savedEndpoints;
+  String? _savedPi;
+  var _otherSlots = const <String, String>{};
   final name = TextEditingController();
   final note = TextEditingController();
   final key = MaskedTextController();
@@ -96,8 +110,26 @@ class ChannelDraft extends ChangeNotifier {
     notifyListeners();
   }
 
-  EndpointDraft _endpoint(String protocol, String url) =>
-      EndpointDraft(protocol, url)..url.addListener(notifyListeners);
+  EndpointDraft _endpoint(String protocol, String url) => EndpointDraft(protocol, url)..url.addListener(_addressEdited);
+
+  void _addressEdited() {
+    _rematch();
+    notifyListeners();
+  }
+
+  /// Follows the addresses: an edited preset is an address of one's own, and
+  /// one typed back to a preset's is that preset again.
+  void _rematch() {
+    final map = endpointMap;
+    final match = presetOfEndpoints(map);
+    if (_savedEndpoints case final saved? when mapEquals(map, saved)) {
+      preset = match;
+      piProvider = _savedPi;
+    } else if (match != preset) {
+      preset = match;
+      piProvider = match?.piProvider;
+    }
+  }
 
   PairDraft _pair([String name = '', String value = '']) => PairDraft(name, value)
     ..name.addListener(notifyListeners)
@@ -105,12 +137,14 @@ class ChannelDraft extends ChangeNotifier {
 
   void addEndpoint(String protocol) {
     endpoints.add(_endpoint(protocol, ''));
+    _rematch();
     notifyListeners();
   }
 
   void removeEndpoint(EndpointDraft endpoint) {
     endpoints.remove(endpoint);
     endpoint.url.dispose();
+    _rematch();
     notifyListeners();
   }
 
@@ -127,6 +161,7 @@ class ChannelDraft extends ChangeNotifier {
 
   void edit(VoidCallback change) {
     change();
+    _rematch();
     notifyListeners();
   }
 
@@ -141,6 +176,7 @@ class ChannelDraft extends ChangeNotifier {
   String get typedKey => normalizeProviderKey(key.text);
 
   Map<String, String> get slotMap => {
+    ..._otherSlots,
     for (final MapEntry(key: slot, value: field) in slots.entries)
       if (field.text.trim().isNotEmpty) slot: field.text.trim(),
   };

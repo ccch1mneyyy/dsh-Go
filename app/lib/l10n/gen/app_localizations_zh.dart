@@ -2531,6 +2531,27 @@ class L10nZh extends L10n {
   String get channelSlotSubagent => '子代理';
 
   @override
+  String get channelSlotFast => '快速';
+
+  @override
+  String get channelOauthFromFile => '登录凭据在本机配置文件里';
+
+  @override
+  String get channelOauthFromEnv => '登录令牌来自环境变量';
+
+  @override
+  String get channelOauthFromKeychain => '登录凭据在系统钥匙串里';
+
+  @override
+  String get channelOauthFromCli => '登录状态由 CLI 报告';
+
+  @override
+  String get channelKeyLost => '主机上找不到这条渠道的 Key，请重新填写';
+
+  @override
+  String get channelKeyLostShort => '缺少 API Key';
+
+  @override
   String get channelAuthHeader => '鉴权头';
 
   @override

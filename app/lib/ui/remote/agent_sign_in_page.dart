@@ -236,8 +236,12 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
     _ => keyActive ? null : backend.auth,
   };
 
+  /// Whether the Host's channels go to this agent (DSH's own adapter is not one).
+  bool _hasChannels(ModelChannels? all) => all?.targets.any((target) => target.backend == _id) ?? false;
+
   void _changed() {
     ref.invalidate(agentApiKeysProvider(_id));
+    ref.invalidate(modelChannelsProvider);
     ref.read(agentBackendsRefreshProvider.notifier).refresh();
   }
 
@@ -411,8 +415,8 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
   }
 
   Future<void> _openKeys() async {
-    // A Host with channels has every route on one page; an older one, its keys.
-    final channels = ref.read(modelChannelsProvider).value != null;
+    // A Host with channels for this agent has every route on one page; else its keys.
+    final channels = _hasChannels(ref.read(modelChannelsProvider).value);
     await Navigator.of(context).push(channels ? ModelChannelsPage.route(_id) : AgentApiKeysPage.route(_id));
     if (!mounted || !widget.choose) return;
     if (channels) {
@@ -548,7 +552,7 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
     final label = backend.label;
     final view = _view;
     final keyActive = keys?.active != null || (keys == null && backend.apiKey != null) || backend.activeChannel != null;
-    final channels = ref.watch(modelChannelsProvider.select((async) => async.value != null));
+    final channels = ref.watch(modelChannelsProvider.select((async) => _hasChannels(async.value)));
     final auth = _auth(backend, keyActive: keyActive);
     final accountOk = auth == 'ok';
     final command = _command;

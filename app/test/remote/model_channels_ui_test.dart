@@ -5,10 +5,12 @@
 // switch sheet, and every view laid out without overflow on a 375 phone and
 // a 1280 window, light and dark.
 
+import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/state/agent_backend_state.dart';
 import 'package:dsh_app/state/agent_live_state.dart';
 import 'package:dsh_app/state/model_channels_state.dart';
 import 'package:dsh_app/ui/remote/channels/agent_channel_sheet.dart';
+import 'package:dsh_app/ui/remote/channels/channel_bits.dart';
 import 'package:dsh_app/ui/remote/model_channel_page.dart';
 import 'package:dsh_app/ui/remote/model_channels_page.dart';
 import 'package:dsh_client/dsh_client.dart';
@@ -43,7 +45,7 @@ const _relay = ModelChannel(
   transport: 'direct',
 );
 
-ModelChannels _state({String? claudeOn}) => ModelChannels(
+ModelChannels _state({String? claudeOn, String claudeAccount = 'ok'}) => ModelChannels(
   channels: [
     for (final channel in [_deepseek, _relay])
       ModelChannel(
@@ -63,7 +65,7 @@ ModelChannels _state({String? claudeOn}) => ModelChannels(
       backend: 'claude',
       label: 'Claude Code',
       installed: true,
-      account: 'ok',
+      account: claudeAccount,
       active: claudeOn,
       liveCount: 1,
     ),
@@ -122,6 +124,7 @@ class _FakeActions extends ModelChannelActions {
       'endpoints': endpoints,
       'models': models,
       'key': key,
+      'piProvider': piProvider,
       'note': note,
       'transport': transport,
       'authHeader': authHeader,
@@ -211,6 +214,60 @@ Future<void> _pump(
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  group('logic', () {
+    const pi = ModelChannelTarget(backend: 'acp:pi', label: 'Pi', installed: true, many: true);
+    test('pi through the gateway needs a model named; directly its provider name will do', () {
+      const endpoints = {'anthropic': 'https://api.anthropic.com'};
+      expect(
+        channelCouldServe(pi, endpoints: endpoints, transport: 'gateway', models: const [], piProvider: 'anthropic'),
+        isFalse,
+      );
+      expect(
+        channelCouldServe(
+          pi,
+          endpoints: endpoints,
+          transport: 'gateway',
+          models: const [],
+          modelSlots: {'default': 'm'},
+        ),
+        isTrue,
+      );
+      expect(
+        channelCouldServe(pi, endpoints: endpoints, transport: 'direct', models: const [], piProvider: 'anthropic'),
+        isTrue,
+      );
+      // Claude directly needs an Anthropic address; through the gateway any will do.
+      expect(
+        channelCouldServe(
+          _state().targets.first,
+          endpoints: {'openai': 'https://x.example/v1'},
+          transport: 'direct',
+          models: const ['m'],
+        ),
+        isFalse,
+      );
+      expect(
+        channelCouldServe(
+          _state().targets.first,
+          endpoints: {'openai': 'https://x.example/v1'},
+          transport: 'gateway',
+          models: const ['m'],
+        ),
+        isTrue,
+      );
+    });
+
+    test('DSH\'s own adapter has no channels; machine words for the sign-in are not shown', () {
+      const dsh = AgentBackendInfo(id: 'acp:dsh', label: 'DSH', acp: true, installed: true, oauth: 'unknown');
+      const claude = AgentBackendInfo(id: 'claude', label: 'Claude', acp: false, installed: true, oauth: 'ok');
+      expect(agentHasChannels(dsh), isFalse);
+      expect(agentHasChannels(claude), isTrue);
+      expect(channelOauthSource(appL10n, 'keychain'), appL10n.channelOauthFromKeychain);
+      expect(channelOauthSource(appL10n, 'credentials-file'), appL10n.channelOauthFromFile);
+      expect(channelOauthSource(appL10n, 'something-new'), isNull);
+    });
+  });
+
   group('one agent', () {
     testWidgets('the official sign-in comes first; a gateway channel switches at once', (tester) async {
       final host = _Host();
@@ -256,6 +313,16 @@ void main() {
       await tester.tap(find.text('仅新对话生效'));
       await _settle(tester);
       expect(find.text('已切到 官方登录，新对话生效'), findsOneWidget);
+    });
+
+    testWidgets('not signed in but on a channel: the official row still takes it back', (tester) async {
+      final host = _Host()..state = _state(claudeOn: 'ds', claudeAccount: 'missing');
+      await _pump(tester, const ModelChannelsPage(backendId: 'claude'), _overrides(host));
+      final official = find.byKey(const ValueKey('channel-official'));
+      expect(find.descendant(of: official, matching: find.text('登录')), findsOneWidget);
+      await tester.tap(find.descendant(of: official, matching: find.text('官方登录（OAuth）')));
+      await _settle(tester);
+      expect(host.switches, [('claude', null)]);
     });
 
     testWidgets('a channel\'s ⋯ edits, tests and removes it', (tester) async {
@@ -335,6 +402,60 @@ void main() {
       expect(saved['key'], 'sk-test-1234');
       expect(saved['transport'], 'gateway');
       expect(saved['modelSlots'], {'opus': 'claude-relay-opus'});
+    });
+
+    testWidgets('editing keeps every model tier, fast and ones the form has no field for', (tester) async {
+      final host = _Host();
+      const tiered = ModelChannel(
+        id: 'tiered',
+        name: 'Tiered',
+        endpoints: {'anthropic': 'https://relay.example.com'},
+        models: ['m'],
+        keyTail: '1111',
+        transport: 'gateway',
+        modelSlots: {'opus': 'big', 'fast': 'quick', 'future-tier': 'x'},
+      );
+      await _pump(tester, ModelChannelPage(all: host.state, existing: tiered), _overrides(host));
+      await tester.enterText(find.byKey(const ValueKey('channel-note')), '改个备注');
+      await tester.tap(find.byKey(const ValueKey('channel-save')));
+      await _settle(tester);
+      expect(host.saves.single['modelSlots'], {'future-tier': 'x', 'opus': 'big', 'fast': 'quick'});
+      expect(host.saves.single['key'], isNull);
+    });
+
+    testWidgets('a preset whose address was edited is no longer that preset', (tester) async {
+      final host = _Host();
+      await _pump(tester, ModelChannelPage(all: host.state), _overrides(host));
+      final chip = find.byKey(const ValueKey('channel-preset-deepseek'));
+      expect(tester.widget<ChoiceChip>(find.descendant(of: chip, matching: find.byType(ChoiceChip))).selected, isTrue);
+      await tester.enterText(
+        find.byKey(const ValueKey('channel-url-anthropic')),
+        'https://relay.example.com/anthropic',
+      );
+      await _settle(tester);
+      expect(tester.widget<ChoiceChip>(find.descendant(of: chip, matching: find.byType(ChoiceChip))).selected, isFalse);
+      await tester.enterText(find.byKey(const ValueKey('channel-key')), 'sk-test-1234');
+      await tester.tap(find.byKey(const ValueKey('channel-save')));
+      await _settle(tester);
+      expect(host.saves.single['piProvider'], isNull);
+    });
+
+    testWidgets('a channel whose key the Host lost asks for it again', (tester) async {
+      final host = _Host();
+      const lost = ModelChannel(
+        id: 'lost',
+        name: 'Lost',
+        endpoints: {'anthropic': 'https://relay.example.com'},
+        models: ['m'],
+        keyTail: '',
+        hasKey: false,
+      );
+      await _pump(tester, ModelChannelPage(all: host.state, existing: lost), _overrides(host));
+      expect(find.text('缺少 API Key'), findsOneWidget);
+      expect(find.text('主机上找不到这条渠道的 Key，请重新填写'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('channel-save')));
+      await _settle(tester);
+      expect(host.saves, isEmpty);
     });
 
     testWidgets('an existing channel fetches its models with its saved key', (tester) async {

@@ -57,6 +57,7 @@ class _ChannelAdvancedSectionState extends State<ChannelAdvancedSection> {
 
   String _slotLabel(L10n l10n, String slot) => switch (slot) {
     'default' => l10n.commonDefault,
+    'fast' => l10n.channelSlotFast,
     'subagent' => l10n.channelSlotSubagent,
     _ => '${slot[0].toUpperCase()}${slot.substring(1)}',
   };

@@ -49,6 +49,7 @@ class ChannelUsersSection extends StatelessWidget {
         endpoints: draft.endpointMap,
         transport: draft.transport,
         models: draft.models,
+        modelSlots: draft.slotMap,
         piProvider: draft.piProvider,
       );
 

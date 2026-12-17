@@ -79,10 +79,9 @@ class _ChannelModelsSectionState extends ConsumerState<ChannelModelsSection> {
     return (key: key.isEmpty ? null : key, channelId: key.isEmpty ? widget.channelId : null);
   }
 
-  Map<String, String>? get _headers => switch (ChannelDraft.pairsOf(_draft.headers)) {
-    final headers when headers.isEmpty => null,
-    final headers => headers,
-  };
+  /// Always sent whole: an empty map means none, where null would let the
+  /// Host fall back to the saved channel's.
+  Map<String, String> get _headers => ChannelDraft.pairsOf(_draft.headers);
 
   bool get _canAsk => _draft.badEndpoint == null && (_credentials.key != null || _credentials.channelId != null);
 
@@ -172,7 +171,7 @@ class _ChannelModelsSectionState extends ConsumerState<ChannelModelsSection> {
             protocol: endpoint.protocol,
             baseUrl: endpoint.url.text.trim(),
             key: key,
-            model: _draft.models.firstOrNull,
+            model: _draft.models.firstOrNull ?? _draft.slotMap['default'],
             authHeader: _draft.authHeader,
             headers: _headers,
           );

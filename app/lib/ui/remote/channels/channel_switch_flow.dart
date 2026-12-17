@@ -40,7 +40,13 @@ Future<bool> switchChannelWithNotice(
     say(l10n.channelSwitchedHot(name));
     return true;
   }
-  final live = result.restartRequired ? await agentLiveSessionsOf(ref, backend) : const <AgentLiveSession>[];
+  List<AgentLiveSession> live;
+  try {
+    live = result.restartRequired ? await agentLiveSessionsOf(ref, backend) : const [];
+  } on Object {
+    // Not known what runs: the switch stands, for new chats.
+    live = const [];
+  }
   if (live.isEmpty || !context.mounted) {
     say(l10n.channelSwitchedNewChats(name));
     return true;
@@ -61,7 +67,10 @@ Future<bool> switchChannelWithNotice(
     return true;
   }
   final working = live.any((session) => session.status == 'running');
-  if (!await confirmEndAgentSessions(context, count: live.length, working: working)) return true;
+  if (!await confirmEndAgentSessions(context, count: live.length, working: working) || !context.mounted) {
+    say(l10n.channelSwitchedNewChats(name));
+    return true;
+  }
   final failure = await restartAgentSessions(ref, live);
   say(failure == null ? l10n.channelRestarted(name) : l10n.agentLiveEndFailed(failure));
   return true;

@@ -58,7 +58,7 @@ class OfficialLoginRow extends StatelessWidget {
         leading: AgentMark(id: target.backend, label: target.label),
         title: l10n.channelOfficialTitle,
         badge: selected ? ChannelTag(l10n.channelInUse, accent: true) : null,
-        subtitle: target.oauthDetail?.trim().isNotEmpty == true ? target.oauthDetail : l10n.channelOfficialHint,
+        subtitle: channelOauthSource(l10n, target.oauthDetail) ?? l10n.channelOfficialHint,
         trailing: busy
             ? const AgentRowSpinner()
             : Row(
@@ -75,8 +75,16 @@ class OfficialLoginRow extends StatelessWidget {
                 ],
               ),
         chevron: false,
-        // pi signs in per service: its own page has them.
-        onTap: missing || target.many ? onSignIn : (selected ? null : onSelect),
+        // pi signs in per service: its own page has them. Off a channel, a tap
+        // goes back to the official route even before signing in (「登录」 is
+        // its own button); on it, the only thing left is to sign in.
+        onTap: target.many
+            ? onSignIn
+            : !selected
+            ? onSelect
+            : missing
+            ? onSignIn
+            : null,
       ),
     );
   }

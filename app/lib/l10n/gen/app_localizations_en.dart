@@ -2621,6 +2621,27 @@ class L10nEn extends L10n {
   String get channelSlotSubagent => 'Subagent';
 
   @override
+  String get channelSlotFast => 'Fast';
+
+  @override
+  String get channelOauthFromFile => 'Signed in through a local credentials file';
+
+  @override
+  String get channelOauthFromEnv => 'Token from an environment variable';
+
+  @override
+  String get channelOauthFromKeychain => 'Credentials in the system keychain';
+
+  @override
+  String get channelOauthFromCli => 'As the CLI reports it';
+
+  @override
+  String get channelKeyLost => 'The host no longer has this channel\'s key; enter it again';
+
+  @override
+  String get channelKeyLostShort => 'API key missing';
+
+  @override
   String get channelAuthHeader => 'Auth header';
 
   @override

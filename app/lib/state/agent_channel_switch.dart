@@ -30,11 +30,15 @@ Future<ModelChannelUseResult> switchAgentChannel(
   return result;
 }
 
-/// [backend]'s sessions alive on the Host now.
-Future<List<AgentLiveSession>> agentLiveSessionsOf(WidgetRef ref, String backend) async => [
-  for (final session in await ref.read(agentLiveProvider.future))
-    if (session.backendId == backend) session,
-];
+/// [backend]'s sessions alive on the Host now: asked again, as a watcher
+/// elsewhere may hold a list from before.
+Future<List<AgentLiveSession>> agentLiveSessionsOf(WidgetRef ref, String backend) async {
+  ref.invalidate(agentLiveProvider);
+  return [
+    for (final session in await ref.read(agentLiveProvider.future))
+      if (session.backendId == backend) session,
+  ];
+}
 
 /// Ends [sessions] so their next turn starts on the new route; the one on
 /// screen starts again at once, its history and folder kept. Null when they

@@ -70,6 +70,9 @@ class _ModelChannelPageState extends ConsumerState<ModelChannelPage> with FieldP
   String? _error;
 
   bool get _new => _channel == null;
+
+  /// A new channel, or one whose key the Host has lost: a key has to be typed.
+  bool get _needsKey => _new || !_channel!.hasKey;
   List<ModelChannelTarget> get _targets => widget.all.targets;
 
   @override
@@ -98,6 +101,7 @@ class _ModelChannelPageState extends ConsumerState<ModelChannelPage> with FieldP
     endpoints: _draft.endpointMap,
     transport: _draft.transport,
     models: _draft.models,
+    modelSlots: _draft.slotMap,
     piProvider: _draft.piProvider,
   );
 
@@ -128,7 +132,7 @@ class _ModelChannelPageState extends ConsumerState<ModelChannelPage> with FieldP
     final endpoints = _draft.endpointMap;
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
-      _keyError = _new && key.isEmpty ? l10n.agentApiKeyMissing : null;
+      _keyError = _needsKey && key.isEmpty ? l10n.agentApiKeyMissing : null;
       _badProtocol = _draft.badEndpoint;
       _endpointError = _badProtocol == null ? null : l10n.agentApiKeyUrlInvalid;
       // A known service's agents know its models; an address of one's own has to name them.
@@ -157,7 +161,12 @@ class _ModelChannelPageState extends ConsumerState<ModelChannelPage> with FieldP
       );
       final failed = <String>[];
       var restart = false;
-      for (final target in _targets.where((t) => staged.contains(t.backend) && saved.fits.contains(t.backend))) {
+      for (final target in _targets.where((t) => staged.contains(t.backend))) {
+        // Offered here, refused by the Host: said, not skipped silently.
+        if (!saved.fits.contains(target.backend)) {
+          if (_couldServe(target)) failed.add(target.label);
+          continue;
+        }
         try {
           if (target.many) {
             saved = await actions.use(saved.id, target.backend, on: true);
@@ -271,7 +280,15 @@ class _ModelChannelPageState extends ConsumerState<ModelChannelPage> with FieldP
 
     final page = AppPage.list(
       title: _new ? l10n.modelChannelsAdd : channel!.name,
-      subtitle: _new ? null : Text(channel!.keyTail == null ? 'API Key' : 'API Key …${channel.keyTail}'),
+      subtitle: _new
+          ? null
+          : Text(
+              !channel!.hasKey
+                  ? l10n.channelKeyLostShort
+                  : channel.keyTail?.isNotEmpty == true
+                  ? 'API Key …${channel.keyTail}'
+                  : 'API Key',
+            ),
       children: [
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -280,6 +297,7 @@ class _ModelChannelPageState extends ConsumerState<ModelChannelPage> with FieldP
               draft: _draft,
               enabled: enabled,
               isNew: _new,
+              keyLost: !_new && !channel!.hasKey,
               keyTail: channel?.keyTail,
               badProtocol: _badProtocol,
               endpointError: _endpointError,
@@ -292,7 +310,8 @@ class _ModelChannelPageState extends ConsumerState<ModelChannelPage> with FieldP
             ChannelModelsSection(
               draft: _draft,
               enabled: enabled,
-              channelId: channel?.id,
+              // The saved key is used while none is typed, when the Host still has it.
+              channelId: channel != null && channel.hasKey ? channel.id : null,
               modelError: _modelError,
               onModelsEdited: () => setState(() => _modelError = null),
             ),

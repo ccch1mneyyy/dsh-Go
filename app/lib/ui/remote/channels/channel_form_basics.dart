@@ -31,6 +31,7 @@ class ChannelBasicsSection extends StatelessWidget {
     required this.draft,
     required this.enabled,
     required this.isNew,
+    this.keyLost = false,
     this.keyTail,
     this.endpointError,
     this.badProtocol,
@@ -42,6 +43,9 @@ class ChannelBasicsSection extends StatelessWidget {
   final ChannelDraft draft;
   final bool enabled;
   final bool isNew;
+
+  /// An existing channel whose key the Host no longer has.
+  final bool keyLost;
   final String? keyTail;
 
   /// What is wrong with the address of [badProtocol].
@@ -196,7 +200,11 @@ class ChannelBasicsSection extends StatelessWidget {
                 FormFieldBlock(
                   label: 'API Key',
                   error: keyError,
-                  helper: isNew ? l10n.agentApiKeyStaysOnHost : l10n.modelChannelKeyKeep('…${keyTail ?? ''}'),
+                  helper: isNew
+                      ? l10n.agentApiKeyStaysOnHost
+                      : keyLost
+                      ? l10n.channelKeyLost
+                      : l10n.modelChannelKeyKeep(keyTail?.isNotEmpty == true ? '…$keyTail' : '••••'),
                   trailing: FormSmallButton(label: l10n.commonPaste, onPressed: enabled ? onPaste : null),
                   child: StatefulBuilder(
                     builder: (context, setLocal) => TextField(

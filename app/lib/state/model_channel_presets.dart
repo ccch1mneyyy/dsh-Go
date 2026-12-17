@@ -79,8 +79,8 @@ String channelProtocolLabel(String protocol) => switch (protocol) {
   _ => 'OpenAI',
 };
 
-/// Model slots Claude Code asks for by tier, in the form's order.
-const channelModelSlots = ['default', 'opus', 'sonnet', 'haiku', 'subagent'];
+/// Model slots Claude Code asks for by tier, in the form's order (the Host's six).
+const channelModelSlots = ['default', 'opus', 'sonnet', 'haiku', 'fast', 'subagent'];
 
 /// How the key goes upstream; `auto` lets the Host pick per protocol.
 const channelAuthHeaders = ['auto', 'bearer', 'x-api-key', 'x-goog-api-key'];
@@ -106,11 +106,17 @@ bool channelCouldServe(
   required Map<String, String> endpoints,
   required String transport,
   required List<String> models,
+  Map<String, String> modelSlots = const {},
   String? piProvider,
 }) {
   if (!endpoints.entries.any((entry) => _answers(entry.key, entry.value))) return false;
-  // pi holds the channel as one of its providers: by its own name, or by the models named.
-  if (target.many) return piProvider != null || models.isNotEmpty;
+  // pi holds the channel as one of its providers: through the gateway by the
+  // models named (its own provider name is not used there), directly also by
+  // that name.
+  if (target.many) {
+    final named = models.isNotEmpty || (modelSlots['default']?.isNotEmpty ?? false);
+    return transport == 'gateway' ? named : piProvider != null || named;
+  }
   if (transport == 'gateway' || target.nativeProtocol == 'multi') return true;
   final url = endpoints[target.nativeProtocol];
   return url != null && _answers(target.nativeProtocol, url);

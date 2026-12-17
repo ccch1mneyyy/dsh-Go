@@ -67,6 +67,16 @@ String channelTransportLabel(L10n l10n, String transport) =>
   _ => (StatusTone.idle, l10n.channelOauthUnknown),
 };
 
+/// Where the Host found the official sign-in, in words; null for what it
+/// reports that has no words here (the row says what the sign-in is instead).
+String? channelOauthSource(L10n l10n, String? detail) => switch (detail) {
+  'credentials-file' || 'oauth-file' || 'auth-file' => l10n.channelOauthFromFile,
+  'oauth-env' => l10n.channelOauthFromEnv,
+  'keychain' || 'keyring' => l10n.channelOauthFromKeychain,
+  'cli-status' => l10n.channelOauthFromCli,
+  _ => null,
+};
+
 /// A channel's second line: where it answers, on what, its key's tail and note.
 String channelSummary(ModelChannel channel) => [
   ?channelHostOf(channel.endpoints),
@@ -77,8 +87,9 @@ String channelSummary(ModelChannel channel) => [
 
 /// Whether the Host can switch [backend] between its sign-in and channels: a
 /// Host that has channels says which one an agent runs on, or its OAuth state.
+/// DSH's own ACP adapter is not one of the agents a channel goes to.
 bool agentHasChannels(AgentBackendInfo? backend) =>
-    backend != null && (backend.activeChannel != null || backend.oauth != null);
+    backend != null && backend.id != 'acp:dsh' && (backend.activeChannel != null || backend.oauth != null);
 
 /// What an agent runs on, in a few words: its official sign-in, or the
 /// channel's name and how it is reached.
