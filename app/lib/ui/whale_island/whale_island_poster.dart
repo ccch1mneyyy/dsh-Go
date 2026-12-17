@@ -198,6 +198,8 @@ const _localizedSerifFallback = <String>[
   'Malgun Gothic',
   'Georgia',
   'serif',
+  'Roboto',
+  'Noto Sans CJK SC',
 ];
 
 TextStyle whaleIslandSerif({
