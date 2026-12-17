@@ -347,8 +347,8 @@ class _RoomPageState extends ConsumerState<RoomPage> {
                             cell: cell,
                             place: liveRoom.places[seat.id],
                             now: now,
-                            mode: cell.mode ?? seat.mode,
-                            syntheticBypass: cell.syntheticBypass,
+                            mode: hiveSeatEffectiveMode(liveRoom, seat, cell),
+                            syntheticBypass: hiveSeatSyntheticBypass(liveRoom, cell),
                             onTap: cell.device < 0
                                 ? null
                                 : () => Navigator.of(context).pop((enter: cell, sayTo: null)),
@@ -362,8 +362,8 @@ class _RoomPageState extends ConsumerState<RoomPage> {
                                       context,
                                       agentId: seat.agent,
                                       name: cell.name,
-                                      currentMode: cell.mode ?? seat.mode,
-                                      syntheticBypass: cell.syntheticBypass,
+                                      currentMode: hiveSeatEffectiveMode(liveRoom, seat, cell),
+                                      syntheticBypass: hiveSeatSyntheticBypass(liveRoom, cell),
                                       onApply: (next) => setHiveSeatMode(liveRoom, seat.id, next),
                                     ),
                                   ),

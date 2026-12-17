@@ -359,12 +359,13 @@ test('RoomLog CRDT: seat.mode and out-of-order seatMode records converge cleanly
   const r1 = { id: '1.h1.aaaa', at: [1, 'h1'], time: 100, by: 'you', seat: rawSeat };
   const r2 = { id: '2.h1.bbbb', at: [2, 'h1'], time: 200, by: 'you', seatMode: { seat: 'claude', mode: 'acceptEdits' } };
   const r3 = { id: '3.h2.cccc', at: [3, 'h2'], time: 300, by: 'you', seatMode: { seat: 'claude', mode: 'bypassPermissions' } };
+  const rEmpty = { id: '4.h2.dddd', at: [4, 'h2'], time: 400, by: 'you', seatMode: { seat: 'claude', mode: '' } };
 
-  // Deliver in reverse order (r3 before r2 before r1).
+  // Deliver in reverse order (rEmpty, r3 before r2 before r1).
   const logA = new RoomLog('reader-a');
-  for (const r of [r3, r2, r1]) logA.know(r);
+  for (const r of [rEmpty, r3, r2, r1]) logA.know(r);
   const logB = new RoomLog('reader-b');
-  for (const r of [r1, r2, r3]) logB.know(r);
+  for (const r of [r1, r2, r3, rEmpty]) logB.know(r);
 
   assert.equal(logA.seats().get('claude').mode, 'bypassPermissions');
   assert.equal(logB.seats().get('claude').mode, 'bypassPermissions');
@@ -445,6 +446,14 @@ test('Hive room-open with per-agent modes and room-seat-mode (live + asleep + cr
   // Validation checks for room-seat-mode & room-open modes.
   assert.equal((await hostRun(home.ops, { op: 'room-seat-mode', room: roomId, seat: 'codex' })).error.code, 'bad-request');
   assert.equal((await hostRun(home.ops, { op: 'room-open', agents: ['claude'], modes: ['bad'], text: 'hi' })).error.code, 'bad-request');
+
+  // P1-2 regression: rejected mode on a local live seat must NOT pollute the room CRDT log.
+  const rejectedSeatMode = await hostRun(home.ops, { op: 'room-seat-mode', room: roomId, seat: 'claude', mode: 'bad-mode' });
+  assert.equal(rejectedSeatMode.ok, false);
+  const roomLog = new RoomLog('check');
+  for (const [, record] of home.hub.node.feed(`t/${roomId}`).entries.values()) roomLog.know(record);
+  assert.equal(roomLog.seats().get('claude').mode, 'bypassPermissions');
+  assert.equal(roomLog.all().some(r => r.seatMode?.mode === 'bad-mode'), false, 'rejected mode must not be written to CRDT log');
 
   // Asleep seat mode update: close desk's codex, change its mode while asleep, then wake it via room-say.
   await desk.hub.close(codexKey);
@@ -539,6 +548,110 @@ test('Phone dsh-peer.js: tracks per-session mode, consults peerDefaults, bypasse
   dsh.driver.answer(k2, dsh.driver.describe(k2).asks[0].id, { option: '0' });
   assert.deepEqual(await qPromise, { answers: [{ id: 'q1', selected: ['Yes'] }] });
   assert.deepEqual(await heldQuestion, { answers: [{ id: 'q2', selected: ['OK'] }] });
+});
+
+test('Bridge AgentHub.setMode / op mode delegates standalone dsh/* sessions to dsh-peer driver', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-standalone-mode-'));
+  const chains = new Map(), agents = new Map();
+  const ctx = {
+    on(name, handler, first) {
+      const chain = chains.get(name) ?? chains.set(name, []).get(name);
+      chain[first ? 'unshift' : 'push'](handler);
+      return () => chain.splice(chain.indexOf(handler), 1);
+    },
+    get(name) {
+      if (name === 'agents') return { get: id => agents.get(id), list: () => [...agents.values()] };
+      if (name === 'sessionController') return { create: async () => ({ sessionId: 'd1' }) };
+      return undefined;
+    },
+    waterfall(name, request, fallback) {
+      const run = i => { const h = chains.get(name)?.[i]; return h ? h(request, () => run(i + 1)) : fallback(); };
+      return run(0);
+    },
+  };
+  const dsh = mountDshPeer(ctx, { getPeers: () => hub.peers, wanted: () => true });
+  const fake = makeBackendModule();
+  const hub = new BridgeHub({ dataRoot: root, load: async () => fake.module, peers: [dsh.driver] });
+  dsh.use(hub.peers);
+  const ops = bridgeCommands(hub);
+  t.after(async () => { await hub.dispose(); rmSync(root, { recursive: true, force: true }); });
+
+  const agent = { status: 'running', ctx: { plugin() {} }, session: { id: 'solo1', header: { cwd: '/phone', origin: 'user' }, snapshotEvents: () => [] } };
+  agents.set('solo1', agent);
+  ctx.on('approval/request', () => new Promise(() => {}));
+  const held = ctx.waterfall('approval/request', { agent, toolName: 'bash', signal: new AbortController().signal }, () => 'unavailable');
+  assert.equal(dsh.driver.describe('dsh/solo1').mode, 'default');
+
+  // Calling channel op 'mode' on standalone dsh/solo1 delegates to dsh-peer driver and settles held approval.
+  assert.deepEqual(ok(await bridgeRun(ops, { op: 'mode', key: 'dsh/solo1', mode: 'bypassPermissions' })), { mode: 'bypassPermissions' });
+  assert.equal(await held, 'allowed-once');
+  assert.equal(dsh.driver.describe('dsh/solo1').mode, 'bypassPermissions');
+
+  // Unknown dsh/* session still reports not-live.
+  assert.equal((await bridgeRun(ops, { op: 'mode', key: 'dsh/missing', mode: 'bypassPermissions' })).error.code, 'not-live');
+});
+
+test('AgentHub guards synthetic bypass on permissions capability and cleans autoApprovedIds on async respond failure', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'perm-guards-'));
+  let asyncFailSession;
+  const makeNoPermBackend = (id, withFailingModes) => ({
+    id, descriptor: { label: id }, detect: async () => ({ installed: true }),
+    async open(target) {
+      return {
+        ref: { backendId: id, sessionId: 's1' }, cwd: target.cwd ?? '/work', status: 'idle',
+        capabilities: {
+          native: {},
+          ...(withFailingModes ? { modes: { list: () => [{ id: 'default', label: 'Default' }], current: () => 'default', set: async () => { throw new Error('native bypass refused'); } } } : {}),
+        },
+        history: async () => [], subscribe: () => () => {}, submit: async () => ({ accepted: true }), cancel: async () => ({ outcome: 'confirmed' }), dispose: async () => {},
+      };
+    },
+  });
+  const asyncRejectBackend = {
+    id: 'acp:async', descriptor: { label: 'Async ACP' }, detect: async () => ({ installed: true }),
+    async open(target) {
+      const listeners = new Set();
+      const emit = batch => { for (const l of listeners) l(batch); };
+      asyncFailSession = {
+        ref: { backendId: 'acp:async', sessionId: 's1' }, cwd: target.cwd ?? '/work', status: 'idle', emit,
+        capabilities: {
+          native: {},
+          permissions: { respond: () => Promise.reject(new Error('rpc closed')) },
+        },
+        history: async () => [], subscribe(l) { listeners.add(l); return () => listeners.delete(l); },
+        submit: async () => ({ accepted: true }), cancel: async () => ({ outcome: 'confirmed' }), dispose: async () => {},
+      };
+      return asyncFailSession;
+    },
+  };
+  const hub = new HostHub({
+    dataRoot: root,
+    load: async () => ({
+      claudeBackend: makeNoPermBackend('claude', true),
+      codexBackend: makeNoPermBackend('codex', false),
+      ACP_PRESETS: [{ key: 'async', label: 'Async ACP' }],
+      createAcpBackend: () => asyncRejectBackend,
+      useClaudeSdkModule() {}, closeAllCodexHubs() {},
+    }),
+  });
+  t.after(async () => { await hub.dispose(); rmSync(root, { recursive: true, force: true }); });
+
+  // P2-1: without permissions capability, synthetic bypass is NOT enabled.
+  const kClaude = await hub.start({ backendId: 'claude', target: { kind: 'create', cwd: '/work' } });
+  await assert.rejects(hub.setMode(kClaude, 'bypassPermissions'), /native bypass refused/);
+  const kCodex = await hub.start({ backendId: 'codex', target: { kind: 'create', cwd: '/work' } });
+  await assert.rejects(hub.setMode(kCodex, 'bypassPermissions'), { code: 'unsupported' });
+
+  // P2-3a: async rejection in permissions.respond cleans requestId from autoApprovedIds.
+  const kAsync = await hub.start({ backendId: 'acp:async', target: { kind: 'create', cwd: '/work' } });
+  await hub.setMode(kAsync, 'bypassPermissions');
+  const seen = [];
+  hub.attach(kAsync, msg => { if (msg.op === 'events') seen.push(...msg.events); });
+  asyncFailSession.emit([{ type: 'permission.request', request: { requestId: 'p-async', toolName: 'Bash', options: [{ id: 'allow-once', kind: 'allow-once' }] } }]);
+  await tick();
+  // Since the rejected promise cleaned autoApprovedIds, a later settlement is NOT swallowed.
+  asyncFailSession.emit([{ type: 'permission.settled', requestId: 'p-async', outcome: 'cancelled' }]);
+  assert.ok(seen.some(e => e.type === 'permission.settled' && e.requestId === 'p-async'));
 });
 
 test('runtime/agent-host and runtime/bridge/dsh-go-bridge stay in byte-level parity for shared agents and hive files', () => {

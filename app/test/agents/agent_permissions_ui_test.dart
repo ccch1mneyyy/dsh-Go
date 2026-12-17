@@ -479,6 +479,12 @@ void main() {
     await tester.tap(modeRow);
     await pumpFrames(tester);
     expect(find.byKey(const ValueKey('agent-mode-asleep-hint')), findsOneWidget);
+
+    // Tapping the already-active mode pops the sheet cleanly without calling setMode.
+    await tester.tap(find.text('计划模式').last);
+    await pumpFrames(tester);
+    expect(find.byKey(const ValueKey('agent-mode-asleep-hint')), findsNothing);
+    expect(asleepController.setModeCalls, isEmpty);
   });
 
   testWidgets('AgentSettingsPage requires RiskNotices.fullAccess before saving bypass default', (tester) async {

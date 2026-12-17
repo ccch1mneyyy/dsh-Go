@@ -67,7 +67,7 @@ export class RoomLog {
     const seats = new Map(), all = this.all();
     for (const { seat } of all) if (seat && !seats.has(seat.id)) seats.set(seat.id, { ...seat });
     for (const { seatMode } of all) {
-      if (!seatMode || typeof seatMode.seat !== 'string' || typeof seatMode.mode !== 'string') continue;
+      if (!seatMode || typeof seatMode.seat !== 'string' || typeof seatMode.mode !== 'string' || !seatMode.mode) continue;
       const seat = seats.get(seatMode.seat);
       if (seat) seat.mode = seatMode.mode;
     }

@@ -339,7 +339,11 @@ class _ModeSheetState extends ConsumerState<_ModeSheet> {
   bool _savingDefault = false;
 
   Future<void> _pick(String mode, String? current) async {
-    if (_picked != null || mode == current) return;
+    if (_picked != null) return;
+    if (mode == current) {
+      Navigator.of(context).pop();
+      return;
+    }
     if (agentModeIsBypass(mode) && !await confirmRisk(context, RiskNotices.fullAccess)) return;
     if (!mounted) return;
     Feel.tick();
