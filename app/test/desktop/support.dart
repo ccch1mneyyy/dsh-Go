@@ -89,20 +89,22 @@ List<GatewayDevice> sampleDevices() => [
   GatewayDevice(id: 'p2', name: 'iPad', platform: 'ios', lastSeen: desktopNow.subtract(const Duration(hours: 3))),
 ];
 
-GatewayState sampleGateway({GatewayPairing? pairing, List<GatewayDevice>? devices}) => GatewayState(
+GatewayState sampleGateway({GatewayPairing? pairing, List<GatewayDevice>? devices, String? firewall}) => GatewayState(
   id: 'k3f9a',
   name: '书房电脑',
   listening: true,
   port: 47120,
   addresses: const ['192.168.1.8:47120'],
+  firewall: firewall,
   pairing: pairing,
   devices: devices ?? sampleDevices(),
 );
 
 class FakeComputer extends ThisComputerController {
-  FakeComputer(this.initial);
+  FakeComputer(this.initial, {this.firewallResult = const WindowsFirewallResult.allowed()});
 
   final ThisComputer initial;
+  final WindowsFirewallResult firewallResult;
   final calls = <String>[];
 
   @override
@@ -110,7 +112,13 @@ class FakeComputer extends ThisComputerController {
 
   GatewayState get _gateway => state.gateway ?? sampleGateway(devices: const []);
 
-  void _set({GatewayPairing? pairing, bool clearPairing = false, List<GatewayDevice>? devices, String? name}) {
+  void _set({
+    GatewayPairing? pairing,
+    bool clearPairing = false,
+    List<GatewayDevice>? devices,
+    String? name,
+    String? firewall,
+  }) {
     final g = _gateway;
     state = ThisComputer(
       phase: ThisComputerPhase.ready,
@@ -120,6 +128,7 @@ class FakeComputer extends ThisComputerController {
         listening: true,
         port: g.port,
         addresses: g.addresses,
+        firewall: firewall ?? g.firewall,
         pairing: clearPairing ? null : pairing ?? g.pairing,
         devices: devices ?? g.devices,
       ),
@@ -157,6 +166,16 @@ class FakeComputer extends ThisComputerController {
       ],
     );
   }
+
+  @override
+  Future<WindowsFirewallResult> allowFirewall() async {
+    calls.add('allowFirewall');
+    if (firewallResult.isAllowed) _set(firewall: 'allowed');
+    return firewallResult;
+  }
+
+  @override
+  Future<void> refreshFirewall() async => calls.add('refreshFirewall');
 }
 
 const sampleAgents = [
@@ -166,13 +185,19 @@ const sampleAgents = [
 ];
 
 class _Known extends KnownAgents {
+  _Known(this.items);
+
+  final List<KnownAgent> items;
+
   @override
-  List<KnownAgent> build() => const [
-    KnownAgent(id: 'claude', label: 'Claude Code'),
-    KnownAgent(id: 'codex', label: 'Codex'),
-    KnownAgent(id: 'acp:agy', label: 'Antigravity'),
-  ];
+  List<KnownAgent> build() => items;
 }
+
+const sampleKnownAgents = [
+  KnownAgent(id: 'claude', label: 'Claude Code'),
+  KnownAgent(id: 'codex', label: 'Codex'),
+  KnownAgent(id: 'acp:agy', label: 'Antigravity'),
+];
 
 class FixedDesktopLayout extends DesktopLayoutController {
   FixedDesktopLayout(this.initial);
@@ -233,6 +258,8 @@ List<Override> desktopOverrides({
   bool firstRunDone = true,
   bool panelOpen = true,
   List<AgentBackendInfo> agents = sampleAgents,
+  List<KnownAgent> knownAgents = sampleKnownAgents,
+  List<AgentLiveSession> liveAgents = const [],
   List<HiveSource> Function()? hive,
   DshPresence? dsh = sampleDsh,
 }) => [
@@ -277,11 +304,11 @@ List<Override> desktopOverrides({
               ),
     ],
   ),
-  knownAgentsProvider.overrideWith(_Known.new),
+  knownAgentsProvider.overrideWith(() => _Known(knownAgents)),
   hiveClockProvider.overrideWithValue(() => hiveNow),
   agentNewChatCwdProvider.overrideWithValue('/work/dsh-app'),
-  agentBackendsProvider.overrideWith((ref) async => AgentBackendsSnapshot(backends: agents, live: const [])),
-  agentLiveProvider.overrideWith((ref) async => const []),
+  agentBackendsProvider.overrideWith((ref) async => AgentBackendsSnapshot(backends: agents, live: liveAgents)),
+  agentLiveProvider.overrideWith((ref) async => liveAgents),
   agentHostSettingsProvider.overrideWith((ref) async => null),
   modelChannelsProvider.overrideWith((ref) async => null),
   dshPresenceProvider.overrideWith(() => FakeDsh(dsh)),

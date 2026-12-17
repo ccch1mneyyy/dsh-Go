@@ -84,6 +84,9 @@ class HiveMap extends StatefulWidget {
   final ValueChanged<String?>? onPick;
   final ValueChanged<int>? onPickDevice;
 
+  /// Placeholder cell key for a connected device that currently reports zero agents.
+  static String emptyCell(int deviceIndex) => '\x00empty:$deviceIndex';
+
   @override
   State<HiveMap> createState() => _HiveMapState();
 }
@@ -184,7 +187,7 @@ class _HiveMapState extends State<HiveMap> with SingleTickerProviderStateMixin {
     if (_laidOut != key) {
       _laidOut = key;
       final shown = [
-        for (final ids in devices) ids.isEmpty ? [''] : ids,
+        for (final (index, ids) in devices.indexed) ids.isEmpty ? [HiveMap.emptyCell(index)] : ids,
       ];
       _layout = HiveLayout.of(
         size,
@@ -219,6 +222,7 @@ class _HiveMapState extends State<HiveMap> with SingleTickerProviderStateMixin {
               if ([
                     for (final cell in model.cells.values)
                       if (cell.device == index) ?layout.cells[cell.id],
+                    ?layout.cells[HiveMap.emptyCell(index)],
                   ]
                   case final spots when spots.isNotEmpty)
                 () {
@@ -254,6 +258,31 @@ class _HiveMapState extends State<HiveMap> with SingleTickerProviderStateMixin {
                       size: radius * 0.92,
                       label: hiveCellLabel(l10n, model, cell),
                       onTap: () => widget.onPick?.call(cell.id),
+                    ),
+                  ),
+              for (var index = 0; index < model.devices.length; index++)
+                if (layout.cells[HiveMap.emptyCell(index)] case final at?)
+                  Positioned(
+                    left: at.dx - radius,
+                    top: at.dy - radius,
+                    width: radius * 2,
+                    height: radius * 2,
+                    child: Semantics(
+                      button: true,
+                      label: '${model.devices[index].name}，${l10n.hiveConnected}',
+                      excludeSemantics: true,
+                      onTap: () => widget.onPickDevice?.call(index),
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => widget.onPickDevice?.call(index),
+                        child: Center(
+                          child: Icon(
+                            model.devices[index].mobile ? AppIcons.thisPhone : AppIcons.computer,
+                            size: radius * 0.72,
+                            color: tint.ink.withValues(alpha: 0.72),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
               Positioned.fill(
@@ -339,7 +368,7 @@ class _DeviceTag extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               spacing: 5,
               children: [
-                Icon(device.phone ? AppIcons.thisPhone : AppIcons.computer, size: 13, color: tint.ink),
+                Icon(device.mobile ? AppIcons.thisPhone : AppIcons.computer, size: 13, color: tint.ink),
                 Flexible(
                   child: Text(
                     device.name,
@@ -508,6 +537,21 @@ class _Under extends CustomPainter {
     }
     for (final cell in model.cells.values) {
       if (layout.cells[cell.id] case final at?) _cell(canvas, cell, at, radius, now);
+    }
+    for (var index = 0; index < model.devices.length; index++) {
+      if (layout.cells[HiveMap.emptyCell(index)] case final at?) {
+        final shape = hiveHexagon(at, radius - 3);
+        canvas
+          ..drawPath(shape, Paint()..color = tint.cell.withValues(alpha: tint.cell.a * 0.92))
+          ..drawPath(
+            shape,
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeCap = StrokeCap.round
+              ..strokeWidth = 0.8
+              ..color = tint.rim,
+          );
+      }
     }
   }
 

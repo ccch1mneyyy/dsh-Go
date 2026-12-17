@@ -1,10 +1,13 @@
 // The hive page and a room in a person's hands.
 import 'dart:convert';
 
+import 'package:dsh_app/desktop/platform.dart';
 import 'package:dsh_app/state/agent_backend_state.dart' show agentNewChatCwdProvider;
 import 'package:dsh_app/state/attachments.dart';
 import 'package:dsh_app/state/hive_state.dart';
+import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
+import 'package:dsh_app/ui/hive/hive_bits.dart';
 import 'package:dsh_app/ui/hive/hive_key.dart';
 import 'package:dsh_app/ui/hive/hive_map.dart';
 import 'package:dsh_app/ui/hive/hive_page.dart';
@@ -48,7 +51,9 @@ Finder joins(String name) => find.descendant(of: find.byKey(const ValueKey('new-
 
 /// What a room was opened with.
 class _Watch extends HiveWatch {
-  _Watch() : super(AgentChannel(() => throw const DshClosedException('a test')));
+  _Watch({HiveHostView? initial}) : super(AgentChannel(() => throw const DshClosedException('a test'))) {
+    if (initial != null) view = initial;
+  }
 
   final opened = <(List<String>, bool, Map<String, String>)>[];
 
@@ -486,6 +491,185 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets(
+    'desktop HivePage shows bridged neighbour phone (2 devices), opens cross-device room with <agent>@<phoneHostId>, and tapping neighbour cell never crashes',
+    (tester) async {
+      debugDesktop = true;
+      addTearDown(() => debugDesktop = false);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1180, 760);
+      addTearDown(tester.view.reset);
+
+      final pcView = HiveHostView(
+        id: 'pc-1',
+        name: 'StudyPC',
+        agents: const [
+          (id: 'claude', label: 'Claude'),
+          (id: 'codex', label: 'Codex'),
+          (id: 'acp:dsh', label: 'DSH'),
+        ],
+        sessions: const [],
+        rooms: const {},
+        talk: const [],
+      );
+      final phoneView = HiveHostView(
+        id: 'phone-1',
+        name: 'localhost',
+        isPhone: true,
+        agents: const [(id: 'dsh', label: 'DSH')],
+        sessions: const [],
+        rooms: const {},
+        talk: const [],
+      );
+      final watch = _Watch(initial: pcView);
+      final sources = [
+        HiveSource(host: HostRef.thisComputer, name: '这台电脑', phone: true, view: pcView, watch: watch),
+        HiveSource(
+          host: const HostRef.computer('phone-1'),
+          name: '小米 14',
+          phone: false,
+          mobileDevice: true,
+          direct: false,
+          view: phoneView,
+          watch: watch,
+        ),
+      ];
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            hiveSourcesProvider.overrideWithValue(sources),
+            settingsProvider.overrideWith(() => _Settings(true)),
+            hiveClockProvider.overrideWithValue(() => hiveNow),
+            agentNewChatCwdProvider.overrideWithValue('/work/dsh-app'),
+          ],
+          child: MaterialApp(
+            theme: testTheme(Brightness.light),
+            locale: const Locale('zh', 'CN'),
+            supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: const HivePage(),
+          ),
+        ),
+      );
+      await run(tester, 400);
+
+      expect(find.text('2 台设备 · 4 个 Agent'), findsOneWidget);
+      expect(find.text('这台电脑'), findsOneWidget);
+      expect(find.text('小米 14'), findsOneWidget);
+
+      // Tapping the neighbour phone cell opens its panel without a broken "进入对话"/"新对话" button,
+      // and tapping it a second time never crashes or switches activeHostProvider.
+      final semantics = tester.ensureSemantics();
+      final phoneDsh = find.bySemanticsLabel(RegExp('^DSH，小米 14'));
+      await tester.tap(phoneDsh);
+      await run(tester, 500);
+      expect(find.text('对 DSH 说…'), findsOneWidget);
+      expect(find.text('新对话'), findsNothing);
+      expect(find.text('进入对话'), findsNothing);
+      await tester.tap(phoneDsh);
+      await run(tester, 400);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.byTooltip('关闭'));
+      await run(tester, 400);
+      semantics.dispose();
+
+      // Open a cross-device room targeting the phone agent even when picked first/alone.
+      await tester.tap(find.text('拉一个群'));
+      await run(tester, 500);
+      await tester.enterText(find.byType(TextField).last, '检查手机端日志');
+      // Deselect desktop agents so phone DSH is first (verifies hostId resolution on non-direct home).
+      for (final label in ['Claude', 'Codex']) {
+        await tester.tap(find.descendant(of: find.byType(HiveKey), matching: find.text(label)));
+        await run(tester, 150);
+      }
+      // First DSH pill belongs to 这台电脑; last DSH pill belongs to 小米 14.
+      final dshPills = find.descendant(of: find.byType(HiveKey), matching: find.text('DSH'));
+      expect(dshPills, findsNWidgets(2));
+      await tester.tap(dshPills.first);
+      await run(tester, 150);
+      await tester.tap(dshPills.last);
+      await run(tester, 150);
+      await tester.ensureVisible(find.text('开始'));
+      await tester.tap(find.text('开始'));
+      await run(tester, 500);
+      expect(watch.opened.single.$1, ['dsh@phone-1']);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('desktop HivePage renders online paired phones without a hive feed cleanly and opens their device panel', (
+    tester,
+  ) async {
+    debugDesktop = true;
+    addTearDown(() => debugDesktop = false);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1180, 760);
+    addTearDown(tester.view.reset);
+
+    final pcView = HiveHostView(
+      id: 'pc-1',
+      name: 'StudyPC',
+      agents: const [
+        (id: 'claude', label: 'Claude'),
+        (id: 'codex', label: 'Codex'),
+        (id: 'acp:dsh', label: 'DSH'),
+      ],
+      sessions: const [],
+      rooms: const {},
+      talk: const [],
+    );
+    final sources = [
+      HiveSource(host: HostRef.thisComputer, name: '这台电脑', phone: true, view: pcView, watch: _Watch(initial: pcView)),
+      const HiveSource(
+        host: HostRef.computer('device:gw-p1'),
+        name: '小米 14',
+        phone: false,
+        mobileDevice: true,
+        direct: false,
+        view: HiveHostView.empty,
+      ),
+      const HiveSource(
+        host: HostRef.computer('device:gw-p2'),
+        name: 'Pixel 9',
+        phone: false,
+        mobileDevice: true,
+        direct: false,
+        view: HiveHostView.empty,
+      ),
+    ];
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          hiveSourcesProvider.overrideWithValue(sources),
+          settingsProvider.overrideWith(() => _Settings(true)),
+          hiveClockProvider.overrideWithValue(() => hiveNow),
+          agentNewChatCwdProvider.overrideWithValue('/work/dsh-app'),
+        ],
+        child: MaterialApp(
+          theme: testTheme(Brightness.light),
+          locale: const Locale('zh', 'CN'),
+          supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: const HivePage(),
+        ),
+      ),
+    );
+    await run(tester, 1800);
+    expect(tester.takeException(), isNull);
+    expect(SchedulerBinding.instance.transientCallbackCount, 0);
+    expect(find.text('3 台设备 · 3 个 Agent'), findsOneWidget);
+    expect(find.text('小米 14'), findsOneWidget);
+    expect(find.text('Pixel 9'), findsOneWidget);
+
+    await tester.tap(find.text('小米 14'));
+    await run(tester, 500);
+    expect(find.text('已连接'), findsOneWidget);
+    expect(find.text('这里还没有 Agent'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }
 
 Future<void> run(WidgetTester tester, int milliseconds, {int step = 16}) async {

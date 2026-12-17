@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../shell/adaptive/adaptive_layout.dart' show WindowClass;
+import '../../desktop/platform.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../notify/chat_alerts.dart' show AlertKind, approvalText, questionText;
@@ -435,14 +435,15 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
   }
 
   /// The composer's own keys: Esc closes the send-mode toolbar, then the palette.
+  /// Never intercepts active IME composition.
   KeyEventResult _composerKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.escape) return KeyEventResult.ignored;
+    final composing = _input.value.composing;
+    if (composing.isValid && !composing.isCollapsed) return KeyEventResult.ignored;
     if (_sendToolbar != null) {
       _dismissSendToolbar();
       return KeyEventResult.handled;
     }
-    final composing = _input.value.composing;
-    if (composing.isValid && !composing.isCollapsed) return KeyEventResult.ignored;
     if (_palette(_commandsOf(ref.read(agentChatProvider))) == null) return KeyEventResult.ignored;
     _dismissPalette();
     return KeyEventResult.handled;
@@ -745,10 +746,10 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
     // title, and the agent's name is what tells this chat apart.
     final started = view.started || view.saved != null || view.items.isNotEmpty;
     final connected = view.connected && connection != null;
-    final size = MediaQuery.sizeOf(context);
-    final narrow = size.width < WindowClass.mediumMin;
+    final viewport = ChatViewport.of(context);
+    final narrow = viewport.narrow;
     // DSH's rule for the model at the composer's foot: a phone held upright.
-    final composerOpens = narrow && size.height >= WindowClass.compactHeight;
+    final composerOpens = viewport.composerOpens;
     final approval = view.approvals.firstOrNull;
     final question = view.questions.firstOrNull;
     // As DSH's header: what waits on you, else how the turn went, read out.
@@ -1044,7 +1045,7 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
                     SendMode.steer => null,
                     SendMode.interrupt => l10n.agentRunningHintInterrupt,
                     _ when view.queuesWhileRunning => l10n.agentRunningHintQueue,
-                    _ => l10n.agentRunningHintBusy,
+                    _ => isDesktop ? l10n.desktopAgentRunningHintBusy : l10n.agentRunningHintBusy,
                   },
                   placeholder: l10n.agentBackendPlaceholder(label),
                   // The page's context: Scaffold drops the keyboard inset below.

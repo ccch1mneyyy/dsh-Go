@@ -84,16 +84,18 @@ export class Rooms {
   /** The other hosts (neighbours.js), when there can be any. */
   others;
   #self;
+  #phone;
   #here = '';
   #looking;
   #again;
 
-  constructor({ node, peers, dataRoot, logger }) {
+  constructor({ node, peers, dataRoot, logger, phone = false }) {
     this.#node = node;
     this.#peers = peers;
     this.#dir = join(dataRoot, 'hive');
     this.#files = new RoomFiles(join(dataRoot, 'rooms'));
     this.#logger = logger;
+    this.#phone = Boolean(phone);
     node.feed('talk', { maxEntries: TALK_KEPT });
     node.feed('hive');
     /** What was kept is back. */
@@ -496,7 +498,7 @@ export class Rooms {
       .map(({ key, room, seat }) => ({ key, agent: seat.agent, label: seat.label, cwd: seat.at ?? seat.cwd ?? room.log.about?.cwd, busy: false, ...(seat.mode ? { mode: seat.mode } : {}), room: room.id, seat: seat.id }));
     // A phone knows itself as localhost, which tells the others nothing.
     const host = hostname().trim();
-    const here = { id: this.#self, name: !host || /^localhost\b/i.test(host) ? `device ${this.#self}` : host, files: FILE_LIMITS, agents, sessions: [...sessions.map(session => ({ ...session, ...seatOf(session.key) })), ...asleep] }, text = JSON.stringify(here);
+    const here = { id: this.#self, name: !host || /^localhost\b/i.test(host) ? `device ${this.#self}` : host, ...(this.#phone ? { phone: true } : {}), files: FILE_LIMITS, agents, sessions: [...sessions.map(session => ({ ...session, ...seatOf(session.key) })), ...asleep] }, text = JSON.stringify(here);
     // Who falls silent says nothing that would make anybody look.
     clearTimeout(this.#again);
     if (sessions.some(({ busy }) => busy)) (this.#again = setTimeout(() => this.look(), STILL / 3)).unref?.();

@@ -128,7 +128,10 @@ class _HivePageState extends ConsumerState<HivePage> {
     // The cell in hand, tapped again: into its conversation.
     if (cell != null && cell == _picked) {
       final model = ref.read(hiveProvider), picked = model.cells[cell];
-      if (picked != null && !picked.isYou && model.devices[picked.device].watch != null) {
+      if (picked != null &&
+          !picked.isYou &&
+          model.devices[picked.device].direct &&
+          model.devices[picked.device].watch != null) {
         unawaited(openHiveSession(ref, Navigator.of(context), model, picked, from: context.l10n.hiveTitle));
         return;
       }

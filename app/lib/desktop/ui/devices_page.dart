@@ -22,7 +22,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/l10n.dart';
 import '../../ui/common/app_dialog.dart';
 import '../../ui/common/empty_view.dart';
-import '../../ui/common/list_page_row.dart';
+import '../../ui/common/expand_reveal.dart';
 import '../../ui/common/status_dot.dart';
 import '../../ui/hive/hive_bits.dart' show hiveAgo;
 import '../../ui/shell/page_frame.dart';
@@ -83,12 +83,8 @@ class DevicesPage extends ConsumerWidget {
                   const SizedBox(height: 6),
                   Row(
                     children: [
-                      // The hover's inset hangs left, so the name stands on the title's line.
-                      if (gateway != null)
-                        Transform.translate(
-                          offset: const Offset(-4, 0),
-                          child: _ComputerName(name: gateway.name),
-                        ),
+                      if (gateway != null) _ComputerName(name: gateway.name),
+                      if (gateway != null && address != null) const SizedBox(width: 8),
                       if (address != null)
                         Flexible(
                           child: Text(
@@ -100,11 +96,13 @@ class DevicesPage extends ConsumerWidget {
                         ),
                     ],
                   ),
-                  const SizedBox(height: 28),
+                  const SizedBox(height: 20),
+                  _FirewallNotice(firewall: gateway?.firewall),
+                  const SizedBox(height: 8),
                   if (side)
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
-                      spacing: 32,
+                      spacing: box.maxWidth >= 860 ? 28 : 20,
                       children: [
                         SizedBox(width: pairWidth, child: pair),
                         Expanded(child: list),
@@ -113,7 +111,7 @@ class DevicesPage extends ConsumerWidget {
                   else
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
-                      spacing: 32,
+                      spacing: 24,
                       children: [
                         Center(
                           child: SizedBox(width: pairWidth, child: pair),
@@ -171,9 +169,17 @@ class _ComputerNameState extends ConsumerState<_ComputerName> {
   }
 
   void _save() {
+    if (!_editing) return;
     final next = _text.text.trim();
     setState(() => _editing = false);
     if (next.isNotEmpty && next != widget.name) unawaited(ref.read(thisComputerProvider.notifier).rename(next));
+  }
+
+  void _cancel() {
+    if (!_editing) return;
+    _text.text = widget.name;
+    setState(() => _editing = false);
+    _focus.unfocus();
   }
 
   @override
@@ -184,19 +190,22 @@ class _ComputerNameState extends ConsumerState<_ComputerName> {
       return SizedBox(
         width: 220,
         height: 30,
-        child: CallbackShortcuts(
-          bindings: {
-            const SingleActivator(LogicalKeyboardKey.escape): () {
-              _text.text = widget.name;
-              _focus.unfocus();
-            },
+        child: Focus(
+          canRequestFocus: false,
+          skipTraversal: true,
+          onKeyEvent: (_, event) {
+            if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.escape) return KeyEventResult.ignored;
+            final composing = _text.value.composing;
+            if (composing.isValid && !composing.isCollapsed) return KeyEventResult.ignored;
+            _cancel();
+            return KeyEventResult.handled;
           },
           child: TextField(
             controller: _text,
             focusNode: _focus,
             maxLength: 40,
             style: style,
-            onSubmitted: (_) => _focus.unfocus(),
+            onSubmitted: (_) => _save(),
             decoration: InputDecoration(
               isDense: true,
               counterText: '',
@@ -205,27 +214,40 @@ class _ComputerNameState extends ConsumerState<_ComputerName> {
               hintText: l10n.desktopComputerName,
               contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
               border: OutlineInputBorder(borderRadius: AppShape.radiusSm, borderSide: BorderSide.none),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: AppShape.radiusSm,
+                borderSide: BorderSide(color: desktopFocusRing(context), width: 1.5),
+              ),
             ),
           ),
         ),
       );
     }
+    final hairline = DshSurfaces.of(context).card.hairline;
     return Tooltip(
       message: l10n.desktopRenameComputer,
       waitDuration: const Duration(milliseconds: 500),
-      child: DesktopHover(
-        onTap: _edit,
-        semanticLabel: '${widget.name}，${l10n.desktopRenameComputer}',
-        cursor: SystemMouseCursors.text,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(4, 3, 6, 3),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 6,
-            children: [
-              Text(widget.name, style: style),
-              Icon(AppIcons.rename, size: 13, color: DshColors.of(context).textTertiary),
-            ],
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: AppShape.radiusSm,
+          border: Border.all(color: hairline, width: 0.5),
+        ),
+        child: DesktopHover(
+          onTap: _edit,
+          semanticLabel: '${widget.name}，${l10n.desktopRenameComputer}',
+          rest: DshSurfaces.of(context).card.fill,
+          borderRadius: AppShape.radiusSm,
+          cursor: SystemMouseCursors.click,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(9, 4, 8, 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 6,
+              children: [
+                Text(widget.name, style: style),
+                Icon(AppIcons.rename, size: 13, color: DshColors.of(context).textTertiary),
+              ],
+            ),
           ),
         ),
       ),
@@ -233,33 +255,204 @@ class _ComputerNameState extends ConsumerState<_ComputerName> {
   }
 }
 
-/// A quiet pane for the code: it is the one thing on the page to act on.
+/// Calm Windows Firewall notice (docs/design/desktop.md): shown only when the
+/// gateway reports `missing` or `blocked`, disappears once `allowed` or `null`.
+class _FirewallNotice extends ConsumerStatefulWidget {
+  const _FirewallNotice({required this.firewall});
+
+  final String? firewall;
+
+  @override
+  ConsumerState<_FirewallNotice> createState() => _FirewallNoticeState();
+}
+
+class _FirewallNoticeState extends ConsumerState<_FirewallNotice> {
+  bool _allowing = false;
+  WindowsFirewallResult? _feedback;
+  String? _lastVisibleState;
+
+  bool get _visible => widget.firewall == 'missing' || widget.firewall == 'blocked';
+
+  @override
+  void didUpdateWidget(_FirewallNotice oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_visible) {
+      _lastVisibleState = widget.firewall;
+    } else if (_feedback != null) {
+      _feedback = null;
+    }
+  }
+
+  Future<void> _allow() async {
+    if (_allowing) return;
+    setState(() {
+      _allowing = true;
+      _feedback = null;
+    });
+    WindowsFirewallResult result;
+    try {
+      result = await ref.read(thisComputerProvider.notifier).allowFirewall();
+    } catch (_) {
+      result = const WindowsFirewallResult(outcome: WindowsFirewallOutcome.failed, code: 'failed');
+    }
+    if (!mounted) return;
+    setState(() {
+      _allowing = false;
+      _feedback = result.isAllowed ? null : result;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n, theme = Theme.of(context), colors = DshColors.of(context);
+    final effective = _visible ? widget.firewall! : _lastVisibleState;
+    if (!_visible && effective == null) return const SizedBox.shrink();
+    final blocked = effective == 'blocked';
+    final title = blocked ? l10n.desktopFirewallBlockedTitle : l10n.desktopFirewallMissingTitle;
+    final body = blocked ? l10n.desktopFirewallBlockedBody : l10n.desktopFirewallMissingBody;
+    final actionLabel = _allowing
+        ? l10n.desktopFirewallAllowing
+        : blocked
+        ? l10n.desktopFirewallBlockedAction
+        : l10n.desktopFirewallMissingAction;
+    final feedbackText = switch (_feedback?.outcome) {
+      WindowsFirewallOutcome.cancelled => l10n.desktopFirewallCancelled,
+      WindowsFirewallOutcome.failed || WindowsFirewallOutcome.unavailable => l10n.desktopFirewallFailed,
+      _ => null,
+    };
+    final feedbackColor = _feedback?.outcome == WindowsFirewallOutcome.cancelled ? colors.textTertiary : colors.danger;
+    final dark = theme.brightness == Brightness.dark;
+    final baseCard = DshSurfaces.of(context).card;
+    final noticeStyle = blocked
+        ? baseCard.copyWith(
+            fill: Color.alphaBlend(colors.warning.withValues(alpha: dark ? 0.12 : 0.08), baseCard.fill),
+            fallbackFill: Color.alphaBlend(colors.warning.withValues(alpha: dark ? 0.12 : 0.08), baseCard.fallbackFill),
+            hairline: colors.warning.withValues(alpha: 0.34),
+          )
+        : baseCard;
+    final iconColor = blocked ? colors.warning : theme.colorScheme.primary;
+    final buttonChild = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (_allowing) ...[
+          const SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 1.8)),
+          const SizedBox(width: 8),
+        ],
+        Text(actionLabel),
+      ],
+    );
+    final button = blocked
+        ? FilledButton(
+            key: const ValueKey('devices-firewall-allow'),
+            onPressed: _allowing ? null : () => unawaited(_allow()),
+            child: buttonChild,
+          )
+        : FilledButton.tonal(
+            key: const ValueKey('devices-firewall-allow'),
+            onPressed: _allowing ? null : () => unawaited(_allow()),
+            child: buttonChild,
+          );
+    final copy = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(title, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+        const SizedBox(height: 3),
+        Text(body, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.45)),
+        if (feedbackText != null) ...[
+          const SizedBox(height: 6),
+          Text(
+            feedbackText,
+            key: const ValueKey('devices-firewall-feedback'),
+            style: theme.textTheme.bodySmall?.copyWith(color: feedbackColor, height: 1.4),
+          ),
+        ],
+      ],
+    );
+    return ExpandReveal(
+      open: _visible,
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 20),
+        child: GlassSurface(
+          key: const ValueKey('devices-firewall-notice'),
+          tier: GlassTier.card,
+          borderRadius: AppShape.radiusXl,
+          style: noticeStyle,
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final icon = DecoratedBox(
+                decoration: ShapeDecoration(
+                  color: iconColor.withValues(alpha: dark ? 0.16 : 0.10),
+                  shape: SquircleBorder(
+                    borderRadius: AppShape.radiusSm,
+                    side: BorderSide(color: iconColor.withValues(alpha: dark ? 0.28 : 0.16), width: 0.5),
+                  ),
+                ),
+                child: SizedBox.square(
+                  dimension: 34,
+                  child: Icon(blocked ? AppIcons.securityWarning : AppIcons.permissions, size: 18, color: iconColor),
+                ),
+              );
+              if (constraints.maxWidth >= 560) {
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    icon,
+                    const SizedBox(width: 12),
+                    Expanded(child: copy),
+                    const SizedBox(width: 14),
+                    button,
+                  ],
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      icon,
+                      const SizedBox(width: 12),
+                      Expanded(child: copy),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Padding(padding: const EdgeInsets.only(left: 46), child: button),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A frosted glass pane for the pairing QR code, cohesive with [_DeviceList] and [DesktopFirstRun].
 class _PairPane extends StatelessWidget {
   const _PairPane();
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n, theme = Theme.of(context);
-    return DecoratedBox(
-      decoration: ShapeDecoration(
-        color: desktopWell(context),
-        shape: const RoundedSuperellipseBorder(borderRadius: AppShape.radiusLg),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(l10n.desktopPairTitle, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
-            const SizedBox(height: 2),
-            Text(
-              l10n.desktopPairHint,
-              style: theme.textTheme.bodySmall?.copyWith(color: DshColors.of(context).textTertiary),
-            ),
-            const SizedBox(height: 18),
-            const PairCard(size: DevicesPage.pairWidth - 40),
-          ],
-        ),
+    return GlassSurface(
+      key: const ValueKey('devices-pair-pane'),
+      tier: GlassTier.card,
+      borderRadius: AppShape.radiusXl,
+      padding: const EdgeInsets.fromLTRB(22, 20, 22, 22),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(l10n.desktopPairTitle, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 2),
+          Text(
+            l10n.desktopPairHint,
+            style: theme.textTheme.bodySmall?.copyWith(color: DshColors.of(context).textTertiary),
+          ),
+          const SizedBox(height: 18),
+          const PairCard(size: DevicesPage.pairWidth - 44),
+        ],
       ),
     );
   }
@@ -281,6 +474,7 @@ class _DeviceListState extends ConsumerState<_DeviceList> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n, theme = Theme.of(context), colors = DshColors.of(context);
+    final hairline = DshSurfaces.of(context).card.hairline;
     // Online first, then the most recently seen.
     final sorted = [...widget.devices]
       ..sort((a, b) {
@@ -290,51 +484,86 @@ class _DeviceListState extends ConsumerState<_DeviceList> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.only(top: 18),
-          child: Row(
+        GlassSurface(
+          key: const ValueKey('devices-list-card'),
+          tier: GlassTier.card,
+          borderRadius: AppShape.radiusXl,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(
-                child: Text(
-                  l10n.desktopDevicesKnown,
-                  style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 20, 22, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            l10n.desktopDevicesKnown,
+                            style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        if (sorted.isNotEmpty)
+                          DecoratedBox(
+                            decoration: ShapeDecoration(
+                              color: desktopWell(context),
+                              shape: StadiumBorder(side: BorderSide(color: hairline, width: 0.5)),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                              child: Text(
+                                '${sorted.length}',
+                                style: AppType.tabular(
+                                  theme.textTheme.labelSmall!.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      l10n.desktopDevicesKnownHint,
+                      style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
+                    ),
+                  ],
                 ),
               ),
-              if (sorted.isNotEmpty)
-                Text(
-                  '${sorted.length}',
-                  style: AppType.tabular(theme.textTheme.labelMedium!.copyWith(color: colors.textTertiary)),
-                ),
+              Divider(height: 1, thickness: 0.5, indent: 22, endIndent: 22, color: hairline),
+              AnimatedSwitcher(
+                duration: AppMotion.of(context, AppMotion.standard),
+                child: sorted.isEmpty
+                    ? const _NoDevices(key: ValueKey('none'))
+                    : Padding(
+                        key: const ValueKey('list'),
+                        padding: const EdgeInsets.fromLTRB(8, 8, 8, 10),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (final device in sorted)
+                              _Arrive(
+                                key: ValueKey(device.id),
+                                fresh: _known.add(device.id),
+                                child: _DeviceRow(device: device),
+                              ),
+                          ],
+                        ),
+                      ),
+              ),
             ],
           ),
         ),
-        const SizedBox(height: 2),
-        Text(l10n.desktopDevicesKnownHint, style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary)),
-        const SizedBox(height: 18),
-        AnimatedSwitcher(
-          duration: AppMotion.of(context, AppMotion.standard),
-          child: sorted.isEmpty
-              ? _NoDevices(key: const ValueKey('none'))
-              : ListPageCard(
-                  key: const ValueKey('list'),
-                  margin: EdgeInsets.zero,
-                  children: [
-                    for (final device in sorted)
-                      _Arrive(
-                        key: ValueKey(device.id),
-                        fresh: _known.add(device.id),
-                        child: _DeviceRow(device: device),
-                      ),
-                  ],
-                ),
-        ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 12),
         Align(
           alignment: AlignmentDirectional.centerStart,
-          child: TextButton.icon(
+          child: _JoinComputerButton(
+            label: l10n.desktopJoin,
             onPressed: () => unawaited(_join(context, ref)),
-            icon: const Icon(AppIcons.link, size: 16),
-            label: Text(l10n.desktopJoin),
           ),
         ),
       ],
@@ -349,6 +578,7 @@ class _DeviceListState extends ConsumerState<_DeviceList> {
       hint: l10n.desktopJoinHint,
       confirm: l10n.desktopJoinAction,
       mono: true,
+      validate: (text) => text.isEmpty ? l10n.desktopJoinHint : null,
     );
     if (link == null || link.trim().isEmpty) return;
     try {
@@ -359,39 +589,82 @@ class _DeviceListState extends ConsumerState<_DeviceList> {
   }
 }
 
-/// Nobody yet: as tall as the code beside it, pointing at it.
+/// Nobody yet: sits serenely inside the frosted devices card.
 class _NoDevices extends StatelessWidget {
   const _NoDevices({super.key});
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n, theme = Theme.of(context), colors = DshColors.of(context);
-    return Container(
-      height: 378,
-      alignment: Alignment.center,
-      decoration: ShapeDecoration(
-        shape: RoundedSuperellipseBorder(
-          borderRadius: AppShape.radiusLg,
-          side: BorderSide(color: DshSurfaces.of(context).card.hairline),
-        ),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
+    return SizedBox(
+      height: 312,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Column(
             mainAxisSize: MainAxisSize.min,
-            spacing: 10,
             children: [
-              Icon(AppIcons.thisPhone, size: 26, color: colors.textTertiary),
-              Icon(AppIcons.pathLan, size: 16, color: colors.textTertiary.withValues(alpha: 0.6)),
-              Icon(AppIcons.computer, size: 28, color: colors.textTertiary),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 10,
+                children: [
+                  Icon(AppIcons.thisPhone, size: 26, color: colors.textTertiary),
+                  Icon(AppIcons.pathLan, size: 16, color: colors.textTertiary.withValues(alpha: 0.6)),
+                  Icon(AppIcons.computer, size: 28, color: colors.textTertiary),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Text(l10n.desktopDevicesNone, style: theme.textTheme.titleSmall),
+              const SizedBox(height: 4),
+              Text(
+                l10n.desktopDevicesNoneHint,
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
+              ),
             ],
           ),
-          const SizedBox(height: 16),
-          Text(l10n.desktopDevicesNone, style: theme.textTheme.titleSmall),
-          const SizedBox(height: 4),
-          Text(l10n.desktopDevicesNoneHint, style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary)),
-        ],
+        ),
+      ),
+    );
+  }
+}
+
+class _JoinComputerButton extends StatelessWidget {
+  const _JoinComputerButton({required this.label, required this.onPressed});
+
+  final String label;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final hairline = DshSurfaces.of(context).card.hairline;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: AppShape.radiusMd,
+        border: Border.all(color: hairline, width: 0.5),
+      ),
+      child: DesktopHover(
+        onTap: onPressed,
+        semanticLabel: label,
+        rest: DshSurfaces.of(context).card.fill,
+        borderRadius: AppShape.radiusMd,
+        cursor: SystemMouseCursors.click,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 7,
+            children: [
+              Icon(AppIcons.link, size: 16, color: scheme.primary),
+              Text(
+                label,
+                style: theme.textTheme.labelLarge?.copyWith(color: scheme.primary, fontWeight: FontWeight.w500),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -433,13 +706,21 @@ class _ArriveState extends State<_Arrive> with SingleTickerProviderStateMixin {
   );
 }
 
-class _DeviceRow extends ConsumerWidget {
+class _DeviceRow extends ConsumerStatefulWidget {
   const _DeviceRow({required this.device});
 
   final GatewayDevice device;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_DeviceRow> createState() => _DeviceRowState();
+}
+
+class _DeviceRowState extends ConsumerState<_DeviceRow> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final device = widget.device;
     final l10n = context.l10n, theme = Theme.of(context), colors = DshColors.of(context);
     final about = device.online
         ? (device.platform.isEmpty ? l10n.desktopOnline : _platformName(device.platform))
@@ -452,34 +733,83 @@ class _DeviceRow extends ConsumerWidget {
     void menu() => unawaited(_remove(context, ref));
     return Semantics(
       onLongPress: menu,
-      child: ListPageRow(
-        leading: _DeviceGlyph(device: device),
-        title: device.name,
-        subtitle: about,
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // How it is reached: a small mark and its word.
-            if (path != null) ...[
-              Icon(
-                switch (path) {
-                  GatewayPath.lan => AppIcons.pathLan,
-                  GatewayPath.p2p => AppIcons.pathDirect,
-                  GatewayPath.relay => AppIcons.pathRelay,
-                },
-                size: 13,
-                color: colors.textTertiary,
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: RepaintBoundary(
+          child: AnimatedContainer(
+            duration: AppMotion.of(context, AppMotion.quick),
+            curve: AppMotion.std,
+            decoration: BoxDecoration(
+              color: _hover ? desktopHoverFill(context) : Colors.transparent,
+              borderRadius: AppShape.radiusMd,
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 60),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                child: Row(
+                  children: [
+                    _DeviceGlyph(device: device),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            device.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodyLarge?.copyWith(
+                              fontSize: 15,
+                              height: 1.35,
+                              color: theme.colorScheme.onSurface,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            about,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (path != null) ...[
+                      const SizedBox(width: 12),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            switch (path) {
+                              GatewayPath.lan => AppIcons.pathLan,
+                              GatewayPath.p2p => AppIcons.pathDirect,
+                              GatewayPath.relay => AppIcons.pathRelay,
+                            },
+                            size: 13,
+                            color: colors.textTertiary,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            switch (path) {
+                              GatewayPath.lan => l10n.desktopPathLan,
+                              GatewayPath.p2p => l10n.desktopPathP2p,
+                              GatewayPath.relay => l10n.desktopPathRelay,
+                            },
+                            style: theme.textTheme.labelMedium?.copyWith(color: colors.textTertiary),
+                          ),
+                        ],
+                      ),
+                    ],
+                    const SizedBox(width: 12),
+                    _RemoveDeviceKey(tooltip: l10n.desktopRemove, onPressed: menu),
+                  ],
+                ),
               ),
-              const SizedBox(width: 5),
-              Text(switch (path) {
-                GatewayPath.lan => l10n.desktopPathLan,
-                GatewayPath.p2p => l10n.desktopPathP2p,
-                GatewayPath.relay => l10n.desktopPathRelay,
-              }, style: theme.textTheme.labelMedium?.copyWith(color: colors.textTertiary)),
-              const SizedBox(width: 12),
-            ],
-            DesktopKey(icon: AppIcons.remove, tooltip: l10n.desktopRemove, onPressed: menu),
-          ],
+            ),
+          ),
         ),
       ),
     );
@@ -490,7 +820,7 @@ class _DeviceRow extends ConsumerWidget {
     final sure = await showAppDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
-        title: Text(l10n.desktopRemoveAsk(device.name)),
+        title: Text(l10n.desktopRemoveAsk(widget.device.name)),
         content: Text(l10n.desktopRemoveText),
         actions: [
           TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(l10n.commonCancel)),
@@ -502,7 +832,7 @@ class _DeviceRow extends ConsumerWidget {
         ],
       ),
     );
-    if (sure == true) await ref.read(thisComputerProvider.notifier).remove(device.id);
+    if (sure == true) await ref.read(thisComputerProvider.notifier).remove(widget.device.id);
   }
 
   static String _platformName(String platform) => switch (platform) {
@@ -514,6 +844,82 @@ class _DeviceRow extends ConsumerWidget {
     'linux' => 'Linux',
     _ => platform,
   };
+}
+
+/// Remove-device icon button with subtle red-tinted hover feedback and pointer cursor.
+class _RemoveDeviceKey extends StatefulWidget {
+  const _RemoveDeviceKey({required this.tooltip, required this.onPressed});
+
+  final String tooltip;
+  final VoidCallback onPressed;
+
+  @override
+  State<_RemoveDeviceKey> createState() => _RemoveDeviceKeyState();
+}
+
+class _RemoveDeviceKeyState extends State<_RemoveDeviceKey> {
+  bool _hover = false;
+  bool _down = false;
+  bool _focus = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final danger = DshColors.of(context).danger;
+    final fill = _down
+        ? danger.withValues(alpha: dark ? 0.24 : 0.16)
+        : _hover
+        ? danger.withValues(alpha: dark ? 0.16 : 0.10)
+        : Colors.transparent;
+    final iconColor = (_hover || _down) ? danger : theme.colorScheme.onSurfaceVariant;
+    return Tooltip(
+      message: widget.tooltip,
+      waitDuration: const Duration(milliseconds: 500),
+      child: Semantics(
+        button: true,
+        label: widget.tooltip,
+        child: MouseRegion(
+          onEnter: (_) => setState(() => _hover = true),
+          onExit: (_) => setState(() => _hover = false),
+          child: FocusableActionDetector(
+            mouseCursor: SystemMouseCursors.click,
+            onShowFocusHighlight: (value) => setState(() => _focus = value),
+            actions: {ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) => widget.onPressed())},
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapDown: (_) => setState(() => _down = true),
+              onTapCancel: () => setState(() => _down = false),
+              onTap: () {
+                setState(() => _down = false);
+                widget.onPressed();
+              },
+              child: RepaintBoundary(
+                child: AnimatedContainer(
+                  duration: AppMotion.of(context, AppMotion.quick),
+                  curve: AppMotion.std,
+                  width: DesktopKey.defaultSize,
+                  height: DesktopKey.defaultSize,
+                  decoration: BoxDecoration(
+                    color: fill,
+                    borderRadius: BorderRadius.circular(8),
+                    border: _focus
+                        ? Border.all(
+                            color: desktopFocusRing(context),
+                            width: 1.5,
+                            strokeAlign: BorderSide.strokeAlignOutside,
+                          )
+                        : null,
+                  ),
+                  child: Icon(AppIcons.remove, size: 17, color: iconColor),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// A phone or a computer, with a dot that says whether it is here now.

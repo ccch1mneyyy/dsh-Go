@@ -177,7 +177,7 @@ class ComputerLink implements HostLink {
       at(HostLinkStep.startDsh, detail: appL10n.remoteCheckingDsh);
       final DshOnComputer? dsh;
       try {
-        await agents.agentHostService();
+        await agents.agentHostPing();
         dsh = await _findDsh(agents);
       } on DshException catch (e) {
         throw HostLinkError(
@@ -315,7 +315,7 @@ class ComputerLink implements HostLink {
     final agents = _agents;
     if (agents == null || _closed) return false;
     try {
-      await agents.agentHostService().timeout(timeout);
+      await agents.agentHostPing(timeout: timeout);
       _missed = 0;
       return true;
     } catch (_) {

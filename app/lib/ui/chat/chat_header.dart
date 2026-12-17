@@ -165,10 +165,6 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
     // Wide windows: next to the rail (it has its own ≡) the key goes, and ≡
     // says what it does there (fold or unfold the list).
     final chrome = AdaptiveChrome.maybeOf(context);
-    // A computer's wide window: the keys stay near the reading column, not at its far edges.
-    final side = isDesktop
-        ? math.max(12.0, (MediaQuery.sizeOf(context).width - AppSpace.readingWidth - 240) / 2).floorToDouble()
-        : 12.0;
     // The stack is only as tall as the bar; the fade runs 14dp past it, so it
     // must not clip (a clipped fade is a hard line right under the pills).
     return Stack(
@@ -184,8 +180,10 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
                   valueListenable: widget.scrolledUnder!,
                   builder: (context, t, child) {
                     if (t <= 0) return const SizedBox.shrink();
-                    final fadeHeight = top + barHeight + 24;
-                    final feather = math.min(fadeHeight, 56.0);
+                    // On desktop the chat list starts cleanly below [barHeight], so keep
+                    // the top veil solid across the header and feather softly below it.
+                    final feather = isDesktop ? 18.0 : math.min(top + barHeight + 24, 56.0);
+                    final fadeHeight = top + barHeight + (isDesktop ? feather : 24.0);
                     final blurOverlap = math.min(math.max(0.0, fadeHeight - feather), 6.0);
                     final blurHeight = math.min(fadeHeight, feather + blurOverlap);
                     final blurTop = fadeHeight - blurHeight;
@@ -219,11 +217,17 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
                       ),
                     );
                   },
-                  child: TopFade(height: top + barHeight + 24, feather: math.min(top + barHeight + 24, 56.0)),
+                  child: TopFade(
+                    height: top + barHeight + (isDesktop ? 18.0 : 24.0),
+                    feather: isDesktop ? 18.0 : math.min(top + barHeight + 24, 56.0),
+                  ),
                 ),
         ),
-        Padding(
-          padding: EdgeInsets.fromLTRB(side, top, side, 0),
+        // A computer's wide window: keep the keys near the reading column purely in layout
+        // so sidebar folding and window resizing never rebuild the header glass pills.
+        _DesktopHeaderPadding(
+          desktop: isDesktop,
+          top: top,
           child: BackdropGroup(
             child: SizedBox(
               key: const ValueKey('chat-header-bar'),
@@ -446,6 +450,87 @@ class _ChipSlot extends SingleChildRenderObjectWidget {
 }
 
 class _RenderChipSlot extends RenderProxyBox {}
+
+/// Computes the desktop header's horizontal inset in [performLayout] from the bar's
+/// live width constraints rather than subscribing [ChatHeader] to [MediaQuery.sizeOf].
+class _DesktopHeaderPadding extends SingleChildRenderObjectWidget {
+  const _DesktopHeaderPadding({required this.desktop, required this.top, super.child});
+
+  final bool desktop;
+  final double top;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderDesktopHeaderPadding(desktop, top);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderDesktopHeaderPadding renderObject) {
+    renderObject
+      ..desktop = desktop
+      ..top = top;
+  }
+}
+
+class _RenderDesktopHeaderPadding extends RenderShiftedBox {
+  _RenderDesktopHeaderPadding(this._desktop, this._top) : super(null);
+
+  bool _desktop;
+  set desktop(bool value) {
+    if (_desktop == value) return;
+    _desktop = value;
+    markNeedsLayout();
+  }
+
+  double _top;
+  set top(double value) {
+    if (_top == value) return;
+    _top = value;
+    markNeedsLayout();
+  }
+
+  double _sideFor(BoxConstraints constraints) => _desktop && constraints.hasBoundedWidth
+      ? math.max(12.0, (constraints.maxWidth - AppSpace.readingWidth - 240) / 2).floorToDouble()
+      : 12.0;
+
+  @override
+  double computeMinIntrinsicWidth(double height) =>
+      (child?.getMinIntrinsicWidth(math.max(0.0, height - _top)) ?? 0) + 24.0;
+
+  @override
+  double computeMaxIntrinsicWidth(double height) =>
+      (child?.getMaxIntrinsicWidth(math.max(0.0, height - _top)) ?? 0) + 24.0;
+
+  @override
+  double computeMinIntrinsicHeight(double width) =>
+      (child?.getMinIntrinsicHeight(math.max(0.0, width - 24.0)) ?? 0) + _top;
+
+  @override
+  double computeMaxIntrinsicHeight(double width) =>
+      (child?.getMaxIntrinsicHeight(math.max(0.0, width - 24.0)) ?? 0) + _top;
+
+  @override
+  Size computeDryLayout(covariant BoxConstraints constraints) {
+    final child = this.child;
+    final side = _sideFor(constraints);
+    if (child == null) return constraints.constrain(Size(side * 2, _top));
+    final inner = constraints.deflate(EdgeInsets.fromLTRB(side, _top, side, 0));
+    final childSize = child.getDryLayout(inner);
+    return constraints.constrain(Size(childSize.width + side * 2, childSize.height + _top));
+  }
+
+  @override
+  void performLayout() {
+    final child = this.child;
+    final side = _sideFor(constraints);
+    if (child == null) {
+      size = constraints.constrain(Size(side * 2, _top));
+      return;
+    }
+    final inner = constraints.deflate(EdgeInsets.fromLTRB(side, _top, side, 0));
+    child.layout(inner, parentUsesSize: true);
+    (child.parentData! as BoxParentData).offset = Offset(side, _top);
+    size = constraints.constrain(Size(child.size.width + side * 2, child.size.height + _top));
+  }
+}
 
 /// The bar's pieces on one line: the left key (≡ or the breadcrumb), the
 /// title pill, the trailing pieces (agents capsule, model chip) and the

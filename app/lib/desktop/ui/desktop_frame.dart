@@ -25,8 +25,10 @@ import '../../l10n/l10n.dart';
 import '../../state/adaptive_layout_state.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/sessions_state.dart' show currentSessionProvider;
+import '../../ui/chat/chat_chrome.dart' show ChatViewport;
 import '../../ui/hive/hive_front.dart';
 import '../../ui/hive/hive_page.dart';
+import '../../ui/remote/agent_sign_in_page.dart';
 import '../../ui/remote/agents_page.dart';
 import '../../ui/settings/settings_screen.dart';
 import '../../ui/shell/adaptive/adaptive_layout.dart';
@@ -65,6 +67,22 @@ class DesktopFrameState extends ConsumerState<DesktopFrame> with SingleTickerPro
 
   /// Built once first shown, then kept: each part stays as it was left.
   final _shown = <DesktopSection>{};
+  bool _searching = false;
+  final _settingsOn = <DesktopSection>{};
+
+  // Memoize derived desktop themes: desktopScrollbars() allocates fresh
+  // WidgetStateProperty closures on each call, which would otherwise invalidate
+  // every Theme.of(context) descendant whenever the frame rebuilds.
+  ThemeData? _cachedBaseTheme;
+  late ThemeData _desktopTheme;
+  late ThemeData _sectionTheme;
+
+  void _syncThemes(ThemeData theme) {
+    if (identical(_cachedBaseTheme, theme) || _cachedBaseTheme == theme) return;
+    _cachedBaseTheme = theme;
+    _desktopTheme = theme.copyWith(scrollbarTheme: desktopScrollbars(theme));
+    _sectionTheme = _desktopTheme.copyWith(pageTransitionsTheme: _quietPush);
+  }
 
   @override
   void dispose() {
@@ -89,6 +107,11 @@ class DesktopFrameState extends ConsumerState<DesktopFrame> with SingleTickerPro
     _navigators[DesktopSection.chat]!.currentState?.popUntil((route) => route.isFirst);
   }
 
+  void _signInAgent(String backendId) {
+    _showChat();
+    unawaited(_navigators[DesktopSection.chat]!.currentState?.push(AgentSignInPage.route(backendId, choose: true)));
+  }
+
   void _newChat() {
     if (ref.read(activeAgentBackendProvider) != null) {
       unawaited(ref.read(agentChatProvider.notifier).newChat());
@@ -100,16 +123,39 @@ class DesktopFrameState extends ConsumerState<DesktopFrame> with SingleTickerPro
 
   Future<void> _search() async {
     ref.read(desktopSectionProvider.notifier).show(DesktopSection.chat);
+    if (_searching) return;
     final navigator = _navigators[DesktopSection.chat]!.currentState;
     if (navigator == null) return;
-    final id = await showSessionSearch(navigator.context);
-    if (id == null || !mounted) return;
-    ref.read(currentSessionProvider.notifier).select(id);
-    _showChat();
+    _searching = true;
+    try {
+      final id = await showSessionSearch(navigator.context);
+      if (id == null || !mounted) return;
+      if (ref.read(agentBackendChoiceProvider) != null) {
+        await ref.read(agentBackendChoiceProvider.notifier).select(null);
+        if (!mounted) return;
+      }
+      ref.read(currentSessionProvider.notifier).select(id);
+      _showChat();
+    } finally {
+      _searching = false;
+    }
   }
 
   /// Settings, and every other page, open beside the sidebar over the part in front.
   void push(Widget page) => unawaited(_front?.push(MaterialPageRoute<void>(builder: (_) => page)));
+
+  void _openSettings() {
+    final section = ref.read(desktopSectionProvider);
+    if (_settingsOn.contains(section)) return;
+    final front = _front;
+    if (front == null) return;
+    _settingsOn.add(section);
+    unawaited(
+      front.push(MaterialPageRoute<void>(builder: (_) => const SettingsScreen())).whenComplete(() {
+        _settingsOn.remove(section);
+      }),
+    );
+  }
 
   void _back() => unawaited(_front?.maybePop());
 
@@ -123,20 +169,34 @@ class DesktopFrameState extends ConsumerState<DesktopFrame> with SingleTickerPro
     _shown.add(section);
     _syncFold(layout);
     final theme = Theme.of(context);
+    _syncThemes(theme);
     return _FrameContent(
       chat: widget.chat,
       panel: widget.panel,
       section: section,
+      onChatShown: _showChat,
       child: Theme(
-        data: theme.copyWith(scrollbarTheme: desktopScrollbars(theme)),
+        data: _desktopTheme,
         child: RightClickAsLongPress(
           child: DesktopShortcuts(
-            onSearch: _search,
-            onNewChat: _newChat,
-            onSection: show,
-            onFold: _toggleFold,
-            onSettings: () => push(const SettingsScreen()),
-            onBack: _back,
+            onSearch: () {
+              if (!firstRun) unawaited(_search());
+            },
+            onNewChat: () {
+              if (!firstRun) _newChat();
+            },
+            onSection: (s) {
+              if (!firstRun) show(s);
+            },
+            onFold: () {
+              if (!firstRun) _toggleFold();
+            },
+            onSettings: () {
+              if (!firstRun) _openSettings();
+            },
+            onBack: () {
+              if (!firstRun) _back();
+            },
             child: Focus(
               autofocus: true,
               onKeyEvent: desktopNewLine,
@@ -149,12 +209,14 @@ class DesktopFrameState extends ConsumerState<DesktopFrame> with SingleTickerPro
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    DesktopTitleBar(
-                      folded: layout.folded,
-                      bare: firstRun,
-                      onFold: _toggleFold,
-                      onSearch: _search,
-                      searchKeys: commandKeys('K'),
+                    RepaintBoundary(
+                      child: DesktopTitleBar(
+                        folded: layout.folded,
+                        bare: firstRun,
+                        onFold: _toggleFold,
+                        onSearch: _search,
+                        searchKeys: commandKeys('K'),
+                      ),
                     ),
                     Expanded(
                       child: AnimatedSwitcher(
@@ -165,10 +227,9 @@ class DesktopFrameState extends ConsumerState<DesktopFrame> with SingleTickerPro
                                 key: const ValueKey('first-run'),
                                 onDone: () => unawaited(ref.read(desktopFirstRunDoneProvider.notifier).finish()),
                               )
-                            : AnimatedBuilder(
+                            : KeyedSubtree(
                                 key: const ValueKey('frame'),
-                                animation: _fold,
-                                builder: (context, _) => _columns(context, layout, section),
+                                child: _columns(context, layout, section),
                               ),
                       ),
                     ),
@@ -200,31 +261,36 @@ class DesktopFrameState extends ConsumerState<DesktopFrame> with SingleTickerPro
   }
 
   Widget _columns(BuildContext context, DesktopLayout layout, DesktopSection section) {
-    final fold = _fold.value;
-    final width = lerpDouble(layout.sidebarWidth, DesktopLayout.foldedWidth, fold)!;
+    final sidebar = RepaintBoundary(
+      child: DesktopSidebar(
+        foldListenable: _fold,
+        openWidth: layout.sidebarWidth,
+        section: section,
+        onSection: show,
+        onNewChat: _newChat,
+        onChatShown: _showChat,
+        onSettings: _openSettings,
+        onManageWorkspaces: () => push(const WorkspacesPage()),
+        onAgentSignIn: _signInAgent,
+      ),
+    );
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SizedBox(
-          width: width,
-          child: DesktopSidebar(
-            fold: fold,
-            openWidth: layout.sidebarWidth,
-            section: section,
-            onSection: show,
-            onNewChat: _newChat,
-            onChatShown: _showChat,
-            onSettings: () => push(const SettingsScreen()),
-            onManageWorkspaces: () => push(const WorkspacesPage()),
+        AnimatedBuilder(
+          animation: _fold,
+          child: sidebar,
+          builder: (context, child) => SizedBox(
+            width: lerpDouble(layout.sidebarWidth, DesktopLayout.foldedWidth, _fold.value)!,
+            child: child,
           ),
         ),
         _Edge(folded: layout.folded),
         Expanded(
-          // Pages measure the room beside the sidebar, not the whole window.
-          child: LayoutBuilder(
-            builder: (context, box) => MediaQuery(
-              data: MediaQuery.of(context).copyWith(size: box.biggest),
-              child: Stack(
+          child: RepaintBoundary(
+            // Pages measure the room beside the sidebar, not the whole window.
+            child: LayoutBuilder(
+              builder: (context, box) => Stack(
                 fit: StackFit.expand,
                 children: [
                   for (final each in DesktopSection.values)
@@ -232,9 +298,10 @@ class DesktopFrameState extends ConsumerState<DesktopFrame> with SingleTickerPro
                       _Layer(
                         key: ValueKey(each),
                         front: each == section,
+                        size: box.biggest,
                         child: HeroControllerScope.none(
                           child: Theme(
-                            data: Theme.of(context).copyWith(pageTransitionsTheme: _quietPush),
+                            data: _sectionTheme,
                             child: Navigator(
                               key: _navigators[each],
                               onGenerateRoute: (_) => MaterialPageRoute<void>(builder: (_) => _Root(each)),
@@ -255,11 +322,18 @@ class DesktopFrameState extends ConsumerState<DesktopFrame> with SingleTickerPro
 /// What the pages at the bottom of each stack show; they read it from here, so the
 /// conversation they hold follows the shell.
 class _FrameContent extends InheritedWidget {
-  const _FrameContent({required this.chat, required this.panel, required this.section, required super.child});
+  const _FrameContent({
+    required this.chat,
+    required this.panel,
+    required this.section,
+    required this.onChatShown,
+    required super.child,
+  });
 
   final Widget chat;
   final Widget? panel;
   final DesktopSection section;
+  final VoidCallback onChatShown;
 
   static _FrameContent of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<_FrameContent>()!;
 
@@ -277,49 +351,81 @@ class _Root extends StatelessWidget {
     DesktopSection.chat => const _ChatColumns(),
     DesktopSection.hive => const HiveInFront(child: HivePage()),
     DesktopSection.devices => const DevicesPage(),
-    DesktopSection.agents => const AgentsPage(),
+    DesktopSection.agents => AgentsPage(onSelected: _FrameContent.of(context).onChatShown),
   };
 }
 
 /// The conversation and 对话详情 beside it: the tablet's columns without the rail, which
 /// the sidebar has taken over.
-class _ChatColumns extends ConsumerWidget {
+class _ChatColumns extends ConsumerStatefulWidget {
   const _ChatColumns();
 
   /// The conversation keeps at least this much beside the panel.
   static const chatMin = 480.0;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_ChatColumns> createState() => _ChatColumnsState();
+}
+
+class _ChatColumnsState extends ConsumerState<_ChatColumns> {
+  Size? _layoutWindow;
+  double _panelWidth = 0;
+  bool _panelAvailable = false;
+  bool _wasPanelShown = false;
+
+  @override
+  Widget build(BuildContext context) {
     final content = _FrameContent.of(context);
     final prefs = ref.watch(layoutPrefsProvider);
     return LayoutBuilder(
       builder: (context, box) {
         final area = box.biggest;
-        final panel = math.min(AdaptiveMetrics.panelIdeal(area.width), area.width - chatMin);
+        final panel = math.min(AdaptiveMetrics.panelIdeal(area.width), area.width - _ChatColumns.chatMin);
         final available = content.panel != null && panel >= AdaptiveMetrics.panelMin;
+        final panelShown = available && prefs.panelOpen;
+        // Keep AdaptiveLayout stable while the detail panel is closed and its
+        // availability does not change so sidebar folding / window resizing does
+        // not notify AdaptiveChrome dependents (ChatHeader, DetailPanelKey) every tick.
+        if (_layoutWindow == null || panelShown || available != _panelAvailable) {
+          if (_layoutWindow == null || (panelShown && _wasPanelShown) || available != _panelAvailable) {
+            _layoutWindow = area;
+          }
+          _panelWidth = available ? panel : 0;
+          _panelAvailable = available;
+        }
+        _wasPanelShown = panelShown;
         final layout = AdaptiveLayout(
           windowClass: WindowClass.expanded,
-          window: area,
+          window: _layoutWindow!,
           padding: EdgeInsets.zero,
           left: LeftPane.rail,
-          panelWidth: available ? panel : 0,
-          panelAvailable: available,
-          panelShown: available && prefs.panelOpen,
+          panelWidth: _panelWidth,
+          panelAvailable: _panelAvailable,
+          panelShown: panelShown,
           sidebarFits: false,
         );
-        return AdaptiveScaffold(layout: layout, animate: prefs.loaded, body: content.chat, panel: content.panel);
+        final chatWidth = panelShown ? math.max(0.0, area.width - _panelWidth) : area.width;
+        final narrow = chatWidth < WindowClass.mediumMin;
+        final composerOpens = narrow && area.height >= WindowClass.compactHeight;
+        return AdaptiveScaffold(
+          layout: layout,
+          animate: prefs.loaded,
+          body: ChatViewport(narrow: narrow, composerOpens: composerOpens, child: content.chat),
+          panel: content.panel,
+        );
       },
     );
   }
 }
 
 /// One part of the app: in front it fades up into place; behind, it stops drawing and
-/// ticking but keeps its pages.
+/// ticking, keeps its pages, and freezes its [MediaQuery] so hidden tabs do not rebuild
+/// during sidebar fold or window resize.
 class _Layer extends StatefulWidget {
-  const _Layer({super.key, required this.front, required this.child});
+  const _Layer({super.key, required this.front, required this.size, required this.child});
 
   final bool front;
+  final Size size;
   final Widget child;
 
   @override
@@ -328,6 +434,7 @@ class _Layer extends StatefulWidget {
 
 class _LayerState extends State<_Layer> with SingleTickerProviderStateMixin {
   late final AnimationController _in = AnimationController(vsync: this, value: widget.front ? 1 : 0);
+  MediaQueryData? _media;
 
   @override
   void didUpdateWidget(_Layer old) {
@@ -350,21 +457,27 @@ class _LayerState extends State<_Layer> with SingleTickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     final hidden = !widget.front;
+    if (!hidden || _media == null) {
+      _media = MediaQuery.of(context).copyWith(size: widget.size);
+    }
     return Offstage(
       offstage: hidden,
       child: TickerMode(
         enabled: !hidden,
         child: FocusScope(
           canRequestFocus: !hidden,
-          child: AnimatedBuilder(
-            animation: _in,
-            child: RepaintBoundary(child: widget.child),
-            builder: (context, child) => _in.value == 1
-                ? child!
-                : Opacity(
-                    opacity: _in.value,
-                    child: Transform.translate(offset: Offset(0, 6 * (1 - _in.value)), child: child),
-                  ),
+          child: MediaQuery(
+            data: _media!,
+            child: AnimatedBuilder(
+              animation: _in,
+              child: RepaintBoundary(child: widget.child),
+              builder: (context, child) => _in.value == 1
+                  ? child!
+                  : Opacity(
+                      opacity: _in.value,
+                      child: Transform.translate(offset: Offset(0, 6 * (1 - _in.value)), child: child),
+                    ),
+            ),
           ),
         ),
       ),

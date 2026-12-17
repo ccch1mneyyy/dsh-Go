@@ -10,15 +10,35 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show WidgetsBinding;
 
 import 'platform.dart';
+import 'window.dart';
 
+import '../l10n/l10n.dart';
 import 'native/app_channel.dart';
 import 'native/feel_channel.dart';
 import 'native/files_channel.dart';
 
 /// Answers one method call of a channel; [DesktopChannels.notAvailable] is "not implemented".
 typedef ChannelHandler = Future<Object?> Function(String method, Object? arguments);
+
+Future<Object?> _handleNotifyChannel(String method, Object? arguments) async {
+  // Keep `status` / `show` / `live` unavailable so NotifyChannel treats desktop as having
+  // no phone notification service, while still refreshing tray labels on language switches.
+  if (method == 'updateChannels') {
+    final locale = arguments is Map ? arguments['locale'] : null;
+    final resolved = switch (locale) {
+      'en' => AppLocale.en,
+      'zh' => AppLocale.zhCN,
+      // AppLanguage.system sends null before MaterialApp rebuilds AppLocale.current.
+      _ => AppLocale.resolve(null, WidgetsBinding.instance.platformDispatcher.locales),
+    };
+    await DesktopWindow.instance.refreshTrayMenu(locale: resolved);
+    return null;
+  }
+  return DesktopChannels.notAvailable;
+}
 
 abstract final class DesktopChannels {
   /// What a handler returns for a method that has no desktop version.
@@ -28,6 +48,7 @@ abstract final class DesktopChannels {
     'dsh/app': handleAppChannel,
     'dsh/feel': handleFeelChannel,
     'dsh/files': handleFilesChannel,
+    'dsh/notify': _handleNotifyChannel,
   };
 
   /// The phone's event streams (`EventChannel`s): listening works, nothing is ever sent.

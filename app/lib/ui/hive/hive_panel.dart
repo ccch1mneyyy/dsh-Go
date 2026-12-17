@@ -50,6 +50,7 @@ Future<void> openHiveSession(
   }
 
   final session = cell.session, host = model.devices[cell.device];
+  if (!host.direct) return;
   if (ref.read(activeHostProvider) != host.host) ref.read(activeHostProvider.notifier).select(host.host);
   final choice = ref.read(agentBackendChoiceProvider.notifier);
   final dsh = cell.agent == 'dsh';
@@ -110,9 +111,12 @@ class _HivePanelState extends ConsumerState<HivePanel> {
     final room = model.room(cell.room) ?? model.rooms.where((room) => room.cells.containsValue(cell.id)).firstOrNull;
     final seat = room?.cells.entries.where((each) => each.value == cell.id).firstOrNull?.key;
     return hiveTry(context, () async {
-      if (room != null && seat != null) return device.watch!.say(room.id, text, to: seat);
+      if (room != null && seat != null && room.source.watch != null) {
+        return room.source.watch!.say(room.id, text, to: seat);
+      }
       // Nobody has spoken to it here yet: a room of two.
-      await device.watch!.openRoom(text: text, agents: [cell.agent], cwd: ref.read(agentNewChatCwdProvider));
+      final target = device.direct || device.view.id.isEmpty ? cell.agent : '${cell.agent}@${device.view.id}';
+      await device.watch!.openRoom(text: text, agents: [target], cwd: ref.read(agentNewChatCwdProvider));
     });
   }
 
@@ -282,7 +286,7 @@ class _HivePanelState extends ConsumerState<HivePanel> {
             if (task == null) hiveCellState(l10n, cell) else cell.waiting ? l10n.hiveWaitsForYou : l10n.hiveBusy,
           ].join(' · '),
           // The way into its conversation, where the thumb already is.
-          action: cell.isYou || device.watch == null
+          action: cell.isYou || !device.direct || device.watch == null
               ? null
               : FilledButton.tonalIcon(
                   style: FilledButton.styleFrom(
@@ -414,11 +418,26 @@ class _HivePanelState extends ConsumerState<HivePanel> {
           context,
           name: device.name,
           about: device.phone
-              ? l10n.hiveThisDevice
-              : [if (device.view.name.isNotEmpty) device.view.name, l10n.hiveConnected].join(' · '),
+              ? (isDesktop ? l10n.hiveOnline : l10n.hiveThisDevice)
+              : [
+                  if (device.view.name.isNotEmpty &&
+                      device.view.name != device.name &&
+                      device.view.name.toLowerCase() != 'localhost')
+                    device.view.name,
+                  l10n.hiveConnected,
+                ].join(' · '),
         ),
         const SizedBox(height: 8),
-        for (final cell in cells)
+        if (cells.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Text(
+              l10n.hiveNoAgents,
+              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            ),
+          )
+        else
+          for (final cell in cells)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 5),
             child: Row(

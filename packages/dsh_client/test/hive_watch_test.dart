@@ -350,4 +350,165 @@ void main() {
     ));
     expect((rejectAsk['op'], rejectAsk['option'], rejectAsk['text']), ('ask-answer', 'reject', 'do not delete'));
   });
+
+  test(
+    'discovers reachable mesh neighbours behind the linked Host, follows live updates, and cleans up on disconnect',
+    () async {
+      void Function() linkNodes(HiveNode a, HiveNode b) {
+        var up = true;
+        late HiveLink linkA;
+        late HiveLink linkB;
+        void forward(HiveLink Function() target, List<Object?> frame) {
+          final wire = jsonDecode(jsonEncode(frame)) as List<Object?>;
+          scheduleMicrotask(() {
+            if (up) target().receive(wire);
+          });
+        }
+
+        linkA = a.link(b.id, (frame) => forward(() => linkB, frame));
+        linkB = b.link(a.id, (frame) => forward(() => linkA, frame));
+        return () {
+          up = false;
+          linkA.down();
+          linkB.down();
+        };
+      }
+
+      void publishPhone(HiveNode node, {required bool busy}) {
+        node.append(
+          'hive',
+          {
+            'here': {
+              'id': 'phone-1',
+              'name': 'Pixel',
+              'phone': true,
+              'agents': [
+                {'id': 'dsh', 'label': 'DSH'},
+              ],
+              'sessions': [
+                {
+                  'key': 'dsh/1',
+                  'agent': 'dsh',
+                  'label': 'DSH',
+                  'cwd': '/phone',
+                  'busy': busy,
+                  'room': 'r-cross',
+                  'seat': 'dsh',
+                },
+              ],
+            },
+          },
+          {'k': 'here', 'x': 'here'},
+        );
+      }
+
+      host.here(false);
+      final phoneBridge = HiveNode('phone-bridge-1');
+      publishPhone(phoneBridge, busy: false);
+      phoneBridge.append('hive', {'room': 'r-cross', 'title': 'cross'}, {'k': 'r/r-cross', 'x': 'r/r-cross'});
+      phoneBridge.append('t/r-cross', {
+        'id': '1.phone-1.1',
+        'at': [1, 'phone-1'],
+        'time': 10,
+        'by': 'you',
+        'open': {'title': 'cross', 'cwd': '/phone'},
+      });
+      phoneBridge.append('talk', {
+        'time': 12,
+        'from': 'dsh/1',
+        'to': 'codex/1@pc',
+        'kind': 'ask',
+        'ask': 'a1@phone-1',
+        'text': 'from phone',
+      });
+      phoneBridge.append('s/dsh/1', {'type': 'user.message', 'text': 'private'});
+
+      final relayAllowed = RegExp(r'^[^/]+/(hive$|talk$|t/|to/)');
+      final phoneRelay = HiveNode('phone-relay-1', may: (_, feed) => relayAllowed.hasMatch(feed));
+      final cutBridge = linkNodes(phoneBridge, phoneRelay);
+      final cutDesktop = linkNodes(phoneRelay, host.node);
+
+      expect(await watch.start(), isTrue);
+      var view = await until(
+        (v) =>
+            v.neighbours.length == 1 &&
+            v.neighbours.single.rooms['r-cross']?.all.length == 1 &&
+            v.neighbours.single.talk.length == 1,
+      );
+      final phone = view.neighbours.single;
+      expect((phone.id, phone.name, phone.isPhone), ('phone-1', 'Pixel', true));
+      expect(phone.agents.single, (id: 'dsh', label: 'DSH'));
+      expect((phone.sessions.single.busy, phone.sessions.single.room), (false, 'r-cross'));
+      expect(phone.talk.single.text, 'from phone');
+
+      // Live updates from the neighbour propagate automatically.
+      publishPhone(phoneBridge, busy: true);
+      view = await until((v) => v.neighbours.length == 1 && v.neighbours.single.sessions.single.busy);
+      expect(view.neighbours.single.sessions.single.busy, isTrue);
+
+      // Disconnecting the phone removes it cleanly from neighbours.
+      cutDesktop();
+      cutBridge();
+      view = await until((v) => v.neighbours.isEmpty);
+      expect(view.neighbours, isEmpty);
+
+      // Reconnecting after a phone restart (brand new node id, same host id) shows it once without duplicates.
+      final phoneBridge2 = HiveNode('phone-bridge-2');
+      publishPhone(phoneBridge2, busy: false);
+      final phoneRelay2 = HiveNode('phone-relay-2', may: (_, feed) => relayAllowed.hasMatch(feed));
+      final cut2a = linkNodes(phoneBridge2, phoneRelay2);
+      final cut2b = linkNodes(phoneRelay2, host.node);
+      addTearDown(() {
+        cut2b();
+        cut2a();
+      });
+      view = await until((v) => v.neighbours.length == 1 && v.neighbours.single.id == 'phone-1');
+      expect(view.neighbours.single.sessions.single.busy, isFalse);
+    },
+  );
+
+  test('shared HiveNode only surfaces neighbours routed behind each watch\'s own Host', () async {
+    void linkNodes(HiveNode a, HiveNode b) {
+      late HiveLink linkA;
+      late HiveLink linkB;
+      void forward(HiveLink Function() target, List<Object?> frame) {
+        final wire = jsonDecode(jsonEncode(frame)) as List<Object?>;
+        scheduleMicrotask(() => target().receive(wire));
+      }
+
+      linkA = a.link(b.id, (frame) => forward(() => linkB, frame));
+      linkB = b.link(a.id, (frame) => forward(() => linkA, frame));
+    }
+
+    final shared = HiveNode('app-shared', may: (_, feed) => RegExp(r'^[^/]+/(hive$|talk$|t/|to/)').hasMatch(feed));
+    final hostA = _Host()..node = HiveNode('node-a');
+    hostA.node.append('hive', {
+      'here': {'id': 'host-a', 'name': 'A', 'agents': <Object?>[], 'sessions': <Object?>[]},
+    }, {'k': 'here', 'x': 'here'});
+    final hostB = _Host()..node = HiveNode('node-b');
+    hostB.node.append('hive', {
+      'here': {'id': 'host-b', 'name': 'B', 'agents': <Object?>[], 'sessions': <Object?>[]},
+    }, {'k': 'here', 'x': 'here'});
+    final hostC = HiveNode('node-c');
+    hostC.append('hive', {
+      'here': {'id': 'host-c', 'name': 'C', 'agents': <Object?>[], 'sessions': <Object?>[]},
+    }, {'k': 'here', 'x': 'here'});
+    linkNodes(hostB.node, hostC);
+
+    final watchA = HiveWatch(AgentChannel(() async => hostA.socket = _Socket(hostA), node: shared));
+    final watchB = HiveWatch(AgentChannel(() async => hostB.socket = _Socket(hostB), node: shared));
+    addTearDown(() async {
+      await watchA.dispose();
+      await watchB.dispose();
+    });
+
+    await watchA.start();
+    await watchB.start();
+    final viewB = await (watchB.view.neighbours.isNotEmpty
+        ? Future.value(watchB.view)
+        : watchB.changes.firstWhere((v) => v.neighbours.length == 1).timeout(const Duration(seconds: 5)));
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(viewB.neighbours.map((n) => n.id), ['host-c']);
+    expect(watchA.view.neighbours, isEmpty);
+  });
 }

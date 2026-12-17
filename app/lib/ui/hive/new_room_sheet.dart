@@ -80,8 +80,11 @@ class _NewRoomSheetState extends ConsumerState<_NewRoomSheet> {
     setState(() => _opening = true);
     final navigator = Navigator.of(context), cwd = ref.read(agentNewChatCwdProvider);
     final home = picked.first.device, active = ref.read(activeHostProvider);
+    final hostId = home.direct ? home.view.id : home.watch!.view.id;
     final far = [for (final pick in picked) pick.device].where((device) => device != home && device.host == active);
-    String name(_Pick pick) => pick.device == home ? pick.agent.id : '${pick.agent.id}@${pick.device.view.id}';
+    String name(_Pick pick) => (hostId.isEmpty ? pick.device == home : pick.device.view.id == hostId)
+        ? pick.agent.id
+        : '${pick.agent.id}@${pick.device.view.id}';
     String? room;
     await hiveTry(context, () async {
       room = await home.watch!.openRoom(
@@ -113,7 +116,10 @@ class _NewRoomSheetState extends ConsumerState<_NewRoomSheet> {
     ];
     bool same(_Pick a, _Pick b) => a.device.host == b.device.host && a.agent.id == b.agent.id;
     // Where most can join, unless the person says otherwise.
-    final wanted = _picked ?? all.where((pick) => pick.device == devices.last).take(3);
+    final preferred = devices.isEmpty
+        ? null
+        : devices.reduce((a, b) => b.view.agents.length >= a.view.agents.length ? b : a);
+    final wanted = _picked ?? (preferred == null ? const <_Pick>[] : all.where((pick) => pick.device == preferred).take(3));
     final picked = [for (final pick in wanted) ?all.where((each) => same(each, pick)).firstOrNull];
     void toggle(_Pick pick) => setState(() {
       final on = picked.any((each) => same(each, pick));
@@ -203,7 +209,7 @@ class _NewRoomSheetState extends ConsumerState<_NewRoomSheet> {
                         Row(
                           spacing: 6,
                           children: [
-                            Icon(device.phone ? AppIcons.thisPhone : AppIcons.computer, size: 14, color: quiet?.color),
+                            Icon(device.mobile ? AppIcons.thisPhone : AppIcons.computer, size: 14, color: quiet?.color),
                             Flexible(
                               child: Text(device.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: quiet),
                             ),

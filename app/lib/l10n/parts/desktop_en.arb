@@ -117,5 +117,34 @@
         "type": "String"
       }
     }
-  }
+  },
+  "desktopTipSteer": "While it works, right-click Send to steer, queue or interrupt",
+  "desktopTipReplyMenu": "Right-click a reply to copy, quote or regenerate it",
+  "desktopTipEditResend": "Right-click your message to edit and resend — the original stays",
+  "desktopTipDrawerMenu": "Right-click a chat in the sidebar to pin, rename or archive it",
+  "desktopTipCopyPath": "Right-click a file in a changes card to copy its path",
+  "desktopTipShortcuts": "Enter sends, Shift+Enter adds a line — press Ctrl+/ for all shortcuts",
+  "desktopTipSearch": "Press Ctrl+K to search chats, then use arrows and Enter to open",
+  "desktopAgentRunningHintBusy": "Working · right-click send to interrupt",
+  "desktopActivityTipSpeed": "Right-click pill for live speed",
+  "desktopActivityTipSendModes": "Right-click Send to queue/stop",
+  "desktopActivityTipFork": "Right-click reply to fork/retry",
+  "desktopActivityTipEditResend": "Right-click message to edit",
+  "desktopActivityTipSearch": "Press Ctrl+K to search chats",
+  "desktopActivityTipShortcuts": "Press Ctrl+/ for all shortcuts",
+  "desktopFirewallMissingTitle": "Allow local network access",
+  "desktopFirewallMissingBody": "For phones on the same Wi-Fi to find this computer, Windows needs to allow the DSH Go host on private networks (one-time confirmation).",
+  "desktopFirewallMissingAction": "Allow in Firewall",
+  "desktopFirewallBlockedTitle": "Blocked by Windows Firewall",
+  "desktopFirewallBlockedBody": "A Windows Firewall block rule is stopping phones on the same Wi-Fi from finding this computer. Confirm to replace it with a private-network allow rule.",
+  "desktopFirewallBlockedAction": "Fix Firewall Rule",
+  "desktopFirewallAllowing": "Waiting for confirmation…",
+  "desktopFirewallCancelled": "Confirmation cancelled. This computer works as usual, though phones on Wi-Fi can’t connect yet — you can try again anytime.",
+  "desktopFirewallFailed": "Couldn’t add the firewall rule. Please try again.",
+  "desktopCloseToTray": "Minimize to tray on close",
+  "desktopCloseToTrayHint": "Keep the host running in the tray; turn off to quit when closing the window",
+  "desktopFeelSoundsHint": "Short sounds when you send, when a reply finishes or stops, for approvals, questions, errors and switches",
+  "desktopEnterSends": "Send with Enter",
+  "desktopEnterSendsHint": "When on, Enter sends and Shift+Enter inserts a new line. When off, Ctrl/⌘+Enter sends.",
+  "desktopSoundsSection": "Sounds"
 }

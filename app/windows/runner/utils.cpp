@@ -67,3 +67,51 @@ std::string Utf8FromUtf16(const wchar_t* utf16_string) {
   }
   return utf8_string;
 }
+
+bool Utf16FromUtf8(const std::string& utf8_string, std::wstring* out) {
+  if (out == nullptr) {
+    return false;
+  }
+  out->clear();
+  if (utf8_string.empty()) {
+    return true;
+  }
+  if (utf8_string.size() > static_cast<size_t>(UNICODE_STRING_MAX_CHARS) * 4) {
+    return false;
+  }
+  int input_length = static_cast<int>(utf8_string.size());
+  int target_length = ::MultiByteToWideChar(
+      CP_UTF8, MB_ERR_INVALID_CHARS, utf8_string.data(), input_length,
+      nullptr, 0);
+  if (target_length <= 0 || target_length > UNICODE_STRING_MAX_CHARS) {
+    return false;
+  }
+  std::wstring wide(static_cast<size_t>(target_length), L'\0');
+  int converted = ::MultiByteToWideChar(
+      CP_UTF8, MB_ERR_INVALID_CHARS, utf8_string.data(), input_length,
+      wide.data(), target_length);
+  if (converted <= 0) {
+    return false;
+  }
+  *out = std::move(wide);
+  return true;
+}
+
+std::wstring GetExecutablePath() {
+  std::wstring buffer(MAX_PATH, L'\0');
+  for (;;) {
+    DWORD length = ::GetModuleFileNameW(nullptr, buffer.data(),
+                                        static_cast<DWORD>(buffer.size()));
+    if (length == 0) {
+      return std::wstring();
+    }
+    if (length < buffer.size()) {
+      buffer.resize(length);
+      return buffer;
+    }
+    if (buffer.size() >= UNICODE_STRING_MAX_CHARS) {
+      return std::wstring();
+    }
+    buffer.resize(buffer.size() * 2);
+  }
+}

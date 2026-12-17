@@ -47,7 +47,7 @@ function tunnel(stream, socket) {
 function allowedFeed(name) {
   if (typeof name !== 'string') return false;
   const own = name.slice(name.indexOf('/') + 1);
-  return own === 'hive' || own.startsWith('t/') || own.startsWith('to/');
+  return own === 'hive' || own === 'talk' || own.startsWith('t/') || own.startsWith('to/');
 }
 
 function connectAny(addresses, timeoutMs) {
@@ -140,8 +140,9 @@ export class Gateway extends EventEmitter {
   #udp;
   #dials = new Map(); // id -> { timer, wait }
   #firewall = null;
+  #firewallEpoch = 0;
   #checkFirewall;
-  #watching = new Set(); // responses of open `?watch` streams
+  #watching = new Map(); // response -> cleanup fn of open `?watch` streams
   #closed = false;
   #changed = false;
 
@@ -241,18 +242,38 @@ export class Gateway extends EventEmitter {
     bind(this.#identity.port || port);
   }
 
+  #isLoopback() {
+    const { host } = this.listenOptions;
+    return host === '127.0.0.1' || host === '::1' || host === 'localhost';
+  }
+
   /** Only where something outside can reach the listener: on the loopback there is nothing to ask. */
   #lookAtFirewall(server) {
-    const { host } = this.listenOptions;
-    if (host === '127.0.0.1' || host === '::1' || host === 'localhost') return;
+    if (this.#isLoopback()) return;
+    const epoch = ++this.#firewallEpoch;
     void Promise.resolve(this.#checkFirewall()).catch(() => null).then(state => {
-      if (this.#server !== server || state === this.#firewall) return;
+      if (this.#closed || this.#firewallEpoch !== epoch || this.#server !== server || state === this.#firewall) return;
       this.#firewall = state;
       this.#changedSoon();
     });
   }
 
+  /** Re-reads Windows firewall state (e.g. right after UAC elevation) and notifies watchers on change. */
+  async refreshFirewall() {
+    if (this.#closed || this.#isLoopback()) return this.state();
+    const epoch = ++this.#firewallEpoch;
+    const server = this.#server;
+    const next = await Promise.resolve(this.#checkFirewall()).catch(() => null);
+    if (this.#closed || this.#firewallEpoch !== epoch || this.#server !== server) return this.state();
+    if (next !== this.#firewall) {
+      this.#firewall = next;
+      this.#changedSoon();
+    }
+    return this.state();
+  }
+
   #unlisten() {
+    this.#firewallEpoch++;
     this.#firewall = null;
     this.#server.close();
     this.#server = undefined;
@@ -556,11 +577,11 @@ export class Gateway extends EventEmitter {
     if (req.method === 'GET') {
       if (!url.searchParams.has('watch')) return send(res, 200, this.state());
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
-      const push = () => res.write(`data: ${JSON.stringify(this.state())}\n\n`);
-      const beat = setInterval(() => res.write(': \n\n'), 15_000);
+      const push = () => { if (!res.writableEnded && !res.destroyed) res.write(`data: ${JSON.stringify(this.state())}\n\n`); };
+      const beat = setInterval(() => { if (!res.writableEnded && !res.destroyed) res.write(': \n\n'); }, 15_000);
       const done = () => { clearInterval(beat); this.off('change', push); this.#watching.delete(res); };
       this.on('change', push);
-      this.#watching.add(res);
+      this.#watching.set(res, done);
       res.on('close', done);
       return push();
     }
@@ -572,20 +593,22 @@ export class Gateway extends EventEmitter {
       if (action === 'join') return send(res, 200, await this.join(link));
       if (action === 'rename') return send(res, 200, this.rename(name));
       if (action === 'remove') return send(res, 200, this.remove(id));
+      if (action === 'firewall') return send(res, 200, await this.refreshFirewall());
     } catch (failure) {
       if (failure instanceof GatewayError) return error(res, failure.code === 'not-found' ? 404 : failure.code === 'bad-request' || failure.code === 'bad-link' ? 400 : 502, failure.code, failure.message);
       throw failure;
     }
-    return error(res, 400, 'bad-request', 'action must be pair, cancel, join, rename or remove');
+    return error(res, 400, 'bad-request', 'action must be pair, cancel, join, rename, remove or firewall');
   }
 
   close() {
     this.#closed = true;
+    this.#firewallEpoch++;
     clearTimeout(this.#pairTimer);
     for (const { timer } of this.#dials.values()) clearTimeout(timer);
     for (const { wire } of this.#connections.values()) wire.close('closing');
     // A watcher left open would keep the host's HTTP server from closing.
-    for (const res of this.#watching) res.end();
+    for (const [res, done] of [...this.#watching]) { done(); res.end(); }
     this.#sync();
   }
 }

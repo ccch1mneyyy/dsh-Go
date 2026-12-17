@@ -399,11 +399,14 @@ test('gateway: two computers pair by link, show up as computers on both sides, a
   await until(() => gone.length);
   assert.deepEqual(peek, []);
 
-  // The other way, and a feed of the hive's own.
+  // The other way, and feeds of the hive's own (hive + talk).
   nodeB.feed('hive').append({ here: { id: nodeB.id } });
-  const seen = [];
+  nodeB.feed('talk').append({ time: 1, from: 'codex/1', to: 'claude/1', kind: 'note', text: 'hi' });
+  const seen = [], talks = [];
   nodeA.subscribe(`${nodeB.id}/hive`, {}, entries => seen.push(...entries));
-  await until(() => seen.length);
+  nodeA.subscribe(`${nodeB.id}/talk`, {}, entries => talks.push(...entries));
+  await until(() => seen.length && talks.length);
+  assert.equal(talks[0][1].text, 'hi');
 });
 
 test('gateway: a computer comes back after the connection is cut, also after being refused for a while', TIMEOUT, async t => {
@@ -494,7 +497,7 @@ test('gateway: feeds arrive complete and in order through random cuts', TIMEOUT,
 
 // ── DSH ──────────────────────────────────────────────────────────────────────
 
-/** A `dsh` that only says its version and serves a web page, laid out the way npm does. */
+/** A `dsh` that only says its version and serves a web page with `dsh web` token auth, laid out the way npm does. */
 function fakeDsh(root) {
   const bin = join(root, 'bin'), entry = join(bin, 'node_modules', '@deepseek-ai', 'dsh', 'bin');
   mkdirSync(entry, { recursive: true });
@@ -502,7 +505,17 @@ function fakeDsh(root) {
 const args = process.argv.slice(2);
 if (args[0] === '--version') { console.log('0.0.0-fake'); process.exit(0); }
 if (args.join(' ') !== 'web --host 127.0.0.1 --port 0 --no-open') { console.error('unexpected arguments: ' + args.join(' ')); process.exit(2); }
-const server = require('node:http').createServer((request, response) => response.end('fake dsh'));
+const server = require('node:http').createServer((request, response) => {
+  const url = new URL(request.url, 'http://127.0.0.1');
+  if (request.method === 'GET' && url.pathname === '/' && url.searchParams.get('token') === 'fake-token') {
+    response.writeHead(303, { location: './', 'set-cookie': 'dsh-auth-fake=v1.fake; Path=/; HttpOnly; SameSite=Strict' });
+    response.end();
+    return;
+  }
+  if ((request.headers.cookie || '').includes('dsh-auth-fake=v1.fake')) { response.end('fake dsh'); return; }
+  response.statusCode = 401;
+  response.end('unauthorized');
+});
 server.listen(0, '127.0.0.1', () => console.log('dsh web: http://127.0.0.1:' + server.address().port + '/?token=fake-token'));
 `, { mode: 0o755 });
   if (process.platform === 'win32') {
@@ -534,12 +547,15 @@ test('dsh: not installed is said so; a found one is started once, reused, tunnel
   const again = await host.api('/dsh-go/v1/dsh', { action: 'start' });
   assert.equal(again.port, started.port, 'a running one is reused');
   assert.equal((await host.api('/dsh-go/v1/dsh')).port, started.port);
-  assert.equal((await fetch(`http://127.0.0.1:${started.port}/`)).status, 200);
+  assert.equal((await fetch(`http://127.0.0.1:${started.port}/`)).status, 401);
+  const login = await fetch(`http://127.0.0.1:${started.port}/?token=${started.token}`, { redirect: 'manual' });
+  assert.equal(login.status, 303);
+  const cookie = login.headers.get('set-cookie').split(';')[0];
 
   const link = await pairing(host), phone = device(undo);
   const { wire } = await phone.dial(link, { pair: link.secret });
   const port = await forward(undo, wire, 'dsh');
-  assert.equal((await request(port, '/')).body, 'fake dsh');
+  assert.equal((await request(port, '/', { cookie })).body, 'fake dsh');
 
   // Its settings and keys are the person's: nothing was written to the home directory.
   assert.deepEqual(readdirSync(home).sort(), before);

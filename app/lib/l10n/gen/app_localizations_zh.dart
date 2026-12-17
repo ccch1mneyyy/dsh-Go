@@ -10595,6 +10595,93 @@ class L10nZh extends L10n {
   }
 
   @override
+  String get desktopTipSteer => '生成中右键发送键，可以插话、排队或打断';
+
+  @override
+  String get desktopTipReplyMenu => '右键 AI 的回复，可以复制、引用或重新生成';
+
+  @override
+  String get desktopTipEditResend => '右键自己的消息，可以改写后重发，原对话不动';
+
+  @override
+  String get desktopTipDrawerMenu => '右键侧栏里的对话，可以置顶、改名或归档';
+
+  @override
+  String get desktopTipCopyPath => '改动卡里右键某个文件，可以复制它的路径';
+
+  @override
+  String get desktopTipShortcuts => 'Enter 发送、Shift+Enter 换行，按 Ctrl+/ 查看全部快捷键';
+
+  @override
+  String get desktopTipSearch => '按 Ctrl+K 搜索对话，方向键选中后回车直接打开';
+
+  @override
+  String get desktopAgentRunningHintBusy => '生成中 · 右键发送可打断';
+
+  @override
+  String get desktopActivityTipSpeed => '右键胶囊，可看实时出字速度';
+
+  @override
+  String get desktopActivityTipSendModes => '右键发送键，可选排队或中断';
+
+  @override
+  String get desktopActivityTipFork => '右键回复，可分叉或重新回答';
+
+  @override
+  String get desktopActivityTipEditResend => '右键已发消息，可编辑后重发';
+
+  @override
+  String get desktopActivityTipSearch => '按 Ctrl+K 快速搜索历史对话';
+
+  @override
+  String get desktopActivityTipShortcuts => '按 Ctrl+/ 查看全部快捷键';
+
+  @override
+  String get desktopFirewallMissingTitle => '允许局域网访问';
+
+  @override
+  String get desktopFirewallMissingBody => '要让同一个 Wi-Fi 里的手机找到这台电脑，Windows 需要允许 DSH Go 主机接入专用网络，要你确认一次。';
+
+  @override
+  String get desktopFirewallMissingAction => '允许通过防火墙';
+
+  @override
+  String get desktopFirewallBlockedTitle => 'Windows 防火墙正在阻止连接';
+
+  @override
+  String get desktopFirewallBlockedBody => 'Windows 里有一条阻止规则，同一个 Wi-Fi 里的手机暂时找不到这台电脑。确认后会自动换成专用网络放行规则。';
+
+  @override
+  String get desktopFirewallBlockedAction => '修复防火墙规则';
+
+  @override
+  String get desktopFirewallAllowing => '等待确认…';
+
+  @override
+  String get desktopFirewallCancelled => '已取消确认。这台电脑照常用，只是手机暂时连不上，随时可再点一次。';
+
+  @override
+  String get desktopFirewallFailed => '没能添加防火墙规则，请稍后再试。';
+
+  @override
+  String get desktopCloseToTray => '关闭窗口时收进托盘';
+
+  @override
+  String get desktopCloseToTrayHint => '主机继续在后台运行，从托盘可随时重新打开；关闭后点窗口关闭键会直接退出';
+
+  @override
+  String get desktopFeelSoundsHint => '发送、回复完成或停下、等你确认、提问、出错和切换模式时的提示音';
+
+  @override
+  String get desktopEnterSends => '按 Enter 发送';
+
+  @override
+  String get desktopEnterSendsHint => '开启后，Enter 发送、Shift+Enter 换行；关闭后，Ctrl/⌘+Enter 发送。';
+
+  @override
+  String get desktopSoundsSection => '声音';
+
+  @override
   String get desktopWindowTrayOpen => '打开';
 
   @override

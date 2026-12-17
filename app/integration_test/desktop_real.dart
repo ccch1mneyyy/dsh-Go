@@ -28,6 +28,9 @@ import 'package:dsh_app/runtime/local_paths.dart';
 import 'package:dsh_app/state/agent_backend_state.dart';
 import 'package:dsh_app/state/connection_state.dart' show activeConnectionProvider;
 import 'package:dsh_app/state/locale_state.dart';
+import 'package:dsh_app/ui/chat/agent/agent_mark.dart' show AgentGlyph;
+import 'package:dsh_app/ui/hive/hive_map.dart' show HiveMap;
+import 'package:dsh_app/ui/hive/hive_panel.dart' show HivePanel;
 import 'package:dsh_app/ui/theme/frame_clock.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/gestures.dart';
@@ -192,11 +195,14 @@ Future<void> _walk() async {
   });
 
   await step('a conversation with one agent opens', () async {
-    // The first agent cell of the hive map (the picture 07 shows where).
-    await _clickAtFraction(0.615, 0.394);
-    await _wait(1500);
+    final hiveAgents = find.descendant(of: find.byType(HiveMap), matching: find.byType(AgentGlyph));
+    await _until(() => _sized(hiveAgents).isNotEmpty, 15, 'an agent cell on the hive map');
+    await _click(_center(_sized(hiveAgents).first));
+    final newChat = find.descendant(of: find.byType(HivePanel), matching: find.text('新对话'));
+    await _until(() => _sized(newChat).isNotEmpty, 10, 'the agent panel');
+    await _wait(1200);
     await _shot('08-hive-agent');
-    await _tap('新对话', last: true);
+    await _click(_center(_sized(newChat).last));
     await _wait(2500);
     await _shot('08b-conversation');
     // Nothing is sent: no agent here is signed in (the profile is new), and a message would be for nothing.
@@ -357,10 +363,12 @@ Future<void> _tapIcon(String tooltip) async {
   await _click(box.localToGlobal(box.size.center(Offset.zero)));
 }
 
-Future<void> _clickAtFraction(double x, double y) {
-  final view = WidgetsBinding.instance.platformDispatcher.views.first;
-  final size = view.physicalSize / view.devicePixelRatio;
-  return _click(Offset(size.width * x, size.height * y));
+Iterable<Element> _sized(Finder finder) =>
+    finder.evaluate().where((e) => e.renderObject is RenderBox && (e.renderObject! as RenderBox).hasSize);
+
+Offset _center(Element element) {
+  final box = element.renderObject! as RenderBox;
+  return box.localToGlobal(box.size.center(Offset.zero));
 }
 
 Future<void> _click(Offset at) async {

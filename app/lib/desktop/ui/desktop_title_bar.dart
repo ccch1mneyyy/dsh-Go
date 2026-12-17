@@ -52,6 +52,7 @@ class DesktopTitleBar extends ConsumerWidget {
         children: [
           Positioned.fill(
             child: GestureDetector(
+              key: const ValueKey('desktop-title-drag-area'),
               behavior: HitTestBehavior.opaque,
               onPanStart: (_) => window.startDragging(),
               onDoubleTap: window.toggleMaximize,
@@ -88,32 +89,50 @@ class _SearchField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context), colors = DshColors.of(context);
+    final theme = Theme.of(context), scheme = theme.colorScheme, colors = DshColors.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final hairline =
+        DshSurfaces.maybeOf(context)?.card.hairline ??
+        scheme.outlineVariant.withValues(alpha: dark ? 0.30 : 0.45);
+    final restFill = dark ? Colors.white.withValues(alpha: 0.055) : Colors.white.withValues(alpha: 0.56);
+    final hoverBorderColor = Color.alphaBlend(
+      scheme.primary.withValues(alpha: dark ? 0.28 : 0.22),
+      hairline,
+    );
     final width = (MediaQuery.sizeOf(context).width * 0.32).clamp(220.0, 380.0);
-    return DesktopHover(
-      onTap: onTap,
-      semanticLabel: label,
-      borderRadius: AppShape.radiusSm,
-      rest: desktopWell(context),
-      child: SizedBox(
-        width: width,
-        height: 28,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          child: Row(
-            children: [
-              Icon(AppIcons.search, size: 15, color: colors.textTertiary),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
+    return Tooltip(
+      message: '$label  $keys',
+      waitDuration: const Duration(milliseconds: 600),
+      child: DesktopHover(
+        key: const ValueKey('desktop-title-search'),
+        onTap: onTap,
+        semanticLabel: label,
+        borderRadius: AppShape.radiusSm,
+        rest: restFill,
+        border: BorderSide(color: hairline, width: 0.5),
+        hoverBorder: BorderSide(color: hoverBorderColor, width: 0.5),
+        duration: const Duration(milliseconds: 120),
+        cursor: SystemMouseCursors.click,
+        child: SizedBox(
+          width: width,
+          height: 28,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Row(
+              children: [
+                Icon(AppIcons.search, size: 15, color: colors.textTertiary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
+                  ),
                 ),
-              ),
-              KeyCaps(keys),
-            ],
+                KeyCaps(keys),
+              ],
+            ),
           ),
         ),
       ),
@@ -133,13 +152,25 @@ class _WindowKeys extends StatelessWidget {
       valueListenable: window.maximized,
       builder: (context, maximized, _) => Row(
         children: [
-          _WindowKey(glyph: _Glyph.minimize, tooltip: l10n.desktopMinimize, onTap: window.minimize),
           _WindowKey(
+            key: const ValueKey('desktop-window-minimize'),
+            glyph: _Glyph.minimize,
+            tooltip: l10n.desktopMinimize,
+            onTap: window.minimize,
+          ),
+          _WindowKey(
+            key: const ValueKey('desktop-window-maximize'),
             glyph: maximized ? _Glyph.restore : _Glyph.maximize,
             tooltip: maximized ? l10n.desktopRestore : l10n.desktopMaximize,
             onTap: window.toggleMaximize,
           ),
-          _WindowKey(glyph: _Glyph.close, tooltip: l10n.desktopClose, onTap: window.close, closing: true),
+          _WindowKey(
+            key: const ValueKey('desktop-window-close'),
+            glyph: _Glyph.close,
+            tooltip: l10n.desktopClose,
+            onTap: window.close,
+            closing: true,
+          ),
         ],
       ),
     );
@@ -151,7 +182,7 @@ enum _Glyph { minimize, maximize, restore, close }
 /// Windows' own proportions (46 × the bar, 10 px glyphs of hairlines), so the corner reads
 /// as the system's; the close key turns the system's red under the pointer.
 class _WindowKey extends StatefulWidget {
-  const _WindowKey({required this.glyph, required this.tooltip, required this.onTap, this.closing = false});
+  const _WindowKey({super.key, required this.glyph, required this.tooltip, required this.onTap, this.closing = false});
 
   final _Glyph glyph;
   final String tooltip;
@@ -166,36 +197,59 @@ class _WindowKeyState extends State<_WindowKey> {
   bool _hover = false;
   bool _down = false;
 
-  /// The system's close red, as on every Windows title bar.
-  static const _closeRed = Color(0xFFC42B1C);
+  /// Windows 11 close button hover and pressed reds.
+  static const _closeHover = Color(0xFFE81123);
+  static const _closePressed = Color(0xFFC42B1C);
+  static const _hoverDuration = Duration(milliseconds: 120);
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final dark = scheme.brightness == Brightness.dark;
     final fill = widget.closing
-        ? _closeRed.withValues(alpha: _down ? 0.88 : (_hover ? 1 : 0))
-        : scheme.onSurface.withValues(alpha: _down ? 0.1 : (_hover ? 0.06 : 0));
-    final ink = widget.closing && _hover ? Colors.white : scheme.onSurface.withValues(alpha: 0.82);
-    return Semantics(
-      button: true,
-      label: widget.tooltip,
-      child: MouseRegion(
-        onEnter: (_) => setState(() => _hover = true),
-        onExit: (_) => setState(() => _hover = _down = false),
-        child: GestureDetector(
-          onTapDown: (_) => setState(() => _down = true),
-          onTapCancel: () => setState(() => _down = false),
-          onTap: () {
-            setState(() => _down = false);
-            widget.onTap();
-          },
-          child: AnimatedContainer(
-            duration: AppMotion.of(context, AppMotion.quick),
-            curve: AppMotion.std,
-            width: 46,
-            height: DesktopTitleBar.height,
-            color: fill,
-            child: CustomPaint(painter: _GlyphPainter(widget.glyph, ink)),
+        ? _down
+              ? _closePressed
+              : _hover
+              ? _closeHover
+              : const Color(0x00E81123)
+        : scheme.onSurface.withValues(
+            alpha: _down
+                ? (dark ? 0.13 : 0.095)
+                : _hover
+                ? (dark ? 0.08 : 0.055)
+                : 0,
+          );
+    final ink = widget.closing && (_hover || _down)
+        ? Colors.white
+        : scheme.onSurface.withValues(
+            alpha: (_hover || _down) ? (dark ? 0.96 : 0.94) : (dark ? 0.84 : 0.80),
+          );
+    return Tooltip(
+      message: widget.tooltip,
+      waitDuration: const Duration(milliseconds: 600),
+      child: Semantics(
+        button: true,
+        label: widget.tooltip,
+        child: MouseRegion(
+          onEnter: (_) => setState(() => _hover = true),
+          onExit: (_) => setState(() => _hover = _down = false),
+          child: GestureDetector(
+            onTapDown: (_) => setState(() => _down = true),
+            onTapCancel: () => setState(() => _down = false),
+            onTap: () {
+              setState(() => _down = false);
+              widget.onTap();
+            },
+            child: RepaintBoundary(
+              child: AnimatedContainer(
+                duration: AppMotion.of(context, _hoverDuration),
+                curve: AppMotion.std,
+                width: 46,
+                height: DesktopTitleBar.height,
+                color: fill,
+                child: CustomPaint(painter: _GlyphPainter(widget.glyph, ink)),
+              ),
+            ),
           ),
         ),
       ),
@@ -244,6 +298,7 @@ class _GlyphPainter extends CustomPainter {
           ..lineTo(c.dx + 3, c.dy + 4);
         canvas.drawPath(back, paint);
       case _Glyph.close:
+        paint.strokeCap = StrokeCap.round;
         canvas.drawLine(c + const Offset(-h, -h), c + const Offset(h, h), paint);
         canvas.drawLine(c + const Offset(h, -h), c + const Offset(-h, h), paint);
     }

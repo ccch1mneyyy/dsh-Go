@@ -19512,6 +19512,180 @@ abstract class L10n {
   /// **'已连上 {name}'**
   String desktopReadyPhone(String name);
 
+  /// No description provided for @desktopTipSteer.
+  ///
+  /// In zh, this message translates to:
+  /// **'生成中右键发送键，可以插话、排队或打断'**
+  String get desktopTipSteer;
+
+  /// No description provided for @desktopTipReplyMenu.
+  ///
+  /// In zh, this message translates to:
+  /// **'右键 AI 的回复，可以复制、引用或重新生成'**
+  String get desktopTipReplyMenu;
+
+  /// No description provided for @desktopTipEditResend.
+  ///
+  /// In zh, this message translates to:
+  /// **'右键自己的消息，可以改写后重发，原对话不动'**
+  String get desktopTipEditResend;
+
+  /// No description provided for @desktopTipDrawerMenu.
+  ///
+  /// In zh, this message translates to:
+  /// **'右键侧栏里的对话，可以置顶、改名或归档'**
+  String get desktopTipDrawerMenu;
+
+  /// No description provided for @desktopTipCopyPath.
+  ///
+  /// In zh, this message translates to:
+  /// **'改动卡里右键某个文件，可以复制它的路径'**
+  String get desktopTipCopyPath;
+
+  /// No description provided for @desktopTipShortcuts.
+  ///
+  /// In zh, this message translates to:
+  /// **'Enter 发送、Shift+Enter 换行，按 Ctrl+/ 查看全部快捷键'**
+  String get desktopTipShortcuts;
+
+  /// No description provided for @desktopTipSearch.
+  ///
+  /// In zh, this message translates to:
+  /// **'按 Ctrl+K 搜索对话，方向键选中后回车直接打开'**
+  String get desktopTipSearch;
+
+  /// No description provided for @desktopAgentRunningHintBusy.
+  ///
+  /// In zh, this message translates to:
+  /// **'生成中 · 右键发送可打断'**
+  String get desktopAgentRunningHintBusy;
+
+  /// No description provided for @desktopActivityTipSpeed.
+  ///
+  /// In zh, this message translates to:
+  /// **'右键胶囊，可看实时出字速度'**
+  String get desktopActivityTipSpeed;
+
+  /// No description provided for @desktopActivityTipSendModes.
+  ///
+  /// In zh, this message translates to:
+  /// **'右键发送键，可选排队或中断'**
+  String get desktopActivityTipSendModes;
+
+  /// No description provided for @desktopActivityTipFork.
+  ///
+  /// In zh, this message translates to:
+  /// **'右键回复，可分叉或重新回答'**
+  String get desktopActivityTipFork;
+
+  /// No description provided for @desktopActivityTipEditResend.
+  ///
+  /// In zh, this message translates to:
+  /// **'右键已发消息，可编辑后重发'**
+  String get desktopActivityTipEditResend;
+
+  /// No description provided for @desktopActivityTipSearch.
+  ///
+  /// In zh, this message translates to:
+  /// **'按 Ctrl+K 快速搜索历史对话'**
+  String get desktopActivityTipSearch;
+
+  /// No description provided for @desktopActivityTipShortcuts.
+  ///
+  /// In zh, this message translates to:
+  /// **'按 Ctrl+/ 查看全部快捷键'**
+  String get desktopActivityTipShortcuts;
+
+  /// No description provided for @desktopFirewallMissingTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'允许局域网访问'**
+  String get desktopFirewallMissingTitle;
+
+  /// No description provided for @desktopFirewallMissingBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'要让同一个 Wi-Fi 里的手机找到这台电脑，Windows 需要允许 DSH Go 主机接入专用网络，要你确认一次。'**
+  String get desktopFirewallMissingBody;
+
+  /// No description provided for @desktopFirewallMissingAction.
+  ///
+  /// In zh, this message translates to:
+  /// **'允许通过防火墙'**
+  String get desktopFirewallMissingAction;
+
+  /// No description provided for @desktopFirewallBlockedTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'Windows 防火墙正在阻止连接'**
+  String get desktopFirewallBlockedTitle;
+
+  /// No description provided for @desktopFirewallBlockedBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'Windows 里有一条阻止规则，同一个 Wi-Fi 里的手机暂时找不到这台电脑。确认后会自动换成专用网络放行规则。'**
+  String get desktopFirewallBlockedBody;
+
+  /// No description provided for @desktopFirewallBlockedAction.
+  ///
+  /// In zh, this message translates to:
+  /// **'修复防火墙规则'**
+  String get desktopFirewallBlockedAction;
+
+  /// No description provided for @desktopFirewallAllowing.
+  ///
+  /// In zh, this message translates to:
+  /// **'等待确认…'**
+  String get desktopFirewallAllowing;
+
+  /// No description provided for @desktopFirewallCancelled.
+  ///
+  /// In zh, this message translates to:
+  /// **'已取消确认。这台电脑照常用，只是手机暂时连不上，随时可再点一次。'**
+  String get desktopFirewallCancelled;
+
+  /// No description provided for @desktopFirewallFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没能添加防火墙规则，请稍后再试。'**
+  String get desktopFirewallFailed;
+
+  /// No description provided for @desktopCloseToTray.
+  ///
+  /// In zh, this message translates to:
+  /// **'关闭窗口时收进托盘'**
+  String get desktopCloseToTray;
+
+  /// No description provided for @desktopCloseToTrayHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'主机继续在后台运行，从托盘可随时重新打开；关闭后点窗口关闭键会直接退出'**
+  String get desktopCloseToTrayHint;
+
+  /// No description provided for @desktopFeelSoundsHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'发送、回复完成或停下、等你确认、提问、出错和切换模式时的提示音'**
+  String get desktopFeelSoundsHint;
+
+  /// No description provided for @desktopEnterSends.
+  ///
+  /// In zh, this message translates to:
+  /// **'按 Enter 发送'**
+  String get desktopEnterSends;
+
+  /// No description provided for @desktopEnterSendsHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'开启后，Enter 发送、Shift+Enter 换行；关闭后，Ctrl/⌘+Enter 发送。'**
+  String get desktopEnterSendsHint;
+
+  /// No description provided for @desktopSoundsSection.
+  ///
+  /// In zh, this message translates to:
+  /// **'声音'**
+  String get desktopSoundsSection;
+
   /// No description provided for @desktopWindowTrayOpen.
   ///
   /// In zh, this message translates to:

@@ -16,6 +16,7 @@ import '../agents/header_agents.dart' show HeaderBack;
 import '../engine/file_sharing_actions.dart';
 import '../engine/root_maintenance_banner.dart';
 import '../../diagnostics/app_error_log.dart';
+import '../../desktop/platform.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../remote/computer/computer_link.dart' show ComputerLink;
@@ -278,14 +279,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         );
 
   KeyEventResult _composerKey(FocusNode node, KeyEvent event) {
+    final composing = _input.value.composing;
+    if (composing.isValid && !composing.isCollapsed) return KeyEventResult.ignored;
     if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.escape && _sendToolbar != null) {
       _dismissSendToolbar();
       return KeyEventResult.handled;
     }
     final mention = _mentions.handleKey(node, event);
     if (mention != KeyEventResult.ignored) return mention;
-    final composing = _input.value.composing;
-    if (composing.isValid && !composing.isCollapsed) return KeyEventResult.ignored;
     if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.escape && _slashContent(_commands) != null) {
       _dismissSlashPalette();
       return KeyEventResult.handled;
@@ -1186,7 +1187,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         sessionId: sessionId,
         contextUse: (fraction: usage?.contextFraction, used: usage?.contextTokens, window: usage?.contextWindow),
         generate: ref.read(mediaPluginProvider) != MediaPluginState.absent,
-        call: true,
+        call: !isDesktop,
       );
       if (choice is CallChoice) {
         if (ownsDraft() && mounted) await _startCall(ownsDraft);
@@ -1933,7 +1934,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
               },
       ),
     };
-    final narrow = MediaQuery.sizeOf(context).width < WindowClass.mediumMin;
+    final viewport = ChatViewport.of(context);
+    final narrow = viewport.narrow;
     // Where a new conversation starts (the drawer's workspace, else the one a
     // remote host falls back to, so the host's start directory is never silent).
     final newChat = sessionId == null;
@@ -2138,13 +2140,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                           ),
                         ),
                       ),
-                pluginOverlay: ClipRect(
-                  child: MediaQuery(
-                    // The layout already reserves the native chrome and keyboard.
-                    data: MediaQuery.of(context).copyWith(padding: EdgeInsets.zero, viewInsets: EdgeInsets.zero),
-                    child: PluginOverlayLayer(sessionId: sessionId),
-                  ),
-                ),
+                pluginOverlay: _ZeroInsetPluginOverlay(sessionId: sessionId),
                 header: ChatHeader(
                   scrolledUnder: sessionId == null ? null : _edges.scrolledUnder,
                   title: title,
@@ -2159,7 +2155,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                           Feel.tick();
                           ref.read(currentSessionProvider.notifier).select(null);
                         },
-                  onCall: isChild ? null : _callFromHeader,
+                  onCall: isChild || isDesktop ? null : _callFromHeader,
                   // The title pill opens the whole session's details (on a
                   // wide window it folds and unfolds the panel beside us).
                   onTitleTap: sessionId == null ? null : () => SessionDetailPage.open(context, sessionId, toggle: true),
@@ -2485,7 +2481,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                             ),
                           ),
                           keyboardInset: MediaQuery.viewInsetsOf(context).bottom,
-                          footer: _composerOpens(context) && !isChild
+                          footer: viewport.composerOpens && !isChild
                               ? ComposerModelPill(
                                   selection: sessionId == null ? pendingModel : chat?.model,
                                   onSelected: _modelTarget(),
@@ -2663,6 +2659,23 @@ class _BalanceBannerSlot extends ConsumerWidget {
     if (!show) return const SizedBox(width: double.infinity);
     return const Padding(padding: EdgeInsets.only(bottom: 8), child: LowBalanceBanner());
   }
+}
+
+/// Strips outer padding and keyboard viewInsets for [PluginOverlayLayer] inside
+/// its own build scope so [ChatScreen.build] does not subscribe to [MediaQuery.of].
+class _ZeroInsetPluginOverlay extends StatelessWidget {
+  const _ZeroInsetPluginOverlay({required this.sessionId});
+
+  final String? sessionId;
+
+  @override
+  Widget build(BuildContext context) => ClipRect(
+    child: MediaQuery(
+      // The layout already reserves the native chrome and keyboard.
+      data: MediaQuery.of(context).copyWith(padding: EdgeInsets.zero, viewInsets: EdgeInsets.zero),
+      child: PluginOverlayLayer(sessionId: sessionId),
+    ),
+  );
 }
 
 /// Captures the exact draft & connection ownership when opening the send-mode menu.

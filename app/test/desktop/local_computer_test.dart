@@ -4,6 +4,7 @@
 @Timeout(Duration(minutes: 3))
 library;
 
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -117,6 +118,52 @@ void main() {
     expect(container.read(localComputerProvider).gateway!.pairing, isNull);
     expect((await controller.place()).port, greaterThan(0));
   }, skip: skip);
+
+  test('warm ensure skips loadPackage and Node probe when version is current and host answers ping', () async {
+    final queries = <Map<String, String>>[];
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((request) async {
+      queries.add(request.uri.queryParameters);
+      request.response.statusCode = 200;
+      request.response.headers.contentType = ContentType.json;
+      request.response.write(jsonEncode({'v': 1, 'version': '0.1.0', 'build': 'h1', 'startedAt': 1, 'restarting': false}));
+      await request.response.close();
+    });
+
+    final place = LocalHostPlace(home: home, bundledNode: '${home.path}/missing-node');
+    Directory('${place.root.path}/host').createSync(recursive: true);
+    File('${place.root.path}/host/state.json').writeAsStringSync(
+      jsonEncode({
+        'current': {'id': '2.0.0+1', 'hash': 'h1'},
+      }),
+    );
+    place.data.createSync(recursive: true);
+    File('${place.data.path}/host.json').writeAsStringSync(
+      jsonEncode({'url': 'http://127.0.0.1:${server.port}', 'token': 'tok-1'}),
+    );
+    addTearDown(() {
+      if (home.existsSync()) home.deleteSync(recursive: true);
+    });
+
+    var packageLoads = 0;
+    final host = LocalHost(
+      place: place,
+      packageId: '2.0.0+1',
+      loadPackage: () async {
+        packageLoads++;
+        throw StateError('loadPackage must not be called on warm start');
+      },
+    );
+
+    final found = await host.ensure();
+    expect(found.port, server.port);
+    expect(found.token, 'tok-1');
+    expect(packageLoads, 0);
+    expect(queries, [
+      {'ping': '1'},
+    ]);
+  });
 }
 
 Future<void> _until(bool Function() done) async {

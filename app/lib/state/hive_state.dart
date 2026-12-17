@@ -10,6 +10,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../desktop/platform.dart';
+import '../desktop/this_computer.dart';
 import '../l10n/l10n.dart';
 import 'agent_settings_state.dart';
 import 'computer_introductions.dart';
@@ -26,7 +27,7 @@ final _hiveNodeProvider = Provider.autoDispose<HiveNode?>((ref) {
   return HiveNode(newHiveId(), may: (_, feed) => _passed.hasMatch(feed));
 });
 
-final _passed = RegExp(r'^[^/]+/(hive$|t/|to/)');
+final _passed = RegExp(r'^[^/]+/(hive$|talk$|t/|to/)');
 
 /// A Host's hive, followed while something shows it. The stream starts with an
 /// empty view: the device is there before its agents are known.
@@ -36,10 +37,10 @@ final hiveWatchProvider = Provider.autoDispose.family<HiveWatch, DshClient>((ref
   return watch;
 });
 
-final _hiveViewProvider = StreamProvider.autoDispose.family<HiveHostView, DshClient>((ref, client) async* {
+final _hiveViewProvider = StreamProvider.autoDispose.family<HiveHostView, DshClient>((ref, client) {
   final watch = ref.watch(hiveWatchProvider(client));
-  yield watch.view;
   final changes = StreamController<HiveHostView>();
+  changes.add(watch.view);
   final heard = watch.changes.listen(changes.add);
   ref.onDispose(() {
     unawaited(heard.cancel());
@@ -47,7 +48,7 @@ final _hiveViewProvider = StreamProvider.autoDispose.family<HiveHostView, DshCli
   });
   // Older Hosts keep no rooms: their device stays empty.
   unawaited(watch.start().then((_) {}, onError: (Object _) {}));
-  yield* changes.stream;
+  return changes.stream;
 });
 
 typedef _HiveHostClient = ({HostRef host, DshClient client});
@@ -77,6 +78,25 @@ final _hiveDefaultsProvider = Provider.autoDispose.family<void, _HiveHostClient>
   unawaited(ref.read(hiveWatchProvider(target.client)).keepDefaults(defaults).then((_) {}, onError: (Object _) {}));
 });
 
+/// Keeps this phone's cross-device [HiveNode] bridge alive while connected to a paired
+/// computer with [AppSettings.hiveAcross] enabled, so the computer keeps seeing this phone
+/// in Hive even when [HivePage] is not open on the phone.
+final hiveAcrossBridgeProvider = Provider.autoDispose<void>((ref) {
+  if (isDesktop) return;
+  final across = ref.watch(settingsProvider.select((s) => s.loaded && s.hiveAcross));
+  if (!across) return;
+  final active = ref.watch(activeHostProvider);
+  if (active.kind != HostKind.computer || active.isThisComputer) return;
+  final remote = ref.watch(activeConnectionProvider.select((c) => c.value?.client));
+  if (remote == null || !remote.canReachAgentBackends) return;
+  // Listen (not watch) so view ticks do not rebuild the shell or bridge provider.
+  ref.listen(_hiveViewProvider(remote), (_, _) {});
+  final local = ref.watch(localConnectionProvider.select((c) => c.value?.client));
+  if (local != null && local.canReachAgentBackends) {
+    ref.listen(_hiveViewProvider(local), (_, _) {});
+  }
+});
+
 /// One device of the hive and what is known of it. [watch] is null where nothing can
 /// be asked of it.
 @immutable
@@ -89,12 +109,14 @@ class HiveSource {
     this.client,
     this.watch,
     this.defaultModes = const {},
+    this.direct = true,
+    this.mobileDevice,
   });
 
   final HostRef host;
   final String name;
 
-  /// The phone in the person's hand.
+  /// This app's own device (this phone on mobile, this computer on desktop).
   final bool phone;
   final HiveHostView view;
   final DshClient? client;
@@ -102,6 +124,17 @@ class HiveSource {
 
   /// Saved new-chat permission mode on this Host, by agent id.
   final Map<String, String> defaultModes;
+
+  /// False for a mesh neighbour or gateway-only paired device that has no direct [DshClient]
+  /// from this app (its chat cannot be switched to directly, though rooms reach its agents via [watch]).
+  final bool direct;
+
+  /// Explicit phone/computer override for devices discovered over the mesh or gateway;
+  /// null falls back to [phone] on mobile and computer on desktop.
+  final bool? mobileDevice;
+
+  /// Whether this device is a phone (used for its icon on the map and room picker).
+  bool get mobile => mobileDevice ?? (phone && !isDesktop);
 }
 
 /// The phone first, then the Host the App works with when that is another device.
@@ -110,6 +143,15 @@ final hiveSourcesProvider = Provider.autoDispose<List<HiveSource>>((ref) => _hiv
 /// The same without the paired computers: nothing is connected for it that the chat does
 /// not hold already. What the key in the chat's header goes by.
 final hiveNearProvider = Provider.autoDispose<HiveModel>((ref) => HiveModel.of(_hiveSources(ref, across: false)));
+
+List<GatewayDevice> _gatewayDevices(Ref ref) {
+  if (!isDesktop) return const [];
+  try {
+    return ref.watch(thisComputerProvider.select((c) => c.gateway?.devices)) ?? const [];
+  } on UnimplementedError {
+    return const [];
+  }
+}
 
 List<HiveSource> _hiveSources(Ref ref, {required bool across}) {
   HiveSource source(HostRef host, HostConnection? connection, {required bool phone}) {
@@ -147,15 +189,117 @@ List<HiveSource> _hiveSources(Ref ref, {required bool across}) {
   if (!across) return near;
   // Paired computers are devices of the hive too, connected for as long as it is shown.
   ref.watch(computerIntroductionsProvider);
+  final hiveAcross = ref.watch(settingsProvider.select((s) => s.loaded && s.hiveAcross));
+  if (!hiveAcross) return near;
   final others = [
     for (final computer in ref.watch(computersProvider.select((s) => s.computers.map((c) => c.id).toList())))
       if (HostRef.computer(computer) != active && HostRef.computer(computer) != here) HostRef.computer(computer),
   ];
-  return [
+  final direct = [
     ...near,
-    if (ref.watch(settingsProvider.select((s) => s.loaded && s.hiveAcross)))
-      for (final host in others) source(host, ref.watch(remoteConnectionProvider(host)).value, phone: false),
+    for (final host in others) source(host, ref.watch(remoteConnectionProvider(host)).value, phone: false),
   ];
+
+  // Collect reachable mesh neighbours discovered behind any directly watched Host,
+  // deduplicated against direct sources and matched with online gateway devices on desktop.
+  final gatewayDevices = _gatewayDevices(ref);
+  final seenHostIds = <String>{
+    for (final s in direct)
+      if (s.view.id.isNotEmpty) s.view.id,
+  };
+  final rawNeighbours = <({HiveHostView view, HiveWatch watch})>[];
+  for (final s in direct) {
+    final watch = s.watch;
+    if (watch == null) continue;
+    for (final neighbour in s.view.neighbours) {
+      if (neighbour.id.isEmpty || !seenHostIds.add(neighbour.id)) continue;
+      rawNeighbours.add((view: neighbour, watch: watch));
+    }
+  }
+
+  final directComputerNames = {
+    for (final s in direct)
+      if (!s.phone && s.name.isNotEmpty) s.name.trim().toLowerCase(),
+  };
+  final unmatchedPhones = [
+    for (final d in gatewayDevices)
+      if (!d.computer && d.online) d,
+  ];
+  final unmatchedComputers = [
+    for (final d in gatewayDevices)
+      if (d.computer && d.online && !directComputerNames.contains(d.name.trim().toLowerCase())) d,
+  ];
+
+  GatewayDevice? takeByName(List<GatewayDevice> pool, String name) {
+    final lower = name.trim().toLowerCase();
+    if (lower.isEmpty) return null;
+    for (var i = 0; i < pool.length; i++) {
+      if (pool[i].name.trim().toLowerCase() == lower) return pool.removeAt(i);
+    }
+    return null;
+  }
+
+  // Two-pass match so explicitly phone-like neighbours (or exact name matches) claim
+  // online phones first before falling back by pool emptiness, avoiding duplicates.
+  final matched = List<({GatewayDevice? device, bool mobile})?>.filled(rawNeighbours.length, null);
+  for (var i = 0; i < rawNeighbours.length; i++) {
+    final neighbour = rawNeighbours[i].view;
+    if (takeByName(unmatchedPhones, neighbour.name) case final phone?) {
+      matched[i] = (device: phone, mobile: true);
+    } else if (takeByName(unmatchedComputers, neighbour.name) case final computer?) {
+      matched[i] = (device: computer, mobile: false);
+    } else if (neighbour.isPhone ||
+        neighbour.name.trim().toLowerCase() == 'localhost' ||
+        neighbour.agents.any((a) => a.id == 'dsh')) {
+      final phone = unmatchedPhones.isNotEmpty ? unmatchedPhones.removeAt(0) : null;
+      if (neighbour.isPhone || phone != null) matched[i] = (device: phone, mobile: true);
+    }
+  }
+  for (var i = 0; i < rawNeighbours.length; i++) {
+    if (matched[i] != null) continue;
+    if (unmatchedComputers.isEmpty && unmatchedPhones.isNotEmpty) {
+      matched[i] = (device: unmatchedPhones.removeAt(0), mobile: true);
+    } else if (unmatchedPhones.isEmpty && unmatchedComputers.isNotEmpty) {
+      matched[i] = (device: unmatchedComputers.removeAt(0), mobile: false);
+    } else {
+      matched[i] = (device: null, mobile: false);
+    }
+  }
+
+  final discovered = <HiveSource>[
+    for (var i = 0; i < rawNeighbours.length; i++)
+      () {
+        final (:view, :watch) = rawNeighbours[i];
+        final info = matched[i]!;
+        final pairedName = info.device?.name.trim() ?? '';
+        final rawName = view.name.trim();
+        return HiveSource(
+          host: HostRef.computer(view.id),
+          name: pairedName.isNotEmpty ? pairedName : (rawName.isNotEmpty ? rawName : view.id),
+          phone: false,
+          mobileDevice: info.mobile,
+          direct: false,
+          view: view,
+          watch: watch,
+        );
+      }(),
+  ];
+
+  // Online paired phones that have not published a hive feed yet (older APK, engine stopped,
+  // or cross-device Hive disabled on the phone) still appear as connected devices on desktop.
+  final gatewayOnlyPhones = [
+    for (final device in unmatchedPhones)
+      HiveSource(
+        host: HostRef.computer('device:${device.id}'),
+        name: device.name.trim().isNotEmpty ? device.name : appL10n.commonThisPhone,
+        phone: false,
+        mobileDevice: true,
+        direct: false,
+        view: HiveHostView.empty,
+      ),
+  ];
+
+  return [...direct, ...discovered, ...gatewayOnlyPhones];
 }
 
 /// A cell of the honeycomb: an agent, or the person.
@@ -384,7 +528,8 @@ class HiveModel {
     };
     final rooms = <HiveRoom>[], events = <HiveEvent>[];
     final devices = [for (final (index, source) in sources.indexed) _Device(index, source)];
-    _Device? deviceOf(String host) => devices.where((device) => device.source.view.id == host).firstOrNull;
+    _Device? deviceOf(String host) =>
+        host.isEmpty ? null : devices.where((device) => device.source.view.id == host).firstOrNull;
 
     // Every Host a room is on keeps all of it, as far as it has heard.
     final copies = <String, List<(_Device, RoomLog)>>{};
@@ -414,16 +559,29 @@ class HiveModel {
         roomYou: HiveCell.you,
         for (final seat in shown.seats.values) seat.id: homes[seat.id]?.cellOfSeat(id, seat) ?? absent(seat),
       };
+      // Prefer a directly watched Host holding a copy of this room; a room seen only on a
+      // remote mesh neighbour is kept read-only so RPCs are not sent to the wrong Host.
+      final directHolder = [
+        for (final (device, _) in copies)
+          if (device.source.direct && device.source.watch != null) device,
+      ].firstOrNull;
+      final firstSource = copies.first.$1.source;
+      final roomSource =
+          directHolder?.source ??
+          (firstSource.direct
+              ? firstSource
+              : HiveSource(
+                  host: firstSource.host,
+                  name: firstSource.name,
+                  phone: firstSource.phone,
+                  mobileDevice: firstSource.mobile,
+                  direct: false,
+                  view: firstSource.view,
+                ));
       rooms.add(
         HiveRoom(
           id: id,
-          // Where what is free is given out, when that can be reached.
-          source: [for (final (device, _) in copies) device, ...homes.values.nonNulls]
-              .firstWhere(
-                (device) => device.source.watch != null && copies.any((copy) => copy.$1 == device),
-                orElse: () => copies.first.$1,
-              )
-              .source,
+          source: roomSource,
           log: log,
           view: shown,
           cells: seats,
@@ -493,7 +651,7 @@ class HiveModel {
           room: room,
           doing: session?.doing,
           still: session?.still,
-          asks: session?.asks ?? const [],
+          asks: device.source.direct ? (session?.asks ?? const []) : const [],
           mode: session?.mode ?? seatMode ?? device.source.defaultModes[cell.agent],
           syntheticBypass: session?.syntheticBypass ?? false,
         );

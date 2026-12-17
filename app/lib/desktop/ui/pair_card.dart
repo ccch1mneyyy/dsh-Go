@@ -55,15 +55,23 @@ class _PairCardState extends ConsumerState<PairCard> {
     super.initState();
     // Opening the card is what opens the computer to pairing (docs/design/desktop.md).
     WidgetsBinding.instance.addPostFrameCallback((_) => _ask());
-    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (ref.read(thisComputerProvider).gateway?.pairing != null && mounted) setState(() {});
-    });
   }
 
   @override
   void dispose() {
     _tick?.cancel();
     super.dispose();
+  }
+
+  void _syncTick(bool active) {
+    if (active) {
+      _tick ??= Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted) setState(() {});
+      });
+    } else {
+      _tick?.cancel();
+      _tick = null;
+    }
   }
 
   void _ask() {
@@ -117,12 +125,15 @@ class _PairCardState extends ConsumerState<PairCard> {
     final left = pairing?.expires.difference(now);
     final live = left != null && !left.isNegative;
     final arrived = _arrived;
+    // Only tick the countdown while this tab is active and a live pairing code is shown.
+    _syncTick(TickerMode.valuesOf(context).enabled && arrived == null && live);
     final small = TextButton.styleFrom(
       minimumSize: const Size(0, 28),
-      padding: const EdgeInsets.symmetric(horizontal: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 9),
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       visualDensity: VisualDensity.compact,
-      textStyle: theme.textTheme.labelMedium,
+      textStyle: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w500),
+      shape: const RoundedSuperellipseBorder(borderRadius: AppShape.radiusSm),
     );
 
     final Widget plate = arrived != null
@@ -177,7 +188,13 @@ class _PairCardState extends ConsumerState<PairCard> {
         AnimatedOpacity(
           opacity: arrived == null && live ? 1 : 0,
           duration: AppMotion.of(context, AppMotion.quick),
-          child: _LinkField(link: pairing?.link ?? ''),
+          child: IgnorePointer(
+            ignoring: arrived != null || !live,
+            child: ExcludeSemantics(
+              excluding: arrived != null || !live,
+              child: _LinkField(link: pairing?.link ?? ''),
+            ),
+          ),
         ),
       ],
     );
@@ -335,10 +352,17 @@ class _LinkFieldState extends State<_LinkField> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n, theme = Theme.of(context), colors = DshColors.of(context);
+    final hairline = DshSurfaces.of(context).card.hairline;
     return Container(
-      height: 34,
-      padding: const EdgeInsets.only(left: 12, right: 3),
-      decoration: BoxDecoration(color: desktopWell(context), borderRadius: AppShape.radiusSm),
+      height: 36,
+      padding: const EdgeInsets.only(left: 12, right: 4),
+      decoration: ShapeDecoration(
+        color: desktopWell(context),
+        shape: RoundedSuperellipseBorder(
+          borderRadius: AppShape.radiusSm,
+          side: BorderSide(color: hairline, width: 0.5),
+        ),
+      ),
       child: Row(
         children: [
           Expanded(
@@ -355,10 +379,33 @@ class _LinkFieldState extends State<_LinkField> {
               ),
             ),
           ),
-          DesktopKey(
-            icon: _copied ? AppIcons.done : AppIcons.copy,
-            tooltip: _copied ? l10n.commonCopied : l10n.desktopPairCopy,
-            onPressed: widget.link.isEmpty ? null : _copy,
+          AnimatedSwitcher(
+            duration: AppMotion.of(context, AppMotion.quick),
+            child: _copied
+                ? Padding(
+                    key: const ValueKey('copied'),
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 4,
+                      children: [
+                        Icon(AppIcons.done, size: 14, color: colors.success),
+                        Text(
+                          l10n.commonCopied,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: colors.success,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                : DesktopKey(
+                    key: const ValueKey('copy'),
+                    icon: AppIcons.copy,
+                    tooltip: l10n.desktopPairCopy,
+                    onPressed: widget.link.isEmpty ? null : _copy,
+                  ),
           ),
         ],
       ),
