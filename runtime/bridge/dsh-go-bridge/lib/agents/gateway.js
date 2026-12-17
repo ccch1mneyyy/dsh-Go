@@ -265,13 +265,19 @@ function parseInboundRoute(method, url) {
     if (subpath === '/v1/chat/completions' || subpath === '/chat/completions') {
       return { slug, kind: 'inference', protocol: 'openai' };
     }
-    const geminiMatch = /^\/(?:(?:v1beta|v1)\/)?models\/([^/:]+):(generateContent|streamGenerateContent)$/.exec(subpath);
+    const geminiMatch = /^\/(?:(?:v1beta|v1)\/)?models\/(.+?):(generateContent|streamGenerateContent)$/.exec(subpath);
     if (geminiMatch) {
+      let decodedModel;
+      try {
+        decodedModel = decodeURIComponent(geminiMatch[1]).replace(/^models\//, '');
+      } catch {
+        return { slug, kind: 'bad_request', protocol: 'gemini', error: 'malformed percent-encoding in model path' };
+      }
       return {
         slug,
         kind: 'inference',
         protocol: 'gemini',
-        geminiModel: decodeURIComponent(geminiMatch[1]).replace(/^models\//, ''),
+        geminiModel: decodedModel,
         geminiStream: geminiMatch[2] === 'streamGenerateContent',
       };
     }
@@ -948,35 +954,53 @@ export function createChannelGateway({
   }
 
   async function handleRequest(req, res) {
-    const url = new URL(req.url || '/', 'http://127.0.0.1');
-    const parsed = parseInboundRoute(req.method, url);
-    if (!parsed) {
-      return sendJson(res, 404, { error: { type: 'not_found', message: 'not found' } });
-    }
-
-    const presented = extractInboundToken(req, url);
-    if (!tokensEqual(presented, loopbackToken)) {
-      return sendJson(res, 401, { error: { type: 'authentication_error', message: 'invalid gateway token' } });
-    }
-
-    if (parsed.kind === 'unknown') {
-      return sendJson(res, 404, { error: { type: 'not_found', message: 'unsupported gateway endpoint' } });
-    }
-
-    const route = typeof resolveRoute === 'function' ? await resolveRoute(parsed.slug) : null;
-    if (!route || !route.channel) {
-      return sendJson(res, 404, { error: { type: 'route_not_found', message: `no active route for ${parsed.slug}` } });
-    }
-    if (route.backendId) slugToBackend.set(parsed.slug, route.backendId);
-
-    const downstreamAbort = new AbortController();
-    const onClose = () => {
-      if (!res.writableEnded) downstreamAbort.abort(new Error('client_disconnected'));
-    };
-    res.on('close', onClose);
-    req.on('aborted', onClose);
+    let route = null;
+    let parsed = null;
+    let downstreamAbort = null;
+    let onClose = null;
 
     try {
+      let url;
+      try {
+        url = new URL(req.url || '/', 'http://127.0.0.1');
+      } catch {
+        return sendJson(res, 400, { error: { type: 'invalid_request_error', message: 'malformed request URL' } });
+      }
+
+      if (!/^\/gw\/[a-z0-9-]+(?:\/|$)/.test(url.pathname)) {
+        return sendJson(res, 404, { error: { type: 'not_found', message: 'not found' } });
+      }
+
+      // Authenticate before parsing subpath segments so malformed unauthenticated requests always 401.
+      const presented = extractInboundToken(req, url);
+      if (!tokensEqual(presented, loopbackToken)) {
+        return sendJson(res, 401, { error: { type: 'authentication_error', message: 'invalid gateway token' } });
+      }
+
+      parsed = parseInboundRoute(req.method, url);
+      if (!parsed) {
+        return sendJson(res, 404, { error: { type: 'not_found', message: 'not found' } });
+      }
+      if (parsed.kind === 'bad_request') {
+        return sendJson(res, 400, formatProtocolError(parsed.protocol, 400, 'invalid_request_error', parsed.error));
+      }
+      if (parsed.kind === 'unknown') {
+        return sendJson(res, 404, { error: { type: 'not_found', message: 'unsupported gateway endpoint' } });
+      }
+
+      route = typeof resolveRoute === 'function' ? await resolveRoute(parsed.slug) : null;
+      if (!route || !route.channel) {
+        return sendJson(res, 404, { error: { type: 'route_not_found', message: `no active route for ${parsed.slug}` } });
+      }
+      if (route.backendId) slugToBackend.set(parsed.slug, route.backendId);
+
+      downstreamAbort = new AbortController();
+      onClose = () => {
+        if (!res.writableEnded) downstreamAbort.abort(new Error('client_disconnected'));
+      };
+      res.on('close', onClose);
+      req.on('aborted', onClose);
+
       if (parsed.kind === 'models') {
         await handleModelsRequest(req, res, parsed, route, downstreamAbort.signal);
         return;
@@ -992,17 +1016,19 @@ export function createChannelGateway({
 
       await handleInference(req, res, parsed, route, rawBody, downstreamAbort.signal);
     } catch (err) {
-      if (downstreamAbort.signal.aborted) return;
+      if (downstreamAbort?.signal.aborted) return;
       if (err instanceof TranslateError) {
-        sendJson(res, err.status, formatProtocolError(parsed.protocol, err.status, err.code, err.message));
+        sendJson(res, err.status, formatProtocolError(parsed?.protocol, err.status, err.code, err.message));
       } else {
         const msg = redactSecrets(err?.message || 'internal gateway error', allSecretsOf(route));
-        safeLog('gateway unhandled request error', { slug: parsed.slug, error: msg });
-        sendJson(res, 500, formatProtocolError(parsed.protocol, 500, 'internal_error', msg));
+        safeLog('gateway unhandled request error', { slug: parsed?.slug ?? null, error: msg });
+        sendJson(res, 500, formatProtocolError(parsed?.protocol, 500, 'internal_error', msg));
       }
     } finally {
-      res.off('close', onClose);
-      req.off('aborted', onClose);
+      if (onClose) {
+        res.off('close', onClose);
+        req.off('aborted', onClose);
+      }
     }
   }
 
@@ -1010,7 +1036,13 @@ export function createChannelGateway({
     async ensureStarted() {
       if (running && server) return { host, port, token: loopbackToken };
       starting ??= new Promise((resolve, reject) => {
-        const srv = createServer((req, res) => void handleRequest(req, res));
+        const srv = createServer((req, res) => {
+          handleRequest(req, res).catch(() => {
+            if (!res.writableEnded) {
+              try { res.writeHead(500).end(); } catch {}
+            }
+          });
+        });
         const tok = randomBytes(16).toString('hex');
         srv.once('error', err => {
           starting = null;

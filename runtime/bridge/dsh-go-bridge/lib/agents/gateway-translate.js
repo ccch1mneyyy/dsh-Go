@@ -1950,8 +1950,9 @@ export function createDownstreamStreamEncoder(protocol, opts = {}) {
     };
 
     const flushPendingTools = out => {
+      if (activeBlock !== null) return;
       for (const [key, queued] of [...pendingTools]) {
-        if (!queued.ended && activeBlock !== null) break;
+        if (!queued.ended) continue;
         pendingTools.delete(key);
         const idx = blockIndex++;
         out.push(emit('content_block_start', { index: idx, content_block: { type: 'tool_use', id: queued.id, name: queued.name, input: {} } }));
@@ -1988,6 +1989,7 @@ export function createDownstreamStreamEncoder(protocol, opts = {}) {
           ensureStarted(out);
           if (activeBlock?.kind !== 'thinking') {
             closeActive(out);
+            flushPendingTools(out);
             const idx = blockIndex++;
             activeBlock = { kind: 'thinking', index: idx, signature: '' };
             out.push(emit('content_block_start', { index: idx, content_block: { type: 'thinking', thinking: '' } }));
@@ -2000,6 +2002,7 @@ export function createDownstreamStreamEncoder(protocol, opts = {}) {
           ensureStarted(out);
           if (activeBlock?.kind !== 'text') {
             closeActive(out);
+            flushPendingTools(out);
             const idx = blockIndex++;
             activeBlock = { kind: 'text', index: idx };
             out.push(emit('content_block_start', { index: idx, content_block: { type: 'text', text: '' } }));
@@ -2015,6 +2018,7 @@ export function createDownstreamStreamEncoder(protocol, opts = {}) {
             pendingTools.set(key, { id, name, chunks: [], ended: false });
           } else {
             closeActive(out);
+            flushPendingTools(out);
             const idx = blockIndex++;
             activeBlock = { kind: 'tool_use', index: idx, key, id, name, sawArgs: false };
             out.push(emit('content_block_start', { index: idx, content_block: { type: 'tool_use', id, name, input: {} } }));
@@ -2033,19 +2037,10 @@ export function createDownstreamStreamEncoder(protocol, opts = {}) {
           const key = toolKey(ev);
           if (activeBlock?.kind === 'tool_use' && (activeBlock.key === key || activeBlock.id === ev.id)) {
             closeActive(out);
-            // Promote next completed pending tool if any.
-            for (const [pk, pq] of [...pendingTools]) {
-              if (pq.ended) {
-                pendingTools.delete(pk);
-                const idx = blockIndex++;
-                out.push(emit('content_block_start', { index: idx, content_block: { type: 'tool_use', id: pq.id, name: pq.name, input: {} } }));
-                out.push(emit('content_block_delta', { index: idx, delta: { type: 'input_json_delta', partial_json: pq.chunks.join('') || '{}' } }));
-                out.push(emit('content_block_stop', { index: idx }));
-              }
-            }
+            flushPendingTools(out);
           } else if (pendingTools.has(key)) {
             pendingTools.get(key).ended = true;
-            if (activeBlock === null) flushPendingTools(out);
+            flushPendingTools(out);
           }
         } else if (ev.type === 'finish') {
           done = true;

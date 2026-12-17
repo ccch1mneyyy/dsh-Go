@@ -863,3 +863,71 @@ test('Anthropic count_tokens passthrough/404-fallback, Chat stream_options 400 d
     await mockSrv.close();
   }
 });
+
+test('Malformed percent-encoded Gemini path never throws unhandledRejection (401 unauth / 400 auth) and colon/slash model names route cleanly', async () => {
+  const seenModels = [];
+  const mockChat = await startMockServer(async (req, res) => {
+    const body = await readJson(req);
+    seenModels.push(body.model);
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({
+      id: 'chat-m',
+      object: 'chat.completion',
+      model: body.model,
+      choices: [{ index: 0, message: { role: 'assistant', content: `ok:${body.model}` }, finish_reason: 'stop' }],
+    }));
+  });
+
+  const gw = createChannelGateway({
+    resolveRoute: () => ({
+      backendId: 'acp:gemini',
+      nativeProtocol: 'gemini',
+      token: 'sk-openrouter',
+      channel: { id: 'or', name: 'OpenRouter', endpoints: { openai: `${mockChat.url}/v1` }, models: [] },
+      fallbacks: [],
+    }),
+  });
+
+  const unhandled = [];
+  const onUnhandled = err => unhandled.push(err);
+  process.on('unhandledRejection', onUnhandled);
+
+  try {
+    await gw.ensureStarted();
+    const ep = gw.endpointFor('acp:gemini');
+
+    // 1) Unauthenticated malformed %ZZ path -> 401 (no crash, no hang)
+    const rUnauth = await fetch(`${ep.rootUrl}/v1beta/models/%ZZ:generateContent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
+    });
+    assert.equal(rUnauth.status, 401);
+
+    // 2) Authenticated malformed %ZZ path -> 400 cleanly
+    const rBad = await fetch(`${ep.rootUrl}/v1beta/models/%ZZ:generateContent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': ep.token },
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }] }),
+    });
+    assert.equal(rBad.status, 400);
+
+    // 3) Model names containing ":" (Ollama) and "/" (OpenRouter) route cleanly
+    for (const modelName of ['qwen3:32b', 'deepseek/deepseek-chat']) {
+      const r = await fetch(`${ep.rootUrl}/v1beta/models/${modelName}:generateContent`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': ep.token },
+        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'ping' }] }] }),
+      });
+      assert.equal(r.status, 200, `expected 200 for model ${modelName}`);
+      const json = await r.json();
+      assert.equal(json.candidates[0].content.parts[0].text, `ok:${modelName}`);
+    }
+    assert.deepEqual(seenModels, ['qwen3:32b', 'deepseek/deepseek-chat']);
+    assert.equal(unhandled.length, 0);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+    await gw.close();
+    await mockChat.close();
+  }
+});

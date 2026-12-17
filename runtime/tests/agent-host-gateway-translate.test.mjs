@@ -481,3 +481,47 @@ test('Responses SSE -> Anthropic SSE and sanitizeGeminiSchema + token estimation
   const cjkCount = estimateAnthropicInputTokens({ messages: [{ role: 'user', content: '你好世界这是一段更长的中文输入测试内容' }] });
   assert.ok(asciiCount >= 1 && cjkCount > asciiCount);
 });
+
+test('Anthropic SSE encoder preserves complete JSON when 3 parallel tools finish out of order (t0 -> t2 -> t1)', () => {
+  const sse = [
+    `event: response.created\ndata: ${JSON.stringify({ type: 'response.created', sequence_number: 0, response: { id: 'resp_par', model: 'gpt-5.4' } })}\n\n`,
+    `event: response.output_item.added\ndata: ${JSON.stringify({ type: 'response.output_item.added', sequence_number: 1, output_index: 0, item: { id: 'fc_0', type: 'function_call', call_id: 'call_0', name: 't0', arguments: '' } })}\n\n`,
+    `event: response.output_item.added\ndata: ${JSON.stringify({ type: 'response.output_item.added', sequence_number: 2, output_index: 1, item: { id: 'fc_1', type: 'function_call', call_id: 'call_1', name: 't1', arguments: '' } })}\n\n`,
+    `event: response.output_item.added\ndata: ${JSON.stringify({ type: 'response.output_item.added', sequence_number: 3, output_index: 2, item: { id: 'fc_2', type: 'function_call', call_id: 'call_2', name: 't2', arguments: '' } })}\n\n`,
+    `event: response.function_call_arguments.delta\ndata: ${JSON.stringify({ type: 'response.function_call_arguments.delta', sequence_number: 4, output_index: 0, call_id: 'call_0', delta: '{"k":0}' })}\n\n`,
+    `event: response.function_call_arguments.delta\ndata: ${JSON.stringify({ type: 'response.function_call_arguments.delta', sequence_number: 5, output_index: 1, call_id: 'call_1', delta: '{"partial":' })}\n\n`,
+    `event: response.function_call_arguments.delta\ndata: ${JSON.stringify({ type: 'response.function_call_arguments.delta', sequence_number: 6, output_index: 2, call_id: 'call_2', delta: '{"k":2}' })}\n\n`,
+    // t0 finishes first -> activeBlock becomes null
+    `event: response.output_item.done\ndata: ${JSON.stringify({ type: 'response.output_item.done', sequence_number: 7, output_index: 0, item: { id: 'fc_0', type: 'function_call', status: 'completed', call_id: 'call_0', name: 't0', arguments: '{"k":0}' } })}\n\n`,
+    // t2 finishes BEFORE t1 receives its final delta -> must NOT flush un-ended t1
+    `event: response.output_item.done\ndata: ${JSON.stringify({ type: 'response.output_item.done', sequence_number: 8, output_index: 2, item: { id: 'fc_2', type: 'function_call', status: 'completed', call_id: 'call_2', name: 't2', arguments: '{"k":2}' } })}\n\n`,
+    // t1 now sends remaining JSON delta and finishes
+    `event: response.function_call_arguments.delta\ndata: ${JSON.stringify({ type: 'response.function_call_arguments.delta', sequence_number: 9, output_index: 1, call_id: 'call_1', delta: '1}' })}\n\n`,
+    `event: response.output_item.done\ndata: ${JSON.stringify({ type: 'response.output_item.done', sequence_number: 10, output_index: 1, item: { id: 'fc_1', type: 'function_call', status: 'completed', call_id: 'call_1', name: 't1', arguments: '{"partial":1}' } })}\n\n`,
+    `event: response.completed\ndata: ${JSON.stringify({ type: 'response.completed', sequence_number: 11, response: { id: 'resp_par', status: 'completed', usage: { input_tokens: 10, output_tokens: 20, total_tokens: 30 } } })}\n\n`,
+  ].join('');
+
+  const frames = runFragmentedStream('responses', 'anthropic', sse, { model: 'claude-sonnet-4-6' }, 17);
+  const events = frames.map(f => JSON.parse(f.data));
+
+  let openIdx = null;
+  const tools = new Map();
+  for (const ev of events) {
+    if (ev.type === 'content_block_start') {
+      assert.equal(openIdx, null, `overlapping block start at index ${ev.index}`);
+      openIdx = ev.index;
+      tools.set(ev.index, { id: ev.content_block.id, name: ev.content_block.name, json: '' });
+    } else if (ev.type === 'content_block_delta' && ev.delta.type === 'input_json_delta') {
+      tools.get(ev.index).json += ev.delta.partial_json;
+    } else if (ev.type === 'content_block_stop') {
+      assert.equal(ev.index, openIdx);
+      openIdx = null;
+    }
+  }
+  assert.equal(openIdx, null);
+  assert.equal(tools.size, 3);
+
+  const byName = Object.fromEntries([...tools.values()].map(t => [t.name, JSON.parse(t.json)]));
+  assert.deepEqual(byName, { t0: { k: 0 }, t1: { partial: 1 }, t2: { k: 2 } });
+  assert.equal(events.find(e => e.type === 'message_delta').delta.stop_reason, 'tool_use');
+});
