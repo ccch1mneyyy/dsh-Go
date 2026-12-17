@@ -23,7 +23,7 @@ import 'package:window_manager/window_manager.dart';
 import '../l10n/l10n.dart';
 import '../state/locale_state.dart' show AppLanguageController;
 import 'platform.dart';
-import 'ui/window_controls.dart';
+import 'window_controls.dart';
 
 class DesktopWindow with WindowListener, TrayListener implements WindowControls {
   DesktopWindow._();

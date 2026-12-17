@@ -74,10 +74,12 @@ class _AgentRemoteChannel {
   /// The link's frames come as a watch and go out as `frames` calls, one at a
   /// time so they keep their order; what gathers meanwhile goes together.
   StreamSubscription<Object?>? _linkWatch;
+  void Function()? _abortLink;
   void Function()? _onUnlinked;
 
   /// False from a Host that predates links.
   Future<bool> link(_AgentFeeds feeds) async {
+    if (_closed) throw const DshClosedException('agent channel closed');
     final node = feeds.node.id, stream = client.mux.open(agentBackendsWatchEndpoint, {'request': {'node': node}});
     final answer = Completer<String?>();
     var outgoing = <List<Object?>>[];
@@ -118,7 +120,13 @@ class _AgentRemoteChannel {
       }
     }, onError: lost, onDone: () => lost(const DshTransportException('agent link ended')), cancelOnError: true);
     _linkWatch = watch;
-    final host = await answer.future;
+    _abortLink = () => lost(const DshClosedException('agent channel closed'));
+    final String? host;
+    try {
+      host = await answer.future;
+    } finally {
+      _abortLink = null;
+    }
     if (host == null) return false;
     feeds.linked(host, (frame) => unawaited(send(frame)));
     return true;
@@ -270,6 +278,7 @@ class _AgentRemoteChannel {
       operation.current = false;
       if (!operation.reply.isCompleted) operation.reply.completeError(const DshClosedException('agent channel closed'));
     }
+    _abortLink?.call();
     await _linkWatch?.cancel();
     await Future.wait(_watches.values.toList().map((watch) => _remove(watch, const DshClosedException('agent channel closed'))));
     await _pushes.close();

@@ -654,6 +654,7 @@ class AgentChannel {
       _node = node {
     _remote!._onUnlinked = () {
       _linked = null;
+      _linkedValue = null;
       _feeds.down();
     };
   }
@@ -671,6 +672,8 @@ class AgentChannel {
   /// Whether the Host links as a node; asked once per connection, when a
   /// session is first read. False for good once an older Host has said no.
   Future<bool>? _linked;
+  bool? _linkedValue;
+  final _detachSeq = <String, int>{};
   Future<WebSocket>? _socket;
   var _nextId = 1;
   var _closed = false;
@@ -716,6 +719,7 @@ class AgentChannel {
   Future<AgentAttachment> attach(String key) => _attachment('attach', {'key': key});
 
   Future<void> detach(String key) async {
+    _detachSeq[key] = (_detachSeq[key] ?? 0) + 1;
     _feeds.leave(key);
     await request('detach', {'key': key});
   }
@@ -723,23 +727,44 @@ class AgentChannel {
   /// A session as [op] answers it: read as a feed where the Host links, else
   /// with its whole log in the answer.
   Future<AgentAttachment> _attachment(String op, Map<String, Object?> args) async {
-    if (!await (_linked ??= _link())) return AgentAttachment.fromJson(await request(op, args));
+    var linked = _linkedValue;
+    if (linked == null) {
+      final key = op == 'attach' ? asString(args['key']) : null;
+      final seq = key == null ? null : _detachSeq[key];
+      linked = await (_linked ??= _link());
+      if (_closed) throw const DshClosedException('agent channel closed');
+      if (key != null && _detachSeq[key] != seq) {
+        throw const DshClosedException('agent attachment detached');
+      }
+    }
+    if (!linked) return AgentAttachment.fromJson(await request(op, args));
     return _feeds.follow(asMapOrEmpty(await request(op, {...args, 'feed': true})), const Duration(seconds: 90));
   }
 
   Future<bool> _link() async {
     try {
-      if (_remote case final remote?) return await remote.link(_feeds);
-      final host = asString(asMap(await request('link', {'node': _feeds.node.id}))?['node']);
-      if (host == null) return false;
-      final socket = await _socket;
-      if (socket == null) throw const DshTransportException('agent channel dropped');
-      _feeds.linked(host, (frame) => socket.add(jsonEncode(frame)));
-      return true;
+      final bool ok;
+      if (_remote case final remote?) {
+        ok = await remote.link(_feeds);
+      } else {
+        final host = asString(asMap(await request('link', {'node': _feeds.node.id}))?['node']);
+        if (host == null) {
+          ok = false;
+        } else {
+          final socket = await _socket;
+          if (socket == null) throw const DshTransportException('agent channel dropped');
+          _feeds.linked(host, (frame) => socket.add(jsonEncode(frame)));
+          ok = true;
+        }
+      }
+      _linkedValue = ok;
+      return ok;
     } on DshRemoteException {
+      _linkedValue = false;
       return false; // a Host from before links
     } catch (_) {
       _linked = null;
+      _linkedValue = null;
       rethrow;
     }
   }
@@ -1175,6 +1200,7 @@ class AgentChannel {
   void _down() {
     _socket = null;
     _linked = null;
+    _linkedValue = null;
     _feeds.down();
     for (final reply in _pending.values) {
       if (!reply.isCompleted) reply.completeError(const DshTransportException('agent channel dropped'));

@@ -7,7 +7,6 @@ import 'package:dsh_app/state/attachments.dart';
 import 'package:dsh_app/state/hive_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
-import 'package:dsh_app/ui/hive/hive_bits.dart';
 import 'package:dsh_app/ui/hive/hive_key.dart';
 import 'package:dsh_app/ui/hive/hive_map.dart';
 import 'package:dsh_app/ui/hive/hive_page.dart';
@@ -580,12 +579,14 @@ void main() {
       await run(tester, 500);
       await tester.enterText(find.byType(TextField).last, '检查手机端日志');
       // Deselect desktop agents so phone DSH is first (verifies hostId resolution on non-direct home).
+      // Scope to new-room-who so chips do not collide with the "who starts" picker below.
+      final who = find.byKey(const ValueKey('new-room-who'));
       for (final label in ['Claude', 'Codex']) {
-        await tester.tap(find.descendant(of: find.byType(HiveKey), matching: find.text(label)));
+        await tester.tap(find.descendant(of: who, matching: find.text(label)));
         await run(tester, 150);
       }
       // First DSH pill belongs to 这台电脑; last DSH pill belongs to 小米 14.
-      final dshPills = find.descendant(of: find.byType(HiveKey), matching: find.text('DSH'));
+      final dshPills = find.descendant(of: who, matching: find.text('DSH'));
       expect(dshPills, findsNWidgets(2));
       await tester.tap(dshPills.first);
       await run(tester, 150);
