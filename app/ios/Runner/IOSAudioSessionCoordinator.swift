@@ -167,6 +167,7 @@ final class IOSAudioSessionCoordinator: NSObject, @unchecked Sendable {
     if recovery.requiresUserAction { return .userActionRequired }
     if recovery.interrupted { return .interrupted }
     if transition != nil { return .busy }
+    adoptSessionConfiguration()
     if let group {
       guard group.installed == session.configuration else { return .replaced }
       let roles = group.members.values.map(\.role)
@@ -174,13 +175,31 @@ final class IOSAudioSessionCoordinator: NSObject, @unchecked Sendable {
       if role == .backgroundProtection { return .busy }
       if roles.allSatisfy({ $0 == .backgroundProtection }) { return nil }
       if role.shared && roles.allSatisfy(\.shared) { return nil }
+      // Her reply voice during a call (the phone's own, or an external voice
+      // fetched and played by the companion player) joins the call's session:
+      // the call already owns the microphone and the output, so speech plays
+      // through it instead of being refused as busy or preempting the call.
+      if role == .companion && roles.contains(.call) { return nil }
       if role == .recording && !roles.contains(.recording) { return nil }
+      // A call owns the microphone exactly like a recording does. Companion
+      // speech, a voice already playing or a leftover output lease must not
+      // make the microphone look taken: a call has always been allowed to
+      // preempt those, and reporting busy here is what turns a stale lease
+      // into "microphone in use" for the rest of the app's life.
+      if role == .call && !roles.contains(.recording) && !roles.contains(.call) { return nil }
       if role == .nativeMedia && roles.allSatisfy(\.shared) { return nil }
       return .busy
     }
     if let residual, residual.installed == session.configuration { return nil }
     let config = session.configuration
     if config.category == .record || config.category == .playAndRecord {
+      // A microphone configuration nobody owns is usually this app's own
+      // leftover: an invalidated lease used to drop its bookkeeping without
+      // deactivating the session, which then reads as an uncoordinated owner and
+      // locks the microphone away for the rest of the process. Calls and explicit
+      // recordings take it over — configure/activate below still surface the real
+      // error when another app genuinely holds the microphone.
+      if role == .call || role == .recording { return nil }
       return .busy // Do not take over an uncoordinated microphone owner.
     }
     if role != .recording, config.category == .playback,
@@ -204,9 +223,25 @@ final class IOSAudioSessionCoordinator: NSObject, @unchecked Sendable {
     return member.role == .silentVideo || group.activated
   }
 
+  /// The session rewrote its own configuration after this group was installed —
+  /// enabling voice processing installs voiceChat on the way in. That is a change
+  /// this app asked for, not a foreign takeover, so the group adopts it. Without
+  /// this, `poll()` sees a mismatch, drops the lease without deactivating the
+  /// session, and the leftover playAndRecord blocks later calls as "microphone in
+  /// use". Only a same-category rewrite is adopted; an outside client changing
+  /// the category still invalidates.
+  func adoptSessionConfiguration() {
+    precondition(Thread.isMainThread)
+    guard transition == nil, let current = group, let installed = current.installed,
+      installed.category == session.configuration.category,
+      installed != session.configuration else { return }
+    current.installed = session.configuration
+  }
+
   func acquire(_ role: IOSAudioSessionRole,
                onRevoked: @escaping (Token, IOSAudioSessionRevocation) -> Void) throws -> Token {
     precondition(Thread.isMainThread)
+    adoptSessionConfiguration()
     poll()
     if let blocker = blocker(for: role) { throw blocker }
     let work = Transition(acquiring: role)
@@ -215,13 +250,21 @@ final class IOSAudioSessionCoordinator: NSObject, @unchecked Sendable {
     if !role.shared { environment = UUID() }
 
     let next: Group
-    if let current = group, role.shared && current.members.values.allSatisfy({ $0.role.shared }) {
+    if let current = group,
+      role.shared && (current.members.values.allSatisfy({ $0.role.shared }) ||
+        (role == .companion && current.members.values.contains { $0.role == .call })) {
       next = current
     } else {
       let old = group
       let current = session.configuration
       let retained = residual.flatMap { $0.installed == current ? $0 : nil }
-      next = Group(baseline: old?.baseline ?? retained?.baseline ?? current)
+      // A microphone configuration left behind with no group is a takeover, not a
+      // baseline: saving it would restore playAndRecord after the call and make
+      // the next call inherit it again. Fall back to ordinary shared output.
+      let orphanMic = old == nil && retained == nil
+        && (current.category == .record || current.category == .playAndRecord)
+      next = Group(baseline: old?.baseline ?? retained?.baseline
+        ?? (orphanMic ? IOSAudioSessionConfiguration.sharedOutput : current))
       next.installed = old?.installed ?? retained?.installed
       next.mayNeedDeactivation = old?.mayNeedDeactivation ?? retained?.mayNeedDeactivation ?? false
       group = next

@@ -487,15 +487,41 @@ final class IOSSpeechChannel: NSObject {
     }
   }
 
+  /// An AVAudioEngine cannot be revived once its IO unit has been torn down: a
+  /// stopped voice-processing graph, a lost route or a background/foreground
+  /// cycle leaves it raising "player did not see an IO cycle" and failing
+  /// `start()` with coreaudio 2003329396 forever. A fresh graph is the only way
+  /// back, so the engine lives behind this holder and the lease stoppers keep a
+  /// target that survives a rebuild.
+  private final class AudioGraph {
+    private(set) var engine = AVAudioEngine()
+    private(set) var player = AVAudioPlayerNode()
+    init() { engine.attach(player) }
+    func rebuild() {
+      _ = DshAudioTryStop(engine)
+      engine = AVAudioEngine()
+      player = AVAudioPlayerNode()
+      engine.attach(player)
+    }
+  }
+
   private let channel: FlutterMethodChannel
-  private let engine = AVAudioEngine()
-  private let player = AVAudioPlayerNode()
+  private let graph = AudioGraph()
+  private var engine: AVAudioEngine { graph.engine }
+  private var player: AVAudioPlayerNode { graph.player }
   private let callAudio = IOSAudioSessionLease(role: .call)
   private let mediaAudio = IOSAudioSessionLease(role: .nativeMedia)
   private var playback: Playback?
   private var callActive = false
   private var keepInBackground = false
   private var tapInstalled = false
+  /// The player has been in the running call graph from the start, so it gets
+  /// IO cycles when it plays. A player connected to an engine that is already
+  /// rendering with nothing but the microphone never does — see [wireCallPlayback].
+  private var playerWired = false
+  /// A stopped or refused graph is never reused (coreaudio 2003329396 /
+  /// "_player_did_not_see_an_IO_cycle"); the next session rebuilds.
+  private var graphSuspect = false
   private var muted = false
   private var bargeIn = true
   private var externalPlaying = false
@@ -517,6 +543,11 @@ final class IOSSpeechChannel: NSObject {
     Self.onBackgroundCallChanged?(active)
   }
 
+  /// Keeps an AVAudio exception message on one short, separator-free token.
+  private static func token(_ text: String) -> String {
+    String(text.prefix(64).map { $0 == " " || $0 == "\n" ? "_" : $0 })
+  }
+
   /// A bounded, content-free record of where native playback stopped.
   private func trace(_ stage: String) {
     guard let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
@@ -529,9 +560,19 @@ final class IOSSpeechChannel: NSObject {
   init(messenger: any FlutterBinaryMessenger) {
     channel = FlutterMethodChannel(name: "dsh/speech", binaryMessenger: messenger)
     super.init()
-    engine.attach(player)
-    callAudio.setOutputStop { [engine] in engine.stop() }
-    mediaAudio.setOutputStop { [engine] in engine.stop() }
+    let audioGraph = graph
+    callAudio.setOutputStop { [weak self, audioGraph] in
+      _ = DshAudioTryStop(audioGraph.engine)
+      self?.graphSuspect = true
+      self?.playerWired = false
+      self?.playback?.started = false
+    }
+    mediaAudio.setOutputStop { [weak self, audioGraph] in
+      _ = DshAudioTryStop(audioGraph.engine)
+      self?.graphSuspect = true
+      self?.playerWired = false
+      self?.playback?.started = false
+    }
     callAudio.onRevoked = { [weak self] _ in self?.stopCall(error: "audio-interrupted") }
     mediaAudio.onRevoked = { [weak self] _ in self?.stopPlayback(phase: "error") }
     channel.setMethodCallHandler { [weak self] call, reply in self?.handle(call, reply: reply) ?? reply(FlutterMethodNotImplemented) }
@@ -594,53 +635,123 @@ final class IOSSpeechChannel: NSObject {
       UIApplication.shared.isProtectedDataAvailable else { return "microphone" }
     stopCall()
     stopPlayback(phase: "stopped")
+    // A previous call may have left an engine whose IO unit never restarts.
+    if graphSuspect, !tapInstalled {
+      graphSuspect = false
+      graph.rebuild()
+      trace("graph-rebuilt")
+    }
     IOSAudioSessionCoordinator.shared.retry(userInitiated: true)
     do {
       try callAudio.acquire()
-      let input = engine.inputNode
-      try? input.setVoiceProcessingEnabled(true)
-      let format = input.outputFormat(forBus: 0)
-      guard format.sampleRate > 0, format.channelCount > 0,
-        let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000,
-          channels: 1, interleaved: true),
-        let converter = AVAudioConverter(from: format, to: target) else { throw NoMicrophone() }
-      input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in
-        guard let pcm = Self.convert(buffer, converter: converter, target: target) else { return }
-        let level = inputLevel(buffer)
-        DispatchQueue.main.async { [weak self] in self?.heard(pcm, level: level) }
-      }
-      tapInstalled = true
-      engine.prepare()
-      try engine.start()
-      guard callAudio.isValid else { throw NoMicrophone() }
-      callActive = true
-      keepInBackground = args["background"] as? Bool == true
-      muted = args["muted"] as? Bool == true
-      speaking = false; silenceMilliseconds = 0; utterance = Data()
-      bargeIn = args["bargeIn"] as? Bool != false
-      setPause(args["pause"] as? String)
-      oldIdleTimer = UIApplication.shared.isIdleTimerDisabled
-      UIApplication.shared.isIdleTimerDisabled = true
-      publishBackgroundCall()
-      return "ok"
     } catch {
+      let failure = error as NSError
+      trace("call-acquire-failed-\(Self.token(failure.domain))-\(failure.code)")
       stopCall()
       return "microphone"
     }
+    guard installCallTap() else {
+      stopCall()
+      return "microphone"
+    }
+    engine.prepare()
+    if let reason = DshAudioTryStart(engine) {
+      trace("call-engine-start-failed-\(Self.token(reason))")
+      graphSuspect = true
+      stopCall()
+      return "microphone"
+    }
+    IOSAudioSessionCoordinator.shared.adoptSessionConfiguration()
+    guard callAudio.isValid else {
+      trace("call-lease-invalid")
+      stopCall()
+      return "microphone"
+    }
+    callActive = true
+    playerWired = false
+    keepInBackground = args["background"] as? Bool == true
+    muted = args["muted"] as? Bool == true
+    speaking = false; silenceMilliseconds = 0; utterance = Data()
+    bargeIn = args["bargeIn"] as? Bool != false
+    setPause(args["pause"] as? String)
+    oldIdleTimer = UIApplication.shared.isIdleTimerDisabled
+    UIApplication.shared.isIdleTimerDisabled = true
+    publishBackgroundCall()
+    return "ok"
   }
 
   private func stopCall(error: String? = nil) {
     let wasActive = callActive
     callActive = false
+    playerWired = false
     keepInBackground = false
     publishBackgroundCall()
     if tapInstalled { engine.inputNode.removeTap(onBus: 0); tapInstalled = false }
     stopPlayback(phase: "stopped")
-    engine.stop()
+    // Voice processing holds the IO unit in a duplex mode; leaving it on after
+    // the call makes every later playback start fail (coreaudio 2003329396).
+    try? engine.inputNode.setVoiceProcessingEnabled(false)
+    _ = DshAudioTryStop(engine)
+    graphSuspect = true
     callAudio.release()
     if wasActive { UIApplication.shared.isIdleTimerDisabled = oldIdleTimer }
     speaking = false; utterance = Data(); silenceMilliseconds = 0
     if wasActive, let error { event(["type": "callError", "reason": error]) }
+  }
+
+  /// Installs the microphone tap on the engine as it stands. Called again after
+  /// a graph rebuild (a call keeps its microphone across one, at the cost of a
+  /// few milliseconds of audio), so it must not read anything cached.
+  private func installCallTap() -> Bool {
+    let input = engine.inputNode
+    if !input.isVoiceProcessingEnabled {
+      do { try input.setVoiceProcessingEnabled(true) }
+      catch { trace("call-vp-set-failed-\((error as NSError).code)") }
+    }
+    // Voice processing rewrites the session mode itself; tell the coordinator the
+    // new tuple is ours so the lease survives (see adoptSessionConfiguration).
+    IOSAudioSessionCoordinator.shared.adoptSessionConfiguration()
+    let format = input.outputFormat(forBus: 0)
+    guard format.sampleRate > 0, format.channelCount > 0,
+      let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000,
+        channels: 1, interleaved: true),
+      let converter = AVAudioConverter(from: format, to: target) else {
+      trace("call-format-\(Int(format.sampleRate))x\(format.channelCount)")
+      return false
+    }
+    input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in
+      guard let pcm = Self.convert(buffer, converter: converter, target: target) else { return }
+      let level = inputLevel(buffer)
+      DispatchQueue.main.async { [weak self] in self?.heard(pcm, level: level) }
+    }
+    tapInstalled = true
+    return true
+  }
+
+  /// Puts the player into the call's graph before that graph runs. A player
+  /// connected to an engine that is already rendering with nothing but the
+  /// microphone never sees an IO cycle: `play()` then raises
+  /// "_player_did_not_see_an_IO_cycle" for the rest of the call and every reply
+  /// stays silent. Building the graph with the tap and the player in place and
+  /// only then starting it is the order a call itself starts in, so rebuild
+  /// once per call, at its first reply.
+  private func wireCallPlayback(_ format: AVAudioFormat) throws {
+    graph.rebuild()
+    tapInstalled = false
+    guard installCallTap() else {
+      graphSuspect = true
+      throw NoMicrophone()
+    }
+    engine.connect(player, to: engine.mainMixerNode, format: format)
+    engine.prepare()
+    if let reason = DshAudioTryStart(engine) {
+      trace("play-wire-start-failed-\(Self.token(reason))")
+      graphSuspect = true
+      throw NoMicrophone()
+    }
+    IOSAudioSessionCoordinator.shared.adoptSessionConfiguration()
+    playerWired = true
+    trace("play-wired-tap\(tapInstalled ? 1 : 0)")
   }
 
   @objc private func enteredBackground() {
@@ -688,8 +799,29 @@ final class IOSSpeechChannel: NSObject {
         try mediaAudio.acquire()
       }
       trace("play-open-lease")
-      engine.connect(player, to: engine.mainMixerNode, format: format)
-      if !engine.isRunning { try engine.start() }
+      if callActive && !playerWired {
+        // First reply of the call: the graph has to be built with this player
+        // in it (see wireCallPlayback). Rebuilding it here also re-installs the
+        // tap, so the microphone of the call carries on.
+        try wireCallPlayback(format)
+      } else {
+        engine.connect(player, to: engine.mainMixerNode, format: format)
+        if !engine.isRunning {
+          if let failure = DshAudioTryStart(engine) {
+            trace("play-engine-throw-\(Self.token(failure))")
+            // A torn-down IO unit never comes back on the same engine instance.
+            graph.rebuild()
+            if callActive { tapInstalled = false; _ = installCallTap() }
+            engine.connect(player, to: engine.mainMixerNode, format: format)
+            if let retry = DshAudioTryStart(engine) {
+              trace("play-engine-retry-throw-\(Self.token(retry))")
+              graphSuspect = true
+              throw NoMicrophone()
+            }
+            trace("play-engine-rebuilt")
+          }
+        }
+      }
       trace("play-open-engine")
       guard callActive ? callAudio.isValid : mediaAudio.isValid else { throw NoMicrophone() }
       playback = Playback(id: id, format: format, levels: args["levels"] as? Bool == true)
@@ -719,7 +851,7 @@ final class IOSSpeechChannel: NSObject {
     playback.pending += data.count
     let id = playback.id
     let count = data.count
-    player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self, weak playback] _ in
+    let failure = DshAudioTrySchedule(player, buffer, .dataPlayedBack) { [weak self, weak playback] _ in
       DispatchQueue.main.async {
         guard let self, let playback, self.playback === playback, playback.id == id else { return }
         playback.pending = max(0, playback.pending - count)
@@ -731,6 +863,11 @@ final class IOSSpeechChannel: NSObject {
         }
       }
     }
+    if let failure {
+      trace("play-schedule-throw-\(Self.token(failure))")
+      playback.pending = max(0, playback.pending - count)
+      return -1
+    }
     startPlaybackIfReady()
     return playback.pending
   }
@@ -741,18 +878,52 @@ final class IOSSpeechChannel: NSObject {
     // makes every network pause audible; keep a short queue before resuming.
     let ready = playback.format.sampleRate * 2 * 0.35
     guard force || Double(playback.pending) >= ready else { return }
+    let lease = callActive ? callAudio : mediaAudio
+    guard lease.isValid else {
+      trace("play-lease-lost")
+      stopPlayback(phase: "error")
+      return
+    }
+    if !engine.isRunning {
+      if let reason = DshAudioTryStart(engine) {
+        trace("play-engine-revive-failed-\(Self.token(reason))")
+        graphSuspect = true
+        stopPlayback(phase: "error")
+        return
+      }
+      IOSAudioSessionCoordinator.shared.adoptSessionConfiguration()
+      trace("play-engine-revived")
+    }
     playback.started = true
-    player.play()
+    if let failure = DshAudioTryPlay(player) {
+      // A route change or a graph built with only a microphone leaves the node
+      // without an IO cycle: the C++ core raises an Objective-C exception
+      // instead of returning an error, which Swift cannot catch and would abort
+      // the app. End this playback cleanly, and make the next open start on a
+      // fresh graph (in a call: wired in again).
+      trace("play-start-throw-\(Self.token(failure))")
+      graphSuspect = true
+      if callActive { playerWired = false }
+      playback.started = false
+      stopPlayback(phase: "error")
+      return
+    }
     trace("play-resumed")
   }
 
   private func stopPlayback(phase: String) {
     guard let playback else { return }
     self.playback = nil
-    player.stop()
+    if DshAudioTryStopNode(player) != nil { trace("play-stop-throw") }
     trace("play-odd-chunks-\(playback.joiner.oddChunks)")
     event(["type": "play", "id": playback.id, "what": phase])
-    if !callActive { engine.stop(); mediaAudio.release() }
+    if !callActive {
+      // Ending read-aloud tears the IO unit down, so the next utterance must
+      // not reuse this engine: rebuild before it opens again.
+      if DshAudioTryStop(engine) != nil { trace("play-engine-stop-throw") }
+      graphSuspect = true
+      mediaAudio.release()
+    }
   }
 
   private static func convert(_ input: AVAudioPCMBuffer, converter: AVAudioConverter,

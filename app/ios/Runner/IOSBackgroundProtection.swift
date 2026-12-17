@@ -167,7 +167,7 @@ final class IOSBackgroundProtection: NSObject, CLLocationManagerDelegate, AVAudi
       output.delegate = self
       audio.setOutputStop { output.stop() }
       try audio.acquire()
-      guard output.play(), audio.isValid else {
+      guard DshAudioTryPlayFile(output) == nil, audio.isValid else {
         output.stop()
         audio.release()
         audioError = "ios_background_audio_play_failed"

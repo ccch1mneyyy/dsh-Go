@@ -553,7 +553,7 @@ private final class IOSCompanionSystemClip: NSObject, IOSCompanionClip, AVAudioP
     // play() implicitly prepares and may activate the shared session. It is
     // deliberately AFTER generation and lease admission, never in the loader.
     // Sharing PiP's lease means zero new explicit setters, not zero framework activation.
-    return player.play()
+    return DshAudioTryPlayFile(player) == nil
   }
   @MainActor func stop() { onEnd = nil; player.delegate = nil; player.stop() }
   func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {

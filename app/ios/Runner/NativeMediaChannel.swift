@@ -292,7 +292,7 @@ final class NativeMediaChannel: NSObject, FlutterStreamHandler, AVAudioPlayerDel
     clip.delegate = self
     player = clip
     guard wantPlaying else { return }
-    guard clip.play(), player === clip, audio.isValid else { throw MediaFailure(code: "audio") }
+    guard DshAudioTryPlayFile(clip) == nil, player === clip, audio.isValid else { throw MediaFailure(code: "audio") }
   }
 
   /// A pause while the clip is still being read holds until it's there.
@@ -307,7 +307,7 @@ final class NativeMediaChannel: NSObject, FlutterStreamHandler, AVAudioPlayerDel
       player.pause()
       return true
     }
-    return (player.isPlaying || player.play()) && self.player === player && audio.isValid
+    return (player.isPlaying || DshAudioTryPlayFile(player) == nil) && self.player === player && audio.isValid
   }
 
   /// Stop the actual output before releasing our exact coordinator token.

@@ -57,6 +57,7 @@
 		74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74858FAE1ED2DC5600515810 /* AppDelegate.swift */; };
 		D5480000000000000000A001 /* DshPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5480000000000000000A002 /* DshPlugin.swift */; };
 		D5480000000000000000A003 /* VoiceChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5480000000000000000A004 /* VoiceChannel.swift */; };
+		D5480000000000000000A0F2 /* DshAudioSafe.m in Sources */ = {isa = PBXBuildFile; fileRef = D5480000000000000000A0F3 /* DshAudioSafe.m */; };
 		D5480000000000000000C0A1 /* IOSPhoneActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5480000000000000000C040 /* IOSPhoneActions.swift */; };
 		D5480000000000000000C0A2 /* IOSBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5480000000000000000C070 /* IOSBrowser.swift */; };
 		D5480000000000000000C0A3 /* IOSSystemTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5480000000000000000C090 /* IOSSystemTools.swift */; };
@@ -230,6 +231,8 @@
 		74858FAE1ED2DC5600515810 /* AppDelegate.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		D5480000000000000000A002 /* DshPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DshPlugin.swift; sourceTree = "<group>"; };
 		D5480000000000000000A004 /* VoiceChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceChannel.swift; sourceTree = "<group>"; };
+		D5480000000000000000A0F1 /* DshAudioSafe.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = DshAudioSafe.h; sourceTree = "<group>"; };
+		D5480000000000000000A0F3 /* DshAudioSafe.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = DshAudioSafe.m; sourceTree = "<group>"; };
 		D5480000000000000000C090 /* IOSSystemTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSSystemTools.swift; sourceTree = "<group>"; };
 		D5480000000000000000C080 /* IOSPhoneRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSPhoneRunner.swift; sourceTree = "<group>"; };
 		D5480000000000000000C070 /* IOSBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSBrowser.swift; sourceTree = "<group>"; };
@@ -456,6 +459,8 @@
 				D5480000000000000000F00B /* libz.tbd */,
 				D5480000000000000000A002 /* DshPlugin.swift */,
 				D5480000000000000000A004 /* VoiceChannel.swift */,
+				D5480000000000000000A0F1 /* DshAudioSafe.h */,
+				D5480000000000000000A0F3 /* DshAudioSafe.m */,
 				D55000000000000000000600 /* IOSAudioSessionCoordinator.swift */,
 				E4C7A1D9085B4F23A671C201 /* IOSBackgroundProtection.swift */,
 				D55000000000000000000500 /* IOSCompanionVoice.swift */,
@@ -826,6 +831,7 @@
 				D5480000000000000000F008 /* GuestKernelAccess.swift in Sources */,
 				D5480000000000000000A001 /* DshPlugin.swift in Sources */,
 				D5480000000000000000A003 /* VoiceChannel.swift in Sources */,
+				D5480000000000000000A0F2 /* DshAudioSafe.m in Sources */,
 				D55000000000000000000601 /* IOSAudioSessionCoordinator.swift in Sources */,
 				E4C7A1D9085B4F23A671C202 /* IOSBackgroundProtection.swift in Sources */,
 				D55000000000000000000501 /* IOSCompanionVoice.swift in Sources */,
