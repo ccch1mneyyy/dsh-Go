@@ -63,6 +63,7 @@ const DETECT_TTL_MS = 30_000;
 const DETECT_TIMEOUT_MS = 20_000;
 const PHONE_ACP_DETECT_TIMEOUT_MS = 45_000;
 const MAX_LOG = 20_000;
+const CLOSED_LOGS = 16, CLOSED_LOG_MESSAGES = 50;
 const MAX_IMAGES = 200;
 // Messages an ACP session holds for after its turn; more than this is not a queue anyone reads.
 const MAX_QUEUED = 20;
@@ -80,6 +81,13 @@ const notesOf = event => {
   return undefined;
 };
 const textOf = event => (event.blocks ?? []).filter(block => block.type === 'text').map(block => block.text).join('');
+/** User/assistant messages extracted from a live log or saved preview, for peer `read`. */
+const peerMessagesOf = events => events.flatMap(event => {
+  if (event.parentCallId !== undefined) return [];
+  if (event.type === 'user.message') return [{ id: event.id, who: 'asked', text: event.text }];
+  const text = event.type === 'assistant.message' ? textOf(event) : '';
+  return text ? [{ id: event.anchor ?? event.attemptId, who: 'said', text }] : [];
+});
 /** A session's retained events, without what only feed readers are told. */
 const logOf = live => [...live.feed.entries.values()].map(([, event]) => event).filter(event => !event.type.startsWith('host.'));
 const FOLLOW_GRACE_MS = 15_000; // from a session's view to its reader
@@ -123,8 +131,11 @@ export class AgentHub {
   #querying = new Set();
   #catalogs = new Map();
   #live = new Map();
+  #closedLogs = new Map(); // recently evicted/closed session key -> last messages, so peer read survives maxLive eviction
   #opening = Promise.resolve();
   #closing = new Set();
+  #slotWaiters = new Set(); // peer/room opens waiting for a busy session to finish and free a #maxLive slot
+  #waitingRequesters = new Map(); // requesterKey -> count of in-flight slot waits (breaks mutual peer slot deadlock)
   #uncleaned = new Set(); // StagedImages of retired sessions whose removal failed
   #installing = new Map();
   #stopInstall = new AbortController();
@@ -490,14 +501,27 @@ export class AgentHub {
   }
 
   /** Open a session (or find the live one) and return its key; attach to receive its events. */
-  start(options) {
-    // One start at a time: the capacity check, open and publish cannot interleave.
-    const opening = this.#opening.then(() => this.#start(options));
-    this.#opening = opening.catch(() => {});
-    return opening;
+  async start(options) {
+    for (;;) {
+      // One start at a time: capacity check, eviction, open and publish cannot interleave,
+      // but waiting for a busy slot releases `#opening` so other starts/reattaches are never blocked.
+      const step = this.#opening.then(() => this.#start(options));
+      this.#opening = step.catch(() => {});
+      const result = await step;
+      if (typeof result === 'string') return result;
+      try { await result.wait; }
+      finally {
+        if (options.requesterKey) {
+          const left = (this.#waitingRequesters.get(options.requesterKey) ?? 1) - 1;
+          if (left <= 0) this.#waitingRequesters.delete(options.requesterKey);
+          else this.#waitingRequesters.set(options.requesterKey, left);
+        }
+      }
+      if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+    }
   }
 
-  async #start({ backendId, target, locale, mode }) {
+  async #start({ backendId, target, locale, mode, waitForSlot = false, requesterKey }) {
     // Removing a registration only prevents future processes, not reattachment.
     const requestedKey = target.kind === 'resume' ? `${backendId}/${target.sessionId}` : undefined;
     if (this.#live.has(requestedKey)) {
@@ -514,9 +538,21 @@ export class AgentHub {
         continue;
       }
       if (this.#live.size < this.#maxLive) break;
-      const victim = [...this.#live.values()].filter(live => this.#idle(live)).sort((a, b) => a.lastActive - b.lastActive)[0];
-      if (victim === undefined) throw new AgentError('too-many-sessions', `at most ${this.#maxLive} agent sessions can run on this host at once`);
-      await this.close(victim.key);
+      const victim = [...this.#live.values()].filter(live => this.#idle(live)).sort((a, b) => a.lastActive - b.lastActive)[0]
+        ?? [...this.#live.values()].filter(live => this.#parkable(live)).sort((a, b) => a.lastActive - b.lastActive)[0];
+      if (victim === undefined) {
+        if (!waitForSlot || !this.#canMakeRoom(requesterKey)) {
+          throw new AgentError('too-many-sessions', `at most ${this.#maxLive} agent sessions can run on this host at once`);
+        }
+        if (requesterKey) {
+          this.#waitingRequesters.set(requesterKey, (this.#waitingRequesters.get(requesterKey) ?? 0) + 1);
+          // Wake any existing waiter that was counting on `requesterKey` finishing on its own.
+          this.#notifySlot();
+        }
+        // Register the waiter before releasing `#opening` so no slot notification between unlock and await is missed.
+        return { wait: this.#waitForSlot() };
+      }
+      await this.close(victim.key, { park: !this.#idle(victim) });
     }
     if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
     const cwd = target.kind === 'create' ? target.cwd : target.cwd ?? process.cwd();
@@ -537,7 +573,7 @@ export class AgentHub {
     }
     const startedAt = Date.now();
     const live = {
-      key, backendId, label: backend.descriptor?.label ?? backendId, session, feed: this.node.feed(`s/${key}`, { maxEntries: MAX_LOG }), awaited: 0, settled: new Map(), lent, images: new Map(), submissions: new Map(), clients: new Set(), lastActive: startedAt, startedAt,
+      key, backendId, label: backend.descriptor?.label ?? backendId, session, feed: this.node.feed(`s/${key}`, { maxEntries: MAX_LOG }), awaited: 0, claiming: Boolean(waitForSlot), settled: new Map(), lent, images: new Map(), submissions: new Map(), clients: new Set(), lastActive: startedAt, startedAt,
       staged: new StagedImages(), inputImages: new Map(), cost: new SessionCost(), asks: new Asks(() => this.#peers?.asking()),
       instructionPaths: new Set(),
       queue: [], // ACP only: inputs waiting for the turn to end, oldest first ({input, staged, sent})
@@ -569,8 +605,9 @@ export class AgentHub {
     live.cost.accept(history);
     for (const event of this.#withContext(live, history)) this.#log(live, this.#relay(live, event));
     this.#tellState(live, { instanceId: live.instanceId, activeTurn: live.activeTurn, cost: live.cost.snapshot() });
-    live.feed.onLeft = () => { live.lastActive = Date.now(); if (this.#idleMs === 0) this.#reap(); };
+    live.feed.onLeft = () => { live.lastActive = Date.now(); this.#notifySlot(); if (this.#idleMs === 0) this.#reap(); };
     this.#live.set(key, live);
+    this.#closedLogs.delete(key);
     this.#mcpKeys.set(key, mcpKey);
     for (const batch of buffered) {
       const fresh = batch.filter(event => event.seq === undefined || event.seq > watermark);
@@ -602,6 +639,7 @@ export class AgentHub {
       ...this.#describe(live), detach: () => {
         live.clients.delete(listener);
         live.lastActive = Date.now();
+        this.#notifySlot();
         if (this.#idleMs === 0) this.#reap();
       },
     };
@@ -715,6 +753,7 @@ export class AgentHub {
   async #deliver(live, input, images, placement) {
     const refuse = async (reason, staged) => {
       await staged?.release();
+      if (live.claiming) { live.claiming = false; this.#notifySlot(); }
       return { accepted: false, dropped: true, reason };
     };
     let staged;
@@ -728,6 +767,7 @@ export class AgentHub {
     if (kindOf(live.backendId) === 'acp' && (placement === 'followup' || placement === 'steer')) {
       if (live.queue.length > 0 || live.session.status !== 'idle') {
         if (live.queue.length >= MAX_QUEUED) return refuse('too many messages are already waiting for this turn', staged);
+        live.claiming = false;
         live.queue.push({ input, staged, sent: false });
         this.#publish(live, [this.#pending(live)]);
         return { accepted: true };
@@ -735,7 +775,16 @@ export class AgentHub {
       // ACP has no steering: with no turn left to join, it is the next turn.
       placement = 'followup';
     }
-    return this.#send(live, input, staged, placement);
+    try {
+      const result = await this.#send(live, input, staged, placement);
+      live.claiming = false;
+      if (!result.accepted) this.#notifySlot();
+      return result;
+    } catch (error) {
+      live.claiming = false;
+      this.#notifySlot();
+      throw error;
+    }
   }
 
   /** Hand one input to the backend; a definite refusal frees its staged images. */
@@ -776,8 +825,16 @@ export class AgentHub {
     // Like the native queues: a refusal proves it never ran, so the client keeps
     // it (dropped); an unknown delivery is not held for sending again (discarded).
     this.#send(live, next.input, next.staged, 'turn').then(
-      result => { if (!result.accepted) leave({ dropped: [id] }); },
-      () => leave({ discarded: [id] }),
+      result => {
+        if (!result.accepted) {
+          leave({ dropped: [id] });
+          this.#peers?.dropped(live.key, id, result.reason ?? 'it was refused');
+        }
+      },
+      error => {
+        leave({ discarded: [id] });
+        this.#peers?.dropped(live.key, id, error?.message ?? 'the queued message could not be delivered');
+      },
     ).finally(() => this.#drain(live));
   }
 
@@ -788,7 +845,9 @@ export class AgentHub {
     live.queue = live.queue.filter(item => item.sent);
     // A failed removal leaves the files to the session's own cleanup at close.
     for (const { staged } of discarded) staged?.release().catch(() => {});
-    this.#publish(live, [this.#pending(live, { discarded: discarded.map(({ input }) => input.clientMessageId) })]);
+    const ids = discarded.map(({ input }) => input.clientMessageId);
+    this.#publish(live, [this.#pending(live, { discarded: ids })]);
+    for (const id of ids) this.#peers?.dropped(live.key, id, 'interrupted before delivery');
   }
 
   /** Structured facts from the retained log for another backend (docs/design/bridge-contract.md). */
@@ -1047,14 +1106,15 @@ export class AgentHub {
     return this.#login.auth(backend, action, loginId, force, code, provider, type);
   }
 
-  async close(key) {
+  async close(key, { park = false } = {}) {
     const live = this.#live.get(key);
     if (live === undefined) return;
     this.#live.delete(key);
     live.unsubscribe?.();
     const closing = this.#retire(live, true);
-    this.#end(live, 'closed');
+    this.#end(live, 'closed', { park });
     await closing;
+    this.#notifySlot();
   }
 
   async closeAll(backendId) {
@@ -1070,6 +1130,7 @@ export class AgentHub {
 
   async dispose() {
     this.#disposed = true;
+    this.#notifySlot();
     this.#catalogs.clear();
     clearInterval(this.#reaper);
     this.#neighbours?.dispose();
@@ -1117,11 +1178,14 @@ export class AgentHub {
       const dropped = live.queue.map(({ input }) => input.clientMessageId);
       live.queue = [];
       batch = [...batch, this.#pending(live, { dropped })];
+      for (const id of dropped) this.#peers?.dropped(live.key, id, 'its session ended');
     }
+    if (live.claiming && batch.some(event => event.type === 'turn.start')) live.claiming = false;
     if (batch.length > 0) {
       this.#publish(live, this.#withContext(live, batch));
       if (this.#peers) this.#tellPeers(live, batch);
       if (batch.some(event => CONTEXT_MOVES.has(event.type))) this.#readContext(live);
+      if (this.#idle(live) || this.#parkable(live)) this.#notifySlot();
     }
     this.#drain(live);
     if (live.session.status === 'disposed' && this.#live.get(live.key) === live) {
@@ -1333,6 +1397,12 @@ export class AgentHub {
   /** This hub's sessions as peers. */
   #driver() {
     const live = key => this.#live.get(key);
+    const agents = async () => {
+      // Detecting an agent may start it, so what was last seen is good enough.
+      let rows = await this.list({ only: [] });
+      if (rows.every(row => row.installed === undefined)) rows = await this.list();
+      return rows.filter(row => row.installed && row.auth !== 'missing').map(({ id, label }) => ({ id, label }));
+    };
     const resting = ({ session, activeTurn, queue, cancellation }) => session.status === 'idle' && !activeTurn && queue.length === 0 && !cancellation;
     const describe = ({ key, backendId, label, title, session, asks, desiredMode, syntheticBypass }) => {
       const asked = asks.list();
@@ -1345,26 +1415,51 @@ export class AgentHub {
         ...(asked.length > 0 ? { asks: asked } : {}),
       };
     };
+    const unclaim = key => {
+      const entry = live(key);
+      if (!entry?.claiming) return;
+      entry.claiming = false;
+      this.#notifySlot();
+    };
     return {
       owns: key => !key.startsWith('dsh/'),
-      agents: async () => {
-        // Detecting an agent may start it, so what was last seen is good enough.
-        let rows = await this.list({ only: [] });
-        if (rows.every(row => row.installed === undefined)) rows = await this.list();
-        return rows.filter(row => row.installed && row.auth !== 'missing').map(({ id, label }) => ({ id, label }));
-      },
-      open: async (backendId, cwd, sessionId, { mode } = {}) => {
+      agents,
+      open: async (backendId, cwd, sessionId, { mode, requesterKey } = {}) => {
         const key = await this.start({
           backendId,
           target: { kind: sessionId ? 'resume' : 'create', cwd: cwd ?? process.cwd(), ...(sessionId ? { sessionId } : {}) },
           ...(mode ? { mode } : {}),
+          waitForSlot: true,
+          requesterKey,
         });
-        if (!sessionId) {
-          const defaults = await this.#peerDefaults.of(backendId);
-          await this.#setUp(key, mode ? { model: defaults.model, effort: defaults.effort } : defaults);
+        try {
+          if (!sessionId) {
+            const defaults = await this.#peerDefaults.of(backendId);
+            await this.#setUp(key, mode ? { model: defaults.model, effort: defaults.effort } : defaults);
+          }
+          return key;
+        } finally {
+          setImmediate(() => unclaim(key));
         }
-        return key;
       },
+      // Re-open an evicted/asleep `<backend>/<sessionId>` address rather than failing `send` on stale live keys.
+      resume: async (key, folder, fallbackCwd, requesterKey) => {
+        const slash = key.indexOf('/');
+        if (slash <= 0 || slash === key.length - 1) return undefined;
+        const backendId = key.slice(0, slash), sessionId = key.slice(slash + 1);
+        if (!(await agents()).some(({ id }) => id === backendId)) return undefined;
+        const targetCwd = folder ?? this.#closedLogs.get(key)?.cwd ?? fallbackCwd ?? process.cwd();
+        try {
+          const resumed = await this.start({ backendId, target: { kind: 'resume', sessionId, cwd: targetCwd }, waitForSlot: true, requesterKey });
+          setImmediate(() => unclaim(resumed));
+          return resumed;
+        } catch (error) {
+          if (error instanceof AgentError && error.code === 'too-many-sessions') throw error;
+          return undefined;
+        }
+      },
+      unclaim,
+      waitingChanged: () => this.#notifySlot(),
       setMode: (key, mode) => this.setMode(key, mode),
       deliver: (key, clientMessageId, text, pictures = []) => {
         const images = this.#seen(live(key), pictures);
@@ -1374,12 +1469,14 @@ export class AgentHub {
       idle: key => live(key) !== undefined && resting(live(key)),
       describe: key => live(key) && describe(live(key)),
       sessions: () => [...this.#live.values()].map(describe),
-      read: key => live(key) && logOf(live(key)).flatMap(event => {
-        if (event.parentCallId !== undefined) return [];
-        if (event.type === 'user.message') return [{ id: event.id, who: 'asked', text: event.text }];
-        const text = event.type === 'assistant.message' ? textOf(event) : '';
-        return text ? [{ id: event.anchor ?? event.attemptId, who: 'said', text }] : [];
-      }),
+      read: async key => {
+        if (live(key)) return peerMessagesOf(logOf(live(key)));
+        if (this.#closedLogs.has(key)) return this.#closedLogs.get(key).messages;
+        const slash = key.indexOf('/');
+        if (slash <= 0 || slash === key.length - 1) return undefined;
+        const preview = await this.preview(key.slice(0, slash), key.slice(slash + 1), { limit: CLOSED_LOG_MESSAGES }).catch(() => null);
+        return preview ? peerMessagesOf(preview.events) : undefined;
+      },
     };
   }
 
@@ -1421,12 +1518,16 @@ export class AgentHub {
   }
 
   /** The last thing a session's clients hear. */
-  #end(live, reason) {
+  #end(live, reason, { park = false } = {}) {
+    this.#closedLogs.delete(live.key);
+    this.#closedLogs.set(live.key, { cwd: live.session.cwd, messages: peerMessagesOf(logOf(live)).slice(-CLOSED_LOG_MESSAGES) });
+    if (this.#closedLogs.size > CLOSED_LOGS) this.#closedLogs.delete(this.#closedLogs.keys().next().value);
     live.lent?.end();
-    this.#peers?.gone(live.key);
+    if (park) this.#peers?.parked(live.key); else this.#peers?.gone(live.key);
     live.feed.append({ type: 'host.closed', reason });
     this.node.feeds.delete(`s/${live.key}`);
     for (const client of live.clients) client({ op: 'closed', key: live.key, reason });
+    this.#notifySlot();
   }
 
   #updateMetadata(live, batch) {
@@ -1522,8 +1623,34 @@ export class AgentHub {
   }
 
   #idle(live) {
-    // Input still waiting in the hub's queue is work to do, not an idle session.
-    return !this.#peers?.expects(live.key) && live.clients.size === 0 && live.feed.readers.size === 0 && Date.now() >= live.awaited && live.queue.length === 0 && (live.session.status === 'idle' || live.session.status === 'disposed');
+    // Input still waiting in the hub's queue or a freshly peer-opened session awaiting its wake is not idle.
+    return !live.claiming && !this.#peers?.expects(live.key) && live.clients.size === 0 && live.feed.readers.size === 0 && Date.now() >= live.awaited && live.queue.length === 0 && (live.session.status === 'idle' || live.session.status === 'disposed');
+  }
+
+  /** Idle peer session passively waiting for replies; can be parked to disk and resumed when answers arrive. */
+  #parkable(live) {
+    return !live.claiming && Boolean(this.#peers?.parkable?.(live.key)) && live.clients.size === 0 && live.feed.readers.size === 0 && Date.now() >= live.awaited && live.queue.length === 0 && live.session.status === 'idle';
+  }
+
+  /** Whether another live session can still finish on its own to free a slot. */
+  #canMakeRoom(requesterKey) {
+    return [...this.#live.values()].some(live =>
+      live.key !== requesterKey
+      && live.clients.size === 0
+      && live.feed.readers.size === 0
+      && !this.#waitingRequesters.has(live.key)
+      && !this.#peers?.waiting?.(live.key));
+  }
+
+  #waitForSlot() {
+    return new Promise(resolve => { this.#slotWaiters.add(resolve); });
+  }
+
+  #notifySlot() {
+    if (this.#slotWaiters.size === 0) return;
+    const waiters = [...this.#slotWaiters];
+    this.#slotWaiters.clear();
+    for (const resolve of waiters) resolve();
   }
 
   #reap() {

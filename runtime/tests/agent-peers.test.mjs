@@ -190,6 +190,56 @@ test('an ask that had its answer says how to add to it; what an agent does right
   assert.deepEqual(s.sessions.get(dsh).said, ['done']);
 });
 
+test('read(askId) reports clear ask state instead of no conversation', async () => {
+  const { promise: hold, resolve: release } = Promise.withResolvers();
+  const s = stage(['dsh', 'codex'], async ({ agent, call }) => {
+    if (agent === 'codex') {
+      await hold;
+      return 'short answer';
+    }
+    await call('send', { to: 'codex', message: 'quick question' });
+    await assert.rejects(call('read', { from: 'a1' }), /a1 has not been answered yet/);
+    release();
+    assert.match(await call('wait'), /answered a1:\n\nshort answer/);
+    await assert.rejects(call('read', { from: 'a1' }), /a1 was not cut/);
+    await assert.rejects(call('read', { from: 'a99' }), /no cut answer for a99/);
+    return 'done';
+  });
+  const dsh = s.open('dsh');
+  await s.person(dsh, 'go'); await settle();
+  assert.deepEqual(s.sessions.get(dsh).said, ['done']);
+});
+
+test('send resumes an evicted <agent>/<sessionId> address and read awaits async driver read', async () => {
+  const live = new Map(), closed = new Map([['acp:agy/u-1', [{ id: 'm1', who: 'said', text: 'saved history' }]]]);
+  const resumed = [], delivered = [];
+  const peers = new Peers([{
+    owns: () => true,
+    agents: async () => [{ id: 'acp:agy', label: 'Antigravity' }, { id: 'acp:dsh', label: 'DSH' }],
+    open: async agent => { const key = `${agent}/new`; live.set(key, { agent, busy: false }); return key; },
+    resume: async key => {
+      if (key !== 'acp:agy/u-1') return undefined;
+      resumed.push(key);
+      live.set(key, { agent: 'acp:agy', busy: false });
+      return key;
+    },
+    deliver: async (key, id, text) => { delivered.push([key, text]); peers.started(key); peers.took(key, id); peers.said(key, 'resumed ok'); peers.ended(key, 'completed'); return { accepted: true }; },
+    stop: async () => {},
+    idle: key => live.has(key) && !live.get(key).busy,
+    describe: key => (live.has(key) ? { key, label: live.get(key).agent, cwd: '/work', busy: false } : undefined),
+    sessions: () => [...live.keys()].map(key => ({ key, label: live.get(key).agent, title: null, cwd: '/work', busy: false })),
+    read: async key => (live.has(key) ? [] : closed.get(key)),
+  }]);
+  live.set('acp:dsh/s1', { agent: 'acp:dsh', busy: false });
+  assert.equal(await peers.call('acp:dsh/s1', 'read', { from: 'acp:agy/u-1' }), '#m1 said: saved history');
+  assert.match(await peers.call('acp:dsh/s1', 'send', { to: 'acp:agy/u-1', message: 'follow up' }), /a1 is with .*acp:agy\/u-1/);
+  await settle();
+  assert.deepEqual(resumed, ['acp:agy/u-1']);
+  assert.equal(delivered.length, 1);
+  assert.match(await peers.call('acp:dsh/s1', 'wait'), /answered a1:\n\nresumed ok/);
+  await assert.rejects(peers.call('acp:dsh/s1', 'send', { to: 'acp:agy/missing', message: 'x' }), /there is no acp:agy\/missing/);
+});
+
 test('at random: every ask ends, nobody is left waiting', async () => {
   const total = { asks: 0, waits: 0, forgotten: 0, parked: 0 };
   for (let seed = 0; seed < Number(process.env.RUNS ?? 300); seed++) {
@@ -212,4 +262,136 @@ test('at random: every ask ends, nobody is left waiting', async () => {
     for (const key of keys) assert(!s.peers.expects(key), `seed ${seed}: ${key} still owes or is owed`);
   }
   console.log(JSON.stringify(total));
+});
+
+test('nested causal stack (A -> B -> A(waiting) -> C) routes sub-ask replies to held ask with or without wait()', async () => {
+  // Case 1: A stays in wait() while handling B's ask2 by delegating ask3 to C.
+  const events1 = [];
+  let a1, b1, c1;
+  const s1 = stage(['a', 'b', 'c'], async ({ key, text, call }) => {
+    if (key === a1) {
+      await call('send', { to: b1, message: 'top question' });
+      const held = await call('wait');
+      const ask2 = /\n(a\d+) from/.exec(held)?.[1];
+      assert.ok(ask2, `expected ask2 from B, got: ${held}`);
+      await call('send', { to: c1, message: 'sub question for ask2' });
+      const subReply = await call('wait');
+      assert.doesNotMatch(subReply, /You have not answered this yet/);
+      assert.match(subReply, /from C/);
+      events1.push('A-got-C');
+      await call('send', { reply_to: ask2, message: 'A combined C' });
+      const topReply = await call('wait');
+      assert.match(topReply, /B combined A combined C/);
+      events1.push('A-got-B');
+      return 'all done';
+    }
+    if (key === b1) {
+      assert.match(text, new RegExp(`only call send\\(to: "${a1}"\\) when asking a question back`));
+      await call('send', { to: a1, message: 'need info from A' });
+      const reply = await call('wait');
+      assert.match(reply, /A combined C/);
+      return 'B combined A combined C';
+    }
+    return 'from C';
+  });
+  a1 = s1.open('a'); b1 = s1.open('b'); c1 = s1.open('c');
+  await s1.person(a1, 'start');
+  for (let n = 0; n < 40 && [...s1.sessions.values()].some(s => s.busy); n++) await tick();
+  assert.deepEqual(events1, ['A-got-C', 'A-got-B']);
+  assert.equal(s1.peers.expects(a1), false);
+
+  // Case 2: A ends its turn after delegating ask3 to C instead of calling wait() — ask2 stays open until C replies.
+  const events2 = [];
+  let a2, b2, c2;
+  const s2 = stage(['a', 'b', 'c'], async ({ key, text, call }) => {
+    if (key === a2 && text === 'start') {
+      await call('send', { to: b2, message: 'top question' });
+      const held = await call('wait');
+      const ask2 = /\n(a\d+) from/.exec(held)?.[1];
+      assert.ok(ask2);
+      await call('send', { to: c2, message: 'deferred sub question' });
+      events2.push('A-parked-ask2');
+      return 'ending turn to wait for C asynchronously';
+    }
+    if (key === a2 && /from C async/.test(text)) {
+      events2.push('A-woke-for-C');
+      return 'A answered ask2 asynchronously';
+    }
+    if (key === a2 && /B got async answer/.test(text)) {
+      events2.push('A-got-final-B');
+      return 'finished';
+    }
+    if (key === b2) {
+      await call('send', { to: a2, message: 'ask back' });
+      const reply = await call('wait');
+      assert.match(reply, /A answered ask2 asynchronously/);
+      return 'B got async answer';
+    }
+    if (key === c2) {
+      await tick(); await tick();
+      return 'from C async';
+    }
+    return 'ok';
+  });
+  a2 = s2.open('a'); b2 = s2.open('b'); c2 = s2.open('c');
+  await s2.person(a2, 'start');
+  for (let n = 0; n < 80 && ([...s2.sessions.values()].some(s => s.busy) || s2.peers.expects(a2)); n++) await tick();
+  assert.deepEqual(events2, ['A-parked-ask2', 'A-woke-for-C', 'A-got-final-B']);
+  assert.equal(s2.peers.expects(a2), false);
+});
+
+test('parallel sub-asks batch replies into one wake, and wake immediately on sibling failure or cancel', async () => {
+  let releaseC, a, b, c;
+  const holdC = new Promise(resolve => { releaseC = resolve; });
+  const aHeard = [];
+  const s = stage(['a', 'b', 'c'], async ({ key, text, call }) => {
+    if (key === a && text === 'go') {
+      await call('send', { to: b, message: 'ask b' });
+      await call('send', { to: c, message: 'ask c' });
+      return 'waiting offline';
+    }
+    if (key === a) {
+      aHeard.push(text);
+      return 'combined';
+    }
+    if (key === b) return 'reply-B';
+    if (key === c) { await holdC; return 'reply-C'; }
+    return 'ok';
+  });
+  a = s.open('a'); b = s.open('b'); c = s.open('c');
+  await s.person(a, 'go');
+  for (let n = 0; n < 20; n++) await tick();
+  // B answered, C still running -> A must NOT wake prematurely.
+  assert.equal(aHeard.length, 0, 'A stays asleep until all parallel siblings answer');
+  releaseC();
+  for (let n = 0; n < 40 && ([...s.sessions.values()].some(each => each.busy) || aHeard.length === 0); n++) await tick();
+  assert.equal(aHeard.length, 1, 'A wakes once with both replies batched');
+  assert.match(aHeard[0], /reply-B/);
+  assert.match(aHeard[0], /reply-C/);
+
+  // Sibling failure wakes A immediately with the failure and lists what is still open.
+  let releaseC2, a2, b2, c2;
+  const holdC2 = new Promise(resolve => { releaseC2 = resolve; });
+  const aHeard2 = [];
+  const s2 = stage(['a', 'b', 'c'], async ({ key, text, call }) => {
+    if (key === a2 && text === 'go') {
+      await call('send', { to: b2, message: 'will fail' });
+      await call('send', { to: c2, message: 'slow' });
+      return 'waiting offline';
+    }
+    if (key === a2) { aHeard2.push(text); return 'handled'; }
+    if (key === b2) throw new Error('boom');
+    if (key === c2) { await holdC2; return 'late-C'; }
+    return 'ok';
+  });
+  a2 = s2.open('a'); b2 = s2.open('b'); c2 = s2.open('c');
+  await s2.person(a2, 'go');
+  for (let n = 0; n < 40 && aHeard2.length === 0; n++) await tick();
+  assert.equal(aHeard2.length, 1, 'failure wakes A immediately without waiting for slow sibling');
+  assert.match(aHeard2[0], /could not answer.*boom/);
+  assert.match(aHeard2[0], /Still open: a2/);
+  releaseC2();
+  for (let n = 0; n < 40 && ([...s2.sessions.values()].some(each => each.busy) || s2.peers.expects(a2)); n++) await tick();
+  assert.equal(aHeard2.length, 2);
+  assert.match(aHeard2[1], /late-C/);
 });

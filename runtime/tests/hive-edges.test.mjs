@@ -113,3 +113,73 @@ test('a writer back from an older copy of its disk starts its feed anew', async 
   wire(back, b); await settle();
   assert.notEqual(back.feed('to/B').epoch, epoch);
 });
+
+test('clock rollback and same-seq boot tie lift a node card seq above the stale card seen on the network', async () => {
+  // Case 1: clock rolled back strictly below the seq B already remembers.
+  let aClock = 5000, bClock = 5000;
+  const a = new Node('A', { clock: () => ++aClock });
+  const b = new Node('B', { clock: () => ++bClock });
+  const w1 = wire(a, b);
+  await settle();
+  const initialSeq = b.cards.get('A').seq;
+  assert(initialSeq >= 5000 && initialSeq < 6000, `expected deterministic clock seq, got ${initialSeq}`);
+  w1.cut();
+
+  let rolledClock = 1000;
+  const aBack = new Node('A', { clock: () => ++rolledClock });
+  const w2 = wire(aBack, b);
+  await settle();
+  assert(b.cards.get('A').seq > initialSeq, `expected card seq > ${initialSeq}, got ${b.cards.get('A').seq}`);
+  assert.equal(b.cards.get('A').boot, aBack.boot);
+  assert.equal(b.reaches('A'), true);
+  w2.cut();
+
+  // Case 2: same-tick tie (seq === selfSeq, different boot) also lifts seq above the stale card.
+  const tiedSeq = b.cards.get('A').seq;
+  const aTie = new Node('A', { clock: () => tiedSeq });
+  wire(aTie, b);
+  await settle();
+  assert(b.cards.get('A').seq > tiedSeq, `expected tied-seq restart to lift seq > ${tiedSeq}, got ${b.cards.get('A').seq}`);
+  assert.equal(b.cards.get('A').boot, aTie.boot);
+  assert.equal(b.reaches('A'), true);
+});
+
+test('unknown frame types on an active channel do not trim the to/ feed', async () => {
+  const { node, link } = probe();
+  node.send('B', 'first');
+  node.send('B', 'second');
+  const feed = node.feed('to/B');
+  link.receive(['open', 1, 'A/to/B', {}]);
+  await tick();
+  assert.equal(feed.entries.size, 2);
+
+  // Inject an unknown frame carrying the active channel/epoch/head: must be ignored, never treated as ack.
+  link.receive(['future-frame', 1, feed.epoch, feed.head]);
+  await tick();
+  assert.equal(feed.entries.size, 2, 'unknown frame must not trim unacked entries');
+
+  // Genuine ack still trims normally.
+  link.receive(['ack', 1, feed.epoch, feed.head]);
+  await tick();
+  assert.equal(feed.entries.size, 0);
+});
+
+test('RoomLog handles corrupt on-cycles without overflowing and ignores unknown change.state', () => {
+  const log = new RoomLog('a');
+  log.know({ id: '1.a', at: [1, 'a'], time: 1, by: 'you', open: { title: 'edges' } });
+  log.know({ id: '2.a', at: [2, 'a'], time: 2, by: 'you', add: { id: 't1', title: 'task 1', steps: ['s1', 's2'], needs: [] } });
+  // Mutually cyclic `on` links must not stack-overflow follow().
+  log.know({ id: '3.a', at: [3, 'a'], time: 3, by: 'c', task: 't1', on: '4.a', change: { step: 1 } });
+  log.know({ id: '4.a', at: [4, 'a'], time: 4, by: 'c', task: 't1', on: '3.a', change: { step: 2 } });
+  const cyclic = log.board().get('t1');
+  assert.equal(cyclic.state, 'open');
+
+  // Unknown future state is ignored while valid fields in the same change still apply.
+  const log2 = new RoomLog('a');
+  log2.know({ id: '1.a', at: [1, 'a'], time: 1, by: 'you', add: { id: 't2', title: 'task 2', steps: ['s1', 's2'], needs: [] } });
+  log2.know({ id: '2.a', at: [2, 'a'], time: 2, by: 'c', task: 't2', on: '1.a', change: { state: 'doing', who: 'c' } });
+  log2.know({ id: '3.a', at: [3, 'a'], time: 3, by: 'c', task: 't2', on: '2.a', change: { state: 'reviewing', step: 2 } });
+  const task = log2.board().get('t2');
+  assert.equal(task.state, 'doing', 'unknown state preserves previous valid state');
+  assert.equal(task.step, 2, 'valid fields in the same change still apply');
+});

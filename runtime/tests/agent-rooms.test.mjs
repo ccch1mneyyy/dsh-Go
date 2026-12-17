@@ -1,9 +1,10 @@
 // Agents on one host doing a job together in a room: by hand, across a restart, then at random.
 import assert from 'node:assert/strict';
-import { appendFile, rm } from 'node:fs/promises';
+import { appendFile, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { KINDS } from '../agent-host/lib/agents/room-names.js';
+import { nextTaskId } from '../agent-host/lib/agents/rooms.js';
 import { idOf, offered, stage, tick } from './fixtures/room-stage.mjs';
 
 test('a person opens a room: one splits the job, the others are woken for the rest, the first sums up', async t => {
@@ -20,7 +21,7 @@ test('a person opens a room: one splits the job, the others are woken for the re
     }
     if (/Every task in/.test(text)) { order.push(`sum ${agent}`); return 'Login fixed: one request, however often it is tapped.'; }
     const id = offered(text); order.push(`${agent} ${/"([^"]+)"\. Take it/.exec(text)[1]}`);
-    if (/lock it/.test(order.at(-1))) assert.match(text, /"find it": done by claude: two requests on a double tap\n/);
+    if (/lock it/.test(order.at(-1))) assert.match(text, /"find it": done by claude: two requests on a double tap \[all of it: read room\/\w+\/t\w+\]\n/);
     assert.match(await call('work', { take: id }), new RegExp(`${id} is yours`));
     await assert.rejects(call('work', { take: id }), /finish or drop/);
     return (await call('work', { done: `${agent} did it` })) && 'ok';
@@ -336,6 +337,585 @@ test('a person gives work out, adds some, and speaks to one; nobody else is woke
   assert.deepEqual([task.state, ...[...s.sessions.values()].map(each => each.turns)], ['open', 4, 2, 1], 'offered to each once, given to one, then left free');
   await s.rooms.assign({ room: id, task: task.id, to: 'c' }); await s.settle();
   assert.deepEqual(s.tasks(id), ['a chore done c c did it']);
+});
+
+test('unread overflow names omitted count, long say/done show read hints and cut counts, read(room/id/task) returns full text, and peers lists rooms with unread count', async t => {
+  const longText = `first line\n${'z'.repeat(4200)}`;
+  let bPeersBefore, bView, bTaskFull, aTaskId;
+  const s = await stage(t, ['a', 'b'], async ({ agent, text, call }) => {
+    if (agent === 'a' && /opened a room/.test(text)) {
+      const view = await call('work', { add: [{ title: 'audit', details: 'check everything' }] });
+      aTaskId = idOf(view, 'audit');
+      assert.match(aTaskId, /^t[0-9a-z]{5}$/);
+      await call('work', { take: aTaskId });
+      await call('work', { done: longText });
+      const room = `room/${id}`;
+      for (let i = 1; i <= 14; i++) await call('send', { to: room, message: i === 14 ? `last line\nsecond line\n${'q'.repeat(4100)}` : `msg ${i}` });
+      return 'PASS';
+    }
+    if (agent === 'b' && /check in/.test(text)) {
+      bView = text;
+      bTaskFull = await call('read', { from: `room/${id}/${aTaskId}` });
+      return 'PASS';
+    }
+    return 'PASS';
+  });
+  const id = await s.rooms.open({ agents: ['a', 'b'], cwd: '/work', text: 'start here' });
+  await s.settle();
+  const aPeers = await s.peers.call('a/1', 'peers');
+  assert.match(aPeers, new RegExp(`You are a/1, on the device ${s.rooms.self}\\.`));
+  assert.match(aPeers, new RegExp(`Rooms you are in[\\s\\S]*- room/${id} "start here", as a: 0 unread`));
+  await s.rooms.say({ room: id, to: 'b', text: 'check in' });
+  await s.settle();
+  assert.match(bView, new RegExp(`- \\(3 before these are not shown: read room/${id} to see them\\)`));
+  assert.match(bView, new RegExp(`- a: last line \\[all of it: read room/${id}\\]`));
+  assert.match(bView, new RegExp(`"audit": done by a: first line \\[all of it: read room/${id}/${aTaskId}\\]`));
+  assert.match(bTaskFull, new RegExp(`^${aTaskId} "audit": done, a[\\s\\S]*check everything[\\s\\S]*Result:\\nfirst line\\n`));
+  assert.match(bTaskFull, /\(cut here: it was 4211 characters\)/);
+  const bKey = [...s.sessions.keys()].find(key => key.startsWith('b/'));
+  bPeersBefore = await s.peers.call(bKey, 'peers');
+  assert.match(bPeersBefore, new RegExp(`- room/${id} "start here", as b: 0 unread`));
+});
+
+test('refused delivery rolls back only the undelivered batch without replaying earlier read messages', async t => {
+  const s = await stage(t, ['a', 'b'], async ({ agent, text, call }) => {
+    if (agent === 'a' && /post batch 1/.test(text)) {
+      await call('send', { to: `room/${id}`, message: 'old-1' });
+      await call('send', { to: `room/${id}`, message: 'old-2' });
+      return 'PASS';
+    }
+    if (agent === 'a' && /post batch 2/.test(text)) {
+      await call('send', { to: `room/${id}`, message: 'fresh-3' });
+      return 'PASS';
+    }
+    if (agent === 'a' && /ask b/.test(text)) {
+      await call('send', { to: `room/${id}`, message: 'news-before-ask' });
+      await call('send', { to: `room/${id}/b`, message: 'direct question' });
+      return 'PASS';
+    }
+    return 'PASS';
+  });
+  const id = await s.rooms.open({ agents: ['a', 'b'], cwd: '/work', text: 'begin' });
+  await s.settle();
+  await s.rooms.say({ room: id, to: 'a', text: 'post batch 1' }); await s.settle();
+  await s.rooms.say({ room: id, to: 'b', text: 'read batch 1' }); await s.settle();
+  const bKey = [...s.sessions.keys()].find(key => key.startsWith('b/'));
+  const bSession = s.sessions.get(bKey);
+  assert.match(bSession.heard.at(-1), /- a: old-1\n- a: old-2/);
+
+  // Now b refuses the next wake carrying post-batch-2 + fresh-3 + direct-4 (3 unread; old-1/old-2 stay read).
+  await s.rooms.say({ room: id, to: 'a', text: 'post batch 2' }); await s.settle();
+  bSession.refuses = true;
+  await s.rooms.say({ room: id, to: 'b', text: 'direct-4' }); await s.settle();
+  assert.match(await s.peers.call(bKey, 'peers'), new RegExp(`- room/${id} "begin", as b: 3 unread`), 'only the 3 undelivered messages are unread, not old-1/old-2');
+  s.peers.ended(bKey);
+
+  // Recover b: next wake shows fresh-3 and direct-4, and does NOT replay old-1 or old-2.
+  bSession.refuses = false;
+  await s.rooms.say({ room: id, to: 'b', text: 'recover-5' }); await s.settle();
+  const recovered = bSession.heard.at(-1);
+  assert.match(recovered, /- a: fresh-3/);
+  assert.match(recovered, /- the person: direct-4/);
+  assert.doesNotMatch(recovered, /old-1|old-2/);
+
+  // Non-wake delivery (direct ask with room news) also rolls back room news when refused.
+  bSession.refuses = true;
+  await s.rooms.say({ room: id, to: 'a', text: 'ask b' }); await s.settle();
+  assert.match(await s.peers.call(bKey, 'peers'), new RegExp(`- room/${id} "begin", as b: 2 unread`));
+  s.peers.ended(bKey);
+  bSession.refuses = false;
+  await s.rooms.say({ room: id, to: 'b', text: 'after ask refusal' }); await s.settle();
+  assert.match(bSession.heard.at(-1), /- a: news-before-ask/);
+});
+
+test('refused delivery after seat.lost rolls back both seat.lost and directId so the next wake delivers full history', async t => {
+  const play = async ({ text, agent }) => (/says to you/.test(text) ? `${agent} ok` : 'PASS');
+  const s = await stage(undefined, ['a', 'b'], play);
+  const id = await s.rooms.open({ agents: ['a', 'b'], cwd: '/work', text: 'history-1' }); await s.settle();
+  await s.rooms.say({ room: id, to: 'b', text: 'history-2' }); await s.settle();
+  await s.rooms.dispose();
+
+  // Restart with b's old session forgotten -> opening b triggers seat.lost, then refuse that first delivery!
+  const again = await stage(t, ['a', 'b'], play, s.dataRoot);
+  again.forgotten.add('b/2');
+  let refuseNext = true;
+  const origOpen = again.peers.open.bind(again.peers);
+  again.peers.open = async (...args) => {
+    const key = await origOpen(...args);
+    if (refuseNext && key.startsWith('b/')) {
+      refuseNext = false;
+      again.sessions.get(key).refuses = true;
+    }
+    return key;
+  };
+  await again.rooms.say({ room: id, to: 'b', text: 'direct-lost-3' }); await again.settle();
+  const bNewKey = [...again.sessions.keys()].find(key => key.startsWith('b/'));
+  assert.equal(again.sessions.get(bNewKey).turns, 0, 'first delivery after seat.lost was refused');
+  // Unblock and wake again: seat.lost notice AND history-1, history-2, AND rolled-back direct-lost-3 must all arrive!
+  again.sessions.get(bNewKey).refuses = false;
+  await again.rooms.say({ room: id, to: 'b', text: 'direct-recover-4' }); await again.settle();
+  const [heard] = again.sessions.get(bNewKey).heard;
+  assert.match(heard, /^The session you worked in here could not be opened again/);
+  assert.match(heard, /- the person: history-1/);
+  assert.match(heard, /- the person: history-2/);
+  assert.match(heard, /- the person: direct-lost-3/);
+});
+
+test('task for ownership rejects other members while owner is healthy and opens automatically when owner is out', async t => {
+  let bGate, aTakeForErr, aTakeDoingErr, aSawFor, bSawFor;
+  const bHold = new Promise(resolve => { bGate = resolve; });
+  const s = await stage(t, ['a', 'b'], async ({ agent, text, call }) => {
+    if (agent === 'a' && /opened a room/.test(text)) {
+      const view = await call('work', { add: [{ title: 'mine-only', for: 'b' }, { title: 'b-active', for: 'b' }] });
+      aSawFor = view;
+      const forB = idOf(view, 'mine-only');
+      try { await call('work', { take: forB }); } catch (error) { aTakeForErr = error.message; }
+      return 'PASS';
+    }
+    if (agent === 'b' && offered(text)) {
+      const taskId = offered(text);
+      bSawFor = text;
+      await call('work', { take: taskId });
+      await bHold;
+      throw new Error('b crashed');
+    }
+    if (agent === 'a' && /try take active/.test(text)) {
+      const doingTask = [...s.room(id).board().values()].find(task => task.state === 'doing');
+      try { await call('work', { take: doingTask.id }); } catch (error) { aTakeDoingErr = error.message; }
+      return 'PASS';
+    }
+    if (agent === 'a' && offered(text)) {
+      await call('work', { take: offered(text) });
+      await call('work', { done: 'a took over' });
+      return 'PASS';
+    }
+    return 'PASS';
+  });
+  const id = await s.rooms.open({ agents: ['a', 'b'], cwd: '/work', text: 'split with for' });
+  // Wait for b to claim one of its two tasks and pause on bHold.
+  for (let n = 0; n < 100 && ![...s.room(id).board().values()].some(task => task.state === 'doing' && task.who === 'b'); n++) await tick();
+  assert.match(aSawFor, /"mine-only": free, for b/);
+  assert.match(aTakeForErr, /is for b; leave it to it/);
+  // While b is alive and busy on its task, a is NOT offered the other for:b task and gets distinct error on doing task.
+  await s.rooms.say({ room: id, to: 'a', text: 'try take active' });
+  for (let n = 0; n < 100 && !aTakeDoingErr; n++) await tick();
+  assert.match(aTakeDoingErr, /is with b/);
+  assert.equal([...s.room(id).board().values()].filter(task => task.state === 'open').length, 1);
+
+  // Now b crashes (becomes out): both tasks open to a automatically!
+  bGate();
+  await s.settle();
+  assert.match(bSawFor, /"b-active": free, for you/);
+  assert.deepEqual(s.tasks(id), ['mine-only done a a took over', 'b-active done a a took over']);
+});
+
+test('finish review drops stale queued wakes when new tasks arrive, deduplicates per cycle, and falls back cleanly on refusal', async t => {
+  let releaseA;
+  const aBusy = new Promise(resolve => { releaseA = resolve; });
+  const aFinishes = [];
+  const s = await stage(t, ['a', 'b'], async ({ agent, text, call }) => {
+    if (agent === 'a' && /opened a room/.test(text)) {
+      const view = await call('work', { add: [{ title: 't1' }] });
+      await call('work', { take: idOf(view, 't1') });
+      await call('work', { done: 't1 ok' });
+      // Stay busy while #finish queues a review wake and then a new task arrives!
+      await aBusy;
+      return 'PASS';
+    }
+    if (agent === 'a' && /Every task in/.test(text)) {
+      aFinishes.push(text);
+      return 'final summary after t2';
+    }
+    if (agent === 'b' && offered(text)) {
+      await call('work', { take: offered(text) });
+      await call('work', { done: 't2 ok' });
+      return 'PASS';
+    }
+    return 'PASS';
+  });
+  const id = await s.rooms.open({ agents: ['a', 'b'], cwd: '/work', text: 'staged finish' });
+  // Wait for t1 to finish and #finish to queue cycle 1 while a is still busy.
+  for (let n = 0; n < 100 && ![...s.room(id).board().values()].some(task => task.state === 'done'); n++) await tick();
+  await tick(); await tick();
+  // Before a finishes its turn, add t2 -> cycle 1 finish wake becomes stale!
+  await s.rooms.add({ room: id, title: 't2' });
+  // Let b finish t2 before a becomes idle, triggering cycle 2 finish wake while cycle 1 is still in a's inbox.
+  for (let n = 0; n < 100 && [...s.room(id).board().values()].filter(task => task.state === 'done').length < 2; n++) await tick();
+  await tick(); await tick();
+  releaseA();
+  await s.settle();
+  assert.equal(aFinishes.length, 1, 'stale cycle 1 wake was dropped; only cycle 2 was delivered once');
+  assert.match(aFinishes[0], /"t2": done by b: t2 ok/);
+  assert.equal(s.room(id).all().filter(record => record.finished).at(-1).finished, 2);
+
+  // Fallback when first reviewer (mute) refuses delivery: no misleading finished record for mute; b takes over.
+  const reviewedBy = [];
+  const s2 = await stage(t, ['mute', 'b'], async ({ agent, text, call }) => {
+    if (agent === 'b' && /opened a room/.test(text)) {
+      const view = await call('work', { add: [{ title: 'solo' }] });
+      await call('work', { take: idOf(view, 'solo') });
+      await call('work', { done: 'solo done' });
+      return 'PASS';
+    }
+    if (/Every task in/.test(text)) {
+      reviewedBy.push(agent);
+      return 'b reviewed it';
+    }
+    return 'PASS';
+  });
+  const id2 = await s2.rooms.open({ agents: ['mute', 'b'], cwd: '/work', text: 'fallback finish' });
+  await s2.settle();
+  assert.deepEqual(reviewedBy, ['b']);
+  const finRecords = s2.room(id2).all().filter(record => record.finished);
+  assert.deepEqual(finRecords.map(({ by, finished }) => [by, finished]), [['b', 1]]);
+});
+
+test('group message with @seat wakes only the mentioned member and ignores emails or expect_reply: false', async t => {
+  const s = await stage(t, ['a', 'b', 'c'], async ({ agent, text, call }) => {
+    if (agent === 'a' && /opened a room/.test(text)) {
+      const room = `room/${id}`;
+      assert.match(await call('send', { to: room, message: 'contact user@b.com or @b/pkg without waking' }), /It wakes nobody/);
+      assert.match(await call('send', { to: room, message: '@b fyi only', expect_reply: false }), /It wakes nobody/);
+      assert.match(await call('send', { to: room, message: 'Hey @b, please check auth.js' }), /Woke b/);
+      return 'PASS';
+    }
+    return 'PASS';
+  });
+  const id = await s.rooms.open({ agents: ['a', 'b', 'c'], cwd: '/work', text: 'mention test' });
+  await s.settle();
+  const bKey = [...s.sessions.keys()].find(key => key.startsWith('b/'));
+  const cKey = [...s.sessions.keys()].find(key => key.startsWith('c/'));
+  assert.equal(cKey, undefined, 'unmentioned seat c is never woken');
+  assert.equal(s.sessions.get(bKey).turns, 1, 'b is woken once for the explicit @b mention');
+  assert.match(s.sessions.get(bKey).heard[0], /^a says to you in room\/\w+:\n\nHey @b, please check auth\.js/);
+  // Unmentioned seat c still sees the @b message as unread and formatted as `- a to b:` on its next wake.
+  await s.rooms.say({ room: id, to: 'c', text: 'catch up' });
+  await s.settle();
+  const cAfter = [...s.sessions.keys()].find(key => key.startsWith('c/'));
+  assert.match(s.sessions.get(cAfter).heard[0], /- a to b: Hey @b, please check auth\.js/);
+});
+
+test('host restart persists room.told atomically without ghost unreads or stalled finish review', async t => {
+  const reviews = [];
+  const play = async ({ agent, text, call }) => {
+    if (agent === 'a' && /opened a room/.test(text)) {
+      const view = await call('work', { add: [{ title: 'item' }] });
+      await call('work', { take: idOf(view, 'item') });
+      await call('work', { done: 'item done' });
+      await call('send', { to: `room/${id}`, message: 'seen before restart' });
+      return 'PASS';
+    }
+    if (/Every task in/.test(text)) { reviews.push(agent); return 'summary ok'; }
+    return 'PASS';
+  };
+  let id;
+  const s = await stage(undefined, ['a', 'b'], play);
+  id = await s.rooms.open({ agents: ['a', 'b'], cwd: '/work', text: 'persist test' });
+  await s.settle();
+  await s.rooms.say({ room: id, to: 'b', text: 'sync b before restart' });
+  await s.settle();
+  assert.deepEqual(reviews, ['a']);
+  await s.rooms.dispose();
+
+  // Atomic state.json exists with no leftover .new temp file.
+  const files = await readdir(join(s.dataRoot, 'hive'));
+  assert(files.includes('state.json'));
+  assert(!files.some(name => name.endsWith('.new')));
+
+  // Restart: b resumes with ZERO ghost unread messages, and resuming does NOT re-trigger completed finish review.
+  const again = await stage(undefined, ['a', 'b'], play, s.dataRoot);
+  await again.settle();
+  await again.rooms.say({ room: id, to: 'b', text: 'after restart' });
+  await again.settle();
+  const bAfter = again.sessions.get('b/2').heard[0];
+  assert.doesNotMatch(bAfter, /New:/, 'messages seen before restart do not reappear as New:');
+  assert.deepEqual(reviews, ['a'], 'completed finish review is not re-run after restart');
+  await again.rooms.dispose();
+
+  // Simulate crash before `{ finished }` was persisted: strip finished record from rooms.jsonl and restart.
+  const logFile = join(s.dataRoot, 'hive', 'rooms.jsonl');
+  const keptRows = (await readFile(logFile, 'utf8')).split('\n').filter(Boolean).filter(line => !JSON.parse(line).record?.finished);
+  await writeFile(logFile, `${keptRows.join('\n')}\n`);
+  const third = await stage(t, ['a', 'b'], play, s.dataRoot);
+  await third.settle();
+  await third.rooms.say({ room: id, to: 'b', text: 'wake room' });
+  await third.settle();
+  assert.deepEqual(reviews, ['a', 'a'], 'unfinished review recovers cleanly on resume without stalling');
+});
+
+test('nextTaskId avoids board collisions and room.seats stays in deterministic RoomLog before() order', async t => {
+  const scripted = ['dup01', 'dup01', 'ok123'];
+  let idx = 0;
+  const fresh = nextTaskId(new Map([['tdup01', {}]]), () => scripted[idx++]);
+  assert.equal(fresh, 'tok123');
+
+  // Deliver seat records in reverse order on one host and forward order on another: both converge on identical order.
+  const rOpen = { id: '1.h1.a', at: [1, 'h1'], time: Date.now(), by: 'you', open: { title: 'order', cwd: '/work' } };
+  const rSeatA = { id: '2.h1.b', at: [2, 'h1'], time: Date.now(), by: 'you', seat: { id: 'alpha', agent: 'a', node: 'h1', label: 'A' } };
+  const rSeatB = { id: '3.h2.c', at: [3, 'h2'], time: Date.now(), by: 'you', seat: { id: 'beta', agent: 'b', node: 'h2', label: 'B' } };
+  const host1 = await stage(t, ['a'], async () => 'PASS', undefined, 'n1');
+  const host2 = await stage(t, ['b'], async () => 'PASS', undefined, 'n2');
+  const r1 = host1.node.feed('t/sync1'), r2 = host2.node.feed('t/sync1');
+  void r1; void r2;
+  // Replay records via join in opposite orders.
+  const f1 = host1.node.feed('t/rord'), f2 = host2.node.feed('t/rord');
+  f1.append(rOpen); f1.append(rSeatA); f1.append(rSeatB);
+  f2.append(rOpen); f2.append(rSeatB); f2.append(rSeatA);
+  const w1 = host1.node.link(host2.node.id, frame => setImmediate(() => w2.receive(JSON.parse(JSON.stringify(frame)))));
+  const w2 = host2.node.link(host1.node.id, frame => setImmediate(() => w1.receive(JSON.parse(JSON.stringify(frame)))));
+  host1.rooms.join('rord', host2.node.id);
+  host2.rooms.join('rord', host1.node.id);
+  for (let n = 0; n < 30; n++) await tick();
+  // Verify through labelOf/reach/RoomLog that both hosts hold seats in canonical before() order: ['alpha', 'beta'].
+  assert.deepEqual([...host1.room('rord').seats().keys()], ['alpha', 'beta']);
+  assert.deepEqual([...host2.room('rord').seats().keys()], ['alpha', 'beta']);
+  // Verify #known seat order via error message listing room.seats.keys() in insertion order!
+  await assert.rejects(host1.rooms.reach('room/rord/nobody'), /there are alpha, beta$/);
+  await assert.rejects(host2.rooms.reach('room/rord/nobody'), /there are alpha, beta$/);
+});
+
+test('restarted host wakes orphaned doing seat via level-triggered patrol when another task is added', async t => {
+  let root, releaseCrash;
+  const crashHold = new Promise(resolve => { releaseCrash = resolve; });
+  const s1 = await stage(t, ['a', 'b'], async ({ agent, text, call }) => {
+    if (/opened a room/.test(text)) {
+      const view = await call('work', { add: [{ title: 'orphan job', for: 'a' }] });
+      await call('work', { take: idOf(view, 'orphan job') });
+      // Stay mid-turn so host 1 crashes before rested()/#letGo runs, leaving the task in `doing` on disk.
+      await crashHold;
+      return 'never';
+    }
+    return 'PASS';
+  });
+  root = s1.dataRoot;
+  const id = await s1.rooms.open({ agents: ['a', 'b'], cwd: '/work', text: 'start' });
+  for (let n = 0; n < 40 && s1.room(id).board().size === 0; n++) await tick();
+  const orphanId = [...s1.room(id).board().keys()][0];
+  for (let n = 0; n < 40 && s1.room(id).board().get(orphanId)?.state !== 'doing'; n++) await tick();
+  assert.equal(s1.room(id).board().get(orphanId).state, 'doing');
+  await s1.rooms.dispose();
+  t.after(() => releaseCrash());
+
+  // Host 2 restarts on same dataRoot: room starts resting, then a new task for b clears resting and patrols a's orphaned doing task.
+  const nudged = [];
+  const s2 = await stage(t, ['a', 'b'], async ({ agent, text, call }) => {
+    if (agent === 'a' && /You still have/.test(text)) {
+      nudged.push(text);
+      await call('work', { done: 'recovered after restart' });
+      return 'done';
+    }
+    const offeredId = offered(text);
+    if (offeredId) { await call('work', { take: offeredId }); await call('work', { done: `${agent} finished` }); }
+    return 'PASS';
+  }, root);
+  await s2.rooms.add({ room: id, title: 'unrelated task for b', to: 'b' });
+  await s2.settle();
+  assert.equal(nudged.length, 1, 'level-triggered patrol woke orphaned seat a without direct message to a');
+  assert.equal(s2.room(id).board().get(orphanId).state, 'done');
+  assert.equal(s2.room(id).board().get(orphanId).result, 'recovered after restart');
+});
+
+test('dual-held tasks prefer doing over need and notify when either held task is taken away', async t => {
+  let secondHeld, doneRes;
+  const s = await stage(t, ['a', 'b'], async ({ agent, text, call }) => {
+    if (agent === 'a' && /opened a room/.test(text)) {
+      const view = await call('work', { add: [{ title: 'first need', for: 'a' }, { title: 'second doing', for: 'a' }] });
+      await call('work', { take: idOf(view, 'first need') });
+      await call('work', { ask: 'which option?' });
+      secondHeld = idOf(view, 'second doing');
+      return 'asked on first';
+    }
+    if (agent === 'a' && /finish your doing task/.test(text)) {
+      doneRes = await call('work', { done: 'completed doing task' });
+      return 'finished doing';
+    }
+    return 'PASS';
+  });
+  const id = await s.rooms.open({ agents: ['a', 'b'], cwd: '/work', text: 'dual hold' });
+  await s.settle();
+  const [t1, t2] = [...s.room(id).board().values()];
+  assert.equal(t1.state, 'need');
+  assert.equal(t2.id, secondHeld);
+
+  // Inject a concurrent CRDT record giving `a` the second task (`doing`) while `a` still holds `t1` (`need`).
+  const rExtra = { id: `99.remote.x`, at: [99, 'remote'], time: Date.now(), by: 'remote', task: t2.id, on: t2.rev, change: { state: 'doing', who: 'a' } };
+  const otherNode = await stage(t, ['b'], async () => 'PASS', undefined, 'remote');
+  otherNode.node.feed(`t/${id}`).append(rExtra);
+  const w1 = s.node.link(otherNode.node.id, frame => setImmediate(() => w2.receive(JSON.parse(JSON.stringify(frame)))));
+  const w2 = otherNode.node.link(s.node.id, frame => setImmediate(() => w1.receive(JSON.parse(JSON.stringify(frame)))));
+  s.rooms.join(id, otherNode.node.id);
+  for (let n = 0; n < 30 && s.room(id).board().get(t2.id)?.state !== 'doing'; n++) await tick();
+  assert.equal(s.room(id).board().get(t2.id).state, 'doing');
+
+  // Now `a` calls work(done): must target `t2` (doing), NOT `t1` (need)!
+  await s.rooms.say({ room: id, to: 'a', text: 'finish your doing task' });
+  await s.settle();
+  assert.match(doneRes, new RegExp(`${t2.id} is done`));
+  assert.equal(s.room(id).board().get(t2.id).state, 'done');
+  assert.equal(s.room(id).board().get(t1.id).state, 'need', 'need task stays intact while doing task finishes');
+
+  // Now give `a` a third doing task concurrently and have `b` take `t1`: `a` must be told "Leave it as it is." for `t1`.
+  await s.rooms.add({ room: id, title: 'third doing', to: 'a' });
+  await s.settle();
+  const t3 = [...s.room(id).board().values()].find(t => t.title === 'third doing');
+  const r3 = { id: `100.remote.y`, at: [100, 'remote'], time: Date.now(), by: 'remote', task: t3.id, on: t3.rev, change: { state: 'doing', who: 'a' } };
+  otherNode.node.feed(`t/${id}`).append(r3);
+  for (let n = 0; n < 30 && s.room(id).board().get(t3.id)?.state !== 'doing'; n++) await tick();
+  const heardBefore = s.sessions.get('a/1').heard.length;
+  const rTake1 = { id: `101.remote.z`, at: [101, 'remote'], time: Date.now(), by: 'b', task: t1.id, on: t1.rev, change: { state: 'doing', who: 'b' } };
+  otherNode.node.feed(`t/${id}`).append(rTake1);
+  await s.settle();
+  assert.ok(s.sessions.get('a/1').heard.slice(heardBefore).some(m => m.includes(`${t1.id} "first need"`) && m.includes('Leave it as it is.')), 'notified about lost held task even while holding another task');
+});
+
+test('finish review summary is not swallowed when reviewer posts to room mid-turn, and batch work(add) supports forward needs and rejects cycles atomically', async t => {
+  let batchErr, cycleErr, partialErr;
+  const s = await stage(t, ['a', 'b'], async ({ agent, text, call }) => {
+    if (/opened a room/.test(text)) {
+      // Atomic failure: invalid second task must not leave first task on the board.
+      try { await call('work', { add: [{ title: 'ShouldNotLand' }, { title: '' }] }); } catch (error) { partialErr = error; }
+      // Cycle rejection: mutual forward dependency must throw and add zero tasks.
+      try { await call('work', { add: [{ title: 'CycleA', needs: ['CycleB'] }, { title: 'CycleB', needs: ['CycleA'] }] }); } catch (error) { cycleErr = error; }
+      // Self-cycle rejection.
+      try { await call('work', { add: [{ title: 'SelfLoop', needs: ['SelfLoop'] }] }); } catch (error) { batchErr = error; }
+      // Valid forward reference inside same batch: Deploy references Build listed after it.
+      const view = await call('work', { add: [{ title: 'Deploy', needs: ['Build'] }, { title: 'Build' }] });
+      await call('work', { take: idOf(view, 'Build') });
+      await call('work', { done: 'built' });
+      return 'started';
+    }
+    if (/Every task in/.test(text)) {
+      // Post a status note to the room mid-turn (sets seat.spoke = true), then return final closing summary!
+      await call('send', { to: `room/${id}`, message: 'Quick note before final summary.' });
+      return 'All verified.\nBuild and deploy are green.';
+    }
+    const offeredId = offered(text);
+    if (offeredId) { await call('work', { take: offeredId }); await call('work', { done: 'deployed' }); }
+    return 'PASS';
+  });
+  const id = await s.rooms.open({ agents: ['a', 'b'], cwd: '/work', text: 'batch and finish' });
+  await s.settle();
+  assert.match(partialErr?.message ?? '', /needs a title/);
+  assert.match(cycleErr?.message ?? '', /cycle/);
+  assert.match(batchErr?.message ?? '', /cycle/);
+  const board = [...s.room(id).board().values()];
+  assert.deepEqual(board.map(t => t.title), ['Deploy', 'Build'], 'failed batches added zero tasks');
+  assert.deepEqual(board[0].needs, [board[1].id], 'forward reference resolved to Build id');
+  assert.ok(board.every(t => t.state === 'done'));
+  const toPerson = s.room(id).all().filter(r => r.say && r.to?.includes('you'));
+  assert.ok(toPerson.some(r => /All verified\.\nBuild and deploy are green\./.test(r.say)), 'finish closing summary reached the person despite mid-turn send to room');
+});
+
+test('seat display names work across send, for, @mention, and room commands; multi-room routing prefers active room and peers lists asleep seats', async t => {
+  const bHeard = [], peersSeen = [];
+  let seatBName = '', r1, r2;
+  const s = await stage(t, ['a', 'b'], async ({ agent, text, call }) => {
+    if (agent === 'a' && /opened a room/.test(text) && /中文房间/.test(text)) {
+      const seatB = [...s.room(r1).seats().values()].find(seat => seat.id === 'b');
+      seatBName = seatB.name;
+      assert.ok(seatBName && /[^\x00-\x7f]/.test(seatBName), `expected Chinese seat name, got ${seatBName}`);
+      // Use display name in work(add for), @mention in group post, and direct send(to: seatBName).
+      await call('work', { add: [{ title: 'named task', for: seatBName }] });
+      const postReply = await call('send', { to: `room/${r1}`, message: `@${seatBName} 请检查一下` });
+      assert.match(postReply, /Woke b/);
+      await call('send', { to: seatBName, message: 'direct by name' });
+      assert.match(await call('wait'), /b replied by name/);
+      return 'done r1';
+    }
+    if (agent === 'b' && /direct by name/.test(text)) return 'b replied by name';
+    if (agent === 'b' && /says to you/.test(text)) { bHeard.push(text); return 'PASS'; }
+    if (agent === 'b' && /named task/.test(text)) {
+      const offeredId = offered(text);
+      if (offeredId) { await call('work', { take: offeredId }); await call('work', { done: 'b done' }); }
+      return 'PASS';
+    }
+    if (agent === 'a' && /ask in room 1/.test(text)) {
+      await call('send', { to: 'b', message: 'routed to active room 1' });
+      await call('wait');
+      return 'asked in r1';
+    }
+    if (agent === 'a' && /check asleep/.test(text)) {
+      peersSeen.push(await call('peers'));
+      return 'checked';
+    }
+    if (agent === 'b' && /routed to active room 1/.test(text)) return 'reply in r1';
+    return 'PASS';
+  });
+  r1 = await s.rooms.open({ title: '中文房间协作', agents: ['a', 'b'], cwd: '/work', text: '中文房间开工' });
+  await s.settle();
+  assert.ok(bHeard.some(m => m.includes(`@${seatBName}`)), 'Chinese @seat.name woke seat b');
+  assert.equal([...s.room(r1).board().values()][0].for, 'b', 'work(add for: seat.name) canonicalized to seat.id');
+
+  // Room command say() with seat display name works too.
+  await s.rooms.say({ room: r1, to: seatBName, text: 'person speaks by name' });
+  await s.settle();
+  const aKey = [...s.sessions.keys()].find(k => k.startsWith('a/'));
+  const bKey = [...s.sessions.keys()].find(k => k.startsWith('b/'));
+  assert.ok(s.sessions.get(bKey).heard.some(m => /person speaks by name/.test(m)));
+
+  // Second room sharing the SAME live seats (via agent work(title, with)): speaking in older r1 routes `send(to: 'b')` to r1 (active turn room), not newer r2!
+  const r2View = await s.peers.call(aKey, 'work', { title: 'Second Room', with: [bKey] });
+  s.peers.ended(aKey);
+  r2 = /^room\/(\w+)/.exec(r2View)[1];
+  await s.rooms.say({ room: r1, to: 'a', text: 'ask in room 1' });
+  await s.settle();
+  assert.ok(s.room(r1).all().some(r => r.say === 'routed to active room 1'), 'ask recorded in active room r1');
+  assert.equal(s.room(r2).all().some(r => r.say === 'routed to active room 1'), false, 'ask did not leak into newer room r2');
+
+  // Evict b's live session (`gone`): peers called by a lists b as asleep!
+  s.sessions.delete(bKey);
+  s.peers.gone(bKey);
+  await s.rooms.say({ room: r1, to: 'a', text: 'check asleep' });
+  await s.settle();
+  assert.match(peersSeen[0], new RegExp(`- ${bKey}: .*asleep \\(room\\/`));
+});
+
+test('dropping a task clears prior question, options, and answer, and restart compacts duplicate rows in rooms.jsonl', async t => {
+  const s1 = await stage(t, ['a', 'b'], async ({ agent, text, call }) => {
+    if (/opened a room/.test(text)) {
+      const view = await call('work', { add: [{ title: 'qa task', for: 'a' }] });
+      await call('work', { take: idOf(view, 'qa task') });
+      await call('work', { ask: 'Postgres or SQLite?', options: ['pg', 'sqlite'] });
+      return 'waiting answer';
+    }
+    if (/The answer: pg/.test(text)) {
+      await call('work', { drop: 'cannot reach db' });
+      return 'dropped';
+    }
+    return 'PASS';
+  });
+  const id = await s1.rooms.open({ agents: ['a', 'b'], cwd: '/work', text: 'qa drop test' });
+  await s1.settle();
+  const taskId = [...s1.room(id).board().keys()][0];
+  await s1.rooms.answer({ room: id, task: taskId, text: 'pg' });
+  await s1.settle();
+  const afterDrop = s1.room(id).board().get(taskId);
+  assert.equal(afterDrop.state, 'open');
+  assert.equal(afterDrop.question, null, 'drop cleared stale question');
+  assert.deepEqual(afterDrop.options, [], 'drop cleared stale options');
+  assert.equal(afterDrop.answer, null, 'drop cleared stale answer');
+  await s1.rooms.dispose();
+
+  // Append duplicate record rows + 6 redundant seat binding rows to rooms.jsonl and restart.
+  const file = join(s1.dataRoot, 'hive', 'rooms.jsonl');
+  const beforeText = await readFile(file, 'utf8');
+  const firstRecordLine = beforeText.trim().split('\n').find(line => JSON.parse(line).record);
+  const extra = [
+    firstRecordLine,
+    firstRecordLine,
+    ...Array.from({ length: 6 }, (_, i) => JSON.stringify({ room: id, seat: 'a', handle: `a/${i + 10}`, cwd: `/work/${i}` })),
+  ].join('\n') + '\n';
+  await appendFile(file, extra, 'utf8');
+  const bloatedLines = (await readFile(file, 'utf8')).trim().split('\n').length;
+
+  const s2 = await stage(t, ['a', 'b'], async () => 'PASS', s1.dataRoot);
+  await s2.rooms.ready;
+  const compactedLines = (await readFile(file, 'utf8')).trim().split('\n').length;
+  assert.ok(compactedLines < bloatedLines - 5, `expected compaction (${compactedLines} < ${bloatedLines - 5})`);
+  // Latest binding (`a/15`, `/work/5`) is preserved in the compacted file.
+  const compactedRows = (await readFile(file, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+  const aBindings = compactedRows.filter(row => !row.record && row.seat === 'a');
+  assert.deepEqual(aBindings, [{ room: id, seat: 'a', handle: 'a/15', cwd: '/work/5' }]);
 });
 
 test('at random: no task is left in idle hands, and nothing runs on for ever', async () => {

@@ -26,6 +26,7 @@
 // counts: finished, then longer, then earlier. Nothing is locked and nothing is lost: a
 // second finished result stays beside the first.
 export const before = (a, b) => a.at[0] - b.at[0] || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+const STATES = new Set(['open', 'doing', 'need', 'done']);
 
 export class RoomLog {
   records = new Map();
@@ -82,8 +83,11 @@ export class RoomLog {
       if (record.on) (on.get(record.on) ?? on.set(record.on, []).get(record.on)).push(record);
     }
     /** The furthest this change was carried: its best continuation, and every finish beside it. */
+    const seen = new Set();
     const follow = record => {
-      const ways = (on.get(record.id) ?? []).map(next => ({ next, ...follow(next) }));
+      seen.add(record.id);
+      const ways = (on.get(record.id) ?? []).filter(next => !seen.has(next.id)).map(next => ({ next, ...follow(next) }));
+      seen.delete(record.id);
       ways.sort((a, b) => b.done - a.done || b.path.length - a.path.length || before(a.next, b.next));
       const [best] = ways, finishes = ways.flatMap(way => way.finishes);
       const done = record.change?.state === 'done';
@@ -97,7 +101,9 @@ export class RoomLog {
       for (const { change, time } of path) {
         if (!change) continue;
         if (change.state === 'doing' && change.who !== undefined) task.since = time;
-        Object.assign(task, change);
+        const { state, ...rest } = change;
+        Object.assign(task, rest);
+        if (STATES.has(state)) task.state = state;
       }
       task.rev = path.at(-1).id;
       task.time = path.at(-1).time;

@@ -118,20 +118,22 @@ export class Node {
   // ── who is there ───────────────────────────────────────────────────────────
 
   /** Publish this node's card: whom it is linked to and what it offers. */
-  #introduce() {
-    const seq = Math.max(this.clock(), (this.cards.get(this.id)?.seq ?? 0) + 1);
+  #introduce(minSeq = 0) {
+    const seq = Math.max(this.clock(), (this.cards.get(this.id)?.seq ?? 0) + 1, minSeq + 1);
     this.#learn([this.id, seq, [...this.links.keys()], this.boot]);
   }
 
   #learn([id, seq, links, boot], from) {
-    if (this.retired || seq <= (this.cards.get(id)?.seq ?? -1)) return;
-    if (id === this.id && from) {
-      // An earlier life still going round is answered once. One that answers back is
-      // alive: two nodes with one name would write the same feeds, so this one stops.
+    if (this.retired) return;
+    const current = this.cards.get(id);
+    if (id === this.id && from && boot !== this.boot && seq >= (current?.seq ?? -1)) {
+      // An earlier life still going round (including a same-tick seq tie) is answered once.
+      // One that answers back is alive: two nodes with one name would write the same feeds, so this one stops.
       if (this.rival === boot) return this.#retire();
       this.rival = boot;
-      return this.#introduce();
+      return this.#introduce(seq);
     }
+    if (seq <= (current?.seq ?? -1) || (id === this.id && from)) return;
     this.cards.set(id, { seq, links, boot });
     this.#forget();
     for (const link of this.links.values()) if (link !== from) link.post(['node', id, seq, links, boot]);
@@ -238,6 +240,7 @@ export class Node {
     const reader = link.serving.get(ch);
     if (!reader) return;
     if (type === 'close') { link.serving.delete(ch); return this.#stopServing(reader); }
+    if (type !== 'ack') return;
     const [epoch, done] = args;
     if (epoch !== reader.epoch) return; // about the writer's earlier life
     while (reader.inflight[0]?.[0] <= done) this.#landed(link, reader, reader.inflight.shift());

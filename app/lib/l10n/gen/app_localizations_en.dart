@@ -15032,6 +15032,103 @@ class L10nEn extends L10n {
   }
 
   @override
+  String hiveMsgInRoomToYou(String room) {
+    return 'to you in “$room”';
+  }
+
+  @override
+  String hiveMsgInRoomToAll(String room) {
+    return 'in “$room”';
+  }
+
+  @override
+  String hiveMsgOpenedRoom(String room) {
+    return 'opened “$room”';
+  }
+
+  @override
+  String hiveMsgEachAlone(String room) {
+    return 'each alone in “$room”';
+  }
+
+  @override
+  String hiveMsgAssignedInRoom(String room) {
+    return 'assigned a task in “$room”';
+  }
+
+  @override
+  String hiveMsgAnsweredInRoom(String room) {
+    return 'answered in “$room”';
+  }
+
+  @override
+  String get hiveMsgTookOver => 'took over';
+
+  @override
+  String get hiveMsgCompletedTask => 'completed';
+
+  @override
+  String get hiveMsgTaskOffer => 'free task';
+
+  @override
+  String get hiveMsgTaskAssigned => 'task assigned';
+
+  @override
+  String get hiveMsgTaskReminder => 'reminder';
+
+  @override
+  String get hiveMsgTaskRefusedNote => 'The previous action wasn\'t allowed; try another way or ask';
+
+  @override
+  String get hiveMsgSynthesize => 'synthesize';
+
+  @override
+  String get hiveMsgFinalReview => 'all done · review';
+
+  @override
+  String get hiveMsgFinalReviewBody =>
+      'All tasks are done. Check that the whole holds together and summarize the result.';
+
+  @override
+  String get hiveMsgNotice => 'Hive message';
+
+  @override
+  String get hiveMsgEmptyReply => 'Finished without saying anything';
+
+  @override
+  String hiveMsgContextTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count tasks', one: '1 task');
+    return '$_temp0';
+  }
+
+  @override
+  String hiveMsgContextNews(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count updates', one: '1 update');
+    return '$_temp0';
+  }
+
+  @override
+  String hiveMsgContextRoom(String room) {
+    return '“$room”';
+  }
+
+  @override
+  String get hiveMsgTaskYours => 'yours';
+
+  @override
+  String hiveMsgTaskDoneBy(String who) {
+    return 'done by $who';
+  }
+
+  @override
+  String hiveMsgTaskDoingBy(String who) {
+    return '$who working';
+  }
+
+  @override
+  String get hiveMsgSessionReset => 'New session started for this room';
+
+  @override
   String get hostDetailsConnectionType => 'Connection type';
 
   @override

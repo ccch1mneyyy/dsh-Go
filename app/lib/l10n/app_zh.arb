@@ -9023,6 +9023,107 @@
       }
     }
   },
+  "hiveMsgInRoomToYou": "在「{room}」对你说",
+  "@hiveMsgInRoomToYou": {
+    "placeholders": {
+      "room": {
+        "type": "String"
+      }
+    }
+  },
+  "hiveMsgInRoomToAll": "在「{room}」对大家说",
+  "@hiveMsgInRoomToAll": {
+    "placeholders": {
+      "room": {
+        "type": "String"
+      }
+    }
+  },
+  "hiveMsgOpenedRoom": "发起了群「{room}」",
+  "@hiveMsgOpenedRoom": {
+    "placeholders": {
+      "room": {
+        "type": "String"
+      }
+    }
+  },
+  "hiveMsgEachAlone": "在「{room}」各想各的",
+  "@hiveMsgEachAlone": {
+    "placeholders": {
+      "room": {
+        "type": "String"
+      }
+    }
+  },
+  "hiveMsgAssignedInRoom": "在「{room}」指派任务",
+  "@hiveMsgAssignedInRoom": {
+    "placeholders": {
+      "room": {
+        "type": "String"
+      }
+    }
+  },
+  "hiveMsgAnsweredInRoom": "在「{room}」回复",
+  "@hiveMsgAnsweredInRoom": {
+    "placeholders": {
+      "room": {
+        "type": "String"
+      }
+    }
+  },
+  "hiveMsgTookOver": "已接手",
+  "hiveMsgCompletedTask": "已完成",
+  "hiveMsgTaskOffer": "新任务",
+  "hiveMsgTaskAssigned": "派发任务",
+  "hiveMsgTaskReminder": "继续任务",
+  "hiveMsgTaskRefusedNote": "上次操作未获允许，可换个方式或向你确认",
+  "hiveMsgSynthesize": "汇总复核",
+  "hiveMsgFinalReview": "全部完成 · 复核",
+  "hiveMsgFinalReviewBody": "所有任务已完成，检查整体是否一致并总结结果。",
+  "hiveMsgNotice": "蜂巢消息",
+  "hiveMsgEmptyReply": "未输出回复内容",
+  "hiveMsgContextTasks": "{count} 项任务",
+  "@hiveMsgContextTasks": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "hiveMsgContextNews": "{count} 条动态",
+  "@hiveMsgContextNews": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "hiveMsgContextRoom": "群「{room}」",
+  "@hiveMsgContextRoom": {
+    "placeholders": {
+      "room": {
+        "type": "String"
+      }
+    }
+  },
+  "hiveMsgTaskYours": "进行中",
+  "hiveMsgTaskDoneBy": "{who} 已完成",
+  "@hiveMsgTaskDoneBy": {
+    "placeholders": {
+      "who": {
+        "type": "String"
+      }
+    }
+  },
+  "hiveMsgTaskDoingBy": "{who} 进行中",
+  "@hiveMsgTaskDoingBy": {
+    "placeholders": {
+      "who": {
+        "type": "String"
+      }
+    }
+  },
+  "hiveMsgSessionReset": "原会话未恢复，已在新会话继续",
   "hostDetailsConnectionType": "连接方式",
   "hostDetailsSshNetworkHint": "通过 SSH 隧道连接。此连接不提供 LAN / P2P 路径检测或延迟测量。",
   "hubSessionDetails": "对话详情",

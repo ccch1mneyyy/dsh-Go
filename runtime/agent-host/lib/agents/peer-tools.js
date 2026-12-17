@@ -19,7 +19,7 @@ export const PEER_TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        to: { type: 'string', description: 'An agent name or an address. A room (room/…) tells everybody there and wakes nobody.' },
+        to: { type: 'string', description: 'An agent name or an address. A room (room/…) tells everybody there (wakes nobody unless you @<seat> someone; use room/…/<seat> to ask one directly).' },
         folder: { type: 'string', description: 'With an agent name: where it works. Default: here, or the folder of the same name on another device.' },
         message: { type: 'string', description: 'Its first line is the point in one sentence, for people who only glance; the rest follows.' },
         reply_to: { type: 'string', description: 'The ask this answers, such as a7, instead of `to`.' },
@@ -39,7 +39,7 @@ export const PEER_TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        from: { type: 'string', description: 'An address from peers, a room (room/…), or an ask whose answer came cut.' },
+        from: { type: 'string', description: 'An address from peers, a room (room/…), a room task (room/…/t…), or an ask whose answer came cut.' },
         count: { type: 'number', description: 'Default 5. With 1 the message comes whole.' },
         before: { type: 'string', description: 'Only messages before this id.' },
       },

@@ -64,9 +64,8 @@ final _hiveDefaultsProvider = Provider.autoDispose.family<void, _HiveHostClient>
   var allLoaded = true;
   for (final id in agents.split('\n')) {
     final picked = ref.watch(
-      agentHostDefaultsProvider((host: target.host, backend: id)).select(
-        (d) => (loaded: d.loaded, model: d.model, mode: d.mode, effort: d.effort),
-      ),
+      agentHostDefaultsProvider((host: target.host, backend: id))
+          .select((d) => (loaded: d.loaded, model: d.model, mode: d.mode, effort: d.effort)),
     );
     if (!picked.loaded) {
       allLoaded = false;
@@ -306,6 +305,9 @@ class HiveRoom {
       : const [];
 
   bool get over => view.tasks.isNotEmpty && done == view.tasks.length;
+
+  /// Every task is done and a closing review has been asked for all of them.
+  bool get finished => view.allFinished;
 
   int get last => view.records.lastOrNull?.time ?? 0;
   int get done => view.tasks.values.where((task) => task.state == RoomTaskState.done).length;
@@ -625,11 +627,136 @@ String hiveAgentName(String id, String label) => switch (id) {
   _ => label,
 };
 
+/// Grace window bridging the short gap between a cross-device `#finish` record (or
+/// direct ask handoff) and the remote host reporting `busy`, without permanently leaking
+/// the relay when no closing reply follows.
+const _relayGrace = Duration(seconds: 15);
+
+enum _RelayNeed { none, grace, hold }
+
+_RelayNeed _relayNeed(HiveModel model) {
+  var need = _RelayNeed.none;
+
+  bool roomActive(HiveRoom room) => room.cells.entries.any((entry) {
+    if (entry.key == roomYou) return false;
+    final cell = model.cells[entry.value];
+    return cell != null && cell.room == room.id && (cell.busy || cell.asked || cell.waiting);
+  });
+
+  for (final room in model.rooms) {
+    if (!room.spread || room.view.paused) continue;
+    if (roomActive(room)) return _RelayNeed.hold;
+    if (room.view.tasks.isNotEmpty && !room.finished) return _RelayNeed.hold;
+    if (!room.view.settled) need = _RelayNeed.grace;
+  }
+
+  final byHost = {
+    for (final source in model.devices)
+      if (source.view.id.isNotEmpty) source.view.id: source.view,
+  };
+  String? askKey(HiveSource source, HiveTalk talk) =>
+      talk.ask == null || talk.ask!.contains('@') ? talk.ask : '${source.host.kind.name}:${source.host.id}:${talk.ask}';
+  final answered = {
+    for (final source in model.devices)
+      for (final talk in source.view.talk)
+        if (talk.kind == PeerMessageKind.answer || talk.kind == PeerMessageKind.noAnswer) ?askKey(source, talk),
+  };
+
+  (HiveHostView?, String, String) resolve(HiveSource source, String address) {
+    final at = address.lastIndexOf('@');
+    if (at < 0) return (source.view, source.view.id, address);
+    final host = address.substring(at + 1);
+    return (byHost[host], host, address.substring(0, at));
+  }
+
+  bool sessionActive(HiveHostView? view, String key) {
+    if (view == null) return false;
+    if (key.startsWith('room/')) {
+      final parts = key.split('/');
+      if (parts.length >= 3) {
+        return view.sessions.any(
+          (session) => (session.busy || session.waiting) && session.room == parts[1] && session.seat == parts[2],
+        );
+      }
+    }
+    final hasSession = key.contains('/');
+    return view.sessions.any(
+      (session) => (session.busy || session.waiting) && (hasSession ? session.key == key : session.agent == key),
+    );
+  }
+
+  for (final source in model.devices) {
+    for (final talk in source.view.talk) {
+      if (talk.kind != PeerMessageKind.ask) continue;
+      final ask = askKey(source, talk);
+      if (ask == null || answered.contains(ask)) continue;
+      if (!talk.from.contains('@') && !talk.to.contains('@')) continue;
+      final (fromView, fromHost, fromKey) = resolve(source, talk.from);
+      final (toView, toHost, toKey) = resolve(source, talk.to);
+      if (fromHost == toHost) continue;
+      if (sessionActive(fromView, fromKey) || sessionActive(toView, toKey)) return _RelayNeed.hold;
+      if (fromView != null && toView != null) need = _RelayNeed.grace;
+    }
+  }
+
+  return need;
+}
+
+/// Keeps an active container-level subscription to [hiveSourcesProvider] while cross-device
+/// work is in flight so Riverpod does not pause [_hiveViewProvider] streams or drop the
+/// phone's relay [_hiveNodeProvider] when no hive page is open, and releases it once every
+/// cross-device room settles and every cross-device direct ask closes.
+final _hiveRelayProvider = Provider<_HiveRelay>((ref) {
+  final relay = _HiveRelay(ref.container);
+  ref.onDispose(relay.dispose);
+  return relay;
+});
+
+class _HiveRelay {
+  _HiveRelay(this._container);
+
+  final ProviderContainer _container;
+  ProviderSubscription<List<HiveSource>>? _hold;
+  Timer? _grace;
+  bool _disposed = false;
+
+  void sync(HiveModel model) {
+    if (_disposed) return;
+    switch (_relayNeed(model)) {
+      case _RelayNeed.hold:
+        _grace?.cancel();
+        _grace = null;
+        _ensureHeld();
+      case _RelayNeed.grace:
+        _ensureHeld();
+        _grace ??= Timer(_relayGrace, _release);
+      case _RelayNeed.none:
+        _release();
+    }
+  }
+
+  void _ensureHeld() {
+    _hold ??= _container.listen(hiveSourcesProvider, (_, next) => sync(HiveModel.of(next)));
+  }
+
+  void _release() {
+    _grace?.cancel();
+    _grace = null;
+    _hold?.close();
+    _hold = null;
+  }
+
+  void dispose() {
+    _disposed = true;
+    _release();
+  }
+}
+
 /// The hive now. While agents on several devices work together it stays, with no page open
 /// too: they hear each other through this phone.
 final hiveProvider = Provider.autoDispose<HiveModel>((ref) {
   final model = HiveModel.of(ref.watch(hiveSourcesProvider));
-  if (model.rooms.any((room) => room.spread && !room.over && !room.view.paused)) ref.keepAlive();
+  ref.read(_hiveRelayProvider).sync(model);
   return model;
 });
 

@@ -61,12 +61,16 @@ export class Neighbours {
   #told(entry, entries) {
     for (const [, { here, room, nodes }] of entries) {
       if (here?.id && here.id !== this.#rooms.self) {
-        const before = this.#hosts.get(here.id)?.at;
+        const prev = this.#hosts.get(here.id), before = prev?.at;
         if (before && before !== entry) this.#forget(before);
         entry.host = here.id;
-        this.#hosts.set(here.id, { id: here.id, name: here.name, agents: here.agents ?? [], sessions: here.sessions ?? [], at: entry });
+        const nextSessions = here.sessions ?? [];
+        const freed = before === entry && prev?.sessions?.some(old => old.room && (old.busy || old.waiting)
+          && !nextSessions.some(cur => cur.room === old.room && cur.seat === old.seat && (cur.busy || cur.waiting)));
+        this.#hosts.set(here.id, { id: here.id, name: here.name, agents: here.agents ?? [], sessions: nextSessions, at: entry });
         entry.inbox ??= this.#node.listen(entry.node);
         if (before !== entry) queueMicrotask(() => this.#rooms.reachChanged(here.id, true));
+        else if (freed) queueMicrotask(() => this.#rooms.hostIdle?.(here.id));
       }
       if (room && nodes?.includes(this.#rooms.self)) this.#rooms.join(room, entry.node);
     }
@@ -77,12 +81,15 @@ export class Neighbours {
     clearTimeout(entry.timer);
     entry.feed?.close();
     entry.inbox?.close();
+    this.#rooms.nodeGone?.(entry.node);
     this.#node.feeds.delete(`to/${entry.node}`);
     this.#seen.delete(entry.node);
     if (this.#hosts.get(entry.host)?.at !== entry) return;
     const { name } = this.#hosts.get(entry.host);
     this.#hosts.delete(entry.host);
-    this.#peers.lost(entry.host, `${name} is out of reach`);
+    const why = `${name} is out of reach`;
+    this.#peers.lost(entry.host, why);
+    this.#rooms.hostLost?.(entry.host, why);
   }
 
   reaches(host) {
@@ -92,6 +99,11 @@ export class Neighbours {
 
   nameOf(host) {
     return this.#hosts.get(host)?.name ?? 'another device';
+  }
+
+  /** The node currently serving `host`, for on-demand feed subscription before `hive` catches up. */
+  nodeOf(host) {
+    return this.#hosts.get(host)?.at?.node;
   }
 
   // ── as peers.js sees them ──────────────────────────────────────────────────
@@ -106,14 +118,23 @@ export class Neighbours {
       .flatMap(({ id: host, name, agents }) => agents.map(({ id, label }) => ({ id: `${id}@${host}`, agent: id, label, host, on: name })));
   }
 
+  /** Known conversations on reachable hosts, for `peers` discovery. */
+  sessions() {
+    return [...this.#hosts.values()].filter(({ id }) => this.reaches(id))
+      .flatMap(({ id: host, name, sessions }) => sessions.map(({ key, label, title, cwd, busy, room, seat }) => ({
+        key: `${key}@${host}`, label, title, cwd, busy, on: name, ...(room ? { room, seat } : {}),
+      })));
+  }
+
   describe(address) {
     const [there, host] = split(address), known = this.#hosts.get(host);
     if (!known) return undefined;
-    const label = there.startsWith('room/') ? this.#rooms.labelOf(there) : known.agents.find(({ id }) => id === there.split('/')[0])?.label;
+    const agent = there.startsWith('room/') ? this.#rooms.agentOf?.(there) : there.split('/')[0];
+    const label = there.startsWith('room/') ? this.#rooms.labelOf(there) : known.agents.find(({ id }) => id === agent)?.label;
     // What its host last told of it, as far as it tells: whether it works, and on what.
     const [, room, seat] = /^room\/([^/]+)\/(.+)$/.exec(there) ?? [], session = known.sessions.find(each => (room ? each.room === room && each.seat === seat : each.key === there));
     const { busy, waiting, doing, still, mode, syntheticBypass } = session ?? {};
-    return label && { key: address, label: `${label} on ${known.name}`, ...(this.reaches(host) ? { busy, waiting, doing, still, ...(mode ? { mode } : {}), ...(syntheticBypass ? { syntheticBypass } : {}) } : { out: true }) };
+    return label && { key: address, ...(agent ? { agent } : {}), host, label: `${label} on ${known.name}`, ...(this.reaches(host) ? { busy, waiting, doing, still, ...(mode ? { mode } : {}), ...(syntheticBypass ? { syntheticBypass } : {}) } : { out: true }) };
   }
 
   /** Our own sessions as others know them. */

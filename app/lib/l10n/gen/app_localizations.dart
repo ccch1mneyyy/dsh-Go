@@ -26298,6 +26298,150 @@ abstract class L10n {
   /// **'更早的 {count} 条'**
   String roomChronicleMore(int count);
 
+  /// No description provided for @hiveMsgInRoomToYou.
+  ///
+  /// In zh, this message translates to:
+  /// **'在「{room}」对你说'**
+  String hiveMsgInRoomToYou(String room);
+
+  /// No description provided for @hiveMsgInRoomToAll.
+  ///
+  /// In zh, this message translates to:
+  /// **'在「{room}」对大家说'**
+  String hiveMsgInRoomToAll(String room);
+
+  /// No description provided for @hiveMsgOpenedRoom.
+  ///
+  /// In zh, this message translates to:
+  /// **'发起了群「{room}」'**
+  String hiveMsgOpenedRoom(String room);
+
+  /// No description provided for @hiveMsgEachAlone.
+  ///
+  /// In zh, this message translates to:
+  /// **'在「{room}」各想各的'**
+  String hiveMsgEachAlone(String room);
+
+  /// No description provided for @hiveMsgAssignedInRoom.
+  ///
+  /// In zh, this message translates to:
+  /// **'在「{room}」指派任务'**
+  String hiveMsgAssignedInRoom(String room);
+
+  /// No description provided for @hiveMsgAnsweredInRoom.
+  ///
+  /// In zh, this message translates to:
+  /// **'在「{room}」回复'**
+  String hiveMsgAnsweredInRoom(String room);
+
+  /// No description provided for @hiveMsgTookOver.
+  ///
+  /// In zh, this message translates to:
+  /// **'已接手'**
+  String get hiveMsgTookOver;
+
+  /// No description provided for @hiveMsgCompletedTask.
+  ///
+  /// In zh, this message translates to:
+  /// **'已完成'**
+  String get hiveMsgCompletedTask;
+
+  /// No description provided for @hiveMsgTaskOffer.
+  ///
+  /// In zh, this message translates to:
+  /// **'新任务'**
+  String get hiveMsgTaskOffer;
+
+  /// No description provided for @hiveMsgTaskAssigned.
+  ///
+  /// In zh, this message translates to:
+  /// **'派发任务'**
+  String get hiveMsgTaskAssigned;
+
+  /// No description provided for @hiveMsgTaskReminder.
+  ///
+  /// In zh, this message translates to:
+  /// **'继续任务'**
+  String get hiveMsgTaskReminder;
+
+  /// No description provided for @hiveMsgTaskRefusedNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'上次操作未获允许，可换个方式或向你确认'**
+  String get hiveMsgTaskRefusedNote;
+
+  /// No description provided for @hiveMsgSynthesize.
+  ///
+  /// In zh, this message translates to:
+  /// **'汇总复核'**
+  String get hiveMsgSynthesize;
+
+  /// No description provided for @hiveMsgFinalReview.
+  ///
+  /// In zh, this message translates to:
+  /// **'全部完成 · 复核'**
+  String get hiveMsgFinalReview;
+
+  /// No description provided for @hiveMsgFinalReviewBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'所有任务已完成，检查整体是否一致并总结结果。'**
+  String get hiveMsgFinalReviewBody;
+
+  /// No description provided for @hiveMsgNotice.
+  ///
+  /// In zh, this message translates to:
+  /// **'蜂巢消息'**
+  String get hiveMsgNotice;
+
+  /// No description provided for @hiveMsgEmptyReply.
+  ///
+  /// In zh, this message translates to:
+  /// **'未输出回复内容'**
+  String get hiveMsgEmptyReply;
+
+  /// No description provided for @hiveMsgContextTasks.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 项任务'**
+  String hiveMsgContextTasks(int count);
+
+  /// No description provided for @hiveMsgContextNews.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 条动态'**
+  String hiveMsgContextNews(int count);
+
+  /// No description provided for @hiveMsgContextRoom.
+  ///
+  /// In zh, this message translates to:
+  /// **'群「{room}」'**
+  String hiveMsgContextRoom(String room);
+
+  /// No description provided for @hiveMsgTaskYours.
+  ///
+  /// In zh, this message translates to:
+  /// **'进行中'**
+  String get hiveMsgTaskYours;
+
+  /// No description provided for @hiveMsgTaskDoneBy.
+  ///
+  /// In zh, this message translates to:
+  /// **'{who} 已完成'**
+  String hiveMsgTaskDoneBy(String who);
+
+  /// No description provided for @hiveMsgTaskDoingBy.
+  ///
+  /// In zh, this message translates to:
+  /// **'{who} 进行中'**
+  String hiveMsgTaskDoingBy(String who);
+
+  /// No description provided for @hiveMsgSessionReset.
+  ///
+  /// In zh, this message translates to:
+  /// **'原会话未恢复，已在新会话继续'**
+  String get hiveMsgSessionReset;
+
   /// No description provided for @hostDetailsConnectionType.
   ///
   /// In zh, this message translates to:

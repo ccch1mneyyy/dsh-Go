@@ -293,21 +293,23 @@ class HiveNode {
 
   // ── who is there ───────────────────────────────────────────────────────────
 
-  void _introduce() {
-    final seq = max(_clock(), (cards[id]?.seq ?? 0) + 1);
+  void _introduce([int minSeq = 0]) {
+    final seq = max(max(_clock(), (cards[id]?.seq ?? 0) + 1), minSeq + 1);
     _learn(id, seq, links.keys.toList(growable: false), _boot);
   }
 
   void _learn(String about, int seq, List<String> itsLinks, String boot, [HiveLink? from]) {
-    if (retired || seq <= (cards[about]?.seq ?? -1)) return;
-    if (about == id && from != null) {
-      // An earlier life still going round is answered once. One that answers
-      // back is alive: two nodes with one name would write the same feeds, so
-      // this one stops.
+    if (retired) return;
+    final current = cards[about]?.seq ?? -1;
+    if (about == id && from != null && boot != _boot && seq >= current) {
+      // An earlier life still going round is answered once (including a same-ms
+      // seq collision). One that answers back is alive: two nodes with one name
+      // would write the same feeds, so this one stops.
       if (_rival == boot) return _retire();
       _rival = boot;
-      return _introduce();
+      return _introduce(seq);
     }
+    if (seq <= current || (about == id && from != null)) return;
     cards[about] = NodeCard(seq, itsLinks, boot);
     cards.removeWhere((id, card) {
       if (reaches(id)) {

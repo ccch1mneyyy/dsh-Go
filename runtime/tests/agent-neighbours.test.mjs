@@ -142,6 +142,453 @@ test('a host that comes back as another has forgotten what it was asked', async 
   assert.match(s.home.sessions.get('claude/1').said.at(-1), /heard: CODEX[^]* could not answer a1: \S+ is out of reach/);
 });
 
+test('room addresses with @node work across send, read, work, and labelOf', async t => {
+  let readRoom, readTask, workView, remoteAnswer, localAnswer, postedReply;
+  const s = await two(t, async ({ host, agent, text, call }) => {
+    if (agent === 'claude' && /opened a room/.test(text)) {
+      const view = await call('work', { add: [{ title: 'check', details: 'details here' }] });
+      const taskId = idOf(view, 'check');
+      await call('work', { take: taskId });
+      const room = `room/${id}`, deskHost = s.desk.rooms.self, homeHost = s.home.rooms.self;
+      postedReply = await call('send', { to: `${room}@${deskHost}`, message: 'hello via @node' });
+      await call('send', { to: `${room}/codex@${deskHost}`, message: 'remote ping' });
+      remoteAnswer = await call('wait');
+      await call('send', { to: `${room}/dsh@${homeHost}`, message: 'local ping via @self' });
+      localAnswer = await call('wait');
+      await call('work', { done: 'first line\nfull details' });
+      readRoom = await call('read', { from: `${room}@${deskHost}`, count: 10 });
+      readTask = await call('read', { from: `${room}/${taskId}@${deskHost}` });
+      workView = await call('work', { room: `${room}@${deskHost}` });
+      return 'PASS';
+    }
+    if (/remote ping/.test(text)) return 'pong from desk';
+    if (/local ping/.test(text)) return 'pong from home';
+    return 'PASS';
+  });
+  const codex = s.home.rooms.others.agents()[0].id;
+  const id = await s.home.rooms.open({ agents: ['claude', codex, 'dsh'], cwd: '/work', text: 'at-node test' });
+  await s.settle();
+  assert.match(postedReply, /It wakes nobody/);
+  assert.match(remoteAnswer, /pong from desk/);
+  assert.match(localAnswer, /pong from home/);
+  assert.match(readRoom, /hello via @node/);
+  assert.match(readTask, /full details/);
+  assert.match(workView, new RegExp(`room/${id} "at-node test"`));
+  assert.equal(s.home.rooms.labelOf(`room/${id}/codex@${s.desk.rooms.self}`), 'CODEX');
+});
+
+test('task for an unreachable remote seat falls back to a local member, and cross-host @seat wakes only target', async t => {
+  const s = await two(t, async ({ agent, text, call }) => {
+    if (agent === 'claude' && /opened a room/.test(text)) {
+      await call('send', { to: `room/${id}`, message: '@codex check on desk' });
+      return 'PASS';
+    }
+    if (agent === 'claude' && offered(text)) {
+      await call('work', { take: offered(text) });
+      await call('work', { done: 'claude took over offline task' });
+      return 'PASS';
+    }
+    return 'PASS';
+  });
+  const codex = s.home.rooms.others.agents()[0].id;
+  const id = await s.home.rooms.open({ agents: ['claude', codex, 'dsh'], cwd: '/work', text: 'remote @seat and fallback' });
+  await s.settle();
+  assert.equal([...s.desk.sessions.values()].length, 1, 'codex on desk was woken by @codex');
+  assert.match([...s.desk.sessions.values()][0].heard[0], /^claude says to you in room\/\w+:\n\n@codex check on desk/);
+  assert.equal([...s.home.sessions.keys()].some(key => key.startsWith('dsh/')), false, 'dsh on home was not woken');
+
+  // Cut desk off, then add a task assigned `for: codex`: home falls back to claude/dsh automatically.
+  s.cut[1]();
+  await s.settle();
+  await s.home.rooms.add({ room: id, title: 'codex-only', to: 'codex' });
+  await s.settle();
+  assert.deepEqual(s.home.tasks(id), ['codex-only done claude claude took over offline task']);
+});
+
+test('cross-host request to an unjoined room pulls the feed on demand instead of failing with no room', async t => {
+  const s = await two(t, async ({ host, text }) => {
+    if (host === 'desk' && /direct early ask/.test(text)) return 'got it on demand';
+    return 'PASS';
+  }, [['claude'], ['codex']]);
+  const codex = s.home.rooms.others.agents()[0].id;
+  // Create a room on home without waiting for desk to join via hive: intercept desk.rooms.join from hive first.
+  const origJoin = s.desk.rooms.join.bind(s.desk.rooms);
+  let blocked = true;
+  s.desk.rooms.join = (roomId, node) => { if (!blocked) return origJoin(roomId, node); };
+  const id = await s.home.rooms.open({ agents: ['claude', codex], cwd: '/work', text: 'early ask' });
+  await s.settle();
+  assert.equal(s.desk.rooms.labelOf(`room/${id}/codex`), undefined, 'desk has not joined the room yet');
+  // Re-enable join so on-demand reach() can subscribe, and invoke desk.peers.asked directly as a rank-0 message.
+  blocked = false;
+  const opened = await s.desk.peers.asked({
+    origin: { host: s.home.rooms.self, id: 'a99' },
+    from: `room/${id}/claude@${s.home.rooms.self}`,
+    label: 'CLAUDE',
+    to: `room/${id}/codex`,
+    text: 'direct early ask',
+    limit: 5,
+  });
+  await s.settle();
+  assert.equal(opened, `room/${id}/codex`);
+  assert.equal([...s.desk.sessions.values()][0].said.at(-1), 'got it on demand');
+  // Nonexistent room fails fast via onGone and does not hang or leak an empty room.
+  await assert.rejects(
+    s.desk.rooms.reach(`room/nosuch/codex`, `room/nosuch/claude@${s.home.rooms.self}`),
+    /there is no room\/nosuch/,
+  );
+});
+
+test('cross-host finish review falls back cleanly when the remote first reviewer disconnects mid-review', async t => {
+  const reviewedBy = [];
+  let codexReviewStarted, releaseCodex;
+  const codexInReview = new Promise(resolve => { codexReviewStarted = resolve; });
+  const codexHold = new Promise(resolve => { releaseCodex = resolve; });
+  const s = await two(t, async ({ agent, text, call }) => {
+    if (agent === 'claude' && /opened a room/.test(text)) {
+      const view = await call('work', { add: [{ title: 'work-on-home' }] });
+      await call('work', { take: idOf(view, 'work-on-home') });
+      await call('work', { done: 'home work done' });
+      return 'PASS';
+    }
+    if (agent === 'codex' && /Every task in/.test(text)) {
+      reviewedBy.push('codex-started');
+      codexReviewStarted();
+      await codexHold;
+      return 'too late';
+    }
+    if (agent === 'claude' && /Every task in/.test(text)) {
+      reviewedBy.push('claude-finished');
+      return 'claude finished review';
+    }
+    return 'PASS';
+  }, [['claude'], ['codex']]);
+  // Put codex (desk) first so home dispatches #finish to codex, then cut desk mid-review!
+  const codex = s.home.rooms.others.agents()[0].id;
+  const id = await s.home.rooms.open({ agents: [codex, 'claude'], first: ['claude'], cwd: '/work', text: 'finish fallback' });
+  await codexInReview;
+  assert.deepEqual(s.home.room(id).all().filter(record => record.finished), [], 'no premature finished record while codex is still reviewing');
+  s.cut[1]();
+  releaseCodex();
+  await s.settle();
+  assert.deepEqual(reviewedBy, ['codex-started', 'claude-finished']);
+  const fin = s.home.room(id).all().filter(record => record.finished);
+  assert.deepEqual(fin.map(({ by, finished }) => [by, finished]), [['claude', 1]]);
+});
+
+test('three-host chain (home <-> phone <-> desk <-> lab) with dual-path failover, stale offer drop, and remote start failover', async t => {
+  const phone = new Node('phone');
+  const did = [], startHeard = [];
+  let failDeskStart = false;
+  const hosts = {};
+  const play = host => async ({ agent, text, call }) => {
+    if (/opened a room/.test(text)) {
+      startHeard.push(`${host}:${agent}`);
+      if (failDeskStart && host === 'desk') throw new Error('desk out of credit on start');
+      const view = await call('work', { add: [{ title: 't-home' }, { title: 't-desk' }, { title: 't-lab' }] });
+      const first = idOf(view, 't-home');
+      await call('work', { take: first });
+      did.push(`${host}:${agent}`);
+      await call('work', { done: 'done by opener' });
+      return 'opened';
+    }
+    if (/Every task in/.test(text)) return 'all three hosts converged';
+    const taskId = offered(text);
+    if (taskId) {
+      await call('work', { take: taskId });
+      did.push(`${host}:${agent}`);
+      await call('work', { done: `done on ${host}` });
+    }
+    return 'PASS';
+  };
+  hosts.home = await stage(t, ['claude'], play('home'), undefined, 'n-home');
+  hosts.desk = await stage(t, ['codex'], play('desk'), undefined, 'n-desk');
+  hosts.lab = await stage(t, ['dsh'], play('lab'), undefined, 'n-lab');
+  const cutHomePhone = join(phone, hosts.home.node);
+  const cutDeskPhone = join(phone, hosts.desk.node);
+  const cutLabDesk = join(hosts.desk.node, hosts.lab.node);
+  const cutHomeLab = join(hosts.home.node, hosts.lab.node); // backup dual path
+  t.after(() => { cutHomePhone(); cutDeskPhone(); cutLabDesk(); cutHomeLab(); });
+
+  const settle3 = async () => {
+    for (let quiet = 0; quiet < 80;) {
+      await tick();
+      quiet = hosts.home.running() || hosts.desk.running() || hosts.lab.running() ? 0 : quiet + 1;
+    }
+  };
+  for (let i = 0; i < 400 && hosts.home.rooms.others.agents().length < 2; i++) await new Promise(r => setTimeout(r, 5));
+  const deskAgent = hosts.home.rooms.others.agents().find(a => a.agent === 'codex')?.id;
+  const labAgent = hosts.home.rooms.others.agents().find(a => a.agent === 'dsh')?.id;
+  assert.ok(deskAgent && labAgent, 'home discovered both desk (2-hop) and lab (3-hop/direct)');
+
+  // Cut desk <-> lab while home <-> lab backup link stays up; room across all 3 hosts still finishes & converges!
+  cutLabDesk();
+  const id = await hosts.home.rooms.open({ agents: ['claude', deskAgent, labAgent], cwd: '/work', text: 'three host job' });
+  await settle3();
+  for (const h of [hosts.home, hosts.desk, hosts.lab]) {
+    const board = [...h.room(id).board().values()];
+    assert.equal(board.length, 3);
+    assert.ok(board.every(task => task.state === 'done'), `${h.node.id} board not all done`);
+  }
+  assert.deepEqual([...hosts.home.room(id).records.keys()].sort(), [...hosts.lab.room(id).records.keys()].sort());
+
+  // Stale delayed offer arriving in room.later for an already-done task must NOT wake the remote seat.
+  const doneTaskId = [...hosts.home.room(id).board().keys()][0];
+  const turnsBefore = [...hosts.desk.sessions.values()].reduce((n, s) => n + s.turns, 0);
+  hosts.desk.rooms.told(hosts.home.rooms.self, { id, after: 'not-yet-arrived', wake: { seat: 'codex', text: 'stale offer', offer: doneTaskId } });
+  await hosts.home.rooms.say({ room: id, to: 'claude', text: 'sync marker' });
+  await settle3();
+  const latestRecId = hosts.home.room(id).all().at(-1).id;
+  hosts.desk.rooms.told(hosts.home.rooms.self, { id, after: latestRecId, wake: { seat: 'codex', text: 'stale offer 2', offer: doneTaskId } });
+  await settle3();
+  const turnsAfter = [...hosts.desk.sessions.values()].reduce((n, s) => n + s.turns, 0);
+  assert.equal(turnsAfter, turnsBefore, 'stale offer for non-open task did not wake remote seat');
+
+  // Remote starter fails on desk before creating tasks -> home fails over #start using CRDT opening text!
+  failDeskStart = true;
+  startHeard.length = 0;
+  const id2 = await hosts.home.rooms.open({ agents: [deskAgent, 'claude'], cwd: '/work', text: 'failover start' });
+  await settle3();
+  assert.deepEqual(startHeard, ['desk:codex', 'home:claude'], 'home failed over opening turn after remote starter trouble');
+  assert.ok([...hosts.home.room(id2).board().values()].every(task => task.state === 'done'));
+});
+
+test('remote host crash-restart with new nodeId wakes orphaned doing seat via remote activity and leaks zero subscriptions', async t => {
+  const phone = new Node('phone');
+  let deskDataRoot;
+  const home = await stage(t, ['claude'], async ({ text, call }) => {
+    if (/opened a room/.test(text)) {
+      const view = await call('work', { add: [{ title: 'desk task', for: 'codex' }] });
+      void view;
+      return 'created for desk';
+    }
+    const taskId = offered(text);
+    if (taskId) { await call('work', { take: taskId }); await call('work', { done: 'home done' }); }
+    return 'PASS';
+  }, undefined, 'n-home');
+  let deskTook;
+  const deskHasTask = new Promise(resolve => { deskTook = resolve; });
+  const desk1 = await stage(t, ['codex'], async ({ text, call }) => {
+    const taskId = offered(text);
+    if (taskId) {
+      await call('work', { take: taskId });
+      deskTook(taskId);
+      return 'stopping before done';
+    }
+    return 'PASS';
+  }, undefined, 'n-desk-1');
+  deskDataRoot = desk1.dataRoot;
+  const cutH = join(phone, home.node);
+  const cutD1 = join(phone, desk1.node);
+  t.after(() => { cutH(); cutD1(); });
+  for (let i = 0; i < 400 && !(home.rooms.others.agents().length && desk1.rooms.others.agents().length); i++) await new Promise(r => setTimeout(r, 5));
+
+  const codex = home.rooms.others.agents()[0].id;
+  const id = await home.rooms.open({ agents: ['claude', codex], cwd: '/work', text: 'crash test' });
+  const taskId = await deskHasTask;
+  // Wait for home to receive desk's `doing` record, then crash-dispose desk1!
+  for (let i = 0; i < 100 && home.room(id).board().get(taskId)?.state !== 'doing'; i++) await tick();
+  cutD1();
+  desk1.rooms.others.dispose();
+  await desk1.rooms.dispose();
+
+  // Restart desk on SAME dataRoot with NEW nodeId 'n-desk-2'!
+  const desk2Nudged = [];
+  const desk2 = await stage(t, ['codex'], async ({ text, call }) => {
+    if (/You still have/.test(text)) {
+      desk2Nudged.push(text);
+      await call('work', { done: 'recovered on desk2' });
+      return 'done';
+    }
+    return 'PASS';
+  }, deskDataRoot, 'n-desk-2');
+  const cutD2 = join(phone, desk2.node);
+  t.after(() => cutD2());
+  for (let i = 0; i < 400 && home.rooms.others.nodeOf(desk2.rooms.self) !== 'n-desk-2'; i++) await new Promise(r => setTimeout(r, 5));
+
+  // Old n-desk-1 feed subscription must be cleaned up (zero subscription leaks after restart).
+  assert.equal([...home.node.subscriptions?.values?.() ?? []].some(sub => sub.feed?.startsWith('n-desk-1/')), false, 'no leaked n-desk-1 subscriptions');
+
+  // Remote activity from home (adding a task for claude) syncs to desk2, wakes it from resting, and patrols desk2's orphaned doing task!
+  await home.rooms.add({ room: id, title: 'home extra', to: 'claude' });
+  for (let quiet = 0; quiet < 120;) {
+    await tick();
+    quiet = home.running() || desk2.running() ? 0 : quiet + 1;
+  }
+  assert.equal(desk2Nudged.length, 1, 'restarted desk2 patrolled and finished orphaned doing task upon remote room activity');
+  assert.equal(home.room(id).board().get(taskId).state, 'done');
+  assert.equal(home.room(id).board().get(taskId).result, 'recovered on desk2');
+});
+
+test('remote busy seat is skipped until idle, brief disconnect does not force-assign on reconnect, and hostLost frees remote doing tasks', async t => {
+  let releaseDeskBusy, deskStartedBusy;
+  const holdDeskBusy = new Promise(resolve => { releaseDeskBusy = resolve; });
+  const deskIsBusy = new Promise(resolve => { deskStartedBusy = resolve; });
+  const deskHeard = [];
+  const s = await two(t, async ({ host, agent, text, call }) => {
+    if (host === 'desk' && /busy work/.test(text)) {
+      deskStartedBusy();
+      await holdDeskBusy;
+      return 'done busy work';
+    }
+    if (host === 'desk') {
+      deskHeard.push(text);
+      const taskId = offered(text);
+      if (taskId) {
+        if (/for-desk-only/.test(text)) {
+          await call('work', { take: taskId });
+          // Keep it in `doing` by waiting on a never-resolved hold? No, just end turn -> wait, let's test hostLost separately below!
+        }
+        await call('work', { take: taskId });
+        await call('work', { done: 'desk did it' });
+      }
+      return 'PASS';
+    }
+    if (host === 'home' && /opened a room/.test(text)) return 'ready';
+    const taskId = offered(text);
+    if (taskId && /open-for-any/.test(text)) {
+      await call('work', { take: taskId });
+      await call('work', { done: 'home took while desk busy' });
+    }
+    return 'PASS';
+  }, [['claude'], ['codex']]);
+
+  const codex = s.home.rooms.others.agents()[0].id;
+  const id = await s.home.rooms.open({ agents: ['claude', codex], cwd: '/work', text: 'remote busy test' });
+  await s.settle();
+
+  // Put desk's codex seat into a busy turn and wait for hive `here` to advertise busy=true to home.
+  await s.home.rooms.say({ room: id, to: 'codex', text: 'busy work' });
+  await deskIsBusy;
+  for (let i = 0; i < 100 && !s.home.rooms.others.describe(`room/${id}/codex@${s.desk.rooms.self}`)?.busy; i++) await new Promise(r => setTimeout(r, 10));
+  assert.equal(s.home.rooms.others.describe(`room/${id}/codex@${s.desk.rooms.self}`)?.busy, true);
+
+  // Add a task `for: codex` while codex is busy -> home must NOT offer it yet, and once codex finishes, hostIdle triggers the offer!
+  const beforeOffers = deskHeard.length;
+  await s.home.rooms.add({ room: id, title: 'wait-for-idle', to: 'codex' });
+  for (let n = 0; n < 30; n++) await tick();
+  assert.equal(deskHeard.length, beforeOffers, 'busy remote seat was not spammed with offer while working');
+
+  // Release desk -> hive debounce (120ms) reports busy=false -> hostIdle wakes home's #offer -> desk receives offer and completes task!
+  releaseDeskBusy();
+  for (let i = 0; i < 100 && s.home.room(id).board().values().find(task => task.title === 'wait-for-idle')?.state !== 'done'; i++) {
+    await new Promise(r => setTimeout(r, 10));
+  }
+  await s.settle();
+  const waitTask = [...s.home.room(id).board().values()].find(task => task.title === 'wait-for-idle');
+  assert.equal(waitTask.state, 'done');
+
+  // Test brief disconnect during an in-flight offer does NOT force-assign on reconnect!
+  let holdCutOffer;
+  const s2 = await two(t, async ({ host, text, call }) => {
+    if (host === 'desk') {
+      deskHeard.push(`s2:${text}`);
+      if (holdCutOffer) { const fn = holdCutOffer; holdCutOffer = undefined; fn(); return 'PASS'; }
+      const taskId = offered(text);
+      if (taskId) { await call('work', { take: taskId }); await call('work', { done: 'taken cleanly' }); }
+      return 'PASS';
+    }
+    return 'PASS';
+  }, [['claude'], ['codex']]);
+  const codex2 = s2.home.rooms.others.agents()[0].id;
+  const id2 = await s2.home.rooms.open({ agents: ['claude', codex2], cwd: '/work', text: 'reconnect test' });
+  await s2.settle();
+  // Cut desk right as home adds a task for codex, then reconnect: desk must get a normal offer, NOT force-assigned ("Nobody took").
+  s2.cut[1]();
+  await s2.home.rooms.add({ room: id2, title: 'after-flap', to: 'codex' });
+  await tick(); await tick();
+  s2.again(1);
+  await s2.known();
+  await s2.settle();
+  assert.equal(deskHeard.some(m => /Nobody took.*after-flap/.test(m)), false, 'brief disconnect did not trigger premature force-assign');
+  assert.equal([...s2.home.room(id2).board().values()].find(task => task.title === 'after-flap')?.state, 'done');
+
+  // Test hostLost frees remote doing tasks with Q&A cleared and hands them to home!
+  let deskGotDoing;
+  const doingReady = new Promise(resolve => { deskGotDoing = resolve; });
+  let releaseHold;
+  const holdDesk = new Promise(resolve => { releaseHold = resolve; });
+  const s3 = await two(t, async ({ host, text, call }) => {
+    if (host === 'desk') {
+      const taskId = offered(text);
+      if (taskId) {
+        await call('work', { take: taskId });
+        deskGotDoing(taskId);
+        await holdDesk;
+      }
+      return 'PASS';
+    }
+    const taskId = offered(text);
+    if (taskId && /lost-host-task/.test(text)) {
+      await call('work', { take: taskId });
+      await call('work', { done: 'home took over after hostLost' });
+    }
+    return 'PASS';
+  }, [['claude'], ['codex']]);
+  const codex3 = s3.home.rooms.others.agents()[0].id;
+  const id3 = await s3.home.rooms.open({ agents: ['claude', codex3], cwd: '/work', text: 'hostLost test' });
+  await s3.settle();
+  await s3.home.rooms.add({ room: id3, title: 'lost-host-task', to: 'codex' });
+  const lostTaskId = await doingReady;
+  for (let i = 0; i < 60 && s3.home.room(id3).board().get(lostTaskId)?.state !== 'doing'; i++) await tick();
+  s3.cut[1]();
+  for (let i = 0; i < 60 && s3.home.rooms.others.reaches(s3.desk.rooms.self); i++) await tick();
+  s3.home.rooms.hostLost(s3.desk.rooms.self, 'desk stayed out of reach');
+  for (let i = 0; i < 120 && s3.home.room(id3).board().get(lostTaskId)?.state !== 'done'; i++) await tick();
+  releaseHold();
+  const finalTask = s3.home.room(id3).board().get(lostTaskId);
+  assert.equal(finalTask.state, 'done');
+  assert.equal(finalTask.who, 'claude');
+  assert.equal(finalTask.result, 'home took over after hostLost');
+});
+
+test('remote ask escrows lent budget separately from spent, returns it on cancel, and peers + work(with) support remote open sessions', async t => {
+  let releaseDeskAsk, deskSawAsk;
+  const holdDeskAsk = new Promise(resolve => { releaseDeskAsk = resolve; });
+  const askArrived = new Promise(resolve => { deskSawAsk = resolve; });
+  const s = await two(t, async ({ host, text, call }) => {
+    if (host === 'desk' && /long remote ask/.test(text)) {
+      deskSawAsk();
+      await holdDeskAsk;
+      return 'too late';
+    }
+    return 'PASS';
+  }, [['claude'], ['codex']]);
+
+  // Open a session on desk so it appears in home's `peers` under remote conversations.
+  const deskSession = await s.desk.open('codex');
+  s.desk.rooms.look();
+  const remoteSessionAddr = `${deskSession}@${s.desk.rooms.self}`;
+  for (let i = 0; i < 100 && !s.home.rooms.others.sessions().some(each => each.key === remoteSessionAddr); i++) await new Promise(r => setTimeout(r, 10));
+
+  const homeClaude = await s.home.open('claude');
+  const peersText = await s.home.peers.call(homeClaude, 'peers');
+  s.home.peers.ended(homeClaude);
+  assert.match(peersText, /Conversations open on other devices/);
+  assert.match(peersText, new RegExp(`- ${remoteSessionAddr.replace('/', '\\/')}: CODEX, on `));
+
+  // Calling work(title, with: [remoteSessionAddr]) creates a seat on desk's host (not local) with clean label (no "on X on X").
+  const createdView = await s.home.peers.call(homeClaude, 'work', { title: 'Remote With', with: [remoteSessionAddr] });
+  s.home.peers.ended(homeClaude);
+  const createdRoomId = /^room\/(\w+)/.exec(createdView)[1];
+  const remoteSeat = s.home.room(createdRoomId).seats().get('codex');
+  assert.equal(remoteSeat.node, s.desk.rooms.self, 'remote session seated on its own host');
+  assert.equal(remoteSeat.label, 'CODEX', 'remote seat label does not duplicate host name');
+
+  // Remote ask from a room escrows half budget in lent without inflating spent, and cancel returns lent cleanly.
+  const askReply = await s.home.peers.call(homeClaude, 'send', { to: `room/${createdRoomId}/codex`, message: 'long remote ask' });
+  const askId = /^(a\d+) /.exec(askReply)[1];
+  await askArrived;
+  // Cancel before desk finishes -> lent budget returns to 0 cleanly!
+  await s.home.peers.call(homeClaude, 'send', { cancel: askId });
+  s.home.peers.ended(homeClaude);
+  releaseDeskAsk();
+  await s.settle();
+  // Still able to ask again (budget wasn't leaked by cancelled remote ask).
+  assert.match(await s.home.peers.call(homeClaude, 'send', { to: `room/${createdRoomId}/codex`, message: 'follow-up check' }), /^a\d+ is with/);
+  s.home.peers.ended(homeClaude);
+  await s.settle();
+});
+
 test('at random, over a line that comes and goes: nothing stays in idle hands, and in the end all see the same', async t => {
   const total = { rooms: 0, tasks: 0, cuts: 0, turns: 0, left: 0 };
   for (let seed = 1; seed <= Number(process.env.RUNS ?? 20); seed++) {

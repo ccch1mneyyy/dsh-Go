@@ -85,6 +85,9 @@ class RoomRecord {
   late final String? task = asString(json['task']) ?? asString(asMap(json['add'])?['id']);
   late final JsonMap? change = asMap(json['change']);
   late final JsonMap? add = asMap(json['add']);
+
+  /// How many tasks were done when a member was asked to look at the whole.
+  late final int? finished = asInt(json['finished']);
 }
 
 List<String> _strings(Object? json) => [for (final each in asListOrEmpty(json)) ?asString(each)];
@@ -104,7 +107,8 @@ class RoomTask {
       title = asString(add['title']) ?? '',
       details = asString(add['details']),
       steps = _strings(add['steps']),
-      needs = _strings(add['needs']);
+      needs = _strings(add['needs']),
+      forSeat = asString(add['for']);
 
   final String id;
 
@@ -119,6 +123,9 @@ class RoomTask {
 
   /// Tasks that come first.
   final List<String> needs;
+
+  /// Seat this task was added for, when named before anyone takes it.
+  final String? forSeat;
   final String by;
 
   RoomTaskState state = RoomTaskState.open;
@@ -252,6 +259,43 @@ class RoomView {
   /// A person stopped everybody.
   late final bool paused = records.map((record) => record.json['paused']).whereType<bool>().lastOrNull ?? false;
 
+  /// How many tasks were done when a member was last asked to look at the whole; 0 before that.
+  late final int finished = records.map((record) => record.finished).nonNulls.lastOrNull ?? 0;
+
+  /// Whether every task is done and a closing review has been asked for all of them.
+  late final bool allFinished =
+      tasks.isNotEmpty && tasks.values.every((task) => task.state == RoomTaskState.done) && finished >= tasks.length;
+
+  /// Whether the room has received a closing reply to the person (or trouble) after its latest
+  /// task activity (matching hosts that write the closing `say` right before `finished` as well
+  /// as hosts that write `finished` first) and after the latest word from the person.
+  late final bool settled = _settled();
+
+  bool _settled() {
+    final asked = records.lastIndexWhere((record) => record.by == roomYou && record.say != null);
+    final int since;
+    if (tasks.isNotEmpty) {
+      if (!allFinished) return false;
+      final fin = records.lastIndexWhere((record) => record.finished != null && record.finished! >= tasks.length);
+      if (fin < 0) return false;
+      if (asked > fin) {
+        since = asked;
+      } else {
+        final lastTask = records.lastIndexWhere((record) => record.json['add'] != null || record.task != null, fin);
+        since = asked > lastTask ? asked : (lastTask >= 0 ? lastTask : fin);
+      }
+    } else {
+      if (asked < 0) return false;
+      since = asked;
+    }
+    return records
+        .skip(since + 1)
+        .any(
+          (record) =>
+              record.by != roomYou && ((record.say != null && record.to.contains(roomYou)) || record.trouble != null),
+        );
+  }
+
   late final Map<String, RoomSeat> seats = () {
     final seats = <String, RoomSeat>{};
     for (final record in records) {
@@ -297,15 +341,20 @@ class RoomView {
     }
 
     // The furthest a change was carried: its best continuation, and every finish beside it.
-    ({List<RoomRecord> path, bool done, List<RoomRecord> finishes}) follow(RoomRecord record) {
-      final ways = [for (final next in on[record.id] ?? const <RoomRecord>[]) (next: next, way: follow(next))]
-        ..sort(
-          (a, b) => a.way.done != b.way.done
-              ? (a.way.done ? -1 : 1)
-              : a.way.path.length != b.way.path.length
-              ? b.way.path.length - a.way.path.length
-              : _before(a.next, b.next),
-        );
+    ({List<RoomRecord> path, bool done, List<RoomRecord> finishes}) follow(RoomRecord record, Set<String> seen) {
+      seen.add(record.id);
+      final ways =
+          [
+            for (final next in on[record.id] ?? const <RoomRecord>[])
+              if (!seen.contains(next.id)) (next: next, way: follow(next, seen)),
+          ]..sort(
+            (a, b) => a.way.done != b.way.done
+                ? (a.way.done ? -1 : 1)
+                : a.way.path.length != b.way.path.length
+                ? b.way.path.length - a.way.path.length
+                : _before(a.next, b.next),
+          );
+      seen.remove(record.id);
       final done = record.change?['state'] == 'done', best = ways.firstOrNull?.way;
       return (
         path: [record, ...?best?.path],
@@ -315,7 +364,7 @@ class RoomView {
     }
 
     return adds.map((id, record) {
-      final (:path, done: _, :finishes) = follow(record);
+      final (:path, done: _, :finishes) = follow(record, <String>{});
       final task = RoomTask._(record.add!, record.by);
       path.forEach(task._apply);
       task

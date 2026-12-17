@@ -332,8 +332,10 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
 
   /// The files sent with a message show as cards, not as the paths the agent reads.
   Widget _sent(UserChatItem item, String key) {
-    final fromPeers = PeerMessage.of(item.requestId, item.text);
-    if (fromPeers.isNotEmpty) return PeerMessages(messages: fromPeers, items: widget.items);
+    final peer = parsePeerDelivery(item.requestId, item.text);
+    if (peer != null) {
+      return PeerMessages(delivery: peer, items: widget.items, attachments: _sentAttachments('u${item.seq}', const []));
+    }
     final (:text, :files) = splitUploadedFiles(item.text);
     return UserBubble(
       text: text,

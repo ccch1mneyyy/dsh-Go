@@ -1581,8 +1581,16 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
   }
 
   Widget _userBubble(String key, UserChatItem item) {
-    final fromPeers = PeerMessage.of(item.requestId, item.text);
-    if (fromPeers.isNotEmpty) return PeerMessages(messages: fromPeers, items: _builtState?.items ?? const []);
+    final peer = parsePeerDelivery(item.requestId, item.text);
+    if (peer != null) {
+      return PeerMessages(
+        delivery: peer,
+        items: _builtState?.items ?? const [],
+        attachments: item.images.isEmpty
+            ? null
+            : SentAttachments.echoed(sessionId: widget.sessionId, images: item.images, files: const []),
+      );
+    }
     final bubble = UserBubble(
       text: withoutAppNotes(item.text),
       attachments: item.images.isEmpty && item.files.isEmpty
