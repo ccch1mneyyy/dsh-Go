@@ -7,7 +7,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/agent_backend_state.dart';
 import '../../state/hive_state.dart';
+import '../../state/settings_state.dart';
 import '../settings/settings_widgets.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
@@ -76,7 +78,13 @@ class HiveEntryTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
-    final model = ref.watch(hiveNearProvider);
+    // Nothing is connected to for a row in a sheet: it says what goes on only for somebody the
+    // hive is already watched for, as the key in the chat's header does.
+    final watched =
+        ref.watch(activeAgentBackendProvider) != null || ref.watch(settingsProvider.select((s) => s.hiveSeen));
+    final model = watched
+        ? ref.watch(hiveNearProvider)
+        : const HiveModel(devices: [], cells: {}, rooms: [], events: []);
     final room = model.rooms.where((room) => room.question != null).firstOrNull ?? model.rooms.firstOrNull;
     final status = room != null
         ? roomStatus(l10n, room, model, ref.read(hiveClockProvider)()).$1

@@ -859,7 +859,7 @@ class _WordsState extends State<_Words> {
             const SizedBox(width: 3),
             HiveMark.of(to, size: 17),
             const SizedBox(width: 4),
-            Text(to?.name ?? '', style: marked),
+            Text(_roomCellName(widget.room, to), style: marked),
           ],
         ),
       ),

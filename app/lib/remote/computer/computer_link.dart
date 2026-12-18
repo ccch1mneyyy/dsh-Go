@@ -360,17 +360,22 @@ class ComputerLink implements HostLink {
     if (pending != null) {
       if (!install) return pending;
       // Serialize install after any in-flight start/probe so the two never overlap.
-      final chained = pending.catchError((_) {}).then((_) => _runUseDsh(install: true));
-      _usingDsh = chained.whenComplete(() {
-        if (identical(_usingDsh, chained)) _usingDsh = null;
-      });
-      return _usingDsh!;
+      late final Future<void> tracked;
+      tracked = pending
+          .catchError((_) {})
+          .then((_) => _runUseDsh(install: true))
+          .whenComplete(() {
+            if (identical(_usingDsh, tracked)) _usingDsh = null;
+          });
+      _usingDsh = tracked;
+      return tracked;
     }
-    final future = _runUseDsh(install: install);
-    _usingDsh = future.whenComplete(() {
-      if (identical(_usingDsh, future)) _usingDsh = null;
+    late final Future<void> tracked;
+    tracked = _runUseDsh(install: install).whenComplete(() {
+      if (identical(_usingDsh, tracked)) _usingDsh = null;
     });
-    return _usingDsh!;
+    _usingDsh = tracked;
+    return tracked;
   }
 
   Future<void> _runUseDsh({required bool install}) async {

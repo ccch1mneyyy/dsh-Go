@@ -429,6 +429,21 @@ void main() {
     expect(l.dshInstalled, isTrue);
     expect(l.hasDsh, isTrue);
   });
+
+  test('failed useDsh clears in-flight lock so a subsequent retry succeeds', () async {
+    host.dsh = {'v': 1, 'installed': true, 'running': false};
+    host.dropDshStartSocket = true;
+    final l = link(retryFirstOpen: false, autoStartDsh: false);
+    await l.open();
+    expect(l.hasDsh, isFalse);
+
+    await expectLater(l.useDsh(), throwsA(isA<DshException>()));
+    expect(l.hasDsh, isFalse);
+
+    host.dropDshStartSocket = false;
+    await l.useDsh();
+    expect(l.hasDsh, isTrue);
+  });
 }
 
 Future<void> _until(bool Function() done) async {

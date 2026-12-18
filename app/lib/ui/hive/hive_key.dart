@@ -12,6 +12,7 @@ import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/hive_state.dart';
 import '../../state/sessions_state.dart';
+import '../../state/settings_state.dart';
 import '../agents/header_agents.dart' show HeaderBack;
 import '../chat/agent_chat_screen.dart';
 import '../chat/chat_screen.dart';
@@ -54,6 +55,10 @@ typedef HiveGlance = ({bool shown, String? room, String? roomTitle, bool waiting
 
 final hiveGlanceProvider = Provider.autoDispose<HiveGlance>((ref) {
   final agent = ref.watch(activeAgentBackendProvider);
+  // For somebody who works with agents: nothing is watched for a person who only talks to DSH.
+  if (agent == null && !ref.watch(settingsProvider.select((s) => s.hiveSeen))) {
+    return (shown: false, room: null, roomTitle: null, waiting: false, busy: false);
+  }
   final model = ref.watch(hiveNearProvider);
   final id = agent == null
       ? ref.watch(currentSessionProvider)

@@ -186,7 +186,6 @@ class SettingsScreen extends ConsumerWidget {
               }),
               onTap: () => _push(context, const AgentsPage()),
             ),
-            const StartupAgentSettingsTile(tint: SettingsHues.ai),
             SettingsTile(
               icon: AppIcons.permissions,
               tint: SettingsHues.ai,

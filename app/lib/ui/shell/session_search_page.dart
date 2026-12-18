@@ -571,7 +571,10 @@ Future<void> _openArchived(
       if (next != owner) retired = true;
     });
     final connections = container.listen(activeConnectionProvider, (_, next) {
-      if (next.isLoading || next.hasError || next.value?.hasDsh != true || !identical(next.value, connection)) {
+      if (next.isLoading ||
+          next.hasError ||
+          (connection != null && next.value?.hasDsh != true) ||
+          !identical(next.value, connection)) {
         retired = true;
       }
     }, fireImmediately: true);

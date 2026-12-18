@@ -1804,7 +1804,8 @@ export class Rooms {
     await this.#transact(room, () => {
       const tx = this.#stage(room.id, room);
       tx.resume();
-      tx.say(YOU, text, seat ? [seat.id] : [], kept.length > 0 ? { files: kept } : {});
+      const targets = seat ? [seat.id] : mentionsOf(text, room.seats, YOU);
+      tx.say(YOU, text, targets, kept.length > 0 ? { files: kept } : {});
       return { target: room, tx };
     });
   }

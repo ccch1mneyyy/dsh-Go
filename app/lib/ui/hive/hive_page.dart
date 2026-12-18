@@ -895,10 +895,17 @@ class _RoomCardWide extends StatelessWidget {
 }
 
 /// Compact overflow menu on Hive room cards so deleting a room never requires opening it first.
-class _RoomCardMenu extends StatelessWidget {
+class _RoomCardMenu extends StatefulWidget {
   const _RoomCardMenu({required this.room});
 
   final HiveRoom room;
+
+  @override
+  State<_RoomCardMenu> createState() => _RoomCardMenuState();
+}
+
+class _RoomCardMenuState extends State<_RoomCardMenu> {
+  final _menuKey = GlobalKey<PopupMenuButtonState<String>>();
 
   @override
   Widget build(BuildContext context) {
@@ -908,12 +915,13 @@ class _RoomCardMenu extends StatelessWidget {
       button: true,
       label: l10n.commonMore,
       excludeSemantics: true,
+      onTap: () => _menuKey.currentState?.showButtonMenu(),
       child: Material(
         type: MaterialType.transparency,
         shape: const CircleBorder(),
         clipBehavior: Clip.antiAlias,
         child: PopupMenuButton<String>(
-          key: ValueKey('room-card-menu-${room.id}'),
+          key: _menuKey,
           tooltip: l10n.commonMore,
           padding: EdgeInsets.zero,
           elevation: 3,
@@ -928,11 +936,11 @@ class _RoomCardMenu extends StatelessWidget {
             side: BorderSide(color: quietCardRim(theme), width: 0.5),
           ),
           onSelected: (value) {
-            if (value == 'delete') unawaited(confirmDeleteHiveRoom(context, room));
+            if (value == 'delete') unawaited(confirmDeleteHiveRoom(context, widget.room));
           },
           itemBuilder: (context) => [
             PopupMenuItem<String>(
-              key: ValueKey('room-card-delete-${room.id}'),
+              key: ValueKey('room-card-delete-${widget.room.id}'),
               value: 'delete',
               height: 38,
               padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -950,6 +958,7 @@ class _RoomCardMenu extends StatelessWidget {
             ),
           ],
           child: SizedBox.square(
+            key: ValueKey('room-card-menu-${widget.room.id}'),
             dimension: target,
             child: Center(child: Icon(AppIcons.more, size: 16, color: colors.textTertiary)),
           ),

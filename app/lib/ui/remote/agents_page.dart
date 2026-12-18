@@ -47,7 +47,6 @@ import '../features/feature_widgets.dart';
 import '../hive/hive_entry.dart';
 import '../providers/provider_widgets.dart' show FormSmallButton, ProviderDot;
 import '../providers/providers_page.dart';
-import '../settings/settings_widgets.dart' show SettingsTile;
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
@@ -437,34 +436,6 @@ class StartupAgentRow extends ConsumerWidget {
   }
 }
 
-/// Settings AI-section tile exposing the same per-host default startup selector.
-class StartupAgentSettingsTile extends ConsumerWidget {
-  const StartupAgentSettingsTile({super.key, this.tint = 0});
-
-  final int tint;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final l10n = context.l10n;
-    final startupId = ref.watch(startupAgentProvider);
-    final liveBackends = ref.watch(agentBackendsProvider.select((s) => s.value?.backends));
-    final known = ref.watch(knownAgentsProvider);
-    final label = _resolveStartupLabel(l10n, startupId, liveBackends, known);
-    return SettingsTile(
-      key: const ValueKey('settings-startup-agent'),
-      icon: AppIcons.engineStarting,
-      tint: tint,
-      title: l10n.agentStartupTitle,
-      subtitle: l10n.agentStartupSubtitle,
-      value: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 160),
-        child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.end),
-      ),
-      onTap: () => unawaited(showStartupAgentSheet(context, ref)),
-    );
-  }
-}
-
 /// Polished picker sheet shared between desktop and mobile for choosing the
 /// active host's startup engine (`null` = follow last used, `'dsh'`, or backend id).
 Future<void> showStartupAgentSheet(BuildContext context, WidgetRef ref) async {
@@ -473,10 +444,13 @@ Future<void> showStartupAgentSheet(BuildContext context, WidgetRef ref) async {
   final liveBackends = ref.read(agentBackendsProvider).value?.backends ?? const <AgentBackendInfo>[];
   final known = ref.read(knownAgentsProvider);
   final hasNativeDsh = ref.read(activeHostHasNativeDshProvider);
+  final host = ref.read(activeHostProvider);
+  final isAgentsOnlySsh =
+      host.kind == HostKind.ssh && ref.read(hostsProvider).sshById(host.id)?.dshMode == SshDshMode.none;
   final acpDshInstalled =
       liveBackends.any((b) => b.id == acpDshBackendId && b.installed) ||
       known.any((a) => a.id == acpDshBackendId);
-  final showNativeDsh = hasNativeDsh || !acpDshInstalled || current == dshStartupAgentId;
+  final showNativeDsh = (!isAgentsOnlySsh && (hasNativeDsh || !acpDshInstalled)) || current == dshStartupAgentId;
 
   final byId = <String, ({String id, String label, String? subtitle, StatusTone? tone})>{};
   for (final b in liveBackends) {

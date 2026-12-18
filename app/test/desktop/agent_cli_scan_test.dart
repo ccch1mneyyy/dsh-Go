@@ -1189,9 +1189,44 @@ void main() {
       expect(container.exists(activeConnectionProvider), isFalse);
     });
 
-    testWidgets('StartupAgentRow and StartupAgentSettingsTile open shared picker and persist selection', (
-      tester,
-    ) async {
+    test('activeHostHasNativeDshProvider keeps native DSH true when lazily stopped on thisComputer', () async {
+      final client = DshClient.withCarrier(_FakeScanCarrier((_, _) async => const RpcOk({})));
+      addTearDown(client.close);
+      final container = ProviderContainer(
+        overrides: [
+          activeHostProvider.overrideWith(() => _ConstantActiveHost(HostRef.thisComputer)),
+          activeConnectionProvider.overrideWith(
+            (_) => AsyncData(HostConnection(client: client, isLocal: false, kind: HostKind.computer, hasDsh: false)),
+          ),
+          dshPresenceProvider.overrideWith(() => _ConstantDshPresence(const DshPresence(installed: true, running: false))),
+        ],
+      );
+      addTearDown(container.dispose);
+      await container.read(dshPresenceProvider.future);
+      expect(container.read(activeHostHasNativeDshProvider), isTrue);
+    });
+
+    test('switching from a fixed startup agent back to follow-last-used reopens the active engine', () async {
+      const host = HostRef.thisComputer;
+      SharedPreferences.setMockInitialValues({
+        AgentBackendChoiceController.keyFor(host): 'claude',
+        StartupAgentController.keyFor(host): 'codex',
+      });
+      await AgentBackendChoiceController.preload(defaultHost: host);
+      final first = ProviderContainer(overrides: [activeHostProvider.overrideWith(() => _ConstantActiveHost(host))]);
+      expect(first.read(agentBackendChoiceProvider), 'codex');
+      await first.read(startupAgentProvider.notifier).set(null);
+      first.dispose();
+
+      await AgentBackendChoiceController.preload(defaultHost: host);
+      final relaunched = ProviderContainer(
+        overrides: [activeHostProvider.overrideWith(() => _ConstantActiveHost(host))],
+      );
+      addTearDown(relaunched.dispose);
+      expect(relaunched.read(agentBackendChoiceProvider), 'codex');
+    });
+
+    testWidgets('StartupAgentRow opens picker and persists selection', (tester) async {
       SharedPreferences.setMockInitialValues({});
       AgentBackendChoiceController.resetPreload();
       final carrier = _FakeScanCarrier((endpoint, request) async {
@@ -1216,22 +1251,14 @@ void main() {
       });
       await tester.pumpWidget(
         _wrapApp(
-          const Scaffold(
-            body: Column(
-              children: [
-                StartupAgentRow(),
-                StartupAgentSettingsTile(),
-              ],
-            ),
-          ),
+          const Scaffold(body: StartupAgentRow()),
           _baseOverrides(carrier),
         ),
       );
       await tester.pumpAndSettle();
 
       expect(find.byKey(const ValueKey('agents-startup')), findsOneWidget);
-      expect(find.byKey(const ValueKey('settings-startup-agent')), findsOneWidget);
-      expect(find.text('跟随上次'), findsNWidgets(2));
+      expect(find.text('跟随上次'), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('agents-startup')));
       await tester.pumpAndSettle();
@@ -1241,15 +1268,15 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('startup-agent-option-acp:agy')));
       await tester.pumpAndSettle();
-      expect(find.text('Antigravity'), findsNWidgets(2));
+      expect(find.text('Antigravity'), findsOneWidget);
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getString(StartupAgentController.keyFor(_testHost)), 'acp:agy');
 
-      await tester.tap(find.byKey(const ValueKey('settings-startup-agent')));
+      await tester.tap(find.byKey(const ValueKey('agents-startup')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('startup-agent-option-last')));
       await tester.pumpAndSettle();
-      expect(find.text('跟随上次'), findsNWidgets(2));
+      expect(find.text('跟随上次'), findsOneWidget);
       expect(prefs.getString(StartupAgentController.keyFor(_testHost)), isNull);
       expect(tester.takeException(), isNull);
     });

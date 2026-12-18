@@ -79,6 +79,19 @@ class StartupAgentController extends Notifier<String?> {
     try {
       final prefs = await SharedPreferences.getInstance();
       clean == null ? await prefs.remove(key) : await prefs.setString(key, clean);
+      // When switching back to "follow last used", persist the currently active engine
+      // so the next launch returns here instead of an older pre-override choice.
+      if (clean == null && ref.mounted) {
+        final active = ref.read(agentBackendChoiceProvider);
+        final choiceKey = AgentBackendChoiceController.keyFor(ref.read(activeHostProvider));
+        if (active == null) {
+          AgentBackendChoiceController._initialChoices.remove(choiceKey);
+          await prefs.remove(choiceKey);
+        } else {
+          AgentBackendChoiceController._initialChoices[choiceKey] = active;
+          await prefs.setString(choiceKey, active);
+        }
+      }
     } catch (_) {}
   }
 }
@@ -148,12 +161,27 @@ class AgentBackendChoiceController extends Notifier<String?> {
     final applyStartup = _appliedStartupKeys.add(startupKey);
     if (_preloadedHosts.contains(host)) {
       final lastUsed = _initialChoices[key];
-      return applyStartup
-          ? resolveInitialChoice(startup: _initialStartups[startupKey], lastUsed: lastUsed)
-          : lastUsed;
+      final startup = applyStartup ? _initialStartups[startupKey] : null;
+      final resolved = applyStartup ? resolveInitialChoice(startup: startup, lastUsed: lastUsed) : lastUsed;
+      if (startup != null && resolved != lastUsed) {
+        unawaited(_persistLastUsed(key, resolved));
+      }
+      return resolved;
     }
     unawaited(_load(key, startupKey, applyStartup, ++_seq));
     return null;
+  }
+
+  Future<void> _persistLastUsed(String key, String? backendId) async {
+    if (backendId == null) {
+      _initialChoices.remove(key);
+    } else {
+      _initialChoices[key] = backendId;
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      backendId == null ? await prefs.remove(key) : await prefs.setString(key, backendId);
+    } catch (_) {}
   }
 
   Future<void> _load(String key, String startupKey, bool applyStartup, int seq) async {
@@ -166,6 +194,9 @@ class AgentBackendChoiceController extends Notifier<String?> {
       final resolved = applyStartup
           ? resolveInitialChoice(startup: cleanStartup, lastUsed: cleanLast)
           : cleanLast;
+      if (cleanStartup != null && resolved != cleanLast) {
+        await _persistLastUsed(key, resolved);
+      }
       if (ref.mounted && _key == key && _seq == seq) {
         state = resolved;
       }
@@ -228,7 +259,7 @@ final activeHostHasNativeDshProvider = Provider<bool>((ref) {
   if (host.isThisComputer) {
     if (ref.exists(activeConnectionProvider)) {
       final connHasDsh = ref.watch(activeConnectionProvider.select((c) => c.value?.hasDsh));
-      if (connHasDsh != null) return hostHasNativeDsh(connectionHasDsh: connHasDsh);
+      if (connHasDsh == true) return true;
     }
     return hostHasNativeDsh(connectionHasDsh: ref.watch(dshPresenceProvider).value?.installed);
   }
@@ -237,14 +268,29 @@ final activeHostHasNativeDshProvider = Provider<bool>((ref) {
   );
 });
 
-/// The external backend the chat shows, when one is chosen and the Host either
-/// can run external agents or is still connecting (avoiding a cold-start DSH flash).
+/// The external backend the chat shows, when one is chosen (or automatically picked on an
+/// agents-only SSH host that has no native DSH) and the Host either can run external
+/// agents or is still connecting (avoiding a cold-start DSH flash).
 final activeAgentBackendProvider = Provider<String?>((ref) {
   final choice = ref.watch(agentBackendChoiceProvider);
-  if (choice == null) return null;
   final connection = ref.watch(agentBackendsConnectionProvider);
-  if (connection == null) return choice;
-  return connection.client.canReachAgentBackends ? choice : null;
+  if (choice != null) {
+    if (connection == null) return choice;
+    return connection.client.canReachAgentBackends ? choice : null;
+  }
+  final host = ref.watch(activeHostProvider);
+  if (host.kind != HostKind.ssh) return null;
+  final agentsOnly = ref.watch(hostsProvider.select((s) => s.sshById(host.id)?.dshMode == SshDshMode.none));
+  if (!agentsOnly) return null;
+  if (connection != null && !connection.client.canReachAgentBackends) return null;
+  final backends = ref.watch(agentBackendsProvider.select((s) => s.value?.backends));
+  if (backends != null) {
+    final ready = backends.where((b) => b.installed && !b.signInMissing).firstOrNull;
+    if (ready != null) return ready.id;
+    final installed = backends.where((b) => b.installed).firstOrNull;
+    if (installed != null) return installed.id;
+  }
+  return ref.watch(knownAgentsProvider).firstOrNull?.id;
 });
 
 /// The folder a new agent session starts in: the drawer's workspace, else the

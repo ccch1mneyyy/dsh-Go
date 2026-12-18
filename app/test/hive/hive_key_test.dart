@@ -62,10 +62,10 @@ void main() {
     addTearDown(alone.dispose);
     expect(alone.read(hiveGlanceProvider).shown, HiveModel.of([hiveSample().first]).agents > 1);
 
-    // Hive is a first-class capability even when talking to DSH before ever opening Hive.
+    // Somebody who has never been to the hive and talks to DSH is shown nothing, and nothing is watched.
     final never = ProviderContainer(overrides: overrides(seen: false));
     addTearDown(never.dispose);
-    expect(never.read(hiveGlanceProvider).shown, isTrue);
+    expect(never.read(hiveGlanceProvider).shown, isFalse);
 
     final inRoom = ProviderContainer(
       overrides: overrides(session: member.session!.substring(member.session!.indexOf('/') + 1)),
@@ -108,7 +108,7 @@ void main() {
     expect(find.byType(RoomPage), findsOneWidget);
   });
 
-  testWidgets('where Hosts are switched there is a row into the hive; it shows live status even before first visit', (
+  testWidgets('where Hosts are switched there is a row into the hive; it watches nothing for who never went', (
     tester,
   ) async {
     Future<void> sheet({required bool seen}) async {
@@ -139,7 +139,7 @@ void main() {
     }
 
     await sheet(seen: false);
-    expect(find.text('看 Agent 们在哪、在做什么，拉几个一起做事'), findsNothing, reason: 'Hive is live before first visit');
+    expect(find.text('看 Agent 们在哪、在做什么，拉几个一起做事'), findsOneWidget);
 
     await sheet(seen: true);
     expect(find.text('看 Agent 们在哪、在做什么，拉几个一起做事'), findsNothing, reason: 'it says what goes on');

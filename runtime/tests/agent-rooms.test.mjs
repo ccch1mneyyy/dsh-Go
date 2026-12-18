@@ -1411,17 +1411,21 @@ test('room-seat-rename updates and clears seat names without resetting live sess
   assert.equal((await runAgentCommand(cmds, { op: 'room-seat-rename', room: id, seat: 'a', name: 'Ömer' })).ok, true);
   assert.equal(hostA.room(id).seats().get('a').name, 'Ömer');
 
-  // Space-containing custom name can be @mentioned (ASCII case-insensitively) without waking shorter prefix seats.
-  const bSeat = [...hostA.room(id).seats().values()].find(seat => seat.id !== 'a');
-  assert.equal((await runAgentCommand(cmds, { op: 'room-seat-rename', room: id, seat: bSeat.id, name: 'Code' })).ok, true);
-  assert.equal((await runAgentCommand(cmds, { op: 'room-seat-rename', room: id, seat: 'a', name: 'Code Reviewer' })).ok, true);
-  const heardBeforeA = hostA.sessions.get(liveKey).heard.length;
-  const bKey = [...hostB.sessions.keys()].find(key => key.startsWith('b/'));
-  const heardBeforeB = bKey ? hostB.sessions.get(bKey).heard.length : 0;
-  await hostA.rooms.say({ room: id, text: 'hey @code reviewer please check after rename' });
+  // Space-containing custom name can be @mentioned (ASCII case-insensitively) without waking shorter prefix seats,
+  // even when sent from user `say()` with Everybody selected (`to` omitted) on the same host.
+  const sameHostId = await hostA.rooms.open({ agents: ['a', 'c'], cwd: '/work', text: 'mention precision' });
   await hostA.settle();
-  await hostB.settle();
-  assert.ok(hostA.sessions.get(liveKey).heard.length > heardBeforeA, 'multi-word @mention woke renamed seat');
-  const heardAfterB = bKey ? hostB.sessions.get(bKey).heard.length : 0;
-  assert.equal(heardAfterB, heardBeforeB, 'shorter prefix seat "Code" was NOT woken by @code reviewer');
+  assert.equal((await runAgentCommand(cmds, { op: 'room-seat-rename', room: sameHostId, seat: 'c', name: 'Code' })).ok, true);
+  assert.equal((await runAgentCommand(cmds, { op: 'room-seat-rename', room: sameHostId, seat: 'a', name: 'Code Reviewer' })).ok, true);
+  const heardTotal = prefix => [...hostA.sessions.entries()]
+    .filter(([k]) => k.startsWith(prefix))
+    .reduce((sum, [, sess]) => sum + sess.heard.length, 0);
+  const heardBeforeA = heardTotal('a/');
+  const heardBeforeC = heardTotal('c/');
+  await hostA.rooms.say({ room: sameHostId, text: 'hey @code reviewer please check after rename' });
+  await hostA.settle();
+  const lastSay = hostA.room(sameHostId).all().filter(rec => rec.by === 'you' && rec.say).at(-1);
+  assert.deepEqual(lastSay.to, ['a'], 'say() resolved @mention to exact seat id');
+  assert.ok(heardTotal('a/') > heardBeforeA, 'multi-word @mention woke Code Reviewer');
+  assert.equal(heardTotal('c/'), heardBeforeC, 'shorter prefix seat "Code" on same host was NOT woken');
 });
