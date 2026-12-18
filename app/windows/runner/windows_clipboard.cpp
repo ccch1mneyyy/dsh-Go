@@ -114,19 +114,26 @@ uint8_t ExtractMaskChannel(uint32_t pixel, uint32_t mask) {
                               shifted_mask);
 }
 
-bool DecodeDibDirect(const uint8_t* data, size_t size,
-                     const BITMAPINFOHEADER& hdr, int width, int height,
-                     bool top_down, size_t pixel_offset, DecodedImage* out) {
+enum class DirectDecodeStatus {
+  kDecoded,
+  kUnsupported,
+  kInvalid,
+};
+
+DirectDecodeStatus DecodeDibDirect(const uint8_t* data, size_t size,
+                                   const BITMAPINFOHEADER& hdr, int width,
+                                   int height, bool top_down,
+                                   size_t pixel_offset, DecodedImage* out) {
   const uint16_t bpp = hdr.biBitCount;
   const DWORD comp = hdr.biCompression;
   if (comp != BI_RGB && comp != BI_BITFIELDS) {
-    return false;
+    return DirectDecodeStatus::kUnsupported;
   }
   if (bpp != 32 && bpp != 24 && bpp != 16) {
-    return false;
+    return DirectDecodeStatus::kUnsupported;
   }
   if (comp == BI_BITFIELDS && bpp != 32 && bpp != 16) {
-    return false;
+    return DirectDecodeStatus::kInvalid;
   }
 
   uint32_t r_mask = 0;
@@ -144,7 +151,7 @@ bool DecodeDibDirect(const uint8_t* data, size_t size,
       a_mask = v4.bV4AlphaMask;
     } else {
       if (hdr.biSize + 12 > size) {
-        return false;
+        return DirectDecodeStatus::kInvalid;
       }
       std::memcpy(&r_mask, data + hdr.biSize + 0, 4);
       std::memcpy(&g_mask, data + hdr.biSize + 4, 4);
@@ -152,7 +159,7 @@ bool DecodeDibDirect(const uint8_t* data, size_t size,
       a_mask = 0;
     }
     if (r_mask == 0 && g_mask == 0 && b_mask == 0) {
-      return false;
+      return DirectDecodeStatus::kInvalid;
     }
   } else if (bpp == 16) {
     r_mask = 0x7C00u;
@@ -165,7 +172,7 @@ bool DecodeDibDirect(const uint8_t* data, size_t size,
       ((static_cast<uint64_t>(width) * bpp + 31ULL) / 32ULL) * 4ULL;
   const uint64_t total_src_u64 = row_bytes_u64 * static_cast<uint64_t>(height);
   if (pixel_offset > size || total_src_u64 > size - pixel_offset) {
-    return false;
+    return DirectDecodeStatus::kInvalid;
   }
   const size_t src_stride = static_cast<size_t>(row_bytes_u64);
   const size_t dst_stride = static_cast<size_t>(width) * 4;
@@ -246,12 +253,23 @@ bool DecodeDibDirect(const uint8_t* data, size_t size,
   out->height = height;
   out->bgra = std::move(bgra);
   out->has_alpha = has_alpha;
-  return true;
+  return DirectDecodeStatus::kDecoded;
 }
 
-bool DecodeDibViaGdi(const uint8_t* data, size_t size, int width, int height,
+bool DecodeDibViaGdi(const uint8_t* data, size_t size,
+                     const BITMAPINFOHEADER& hdr, int width, int height,
                      size_t pixel_offset, DecodedImage* out) {
-  if (pixel_offset >= size) {
+  // Only uncompressed palettized BI_RGB DIBs (1/4/8 bpp) reach GDI, and only
+  // after verifying the entire pixel buffer fits inside [data, data + size) so
+  // CreateDIBitmap can never read past the backing buffer.
+  if (hdr.biCompression != BI_RGB ||
+      (hdr.biBitCount != 1 && hdr.biBitCount != 4 && hdr.biBitCount != 8)) {
+    return false;
+  }
+  const uint64_t row_bytes_u64 =
+      ((static_cast<uint64_t>(width) * hdr.biBitCount + 31ULL) / 32ULL) * 4ULL;
+  const uint64_t total_src_u64 = row_bytes_u64 * static_cast<uint64_t>(height);
+  if (pixel_offset >= size || total_src_u64 > size - pixel_offset) {
     return false;
   }
   HDC screen_dc = ::GetDC(nullptr);
@@ -416,11 +434,16 @@ bool DecodeDibToBgra(const uint8_t* data, size_t size, DecodedImage* out) {
   }
   const size_t pixel_offset = static_cast<size_t>(pixel_offset_u64);
 
-  if (DecodeDibDirect(data, size, hdr, width, height, top_down, pixel_offset,
-                      out)) {
-    return true;
+  switch (DecodeDibDirect(data, size, hdr, width, height, top_down,
+                          pixel_offset, out)) {
+    case DirectDecodeStatus::kDecoded:
+      return true;
+    case DirectDecodeStatus::kInvalid:
+      return false;
+    case DirectDecodeStatus::kUnsupported:
+      return DecodeDibViaGdi(data, size, hdr, width, height, pixel_offset, out);
   }
-  return DecodeDibViaGdi(data, size, width, height, pixel_offset, out);
+  return false;
 }
 
 bool EncodeBgraToPng(const DecodedImage& image, size_t max_bytes,

@@ -28,7 +28,12 @@ bool WindowsDropTarget::Attach(HWND hwnd) {
   if (hwnd == nullptr) {
     return false;
   }
-  Detach();
+  ClearHover();
+  if (registered_ && hwnd_ != nullptr) {
+    ::RevokeDragDrop(hwnd_);
+    registered_ = false;
+    hwnd_ = nullptr;
+  }
   const HRESULT hr = ::RegisterDragDrop(hwnd, this);
   if (FAILED(hr)) {
     return false;

@@ -1,23 +1,28 @@
 // Standalone unit test for Windows clipboard DIB decoding, alpha normalization,
-// WIC PNG encoding, and text-precedence checks. Never reads or mutates the
-// host OS clipboard.
+// WIC PNG encoding, text-precedence checks, and OLE WindowsDropTarget
+// registration/callback delivery. Never reads or mutates the host OS clipboard.
 //
 // Compile & run (x64 Native Tools / vcvars64.bat):
 //   cl /std:c++17 /W4 /WX /wd4100 /EHsc /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX
-//      /D_HAS_EXCEPTIONS=0 windows_clipboard.cpp windows_clipboard_test.cpp
-//      shell32.lib ole32.lib user32.lib gdi32.lib windowscodecs.lib
-//      /Fe:windows_clipboard_test.exe
+//      /D_HAS_EXCEPTIONS=0 windows_clipboard.cpp windows_drop.cpp
+//      windows_clipboard_test.cpp shell32.lib ole32.lib user32.lib gdi32.lib
+//      windowscodecs.lib /Fe:windows_clipboard_test.exe
 //   .\windows_clipboard_test.exe
 
 #include "windows_clipboard.h"
+#include "windows_drop.h"
 
 #include <objbase.h>
+#include <ole2.h>
+#include <shlobj.h>
 #include <wincodec.h>
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 // Minimal Utf8FromUtf16 stub matching utils.cpp so the test links standalone
@@ -249,14 +254,191 @@ void TestInvalidDibRejected() {
   huge.biCompression = BI_RGB;
   CHECK(!desktop_clipboard::DecodeDibToBgra(
       reinterpret_cast<const uint8_t*>(&huge), sizeof(huge), &img));
+
+  // Truncated 32bpp DIB (header claims 4x4 = 64 bytes of pixels, only 8 exist).
+  {
+    BITMAPINFOHEADER hdr{};
+    hdr.biSize = sizeof(BITMAPINFOHEADER);
+    hdr.biWidth = 4;
+    hdr.biHeight = -4;
+    hdr.biPlanes = 1;
+    hdr.biBitCount = 32;
+    hdr.biCompression = BI_RGB;
+    std::vector<uint8_t> truncated(sizeof(hdr) + 8, 0xAB);
+    std::memcpy(truncated.data(), &hdr, sizeof(hdr));
+    CHECK(!desktop_clipboard::DecodeDibToBgra(truncated.data(),
+                                              truncated.size(), &img));
+  }
+
+  // Truncated 8bpp palettized DIB must also be rejected before reaching GDI.
+  {
+    BITMAPINFOHEADER hdr{};
+    hdr.biSize = sizeof(BITMAPINFOHEADER);
+    hdr.biWidth = 8;
+    hdr.biHeight = 4;
+    hdr.biPlanes = 1;
+    hdr.biBitCount = 8;
+    hdr.biCompression = BI_RGB;
+    hdr.biClrUsed = 2;
+    // 2 palette entries (8 bytes) + only 4 bytes of pixels (needs 32 bytes).
+    std::vector<uint8_t> truncated(sizeof(hdr) + 8 + 4, 0);
+    std::memcpy(truncated.data(), &hdr, sizeof(hdr));
+    CHECK(!desktop_clipboard::DecodeDibToBgra(truncated.data(),
+                                              truncated.size(), &img));
+  }
+}
+
+class FakeDropDataObject final : public IDataObject {
+ public:
+  explicit FakeDropDataObject(std::vector<std::wstring> paths)
+      : paths_(std::move(paths)) {}
+
+  STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
+    if (ppv == nullptr) return E_POINTER;
+    if (::IsEqualIID(riid, IID_IUnknown) ||
+        ::IsEqualIID(riid, IID_IDataObject)) {
+      *ppv = static_cast<IDataObject*>(this);
+      AddRef();
+      return S_OK;
+    }
+    *ppv = nullptr;
+    return E_NOINTERFACE;
+  }
+
+  STDMETHODIMP_(ULONG) AddRef() override {
+    return ref_count_.fetch_add(1, std::memory_order_relaxed) + 1;
+  }
+
+  STDMETHODIMP_(ULONG) Release() override {
+    ULONG n = ref_count_.fetch_sub(1, std::memory_order_acq_rel) - 1;
+    if (n == 0) delete this;
+    return n;
+  }
+
+  STDMETHODIMP QueryGetData(FORMATETC* fmt) override {
+    if (fmt == nullptr) return E_INVALIDARG;
+    return (fmt->cfFormat == CF_HDROP && (fmt->tymed & TYMED_HGLOBAL) != 0)
+               ? S_OK
+               : DV_E_FORMATETC;
+  }
+
+  STDMETHODIMP GetData(FORMATETC* fmt, STGMEDIUM* medium) override {
+    if (fmt == nullptr || medium == nullptr) return E_INVALIDARG;
+    if (QueryGetData(fmt) != S_OK) return DV_E_FORMATETC;
+    size_t chars = 1;  // final double-NUL terminator
+    for (const auto& p : paths_) {
+      chars += p.size() + 1;
+    }
+    const size_t total_bytes = sizeof(DROPFILES) + chars * sizeof(wchar_t);
+    HGLOBAL mem = ::GlobalAlloc(GHND, total_bytes);
+    if (mem == nullptr) return E_OUTOFMEMORY;
+    auto* df = static_cast<DROPFILES*>(::GlobalLock(mem));
+    if (df == nullptr) {
+      ::GlobalFree(mem);
+      return E_OUTOFMEMORY;
+    }
+    df->pFiles = sizeof(DROPFILES);
+    df->fWide = TRUE;
+    auto* dst = reinterpret_cast<wchar_t*>(
+        reinterpret_cast<uint8_t*>(df) + sizeof(DROPFILES));
+    for (const auto& p : paths_) {
+      std::memcpy(dst, p.c_str(), (p.size() + 1) * sizeof(wchar_t));
+      dst += p.size() + 1;
+    }
+    *dst = L'\0';
+    ::GlobalUnlock(mem);
+    medium->tymed = TYMED_HGLOBAL;
+    medium->hGlobal = mem;
+    medium->pUnkForRelease = nullptr;
+    return S_OK;
+  }
+
+  STDMETHODIMP GetDataHere(FORMATETC*, STGMEDIUM*) override {
+    return E_NOTIMPL;
+  }
+  STDMETHODIMP GetCanonicalFormatEtc(FORMATETC*, FORMATETC*) override {
+    return E_NOTIMPL;
+  }
+  STDMETHODIMP SetData(FORMATETC*, STGMEDIUM*, BOOL) override {
+    return E_NOTIMPL;
+  }
+  STDMETHODIMP EnumFormatEtc(DWORD, IEnumFORMATETC**) override {
+    return E_NOTIMPL;
+  }
+  STDMETHODIMP DAdvise(FORMATETC*, DWORD, IAdviseSink*, DWORD*) override {
+    return OLE_E_ADVISENOTSUPPORTED;
+  }
+  STDMETHODIMP DUnadvise(DWORD) override { return OLE_E_ADVISENOTSUPPORTED; }
+  STDMETHODIMP EnumDAdvise(IEnumSTATDATA**) override {
+    return OLE_E_ADVISENOTSUPPORTED;
+  }
+
+ private:
+  ~FakeDropDataObject() = default;
+
+  std::atomic<ULONG> ref_count_{1};
+  std::vector<std::wstring> paths_;
+};
+
+void TestWindowsDropTargetFirstAttachFiresCallbacks() {
+  HWND hwnd = ::CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE,
+                                nullptr, ::GetModuleHandleW(nullptr), nullptr);
+  CHECK(hwnd != nullptr);
+  if (hwnd == nullptr) return;
+
+  std::vector<std::pair<bool, int>> hovers;
+  std::vector<std::vector<std::string>> drops;
+  auto* target = new WindowsDropTarget(
+      [&](bool active, int count) { hovers.emplace_back(active, count); },
+      [&](std::vector<std::string> paths) {
+        drops.push_back(std::move(paths));
+      });
+
+  // First Attach() must preserve callbacks rather than clearing them via Detach().
+  CHECK(target->Attach(hwnd));
+  target->SetEnabled(true);
+
+  auto* data = new FakeDropDataObject(
+      {L"C:\\temp\\notes.txt", L"C:\\temp\\\u622A\u56FE.png"});
+  POINTL pt{10, 10};
+  DWORD effect = DROPEFFECT_COPY;
+  CHECK(SUCCEEDED(target->DragEnter(data, 0, pt, &effect)));
+  CHECK(effect == DROPEFFECT_COPY);
+  CHECK(hovers.size() == 1 && hovers[0].first && hovers[0].second == 2);
+
+  effect = DROPEFFECT_COPY;
+  CHECK(SUCCEEDED(target->DragOver(0, pt, &effect)));
+  CHECK(effect == DROPEFFECT_COPY);
+
+  effect = DROPEFFECT_COPY;
+  CHECK(SUCCEEDED(target->Drop(data, 0, pt, &effect)));
+  CHECK(effect == DROPEFFECT_COPY);
+  CHECK(hovers.size() == 2 && !hovers[1].first && hovers[1].second == 0);
+  CHECK(drops.size() == 1 && drops[0].size() == 2);
+  if (drops.size() == 1 && drops[0].size() == 2) {
+    CHECK(drops[0][0] == "C:\\temp\\notes.txt");
+    CHECK(drops[0][1] == "C:\\temp\\\xE6\x88\xAA\xE5\x9B\xBE.png");
+  }
+
+  // Disabled target refuses drags and emits no hover callbacks.
+  target->SetEnabled(false);
+  effect = DROPEFFECT_COPY;
+  CHECK(SUCCEEDED(target->DragEnter(data, 0, pt, &effect)));
+  CHECK(effect == DROPEFFECT_NONE);
+  CHECK(hovers.size() == 2);
+
+  data->Release();
+  target->Detach();
+  target->Release();
+  ::DestroyWindow(hwnd);
 }
 
 }  // namespace
 
 int main() {
-  const HRESULT hr = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  const HRESULT hr = ::OleInitialize(nullptr);
   if (FAILED(hr)) {
-    std::fprintf(stderr, "CoInitializeEx failed\n");
+    std::fprintf(stderr, "OleInitialize failed\n");
     return EXIT_FAILURE;
   }
 
@@ -266,8 +448,9 @@ int main() {
   TestDibV5BitfieldsPreservesRealAlpha();
   TestEncodeEnforcesMaxBytes();
   TestInvalidDibRejected();
+  TestWindowsDropTargetFirstAttachFiresCallbacks();
 
-  ::CoUninitialize();
+  ::OleUninitialize();
   if (g_failures > 0) {
     std::fprintf(stderr, "FAILED: %d assertions\n", g_failures);
     return EXIT_FAILURE;
