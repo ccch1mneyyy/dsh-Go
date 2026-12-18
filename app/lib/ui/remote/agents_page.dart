@@ -35,7 +35,6 @@ import '../../state/agent_host_state.dart';
 import '../../state/agent_install_state.dart';
 import '../../state/agent_known_state.dart';
 import '../../state/agent_live_state.dart';
-import '../../state/connection_state.dart';
 import '../../state/hosts_state.dart';
 import '../../state/model_channels_state.dart';
 import '../bots/bots_page.dart' show BotTag;
@@ -82,7 +81,7 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final colors = DshColors.of(context);
-    final connection = ref.watch(activeConnectionProvider).value;
+    final connection = ref.watch(agentBackendsConnectionProvider);
     final snapshot = ref.watch(agentBackendsProvider);
     final backends = snapshot.value?.backends;
     final host = ref.watch(activeHostProvider);
