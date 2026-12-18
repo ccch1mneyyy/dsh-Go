@@ -293,63 +293,89 @@ void main() {
     expect(find.bySemanticsLabel('Codex'), findsNothing);
   });
 
-  testWidgets('desktop: right-click opens to stay, hovering lights a member, Escape dismisses', (tester) async {
-    picked = [];
-    String? selected;
-    tester.view.physicalSize = const Size(1280, 800);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
+  testWidgets(
+    'desktop: right-click opens to stay, hovering lights a member, Escape does not bubble, outside tap dismisses',
+    (tester) async {
+      picked = [];
+      String? selected;
+      var parentEscapes = 0;
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
 
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: testTheme(Brightness.light),
-        locale: const Locale('zh', 'CN'),
-        supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        home: Scaffold(
-          body: Align(
-            alignment: Alignment.topRight,
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: StatefulBuilder(
-                builder: (context, setState) => HiveDial(
-                  options: _options,
-                  selected: selected,
-                  onChanged: (id) => setState(() {
-                    picked.add(id);
-                    selected = id;
-                  }),
-                  child: const SizedBox(width: 60, height: 44, child: ColoredBox(color: Colors.black12)),
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: testTheme(Brightness.light),
+          locale: const Locale('zh', 'CN'),
+          supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: CallbackShortcuts(
+            // Mirrors DesktopShortcuts wrapping DesktopFrame's nested pane Navigator/Overlay:
+            // Escape must be consumed by the dial's Focus node and never bubble to ancestor shortcuts.
+            bindings: {const SingleActivator(LogicalKeyboardKey.escape): () => parentEscapes++},
+            child: Navigator(
+              onGenerateRoute: (_) => MaterialPageRoute<void>(
+                builder: (_) => Scaffold(
+                  body: Align(
+                    alignment: Alignment.topRight,
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: StatefulBuilder(
+                        builder: (context, setState) => HiveDial(
+                          options: _options,
+                          selected: selected,
+                          onChanged: (id) => setState(() {
+                            picked.add(id);
+                            selected = id;
+                          }),
+                          child: const SizedBox(width: 60, height: 44, child: ColoredBox(color: Colors.black12)),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
           ),
         ),
-      ),
-    );
+      );
 
-    final key = tester.getCenter(find.byType(HiveDial));
+      final key = tester.getCenter(find.byType(HiveDial));
 
-    // A right-click opens the dial to stay, no hold and no drag; the same mouse then
-    // hovers the ring.
-    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse, buttons: kSecondaryMouseButton);
-    await mouse.addPointer(location: key);
-    addTearDown(mouse.removePointer);
-    await mouse.down(key);
-    await mouse.up();
-    await tester.pumpAndSettle();
-    expect(find.bySemanticsLabel('Codex'), findsOneWidget, reason: 'the right-click opened the dial');
+      // A right-click opens the dial to stay, no hold and no drag; the same mouse then
+      // hovers the ring.
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse, buttons: kSecondaryMouseButton);
+      await mouse.addPointer(location: key);
+      addTearDown(mouse.removePointer);
+      await mouse.down(key);
+      await mouse.up();
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('Codex'), findsOneWidget, reason: 'the right-click opened the dial');
 
-    // Hovering the mouse over a member lights it and shows its upright name.
-    await mouse.moveTo(tester.getCenter(find.bySemanticsLabel('Codex')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 120));
-    expect(find.text('Codex'), findsOneWidget, reason: 'the focused member’s upright name shows');
+      // Hovering the mouse over a member lights it and shows its upright name.
+      await mouse.moveTo(tester.getCenter(find.bySemanticsLabel('Codex')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(find.text('Codex'), findsOneWidget, reason: 'the focused member’s upright name shows');
 
-    // Escape puts the dial away cleanly.
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await tester.pumpAndSettle();
-    expect(find.bySemanticsLabel('Codex'), findsNothing);
-    expect(find.text('Codex'), findsNothing);
-  });
+      // Escape puts the dial away cleanly without bubbling to ancestor shortcuts.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('Codex'), findsNothing);
+      expect(find.text('Codex'), findsNothing);
+      expect(parentEscapes, 0, reason: 'Escape must stay inside the dial and not trigger desktop back');
+
+      // Re-open and tap 60px outside the visible ring (inside the drag-fling zone, outside the ring):
+      // must dismiss rather than accidentally picking a member.
+      await mouse.down(key);
+      await mouse.up();
+      await tester.pumpAndSettle();
+      final codexCenter = tester.getCenter(find.bySemanticsLabel('Codex'));
+      final radialDir = (codexCenter - key) / (codexCenter - key).distance;
+      await tester.tapAt(codexCenter + radialDir * 110);
+      await tester.pumpAndSettle();
+      expect(picked, isEmpty, reason: 'tapping outside the ring dismisses instead of picking');
+      expect(find.bySemanticsLabel('Codex'), findsNothing);
+    },
+  );
 }
