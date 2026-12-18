@@ -88,12 +88,16 @@ class DesktopFrameState extends ConsumerState<DesktopFrame> with SingleTickerPro
   // every Theme.of(context) descendant whenever the frame rebuilds.
   ThemeData? _cachedBaseTheme;
   late ThemeData _desktopTheme;
+  late ScrollbarThemeData _sidebarScrollbarTheme;
   late ThemeData _sectionTheme;
 
   void _syncThemes(ThemeData theme) {
     if (identical(_cachedBaseTheme, theme) || _cachedBaseTheme == theme) return;
     _cachedBaseTheme = theme;
-    _desktopTheme = theme.copyWith(scrollbarTheme: desktopScrollbars(theme));
+    final scrollbars = desktopScrollbars(theme);
+    _desktopTheme = theme.copyWith(scrollbarTheme: scrollbars);
+    // Keep the sidebar scrollbar thumb clear of the 4px resize strip that overlaps its right edge.
+    _sidebarScrollbarTheme = scrollbars.copyWith(crossAxisMargin: _Edge.hitExtent + 2);
     _sectionTheme = _desktopTheme.copyWith(pageTransitionsTheme: _quietPush);
   }
 
@@ -298,17 +302,20 @@ class DesktopFrameState extends ConsumerState<DesktopFrame> with SingleTickerPro
   Widget _columns(BuildContext context, DesktopLayout layout, DesktopSection section) {
     final hairline = DshSurfaces.of(context).chrome.hairline;
     final sidebar = RepaintBoundary(
-      child: DesktopSidebar(
-        foldListenable: _fold,
-        openWidth: layout.sidebarWidth,
-        section: section,
-        onSection: show,
-        onNewChat: _newChat,
-        onChatShown: _showChat,
-        onFeatures: _openFeatures,
-        onSettings: _openSettings,
-        onManageWorkspaces: () => push(const WorkspacesPage()),
-        onAgentSignIn: _signInAgent,
+      child: ScrollbarTheme(
+        data: _sidebarScrollbarTheme,
+        child: DesktopSidebar(
+          foldListenable: _fold,
+          openWidth: layout.sidebarWidth,
+          section: section,
+          onSection: show,
+          onNewChat: _newChat,
+          onChatShown: _showChat,
+          onFeatures: _openFeatures,
+          onSettings: _openSettings,
+          onManageWorkspaces: () => push(const WorkspacesPage()),
+          onAgentSignIn: _signInAgent,
+        ),
       ),
     );
     return Stack(
@@ -556,14 +563,13 @@ class _Edge extends ConsumerStatefulWidget {
 class _EdgeState extends ConsumerState<_Edge> {
   bool _hover = false;
   bool _dragging = false;
-  double? _dragStartX;
-  double? _dragStartWidth;
+  // Unclamped width accumulated via delta.dx so pointer overshoot stays aligned and semantics drags work.
+  double? _dragWidth;
   bool _foldedByDrag = false;
 
   void _finishDrag(DesktopLayoutController prefs) {
-    final started = _dragStartX != null;
-    _dragStartX = null;
-    _dragStartWidth = null;
+    final started = _dragWidth != null;
+    _dragWidth = null;
     final folded = _foldedByDrag;
     _foldedByDrag = false;
     if (_dragging) setState(() => _dragging = false);
@@ -583,29 +589,25 @@ class _EdgeState extends ConsumerState<_Edge> {
         label: context.l10n.desktopResizeSidebar,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onHorizontalDragStart: (d) {
-            _dragStartX = d.globalPosition.dx;
-            _dragStartWidth = ref.read(desktopLayoutProvider).sidebarWidth;
+          onHorizontalDragStart: (_) {
+            _dragWidth = ref.read(desktopLayoutProvider).sidebarWidth;
             _foldedByDrag = false;
             setState(() => _dragging = true);
           },
           onHorizontalDragUpdate: (d) {
             if (_foldedByDrag) return;
-            final startX = _dragStartX;
-            final startWidth = _dragStartWidth;
-            // Track total displacement from drag start so dragging past min/max stays aligned.
-            final next = (startX != null && startWidth != null)
-                ? startWidth + (d.globalPosition.dx - startX)
-                : ref.read(desktopLayoutProvider).sidebarWidth + d.delta.dx;
+            final next = (_dragWidth ?? ref.read(desktopLayoutProvider).sidebarWidth) + d.delta.dx;
+            _dragWidth = next;
             // Pulled well past its narrowest: it folds.
             if (next < DesktopLayout.minWidth - 64) {
               _foldedByDrag = true;
-              _dragStartX = null;
-              _dragStartWidth = null;
+              _dragWidth = null;
               setState(() {
                 _dragging = false;
                 _hover = false;
               });
+              // Persist the narrowed width too so restarting before unfolding matches this run.
+              unawaited(prefs.keep());
               unawaited(prefs.setFolded(true));
               return;
             }
