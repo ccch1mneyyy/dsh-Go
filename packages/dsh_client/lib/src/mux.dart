@@ -148,6 +148,7 @@ class DshMux {
   bool _running = false;
   bool _closed = false;
   bool _everConnected = false;
+  bool _reconnectPending = false;
   Future<void>? _connecting;
   Timer? _retryTimer;
   Timer? _readyTimer;
@@ -248,10 +249,16 @@ class DshMux {
       unawaited(link.close(4000, 'reconnect requested'));
     }
     // The loss above queues a backed-off retry; an explicit reconnect goes now.
-    // An attempt still starting (reconnect() from inside link.start) cannot be
-    // replaced yet, so it keeps that queued retry.
+    // If an open attempt is still in flight (e.g. hanging on an old network),
+    // cancel any retry timer and run a fresh attempt immediately once it settles.
     _attempt = 0;
-    if (_connecting == null) _retryTimer?.cancel();
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    if (_connecting != null) {
+      _reconnectPending = true;
+      return;
+    }
+    _reconnectPending = false;
     _ensureConnecting();
   }
 
@@ -319,10 +326,17 @@ class DshMux {
   void _ensureConnecting() {
     if (_closed || _connecting != null || _link != null) return;
     if (_retryTimer?.isActive ?? false) return;
-    _connecting = _connectOnce().whenComplete(() => _connecting = null);
+    _connecting = _connectOnce().whenComplete(() {
+      _connecting = null;
+      if (_reconnectPending && !_closed && _running && _link == null) {
+        _reconnectPending = false;
+        _ensureConnecting();
+      }
+    });
   }
 
   Future<void> _connectOnce() async {
+    _reconnectPending = false;
     _setState(_everConnected ? DshConnectionState.reconnecting : DshConnectionState.connecting);
     final DshMuxLink link;
     try {
@@ -330,22 +344,24 @@ class DshMux {
     } on DshHttpException catch (error) {
       _lastError = error;
       if (error.isUnauthorized || error.isForbidden) {
+        _reconnectPending = false;
         _refuse(error);
         return;
       }
-      _scheduleRetry();
+      if (!_reconnectPending) _scheduleRetry();
       return;
     } on DshCarrierRefusedException catch (error) {
       _lastError = error;
+      _reconnectPending = false;
       _refuse(error);
       return;
     } on DshException catch (error) {
       _lastError = error;
-      _scheduleRetry();
+      if (!_reconnectPending) _scheduleRetry();
       return;
     }
-    if (_closed) {
-      unawaited(link.close(1000, 'client closed'));
+    if (_closed || _reconnectPending) {
+      unawaited(link.close(4000, _closed ? 'client closed' : 'reconnect requested'));
       return;
     }
     _link = link;
