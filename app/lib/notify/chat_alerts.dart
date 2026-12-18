@@ -508,12 +508,19 @@ class HostAlertTracker {
     this.isCompanionAttached,
     this.announceDelay = const Duration(milliseconds: 800),
     this.reconcileDelay = const Duration(seconds: 3),
+    Duration? externalPollInterval,
     this.retryDelays = const [
       Duration(milliseconds: 250),
       Duration(milliseconds: 1500),
       Duration(milliseconds: 4000),
     ],
-  });
+  }) : externalPollInterval =
+           externalPollInterval ?? (host.kind == HostKind.computer ? defaultComputerPollInterval : null);
+
+  /// Periodic resync interval on computer hosts where another DSH process
+  /// (e.g. DSH Desktop) may complete turns without emitting `$events` on `dsh web`.
+  static const defaultComputerPollInterval = Duration(seconds: 15);
+  static const _maxExternalProbes = 5;
 
   final HostRef host;
   final AlertSource source;
@@ -554,11 +561,17 @@ class HostAlertTracker {
   /// redelivered within this window were settled while we were away.
   final Duration reconcileDelay;
 
+  /// Optional periodic resync interval for detecting externally completed turns
+  /// (null or non-positive disables periodic polling).
+  final Duration? externalPollInterval;
+
   /// Bounded retry backoff for transient `lastTurn` failures (e.g. cellular handoff).
   final List<Duration> retryDelays;
 
   StreamSubscription<HostEvent>? _sub;
   Timer? _reconcile;
+  Timer? _externalPoll;
+  bool _resyncInFlight = false;
   bool _disposed = false;
 
   final Map<String, _AlertSession> _sessions = {};
@@ -628,7 +641,18 @@ class HostAlertTracker {
       _onEvent(pending);
     }
     if (source.connected) unawaited(_resync(seedOnly: true));
+    final poll = externalPollInterval;
+    if (poll != null && poll > Duration.zero) {
+      _externalPoll = Timer.periodic(poll, (_) {
+        if (!_disposed && source.connected && _seeded && !_resyncInFlight) {
+          unawaited(_resync());
+        }
+      });
+    }
   }
+
+  /// Explicitly reconciles session list state with the host.
+  Future<void> resync() => _resync();
 
   /// Notes that a prompt was just submitted on [sessionId], so even a fast-fail
   /// turn whose `running=true` edge was missed still probes `lastTurn` on idle.
@@ -659,6 +683,8 @@ class HostAlertTracker {
   Future<void> dispose() async {
     _disposed = true;
     _reconcile?.cancel();
+    _externalPoll?.cancel();
+    _externalPoll = null;
     _cancelRetryTimers();
     await _sub?.cancel();
   }
@@ -921,26 +947,37 @@ class HostAlertTracker {
     onAlert(alert);
   }
 
+  static bool _isExternalCold(SessionSummary s) =>
+      !s.agentAvailable && s.projectionsKind == null && s.projections.asOfSeq < 0 && s.raw['projections'] == null;
+
   /// Refreshes the session list; turns that ended while we were disconnected
-  /// (running before, idle now) alert like a live falling edge.
+  /// (running before, idle now) or completed in an external DSH process alert
+  /// like a live falling edge.
   Future<void> _resync({bool seedOnly = false}) async {
     final revision = _revision;
     final generation = _generation;
     final provenance = _readyProvenance;
+    _resyncInFlight = true;
     final List<SessionSummary> list;
     try {
       list = await source.listSessions();
     } catch (_) {
+      if (generation == _generation) _resyncInFlight = false;
       return;
     }
     if (_disposed || generation != _generation) return;
-    final missed = <String>[];
+    final seedExternal = seedOnly || !_seeded;
+    final missed = <String>{};
+    final externalCold = <SessionSummary>[];
     for (final s in list) {
       // Live events received while listing are newer than this snapshot.
       if ((_statusRevision[s.sessionId] ?? 0) > revision) continue;
       final prevUpdatedAt = _lastUpdatedAt[s.sessionId];
       _lastUpdatedAt[s.sessionId] = s.updatedAt;
       _sessions[s.sessionId] = _alertSession(s);
+      if (!s.running && !s.isSubagent && !s.blank && _isExternalCold(s)) {
+        externalCold.add(s);
+      }
       final updatedWhileAway =
           !seedOnly &&
           !s.running &&
@@ -960,7 +997,30 @@ class HostAlertTracker {
         _awaitingTurn.remove(s.sessionId);
       }
     }
+    if (externalCold.length > 1) {
+      externalCold.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    }
+    final probedExternal = [for (final s in externalCold.take(_maxExternalProbes)) s.sessionId];
+    if (seedExternal) {
+      if (probedExternal.isNotEmpty) {
+        await Future.wait([
+          for (final id in probedExternal)
+            () async {
+              try {
+                final outcome = await source.lastTurn(id).timeout(const Duration(seconds: 3));
+                if (!_disposed && generation == _generation && outcome != null) {
+                  _turnsSeen.add('$id@${outcome.seq}');
+                }
+              } catch (_) {}
+            }(),
+        ]);
+      }
+      if (_disposed || generation != _generation) return;
+    } else {
+      missed.addAll(probedExternal);
+    }
     _seeded = true;
+    _resyncInFlight = false;
     for (final id in missed) {
       _pendingIdle.add(id);
       unawaited(_onIdle(id, provenance: provenance, freshness: 'reconciled'));
