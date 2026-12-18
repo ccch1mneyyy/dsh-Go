@@ -17,7 +17,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { AgentHub } from '../agent-host/lib/agents/hub.js';
+import { CliEnvironmentManager } from '../agent-host/lib/agents/cli-env.js';
 import { WslScanner } from '../agent-host/lib/agents/wsl-scan.js';
+import { Node } from '../agent-host/lib/hive/node.js';
 import { startAgentHost } from '../agent-host/lib/server.js';
 import { refreshAutostart } from '../agent-host/lib/service/autostart.js';
 
@@ -54,6 +56,7 @@ test('B1: passive peers.around() and cold Rooms load never trigger full backend.
       claudeBackend: backend('claude'),
       codexBackend: backend('codex'),
       ACP_PRESETS: [],
+      createAcpBackend: spec => backend(`acp:${spec.key}`),
       useClaudeSdkModule() {},
       closeAllCodexHubs() {},
     }),
@@ -69,6 +72,21 @@ test('B1: passive peers.around() and cold Rooms load never trigger full backend.
   const around = await hub.peers.around({ passive: true });
   assert.deepEqual(around.agents, []);
   assert.equal(detectCalls, 0, 'passive presence refresh must not trigger backend.detect()');
+
+  // When a remote paired peer actually connects on Hive, the host discovers and advertises its real agents once.
+  const remote = new Node('remote-peer');
+  let left, right;
+  left = hub.node.link(remote.id, frame => queueMicrotask(() => right.receive(frame)));
+  right = remote.link(hub.node.id, frame => queueMicrotask(() => left.receive(frame)));
+  t.after(() => { left.down(); right.down(); });
+  for (let i = 0; i < 80; i += 1) {
+    const here = [...hub.node.feed('hive').entries.values()].map(([, body]) => body.here).findLast(Boolean);
+    if (here?.agents?.length === 3) break;
+    await delay(25);
+  }
+  const advertised = [...hub.node.feed('hive').entries.values()].map(([, body]) => body.here).findLast(Boolean);
+  assert.deepEqual(advertised?.agents?.map(a => a.id).sort(), ['acp:dsh', 'claude', 'codex']);
+  assert.equal(detectCalls, 3, 'remote peer connection triggers discovery once across all backends');
 });
 
 test('B2: WslScanner fast mode preserves cold/rescan availability while skipping repeat reg.exe calls', async t => {
@@ -98,22 +116,65 @@ test('B2: WslScanner fast mode preserves cold/rescan availability while skipping
   assert.equal(regCalls, 1);
   assert.equal(wslCalls, 0);
 
-  // Non-WSL machine caches empty list for fast scans, but manual fast rescan re-checks for newly installed distros.
+  // Non-WSL machine caches empty list for fast scans, expires after LXSS_TTL_MS,
+  // and manual fast rescan (also forwarded through AgentHub.listSnapshot) re-checks immediately.
   const nonWslRoot = makeDir(t);
+  let now = 1_700_000_000_000;
   let nonWslRegCalls = 0;
   let hasDistro = false;
   const nonWsl = new WslScanner({
     dataRoot: nonWslRoot,
     platform: 'win32',
+    now: () => now,
     runReg: async () => { nonWslRegCalls += 1; return hasDistro ? '    DistributionName    REG_SZ    Debian\r\n' : ''; },
     runWsl: async () => { wslCalls += 1; return { ok: true, stdout: Buffer.alloc(0), elapsedMs: 1 }; },
   });
   assert.equal((await nonWsl.scan({ fast: true })).available, false);
   assert.equal((await nonWsl.scan({ fast: true })).available, false);
   assert.equal(nonWslRegCalls, 1);
+
+  // Forwarding `refresh: true` from AgentHub.listSnapshot({ mode: 'fast', refresh: true }) re-queries empty cache immediately.
+  const stubCliEnv = new CliEnvironmentManager({ platform: 'win32', home: nonWslRoot, execPath: process.execPath, runReg: async () => '', existsSync: () => false });
+  const wslHub = new AgentHub({
+    dataRoot: nonWslRoot,
+    cliEnv: stubCliEnv,
+    wslScanner: nonWsl,
+    load: async () => ({
+      CLAUDE_SDK_VERSION: '0.9.9',
+      claudeBackend: { id: 'claude', descriptor: { label: 'Claude' }, detect: async () => ({ installed: false }) },
+      codexBackend: { id: 'codex', descriptor: { label: 'Codex' }, detect: async () => ({ installed: false }) },
+      ACP_PRESETS: [],
+    }),
+  });
+  t.after(() => wslHub.dispose());
   hasDistro = true;
-  assert.equal((await nonWsl.scan({ fast: true, refresh: true })).available, true);
+  const hubRescan = await wslHub.listSnapshot({ mode: 'fast', refresh: true });
+  assert.equal(hubRescan.wsl?.available, true);
+  assert.equal(hubRescan.wsl?.distros[0].name, 'Debian');
   assert.equal(nonWslRegCalls, 2);
+  assert.equal(wslCalls, 0);
+
+  // Automatic fast scan keeps non-empty cache even past LXSS_TTL_MS, while empty cache expires after LXSS_TTL_MS.
+  now += 20_000;
+  assert.equal((await nonWsl.scan({ fast: true })).available, true);
+  assert.equal(nonWslRegCalls, 2);
+  const expiringRoot = makeDir(t);
+  let expNow = 1_700_000_000_000;
+  let expRegCalls = 0;
+  let expHasDistro = false;
+  const expiring = new WslScanner({
+    dataRoot: expiringRoot,
+    platform: 'win32',
+    now: () => expNow,
+    runReg: async () => { expRegCalls += 1; return expHasDistro ? '    DistributionName    REG_SZ    Ubuntu\r\n' : ''; },
+    runWsl: async () => { wslCalls += 1; return { ok: true, stdout: Buffer.alloc(0), elapsedMs: 1 }; },
+  });
+  assert.equal((await expiring.scan({ fast: true })).available, false);
+  assert.equal(expRegCalls, 1);
+  expHasDistro = true;
+  expNow += 15_000;
+  assert.equal((await expiring.scan({ fast: true })).available, true);
+  assert.equal(expRegCalls, 2);
   assert.equal(wslCalls, 0);
 
   // Fresh scanner with persisted disk cache runs fast mode with ZERO reg.exe and ZERO wsl.exe calls.

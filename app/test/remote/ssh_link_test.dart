@@ -116,6 +116,16 @@ void main() {
     expect(await l.transport.timeout(const Duration(seconds: 1)), same(server.last));
   });
 
+  test('one-shot test link closes the SSH transport on missing dsh', () async {
+    server.remote.dshInstalled = false;
+    final l = link(retryFirstOpen: false);
+    await expectLater(
+      l.open(),
+      throwsA(isA<HostLinkError>().having((e) => e.kind, 'kind', HostLinkErrorKind.dshNotFound)),
+    );
+    expect(server.last.isClosed, isTrue);
+  });
+
   test('restartManaged reuses the live SSH transport', () async {
     final l = link();
     await l.open();

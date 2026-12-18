@@ -196,7 +196,7 @@ class SshHostLink implements HostLink {
   }
 
   void _fail(HostLinkError error) {
-    if (_transport != null && !_transport!.isClosed && _isDshOnlyFailure(error)) {
+    if (retryFirstOpen && _transport != null && !_transport!.isClosed && _isDshOnlyFailure(error)) {
       _teardownDsh();
     } else {
       _teardownTransport();

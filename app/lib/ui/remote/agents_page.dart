@@ -35,6 +35,7 @@ import '../../state/agent_host_state.dart';
 import '../../state/agent_install_state.dart';
 import '../../state/agent_known_state.dart';
 import '../../state/agent_live_state.dart';
+import '../../state/connection_state.dart';
 import '../../state/hosts_state.dart';
 import '../../state/model_channels_state.dart';
 import '../bots/bots_page.dart' show BotTag;
@@ -141,7 +142,9 @@ class _AgentsPageState extends ConsumerState<AgentsPage> {
 
     final choice = ref.watch(agentBackendChoiceProvider);
     final installs = ref.watch(agentInstallsProvider);
-    final hasNativeDsh = hostHasNativeDsh(connectionHasDsh: connection.hasDsh);
+    final hasNativeDsh = hostHasNativeDsh(
+      connectionHasDsh: ref.watch(activeConnectionProvider.select((c) => c.value?.hasDsh)),
+    );
     final acpDshInstalled = backends.any((b) => b.id == acpDshBackendId && b.installed);
     final showNativeDsh = hasNativeDsh || !acpDshInstalled;
     final visibleBackends = [

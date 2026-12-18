@@ -607,7 +607,7 @@ export class AgentHub {
       if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
     }
 
-    const shouldRefreshWsl = refresh && (only === undefined || wsl === true) && !fast;
+    const shouldRefreshWsl = refresh && (only === undefined || wsl === true);
     const wslPromise = includeWsl
       ? this.#wslScanner.scan({ enabled: this.#scanWsl, refresh: shouldRefreshWsl, fast }).catch(() => ({
         available: false,
