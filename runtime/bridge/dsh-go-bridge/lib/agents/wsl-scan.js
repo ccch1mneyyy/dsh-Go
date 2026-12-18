@@ -484,13 +484,15 @@ export class WslScanner {
   }
 
   async #scanImpl({ enabled, refresh, fast }) {
-    if (refresh) this.invalidate();
+    if (refresh && !fast) this.invalidate();
 
     // Layer 1: Registry hard gate — zero wsl.exe invocations when 0 distros or disabled.
-    // Fast mode reads only cached registry/disk state so it never spawns reg.exe.
-    const registered = fast
-      ? (this.#lxssCache?.distros ?? Object.keys((await this.#readDiskCache()).distros))
-      : await this.#listRegistered(refresh);
+    // Fast mode reuses cached registry/disk state to skip reg.exe, querying once only when
+    // cold (or on rescan after an empty result) so Phase 2 WSL probing still triggers.
+    const disk = await this.#readDiskCache();
+    const cachedDistros = this.#lxssCache?.distros ?? (Object.keys(disk.distros).length > 0 ? Object.keys(disk.distros) : undefined);
+    const useFastCache = fast && cachedDistros !== undefined && !(refresh && cachedDistros.length === 0);
+    const registered = useFastCache ? cachedDistros : await this.#listRegistered(refresh);
     if (registered.length === 0) {
       return { available: false, enabled, distros: [] };
     }
@@ -498,7 +500,6 @@ export class WslScanner {
       return { available: true, enabled: false, distros: [] };
     }
 
-    const disk = await this.#readDiskCache();
     // Fast mode returns cached disk/memory snapshots immediately without spawning wsl.exe probes.
     if (fast) {
       const distros = registered.map(name => {

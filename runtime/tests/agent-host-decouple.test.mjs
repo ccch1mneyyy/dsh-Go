@@ -71,30 +71,61 @@ test('B1: passive peers.around() and cold Rooms load never trigger full backend.
   assert.equal(detectCalls, 0, 'passive presence refresh must not trigger backend.detect()');
 });
 
-test('B2: WslScanner fast mode skips reg.exe and wsl.exe when cache is cold', async t => {
+test('B2: WslScanner fast mode preserves cold/rescan availability while skipping repeat reg.exe calls', async t => {
   const root = makeDir(t);
   let regCalls = 0;
   let wslCalls = 0;
+  let regOutput = '    DistributionName    REG_SZ    Ubuntu\r\n';
   const scanner = new WslScanner({
     dataRoot: root,
     platform: 'win32',
-    runReg: async () => { regCalls += 1; return '    DistributionName    REG_SZ    Ubuntu\r\n'; },
+    runReg: async () => { regCalls += 1; return regOutput; },
     runWsl: async () => { wslCalls += 1; return { ok: true, stdout: Buffer.alloc(0), elapsedMs: 1 }; },
   });
+  // Truly cold (no memory or disk cache): queries reg.exe once so Phase 2 knows WSL is available.
   const cold = await scanner.scan({ fast: true });
-  assert.deepEqual(cold, { available: false, enabled: true, distros: [] });
-  assert.equal(regCalls, 0);
+  assert.equal(cold.available, true);
+  assert.equal(cold.distros[0].name, 'Ubuntu');
+  assert.equal(cold.distros[0].state, 'asleep');
+  assert.equal(regCalls, 1);
   assert.equal(wslCalls, 0);
 
-  // Also serve persisted disk cache without invoking reg.exe or wsl.exe.
+  // Subsequent fast scan and fast rescan reuse cached registry distros without spawning reg.exe or wsl.exe.
+  const warm = await scanner.scan({ fast: true });
+  const warmRescan = await scanner.scan({ fast: true, refresh: true });
+  assert.equal(warm.available, true);
+  assert.equal(warmRescan.available, true);
+  assert.equal(regCalls, 1);
+  assert.equal(wslCalls, 0);
+
+  // Non-WSL machine caches empty list for fast scans, but manual fast rescan re-checks for newly installed distros.
+  const nonWslRoot = makeDir(t);
+  let nonWslRegCalls = 0;
+  let hasDistro = false;
+  const nonWsl = new WslScanner({
+    dataRoot: nonWslRoot,
+    platform: 'win32',
+    runReg: async () => { nonWslRegCalls += 1; return hasDistro ? '    DistributionName    REG_SZ    Debian\r\n' : ''; },
+    runWsl: async () => { wslCalls += 1; return { ok: true, stdout: Buffer.alloc(0), elapsedMs: 1 }; },
+  });
+  assert.equal((await nonWsl.scan({ fast: true })).available, false);
+  assert.equal((await nonWsl.scan({ fast: true })).available, false);
+  assert.equal(nonWslRegCalls, 1);
+  hasDistro = true;
+  assert.equal((await nonWsl.scan({ fast: true, refresh: true })).available, true);
+  assert.equal(nonWslRegCalls, 2);
+  assert.equal(wslCalls, 0);
+
+  // Fresh scanner with persisted disk cache runs fast mode with ZERO reg.exe and ZERO wsl.exe calls.
   writeFileSync(join(root, 'wsl-scan-cache.json'), JSON.stringify({
     version: 1,
     distros: { Ubuntu: { probedAt: 123, clis: [{ backendId: 'claude', command: 'claude', executablePath: '/usr/bin/claude', source: 'path' }] } },
   }));
+  let diskRegCalls = 0;
   const warmDisk = new WslScanner({
     dataRoot: root,
     platform: 'win32',
-    runReg: async () => { regCalls += 1; return ''; },
+    runReg: async () => { diskRegCalls += 1; return ''; },
     runWsl: async () => { wslCalls += 1; return { ok: true, stdout: Buffer.alloc(0), elapsedMs: 1 }; },
   });
   const snapshot = await warmDisk.scan({ fast: true });
@@ -102,7 +133,7 @@ test('B2: WslScanner fast mode skips reg.exe and wsl.exe when cache is cold', as
   assert.equal(snapshot.distros[0].name, 'Ubuntu');
   assert.equal(snapshot.distros[0].state, 'asleep');
   assert.equal(snapshot.distros[0].clis.length, 1);
-  assert.equal(regCalls, 0);
+  assert.equal(diskRegCalls, 0);
   assert.equal(wslCalls, 0);
 });
 
