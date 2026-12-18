@@ -369,8 +369,14 @@ async function phone(gateway, defer, options = {}) {
 test('gateway: local EOF while peer withholds credit delivers the last byte and END', { timeout: 8000 }, async t => {
   const work = await workspace(t);
   const { defer } = work;
-  const body = Buffer.alloc(WINDOW + 1, 42);
-  const port = await tcp(defer, socket => socket.end(body));
+  const first = Buffer.alloc(WINDOW, 42);
+  const last = Buffer.from([42]);
+  const body = Buffer.concat([first, last]);
+  const releaseLast = Promise.withResolvers();
+  const port = await tcp(defer, socket => {
+    socket.write(first);
+    releaseLast.promise.then(() => socket.end(last));
+  });
   const gateway = localGateway(work, { target: () => ({ host, port }) });
   const wire = await phone(gateway, defer);
   const connect = net.connect;
@@ -381,6 +387,11 @@ test('gateway: local EOF while peer withholds credit delivers the last byte and 
     return socket;
   });
   const stream = wire.open('agents');
+  // Wait until the peer holds the entire initial window without reading, exhausting send credit.
+  while (stream.readableLength < WINDOW) await delay(5);
+  // Send the final byte (< writableHighWaterMark) + EOF so the local socket closes while
+  // the last byte is still queued in `stream` awaiting peer credit.
+  releaseLast.resolve();
   await closed.promise;
   const chunks = [];
   for await (const chunk of stream) chunks.push(chunk);

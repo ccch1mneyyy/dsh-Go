@@ -89,7 +89,8 @@ class Stream extends Duplex {
 
   // ── Duplex ─────────────────────────────────────────────────────────────────
 
-  _read() { this.#give(); }
+  // Defer until after Readable.read() pops its buffer, or readableLength still includes what was just read.
+  _read() { process.nextTick(() => this.#give()); }
 
   /** Credit goes back for what the reader has taken, a window's quarter at a time. */
   #give() {
