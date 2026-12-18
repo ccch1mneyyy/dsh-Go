@@ -85,7 +85,7 @@ class DesktopWindow with WindowListener, TrayListener implements WindowControls 
   void Function(int code) debugExit = exit;
 
   @visibleForTesting
-  Duration debugQuitGrace = const Duration(milliseconds: 250);
+  Duration debugQuitGrace = const Duration(seconds: 2);
 
   @visibleForTesting
   Duration debugBeforeQuitTimeout = const Duration(milliseconds: 2500);
@@ -468,7 +468,7 @@ class DesktopWindow with WindowListener, TrayListener implements WindowControls 
     onBeforeQuit = null;
     debugUseNativeWindowsTray = null;
     debugExit = exit;
-    debugQuitGrace = const Duration(milliseconds: 250);
+    debugQuitGrace = const Duration(seconds: 2);
     debugBeforeQuitTimeout = const Duration(milliseconds: 2500);
     removeWindowsCallHandler('onTrayAction');
   }
