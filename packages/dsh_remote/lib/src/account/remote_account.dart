@@ -1518,19 +1518,26 @@ class RemoteAccount {
       // Native connectivity can be unavailable during startup.
     }
     preferred = [...preferred.where((p) => p != RemoteTransportMode.relay), RemoteTransportMode.relay];
-    final hintKey = preferred.map((p) => p.name).join(',');
-    final oldHint = _networkHints[hostId];
-    _networkHints[hostId] = hintKey;
-    if (oldHint != null && oldHint != hintKey) {
-      _directCooldown.remove(hostId);
-      _turnCooldown.remove(hostId);
+    final isRelayOnlyHint = preferred.length == 1 && preferred.single == RemoteTransportMode.relay;
+    if (!isRelayOnlyHint) {
+      final hintKey = preferred.map((p) => p.name).join(',');
+      final oldHint = _networkHints[hostId];
+      _networkHints[hostId] = hintKey;
+      if (oldHint != null && oldHint != hintKey) {
+        _directCooldown.remove(hostId);
+        _turnCooldown.remove(hostId);
+      }
     }
     final now = DateTime.now();
     final skipDirect = _directCooldown[hostId]?.isAfter(now) ?? false;
     final skipTurn = _turnCooldown[hostId]?.isAfter(now) ?? false;
-    RemoteNetworkFallbackReason? reason = skipDirect ? RemoteNetworkFallbackReason.directRecentlyFailed : null;
-    var wantDirect = !skipDirect && preferred.any((p) => p == RemoteTransportMode.lan || p == RemoteTransportMode.p2p);
-    var wantTurn = !skipTurn && preferred.contains(RemoteTransportMode.turn);
+    final requestedDirect = preferred.any((p) => p == RemoteTransportMode.lan || p == RemoteTransportMode.p2p);
+    final requestedTurn = preferred.contains(RemoteTransportMode.turn);
+    RemoteNetworkFallbackReason? reason = requestedDirect && skipDirect
+        ? RemoteNetworkFallbackReason.directRecentlyFailed
+        : null;
+    var wantDirect = !skipDirect && requestedDirect;
+    var wantTurn = !skipTurn && requestedTurn;
     // TURN refetches credentials for its new connectionId; a failed direct
     // lookup must not suppress that separately authorized attempt.
     Future<List<RemoteIceServer>> fetchIce(String id) => api.turnCredentials(token, id, gateway: route.gateway);

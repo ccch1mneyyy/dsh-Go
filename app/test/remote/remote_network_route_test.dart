@@ -10,11 +10,9 @@ void main() {
       expect(transportsForRemoteRoute(remoteNetworkRoute([type])), RemoteTransportMode.values);
     }
   });
-  test('confirmed cellular omits LAN, keeps P2P, TURN, Relay', () {
+  test('confirmed cellular goes straight to Relay without wasting time on P2P/TURN probing', () {
     expect(remoteNetworkRoute([ConnectivityResult.mobile, ConnectivityResult.vpn]), RemoteNetworkRoute.remote);
     expect(transportsForRemoteRoute(remoteNetworkRoute([ConnectivityResult.mobile])), [
-      RemoteTransportMode.p2p,
-      RemoteTransportMode.turn,
       RemoteTransportMode.relay,
     ]);
   });

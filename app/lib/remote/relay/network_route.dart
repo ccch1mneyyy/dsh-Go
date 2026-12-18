@@ -14,9 +14,11 @@ RemoteNetworkRoute remoteNetworkRoute(List<ConnectivityResult> interfaces) {
 }
 
 /// Interface hints only; ICE validates actual reachability and the selected path.
+/// Confirmed cellular skips WebRTC LAN/P2P/TURN probing and goes straight to Relay
+/// to avoid wasted ICE timeouts behind carrier NAT.
 List<remote.RemoteTransportMode> transportsForRemoteRoute(RemoteNetworkRoute route) =>
     route == RemoteNetworkRoute.remote
-    ? const [remote.RemoteTransportMode.p2p, remote.RemoteTransportMode.turn, remote.RemoteTransportMode.relay]
+    ? const [remote.RemoteTransportMode.relay]
     : remote.RemoteTransportMode.values;
 
 Future<RemoteNetworkRoute> resolveRemoteNetworkRoute() async {

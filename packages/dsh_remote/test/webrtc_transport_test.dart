@@ -805,6 +805,39 @@ void main() {
       expect((lastRequest['payload']! as Map)['preferredTransports'], ['p2p', 'turn', 'relay']);
     });
 
+    test('a one-shot relay-only hint preserves direct cooldown for subsequent reconnects', () async {
+      network.outcome = FakeRtcOutcome.fail;
+      var relayOnly = false;
+      account.preferredTransports = () async => relayOnly
+          ? const [RemoteTransportMode.relay]
+          : const [RemoteTransportMode.lan, RemoteTransportMode.p2p, RemoteTransportMode.relay];
+
+      final client1 = await connect();
+      expect(client1.remoteCarrier!.state!.transport, 'relay');
+      final attemptsAfterFirst = network.clients.length;
+      expect(attemptsAfterFirst, 1);
+      await client1.close();
+
+      // Relay-only reconnect must not clear the direct cooldown or misreport directRecentlyFailed.
+      relayOnly = true;
+      final client2 = await connect();
+      expect(client2.remoteCarrier!.state!.transport, 'relay');
+      expect(network.clients.length, attemptsAfterFirst);
+      expect(client2.remoteCarrier!.session!.networkDiagnostics!.fallbackReason, isNull);
+      await client2.close();
+
+      // Restoring full transport hints still honors the active direct cooldown without re-probing.
+      relayOnly = false;
+      final client3 = await connect();
+      expect(client3.remoteCarrier!.state!.transport, 'relay');
+      expect(network.clients.length, attemptsAfterFirst);
+      expect(
+        client3.remoteCarrier!.session!.networkDiagnostics!.fallbackReason,
+        RemoteNetworkFallbackReason.directRecentlyFailed,
+      );
+      await client3.close();
+    });
+
     for (final code in ['CONNECTION_REPLACED', 'PROTOCOL_MISMATCH']) {
       test('a pending capability probe preserves terminal $code without reconnecting', () async {
         host.stallDescribe = true;
