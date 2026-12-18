@@ -226,8 +226,8 @@ _agent_host_alive() {
         : r'''
 _agent_host_alive() {
   kill -0 "$1" 2>/dev/null || return 1
-  C=$(ps -p "$1" -o args= 2>/dev/null) || return 1
-  case "$C" in
+  AC=$(ps -p "$1" -o args= 2>/dev/null) || return 1
+  case "$AC" in
     *'--host 127.0.0.1 --port 0 --no-open'*) return 0;;
     *) return 1;;
   esac
@@ -238,23 +238,24 @@ _agent_host_alive() {
     // or dead PIDs; on POSIX, _agent_host_alive already verified argv when curl
     // is unavailable.
     final noCurlResult = _windows ? '1' : '0';
-    return 'A="$agentHostDshDir"\n'
+    // Prefix all variables with A* (avoiding `A`, which ours() assigns in POSIX sh).
+    return 'AD="$agentHostDshDir"\n'
         '$aliveCheck'
         '_dsh_answers() {\n'
         '  if command -v curl >/dev/null 2>&1; then\n'
-        '    H=\$(curl --noproxy \'*\' -sS -D - -o /dev/null --max-time 2 "\$1" 2>/dev/null) || return 1\n'
-        '    printf \'%s\\n\' "\$H" | grep -Eq \'^HTTP/[0-9.]+[[:space:]]+30[23]([[:space:]]|\$)\' || return 1\n'
-        '    printf \'%s\\n\' "\$H" | grep -Eiq \'^set-cookie:[[:space:]]*dsh-auth-\' || return 1\n'
+        '    AH=\$(curl --noproxy \'*\' -sS -D - -o /dev/null --max-time 2 "\$1" 2>/dev/null) || return 1\n'
+        '    printf \'%s\\n\' "\$AH" | grep -Eq \'^HTTP/[0-9.]+[[:space:]]+30[23]([[:space:]]|\$)\' || return 1\n'
+        '    printf \'%s\\n\' "\$AH" | grep -Eiq \'^set-cookie:[[:space:]]*dsh-auth-\' || return 1\n'
         '    return 0\n'
         '  fi\n'
         '  return $noCurlResult\n'
         '}\n'
         '_agent_host_probe() {\n'
-        '  [ -f "\$A/web.pid" ] && [ -f "\$A/web.log" ] || return 1\n'
-        '  AP=\$(printf \'%s\\n\' "\$(cat "\$A/web.pid" 2>/dev/null)" | sed -n \'1{s/[[:space:]]//g;p;}\')\n'
+        '  [ -f "\$AD/web.pid" ] && [ -f "\$AD/web.log" ] || return 1\n'
+        '  AP=\$(printf \'%s\\n\' "\$(cat "\$AD/web.pid" 2>/dev/null)" | sed -n \'1{s/[[:space:]]//g;p;}\')\n'
         '  case "\$AP" in \'\'|*[!0-9]*) return 1;; *) [ "\$AP" -gt 0 ] 2>/dev/null || return 1;; esac\n'
         '  _agent_host_alive "\$AP" || return 1\n'
-        '  AU=\$(grep -oE \'https?://127\\.0\\.0\\.1:[0-9]+(/[^[:space:]]*[?&]|\\?)token=[^[:space:]&#]+\' "\$A/web.log" 2>/dev/null | tail -n 1)\n'
+        '  AU=\$(grep -oE \'https?://127\\.0\\.0\\.1:[0-9]+(/[^[:space:]]*[?&]|\\?)token=[^[:space:]&#]+\' "\$AD/web.log" 2>/dev/null | tail -n 1)\n'
         '  [ -n "\$AU" ] || return 1\n'
         '  _dsh_answers "\$AU" || return 1\n'
         '  return 0\n'

@@ -125,19 +125,19 @@ void main() {
     test('default command probes ~/.dsh-go/agents/dsh read-only on POSIX and Windows', () {
       final posix = RemoteDshBootstrap(LocalProcessShell());
       for (final script in [posix.probeScript(), posix.startScript()]) {
-        expect(script, contains(r'A="$HOME/.dsh-go/agents/dsh"'));
+        expect(script, contains(r'AD="$HOME/.dsh-go/agents/dsh"'));
         expect(script, contains('_agent_host_probe'));
         expect(script, contains('ps -p "\$1" -o args='));
         expect(script, contains("curl --noproxy '*'"));
-        expect(script, isNot(contains(r'rm -f "$A/web.pid"')));
+        expect(script, isNot(contains(r'rm -f "$AD/web.pid"')));
       }
       final windows = RemoteDshBootstrap(_TestShell('bash', windowsHost: true));
       for (final script in [windows.probeScript(), windows.startScript()]) {
-        expect(script, contains(r'A="$HOME/.dsh-go/agents/dsh"'));
+        expect(script, contains(r'AD="$HOME/.dsh-go/agents/dsh"'));
         expect(script, contains('ps -W'));
         expect(script, contains('MSYS_NO_PATHCONV=1 tasklist.exe'));
         expect(script, contains('return 1\n}\n_agent_host_probe'));
-        expect(script, isNot(contains(r'rm -f "$A/web.pid"')));
+        expect(script, isNot(contains(r'rm -f "$AD/web.pid"')));
       }
     });
 
@@ -374,6 +374,66 @@ void main() {
       expect(endpoint.port, http.port);
       expect(endpoint.token, token);
       expect(File('${remoteDir.path}/web.pid').existsSync(), isFalse);
+    });
+
+    test('recycled live unrelated PID in ~/.dsh-app-remote/web.pid does not clobber agent-host probe or TOCTOU guard', () async {
+      // Exercises the exact path where ours() passes `kill -0` and assigns its
+      // own `A=$(_st "$1")` before rejecting mismatched web.st; a clobbered
+      // global directory variable would break both probe reuse and start guard.
+      final token = 'recycled-remote-tok';
+      final http = await _FakeDshHttp.start(token);
+      addTearDown(http.close);
+      final agentProc = await startIdleProcess(dshWebArgs: true);
+      writeAgentHostState(agentProc.pid, 'dsh web: http://127.0.0.1:${http.port}/?token=$token\n');
+
+      final b = bootstrap();
+      final shell = _TestShell(sh, windowsHost: Platform.isWindows, environment: baseEnv);
+      final remoteDir = Directory('${home.path}/.dsh-app-remote')..createSync(recursive: true);
+
+      // Start an unrelated process inside the same shell so `kill -0` succeeds
+      // on both Windows Git Bash and POSIX, forcing ours() into `A=$(_st ...)`.
+      final probeWrapped = '''
+sleep 30 &
+UNRELATED=\$!
+trap 'kill "\$UNRELATED" 2>/dev/null' EXIT
+printf '%s\\n' "\$UNRELATED" > "\$HOME/.dsh-app-remote/web.pid"
+printf 'mismatched-start-time\\n' > "\$HOME/.dsh-app-remote/web.st"
+printf '%s' 'dsh web' > "\$HOME/.dsh-app-remote/web.cmd"
+printf 'dsh web: http://127.0.0.1:1/?token=stale\\n' > "\$HOME/.dsh-app-remote/web.log"
+${b.probeScript()}
+''';
+      final probeRes = await shell.run(probeWrapped);
+      final parsed = RemoteDshBootstrap.parseProbe(probeRes.stdout);
+      expect(parsed.reusable, isTrue, reason: 'stdout=${probeRes.stdout} stderr=${probeRes.stderr}');
+      expect(parsed.pid, agentProc.pid);
+      expect(DshLaunchUrl.tryParse(parsed.launchLine!)?.baseUri.port, http.port);
+      expect(DshLaunchUrl.tryParse(parsed.launchLine!)?.token, token);
+      expect(File('${remoteDir.path}/web.pid').existsSync(), isFalse, reason: 'stale recycled web.pid must be cleaned');
+
+      // Now verify startScript(forceRestart: false) with the same live
+      // unrelated PID in $D/web.pid still triggers DSHAPP shared (exit 73)
+      // instead of spawning a duplicate dsh web.
+      final startWrapped = '''
+sleep 30 &
+UNRELATED=\$!
+trap 'kill "\$UNRELATED" 2>/dev/null' EXIT
+printf '%s\\n' "\$UNRELATED" > "\$HOME/.dsh-app-remote/web.pid"
+printf 'mismatched-start-time\\n' > "\$HOME/.dsh-app-remote/web.st"
+printf '%s' 'dsh web' > "\$HOME/.dsh-app-remote/web.cmd"
+(${b.startScript()})
+RC=\$?
+kill -0 "\$UNRELATED" 2>/dev/null && printf 'UNRELATED_ALIVE\\n'
+exit "\$RC"
+''';
+      final startRes = await shell.run(startWrapped);
+      expect(startRes.exitCode, 73, reason: 'stdout=${startRes.stdout} stderr=${startRes.stderr}');
+      expect(startRes.stdout, contains('DSHAPP shared'));
+      expect(startRes.stdout, contains('UNRELATED_ALIVE'));
+      expect(
+        () => RemoteDshBootstrap.parseStart(startRes),
+        throwsA(isA<HostLinkError>().having((e) => e.kind, 'kind', HostLinkErrorKind.dshStartFailed)),
+      );
+      expect(File('${home.path}/dsh-args.txt').existsSync(), isFalse);
     });
 
     test('start(forceRestart: false) refuses to duplicate a live agent-host instance', () async {
