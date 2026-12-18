@@ -196,9 +196,6 @@ class _HiveSeatActionsSheetState extends State<_HiveSeatActionsSheet> {
     final unchanged = next == widget.seat.name || (widget.seat.name.isEmpty && next == _displayName);
     if (unchanged) return;
     await _run('rename', () => renameHiveSeat(widget.room, widget.seat.id, next));
-    if (mounted && _error != null) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(_error!)));
-    }
   }
 
   Future<void> _confirmRemove() async {

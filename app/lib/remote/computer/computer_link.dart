@@ -32,6 +32,7 @@ class ComputerLink implements HostLink {
     this.probeEvery = const Duration(seconds: 15),
     this.retryFirstOpen = true,
     this.autoStartDsh = true,
+    this.shouldStartDsh,
   }) : _road = road,
        _connectClient = connectClient ?? _defaultConnector,
        _backoff = backoff ?? Backoff() {
@@ -51,6 +52,12 @@ class ComputerLink implements HostLink {
   /// a running instance, without starting `dsh web` until [useDsh] is called.
   final bool autoStartDsh;
 
+  /// Optional live predicate overriding [autoStartDsh] on each connect/reconnect
+  /// so switching to DSH mid-connect starts `dsh web` without waiting for a second toggle.
+  final bool Function()? shouldStartDsh;
+
+  bool get _shouldStartDsh => shouldStartDsh?.call() ?? autoStartDsh;
+
   /// The computer's own name, for messages.
   final String name;
 
@@ -68,7 +75,7 @@ class ComputerLink implements HostLink {
   bool _hasDsh = false;
   bool _dshInstalled = false;
   Future<DshClient>? _opening, _recovery;
-  Future<void>? _dshRecovery;
+  Future<void>? _dshRecovery, _usingDsh;
   Timer? _probe;
   int _missed = 0;
   bool _closed = false;
@@ -195,8 +202,12 @@ class ComputerLink implements HostLink {
       _checkOpen();
       // Expose the reachable agent host before probing/starting/logging into DSH.
       _swapAgents(agents, address);
-      final DshOnComputer? dsh = await _findDsh(agents, startIfStopped: autoStartDsh);
+      var dsh = await _findDsh(agents, startIfStopped: _shouldStartDsh);
       _checkOpen();
+      if (dsh == null && _shouldStartDsh && _dshInstalled) {
+        dsh = await _findDsh(agents, startIfStopped: true);
+        _checkOpen();
+      }
       DshClient? client;
       if (dsh != null && dsh.usable) {
         try {
@@ -336,9 +347,35 @@ class ComputerLink implements HostLink {
 
   /// Starts the DSH of the computer, or installs it first, for what needs it. Throws what the host
   /// answers.
-  Future<void> useDsh({bool install = false}) async {
+  Future<void> useDsh({bool install = false}) {
+    if (!install && _hasDsh && _status.isConnected) return Future.value();
+    if (!install && _usingDsh != null) return _usingDsh!;
+    final future = _runUseDsh(install: install);
+    if (!install) {
+      _usingDsh = future.whenComplete(() {
+        if (identical(_usingDsh, future)) _usingDsh = null;
+      });
+      return _usingDsh!;
+    }
+    return future;
+  }
+
+  Future<void> _runUseDsh({required bool install}) async {
     final agents = this.agents ?? (throw StateError('the computer is not connected'));
-    if (install) _dshInstalled = true;
+    if (install) {
+      _dshInstalled = true;
+    } else if (!_dshInstalled) {
+      // Re-probe when a prior cold-start probe failed or saw DSH absent so a
+      // transient probe failure never strands lazy DSH startup.
+      final seen = await agents.dshOnComputer();
+      _dshInstalled = seen.installed;
+      if (!seen.installed) return;
+      if (seen.usable) {
+        await _useDsh(await _road.dshAddress(seen.port!), seen);
+        _emit(HostLinkStatus(HostLinkPhase.connected, completed: HostLinkStep.values.toSet()));
+        return;
+      }
+    }
     var dsh = install ? await agents.installDshOnComputer() : await agents.startDshOnComputer();
     if (!dsh.usable) dsh = await agents.startDshOnComputer();
     if (!dsh.usable) throw StateError('the DSH did not start');

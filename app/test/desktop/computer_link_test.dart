@@ -103,12 +103,18 @@ void main() {
   final clients = <String>[];
   final links = <ComputerLink>[];
 
-  ComputerLink link({bool retryFirstOpen = true, bool autoStartDsh = true, Stream<void>? kicks}) {
+  ComputerLink link({
+    bool retryFirstOpen = true,
+    bool autoStartDsh = true,
+    bool Function()? shouldStartDsh,
+    Stream<void>? kicks,
+  }) {
     final made = ComputerLink(
       road: road,
       name: 'Desk',
       retryFirstOpen: retryFirstOpen,
       autoStartDsh: autoStartDsh,
+      shouldStartDsh: shouldStartDsh,
       kicks: kicks,
       probeEvery: const Duration(milliseconds: 100),
       backoff: Backoff(
@@ -391,6 +397,35 @@ void main() {
     expect(l.status.isConnected, isTrue);
     expect(l.hasDsh, isTrue);
     expect(host.seen.where((s) => s.startsWith('POST')), isEmpty);
+  });
+
+  test('shouldStartDsh predicate starts DSH when flipped to true before reconnect or connect completes', () async {
+    host.dsh = {'v': 1, 'installed': true, 'running': false};
+    var wantDsh = false;
+    final l = link(retryFirstOpen: false, autoStartDsh: false, shouldStartDsh: () => wantDsh);
+    await l.open();
+    expect(l.hasDsh, isFalse);
+
+    wantDsh = true;
+    final phases = <HostLinkPhase>[];
+    l.statuses.listen((s) => phases.add(s.phase));
+    road.onBroken!(const GatewayException('closed'));
+    await _until(() => phases.contains(HostLinkPhase.reconnecting) && l.status.isConnected);
+    expect(l.hasDsh, isTrue);
+    expect(host.seen, contains('POST /dsh-go/v1/dsh'));
+  });
+
+  test('useDsh re-probes and starts DSH even when initial dshInstalled was false', () async {
+    host.dsh = {'v': 1, 'installed': false, 'running': false};
+    final l = link(retryFirstOpen: false, autoStartDsh: false);
+    await l.open();
+    expect(l.dshInstalled, isFalse);
+    expect(l.hasDsh, isFalse);
+
+    host.dsh = {'v': 1, 'installed': true, 'running': false};
+    await l.useDsh();
+    expect(l.dshInstalled, isTrue);
+    expect(l.hasDsh, isTrue);
   });
 }
 

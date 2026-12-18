@@ -25637,13 +25637,13 @@ class L10nRu extends L10n {
   String get remoteDshMode => 'Управление экземпляром';
 
   @override
-  String get remoteManaged => 'Управляемый запуск';
+  String get remoteManaged => 'Запуск';
 
   @override
-  String get remoteAttachOnly => 'Только подключение';
+  String get remoteAttachOnly => 'Подключение';
 
   @override
-  String get remoteAgentsOnly => 'Только Agent';
+  String get remoteAgentsOnly => 'Агенты';
 
   @override
   String get remoteManagedHelp =>

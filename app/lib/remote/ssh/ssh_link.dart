@@ -299,7 +299,7 @@ class SshHostLink implements HostLink {
         if (_config.remotePort < 1 || _config.remotePort > 65535 || token == null || token.isEmpty) {
           throw HostLinkError(HostLinkErrorKind.loginFailed, appL10n.remoteErrAttachSettings);
         }
-        // Attach-only never executes a remote command or touches managed state.
+        // Attach-only never runs DSH bootstrap commands or touches managed DSH state.
         endpoint = RemoteDshEndpoint(port: _config.remotePort, token: token, reused: true);
       } else {
         endpoint = await RemoteDshBootstrap(

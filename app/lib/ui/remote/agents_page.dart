@@ -409,7 +409,7 @@ String _resolveStartupLabel(
 }
 
 Widget _startupLeading(String? startupId, String label) {
-  if (startupId == null) return const AgentMark.icon(AppIcons.engineStarting);
+  if (startupId == null) return const AgentMark.icon(AppIcons.history);
   if (startupId == dshStartupAgentId) return const AgentMark.dsh();
   return AgentMark(id: startupId, label: label);
 }
@@ -456,7 +456,10 @@ class StartupAgentSettingsTile extends ConsumerWidget {
       tint: tint,
       title: l10n.agentStartupTitle,
       subtitle: l10n.agentStartupSubtitle,
-      value: Text(label),
+      value: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 160),
+        child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.end),
+      ),
       onTap: () => unawaited(showStartupAgentSheet(context, ref)),
     );
   }

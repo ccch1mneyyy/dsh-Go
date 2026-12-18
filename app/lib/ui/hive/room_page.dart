@@ -465,7 +465,7 @@ class _RoomPageState extends ConsumerState<RoomPage> {
                           ),
                       if (liveRoom.source.watch != null)
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                          padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
                           child: RoomDeleteButton(
                             key: const ValueKey('room-members-delete-button'),
                             label: l10n.roomDelete,

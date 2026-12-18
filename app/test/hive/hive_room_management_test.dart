@@ -392,7 +392,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(s.watch.renamed.last, ('r1', 'codex', ''));
 
-    // Backend duplicate/validation error stays visible inline and in a SnackBar.
+    // Backend duplicate/validation error stays visible inline (never hidden in a SnackBar behind the sheet).
     s.watch.renameError = const DshRemoteException('bad-request', 'name already used in this room');
     await tester.tap(manageBtn);
     await tester.pumpAndSettle();
@@ -402,8 +402,8 @@ void main() {
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('hive-seat-action-error')), findsOneWidget);
-    expect(find.textContaining('name already used in this room'), findsWidgets);
-    expect(find.byType(SnackBar), findsOneWidget);
+    expect(find.textContaining('name already used in this room'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
   });
 
   testWidgets('Wide desktop RoomPage exposes explicit manage button for rename, remove, and delete', (tester) async {
@@ -467,6 +467,12 @@ void main() {
 
       final menuBtn = find.byKey(const ValueKey('room-card-menu-r1'));
       expect(menuBtn, findsOneWidget, reason: '$label room card should expose overflow menu');
+      final menuSize = tester.getSize(menuBtn);
+      expect(menuSize.width, greaterThanOrEqualTo(36), reason: '$label overflow menu has comfortable tap width');
+      expect(menuSize.height, greaterThanOrEqualTo(36), reason: '$label overflow menu has comfortable tap height');
+      final semantics = tester.ensureSemantics();
+      expect(find.bySemanticsLabel('更多'), findsWidgets, reason: '$label overflow menu stays in semantics tree');
+      semantics.dispose();
       await tester.tap(menuBtn);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('room-card-delete-r1')));

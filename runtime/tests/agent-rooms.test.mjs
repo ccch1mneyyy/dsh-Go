@@ -1369,6 +1369,7 @@ test('room-seat-rename updates and clears seat names without resetting live sess
   await assert.rejects(hostA.rooms.renameSeat({ room: id, seat: 'a', name: 'bad\nname' }), /newlines or control characters/);
   await assert.rejects(hostA.rooms.renameSeat({ room: id, seat: 'a', name: 'bad\tname' }), /newlines or control characters/);
   await assert.rejects(hostA.rooms.renameSeat({ room: id, seat: 'a', name: 'bad\u0007name' }), /newlines or control characters/);
+  await assert.rejects(hostA.rooms.renameSeat({ room: id, seat: 'a', name: 'alice@lab' }), /must not contain @/);
   await assert.rejects(hostA.rooms.renameSeat({ room: id, seat: 'a', name: 'x'.repeat(41) }), /40 characters or fewer/);
 
   // ASCII case-insensitive collision against another active seat's id/name; Unicode remains exact.
@@ -1409,4 +1410,11 @@ test('room-seat-rename updates and clears seat names without resetting live sess
   await hostA.rooms.removeSeat({ room: id, seat: 'c' });
   assert.equal((await runAgentCommand(cmds, { op: 'room-seat-rename', room: id, seat: 'a', name: 'Ömer' })).ok, true);
   assert.equal(hostA.room(id).seats().get('a').name, 'Ömer');
+
+  // Space-containing custom name can be @mentioned (ASCII case-insensitively) to wake the seat.
+  assert.equal((await runAgentCommand(cmds, { op: 'room-seat-rename', room: id, seat: 'a', name: 'Code Reviewer' })).ok, true);
+  const heardBefore = hostA.sessions.get(liveKey).heard.length;
+  await hostA.rooms.say({ room: id, text: 'hey @code reviewer please check after rename' });
+  await hostA.settle();
+  assert.ok(hostA.sessions.get(liveKey).heard.length > heardBefore, 'multi-word @mention woke renamed seat');
 });

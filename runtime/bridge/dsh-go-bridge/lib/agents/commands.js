@@ -171,7 +171,7 @@ export function createAgentCommands(hub, {
       const room = str(message.room, 64), seat = str(message.seat, 128);
       if (!room || !seat || typeof message.name !== 'string') throw bad('room, seat and name are required');
       const name = str(message.name, 1024);
-      if (name === undefined) throw bad('name must be 40 characters or fewer');
+      if (name === undefined) throw bad('name is too long');
       await hub.rooms.renameSeat({ room, seat, name });
       return {};
     },

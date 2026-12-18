@@ -24907,10 +24907,10 @@ class L10nEs extends L10n {
   String get remoteManaged => 'Gestionado';
 
   @override
-  String get remoteAttachOnly => 'Solo conectar';
+  String get remoteAttachOnly => 'Conectar';
 
   @override
-  String get remoteAgentsOnly => 'Solo agentes';
+  String get remoteAgentsOnly => 'Agentes';
 
   @override
   String get remoteManagedHelp =>

@@ -269,16 +269,28 @@ final hostLinkProvider = Provider.autoDispose.family<HostLink?, HostRef>((ref, h
         name: ref.read(hostNameProvider(host)) ?? '',
         kicks: ref.read(networkKicksProvider),
         autoStartDsh: !host.isThisComputer || ref.read(agentBackendChoiceProvider) == null,
+        shouldStartDsh: host.isThisComputer ? () => ref.read(agentBackendChoiceProvider) == null : null,
       );
+      StreamSubscription<HostLinkStatus>? dshStartSub;
       if (host.isThisComputer) {
-        ref.listen(agentBackendChoiceProvider, (_, next) {
-          if (next == null && link.status.isConnected && !link.hasDsh && link.dshInstalled) {
+        void maybeStartDsh() {
+          if (ref.read(agentBackendChoiceProvider) == null && link.status.isConnected && !link.hasDsh) {
             unawaited(link.useDsh().catchError((_) {}));
           }
+        }
+
+        ref.listen(agentBackendChoiceProvider, (_, next) {
+          if (next == null) maybeStartDsh();
+        });
+        dshStartSub = link.statuses.listen((status) {
+          if (status.isConnected) maybeStartDsh();
         });
       }
       _observeRemoteLink(ref, link, host.kind);
-      ref.onDispose(() => unawaited(link.close()));
+      ref.onDispose(() {
+        unawaited(dshStartSub?.cancel());
+        unawaited(link.close());
+      });
       return link;
     case HostKind.relay:
       final backend = ref.watch(relayBackendProvider);

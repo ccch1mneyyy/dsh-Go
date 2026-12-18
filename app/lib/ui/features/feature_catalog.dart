@@ -8,6 +8,7 @@ import 'package:dsh_client/dsh_client.dart' show PluginBundle;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../desktop/dsh_presence.dart' show dshPresenceProvider;
 import '../../l10n/l10n.dart';
 import '../../plugins/native/native_icons.dart';
 import '../../plugins/native/native_state.dart';
@@ -15,6 +16,7 @@ import '../../plugins/seams/seams.dart';
 import '../../state/agent_backend_state.dart' show activeAgentBackendProvider;
 import '../../state/android_features.dart';
 import '../../state/connection_state.dart' show activeConnectionProvider;
+import '../../state/hosts_state.dart' show activeHostProvider;
 import '../../state/plugins_state.dart';
 import '../../state/slim_mode_state.dart';
 import '../common/feature_tile.dart';
@@ -511,8 +513,12 @@ List<FeatureSection> _withoutCommunity(List<FeatureSection> sections) => [
 /// active without a live DSH connection (`hasDsh != true`). Offline DSH mode
 /// (`hasDsh == null && externalAgent == false`) stays true.
 final dshFeaturesAvailableProvider = Provider.autoDispose<bool>((ref) {
-  final hasDsh = ref.watch(activeConnectionProvider.select((c) => c.value?.hasDsh));
   final externalAgent = ref.watch(activeAgentBackendProvider) != null;
+  final host = ref.watch(activeHostProvider);
+  if (host.isThisComputer && externalAgent && !ref.exists(activeConnectionProvider)) {
+    return ref.watch(dshPresenceProvider).value?.running == true;
+  }
+  final hasDsh = ref.watch(activeConnectionProvider.select((c) => c.value?.hasDsh));
   return !(hasDsh == false || (externalAgent && hasDsh != true));
 });
 

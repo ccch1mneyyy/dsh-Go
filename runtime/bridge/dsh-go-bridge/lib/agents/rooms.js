@@ -46,16 +46,37 @@ export function nextTaskId(board, make = shortId) {
 }
 const stripHost = value => (typeof value === 'string' ? value.split('@')[0] : value);
 const hostOf = value => (typeof value === 'string' && value.includes('@') ? value.slice(value.lastIndexOf('@') + 1) : undefined);
+const escapeRegex = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const findSeat = (seats, ref) => {
-  const clean = stripHost(ref);
+  if (typeof ref !== 'string') return undefined;
+  const exact = ref.trim();
+  if (!exact) return undefined;
+  const direct = seats.get(exact) ?? [...seats.values()].find(seat => seat.name === exact);
+  if (direct) return direct;
+  const clean = stripHost(exact);
   if (!clean) return undefined;
-  return seats.get(clean) ?? [...seats.values()].find(seat => seat.name === clean);
+  const folded = foldAscii(clean);
+  return seats.get(clean)
+    ?? [...seats.values()].find(seat => seat.name === clean)
+    ?? [...seats.values()].find(seat => seat.name && foldAscii(seat.name) === folded);
 };
 const mentionsOf = (text, seats, selfId) => {
+  const raw = String(text ?? '');
   const found = [];
-  for (const [, token] of String(text ?? '').matchAll(/(?<![A-Za-z0-9_./-])@([\p{L}\p{N}_-]+)(?![A-Za-z0-9_/-])/gu)) {
-    const seat = findSeat(seats, token) ?? [...seats.values()].find(each => each.name && /[^\x00-\x7f]/.test(each.name) && token.startsWith(each.name));
+  for (const [, token] of raw.matchAll(/(?<![A-Za-z0-9_./-])@([\p{L}\p{N}_-]+)(?![A-Za-z0-9_/-])/gu)) {
+    const folded = foldAscii(token);
+    const seat = findSeat(seats, token)
+      ?? [...seats.values()].find(each => each.name && /[^\x00-\x7f]/.test(each.name) && token.startsWith(each.name))
+      ?? [...seats.values()].find(each => each.name && foldAscii(each.name) === folded);
     if (seat && seat.id !== selfId && !found.includes(seat.id)) found.push(seat.id);
+  }
+  const spaced = [...seats.values()]
+    .filter(seat => seat.id !== selfId && !found.includes(seat.id) && seat.name && /\s/.test(seat.name))
+    .sort((a, b) => b.name.length - a.name.length);
+  const foldedRaw = foldAscii(raw);
+  for (const seat of spaced) {
+    const pattern = new RegExp(`(?<![A-Za-z0-9_./-])@${escapeRegex(foldAscii(seat.name))}(?![\\p{L}\\p{N}_/-])`, 'u');
+    if (pattern.test(foldedRaw)) found.push(seat.id);
   }
   return found;
 };
@@ -1954,6 +1975,7 @@ export class Rooms {
     if (typeof name !== 'string') throw new PeerError('name must be a string');
     const clean = name.trim();
     if (CONTROL_CHARS.test(clean)) throw new PeerError('name must not contain newlines or control characters');
+    if (clean.includes('@')) throw new PeerError('name must not contain @');
     if (clean.length > 40) throw new PeerError('name must be 40 characters or fewer');
     await this.#transact(room, () => {
       const current = this.#known(id), seat = findSeat(current.seats, seatId);
