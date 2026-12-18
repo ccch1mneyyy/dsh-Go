@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -10,6 +11,7 @@ import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/device_hub_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/ui/remote/remote_screen.dart';
+import 'package:dsh_remote/dsh_remote.dart' show GatewayDialer, GatewayIdentity, GatewaySession, GatewayTarget;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -28,6 +30,48 @@ class _Refused extends InMemorySharedPreferencesStore {
     if (fail) throw const FileSystemException('full');
     return false;
   }
+}
+
+class _BlockingStore extends InMemorySharedPreferencesStore {
+  _BlockingStore(super.data) : super.withData();
+  Completer<void>? gate;
+  int writes = 0;
+
+  @override
+  Future<bool> setValue(String type, String key, Object value) async {
+    writes++;
+    final pending = gate;
+    if (pending != null) {
+      gate = null;
+      await pending.future;
+    }
+    return super.setValue(type, key, value);
+  }
+}
+
+class _FallbackDialer extends GatewayDialer {
+  _FallbackDialer(GatewayIdentity identity, this.address)
+    : super(identity: identity, name: 'phone', platform: 'android');
+  final String address;
+
+  @override
+  Future<GatewaySession> dial(
+    GatewayTarget target, {
+    String? pair,
+    Duration timeout = const Duration(seconds: 5),
+    void Function(String address)? onAddress,
+  }) async {
+    onAddress?.call(address);
+    return _StubSession();
+  }
+}
+
+class _StubSession implements GatewaySession {
+  @override
+  Future<void> close() async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 void main() {
@@ -145,5 +189,54 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.text('没能完成，再试一次'), findsOneWidget);
     expect(container.read(computersProvider).computers.single.id, desk.id);
+  });
+
+  test('a fallback-address update queued during removal cannot restore the removed computer', () async {
+    SharedPreferences.setMockInitialValues({});
+    final previous = SharedPreferencesStorePlatform.instance;
+    final store = _BlockingStore({
+      'flutter.${ComputersController.prefsKey}': jsonEncode([
+        {
+          'name': 'desk',
+          'key': base64Url.encode(List.filled(32, 1)),
+          'addresses': ['192.168.1.10:9000', '192.168.1.99:9000'],
+        },
+      ]),
+    });
+    SharedPreferencesStorePlatform.instance = store;
+    addTearDown(() {
+      SharedPreferences.resetStatic();
+      SharedPreferencesStorePlatform.instance = previous;
+    });
+
+    final container = ProviderContainer(
+      overrides: [
+        secretStoreProvider.overrideWithValue(MemorySecretStore()),
+        gatewayDialerFactoryProvider.overrideWithValue((id, _) => _FallbackDialer(id, '192.168.1.99:9000')),
+      ],
+    );
+    addTearDown(container.dispose);
+    final controller = container.read(computersProvider.notifier);
+    await controller.ready;
+    final desk = container.read(computersProvider).computers.single;
+
+    final gate = Completer<void>();
+    store.gate = gate;
+    final removing = controller.remove(desk.id);
+    // Wait until remove() is blocked inside SharedPreferences.setValue.
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    expect(store.writes, 1);
+
+    // Concurrent dial succeeds on the fallback address while removal is still persisting.
+    await controller.dial(desk);
+    gate.complete();
+    await removing;
+    await Future<void>.delayed(Duration.zero);
+
+    expect(container.read(computersProvider).computers, isEmpty);
+    final persisted = (await SharedPreferences.getInstance()).getString(ComputersController.prefsKey);
+    expect(jsonDecode(persisted!), isEmpty);
+    expect(store.writes, 1);
   });
 }

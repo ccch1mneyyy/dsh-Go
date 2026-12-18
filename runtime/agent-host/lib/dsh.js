@@ -208,7 +208,12 @@ export function createDsh({ dataRoot, home = homedir(), env = process.env, start
       });
       if (stopped) return;
     }
-    try { process.kill(pid); } catch { /* already gone */ }
+    try { process.kill(pid); } catch { return; }
+    for (const until = Date.now() + 2_000; alive(pid) && Date.now() < until;) await delay(25);
+    if (alive(pid)) {
+      try { process.kill(pid, 'SIGKILL'); } catch { return; }
+      for (const until = Date.now() + 1_000; alive(pid) && Date.now() < until;) await delay(25);
+    }
   }
 
   return {

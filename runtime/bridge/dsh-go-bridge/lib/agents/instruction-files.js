@@ -12,7 +12,7 @@ function inside(root, target) {
   return !isAbsolute(local) && local !== '..' && !local.startsWith(`..${sep}`);
 }
 
-export function writeInstructionFile(path, text, { cwd, scope } = {}) {
+export function writeInstructionFile(path, text, { cwd, scope, allowedPaths } = {}) {
   const outsideMessage = scope === 'user'
     ? 'Instruction symlink target is outside the authorized user directory.'
     : 'Instruction symlink target is outside the authorized workspace.';
@@ -42,9 +42,18 @@ export function writeInstructionFile(path, text, { cwd, scope } = {}) {
       catch { return false; }
     });
     if (!allowed) throw new Error(outsideMessage);
-    path = target;
-    file = lstatSync(path);
+    file = lstatSync(target);
     if (!file.isFile()) throw new Error('Instruction symlink target is not a regular file.');
+    if (scope !== 'user') {
+      // A workspace symlink must resolve to another listed instruction file, not an arbitrary repo file.
+      const listed = Array.isArray(allowedPaths) && allowedPaths.some(candidate => {
+        if (candidate === path) return false;
+        try { return realpathSync.native(candidate) === target; }
+        catch { return resolve(candidate) === target; }
+      });
+      if (!listed) throw new Error('Instruction symlink target is not a listed instruction file.');
+    }
+    path = target;
   }
   const mode = file ? file.mode & 0o777 : 0o600;
   const temporary = join(dirname(path), `.dsh-go-instruction-${randomUUID()}.tmp`);

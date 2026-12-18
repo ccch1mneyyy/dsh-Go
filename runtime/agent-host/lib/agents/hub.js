@@ -1468,7 +1468,7 @@ export class AgentHub {
 
   saveInstructionFile(key, path, text) {
     const { live, scope } = this.#listedInstruction(key, path);
-    writeInstructionFile(path, text, { cwd: live.session.cwd, scope });
+    writeInstructionFile(path, text, { cwd: live.session.cwd, scope, allowedPaths: [...live.instructionFiles.keys()] });
     return { path };
   }
 

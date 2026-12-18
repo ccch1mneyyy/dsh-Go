@@ -160,7 +160,7 @@ class _PairCardState extends ConsumerState<PairCard> {
     final Widget plate = arrived != null
         ? _Arrived(key: ValueKey(arrived.id), device: arrived, size: widget.size)
         : expiredCleared
-        ? _Plate(key: const ValueKey('expired'), size: widget.size, child: const Icon(Icons.timer_off_outlined))
+        ? _Plate(key: const ValueKey('expired'), size: widget.size, child: const Icon(AppIcons.expired))
         : !ready || pairing == null
         ? _Waiting(key: const ValueKey('waiting'), size: widget.size)
         : _Code(key: ValueKey(pairing.link), link: pairing.link, size: widget.size, faded: !live);

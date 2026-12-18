@@ -22,7 +22,7 @@
 // Feeds people follow (hive/node.js): `hive`, who is here and which rooms there are;
 // `talk`, what agents say to each other outside rooms; `t/<room>`, a room's records.
 import { randomBytes } from 'node:crypto';
-import { appendFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, open, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { before, RoomLog } from '../hive/room.js';
@@ -70,7 +70,50 @@ const str = value => (typeof value === 'string' ? value.trim() : '');
 /** The file is what it was or what it is to be, never some of each. */
 const replace = async (file, text) => { await writeFile(`${file}.new`, text, { mode: 0o600 }); await rename(`${file}.new`, file); };
 const lines = list => list.map(row => `${JSON.stringify(row)}\n`).join('');
-const rows = text => text.split('\n').flatMap(line => { try { return line ? [JSON.parse(line)] : []; } catch { return []; } });
+const rows = text => {
+  const parsed = [];
+  const committed = new Set();
+  for (const line of text.split('\n')) {
+    if (!line) continue;
+    try {
+      const entry = JSON.parse(line);
+      if (typeof entry?.commit === 'string') committed.add(entry.commit);
+      else if (entry && typeof entry === 'object') parsed.push(entry);
+    } catch { /* ignore truncated or corrupt line */ }
+  }
+  const out = [];
+  for (const entry of parsed) {
+    if (entry.tx !== undefined) {
+      if (!committed.has(entry.tx)) continue;
+      const { tx: _tx, ...clean } = entry;
+      out.push(clean);
+    } else {
+      out.push(entry);
+    }
+  }
+  return out;
+};
+async function appendBatch(file, list) {
+  let payload;
+  if (list.length > 1) {
+    const tx = shortId();
+    payload = lines([...list.map(row => ({ ...row, tx })), { commit: tx }]);
+  } else {
+    payload = lines(list);
+  }
+  const fh = await open(file, 'a+', 0o600);
+  try {
+    const { size: before } = await fh.stat();
+    try {
+      await fh.writeFile(payload, 'utf8');
+    } catch (error) {
+      await fh.truncate(before).catch(() => {});
+      throw error;
+    }
+  } finally {
+    await fh.close();
+  }
+}
 function cloneLog(log) {
   const copy = new RoomLog(log.node);
   copy.clock = log.clock;
@@ -118,7 +161,7 @@ export class Rooms {
     await mkdir(this.#dir, { recursive: true, mode: 0o700 });
     const read = name => readFile(join(this.#dir, name), 'utf8').catch(error => {
       if (error?.code === 'ENOENT') return '';
-      throw error;
+      throw Object.assign(new Error(`${name}: ${error.message}`, { cause: error }), { code: error.code });
     });
     // Read everything before replacing any log or deciding which attachments are orphaned.
     const [self, history, stored, state] = await Promise.all(['id', 'talk.jsonl', 'rooms.jsonl', 'state.json'].map(read));
@@ -256,7 +299,7 @@ export class Rooms {
       if (this.#disposed) throw new AgentError('disposed', 'rooms are closed');
       const { target, tx, result } = prepare();
       if (tx.rows.length > 0) {
-        await appendFile(join(this.#dir, 'rooms.jsonl'), lines(tx.rows), { mode: 0o600 });
+        await appendBatch(join(this.#dir, 'rooms.jsonl'), tx.rows);
       }
       if (this.#disposed) throw new AgentError('disposed', 'rooms are closed');
       const live = target ?? this.#room(tx.id);
@@ -283,9 +326,14 @@ export class Rooms {
     return op.finally(() => {
       if (!room) return;
       room.committing -= 1;
-      if (room.committing === 0 && room.offerPending) {
-        room.offerPending = false;
-        this.#offerSoon(room);
+      if (room.committing === 0) {
+        while (!this.#disposed && room.committing === 0 && room.deferred.length > 0) {
+          room.deferred.shift()();
+        }
+        if (!this.#disposed && room.committing === 0 && room.offerPending) {
+          room.offerPending = false;
+          this.#offerSoon(room);
+        }
       }
     });
   }
@@ -322,6 +370,7 @@ export class Rooms {
     for (const room of this.#rooms.values()) {
       clearImmediate(room.offering);
       room.offering = undefined;
+      room.deferred.length = 0;
       for (const sub of room.read.values()) sub.close?.();
       room.read.clear();
     }
@@ -333,7 +382,7 @@ export class Rooms {
 
   #room(id) {
     const room = { id, log: new RoomLog(this.#self), seats: new Map(), ctx: { spent: 0, lent: 0, limit: BUDGET, room: id },
-      haltSeq: 0, chatSeq: 0, committing: 0, offerPending: false, tried: new Set(), passed: new Set(), started: new Set(), offers: new Map(), nudged: new Set(), told: new Map(), finishing: undefined, openingDone: false, read: new Map(), later: [], waiters: [] };
+      haltSeq: 0, chatSeq: 0, committing: 0, offerPending: false, deferred: [], tried: new Set(), passed: new Set(), started: new Set(), offers: new Map(), nudged: new Set(), told: new Map(), finishing: undefined, openingDone: false, read: new Map(), later: [], waiters: [] };
     this.#rooms.set(id, room);
     return room;
   }
@@ -479,11 +528,15 @@ export class Rooms {
     if (room.read.has(node)) return;
     let head;
     const sub = this.#node.subscribe(`${node}/t/${id}`, {}, (entries, info) => {
-      if (info.head !== undefined) head = info.head;
-      for (const [, record] of entries) this.#write(room, record);
-      room.later = room.later.filter(told => !this.#follow(room, told));
-      if (head !== undefined && (entries.at(-1)?.[0] ?? 0) >= head) sub.synced = true;
-      this.#notifyWaiters(room);
+      const apply = () => {
+        if (info.head !== undefined) head = info.head;
+        for (const [, record] of entries) this.#write(room, record);
+        room.later = room.later.filter(told => !this.#follow(room, told));
+        if (head !== undefined && (entries.at(-1)?.[0] ?? 0) >= head) sub.synced = true;
+        this.#notifyWaiters(room);
+      };
+      if (room.committing > 0) room.deferred.push(apply);
+      else apply();
     }, { onGone: () => { room.read.delete(node); this.#notifyWaiters(room); } });
     room.read.set(node, sub);
   }
@@ -761,8 +814,15 @@ export class Rooms {
     if (steps.length < 2) return;
     const step = items.filter(({ status }) => status === 'completed').length;
     for (const [room, seat] of this.#seatsOf(key)) {
-      const task = this.#held(room, seat);
-      if (task?.state === 'doing' && (task.step !== step || String(task.steps) !== String(steps))) this.#change(room, seat.id, task, { steps, step: Math.min(step, steps.length) });
+      const apply = () => {
+        const liveSeat = room.seats.get(seat.id);
+        const task = liveSeat ? this.#held(room, liveSeat) : undefined;
+        if (task?.state === 'doing' && (task.step !== step || String(task.steps) !== String(steps))) {
+          this.#change(room, liveSeat.id, task, { steps, step: Math.min(step, steps.length) });
+        }
+      };
+      if (room.committing > 0) room.deferred.push(apply);
+      else apply();
     }
   }
 
@@ -1192,19 +1252,36 @@ export class Rooms {
     }
     const seat = this.#seatOf(room, key);
     if (!seat) throw new PeerError(`you are not in ${this.#address(room)}`);
-    let made, held;
+    let made, checked;
     if (args.done !== undefined && Array.isArray(args.made)) {
-      held = this.#held(room, seat);
-      if (!held) throw new PeerError('you have no task here to finish; take one first');
-      made = await this.#madeOf(room, seat, args.made);
+      if (args.take !== undefined) {
+        const takeId = str(args.take);
+        const taking = takeId ? room.log.board().get(takeId) : undefined;
+        if (taking?.state === 'open' && !this.#held(room, seat)) {
+          checked = { taking: true, id: taking.id, rev: taking.rev };
+          made = await this.#madeOf(room, seat, args.made);
+        }
+      } else {
+        const held = this.#held(room, seat);
+        if (!held) throw new PeerError('you have no task here to finish; take one first');
+        checked = { taking: false, id: held.id, rev: held.rev };
+        made = await this.#madeOf(room, seat, args.made);
+      }
     }
     const { result: { said, seatId } } = await this.#transact(room, () => {
       const currentSeat = this.#seatOf(room, key);
       if (!currentSeat) throw new PeerError(`you are not in ${this.#address(room)}`);
-      if (held) {
-        const current = this.#held(room, currentSeat);
-        if (current?.id !== held.id || current.rev !== held.rev || current.state !== 'doing') {
-          throw new PeerError(`${held.id} changed while checking files; check your task before finishing`);
+      if (checked) {
+        if (checked.taking) {
+          const current = room.log.board().get(checked.id);
+          if (!current || current.rev !== checked.rev || current.state !== 'open' || this.#held(room, currentSeat)) {
+            throw new PeerError(`${checked.id} changed while checking files; check your task before finishing`);
+          }
+        } else {
+          const current = this.#held(room, currentSeat);
+          if (current?.id !== checked.id || current.rev !== checked.rev || current.state !== 'doing') {
+            throw new PeerError(`${checked.id} changed while checking files; check your task before finishing`);
+          }
         }
       }
       const tx = this.#stage(room.id, room);
@@ -1617,12 +1694,19 @@ export class Rooms {
     if (!seat) throw new PeerError(`there is no ${seatId} in this room`);
     const clean = str(mode);
     if (!clean) throw new PeerError('mode is required');
-    if (seat.node === this.#self && seat.key) await this.#peers.setMode(seat.key, clean);
+    const appliedKey = seat.node === this.#self ? seat.key : undefined;
+    if (appliedKey) await this.#peers.setMode(appliedKey, clean);
     await this.#transact(room, () => {
       const tx = this.#stage(room.id, room);
       tx.put(YOU, { seatMode: { seat: seat.id, mode: clean } }, { applyMode: false });
       return { target: room, tx };
     });
-    if (seat.node === this.#self && seat.key) this.look();
+    const liveSeat = room.seats.get(seat.id);
+    if (liveSeat?.node === this.#self && liveSeat.key) {
+      if (liveSeat.key !== appliedKey && liveSeat.mode === clean) {
+        await this.#peers.setMode(liveSeat.key, clean);
+      }
+      this.look();
+    }
   }
 }

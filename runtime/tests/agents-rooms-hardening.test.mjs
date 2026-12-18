@@ -581,9 +581,16 @@ test('saving instruction files validates project and user scopes, linked dirs, a
     const brokenFileLink = join(workspace, 'BROKEN.md');
     symlinkSync(join(workspace, 'missing.md'), brokenFileLink, 'file');
 
+    const unlistedTarget = join(workspace, 'package.json');
+    const unlistedLink = join(workspace, 'UNLISTED.md');
+    writeFileSync(unlistedTarget, 'untouched');
+    symlinkSync(unlistedTarget, unlistedLink, 'file');
+
     sessions[0].capabilities.inventory = async () => ({
       instructionFiles: [
         { path: projFileLink, scope: 'project' },
+        { path: targetInWorkspace, scope: 'project' },
+        { path: unlistedLink, scope: 'project' },
         { path: userDotfileLink, scope: 'user' },
         { path: brokenFileLink, scope: 'project' },
       ],
@@ -593,6 +600,10 @@ test('saving instruction files validates project and user scopes, linked dirs, a
     hub.saveInstructionFile(key, projFileLink, 'saved-project-symlink');
     assert.ok(lstatSync(projFileLink).isSymbolicLink());
     assert.equal(readFileSync(targetInWorkspace, 'utf8'), 'saved-project-symlink');
+
+    assert.throws(() => hub.saveInstructionFile(key, unlistedLink, 'overwrite'), /not a listed instruction file/);
+    assert.ok(lstatSync(unlistedLink).isSymbolicLink());
+    assert.equal(readFileSync(unlistedTarget, 'utf8'), 'untouched');
 
     rmSync(projFileLink);
     symlinkSync(outsideFile, projFileLink, 'file');
@@ -775,4 +786,119 @@ test('Rooms.dispose stops post-dispose patrols, wakes, and appends while flushin
 
   const s2 = await stage(t, ['a'], async () => 'PASS', s1.dataRoot);
   assert.equal(s2.room(roomId).board().get(taskId)?.state, 'doing');
+});
+
+test('work accepts combined take, done, and made in one call', async t => {
+  const { root, remove } = directory();
+  t.after(remove);
+  writeFileSync(join(root, 'report.md'), '# Report\n');
+  let finished;
+  const donePromise = new Promise(resolve => { finished = resolve; });
+  const s = await stage(t, ['a'], async ({ text, call }) => {
+    if (/opened a room/.test(text)) {
+      const view = await call('work', { add: [{ title: 'ship report', for: 'a' }] });
+      const taskId = idOf(view, 'ship report');
+      await call('work', { take: taskId, done: 'Report complete', made: ['report.md'] });
+      finished(taskId);
+      return 'done';
+    }
+    return 'PASS';
+  });
+  const roomId = await s.rooms.open({ agents: ['a'], cwd: root, text: 'one-shot work' });
+  const taskId = await donePromise;
+  await until(() => s.room(roomId).board().get(taskId)?.state === 'done');
+  const task = s.room(roomId).board().get(taskId);
+  assert.equal(task.result, 'Report complete');
+  assert.deepEqual(task.made.map(each => each.path), ['report.md']);
+});
+
+test('reassignment stays committed when the current owner emits plan updates during the journal append', async t => {
+  let took, releaseTurn;
+  const taken = new Promise(resolve => { took = resolve; });
+  const hold = new Promise(resolve => { releaseTurn = resolve; });
+  t.after(() => releaseTurn());
+  const s1 = await stage(t, ['a', 'b'], async ({ agent, key, text, call }) => {
+    if (agent === 'a' && /opened a room/.test(text)) {
+      const view = await call('work', { add: [{ title: 'move me', for: 'a' }] });
+      const taskId = idOf(view, 'move me');
+      await call('work', { take: taskId });
+      took({ taskId, key });
+      await hold;
+      return 'done';
+    }
+    return 'PASS';
+  });
+  const roomId = await s1.rooms.open({ agents: ['a', 'b'], cwd: '/work', text: 'reassign race' });
+  const { taskId, key } = await taken;
+  await until(() => s1.room(roomId).board().get(taskId)?.who === 'a');
+  const reassign = s1.rooms.assign({ room: roomId, task: taskId, to: 'b' });
+  // Emit two competing plan updates while the reassignment transaction is awaiting disk append.
+  s1.rooms.planned(key, [{ content: 'step 1', status: 'in_progress' }, { content: 'step 2', status: 'pending' }]);
+  s1.rooms.planned(key, [{ content: 'step 1', status: 'completed' }, { content: 'step 2', status: 'in_progress' }]);
+  await reassign;
+  assert.equal(s1.room(roomId).board().get(taskId)?.who, 'b');
+  await s1.rooms.dispose();
+
+  const s2 = await stage(t, ['a', 'b'], async () => 'PASS', s1.dataRoot);
+  assert.equal(s2.room(roomId).board().get(taskId)?.who, 'b');
+});
+
+test('an uncommitted partial multi-row room batch never resurrects an incomplete room after restart', async t => {
+  const { root, remove } = directory();
+  t.after(remove);
+  const s1 = await stage(t, ['a'], async () => 'PASS', root);
+  const keptId = await s1.rooms.open({ agents: ['a'], cwd: '/work', text: 'kept room' });
+  await s1.rooms.dispose();
+
+  const journal = join(root, 'hive', 'rooms.jsonl');
+  const log = new RoomLog('local');
+  // Simulate ENOSPC writing the first row (header) of a multi-row transaction without its commit sentinel,
+  // followed by a later complete command before restart.
+  const partialRow = JSON.stringify({ room: 'phantom', record: log.draft({ by: 'you', open: { title: 'phantom' } }), tx: 'abortedtx' });
+  writeFileSync(journal, `${readFileSync(journal, 'utf8')}${partialRow}\n`);
+
+  const s2 = await stage(t, ['a'], async () => 'PASS', root);
+  await s2.rooms.add({ room: keptId, title: 'after crash' });
+  await s2.rooms.dispose();
+
+  const s3 = await stage(t, ['a'], async () => 'PASS', root);
+  assert.ok(s3.room(keptId).about);
+  assert.equal(s3.room('phantom').about, undefined);
+  assert.equal(s3.room('phantom').all().length, 0);
+});
+
+test('setSeatMode still applies the stricter mode when a seat finishes opening during persistence', async t => {
+  const { root, remove } = directory();
+  t.after(remove);
+  let resolveOpen;
+  const openGate = new Promise(resolve => { resolveOpen = resolve; });
+  const modes = [];
+  const peers = {
+    around: async () => ({ agents: [{ id: 'a', label: 'a' }] }),
+    folder: cwd => cwd,
+    describe: () => ({ cwd: '/work' }),
+    expects: () => false,
+    busy: () => false,
+    free: () => true,
+    open: async (_agent, _cwd, _handle, _onLost, opts) => {
+      modes.push(['open', opts?.mode ?? null]);
+      await openGate;
+      return 'live-key-1';
+    },
+    setMode: async (key, mode) => { modes.push(['setMode', key, mode]); },
+    send: async () => ({}),
+    close: async () => {},
+  };
+  const node = new Node('local');
+  const rooms = new Rooms({ node, peers, dataRoot: root });
+  t.after(() => rooms.dispose());
+  await rooms.ready;
+  const roomId = await rooms.open({ agents: ['a'], cwd: '/work', text: 'permission race' });
+  // Wait until seat 'a' has entered peers.open() (before seat.key is bound).
+  await until(() => modes.length === 1);
+  const changing = rooms.setSeatMode({ room: roomId, seat: 'a', mode: 'read-only' });
+  // Complete peers.open() while setSeatMode's #transact is still persisting on disk.
+  resolveOpen();
+  await changing;
+  assert.ok(modes.some(entry => entry[0] === 'setMode' && entry[1] === 'live-key-1' && entry[2] === 'read-only'), JSON.stringify(modes));
 });
