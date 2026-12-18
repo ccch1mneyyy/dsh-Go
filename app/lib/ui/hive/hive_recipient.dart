@@ -3,6 +3,8 @@
 // one, the names along the outer one. The finger slides along it and a lit sector follows,
 // leaning to whoever is nearest; lifting the finger picks. A plain tap on the key stays what
 // it was (the members). Held and let go without sliding, the dial stays open to be tapped.
+// On desktop, a right-click opens it to stay, the mouse lights it by hovering, and Escape
+// puts it away.
 //
 // ```
 //                         (✳ ◉ ◌)   the key
@@ -17,9 +19,11 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 
 import '../../feel/feel.dart';
 import '../chat/agent/agent_mark.dart';
@@ -72,7 +76,7 @@ class _HiveDialState extends State<HiveDial> with TickerProviderStateMixin {
   static const _item = 38.0;
 
   /// Half the width of the ring the marks are on, and of the ring the names are on.
-  static const _marks = 23.0, _names = 12.0;
+  static const _marks = 23.0, _names = 13.5;
 
   /// From the line to the left of the key round to the line under it, a little short of both.
   static const _from = 4 * math.pi / 180, _to = 86 * math.pi / 180;
@@ -80,11 +84,18 @@ class _HiveDialState extends State<HiveDial> with TickerProviderStateMixin {
   /// How long a press is a tap; after it the finger is choosing.
   static const _hold = Duration(milliseconds: 180);
 
-  /// Out in one breath, landing softly.
+  /// Out in one breath, landing softly; a hair of bounce only in the fluid motion tier.
   static final _spring = SpringDescription.withDurationAndBounce(
     duration: const Duration(milliseconds: 360),
-    bounce: 0.22,
+    bounce: 0,
   );
+  static final _fluidSpring = SpringDescription.withDurationAndBounce(
+    duration: const Duration(milliseconds: 360),
+    bounce: 0.17,
+  );
+
+  /// Where the upright name pill sits: down-left, just past the outer rim.
+  static const _pillAngle = 0.8;
 
   final _portal = OverlayPortalController();
   late final _open = AnimationController.unbounded(vsync: this, value: 0);
@@ -101,8 +112,17 @@ class _HiveDialState extends State<HiveDial> with TickerProviderStateMixin {
   bool _down = false;
   bool _sliding = false;
   bool _moved = false;
+
+  /// The dial is open to be tapped and hovered, rather than mid-drag.
+  bool _stayed = false;
   int? _over;
   final _glyphs = <String, List<TextPainter>>{};
+  String? _pillLabel;
+  double? _pillMaxWidth;
+  Size? _pillSize;
+
+  /// The Escape key is heard only while the dial is up.
+  bool _keysAttached = false;
 
   /// The names or the type may have changed: laid out anew when the dial is next built.
   bool _stale = false;
@@ -122,6 +142,7 @@ class _HiveDialState extends State<HiveDial> with TickerProviderStateMixin {
   @override
   void dispose() {
     _holding?.cancel();
+    _unlistenKeys();
     _follow.dispose();
     _open.dispose();
     _focus.dispose();
@@ -134,6 +155,9 @@ class _HiveDialState extends State<HiveDial> with TickerProviderStateMixin {
       glyph.dispose();
     }
     _glyphs.clear();
+    _pillLabel = null;
+    _pillMaxWidth = null;
+    _pillSize = null;
   }
 
   /// The last place when not everybody has one.
@@ -168,14 +192,44 @@ class _HiveDialState extends State<HiveDial> with TickerProviderStateMixin {
     return box.localToGlobal(box.size.center(Offset.zero), ancestor: ancestor);
   }
 
-  void _show() {
+  void _listenKeys() {
+    if (_keysAttached) return;
+    _keysAttached = true;
+    HardwareKeyboard.instance.addHandler(_onKey);
+  }
+
+  void _unlistenKeys() {
+    if (!_keysAttached) return;
+    _keysAttached = false;
+    HardwareKeyboard.instance.removeHandler(_onKey);
+  }
+
+  bool _onKey(KeyEvent event) {
+    if (event is! KeyDownEvent) return false;
+    if (event.logicalKey == LogicalKeyboardKey.escape) {
+      _hide();
+      return true;
+    }
+    if ((event.logicalKey == LogicalKeyboardKey.enter || event.logicalKey == LogicalKeyboardKey.space) &&
+        _over != null) {
+      _pick(_over!);
+      return true;
+    }
+    return false;
+  }
+
+  void _show({bool stayed = false}) {
+    _stayed = stayed;
+    _listenKeys();
     if (_portal.isShowing && _open.value > 0.5) return;
     FocusManager.instance.primaryFocus?.unfocus();
     _portal.show();
     if (AppMotion.reduced(context)) {
       _open.value = 1;
     } else {
-      unawaited(_open.animateWith(SpringSimulation(_spring, _open.value, 1, 0)));
+      unawaited(
+        _open.animateWith(SpringSimulation(AppMotion.fluid(context) ? _fluidSpring : _spring, _open.value, 1, 0)),
+      );
     }
   }
 
@@ -184,6 +238,7 @@ class _HiveDialState extends State<HiveDial> with TickerProviderStateMixin {
     _aim = picked ? _aim : null;
     _over = null;
     _sliding = false;
+    _stayed = false;
     if (!_portal.isShowing) return;
     if (!picked) _wake();
     if (AppMotion.reduced(context)) {
@@ -204,6 +259,7 @@ class _HiveDialState extends State<HiveDial> with TickerProviderStateMixin {
     _portal.hide();
     _aim = null;
     _focus.value = (angle: _focus.value.angle, lit: 0);
+    _unlistenKeys();
   }
 
   void _pick(int index) {
@@ -222,12 +278,13 @@ class _HiveDialState extends State<HiveDial> with TickerProviderStateMixin {
     _hide(picked: true);
   }
 
-  /// Who is at [at] on the dial; null off it.
+  /// Who is at [at] on the dial; null off it. The outer edge is forgiving, so a quick
+  /// fling past the ring still lands, but dragging well away lets go of everyone.
   int? _hit(Offset at) {
     final off = at - _centre(), far = off.distance;
     // 0 to the left of the key, a quarter turn straight under it.
     final angle = math.atan2(off.dy, -off.dx);
-    if (far < _radius - _marks - 22 || far > _reach + 44 || angle < _from - 0.4 || angle > _to + 0.4) return null;
+    if (far < _radius - _marks - 22 || far > _reach + 100 || angle < _from - 0.4 || angle > _to + 0.4) return null;
     return _count == 1 ? 0 : ((angle - _from) / _step).round().clamp(0, _count - 1);
   }
 
@@ -236,9 +293,9 @@ class _HiveDialState extends State<HiveDial> with TickerProviderStateMixin {
     if (over == null) {
       _aim = null;
     } else {
-      // Half way between the finger and whoever is nearest: it follows, and it settles.
+      // Over half way to whoever is nearest: it follows, and it settles crisply.
       final angle = math.atan2(off.dy, -off.dx).clamp(_from, _to);
-      _aim = angle + (_angleOf(over) - angle) * 0.5;
+      _aim = angle + (_angleOf(over) - angle) * 0.6;
     }
     _wake();
     if (over != _over) {
@@ -248,6 +305,11 @@ class _HiveDialState extends State<HiveDial> with TickerProviderStateMixin {
   }
 
   void _wake() {
+    if (AppMotion.reduced(context)) {
+      // No ticker while motion is off: the sector is simply wherever it is aimed.
+      _focus.value = (angle: _aim ?? _focus.value.angle, lit: _aim == null ? 0 : 1);
+      return;
+    }
     if (_follow.isActive) return;
     _last = Duration.zero;
     unawaited(_follow.start());
@@ -263,13 +325,19 @@ class _HiveDialState extends State<HiveDial> with TickerProviderStateMixin {
         ? now.angle
         : now.lit < 0.04
         ? aim
-        : now.angle + (aim - now.angle) * (1 - math.exp(-dt / 0.045));
+        : now.angle + (aim - now.angle) * (1 - math.exp(-dt / 0.036));
     final still = (aim == null || (aim - angle).abs() < 0.002) && (lit - (aim == null ? 0 : 1)).abs() < 0.01;
     _focus.value = still ? (angle: aim ?? angle, lit: aim == null ? 0 : 1) : (angle: angle, lit: lit);
     if (still) _follow.stop();
   }
 
   void _pointerDown(PointerDownEvent event) {
+    // A right-click opens the dial to stay, no drag required.
+    if (event.buttons & kSecondaryMouseButton != 0) {
+      Feel.press();
+      _show(stayed: true);
+      return;
+    }
     setState(() => _down = true);
     _downAt = event.position;
     _moved = false;
@@ -288,8 +356,19 @@ class _HiveDialState extends State<HiveDial> with TickerProviderStateMixin {
   }
 
   void _pointerMove(PointerMoveEvent event) {
-    if ((event.position - (_downAt ?? event.position)).distance > 10) _moved = true;
-    if (_sliding && _moved) _slide(event.position);
+    final delta = event.position - (_downAt ?? event.position);
+    if (delta.distance > 10) _moved = true;
+    if (_sliding && _moved) {
+      _slide(event.position);
+    } else if (_holding != null && _moved && (delta.dx < -4 || delta.dy > 4)) {
+      // A quick drag toward the dial opens it now, no 180ms wait.
+      _holding!.cancel();
+      _holding = null;
+      Feel.press();
+      _show();
+      _sliding = true;
+      _slide(event.position);
+    }
   }
 
   void _pointerUp(PointerUpEvent event) {
@@ -302,15 +381,56 @@ class _HiveDialState extends State<HiveDial> with TickerProviderStateMixin {
     }
     if (!_sliding) return;
     _sliding = false;
-    // Held and let go where it was: the dial stays, to be tapped.
-    if (!_moved) return;
+    // Held and let go where it was: the dial stays, to be tapped (and hovered).
+    if (!_moved) {
+      _stayed = true;
+      return;
+    }
     final over = _over;
     over == null ? _hide() : _pick(over);
   }
 
-  /// [name] letter by letter, as it goes along the ring; cut short where it would run into its neighbour.
+  void _onHover(PointerHoverEvent event) {
+    if (!_stayed || _down) return;
+    _slide(event.position);
+  }
+
+  void _onScroll(PointerSignalEvent event) {
+    if (!_stayed || event is! PointerScrollEvent) return;
+    final dy = event.scrollDelta.dy;
+    if (dy == 0) return;
+    _stepFocus(dy > 0 ? 1 : -1);
+  }
+
+  void _stepFocus(int dir) {
+    final count = _count;
+    if (count == 0) return;
+    final current = _over;
+    final index = current == null ? (dir > 0 ? 0 : count - 1) : (current + dir).clamp(0, count - 1);
+    _over = index;
+    _aim = _angleOf(index);
+    Feel.tick();
+    _wake();
+  }
+
+  /// Who the lit crown leans nearest; null when nothing is lit enough.
+  int? _focusedIndex(_Focus focus) {
+    if (_count == 0) return null;
+    var best = 0, bestD = double.infinity;
+    for (var i = 0; i < _count; i++) {
+      final d = (focus.angle - _angleOf(i)).abs();
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    }
+    return best;
+  }
+
+  /// [name] letter by letter, as it goes along the ring; cut short where it would run into its
+  /// neighbour.
   List<TextPainter> _letters(String name, TextStyle style, double room) {
-    final key = '$name ${style.color?.toARGB32()} ${room.round()}';
+    final key = '$name ${style.color?.toARGB32()} ${style.fontSize} ${room.round()}';
     return _glyphs[key] ??= () {
       TextPainter letter(String text) => TextPainter(
         text: TextSpan(text: text, style: style),
@@ -332,7 +452,7 @@ class _HiveDialState extends State<HiveDial> with TickerProviderStateMixin {
     button: true,
     label: widget.semanticLabel,
     onTap: widget.onTap,
-    onLongPress: _show,
+    onLongPress: () => _show(stayed: true),
     child: OverlayPortal(
       controller: _portal,
       overlayChildBuilder: _dial,
@@ -379,14 +499,15 @@ class _HiveDialState extends State<HiveDial> with TickerProviderStateMixin {
     final room = _step * (radius + _marks + _names) - 8;
     final names = [
       for (final option in _shown)
-        (
-          plain: _letters(
-            option.name,
-            name.copyWith(color: option.id == widget.selected ? scheme.primary : scheme.onSurfaceVariant),
-            room,
-          ),
-          lit: _letters(option.name, name.copyWith(color: scheme.onSurface), room),
-        ),
+        () {
+          final plainColor = option.id == widget.selected ? scheme.primary : scheme.onSurfaceVariant;
+          final litColor = scheme.onSurface;
+          return (
+            plain: _letters(option.name, name.copyWith(color: plainColor), room),
+            mid: _letters(option.name, name.copyWith(color: Color.lerp(plainColor, litColor, 0.5)), room),
+            lit: _letters(option.name, name.copyWith(color: litColor), room),
+          );
+        }(),
     ];
     return LayoutBuilder(
       builder: (layoutContext, constraints) {
@@ -409,118 +530,241 @@ class _HiveDialState extends State<HiveDial> with TickerProviderStateMixin {
           to: _to,
           step: _step,
           angles: [for (var i = 0; i < _count; i++) _angleOf(i)],
-          letters: names,
+          entries: names,
           open: _open.value,
           focus: _focus.value,
           fill: fill,
           rim: Colors.white.withValues(alpha: tint.dark ? 0.16 : 0.7),
           line: scheme.onSurface.withValues(alpha: tint.dark ? 0.1 : 0.07),
           thumb: scheme.primary,
+          hairline: scheme.outlineVariant,
+          dark: tint.dark,
         );
-        return Stack(
-          children: [
-            // The page steps back where the dial is: blurred and dimmed out of the corner, clear again
-            // further off. A tap on a name picks as a tap on its mark does; anywhere else puts the dial away.
-            Positioned.fill(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTapUp: (details) {
-                  final at = _hit(details.globalPosition);
-                  at == null ? _hide() : _pick(at);
-                },
-                child: AnimatedBuilder(
-                  animation: _open,
-                  builder: (context, _) {
-                    final shown = _open.value.clamp(0.0, 1.0);
-                    return Stack(
-                      children: [
-                        Positioned(
-                          top: 0,
-                          left: 0,
-                          right: 0,
-                          height: centre.dy + reach + 110,
-                          child: ProgressiveBlur(
-                            direction: AxisDirection.up,
+        return Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerHover: _onHover,
+          onPointerSignal: _onScroll,
+          child: Stack(
+            children: [
+              // The page steps back where the dial is: blurred and dimmed out of the corner, clear again
+              // further off. A tap on a name picks as a tap on its mark does; anywhere else puts the dial away.
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapUp: (details) {
+                    final at = _hit(details.globalPosition);
+                    at == null ? _hide() : _pick(at);
+                  },
+                  child: AnimatedBuilder(
+                    animation: _open,
+                    builder: (context, _) {
+                      final shown = _open.value.clamp(0.0, 1.0);
+                      return Stack(
+                        children: [
+                          Positioned(
+                            top: 0,
+                            left: 0,
+                            right: 0,
                             height: centre.dy + reach + 110,
-                            maxSigma: 12,
-                            intensity: shown,
+                            child: ProgressiveBlur(
+                              direction: AxisDirection.up,
+                              height: centre.dy + reach + 110,
+                              maxSigma: 12,
+                              intensity: shown,
+                              enabled: AppMotion.progressiveBlur(overlayContext),
+                            ),
                           ),
-                        ),
-                        Positioned.fill(
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: RadialGradient(
-                                center: Alignment(centre.dx / size.width * 2 - 1, centre.dy / size.height * 2 - 1),
-                                radius: (reach + 190) / size.shortestSide,
-                                colors: [
-                                  Colors.black.withValues(alpha: (tint.dark ? 0.5 : 0.24) * shown),
-                                  Colors.black.withValues(alpha: (tint.dark ? 0.26 : 0.1) * shown),
-                                  Colors.black.withValues(alpha: 0),
-                                ],
-                                stops: const [0, 0.6, 1],
+                          Positioned.fill(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: RadialGradient(
+                                  center: Alignment(centre.dx / size.width * 2 - 1, centre.dy / size.height * 2 - 1),
+                                  radius: (reach + 190) / size.shortestSide,
+                                  colors: [
+                                    Colors.black.withValues(alpha: (tint.dark ? 0.5 : 0.24) * shown),
+                                    Colors.black.withValues(alpha: (tint.dark ? 0.26 : 0.1) * shown),
+                                    Colors.black.withValues(alpha: 0),
+                                  ],
+                                  stops: const [0, 0.6, 1],
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                      ],
-                    );
-                  },
+                        ],
+                      );
+                    },
+                  ),
                 ),
               ),
-            ),
-            // The dial: its shadow, glass over the blurred page, then its rim, the lit sector and the names.
-            Positioned.fill(
-              child: IgnorePointer(
-                child: AnimatedBuilder(
-                  animation: Listenable.merge([_open, _focus]),
-                  builder: (context, _) => Stack(
+              // The dial, in two layers so glass can lie between its shadow and what is drawn on it.
+              // The shadow and glass only change while it opens, so they are cut off from the focus
+              // ticker: sliding across options never re-blurs the page behind.
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      CustomPaint(painter: layer(_DialLayer.shadow)),
-                      if (glass)
-                        ClipPath(
-                          clipper: _BandClipper(layer(_DialLayer.fill)),
-                          child: BackdropFilter(
-                            filter: ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-                            child: ColoredBox(
-                              color: fill.withValues(alpha: (tint.dark ? 0.62 : 0.72) * _open.value.clamp(0.0, 1.0)),
-                            ),
+                      RepaintBoundary(
+                        child: AnimatedBuilder(
+                          animation: _open,
+                          builder: (context, _) => Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              CustomPaint(painter: layer(_DialLayer.shadow)),
+                              if (glass)
+                                ClipPath(
+                                  clipper: _BandClipper(layer(_DialLayer.fill)),
+                                  child: BackdropFilter(
+                                    filter: ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+                                    child: ColoredBox(
+                                      color: fill.withValues(
+                                        alpha: (tint.dark ? 0.62 : 0.72) * _open.value.clamp(0.0, 1.0),
+                                      ),
+                                    ),
+                                  ),
+                                )
+                              else
+                                CustomPaint(painter: layer(_DialLayer.fill)),
+                            ],
                           ),
-                        )
-                      else
-                        CustomPaint(painter: layer(_DialLayer.fill)),
-                      CustomPaint(painter: layer(_DialLayer.over)),
+                        ),
+                      ),
+                      RepaintBoundary(
+                        child: AnimatedBuilder(
+                          animation: Listenable.merge([_open, _focus]),
+                          builder: (context, _) => CustomPaint(painter: layer(_DialLayer.over)),
+                        ),
+                      ),
                     ],
                   ),
                 ),
               ),
-            ),
-            for (final (index, option) in _shown.indexed)
-              AnimatedBuilder(
-                animation: Listenable.merge([_open, _focus]),
-                builder: (context, child) {
-                  final out = _DialPainter.outAt(_open.value), focus = _focus.value;
-                  // They ride the dial's leading edge out of the key, each stopping at its own place.
-                  final angle = math.min(_angleOf(index), _from + (_to - _from) * out.sweep);
-                  final near = focus.lit * math.exp(-math.pow((focus.angle - _angleOf(index)) / (_step * 0.6), 2));
-                  final spot = centre + Offset(-math.cos(angle), math.sin(angle)) * radius * out.grown;
-                  return Positioned(
-                    left: spot.dx - _item / 2,
-                    top: spot.dy - _item / 2,
-                    child: Opacity(
-                      opacity: out.shown,
-                      child: Transform.scale(scale: (0.7 + 0.3 * out.grown) * (1 + 0.16 * near), child: child),
+              // The tiles ride the dial's leading edge out of the key, each to its own place, moved
+              // by transform only so the orbit never re-runs layout. Transform sits directly under
+              // Align (outside RepaintBoundary) so hit-testing tracks the translated tile.
+              for (final (index, option) in _shown.indexed)
+                Positioned.fill(
+                  child: Align(
+                    alignment: Alignment.topLeft,
+                    child: AnimatedBuilder(
+                      animation: Listenable.merge([_open, _focus]),
+                      builder: (context, child) {
+                        final out = _DialPainter.outAt(_open.value), focus = _focus.value;
+                        final angle = math.min(_angleOf(index), _from + (_to - _from) * out.sweep);
+                        final near =
+                            focus.lit * math.exp(-math.pow((focus.angle - _angleOf(index)) / (_step * 0.6), 2));
+                        final spot = centre + Offset(-math.cos(angle), math.sin(angle)) * radius * out.grown;
+                        return Transform.translate(
+                          offset: Offset(spot.dx - _item / 2, spot.dy - _item / 2),
+                          child: Opacity(
+                            opacity: out.shown.clamp(0.0, 1.0),
+                            child: Transform.scale(scale: (0.7 + 0.3 * out.grown) * (1 + 0.16 * near), child: child),
+                          ),
+                        );
+                      },
+                      child: RepaintBoundary(
+                        child: _Choice(
+                          option: option,
+                          size: _item,
+                          selected: option.id == widget.selected,
+                          onTap: () => _pick(index),
+                        ),
+                      ),
                     ),
-                  );
-                },
-                child: _Choice(
-                  option: option,
-                  size: _item,
-                  selected: option.id == widget.selected,
-                  onTap: () => _pick(index),
+                  ),
+                ),
+              _namePill(
+                theme: theme,
+                scheme: scheme,
+                dark: tint.dark,
+                centre: centre,
+                reach: reach,
+                size: size,
+                fill: fill,
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// The upright full name of whoever is lit, in a compact frosted pill just past the ring,
+  /// clamped inside the overlay so it never clips, and clear of the key and the ring.
+  Widget _namePill({
+    required ThemeData theme,
+    required ColorScheme scheme,
+    required bool dark,
+    required Offset centre,
+    required double reach,
+    required Size size,
+    required Color fill,
+  }) {
+    final style = theme.textTheme.labelMedium!.copyWith(
+      color: scheme.onSurface,
+      fontWeight: FontWeight.w600,
+      letterSpacing: 0,
+      height: 1,
+    );
+    return AnimatedBuilder(
+      animation: Listenable.merge([_open, _focus]),
+      builder: (context, _) {
+        final focus = _focus.value;
+        final shown = _DialPainter.outAt(_open.value).shown.clamp(0.0, 1.0);
+        if (focus.lit <= 0.05 || shown <= 0) return const SizedBox.shrink();
+        final index = _focusedIndex(focus);
+        if (index == null) return const SizedBox.shrink();
+        final label = _shown[index].name;
+        const padX = 12.0, padY = 6.0;
+        final maxTextWidth = math.max(0.0, size.width - 32 - padX * 2);
+        if (_pillLabel != label || _pillMaxWidth != maxTextWidth || _pillSize == null) {
+          final tp = TextPainter(
+            text: TextSpan(text: label, style: style),
+            textDirection: TextDirection.ltr,
+          )..layout(maxWidth: maxTextWidth);
+          _pillLabel = label;
+          _pillMaxWidth = maxTextWidth;
+          _pillSize = Size(tp.width + padX * 2, tp.height + padY * 2);
+          tp.dispose();
+        }
+        final pill = _pillSize!;
+        // Anchor the pill's top-right outside the lower-left rim so long names grow leftward
+        // away from the ring instead of grazing the outer arc.
+        final rimX = centre.dx - math.cos(_pillAngle) * reach;
+        final rimY = centre.dy + math.sin(_pillAngle) * reach;
+        final x = (rimX - 14 - pill.width).clamp(8.0, math.max(8.0, size.width - pill.width - 8)).toDouble();
+        final y = (rimY + 6).clamp(8.0, math.max(8.0, size.height - pill.height - 8)).toDouble();
+        final opacity = (((focus.lit - 0.05) / 0.1).clamp(0.0, 1.0) * shown).clamp(0.0, 1.0);
+        return Positioned(
+          left: x,
+          top: y,
+          child: IgnorePointer(
+            child: Opacity(
+              opacity: opacity,
+              child: DecoratedBox(
+                decoration: ShapeDecoration(
+                  color: fill.withValues(alpha: dark ? 0.92 : 0.96),
+                  shape: StadiumBorder(
+                    side: BorderSide(color: scheme.outlineVariant.withValues(alpha: dark ? 0.45 : 0.65), width: 0.7),
+                  ),
+                  shadows: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: dark ? 0.34 : 0.12),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: maxTextWidth + padX * 2),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: padX, vertical: padY),
+                    child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
+                  ),
                 ),
               ),
-          ],
+            ),
+          ),
         );
       },
     );
@@ -542,13 +786,15 @@ class _DialPainter extends CustomPainter {
     required this.to,
     required this.step,
     required this.angles,
-    required this.letters,
+    required this.entries,
     required this.open,
     required this.focus,
     required this.fill,
     required this.rim,
     required this.line,
     required this.thumb,
+    required this.hairline,
+    required this.dark,
   });
 
   final _DialLayer layer;
@@ -560,13 +806,15 @@ class _DialPainter extends CustomPainter {
   final double to;
   final double step;
   final List<double> angles;
-  final List<({List<TextPainter> plain, List<TextPainter> lit})> letters;
+  final List<({List<TextPainter> plain, List<TextPainter> mid, List<TextPainter> lit})> entries;
   final double open;
   final _Focus focus;
   final Color fill;
   final Color rim;
   final Color line;
   final Color thumb;
+  final Color hairline;
+  final bool dark;
 
   /// How far out the dial is at [open]: how much of its size it has, how much of the quarter
   /// it sweeps, how much of it shows.
@@ -605,10 +853,10 @@ class _DialPainter extends CustomPainter {
     return _sector(far - marks, far + marks + names * 2, from - air, _edge + air, 18);
   }
 
-  void _write(Canvas canvas, List<TextPainter> name, double at, double far) {
-    final width = name.fold<double>(0, (sum, each) => sum + each.width);
+  void _write(Canvas canvas, List<TextPainter> letters, double at, double far) {
+    final width = letters.fold<double>(0, (sum, each) => sum + each.width);
     var along = -width / 2;
-    for (final letter in name) {
+    for (final letter in letters) {
       final angle = at + (along + letter.width / 2) / far;
       final spot = centre + Offset(-math.cos(angle), math.sin(angle)) * far;
       canvas
@@ -643,12 +891,41 @@ class _DialPainter extends CustomPainter {
           path,
           Paint()
             ..style = PaintingStyle.stroke
-            ..strokeWidth = 1
-            ..shader = ui.Gradient.linear(bounds.topLeft, bounds.bottomRight, [
-              rim.withValues(alpha: rim.a * out.shown),
-              rim.withValues(alpha: rim.a * 0.25 * out.shown),
-            ]),
+            ..strokeWidth = 1.2
+            ..shader = ui.Gradient.linear(
+              bounds.topLeft,
+              bounds.bottomRight,
+              [
+                rim.withValues(alpha: rim.a * out.shown),
+                rim.withValues(alpha: rim.a * 0.55 * out.shown),
+                rim.withValues(alpha: rim.a * 0.2 * out.shown),
+              ],
+              const [0, 0.45, 1],
+            ),
         );
+        // A delicate hairline so the glass band reads crisply against light chat.
+        canvas.drawPath(
+          path,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 0.8
+            ..color = hairline.withValues(alpha: (dark ? 0.4 : 0.5) * out.shown),
+        );
+        // The tick that ties the key to the lit sector: a small arc near the key that turns
+        // with the focus, gone when nothing is lit.
+        if (focus.lit > 0.02) {
+          canvas.drawArc(
+            Rect.fromCircle(center: centre, radius: 30),
+            math.pi - focus.angle - 0.34,
+            0.68,
+            false,
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.6
+              ..strokeCap = StrokeCap.round
+              ..color = thumb.withValues(alpha: 0.3 * focus.lit * out.shown),
+          );
+        }
         canvas
           ..save()
           ..clipPath(path);
@@ -661,44 +938,57 @@ class _DialPainter extends CustomPainter {
             ..strokeWidth = 1
             ..color = line.withValues(alpha: line.a * out.shown),
         );
+        // The lit sector: a soft primary wash and a crisp subtle rim, legible in both light
+        // and dark.
         if (focus.lit > 0.01) {
           final half = math.min(step / 2, 26 / far) - 1.5 / far;
           final lit = _sector(far - marks + 3, far + marks + names * 2 - 3, focus.angle - half, focus.angle + half, 11);
           canvas
-            ..drawPath(lit, Paint()..color = thumb.withValues(alpha: 0.15 * focus.lit))
+            ..drawPath(lit, Paint()..color = thumb.withValues(alpha: (dark ? 0.22 : 0.18) * focus.lit))
             ..drawPath(
               lit,
               Paint()
                 ..style = PaintingStyle.stroke
-                ..strokeWidth = 1.2
-                ..color = thumb.withValues(alpha: 0.4 * focus.lit),
+                ..strokeWidth = 1.4
+                ..color = thumb.withValues(alpha: 0.55 * focus.lit),
             );
         }
-        canvas.saveLayer(bounds, Paint()..color = Colors.white.withValues(alpha: out.shown));
-        for (final (index, name) in letters.indexed) {
-          final at = math.min(angles[index], _edge), ring = far + marks + names;
-          final near = focus.lit * math.exp(-math.pow((focus.angle - angles[index]) / (step * 0.6), 2));
-          _write(canvas, name.plain, at, ring);
-          if (near > 0.02) {
-            canvas.saveLayer(bounds, Paint()..color = Colors.white.withValues(alpha: near.clamp(0.0, 1.0)));
-            _write(canvas, name.lit, at, ring);
-            canvas.restore();
-          }
+        // The names along the ring. Once settled (out.shown >= 0.99), sliding across sectors paints
+        // directly from pre-coloured glyphs with zero saveLayer allocations.
+        final fading = out.shown < 0.99;
+        if (fading) {
+          canvas.saveLayer(bounds, Paint()..color = Colors.white.withValues(alpha: out.shown));
         }
-        canvas
-          ..restore()
-          ..restore();
+        for (final (index, name) in entries.indexed) {
+          final at = math.min(angles[index], _edge), ring = far + marks + names;
+          final near = (focus.lit * math.exp(-math.pow((focus.angle - angles[index]) / (step * 0.6), 2))).clamp(
+            0.0,
+            1.0,
+          );
+          final glyphs = near > 0.66 ? name.lit : (near > 0.33 ? name.mid : name.plain);
+          _write(canvas, glyphs, at, ring);
+        }
+        if (fading) canvas.restore();
+        canvas.restore();
     }
   }
 
   @override
-  bool shouldRepaint(_DialPainter old) =>
-      old.open != open ||
-      old.focus != focus ||
-      old.centre != centre ||
-      old.radius != radius ||
-      old.fill != fill ||
-      old.letters != letters;
+  bool shouldRepaint(_DialPainter old) {
+    if (old.layer != layer) return true;
+    final base =
+        old.open != open ||
+        old.centre != centre ||
+        old.radius != radius ||
+        old.fill != fill ||
+        old.rim != rim ||
+        old.line != line ||
+        old.thumb != thumb ||
+        old.hairline != hairline ||
+        old.dark != dark ||
+        old.entries != entries;
+    return base || (layer == _DialLayer.over && old.focus != focus);
+  }
 }
 
 class _BandClipper extends CustomClipper<Path> {
@@ -755,6 +1045,9 @@ class _Choice extends StatelessWidget {
           dimension: size,
           child: DecoratedBox(
             decoration: ShapeDecoration(
+              color: selected
+                  ? scheme.primary.withValues(alpha: Theme.of(context).brightness == Brightness.dark ? 0.16 : 0.09)
+                  : null,
               shape: CircleBorder(side: selected ? BorderSide(color: scheme.primary, width: 1.5) : BorderSide.none),
             ),
             child: Center(child: _Face(option, size: size * 0.63)),
