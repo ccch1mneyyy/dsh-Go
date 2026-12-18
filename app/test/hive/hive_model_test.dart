@@ -850,8 +850,8 @@ void main() {
     expect(container.read(hiveSourcesProvider).map((s) => s.host).toList(), [HostRef.local]);
   });
 
-  test('mobile hiveAcrossBridgeProvider bridges active SSH agent-host with phone engine without HivePage open (#3896)', () async {
-    SharedPreferences.setMockInitialValues({});
+  test('mobile hiveAcrossBridgeProvider bridges active SSH agent-host and skips plain SSH without agent-host (#3896)', () async {
+    SharedPreferences.setMockInitialValues({'agent_host.on.ssh-1': true});
     debugDesktop = false;
 
     final phoneEngine = await _HiveWsServer.start('phone-ssh-bridge');
@@ -864,7 +864,9 @@ void main() {
     sshHost.publishHere(id: 'ssh-1', name: 'ProdBox', agents: const [{'id': 'codex', 'label': 'Codex'}]);
 
     final localClient = phoneEngine.client();
-    final sshClient = sshHost.client();
+    final sshAgentConn = DshConnection(Uri.parse('http://127.0.0.1:${sshHost.server.port}'));
+    final sshClient = sshHost.client()..agentHost = () async => sshAgentConn;
+    final plainSshClient = sshHost.client();
     final observerClient = sshHost.client();
     final observerWatch = HiveWatch(observerClient.openAgentChannel());
     addTearDown(() async {
@@ -872,9 +874,32 @@ void main() {
       await observerClient.close();
       await localClient.close();
       await sshClient.close();
+      await plainSshClient.close();
+      sshAgentConn.close();
     });
     expect(await observerWatch.start(), isTrue);
 
+    // Plain SSH host without agent-host must not bridge or open a Hive WebSocket.
+    final plainContainer = ProviderContainer(
+      overrides: [
+        settingsProvider.overrideWith(() => _FixedSettings(true)),
+        activeHostProvider.overrideWith(() => _FixedActiveHost(const HostRef.ssh('ssh-plain'))),
+        activeConnectionProvider.overrideWithValue(
+          AsyncData(HostConnection(client: plainSshClient, name: 'PlainBox', isLocal: false, kind: HostKind.ssh, hostId: 'ssh-plain')),
+        ),
+        localConnectionProvider.overrideWith(() => _FixedLocal(HostConnection(client: localClient, isLocal: true))),
+        hostsProvider.overrideWith(
+          () => _FixedHosts(const [SshHostConfig(id: 'ssh-plain', name: 'PlainBox', host: '10.0.0.9', user: 'dev')]),
+        ),
+      ],
+    );
+    addTearDown(plainContainer.dispose);
+    final plainSub = plainContainer.listen(hiveAcrossBridgeProvider, (_, _) {});
+    addTearDown(plainSub.close);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(observerWatch.view.neighbours, isEmpty);
+
+    // Managed SSH host with agent-host enabled bridges phone + SSH without HivePage open.
     final settings = _FixedSettings(true);
     final container = ProviderContainer(
       overrides: [
@@ -884,6 +909,9 @@ void main() {
           AsyncData(HostConnection(client: sshClient, name: 'ProdBox', isLocal: false, kind: HostKind.ssh, hostId: 'ssh-1')),
         ),
         localConnectionProvider.overrideWith(() => _FixedLocal(HostConnection(client: localClient, isLocal: true))),
+        hostsProvider.overrideWith(
+          () => _FixedHosts(const [SshHostConfig(id: 'ssh-1', name: 'ProdBox', host: '10.0.0.10', user: 'dev')]),
+        ),
       ],
     );
     addTearDown(container.dispose);

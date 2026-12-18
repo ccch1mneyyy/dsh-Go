@@ -83,17 +83,28 @@ final _hiveDefaultsProvider = Provider.autoDispose.family<void, _HiveHostClient>
 });
 
 /// Keeps this phone's cross-device [HiveNode] bridge alive while connected to a paired
-/// computer or SSH host with [AppSettings.hiveAcross] enabled, so both sides keep seeing
-/// each other in Hive even when [HivePage] is not open on the phone.
+/// computer or agent-host-enabled SSH host with [AppSettings.hiveAcross] enabled, so both
+/// sides keep seeing each other in Hive even when [HivePage] is not open on the phone.
 final hiveAcrossBridgeProvider = Provider.autoDispose<void>((ref) {
   if (isDesktop) return;
   final across = ref.watch(settingsProvider.select((s) => s.loaded && s.hiveAcross));
   if (!across) return;
   final active = ref.watch(activeHostProvider);
-  final bridgeable = (active.kind == HostKind.computer && !active.isThisComputer) || active.kind == HostKind.ssh;
-  if (!bridgeable) return;
-  final remote = ref.watch(activeConnectionProvider.select((c) => c.value?.client));
-  if (remote == null || !remote.canReachAgentBackends) return;
+  final activeConn = ref.watch(activeConnectionProvider.select((c) => c.value));
+  final remote = activeConn?.client;
+  if (remote == null || activeConn!.isLocal || !remote.canReachAgentBackends) return;
+  if (active.kind == HostKind.computer && !active.isThisComputer) {
+    if (activeConn.kind != HostKind.computer) return;
+  } else if (active.kind == HostKind.ssh) {
+    if (activeConn.kind != HostKind.ssh || remote.agentHost == null) return;
+    final sshOn =
+        (ref.watch(_hiveSshAgentHostIdsProvider).value?.contains(active.id) ?? false) ||
+        (ref.exists(agentHostProvider(active)) &&
+            ref.watch(agentHostProvider(active).select((v) => v.on || v.service != null)));
+    if (!sshOn) return;
+  } else {
+    return;
+  }
   // Listen (not watch) so view ticks do not rebuild the shell or bridge provider.
   ref.listen(_hiveViewProvider(remote), (_, _) {});
   final local = ref.watch(localConnectionProvider.select((c) => c.value?.client));
@@ -325,7 +336,7 @@ List<HiveSource> _hiveSources(Ref ref, {required bool across}) {
   }
 
   final active = ref.watch(activeHostProvider), connection = ref.watch(activeConnectionProvider).value;
-  if (active.kind == HostKind.ssh && connection != null) {
+  if (active.kind == HostKind.ssh && connection != null && ref.exists(agentHostProvider(active))) {
     ref.listen(agentHostProvider(active).select((v) => v.on || v.service != null), (_, next) {
       if (next && !ref.read(_observedSshAgentHostsProvider).contains(active.id)) {
         Future.microtask(() {
