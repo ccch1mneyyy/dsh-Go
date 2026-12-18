@@ -434,7 +434,7 @@ class _ScanState extends ConsumerState<_Scan> {
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           child: Row(
             children: [
-              Icon(Icons.error_outline, size: 18, color: scheme.error),
+              Icon(AppIcons.error, size: 18, color: scheme.error),
               const SizedBox(width: 10),
               Expanded(child: Text(l10n.desktopFailed, style: theme.textTheme.bodyMedium)),
             ],
