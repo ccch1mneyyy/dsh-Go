@@ -592,7 +592,7 @@ class _RoomCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                if (hasMenu) const SizedBox(width: 24),
+                if (hasMenu) const SizedBox(width: 32),
               ],
             ),
             const SizedBox(height: 7),
@@ -907,6 +907,7 @@ class _RoomCardMenu extends StatelessWidget {
     return Semantics(
       button: true,
       label: l10n.commonMore,
+      excludeSemantics: true,
       child: Material(
         type: MaterialType.transparency,
         shape: const CircleBorder(),

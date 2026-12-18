@@ -1411,10 +1411,17 @@ test('room-seat-rename updates and clears seat names without resetting live sess
   assert.equal((await runAgentCommand(cmds, { op: 'room-seat-rename', room: id, seat: 'a', name: 'Ömer' })).ok, true);
   assert.equal(hostA.room(id).seats().get('a').name, 'Ömer');
 
-  // Space-containing custom name can be @mentioned (ASCII case-insensitively) to wake the seat.
+  // Space-containing custom name can be @mentioned (ASCII case-insensitively) without waking shorter prefix seats.
+  const bSeat = [...hostA.room(id).seats().values()].find(seat => seat.id !== 'a');
+  assert.equal((await runAgentCommand(cmds, { op: 'room-seat-rename', room: id, seat: bSeat.id, name: 'Code' })).ok, true);
   assert.equal((await runAgentCommand(cmds, { op: 'room-seat-rename', room: id, seat: 'a', name: 'Code Reviewer' })).ok, true);
-  const heardBefore = hostA.sessions.get(liveKey).heard.length;
+  const heardBeforeA = hostA.sessions.get(liveKey).heard.length;
+  const bKey = [...hostB.sessions.keys()].find(key => key.startsWith('b/'));
+  const heardBeforeB = bKey ? hostB.sessions.get(bKey).heard.length : 0;
   await hostA.rooms.say({ room: id, text: 'hey @code reviewer please check after rename' });
   await hostA.settle();
-  assert.ok(hostA.sessions.get(liveKey).heard.length > heardBefore, 'multi-word @mention woke renamed seat');
+  await hostB.settle();
+  assert.ok(hostA.sessions.get(liveKey).heard.length > heardBeforeA, 'multi-word @mention woke renamed seat');
+  const heardAfterB = bKey ? hostB.sessions.get(bKey).heard.length : 0;
+  assert.equal(heardAfterB, heardBeforeB, 'shorter prefix seat "Code" was NOT woken by @code reviewer');
 });

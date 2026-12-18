@@ -74,6 +74,7 @@ class ComputerLink implements HostLink {
   String? _clientKey;
   bool _hasDsh = false;
   bool _dshInstalled = false;
+  bool _dshStartSkipped = false;
   Future<DshClient>? _opening, _recovery;
   Future<void>? _dshRecovery, _usingDsh;
   Timer? _probe;
@@ -86,6 +87,9 @@ class ComputerLink implements HostLink {
 
   /// A DSH is on the computer, whether or not it runs.
   bool get dshInstalled => _dshInstalled;
+
+  /// True when the latest connect left an installed DSH stopped because [shouldStartDsh] was false.
+  bool get dshStartSkipped => _dshStartSkipped;
 
   /// Where the agents of that computer are, once reachable (independent of DSH).
   DshConnection? get agents => _closed ? null : _agents;
@@ -202,12 +206,15 @@ class ComputerLink implements HostLink {
       _checkOpen();
       // Expose the reachable agent host before probing/starting/logging into DSH.
       _swapAgents(agents, address);
-      var dsh = await _findDsh(agents, startIfStopped: _shouldStartDsh);
+      _dshStartSkipped = false;
+      final startNow = _shouldStartDsh;
+      var dsh = await _findDsh(agents, startIfStopped: startNow);
       _checkOpen();
-      if (dsh == null && _shouldStartDsh && _dshInstalled) {
+      if (dsh == null && !startNow && _shouldStartDsh && _dshInstalled) {
         dsh = await _findDsh(agents, startIfStopped: true);
         _checkOpen();
       }
+      _dshStartSkipped = dsh == null && !startNow && _dshInstalled;
       DshClient? client;
       if (dsh != null && dsh.usable) {
         try {
@@ -349,37 +356,54 @@ class ComputerLink implements HostLink {
   /// answers.
   Future<void> useDsh({bool install = false}) {
     if (!install && _hasDsh && _status.isConnected) return Future.value();
-    if (!install && _usingDsh != null) return _usingDsh!;
-    final future = _runUseDsh(install: install);
-    if (!install) {
-      _usingDsh = future.whenComplete(() {
-        if (identical(_usingDsh, future)) _usingDsh = null;
+    final pending = _usingDsh;
+    if (pending != null) {
+      if (!install) return pending;
+      // Serialize install after any in-flight start/probe so the two never overlap.
+      final chained = pending.catchError((_) {}).then((_) => _runUseDsh(install: true));
+      _usingDsh = chained.whenComplete(() {
+        if (identical(_usingDsh, chained)) _usingDsh = null;
       });
       return _usingDsh!;
     }
-    return future;
+    final future = _runUseDsh(install: install);
+    _usingDsh = future.whenComplete(() {
+      if (identical(_usingDsh, future)) _usingDsh = null;
+    });
+    return _usingDsh!;
   }
 
   Future<void> _runUseDsh({required bool install}) async {
+    _dshStartSkipped = false;
     final agents = this.agents ?? (throw StateError('the computer is not connected'));
+    bool stillActive() => !_closed && identical(agents, _agents);
     if (install) {
       _dshInstalled = true;
     } else if (!_dshInstalled) {
       // Re-probe when a prior cold-start probe failed or saw DSH absent so a
       // transient probe failure never strands lazy DSH startup.
       final seen = await agents.dshOnComputer();
+      if (!stillActive()) return;
       _dshInstalled = seen.installed;
       if (!seen.installed) return;
       if (seen.usable) {
-        await _useDsh(await _road.dshAddress(seen.port!), seen);
+        final base = await _road.dshAddress(seen.port!);
+        if (!stillActive()) return;
+        await _useDsh(base, seen);
+        if (!stillActive()) return;
         _emit(HostLinkStatus(HostLinkPhase.connected, completed: HostLinkStep.values.toSet()));
         return;
       }
     }
     var dsh = install ? await agents.installDshOnComputer() : await agents.startDshOnComputer();
+    if (!stillActive()) return;
     if (!dsh.usable) dsh = await agents.startDshOnComputer();
+    if (!stillActive()) return;
     if (!dsh.usable) throw StateError('the DSH did not start');
-    await _useDsh(await _road.dshAddress(dsh.port!), dsh);
+    final base = await _road.dshAddress(dsh.port!);
+    if (!stillActive()) return;
+    await _useDsh(base, dsh);
+    if (!stillActive()) return;
     _emit(HostLinkStatus(HostLinkPhase.connected, completed: HostLinkStep.values.toSet()));
   }
 

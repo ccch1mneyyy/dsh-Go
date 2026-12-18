@@ -63,20 +63,33 @@ const findSeat = (seats, ref) => {
 const mentionsOf = (text, seats, selfId) => {
   const raw = String(text ?? '');
   const found = [];
-  for (const [, token] of raw.matchAll(/(?<![A-Za-z0-9_./-])@([\p{L}\p{N}_-]+)(?![A-Za-z0-9_/-])/gu)) {
-    const folded = foldAscii(token);
-    const seat = findSeat(seats, token)
-      ?? [...seats.values()].find(each => each.name && /[^\x00-\x7f]/.test(each.name) && token.startsWith(each.name))
-      ?? [...seats.values()].find(each => each.name && foldAscii(each.name) === folded);
-    if (seat && seat.id !== selfId && !found.includes(seat.id)) found.push(seat.id);
-  }
+  const spans = [];
+  const overlaps = (start, end) => spans.some(([s, e]) => start < e && end > s);
+  // Match multi-word custom names longest-first so shorter prefixes (e.g. `@Code` vs `@Code Reviewer`) do not double-wake.
   const spaced = [...seats.values()]
-    .filter(seat => seat.id !== selfId && !found.includes(seat.id) && seat.name && /\s/.test(seat.name))
+    .filter(seat => seat.id !== selfId && seat.name && /\s/.test(seat.name))
     .sort((a, b) => b.name.length - a.name.length);
-  const foldedRaw = foldAscii(raw);
-  for (const seat of spaced) {
-    const pattern = new RegExp(`(?<![A-Za-z0-9_./-])@${escapeRegex(foldAscii(seat.name))}(?![\\p{L}\\p{N}_/-])`, 'u');
-    if (pattern.test(foldedRaw)) found.push(seat.id);
+  if (spaced.length > 0) {
+    const foldedRaw = foldAscii(raw);
+    for (const seat of spaced) {
+      const pattern = new RegExp(`(?<![A-Za-z0-9_./-])@${escapeRegex(foldAscii(seat.name))}(?![\\p{L}\\p{N}_/-])`, 'gu');
+      for (const match of foldedRaw.matchAll(pattern)) {
+        const start = match.index ?? 0;
+        const end = start + match[0].length;
+        if (overlaps(start, end)) continue;
+        spans.push([start, end]);
+        if (!found.includes(seat.id)) found.push(seat.id);
+      }
+    }
+  }
+  for (const match of raw.matchAll(/(?<![A-Za-z0-9_./-])@([\p{L}\p{N}_-]+)(?![A-Za-z0-9_/-])/gu)) {
+    const start = match.index ?? 0;
+    const end = start + match[0].length;
+    if (overlaps(start, end)) continue;
+    const token = match[1];
+    const seat = findSeat(seats, token)
+      ?? [...seats.values()].find(each => each.name && /[^\x00-\x7f]/.test(each.name) && token.startsWith(each.name));
+    if (seat && seat.id !== selfId && !found.includes(seat.id)) found.push(seat.id);
   }
   return found;
 };

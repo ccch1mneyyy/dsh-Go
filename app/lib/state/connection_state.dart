@@ -273,17 +273,20 @@ final hostLinkProvider = Provider.autoDispose.family<HostLink?, HostRef>((ref, h
       );
       StreamSubscription<HostLinkStatus>? dshStartSub;
       if (host.isThisComputer) {
-        void maybeStartDsh() {
-          if (ref.read(agentBackendChoiceProvider) == null && link.status.isConnected && !link.hasDsh) {
+        void maybeStartDsh({required bool onlyIfSkipped}) {
+          if (ref.read(agentBackendChoiceProvider) == null &&
+              link.status.isConnected &&
+              !link.hasDsh &&
+              (!onlyIfSkipped || link.dshStartSkipped)) {
             unawaited(link.useDsh().catchError((_) {}));
           }
         }
 
         ref.listen(agentBackendChoiceProvider, (_, next) {
-          if (next == null) maybeStartDsh();
+          if (next == null) maybeStartDsh(onlyIfSkipped: false);
         });
         dshStartSub = link.statuses.listen((status) {
-          if (status.isConnected) maybeStartDsh();
+          if (status.isConnected) maybeStartDsh(onlyIfSkipped: true);
         });
       }
       _observeRemoteLink(ref, link, host.kind);

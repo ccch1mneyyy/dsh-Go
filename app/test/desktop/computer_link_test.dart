@@ -240,6 +240,7 @@ void main() {
     expect(l.agents, isNotNull);
     expect(l.hasDsh, isFalse);
     expect(l.dshInstalled, isTrue);
+    expect(l.dshStartSkipped, isFalse);
     expect(road.agentDrops, 0);
   });
 
@@ -380,6 +381,7 @@ void main() {
     expect(l.agents, isNotNull);
     expect(l.hasDsh, isFalse);
     expect(l.dshInstalled, isTrue);
+    expect(l.dshStartSkipped, isTrue);
     expect(host.seen, contains('GET /dsh-go/v1/dsh'));
     expect(host.seen.where((s) => s.startsWith('POST')), isEmpty);
 
