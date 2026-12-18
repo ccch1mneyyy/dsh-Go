@@ -88,7 +88,7 @@ class DesktopWindow with WindowListener, TrayListener implements WindowControls 
   Duration debugQuitGrace = const Duration(milliseconds: 250);
 
   @visibleForTesting
-  Duration debugBeforeQuitTimeout = const Duration(seconds: 6);
+  Duration debugBeforeQuitTimeout = const Duration(milliseconds: 2500);
 
   @visibleForTesting
   bool? debugUseNativeWindowsTray;
@@ -234,6 +234,12 @@ class DesktopWindow with WindowListener, TrayListener implements WindowControls 
       await _saveNow();
     } on Object {
       // Saving bounds must never block exiting.
+    }
+    try {
+      // Hide immediately so the window never lingers frozen or shows "Not Responding" during teardown.
+      await windowManager.hide();
+    } on Object {
+      // Ignore if the window channel is already gone.
     }
     await _destroyTray();
     // Run before windowManager.destroy() so Win32 WM_QUIT cannot end the process before cleanup finishes.
@@ -463,7 +469,7 @@ class DesktopWindow with WindowListener, TrayListener implements WindowControls 
     debugUseNativeWindowsTray = null;
     debugExit = exit;
     debugQuitGrace = const Duration(milliseconds: 250);
-    debugBeforeQuitTimeout = const Duration(seconds: 6);
+    debugBeforeQuitTimeout = const Duration(milliseconds: 2500);
     removeWindowsCallHandler('onTrayAction');
   }
 
