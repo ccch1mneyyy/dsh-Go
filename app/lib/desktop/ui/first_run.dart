@@ -371,6 +371,7 @@ class _ScanState extends ConsumerState<_Scan> {
     final snapshot = ref.watch(agentBackendsProvider);
     final scanState = ref.watch(agentBackendsScanProvider);
     final activeConnection = ref.watch(activeConnectionProvider);
+    final backendsConnection = ref.watch(agentBackendsConnectionProvider);
     final dsh = ref.watch(dshPresenceProvider).value;
     final computerPhase = ref.watch(thisComputerProvider.select((c) => c.phase));
     final starting = computerPhase == ThisComputerPhase.starting;
@@ -385,14 +386,19 @@ class _ScanState extends ConsumerState<_Scan> {
       if (dsh != null) _DshRow(dsh: dsh, lit: true),
       for (final backend in backends) _AgentRow(backend: backend, lit: true),
     ];
-    // Wait for the host connection before declaring Step 1 done so DSH-only presence never masks CLIs still loading.
+    // Wait for a backend connection (direct local agent host on desktop, or activeConnection elsewhere)
+    // before declaring Step 1 done, so DSH-only presence never masks CLIs still loading.
     final waitingForConnection =
+        backendsConnection == null &&
         snapshot.value == null &&
         !snapshot.hasError &&
         (activeConnection.isLoading ||
             (computerPhase == ThisComputerPhase.ready && activeConnection.value == null && !activeConnection.hasError));
-    final connectionFailed = activeConnection.hasError || computerPhase == ThisComputerPhase.failed;
-    final scanFailed = snapshot.hasError || scanState.error != null;
+    // Riverpod 3 retains hasError while isLoading during invalidation/retry; keep showing loading until settled.
+    final connectionFailed =
+        computerPhase == ThisComputerPhase.failed ||
+        (backendsConnection == null && activeConnection.hasError && !activeConnection.isLoading);
+    final scanFailed = (snapshot.hasError && !snapshot.isLoading) || (scanState.error != null && !scanState.isRescanning);
     final hasError = backends.isEmpty && (connectionFailed || scanFailed);
     final looking = starting || (backends.isEmpty && !hasError && (snapshot.isLoading || waitingForConnection));
     final checkingCount = backends.where((b) => b.isChecking).length;

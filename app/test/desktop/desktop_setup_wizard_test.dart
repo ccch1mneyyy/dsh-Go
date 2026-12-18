@@ -267,6 +267,98 @@ void main() {
     expect(find.text('Antigravity'), findsOneWidget);
     expect(find.text('Claude Code'), findsOneWidget);
   });
+
+  testWidgets('Step 1 scans straight from direct local agent host even while activeConnection stays loading', (
+    tester,
+  ) async {
+    useDesktop(tester, const Size(1180, 760));
+    AppLocale.use(AppLocale.zhCN);
+
+    final directHost = _fakeScanConnection();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          activeHostProvider.overrideWith(_FixedThisHost.new),
+          defaultHostProvider.overrideWithValue(HostRef.thisComputer),
+          thisHostAgentsConnectionProvider.overrideWithValue(directHost),
+          thisComputerProvider.overrideWith(
+            () => FakeComputer(ThisComputer(phase: ThisComputerPhase.ready, gateway: sampleGateway(devices: const []))),
+          ),
+          dshPresenceProvider.overrideWith(() => FakeDsh(const DshPresence(installed: true, running: true))),
+          // Simulate slow `dsh web` that has not finished booting yet.
+          activeConnectionProvider.overrideWith((ref) => const AsyncLoading()),
+        ],
+        child: MaterialApp(
+          theme: testTheme(Brightness.light),
+          locale: AppLocale.zhCN,
+          supportedLocales: AppLocale.supported,
+          localizationsDelegates: const [L10n.delegate, ...GlobalMaterialLocalizations.delegates],
+          home: Scaffold(body: DesktopFirstRun(onDone: () {})),
+        ),
+      ),
+    );
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    expect(find.text('找到的都能直接用，也能和手机上的一起干活'), findsOneWidget);
+    expect(find.text('DSH'), findsOneWidget);
+    expect(find.text('Codex'), findsOneWidget);
+    expect(find.text('Antigravity'), findsOneWidget);
+    expect(find.text('Claude Code'), findsOneWidget);
+    expect(find.text('3 个已就绪'), findsOneWidget);
+  });
+
+  testWidgets('Step 1 shows loading instead of stale error when retrying activeConnection', (tester) async {
+    useDesktop(tester, const Size(1180, 760));
+    AppLocale.use(AppLocale.zhCN);
+
+    final pending = Completer<HostConnection?>();
+    var attempt = 0;
+    final retryable = FutureProvider<HostConnection?>((ref) {
+      attempt++;
+      return attempt == 1
+          ? Future<HostConnection?>.error(StateError('connect failed'), StackTrace.empty)
+          : pending.future;
+    }, retry: (_, _) => null);
+
+    late ProviderContainer container;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          activeHostProvider.overrideWith(_FixedThisHost.new),
+          thisComputerProvider.overrideWith(
+            () => FakeComputer(ThisComputer(phase: ThisComputerPhase.ready, gateway: sampleGateway(devices: const []))),
+          ),
+          dshPresenceProvider.overrideWith(() => FakeDsh(const DshPresence(installed: true, running: true))),
+          activeConnectionProvider.overrideWith((ref) => ref.watch(retryable)),
+        ],
+        child: Consumer(
+          builder: (context, ref, _) {
+            container = ProviderScope.containerOf(context, listen: false);
+            return MaterialApp(
+              theme: testTheme(Brightness.light),
+              locale: AppLocale.zhCN,
+              supportedLocales: AppLocale.supported,
+              localizationsDelegates: const [L10n.delegate, ...GlobalMaterialLocalizations.delegates],
+              home: Scaffold(body: DesktopFirstRun(onDone: () {})),
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('这台电脑的主机没能启动'), findsOneWidget);
+
+    // Invalidating a failed FutureProvider makes Riverpod 3 emit isLoading=true with hasError=true.
+    container.invalidate(retryable);
+    await tester.pump();
+    expect(container.read(activeConnectionProvider).hasError, isTrue);
+    expect(container.read(activeConnectionProvider).isLoading, isTrue);
+    expect(find.text('正在查看…'), findsOneWidget);
+    expect(find.text('这台电脑的主机没能启动'), findsNothing);
+  });
 }
 
 class _FakeFirewallChannel extends WindowsFirewallChannel {

@@ -14,7 +14,8 @@ import 'package:flutter_riverpod/misc.dart' show Override;
 import '../remote/ssh/agent_host_package.dart';
 import '../state/agent_host_state.dart' show agentHostPackageProvider;
 import '../state/app_info.dart';
-import '../state/connection_state.dart' show thisHostPlaceProvider;
+import '../state/connection_state.dart'
+    show HostConnection, thisHostAgentsConnectionProvider, thisHostPlaceProvider;
 import '../state/hosts_state.dart' show HostRef, defaultHostProvider;
 import 'dsh_presence.dart';
 import 'this_computer.dart';
@@ -554,4 +555,17 @@ List<Override> thisComputerOverrides() => [
     (ref) =>
         () => (ref.read(thisComputerProvider.notifier) as LocalComputerController).place(),
   ),
+  thisHostAgentsConnectionProvider.overrideWith((ref) {
+    final (phase, _) = ref.watch(thisComputerProvider.select((c) => (c.phase, c.hostEpoch)));
+    final controller = ref.read(thisComputerProvider.notifier) as LocalComputerController;
+    final connection = phase == ThisComputerPhase.ready ? controller.connection : null;
+    if (connection == null) return null;
+    // The controller owns and closes `connection`; this wrapper only carries agent-host HTTP/WS calls.
+    return HostConnection(
+      client: DshClient(connection),
+      label: ref.read(thisComputerProvider).gateway?.name ?? 'This computer',
+      isLocal: false,
+      hasDsh: false,
+    );
+  }),
 ];
