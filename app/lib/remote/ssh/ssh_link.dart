@@ -126,6 +126,9 @@ class SshHostLink implements HostLink {
     );
   }
 
+  /// False for [SshDshMode.none]: this SSH host runs agents without DSH.
+  bool get hasDsh => _config.dshMode != SshDshMode.none;
+
   RemoteDshEndpoint? get endpoint => _endpoint;
 
   /// The live SSH connection, for what else runs on that computer; waits a
@@ -273,6 +276,20 @@ class SshHostLink implements HostLink {
       // Publish the verified SSH connection immediately so AgentHostLink does not wait on DSH.
       _installTransport(transport);
     }
+    if (_config.dshMode == SshDshMode.none) {
+      _endpoint = null;
+      final client = _ensureAgentsOnlyClient();
+      _checkOpen();
+      _emit(
+        HostLinkStatus(
+          HostLinkPhase.connected,
+          completed: HostLinkStep.values.toSet(),
+          detail: appL10n.remoteAgentsOnlyConnected,
+        ),
+      );
+      _startKeepAlive();
+      return client;
+    }
     at(HostLinkStep.startDsh, detail: appL10n.remoteCheckingDsh);
     try {
       final RemoteDshEndpoint endpoint;
@@ -354,6 +371,15 @@ class SshHostLink implements HostLink {
       }
       rethrow;
     }
+  }
+
+  DshClient _ensureAgentsOnlyClient() {
+    final existing = _client;
+    if (existing != null) return existing;
+    // Agents-only SSH hosts have no DSH HTTP endpoint; requests route via `client.agentHost`.
+    final client = DshClient(DshConnection(Uri(scheme: 'http', host: '127.0.0.1', port: 0)));
+    _client = client;
+    return client;
   }
 
   Future<DshClient> _ensureClient(RemoteDshEndpoint endpoint, RemoteDshEndpoint? previous) async {
@@ -502,6 +528,7 @@ class SshHostLink implements HostLink {
 
   Future<void> _keepAliveTick() async {
     if (!await _ping(keepAliveTimeout)) return;
+    if (!hasDsh) return;
     final mux = _client?.mux.state;
     if (mux == DshConnectionState.connecting || mux == DshConnectionState.reconnecting) await _probeDsh();
   }
@@ -658,7 +685,7 @@ class SshHostLink implements HostLink {
       _delay.skip();
       return;
     }
-    if (_status.phase == HostLinkPhase.connected) unawaited(_probeDsh());
+    if (_status.phase == HostLinkPhase.connected && hasDsh) unawaited(_probeDsh());
     if (_status.phase == HostLinkPhase.failed || _status.phase == HostLinkPhase.idle) {
       unawaited(open().then((_) {}, onError: (_) {}));
     }

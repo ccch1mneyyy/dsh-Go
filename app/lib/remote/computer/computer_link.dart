@@ -31,6 +31,7 @@ class ComputerLink implements HostLink {
     Backoff? backoff,
     this.probeEvery = const Duration(seconds: 15),
     this.retryFirstOpen = true,
+    this.autoStartDsh = true,
   }) : _road = road,
        _connectClient = connectClient ?? _defaultConnector,
        _backoff = backoff ?? Backoff() {
@@ -45,6 +46,10 @@ class ComputerLink implements HostLink {
 
   /// False for "test the connection": report the first failure instead of retrying.
   final bool retryFirstOpen;
+
+  /// False when opening for external agents only: probe DSH presence and reuse
+  /// a running instance, without starting `dsh web` until [useDsh] is called.
+  final bool autoStartDsh;
 
   /// The computer's own name, for messages.
   final String name;
@@ -190,7 +195,7 @@ class ComputerLink implements HostLink {
       _checkOpen();
       // Expose the reachable agent host before probing/starting/logging into DSH.
       _swapAgents(agents, address);
-      final DshOnComputer? dsh = await _findDsh(agents);
+      final DshOnComputer? dsh = await _findDsh(agents, startIfStopped: autoStartDsh);
       _checkOpen();
       DshClient? client;
       if (dsh != null && dsh.usable) {
@@ -223,13 +228,15 @@ class ComputerLink implements HostLink {
     if (old != null && !identical(old, next)) old.close();
   }
 
-  /// The DSH of the computer, started when it is installed and not running; null when it has none.
-  Future<DshOnComputer?> _findDsh(DshConnection agents) async {
+  /// The DSH of the computer, started when installed, stopped, and [startIfStopped];
+  /// null when absent or left idle for lazy startup.
+  Future<DshOnComputer?> _findDsh(DshConnection agents, {bool startIfStopped = true}) async {
     try {
       final seen = await agents.dshOnComputer();
       _dshInstalled = seen.installed;
       if (!seen.installed) return null;
-      return seen.usable ? seen : await agents.startDshOnComputer();
+      if (seen.usable) return seen;
+      return startIfStopped ? await agents.startDshOnComputer() : null;
     } on DshException {
       // An older host that knows nothing of DSH, or a DSH that fails or times out: the agents are still there.
       return null;

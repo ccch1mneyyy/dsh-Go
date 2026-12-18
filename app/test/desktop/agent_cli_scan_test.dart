@@ -1109,6 +1109,173 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  group('default startup agent', () {
+    tearDown(AgentBackendChoiceController.resetPreload);
+
+    test('preload resolves startup agent and last-used choice symmetrically on desktop and mobile', () async {
+      for (final defaultHost in [HostRef.thisComputer, HostRef.local]) {
+        final choiceKey = AgentBackendChoiceController.keyFor(defaultHost);
+        final startupKey = StartupAgentController.keyFor(defaultHost);
+
+        // Follow last used (default): uses agent_backend.<kind>.<id>.
+        SharedPreferences.setMockInitialValues({choiceKey: 'codex'});
+        await AgentBackendChoiceController.preload(defaultHost: defaultHost);
+        var container = ProviderContainer(
+          overrides: [
+            defaultHostProvider.overrideWithValue(defaultHost),
+            activeHostProvider.overrideWith(() => _ConstantActiveHost(defaultHost)),
+          ],
+        );
+        expect(container.read(agentBackendChoiceProvider), 'codex');
+        expect(container.read(activeAgentBackendProvider), 'codex', reason: 'no DSH flash while connecting');
+        expect(container.read(startupAgentProvider), isNull);
+        container.dispose();
+
+        // Explicit DSH overrides last-used external agent.
+        SharedPreferences.setMockInitialValues({startupKey: dshStartupAgentId, choiceKey: 'codex'});
+        await AgentBackendChoiceController.preload(defaultHost: defaultHost);
+        container = ProviderContainer(
+          overrides: [
+            defaultHostProvider.overrideWithValue(defaultHost),
+            activeHostProvider.overrideWith(() => _ConstantActiveHost(defaultHost)),
+          ],
+        );
+        expect(container.read(agentBackendChoiceProvider), isNull);
+        expect(container.read(activeAgentBackendProvider), isNull);
+        expect(container.read(startupAgentProvider), dshStartupAgentId);
+        container.dispose();
+
+        // Explicit external agent overrides unset/DSH and survives temporary select(null).
+        SharedPreferences.setMockInitialValues({startupKey: 'acp:agy'});
+        await AgentBackendChoiceController.preload(defaultHost: defaultHost);
+        container = ProviderContainer(
+          overrides: [
+            defaultHostProvider.overrideWithValue(defaultHost),
+            activeHostProvider.overrideWith(() => _ConstantActiveHost(defaultHost)),
+          ],
+        );
+        expect(container.read(agentBackendChoiceProvider), 'acp:agy');
+        expect(container.read(activeAgentBackendProvider), 'acp:agy');
+        await container.read(agentBackendChoiceProvider.notifier).select(null);
+        expect(container.read(agentBackendChoiceProvider), isNull);
+        expect(container.read(startupAgentProvider), 'acp:agy');
+        final prefs = await SharedPreferences.getInstance();
+        expect(prefs.getString(startupKey), 'acp:agy');
+        expect(prefs.getString(choiceKey), isNull);
+        container.dispose();
+      }
+    });
+
+    test('thisComputer derives native DSH and new-chat cwd without opening activeConnectionProvider', () async {
+      var connectionOpened = false;
+      final container = ProviderContainer(
+        overrides: [
+          defaultHostProvider.overrideWithValue(HostRef.thisComputer),
+          activeHostProvider.overrideWith(_FixedThisComputerHost.new),
+          dshPresenceProvider.overrideWith(() => _ConstantDshPresence(const DshPresence(installed: false))),
+          activeConnectionProvider.overrideWith((ref) {
+            connectionOpened = true;
+            return const AsyncData<HostConnection?>(null);
+          }),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await container.read(dshPresenceProvider.future);
+      expect(container.read(activeHostHasNativeDshProvider), isFalse);
+      expect(container.read(agentNewChatCwdProvider), isNull);
+      expect(connectionOpened, isFalse);
+      expect(container.exists(activeConnectionProvider), isFalse);
+    });
+
+    testWidgets('StartupAgentRow and StartupAgentSettingsTile open shared picker and persist selection', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({});
+      AgentBackendChoiceController.resetPreload();
+      final carrier = _FakeScanCarrier((endpoint, request) async {
+        if (endpoint == agentBackendsCallEndpoint) {
+          return const RpcOk({
+            'v': 1,
+            'backends': [
+              {
+                'id': 'acp:agy',
+                'label': 'Antigravity',
+                'acp': true,
+                'installed': true,
+                'cliFound': true,
+                'version': '1.2.3',
+                'status': 'ready',
+              },
+            ],
+            'live': <Object?>[],
+          });
+        }
+        return const RpcError(DshRemoteException('unsupported', 'unsupported'));
+      });
+      await tester.pumpWidget(
+        _wrapApp(
+          const Scaffold(
+            body: Column(
+              children: [
+                StartupAgentRow(),
+                StartupAgentSettingsTile(),
+              ],
+            ),
+          ),
+          _baseOverrides(carrier),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('agents-startup')), findsOneWidget);
+      expect(find.byKey(const ValueKey('settings-startup-agent')), findsOneWidget);
+      expect(find.text('跟随上次'), findsNWidgets(2));
+
+      await tester.tap(find.byKey(const ValueKey('agents-startup')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('startup-agent-option-last')), findsOneWidget);
+      expect(find.byKey(const ValueKey('startup-agent-option-dsh')), findsOneWidget);
+      expect(find.byKey(const ValueKey('startup-agent-option-acp:agy')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('startup-agent-option-acp:agy')));
+      await tester.pumpAndSettle();
+      expect(find.text('Antigravity'), findsNWidgets(2));
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString(StartupAgentController.keyFor(_testHost)), 'acp:agy');
+
+      await tester.tap(find.byKey(const ValueKey('settings-startup-agent')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('startup-agent-option-last')));
+      await tester.pumpAndSettle();
+      expect(find.text('跟随上次'), findsNWidgets(2));
+      expect(prefs.getString(StartupAgentController.keyFor(_testHost)), isNull);
+      expect(tester.takeException(), isNull);
+    });
+  });
+}
+
+class _ConstantActiveHost extends ActiveHostController {
+  _ConstantActiveHost(this._host);
+  final HostRef _host;
+
+  @override
+  HostRef build() => _host;
+}
+
+class _ConstantDshPresence extends DshPresenceController {
+  _ConstantDshPresence(this._value);
+  final DshPresence _value;
+
+  @override
+  Future<DshPresence?> build() async => _value;
+
+  @override
+  Future<void> start() async {}
+
+  @override
+  Future<void> install() async {}
 }
 
 class _FixedBackendChoice extends AgentBackendChoiceController {

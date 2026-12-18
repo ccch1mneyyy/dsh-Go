@@ -67,6 +67,8 @@ const kept = text => (text.length > TEXT_KEPT ? `${text.slice(0, TEXT_KEPT)}… 
 /** Whether `headline` leaves some of it out. */
 const more = text => { const whole = String(text ?? '').trim(); return whole.includes('\n') || whole.length > 160; };
 const str = value => (typeof value === 'string' ? value.trim() : '');
+const foldAscii = value => value.replace(/[A-Z]/g, ch => String.fromCharCode(ch.charCodeAt(0) + 32));
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 const isDeadSessionError = why => /\bsession\b[\s\S]*\bnot found\b/i.test(String(why ?? ''));
 /** The file is what it was or what it is to be, never some of each. */
 const replace = async (file, text) => { await writeFile(`${file}.new`, text, { mode: 0o600 }); await rename(`${file}.new`, file); };
@@ -1941,6 +1943,33 @@ export class Rooms {
       }
       tx.put(YOU, { seatRemove: { seat: seat.id } });
       if (hadLocalBinding) tx.rows.push({ room: current.id, seat: seat.id, handle: null, cwd: null });
+      return { target: current, tx };
+    });
+  }
+
+  /** Rename a seat in place without resetting its active session; empty `name` clears it. */
+  async renameSeat({ room: id, seat: seatId, name } = {}) {
+    await this.#loaded;
+    const room = this.#known(id);
+    if (typeof name !== 'string') throw new PeerError('name must be a string');
+    const clean = name.trim();
+    if (CONTROL_CHARS.test(clean)) throw new PeerError('name must not contain newlines or control characters');
+    if (clean.length > 40) throw new PeerError('name must be 40 characters or fewer');
+    await this.#transact(room, () => {
+      const current = this.#known(id), seat = findSeat(current.seats, seatId);
+      if (!seat) throw new PeerError(`there is no ${seatId} in this room`);
+      if (clean === (seat.name ?? '')) return { target: current, tx: this.#stage(current.id, current) };
+      if (clean) {
+        const key = foldAscii(clean);
+        for (const other of current.seats.values()) {
+          if (other.id === seat.id) continue;
+          if (foldAscii(other.id) === key || (other.name && foldAscii(other.name) === key)) {
+            throw new PeerError(`name "${clean}" is already used in this room`);
+          }
+        }
+      }
+      const tx = this.#stage(current.id, current);
+      tx.put(YOU, { seatRebind: { seat: seat.id, name: clean } });
       return { target: current, tx };
     });
   }

@@ -103,11 +103,12 @@ void main() {
   final clients = <String>[];
   final links = <ComputerLink>[];
 
-  ComputerLink link({bool retryFirstOpen = true, Stream<void>? kicks}) {
+  ComputerLink link({bool retryFirstOpen = true, bool autoStartDsh = true, Stream<void>? kicks}) {
     final made = ComputerLink(
       road: road,
       name: 'Desk',
       retryFirstOpen: retryFirstOpen,
+      autoStartDsh: autoStartDsh,
       kicks: kicks,
       probeEvery: const Duration(milliseconds: 100),
       backoff: Backoff(
@@ -363,6 +364,33 @@ void main() {
     await l.close();
     expect(road.closed, isTrue);
     expect(l.status.phase, HostLinkPhase.idle);
+  });
+
+  test('autoStartDsh=false skips starting stopped DSH and lets useDsh start it on demand', () async {
+    host.dsh = {'v': 1, 'installed': true, 'running': false};
+    final l = link(retryFirstOpen: false, autoStartDsh: false);
+    await l.open();
+    expect(l.status.isConnected, isTrue);
+    expect(l.agents, isNotNull);
+    expect(l.hasDsh, isFalse);
+    expect(l.dshInstalled, isTrue);
+    expect(host.seen, contains('GET /dsh-go/v1/dsh'));
+    expect(host.seen.where((s) => s.startsWith('POST')), isEmpty);
+
+    final replaced = l.clients.first;
+    await l.useDsh();
+    expect(await replaced, same(l.currentClient));
+    expect(l.hasDsh, isTrue);
+    expect(host.seen, contains('POST /dsh-go/v1/dsh'));
+  });
+
+  test('autoStartDsh=false still reuses an already-running DSH', () async {
+    host.dsh = host.started;
+    final l = link(retryFirstOpen: false, autoStartDsh: false);
+    await l.open();
+    expect(l.status.isConnected, isTrue);
+    expect(l.hasDsh, isTrue);
+    expect(host.seen.where((s) => s.startsWith('POST')), isEmpty);
   });
 }
 

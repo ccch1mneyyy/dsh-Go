@@ -37,6 +37,7 @@ import 'hive_ask.dart';
 import 'hive_panel.dart';
 import 'hive_timeline.dart';
 import 'new_room_sheet.dart';
+import 'room_actions.dart';
 import 'room_live.dart';
 import 'room_page.dart';
 
@@ -577,6 +578,7 @@ class _RoomCard extends StatelessWidget {
                   ),
                 ),
                 Text(hiveAgo(l10n, room.last, now), style: AppType.tabular(faint!)),
+                if (room.source.watch != null) _RoomCardMenu(room: room),
               ],
             ),
             const SizedBox(height: 7),
@@ -782,6 +784,10 @@ class _RoomCardWide extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 Text(hiveAgo(l10n, room.last, now), style: AppType.tabular(quiet!)),
+                if (room.source.watch != null) ...[
+                  const SizedBox(width: 4),
+                  _RoomCardMenu(room: room),
+                ],
               ],
             ),
             const SizedBox(height: 9),
@@ -845,6 +851,61 @@ class _RoomCardWide extends StatelessWidget {
               ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Compact overflow menu on Hive room cards so deleting a room never requires opening it first.
+class _RoomCardMenu extends StatelessWidget {
+  const _RoomCardMenu({required this.room});
+
+  final HiveRoom room;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n, theme = Theme.of(context), colors = DshColors.of(context), tint = HiveTint.of(context);
+    return PopupMenuButton<String>(
+      key: ValueKey('room-card-menu-${room.id}'),
+      tooltip: l10n.commonMore,
+      padding: EdgeInsets.zero,
+      elevation: 3,
+      shadowColor: Colors.black.withValues(alpha: tint.dark ? 0.42 : 0.14),
+      position: PopupMenuPosition.under,
+      offset: const Offset(0, 4),
+      color: tint.solid,
+      surfaceTintColor: Colors.transparent,
+      constraints: const BoxConstraints(minWidth: 112),
+      shape: RoundedRectangleBorder(
+        borderRadius: AppShape.radiusMd,
+        side: BorderSide(color: quietCardRim(theme), width: 0.5),
+      ),
+      onSelected: (value) {
+        if (value == 'delete') unawaited(confirmDeleteHiveRoom(context, room));
+      },
+      itemBuilder: (context) => [
+        PopupMenuItem<String>(
+          key: ValueKey('room-card-delete-${room.id}'),
+          value: 'delete',
+          height: 38,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 8,
+            children: [
+              Icon(AppIcons.delete, size: 16, color: colors.danger),
+              Text(
+                l10n.roomDelete,
+                style: theme.textTheme.bodyMedium?.copyWith(color: colors.danger, fontWeight: FontWeight.w500),
+              ),
+            ],
+          ),
+        ),
+      ],
+      child: SizedBox(
+        width: 22,
+        height: 20,
+        child: Center(child: Icon(AppIcons.more, size: 16, color: colors.textTertiary)),
       ),
     );
   }

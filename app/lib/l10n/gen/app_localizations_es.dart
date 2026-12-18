@@ -2488,6 +2488,24 @@ class L10nEs extends L10n {
   }
 
   @override
+  String get agentStartupTitle => 'Agente inicial';
+
+  @override
+  String get agentStartupSubtitle => 'Motor que se abre al iniciar la app';
+
+  @override
+  String get agentStartupNote => 'Se guarda por host. Cambiar de chat o abrir el historial no sobrescribe este ajuste.';
+
+  @override
+  String get agentStartupLastUsed => 'Seguir el último usado';
+
+  @override
+  String get agentStartupLastUsedSubtitle => 'Reabrir el motor que usaste la última vez';
+
+  @override
+  String get agentStartupUnavailable => 'No detectado actualmente';
+
+  @override
   String get channelOfficial => 'Acceso oficial';
 
   @override
@@ -15990,6 +16008,24 @@ class L10nEs extends L10n {
   }
 
   @override
+  String get roomManage => 'Administrar sala';
+
+  @override
+  String get roomSeatRename => 'Renombrar';
+
+  @override
+  String roomSeatRenameTitle(String name) {
+    return 'Renombrar a $name';
+  }
+
+  @override
+  String get roomSeatRenameHint => 'Escribe un nombre nuevo';
+
+  @override
+  String get roomSeatRenameCaption =>
+      'Déjalo en blanco para restaurar el nombre predeterminado; evita espacios para @menciones';
+
+  @override
   String get roomSeatRebind => 'Vincular a una nueva sesión';
 
   @override
@@ -24874,12 +24910,22 @@ class L10nEs extends L10n {
   String get remoteAttachOnly => 'Solo conectar';
 
   @override
+  String get remoteAgentsOnly => 'Solo agentes';
+
+  @override
   String get remoteManagedHelp =>
       'Inicia o reutiliza un DSH gestionado por la app; nunca reemplaza automáticamente una instancia activa que no se pueda reutilizar.';
 
   @override
   String get remoteAttachOnlyHelp =>
       'Solo reenvía a un puerto fijo en 127.0.0.1 remoto; nunca inicia, detiene ni reinicia DSH.';
+
+  @override
+  String get remoteAgentsOnlyHelp =>
+      'Omite DSH y usa solo el host de agentes remoto (Antigravity, Codex, Claude, Hive, etc.). Requiere Node 22+.';
+
+  @override
+  String get remoteAgentsOnlyConnected => 'Conectado por SSH (solo agentes)';
 
   @override
   String get remoteDshPort => 'Puerto DSH remoto';
