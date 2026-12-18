@@ -412,3 +412,40 @@ test('GET /dsh-go/v1/dsh exposes externalInstances and dualInstance when another
   assert.equal('externalInstances' in afterStop.body, false);
   assert.equal(alive(remote.pid), true);
 });
+
+test('concurrent start() while stop() is tearing down waits for stop() and keeps the new web.pid intact', TIMEOUT, async t => {
+  const undo = cleanup(t);
+  const { root, home, dataRoot } = makeWorkspace(undo);
+  const { bin } = writeCountingFakeDsh(root);
+  const dsh = createDsh({ dataRoot, home, env: { PATH: bin }, startMs: 15_000 });
+  undo(() => dsh.stop());
+
+  const first = await dsh.start();
+  assert.equal(first.running, true);
+  assert.equal(first.managed, true);
+  const firstPid = first.pid;
+  assert.equal(alive(firstPid), true);
+
+  // Fire start() concurrently while stop() is still terminating firstPid and removing web.pid.
+  const stopPromise = dsh.stop();
+  const startPromise = dsh.start();
+  const [stopResult, second] = await Promise.all([stopPromise, startPromise]);
+
+  assert.equal(stopResult.stopped, true);
+  assert.equal(await waitDead(firstPid), true, 'previous managed process must exit');
+  assert.equal(second.running, true);
+  assert.equal(second.managed, true);
+  assert.notEqual(second.pid, firstPid, 'concurrent start must spawn a fresh process after stop finishes');
+  assert.notEqual(second.token, first.token);
+  assert.equal(alive(second.pid), true);
+
+  const pidPath = join(dataRoot, 'dsh', 'web.pid');
+  assert.equal(existsSync(pidPath), true, 'stop() teardown must not delete the newly started web.pid');
+  assert.equal(Number(readFileSync(pidPath, 'utf8')), second.pid);
+  const probe = await fetch(`http://127.0.0.1:${second.port}/?token=${encodeURIComponent(second.token)}`, { redirect: 'manual' });
+  assert.equal(probe.status, 303);
+
+  const finalStop = await dsh.stop();
+  assert.equal(finalStop.stopped, true);
+  assert.equal(await waitDead(second.pid), true);
+});

@@ -367,7 +367,14 @@ export function createDsh({ dataRoot, home = homedir(), env, startMs = 55_000, d
 
   async function launch() {
     const epoch = lifecycle;
+    // Wait for any in-flight stop() teardown before probing or spawning so it cannot
+    // delete the new web.pid or race with an exiting managed process.
+    while (stopping) {
+      await stopping.catch(() => {});
+      if (epoch !== lifecycle) throw Object.assign(new Error('DSH start was cancelled'), { code: 'stopped' });
+    }
     const { primary: have } = await inspectRunning();
+    if (epoch !== lifecycle) throw Object.assign(new Error('DSH start was cancelled'), { code: 'stopped' });
     if (have) return have;
     const effectiveEnv = await resolveEnv(false);
     if (epoch !== lifecycle) throw Object.assign(new Error('DSH start was cancelled'), { code: 'stopped' });

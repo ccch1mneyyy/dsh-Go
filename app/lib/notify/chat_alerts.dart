@@ -578,6 +578,9 @@ class HostAlertTracker {
   final Map<String, bool> _running = {};
   final Map<String, DateTime> _lastUpdatedAt = {};
   bool _seeded = false;
+  /// Pre-existing external cold sessions discovered at initial seed that have
+  /// not yet had their baseline `lastTurn` seq recorded in [_turnsSeen].
+  final Set<String> _unseededHistoricalExternal = {};
   final Set<String> _awaitingTurn = {};
   final Map<Timer, Completer<bool>> _retryTimers = {};
   final Map<String, MuxGeneration> _companionRunning = {};
@@ -644,8 +647,8 @@ class HostAlertTracker {
     final poll = externalPollInterval;
     if (poll != null && poll > Duration.zero) {
       _externalPoll = Timer.periodic(poll, (_) {
-        if (!_disposed && source.connected && _seeded && !_resyncInFlight) {
-          unawaited(_resync());
+        if (!_disposed && source.connected && !_resyncInFlight) {
+          unawaited(_resync(seedOnly: !_seeded, periodic: true));
         }
       });
     }
@@ -770,6 +773,7 @@ class HostAlertTracker {
         _sessions.remove(sessionId);
         _running.remove(sessionId);
         _lastUpdatedAt.remove(sessionId);
+        _unseededHistoricalExternal.remove(sessionId);
         _awaitingTurn.remove(sessionId);
         _companionRunning.remove(sessionId);
         _statusRevision[sessionId] = ++_revision;
@@ -953,77 +957,106 @@ class HostAlertTracker {
   /// Refreshes the session list; turns that ended while we were disconnected
   /// (running before, idle now) or completed in an external DSH process alert
   /// like a live falling edge.
-  Future<void> _resync({bool seedOnly = false}) async {
+  ///
+  /// When [periodic] is true (live connection poll rather than reconnect),
+  /// in-flight `_pendingIdle` reads are never hijacked and idle unchanged rows
+  /// keep their `_statusRevision` intact so live completions keep their
+  /// provenance and freshness.
+  Future<void> _resync({bool seedOnly = false, bool periodic = false}) async {
     final revision = _revision;
     final generation = _generation;
     final provenance = _readyProvenance;
     _resyncInFlight = true;
-    final List<SessionSummary> list;
     try {
-      list = await source.listSessions();
-    } catch (_) {
-      if (generation == _generation) _resyncInFlight = false;
-      return;
-    }
-    if (_disposed || generation != _generation) return;
-    final seedExternal = seedOnly || !_seeded;
-    final missed = <String>{};
-    final externalCold = <SessionSummary>[];
-    for (final s in list) {
-      // Live events received while listing are newer than this snapshot.
-      if ((_statusRevision[s.sessionId] ?? 0) > revision) continue;
-      final prevUpdatedAt = _lastUpdatedAt[s.sessionId];
-      _lastUpdatedAt[s.sessionId] = s.updatedAt;
-      _sessions[s.sessionId] = _alertSession(s);
-      if (!s.running && !s.isSubagent && !s.blank && _isExternalCold(s)) {
-        externalCold.add(s);
+      final List<SessionSummary> list;
+      try {
+        list = await source.listSessions();
+      } catch (_) {
+        return;
       }
-      final updatedWhileAway =
-          !seedOnly &&
-          !s.running &&
-          !s.isSubagent &&
-          !s.blank &&
-          (prevUpdatedAt != null ? s.updatedAt.isAfter(prevUpdatedAt) : _seeded);
-      final awaiting = !seedOnly && !s.running && _awaitingTurn.remove(s.sessionId);
-      if (!seedOnly &&
-          !s.running &&
-          (_running[s.sessionId] == true || _pendingIdle.contains(s.sessionId) || awaiting || updatedWhileAway)) {
-        missed.add(s.sessionId);
+      if (_disposed || generation != _generation) return;
+      final seedExternal = seedOnly || !_seeded;
+      final missed = <String>{};
+      final externalCold = <SessionSummary>[];
+      for (final s in list) {
+        // Live events received while listing are newer than this snapshot.
+        if ((_statusRevision[s.sessionId] ?? 0) > revision) continue;
+        // On a live periodic poll, never disturb an active live turn or an in-flight idle read.
+        if (periodic && (_pendingIdle.contains(s.sessionId) || _running[s.sessionId] == true)) continue;
+        final prevUpdatedAt = _lastUpdatedAt[s.sessionId];
+        _lastUpdatedAt[s.sessionId] = s.updatedAt;
+        _sessions[s.sessionId] = _alertSession(s);
+        if (!s.running && !s.isSubagent && !s.blank && _isExternalCold(s)) {
+          externalCold.add(s);
+        }
+        final updatedWhileAway =
+            !seedOnly &&
+            !s.running &&
+            !s.isSubagent &&
+            !s.blank &&
+            (prevUpdatedAt != null ? s.updatedAt.isAfter(prevUpdatedAt) : _seeded);
+        final awaiting = !seedOnly && !s.running && _awaitingTurn.remove(s.sessionId);
+        final becameMissed =
+            !seedOnly &&
+            !s.running &&
+            (_running[s.sessionId] == true ||
+                (!periodic && _pendingIdle.contains(s.sessionId)) ||
+                awaiting ||
+                updatedWhileAway);
+        if (becameMissed) {
+          missed.add(s.sessionId);
+        }
+        final runningChanged = _running[s.sessionId] != s.running;
+        _running[s.sessionId] = s.running;
+        if (!periodic || runningChanged || becameMissed) {
+          _statusRevision[s.sessionId] = ++_revision;
+        }
+        if (s.running) {
+          _pendingIdle.remove(s.sessionId);
+          _awaitingTurn.remove(s.sessionId);
+        }
       }
-      _running[s.sessionId] = s.running;
-      _statusRevision[s.sessionId] = ++_revision;
-      if (s.running) {
-        _pendingIdle.remove(s.sessionId);
-        _awaitingTurn.remove(s.sessionId);
+      if (externalCold.length > 1) {
+        externalCold.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
       }
-    }
-    if (externalCold.length > 1) {
-      externalCold.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-    }
-    final probedExternal = [for (final s in externalCold.take(_maxExternalProbes)) s.sessionId];
-    if (seedExternal) {
-      if (probedExternal.isNotEmpty) {
+      if (seedExternal) {
+        for (final s in externalCold) {
+          _unseededHistoricalExternal.add(s.sessionId);
+        }
+      }
+      final probedExternal = [for (final s in externalCold.take(_maxExternalProbes)) s.sessionId];
+      final toSeed = <String>[];
+      for (final id in probedExternal) {
+        if (missed.contains(id)) {
+          _unseededHistoricalExternal.remove(id);
+        } else if (seedExternal || _unseededHistoricalExternal.contains(id)) {
+          toSeed.add(id);
+        } else if (missed.add(id) && periodic) {
+          _statusRevision[id] = ++_revision;
+        }
+      }
+      for (final id in missed) {
+        _pendingIdle.add(id);
+        unawaited(_onIdle(id, provenance: provenance, freshness: 'reconciled'));
+      }
+      if (toSeed.isNotEmpty) {
         await Future.wait([
-          for (final id in probedExternal)
+          for (final id in toSeed)
             () async {
               try {
                 final outcome = await source.lastTurn(id).timeout(const Duration(seconds: 3));
-                if (!_disposed && generation == _generation && outcome != null) {
-                  _turnsSeen.add('$id@${outcome.seq}');
+                if (!_disposed && generation == _generation) {
+                  if (outcome != null) _turnsSeen.add('$id@${outcome.seq}');
+                  _unseededHistoricalExternal.remove(id);
                 }
               } catch (_) {}
             }(),
         ]);
       }
       if (_disposed || generation != _generation) return;
-    } else {
-      missed.addAll(probedExternal);
-    }
-    _seeded = true;
-    _resyncInFlight = false;
-    for (final id in missed) {
-      _pendingIdle.add(id);
-      unawaited(_onIdle(id, provenance: provenance, freshness: 'reconciled'));
+      _seeded = true;
+    } finally {
+      if (generation == _generation) _resyncInFlight = false;
     }
   }
 
