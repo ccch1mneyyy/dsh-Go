@@ -231,7 +231,7 @@ export class Rooms {
       await replace(join(this.#dir, 'rooms.jsonl'), lines(compacted.flatMap(([, list]) => list)));
       if (savedState.rooms && Object.keys(savedState.rooms).length > 0) this.#saveState();
     }
-    this.look();
+    if (liveIds.size > 0) this.look();
   }
 
   #store(name, rows) {
@@ -824,7 +824,7 @@ export class Rooms {
   async #tellHere() {
     await this.#loaded;
     if (this.#disposed) return;
-    const { agents, sessions } = await this.#peers.around();
+    const { agents, sessions } = await this.#peers.around({ passive: true });
     if (this.#disposed) return;
     // A seat's session is its own while it sleeps too: closed to make room, or not opened since the host came back.
     const seats = [...this.#rooms.values()].filter(room => !room.log.deleted).flatMap(room => [...room.seats.values()].filter(seat => seat.node === this.#self && (seat.key ?? seat.handle)).map(seat => ({ key: seat.key ?? seat.handle, room, seat })));

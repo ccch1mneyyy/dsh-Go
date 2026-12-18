@@ -487,7 +487,10 @@ export class WslScanner {
     if (refresh) this.invalidate();
 
     // Layer 1: Registry hard gate — zero wsl.exe invocations when 0 distros or disabled.
-    const registered = await this.#listRegistered(refresh);
+    // Fast mode reads only cached registry/disk state so it never spawns reg.exe.
+    const registered = fast
+      ? (this.#lxssCache?.distros ?? Object.keys((await this.#readDiskCache()).distros))
+      : await this.#listRegistered(refresh);
     if (registered.length === 0) {
       return { available: false, enabled, distros: [] };
     }
