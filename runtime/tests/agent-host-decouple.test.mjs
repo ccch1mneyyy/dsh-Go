@@ -299,8 +299,18 @@ test('B3: server.close() finishes promptly even with an idle HTTP keep-alive soc
 
 test('B3: hub.busy() reflects active installs so restart-idle does not interrupt them', async t => {
   const dataRoot = makeDir(t);
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const gatedCliEnv = new CliEnvironmentManager({
+    platform: 'win32',
+    home: dataRoot,
+    execPath: process.execPath,
+    runReg: () => { entered.resolve(); return release.promise; },
+    existsSync: () => false,
+  });
   const hub = new AgentHub({
     dataRoot,
+    cliEnv: gatedCliEnv,
     load: async () => ({
       CLAUDE_SDK_VERSION: '0.9.9',
       claudeBackend: { id: 'claude', descriptor: { label: 'Claude' }, detect: async () => ({ installed: false }) },
@@ -308,13 +318,14 @@ test('B3: hub.busy() reflects active installs so restart-idle does not interrupt
       ACP_PRESETS: [],
     }),
   });
-  t.after(() => hub.dispose());
+  t.after(() => { release.resolve(''); return hub.dispose(); });
   assert.equal(hub.busy(), false);
   const installing = hub.install('claude');
-  await tick();
+  await entered.promise;
   assert.equal(hub.busy(), true, 'active install must mark hub busy');
-  await hub.dispose();
-  await installing;
+  const disposing = hub.dispose();
+  release.resolve('');
+  await Promise.all([disposing, installing]);
   assert.equal(hub.busy(), false);
 });
 
