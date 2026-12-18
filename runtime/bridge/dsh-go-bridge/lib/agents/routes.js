@@ -54,17 +54,21 @@ export function createAgentRoutes({ send, getHub }) {
           else if (raw === '0' || raw === 'false') wsl = false;
           else throw new AgentError('bad-request', 'wsl must be 0 or 1');
         }
-        const snapshot = await getHub().listSnapshot({
+        const hub = getHub();
+        const listOpts = {
           locale,
           refresh: url.searchParams.get('refresh') === '1',
           only,
           mode,
           wsl,
-        });
+        };
+        const snapshot = typeof hub.listSnapshot === 'function'
+          ? await hub.listSnapshot(listOpts)
+          : { backends: await hub.list(listOpts) };
         send(res, 200, {
           v: 1,
           backends: snapshot.backends,
-          live: getHub().liveSessions(),
+          live: hub.liveSessions(),
           ...(snapshot.wsl ? { wsl: snapshot.wsl } : {}),
         });
       } else if (path === SESSIONS_PATH) {

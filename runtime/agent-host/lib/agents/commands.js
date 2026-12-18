@@ -251,13 +251,16 @@ export function createAgentCommands(hub, {
       return hub.channelDsh(channelIdOf(message), route);
     },
     async list(message) {
-      const snapshot = await hub.listSnapshot({
+      const listOpts = {
         locale: message.lang,
         refresh: message.refresh === true,
         only: message.only,
         mode: message.mode,
         wsl: message.wsl,
-      });
+      };
+      const snapshot = typeof hub.listSnapshot === 'function'
+        ? await hub.listSnapshot(listOpts)
+        : { backends: await hub.list(listOpts) };
       return {
         backends: snapshot.backends,
         live: hub.liveSessions(),
