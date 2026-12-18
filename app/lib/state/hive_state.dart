@@ -17,7 +17,7 @@ import '../l10n/l10n.dart';
 import 'agent_backend_state.dart' show agentBackendsRefreshProvider;
 import 'agent_host_state.dart' show agentHostProvider;
 import 'agent_settings_state.dart';
-import 'computer_introductions.dart';
+import 'computer_introductions.dart' show ComputerIntroducer, computerIntroducerProvider;
 import 'computers_state.dart';
 import 'connection_state.dart';
 import 'hosts_state.dart';
@@ -155,40 +155,93 @@ final hiveHasCrossDeviceHostsProvider = Provider.autoDispose<bool>((ref) {
   return sshIds.isNotEmpty;
 });
 
-/// Introduces connected SSH `agent-host` gateways with paired computers and each other
-/// when cross-device Hive is enabled, keyed by each host's real gateway key hash.
-final _hiveSshIntroductionsProvider = Provider.autoDispose<void>((ref) {
+/// Serializes introduction batches onto [ComputerIntroducer] so a late-connecting SSH
+/// `agent-host` is merged and run after an in-flight batch instead of being dropped.
+class _HiveIntroQueue {
+  _HiveIntroQueue(this._introducer);
+
+  final ComputerIntroducer _introducer;
+  Map<String, DshConnection>? _queued;
+  Future<void>? _active;
+
+  void submit(Map<String, DshConnection> agents) {
+    if (agents.length < 2) return;
+    _queued = {...?_queued, ...agents};
+    _active ??= _drain();
+  }
+
+  Future<void> _drain() async {
+    try {
+      while (_queued != null) {
+        final batch = _queued!;
+        _queued = null;
+        await _introducer.run(batch);
+      }
+    } finally {
+      _active = null;
+    }
+  }
+}
+
+final _hiveIntroQueueProvider = Provider<_HiveIntroQueue>(
+  (ref) => _HiveIntroQueue(ref.watch(computerIntroducerProvider)),
+);
+
+/// Introduces connected paired computers and SSH `agent-host` gateways in a single pass
+/// when cross-device Hive is enabled, so paired computers and SSH nodes never race on
+/// [ComputerIntroducer] and drop each other.
+final _hiveIntroductionsProvider = Provider.autoDispose<void>((ref) {
   final across = ref.watch(settingsProvider.select((s) => s.loaded && s.hiveAcross));
   if (!across) return;
-  final sshIds = ref.watch(_hiveSshAgentHostIdsProvider).value ?? const <String>[];
-  if (sshIds.isEmpty) return;
+  final sshIdsAsync = ref.watch(_hiveSshAgentHostIdsProvider);
+  if (sshIdsAsync.isLoading) return;
+  final sshIds = sshIdsAsync.value ?? const <String>[];
   final active = ref.watch(activeHostProvider);
-  final candidates = <Future<DshConnection?> Function()>[];
+  final computerOpeners = <String, Future<DshConnection?> Function()>{};
   for (final computer in ref.watch(computersProvider.select((s) => s.computers.map((c) => c.id).toList()))) {
-    final conn = ref.watch(remoteConnectionProvider(HostRef.computer(computer))).value;
-    if (conn?.client.agentHost case final host?) candidates.add(host);
+    final refHost = HostRef.computer(computer);
+    final conn = refHost == active
+        ? ref.watch(activeConnectionProvider).value
+        : ref.watch(remoteConnectionProvider(refHost)).value;
+    if (conn?.client.agentHost case final host?) computerOpeners[computer] = host;
   }
+  final sshOpeners = <Future<DshConnection?> Function()>[];
   for (final sshId in sshIds) {
     final refHost = HostRef.ssh(sshId);
     final conn = refHost == active
         ? ref.watch(activeConnectionProvider).value
         : ref.watch(remoteConnectionProvider(refHost)).value;
-    if (conn?.client.agentHost case final host?) candidates.add(host);
+    if (conn?.client.agentHost case final host?) sshOpeners.add(host);
   }
-  if (candidates.length < 2) return;
+  if (computerOpeners.length + sshOpeners.length < 2) return;
+  final queue = ref.read(_hiveIntroQueueProvider);
   unawaited(() async {
     final agents = <String, DshConnection>{};
-    for (final open in candidates) {
+    for (final MapEntry(:key, :value) in computerOpeners.entries) {
+      if (!ref.mounted) return;
+      try {
+        final conn = await value();
+        if (!ref.mounted) return;
+        if (conn != null) agents[key] = conn;
+      } on Object {
+        // Not reachable now: met when it is.
+      }
+    }
+    for (final open in sshOpeners) {
+      if (!ref.mounted) return;
       try {
         final conn = await open();
+        if (!ref.mounted) return;
         if (conn == null) continue;
         final gw = await conn.gatewayState();
+        if (!ref.mounted) return;
         if (gw.id.isNotEmpty) agents[gw.id] = conn;
       } on Object {
         // Unreachable or older host without gateway: phone HiveNode relay still connects them.
       }
     }
-    if (agents.length >= 2) await ref.read(computerIntroducerProvider).run(agents);
+    if (!ref.mounted || agents.length < 2) return;
+    queue.submit(agents);
   }());
 });
 
@@ -293,10 +346,9 @@ List<HiveSource> _hiveSources(Ref ref, {required bool across}) {
   if (!across) return near;
   // Paired computers and agent-host-enabled SSH hosts are devices of the hive too,
   // connected for as long as it is shown.
-  ref.watch(computerIntroductionsProvider);
   final hiveAcross = ref.watch(settingsProvider.select((s) => s.loaded && s.hiveAcross));
   if (!hiveAcross) return near;
-  ref.watch(_hiveSshIntroductionsProvider);
+  ref.watch(_hiveIntroductionsProvider);
   final otherComputers = [
     for (final computer in ref.watch(computersProvider.select((s) => s.computers.map((c) => c.id).toList())))
       if (HostRef.computer(computer) != active && HostRef.computer(computer) != here) HostRef.computer(computer),
@@ -1091,6 +1143,7 @@ Future<void> deleteHiveRoom(HiveRoom room) async {
 
 /// Pairs an SSH host's running `agent-host` directly as a [PairedComputer] via its gateway.
 Future<PairedComputer> pairSshHiveSource(WidgetRef ref, HiveSource source) async {
+  final computers = ref.read(computersProvider.notifier);
   final open = source.client?.agentHost;
   if (open == null) throw const DshClosedException('SSH agent host is not connected');
   final conn = await open();
@@ -1099,7 +1152,7 @@ Future<PairedComputer> pairSshHiveSource(WidgetRef ref, HiveSource source) async
   final rawLink = state.pairing?.link;
   final parsed = rawLink == null ? null : GatewayPairLink.tryParse(rawLink);
   if (parsed == null) throw const DshProtocolException('agent host did not return a pairing link');
-  return ref.read(computersProvider.notifier).pair(parsed);
+  return computers.pair(parsed);
 }
 
 /// Effective permission mode of [seat] in [room]: uses [cell.mode] only when

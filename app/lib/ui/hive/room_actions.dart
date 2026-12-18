@@ -96,9 +96,10 @@ class _HiveSeatActionsSheetState extends State<_HiveSeatActionsSheet> {
     for (final device in widget.model.devices) {
       if (device.watch == null || device.view.agents.isEmpty) continue;
       final sameHost = hostId.isEmpty ? device.host == widget.room.source.host : device.view.id == hostId;
+      if (!sameHost && device.view.id.isEmpty) continue;
       for (final agent in device.view.agents) {
         if (agent.id == widget.seat.agent && device.view.id == widget.seat.node) continue;
-        final spec = sameHost || device.view.id.isEmpty ? agent.id : '${agent.id}@${device.view.id}';
+        final spec = sameHost ? agent.id : '${agent.id}@${device.view.id}';
         out.add((
           device: device,
           agentId: agent.id,

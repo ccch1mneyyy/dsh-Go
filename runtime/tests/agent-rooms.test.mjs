@@ -1288,3 +1288,59 @@ test('room-delete halts work, removes attachments, compacts without ghost resurr
   assert.equal(diskRows[0].record.deleted, true);
   assert.equal(existsSync(roomFilesDir), false);
 });
+
+test('offline host learns room-delete tombstone after creator deletes, restarts/compacts, and reconnects (#3905)', async t => {
+  const play = async () => 'PASS';
+  const hostA = await stage(undefined, ['a'], play, undefined, 'host-a1');
+  const hostB = await stage(undefined, ['b'], play, undefined, 'host-b1');
+  const cut1 = linkStages(hostA, hostB);
+  await until(() => (hostA.peers.others?.agents() ?? []).some(entry => entry.id === `b@${hostB.rooms.self}`));
+
+  const id = await hostA.rooms.open({ agents: ['a', `b@${hostB.rooms.self}`], cwd: '/work', text: 'offline delete test' });
+  await hostA.settle();
+  await hostB.settle();
+  assert.equal(hostB.room(id).deleted, false);
+  const bFilesDir = join(hostB.dataRoot, 'rooms', id, 'files');
+  await mkdir(bFilesDir, { recursive: true });
+  await writeFile(join(bFilesDir, 'keep.txt'), 'temp');
+
+  // Disconnect Host B, then Host A deletes the room and restarts (compacting to a tombstone without `nodes`).
+  cut1();
+  await hostA.rooms.delete({ room: id });
+  await hostA.rooms.dispose();
+  const againA = await stage(t, ['a'], play, hostA.dataRoot, 'host-a2');
+
+  // Reconnect Host B (still unaware of deletion): Host B must pull the tombstone via joinIfKnown and clean up.
+  const cut2 = linkStages(againA, hostB);
+  await until(() => hostB.room(id).deleted === true);
+  await until(() => !existsSync(bFilesDir));
+  const hiveEntriesB = [...hostB.rooms.feedOf('hive').entries.values()].map(([, b]) => b);
+  assert.ok(hiveEntriesB.some(b => b.room === id && b.deleted === true), 'Host B re-indexes room as deleted');
+
+  // Restart Host B: deleted room stays deleted and compacts without resurrection.
+  cut2();
+  await hostB.rooms.dispose();
+  const againB = await stage(t, ['b'], play, hostB.dataRoot, 'host-b2');
+  assert.equal(againB.room(id).deleted, true);
+  await assert.rejects(againB.rooms.say({ room: id, text: 'ghost' }), /there is no room/);
+});
+
+test('rebindSeat rejects empty session id and loads an unloaded historical session via open() on next wake (#3873)', async t => {
+  const s = await stage(t, ['a'], async ({ key, text }) => (/after hist rebind/.test(text) ? `resumed ${key}` : 'PASS'));
+  const id = await s.rooms.open({ agents: ['a'], cwd: '/work', text: 'start' });
+  await s.settle();
+
+  await assert.rejects(s.rooms.rebindSeat({ room: id, seat: 'a', session: 'a/' }), /does not belong to a/);
+  await assert.rejects(s.rooms.rebindSeat({ room: id, seat: 'a', session: 'a/   ' }), /does not belong to a/);
+
+  // Bind to a historical session not currently loaded in s.sessions (so describe() is undefined and idle() is false).
+  assert.equal(s.peers.describe('a/hist-99'), undefined);
+  await s.rooms.rebindSeat({ room: id, seat: 'a', session: 'a/hist-99' });
+
+  await s.rooms.say({ room: id, to: 'a', text: 'after hist rebind' });
+  await s.settle();
+
+  assert.ok(s.sessions.has('a/hist-99'), 'historical session was opened via driver.open');
+  assert.equal(s.sessions.get('a/hist-99').resumed, true, 'driver.open received the historical session id');
+  assert.ok(s.said(id).includes('a: resumed a/hist-99'), 'seat replied instead of stalling in inbox');
+});

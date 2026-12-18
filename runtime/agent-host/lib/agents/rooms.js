@@ -274,8 +274,9 @@ export class Rooms {
     const change = (by, task, delta) => put(by, { task: task.id, on: task.rev, change: delta });
     const effect = fn => { steps.push({ kind: 'effect', fn }); };
     const bind = (seat, key) => {
-      const cwd = this.#peers.describe(key)?.cwd;
-      Object.assign(seat, { key, handle: key, at: cwd, lost: false, out: false });
+      const desc = this.#peers.describe(key);
+      const cwd = desc?.cwd;
+      Object.assign(seat, { key: desc ? key : undefined, handle: key, at: cwd, lost: false, out: false });
       rows.push({ room: roomId, seat: seat.id, handle: key, cwd });
       steps.push({ kind: 'bind', seatId: seat.id, key, cwd });
     };
@@ -328,7 +329,8 @@ export class Rooms {
         if (step.kind === 'record') this.#write(live, step.record, { ...step.options, persist: false });
         else if (step.kind === 'bind') {
           const seat = live.seats.get(step.seatId);
-          if (seat) Object.assign(seat, { key: step.key, handle: step.key, at: step.cwd, lost: false, out: false });
+          const liveNow = Boolean(this.#peers.describe(step.key));
+          if (seat) Object.assign(seat, { key: liveNow ? step.key : undefined, handle: step.key, at: step.cwd, lost: false, out: false });
           this.look();
         } else if (step.kind === 'effect') {
           step.fn(live);
@@ -628,6 +630,18 @@ export class Rooms {
 
   get self() {
     return this.#self;
+  }
+
+  /** Subscribe to another host's feed for a room this host already knows (e.g. to pull a delete tombstone after reconnect). */
+  joinIfKnown(id, node) {
+    if (this.#disposed) return;
+    const joinKnown = () => {
+      if (this.#disposed) return;
+      const room = this.#rooms.get(id);
+      if (room && !room.log.deleted) this.join(id, node);
+    };
+    if (this.#rooms.has(id)) joinKnown();
+    else void this.#loaded.then(joinKnown, () => {});
   }
 
   /** The host at `node` keeps a room one of ours is in: read what it has of it. */
@@ -1950,7 +1964,7 @@ export class Rooms {
       if (cleanSession && nextNode !== this.#self) {
         throw new PeerError('session handle can only be bound on the seat host');
       }
-      if (cleanSession && !cleanSession.startsWith(`${nextAgent}/`)) {
+      if (cleanSession && (!cleanSession.startsWith(`${nextAgent}/`) || !cleanSession.slice(nextAgent.length + 1).trim())) {
         throw new PeerError(`session ${cleanSession} does not belong to ${nextAgent}`);
       }
       const hadLocalBinding = seat.node === this.#self && Boolean(seat.key || seat.handle);

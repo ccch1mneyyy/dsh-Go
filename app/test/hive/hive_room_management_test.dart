@@ -294,4 +294,41 @@ void main() {
     expect(find.byKey(const ValueKey('hive-pair-ssh-node')), findsOneWidget);
     expect(find.byType(Switch), findsOneWidget);
   });
+
+  testWidgets('RoomSide seat rebind picker skips remote devices with empty view.id (#3873)', (tester) async {
+    final s = _buildScenario();
+    const unreadyRemoteView = HiveHostView(
+      id: '',
+      name: 'UnreadyRemote',
+      agents: [(id: 'dsh', label: 'DSH')],
+      sessions: [],
+      rooms: {},
+      talk: [],
+    );
+    final unreadyRemote = HiveSource(
+      host: const HostRef.computer('pc-unready'),
+      name: 'UnreadyRemote',
+      phone: false,
+      view: unreadyRemoteView,
+      watch: _ManageWatch(unreadyRemoteView),
+    );
+    final model = HiveModel.of([s.source, unreadyRemote]);
+    final room = model.room('r1')!;
+    final codexCellId = room.cells['codex']!;
+
+    await _pumpApp(
+      tester,
+      Scaffold(
+        body: RoomSide(room: room, model: model, now: hiveNow, onEnter: (_) {}, onSayTo: (_) {}),
+      ),
+    );
+
+    await tester.tap(find.byKey(ValueKey('room-seat-manage-$codexCellId')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('room-seat-rebind-agent')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('room-seat-rebind-agent-claude')), findsOneWidget);
+    expect(find.byKey(const ValueKey('room-seat-rebind-agent-dsh')), findsNothing);
+  });
 }
