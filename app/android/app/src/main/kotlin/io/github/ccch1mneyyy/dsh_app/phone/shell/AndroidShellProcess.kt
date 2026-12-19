@@ -10,10 +10,16 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.system.exitProcess
 
 internal class AndroidShellProcess(private val process: java.lang.Process) : ShellOwnedProcess {
-    constructor(command: String, timeoutMs: Long, classpath: String) : this(
+    constructor(command: String, timeoutMs: Long, classpath: String, cwd: String? = null) : this(
         ProcessBuilder(
-            "/system/bin/app_process", "/system/bin", AndroidShellJobMain::class.java.name,
-            timeoutMs.toString(), command,
+            buildList {
+                add("/system/bin/app_process")
+                add("/system/bin")
+                add(AndroidShellJobMain::class.java.name)
+                add(timeoutMs.toString())
+                add(command)
+                if (cwd != null) add(cwd)
+            },
         ).apply {
             environment().clear()
             environment().putAll(shellHelperEnvironment(classpath))
@@ -88,9 +94,11 @@ internal class AndroidShellProcess(private val process: java.lang.Process) : She
 object AndroidShellJobMain {
     @JvmStatic
     fun main(args: Array<String>) {
-        if (args.size != 2) exitProcess(125)
+        if (args.size !in 2..3) exitProcess(125)
         val timeout = args[0].toLongOrNull() ?: exitProcess(125)
-        if (ShellProtocol.timeoutError(timeout) != null || ShellProtocol.commandError(args[1]) != null) exitProcess(125)
+        val maxTimeout = if (args.size == 3) 120_000L else ShellProtocol.MAX_TIMEOUT_MS
+        if (timeout !in 100L..maxTimeout || ShellProtocol.commandError(args[1]) != null) exitProcess(125)
+        val cwd = args.getOrNull(2)?.takeIf { it.startsWith('/') && '\u0000' !in it }?.let(::File)
         val pid = Process.myPid()
         Os.setsid()
         val output = FileOutputStream(FileDescriptor.out)
@@ -109,6 +117,7 @@ object AndroidShellJobMain {
         val child = ProcessBuilder("/system/bin/sh", "-c", args[1]).apply {
             environment().clear()
             environment().putAll(shellEnvironment())
+            if (cwd != null && cwd.isDirectory) directory(cwd)
         }
             .redirectInput(File("/dev/null"))
             .redirectOutput(ProcessBuilder.Redirect.INHERIT)

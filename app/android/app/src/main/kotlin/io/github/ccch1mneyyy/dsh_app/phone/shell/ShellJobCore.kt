@@ -20,7 +20,13 @@ internal interface ShellOwnedProcess {
 }
 
 /** Short start/poll/cancel calls. No command or output is logged or persisted. */
-internal class ShellJobCore(private val launch: (String, Long) -> ShellOwnedProcess) {
+internal class ShellJobCore(
+    private val maxTimeoutMs: Long = ShellProtocol.MAX_TIMEOUT_MS,
+    private val maxOutputBytes: Int = ShellProtocol.MAX_OUTPUT_BYTES,
+    private val launch: (String, Long) -> ShellOwnedProcess,
+) {
+    constructor(launch: (String, Long) -> ShellOwnedProcess) :
+        this(ShellProtocol.MAX_TIMEOUT_MS, ShellProtocol.MAX_OUTPUT_BYTES, launch)
     private val guard = Any()
     private var closed = false
     private var current: Job? = null
@@ -29,7 +35,7 @@ internal class ShellJobCore(private val launch: (String, Long) -> ShellOwnedProc
         Thread(runnable, "dsh-shell-deadline").apply { isDaemon = true }
     }
 
-    private class Job(val id: String) {
+    private class Job(val id: String, val outputLimit: Int) {
         val stdout = ByteArrayOutputStream()
         val stderr = ByteArrayOutputStream()
         var process: ShellOwnedProcess? = null
@@ -44,18 +50,23 @@ internal class ShellJobCore(private val launch: (String, Long) -> ShellOwnedProc
         var bytes = 0
     }
 
-    fun start(id: String, command: String, timeoutMs: Long): Map<String, Any?> = synchronized(guard) {
+    fun start(
+        id: String,
+        command: String,
+        timeoutMs: Long,
+        outputBudget: Int = maxOutputBytes,
+    ): Map<String, Any?> = synchronized(guard) {
         if (closed) return ShellProtocol.failure("notConnected")
         if (!validJobId(id)) return ShellProtocol.failure("invalidArguments")
         ShellProtocol.commandError(command)?.let { return ShellProtocol.failure(it) }
-        ShellProtocol.timeoutError(timeoutMs)?.let { return ShellProtocol.failure(it) }
+        if (timeoutMs !in 100L..maxTimeoutMs) return ShellProtocol.failure("invalidTimeout")
         current?.let {
             if (it.id == id) return snapshot(it).map() // A lost start reply is never a replay.
             if (!it.done) return ShellProtocol.failure("busy")
         }
         if (id in retired) return ShellProtocol.failure("cancelled")
         current?.let { remember(it.id) }
-        val job = Job(id)
+        val job = Job(id, outputBudget.coerceIn(1, maxOutputBytes))
         current = job
         job.deadline = timer.schedule({ stop(job, timedOut = true) }, timeoutMs, TimeUnit.MILLISECONDS)
         Thread({ run(job, command, timeoutMs) }, "dsh-shell-job").apply { isDaemon = true; start() }
@@ -160,7 +171,7 @@ internal class ShellJobCore(private val launch: (String, Long) -> ShellOwnedProc
                     if (count < 0) break
                     synchronized(guard) {
                         if (job.done) return@Thread
-                        val keep = minOf(count, ShellProtocol.MAX_OUTPUT_BYTES - job.bytes)
+                        val keep = minOf(count, job.outputLimit - job.bytes)
                         if (keep > 0) {
                             (if (stdout) job.stdout else job.stderr).write(buffer, 0, keep)
                             job.bytes += keep

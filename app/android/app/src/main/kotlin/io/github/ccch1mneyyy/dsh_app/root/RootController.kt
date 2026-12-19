@@ -1,0 +1,549 @@
+package io.github.ccch1mneyyy.dsh_app.root
+
+import android.app.Activity
+import android.app.Application
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import io.github.ccch1mneyyy.dsh_app.MainActivity
+import io.github.ccch1mneyyy.dsh_app.R
+import io.github.ccch1mneyyy.dsh_app.files.GuestFiles
+import io.github.ccch1mneyyy.dsh_app.i18n.AppStrings
+import io.github.ccch1mneyyy.dsh_app.phone.PhoneControl
+import java.io.File
+import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+
+/**
+ * Process-wide orchestrator for plugin-gated Root capabilities:
+ * [RootAccessGate], resident UID 0 [RootHostDaemon], local [RootHostBridge],
+ * interactive [RootPtyManager], native [RootConfirmation], and native-only approval policy.
+ */
+class RootController private constructor(private val app: Context) {
+    fun interface EventSink {
+        fun emit(event: Map<String, Any?>)
+    }
+
+    private data class AuditEntry(
+        val at: Long,
+        val client: String,
+        val method: String,
+        val target: String,
+        val outcome: String,
+    ) {
+        fun toMap(): Map<String, Any?> = linkedMapOf(
+            "at" to at,
+            "client" to client,
+            "method" to method,
+            "target" to target,
+            "outcome" to outcome,
+        )
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+    private val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val scheduler = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "dsh-root-ctrl").apply { isDaemon = true }
+    }
+    private val sinks = CopyOnWriteArraySet<EventSink>()
+    private val stateLock = Any()
+    private val auditLock = Any()
+    private val auditLog = ArrayDeque<AuditEntry>()
+
+    val gate: RootAccessGate = RootAccessGate.get(app)
+    val confirmation: RootConfirmation = RootConfirmation(app, main)
+    private val daemon = RootHostDaemon(app)
+    internal val pty = RootPtyManager(app, { gate.isUnlocked() }, ::emitEvent)
+
+    @Volatile private var logger: (String) -> Unit = {}
+    @Volatile private var rootfs: File? = null
+    @Volatile private var engineRunning = false
+    @Volatile private var authorized = false
+    @Volatile private var bridgeEnabled = prefs.getBoolean(K_BRIDGE_ENABLED, false)
+    // Timed session never survives process restart; only askEveryTime / askForWrites persist.
+    @Volatile private var policy: RootApprovalPolicy =
+        when (prefs.getString(K_POLICY, null)) {
+            RootApprovalPolicy.ASK_FOR_WRITES.wire -> RootApprovalPolicy.ASK_FOR_WRITES
+            else -> RootApprovalPolicy.ASK_EVERY_TIME
+        }
+    @Volatile private var sessionExpiresAt: Long? = null
+    private var sessionExpiryFuture: ScheduledFuture<*>? = null
+    private var screenReceiver: BroadcastReceiver? = null
+
+    private val bridgeBackend = object : RootHostBridge.Backend {
+        override fun isGateUnlocked(): Boolean = gate.current().unlocked
+        override fun isBridgeEnabled(): Boolean = bridgeEnabled
+        override fun isLocked(): Boolean = RootConfirmation.defaultIsLocked(app)
+        override fun policy(): RootApprovalPolicy = effectivePolicy()
+        override fun sessionExpiresAt(): Long? = sessionExpiresAt
+        override fun statusPayload(): Map<String, Any?> = bridgeStatusMap()
+        override fun confirm(
+            client: String,
+            method: String,
+            summary: String,
+            stillWanted: () -> Boolean,
+        ): RootConfirmation.Outcome {
+            val detail = formatConfirmDetail(client, method, summary)
+            return confirmation.confirm(RootConfirmation.Request(client, detail), stillWanted)
+        }
+
+        override fun exec(
+            jobId: String,
+            command: String,
+            timeoutMs: Long,
+            cwd: String?,
+            maxOutputBytes: Int,
+            stillWanted: () -> Boolean,
+        ): Map<String, Any?> {
+            if (!gate.current().unlocked) throw RootDaemonException(RootAccessGate.REASON_PLUGIN_REQUIRED)
+            val result = daemon.executeCommand(jobId, command, timeoutMs, cwd, maxOutputBytes, stillWanted)
+            authorized = true
+            return result
+        }
+
+        override fun cancelJob(jobId: String) = daemon.cancelJob(jobId)
+
+        override fun fsCall(op: String, params: Map<String, Any?>): Map<String, Any?> {
+            if (!gate.current().unlocked) throw RootDaemonException(RootAccessGate.REASON_PLUGIN_REQUIRED)
+            val result = daemon.call(op, params)
+            authorized = true
+            return result
+        }
+
+        override fun recordAudit(client: String, method: String, target: String, outcome: String) {
+            appendAudit(client, method, target, outcome)
+        }
+    }
+
+    internal val bridge = RootHostBridge(bridgeBackend, { logger(it) })
+
+    private val lifecycleCallbacks = object : Application.ActivityLifecycleCallbacks {
+        override fun onActivityResumed(activity: Activity) {
+            if (activity is MainActivity) confirmation.onActivityResumed(activity)
+        }
+        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+        override fun onActivityStarted(activity: Activity) = Unit
+        override fun onActivityPaused(activity: Activity) = Unit
+        override fun onActivityStopped(activity: Activity) = Unit
+        override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+        override fun onActivityDestroyed(activity: Activity) = Unit
+    }
+
+    init {
+        (app as? Application)?.registerActivityLifecycleCallbacks(lifecycleCallbacks)
+        gate.addRevocationListener { reason, _ ->
+            cascadeRevoke(reason)
+        }
+        gate.addStateListener { state ->
+            scheduler.execute {
+                syncBridgeWithState(state)
+                emitGateStatus()
+            }
+        }
+    }
+
+    fun addSink(sink: EventSink) {
+        sinks.add(sink)
+    }
+
+    fun removeSink(sink: EventSink) {
+        sinks.remove(sink)
+    }
+
+    fun attachActivity(activity: Activity?) {
+        confirmation.attachActivity(activity)
+    }
+
+    fun status(): Map<String, Any?> {
+        val g = gate.current()
+        val effective = effectivePolicy()
+        return linkedMapOf(
+            "unlocked" to g.unlocked,
+            "safeModeBlocked" to g.safeModeBlocked,
+            "reasonCode" to g.reasonCode,
+            "providers" to g.providers.toList(),
+            "revision" to g.revision,
+            "authorized" to (g.unlocked && (authorized || daemon.connected)),
+            "bridgeEnabled" to (g.unlocked && bridgeEnabled),
+            "bridgeListening" to bridge.listening,
+            "policy" to effective.wire,
+            "sessionExpiresAt" to if (effective == RootApprovalPolicy.TIMED_SESSION) sessionExpiresAt else null,
+            "activePtyCount" to pty.activeCount(),
+            "ptyHelperAvailable" to pty.helperAvailable(),
+            "audit" to recentAudit(),
+        )
+    }
+
+    fun refreshGate(): Map<String, Any?> {
+        val state = gate.refresh()
+        syncBridgeWithState(state)
+        emitGateStatus()
+        return status()
+    }
+
+    fun authorize(): Map<String, Any?> {
+        val g = gate.refresh()
+        if (!g.unlocked) {
+            return mapOf(
+                "ok" to false,
+                "errorCode" to (g.reasonCode ?: RootAccessGate.REASON_PLUGIN_REQUIRED),
+                "status" to status(),
+            )
+        }
+        return try {
+            val uid = daemon.connect()
+            if (!gate.current().unlocked) {
+                daemon.disconnect()
+                return mapOf("ok" to false, "errorCode" to RootAccessGate.REASON_PLUGIN_REQUIRED, "status" to status())
+            }
+            authorized = true
+            syncBridgeWithState(gate.current())
+            emitGateStatus()
+            mapOf("ok" to true, "uid" to uid, "errorCode" to null, "status" to status())
+        } catch (e: RootDaemonException) {
+            authorized = false
+            emitGateStatus()
+            mapOf("ok" to false, "errorCode" to e.code, "status" to status())
+        } catch (_: Exception) {
+            authorized = false
+            emitGateStatus()
+            mapOf("ok" to false, "errorCode" to "unavailable", "status" to status())
+        }
+    }
+
+    fun setBridgeEnabled(enabled: Boolean): Map<String, Any?> {
+        val g = gate.refresh()
+        if (enabled && !g.unlocked) {
+            return mapOf(
+                "ok" to false,
+                "errorCode" to (g.reasonCode ?: RootAccessGate.REASON_PLUGIN_REQUIRED),
+                "status" to status(),
+            )
+        }
+        synchronized(stateLock) {
+            bridgeEnabled = enabled
+            prefs.edit().putBoolean(K_BRIDGE_ENABLED, enabled).apply()
+        }
+        syncBridgeWithState(g)
+        emitGateStatus()
+        return mapOf("ok" to true, "errorCode" to null, "status" to status())
+    }
+
+    fun setPolicy(rawPolicy: String, ttlMs: Long? = null): Map<String, Any?> {
+        val next = RootApprovalPolicy.parse(rawPolicy)
+            ?: return mapOf("ok" to false, "errorCode" to "invalidArguments", "status" to status())
+        val g = gate.refresh()
+        if (next != RootApprovalPolicy.ASK_EVERY_TIME && !g.unlocked) {
+            return mapOf(
+                "ok" to false,
+                "errorCode" to (g.reasonCode ?: RootAccessGate.REASON_PLUGIN_REQUIRED),
+                "status" to status(),
+            )
+        }
+        synchronized(stateLock) {
+            clearTimedSessionLocked()
+            policy = next
+            when (next) {
+                RootApprovalPolicy.ASK_EVERY_TIME, RootApprovalPolicy.ASK_FOR_WRITES -> {
+                    prefs.edit().putString(K_POLICY, next.wire).apply()
+                }
+                RootApprovalPolicy.TIMED_SESSION -> {
+                    // Never persist timedSession across process restarts.
+                    prefs.edit().putString(K_POLICY, RootApprovalPolicy.ASK_EVERY_TIME.wire).apply()
+                    val boundedTtl = (ttlMs ?: DEFAULT_SESSION_TTL_MS).coerceIn(MIN_SESSION_TTL_MS, MAX_SESSION_TTL_MS)
+                    val expires = System.currentTimeMillis() + boundedTtl
+                    sessionExpiresAt = expires
+                    sessionExpiryFuture = scheduler.schedule(
+                        { expireTimedSession("expired") },
+                        boundedTtl,
+                        TimeUnit.MILLISECONDS,
+                    )
+                    registerScreenLockRevokerLocked()
+                    showTimedSessionNotification()
+                }
+            }
+        }
+        emitGateStatus()
+        return mapOf("ok" to true, "errorCode" to null, "status" to status())
+    }
+
+    fun revokeAll(reason: String = "revoked"): Map<String, Any?> {
+        cascadeRevoke(reason)
+        return mapOf("ok" to true, "status" to status())
+    }
+
+    // ── RuntimeController lifecycle hooks ───────────────────────────────────────
+
+    fun prepareLaunch(rootfs: File, safe: Boolean, log: (String) -> Unit) {
+        logger = log
+        this.rootfs = rootfs
+        engineRunning = !safe
+        val state = gate.refresh()
+        if (safe) {
+            cascadeRevoke(RootAccessGate.REASON_SAFE_MODE)
+            RootGuest.clearConfig(rootfs)
+            return
+        }
+        syncBridgeWithState(state)
+    }
+
+    fun onEngineReady() {
+        val state = gate.refresh()
+        syncBridgeWithState(state)
+        val token = bridge.endpoint?.token ?: return
+        scheduler.schedule({ checkBridgeReached(token) }, 5L, TimeUnit.SECONDS)
+    }
+
+    fun onEngineStopped() {
+        engineRunning = false
+        stopBridgeAndClearConfig()
+        emitGateStatus()
+    }
+
+    fun onProfileChanged() {
+        scheduler.execute {
+            val state = gate.refresh()
+            syncBridgeWithState(state)
+            emitGateStatus()
+        }
+    }
+
+    // ── Internal orchestration ──────────────────────────────────────────────────
+
+    private fun cascadeRevoke(reason: String) {
+        synchronized(stateLock) {
+            clearTimedSessionLocked()
+            policy = RootApprovalPolicy.ASK_EVERY_TIME
+            authorized = false
+        }
+        stopBridgeAndClearConfig()
+        daemon.disconnect()
+        runCatching { PhoneControl.peek()?.revokeRootShell() }
+        pty.killAll(reason)
+        confirmation.cancelAll()
+        emitGateStatus()
+    }
+
+    private fun syncBridgeWithState(state: RootAccessGate.GateState) {
+        val dir = rootfs ?: GuestFiles.rootfs(app)
+        if (!state.unlocked || !bridgeEnabled || !engineRunning) {
+            stopBridgeAndClearConfig(dir)
+            return
+        }
+        synchronized(bridge) {
+            if (bridge.listening) {
+                bridge.endpoint?.let { ep -> runCatching { RootGuest.writeConfig(dir, ep) } }
+                return
+            }
+            try {
+                val withTcp = prefs.getBoolean(K_TCP_FALLBACK, false)
+                val ep = bridge.start(withTcp = withTcp)
+                RootGuest.writeConfig(dir, ep)
+            } catch (e: Exception) {
+                logger("[dsh-app] root bridge: start failed (${e.message})")
+                bridge.stop()
+                RootGuest.clearConfig(dir)
+            }
+        }
+    }
+
+    private fun stopBridgeAndClearConfig(dir: File? = rootfs ?: GuestFiles.rootfs(app)) {
+        synchronized(bridge) {
+            bridge.stop()
+            if (dir != null) RootGuest.clearConfig(dir)
+        }
+    }
+
+    private fun checkBridgeReached(token: String) {
+        val dir = rootfs ?: return
+        synchronized(bridge) {
+            if (!bridge.listening || bridge.authenticatedConnections > 0) return
+            val ep = bridge.endpoint ?: return
+            if (ep.token != token || ep.tcpPort != null) return
+            runCatching {
+                val next = bridge.addTcp() ?: return
+                RootGuest.writeConfig(dir, next)
+                prefs.edit().putBoolean(K_TCP_FALLBACK, true).apply()
+            }
+        }
+    }
+
+    private fun effectivePolicy(): RootApprovalPolicy {
+        val current = policy
+        if (current == RootApprovalPolicy.TIMED_SESSION) {
+            val exp = sessionExpiresAt
+            if (exp == null || System.currentTimeMillis() >= exp || RootConfirmation.defaultIsLocked(app)) {
+                expireTimedSession("expired")
+                return RootApprovalPolicy.ASK_EVERY_TIME
+            }
+        }
+        return current
+    }
+
+    private fun expireTimedSession(reason: String) {
+        val changed = synchronized(stateLock) {
+            if (policy != RootApprovalPolicy.TIMED_SESSION) false
+            else {
+                clearTimedSessionLocked()
+                policy = RootApprovalPolicy.ASK_EVERY_TIME
+                true
+            }
+        }
+        if (changed) {
+            appendAudit("native", "root.session", reason, "locked")
+            emitGateStatus()
+        }
+    }
+
+    private fun clearTimedSessionLocked() {
+        sessionExpiryFuture?.cancel(false)
+        sessionExpiryFuture = null
+        sessionExpiresAt = null
+        screenReceiver?.let {
+            runCatching { app.unregisterReceiver(it) }
+            screenReceiver = null
+        }
+        cancelTimedSessionNotification()
+    }
+
+    private fun registerScreenLockRevokerLocked() {
+        if (screenReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+                    expireTimedSession("screenOff")
+                }
+            }
+        }
+        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                app.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                app.registerReceiver(receiver, filter)
+            }
+            screenReceiver = receiver
+        }
+    }
+
+    private fun showTimedSessionNotification() {
+        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        if (!nm.areNotificationsEnabled()) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            nm.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_SESSION,
+                    AppStrings.get(app, R.string.root_session_channel),
+                    NotificationManager.IMPORTANCE_LOW,
+                ),
+            )
+        }
+        val openIntent = Intent(app, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val pi = PendingIntent.getActivity(
+            app,
+            NOTIFY_SESSION_ID,
+            openIntent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(app, CHANNEL_SESSION)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(app)
+        }
+        nm.notify(
+            NOTIFY_SESSION_ID,
+            builder.setSmallIcon(R.drawable.ic_stat_dsh)
+                .setContentTitle(AppStrings.get(app, R.string.root_session_notify_title))
+                .setContentText(AppStrings.get(app, R.string.root_session_notify_text))
+                .setOngoing(true)
+                .setContentIntent(pi)
+                .build(),
+        )
+    }
+
+    private fun cancelTimedSessionNotification() {
+        runCatching {
+            val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            nm.cancel(NOTIFY_SESSION_ID)
+        }
+    }
+
+    private fun bridgeStatusMap(): Map<String, Any?> {
+        val g = gate.current()
+        val effective = effectivePolicy()
+        return linkedMapOf(
+            "unlocked" to g.unlocked,
+            "bridgeEnabled" to (g.unlocked && bridgeEnabled),
+            "policy" to effective.wire,
+            "authorized" to (g.unlocked && (authorized || daemon.connected)),
+            "activePty" to pty.activeCount(),
+            "sessionExpiresAt" to if (effective == RootApprovalPolicy.TIMED_SESSION) sessionExpiresAt else null,
+            "audit" to recentAudit(),
+        )
+    }
+
+    private fun formatConfirmDetail(client: String, method: String, summary: String): String = when (method) {
+        "root.exec" -> AppStrings.get(app, R.string.root_confirm_exec, client, summary)
+        else -> AppStrings.get(app, R.string.root_confirm_fs_op, client, method, summary)
+    }
+
+    private fun appendAudit(client: String, method: String, target: String, outcome: String) {
+        val entry = AuditEntry(System.currentTimeMillis(), client, method, target.take(160), outcome)
+        synchronized(auditLock) {
+            auditLog.addLast(entry)
+            while (auditLog.size > MAX_AUDIT_ENTRIES) auditLog.removeFirst()
+        }
+    }
+
+    private fun recentAudit(): List<Map<String, Any?>> = synchronized(auditLock) {
+        auditLog.map { it.toMap() }
+    }
+
+    private fun emitGateStatus() {
+        emitEvent(mapOf("kind" to "gate") + status())
+    }
+
+    private fun emitEvent(event: Map<String, Any?>) {
+        if (sinks.isEmpty()) return
+        main.post {
+            for (sink in sinks) {
+                runCatching { sink.emit(event) }
+            }
+        }
+    }
+
+    companion object {
+        private const val PREFS = "dsh_root_v1"
+        private const val K_BRIDGE_ENABLED = "bridgeEnabled"
+        private const val K_POLICY = "policy"
+        private const val K_TCP_FALLBACK = "tcpFallback"
+        private const val CHANNEL_SESSION = "dsh-root-session"
+        private const val NOTIFY_SESSION_ID = 4202
+        private const val MAX_AUDIT_ENTRIES = 50
+        private const val MIN_SESSION_TTL_MS = 60_000L
+        private const val DEFAULT_SESSION_TTL_MS = 15L * 60_000L
+        private const val MAX_SESSION_TTL_MS = 60L * 60_000L
+
+        @Volatile private var instance: RootController? = null
+
+        fun get(context: Context): RootController =
+            instance ?: synchronized(this) {
+                instance ?: RootController(context.applicationContext).also { instance = it }
+            }
+
+        fun peek(): RootController? = instance
+    }
+}
