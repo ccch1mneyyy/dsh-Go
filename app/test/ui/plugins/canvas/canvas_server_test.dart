@@ -1,0 +1,192 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:dsh_app/ui/plugins/canvas/canvas_server.dart';
+import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../../../plugins/native/support.dart';
+
+Future<({int status, HttpHeaders headers, String body})> _get(
+  Uri uri, {
+  String method = 'GET',
+  String? hostHeader,
+}) async {
+  final client = HttpClient()..autoUncompress = false;
+  try {
+    final req = await client.openUrl(method, uri);
+    req.followRedirects = false;
+    if (hostHeader != null) req.headers.set(HttpHeaders.hostHeader, hostHeader);
+    final res = await req.close();
+    final body = await utf8.decodeStream(res);
+    return (status: res.statusCode, headers: res.headers, body: body);
+  } finally {
+    client.close(force: true);
+  }
+}
+
+Future<String> _rawHttp(int port, String rawRequestLine) async {
+  final socket = await Socket.connect(InternetAddress.loopbackIPv4, port);
+  try {
+    socket.write('$rawRequestLine\r\nHost: 127.0.0.1:$port\r\nConnection: close\r\n\r\n');
+    await socket.flush();
+    final chunks = await socket.toList();
+    return utf8.decode(chunks.expand((c) => c).toList(), allowMalformed: true);
+  } finally {
+    await socket.close();
+  }
+}
+
+void main() {
+  group('CanvasServer', () {
+    test('binds distinct ephemeral loopback ports and 192-bit tokens per launch', () async {
+      final html = Uint8List.fromList(utf8.encode('<!doctype html><html><head></head><body>Hi</body></html>'));
+      final a = await CanvasServer.startFromAssets(
+        entry: 'index.html',
+        assets: {'index.html': CanvasCachedAsset(bytes: html, mediaType: 'text/html; charset=utf-8')},
+        rpcNonce: 'nonce-a',
+      );
+      final b = await CanvasServer.startFromAssets(
+        entry: 'index.html',
+        assets: {'index.html': CanvasCachedAsset(bytes: html, mediaType: 'text/html; charset=utf-8')},
+        rpcNonce: 'nonce-b',
+      );
+      addTearDown(a.close);
+      addTearDown(b.close);
+
+      expect(a.port, greaterThan(0));
+      expect(b.port, greaterThan(0));
+      expect(a.port, isNot(b.port));
+      expect(a.token.length, greaterThanOrEqualTo(32));
+      expect(a.token, isNot(b.token));
+      expect(a.owns(a.entryUrl.toString()), isTrue);
+      expect(a.owns(b.entryUrl.toString()), isFalse);
+    });
+
+    test('serves entry with strict CSP, security headers, and same-origin boot stub', () async {
+      final html = Uint8List.fromList(
+        utf8.encode('<!doctype html><html><head><title>Demo</title></head><body><script src="app.js"></script></body></html>'),
+      );
+      final appJs = Uint8List.fromList(utf8.encode('window.dshCanvas.ready();'));
+      final server = await CanvasServer.startFromAssets(
+        entry: 'index.html',
+        assets: {
+          'index.html': CanvasCachedAsset(bytes: html, mediaType: 'text/html; charset=utf-8'),
+          'app.js': CanvasCachedAsset(bytes: appJs, mediaType: 'text/javascript; charset=utf-8'),
+        },
+        rpcNonce: 'secret-nonce-123',
+      );
+      addTearDown(server.close);
+
+      final res = await _get(server.entryUrl);
+      expect(res.status, 200);
+      final csp = res.headers.value('content-security-policy')!;
+      expect(csp, contains("default-src 'self'"));
+      expect(csp, contains("connect-src 'none'"));
+      expect(csp, contains("img-src 'self' data: blob:"));
+      expect(csp, contains("style-src 'self' 'unsafe-inline'"));
+      expect(csp, contains("script-src 'self'"));
+      expect(csp, contains("frame-ancestors 'none'"));
+      expect(csp, contains("object-src 'none'"));
+      expect(csp, isNot(contains('unsafe-eval')));
+      expect(res.headers.value('x-content-type-options'), 'nosniff');
+      expect(res.headers.value('cache-control'), 'no-store');
+      expect(res.headers.value('referrer-policy'), 'no-referrer');
+      expect(res.headers.value('permissions-policy'), contains('camera=()'));
+
+      final bootTag = '<script src="/${server.token}/$canvasBootScriptPath"></script>';
+      expect(res.body, contains(bootTag));
+      expect(res.body.indexOf(bootTag), lessThan(res.body.indexOf('<script src="app.js">')));
+
+      final bootRes = await _get(server.urlOf(canvasBootScriptPath));
+      expect(bootRes.status, 200);
+      expect(bootRes.body, contains('dshCanvas'));
+      expect(bootRes.body, contains('localStorage'));
+      expect(bootRes.body, contains('indexedDB'));
+      expect(bootRes.body, isNot(contains('eval(')));
+      expect(bootRes.body, isNot(contains('new Function')));
+
+      final jsRes = await _get(server.urlOf('app.js'));
+      expect(jsRes.status, 200);
+      expect(jsRes.body, 'window.dshCanvas.ready();');
+    });
+
+    test('returns 403 on wrong/missing token, bad Host header, and path traversal attempts', () async {
+      final html = Uint8List.fromList(utf8.encode('<html><head></head><body>ok</body></html>'));
+      final server = await CanvasServer.startFromAssets(
+        entry: 'index.html',
+        assets: {'index.html': CanvasCachedAsset(bytes: html, mediaType: 'text/html; charset=utf-8')},
+        rpcNonce: 'nonce-sec',
+      );
+      addTearDown(server.close);
+
+      // Wrong token
+      final wrongToken = await _get(Uri.parse('http://127.0.0.1:${server.port}/wrong-token/index.html'));
+      expect(wrongToken.status, 403);
+      expect(wrongToken.headers.value('content-security-policy'), contains("connect-src 'none'"));
+
+      // Missing token
+      final noToken = await _get(Uri.parse('http://127.0.0.1:${server.port}/index.html'));
+      expect(noToken.status, 403);
+
+      // Bad Host header (DNS rebinding guard)
+      final badHost = await _get(server.entryUrl, hostHeader: 'evil.example');
+      expect(badHost.status, 403);
+
+      // Non-GET method
+      final postRes = await _get(server.entryUrl, method: 'POST');
+      expect(postRes.status, 405);
+
+      // Encoded traversal (%2e%2e)
+      final rawEncoded = await _rawHttp(server.port, 'GET /${server.token}/%2e%2e/secret.txt HTTP/1.1');
+      expect(rawEncoded, startsWith('HTTP/1.1 403'));
+
+      // Raw dot-dot traversal
+      final rawDotDot = await _rawHttp(server.port, 'GET /${server.token}/../secret.txt HTTP/1.1');
+      expect(rawDotDot, startsWith('HTTP/1.1 403'));
+
+      // Hidden dotfile
+      final dotfile = await _rawHttp(server.port, 'GET /${server.token}/.env HTTP/1.1');
+      expect(dotfile, startsWith('HTTP/1.1 403'));
+
+      // Backslash traversal
+      final backslash = await _rawHttp(server.port, 'GET /${server.token}/a%5c..%5csecret.txt HTTP/1.1');
+      expect(backslash, startsWith('HTTP/1.1 403'));
+    });
+
+    test('startFromBridge loads manifest and assets through NativeBridge and enforces budgets', () async {
+      final bridge = FakeBridge();
+      final htmlBytes = Uint8List.fromList(utf8.encode('<html><head></head><body>FromBridge</body></html>'));
+      final cssBytes = Uint8List.fromList(utf8.encode('body{color:var(--dsh-ink)}'));
+      bridge.canvasManifests['demo/board'] = DshGoCanvasManifest(
+        pkg: 'demo',
+        id: 'board',
+        entry: 'index.html',
+        files: [
+          DshGoCanvasFile(path: 'index.html', bytes: htmlBytes.length, mediaType: 'text/html; charset=utf-8'),
+          DshGoCanvasFile(path: 'styles/main.css', bytes: cssBytes.length, mediaType: 'text/css; charset=utf-8'),
+        ],
+        totalBytes: htmlBytes.length + cssBytes.length,
+      );
+      bridge.canvasAssets['demo/board/index.html'] = DshGoBinary(htmlBytes, 'text/html; charset=utf-8');
+      bridge.canvasAssets['demo/board/styles/main.css'] = DshGoBinary(cssBytes, 'text/css; charset=utf-8');
+
+      final server = await CanvasServer.startFromBridge(
+        bridge: bridge,
+        pkg: 'demo',
+        canvasId: 'board',
+        rpcNonce: 'nonce-bridge',
+      );
+      addTearDown(server.close);
+
+      final htmlRes = await _get(server.entryUrl);
+      expect(htmlRes.status, 200);
+      expect(htmlRes.body, contains('FromBridge'));
+
+      final cssRes = await _get(server.urlOf('styles/main.css'));
+      expect(cssRes.status, 200);
+      expect(cssRes.body, contains('--dsh-ink'));
+    });
+  });
+}

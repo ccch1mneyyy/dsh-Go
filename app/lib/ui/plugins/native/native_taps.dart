@@ -41,6 +41,7 @@ import '../../root/root_settings_sheet.dart';
 import '../../settings/index/settings_pages.dart' show SettingsIndex, settingsPageForLink;
 import '../../settings/settings_screen.dart';
 import '../../terminal/terminal_open.dart' show openRootTerminal, openTerminal;
+import '../canvas/canvas_view.dart' show openNativeCanvasScreen;
 import 'native_panel.dart';
 import 'native_prompt_sheet.dart';
 import 'native_voice_consent.dart';
@@ -91,8 +92,9 @@ typedef NativeCanvasOpener = Future<void> Function(
   Map<String, Object?> params,
 });
 
-/// Overridden by the canvas runtime when mounted; null degrades to `fallbackPanel`.
-final nativeCanvasOpenerProvider = Provider<NativeCanvasOpener?>((ref) => null);
+/// Default canvas opener pointing to the sandboxed offline canvas screen;
+/// tests may override it and platforms without WebView degrade to `fallbackPanel`.
+final nativeCanvasOpenerProvider = Provider<NativeCanvasOpener?>((ref) => openNativeCanvasScreen);
 
 /// Hands the chat screen's composer (and its [ref], for controls drawn by
 /// plain widgets such as a reply's menu) to the plugin controls below it.

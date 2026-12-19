@@ -17,6 +17,7 @@ import '../../common/empty_view.dart';
 import '../../common/list_page_row.dart';
 import '../../shell/page_frame.dart';
 import '../../theme/app_icons.dart';
+import '../canvas/canvas_view.dart' show NativeCanvasEntryCard;
 import 'native_panel.dart';
 
 /// `3.2 KB`, `860 B`.
@@ -70,7 +71,7 @@ List<String> nativePackagesOf(PluginBundle bundle) => {
     if (row.moduleName.isNotEmpty) row.moduleName,
 }.toList();
 
-/// The panels [package] asked to show on its own detail page.
+/// The panels and offline canvases [package] asked to show on its own detail page.
 class NativePluginPanels extends ConsumerWidget {
   const NativePluginPanels({super.key, required this.package});
 
@@ -78,22 +79,42 @@ class NativePluginPanels extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    if (!ref.watch(nativeSurfaceOnProvider((package, NativeSurface.panel)))) return const SizedBox.shrink();
-    final panels = ref.watch(
-      nativeContributionsProvider.select(
-        (c) => c.plugin(package)?.panels.where((p) => p.placement.contains(DshGoPanel.pluginPage)).toList(),
-      ),
-    );
-    if (panels == null || panels.isEmpty) return const SizedBox.shrink();
+    final panelsOn = ref.watch(nativeSurfaceOnProvider((package, NativeSurface.panel)));
+    final canvasesOn = ref.watch(nativeSurfaceOnProvider((package, NativeSurface.canvases)));
+    final panels = panelsOn
+        ? ref.watch(
+            nativeContributionsProvider.select(
+              (c) => c.plugin(package)?.panels.where((p) => p.placement.contains(DshGoPanel.pluginPage)).toList(),
+            ),
+          )
+        : null;
+    final canvases = canvasesOn
+        ? ref.watch(
+            nativeContributionsProvider.select(
+              (c) => c.plugin(package)?.canvases.where((x) => x.placement.contains(DshGoPanel.pluginPage)).toList(),
+            ),
+          )
+        : null;
+    if ((panels == null || panels.isEmpty) && (canvases == null || canvases.isEmpty)) {
+      return const SizedBox.shrink();
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final panel in panels)
-          Padding(
-            key: ValueKey('plugin-page-panel|$package|${panel.id}'),
-            padding: const EdgeInsets.only(top: 12),
-            child: NativePanelView(panel: panel),
-          ),
+        if (panels != null)
+          for (final panel in panels)
+            Padding(
+              key: ValueKey('plugin-page-panel|$package|${panel.id}'),
+              padding: const EdgeInsets.only(top: 12),
+              child: NativePanelView(panel: panel),
+            ),
+        if (canvases != null)
+          for (final canvas in canvases)
+            Padding(
+              key: ValueKey('plugin-page-canvas|$package|${canvas.id}'),
+              padding: const EdgeInsets.only(top: 12),
+              child: NativeCanvasEntryCard(canvas: canvas),
+            ),
       ],
     );
   }
