@@ -32,7 +32,7 @@ export function createPluginMcpLender(getPluginMcpServers, { logger } = {}) {
       for (const entry of raw) {
         if (!entry || typeof entry !== 'object') continue;
         const { name, command, args, env } = entry;
-        if (typeof name !== 'string' || !PLUGIN_MCP_NAME.test(name) || RESERVED_PLUGIN_MCP_NAMES.has(name) || seen.has(name)) continue;
+        if (typeof name !== 'string' || !PLUGIN_MCP_NAME.test(name) || RESERVED_PLUGIN_MCP_NAMES.has(name.toLowerCase()) || seen.has(name)) continue;
         if (typeof command !== 'string' || !command.trim()) continue;
         if (!Array.isArray(args) || args.length === 0 || args.some(arg => typeof arg !== 'string')) continue;
         // Claude < 2.1.326 requires env === undefined on every lent MCP server for argv delivery.

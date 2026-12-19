@@ -124,9 +124,12 @@ function createMockPhoneBridge(t, {
   };
 }
 
-function spawnShim(entry, t) {
+function spawnShim(entry, t, { env } = {}) {
   assert.equal('env' in entry, false, 'phone MCP server must not set env (Claude < 2.1.326 argv compatibility)');
-  const child = spawn(entry.command, entry.args, { stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn(entry.command, entry.args, {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    ...(env ? { env } : {}),
+  });
   const stderr = [];
   child.stderr.setEncoding('utf8').on('data', chunk => stderr.push(chunk));
   t.after(() => { if (!child.killed) child.kill(); });
@@ -493,4 +496,56 @@ test('PhoneMcpProxy treats explicit JSON-RPC refusal on phone-run-end as final w
   await waitFor(() => bridge.runEnds.length === 1, 2_000, 'refused run-end');
   await new Promise(resolve => setTimeout(resolve, 120));
   assert.equal(bridge.runEnds.length, 1, 'explicit protocol refusal must not retry');
+});
+
+test('phone-mcp-shim connects directly over node:http, ignores proxy env vars, and reports unavailable proxy cleanly', async t => {
+  const shimSource = readFileSync(new URL('../bridge/dsh-go-bridge/lib/agents/phone-mcp-shim.js', import.meta.url), 'utf8');
+  assert.equal(/\bfetch\s*\(/.test(shimSource), false, 'shim must not use global fetch() (300s undici headersTimeout / proxy interception)');
+  assert.match(shimSource, /from\s+['"]node:http['"]/);
+
+  const root = mkdtempSync(join(tmpdir(), 'phone-mcp-direct-http-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const bridge = createMockPhoneBridge(t);
+  const port = await bridge.ready;
+  const cfgFile = join(root, 'bridge.json');
+  writeFileSync(cfgFile, JSON.stringify({ tcpPort: port, token: bridge.token }));
+
+  const proxy = new PhoneMcpProxy({ dataRoot: root, enabled: true, configPath: cfgFile });
+  t.after(() => proxy.close());
+  const { hub, hosts, sessions } = makeFakeHub(t, { dataRoot: root, mcpLenders: [proxy] });
+
+  await hub.start({ backendId: 'codex', target: { kind: 'create', cwd: root } });
+  const serverSpec = hosts[0].mcpServers.find(s => s.name === 'phone');
+  // Point every proxy env var at a dead loopback port with empty NO_PROXY to prove node:http bypasses proxies.
+  const shim = spawnShim(serverSpec, t, {
+    env: {
+      ...process.env,
+      NODE_USE_ENV_PROXY: '1',
+      HTTP_PROXY: 'http://127.0.0.1:1',
+      HTTPS_PROXY: 'http://127.0.0.1:1',
+      ALL_PROXY: 'http://127.0.0.1:1',
+      http_proxy: 'http://127.0.0.1:1',
+      NO_PROXY: '',
+      no_proxy: '',
+    },
+  });
+
+  const init = await shim.request('initialize', { protocolVersion: '2025-11-25' });
+  assert.equal(init.result.protocolVersion, '2025-11-25');
+  const listed = await shim.request('tools/list');
+  assert.deepEqual(listed.result.tools.map(tool => tool.name), ['screen', 'handoff']);
+  sessions[0].emit([{ type: 'turn.start', turn: 1 }]);
+  const call = await shim.request('tools/call', { name: 'screen', arguments: {} });
+  assert.equal(call.result.isError, false);
+  assert.equal(call.result.content[0].text, 'ran screen');
+
+  // Closing the loopback proxy makes subsequent tools/call return isError and tools/list return JSON-RPC -32603.
+  await proxy.close();
+  const unavailableCall = await shim.request('tools/call', { name: 'screen', arguments: {} });
+  assert.equal(unavailableCall.result.isError, true);
+  assert.match(unavailableCall.result.content[0].text, /Phone bridge unavailable/);
+  const unavailableList = await shim.request('tools/list');
+  assert.equal(unavailableList.error.code, -32603);
+  assert.match(unavailableList.error.message, /Phone bridge unavailable/);
 });

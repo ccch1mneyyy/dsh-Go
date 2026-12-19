@@ -64,18 +64,18 @@ test('plugin MCP is absent when uninstalled, visible on create and resume once e
 
   // 2. Installed & enabled: newly created session immediately gets plugin MCP.
   registered = [{
-    pkg: 'dsh-host-root',
+    pkg: 'sample-root-ext',
     id: 'host-root',
     name: 'host_root',
     command: process.execPath,
-    args: ['/plugins/dsh-host-root/lib/mcp-server.mjs'],
+    args: ['/plugins/sample-root-ext/lib/mcp-server.mjs'],
     trusted: false,
   }];
   const k2 = await hub.start({ backendId: 'codex', target: { kind: 'create', cwd: root } });
   assert.deepEqual(hosts[1].host.mcpServers, [{
     name: 'host_root',
     command: process.execPath,
-    args: ['/plugins/dsh-host-root/lib/mcp-server.mjs'],
+    args: ['/plugins/sample-root-ext/lib/mcp-server.mjs'],
     trusted: false,
   }]);
   assert.equal('env' in hosts[1].host.mcpServers[0], false);
@@ -100,10 +100,15 @@ test('createPluginMcpLender rejects env, reserved names, malformed entries, and 
     null,
     'not-an-object',
     { name: 'phone', command: process.execPath, args: ['a.js'], trusted: true },
+    { name: 'Phone', command: process.execPath, args: ['a.js'], trusted: false },
     { name: 'peers', command: process.execPath, args: ['a.js'], trusted: false },
+    { name: 'PEERS', command: process.execPath, args: ['a.js'], trusted: false },
     { name: 'dsh', command: process.execPath, args: ['a.js'], trusted: false },
+    { name: 'DSH', command: process.execPath, args: ['a.js'], trusted: false },
     { name: 'ask_dsh', command: process.execPath, args: ['a.js'], trusted: false },
+    { name: 'Ask_Dsh', command: process.execPath, args: ['a.js'], trusted: false },
     { name: 'dsh-go', command: process.execPath, args: ['a.js'], trusted: false },
+    { name: 'DSH-GO', command: process.execPath, args: ['a.js'], trusted: false },
     { name: '-bad-leading', command: process.execPath, args: ['a.js'], trusted: false },
     { name: 'bad space', command: process.execPath, args: ['a.js'], trusted: false },
     { name: 'has_env', command: process.execPath, args: ['a.js'], env: { SECRET: '1' }, trusted: false },
