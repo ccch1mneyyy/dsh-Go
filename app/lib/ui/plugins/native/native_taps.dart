@@ -28,6 +28,7 @@ import '../../../plugins/native/native_state.dart';
 import '../../../plugins/native/native_surface.dart';
 import '../../../state/android_features.dart';
 import '../../../state/attachments.dart' show DraftAttachment;
+import '../../../state/chat_reveal.dart';
 import '../../../state/chat_state.dart';
 import '../../../state/composer_insert.dart';
 import '../../../state/hosts_state.dart';
@@ -37,7 +38,11 @@ import '../../../ui_config/ui_config_model.dart';
 import '../../features/all_features_page.dart' show dshWebOpenerProvider;
 import '../../common/app_dialog.dart';
 import '../../features/feature_catalog.dart';
+import '../../files/files_page.dart' show WorkspaceFilesPage;
 import '../../root/root_settings_sheet.dart';
+import '../../session/agent_conversation_panel.dart' show AgentConversationPanel, openAgentDetail;
+import '../../session/session_artifacts.dart' show SessionArtifactsPage;
+import '../../session/session_detail_page.dart' show SessionDetailPage, SessionTab;
 import '../../settings/index/settings_pages.dart' show SettingsIndex, settingsPageForLink;
 import '../../settings/settings_screen.dart';
 import '../../terminal/terminal_open.dart' show openRootTerminal, openTerminal;
@@ -89,6 +94,7 @@ typedef NativeCanvasOpener = Future<void> Function(
   WidgetRef ref,
   NativeCanvas canvas, {
   String? sessionId,
+  String backend,
   Map<String, Object?> params,
 });
 
@@ -215,6 +221,14 @@ class _NativeInvokeGuard {
 /// Toasts per plugin, at most one every 2 s.
 final _toasts = ToastThrottle();
 
+String _backendOf(DshGoScope scope, NativeComposerHost? composer) {
+  if (scope.backend case final b? when b.isNotEmpty) return b;
+  if (composer is NativeBackendComposerHost && composer.backend.isNotEmpty) return composer.backend;
+  return 'dsh';
+}
+
+bool _isExternalSessionId(String? id) => id != null && id.startsWith('ext:');
+
 /// A tap on [action] (a capsule, menu item, or v1.5 action). [message] / [diff]
 /// travel only to plugins that declared the corresponding `wants`.
 Future<void> runNativeAction(
@@ -246,7 +260,12 @@ Future<void> runNativeAction(
     final plugin = ref.read(nativeContributionsProvider).plugin(action.package);
     final panel = plugin?.panels.where((p) => p.id == panelId).firstOrNull;
     if (panel != null) {
-      await openNativePanel(context, panel, sessionId: scope.sessionId ?? composer?.sessionId);
+      await openNativePanel(
+        context,
+        panel,
+        sessionId: scope.sessionId ?? composer?.sessionId,
+        backend: _backendOf(scope, composer),
+      );
     }
     return;
   }
@@ -945,26 +964,35 @@ Future<void> _runEffect(
   final l10n = context.l10n;
   composer ??= NativeComposerScope.maybeOf(context);
   final sessionId = scope.sessionId ?? composer?.sessionId;
+  final backend = _backendOf(scope, composer);
   switch (effect) {
     case InsertEffect(:final text):
       insertIntoComposer(context, ref, text, sessionId: sessionId, composer: composer, onReveal: onReveal);
     case CommandEffect(:final line):
-      await runComposerCommand(context, ref, line, sessionId: sessionId);
+      await runComposerCommand(context, ref, line, sessionId: sessionId, backend: backend);
     case OpenEffect(:final page?, :final params):
-      await openNativePage(context, ref, page, sessionId: sessionId, params: params, onReveal: onReveal);
+      await openNativePage(
+        context,
+        ref,
+        page,
+        sessionId: sessionId,
+        backend: backend,
+        params: params,
+        onReveal: onReveal,
+      );
     case OpenEffect(:final panel?):
       final target = plugin.panels.where((p) => p.id == panel).firstOrNull;
       if (target == null) {
         issues.add(NativeIssue('/effects', l10n.plugslotsIssueUnknownPage('panel:$panel')));
       } else {
-        await openNativePanel(context, target, sessionId: sessionId);
+        await openNativePanel(context, target, sessionId: sessionId, backend: backend);
       }
     case OpenEffect(:final canvas?, :final params):
       final target = plugin.canvases.where((c) => c.id == canvas).firstOrNull;
       if (target == null) {
         issues.add(NativeIssue('/effects', l10n.plugslotsIssueUnknownPage('canvas:$canvas')));
       } else {
-        await openNativeCanvas(context, ref, plugin, target, sessionId: sessionId, params: params);
+        await openNativeCanvas(context, ref, plugin, target, sessionId: sessionId, backend: backend, params: params);
       }
     case LinkEffect(:final url):
       await openConfirmedLink(context, url, stillCurrent: stillCurrent);
@@ -1027,17 +1055,18 @@ Future<void> openNativeCanvas(
   NativePlugin plugin,
   NativeCanvas canvas, {
   String? sessionId,
+  String backend = 'dsh',
   Map<String, Object?> params = const {},
 }) async {
   final opener = ref.read(nativeCanvasOpenerProvider);
   if (opener != null && nativeCanvasWebViewSupported) {
-    await opener(context, ref, canvas, sessionId: sessionId, params: params);
+    await opener(context, ref, canvas, sessionId: sessionId, backend: backend, params: params);
     return;
   }
   if (canvas.fallbackPanel case final panelId?) {
     final fallback = plugin.panels.where((p) => p.id == panelId).firstOrNull;
     if (fallback != null) {
-      await openNativePanel(context, fallback, sessionId: sessionId);
+      await openNativePanel(context, fallback, sessionId: sessionId, backend: backend);
       return;
     }
   }
@@ -1140,14 +1169,39 @@ void attachIntoComposer(
   inserts.request(ComposerInsert.attachments(drafts, sessionId: sessionId));
 }
 
-/// `/name args` in [sessionId]; a short note without an open conversation.
-Future<void> runComposerCommand(BuildContext context, WidgetRef ref, String line, {String? sessionId}) async {
-  if (sessionId == null) {
+/// `/name args` in a DSH [sessionId]; refuses without an open DSH conversation
+/// so external-agent `ext:<backend>:<id>` keys never hit DSH `chatProvider`.
+Future<void> runComposerCommand(
+  BuildContext context,
+  WidgetRef ref,
+  String line, {
+  String? sessionId,
+  String backend = 'dsh',
+}) async {
+  if (sessionId == null || _isExternalSessionId(sessionId) || backend != 'dsh') {
     _toast(context, context.l10n.plugslotsNeedsChat);
     return;
   }
   await ref.read(chatProvider(sessionId).notifier).runCommand(line);
 }
+
+SessionTab? _sessionTabForParam(Object? raw) => switch (raw) {
+  'overview' => SessionTab.trajectory,
+  'progress' => SessionTab.progress,
+  'files' => SessionTab.files,
+  'subagents' => SessionTab.subagents,
+  'plugins' => SessionTab.plugins,
+  _ => null,
+};
+
+String? _agentPaneForParam(Object? raw) => switch (raw) {
+  'overview' => AgentConversationPanel.info,
+  'progress' => AgentConversationPanel.progress,
+  'files' => AgentConversationPanel.changes,
+  'subagents' => AgentConversationPanel.subagents,
+  'plugins' => AgentConversationPanel.plugins,
+  _ => null,
+};
 
 /// An app page by its ui.json / 全部功能 id, `new-chat`, `settings`, or `session`,
 /// optionally carrying validated v1.5 [params].
@@ -1156,6 +1210,7 @@ Future<void> openNativePage(
   WidgetRef ref,
   String id, {
   String? sessionId,
+  String backend = 'dsh',
   Map<String, Object?> params = const {},
   VoidCallback? onReveal,
 }) async {
@@ -1170,6 +1225,7 @@ Future<void> openNativePage(
   if (os != 'ohos' && SettingsIndex.ohosOnlyLink(page)) return;
   final navigator = Navigator.of(context);
   final effectiveSession = params['sessionId'] is String ? params['sessionId'] as String : sessionId;
+  final isExternal = _isExternalSessionId(effectiveSession) || (backend != 'dsh' && params['sessionId'] == null);
   switch (page) {
     case 'new-chat':
       final sessions = ref.read(currentSessionProvider.notifier);
@@ -1178,23 +1234,57 @@ Future<void> openNativePage(
       sessions.select(null);
       return;
     case 'session':
-      if (effectiveSession == null || effectiveSession.isEmpty) return;
+      if (effectiveSession == null || effectiveSession.isEmpty || _isExternalSessionId(effectiveSession)) return;
+      final messageId = params['messageId'] is String && (params['messageId'] as String).isNotEmpty
+          ? params['messageId'] as String
+          : null;
       final sessions = ref.read(currentSessionProvider.notifier);
       navigator.popUntil((route) => route.isFirst);
       onReveal?.call();
       sessions.select(effectiveSession);
+      if (messageId != null) {
+        ref.read(chatRevealProvider.notifier).reveal(effectiveSession, messageId: messageId, toTurn: true);
+      }
       return;
-    case 'terminal' when params.isNotEmpty:
+    case 'session-detail':
+      if (isExternal) {
+        openAgentDetail(context, pane: _agentPaneForParam(params['tab']));
+        return;
+      }
+      if (effectiveSession == null || effectiveSession.isEmpty) {
+        _toast(context, context.l10n.plugslotsNeedsChat);
+        return;
+      }
+      SessionDetailPage.open(context, effectiveSession, tab: _sessionTabForParam(params['tab']));
+      return;
+    case 'files':
+      if (effectiveSession == null || effectiveSession.isEmpty || _isExternalSessionId(effectiveSession)) {
+        _toast(context, context.l10n.plugslotsNeedsChat);
+        return;
+      }
+      final relPath = params['path'] is String ? params['path'] as String : '';
+      await navigator.push(WorkspaceFilesPage.route(effectiveSession, initialPath: relPath));
+      return;
+    case 'artifacts':
+      if (effectiveSession == null || effectiveSession.isEmpty || _isExternalSessionId(effectiveSession)) {
+        _toast(context, context.l10n.plugslotsNeedsChat);
+        return;
+      }
+      final targetPath = params['path'] is String ? params['path'] as String : null;
+      await navigator.push(SessionArtifactsPage.route(effectiveSession, initialPath: targetPath));
+      return;
+    case 'terminal' when params.isNotEmpty || _isExternalSessionId(effectiveSession):
       await openTerminal(
         context,
         ref,
-        sessionId: effectiveSession,
+        sessionId: _isExternalSessionId(effectiveSession) ? null : effectiveSession,
         cwd: params['cwd'] is String ? params['cwd'] as String : null,
         command: params['initialInput'] is String ? params['initialInput'] as String : null,
       );
       return;
     case 'settings':
-      await navigator.push(MaterialPageRoute<void>(builder: (_) => const SettingsScreen()));
+      final section = params['section'] is String ? params['section'] as String : null;
+      await navigator.push(MaterialPageRoute<void>(builder: (_) => SettingsScreen(initialSection: section)));
       return;
   }
   final item = [for (final section in featureSections) ...section.items].where((i) => i.id == page).firstOrNull;
@@ -1206,7 +1296,7 @@ Future<void> openNativePage(
     return;
   }
   if (!context.mounted) return;
-  if (item.needsSession && effectiveSession == null) {
+  if (item.needsSession && (effectiveSession == null || (item.requiresDsh && _isExternalSessionId(effectiveSession)))) {
     _toast(context, context.l10n.plugslotsNeedsChat);
     return;
   }

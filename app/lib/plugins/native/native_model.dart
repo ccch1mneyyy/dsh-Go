@@ -972,6 +972,42 @@ class NativePlugin {
   bool get wantsMessage => wants.contains('message');
   bool get wantsDiff => wants.contains('diff');
 
+  /// Whether this plugin supports [backend] (`'dsh'` or an external agent id)
+  /// across its declared contribution `backends`. A hook-only plugin with no
+  /// backend-scoped entries defaults to `dshGoDefaultBackends` (`['dsh']`).
+  bool supportsBackend(String backend) {
+    final allBackends = <List<String>>[
+      for (final a in composerActions) a.backends,
+      for (final a in messageActions) a.backends,
+      for (final s in strips) s.backends,
+      for (final p in panels) p.backends,
+      for (final a in composerTools) a.backends,
+      for (final a in sessionActions) a.backends,
+      if (turnNoteFeeds.isNotEmpty)
+        for (final f in turnNoteFeeds) f.backends
+      else
+        for (final _ in turnNotes) dshGoDefaultBackends,
+      for (final s in settingsItems) s.backends,
+      for (final a in chatHeaderActions) a.backends,
+      for (final s in emptyStateStarters) s.backends,
+      for (final a in quickPanelEntries) a.backends,
+      for (final a in drawerShortcuts) a.backends,
+      for (final b in drawerSessionBadges) b.backends,
+      for (final c in overviewCards) c.backends,
+      for (final a in filesActions) a.backends,
+      for (final a in diffActions) a.backends,
+      for (final a in artifactsActions) a.backends,
+      for (final a in terminalToolbar) a.backends,
+      for (final c in composerCommands) c.backends,
+      for (final m in composerMentions) m.backends,
+      for (final f in messageFences) f.backends,
+      for (final d in composerDocks) d.backends,
+      for (final c in canvases) c.backends,
+    ];
+    if (allBackends.isEmpty) return dshGoMatchesBackend(dshGoDefaultBackends, backend);
+    return allBackends.any((b) => dshGoMatchesBackend(b, backend));
+  }
+
   bool get hasV15Surface =>
       settingsItems.isNotEmpty ||
       chatHeaderActions.isNotEmpty ||

@@ -3,9 +3,25 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { performance } from "node:perf_hooks";
 import { APP_LIFECYCLE_EVENTS, LIFECYCLE_EVENTS, LIMITS, PKG, PROTOCOL } from "./limits.js";
-import { call, chars, cleanBlock, cleanLine, errorText, isPlainObject, normalizeScope, truncateChars, utf8Bytes, withTimeout } from "./util.js";
+import { call, chars, cleanBlock, cleanLine, errorText, isPlainObject, matchesBackend, normalizeScope, truncateChars, utf8Bytes, withTimeout } from "./util.js";
 
 const MAX_TOOL_NAMES = 256;
+const RESOURCE_SURFACES = new Set(["media", "micro", "overlays"]);
+
+/** Whether a plugin's declared contribution `backends` allow running hooks for `backend`. */
+function pluginSupportsBackend(parsed, backend) {
+  const target = typeof backend === "string" && backend !== "" ? backend : "dsh";
+  let hasEntries = false;
+  for (const [surface, list] of Object.entries(parsed.items ?? {})) {
+    if (RESOURCE_SURFACES.has(surface) || !Array.isArray(list)) continue;
+    for (const item of list) {
+      if (!item) continue;
+      hasEntries = true;
+      if (matchesBackend(item.backends, target)) return true;
+    }
+  }
+  return !hasEntries && matchesBackend(undefined, target);
+}
 
 export class HooksRuntime {
   constructor(core) {
@@ -219,6 +235,7 @@ export class HooksRuntime {
       const rec = this.core.plugin(pkg);
       if (!rec || this.core.stateOf(rec) !== "ok") continue;
       if (!rec.parsed.capabilities?.includes("before-send")) continue;
+      if (!pluginSupportsBackend(rec.parsed, scope?.backend)) continue;
       const reg = this.core.registration(pkg, "beforeSend", "default");
       if (!reg) continue;
       const origin = { uid: rec.uid, stamp: rec.stamp, token: reg.token };

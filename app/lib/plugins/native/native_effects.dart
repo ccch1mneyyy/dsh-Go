@@ -359,7 +359,7 @@ Map<String, Object?> _map(Object? value) =>
     value is Map ? {for (final e in value.entries) '${e.key}': e.value} : const {};
 
 final _ctrlChars = RegExp(r'[\u0000-\u001f\u007f]');
-final _terminalUnsafe = RegExp(r'[\r\n\u0003\u0004\u001b\u0000-\u001f\u007f]');
+final _terminalUnsafe = RegExp(r'[\u0000-\u001f\u007f-\u009f\u2028\u2029]');
 
 bool _validScopeText(Object? v, {int max = 256}) =>
     v is String && v.isNotEmpty && v.length <= max && !_ctrlChars.hasMatch(v);

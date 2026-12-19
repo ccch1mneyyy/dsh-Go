@@ -8,6 +8,9 @@ import 'package:dsh_app/plugins/native/native_capabilities.dart';
 import 'package:dsh_app/plugins/native/native_model.dart';
 import 'package:dsh_app/plugins/native/native_state.dart';
 import 'package:dsh_app/plugins/seams/seams.dart';
+import 'package:dsh_app/state/hosts_state.dart';
+import 'package:dsh_app/state/plugins_state.dart';
+import 'package:dsh_app/ui_config/ui_config.dart';
 import 'package:dsh_app/ui/features/feature_catalog.dart';
 import 'package:dsh_app/ui/plugins/canvas/canvas_host.dart';
 import 'package:dsh_app/ui/plugins/canvas/canvas_protocol.dart';
@@ -69,6 +72,9 @@ class _CanvasFakeWebViewController extends FakeWebViewController {
 
 class _SilentIslandPlatform extends IslandPlatform {
   final _events = StreamController<IslandPlatformEvent>.broadcast();
+  final pausedIds = <int>[];
+  final resumedIds = <int>[];
+  void emit(IslandPlatformEvent event) => _events.add(event);
   @override
   Stream<IslandPlatformEvent> get events => _events.stream;
   @override
@@ -80,13 +86,21 @@ class _SilentIslandPlatform extends IslandPlatform {
   @override
   Future<IslandDevice> device() async => IslandDevice.unknown;
   @override
-  Future<void> pause(int webViewId) async {}
+  Future<void> pause(int webViewId) async => pausedIds.add(webViewId);
   @override
-  Future<void> resume(int webViewId) async {}
+  Future<void> resume(int webViewId) async => resumedIds.add(webViewId);
   @override
   Future<void> setDark(int webViewId, bool dark) async {}
   @override
   Future<void> setTextZoom(int webViewId, int percent) async {}
+}
+
+class _MutableHost extends ActiveHostController {
+  _MutableHost(this._host);
+  HostRef _host;
+  @override
+  HostRef build() => _host;
+  void setHost(HostRef next) => state = _host = next;
 }
 
 FakeBridge _canvasBridge({
@@ -309,8 +323,14 @@ void main() {
       await pumpFrames(tester, 4);
 
       final ctrl = web.canvasControllers.single;
-      // Same ephemeral origin + token allowed; bridge/external blocked.
-      expect(await ctrl.navigate(ctrl.loads.single.toString()), NavigationDecision.navigate);
+      // Same ephemeral entry URL allowed; secondary `.html`/`.htm`, bridge and external blocked.
+      final entryUrl = ctrl.loads.single;
+      expect(await ctrl.navigate(entryUrl.toString()), NavigationDecision.navigate);
+      expect(await ctrl.navigate('$entryUrl#tab'), NavigationDecision.navigate);
+      final secondaryHtml = entryUrl.replace(pathSegments: [entryUrl.pathSegments.first, 'other.html']);
+      final secondaryHtm = entryUrl.replace(pathSegments: [entryUrl.pathSegments.first, 'sub', 'page2.htm']);
+      expect(await ctrl.navigate(secondaryHtml.toString()), NavigationDecision.prevent);
+      expect(await ctrl.navigate(secondaryHtm.toString()), NavigationDecision.prevent);
       expect(await ctrl.navigate('http://127.0.0.1:4000/dsh-go/v1/contributions'), NavigationDecision.prevent);
       expect(await ctrl.navigate('https://example.com/phish'), NavigationDecision.prevent);
 
@@ -321,6 +341,98 @@ void main() {
 
       expect(host.isCircuitOpen('viz', 'board'), isTrue);
       expect(find.byKey(const ValueKey('canvas-circuit|viz|board')), findsOneWidget);
+    });
+
+    testWidgets('handles background quiet/pause, rejected invoke reply, host reload, backend scope, and rendererGone fault', (
+      tester,
+    ) async {
+      usePhoneView(tester);
+      final web = _CanvasFakeWebViewPlatform();
+      WebViewPlatform.instance = web;
+      debugNativeCanvasWebView = true;
+
+      final platform = IslandPlatform.instance as _SilentIslandPlatform;
+      var now = DateTime(2026, 6, 1, 12, 0, 0);
+      const nonce = 'nonce-p2-2';
+      debugCanvasRpcNonce = () => nonce;
+      final bridge = _canvasBridge();
+      // Separate platform for CanvasHost so WebViewGuard.onGone drives rendererGone directly.
+      final hostPlatform = _SilentIslandPlatform();
+      final host = CanvasHost(
+        platform: hostPlatform,
+        clock: () => now,
+        faultThreshold: 1,
+        observeLifecycle: false,
+      );
+      addTearDown(host.dispose);
+      final hostCtrl = _MutableHost(HostRef.local);
+
+      await tester.pumpWidget(
+        testApp(
+          Scaffold(body: NativeCanvasView(canvas: _canvas(), sessionId: 'ext:claude:s1', backend: 'claude')),
+          overrides: [
+            nativeBridgeProvider.overrideWithValue(bridge),
+            installedPluginsProvider.overrideWith(() => FixedBundles(const [])),
+            uiOverridesProvider.overrideWithValue(UiOverrides(host: HostRef.local, config: const UiConfig())),
+            activeHostProvider.overrideWith(() => hostCtrl),
+            nativeClockProvider.overrideWithValue(() => now),
+            canvasHostProvider.overrideWithValue(host),
+          ],
+        ),
+      );
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await pumpFrames(tester, 4);
+
+      final ctrl = web.canvasControllers.single;
+      ctrl.postCanvas({'nonce': nonce, 'seq': 1, 't': 'ready'});
+      await pumpFrames(tester, 4);
+      expect(ctrl.scripts.any((s) => s.contains('"backend":"claude"')), isTrue);
+
+      // 1. Background grace period sends quiet(hidden:true) & pauses WebView; resume restores both.
+      host.setBackground(true);
+      await pumpFrames(tester, 4);
+      expect(ctrl.scripts.any((s) => s.contains('"t":"quiet"') && s.contains('"hidden":true')), isTrue);
+      expect(platform.pausedIds, [ctrl.webViewIdentifier]);
+      host.setBackground(false);
+      await pumpFrames(tester, 4);
+      expect(ctrl.scripts.any((s) => s.contains('"t":"quiet"') && s.contains('"hidden":false')), isTrue);
+      expect(platform.resumedIds, [ctrl.webViewIdentifier]);
+
+      // 2. Rejected invoke (rate-limited on 5th call) still replies `invoke.result` so JS Promise never leaks.
+      await tester.tap(find.byKey(const ValueKey('canvas-listener|viz|board')));
+      await pumpFrames(tester, 2);
+      for (var i = 0; i < CanvasLimits.maxInvokesPerWindow; i++) {
+        ctrl.postCanvas({'nonce': nonce, 'seq': 2 + i, 't': 'invoke', 'reqId': 'r$i', 'actionId': 'act'});
+      }
+      ctrl.postCanvas({
+        'nonce': nonce,
+        'seq': 2 + CanvasLimits.maxInvokesPerWindow,
+        't': 'invoke',
+        'reqId': 'r-limited',
+        'actionId': 'act',
+      });
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await pumpFrames(tester, 4);
+      expect(
+        ctrl.scripts.any((s) => s.contains('"reqId":"r-limited"') && s.contains('"error":"rate-limited"')),
+        isTrue,
+      );
+
+      // 3. Switching activeHostProvider triggers a fresh reload (_start()).
+      hostCtrl.setHost(const HostRef.ssh('h2'));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+      await pumpFrames(tester, 4);
+      expect(web.canvasControllers, hasLength(2));
+
+      // 4. WebViewGuard.onGone records CanvasFaultKind.rendererGone and trips circuit (faultThreshold=1).
+      platform.emit(IslandRendererGone(webViewId: web.canvasControllers.last.webViewIdentifier, crashed: true));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await pumpFrames(tester, 4);
+      expect(host.isCircuitOpen('viz', 'board'), isTrue);
+      expect(find.byKey(const ValueKey('canvas-circuit|viz|board')), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
     });
 
     testWidgets('degrades seamlessly to fallbackPanel when platform has no WebView', (tester) async {

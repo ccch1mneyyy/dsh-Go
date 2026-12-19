@@ -260,6 +260,7 @@ class CanvasHost extends ChangeNotifier {
     _background = background;
     final lease = _active;
     if (lease != null) _syncRunningState(lease);
+    _notify();
   }
 
   /// Voluntarily releases [lease] (widget dispose or reload).

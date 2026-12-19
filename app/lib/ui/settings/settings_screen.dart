@@ -73,6 +73,7 @@ import 'notification_settings.dart';
 import 'performance_page.dart';
 import 'personalization_page.dart';
 import 'privacy_page.dart';
+import 'index/spot_anchor.dart' show SpotFocus;
 import 'search/settings_search_page.dart';
 import 'settings_widgets.dart';
 import 'system_access_page.dart';
@@ -94,7 +95,22 @@ abstract final class SettingsHues {
 /// where it stands; nothing here loosens a safeguard or deletes anything:
 /// those live on their own pages.
 class SettingsScreen extends ConsumerWidget {
-  const SettingsScreen({super.key});
+  const SettingsScreen({super.key, this.initialSection});
+
+  /// Optional settings section id (`ai`, `abilities`, `appearance`, `general`,
+  /// `hosts`, `help`, `plugins`) to scroll into view via [SpotFocus] on open.
+  final String? initialSection;
+
+  static String? _sectionSpotId(String? section) => switch (section) {
+    'ai' => SettingsIndex.entry(SettingsPageId.models).id,
+    'abilities' => SettingsIndex.entry(SettingsPageId.webSearch).id,
+    'appearance' => SettingsIndex.entry(SettingsPageId.appearance).id,
+    'general' => SettingsIndex.entry(SettingsPageId.interface).id,
+    'hosts' => SettingsIndex.entry(SettingsPageId.remote).id,
+    'help' => SettingsIndex.entry(SettingsPageId.diagnostics).id,
+    'plugins' => SettingsIndex.entry(SettingsPageId.plugins).id,
+    _ => null,
+  };
 
   void _push(BuildContext context, Widget page) =>
       Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
@@ -440,13 +456,15 @@ class SettingsScreen extends ConsumerWidget {
         : page;
     // Reads which plugins sit where when the engine hasn't said yet; outside
     // the list, so it is built at once and never part of its layout.
-    return Stack(
+    final stack = Stack(
       fit: StackFit.expand,
       children: [
         themedPage,
         const Positioned(left: 0, top: 0, child: SeatProbe()),
       ],
     );
+    final spot = _sectionSpotId(initialSection);
+    return spot == null ? stack : SpotFocus(target: spot, child: stack);
   }
 
   /// 权限's value: the default for new conversations, and whether it is one

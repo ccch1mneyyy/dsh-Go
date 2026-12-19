@@ -59,7 +59,7 @@ Future<BeforeSendDecision> runNativeBeforeSendGuard(
   String backend = 'dsh',
   bool Function()? stillCurrent,
 }) async {
-  final plugins = ref.read(nativeAuthorizedBeforeSendPluginsProvider);
+  final plugins = ref.read(nativeAuthorizedBeforeSendPluginsForBackendProvider(backend));
   if (plugins.isEmpty) return BeforeSendProceed(text);
   final bridge = ref.read(nativeBridgeProvider);
   if (bridge == null) return BeforeSendProceed(text);

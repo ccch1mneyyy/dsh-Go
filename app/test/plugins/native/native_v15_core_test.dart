@@ -10,13 +10,21 @@ import 'package:dsh_app/plugins/native/native_platform.dart';
 import 'package:dsh_app/plugins/native/native_state.dart';
 import 'package:dsh_app/plugins/native/native_surface.dart';
 import 'package:dsh_app/state/agent_backend_state.dart' show agentBackendChoiceProvider, AgentBackendChoiceController;
+import 'package:dsh_app/state/artifacts.dart';
 import 'package:dsh_app/state/attachments.dart' show DraftAttachment;
+import 'package:dsh_app/state/chat_reveal.dart';
+import 'package:dsh_app/state/chat_state.dart' show ChatState;
 import 'package:dsh_app/state/composer_insert.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
+import 'package:dsh_app/state/sessions_state.dart';
+import 'package:dsh_app/ui/files/files_page.dart';
 import 'package:dsh_app/ui/plugins/native/native_message_scope.dart';
 import 'package:dsh_app/ui/plugins/native/native_plugin_section.dart';
 import 'package:dsh_app/ui/plugins/native/native_taps.dart';
+import 'package:dsh_app/ui/session/session_artifacts.dart';
+import 'package:dsh_app/ui/session/session_detail_page.dart';
+import 'package:dsh_app/ui/settings/settings_screen.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -512,7 +520,14 @@ void main() {
           ),
           overrides: [
             ...nativeOverrides(bridge),
-            nativeCanvasOpenerProvider.overrideWithValue((context, ref, canvas, {sessionId, params = const {}}) async {
+            nativeCanvasOpenerProvider.overrideWithValue((
+              context,
+              ref,
+              canvas, {
+              sessionId,
+              backend = 'dsh',
+              params = const {},
+            }) async {
               opened = canvas;
               openedParams = params;
             }),
@@ -696,6 +711,199 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(container.read(nativeTurnNoteForBackendProvider(('s1', 0, 'claude')))?.text, '2.1s');
       expect(container.read(nativeTurnNoteProvider(('s1', 0))), isNull);
+    });
+
+    test('DesktopNativeFilePlatform cancel unblocks openRead, checks symlink before lengthSync, and cleans empty pick', () async {
+      final tmp = await Directory.systemTemp.createTemp('dsh_file_p17_');
+      addTearDown(() => tmp.delete(recursive: true));
+      final regular = File('${tmp.path}/sample.txt')..writeAsStringSync('hello world');
+      final dirPath = '${tmp.path}/subdir';
+      Directory(dirPath).createSync();
+
+      // 1. Cancelling a lease closes the bounded StreamController so await-for finishes promptly (no deadlock).
+      final hangingSource = StreamController<List<int>>();
+      addTearDown(hangingSource.close);
+      final cancelPlatform = DesktopNativeFilePlatform(
+        picker: ({required multiple, required images}) async => [
+          DesktopPickedFile(
+            name: 'sample.txt',
+            path: regular.path,
+            length: 11,
+            openRead: () => hangingSource.stream,
+          ),
+        ],
+      );
+      const effect = PickFileEffect(
+        request: 'req-cancel-1',
+        action: 'picked',
+        images: false,
+        maxFiles: 1,
+        maxBytes: 1024,
+        maxTotalBytes: 2048,
+      );
+      final picked = await cancelPlatform.pick(effect);
+      expect(picked, hasLength(1));
+      final chunks = <List<int>>[];
+      final drainFuture = () async {
+        await for (final c in picked.single.openRead()) {
+          chunks.add(c);
+        }
+      }();
+      hangingSource.add([1, 2, 3]);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      await cancelPlatform.cancel('req-cancel-1');
+      await drainFuture.timeout(const Duration(seconds: 2));
+      expect(chunks, [
+        [1, 2, 3],
+      ]);
+
+      // 2. Non-regular file (directory / symlink) rejected BEFORE readLength (lengthSync) is ever called.
+      var lengthCalled = false;
+      final symlinkPlatform = DesktopNativeFilePlatform(
+        picker: ({required multiple, required images}) async => [
+          DesktopPickedFile(
+            name: 'subdir',
+            path: dirPath,
+            readLength: () {
+              lengthCalled = true;
+              return 10;
+            },
+            openRead: () => const Stream.empty(),
+          ),
+        ],
+      );
+      await expectLater(
+        symlinkPlatform.pick(
+          const PickFileEffect(
+            request: 'req-dir-1',
+            action: 'picked',
+            images: false,
+            maxFiles: 1,
+            maxBytes: 1024,
+            maxTotalBytes: 2048,
+          ),
+        ),
+        throwsA(isA<PlatformException>().having((e) => e.code, 'code', 'invalid-file')),
+      );
+      expect(lengthCalled, isFalse);
+
+      // 3. Empty selection cleans up _leases so reusing the same request id does not throw `busy`.
+      final emptyPlatform = DesktopNativeFilePlatform(picker: ({required multiple, required images}) async => const []);
+      const emptyEffect = PickFileEffect(
+        request: 'req-empty-1',
+        action: 'picked',
+        images: false,
+        maxFiles: 1,
+        maxBytes: 1024,
+        maxTotalBytes: 2048,
+      );
+      expect(await emptyPlatform.pick(emptyEffect), isEmpty);
+      expect(await emptyPlatform.pick(emptyEffect), isEmpty);
+    });
+
+    testWidgets('openNativePage consumes settings.section, session-detail.tab, files.path, artifacts.path, session.messageId', (
+      tester,
+    ) async {
+      usePhoneView(tester);
+      final bridge = FakeBridge(_v15Contributions(const []));
+      final harness = ChatHarness(session: 's1', states: {'s1': const ChatState(loading: false)});
+      late WidgetRef capturedRef;
+      late BuildContext capturedCtx;
+      final artifacts = [
+        const TurnArtifacts(
+          turn: 1,
+          endSeq: 5,
+          files: [Artifact(path: '/ws/out/report.md', origin: ArtifactOrigin.delivered, turn: 1, seq: 5)],
+        ),
+      ];
+
+      await tester.pumpWidget(
+        testApp(
+          Scaffold(
+            body: Consumer(
+              builder: (context, ref, _) {
+                capturedRef = ref;
+                capturedCtx = context;
+                return const Text('home');
+              },
+            ),
+          ),
+          overrides: [
+            ...harness.overrides,
+            ...nativeOverrides(bridge),
+            sessionArtifactsProvider('s1').overrideWithValue(artifacts),
+          ],
+        ),
+      );
+      await pumpFrames(tester, 4);
+
+      // 1. settings.section
+      unawaited(openNativePage(capturedCtx, capturedRef, 'settings', params: const {'section': 'appearance'}));
+      await pumpFrames(tester, 6);
+      expect(tester.widget<SettingsScreen>(find.byType(SettingsScreen)).initialSection, 'appearance');
+      Navigator.of(capturedCtx).pop();
+      await pumpFrames(tester, 4);
+
+      // 2. session-detail.tab
+      unawaited(
+        openNativePage(
+          capturedCtx,
+          capturedRef,
+          'session-detail',
+          sessionId: 's1',
+          params: const {'sessionId': 's1', 'tab': 'progress'},
+        ),
+      );
+      await pumpFrames(tester, 6);
+      expect(tester.widget<SessionDetailPage>(find.byType(SessionDetailPage)).initialTab, SessionTab.progress);
+      Navigator.of(capturedCtx).pop();
+      await pumpFrames(tester, 4);
+
+      // 3. files.path
+      unawaited(
+        openNativePage(
+          capturedCtx,
+          capturedRef,
+          'files',
+          sessionId: 's1',
+          params: const {'sessionId': 's1', 'path': 'lib/src'},
+        ),
+      );
+      await pumpFrames(tester, 6);
+      expect(tester.widget<WorkspaceFilesPage>(find.byType(WorkspaceFilesPage)).initialPath, 'lib/src');
+      Navigator.of(capturedCtx).pop();
+      await pumpFrames(tester, 4);
+
+      // 4. artifacts.path
+      unawaited(
+        openNativePage(
+          capturedCtx,
+          capturedRef,
+          'artifacts',
+          sessionId: 's1',
+          params: const {'sessionId': 's1', 'path': 'out/report.md'},
+        ),
+      );
+      await pumpFrames(tester, 6);
+      expect(tester.widget<SessionArtifactsPage>(find.byType(SessionArtifactsPage)).initialPath, 'out/report.md');
+      expect(find.byKey(const ValueKey('artifact-focused|/ws/out/report.md')), findsOneWidget);
+      Navigator.of(capturedCtx).pop();
+      await pumpFrames(tester, 4);
+
+      // 5. session.messageId
+      await openNativePage(
+        capturedCtx,
+        capturedRef,
+        'session',
+        params: const {'sessionId': 's2', 'messageId': 'm42'},
+      );
+      await pumpFrames(tester, 4);
+      final container = ProviderScope.containerOf(capturedCtx);
+      expect(container.read(currentSessionProvider), 's2');
+      final reveal = container.read(chatRevealProvider);
+      expect(reveal?.sessionId, 's2');
+      expect(reveal?.messageId, 'm42');
+      expect(reveal?.toTurn, isTrue);
     });
   });
 }

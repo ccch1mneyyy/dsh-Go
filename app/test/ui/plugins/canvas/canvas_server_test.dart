@@ -82,11 +82,19 @@ void main() {
       final res = await _get(server.entryUrl);
       expect(res.status, 200);
       final csp = res.headers.value('content-security-policy')!;
-      expect(csp, contains("default-src 'self'"));
+      final originPrefix = 'http://127.0.0.1:${server.port}/${server.token}/';
+      expect(csp, contains('sandbox allow-scripts'));
+      expect(csp, isNot(contains('allow-same-origin')));
+      expect(csp, isNot(contains("'self'")));
+      expect(csp, contains('default-src $originPrefix'));
       expect(csp, contains("connect-src 'none'"));
-      expect(csp, contains("img-src 'self' data: blob:"));
-      expect(csp, contains("style-src 'self' 'unsafe-inline'"));
-      expect(csp, contains("script-src 'self'"));
+      expect(csp, contains('img-src $originPrefix data: blob:'));
+      expect(csp, contains("style-src $originPrefix 'unsafe-inline'"));
+      expect(csp, contains('script-src $originPrefix'));
+      expect(csp, contains('font-src $originPrefix data:'));
+      expect(csp, contains('media-src $originPrefix data: blob:'));
+      expect(csp, contains("base-uri 'none'"));
+      expect(csp, contains("form-action 'none'"));
       expect(csp, contains("frame-ancestors 'none'"));
       expect(csp, contains("object-src 'none'"));
       expect(csp, isNot(contains('unsafe-eval')));
@@ -101,7 +109,10 @@ void main() {
 
       final bootRes = await _get(server.urlOf(canvasBootScriptPath));
       expect(bootRes.status, 200);
+      expect(bootRes.headers.value('access-control-allow-origin'), '*');
       expect(bootRes.body, contains('dshCanvas'));
+      expect(bootRes.body, contains('Document.prototype'));
+      expect(bootRes.body, contains('Window.prototype'));
       expect(bootRes.body, contains('localStorage'));
       expect(bootRes.body, contains('indexedDB'));
       expect(bootRes.body, isNot(contains('eval(')));
@@ -109,7 +120,67 @@ void main() {
 
       final jsRes = await _get(server.urlOf('app.js'));
       expect(jsRes.status, 200);
+      expect(jsRes.headers.value('access-control-allow-origin'), '*');
       expect(jsRes.body, 'window.dshCanvas.ready();');
+    });
+
+    test('injectCanvasBootTag defeats comment and pre-head script bypasses, and server protects secondary HTML', () async {
+      const tok = 'tok123';
+      final bootTag = '<script src="/$tok/$canvasBootScriptPath"></script>';
+
+      // Comment-disguised `<head>` must not trap the boot script inside a comment.
+      const commentTrick = '<!-- <head> --><script src="app.js"></script>';
+      final injectedComment = injectCanvasBootTag(commentTrick, tok);
+      expect(injectedComment.indexOf('-->'), lessThan(injectedComment.indexOf(bootTag)));
+      expect(injectedComment.indexOf(bootTag), lessThan(injectedComment.indexOf('<script src="app.js">')));
+
+      // Early `<script>` placed before `<head>` must still execute AFTER the boot script.
+      const earlyScript = '<script src="early.js"></script><head></head><body>ok</body>';
+      final injectedEarly = injectCanvasBootTag(earlyScript, tok);
+      expect(injectedEarly.indexOf(bootTag), lessThan(injectedEarly.indexOf('<script src="early.js">')));
+
+      // Comment before real `<head>` keeps doctype first and injects inside real `<head>`.
+      const commentThenHead = '<!doctype html><!-- <head> --><html><head><title>T</title></head><body><script src="a.js"></script></body></html>';
+      final injectedReal = injectCanvasBootTag(commentThenHead, tok);
+      expect(injectedReal.startsWith('<!doctype html>'), isTrue);
+      expect(injectedReal.indexOf('-->'), lessThan(injectedReal.indexOf(bootTag)));
+      expect(injectedReal.indexOf(bootTag), lessThan(injectedReal.indexOf('<title>T</title>')));
+
+      // `<header>` must not be mistaken for `<head>`.
+      const headerTag = '<header><script src="a.js"></script></header>';
+      final injectedHeader = injectCanvasBootTag(headerTag, tok);
+      expect(injectedHeader.indexOf(bootTag), lessThan(injectedHeader.indexOf('<header>')));
+
+      // Secondary `.html`/`.htm` assets also receive boot tag injection and sandbox CSP.
+      final entryBytes = Uint8List.fromList(utf8.encode('<html><head></head><body>Entry</body></html>'));
+      final page2Bytes = Uint8List.fromList(utf8.encode('<html><head></head><body><script src="app.js"></script></body></html>'));
+      final page3Bytes = Uint8List.fromList(utf8.encode('<!-- <head> --><script src="app.js"></script>'));
+      final server = await CanvasServer.startFromAssets(
+        entry: 'index.html',
+        assets: {
+          'index.html': CanvasCachedAsset(bytes: entryBytes, mediaType: 'text/html; charset=utf-8'),
+          'page2.html': CanvasCachedAsset(bytes: page2Bytes, mediaType: 'text/html; charset=utf-8'),
+          'sub/page3.htm': CanvasCachedAsset(bytes: page3Bytes, mediaType: 'text/html; charset=utf-8'),
+        },
+        rpcNonce: 'nonce-multi-html',
+      );
+      addTearDown(server.close);
+
+      expect(server.isEntryUrl(server.entryUrl.toString()), isTrue);
+      expect(server.isEntryUrl('${server.entryUrl}#section'), isTrue);
+      expect(server.isEntryUrl(server.urlOf('page2.html').toString()), isFalse);
+      expect(server.isEntryUrl(server.urlOf('sub/page3.htm').toString()), isFalse);
+
+      final serverBootTag = '<script src="/${server.token}/$canvasBootScriptPath"></script>';
+      for (final rel in ['page2.html', 'sub/page3.htm']) {
+        final r = await _get(server.urlOf(rel));
+        expect(r.status, 200);
+        final csp = r.headers.value('content-security-policy')!;
+        expect(csp, contains('sandbox allow-scripts'));
+        expect(csp, isNot(contains('allow-same-origin')));
+        expect(r.body, contains(serverBootTag));
+        expect(r.body.indexOf(serverBootTag), lessThan(r.body.indexOf('<script src="app.js">')));
+      }
     });
 
     test('returns 403 on wrong/missing token, bad Host header, and path traversal attempts', () async {
@@ -121,10 +192,12 @@ void main() {
       );
       addTearDown(server.close);
 
-      // Wrong token
+      // Wrong token: 403 and must never leak the real bearer token in CSP headers.
       final wrongToken = await _get(Uri.parse('http://127.0.0.1:${server.port}/wrong-token/index.html'));
       expect(wrongToken.status, 403);
       expect(wrongToken.headers.value('content-security-policy'), contains("connect-src 'none'"));
+      expect(wrongToken.headers.value('content-security-policy'), isNot(contains(server.token)));
+      expect(wrongToken.headers.value('access-control-allow-origin'), isNull);
 
       // Missing token
       final noToken = await _get(Uri.parse('http://127.0.0.1:${server.port}/index.html'));

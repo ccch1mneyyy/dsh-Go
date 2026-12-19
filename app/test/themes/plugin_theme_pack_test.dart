@@ -16,6 +16,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../plugins/native/support.dart' show FakeSocket;
 import '../shell/golden_harness.dart' show FakeSettings;
 import '../ui_config/support.dart';
 
@@ -89,6 +90,22 @@ class _FakeBridge implements NativeBridge {
 
   @override
   Future<bool> deleteStorage(String pkg) async => false;
+}
+
+class _StreamFakeBridge extends _FakeBridge {
+  _StreamFakeBridge(this._stream, this._eventsOut);
+
+  final DshGoStream _stream;
+  final List<String> _eventsOut;
+
+  @override
+  DshGoStream openStream({String? locale}) => _stream;
+
+  @override
+  Future<bool> lifecycleEvent(String event, {DshGoScope scope = DshGoScope.none}) async {
+    _eventsOut.add(event);
+    return true;
+  }
 }
 
 NativeTheme _samplePluginTheme({
@@ -315,13 +332,59 @@ void main() {
       expect(container.read(activeThemePackProvider)?.id, mapped.id);
       expect(container.read(pluginThemeFallbackReasonProvider), PluginThemeFallbackReason.none);
 
-      // Contributions resolve without that plugin (disabled / uninstalled): immediate smooth fallback.
-      loading.complete(null);
+      // Contributions resolve with a real snapshot missing that plugin (disabled / uninstalled): immediate smooth fallback.
+      loading.complete(const DshGoContributions(rev: 'r-empty', plugins: []));
       await Future<void>.delayed(Duration.zero);
       await Future<void>.delayed(Duration.zero);
 
       expect(container.read(activeThemePackProvider), isNull);
       expect(container.read(pluginThemeFallbackReasonProvider), PluginThemeFallbackReason.unavailable);
+    });
+
+    test('bridge-not-ready AsyncData(null) preserves cold-start snapshot and does not wipe pluginThemeCache', () async {
+      final theme = _samplePluginTheme();
+      final mapped = themePackFromNativeTheme(theme);
+      final snapshot = encodePluginThemeSnapshot(mapped)!;
+      SharedPreferences.setMockInitialValues({
+        'appearance.theme_pack': mapped.id,
+        pluginThemeCacheKey: snapshot,
+      });
+
+      DshGoContributions? rawAnswer;
+      final container = ProviderContainer(
+        overrides: [
+          localSafeModeProvider.overrideWithValue(false),
+          nativeRawContributionsProvider.overrideWith((ref) async => rawAnswer),
+          nativeThemesProvider.overrideWithValue(const []),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Keep pluginThemeCacheSyncProvider active as DshApp does.
+      final syncSub = container.listen(pluginThemeCacheSyncProvider, (_, _) {});
+      addTearDown(syncSub.close);
+      container.read(appearanceProvider);
+      await container.read(nativeRawContributionsProvider.future);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      // Bridge is not connected yet (`AsyncData(null)`): snapshot MUST stay active & preserved on disk.
+      expect(container.read(activeThemePackProvider)?.id, mapped.id);
+      expect(container.read(pluginThemeFallbackReasonProvider), PluginThemeFallbackReason.none);
+      final prefsBefore = await SharedPreferences.getInstance();
+      expect(prefsBefore.getString(pluginThemeCacheKey), snapshot);
+
+      // Once bridge connects and returns a real snapshot without that theme, fallback & clear stale cache.
+      rawAnswer = const DshGoContributions(rev: 'r-real', plugins: []);
+      container.invalidate(nativeRawContributionsProvider);
+      await container.read(nativeRawContributionsProvider.future);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(container.read(activeThemePackProvider), isNull);
+      expect(container.read(pluginThemeFallbackReasonProvider), PluginThemeFallbackReason.unavailable);
+      final prefsAfter = await SharedPreferences.getInstance();
+      expect(prefsAfter.getString(pluginThemeCacheKey), isNull);
     });
   });
 
@@ -410,7 +473,8 @@ void main() {
       await tester.pump();
       expect(bridge.lifecycleEvents, isEmpty);
 
-      // With an active hooks plugin, resuming emits app.foreground.
+      // With an active hooks plugin, resuming emits app.foreground exactly once even when
+      // nativeStreamProvider is active and rebuilds (e.g. locale switch).
       plugins = [hooksPlugin];
       container.invalidate(nativeContributionsProvider);
       await tester.pump();
@@ -418,6 +482,60 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump();
       expect(bridge.lifecycleEvents, ['app.foreground']);
+    });
+
+    testWidgets('nativeStreamProvider rebuild never emits spurious app.foreground and resume emits once', (tester) async {
+      final bridge = _FakeBridge();
+      final socket = FakeSocket();
+      final fakeStream = DshGoStream(
+        () async => socket,
+        locale: 'zh-CN',
+      );
+      addTearDown(fakeStream.close);
+      final hooksPlugin = const NativePlugin(package: 'acme-hooks', state: 'ok', capabilities: {'hooks'});
+      var locale = 'zh-CN';
+      final streamBridge = _StreamFakeBridge(fakeStream, bridge.lifecycleEvents);
+
+      final container = ProviderContainer(
+        overrides: [
+          ...sourceOverrides({}),
+          settingsProvider.overrideWith(() => FakeSettings(const AppSettings(loaded: true))),
+          dynamicColorChannelProvider.overrideWithValue(const _NoWallpaper()),
+          nativeBridgeProvider.overrideWithValue(streamBridge),
+          nativeLocaleProvider.overrideWith((ref) => locale),
+          nativeContributionsProvider.overrideWithValue(NativeContributions(plugins: [hooksPlugin])),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Subscribe to nativeStreamProvider and rebuild it via locale change: zero app.foreground emissions.
+      final sub = container.listen(nativeStreamProvider, (_, _) {});
+      addTearDown(sub.close);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const DshApp(home: Scaffold(body: Text('dedup'))),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      locale = 'en-US';
+      container.invalidate(nativeLocaleProvider);
+      await tester.pump();
+      expect(bridge.lifecycleEvents, isEmpty);
+      expect(socket.sent.where((m) => m['t'] == 'lifecycle.event' && m['event'] == 'app.foreground'), isEmpty);
+
+      // Single resume fires app.foreground exactly once (not duplicated by nativeStreamProvider).
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      final total = bridge.lifecycleEvents.where((e) => e == 'app.foreground').length +
+          socket.sent.where((m) => m['t'] == 'lifecycle.event' && m['event'] == 'app.foreground').length;
+      expect(total, 1);
     });
   });
 

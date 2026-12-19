@@ -112,12 +112,14 @@ class DesktopPickedFile {
     required this.openRead,
     this.path,
     this.length,
+    this.readLength,
     this.mediaType,
   });
 
   final String name;
   final String? path;
   final int? length;
+  final int? Function()? readLength;
   final String? mediaType;
   final Stream<List<int>> Function() openRead;
 }
@@ -130,6 +132,7 @@ typedef DesktopFilePickerFn = Future<List<DesktopPickedFile>> Function({
 class _DesktopLease {
   bool cancelled = false;
   final _subs = <StreamSubscription<List<int>>>{};
+  final _controllers = <StreamController<List<int>>>{};
 
   void cancel() {
     if (cancelled) return;
@@ -138,6 +141,10 @@ class _DesktopLease {
       unawaited(sub.cancel().catchError((Object _) {}));
     }
     _subs.clear();
+    for (final ctrl in _controllers.toList()) {
+      if (!ctrl.isClosed) unawaited(ctrl.close().catchError((Object _) {}));
+    }
+    _controllers.clear();
   }
 }
 
@@ -169,7 +176,8 @@ class DesktopNativeFilePlatform implements NativeFilePlatform {
         DesktopPickedFile(
           name: file.name,
           path: file.path,
-          length: file.lengthSync(),
+          // Defer lengthSync() until after pick() validates `followLinks: false`.
+          readLength: file.lengthSync,
           openRead: file.readAsByteStream,
         ),
     ];
@@ -192,7 +200,14 @@ class DesktopNativeFilePlatform implements NativeFilePlatform {
       _leases.remove(effect.request)?.cancel();
       rethrow;
     }
-    if (lease.cancelled) return const [];
+    if (lease.cancelled) {
+      _leases.remove(effect.request);
+      return const [];
+    }
+    if (picked.isEmpty) {
+      _leases.remove(effect.request)?.cancel();
+      return const [];
+    }
     if (picked.length > effect.maxFiles) {
       _leases.remove(effect.request)?.cancel();
       throw PlatformException(code: 'too-large', message: 'too many files selected');
@@ -201,14 +216,20 @@ class DesktopNativeFilePlatform implements NativeFilePlatform {
     final out = <NativeSelectedFile>[];
     for (final item in picked) {
       if (item.path case final path? when path.isNotEmpty) {
-        // Reject directories, symlinks, FIFOs and device nodes.
+        // Reject directories, symlinks, FIFOs and device nodes before calling lengthSync().
         final entityType = FileSystemEntity.typeSync(path, followLinks: false);
         if (entityType != FileSystemEntityType.file) {
           _leases.remove(effect.request)?.cancel();
           throw PlatformException(code: 'invalid-file', message: 'not a regular file');
         }
       }
-      final length = item.length;
+      final int? length;
+      try {
+        length = item.length ?? item.readLength?.call();
+      } catch (_) {
+        _leases.remove(effect.request)?.cancel();
+        rethrow;
+      }
       if (length != null) {
         if (length < 0 || length > effect.maxBytes || total + length > effect.maxTotalBytes) {
           _leases.remove(effect.request)?.cancel();
@@ -239,6 +260,7 @@ class DesktopNativeFilePlatform implements NativeFilePlatform {
           unawaited(controller.close());
           return;
         }
+        lease._controllers.add(controller);
         try {
           sub = open().listen(
             (chunk) {
@@ -257,10 +279,13 @@ class DesktopNativeFilePlatform implements NativeFilePlatform {
               }
             },
             onError: (Object error, StackTrace stack) {
+              lease._controllers.remove(controller);
+              if (sub != null) lease._subs.remove(sub);
               if (!controller.isClosed) controller.addError(error, stack);
               unawaited(controller.close());
             },
             onDone: () {
+              lease._controllers.remove(controller);
               if (sub != null) lease._subs.remove(sub);
               if (!controller.isClosed) unawaited(controller.close());
             },
@@ -268,6 +293,7 @@ class DesktopNativeFilePlatform implements NativeFilePlatform {
           );
           lease._subs.add(sub!);
         } catch (error, stack) {
+          lease._controllers.remove(controller);
           if (!controller.isClosed) {
             controller.addError(error, stack);
             unawaited(controller.close());
@@ -275,6 +301,7 @@ class DesktopNativeFilePlatform implements NativeFilePlatform {
         }
       },
       onCancel: () {
+        lease._controllers.remove(controller);
         if (sub != null) {
           lease._subs.remove(sub);
           return sub!.cancel();

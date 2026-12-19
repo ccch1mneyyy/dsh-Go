@@ -351,14 +351,18 @@ final _resolvedPluginThemeProvider = Provider<({ThemePack? pack, PluginThemeFall
       return (pack: entry.pack, fallback: PluginThemeFallbackReason.none, fromCache: false);
     }
   }
-  // Cold start: serve the last validated snapshot while initial bridge contributions are loading.
+  // Cold start / bridge disconnected: serve the last validated snapshot until the
+  // bridge actually returns a non-null DshGoContributions snapshot confirming the
+  // selected plugin theme is unavailable.
   final raw = ref.watch(nativeRawContributionsProvider);
-  if (raw.isLoading) {
+  final hasConfirmedSnapshot = !raw.isLoading && !raw.hasError && raw.value != null;
+  if (!hasConfirmedSnapshot) {
     final cached = ref.watch(appearanceProvider.select((s) => s.pluginThemeCache));
     final restored = decodePluginThemeSnapshot(cached, expectedId: id!);
     if (restored != null) {
       return (pack: restored, fallback: PluginThemeFallbackReason.none, fromCache: true);
     }
+    return const (pack: null, fallback: PluginThemeFallbackReason.none, fromCache: false);
   }
   return const (pack: null, fallback: PluginThemeFallbackReason.unavailable, fromCache: false);
 });

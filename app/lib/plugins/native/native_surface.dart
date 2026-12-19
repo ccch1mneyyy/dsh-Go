@@ -129,6 +129,23 @@ final nativeSettingsValuesProvider = Provider.autoDispose.family<Map<String, Obj
   return {for (final e in data.entries) '${e.key}': e.value};
 });
 
+NativeSessionBadgeEntry? _sessionBadgeEntryFrom(Object? raw) {
+  if (raw case {'text': final String text}) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return null;
+    final runes = trimmed.runes.toList();
+    final shown = runes.length <= NativeLimits.sessionBadgeTextMax
+        ? trimmed
+        : String.fromCharCodes(runes.take(NativeLimits.sessionBadgeTextMax));
+    return (
+      text: shown,
+      icon: raw['icon'] is String ? raw['icon'] as String : null,
+      tone: raw['tone'] is String ? raw['tone'] as String : null,
+    );
+  }
+  return null;
+}
+
 /// First matching plugin badge for a single drawer session row. Uses one
 /// host-level subscription per badge plugin (`scope: DshGoScope.none`) so
 /// scrolling or updating one session never subscribes per row or rebuilds
@@ -144,26 +161,18 @@ final nativeSessionBadgeProvider = Provider.autoDispose.family<NativeSessionBadg
     }
     followed++;
     for (final badge in p.drawerSessionBadges) {
-      final raw = ref.watch(
+      // Extract the value-typed Record inside `.select` so full-snapshot pushes
+      // only notify rows whose own badge actually changed.
+      final entry = ref.watch(
         nativeSurfaceProvider(
           NativeSurfaceKey(
             package: p.package,
             surface: NativeSurface.drawerSessionBadge,
             id: badge.id,
           ),
-        ).select((s) => s.data is Map ? (s.data as Map)[sessionId] : null),
+        ).select((s) => s.data is Map ? _sessionBadgeEntryFrom((s.data as Map)[sessionId]) : null),
       );
-      if (raw case {'text': final String text} when text.trim().isNotEmpty) {
-        final runes = text.trim().runes.toList();
-        final shown = runes.length <= NativeLimits.sessionBadgeTextMax
-            ? text.trim()
-            : String.fromCharCodes(runes.take(NativeLimits.sessionBadgeTextMax));
-        return (
-          text: shown,
-          icon: raw['icon'] is String ? raw['icon'] as String : null,
-          tone: raw['tone'] is String ? raw['tone'] as String : null,
-        );
-      }
+      if (entry != null) return entry;
     }
   }
   return null;

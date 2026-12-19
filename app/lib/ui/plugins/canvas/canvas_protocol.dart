@@ -106,12 +106,17 @@ final class CanvasErrorReport extends CanvasInbound {
 /// Result of parsing and validating one raw postMessage frame.
 @immutable
 class CanvasParseResult {
-  const CanvasParseResult.ok(this.message) : rejectReason = null;
+  const CanvasParseResult.ok(this.message) : rejectReason = null, rejectedReqId = null;
 
-  const CanvasParseResult.reject(this.rejectReason) : message = null;
+  const CanvasParseResult.reject(this.rejectReason, {this.rejectedReqId}) : message = null;
 
   final CanvasInbound? message;
   final String? rejectReason;
+
+  /// For an authenticated `invoke` frame rejected after `nonce`/`seq` checks
+  /// (e.g. `rate-limited`, `invalid-action-id`, `payload-too-large`), carries
+  /// its `reqId` so the host can reject the waiting JS Promise cleanly.
+  final String? rejectedReqId;
 
   bool get isOk => message != null;
 }
@@ -188,19 +193,19 @@ class CanvasFrameGuard {
           return const CanvasParseResult.reject('invalid-req-id');
         }
         if (actionId is! String || !_actionIdPattern.hasMatch(actionId)) {
-          return const CanvasParseResult.reject('invalid-action-id');
+          return CanvasParseResult.reject('invalid-action-id', rejectedReqId: reqId);
         }
         final payload = decoded['payload'];
         if (payload != null) {
           if (!_withinDepth(payload, CanvasLimits.maxPayloadDepth)) {
-            return const CanvasParseResult.reject('payload-too-deep');
+            return CanvasParseResult.reject('payload-too-deep', rejectedReqId: reqId);
           }
           if (utf8.encode(jsonEncode(payload)).length > CanvasLimits.maxPayloadBytes) {
-            return const CanvasParseResult.reject('payload-too-large');
+            return CanvasParseResult.reject('payload-too-large', rejectedReqId: reqId);
           }
         }
         if (!_allowInvoke()) {
-          return const CanvasParseResult.reject('rate-limited');
+          return CanvasParseResult.reject('rate-limited', rejectedReqId: reqId);
         }
         return CanvasParseResult.ok(CanvasInvoke(reqId: reqId, actionId: actionId, payload: payload));
 

@@ -1705,7 +1705,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       case SlashCommandKind.plugin:
         final native = command.nativeCommand;
         if (native == null) return;
-        final rest = line.length > command.name.length + 1 ? line.substring(command.name.length + 1).trim() : '';
+        final rest = parseSlashInput(line)?.rest?.trim() ?? '';
         _input.clear();
         await runNativeSlashCommand(
           context,

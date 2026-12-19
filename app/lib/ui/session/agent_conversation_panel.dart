@@ -36,10 +36,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
-import '../../plugins/native/native_capabilities.dart';
 import '../../plugins/native/native_model.dart';
 import '../../plugins/native/native_state.dart';
-import '../../plugins/native/native_surface.dart';
 import '../../state/adaptive_layout_state.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/agent_settings_state.dart';
@@ -59,13 +57,11 @@ import '../chat/agent/agent_model_sheet.dart';
 import '../chat/agent/agent_usage_sheet.dart';
 import '../chat/chat_header.dart' show ChatHeader;
 import '../chat/dock/goal_bar.dart' show goalHeadline;
-import '../chat/dsh_ui/dsh_ui_plugin_controls.dart' show DshUiControlButton;
 import '../chat/model_sheet.dart' show effortLabel;
 import '../chat/run_info.dart' show formatClock, formatSpan, speedFigure, tracesTokensPerSecond;
 import '../chat/turn_summary.dart' show FileChange, sessionChangesOf;
 import '../chat/usage_sheet.dart' show formatPercent, formatTokens;
 import '../chat/widgets/live_clock.dart';
-import '../common/empty_view.dart';
 import '../common/fade_in.dart';
 import '../features/feature_format.dart' show formatWhen;
 import '../common/list_page_row.dart';
@@ -74,9 +70,10 @@ import '../common/sheet_title_bar.dart';
 import '../common/side_insets.dart';
 import '../common/status_dot.dart' show StatusTone;
 import '../common/think_glyph.dart';
-import '../plugins/native/native_micro_caption.dart';
+import '../plugins/canvas/canvas_view.dart' show NativeCanvasEntryCard, NativeCanvasView;
+import '../plugins/native/native_context_actions.dart' show NativeOverviewCards;
+import '../plugins/native/native_panel.dart' show NativePanelView;
 import '../plugins/native/native_taps.dart';
-import '../plugins/view/plugin_view.dart';
 import '../remote/agent_live_card.dart' show endAgentSessionsWithNotice;
 import '../remote/agent_settings_page.dart';
 import '../remote/channels/agent_channel_sheet.dart';
@@ -151,6 +148,12 @@ class AgentConversationPanel extends ConsumerWidget {
               if (p.placement.contains(DshGoPanel.sessionTab)) p,
           ]
         : const <NativePanel>[];
+    final sessionCanvases = hasBridge
+        ? [
+            for (final c in ref.watch(nativeCanvasesProvider(view.backendId)))
+              if (c.placement.contains(DshGoPanel.sessionTab)) c,
+          ]
+        : const <NativeCanvas>[];
     final panes = [
       (id: info, icon: AppIcons.info, label: l10n.shellPanelOverview),
       if (goal != null || todos.isNotEmpty || plans.isNotEmpty)
@@ -158,7 +161,8 @@ class AgentConversationPanel extends ConsumerWidget {
       if (lanes.isNotEmpty) (id: subagents, icon: AppIcons.subagents, label: l10n.hubTabSubagents),
       if (files.isNotEmpty) (id: changes, icon: AppIcons.diff, label: l10n.hubTabChanges),
       if (hasUsage) (id: usage, icon: AppIcons.chart, label: l10n.activityUsage),
-      if (sessionPanels.isNotEmpty) (id: plugins, icon: AppIcons.plugin, label: l10n.plugslotsChatEntry),
+      if (sessionPanels.isNotEmpty || sessionCanvases.isNotEmpty)
+        (id: plugins, icon: AppIcons.plugin, label: l10n.plugslotsChatEntry),
     ];
     final picked = ref.watch(agentPaneProvider);
     final pane = panes.any((p) => p.id == picked) ? picked : info;
@@ -189,13 +193,26 @@ class AgentConversationPanel extends ConsumerWidget {
         padding: _paneListPadding,
         children: [AgentUsageBody(inset: 16, onCompacting: toChat)],
       ),
-      changes => ChangesList(files: files, lastTurn: changesLastTurn(files, view.turns), padding: _paneListPadding),
-      plugins => _AgentPluginsPane(panels: sessionPanels, sessionId: extSessionId, backend: view.backendId),
+      changes => ChangesList(
+        files: files,
+        lastTurn: changesLastTurn(files, view.turns),
+        padding: _paneListPadding,
+        sessionId: extSessionId,
+        backend: view.backendId,
+      ),
+      plugins => _AgentPluginsPane(
+        panels: sessionPanels,
+        canvases: sessionCanvases,
+        sessionId: extSessionId,
+        backend: view.backendId,
+      ),
       _ => _Overview(
         view: view,
         label: label,
         version: view.transcript.backendVersion ?? backend?.version,
         started: started,
+        hasBridge: hasBridge,
+        extSessionId: extSessionId,
         files: files,
         todos: todos,
         lanes: lanes,
@@ -417,6 +434,8 @@ class _Overview extends StatelessWidget {
     required this.label,
     required this.version,
     required this.started,
+    required this.hasBridge,
+    required this.extSessionId,
     required this.files,
     required this.todos,
     required this.lanes,
@@ -432,6 +451,8 @@ class _Overview extends StatelessWidget {
   final String label;
   final String? version;
   final bool started;
+  final bool hasBridge;
+  final String? extSessionId;
   final List<FileChange> files;
   final List<TodoItem> todos;
   final List<AgentLane> lanes;
@@ -456,6 +477,8 @@ class _Overview extends StatelessWidget {
             onChanges: files.isEmpty ? null : () => onPane(AgentConversationPanel.changes),
           ),
         _Basics(view: view, version: version, started: started, onHandOff: onHandOff),
+        if (hasBridge && extSessionId != null)
+          NativeOverviewCards(sessionId: extSessionId!, backend: view.backendId),
         if (view.capabilities.account && view.session != null)
           AgentAccountCard(key: ValueKey(view.session!.key), backendId: view.backendId),
         if (goal != null || todos.isNotEmpty)
@@ -658,7 +681,10 @@ class _Basics extends ConsumerWidget {
       if (!started) ref.watch(selectedWorkspaceProvider)?.path,
     ].firstWhere((c) => c?.isNotEmpty ?? false, orElse: () => null);
     final workspace = folderLabel(cwd);
-    final connection = ref.watch(activeConnectionProvider).value;
+    final host = ref.watch(activeHostProvider);
+    final connection = ref.watch(passiveActiveConnectionProvider);
+    final hostDisplay = connection?.label ??
+        (host.isLocal ? l10n.commonThisPhone : hostLabel(host.kind, ref.watch(hostNameProvider(host))));
     final model = view.model;
     final modelName = caps.models.where((o) => o.id == model).firstOrNull?.label ?? agentShortModel(model);
     final effort = switch (view.effort) {
@@ -720,7 +746,7 @@ class _Basics extends ConsumerWidget {
             setting(
               icon: AppIcons.remoteHosts,
               title: l10n.shellPanelHost,
-              value: connection?.label ?? l10n.commonThisPhone,
+              value: hostDisplay,
             ),
             // Its official sign-in or a channel: a tap switches.
             if (agentHasChannels(backendInfo))
@@ -1135,131 +1161,42 @@ String? _goalMeta(L10n l10n, AgentGoal goal) {
 String? _agentExtSessionId(AgentChatView view) =>
     view.sessionId == null || view.sessionId!.isEmpty ? null : 'ext:${view.backendId}:${view.sessionId}';
 
-/// Native plugin `session.tab` panels adapted to this external agent backend.
+/// Native plugin `session.tab` panels and canvases adapted to this external agent backend.
 class _AgentPluginsPane extends StatelessWidget {
-  const _AgentPluginsPane({required this.panels, required this.sessionId, required this.backend});
+  const _AgentPluginsPane({
+    required this.panels,
+    required this.canvases,
+    required this.sessionId,
+    required this.backend,
+  });
 
   final List<NativePanel> panels;
+  final List<NativeCanvas> canvases;
   final String? sessionId;
   final String backend;
 
   @override
-  Widget build(BuildContext context) => ListView.separated(
-    padding: _paneListPadding,
-    itemCount: panels.length,
-    separatorBuilder: (_, _) => const SizedBox(height: 12),
-    itemBuilder: (context, i) => _AgentNativePanelCard(panel: panels[i], sessionId: sessionId, backend: backend),
-  );
-}
-
-/// Signed native plugin panel rendered with an external-agent [DshGoScope].
-class _AgentNativePanelCard extends ConsumerWidget {
-  const _AgentNativePanelCard({required this.panel, required this.sessionId, required this.backend});
-
-  final NativePanel panel;
-  final String? sessionId;
-  final String backend;
-
-  NativeSurfaceKey get surfaceKey => NativeSurfaceKey(
-    package: panel.package,
-    surface: NativeSurface.panel,
-    id: panel.id,
-    scope: DshGoScope(sessionId: sessionId, backend: backend),
-    live: panel.live,
-  );
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    ref.watch(nativeCapabilityDiscoveryProvider);
-    final l10n = context.l10n;
-    final key = surfaceKey;
-    final host = ref.watch(activeHostProvider);
-    final state = ref.watch(nativeSurfaceProvider(key));
-    final title = ref.watch(nativePluginTitleProvider(panel.package));
-    final icon = ref.watch(nativeContributionsProvider.select((c) => c.plugin(panel.package)?.icon));
-
-    final Widget body;
-    final editableV2 = state.view is Map && (state.view as Map)['v'] == 2;
-    if (state.hasView && (editableV2 || (!state.offline && state.failure == null))) {
-      final bridge = ref.watch(nativeBridgeProvider);
-      final view = PluginView(
-        key: ValueKey((host, key)),
-        view: state.view,
-        data: state.data,
-        clock: ref.watch(nativeClockProvider),
-        showTitle: false,
-        imageResolver: (src) =>
-            src.startsWith('asset:') && bridge != null ? bridge.asset(panel.package, src.substring(6)) : null,
-        onAction: state.offline || state.failure != null || bridge == null
-            ? null
-            : (action) => runNativeTap(
-                context,
-                ref,
-                package: panel.package,
-                surface: NativeSurface.panel,
-                id: panel.id,
-                scope: key.scope,
-                action: action.id,
-                value: action.args,
-                userGesture: action.source != PluginActionSource.change,
-                gestureAt: action.gestureAt,
-                target: key,
-                stillCurrent: () {
-                  if (!context.mounted) return false;
-                  final current = context.widget;
-                  return current is _AgentNativePanelCard && current.surfaceKey == key;
-                },
-              ),
-      );
-      body = !editableV2
-          ? view
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (state.offline || state.failure != null) ...[
-                  Text(
-                    state.offline ? l10n.plugslotsPanelOffline : nativeIssueText(state.failure!),
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 8),
-                  DshUiControlButton(
-                    label: l10n.commonRetry,
-                    onPressed: () => ref.read(nativeSurfaceProvider(key).notifier).refresh(),
-                  ),
-                  const SizedBox(height: 12),
-                ],
-                view,
-              ],
-            );
-    } else if (state.loading) {
-      body = const Padding(
-        padding: EdgeInsets.symmetric(vertical: 32),
-        child: Center(child: SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2))),
-      );
-    } else {
-      body = EmptyView(
-        compact: true,
-        icon: AppIcons.plugin,
-        title: state.offline ? l10n.plugslotsPanelOffline : nativeIssueText(state.failure ?? 'plugin-error'),
-        actionLabel: l10n.commonRetry,
-        onAction: () => ref.read(nativeSurfaceProvider(key).notifier).refresh(),
+  Widget build(BuildContext context) {
+    if (panels.isEmpty && canvases.length == 1) {
+      final canvas = canvases.single;
+      return KeyedSubtree(
+        key: ValueKey('agent-session-canvas|${canvas.package}|${canvas.id}'),
+        child: NativeCanvasView(canvas: canvas, sessionId: sessionId, backend: backend, embedded: true),
       );
     }
-    final micro = panel.micro;
-    return PluginFrame(
-      pluginName: title,
-      icon: icon,
-      child: micro == null
-          ? body
-          : Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                body,
-                NativeMicroCaption(package: panel.package, channel: micro, scope: key.scope),
-              ],
-            ),
+    final items = <Widget>[
+      for (final panel in panels) NativePanelView(panel: panel, sessionId: sessionId, backend: backend),
+      for (final canvas in canvases)
+        KeyedSubtree(
+          key: ValueKey('agent-session-canvas|${canvas.package}|${canvas.id}'),
+          child: NativeCanvasEntryCard(canvas: canvas, sessionId: sessionId, backend: backend),
+        ),
+    ];
+    return ListView.separated(
+      padding: _paneListPadding,
+      itemCount: items.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 12),
+      itemBuilder: (context, i) => items[i],
     );
   }
 }

@@ -22,7 +22,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../l10n/l10n.dart';
-import '../../state/agent_backend_state.dart' show agentBackendChoiceProvider;
 import '../../state/app_info.dart';
 import '../../state/connection_state.dart';
 import '../../state/hosts_state.dart';
@@ -234,13 +233,7 @@ class ClientNativeBridge implements NativeBridge {
 /// The active host's bridge when its routes are reachable (not over the relay,
 /// and never cold-booting `dsh web` on a pure agent-host desktop session).
 final nativeBridgeProvider = Provider<NativeBridge?>((ref) {
-  final host = ref.watch(activeHostProvider);
-  // In pure agent-host mode on this computer, avoid watching activeConnectionProvider
-  // unless it was already instantiated, so external-agent views never cold-boot `dsh web`.
-  if (host.isThisComputer && ref.watch(agentBackendChoiceProvider) != null && !ref.exists(activeConnectionProvider)) {
-    return null;
-  }
-  final conn = ref.watch(activeConnectionProvider.select((c) => c.value));
+  final conn = ref.watch(passiveActiveConnectionProvider);
   if (conn == null || !conn.hasDsh || !conn.client.canReachDshGo) return null;
   return ClientNativeBridge(conn.client);
 });
@@ -351,12 +344,6 @@ final nativeStreamProvider = Provider<DshGoStream?>((ref) {
     switch (state) {
       case AppLifecycleState.resumed:
         stream.foreground();
-        final hasHooks = ref.read(nativeContributionsProvider).plugins.any(
-          (p) => p.native && p.capabilities.contains('hooks'),
-        );
-        if (hasHooks && !stream.lifecycleEvent('app.foreground')) {
-          unawaited(bridge.lifecycleEvent('app.foreground').catchError((Object _) => false));
-        }
       case AppLifecycleState.paused || AppLifecycleState.hidden || AppLifecycleState.detached:
         stream.background();
       case AppLifecycleState.inactive || null:
@@ -584,17 +571,23 @@ final nativeBeforeSendAllowedProvider = Provider.family<bool, String>((ref, pack
   return ref.watch(nativeBeforeSendConsentProvider.select((s) => s.contains(_pluginKey(host, package))));
 });
 
-/// Packages currently authorized to run `composer.beforeSend` on the active host.
-final nativeAuthorizedBeforeSendPluginsProvider = Provider<List<String>>((ref) {
+/// Packages currently authorized to run `composer.beforeSend` on [backend] for the active host.
+final nativeAuthorizedBeforeSendPluginsForBackendProvider = Provider.family<List<String>, String>((ref, backend) {
   final plugins = ref.watch(nativeContributionsProvider).plugins;
   return [
     for (final p in plugins)
       if (p.native &&
           p.capabilities.contains('before-send') &&
+          p.supportsBackend(backend) &&
           ref.watch(nativeBeforeSendAllowedProvider(p.package)))
         p.package,
   ].take(4).toList(growable: false);
 });
+
+/// Packages currently authorized to run `composer.beforeSend` on DSH for the active host.
+final nativeAuthorizedBeforeSendPluginsProvider = Provider<List<String>>(
+  (ref) => ref.watch(nativeAuthorizedBeforeSendPluginsForBackendProvider('dsh')),
+);
 
 /// Plugins the person let read the draft / clipboard (`host|package|wants`).
 /// Persisted; asked once per plugin and set of wants.

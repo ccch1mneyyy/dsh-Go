@@ -3,10 +3,12 @@
 //   (`fetchCanvasManifest` + `fetchCanvasAsset`), never exposing bridge origin
 //   or DSH session cookies to the WebView.
 // - Binds a fresh 127.0.0.1 ephemeral port + 192-bit random bearer path token
-//   per launch so each canvas instance runs in an isolated origin.
-// - Enforces strict zero-network CSP (`connect-src 'none'`, `script-src 'self'`,
-//   no `unsafe-eval`) and injects a same-origin boot script (`window.dshCanvas`)
-//   that neutralizes persistent storage APIs and installs the off-screen quiet shim.
+//   per launch and enforces `sandbox allow-scripts` (without `allow-same-origin`)
+//   so the browser engine assigns an opaque `null` origin (isolating RFC 6265
+//   cookies and storage across loopback ports).
+// - Enforces strict zero-network CSP scoped to `http://127.0.0.1:<port>/<token>/`
+//   (`connect-src 'none'`, no `unsafe-eval`) and injects a boot script
+//   (`window.dshCanvas`) into every HTML asset ahead of plugin scripts.
 
 import 'dart:async';
 import 'dart:convert';
@@ -16,22 +18,50 @@ import 'dart:typed_data';
 import '../../../plugins/native/native_state.dart';
 import 'canvas_protocol.dart';
 
-/// Strict Content-Security-Policy applied to every canvas HTTP response.
+/// Token-free strict fallback CSP applied to rejected/error responses so the
+/// per-instance bearer token is never disclosed on 403/405/404 paths.
 const canvasStrictCsp =
-    "default-src 'self'; "
+    "sandbox allow-scripts; "
+    "default-src 'none'; "
     "connect-src 'none'; "
-    "img-src 'self' data: blob:; "
-    "style-src 'self' 'unsafe-inline'; "
-    "script-src 'self'; "
-    "font-src 'self' data:; "
-    "media-src 'self' data: blob:; "
     "worker-src 'none'; "
     "frame-src 'none'; "
     "child-src 'none'; "
     "form-action 'none'; "
-    "base-uri 'self'; "
+    "base-uri 'none'; "
     "frame-ancestors 'none'; "
     "object-src 'none'";
+
+/// Builds the exact per-instance Content-Security-Policy scoped to
+/// `http://127.0.0.1:<port>/<token>/`. HTML documents always enforce
+/// `sandbox allow-scripts` (never `allow-same-origin`) so the engine assigns an
+/// opaque `null` origin and blocks cross-port RFC 6265 cookie sharing.
+String buildCanvasCsp({required int port, required String token, bool htmlDocument = true}) {
+  final originPrefix = 'http://127.0.0.1:$port/$token/';
+  return [
+    if (htmlDocument) 'sandbox allow-scripts',
+    'default-src $originPrefix',
+    "connect-src 'none'",
+    'img-src $originPrefix data: blob:',
+    "style-src $originPrefix 'unsafe-inline'",
+    'script-src $originPrefix',
+    'font-src $originPrefix data:',
+    'media-src $originPrefix data: blob:',
+    "worker-src 'none'",
+    "frame-src 'none'",
+    "child-src 'none'",
+    "form-action 'none'",
+    "base-uri 'none'",
+    "frame-ancestors 'none'",
+    "object-src 'none'",
+  ].join('; ');
+}
+
+/// Whether [path] is an HTML document asset (`.html` or `.htm`).
+bool isCanvasHtmlPath(String path) {
+  final lower = path.toLowerCase();
+  return lower.endsWith('.html') || lower.endsWith('.htm');
+}
 
 /// Reserved virtual path under `/<token>/` serving the App's sandbox boot stub.
 const canvasBootScriptPath = '__dsh_canvas_boot__.js';
@@ -84,7 +114,7 @@ String? canvasMimeForPath(String path) {
 
 /// Local ephemeral static server hosting one offline plugin canvas instance.
 class CanvasServer {
-  CanvasServer._(this._server, this._token, this.entry, this._entryHtml, this._bootScript, this._assets);
+  CanvasServer._(this._server, this._token, this.entry, this._bootScript, this._assets);
 
   /// Downloads manifest + all whitelisted assets via [bridge], validates budgets,
   /// and binds an ephemeral loopback server with an isolated 192-bit token.
@@ -157,16 +187,25 @@ class CanvasServer {
     final token = generateCanvasSecret(24);
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final bootScript = Uint8List.fromList(utf8.encode(buildCanvasBootScript(rpcNonce: rpcNonce, hidden: initialHidden)));
-    final rawHtml = utf8.decode(entryAsset.bytes, allowMalformed: true);
-    final injectedHtml = Uint8List.fromList(utf8.encode(injectCanvasBootTag(rawHtml, token)));
+    // Inject the sandbox boot tag into every HTML asset, not only the entry
+    // document, as defense-in-depth alongside WebView navigation restrictions.
+    final prepared = <String, CanvasCachedAsset>{};
+    for (final e in assets.entries) {
+      if (isCanvasHtmlPath(e.key)) {
+        final rawHtml = utf8.decode(e.value.bytes, allowMalformed: true);
+        final injected = Uint8List.fromList(utf8.encode(injectCanvasBootTag(rawHtml, token)));
+        prepared[e.key] = CanvasCachedAsset(bytes: injected, mediaType: 'text/html; charset=utf-8');
+      } else {
+        prepared[e.key] = e.value;
+      }
+    }
 
-    return CanvasServer._(server, token, entry, injectedHtml, bootScript, Map.unmodifiable(assets)).._listen();
+    return CanvasServer._(server, token, entry, bootScript, Map.unmodifiable(prepared)).._listen();
   }
 
   final HttpServer _server;
   final String _token;
   final String entry;
-  final Uint8List _entryHtml;
   final Uint8List _bootScript;
   final Map<String, CanvasCachedAsset> _assets;
   final _requests = <Future<void>>{};
@@ -208,6 +247,15 @@ class CanvasServer {
       }
     }
     return true;
+  }
+
+  /// Whether [url] points strictly to this canvas instance's entry document
+  /// (ignoring query/fragment). Blocks navigation to secondary `.html`/`.htm` assets.
+  bool isEntryUrl(String url) {
+    if (!owns(url)) return false;
+    final uri = Uri.tryParse(url);
+    if (uri == null || uri.pathSegments.length < 2) return false;
+    return uri.pathSegments.sublist(1).join('/') == entry;
   }
 
   /// Stops listening and releases the ephemeral port.
@@ -263,20 +311,12 @@ class CanvasServer {
 
     final relPath = relSegments.join('/');
     if (relPath == canvasBootScriptPath) {
+      _setSecurityHeaders(response, csp: buildCanvasCsp(port: port, token: _token, htmlDocument: false), allowCors: true);
       response
         ..statusCode = HttpStatus.ok
         ..headers.contentType = ContentType.parse('text/javascript; charset=utf-8')
         ..contentLength = _bootScript.length;
       if (request.method != 'HEAD') response.add(_bootScript);
-      return response.close();
-    }
-
-    if (relPath == entry) {
-      response
-        ..statusCode = HttpStatus.ok
-        ..headers.contentType = ContentType.parse('text/html; charset=utf-8')
-        ..contentLength = _entryHtml.length;
-      if (request.method != 'HEAD') response.add(_entryHtml);
       return response.close();
     }
 
@@ -286,6 +326,12 @@ class CanvasServer {
       return response.close();
     }
 
+    final isHtml = isCanvasHtmlPath(relPath);
+    _setSecurityHeaders(
+      response,
+      csp: buildCanvasCsp(port: port, token: _token, htmlDocument: isHtml),
+      allowCors: !isHtml,
+    );
     response
       ..statusCode = HttpStatus.ok
       ..headers.contentType = ContentType.parse(asset.mediaType)
@@ -294,13 +340,17 @@ class CanvasServer {
     return response.close();
   }
 
-  static void _setSecurityHeaders(HttpResponse response) {
+  static void _setSecurityHeaders(HttpResponse response, {String csp = canvasStrictCsp, bool allowCors = false}) {
     response.headers
-      ..set('Content-Security-Policy', canvasStrictCsp)
+      ..set('Content-Security-Policy', csp)
       ..set('X-Content-Type-Options', 'nosniff')
       ..set(HttpHeaders.cacheControlHeader, 'no-store')
       ..set('Referrer-Policy', 'no-referrer')
       ..set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+    if (allowCors) {
+      // Opaque-origin sandboxed documents send `Origin: null` for module scripts/fonts.
+      response.headers.set('Access-Control-Allow-Origin', '*');
+    }
   }
 
   static bool _hasRawTraversal(String rawPath) {
@@ -315,23 +365,85 @@ class CanvasServer {
   }
 }
 
-/// Injects the external same-origin boot script tag (`script-src 'self'` compliant)
-/// ahead of plugin scripts in the entry HTML document.
+/// Injects the external boot script tag ahead of every executable plugin script:
+/// skips leading BOM, whitespace, HTML comments (`<!-- ... -->`), `<!doctype>`,
+/// and `<html ...>`, then inserts right after a genuine leading `<head ...>` or
+/// immediately before the first other tag/content so comment or pre-`<head>`
+/// `<script>` tricks cannot execute before the sandbox boot stub.
 String injectCanvasBootTag(String html, String token) {
   final tag = '<script src="/$token/$canvasBootScriptPath"></script>';
-  final headOpen = RegExp(r'<head\b[^>]*>', caseSensitive: false).firstMatch(html);
-  if (headOpen != null) {
-    return '${html.substring(0, headOpen.end)}$tag${html.substring(headOpen.end)}';
+  final len = html.length;
+  var i = html.startsWith('\uFEFF') ? 1 : 0;
+
+  while (i < len) {
+    final c = html.codeUnitAt(i);
+    // ASCII whitespace
+    if (c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D || c == 0x0C) {
+      i++;
+      continue;
+    }
+    // HTML comment: skip completely so `<!-- <head> -->` is never mistaken for `<head>`.
+    if (html.startsWith('<!--', i)) {
+      final close = html.indexOf('-->', i + 4);
+      if (close < 0) break;
+      i = close + 3;
+      continue;
+    }
+    // `<!doctype ...>` must remain at the top to preserve standards mode.
+    if (_matchesTagPrefix(html, i, '<!doctype')) {
+      final gt = html.indexOf('>', i + 9);
+      if (gt < 0) break;
+      i = gt + 1;
+      continue;
+    }
+    // `<html ...>`: step inside it.
+    if (_matchesTagPrefix(html, i, '<html')) {
+      final end = _findTagEnd(html, i + 5);
+      if (end < 0) break;
+      i = end;
+      continue;
+    }
+    // Genuine `<head ...>` before any other content: inject immediately inside `<head>`.
+    if (_matchesTagPrefix(html, i, '<head')) {
+      final end = _findTagEnd(html, i + 5);
+      if (end < 0) break;
+      return '${html.substring(0, end)}$tag${html.substring(end)}';
+    }
+    // Any other tag (including `<script>`, `<body>`, `<svg>`, etc.) or text:
+    // stop and inject right before it so boot runs first.
+    break;
   }
-  final htmlOpen = RegExp(r'<html\b[^>]*>', caseSensitive: false).firstMatch(html);
-  if (htmlOpen != null) {
-    return '${html.substring(0, htmlOpen.end)}<head>$tag</head>${html.substring(htmlOpen.end)}';
+  return '${html.substring(0, i)}$tag${html.substring(i)}';
+}
+
+bool _matchesTagPrefix(String html, int offset, String lowerPrefix) {
+  final end = offset + lowerPrefix.length;
+  if (end > html.length) return false;
+  if (html.substring(offset, end).toLowerCase() != lowerPrefix) return false;
+  if (end == html.length) return true;
+  final next = html.codeUnitAt(end);
+  return next == 0x3E || // '>'
+      next == 0x2F || // '/'
+      next == 0x20 ||
+      next == 0x09 ||
+      next == 0x0A ||
+      next == 0x0D ||
+      next == 0x0C;
+}
+
+int _findTagEnd(String html, int start) {
+  var quote = 0;
+  for (var i = start; i < html.length; i++) {
+    final c = html.codeUnitAt(i);
+    if (quote != 0) {
+      if (c == quote) quote = 0;
+    } else if (c == 0x22 || c == 0x27) {
+      quote = c;
+    } else if (c == 0x3E) {
+      return i + 1;
+    }
   }
-  final doctype = RegExp(r'<!doctype\b[^>]*>', caseSensitive: false).firstMatch(html);
-  if (doctype != null) {
-    return '${html.substring(0, doctype.end)}$tag${html.substring(doctype.end)}';
-  }
-  return '$tag$html';
+  return -1;
 }
 
 /// Same-origin bootstrap script served at `/<token>/__dsh_canvas_boot__.js`:
@@ -359,12 +471,20 @@ function memStore(){
     clear:function(){for(var k in m)delete m[k]}
   });
 }
-try{Object.defineProperty(W,"localStorage",{configurable:false,get:function(){return _ls}})}catch(_){}
-try{Object.defineProperty(W,"sessionStorage",{configurable:false,get:function(){return _ss}})}catch(_){}
 var _ls=memStore(),_ss=memStore();
-try{Object.defineProperty(W,"indexedDB",{configurable:false,get:function(){return undefined}})}catch(_){}
-try{Object.defineProperty(W,"caches",{configurable:false,get:function(){return undefined}})}catch(_){}
-try{Object.defineProperty(D,"cookie",{configurable:false,get:function(){return ""},set:function(){}})}catch(_){}
+var _wp=typeof Window==="function"?Window.prototype:null;
+var _dp=typeof Document==="function"?Document.prototype:null;
+var _hdp=typeof HTMLDocument==="function"?HTMLDocument.prototype:null;
+function _lock(o,k,desc){if(!o)return;try{Object.defineProperty(o,k,desc)}catch(_){}}
+var _lsD={configurable:false,get:function(){return _ls}};
+var _ssD={configurable:false,get:function(){return _ss}};
+var _unD={configurable:false,get:function(){return undefined}};
+var _ckD={configurable:false,get:function(){return ""},set:function(){}};
+_lock(_wp,"localStorage",_lsD);_lock(W,"localStorage",_lsD);
+_lock(_wp,"sessionStorage",_ssD);_lock(W,"sessionStorage",_ssD);
+_lock(_wp,"indexedDB",_unD);_lock(W,"indexedDB",_unD);
+_lock(_wp,"caches",_unD);_lock(W,"caches",_unD);
+_lock(_dp,"cookie",_ckD);_lock(_hdp,"cookie",_ckD);_lock(D,"cookie",_ckD);
 
 var N=1,T={},F={},M=[],sT=W.setTimeout,cT=W.clearTimeout,sI=W.setInterval,cI=W.clearInterval;
 var rA=W.requestAnimationFrame,cA=W.cancelAnimationFrame;

@@ -97,6 +97,8 @@ import 'widgets/send_mode.dart';
 /// What a plain send does while the agent works, as the Host's DSH has it for
 /// its web chat (`queue` or `steer`); null on a Host without DSH's settings.
 final _busySendProvider = Provider.autoDispose<String?>((ref) {
+  final conn = ref.watch(passiveActiveConnectionProvider);
+  if (conn == null || !conn.hasDsh) return null;
   final value = ref.watch(
     engineSettingsProvider.select((s) => s.value?.valueOf(const FieldRef('ui-conversation', ['busyEnter']))),
   );
@@ -459,7 +461,8 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
     final rawText = quote == null ? typed : withQuote(quote, typed);
     var sendText = rawText;
     final scope = _draftScope;
-    if (ref.read(nativeBridgeProvider) != null && ref.read(nativeAuthorizedBeforeSendPluginsProvider).isNotEmpty) {
+    if (ref.read(nativeBridgeProvider) != null &&
+        ref.read(nativeAuthorizedBeforeSendPluginsForBackendProvider(view.backendId)).isNotEmpty) {
       final decision = await runNativeBeforeSendGuard(
         context,
         ref,
@@ -1555,7 +1558,7 @@ class _AgentComposerStripSlotState extends ConsumerState<_AgentComposerStripSlot
     final plugin = ref.read(nativeContributionsProvider).plugin(strip.package);
     final panel = plugin?.panels.where((p) => p.id == strip.panel).firstOrNull;
     if (panel != null) {
-      unawaited(openNativePanel(context, panel, sessionId: widget.sessionId));
+      unawaited(openNativePanel(context, panel, sessionId: widget.sessionId, backend: widget.backend));
     } else if (strip.tappable) {
       unawaited(
         runNativeTap(

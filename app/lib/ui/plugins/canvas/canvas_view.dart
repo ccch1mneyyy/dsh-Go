@@ -43,6 +43,7 @@ Future<void> openNativeCanvasScreen(
   WidgetRef ref,
   NativeCanvas canvas, {
   String? sessionId,
+  String backend = 'dsh',
   Map<String, Object?> params = const {},
 }) async {
   final plugin = ref.read(nativeContributionsProvider).plugin(canvas.package);
@@ -52,7 +53,7 @@ Future<void> openNativeCanvasScreen(
 
   if (!nativeCanvasWebViewSupported) {
     if (fallback != null) {
-      await openNativePanel(context, fallback, sessionId: sessionId);
+      await openNativePanel(context, fallback, sessionId: sessionId, backend: backend);
       return;
     }
     if (context.mounted) {
@@ -69,7 +70,7 @@ Future<void> openNativeCanvasScreen(
       ScaffoldMessenger.maybeOf(context)
         ?..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(content: Text(context.l10n.plugslotsCanvasCircuitOpen(title))));
-      await openNativePanel(context, fallback, sessionId: sessionId);
+      await openNativePanel(context, fallback, sessionId: sessionId, backend: backend);
     }
     return;
   }
@@ -79,11 +80,13 @@ Future<void> openNativeCanvasScreen(
     await showAppSheet<void>(
       context,
       isScrollControlled: true,
-      builder: (_) => _NativeCanvasSheet(canvas: canvas, sessionId: sessionId, params: params),
+      builder: (_) => _NativeCanvasSheet(canvas: canvas, sessionId: sessionId, backend: backend, params: params),
     );
     return;
   }
-  await Navigator.of(context).push(NativeCanvasPage.route(canvas: canvas, sessionId: sessionId, params: params));
+  await Navigator.of(
+    context,
+  ).push(NativeCanvasPage.route(canvas: canvas, sessionId: sessionId, backend: backend, params: params));
 }
 
 NativePanel? _fallbackPanelOf(NativePlugin? plugin, NativeCanvas canvas) {
@@ -99,11 +102,13 @@ class NativeCanvasEntryCard extends ConsumerWidget {
     super.key,
     required this.canvas,
     this.sessionId,
+    this.backend = 'dsh',
     this.params = const {},
   });
 
   final NativeCanvas canvas;
   final String? sessionId;
+  final String backend;
   final Map<String, Object?> params;
 
   @override
@@ -128,7 +133,9 @@ class NativeCanvasEntryCard extends ConsumerWidget {
         chevron: true,
         onTap: plugin == null
             ? null
-            : () => unawaited(openNativeCanvas(context, ref, plugin, canvas, sessionId: sessionId, params: params)),
+            : () => unawaited(
+                openNativeCanvas(context, ref, plugin, canvas, sessionId: sessionId, backend: backend, params: params),
+              ),
       ),
     );
   }
@@ -136,16 +143,27 @@ class NativeCanvasEntryCard extends ConsumerWidget {
 
 /// Dedicated full-screen page hosting one [NativeCanvasView].
 class NativeCanvasPage extends StatelessWidget {
-  const NativeCanvasPage({super.key, required this.canvas, this.sessionId, this.params = const {}});
+  const NativeCanvasPage({
+    super.key,
+    required this.canvas,
+    this.sessionId,
+    this.backend = 'dsh',
+    this.params = const {},
+  });
 
   final NativeCanvas canvas;
   final String? sessionId;
+  final String backend;
   final Map<String, Object?> params;
 
-  static Route<void> route({required NativeCanvas canvas, String? sessionId, Map<String, Object?> params = const {}}) =>
-      MaterialPageRoute<void>(
-        builder: (_) => NativeCanvasPage(canvas: canvas, sessionId: sessionId, params: params),
-      );
+  static Route<void> route({
+    required NativeCanvas canvas,
+    String? sessionId,
+    String backend = 'dsh',
+    Map<String, Object?> params = const {},
+  }) => MaterialPageRoute<void>(
+    builder: (_) => NativeCanvasPage(canvas: canvas, sessionId: sessionId, backend: backend, params: params),
+  );
 
   @override
   Widget build(BuildContext context) => AppPage(
@@ -155,7 +173,7 @@ class NativeCanvasPage extends StatelessWidget {
     slivers: [
       SliverFillRemaining(
         hasScrollBody: true,
-        child: NativeCanvasView(canvas: canvas, sessionId: sessionId, params: params),
+        child: NativeCanvasView(canvas: canvas, sessionId: sessionId, backend: backend, params: params),
       ),
     ],
   );
@@ -163,10 +181,16 @@ class NativeCanvasPage extends StatelessWidget {
 
 /// Resizable modal bottom sheet hosting a `presentation: "sheet"` canvas.
 class _NativeCanvasSheet extends StatefulWidget {
-  const _NativeCanvasSheet({required this.canvas, this.sessionId, this.params = const {}});
+  const _NativeCanvasSheet({
+    required this.canvas,
+    this.sessionId,
+    this.backend = 'dsh',
+    this.params = const {},
+  });
 
   final NativeCanvas canvas;
   final String? sessionId;
+  final String backend;
   final Map<String, Object?> params;
 
   @override
@@ -198,6 +222,7 @@ class _NativeCanvasSheetState extends State<_NativeCanvasSheet> {
                 child: NativeCanvasView(
                   canvas: widget.canvas,
                   sessionId: widget.sessionId,
+                  backend: widget.backend,
                   params: widget.params,
                   sheet: true,
                   onResize: (next) {
@@ -261,6 +286,7 @@ class _NativeCanvasViewState extends ConsumerState<NativeCanvasView> {
   DateTime? _lastPointerDown;
   int _generation = 0;
   bool _tickerVisible = true;
+  bool _effectiveVisible = true;
   bool _linkOpen = false;
   late CanvasHost _host;
 
@@ -270,6 +296,7 @@ class _NativeCanvasViewState extends ConsumerState<NativeCanvasView> {
   void initState() {
     super.initState();
     _host = ref.read(canvasHostProvider);
+    _effectiveVisible = _tickerVisible && !_host.isBackground;
     _host.addListener(_onHostChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_start());
@@ -282,7 +309,11 @@ class _NativeCanvasViewState extends ConsumerState<NativeCanvasView> {
     final visible = TickerMode.valuesOf(context).enabled;
     if (visible != _tickerVisible) {
       _tickerVisible = visible;
-      _onVisibilityChanged(visible);
+      final lease = _lease;
+      if (lease != null && !lease.isReleased) {
+        _host.setVisible(lease, visible);
+      }
+      _syncEffectiveVisibility();
     }
     final nextTheme = CanvasThemeTokens.fromTheme(
       Theme.of(context),
@@ -307,8 +338,11 @@ class _NativeCanvasViewState extends ConsumerState<NativeCanvasView> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.canvas.package != widget.canvas.package ||
         oldWidget.canvas.id != widget.canvas.id ||
-        oldWidget.sessionId != widget.sessionId) {
+        oldWidget.sessionId != widget.sessionId ||
+        oldWidget.backend != widget.backend) {
       _useFallback = false;
+      _latestData = null;
+      _latestRev = null;
       unawaited(_start());
     }
   }
@@ -323,20 +357,20 @@ class _NativeCanvasViewState extends ConsumerState<NativeCanvasView> {
 
   void _onHostChanged() {
     if (!mounted) return;
+    _syncEffectiveVisibility();
     if (_host.isCircuitOpen(widget.canvas.package, widget.canvas.id) && _phase != _CanvasPhase.circuitOpen) {
       setState(() => _phase = _CanvasPhase.circuitOpen);
     }
   }
 
-  void _onVisibilityChanged(bool visible) {
-    final lease = _lease;
-    if (lease != null && !lease.isReleased) {
-      _host.setVisible(lease, visible);
-    }
+  void _syncEffectiveVisibility() {
+    final next = _tickerVisible && !_host.isBackground;
+    if (next == _effectiveVisible) return;
+    _effectiveVisible = next;
     final controller = _controller;
     if (controller != null && _phase == _CanvasPhase.ready) {
-      unawaited(_quiet(() => controller.runJavaScript(canvasDeliverScript('quiet', {'hidden': !visible}))));
-      if (visible) {
+      unawaited(_quiet(() => controller.runJavaScript(canvasDeliverScript('quiet', {'hidden': !next}))));
+      if (next) {
         unawaited(_guard?.resume());
       } else {
         unawaited(_guard?.pause());
@@ -376,7 +410,7 @@ class _NativeCanvasViewState extends ConsumerState<NativeCanvasView> {
         pkg: widget.canvas.package,
         canvasId: widget.canvas.id,
         rpcNonce: rpcNonce,
-        initialHidden: !_tickerVisible,
+        initialHidden: !_effectiveVisible,
       );
     } catch (_) {
       if (!mounted || gen != _generation) return;
@@ -404,8 +438,10 @@ class _NativeCanvasViewState extends ConsumerState<NativeCanvasView> {
     final controller = WebViewController(onPermissionRequest: (request) => unawaited(request.deny()));
     final guard = WebViewGuard(
       onGone: (_) {
+        if (gen != _generation) return;
         final active = _lease;
         if (active != null && !active.isReleased) {
+          _host.recordFault(widget.canvas.package, widget.canvas.id, CanvasFaultKind.rendererGone);
           unawaited(_host.release(active, reason: CanvasReleaseReason.rendererGone));
         } else {
           unawaited(_onHostReleased(gen, CanvasReleaseReason.rendererGone));
@@ -516,10 +552,13 @@ class _NativeCanvasViewState extends ConsumerState<NativeCanvasView> {
   NavigationDecision _onNavigation(int gen, NavigationRequest request) {
     if (gen != _generation) return NavigationDecision.prevent;
     final server = _server;
-    if (server != null && server.owns(request.url)) {
+    // Allow only the entry HTML document itself; reject navigations to secondary
+    // `.html`/`.htm` assets or any external/bridge origin.
+    if (server != null && server.isEntryUrl(request.url)) {
       return NavigationDecision.navigate;
     }
     if (!request.isMainFrame) return NavigationDecision.prevent;
+    if (server != null && server.owns(request.url)) return NavigationDecision.prevent;
     final external = parseCanvasExternalLink(request.url);
     if (external != null) {
       unawaited(_handleExternalLink(gen, external));
@@ -556,6 +595,9 @@ class _NativeCanvasViewState extends ConsumerState<NativeCanvasView> {
           NativeIssue('', nativeIssueText('rate-limited'), code: 'rate-limited'),
         ]);
       }
+      if (result.rejectedReqId case final reqId?) {
+        _deliver(gen, 'invoke.result', {'reqId': reqId, 'ok': false, 'error': result.rejectReason ?? 'invoke-rejected'});
+      }
       return;
     }
     switch (result.message!) {
@@ -582,8 +624,9 @@ class _NativeCanvasViewState extends ConsumerState<NativeCanvasView> {
           'rev': _latestRev,
           'locale': ref.read(nativeLocaleProvider),
         });
-        if (!_tickerVisible) {
+        if (!_effectiveVisible) {
           _deliver(gen, 'quiet', {'hidden': true});
+          unawaited(_guard?.pause());
         }
 
       case CanvasPong(:final id):
@@ -694,8 +737,15 @@ class _NativeCanvasViewState extends ConsumerState<NativeCanvasView> {
 
   @override
   Widget build(BuildContext context) {
-    // Re-evaluate if host or contributions changed.
-    ref.watch(activeHostProvider);
+    // Reload when the active host switches so assets, token, and scope match the new host.
+    ref.listen<HostRef>(activeHostProvider, (prev, next) {
+      if (prev != null && prev != next) {
+        _useFallback = false;
+        _latestData = null;
+        _latestRev = null;
+        unawaited(_start());
+      }
+    });
     final l10n = context.l10n;
     final plugin = ref.watch(nativeContributionsProvider.select((c) => c.plugin(widget.canvas.package)));
     final fallback = _fallbackPanelOf(plugin, widget.canvas);
@@ -704,7 +754,7 @@ class _NativeCanvasViewState extends ConsumerState<NativeCanvasView> {
     if (_useFallback && fallback != null) {
       return SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-        child: NativePanelView(panel: fallback, sessionId: widget.sessionId),
+        child: NativePanelView(panel: fallback, sessionId: widget.sessionId, backend: widget.backend),
       );
     }
 
@@ -713,7 +763,7 @@ class _NativeCanvasViewState extends ConsumerState<NativeCanvasView> {
         return SingleChildScrollView(
           key: ValueKey('canvas-fallback|${widget.canvas.package}|${widget.canvas.id}'),
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-          child: NativePanelView(panel: fallback, sessionId: widget.sessionId),
+          child: NativePanelView(panel: fallback, sessionId: widget.sessionId, backend: widget.backend),
         );
       }
       return Center(

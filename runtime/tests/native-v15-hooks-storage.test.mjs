@@ -310,3 +310,69 @@ test("onBeforeSend attributes synchronous CPU overrun to the offending plugin wi
   assert.equal(core.stateOf(core.plugin("sync-hog")), "degraded");
   assert.equal(core.stateOf(core.plugin("next-guard")), "ok");
 });
+
+test("onBeforeSend filters plugins by declared backends so DSH-only hooks never see external agent plaintext", async (t) => {
+  const host = makeFakeHost(t, [
+    { name: "dsh-only", dshGo: { v: 1, capabilities: ["before-send"], contributes: {} } },
+    {
+      name: "dsh-contrib",
+      dshGo: {
+        v: 1,
+        capabilities: ["before-send"],
+        contributes: { "composer.actions": [{ id: "a1", label: "DSH" }] },
+      },
+    },
+    {
+      name: "ext-guard",
+      dshGo: {
+        v: 1,
+        capabilities: ["before-send"],
+        contributes: { "composer.actions": [{ id: "a2", label: "Ext", backends: ["external"] }] },
+      },
+    },
+    {
+      name: "codex-guard",
+      dshGo: {
+        v: 1,
+        capabilities: ["before-send"],
+        contributes: { "composer.actions": [{ id: "a3", label: "Codex", backends: ["codex"] }] },
+      },
+    },
+  ]);
+  const core = new NativeCore(host.ctx, LIMITS, "0.5.0", { storageRoot: host.storageRoot });
+  t.after(() => core.dispose());
+
+  const seen = [];
+  for (const entry of host.entries) {
+    core.service.onBeforeSend.call({ ctx: host.callerOf(entry) }, ({ text, scope }) => {
+      seen.push(`${entry.options.name}:${scope.backend ?? "dsh"}:${text}`);
+      return { allow: true };
+    });
+  }
+
+  // External claude session: ONLY ext-guard runs; dsh-only, dsh-contrib, and codex-guard are skipped.
+  await core.hooks.runBeforeSend({
+    plugins: ["dsh-only", "dsh-contrib", "ext-guard", "codex-guard"],
+    scope: { sessionId: "ext:claude:s1", backend: "claude" },
+    text: "secret-claude-msg",
+  });
+  assert.deepEqual(seen, ["ext-guard:claude:secret-claude-msg"]);
+
+  // External codex session: ext-guard and codex-guard run; DSH-only hooks never see plaintext.
+  seen.length = 0;
+  await core.hooks.runBeforeSend({
+    plugins: ["dsh-only", "dsh-contrib", "ext-guard", "codex-guard"],
+    scope: { sessionId: "ext:codex:s2", backend: "codex" },
+    text: "secret-codex-msg",
+  });
+  assert.deepEqual(seen, ["ext-guard:codex:secret-codex-msg", "codex-guard:codex:secret-codex-msg"]);
+
+  // DSH session: dsh-only and dsh-contrib run; external-only hooks do not.
+  seen.length = 0;
+  await core.hooks.runBeforeSend({
+    plugins: ["dsh-only", "dsh-contrib", "ext-guard", "codex-guard"],
+    scope: { sessionId: "s3", backend: "dsh" },
+    text: "dsh-msg",
+  });
+  assert.deepEqual(seen, ["dsh-only:dsh:dsh-msg", "dsh-contrib:dsh:dsh-msg"]);
+});

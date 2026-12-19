@@ -123,7 +123,7 @@ class _ChangeDiffPageState extends ConsumerState<ChangeDiffPage> {
     const barHeight = 56.0;
     final added = files.fold(0, (sum, f) => sum + f.added);
     final removed = files.fold(0, (sum, f) => sum + f.removed);
-    final sessionId = widget.sessionId ?? ref.watch(currentSessionProvider);
+    final sessionId = widget.sessionId ?? (widget.backend == 'dsh' ? ref.watch(currentSessionProvider) : null);
     // Standalone previews/tests without an active session or connection stay
     // decoupled from activeConnectionProvider so they never boot local runtime.
     final watchPlugins =

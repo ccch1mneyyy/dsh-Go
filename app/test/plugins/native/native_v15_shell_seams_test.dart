@@ -4,6 +4,7 @@ import 'package:dsh_app/desktop/platform.dart' show debugDesktop;
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/plugins/native/native_model.dart';
 import 'package:dsh_app/plugins/native/native_state.dart';
+import 'package:dsh_app/plugins/native/native_surface.dart' show nativeSessionBadgeProvider;
 import 'package:dsh_app/root/root_terminal_backend.dart' show rootTerminalOwner;
 import 'package:dsh_app/runtime/runtime_state.dart';
 import 'package:dsh_app/state/drawer_view_state.dart';
@@ -583,6 +584,25 @@ void main() {
         ),
         same(tile1Before),
       );
+
+      // P2-4: full-snapshot push with a brand-new Map object changing only s1
+      // must NOT recompute nativeSessionBadgeProvider(s0).
+      final container = ProviderScope.containerOf(tester.element(find.byType(DrawerConversationList)));
+      var s0Notifications = 0;
+      final s0Sub = container.listen(nativeSessionBadgeProvider(s0), (_, _) => s0Notifications++);
+      addTearDown(s0Sub.close);
+      bridge.socket.push({
+        't': 'data',
+        'sub': subId,
+        'rev': 'b2',
+        'data': {
+          s0: {'text': '3 PRs', 'tone': 'ok', 'icon': 'check'},
+          s1: {'text': 'NEW', 'tone': 'warn'},
+        },
+      });
+      await tester.pumpAndSettle();
+      expect(s0Notifications, 0);
+      expect(find.byKey(ValueKey('session-badge-$s1')), findsOneWidget);
     });
   });
 
@@ -597,6 +617,12 @@ void main() {
       expect(sanitizeTerminalPluginCommand('echo hi\x1b[31m'), isNull);
       expect(sanitizeTerminalPluginCommand('echo\x03exit'), isNull);
       expect(sanitizeTerminalPluginCommand('echo\x00bad'), isNull);
+      expect(sanitizeTerminalPluginCommand('echo\tindented'), isNull);
+      expect(sanitizeTerminalPluginCommand('echo \u009b31mred'), isNull);
+      expect(sanitizeTerminalPluginCommand('echo \u0080c1'), isNull);
+      expect(sanitizeTerminalPluginCommand('echo \u009fc1'), isNull);
+      expect(sanitizeTerminalPluginCommand('echo a\u2028b'), isNull);
+      expect(sanitizeTerminalPluginCommand('echo a\u2029b'), isNull);
       expect(sanitizeTerminalPluginCommand('a' * 513), isNull);
     });
 

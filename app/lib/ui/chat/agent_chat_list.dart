@@ -418,7 +418,7 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
       // The list draws the fold itself, with this for the rows inside.
       TurnProcessRow() => const SizedBox.shrink(),
       NoticeRowData(:final item) => NoticeRow(item: item),
-      ChangeCardRow(:final files) => ChangeCard(files: files),
+      ChangeCardRow(:final files) => ChangeCard(files: files, sessionId: widget.sessionId, backend: widget.backend),
       ArtifactCardRow() => const SizedBox.shrink(),
       CommandNoticeRow(:final notice) => CommandRow(notice: notice),
       ApprovalRow(:final request) => ApprovalCard(

@@ -21,6 +21,7 @@ import 'package:dsh_app/state/mention_state.dart';
 import 'package:dsh_app/state/plugins_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/ui/chat/chat_header.dart';
+import 'package:dsh_app/ui/chat/chat_list.dart';
 import 'package:dsh_app/ui/chat/chat_screen.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
 import 'package:dsh_app/ui/chat/dock/dock_stack.dart';
@@ -912,6 +913,116 @@ void main() {
       expect(scope.host, isA<NativeAttachmentComposerHost>());
       expect(scope.host, isA<NativeBackendComposerHost>());
       expect((scope.host as NativeBackendComposerHost).backend, 'dsh');
+    });
+
+    testWidgets('ChatScreen plugin slash command with Chinese label alias preserves full args', (tester) async {
+      usePhoneView(tester);
+      mockClipboard(tester);
+      final bridge = _V15ChatBridge(
+        _contribs([
+          _v15Plugin(
+            'tr-pkg',
+            title: '译者',
+            extra: {
+              'composer.commands': [
+                {
+                  'id': 'translate',
+                  'name': 'translate',
+                  'label': '翻译',
+                  'description': '翻译文本',
+                  'hint': '<内容>',
+                  'takesInput': true,
+                  'ready': true,
+                },
+              ],
+            },
+          ),
+        ]),
+      );
+      final harness = ChatHarness(session: 's1', states: {'s1': const ChatState(loading: false)});
+      await tester.pumpWidget(
+        testApp(
+          const ChatScreen(),
+          overrides: [
+            ...harness.overrides,
+            nativeBridgeProvider.overrideWithValue(bridge),
+            installedPluginsProvider.overrideWith(() => FixedBundles(const [])),
+          ],
+        ),
+      );
+      await pumpFrames(tester, 10);
+
+      await tester.enterText(find.byType(TextField), '/翻译 hello world');
+      await pumpFrames(tester, 3);
+      tester.widget<Composer>(find.byType(Composer)).onSend();
+      await pumpFrames(tester, 6);
+
+      expect(bridge.invocations, hasLength(1));
+      expect(bridge.invocations.single.surface, 'composer.commands');
+      expect(bridge.invocations.single.id, 'translate');
+      expect(bridge.invocations.single.value, {'args': 'hello world'});
+    });
+
+    testWidgets('ChatList re-renders existing DSH reply when message.fences loads late or toggles off', (tester) async {
+      usePhoneView(tester);
+      clearNativeFenceCache();
+      final bridge = _V15ChatBridge(_contribs(const []));
+      final item = AssistantChatItem(
+        id: 'm-fence-1',
+        seq: 2,
+        text: 'Chart:\n\n```chart\npoints=1,2,3\n```',
+        reasoning: '',
+      );
+      final harness = ChatHarness(
+        session: 's1',
+        states: {
+          's1': ChatState(loading: false, items: [item]),
+        },
+      );
+      await tester.pumpWidget(
+        testApp(
+          const Scaffold(body: ChatList(sessionId: 's1', topInset: 0, bottomInset: 0)),
+          overrides: [
+            ...harness.overrides,
+            ...nativeOverrides(bridge),
+          ],
+        ),
+      );
+      await pumpFrames(tester, 6);
+
+      // Initially no message.fences contributed -> renders as raw CodeBlock.
+      expect(find.byType(CodeBlock), findsOneWidget);
+      expect(find.byType(NativeFenceBlock), findsNothing);
+
+      // Late arrival of message.fences contribution -> already-rendered reply upgrades to NativeFenceBlock.
+      bridge.raw = _contribs([
+        _v15Plugin(
+          'viz-pkg',
+          title: 'Viz',
+          extra: {
+            'message.fences': [
+              {
+                'id': 'chart',
+                'languages': ['chart'],
+                'label': 'Chart',
+                'ready': true,
+              },
+            ],
+          },
+        ),
+      ]);
+      final container = ProviderScope.containerOf(tester.element(find.byType(ChatList)));
+      container.invalidate(nativeRawContributionsProvider);
+      await pumpFrames(tester, 8);
+
+      expect(find.byType(NativeFenceBlock), findsOneWidget);
+      expect(find.textContaining('Rendered:points=1,2,3'), findsOneWidget);
+
+      // Toggling message.fences off -> degrades cleanly back to CodeBlock.
+      await container.read(nativeSurfacePrefsProvider.notifier).set(HostRef.local, 'viz-pkg', NativeSurface.messageFences, false);
+      await pumpFrames(tester, 8);
+      expect(find.byType(NativeFenceBlock), findsNothing);
+      expect(find.byType(CodeBlock), findsOneWidget);
     });
   });
 }

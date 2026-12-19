@@ -22,8 +22,9 @@ import '../../theme/theme.dart';
 import 'native_taps.dart' show NativeComposerHost, nativeControlKey, nativeWorkOfProvider, runNativeAction;
 
 /// Characters never permitted inside a plugin terminal command (forbids NUL,
-/// ESC, Ctrl-C/D, embedded CR/LF and other control characters).
-final _terminalForbidden = RegExp(r'[\u0000-\u0008\u000a-\u001f\u007f]');
+/// TAB, ESC, Ctrl-C/D, embedded CR/LF, C0/C1 control characters including
+/// 8-bit CSI `\u009b`, and Unicode line/paragraph separators).
+final _terminalForbidden = RegExp(r'[\u0000-\u001f\u007f-\u009f\u2028\u2029]');
 const _terminalCommandMaxChars = 512;
 
 /// Validates and normalizes a plugin-supplied terminal command string.
