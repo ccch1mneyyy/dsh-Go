@@ -26292,6 +26292,9 @@ class L10nEs extends L10n {
   String get remoteDirectoryErrUnavailable => 'Este host no permite explorar carpetas aquí';
 
   @override
+  String get remoteDirectorySystemPicker => 'Elegir en una ventana del sistema';
+
+  @override
   String get remoteWorkspaceErrUnsupported => 'Este host no admite esta acción';
 
   @override
