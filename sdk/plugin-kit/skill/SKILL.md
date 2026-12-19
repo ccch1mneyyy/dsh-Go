@@ -248,7 +248,7 @@ presentationMeta: (args, value) => {
 - **新增声明式插槽**：
   - 设置与导航：`settings.items`（受控分组 `ai|appearance|general|phone|host|plugins`，控件 `toggle|select|action|panel`，配合 `ctx.dshGo.settings(dataFn)`）、`chat.header.actions`（必填 `icon`，≤ 1）、`emptyState.starters`（≤ 2）、`quickPanel.entries`（≤ 2）、`drawer.shortcuts`（≤ 1）、`drawer.sessionBadge`（≤ 1，配合 `ctx.dshGo.sessionBadge(id, dataFn)`）、`overview.cards`（≤ 1，≤ 16 KiB，配合 `ctx.dshGo.overviewCard`）。
   - 工作台与输入：`files.actions` / `artifacts.actions`（可按 `extensions` 过滤）、`diff.actions`（可配合 `wants: ["diff"]`）、`terminal.toolbar`、`composer.commands`（自定义 `/cmd`，避开内置保留名）、`composer.mentions`（自定义 `@prefix`，配合 `ctx.dshGo.mention(id, fn)`）、`message.fences`（自定义代码块围栏渲染为 v2 视图，配合 `ctx.dshGo.fence(id, fn)`）、`composer.docks`（可折叠停靠视图，≤ 12 KiB，配合 `ctx.dshGo.dock`）。
-- **多后端过滤**：所有交互插槽均支持可选 `backends`（如 `["dsh"]`、`"external"`、`["*"]` 或具体后端 id）；省略时默认仅在 `dsh` 后端显示。
+- **多后端过滤**：所有交互插槽均支持可选 `backends`（如 `["dsh"]`、`["external"]`、`["*"]` 或 `["claude"]` 等具体后端 id 数组）；省略时默认仅在 `dsh` 后端显示。
 - **扩展 Effects**：
   - `effects.open(page, params)`：白名单页面支持结构化 `params`（`terminal` 含 `cwd`/`initialInput` 且禁换行/控制符；`session` 含 `sessionId`/`messageId`；`session-detail`、`files`/`artifacts`、`settings`、`panel:<id>`、`canvas:<id>`），需协商 `open-params`。
   - `effects.attach(src, name, mediaType?)`：需声明 `"attach"` 能力，挂入待发送附件（`asset:<path>` 或 `ctx.dshGo.stageAttachment({ name, body, mediaType })` 生成的一次性 `stage:<token>`），绝不自动发送。

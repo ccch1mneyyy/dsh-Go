@@ -359,7 +359,9 @@ export function createNativeRoutes(core, { beginUsage = () => () => {} } = {}) {
     if (typeof body.pkg !== "string" || !PKG.test(body.pkg)) fail(400, "bad-request", "pkg is not a package name");
     if (typeof body.id !== "string" || !ID.test(body.id)) fail(400, "bad-request", "id is not an id");
     const surfaceKey = SURFACE_KEYS[body.surface];
-    if (surfaceKey === undefined) fail(400, "bad-request", "unsupported invoke surface");
+    if (surfaceKey === undefined) {
+      fail(400, "bad-request", `surface must be one of ${Object.keys(SURFACE_KEYS).join(", ")}`);
+    }
     const isPromptResult = body.promptId !== undefined;
     if (body.action !== undefined && (!ACTION_SURFACES.has(body.surface) && !isPromptResult || typeof body.action !== "string" || body.action.length < 1 || body.action.length > 64)) {
       fail(400, "bad-request", "action must be a 1-64 character string on an action-capable surface or prompt callback");
@@ -771,7 +773,7 @@ export function createNativeRoutes(core, { beginUsage = () => () => {} } = {}) {
   async function beforeSend(req, res) {
     if (req.method !== "POST") fail(405, "method-not-allowed", "POST only");
     requireJson(req);
-    const body = await readJsonBody(req, 65536);
+    const body = await readJsonBody(req, 204800);
     const parsed = parseBeforeSendBody(body, L);
     if (parsed.error) fail(parsed.status ?? 400, parsed.code ?? "bad-request", parsed.error);
     const result = await core.hooks.runBeforeSend(parsed);

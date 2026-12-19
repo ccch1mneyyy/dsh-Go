@@ -95,10 +95,25 @@ test('NA v1.5 schemas validate all new surfaces, effects, limits and HTTP/WS rou
   ok({ v: 1, plugins: ['demo'], text: 'hello', attachments: [{ name: 'a.txt', bytes: 5 }] }, 'invoke.schema.json', '/$defs/beforeSendRequest')
   ok({ v: 1, allow: true, modifiedText: 'hello!', warning: 'trimmed', byPkg: 'demo' }, 'invoke.schema.json', '/$defs/beforeSendResponse')
   ok({ v: 1, event: 'session.opened', scope: { sessionId: 's1' } }, 'invoke.schema.json', '/$defs/lifecycleEventRequest')
+  ok({ v: 1, event: 'app.foreground' }, 'invoke.schema.json', '/$defs/lifecycleEventRequest')
+  bad({ v: 1, event: 'session.opened' }, 'invoke.schema.json', '/$defs/lifecycleEventRequest')
+  bad({ v: 1, event: 'session.opened', scope: {} }, 'invoke.schema.json', '/$defs/lifecycleEventRequest')
 
   ok({ t: 'hello', v: [1], features: ['canvas', 'hooks', 'before-send', 'attach', 'prompt', 'open-params'] }, 'stream.schema.json', '/$defs/up')
   ok({ t: 'lifecycle.event', event: 'app.foreground' }, 'stream.schema.json', '/$defs/up')
+  ok({ t: 'lifecycle.event', event: 'session.opened', scope: { sessionId: 's1' } }, 'stream.schema.json', '/$defs/up')
+  bad({ t: 'lifecycle.event', event: 'session.opened' }, 'stream.schema.json', '/$defs/up')
   ok({ t: 'welcome', v: 1, bridge: '0.5.0', hb: 25, features: ['canvas', 'hooks'] }, 'stream.schema.json', '/$defs/down')
+
+  // Schema parity guards: mixed-case suffixes, conditional required fields, and 409 unsupported error code.
+  ok({ type: 'attach', src: 'asset:img/Card.PnG', name: 'Card.PnG' }, 'invoke.schema.json', '/$defs/staticEffect')
+  ok({ type: 'attach', src: 'asset:img/Card.JpEg', name: 'Card.JpEg' }, 'invoke.schema.json', '/$defs/effect')
+  bad({ type: 'prompt', action: 'pick', title: 'Pick', fields: [{ name: 'mode', type: 'select', label: 'Mode' }] }, 'invoke.schema.json', '/$defs/effect')
+  bad({ v: 1, contributes: { 'settings.items': [{ id: 's1', group: 'ai', kind: 'select', label: 'Mode' }] } }, 'manifest.schema.json')
+  bad({ v: 1, contributes: { 'settings.items': [{ id: 's1', group: 'ai', kind: 'panel', label: 'Open' }] } }, 'manifest.schema.json')
+  bad({ v: 1, contributes: { 'settings.items': [{ id: 's1', group: 'ai', kind: 'panel', label: 'Open', panel: 'p1', effect: { type: 'toast', text: 'hi' } }] } }, 'manifest.schema.json')
+  ok({ v: 1, capabilities: ['canvas'], contributes: { canvases: [{ id: 'b', title: 'B', root: 'ui', entry: 'index.HTML' }] } }, 'manifest.schema.json')
+  ok({ v: 1, error: { code: 'unsupported', message: 'action requires negotiated capabilities' } }, 'contributions.schema.json', '/$defs/error')
 })
 
 test('effects builders, caps catalog and checkEffects enforce NA v1.5 rules', () => {

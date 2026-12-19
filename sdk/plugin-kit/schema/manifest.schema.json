@@ -660,7 +660,46 @@
         "backends": {
           "$ref": "#/$defs/backends"
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "select"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "options"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "panel"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "panel"
+            ],
+            "properties": {
+              "effect": false
+            }
+          }
+        }
+      ]
     },
     "headerAction": {
       "type": "object",
@@ -1297,7 +1336,7 @@
         },
         "entry": {
           "type": "string",
-          "pattern": "^[^./\\\\][^\\\\]*\\.html?$",
+          "pattern": "^[^./\\\\][^\\\\]*\\.[hH][tT][mM][lL]?$",
           "default": "index.html",
           "description": "Relative .html/.htm entry file inside root."
         },

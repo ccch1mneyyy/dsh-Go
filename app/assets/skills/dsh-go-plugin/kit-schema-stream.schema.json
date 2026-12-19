@@ -230,6 +230,28 @@
               "$ref": "invoke.schema.json#/$defs/scope"
             }
           },
+          "if": {
+            "properties": {
+              "event": {
+                "const": "session.opened"
+              }
+            },
+            "required": [
+              "event"
+            ]
+          },
+          "then": {
+            "required": [
+              "scope"
+            ],
+            "properties": {
+              "scope": {
+                "required": [
+                  "sessionId"
+                ]
+              }
+            }
+          },
           "description": "App-originated read-only lifecycle event forwarded to plugins declaring hooks."
         }
       ]

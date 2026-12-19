@@ -1757,14 +1757,19 @@ extension DshGoApi on DshClient {
             'locale': ?locale,
           }, timeout: timeout)
           .timeout(timeout);
-      if (response.statusCode != 200) return DshGoBeforeSendResult(allow: true, timedOut: bounded);
+      if (response.statusCode != 200) return DshGoBeforeSendResult.allowed;
       final body = asMap(tryDecodeJson(response.text));
-      if (body == null || asInt(body['v']) != dshGoProtocol) {
-        return DshGoBeforeSendResult(allow: true, timedOut: bounded);
+      if (body == null || asInt(body['v']) != dshGoProtocol || body['allow'] is! bool) {
+        return DshGoBeforeSendResult.allowed;
       }
       return DshGoBeforeSendResult.fromJson(body);
-    } catch (_) {
+    } on TimeoutException {
       return DshGoBeforeSendResult(allow: true, timedOut: bounded);
+    } on DshTransportException catch (e) {
+      if (e.cause is TimeoutException) return DshGoBeforeSendResult(allow: true, timedOut: bounded);
+      return DshGoBeforeSendResult.allowed;
+    } catch (_) {
+      return DshGoBeforeSendResult.allowed;
     }
   }
 
@@ -2223,14 +2228,18 @@ class DshGoBeforeSendResult {
 
   static const allowed = DshGoBeforeSendResult(allow: true);
 
-  static DshGoBeforeSendResult fromJson(JsonMap map) => DshGoBeforeSendResult(
-    allow: asBool(map['allow']) ?? true,
-    modifiedText: asString(map['modifiedText']),
-    warning: asString(map['warning']),
-    confirmPrompt: asString(map['confirmPrompt']),
-    byPkg: asString(map['byPkg']),
-    timedOut: List.unmodifiable(asStringList(map['timedOut'])),
-  );
+  static DshGoBeforeSendResult fromJson(JsonMap map) {
+    final allow = asBool(map['allow']);
+    if (allow == null) return allowed;
+    return DshGoBeforeSendResult(
+      allow: allow,
+      modifiedText: asString(map['modifiedText']),
+      warning: asString(map['warning']),
+      confirmPrompt: asString(map['confirmPrompt']),
+      byPkg: asString(map['byPkg']),
+      timedOut: List.unmodifiable(asStringList(map['timedOut'])),
+    );
+  }
 
   final bool allow;
   final String? modifiedText;
@@ -2306,7 +2315,8 @@ class DshGoAttachEffect {
     final src = asString(map['src']);
     final name = asString(map['name']);
     final bytes = asInt(map['bytes']);
-    if (src == null || name == null || name.trim().isEmpty || name.length > 255) return null;
+    final trimmedName = name?.trim();
+    if (src == null || trimmedName == null || trimmedName.isEmpty || trimmedName.runes.length > 128) return null;
     if (bytes != null && (bytes < 1 || bytes > dshGoAttachmentMaxBytes)) return null;
     if (src.startsWith('stage:')) {
       if (!RegExp(r'^[A-Za-z0-9_-]{32}$').hasMatch(src.substring(6))) return null;
@@ -2315,7 +2325,7 @@ class DshGoAttachEffect {
     } else {
       return null;
     }
-    return DshGoAttachEffect(src: src, name: name.trim(), mediaType: asString(map['mediaType']), bytes: bytes);
+    return DshGoAttachEffect(src: src, name: trimmedName, mediaType: asString(map['mediaType']), bytes: bytes);
   }
 
   final String src;

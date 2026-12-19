@@ -6,10 +6,10 @@ import { APP_LIFECYCLE_EVENTS, LIFECYCLE_EVENTS, LIMITS, PKG, PROTOCOL } from ".
 import { call, chars, cleanBlock, cleanLine, errorText, isPlainObject, matchesBackend, normalizeScope, truncateChars, utf8Bytes, withTimeout } from "./util.js";
 
 const MAX_TOOL_NAMES = 256;
-const RESOURCE_SURFACES = new Set(["media", "micro", "overlays"]);
+const RESOURCE_SURFACES = new Set(["media", "micro", "overlays", "themes"]);
 
 /** Whether a plugin's declared contribution `backends` allow running hooks for `backend`. */
-function pluginSupportsBackend(parsed, backend) {
+export function pluginSupportsBackend(parsed, backend) {
   const target = typeof backend === "string" && backend !== "" ? backend : "dsh";
   let hasEntries = false;
   for (const [surface, list] of Object.entries(parsed.items ?? {})) {

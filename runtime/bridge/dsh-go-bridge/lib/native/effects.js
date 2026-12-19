@@ -363,6 +363,7 @@ export function validate(e, opts) {
           return { effect: { type: "open", page: targetPage, params: p.params } };
         }
       }
+      if (targetPage === "session") return bad("open(session).params.sessionId is required");
       return { effect: { type: "open", page: targetPage } };
     }
     case "link": {

@@ -290,6 +290,12 @@ test("effects v1.5: open params anti-injection, canvas fallback, attach and prom
   assert.deepEqual(droppedSession.effects, []);
   assert.equal(droppedSession.issues[0].code, "unknown-effect");
 
+  // Bare open(session) without params.sessionId is rejected as bad-effect.
+  const bareSession = normalizeEffects({ type: "open", page: "session" }, { panels, capabilities: fullCaps });
+  assert.equal(bareSession.violation, true);
+  assert.deepEqual(bareSession.effects, []);
+  assert.equal(bareSession.issues[0].code, "bad-effect");
+
   const fallbackNoParams = normalizeEffects({ type: "open", page: "canvas:c1", params: { tab: "a" } }, {
     panels, canvases, canvasFallbacks, capabilities: { declared: ["canvas"], features: [] },
   });

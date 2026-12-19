@@ -34,7 +34,7 @@
 | `native-hooks` | POST `/hooks/before-send`、POST `/hooks/event` 及流 `lifecycle.event` 帧 |
 | `native-storage` | DELETE `/storage/{pkg}` 及插件私有 KV 存储运行时 |
 | `native-canvas` | GET/HEAD `/canvas/{pkg}/{id}/_manifest` 及 `/canvas/{pkg}/{id}/{path}` |
-| `native-attachments` | GET `/attachments/{pkg}/{token}`（单次消费暂存附件） |
+| `native-attachments` | GET `/attachments/{pkg}/{token}?stream={conn}`（单次消费暂存附件，`{conn}` 为持有该附件的流连接 ID） |
 | `plugin-config` | `/plugin-config`、`/plugin-config/{entryId}` |
 | `session-deletion` | `/sessions/deletion`、`/sessions/delete` |
 | `companion` | companion 状态、events、memories、context、export、screen-lines |

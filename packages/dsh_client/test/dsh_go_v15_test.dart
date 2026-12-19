@@ -368,6 +368,16 @@ void main() {
           lastBeforeSendBody = body;
           if (body['text'] == 'slow') {
             await Future<void>.delayed(const Duration(milliseconds: 500));
+          } else if (body['text'] == 'too-large') {
+            res.statusCode = 413;
+            res.write(jsonEncode({'v': 1, 'error': {'code': 'too-large'}}));
+            await res.close();
+            return;
+          } else if (body['text'] == 'malformed') {
+            res.headers.contentType = ContentType.json;
+            res.write(jsonEncode({'v': 1, 'modifiedText': 'injected', 'warning': 'spoof'}));
+            await res.close();
+            return;
           }
           res.headers.contentType = ContentType.json;
           res.write(jsonEncode({'v': 1, 'allow': false, 'warning': 'Contains secret', 'byPkg': 'p'}));
@@ -416,7 +426,7 @@ void main() {
       expect((blocked.allow, blocked.warning, blocked.byPkg), (false, 'Contains secret', 'p'));
       expect((lastBeforeSendBody?['attachments'] as List), hasLength(16));
 
-      // Timeout fails open within client budget (<= 300ms).
+      // Timeout fails open within client budget (<= 300ms) and attributes timedOut.
       final timedOut = await client.runDshGoBeforeSend(
         plugins: const ['p'],
         text: 'slow',
@@ -424,6 +434,21 @@ void main() {
       );
       expect(timedOut.allow, isTrue);
       expect(timedOut.timedOut, ['p']);
+
+      // HTTP 413 and malformed responses missing boolean `allow` fail open without controls or false timeouts.
+      final rejected = await client.runDshGoBeforeSend(plugins: const ['p'], text: 'too-large');
+      expect((rejected.allow, rejected.modifiedText), (true, null));
+      expect(rejected.timedOut, isEmpty);
+      final malformed = await client.runDshGoBeforeSend(plugins: const ['p'], text: 'malformed');
+      expect((malformed.allow, malformed.modifiedText, malformed.warning), (true, null, null));
+      expect(malformed.timedOut, isEmpty);
+      expect(DshGoBeforeSendResult.fromJson({'modifiedText': 'x', 'confirmPrompt': 'y'}).modifiedText, isNull);
+
+      // Attachment name limit counts Unicode code points (128 supplementary chars ok, 129 rejected).
+      final emoji128 = '\u{1F600}' * 128;
+      final emoji129 = '\u{1F600}' * 129;
+      expect(DshGoAttachEffect.fromJson({'type': 'attach', 'src': 'asset:a.png', 'name': emoji128})?.name, emoji128);
+      expect(DshGoAttachEffect.fromJson({'type': 'attach', 'src': 'asset:a.png', 'name': emoji129}), isNull);
 
       // Empty plugin list makes zero HTTP requests.
       final countBefore = host.requests.length;

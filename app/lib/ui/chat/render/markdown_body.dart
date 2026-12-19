@@ -558,10 +558,12 @@ class MarkdownBody extends StatefulWidget {
         trailing: code.contains(_cursorSentinel) ? _cursorSpan(style) : null,
       );
     }
-    if (language != null && language.isNotEmpty && _hasProviderScope(context)) {
+    // Plugin `message.fences` only apply to chat replies inside a NativeMessageScope
+    // (never theme previews, release notes, forum posts or standalone markdown).
+    final messageScope = NativeMessageScope.maybeOf(context);
+    if (messageScope != null && language != null && language.isNotEmpty && _hasProviderScope(context)) {
       final container = ProviderScope.containerOf(context, listen: false);
-      final backend = NativeMessageScope.maybeOf(context)?.backend ?? 'dsh';
-      final fence = matchNativeFence(container, language: language, backend: backend);
+      final fence = matchNativeFence(container, language: language, backend: messageScope.backend);
       if (fence != null) {
         return NativeFenceBlock(
           fence: fence,

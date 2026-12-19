@@ -665,6 +665,25 @@ void main() {
       expect(bridge.fenceCalls, isEmpty);
       expect(find.byType(CodeBlock), findsOneWidget);
     });
+
+    testWidgets('standalone MarkdownBody outside NativeMessageScope never activates native bridge', (tester) async {
+      var bridgeEvaluated = false;
+      await tester.pumpWidget(
+        testApp(
+          const Scaffold(body: MarkdownBody(text: '```chartbox\nitem-1\n```')),
+          overrides: [
+            nativeBridgeProvider.overrideWith((ref) {
+              bridgeEvaluated = true;
+              return null;
+            }),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(bridgeEvaluated, isFalse);
+      expect(find.byType(NativeFenceBlock), findsNothing);
+      expect(find.byType(CodeBlock), findsOneWidget);
+    });
   });
 
   group('composer.docks', () {

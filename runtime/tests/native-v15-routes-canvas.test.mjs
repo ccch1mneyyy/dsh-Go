@@ -534,10 +534,34 @@ test("HTTP hooks/before-send, hooks/event and DELETE storage/<pkg> routes work e
   assert.equal(bsRes.json.warning, "checked:5");
   assert.equal(bsRes.json.byPkg, "hooked");
 
+  // Full 32 KiB of JSON-escaped characters stays within envelope; 32 KiB + 1 still rejects with 413.
+  const maxEscaped = await f.req("/dsh-go/v1/hooks/before-send", {
+    method: "POST",
+    body: { v: 1, plugins: ["hooked"], scope: { sessionId: "s9", backend: "dsh" }, text: '"'.repeat(32768) },
+  });
+  assert.equal(maxEscaped.status, 200);
+  assert.equal(maxEscaped.json.warning, "checked:32768");
+  const overText = await f.req("/dsh-go/v1/hooks/before-send", {
+    method: "POST",
+    body: { v: 1, plugins: ["hooked"], scope: { sessionId: "s9", backend: "dsh" }, text: "x".repeat(32769) },
+  });
+  assert.equal(overText.status, 413);
+
   const del1 = await f.req("/dsh-go/v1/storage/hooked", { method: "DELETE" });
   assert.equal(del1.status, 200);
   assert.equal(del1.json.deleted, true);
   const del2 = await f.req("/dsh-go/v1/storage/hooked", { method: "DELETE" });
   assert.equal(del2.status, 200);
   assert.equal(del2.json.deleted, false);
+
+  // Unsupported invoke surface reports supported surfaces in its 400 bad-request message.
+  const badSurface = await f.req("/dsh-go/v1/invoke", {
+    method: "POST",
+    body: { v: 1, pkg: "hooked", id: "tools", surface: "tool.card" },
+  });
+  assert.equal(badSurface.status, 400);
+  assert.equal(badSurface.json?.error?.code, "bad-request");
+  for (const s of ["composer.actions", "composer.tools", "message.actions", "session.actions", "composer.strip", "panel"]) {
+    assert.ok(badSurface.json?.error?.message?.includes(s), `expected ${s} in ${badSurface.json?.error?.message}`);
+  }
 });

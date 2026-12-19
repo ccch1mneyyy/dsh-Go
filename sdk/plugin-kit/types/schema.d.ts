@@ -1503,7 +1503,7 @@ export interface ContributionsIssue {
 export interface ContributionsError {
   v: 1
   error: {
-    code: "bad-request" | "unsupported-version" | "forbidden" | "not-found" | "method-not-allowed" | "no-handler" | "degraded" | "not-native" | "cancelled" | "too-large" | "unsupported-media-type" | "rate-limited" | "plugin-error" | "invalid-view" | "timeout" | "no-stream" | "too-many-pending"
+    code: "bad-request" | "unsupported-version" | "forbidden" | "not-found" | "method-not-allowed" | "no-handler" | "degraded" | "not-native" | "cancelled" | "too-large" | "unsupported-media-type" | "rate-limited" | "plugin-error" | "invalid-view" | "timeout" | "no-stream" | "too-many-pending" | "unsupported"
     message?: string
   }
 }

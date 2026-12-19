@@ -1258,7 +1258,8 @@
                 "invalid-view",
                 "timeout",
                 "no-stream",
-                "too-many-pending"
+                "too-many-pending",
+                "unsupported"
               ]
             },
             "message": {

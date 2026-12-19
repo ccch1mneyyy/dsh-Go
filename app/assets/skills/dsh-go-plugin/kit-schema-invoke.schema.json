@@ -302,7 +302,7 @@
         "type": { "const": "attach" },
         "src": {
           "type": "string",
-          "pattern": "^asset:[^/\\\\][^\\\\]*\\.(?:png|jpe?g|webp|gif|PNG|JPE?G|WEBP|GIF)$"
+          "pattern": "^asset:[^/\\\\][^\\\\]*\\.(?:[pP][nN][gG]|[jJ][pP][eE]?[gG]|[wW][eE][bB][pP]|[gG][iI][fF])$"
         },
         "name": { "type": "string", "minLength": 1, "maxLength": 128 },
         "mediaType": {
@@ -321,7 +321,7 @@
         "type": { "const": "attach" },
         "src": {
           "type": "string",
-          "pattern": "^(asset:[^/\\\\][^\\\\]*\\.(?:png|jpe?g|webp|gif|PNG|JPE?G|WEBP|GIF)|stage:[A-Za-z0-9_-]{32})$"
+          "pattern": "^(asset:[^/\\\\][^\\\\]*\\.(?:[pP][nN][gG]|[jJ][pP][eE]?[gG]|[wW][eE][bB][pP]|[gG][iI][fF])|stage:[A-Za-z0-9_-]{32})$"
         },
         "name": { "type": "string", "minLength": 1, "maxLength": 128 },
         "mediaType": {
@@ -360,6 +360,13 @@
           "items": { "$ref": "#/$defs/promptFieldOption" }
         },
         "default": { "type": ["string", "number", "boolean"] }
+      },
+      "if": {
+        "properties": { "type": { "const": "select" } },
+        "required": ["type"]
+      },
+      "then": {
+        "required": ["options"]
       }
     },
     "prompt": {
@@ -684,6 +691,16 @@
         "v": { "const": 1 },
         "event": { "enum": ["session.opened", "app.foreground"] },
         "scope": { "$ref": "#/$defs/scope" }
+      },
+      "if": {
+        "properties": { "event": { "const": "session.opened" } },
+        "required": ["event"]
+      },
+      "then": {
+        "required": ["scope"],
+        "properties": {
+          "scope": { "required": ["sessionId"] }
+        }
       }
     }
   }

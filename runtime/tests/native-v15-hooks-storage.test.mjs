@@ -8,6 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { NativeCore } from "../bridge/dsh-go-bridge/lib/native/core.js";
+import { pluginSupportsBackend } from "../bridge/dsh-go-bridge/lib/native/hooks-runtime.js";
 import { LIMITS } from "../bridge/dsh-go-bridge/lib/native/limits.js";
 import { PluginStorage, decodePkgDirName, safePkgDirName } from "../bridge/dsh-go-bridge/lib/native/storage.js";
 
@@ -375,4 +376,46 @@ test("onBeforeSend filters plugins by declared backends so DSH-only hooks never 
     text: "dsh-msg",
   });
   assert.deepEqual(seen, ["dsh-only:dsh:dsh-msg", "dsh-contrib:dsh:dsh-msg"]);
+});
+
+test("pluginSupportsBackend treats themes as a resource surface so claude-only slots do not run on dsh", async (t) => {
+  const host = makeFakeHost(t, [
+    {
+      name: "themed-claude",
+      dshGo: {
+        v: 1,
+        capabilities: ["before-send"],
+        contributes: {
+          themes: [{ id: "night", name: "Night", palette: { seed: "#224466" } }],
+          "composer.actions": [{ id: "a1", label: "Claude", backends: ["claude"] }],
+        },
+      },
+    },
+  ]);
+  const core = new NativeCore(host.ctx, LIMITS, "0.5.0", { storageRoot: host.storageRoot });
+  t.after(() => core.dispose());
+
+  const parsed = core.plugin("themed-claude").parsed;
+  assert.equal(pluginSupportsBackend(parsed, "dsh"), false);
+  assert.equal(pluginSupportsBackend(parsed, "claude"), true);
+
+  const seen = [];
+  core.service.onBeforeSend.call({ ctx: host.callerOf(host.entries[0]) }, ({ scope }) => {
+    seen.push(scope.backend ?? "dsh");
+    return { allow: true };
+  });
+
+  await core.hooks.runBeforeSend({
+    plugins: ["themed-claude"],
+    scope: { sessionId: "s1", backend: "dsh" },
+    text: "dsh-only-msg",
+  });
+  assert.deepEqual(seen, []);
+
+  await core.hooks.runBeforeSend({
+    plugins: ["themed-claude"],
+    scope: { sessionId: "ext:claude:s1", backend: "claude" },
+    text: "claude-msg",
+  });
+  assert.deepEqual(seen, ["claude"]);
 });
