@@ -4,7 +4,10 @@
 import { ID } from "./limits.js";
 import { chars, isPlainObject, toJson } from "./util.js";
 
-export const FEATURES = ["audio", "voice", "micro", "overlay", "files", "host-root"];
+export const FEATURES = [
+  "audio", "voice", "micro", "overlay", "files", "host-root",
+  "canvas", "hooks", "before-send", "attach", "prompt", "open-params",
+];
 /** Capability effect types (`micro` is a data channel, not an effect). */
 export const EFFECT_FEATURES = ["audio", "voice", "overlay"];
 export const PICKER_TYPES = ["pickFile", "pickImage"];
@@ -98,14 +101,20 @@ export function parseCapabilities(raw, out) {
       out.items[kind].push(item);
     });
   }
-  for (const surface of ["composer.actions", "message.actions", "composer.tools", "session.actions"]) {
+  const requireSurfaces = [
+    "composer.actions", "message.actions", "composer.tools", "session.actions",
+    "settings.items", "chat.header.actions", "emptyState.starters", "quickPanel.entries", "drawer.shortcuts",
+    "drawer.sessionBadge", "overview.cards", "files.actions", "diff.actions", "artifacts.actions",
+    "terminal.toolbar", "composer.commands", "composer.mentions", "message.fences", "composer.docks", "canvases",
+  ];
+  for (const surface of requireSurfaces) {
     const list = Array.isArray(raw.contributes[surface]) ? raw.contributes[surface] : [];
     for (const item of out.items[surface] ?? []) {
       if (item === null) continue;
       const i = out.rawIndex.get(item.id);
       const input = list[i];
       if (input?.requires === undefined) continue;
-      // An unsatisfiable requirement fails closed: the action never becomes ready.
+      // An unsatisfiable requirement fails closed: the entry never becomes ready.
       const ok = Array.isArray(input.requires) && input.requires.length > 0 && input.requires.every((x) => caps.has(x));
       item.requires = ok ? featuresOf(input.requires) : ["unsupported"];
       if (!ok) push(ptr("contributes", surface, i, "requires"), "invalid-field", "error", "requires must list capabilities this plugin declares");
