@@ -730,10 +730,12 @@ Android 文件走 `ACTION_OPEN_DOCUMENT` / `CATEGORY_OPENABLE`；图片在 API 3
 
 - 清单声明 `capabilities: ["host-root"]`，动作条目可写 `requires: ["host-root"]`。App 通过 `contributions?features=…` 与流 `hello.features` / `welcome.features` 协商；未协商时对应动作 `ready: false`、invoke 返回 409 `unsupported`。
 - 新增受控即时效果 `{ type: "hostRoot", op }`，其中 `op` 为封闭枚举：`"authorize"` | `"terminal"` | `"settings"`，用于由插件面板在明确点按后移交 App 原生高危确认、Root 终端或 Root 策略页。
-- 校验规则与 §12.1 的文件选择效果同构：
-  - 插件未声明 `"host-root"` 或当前活跃流未协商 `"host-root"`：丢弃并记 `unknown-effect`（不计违规）。
-  - 出现在静态 `effect`、延后结果（`deferred`）、文件选择回调（`fileResult`）、`userGesture !== true` 或 `op` 不在封闭枚举内：拒绝并记 `bad-effect`（计违规）。
-  - 通过校验后剥离所有额外字段，只保留 `{ type: "hostRoot", op }`。
+- 校验规则与 §12.1 的文件选择效果同构，按以下先后顺序判定：
+  1. 插件未声明 `"host-root"`：丢弃并记 `unknown-effect`（不计违规）。
+  2. 出现在静态 `effect`、延后结果（`deferred`）或文件选择回调（`fileResult`）：拒绝并记 `bad-effect`（计违规，先于流协商检查）。
+  3. 当前活跃流未协商 `"host-root"`：丢弃并记 `unknown-effect`（不计违规）。
+  4. `userGesture !== true` 或 `op` 不在封闭枚举内：拒绝并记 `bad-effect`（计违规）。
+  5. 通过校验后剥离所有额外字段，只保留 `{ type: "hostRoot", op }`。
 - App 端独立复核本地宿主、非安全模式、3 秒点按窗口及原生访问闸门；外部策略与原生审批完全归 App 原生侧独占，不接受插件透传任何绕过字段。
 
 ### 13.2 插件 stdio MCP 注册：`ctx.dshGo.mcpServer(id, spec)`

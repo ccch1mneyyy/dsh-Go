@@ -61,7 +61,7 @@ internal class RootHostBridge(
         fun sessionExpiresAt(): Long?
         fun statusPayload(): Map<String, Any?>
         fun confirm(client: String, method: String, summary: String, stillWanted: () -> Boolean): RootConfirmation.Outcome
-        fun exec(
+        fun execute(
             jobId: String,
             command: String,
             timeoutMs: Long,
@@ -70,7 +70,7 @@ internal class RootHostBridge(
             stillWanted: () -> Boolean,
         ): Map<String, Any?>
         fun cancelJob(jobId: String)
-        fun fsCall(op: String, params: Map<String, Any?>): Map<String, Any?>
+        fun fsCall(op: String, params: Map<String, Any?>, stillWanted: () -> Boolean): Map<String, Any?>
         fun recordAudit(client: String, method: String, target: String, outcome: String)
     }
 
@@ -87,6 +87,7 @@ internal class RootHostBridge(
     private var tcp: ServerSocket? = null
     private val open = Collections.synchronizedSet(HashSet<Closeable>())
     private val slots = Semaphore(MAX_CONNECTIONS)
+    private val globalInFlight = Semaphore(MAX_IN_FLIGHT_GLOBAL)
     private val calls = Executors.newCachedThreadPool { r ->
         Thread(r, "dsh-root-bridge-call").apply { isDaemon = true }
     }
@@ -232,6 +233,7 @@ internal class RootHostBridge(
         }
         thread(name = "dsh-root-conn", isDaemon = true) {
             val inFlight = ConcurrentHashMap<String, InFlight>()
+            val connInFlight = Semaphore(MAX_IN_FLIGHT_PER_CONN)
             val disconnected = AtomicBoolean(false)
             val writeLock = Any()
             fun sendMap(map: Map<String, Any?>) {
@@ -302,28 +304,48 @@ internal class RootHostBridge(
 
                     if (reqId == null) continue
                     val idKey = reqId.toString()
+                    if (!connInFlight.tryAcquire()) {
+                        sendMap(errorReply(reqId, "busy", "Too many in-flight root requests"))
+                        continue
+                    }
+                    if (!globalInFlight.tryAcquire()) {
+                        connInFlight.release()
+                        sendMap(errorReply(reqId, "busy", "Too many in-flight root requests"))
+                        continue
+                    }
                     val jobId = if (method == "root.exec") UUID.randomUUID().toString() else null
                     val call = InFlight(jobId = jobId)
                     if (inFlight.putIfAbsent(idKey, call) != null) {
+                        globalInFlight.release()
+                        connInFlight.release()
                         sendMap(errorReply(reqId, "busy", "Duplicate request id"))
                         continue
                     }
-                    calls.execute {
-                        try {
-                            val reply = handleRequest(
-                                reqId = reqId,
-                                client = hello.client,
-                                method = method,
-                                params = params,
-                                jobId = jobId,
-                                stillWanted = { current(token) && !disconnected.get() && !call.cancelled.get() },
-                            )
-                            if (current(token) && !disconnected.get()) {
-                                runCatching { sendMap(reply) }
+                    try {
+                        calls.execute {
+                            try {
+                                val reply = handleRequest(
+                                    reqId = reqId,
+                                    client = hello.client,
+                                    method = method,
+                                    params = params,
+                                    jobId = jobId,
+                                    stillWanted = { current(token) && !disconnected.get() && !call.cancelled.get() },
+                                )
+                                if (current(token) && !disconnected.get()) {
+                                    runCatching { sendMap(reply) }
+                                }
+                            } finally {
+                                inFlight.remove(idKey, call)
+                                globalInFlight.release()
+                                connInFlight.release()
                             }
-                        } finally {
-                            inFlight.remove(idKey, call)
                         }
+                    } catch (_: Exception) {
+                        inFlight.remove(idKey, call)
+                        globalInFlight.release()
+                        connInFlight.release()
+                        sendMap(errorReply(reqId, "busy", "Root bridge worker unavailable"))
                     }
                 }
             } catch (_: Exception) {
@@ -393,11 +415,11 @@ internal class RootHostBridge(
                     val timeoutMs = optLong(params, "timeoutMs") ?: RootHostServer.DEFAULT_EXEC_TIMEOUT_MS
                     val cwd = params["cwd"] as? String
                     val maxOutput = optInt(params, "maxOutputBytes") ?: RootHostServer.MAX_EXEC_OUTPUT_BYTES
-                    backend.exec(jobId ?: UUID.randomUUID().toString(), command, timeoutMs, cwd, maxOutput, stillWanted)
+                    backend.execute(jobId ?: UUID.randomUUID().toString(), command, timeoutMs, cwd, maxOutput, stillWanted)
                 }
                 else -> {
                     val op = method.removePrefix("root.")
-                    backend.fsCall(op, params)
+                    backend.fsCall(op, params, stillWanted)
                 }
             }
             backend.recordAudit(client, method, validated.target, "ok")
@@ -452,9 +474,11 @@ internal class RootHostBridge(
             if (timeoutMs !in 100L..RootHostServer.MAX_EXEC_TIMEOUT_MS) {
                 throw RootFsError("invalid", "timeoutMs out of range")
             }
-            val cwd = params["cwd"] as? String
-            if (cwd != null) RootFsService.requirePath(cwd)
-            ValidatedCall(command.take(120), command, isReadOnly = false)
+            val cwd = (params["cwd"] as? String)?.let { RootFsService.requirePath(it) }
+            val safeCwd = cwd?.let(::sanitizeDisplay)
+            val summary = if (safeCwd != null) "cwd: $safeCwd\n$command" else command
+            val target = (if (safeCwd != null) "[$safeCwd] $command" else command).take(120)
+            ValidatedCall(target, summary, isReadOnly = false)
         }
         "root.fs.stat", "root.fs.list", "root.fs.read" -> {
             val path = RootFsService.requirePath(params["path"] as? String ?: throw RootFsError("invalid", "Missing path"))
@@ -466,7 +490,9 @@ internal class RootHostBridge(
             val data = (params["data"] ?: params["content"]) as? String ?: throw RootFsError("invalid", "Missing data")
             val encoding = (params["encoding"] as? String) ?: "utf8"
             if (encoding !in setOf("utf8", "base64")) throw RootFsError("invalid", "Unsupported encoding")
-            if (RootFsService.isBlockedBlockPath(path)) throw RootFsError("blockedDevice", "Block device writes are prohibited")
+            if (".." !in path.split('/') && RootFsService.isBlockedBlockPath(path.trimEnd('/').ifEmpty { "/" })) {
+                throw RootFsError("blockedDevice", "Block device writes are prohibited")
+            }
             val approxBytes = if (encoding == "base64") (data.length * 3) / 4 else data.toByteArray(Charsets.UTF_8).size
             if (approxBytes > RootFsService.MAX_CHUNK_BYTES + 4) {
                 throw RootFsError("payloadTooLarge", "Write exceeds 1 MiB chunk limit")
@@ -476,7 +502,9 @@ internal class RootHostBridge(
         }
         "root.fs.mkdir", "root.fs.delete", "root.fs.chmod" -> {
             val path = RootFsService.requirePath(params["path"] as? String ?: throw RootFsError("invalid", "Missing path"))
-            if (method == "root.fs.delete" && RootFsService.isProtectedDeletePath(path)) {
+            if (method == "root.fs.delete" && ".." !in path.split('/') &&
+                RootFsService.isProtectedDeletePath(path.trimEnd('/').ifEmpty { "/" })
+            ) {
                 throw RootFsError("protectedPath", "Refusing to delete protected mountpoint")
             }
             if (method == "root.fs.chmod" && RootFsService.parseMode(params["mode"]) == null) {
@@ -488,7 +516,9 @@ internal class RootHostBridge(
         "root.fs.rename" -> {
             val from = RootFsService.requirePath((params["path"] ?: params["from"]) as? String ?: throw RootFsError("invalid", "Missing path"))
             val to = RootFsService.requirePath(params["to"] as? String ?: throw RootFsError("invalid", "Missing to"))
-            if (RootFsService.isProtectedDeletePath(from) || RootFsService.isProtectedDeletePath(to)) {
+            if ((".." !in from.split('/') && RootFsService.isProtectedDeletePath(from.trimEnd('/').ifEmpty { "/" })) ||
+                (".." !in to.split('/') && RootFsService.isProtectedDeletePath(to.trimEnd('/').ifEmpty { "/" }))
+            ) {
                 throw RootFsError("protectedPath", "Refusing to rename protected mountpoint")
             }
             val safeFrom = sanitizeDisplay(from)
@@ -523,6 +553,8 @@ internal class RootHostBridge(
 
     companion object {
         const val MAX_CONNECTIONS = 8
+        const val MAX_IN_FLIGHT_PER_CONN = 8
+        const val MAX_IN_FLIGHT_GLOBAL = 32
         const val HELLO_TIMEOUT_MS = 10_000
         const val MAX_HELLO = 4096
         const val MAX_LINE = 2 * 1024 * 1024

@@ -2,6 +2,7 @@ package io.github.ccch1mneyyy.dsh_app.phone.shell
 
 import android.content.Context
 import io.github.ccch1mneyyy.dsh_app.phone.background.RootCommands
+import io.github.ccch1mneyyy.dsh_app.phone.background.RootProcess
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -16,7 +17,7 @@ internal class ShellRootBackend(
     private val context: Context,
     private val isUnlocked: () -> Boolean,
     private val onChanged: () -> Unit,
-    private val spawn: (List<String>) -> Process = { ProcessBuilder(it).start() },
+    private val spawn: (List<String>) -> Process = RootProcess::startSu,
     private val initialProbeTimeoutMs: Long = INITIAL_PROBE_TIMEOUT_MS,
     private val commandProvider: () -> List<String> = {
         val info = context.applicationInfo

@@ -36,6 +36,7 @@ internal class ShellJobCore(
     private val guard = Any()
     private var closed = false
     private var current: Job? = null
+    private val completed = LinkedHashMap<String, ShellSnapshot>()
     private val retired = LinkedHashSet<String>()
     private val timer = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "dsh-shell-deadline").apply { isDaemon = true }
@@ -71,8 +72,12 @@ internal class ShellJobCore(
             if (it.id == id) return snapshot(it).map() // A lost start reply is never a replay.
             if (!it.done) return ShellProtocol.failure("busy")
         }
+        completed[id]?.let { return it.map() }
         if (id in retired) return ShellProtocol.failure("cancelled")
-        current?.let { remember(it.id) }
+        current?.let {
+            rememberCompleted(it)
+            remember(it.id)
+        }
         val job = Job(id, outputBudget.coerceIn(1, maxOutputBytes))
         current = job
         job.deadline = timer.schedule({ stop(job, timedOut = true) }, timeoutMs, TimeUnit.MILLISECONDS)
@@ -82,6 +87,7 @@ internal class ShellJobCore(
 
     fun poll(id: String): Map<String, Any?> = synchronized(guard) {
         current?.takeIf { it.id == id }?.let { snapshot(it).map() }
+            ?: completed[id]?.map()
             ?: ShellProtocol.failure(if (id in retired) "cancelled" else "jobNotFound")
     }
 
@@ -200,6 +206,13 @@ internal class ShellJobCore(
     private fun decode(bytes: ByteArrayOutputStream): String = Charsets.UTF_8.newDecoder()
         .onMalformedInput(CodingErrorAction.REPLACE).onUnmappableCharacter(CodingErrorAction.REPLACE)
         .replaceWith("?").decode(ByteBuffer.wrap(bytes.toByteArray())).toString()
+
+    private fun rememberCompleted(job: Job) {
+        completed[job.id] = snapshot(job)
+        while (completed.size > 16) {
+            completed.remove(completed.keys.first())
+        }
+    }
 
     private fun remember(id: String) {
         retired.add(id)

@@ -12,14 +12,10 @@ import kotlin.system.exitProcess
 internal class AndroidShellProcess(private val process: java.lang.Process) : ShellOwnedProcess {
     constructor(command: String, timeoutMs: Long, classpath: String, cwd: String? = null) : this(
         ProcessBuilder(
-            buildList {
-                add("/system/bin/app_process")
-                add("/system/bin")
-                add(AndroidShellJobMain::class.java.name)
-                add(timeoutMs.toString())
-                add(command)
-                if (cwd != null) add(cwd)
-            },
+            listOfNotNull(
+                "/system/bin/app_process", "/system/bin", AndroidShellJobMain::class.java.name,
+                timeoutMs.toString(), command, cwd,
+            ),
         ).apply {
             environment().clear()
             environment().putAll(shellHelperEnvironment(classpath))

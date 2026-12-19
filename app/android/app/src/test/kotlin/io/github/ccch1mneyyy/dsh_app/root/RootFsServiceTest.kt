@@ -66,6 +66,11 @@ class RootFsServiceTest {
             entries[path] = Entry(type = "block", mode = 0x180)
         }
 
+        fun putChar(path: String) {
+            ensureParents(path)
+            entries[path] = Entry(type = "char", mode = 0x1B6)
+        }
+
         fun putFifo(path: String) {
             ensureParents(path)
             entries[path] = Entry(type = "fifo", mode = 0x180)
@@ -555,5 +560,123 @@ class RootFsServiceTest {
         assertTrue("In-flight su candidate must be destroyed", destroyed.await(2, TimeUnit.SECONDS))
         assertTrue("connect() must unblock promptly", connectDone.await(2, TimeUnit.SECONDS))
         assertEquals("cancelled", connectError.get())
+    }
+
+    @Test fun symlinkFollowedByDotDotResolvesPosixOrderForWriteRenameAndDelete() {
+        val fake = FakeFsOps()
+        fake.putDir("/data/adb/config")
+        fake.putFile("/data/adb/settings", "original".toByteArray())
+        fake.putFile("/data/local/tmp/settings", "unrelated".toByteArray())
+        fake.putSymlink("/data/local/tmp/link", "/data/adb/config")
+        fake.putDir("/system/bin")
+        fake.putSymlink("/data/local/tmp/syslink", "/system/bin")
+        val fs = RootFsService(fake)
+
+        // POSIX resolves symlink BEFORE `..`: /data/local/tmp/link/../settings -> /data/adb/settings.
+        val wr = fs.write("/data/local/tmp/link/../settings", "updated")
+        assertEquals("/data/adb/settings", wr["path"])
+        assertEquals("updated", String(fake.entries["/data/adb/settings"]!!.content))
+        assertEquals("unrelated", String(fake.entries["/data/local/tmp/settings"]!!.content))
+
+        // Rename through symlink/.. moves /data/adb/settings, leaving /data/local/tmp/settings untouched.
+        val rn = fs.rename("/data/local/tmp/link/../settings", "/data/local/tmp/link/../settings.bak")
+        assertEquals("/data/adb/settings.bak", rn["to"])
+        assertNull(fake.lstat("/data/adb/settings"))
+        assertEquals("updated", String(fake.entries["/data/adb/settings.bak"]!!.content))
+        assertEquals("unrelated", String(fake.entries["/data/local/tmp/settings"]!!.content))
+
+        // Delete through symlink/.. deletes /data/adb/settings.bak, leaving /data/local/tmp/settings untouched.
+        fs.delete("/data/local/tmp/link/../settings.bak")
+        assertNull(fake.lstat("/data/adb/settings.bak"))
+        assertNotNull(fake.lstat("/data/local/tmp/settings"))
+
+        // Symlink to /system/bin followed by `..` resolves to protected /system and is refused.
+        expectCode("protectedPath") { fs.delete("/data/local/tmp/syslink/..", recursive = true) }
+    }
+
+    @Test fun writeToCharacterDeviceNeverRenamesOverDeviceNode() {
+        val fake = FakeFsOps()
+        fake.putChar("/dev/testchar")
+        val fs = RootFsService(fake)
+
+        val res = fs.write("/dev/testchar", "ping", encoding = "utf8")
+        assertEquals(false, res["atomic"])
+        assertTrue("Character device write must never rename a temp file over the node", fake.renames.isEmpty())
+        assertEquals("char", fake.entries["/dev/testchar"]?.type)
+        assertEquals("ping", String(fake.entries["/dev/testchar"]!!.content))
+        assertTrue(fake.openWrites.last().contains("create=false|excl=false|trunc=false"))
+    }
+
+    @Test fun executeCommandFailsFastOnMissingJobSnapshotWithoutDisconnectingDaemon() {
+        val queueIn = java.util.concurrent.LinkedBlockingQueue<Map<String, Any?>>()
+        val toHost = java.io.PipedOutputStream()
+        val hostReads = java.io.PipedInputStream(toHost, 65536)
+        val fromHost = java.io.PipedOutputStream()
+        val daemonReads = java.io.PipedInputStream(fromHost, 65536)
+        val destroyed = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        Thread({
+            try {
+                fromHost.write(RootWire.magic)
+                fromHost.flush()
+                while (!destroyed.get()) {
+                    val req = RootWire.readMap(hostReads) ?: break
+                    queueIn.offer(req)
+                    val op = req["op"] as? String
+                    val reply = when (op) {
+                        "probe" -> mapOf("ok" to true, "revision" to RootHostServer.REVISION, "instance" to "i1", "uid" to 0)
+                        "exec.start" -> mapOf(
+                            "ok" to true,
+                            "result" to mapOf("ok" to true, "jobId" to "j1", "started" to true, "done" to false),
+                        )
+                        "exec.poll" -> mapOf(
+                            "ok" to true,
+                            "result" to mapOf("ok" to false, "errorCode" to "jobNotFound"),
+                        )
+                        else -> mapOf("ok" to true)
+                    }
+                    RootWire.writeMap(fromHost, reply)
+                }
+            } catch (_: Exception) {
+            } finally {
+                runCatching { fromHost.close() }
+            }
+        }, "fake-poll-err-host").apply { isDaemon = true; start() }
+
+        val proc = object : Process() {
+            private val err = ByteArrayInputStream(ByteArray(0))
+            override fun getOutputStream(): OutputStream = toHost
+            override fun getInputStream(): InputStream = daemonReads
+            override fun getErrorStream(): InputStream = err
+            override fun waitFor(): Int = 0
+            override fun exitValue(): Int = 0
+            override fun destroy() {
+                destroyed.set(true)
+                runCatching { toHost.close() }
+                runCatching { fromHost.close() }
+            }
+            override fun destroyForcibly(): Process { destroy(); return this }
+            override fun isAlive(): Boolean = !destroyed.get()
+        }
+
+        val daemon = RootHostDaemon(
+            context = object : ContextWrapper(null) {},
+            spawn = { proc },
+            commandProvider = { listOf("su", "-c", "fake") },
+        )
+        try {
+            val startMs = System.nanoTime()
+            try {
+                daemon.executeCommand("j1", "echo hi", 30_000L, null, 4096) { true }
+                fail("Expected RootDaemonException(jobNotFound)")
+            } catch (e: RootDaemonException) {
+                assertEquals("jobNotFound", e.code)
+            }
+            val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startMs)
+            assertTrue("Should fail fast instead of waiting 30s deadline (took ${elapsedMs}ms)", elapsedMs < 2_000L)
+            assertTrue("Shared daemon must remain connected after terminal poll error", daemon.connected)
+        } finally {
+            daemon.disconnect()
+        }
     }
 }

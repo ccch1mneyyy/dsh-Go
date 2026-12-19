@@ -193,7 +193,9 @@ class RootAccessGateTest {
         }
     }
 
-    @Test fun rejectsManifestResolvedOutsidePrivateRootOrSharedStorage() = withRootfs { rootfs ->
+    @Test fun rejectsManifestResolvedOutsidePrivateRootOrSharedStorage() {
+        val container = Files.createTempDirectory("root-gate-private-").toFile()
+        val rootfs = File(container, "rootfs").apply { mkdirs() }
         val externalDir = Files.createTempDirectory("root-gate-external-").toFile()
         try {
             val pkg = "sample-root-ext"
@@ -202,7 +204,7 @@ class RootAccessGateTest {
                 writeText("""{"name":"$pkg","version":"0.1.0","dshGo":{"v":1,"capabilities":["host-root"],"contributes":{"panels":[{"id":"p"}]}}}""")
             }
             val privateFile = File(rootfs, "root/.dsh/profiles/web/package.json")
-            val tawcLinkObj = File(rootfs.parentFile, "tawcroot/link/42").apply {
+            val tawcLinkObj = File(container, "tawcroot/link/42").apply {
                 parentFile?.mkdirs()
                 writeText("{}")
             }
@@ -230,7 +232,7 @@ class RootAccessGateTest {
             }
         } finally {
             externalDir.deleteRecursively()
-            File(rootfs.parentFile, "tawcroot").deleteRecursively()
+            container.deleteRecursively()
         }
     }
 

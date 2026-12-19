@@ -1,6 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app.root
 
 import android.content.Context
+import io.github.ccch1mneyyy.dsh_app.phone.background.RootProcess
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.File
@@ -195,7 +196,7 @@ internal class RootPtyManager(
     private val isGateUnlocked: () -> Boolean,
     private val onEvent: (Map<String, Any?>, () -> Unit) -> Unit,
     private val helperFileProvider: () -> File = { File(context.applicationInfo.nativeLibraryDir, "libdsh-pty.so") },
-    private val spawn: (List<String>) -> Process = { ProcessBuilder(it).start() },
+    private val spawn: (List<String>) -> Process = RootProcess::startSu,
     private val commandBuilder: (String, String, String, Int, Int) -> List<String> = RootPtyProtocol::buildSuCommand,
 ) {
     private class PtySession(

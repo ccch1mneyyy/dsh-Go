@@ -48,7 +48,7 @@ class RootHostBridgeTest {
             return confirmOutcome
         }
 
-        override fun exec(
+        override fun execute(
             jobId: String,
             command: String,
             timeoutMs: Long,
@@ -80,7 +80,7 @@ class RootHostBridgeTest {
             cancelLatch.get()?.countDown()
         }
 
-        override fun fsCall(op: String, params: Map<String, Any?>): Map<String, Any?> =
+        override fun fsCall(op: String, params: Map<String, Any?>, stillWanted: () -> Boolean): Map<String, Any?> =
             mapOf("path" to params["path"], "ok" to true, "op" to op)
 
         override fun recordAudit(client: String, method: String, target: String, outcome: String) {
@@ -276,6 +276,74 @@ class RootHostBridgeTest {
                 val audit = synchronized(backend.audits) { backend.audits.single() }
                 assertFalse('\n' in audit)
                 assertFalse('\u202e' in audit)
+            }
+        } finally {
+            bridge.stop()
+        }
+    }
+
+    @Test fun execConfirmationIncludesFullLongCommandAndSanitizedCwd() {
+        val backend = FakeBackend().apply {
+            policy = RootApprovalPolicy.ASK_EVERY_TIME
+            confirmOutcome = RootConfirmation.Outcome.ALLOWED
+        }
+        val bridge = RootHostBridge(backend, enableAbstractSocket = false)
+        val ep = bridge.start(withTcp = true)
+        try {
+            Socket("127.0.0.1", ep.tcpPort!!).use { s ->
+                s.soTimeout = 3000
+                val w = PrintWriter(OutputStreamWriter(s.getOutputStream(), Charsets.UTF_8), true)
+                val r = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
+                w.println(Json.write(mapOf("dshRoot" to 1, "token" to ep.token, "client" to "test")))
+                assertEquals(true, (Json.parse(r.readLine()!!) as Map<*, *>)["ok"])
+
+                val longCmd = "echo " + "a".repeat(150) + " && id"
+                val cwd = "/data/adb/dir\u202e"
+                val res = rpc(
+                    w,
+                    r,
+                    mapOf("id" to 1, "method" to "root.exec", "params" to mapOf("command" to longCmd, "cwd" to cwd)),
+                )
+                assertNotNull(res["result"])
+                val summary = synchronized(backend.confirmSummaries) { backend.confirmSummaries.single() }
+                assertTrue("Summary must contain full command beyond 120 chars", summary.contains(longCmd))
+                assertTrue("Summary must disclose sanitized cwd", summary.contains("cwd: /data/adb/dir\\u202E"))
+            }
+        } finally {
+            bridge.stop()
+        }
+    }
+
+    @Test fun boundsPerConnectionInFlightRequestsWhileAllowingCancel() {
+        val backend = FakeBackend().apply {
+            policy = RootApprovalPolicy.TIMED_SESSION
+            expiresAt = System.currentTimeMillis() + 60_000L
+            blockExec = true
+        }
+        val allStarted = CountDownLatch(RootHostBridge.MAX_IN_FLIGHT_PER_CONN)
+        backend.execStarted.set(allStarted)
+        val bridge = RootHostBridge(backend, enableAbstractSocket = false)
+        val ep = bridge.start(withTcp = true)
+        try {
+            Socket("127.0.0.1", ep.tcpPort!!).use { s ->
+                s.soTimeout = 3000
+                val w = PrintWriter(OutputStreamWriter(s.getOutputStream(), Charsets.UTF_8), true)
+                val r = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
+                w.println(Json.write(mapOf("dshRoot" to 1, "token" to ep.token, "client" to "flood")))
+                assertEquals(true, (Json.parse(r.readLine()!!) as Map<*, *>)["ok"])
+
+                for (i in 1..RootHostBridge.MAX_IN_FLIGHT_PER_CONN) {
+                    w.println(Json.write(mapOf("id" to i, "method" to "root.exec", "params" to mapOf("command" to "sleep 60"))))
+                }
+                assertTrue(allStarted.await(3, TimeUnit.SECONDS))
+
+                // Request beyond per-connection cap gets immediate busy without blocking cancel.
+                val busy = rpc(w, r, mapOf("id" to 999, "method" to "root.exec", "params" to mapOf("command" to "id")))
+                assertEquals("busy", (busy["error"] as Map<*, *>)["code"])
+
+                // root.cancel still succeeds while all worker slots are occupied.
+                val cancelReply = rpc(w, r, mapOf("id" to 1000, "method" to "root.cancel", "params" to mapOf("id" to 1)))
+                assertEquals(true, (cancelReply["result"] as Map<*, *>)["ok"])
             }
         } finally {
             bridge.stop()

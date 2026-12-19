@@ -1004,6 +1004,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
                         else -> Phase.NOT_INSTALLED
                     })
                 }
+                RootController.peek()?.onProfileChanged() ?: RootAccessGate.peek()?.refresh()
                 main.post { onDone(e) }
             }
         }

@@ -270,7 +270,7 @@ class RootConfirmation(
         val content = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         content.addView(
             TextView(ctx).apply {
-                text = pending.request.detail.take(4096)
+                text = pending.request.detail.take(8192)
                 textSize = 15f
                 setTextColor(ink)
                 setLineSpacing(0f, 1.2f)

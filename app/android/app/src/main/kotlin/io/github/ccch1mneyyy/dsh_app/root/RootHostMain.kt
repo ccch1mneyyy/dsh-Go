@@ -3,6 +3,7 @@ package io.github.ccch1mneyyy.dsh_app.root
 import android.content.Context
 import android.os.Process
 import io.github.ccch1mneyyy.dsh_app.phone.background.RootCommands
+import io.github.ccch1mneyyy.dsh_app.phone.background.RootProcess
 import io.github.ccch1mneyyy.dsh_app.phone.shell.AndroidShellProcess
 import io.github.ccch1mneyyy.dsh_app.phone.shell.ShellJobCore
 import io.github.ccch1mneyyy.dsh_app.phone.shell.ShellProtocol
@@ -127,10 +128,9 @@ internal class RootHostServer(
         val maxOutputBytes = (optInt(params, "maxOutputBytes") ?: MAX_EXEC_OUTPUT_BYTES).coerceIn(1, MAX_EXEC_OUTPUT_BYTES)
         val cwd = params["cwd"] as? String
         val resolvedCwd = if (cwd != null) {
-            val cleanCwd = RootFsService.requirePath(cwd)
-            val st = fs.stat(cleanCwd, followSymlinks = true)
+            val st = fs.stat(cwd, followSymlinks = true)
             if (st["type"] != "dir") return error("notDirectory", "cwd is not a directory")
-            cleanCwd
+            st["path"] as String
         } else {
             "/data/local/tmp"
         }
@@ -201,7 +201,7 @@ object RootHostMain {
 /** App-side client managing the single resident UID 0 [RootHostMain] process. */
 internal class RootHostDaemon(
     private val context: Context,
-    private val spawn: (List<String>) -> java.lang.Process = { ProcessBuilder(it).start() },
+    private val spawn: (List<String>) -> java.lang.Process = RootProcess::startSu,
     private val initialProbeTimeoutMs: Long = INITIAL_PROBE_TIMEOUT_MS,
     private val commandProvider: () -> List<String> = {
         val info = context.applicationInfo
@@ -236,7 +236,12 @@ internal class RootHostDaemon(
 
         fun alive(): Boolean = !closed.get() && process.isAlive
 
-        fun exchange(request: Map<String, Any?>, timeoutMs: Long): Map<String, Any?> = synchronized(serial) {
+        fun exchange(
+            request: Map<String, Any?>,
+            timeoutMs: Long,
+            stillWanted: () -> Boolean = { true },
+        ): Map<String, Any?> = synchronized(serial) {
+            if (!stillWanted()) throw RootDaemonException("cancelled", "Root host request cancelled")
             if (!alive()) throw RootDaemonException("unavailable", "Root daemon disconnected")
             val future = io.submit(Callable {
                 if (!synced) {
@@ -384,8 +389,15 @@ internal class RootHostDaemon(
     }
 
     @Suppress("UNCHECKED_CAST")
-    fun call(op: String, params: Map<String, Any?> = emptyMap(), timeoutMs: Long = RPC_TIMEOUT_MS): Map<String, Any?> {
+    fun call(
+        op: String,
+        params: Map<String, Any?> = emptyMap(),
+        timeoutMs: Long = RPC_TIMEOUT_MS,
+        stillWanted: () -> Boolean = { true },
+    ): Map<String, Any?> {
+        if (!stillWanted()) throw RootDaemonException("cancelled", "Root host request cancelled")
         connect()
+        if (!stillWanted()) throw RootDaemonException("cancelled", "Root host request cancelled")
         val active = session ?: throw RootDaemonException("unavailable", "Root host not connected")
         val reply = active.exchange(
             mapOf(
@@ -395,6 +407,7 @@ internal class RootHostDaemon(
                 "params" to params,
             ),
             timeoutMs,
+            stillWanted,
         )
         if (reply["ok"] == true) {
             return (reply["result"] as? Map<String, Any?>) ?: emptyMap()
@@ -425,7 +438,7 @@ internal class RootHostDaemon(
         )
         if (cwd != null) startParams["cwd"] = cwd
 
-        var snapshot = call("exec.start", startParams)
+        var snapshot = requireJobSnapshot(call("exec.start", startParams, stillWanted = stillWanted), jobId)
         if (snapshot["ok"] != true && snapshot["done"] != true) {
             val code = (snapshot["errorCode"] as? String) ?: "ioError"
             throw RootDaemonException(code, code)
@@ -450,7 +463,7 @@ internal class RootHostDaemon(
                 Thread.currentThread().interrupt()
                 throw RootDaemonException("cancelled", "Command cancelled")
             }
-            snapshot = call("exec.poll", mapOf("jobId" to jobId))
+            snapshot = requireJobSnapshot(call("exec.poll", mapOf("jobId" to jobId)), jobId)
         }
 
         val durationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt).coerceAtLeast(0L)
@@ -474,6 +487,14 @@ internal class RootHostDaemon(
             "timedOut" to (snapshot["timedOut"] == true),
             "durationMs" to durationMs,
         )
+    }
+
+    private fun requireJobSnapshot(snapshot: Map<String, Any?>, jobId: String): Map<String, Any?> {
+        if (snapshot["jobId"] != jobId || snapshot["done"] !is Boolean) {
+            val code = (snapshot["errorCode"] as? String) ?: "ioError"
+            throw RootDaemonException(code, code)
+        }
+        return snapshot
     }
 
     fun cancelJob(jobId: String) {

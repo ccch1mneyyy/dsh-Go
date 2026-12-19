@@ -61,13 +61,14 @@ internal class RootFsError(val code: String, override val message: String) : Exc
  */
 internal class RootFsService(private val ops: RootFsOps = AndroidOsRootFsOps) {
     fun stat(path: String, followSymlinks: Boolean = false): Map<String, Any?> {
-        val clean = requirePath(path)
-        val st = (if (followSymlinks) ops.stat(clean) else ops.lstat(clean))
+        val raw = requirePath(path)
+        val realPath = resolveRealPath(raw, followLeaf = followSymlinks)
+        val st = (if (followSymlinks) ops.stat(realPath) else ops.lstat(realPath))
             ?: throw RootFsError("notFound", "Path not found")
-        val linkTarget = if (!followSymlinks && st.type == "symlink") runCatching { ops.readlink(clean) }.getOrNull() else null
-        val selinux = runCatching { ops.getSelinux(clean) }.getOrNull()
+        val linkTarget = if (!followSymlinks && st.type == "symlink") runCatching { ops.readlink(realPath) }.getOrNull() else null
+        val selinux = runCatching { ops.getSelinux(realPath) }.getOrNull()
         return linkedMapOf<String, Any?>(
-            "path" to clean,
+            "path" to realPath,
             "type" to st.type,
             "size" to st.size,
             "mode" to formatOctalMode(st.mode),
@@ -81,15 +82,16 @@ internal class RootFsService(private val ops: RootFsOps = AndroidOsRootFsOps) {
     }
 
     fun list(path: String, limit: Int = DEFAULT_LIST_LIMIT, cursor: Int = 0): Map<String, Any?> {
-        val clean = requirePath(path)
+        val raw = requirePath(path)
         if (cursor < 0) throw RootFsError("invalid", "Cursor must be >= 0")
-        val st = ops.stat(clean) ?: throw RootFsError("notFound", "Directory not found")
+        val realPath = resolveRealPath(raw, followLeaf = true)
+        val st = ops.stat(realPath) ?: throw RootFsError("notFound", "Directory not found")
         if (st.type != "dir") throw RootFsError("notDirectory", "Path is not a directory")
         val bounded = limit.coerceIn(1, MAX_LIST_LIMIT)
-        val names = ops.listNames(clean).sorted()
+        val names = ops.listNames(realPath).sorted()
         val start = cursor.coerceAtMost(names.size)
         val end = (start + bounded).coerceAtMost(names.size)
-        val prefix = if (clean == "/") "/" else "$clean/"
+        val prefix = if (realPath == "/") "/" else "$realPath/"
         val entries = ArrayList<Map<String, Any?>>(end - start)
         for (i in start until end) {
             val name = names[i]
@@ -108,7 +110,7 @@ internal class RootFsService(private val ops: RootFsOps = AndroidOsRootFsOps) {
         }
         val hasMore = end < names.size
         return linkedMapOf(
-            "path" to clean,
+            "path" to realPath,
             "entries" to entries,
             "hasMore" to hasMore,
             "nextCursor" to if (hasMore) end else null,
@@ -121,12 +123,12 @@ internal class RootFsService(private val ops: RootFsOps = AndroidOsRootFsOps) {
         maxBytes: Int = DEFAULT_READ_BYTES,
         encoding: String = "auto",
     ): Map<String, Any?> {
-        val clean = requirePath(path)
+        val raw = requirePath(path)
         if (offset < 0L) throw RootFsError("invalid", "Offset must be >= 0")
         if (encoding !in setOf("auto", "utf8", "base64")) throw RootFsError("invalid", "Unsupported encoding")
         val limit = maxBytes.coerceIn(1, MAX_CHUNK_BYTES)
-        val realPath = resolveRealPath(clean, followLeaf = true)
-        if (isBlockedBlockPath(clean) || isBlockedBlockPath(realPath)) {
+        val realPath = resolveRealPath(raw, followLeaf = true)
+        if (isBlockedBlockPath(realPath)) {
             throw RootFsError("blockedDevice", "Block device access is not allowed")
         }
 
@@ -168,15 +170,15 @@ internal class RootFsService(private val ops: RootFsOps = AndroidOsRootFsOps) {
                 val extra = file.read(buf, 0, 1)
                 if (extra <= 0) eof = true else probeExtra = true
             }
-            val raw = out.toByteArray()
-            val (actualEncoding, isBinary, text) = encodePayload(raw, encoding)
+            val rawBytes = out.toByteArray()
+            val (actualEncoding, isBinary, text) = encodePayload(rawBytes, encoding)
             return linkedMapOf(
-                "path" to clean,
+                "path" to realPath,
                 "data" to text,
                 "encoding" to actualEncoding,
-                "bytes" to raw.size,
+                "bytes" to rawBytes.size,
                 "offset" to offset,
-                "nextOffset" to (offset + raw.size),
+                "nextOffset" to (offset + rawBytes.size),
                 "eof" to (eof && !probeExtra),
                 "isBinary" to isBinary,
             )
@@ -193,12 +195,12 @@ internal class RootFsService(private val ops: RootFsOps = AndroidOsRootFsOps) {
         createParents: Boolean = false,
         atomic: Boolean = true,
     ): Map<String, Any?> {
-        val clean = requirePath(path)
+        val raw = requirePath(path)
         if (offset < 0L) throw RootFsError("invalid", "Offset must be >= 0")
         if (mode != null && mode !in 0..0xFFF) throw RootFsError("invalid", "Invalid file mode")
-        val noFollowReal = resolveRealPath(clean, followLeaf = false)
-        val followReal = resolveRealPath(clean, followLeaf = true)
-        if (isBlockedBlockPath(clean) || isBlockedBlockPath(noFollowReal) || isBlockedBlockPath(followReal)) {
+        val noFollowReal = resolveRealPath(raw, followLeaf = false)
+        val followReal = resolveRealPath(raw, followLeaf = true)
+        if (isBlockedBlockPath(noFollowReal) || isBlockedBlockPath(followReal)) {
             throw RootFsError("blockedDevice", "Writing block devices is prohibited")
         }
         val bytes = decodePayload(data, encoding)
@@ -222,7 +224,10 @@ internal class RootFsService(private val ops: RootFsOps = AndroidOsRootFsOps) {
         }
 
         val isVirtualKernelPath = isVirtualKernelPath(followReal) || isVirtualKernelPath(noFollowReal)
-        val useAtomic = atomic && !isVirtualKernelPath && truncate && offset == 0L && existing?.type != "symlink"
+        val isCharDevice = existing?.type == "char" || targetStat?.type == "char"
+        // Atomic temp+rename is safe only for new files or regular files, never char devices or symlinks.
+        val useAtomic = atomic && !isVirtualKernelPath && truncate && offset == 0L &&
+            (existing == null || existing.type == "file")
 
         if (useAtomic) {
             val parent = parentOf(noFollowReal)
@@ -255,11 +260,11 @@ internal class RootFsService(private val ops: RootFsOps = AndroidOsRootFsOps) {
             }
         } else {
             val writeTarget = if (existing?.type == "symlink") followReal else noFollowReal
-            if (createParents && !isVirtualKernelPath) {
+            if (createParents && !isVirtualKernelPath && !isCharDevice) {
                 parentOf(writeTarget)?.let { mkdirRecursive(it, 0x1ED) }
             }
-            val openCreate = !isVirtualKernelPath
-            val openTruncate = !isVirtualKernelPath && truncate && offset == 0L
+            val openCreate = !isVirtualKernelPath && !isCharDevice
+            val openTruncate = !isVirtualKernelPath && !isCharDevice && truncate && offset == 0L
             val openMode = mode ?: 0x1A4
             ops.openWrite(writeTarget, create = openCreate, exclusive = false, truncate = openTruncate, mode = openMode).use { out ->
                 val openedStat = out.fstat()
@@ -272,25 +277,26 @@ internal class RootFsService(private val ops: RootFsOps = AndroidOsRootFsOps) {
                     throw RootFsError("invalid", "File does not support seek offset")
                 }
                 writeAll(out, bytes)
-                if (mode != null && !isVirtualKernelPath) {
+                if (mode != null && !isVirtualKernelPath && openedStat.type != "char") {
                     out.fchmod(mode)
                 }
-                if (!isVirtualKernelPath) runCatching { out.fsync() }
+                if (!isVirtualKernelPath && openedStat.type != "char") runCatching { out.fsync() }
             }
         }
 
+        val resolvedTarget = if (existing?.type == "symlink") followReal else noFollowReal
         return linkedMapOf(
-            "path" to clean,
+            "path" to resolvedTarget,
             "bytesWritten" to bytes.size,
             "atomic" to useAtomic,
         )
     }
 
     fun mkdir(path: String, recursive: Boolean = false, mode: Int = 0x1ED): Map<String, Any?> {
-        val clean = requirePath(path)
+        val raw = requirePath(path)
         if (mode !in 0..0xFFF) throw RootFsError("invalid", "Invalid mode")
-        val realPath = resolveRealPath(clean, followLeaf = false)
-        if (isBlockedBlockPath(clean) || isBlockedBlockPath(realPath)) {
+        val realPath = resolveRealPath(raw, followLeaf = false)
+        if (isBlockedBlockPath(realPath)) {
             throw RootFsError("blockedDevice", "Blocked device path")
         }
         if (recursive) {
@@ -298,16 +304,16 @@ internal class RootFsService(private val ops: RootFsOps = AndroidOsRootFsOps) {
         } else {
             ops.mkdir(realPath, mode)
         }
-        return linkedMapOf("path" to clean, "ok" to true)
+        return linkedMapOf("path" to realPath, "ok" to true)
     }
 
     fun delete(path: String, recursive: Boolean = false): Map<String, Any?> {
-        val clean = requirePath(path)
-        val realPath = resolveRealPath(clean, followLeaf = false)
-        if (isProtectedDeletePath(clean) || isProtectedDeletePath(realPath)) {
+        val raw = requirePath(path)
+        val realPath = resolveRealPath(raw, followLeaf = false)
+        if (isProtectedDeletePath(realPath)) {
             throw RootFsError("protectedPath", "Refusing to delete protected mountpoint or root directory")
         }
-        if (isBlockedBlockPath(clean) || isBlockedBlockPath(realPath)) {
+        if (isBlockedBlockPath(realPath)) {
             throw RootFsError("blockedDevice", "Refusing to delete block device")
         }
         val st = ops.lstat(realPath) ?: throw RootFsError("notFound", "Path not found")
@@ -319,40 +325,36 @@ internal class RootFsService(private val ops: RootFsOps = AndroidOsRootFsOps) {
         } else {
             ops.remove(realPath)
         }
-        return linkedMapOf("path" to clean, "ok" to true)
+        return linkedMapOf("path" to realPath, "ok" to true)
     }
 
     fun rename(path: String, to: String): Map<String, Any?> {
-        val src = requirePath(path)
-        val dst = requirePath(to)
-        val srcReal = resolveRealPath(src, followLeaf = false)
-        val dstReal = resolveRealPath(dst, followLeaf = false)
-        if (isProtectedDeletePath(src) || isProtectedDeletePath(dst) ||
-            isProtectedDeletePath(srcReal) || isProtectedDeletePath(dstReal)
-        ) {
+        val rawSrc = requirePath(path)
+        val rawDst = requirePath(to)
+        val srcReal = resolveRealPath(rawSrc, followLeaf = false)
+        val dstReal = resolveRealPath(rawDst, followLeaf = false)
+        if (isProtectedDeletePath(srcReal) || isProtectedDeletePath(dstReal)) {
             throw RootFsError("protectedPath", "Refusing to rename protected root directory")
         }
-        if (isBlockedBlockPath(src) || isBlockedBlockPath(dst) ||
-            isBlockedBlockPath(srcReal) || isBlockedBlockPath(dstReal)
-        ) {
+        if (isBlockedBlockPath(srcReal) || isBlockedBlockPath(dstReal)) {
             throw RootFsError("blockedDevice", "Block device path is not allowed")
         }
         if (ops.lstat(srcReal)?.type == "block" || ops.lstat(dstReal)?.type == "block") {
             throw RootFsError("blockedDevice", "Block device path is not allowed")
         }
         ops.rename(srcReal, dstReal)
-        return linkedMapOf("path" to dst, "from" to src, "to" to dst, "ok" to true)
+        return linkedMapOf("path" to dstReal, "from" to srcReal, "to" to dstReal, "ok" to true)
     }
 
     fun chmod(path: String, mode: Int): Map<String, Any?> {
-        val clean = requirePath(path)
+        val raw = requirePath(path)
         if (mode !in 0..0xFFF) throw RootFsError("invalid", "Invalid file mode")
         // POSIX chmod follows symlinks, so resolve the full target before checking guards.
-        val targetReal = resolveRealPath(clean, followLeaf = true)
-        if (isProtectedDeletePath(clean) || isProtectedDeletePath(targetReal)) {
+        val targetReal = resolveRealPath(raw, followLeaf = true)
+        if (isProtectedDeletePath(targetReal)) {
             throw RootFsError("protectedPath", "Refusing to chmod protected root directory")
         }
-        if (isBlockedBlockPath(clean) || isBlockedBlockPath(targetReal)) {
+        if (isBlockedBlockPath(targetReal)) {
             throw RootFsError("blockedDevice", "Block device path is not allowed")
         }
         val st = ops.stat(targetReal) ?: throw RootFsError("notFound", "Path not found")
@@ -360,38 +362,38 @@ internal class RootFsService(private val ops: RootFsOps = AndroidOsRootFsOps) {
             throw RootFsError("blockedDevice", "Block device path is not allowed")
         }
         ops.chmod(targetReal, mode)
-        return linkedMapOf("path" to clean, "mode" to formatOctalMode(mode), "ok" to true)
+        return linkedMapOf("path" to targetReal, "mode" to formatOctalMode(mode), "ok" to true)
     }
 
     /**
-     * Resolves intermediate symlinks (and the final leaf when [followLeaf] is true) via [ops.lstat]
-     * and [ops.readlink], stopping symlink traversal once a non-existent prefix is reached.
+     * Resolves symlinks and `..` in POSIX left-to-right order via [ops.lstat] and [ops.readlink],
+     * expanding any directory symlink before applying a following `..` component.
      */
-    internal fun resolveRealPath(normalized: String, followLeaf: Boolean): String {
-        if (normalized == "/") return "/"
-        val pending = ArrayDeque(normalized.split('/').filter { it.isNotEmpty() })
+    internal fun resolveRealPath(rawPath: String, followLeaf: Boolean): String {
+        if (rawPath == "/") return "/"
+        val effectiveFollowLeaf = followLeaf || (rawPath.length > 1 && rawPath.endsWith('/'))
+        val pending = ArrayDeque(rawPath.split('/').filter { it.isNotEmpty() })
         val resolved = ArrayList<String>()
         var links = 0
-        var missingPrefix = false
         while (pending.isNotEmpty()) {
             val seg = pending.removeFirst()
             when (seg) {
                 "", "." -> continue
                 ".." -> {
-                    if (resolved.isNotEmpty()) resolved.removeAt(resolved.size - 1)
+                    if (resolved.isNotEmpty()) {
+                        val prev = "/" + resolved.joinToString("/")
+                        val prevStat = ops.lstat(prev) ?: throw RootFsError("notFound", "Path not found")
+                        if (prevStat.type != "dir") throw RootFsError("notDirectory", "Path component is not a directory")
+                        resolved.removeAt(resolved.size - 1)
+                    }
                     continue
                 }
             }
             resolved += seg
-            if (missingPrefix) continue
             val isLeaf = pending.isEmpty()
-            if (isLeaf && !followLeaf) continue
+            if (isLeaf && !effectiveFollowLeaf) continue
             val current = "/" + resolved.joinToString("/")
-            val st = ops.lstat(current)
-            if (st == null) {
-                missingPrefix = true
-                continue
-            }
+            val st = ops.lstat(current) ?: continue
             if (st.type == "symlink") {
                 if (++links > MAX_SYMLINK_DEPTH) {
                     throw RootFsError("ioError", "Too many levels of symbolic links")
@@ -429,7 +431,17 @@ internal class RootFsService(private val ops: RootFsOps = AndroidOsRootFsOps) {
         stack.addLast(dir to false)
         while (stack.isNotEmpty()) {
             val (current, visited) = stack.removeLast()
+            if (isProtectedDeletePath(current)) {
+                throw RootFsError("protectedPath", "Refusing to delete protected mountpoint or root directory")
+            }
             if (visited) {
+                ops.remove(current)
+                continue
+            }
+            // Re-verify with lstat right before listing so a concurrent directory->symlink swap is never followed.
+            val dirStat = ops.lstat(current) ?: continue
+            if (dirStat.type == "block") throw RootFsError("blockedDevice", "Refusing to delete block device")
+            if (dirStat.type != "dir") {
                 ops.remove(current)
                 continue
             }
@@ -471,11 +483,18 @@ internal class RootFsService(private val ops: RootFsOps = AndroidOsRootFsOps) {
             "/storage", "/sdcard", "/etc", "/bin", "/sbin",
         )
 
+        /** Validates an absolute POSIX path while preserving `..` components for symlink-aware resolution. */
         fun requirePath(raw: String): String {
             if (raw.isEmpty() || raw.length > MAX_PATH_LENGTH || !raw.startsWith('/') || '\u0000' in raw) {
                 throw RootFsError("invalid", "Invalid absolute path")
             }
-            return normalizePath(raw)
+            val trailingSlash = raw.length > 1 && raw.endsWith('/')
+            val parts = raw.split('/').filter { it.isNotEmpty() && it != "." }
+            return when {
+                parts.isEmpty() -> "/"
+                trailingSlash -> "/" + parts.joinToString("/") + "/"
+                else -> "/" + parts.joinToString("/")
+            }
         }
 
         fun normalizePath(raw: String): String {
