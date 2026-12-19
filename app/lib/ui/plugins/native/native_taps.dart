@@ -27,6 +27,7 @@ import '../../../plugins/native/native_model.dart';
 import '../../../plugins/native/native_state.dart';
 import '../../../plugins/native/native_surface.dart';
 import '../../../state/android_features.dart';
+import '../../../state/attachments.dart' show DraftAttachment;
 import '../../../state/chat_state.dart';
 import '../../../state/composer_insert.dart';
 import '../../../state/hosts_state.dart';
@@ -39,8 +40,9 @@ import '../../features/feature_catalog.dart';
 import '../../root/root_settings_sheet.dart';
 import '../../settings/index/settings_pages.dart' show SettingsIndex, settingsPageForLink;
 import '../../settings/settings_screen.dart';
-import '../../terminal/terminal_open.dart' show openRootTerminal;
+import '../../terminal/terminal_open.dart' show openRootTerminal, openTerminal;
 import 'native_panel.dart';
+import 'native_prompt_sheet.dart';
 import 'native_voice_consent.dart';
 
 /// The composer a tap may write into: the chat screen lends its own.
@@ -64,6 +66,33 @@ abstract interface class NativeComposerHost {
   /// sheet that has since closed carries on.
   BuildContext? get context;
 }
+
+/// Optional composer capability for injecting plugin `attach` files directly
+/// into the active draft tray without going through [composerInsertProvider].
+abstract interface class NativeAttachmentComposerHost implements NativeComposerHost {
+  void attach(List<DraftAttachment> drafts);
+}
+
+/// Optional composer capability exposing the active chat backend (`'dsh'` or
+/// an external agent id) and message-id resolution for message menus.
+abstract interface class NativeBackendComposerHost implements NativeComposerHost {
+  String get backend;
+  String? replyMessageId(Object item);
+  String? userMessageId(Object item);
+}
+
+/// Callback registered by the offline canvas runtime to open a plugin canvas.
+/// Kept as a provider hook so core taps stay decoupled from WebView UI.
+typedef NativeCanvasOpener = Future<void> Function(
+  BuildContext context,
+  WidgetRef ref,
+  NativeCanvas canvas, {
+  String? sessionId,
+  Map<String, Object?> params,
+});
+
+/// Overridden by the canvas runtime when mounted; null degrades to `fallbackPanel`.
+final nativeCanvasOpenerProvider = Provider<NativeCanvasOpener?>((ref) => null);
 
 /// Hands the chat screen's composer (and its [ref], for controls drawn by
 /// plain widgets such as a reply's menu) to the plugin controls below it.
@@ -184,14 +213,15 @@ class _NativeInvokeGuard {
 /// Toasts per plugin, at most one every 2 s.
 final _toasts = ToastThrottle();
 
-/// A tap on [action] (a capsule or a message-menu item). [message] is the
-/// reply's text, sent only to a plugin that wants it.
+/// A tap on [action] (a capsule, menu item, or v1.5 action). [message] / [diff]
+/// travel only to plugins that declared the corresponding `wants`.
 Future<void> runNativeAction(
   BuildContext context,
   WidgetRef ref,
   NativeAction action, {
   DshGoScope scope = DshGoScope.none,
   String? message,
+  String? diff,
   NativeComposerHost? composer,
   VoidCallback? onReveal,
 }) async {
@@ -200,7 +230,7 @@ Future<void> runNativeAction(
   final targetComposer = composer;
   // A capsule/menu closure can still carry the previous session before the
   // next frame. Do not send that scope with the new composer's contents.
-  if (targetComposer != null && targetComposer.sessionId != scope.sessionId) return;
+  if (targetComposer != null && scope.sessionId != null && targetComposer.sessionId != scope.sessionId) return;
   final owner = targetComposer?.draftOwner;
   final host = ref.read(activeHostProvider);
   final bridge = ref.read(nativeBridgeProvider);
@@ -209,15 +239,45 @@ Future<void> runNativeAction(
       ref.read(activeHostProvider) == host &&
       identical(ref.read(nativeBridgeProvider), bridge) &&
       (targetComposer == null || identical(targetComposer.draftOwner, owner));
+  if (action.panel case final panelId?) {
+    Feel.tick();
+    final plugin = ref.read(nativeContributionsProvider).plugin(action.package);
+    final panel = plugin?.panels.where((p) => p.id == panelId).firstOrNull;
+    if (panel != null) {
+      await openNativePanel(context, panel, sessionId: scope.sessionId ?? composer?.sessionId);
+    }
+    return;
+  }
   if (action.effects.isNotEmpty) {
     Feel.tick();
     final plugin = ref.read(nativeContributionsProvider).plugin(action.package);
     if (plugin == null) return;
     final issues = <NativeIssue>[];
     final effects = parseNativeEffects(action.effects, issues);
+    var attachedCount = 0;
     for (final effect in effects) {
       if (!context.mounted || !current()) return;
       if (!effect.needsTap) continue;
+      if (effect is AttachEffect) {
+        if (!effect.effect.isAsset || !plugin.capabilities.contains('attach') || attachedCount >= NativeLimits.attachMaxFiles) {
+          issues.add(NativeIssue('/effects', nativeIssueText('bad-effect'), code: 'bad-effect'));
+          continue;
+        }
+        attachedCount++;
+        await _runAttach(
+          context,
+          ref,
+          effect,
+          plugin: plugin,
+          bridge: bridge,
+          scope: scope,
+          composer: composer,
+          issues: issues,
+          stillCurrent: current,
+          onReveal: onReveal,
+        );
+        continue;
+      }
       await _runEffect(
         context,
         ref,
@@ -241,6 +301,7 @@ Future<void> runNativeAction(
     id: action.id,
     scope: scope,
     message: message,
+    diff: diff,
     composer: composer,
     stillCurrent: current,
     onReveal: onReveal,
@@ -265,6 +326,9 @@ Future<bool> runNativeTap(
   String? action,
   Object? value,
   String? message,
+  String? diff,
+  String? promptId,
+  bool isPromptResult = false,
   NativeSurfaceKey? target,
   NativeComposerHost? composer,
   bool userGesture = true,
@@ -302,8 +366,10 @@ Future<bool> runNativeTap(
   // What may travel with this tap, after asking once.
   final wants = switch (surface) {
     NativeSurface.composerActions ||
-    NativeSurface.composerTools => {if (plugin.wantsDraft) 'draft', if (plugin.wantsClipboard) 'clipboard'},
+    NativeSurface.composerTools ||
+    NativeSurface.composerCommands => {if (plugin.wantsDraft) 'draft', if (plugin.wantsClipboard) 'clipboard'},
     NativeSurface.messageActions => {if (plugin.wantsMessage && message != null) 'message'},
+    NativeSurface.diffActions => {if (plugin.wantsDiff && diff != null) 'diff'},
     _ => const <String>{},
   };
   if (wants.isNotEmpty) {
@@ -367,6 +433,7 @@ Future<bool> runNativeTap(
       stream: conn == null ? null : stream,
       composer: composer,
       onReveal: onReveal,
+      isPromptResult: isPromptResult,
       invocation: DshGoInvocation(
         pkg: package,
         id: id,
@@ -377,8 +444,10 @@ Future<bool> runNativeTap(
         draft: wants.contains('draft') ? _cap(composer?.draft) : null,
         clipboard: _cap(clipboard),
         message: wants.contains('message') ? _cap(message) : null,
+        diff: wants.contains('diff') ? _cap(diff) : null,
         locale: ref.read(nativeLocaleProvider),
         stream: conn,
+        promptId: promptId,
         userGesture: userGesture && nativeTapIsFresh(tappedAt, clock()),
       ),
     );
@@ -433,6 +502,7 @@ Future<bool> _invoke(
   required DshGoStream? stream,
   required NativeComposerHost? composer,
   VoidCallback? onReveal,
+  bool isPromptResult = false,
   required DshGoInvocation invocation,
 }) async {
   final l10n = context.l10n;
@@ -493,6 +563,8 @@ Future<bool> _invoke(
     userGesture: invocation.userGesture == true,
     issues: issues,
   );
+  var attachedCount = 0;
+  PromptEffect? pendingPrompt;
   for (final effect in effects) {
     if (!guard.current) return false;
     if (!effect.needsTap) {
@@ -515,6 +587,42 @@ Future<bool> _invoke(
       );
       continue;
     }
+    if (effect is AttachEffect) {
+      final allowed =
+          authorisedResponse &&
+          plugin.capabilities.contains('attach') &&
+          attachedCount < NativeLimits.attachMaxFiles &&
+          (effect.effect.isAsset ||
+              (invocation.stream != null && (stream?.negotiatedFeatures.contains('attach') ?? false)));
+      if (!allowed) {
+        issues.add(NativeIssue('/effects', nativeIssueText('bad-effect'), code: 'bad-effect'));
+        continue;
+      }
+      attachedCount++;
+      await _runAttach(
+        context,
+        ref,
+        effect,
+        plugin: plugin,
+        bridge: client,
+        streamConn: invocation.stream,
+        scope: scope,
+        composer: composer,
+        issues: issues,
+        stillCurrent: () => guard.current,
+        onReveal: onReveal,
+      );
+      continue;
+    }
+    if (effect is PromptEffect) {
+      // Only one immediate non-nested prompt per tap (no modal storm).
+      if (!authorisedResponse || isPromptResult || pendingPrompt != null) {
+        issues.add(NativeIssue('/effects', nativeIssueText('bad-effect'), code: 'bad-effect'));
+      } else {
+        pendingPrompt = effect;
+      }
+      continue;
+    }
     await _runEffect(
       context,
       ref,
@@ -526,6 +634,57 @@ Future<bool> _invoke(
       stillCurrent: () => guard.current,
       onReveal: onReveal,
     );
+  }
+  if (pendingPrompt != null && context.mounted && guard.current) {
+    final values = await showNativePromptSheet(
+      context,
+      pluginTitle: title,
+      pluginIcon: plugin.icon,
+      prompt: pendingPrompt.effect,
+    );
+    if (context.mounted && guard.current) {
+      final prompt = pendingPrompt.effect;
+      // Release busy key before chaining the prompt callback on the same control.
+      work.finish(control, owner: owner);
+      if (values != null) {
+        await runNativeTap(
+          context,
+          ref,
+          package: package,
+          surface: surface,
+          id: id,
+          scope: scope,
+          action: prompt.action,
+          value: {'submitted': true, 'values': values},
+          promptId: prompt.promptId,
+          isPromptResult: true,
+          target: target,
+          composer: composer,
+          userGesture: true,
+          gestureAt: clock(),
+          stillCurrent: () => guard.current,
+          onReveal: onReveal,
+        );
+      } else if (prompt.promptId != null) {
+        await runNativeTap(
+          context,
+          ref,
+          package: package,
+          surface: surface,
+          id: id,
+          scope: scope,
+          action: prompt.action,
+          value: const {'submitted': false},
+          promptId: prompt.promptId,
+          isPromptResult: true,
+          target: target,
+          composer: composer,
+          userGesture: false,
+          stillCurrent: () => guard.current,
+          onReveal: onReveal,
+        );
+      }
+    }
   }
   for (final effect in parsed.whereType<PickFileEffect>()) {
     if (!context.mounted || !guard.current) break;
@@ -651,6 +810,7 @@ Future<bool> _invoke(
   switch (outcome) {
     case DshGoDone(effects: final done, issues: final dropped):
       final later = [for (final i in dropped) NativeIssue.fromBridge(i)];
+      var deferredAttached = 0;
       for (final effect in parseNativeEffects(done, later)) {
         if (!guard.current) return false;
         if (effect.needsTap && !authorisedResponse) {
@@ -660,6 +820,30 @@ Future<bool> _invoke(
         switch (effect) {
           case PatchEffect():
             dataEffect(effect);
+          case AttachEffect():
+            final allowed =
+                plugin.capabilities.contains('attach') &&
+                deferredAttached < NativeLimits.attachMaxFiles &&
+                (effect.effect.isAsset ||
+                    (invocation.stream != null && (stream.negotiatedFeatures.contains('attach'))));
+            if (allowed && host != null && host.mounted) {
+              deferredAttached++;
+              await _runAttach(
+                host,
+                ref,
+                effect,
+                plugin: plugin,
+                bridge: client,
+                streamConn: invocation.stream,
+                scope: scope,
+                composer: composer,
+                issues: later,
+                stillCurrent: () => guard.current,
+                onReveal: onReveal,
+              );
+            } else {
+              later.add(NativeIssue('/effects', nativeIssueText('bad-effect'), code: 'bad-effect'));
+            }
           case InsertEffect() || CopyEffect() || ToastEffect():
             if (host != null && host.mounted) {
               await _runEffect(
@@ -764,14 +948,21 @@ Future<void> _runEffect(
       insertIntoComposer(context, ref, text, sessionId: sessionId, composer: composer, onReveal: onReveal);
     case CommandEffect(:final line):
       await runComposerCommand(context, ref, line, sessionId: sessionId);
-    case OpenEffect(:final page?):
-      await openNativePage(context, ref, page, sessionId: sessionId, onReveal: onReveal);
+    case OpenEffect(:final page?, :final params):
+      await openNativePage(context, ref, page, sessionId: sessionId, params: params, onReveal: onReveal);
     case OpenEffect(:final panel?):
       final target = plugin.panels.where((p) => p.id == panel).firstOrNull;
       if (target == null) {
         issues.add(NativeIssue('/effects', l10n.plugslotsIssueUnknownPage('panel:$panel')));
       } else {
         await openNativePanel(context, target, sessionId: sessionId);
+      }
+    case OpenEffect(:final canvas?, :final params):
+      final target = plugin.canvases.where((c) => c.id == canvas).firstOrNull;
+      if (target == null) {
+        issues.add(NativeIssue('/effects', l10n.plugslotsIssueUnknownPage('canvas:$canvas')));
+      } else {
+        await openNativeCanvas(context, ref, plugin, target, sessionId: sessionId, params: params);
       }
     case LinkEffect(:final url):
       await openConfirmedLink(context, url, stillCurrent: stillCurrent);
@@ -784,14 +975,71 @@ Future<void> _runEffect(
     case CopyEffect(:final text):
       await Clipboard.setData(ClipboardData(text: text));
       if (context.mounted && stillCurrent?.call() != false) _toast(context, l10n.commonCopied);
-    case PickFileEffect():
-      issues.add(NativeIssue('/effects', nativeIssueText('bad-effect'), code: 'bad-effect'));
-    // Only an immediate invoke answer may hand over to Root ([_hostRoot]).
-    case HostRootEffect():
+    case PickFileEffect() || HostRootEffect() || AttachEffect() || PromptEffect():
       issues.add(NativeIssue('/effects', nativeIssueText('bad-effect'), code: 'bad-effect'));
     case OpenEffect() || RefreshEffect() || PatchEffect():
       break;
   }
+}
+
+/// Downloads a plugin `attach` payload and injects it into the composer tray
+/// (never auto-sent).
+Future<void> _runAttach(
+  BuildContext context,
+  WidgetRef ref,
+  AttachEffect effect, {
+  required NativePlugin plugin,
+  required NativeBridge? bridge,
+  String? streamConn,
+  required DshGoScope scope,
+  NativeComposerHost? composer,
+  required List<NativeIssue> issues,
+  bool Function()? stillCurrent,
+  VoidCallback? onReveal,
+}) async {
+  if (stillCurrent?.call() == false || bridge == null) return;
+  final l10n = context.l10n;
+  final title = ref.read(nativePluginTitleProvider(plugin.package));
+  try {
+    final binary = await bridge.readAttachment(plugin.package, src: effect.src, stream: streamConn);
+    if (stillCurrent?.call() == false || !context.mounted) return;
+    if (binary.bytes.isEmpty || binary.bytes.length > NativeLimits.attachMaxBytes) {
+      issues.add(NativeIssue('/effects', nativeIssueText('bad-effect'), code: 'bad-effect'));
+      _toast(context, l10n.plugslotsAttachLimit(NativeLimits.attachMaxFiles));
+      return;
+    }
+    final draft = DraftAttachment.sniff(effect.name, binary.bytes);
+    final sessionId = scope.sessionId ?? composer?.sessionId;
+    attachIntoComposer(context, ref, [draft], sessionId: sessionId, composer: composer, onReveal: onReveal);
+  } catch (_) {
+    issues.add(NativeIssue('/effects', l10n.plugslotsAttachFailed(title), code: 'attach-failed'));
+    if (context.mounted && stillCurrent?.call() != false) _toast(context, l10n.plugslotsAttachFailed(title));
+  }
+}
+
+/// Opens [canvas] via [nativeCanvasOpenerProvider], falling back to its
+/// declared declarative `fallbackPanel` when canvas rendering is unavailable.
+Future<void> openNativeCanvas(
+  BuildContext context,
+  WidgetRef ref,
+  NativePlugin plugin,
+  NativeCanvas canvas, {
+  String? sessionId,
+  Map<String, Object?> params = const {},
+}) async {
+  final opener = ref.read(nativeCanvasOpenerProvider);
+  if (opener != null && nativeCanvasWebViewSupported) {
+    await opener(context, ref, canvas, sessionId: sessionId, params: params);
+    return;
+  }
+  if (canvas.fallbackPanel case final panelId?) {
+    final fallback = plugin.panels.where((p) => p.id == panelId).firstOrNull;
+    if (fallback != null) {
+      await openNativePanel(context, fallback, sessionId: sessionId);
+      return;
+    }
+  }
+  if (context.mounted) _toast(context, context.l10n.plugslotsCanvasUnavailable);
 }
 
 /// A plugin's `hostRoot` answer: one of the app's own Root sheets, each behind
@@ -870,6 +1118,26 @@ void insertIntoComposer(
   inserts.request(ComposerInsert(token: text, sessionId: sessionId));
 }
 
+/// Injects plugin [drafts] into the composer tray (never auto-sent).
+void attachIntoComposer(
+  BuildContext context,
+  WidgetRef ref,
+  List<DraftAttachment> drafts, {
+  String? sessionId,
+  NativeComposerHost? composer,
+  VoidCallback? onReveal,
+}) {
+  if (drafts.isEmpty) return;
+  if (composer is NativeAttachmentComposerHost) {
+    composer.attach(drafts);
+    return;
+  }
+  final inserts = ref.read(composerInsertProvider.notifier);
+  Navigator.of(context).popUntil((route) => route.isFirst);
+  onReveal?.call();
+  inserts.request(ComposerInsert.attachments(drafts, sessionId: sessionId));
+}
+
 /// `/name args` in [sessionId]; a short note without an open conversation.
 Future<void> runComposerCommand(BuildContext context, WidgetRef ref, String line, {String? sessionId}) async {
   if (sessionId == null) {
@@ -879,12 +1147,14 @@ Future<void> runComposerCommand(BuildContext context, WidgetRef ref, String line
   await ref.read(chatProvider(sessionId).notifier).runCommand(line);
 }
 
-/// An app page by its ui.json / 全部功能 id, `new-chat` or `settings`.
+/// An app page by its ui.json / 全部功能 id, `new-chat`, `settings`, or `session`,
+/// optionally carrying validated v1.5 [params].
 Future<void> openNativePage(
   BuildContext context,
   WidgetRef ref,
   String id, {
   String? sessionId,
+  Map<String, Object?> params = const {},
   VoidCallback? onReveal,
 }) async {
   final os = ref.read(operatingSystemProvider);
@@ -897,12 +1167,29 @@ Future<void> openNativePage(
   // A page only HarmonyOS has is no page at all elsewhere.
   if (os != 'ohos' && SettingsIndex.ohosOnlyLink(page)) return;
   final navigator = Navigator.of(context);
+  final effectiveSession = params['sessionId'] is String ? params['sessionId'] as String : sessionId;
   switch (page) {
     case 'new-chat':
       final sessions = ref.read(currentSessionProvider.notifier);
       navigator.popUntil((route) => route.isFirst);
       onReveal?.call();
       sessions.select(null);
+      return;
+    case 'session':
+      if (effectiveSession == null || effectiveSession.isEmpty) return;
+      final sessions = ref.read(currentSessionProvider.notifier);
+      navigator.popUntil((route) => route.isFirst);
+      onReveal?.call();
+      sessions.select(effectiveSession);
+      return;
+    case 'terminal' when params.isNotEmpty:
+      await openTerminal(
+        context,
+        ref,
+        sessionId: effectiveSession,
+        cwd: params['cwd'] is String ? params['cwd'] as String : null,
+        command: params['initialInput'] is String ? params['initialInput'] as String : null,
+      );
       return;
     case 'settings':
       await navigator.push(MaterialPageRoute<void>(builder: (_) => const SettingsScreen()));
@@ -911,21 +1198,21 @@ Future<void> openNativePage(
   final item = [for (final section in featureSections) ...section.items].where((i) => i.id == page).firstOrNull;
   if (item == null) {
     // Settings left 全部功能 for 设置; their ids still open the same page.
-    if (settingsPageForLink(page, sessionId: sessionId) case final settings? when context.mounted) {
+    if (settingsPageForLink(page, sessionId: effectiveSession) case final settings? when context.mounted) {
       await navigator.push(MaterialPageRoute<void>(builder: (_) => settings));
     }
     return;
   }
   if (!context.mounted) return;
-  if (item.needsSession && sessionId == null) {
+  if (item.needsSession && effectiveSession == null) {
     _toast(context, context.l10n.plugslotsNeedsChat);
     return;
   }
   if (item.native case final builder?) {
-    await navigator.push(MaterialPageRoute<void>(builder: (_) => builder(sessionId)));
+    await navigator.push(MaterialPageRoute<void>(builder: (_) => builder(effectiveSession)));
   } else if (item.action case final action?) {
-    await Future.sync(() => action(context, ref, sessionId));
-  } else if (item.webFor(sessionId) case final target?) {
+    await Future.sync(() => action(context, ref, effectiveSession));
+  } else if (item.webFor(effectiveSession) case final target?) {
     ref.read(dshWebOpenerProvider)(context, ref, target);
   }
 }
@@ -951,7 +1238,9 @@ Future<void> openConfirmedLink(BuildContext context, Uri url, {bool Function()? 
 
 Future<bool> _askWants(BuildContext context, String title, Set<String> wants) async {
   final l10n = context.l10n;
-  final heading = wants.contains('message')
+  final heading = wants.contains('diff')
+      ? l10n.plugslotsWantsDiff(title)
+      : wants.contains('message')
       ? l10n.plugslotsWantsMessage(title)
       : wants.length > 1
       ? l10n.plugslotsWantsBoth(title)

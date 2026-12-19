@@ -37,6 +37,30 @@ IconData _surfaceIcon(NativeSurface surface) => switch (surface) {
   NativeSurface.composerTools => AppIcons.add,
   NativeSurface.sessionActions => AppIcons.more,
   NativeSurface.turnNote => AppIcons.info,
+  NativeSurface.settingsItems => AppIcons.settings,
+  NativeSurface.chatHeaderActions => AppIcons.allFeatures,
+  NativeSurface.emptyStateStarters => AppIcons.featured,
+  NativeSurface.quickPanelEntries => AppIcons.sidebar,
+  NativeSurface.drawerShortcuts => AppIcons.menu,
+  NativeSurface.drawerSessionBadge => AppIcons.badgeEarned,
+  NativeSurface.overviewCards => AppIcons.sessionDetails,
+  NativeSurface.filesActions => AppIcons.files,
+  NativeSurface.diffActions => AppIcons.diff,
+  NativeSurface.artifactsActions => AppIcons.artifacts,
+  NativeSurface.terminalToolbar => AppIcons.terminal,
+  NativeSurface.composerCommands => AppIcons.command,
+  NativeSurface.composerMentions => AppIcons.mention,
+  NativeSurface.messageFences => AppIcons.code,
+  NativeSurface.composerDocks => AppIcons.modes,
+  NativeSurface.themes => AppIcons.theme,
+  NativeSurface.canvases => AppIcons.browser,
+};
+
+String _pinLabel(L10n l10n, NativeSurface surface) => switch (surface) {
+  NativeSurface.composerDocks => l10n.plugslotsDockPin,
+  NativeSurface.chatHeaderActions => l10n.plugslotsHeaderPin,
+  NativeSurface.drawerShortcuts => l10n.plugslotsDrawerPin,
+  _ => surface.label,
 };
 
 /// The packages a bundle's native parts can sit in: its own, and each component's.
@@ -111,7 +135,7 @@ class NativePluginSection extends ConsumerWidget {
         margin: EdgeInsets.zero,
         children: [
           for (final surface in NativeSurface.values)
-            if (plugin.declared.contains(surface))
+            if (plugin.declared.contains(surface)) ...[
               Builder(
                 builder: (context) {
                   final on = ref.watch(nativeSurfaceOnProvider((package, surface)));
@@ -128,6 +152,53 @@ class NativePluginSection extends ConsumerWidget {
                   );
                 },
               ),
+              if (surface.pinnable && ref.watch(nativeSurfaceOnProvider((package, surface))))
+                Builder(
+                  builder: (context) {
+                    final pinned = ref.watch(nativeSurfacePinnedProvider((package, surface)));
+                    Future<void> togglePin(bool value) async {
+                      final ok = await ref
+                          .read(nativeSurfacePinsProvider.notifier)
+                          .setPinned(host, package, surface, value);
+                      if (!ok && context.mounted) {
+                        ScaffoldMessenger.maybeOf(context)
+                          ?..hideCurrentSnackBar()
+                          ..showSnackBar(SnackBar(content: Text(l10n.plugslotsPinLimit(surface.maxPins))));
+                      }
+                    }
+
+                    return MergeSemantics(
+                      child: ListPageRow(
+                        key: ValueKey('native-pin-${surface.wire}'),
+                        icon: pinned ? AppIcons.pinActive : AppIcons.pin,
+                        title: _pinLabel(l10n, surface),
+                        onTap: () => togglePin(!pinned),
+                        trailing: Switch.adaptive(value: pinned, onChanged: feelToggle(togglePin)),
+                      ),
+                    );
+                  },
+                ),
+            ],
+          // Explicit per-plugin opt-in for beforeSend hooks (default OFF).
+          if (plugin.native && plugin.capabilities.contains('before-send'))
+            Builder(
+              builder: (context) {
+                final allowed = ref.watch(nativeBeforeSendAllowedProvider(package));
+                void set(bool value) =>
+                    ref.read(nativeBeforeSendConsentProvider.notifier).setAllowed(host, package, value);
+                return MergeSemantics(
+                  child: ListPageRow(
+                    key: const ValueKey('native-switch-before-send'),
+                    icon: AppIcons.securityWarning,
+                    title: l10n.plugslotsBeforeSendSwitch,
+                    subtitle: l10n.plugslotsBeforeSendSubtitle,
+                    subtitleMaxLines: 2,
+                    onTap: () => set(!allowed),
+                    trailing: Switch.adaptive(value: allowed, onChanged: feelToggle(set)),
+                  ),
+                );
+              },
+            ),
           // v1.2: whether it may hear the person speak (asked on first use).
           if (plugin.native && plugin.capabilities.contains('voice'))
             Builder(

@@ -86,6 +86,68 @@ final nativeTurnNoteProvider = Provider.autoDispose.family<NativeTurnNotes?, (St
   return notes.isEmpty ? null : NativeTurnNotes(notes);
 });
 
+/// One plugin's dynamic values for `settings.items` (one host-level
+/// subscription per plugin: `id: "settings.items", scope: {}`).
+final nativeSettingsValuesProvider = Provider.autoDispose.family<Map<String, Object?>, String>((ref, package) {
+  final enabled = ref.watch(nativeSurfaceOnProvider((package, NativeSurface.settingsItems)));
+  if (!enabled) return const {};
+  final hasItems = ref.watch(
+    nativeContributionsProvider.select((c) => c.plugin(package)?.settingsItems.isNotEmpty ?? false),
+  );
+  if (!hasItems) return const {};
+  final data = ref.watch(
+    nativeSurfaceProvider(
+      NativeSurfaceKey(
+        package: package,
+        surface: NativeSurface.settingsItems,
+        id: DshGoSurfaces.settingsItems,
+      ),
+    ).select((s) => s.data),
+  );
+  if (data is! Map) return const {};
+  return {for (final e in data.entries) '${e.key}': e.value};
+});
+
+/// First matching plugin badge for a single drawer session row. Uses one
+/// host-level subscription per badge plugin (`scope: DshGoScope.none`) so
+/// scrolling or updating one session never subscribes per row or rebuilds
+/// unaffected rows.
+final nativeSessionBadgeProvider = Provider.autoDispose.family<NativeSessionBadgeEntry?, String>((ref, sessionId) {
+  final plugins = ref.watch(nativeContributionsProvider).plugins;
+  var followed = 0;
+  for (final p in plugins) {
+    if (followed >= NativeLimits.sessionBadgeFeeds) break;
+    if (p.drawerSessionBadges.isEmpty ||
+        !ref.watch(nativeSurfaceOnProvider((p.package, NativeSurface.drawerSessionBadge)))) {
+      continue;
+    }
+    followed++;
+    for (final badge in p.drawerSessionBadges) {
+      final raw = ref.watch(
+        nativeSurfaceProvider(
+          NativeSurfaceKey(
+            package: p.package,
+            surface: NativeSurface.drawerSessionBadge,
+            id: badge.id,
+          ),
+        ).select((s) => s.data is Map ? (s.data as Map)[sessionId] : null),
+      );
+      if (raw case {'text': final String text} when text.trim().isNotEmpty) {
+        final runes = text.trim().runes.toList();
+        final shown = runes.length <= NativeLimits.sessionBadgeTextMax
+            ? text.trim()
+            : String.fromCharCodes(runes.take(NativeLimits.sessionBadgeTextMax));
+        return (
+          text: shown,
+          icon: raw['icon'] is String ? raw['icon'] as String : null,
+          tone: raw['tone'] is String ? raw['tone'] as String : null,
+        );
+      }
+    }
+  }
+  return null;
+});
+
 /// What a surface shows right now.
 @immutable
 class NativeSurfaceState {
@@ -150,7 +212,10 @@ class NativeSurfaceController extends Notifier<NativeSurfaceState> {
   HostRef? _host;
   NativeSurfaceState? _retained;
 
-  bool get _panel => key.surface == NativeSurface.panel;
+  bool get _readsView =>
+      key.surface == NativeSurface.panel ||
+      key.surface == NativeSurface.overviewCards ||
+      key.surface == NativeSurface.composerDocks;
 
   @override
   NativeSurfaceState build() {
@@ -174,7 +239,12 @@ class NativeSurfaceController extends Notifier<NativeSurfaceState> {
         if (plugin == null || !plugin.native) return false;
         return switch (key.surface) {
           NativeSurface.panel => plugin.panels.any((panel) => panel.id == key.id),
+          NativeSurface.overviewCards => plugin.overviewCards.any((card) => card.id == key.id),
+          NativeSurface.composerDocks => plugin.composerDocks.any((dock) => dock.id == key.id),
           NativeSurface.turnNote => plugin.turnNotes.contains(key.id),
+          NativeSurface.settingsItems => plugin.settingsItems.isNotEmpty && key.id == DshGoSurfaces.settingsItems,
+          NativeSurface.drawerSessionBadge => plugin.drawerSessionBadges.any((b) => b.id == key.id),
+          NativeSurface.canvases => plugin.canvases.any((c) => c.id == key.id),
           _ => plugin.strips.any((strip) => strip.id == key.id),
         };
       }),
@@ -186,7 +256,7 @@ class NativeSurfaceController extends Notifier<NativeSurfaceState> {
       return const NativeSurfaceState(loading: false, failure: 'not-found');
     }
     final stream = ref.watch(nativeStreamProvider);
-    if (_panel) {
+    if (_readsView) {
       unawaited(Future.microtask(_read));
     } else if (key.live && stream != null) {
       _follow(stream, data: _data);
@@ -198,7 +268,7 @@ class NativeSurfaceController extends Notifier<NativeSurfaceState> {
     final retained = _retained?.copyWith(loading: false, offline: true);
     if (retained != null) return retained;
     // A strip or note the bridge has answered before may hear only `sync`: it keeps what it has.
-    return _panel || _rev == null ? const NativeSurfaceState() : NativeSurfaceState(data: _data, loading: false);
+    return _readsView || _rev == null ? const NativeSurfaceState() : NativeSurfaceState(data: _data, loading: false);
   }
 
   void _set(NativeSurfaceState next) {
@@ -266,8 +336,8 @@ class NativeSurfaceController extends Notifier<NativeSurfaceState> {
               : state.copyWith(data: data, loading: false, clearFailure: true),
         );
       case DshGoStale():
-        // Only a panel has a view to read again; a strip or note just keeps following.
-        if (_panel) unawaited(_read());
+        // Only a view-backed surface has a view to read again; a strip or note just keeps following.
+        if (_readsView) unawaited(_read());
       case DshGoEnded(:final reason):
         _stop();
         _issue(reason);
@@ -291,7 +361,7 @@ class NativeSurfaceController extends Notifier<NativeSurfaceState> {
       return;
     }
     _set(state.copyWith(loading: !state.hasView, offline: false, clearFailure: true));
-    if (_panel) {
+    if (_readsView) {
       unawaited(_read());
       return;
     }
