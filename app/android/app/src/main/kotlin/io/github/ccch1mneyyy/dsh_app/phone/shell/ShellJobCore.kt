@@ -23,10 +23,16 @@ internal interface ShellOwnedProcess {
 internal class ShellJobCore(
     private val maxTimeoutMs: Long = ShellProtocol.MAX_TIMEOUT_MS,
     private val maxOutputBytes: Int = ShellProtocol.MAX_OUTPUT_BYTES,
-    private val launch: (String, Long) -> ShellOwnedProcess,
+    private val launchWithCwd: (String, Long, String?) -> ShellOwnedProcess,
 ) {
     constructor(launch: (String, Long) -> ShellOwnedProcess) :
-        this(ShellProtocol.MAX_TIMEOUT_MS, ShellProtocol.MAX_OUTPUT_BYTES, launch)
+        this(ShellProtocol.MAX_TIMEOUT_MS, ShellProtocol.MAX_OUTPUT_BYTES, { cmd, timeout, _ -> launch(cmd, timeout) })
+
+    constructor(
+        maxTimeoutMs: Long,
+        maxOutputBytes: Int,
+        launch: (String, Long) -> ShellOwnedProcess,
+    ) : this(maxTimeoutMs, maxOutputBytes, { cmd, timeout, _ -> launch(cmd, timeout) })
     private val guard = Any()
     private var closed = false
     private var current: Job? = null
@@ -55,6 +61,7 @@ internal class ShellJobCore(
         command: String,
         timeoutMs: Long,
         outputBudget: Int = maxOutputBytes,
+        cwd: String? = null,
     ): Map<String, Any?> = synchronized(guard) {
         if (closed) return ShellProtocol.failure("notConnected")
         if (!validJobId(id)) return ShellProtocol.failure("invalidArguments")
@@ -69,7 +76,7 @@ internal class ShellJobCore(
         val job = Job(id, outputBudget.coerceIn(1, maxOutputBytes))
         current = job
         job.deadline = timer.schedule({ stop(job, timedOut = true) }, timeoutMs, TimeUnit.MILLISECONDS)
-        Thread({ run(job, command, timeoutMs) }, "dsh-shell-job").apply { isDaemon = true; start() }
+        Thread({ run(job, command, timeoutMs, cwd) }, "dsh-shell-job").apply { isDaemon = true; start() }
         snapshot(job).map()
     }
 
@@ -110,12 +117,12 @@ internal class ShellJobCore(
         runCatching { process?.terminate() }
     }
 
-    private fun run(job: Job, command: String, timeoutMs: Long) {
+    private fun run(job: Job, command: String, timeoutMs: Long, cwd: String?) {
         var process: ShellOwnedProcess? = null
         val readers = mutableListOf<Thread>()
         try {
             if (synchronized(guard) { job.cancelled || job.timedOut || closed }) return
-            val child = launch(command, timeoutMs)
+            val child = launchWithCwd(command, timeoutMs, cwd)
             process = child
             val wanted = synchronized(guard) {
                 job.process = child

@@ -1,6 +1,8 @@
 package io.github.ccch1mneyyy.dsh_app.update.privileged
 
+import io.github.ccch1mneyyy.dsh_app.root.RootAccessGate
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -17,14 +19,21 @@ internal class SelfUpdateRoot private constructor(
     private val isUnlocked: () -> Boolean,
     private val spawn: (List<String>) -> Process,
     private val initialProbeTimeoutMs: Long,
+    private val gate: RootAccessGate?,
 ) : SelfUpdateTransport {
     private val closed = AtomicBoolean(false)
     private val worker = Executors.newSingleThreadExecutor { task ->
         Thread(task, "dsh-update-root").apply { isDaemon = true }
     }
     @Volatile private var activeProcess: Process? = null
+    private val revocationListener = RootAccessGate.RevocationListener { _, _ -> close() }
     override var uid: Int = -1
         private set
+
+    init {
+        activeTransports.add(this)
+        gate?.addRevocationListener(revocationListener)
+    }
 
     override fun verifyIdentity() {
         verifyIdentityWithTimeout(REVERIFY_TIMEOUT_MS)
@@ -37,6 +46,10 @@ internal class SelfUpdateRoot private constructor(
             val actual = timed(timeoutMs) {
                 val process = spawn(PROBE_COMMAND)
                 activeProcess = process
+                if (closed.get()) {
+                    destroy(process)
+                    throw SelfUpdateException("transportLost")
+                }
                 drainStderr(process, "dsh-update-root-probe-err")
                 try {
                     if (closed.get()) throw SelfUpdateException("transportLost")
@@ -64,6 +77,9 @@ internal class SelfUpdateRoot private constructor(
             uid = actual
         } catch (error: Exception) {
             if (error is InterruptedException) Thread.currentThread().interrupt()
+            if (!runCatching { isUnlocked() }.getOrDefault(false)) {
+                throw SelfUpdateException("rootPluginRequired")
+            }
             val cause = error.cause
             throw when {
                 error is SelfUpdateException -> error
@@ -84,6 +100,10 @@ internal class SelfUpdateRoot private constructor(
             timed(SelfUpdatePolicy.INSTALL_TIMEOUT_MS + 2_000L) {
                 val process = spawn(command)
                 activeProcess = process
+                if (closed.get()) {
+                    destroy(process)
+                    throw SelfUpdateException("transportLost")
+                }
                 drainStderr(process, "dsh-update-root-install-err")
                 try {
                     if (closed.get()) throw SelfUpdateException("transportLost")
@@ -110,10 +130,15 @@ internal class SelfUpdateRoot private constructor(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        activeTransports.remove(this)
+        gate?.removeRevocationListener(revocationListener)
         worker.shutdownNow()
-        thread(isDaemon = true, name = "dsh-update-root-close") {
-            activeProcess?.let(::destroy)
-            activeProcess = null
+        val proc = activeProcess
+        activeProcess = null
+        if (proc != null) {
+            thread(isDaemon = true, name = "dsh-update-root-close") {
+                destroy(proc)
+            }
         }
     }
 
@@ -152,16 +177,25 @@ internal class SelfUpdateRoot private constructor(
         const val INITIAL_PROBE_TIMEOUT_MS = 30_000L
         private const val REVERIFY_TIMEOUT_MS = 5_000L
         internal val PROBE_COMMAND = listOf("su", "-c", "exec /system/bin/id -u")
+        private val activeTransports = CopyOnWriteArraySet<SelfUpdateRoot>()
+
+        /** Immediately tears down any in-flight or open root self-update transport (e.g. plugin uninstall). */
+        fun revokeAll() {
+            for (transport in activeTransports) {
+                runCatching { transport.close() }
+            }
+        }
 
         fun connect(
             isUnlocked: () -> Boolean,
             spawn: (List<String>) -> Process = { ProcessBuilder(it).start() },
             initialProbeTimeoutMs: Long = INITIAL_PROBE_TIMEOUT_MS,
+            gate: RootAccessGate? = null,
         ): SelfUpdateRoot {
             if (!runCatching { isUnlocked() }.getOrDefault(false)) {
                 throw SelfUpdateException("rootPluginRequired")
             }
-            val transport = SelfUpdateRoot(isUnlocked, spawn, initialProbeTimeoutMs)
+            val transport = SelfUpdateRoot(isUnlocked, spawn, initialProbeTimeoutMs, gate)
             try {
                 transport.verifyIdentityWithTimeout(initialProbeTimeoutMs)
                 return transport

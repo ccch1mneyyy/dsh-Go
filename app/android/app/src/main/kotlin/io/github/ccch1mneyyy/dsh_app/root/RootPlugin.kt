@@ -146,7 +146,7 @@ class RootPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandler
             "ptyRetain" -> {
                 val id = extractId(call.arguments)
                 if (id == null) result.error("invalidArguments", "Missing id", null)
-                else result.success(true)
+                else async(result) { controller.pty.retain(id) }
             }
             "ptyWrite" -> {
                 val args = call.arguments as? Map<*, *>

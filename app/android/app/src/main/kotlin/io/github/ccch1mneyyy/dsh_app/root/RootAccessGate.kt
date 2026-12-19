@@ -5,8 +5,8 @@ import android.os.Build
 import android.os.FileObserver
 import android.system.Os
 import io.github.ccch1mneyyy.dsh_app.files.GuestFiles
-import io.github.ccch1mneyyy.dsh_app.runtime.PhoneStorage
 import io.github.ccch1mneyyy.dsh_app.runtime.RuntimeController
+import io.github.ccch1mneyyy.dsh_app.runtime.TawcrootLinks
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -14,6 +14,7 @@ import java.nio.file.Files
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Single disk-backed source of truth for whether host-root capabilities are unlocked.
@@ -25,10 +26,12 @@ import java.util.concurrent.Executors
  */
 class RootAccessGate internal constructor(
     private val rootfsProvider: () -> File,
-    private val phoneRootProvider: () -> String = { PhoneStorage.GUEST_PATH },
     private val runtimeBlockerProvider: () -> String? = { null },
     private val statProvider: (File) -> FileFingerprint? = ::defaultStat,
     private val enableFileObserver: Boolean = false,
+    private val guestFileResolver: (File, String) -> File? = { rootfs, guestPath ->
+        GuestFiles.resolve(rootfs, guestPath, NO_PHONE_ROOT)
+    },
 ) {
     data class FileFingerprint(
         val dev: Long,
@@ -73,6 +76,8 @@ class RootAccessGate internal constructor(
     private var cachedBlocker: String? = null
     private var cachedFiles: Map<File, FileFingerprint?> = emptyMap()
     private var revision = 0L
+    private val refreshGen = AtomicLong(0L)
+    private var appliedGen = 0L
     @Volatile var revocationEpoch = 0L
         private set
 
@@ -111,9 +116,11 @@ class RootAccessGate internal constructor(
 
     /** Forces a full disk scan and dispatches cascade revocation if transitioning unlocked -> locked. */
     fun refresh(): GateState {
+        // Assign a monotonic generation before reading runtime blockers or disk so slower
+        // concurrent scans can never overwrite newer state or emit backwards events.
+        val gen = refreshGen.incrementAndGet()
         val blocker = runCatching { runtimeBlockerProvider() }.getOrNull()
         val rootfs = rootfsProvider()
-        val phoneRoot = phoneRootProvider()
         val scan = if (blocker != null) {
             ScanResult(
                 unlocked = false,
@@ -123,13 +130,15 @@ class RootAccessGate internal constructor(
                 fingerprints = emptyMap(),
             )
         } else {
-            scanDisk(rootfs, phoneRoot)
+            scanDisk(rootfs)
         }
 
-        var revokedReason: String? = null
-        var changed = false
         val nextState: GateState
         synchronized(lock) {
+            if (gen < appliedGen) {
+                return cachedState ?: GateState(false, emptySet(), REASON_PLUGIN_REQUIRED, revision)
+            }
+            appliedGen = gen
             val prev = cachedState
             val same = prev != null &&
                 prev.unlocked == scan.unlocked &&
@@ -152,28 +161,30 @@ class RootAccessGate internal constructor(
                 cachedState = nextState
                 cachedBlocker = blocker
                 cachedFiles = scan.fingerprints
-                changed = true
-                if (prev?.unlocked == true && !nextState.unlocked) {
+                val revokedReason = if (prev?.unlocked == true && !nextState.unlocked) {
                     revocationEpoch++
-                    revokedReason = nextState.reasonCode ?: REASON_PLUGIN_REQUIRED
+                    nextState.reasonCode ?: REASON_PLUGIN_REQUIRED
+                } else {
+                    null
+                }
+                // Enqueue on the single-threaded reaper while holding lock so listener order
+                // matches state transition order without running callbacks under lock.
+                runCatching {
+                    reaper.execute {
+                        if (revokedReason != null) {
+                            for (listener in revocations) {
+                                runCatching { listener.onRevoked(revokedReason, nextState) }
+                            }
+                        }
+                        for (listener in listeners) {
+                            runCatching { listener.onGateChanged(nextState) }
+                        }
+                    }
                 }
             }
             if (enableFileObserver) ensureObserverLocked(File(rootfs, "root/.dsh/profiles/web"))
         }
 
-        if (revokedReason != null) {
-            val reason = revokedReason!!
-            reaper.execute {
-                for (listener in revocations) {
-                    runCatching { listener.onRevoked(reason, nextState) }
-                }
-            }
-        }
-        if (changed) {
-            for (listener in listeners) {
-                runCatching { listener.onGateChanged(nextState) }
-            }
-        }
         return nextState
     }
 
@@ -202,10 +213,10 @@ class RootAccessGate internal constructor(
         val fingerprints: Map<File, FileFingerprint?>,
     )
 
-    private fun scanDisk(rootfs: File, phoneRoot: String): ScanResult {
+    private fun scanDisk(rootfs: File): ScanResult {
         val tracked = LinkedHashMap<File, FileFingerprint?>()
         val rawProfile = File(rootfs, "root/.dsh/profiles/web/package.json")
-        val resolvedProfile = resolveFile(rootfs, PROFILE_GUEST_PATH, phoneRoot)
+        val resolvedProfile = resolveFile(rootfs, PROFILE_GUEST_PATH)
         if (resolvedProfile == null) {
             tracked[rawProfile] = statProvider(rawProfile)
             return ScanResult(false, emptySet(), REASON_PLUGIN_REQUIRED, false, tracked)
@@ -231,7 +242,7 @@ class RootAccessGate internal constructor(
         for (pkg in candidates) {
             val guestPath = "/root/.dsh/profiles/web/node_modules/$pkg/package.json"
             val rawPkgFile = File(rootfs, guestPath.removePrefix("/"))
-            val resolvedPkg = resolveFile(rootfs, guestPath, phoneRoot)
+            val resolvedPkg = resolveFile(rootfs, guestPath)
             if (resolvedPkg == null) {
                 tracked[rawPkgFile] = statProvider(rawPkgFile)
                 continue
@@ -256,8 +267,10 @@ class RootAccessGate internal constructor(
         )
     }
 
-    private fun resolveFile(rootfs: File, guestPath: String, phoneRoot: String): File? =
-        runCatching { GuestFiles.resolve(rootfs, guestPath, phoneRoot) }.getOrNull()
+    private fun resolveFile(rootfs: File, guestPath: String): File? {
+        val resolved = runCatching { guestFileResolver(rootfs, guestPath) }.getOrNull() ?: return null
+        return resolved.takeIf { isInsidePrivateRoot(it, rootfs) }
+    }
 
     private fun readBounded(file: File, maxBytes: Int): ByteArray? = runCatching {
         val len = file.length()
@@ -310,6 +323,8 @@ class RootAccessGate internal constructor(
         const val MAX_PROFILE_BYTES = 1024 * 1024
         const val MAX_PACKAGE_BYTES = 64 * 1024
         const val MAX_DSHGO_BYTES = 16 * 1024
+        // Impossible sentinel ensures GuestFiles.resolve never maps symlinks onto shared storage.
+        internal const val NO_PHONE_ROOT = "/\u0000"
 
         private val CORE_BUNDLES = setOf(
             "@deepseek-ai/dsh-base",
@@ -325,7 +340,6 @@ class RootAccessGate internal constructor(
             return instance ?: synchronized(this) {
                 instance ?: RootAccessGate(
                     rootfsProvider = { GuestFiles.rootfs(app) },
-                    phoneRootProvider = { PhoneStorage.GUEST_PATH },
                     runtimeBlockerProvider = { RuntimeController.peek()?.rootGateBlocker() },
                     enableFileObserver = true,
                 ).also { instance = it }
@@ -333,6 +347,26 @@ class RootAccessGate internal constructor(
         }
 
         fun peek(): RootAccessGate? = instance
+
+        /**
+         * Ensures a resolved manifest strictly lives inside the app's private rootfs or its
+         * sibling tawcroot link store, never escaping via symlinks to shared `/sdcard` or `/storage`.
+         */
+        internal fun isInsidePrivateRoot(file: File, rootfs: File): Boolean {
+            val canonical = runCatching { file.canonicalFile }.getOrNull() ?: return false
+            val posixPath = canonical.path.replace('\\', '/')
+            if (posixPath == "/sdcard" || posixPath.startsWith("/sdcard/") ||
+                posixPath == "/storage" || posixPath.startsWith("/storage/")) {
+                return false
+            }
+            val canonicalPath = canonical.toPath()
+            val rootCanonical = runCatching { rootfs.canonicalFile.toPath() }.getOrNull() ?: return false
+            if (canonicalPath.startsWith(rootCanonical) && canonicalPath != rootCanonical) return true
+            val linkStore = runCatching {
+                File(TawcrootLinks.storeOf(rootfs), "link").canonicalFile.toPath()
+            }.getOrNull()
+            return linkStore != null && canonicalPath.startsWith(linkStore) && canonicalPath != linkStore
+        }
 
         internal fun isValidPackageName(name: String): Boolean {
             if (name.isEmpty() || name.length > 214) return false

@@ -458,7 +458,8 @@ internal class RootHostBridge(
         }
         "root.fs.stat", "root.fs.list", "root.fs.read" -> {
             val path = RootFsService.requirePath(params["path"] as? String ?: throw RootFsError("invalid", "Missing path"))
-            ValidatedCall(path, "$method $path", isReadOnly = true)
+            val safePath = sanitizeDisplay(path)
+            ValidatedCall(safePath, "$method $safePath", isReadOnly = true)
         }
         "root.fs.write" -> {
             val path = RootFsService.requirePath(params["path"] as? String ?: throw RootFsError("invalid", "Missing path"))
@@ -470,7 +471,8 @@ internal class RootHostBridge(
             if (approxBytes > RootFsService.MAX_CHUNK_BYTES + 4) {
                 throw RootFsError("payloadTooLarge", "Write exceeds 1 MiB chunk limit")
             }
-            ValidatedCall(path, "write ($approxBytes bytes) -> $path", isReadOnly = false)
+            val safePath = sanitizeDisplay(path)
+            ValidatedCall(safePath, "write ($approxBytes bytes) -> $safePath", isReadOnly = false)
         }
         "root.fs.mkdir", "root.fs.delete", "root.fs.chmod" -> {
             val path = RootFsService.requirePath(params["path"] as? String ?: throw RootFsError("invalid", "Missing path"))
@@ -480,7 +482,8 @@ internal class RootHostBridge(
             if (method == "root.fs.chmod" && RootFsService.parseMode(params["mode"]) == null) {
                 throw RootFsError("invalid", "Invalid chmod mode")
             }
-            ValidatedCall(path, "$method $path", isReadOnly = false)
+            val safePath = sanitizeDisplay(path)
+            ValidatedCall(safePath, "$method $safePath", isReadOnly = false)
         }
         "root.fs.rename" -> {
             val from = RootFsService.requirePath((params["path"] ?: params["from"]) as? String ?: throw RootFsError("invalid", "Missing path"))
@@ -488,7 +491,9 @@ internal class RootHostBridge(
             if (RootFsService.isProtectedDeletePath(from) || RootFsService.isProtectedDeletePath(to)) {
                 throw RootFsError("protectedPath", "Refusing to rename protected mountpoint")
             }
-            ValidatedCall("$from -> $to", "rename $from -> $to", isReadOnly = false)
+            val safeFrom = sanitizeDisplay(from)
+            val safeTo = sanitizeDisplay(to)
+            ValidatedCall("$safeFrom -> $safeTo", "rename $safeFrom -> $safeTo", isReadOnly = false)
         }
         else -> throw RootFsError("invalid", "Unsupported method")
     }
@@ -562,6 +567,27 @@ internal class RootHostBridge(
             val challenge = (obj["challenge"] as? String)?.takeIf { it.isNotEmpty() && it.length <= 128 }
             val mac = challenge?.let { hmacSha256Hex(expectedToken, it) }
             return HelloResult(cleanClient, mac)
+        }
+
+        /** Escapes control and BiDi/format characters before showing paths in confirmation or audit UI. */
+        internal fun sanitizeDisplay(raw: String): String {
+            val out = StringBuilder(raw.length)
+            var i = 0
+            while (i < raw.length) {
+                val cp = raw.codePointAt(i)
+                val count = Character.charCount(cp)
+                val isBidi = cp == 0x061C || cp == 0x200E || cp == 0x200F ||
+                    cp in 0x202A..0x202E || cp in 0x2066..0x2069
+                val isControl = Character.isISOControl(cp) ||
+                    Character.getType(cp) == Character.FORMAT.toInt()
+                if (isBidi || isControl) {
+                    out.append(String.format(java.util.Locale.ROOT, "\\u%04X", cp))
+                } else {
+                    out.appendCodePoint(cp)
+                }
+                i += count
+            }
+            return out.toString()
         }
 
         internal fun hmacSha256Hex(secret: String, challenge: String): String {

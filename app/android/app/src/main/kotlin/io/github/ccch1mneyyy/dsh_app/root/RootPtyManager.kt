@@ -193,7 +193,7 @@ internal class ByteRingBuffer(val capacity: Int = 256 * 1024) {
 internal class RootPtyManager(
     private val context: Context,
     private val isGateUnlocked: () -> Boolean,
-    private val onEvent: (Map<String, Any?>) -> Unit,
+    private val onEvent: (Map<String, Any?>, () -> Unit) -> Unit,
     private val helperFileProvider: () -> File = { File(context.applicationInfo.nativeLibraryDir, "libdsh-pty.so") },
     private val spawn: (List<String>) -> Process = { ProcessBuilder(it).start() },
     private val commandBuilder: (String, String, String, Int, Int) -> List<String> = RootPtyProtocol::buildSuCommand,
@@ -251,6 +251,8 @@ internal class RootPtyManager(
     }
 
     fun activeCount(): Int = sessions.values.count { s -> synchronized(s.lock) { s.state == "running" } }
+
+    fun retain(id: String): Boolean = isGateUnlocked() && sessions.containsKey(id)
 
     fun environment(): Map<String, Any?> = mapOf(
         "cwd" to DEFAULT_CWD,
@@ -474,7 +476,7 @@ internal class RootPtyManager(
         closedIds += id
         val session = sessions.remove(id) ?: return false
         terminateSession(session, reason = "closed", graceful = true)
-        onEvent(mapOf("kind" to "pty", "type" to "closed", "id" to id, "reason" to "closed"))
+        onEvent(mapOf("kind" to "pty", "type" to "closed", "id" to id, "reason" to "closed")) {}
         return true
     }
 
@@ -485,7 +487,7 @@ internal class RootPtyManager(
         for (session in list) {
             closedIds += session.id
             terminateSession(session, reason = reason, graceful = false)
-            onEvent(mapOf("kind" to "pty", "type" to "closed", "id" to session.id, "reason" to reason))
+            onEvent(mapOf("kind" to "pty", "type" to "closed", "id" to session.id, "reason" to reason)) {}
         }
     }
 
@@ -599,40 +601,44 @@ internal class RootPtyManager(
     }
 
     private fun flushSession(session: PtySession) {
-        val chunk: ByteArray
-        val seq: Long
-        val attachId: String?
         synchronized(session.lock) {
             if (session.batch.size() == 0) return
-            chunk = session.batch.toByteArray()
+            val chunk = session.batch.toByteArray()
             session.batch.reset()
             session.scrollback.append(chunk)
+            val attachId = session.attachmentId ?: return
             session.outputSeq++
-            seq = session.outputSeq
-            attachId = session.attachmentId
-        }
-        if (attachId == null) return
-        synchronized(session.backpressure) {
-            session.pendingDeliverBytes += chunk.size
-        }
-        emitCounter.incrementAndGet()
-        try {
-            onEvent(
-                mapOf(
-                    "kind" to "pty",
-                    "type" to "output",
-                    "id" to session.id,
-                    "attachmentId" to attachId,
-                    "sequence" to seq,
-                    "bytes" to chunk,
-                ),
-            )
-        } finally {
-            synchronized(session.backpressure) {
-                session.pendingDeliverBytes = (session.pendingDeliverBytes - chunk.size).coerceAtLeast(0)
-                if (session.pendingDeliverBytes <= MAX_PENDING_BYTES / 2) {
-                    session.backpressure.notifyAll()
+            val seq = session.outputSeq
+            val chunkSize = chunk.size
+            val released = AtomicBoolean(false)
+            val onDelivered = {
+                if (released.compareAndSet(false, true)) {
+                    synchronized(session.backpressure) {
+                        session.pendingDeliverBytes = (session.pendingDeliverBytes - chunkSize).coerceAtLeast(0)
+                        if (session.pendingDeliverBytes <= MAX_PENDING_BYTES / 2) {
+                            session.backpressure.notifyAll()
+                        }
+                    }
                 }
+            }
+            synchronized(session.backpressure) {
+                session.pendingDeliverBytes += chunkSize
+            }
+            emitCounter.incrementAndGet()
+            val event = mapOf(
+                "kind" to "pty",
+                "type" to "output",
+                "id" to session.id,
+                "attachmentId" to attachId,
+                "sequence" to seq,
+                "bytes" to chunk,
+            )
+            // Keep outputSeq++ and non-blocking event enqueue serialized under session.lock so
+            // concurrent reader/timer flushes can never enqueue out-of-order sequences.
+            try {
+                onEvent(event, onDelivered)
+            } catch (_: Throwable) {
+                onDelivered()
             }
         }
     }
@@ -654,7 +660,7 @@ internal class RootPtyManager(
             "writable" to writable,
         )
         if (reason != null) event["reason"] = reason
-        onEvent(event)
+        onEvent(event) {}
     }
 
     private fun destroyProcess(proc: Process) {

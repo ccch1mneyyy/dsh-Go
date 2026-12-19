@@ -15,7 +15,6 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 internal class RootDaemonException(val code: String, override val message: String = code) : Exception(message)
@@ -24,7 +23,6 @@ internal class RootDaemonException(val code: String, override val message: Strin
 internal class RootHostServer(
     private val fs: RootFsService,
     private val execCore: ShellJobCore,
-    private val nextCwd: AtomicReference<String?> = AtomicReference(null),
     private val uidProvider: () -> Int = { Process.myUid() },
 ) {
     private val instance = UUID.randomUUID().toString()
@@ -128,15 +126,15 @@ internal class RootHostServer(
         if (timeoutMs !in 100L..MAX_EXEC_TIMEOUT_MS) return error("invalid", "timeoutMs out of range")
         val maxOutputBytes = (optInt(params, "maxOutputBytes") ?: MAX_EXEC_OUTPUT_BYTES).coerceIn(1, MAX_EXEC_OUTPUT_BYTES)
         val cwd = params["cwd"] as? String
-        if (cwd != null) {
+        val resolvedCwd = if (cwd != null) {
             val cleanCwd = RootFsService.requirePath(cwd)
             val st = fs.stat(cleanCwd, followSymlinks = true)
             if (st["type"] != "dir") return error("notDirectory", "cwd is not a directory")
-            nextCwd.set(cleanCwd)
+            cleanCwd
         } else {
-            nextCwd.set("/data/local/tmp")
+            "/data/local/tmp"
         }
-        val snap = execCore.start(jobId, command, timeoutMs, maxOutputBytes)
+        val snap = execCore.start(jobId, command, timeoutMs, maxOutputBytes, resolvedCwd)
         return ok(snap)
     }
 
@@ -175,15 +173,13 @@ object RootHostMain {
     @JvmStatic
     fun main(args: Array<String>) {
         val classpath = System.getenv("CLASSPATH") ?: System.getProperty("java.class.path").orEmpty()
-        val pendingCwd = AtomicReference<String?>("/data/local/tmp")
         val execCore = ShellJobCore(
             maxTimeoutMs = RootHostServer.MAX_EXEC_TIMEOUT_MS,
             maxOutputBytes = RootHostServer.MAX_EXEC_OUTPUT_BYTES,
-        ) { command, timeoutMs ->
-            val cwd = pendingCwd.getAndSet("/data/local/tmp") ?: "/data/local/tmp"
-            AndroidShellProcess(command, timeoutMs, classpath, cwd)
+        ) { command, timeoutMs, cwd ->
+            AndroidShellProcess(command, timeoutMs, classpath, cwd ?: "/data/local/tmp")
         }
-        val server = RootHostServer(RootFsService(AndroidOsRootFsOps), execCore, pendingCwd)
+        val server = RootHostServer(RootFsService(AndroidOsRootFsOps), execCore)
         val output = FileOutputStream(FileDescriptor.out)
         try {
             output.write(RootWire.magic)
@@ -206,6 +202,15 @@ object RootHostMain {
 internal class RootHostDaemon(
     private val context: Context,
     private val spawn: (List<String>) -> java.lang.Process = { ProcessBuilder(it).start() },
+    private val initialProbeTimeoutMs: Long = INITIAL_PROBE_TIMEOUT_MS,
+    private val commandProvider: () -> List<String> = {
+        val info = context.applicationInfo
+        RootCommands.appProcessFor(
+            RootHostMain::class.java.name,
+            info.sourceDir,
+            info.splitSourceDirs.orEmpty().toList(),
+        )
+    },
 ) {
     private class Session(val process: java.lang.Process) {
         val closed = AtomicBoolean(false)
@@ -282,58 +287,99 @@ internal class RootHostDaemon(
         }
     }
 
-    private val connectGuard = Any()
+    private val connectGuard = Object()
+    private var generation = 0L
+    private var connecting = false
     @Volatile private var session: Session? = null
+    private var inFlight: Session? = null
 
     val connected: Boolean get() = session?.alive() == true
 
     /** Connects (or reuses) the UID 0 host daemon; allows 30s on initial su authorization prompt. */
     fun connect(): Int {
         session?.takeIf { it.alive() && it.uid == 0 }?.let { return it.uid }
+        val ticket: Long
         synchronized(connectGuard) {
+            val initialGen = generation
+            while (connecting) {
+                try {
+                    connectGuard.wait(100L)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw RootDaemonException("cancelled", "Root connection interrupted")
+                }
+                if (generation != initialGen) {
+                    throw RootDaemonException("cancelled", "Root connection cancelled")
+                }
+            }
             session?.takeIf { it.alive() && it.uid == 0 }?.let { return it.uid }
             session?.close()
             session = null
-            val info = context.applicationInfo
-            val cmd = RootCommands.appProcessFor(
-                RootHostMain::class.java.name,
-                info.sourceDir,
-                info.splitSourceDirs.orEmpty().toList(),
-            )
+            connecting = true
+            ticket = generation
+        }
+
+        var candidate: Session? = null
+        var published = false
+        return try {
+            val cmd = commandProvider()
             val proc = try {
                 spawn(cmd)
             } catch (_: Exception) {
                 throw RootDaemonException("unavailable", "Unable to start su")
             }
-            val candidate = Session(proc)
-            try {
-                val reply = candidate.exchange(
-                    mapOf("revision" to RootHostServer.REVISION, "op" to "probe"),
-                    INITIAL_PROBE_TIMEOUT_MS,
-                )
-                val ok = reply["ok"] == true
-                val rev = reply["revision"] as? String
-                val uid = when (val u = reply["uid"]) {
-                    is Int -> u
-                    is Long -> u.toInt()
-                    else -> -1
+            candidate = Session(proc)
+            val admitted = synchronized(connectGuard) {
+                if (generation != ticket) false else {
+                    inFlight = candidate
+                    true
                 }
-                val inst = reply["instance"] as? String
-                if (!ok || rev != RootHostServer.REVISION || uid != 0 || inst.isNullOrBlank()) {
-                    candidate.close()
-                    throw RootDaemonException("denied", "Root authorization failed")
-                }
-                candidate.instance = inst
-                candidate.uid = uid
-                session = candidate
-                return uid
-            } catch (e: RootDaemonException) {
-                candidate.close()
-                throw e
-            } catch (_: Exception) {
-                candidate.close()
-                throw RootDaemonException("unavailable", "Root host startup failed")
             }
+            if (!admitted) {
+                throw RootDaemonException("cancelled", "Root connection cancelled")
+            }
+            val reply = candidate.exchange(
+                mapOf("revision" to RootHostServer.REVISION, "op" to "probe"),
+                initialProbeTimeoutMs,
+            )
+            val ok = reply["ok"] == true
+            val rev = reply["revision"] as? String
+            val uid = when (val u = reply["uid"]) {
+                is Int -> u
+                is Long -> u.toInt()
+                else -> -1
+            }
+            val inst = reply["instance"] as? String
+            if (!ok || rev != RootHostServer.REVISION || uid != 0 || inst.isNullOrBlank()) {
+                throw RootDaemonException("denied", "Root authorization failed")
+            }
+            candidate.instance = inst
+            candidate.uid = uid
+            synchronized(connectGuard) {
+                if (generation != ticket) {
+                    throw RootDaemonException("cancelled", "Root connection cancelled")
+                }
+                session = candidate
+                published = true
+            }
+            uid
+        } catch (e: RootDaemonException) {
+            if (synchronized(connectGuard) { generation != ticket }) {
+                throw RootDaemonException("cancelled", "Root connection cancelled")
+            }
+            throw e
+        } catch (_: Exception) {
+            if (synchronized(connectGuard) { generation != ticket }) {
+                throw RootDaemonException("cancelled", "Root connection cancelled")
+            }
+            throw RootDaemonException("unavailable", "Root host startup failed")
+        } finally {
+            synchronized(connectGuard) {
+                if (inFlight === candidate) inFlight = null
+                connecting = false
+                connectGuard.notifyAll()
+            }
+            if (!published) candidate?.close()
         }
     }
 
@@ -447,10 +493,18 @@ internal class RootHostDaemon(
     }
 
     fun disconnect() {
-        val old = synchronized(connectGuard) {
-            session.also { session = null }
+        val oldSession: Session?
+        val oldInFlight: Session?
+        synchronized(connectGuard) {
+            generation++
+            oldSession = session
+            session = null
+            oldInFlight = inFlight
+            inFlight = null
+            connectGuard.notifyAll()
         }
-        old?.close()
+        oldInFlight?.close()
+        oldSession?.close()
     }
 
     companion object {

@@ -30,6 +30,7 @@ enum {
 
 #define MAX_IN_FRAME 65536u
 #define MAX_OUT_CHUNK 16384u
+#define MAX_EXIT_DRAIN_BYTES 65536u
 #define PTY_OUT_CAP 262144u
 #define CLOSE_GRACE_MS 500
 
@@ -107,7 +108,9 @@ static int64_t monotonic_ms(void) {
 
 static void kill_group_hard(pid_t child_pid) {
     if (child_pid > 1) {
+        /* Target both the process group and direct PID in case teardown races before setsid(). */
         kill(-child_pid, SIGKILL);
+        kill(child_pid, SIGKILL);
         int status = 0;
         while (waitpid(child_pid, &status, 0) < 0 && errno == EINTR) {}
     }
@@ -235,15 +238,22 @@ static void exec_child(const char *slave_path, const char *shell, const char *cw
 
 static bool drain_master_nonblock(int master) {
     uint8_t buf[MAX_OUT_CHUNK];
-    for (;;) {
-        ssize_t n = read(master, buf, sizeof(buf));
+    size_t drained = 0;
+    while (drained < MAX_EXIT_DRAIN_BYTES) {
+        size_t want = sizeof(buf);
+        if (MAX_EXIT_DRAIN_BYTES - drained < want) {
+            want = MAX_EXIT_DRAIN_BYTES - drained;
+        }
+        ssize_t n = read(master, buf, want);
         if (n > 0) {
+            drained += (size_t)n;
             if (write_frame(FRAME_DATA, buf, (uint32_t)n) < 0) return false;
             continue;
         }
         if (n < 0 && errno == EINTR) continue;
         return true;
     }
+    return true;
 }
 
 static void send_exit_and_quit(int status) {
@@ -440,7 +450,11 @@ int main(int argc, char **argv) {
                         if (!closing) {
                             closing = true;
                             close_deadline = monotonic_ms() + CLOSE_GRACE_MS;
-                            if (child_pid > 1) kill(-child_pid, SIGHUP);
+                            if (child_pid > 1) {
+                                if (kill(-child_pid, SIGHUP) < 0 && errno == ESRCH) {
+                                    kill(child_pid, SIGHUP);
+                                }
+                            }
                         }
                     }
                 }

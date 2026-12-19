@@ -61,7 +61,7 @@ class PrivilegedSelfUpdater(
             snapshot.verifyPath()
             transport = when (backend) {
                 "shizuku" -> SelfUpdateShizuku.connect(context)
-                "root" -> SelfUpdateRoot.connect(rootUnlocked)
+                "root" -> SelfUpdateRoot.connect(rootUnlocked, gate = RootAccessGate.peek())
                 else -> SelfUpdateAdb.connect(context, port)
             }
             SelfUpdatePolicy.requireIdentity(backend, transport.uid)

@@ -23,6 +23,7 @@ class RootHostBridgeTest {
         @Volatile var expiresAt: Long? = null
         @Volatile var confirmOutcome = RootConfirmation.Outcome.ALLOWED
         val confirmCalls = AtomicInteger(0)
+        val confirmSummaries = mutableListOf<String>()
         val cancelledJobs = mutableListOf<String>()
         val cancelLatch = AtomicReference<CountDownLatch?>(null)
         val execStarted = AtomicReference<CountDownLatch?>(null)
@@ -43,6 +44,7 @@ class RootHostBridgeTest {
 
         override fun confirm(client: String, method: String, summary: String, stillWanted: () -> Boolean): RootConfirmation.Outcome {
             confirmCalls.incrementAndGet()
+            synchronized(confirmSummaries) { confirmSummaries += summary }
             return confirmOutcome
         }
 
@@ -82,7 +84,7 @@ class RootHostBridgeTest {
             mapOf("path" to params["path"], "ok" to true, "op" to op)
 
         override fun recordAudit(client: String, method: String, target: String, outcome: String) {
-            synchronized(audits) { audits += "$client|$method|$outcome" }
+            synchronized(audits) { audits += "$client|$method|$target|$outcome" }
         }
     }
 
@@ -238,6 +240,45 @@ class RootHostBridgeTest {
             assertFalse(file.exists())
         } finally {
             rootfs.deleteRecursively()
+        }
+    }
+
+    @Test fun sanitizesControlAndBidiCharsInFsConfirmationSummaryAndAudit() {
+        val backend = FakeBackend().apply {
+            policy = RootApprovalPolicy.ASK_EVERY_TIME
+            confirmOutcome = RootConfirmation.Outcome.ALLOWED
+        }
+        val bridge = RootHostBridge(backend, enableAbstractSocket = false)
+        val ep = bridge.start(withTcp = true)
+        try {
+            Socket("127.0.0.1", ep.tcpPort!!).use { s ->
+                s.soTimeout = 3000
+                val w = PrintWriter(OutputStreamWriter(s.getOutputStream(), Charsets.UTF_8), true)
+                val r = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
+                w.println(Json.write(mapOf("dshRoot" to 1, "token" to ep.token, "client" to "test")))
+                assertEquals(true, (Json.parse(r.readLine()!!) as Map<*, *>)["ok"])
+
+                val trickyPath = "/data/local/tmp/safe\nrm -rf /\r\u202e.txt"
+                val res = rpc(
+                    w,
+                    r,
+                    mapOf("id" to 1, "method" to "root.fs.write", "params" to mapOf("path" to trickyPath, "data" to "hi")),
+                )
+                assertNotNull(res["result"])
+                val summary = synchronized(backend.confirmSummaries) { backend.confirmSummaries.single() }
+                assertFalse("Summary must not contain raw newline", '\n' in summary)
+                assertFalse("Summary must not contain raw CR", '\r' in summary)
+                assertFalse("Summary must not contain raw BiDi override", '\u202e' in summary)
+                assertTrue(summary.contains("\\u000A"))
+                assertTrue(summary.contains("\\u000D"))
+                assertTrue(summary.contains("\\u202E"))
+
+                val audit = synchronized(backend.audits) { backend.audits.single() }
+                assertFalse('\n' in audit)
+                assertFalse('\u202e' in audit)
+            }
+        } finally {
+            bridge.stop()
         }
     }
 }

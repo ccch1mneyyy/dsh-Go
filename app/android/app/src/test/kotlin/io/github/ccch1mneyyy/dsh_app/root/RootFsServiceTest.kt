@@ -1,5 +1,6 @@
 package io.github.ccch1mneyyy.dsh_app.root
 
+import android.content.ContextWrapper
 import io.github.ccch1mneyyy.dsh_app.phone.shell.ShellJobCore
 import io.github.ccch1mneyyy.dsh_app.phone.shell.ShellOwnedProcess
 import org.junit.Assert.*
@@ -7,7 +8,10 @@ import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.io.OutputStream
 import java.util.Base64
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 class RootFsServiceTest {
@@ -28,6 +32,10 @@ class RootFsServiceTest {
         val entries = linkedMapOf<String, Entry>("/" to Entry(type = "dir", mode = 0x1ED))
         val renames = mutableListOf<Pair<String, String>>()
         val openWrites = mutableListOf<String>()
+        val pathChmodCalls = mutableListOf<String>()
+        val pathChownCalls = mutableListOf<String>()
+        val fchmodCalls = mutableListOf<Int>()
+        val fchownCalls = mutableListOf<Pair<Int, Int>>()
 
         fun putFile(
             path: String,
@@ -56,6 +64,16 @@ class RootFsServiceTest {
         fun putBlock(path: String) {
             ensureParents(path)
             entries[path] = Entry(type = "block", mode = 0x180)
+        }
+
+        fun putFifo(path: String) {
+            ensureParents(path)
+            entries[path] = Entry(type = "fifo", mode = 0x180)
+        }
+
+        fun putSocket(path: String) {
+            ensureParents(path)
+            entries[path] = Entry(type = "socket", mode = 0x180)
         }
 
         private fun ensureParents(path: String) {
@@ -120,6 +138,8 @@ class RootFsServiceTest {
                     return n
                 }
                 override fun write(buffer: ByteArray, offset: Int, length: Int): Int = throw UnsupportedOperationException()
+                override fun fchmod(mode: Int) = throw UnsupportedOperationException()
+                override fun fchown(uid: Int, gid: Int) = throw UnsupportedOperationException()
                 override fun fsync() = Unit
                 override fun close() = Unit
             }
@@ -151,6 +171,15 @@ class RootFsServiceTest {
                     pos = end
                     return length
                 }
+                override fun fchmod(mode: Int) {
+                    fchmodCalls += mode
+                    entry.mode = mode
+                }
+                override fun fchown(uid: Int, gid: Int) {
+                    fchownCalls += uid to gid
+                    entry.uid = uid
+                    entry.gid = gid
+                }
                 override fun fsync() = Unit
                 override fun close() {
                     entry.content = buf.toByteArray()
@@ -164,11 +193,13 @@ class RootFsServiceTest {
         }
 
         override fun chmod(path: String, mode: Int) {
+            pathChmodCalls += path
             val e = entries[path] ?: throw RootFsError("notFound", "Not found")
             e.mode = mode
         }
 
         override fun chown(path: String, uid: Int, gid: Int) {
+            pathChownCalls += path
             val e = entries[path] ?: throw RootFsError("notFound", "Not found")
             e.uid = uid
             e.gid = gid
@@ -235,6 +266,11 @@ class RootFsServiceTest {
         assertEquals(true, atomicRes["atomic"])
         assertEquals(7, atomicRes["bytesWritten"])
         assertEquals(1, fake.renames.size)
+        // Atomic write must apply mode & ownership on the open FD before close (never path chmod/chown).
+        assertTrue(fake.pathChmodCalls.isEmpty())
+        assertTrue(fake.pathChownCalls.isEmpty())
+        assertEquals(listOf(0x180), fake.fchmodCalls)
+        assertEquals(listOf(1000 to 2000), fake.fchownCalls)
         val stat = fs.stat("/data/local/tmp/conf")
         assertEquals("0600", stat["mode"])
         assertEquals(1000, stat["uid"])
@@ -317,7 +353,7 @@ class RootFsServiceTest {
                 override fun close() = Unit
             }
         }
-        val server = RootHostServer(RootFsService(fake), core, AtomicReference(null), uidProvider = { 0 })
+        val server = RootHostServer(RootFsService(fake), core, uidProvider = { 0 })
         try {
             val probe = server.handle(mapOf("revision" to RootHostServer.REVISION, "op" to "probe"))
             assertEquals(true, probe["ok"])
@@ -338,5 +374,186 @@ class RootFsServiceTest {
         } finally {
             server.destroy()
         }
+    }
+
+    @Test fun blocksIntermediateSymlinkBypassAndSpecialFiles() {
+        val fake = FakeFsOps()
+        fake.putDir("/system")
+        fake.putFile("/system/build.prop", "ro.build=1".toByteArray())
+        fake.putBlock("/dev/block/sda1")
+        fake.putBlock("/data/local/tmp/myblk")
+        fake.putFifo("/data/local/tmp/pipe")
+        fake.putSocket("/data/local/tmp/sock")
+        fake.putFile("/data/local/tmp/regular.txt", "ok".toByteArray())
+        fake.putSymlink("/data/local/tmp/rootlink", "/")
+        fake.putSymlink("/data/local/tmp/blklink", "/dev/block")
+        fake.putSymlink("/data/local/tmp/link_to_sda1", "/dev/block/sda1")
+        fake.putSymlink("/data/local/tmp/link_to_fifo", "/data/local/tmp/pipe")
+        fake.putSymlink("/data/local/tmp/link_to_sock", "/data/local/tmp/sock")
+        val fs = RootFsService(fake)
+
+        // Intermediate symlink cannot bypass protected mountpoint or /dev/block guards.
+        expectCode("protectedPath") { fs.delete("/data/local/tmp/rootlink/system", recursive = true) }
+        assertNotNull(fake.lstat("/system/build.prop"))
+        expectCode("blockedDevice") { fs.delete("/data/local/tmp/blklink/sda1") }
+        expectCode("blockedDevice") { fs.delete("/data/local/tmp/myblk") }
+
+        expectCode("protectedPath") { fs.rename("/data/local/tmp/rootlink/system", "/data/local/tmp/moved") }
+        expectCode("protectedPath") { fs.rename("/data/local/tmp/regular.txt", "/data/local/tmp/rootlink/system") }
+        expectCode("blockedDevice") { fs.rename("/data/local/tmp/blklink/sda1", "/data/local/tmp/x") }
+
+        // POSIX chmod follows symlinks; both rootlink and block device symlinks are rejected.
+        expectCode("protectedPath") { fs.chmod("/data/local/tmp/rootlink", 0x1FF) }
+        expectCode("protectedPath") { fs.chmod("/data/local/tmp/rootlink/system", 0x1FF) }
+        expectCode("blockedDevice") { fs.chmod("/data/local/tmp/blklink/sda1", 0x1B6) }
+        expectCode("blockedDevice") { fs.chmod("/data/local/tmp/link_to_sda1", 0x1B6) }
+
+        expectCode("blockedDevice") { fs.read("/data/local/tmp/link_to_sda1") }
+        expectCode("blockedDevice") { fs.write("/data/local/tmp/blklink/sda1", "boom") }
+        expectCode("blockedDevice") { fs.write("/data/local/tmp/link_to_sda1", "boom") }
+        expectCode("blockedDevice") { fs.mkdir("/data/local/tmp/blklink/sub") }
+
+        // FIFOs, sockets, and symlinks pointing to them are rejected on both read and write.
+        expectCode("unsupportedFileType") { fs.read("/data/local/tmp/pipe") }
+        expectCode("unsupportedFileType") { fs.read("/data/local/tmp/link_to_fifo") }
+        expectCode("unsupportedFileType") { fs.read("/data/local/tmp/sock") }
+        expectCode("unsupportedFileType") { fs.write("/data/local/tmp/pipe", "x") }
+        expectCode("unsupportedFileType") { fs.write("/data/local/tmp/link_to_fifo", "x") }
+        expectCode("unsupportedFileType") { fs.write("/data/local/tmp/link_to_sock", "x") }
+
+        // Unlinking the symlink itself (not traversing through it) still works without touching /.
+        fs.delete("/data/local/tmp/rootlink")
+        assertNull(fake.lstat("/data/local/tmp/rootlink"))
+        assertNotNull(fake.lstat("/system/build.prop"))
+    }
+
+    @Test fun busyExecStartDoesNotClobberRunningJobCwd() {
+        val fake = FakeFsOps().apply {
+            putDir("/data/local/tmp/dir1")
+            putDir("/data/local/tmp/dir2")
+        }
+        val allowLaunch = CountDownLatch(1)
+        val releaseJob = CountDownLatch(1)
+        val launchedCwd = AtomicReference<String?>()
+        val launchedLatch = CountDownLatch(1)
+
+        val core = ShellJobCore(
+            maxTimeoutMs = RootHostServer.MAX_EXEC_TIMEOUT_MS,
+            maxOutputBytes = RootHostServer.MAX_EXEC_OUTPUT_BYTES,
+        ) { _, _, cwd ->
+            allowLaunch.await(3, TimeUnit.SECONDS)
+            launchedCwd.set(cwd)
+            launchedLatch.countDown()
+            object : ShellOwnedProcess {
+                override val stdout: InputStream = ByteArrayInputStream("ok\n".toByteArray())
+                override val stderr: InputStream = ByteArrayInputStream(ByteArray(0))
+                override fun waitFor(): Int {
+                    releaseJob.await(3, TimeUnit.SECONDS)
+                    return 0
+                }
+                override fun terminate() = releaseJob.countDown()
+                override fun close() = releaseJob.countDown()
+            }
+        }
+        val server = RootHostServer(RootFsService(fake), core, uidProvider = { 0 })
+        try {
+            val probe = server.handle(mapOf("revision" to RootHostServer.REVISION, "op" to "probe"))
+            val inst = probe["instance"] as String
+
+            val first = server.handle(
+                mapOf(
+                    "revision" to RootHostServer.REVISION,
+                    "instance" to inst,
+                    "op" to "exec.start",
+                    "params" to mapOf("jobId" to "job-1", "command" to "pwd", "cwd" to "/data/local/tmp/dir1"),
+                ),
+            )
+            assertEquals(true, first["ok"])
+
+            // Second start while job-1 is active (and before job-1 even ran launch) must be rejected
+            // with busy and must NOT alter job-1's cwd.
+            val second = server.handle(
+                mapOf(
+                    "revision" to RootHostServer.REVISION,
+                    "instance" to inst,
+                    "op" to "exec.start",
+                    "params" to mapOf("jobId" to "job-2", "command" to "pwd", "cwd" to "/data/local/tmp/dir2"),
+                ),
+            )
+            assertEquals(true, second["ok"])
+            @Suppress("UNCHECKED_CAST")
+            assertEquals("busy", (second["result"] as Map<String, Any?>)["errorCode"])
+
+            allowLaunch.countDown()
+            assertTrue(launchedLatch.await(3, TimeUnit.SECONDS))
+            assertEquals("/data/local/tmp/dir1", launchedCwd.get())
+            releaseJob.countDown()
+        } finally {
+            allowLaunch.countDown()
+            releaseJob.countDown()
+            server.destroy()
+        }
+    }
+
+    @Test fun daemonDisconnectImmediatelyAbortsInFlightSuProbeWithoutBlocking() {
+        val spawned = CountDownLatch(1)
+        val destroyed = CountDownLatch(1)
+        val connectDone = CountDownLatch(1)
+        val connectError = AtomicReference<String?>()
+        val unblocker = Object()
+        val closed = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        val hangingSu = object : Process() {
+            private val out = ByteArrayOutputStream()
+            private val err = ByteArrayInputStream(ByteArray(0))
+            private val input = object : InputStream() {
+                override fun read(): Int {
+                    synchronized(unblocker) {
+                        while (!closed.get()) unblocker.wait(200)
+                    }
+                    return -1
+                }
+            }
+            override fun getOutputStream(): OutputStream = out
+            override fun getInputStream(): InputStream = input
+            override fun getErrorStream(): InputStream = err
+            override fun waitFor(): Int = 1
+            override fun exitValue(): Int = 1
+            override fun destroy() {
+                closed.set(true)
+                synchronized(unblocker) { unblocker.notifyAll() }
+                destroyed.countDown()
+            }
+            override fun destroyForcibly(): Process { destroy(); return this }
+            override fun isAlive(): Boolean = !closed.get()
+        }
+
+        val ctx = object : ContextWrapper(null) {}
+        val daemon = RootHostDaemon(
+            context = ctx,
+            spawn = { spawned.countDown(); hangingSu },
+            initialProbeTimeoutMs = 30_000L,
+            commandProvider = { listOf("su", "-c", "hang") },
+        )
+        Thread({
+            try {
+                daemon.connect()
+            } catch (e: RootDaemonException) {
+                connectError.set(e.code)
+            } finally {
+                connectDone.countDown()
+            }
+        }, "daemon-connect-test").apply { isDaemon = true; start() }
+
+        assertTrue(spawned.await(2, TimeUnit.SECONDS))
+        Thread.sleep(50)
+
+        val startMs = System.nanoTime()
+        daemon.disconnect()
+        val disconnectMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startMs)
+        assertTrue("disconnect() must not block on 30s probe, took ${disconnectMs}ms", disconnectMs < 1_000L)
+        assertTrue("In-flight su candidate must be destroyed", destroyed.await(2, TimeUnit.SECONDS))
+        assertTrue("connect() must unblock promptly", connectDone.await(2, TimeUnit.SECONDS))
+        assertEquals("cancelled", connectError.get())
     }
 }

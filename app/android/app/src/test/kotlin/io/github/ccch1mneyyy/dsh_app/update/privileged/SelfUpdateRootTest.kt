@@ -167,4 +167,62 @@ class SelfUpdateRootTest {
             transport.close()
         }
     }
+
+    @Test fun revocationImmediatelyAbortsInFlightSuProbe() {
+        val unlocked = AtomicBoolean(true)
+        val spawned = CountDownLatch(1)
+        val destroyed = CountDownLatch(1)
+        val done = CountDownLatch(1)
+        val errorCode = AtomicReference<String?>()
+        val closed = CountDownLatch(1)
+
+        val hangingProbe = object : Process() {
+            private val out = ByteArrayOutputStream()
+            private val err = ByteArrayInputStream(ByteArray(0))
+            private val input = object : InputStream() {
+                override fun read(): Int {
+                    closed.await(10, TimeUnit.SECONDS)
+                    return -1
+                }
+            }
+            override fun getOutputStream(): OutputStream = out
+            override fun getInputStream(): InputStream = input
+            override fun getErrorStream(): InputStream = err
+            override fun waitFor(): Int = 1
+            override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = true
+            override fun exitValue(): Int = 1
+            override fun destroy() {
+                closed.countDown()
+                destroyed.countDown()
+            }
+            override fun destroyForcibly(): Process { destroy(); return this }
+            override fun isAlive(): Boolean = closed.count > 0
+        }
+
+        Thread({
+            try {
+                SelfUpdateRoot.connect(
+                    isUnlocked = { unlocked.get() },
+                    spawn = { spawned.countDown(); hangingProbe },
+                    initialProbeTimeoutMs = 30_000L,
+                )
+            } catch (e: SelfUpdateException) {
+                errorCode.set(e.code)
+            } finally {
+                done.countDown()
+            }
+        }, "self-update-root-probe").apply { isDaemon = true; start() }
+
+        assertTrue(spawned.await(2, TimeUnit.SECONDS))
+        Thread.sleep(50)
+
+        unlocked.set(false)
+        val startNs = System.nanoTime()
+        SelfUpdateRoot.revokeAll()
+        assertTrue("In-flight su probe must be destroyed on revocation", destroyed.await(2, TimeUnit.SECONDS))
+        assertTrue("connect() must unblock promptly on revocation", done.await(2, TimeUnit.SECONDS))
+        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs)
+        assertTrue("Revocation took too long: ${elapsedMs}ms", elapsedMs < 2_000L)
+        assertEquals("rootPluginRequired", errorCode.get())
+    }
 }

@@ -10,6 +10,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -19,6 +20,7 @@ import io.github.ccch1mneyyy.dsh_app.R
 import io.github.ccch1mneyyy.dsh_app.files.GuestFiles
 import io.github.ccch1mneyyy.dsh_app.i18n.AppStrings
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneControl
+import io.github.ccch1mneyyy.dsh_app.update.privileged.SelfUpdateRoot
 import java.io.File
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
@@ -30,7 +32,15 @@ import java.util.concurrent.TimeUnit
  * [RootAccessGate], resident UID 0 [RootHostDaemon], local [RootHostBridge],
  * interactive [RootPtyManager], native [RootConfirmation], and native-only approval policy.
  */
-class RootController private constructor(private val app: Context) {
+class RootController internal constructor(
+    private val app: Context,
+    private val prefs: SharedPreferences,
+    val gate: RootAccessGate,
+    private val daemon: RootHostDaemon,
+    private val postMain: (Runnable) -> Boolean,
+    enableAbstractSocket: Boolean = true,
+    registerLifecycle: Boolean = true,
+) {
     fun interface EventSink {
         fun emit(event: Map<String, Any?>)
     }
@@ -51,8 +61,6 @@ class RootController private constructor(private val app: Context) {
         )
     }
 
-    private val main = Handler(Looper.getMainLooper())
-    private val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val scheduler = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "dsh-root-ctrl").apply { isDaemon = true }
     }
@@ -61,9 +69,8 @@ class RootController private constructor(private val app: Context) {
     private val auditLock = Any()
     private val auditLog = ArrayDeque<AuditEntry>()
 
-    val gate: RootAccessGate = RootAccessGate.get(app)
-    val confirmation: RootConfirmation = RootConfirmation(app, main)
-    private val daemon = RootHostDaemon(app)
+    private val confirmationLazy = lazy { RootConfirmation(app, Handler(Looper.getMainLooper())) }
+    val confirmation: RootConfirmation get() = confirmationLazy.value
     internal val pty = RootPtyManager(app, { gate.isUnlocked() }, ::emitEvent)
 
     @Volatile private var logger: (String) -> Unit = {}
@@ -126,7 +133,7 @@ class RootController private constructor(private val app: Context) {
         }
     }
 
-    internal val bridge = RootHostBridge(bridgeBackend, { logger(it) })
+    internal val bridge = RootHostBridge(bridgeBackend, { logger(it) }, enableAbstractSocket = enableAbstractSocket)
 
     private val lifecycleCallbacks = object : Application.ActivityLifecycleCallbacks {
         override fun onActivityResumed(activity: Activity) {
@@ -141,7 +148,9 @@ class RootController private constructor(private val app: Context) {
     }
 
     init {
-        (app as? Application)?.registerActivityLifecycleCallbacks(lifecycleCallbacks)
+        if (registerLifecycle) {
+            (app as? Application)?.registerActivityLifecycleCallbacks(lifecycleCallbacks)
+        }
         gate.addRevocationListener { reason, _ ->
             cascadeRevoke(reason)
         }
@@ -203,11 +212,20 @@ class RootController private constructor(private val app: Context) {
         }
         return try {
             val uid = daemon.connect()
-            if (!gate.current().unlocked) {
+            val stillUnlocked = synchronized(stateLock) {
+                if (!gate.current().unlocked) {
+                    false
+                } else {
+                    authorized = true
+                    bridgeEnabled = true
+                    prefs.edit().putBoolean(K_BRIDGE_ENABLED, true).apply()
+                    true
+                }
+            }
+            if (!stillUnlocked) {
                 daemon.disconnect()
                 return mapOf("ok" to false, "errorCode" to RootAccessGate.REASON_PLUGIN_REQUIRED, "status" to status())
             }
-            authorized = true
             syncBridgeWithState(gate.current())
             emitGateStatus()
             mapOf("ok" to true, "uid" to uid, "errorCode" to null, "status" to status())
@@ -324,14 +342,17 @@ class RootController private constructor(private val app: Context) {
     private fun cascadeRevoke(reason: String) {
         synchronized(stateLock) {
             clearTimedSessionLocked()
+            bridgeEnabled = false
             policy = RootApprovalPolicy.ASK_EVERY_TIME
             authorized = false
+            prefs.edit().remove(K_BRIDGE_ENABLED).remove(K_POLICY).apply()
         }
         stopBridgeAndClearConfig()
         daemon.disconnect()
+        runCatching { SelfUpdateRoot.revokeAll() }
         runCatching { PhoneControl.peek()?.revokeRootShell() }
         pty.killAll(reason)
-        confirmation.cancelAll()
+        if (confirmationLazy.isInitialized()) confirmation.cancelAll()
         emitGateStatus()
     }
 
@@ -350,6 +371,9 @@ class RootController private constructor(private val app: Context) {
                 val withTcp = prefs.getBoolean(K_TCP_FALLBACK, false)
                 val ep = bridge.start(withTcp = withTcp)
                 RootGuest.writeConfig(dir, ep)
+                if (ep.tcpPort == null) {
+                    scheduler.schedule({ checkBridgeReached(ep.token) }, 5L, TimeUnit.SECONDS)
+                }
             } catch (e: Exception) {
                 logger("[dsh-app] root bridge: start failed (${e.message})")
                 bridge.stop()
@@ -516,19 +540,36 @@ class RootController private constructor(private val app: Context) {
         emitEvent(mapOf("kind" to "gate") + status())
     }
 
-    private fun emitEvent(event: Map<String, Any?>) {
-        if (sinks.isEmpty()) return
-        main.post {
-            for (sink in sinks) {
-                runCatching { sink.emit(event) }
+    private fun emitEvent(event: Map<String, Any?>, onDelivered: (() -> Unit)? = null) {
+        if (sinks.isEmpty()) {
+            onDelivered?.invoke()
+            return
+        }
+        val posted = postMain(Runnable {
+            try {
+                for (sink in sinks) {
+                    runCatching { sink.emit(event) }
+                }
+            } finally {
+                onDelivered?.invoke()
             }
+        })
+        if (!posted) {
+            onDelivered?.invoke()
         }
     }
 
+    internal fun shutdownForTest() {
+        stopBridgeAndClearConfig()
+        daemon.disconnect()
+        pty.killAll("shutdown")
+        scheduler.shutdownNow()
+    }
+
     companion object {
-        private const val PREFS = "dsh_root_v1"
-        private const val K_BRIDGE_ENABLED = "bridgeEnabled"
-        private const val K_POLICY = "policy"
+        internal const val PREFS = "dsh_root_v1"
+        internal const val K_BRIDGE_ENABLED = "bridgeEnabled"
+        internal const val K_POLICY = "policy"
         private const val K_TCP_FALLBACK = "tcpFallback"
         private const val CHANNEL_SESSION = "dsh-root-session"
         private const val NOTIFY_SESSION_ID = 4202
@@ -541,7 +582,17 @@ class RootController private constructor(private val app: Context) {
 
         fun get(context: Context): RootController =
             instance ?: synchronized(this) {
-                instance ?: RootController(context.applicationContext).also { instance = it }
+                instance ?: run {
+                    val app = context.applicationContext
+                    val main = Handler(Looper.getMainLooper())
+                    RootController(
+                        app = app,
+                        prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE),
+                        gate = RootAccessGate.get(app),
+                        daemon = RootHostDaemon(app),
+                        postMain = { r -> main.post(r) },
+                    )
+                }.also { instance = it }
             }
 
         fun peek(): RootController? = instance

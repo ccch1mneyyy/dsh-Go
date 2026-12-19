@@ -204,9 +204,10 @@ class RootPtyProtocolTest {
         val manager = RootPtyManager(
             context = ctx,
             isGateUnlocked = { unlocked.get() },
-            onEvent = { ev ->
+            onEvent = { ev, done ->
                 events += ev
                 if (ev["type"] == "output") outputLatch.countDown()
+                done()
             },
             helperFileProvider = { tempHelper },
             spawn = { FakePtyProcess(uid = nextUid.get()).also { processes += it } },
@@ -239,6 +240,8 @@ class RootPtyProtocolTest {
             nextUid.set(0)
             val info = manager.create("t1", cols = 100, rows = 30)
             assertEquals("running", info["state"])
+            assertTrue(manager.retain("t1"))
+            assertFalse(manager.retain("unknown"))
             val attach = manager.attach("t1")
             assertEquals(true, attach["writable"])
             assertTrue(manager.write("t1", "echo ok\n".toByteArray(Charsets.UTF_8)))
@@ -262,11 +265,133 @@ class RootPtyProtocolTest {
             // killAll("revoked") tears down all helpers and notifies listeners.
             manager.killAll("revoked")
             assertEquals(0, manager.activeCount())
+            assertFalse(manager.retain("t1"))
             assertTrue(events.any { it["type"] == "state" && it["reason"] == "revoked" && it["writable"] == false })
             for (p in processes.drop(1)) {
                 assertTrue("Helper stdin must close on revocation", p.stdinClosed.await(3, TimeUnit.SECONDS))
             }
         } finally {
+            tempHelper.delete()
+        }
+    }
+
+    @Test fun outputSequenceIsStrictlyMonotonicAndBackpressurePausesUntilDelivered() {
+        val tempHelper = Files.createTempFile("libdsh-pty-bp-", ".so").toFile().apply { setExecutable(true) }
+        val ctx = object : ContextWrapper(null) {}
+        val pendingCallbacks = CopyOnWriteArrayList<() -> Unit>()
+        val outputSeqs = CopyOnWriteArrayList<Long>()
+        val deliveredBytes = AtomicInteger(0)
+        val backpressureReached = CountDownLatch(1)
+        val allDelivered = CountDownLatch(1)
+        val totalFramesToSend = 64 // 64 * 16 KiB = 1 MiB (> 512 KiB backpressure threshold)
+        val chunkPayload = ByteArray(RootPtyManager.BATCH_MAX_BYTES) { 'A'.code.toByte() }
+        val expectedTotalBytes = totalFramesToSend * chunkPayload.size
+
+        // Burst producer that floods 1 MiB of PTY DATA frames once triggered via a DATA write.
+        val burstPipeOut = BytePipe()
+        val burstPipeIn = BytePipe()
+        val burstProcess = object : Process() {
+            private val err = ByteArrayInputStream(ByteArray(0))
+            val destroyed = AtomicBoolean(false)
+            init {
+                Thread({
+                    try {
+                        burstPipeOut.output.write(RootPtyProtocol.MAGIC)
+                        val ready = byteArrayOf(0, 0, 0, 0, 0, 0, 0x23, 0x29)
+                        RootPtyProtocol.writeFrame(burstPipeOut.output, RootPtyProtocol.TYPE_READY, ready)
+                        // Wait for trigger write from test after attach().
+                        val trigger = RootPtyProtocol.readFrame(burstPipeIn.input)
+                        if (trigger != null && trigger.type == RootPtyProtocol.TYPE_DATA) {
+                            repeat(totalFramesToSend) {
+                                RootPtyProtocol.writeFrame(burstPipeOut.output, RootPtyProtocol.TYPE_DATA, chunkPayload)
+                            }
+                        }
+                        while (!destroyed.get()) {
+                            if (RootPtyProtocol.readFrame(burstPipeIn.input) == null) break
+                        }
+                    } catch (_: Exception) {
+                    } finally {
+                        runCatching { burstPipeOut.output.close() }
+                    }
+                }, "fake-pty-burst").apply { isDaemon = true; start() }
+            }
+            override fun getOutputStream(): OutputStream = burstPipeIn.output
+            override fun getInputStream(): InputStream = burstPipeOut.input
+            override fun getErrorStream(): InputStream = err
+            override fun waitFor(): Int = 0
+            override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = true
+            override fun exitValue(): Int = 0
+            override fun destroy() {
+                destroyed.set(true)
+                runCatching { burstPipeIn.output.close() }
+                runCatching { burstPipeOut.output.close() }
+            }
+            override fun destroyForcibly(): Process { destroy(); return this }
+            override fun isAlive(): Boolean = !destroyed.get()
+        }
+
+        val deferDelivery = AtomicBoolean(true)
+        val manager = RootPtyManager(
+            context = ctx,
+            isGateUnlocked = { true },
+            onEvent = { ev, done ->
+                if (ev["type"] == "output") {
+                    val seq = ev["sequence"] as Long
+                    val bytes = ev["bytes"] as ByteArray
+                    outputSeqs += seq
+                    val total = deliveredBytes.addAndGet(bytes.size)
+                    if (total >= RootPtyManager.MAX_PENDING_BYTES) {
+                        backpressureReached.countDown()
+                    }
+                    if (total >= expectedTotalBytes) {
+                        allDelivered.countDown()
+                    }
+                    if (deferDelivery.get()) {
+                        pendingCallbacks += done
+                    } else {
+                        done()
+                    }
+                } else {
+                    done()
+                }
+            },
+            helperFileProvider = { tempHelper },
+            spawn = { burstProcess },
+            commandBuilder = { _, shell, cwd, cols, rows ->
+                RootPtyProtocol.buildSuCommand("/data/app/lib/arm64/libdsh-pty.so", shell, cwd, cols, rows)
+            },
+        )
+
+        try {
+            manager.create("bp1")
+            val attached = manager.attach("bp1")
+            assertEquals(0L, attached["sequence"])
+            assertTrue(manager.write("bp1", "go".toByteArray()))
+
+            // Wait for reader to hit >= 512 KiB in-flight bytes; then verify it pauses below 1 MiB.
+            assertTrue("Should reach 512 KiB backpressure", backpressureReached.await(5, TimeUnit.SECONDS))
+            Thread.sleep(120)
+            val pausedBytes = deliveredBytes.get()
+            assertTrue(
+                "Backpressure must pause reader well before full 1 MiB flood (saw $pausedBytes)",
+                pausedBytes < expectedTotalBytes,
+            )
+
+            // Drain deferred delivery callbacks (simulating main Looper catching up); remaining data flows.
+            deferDelivery.set(false)
+            val toDrain = ArrayList(pendingCallbacks)
+            pendingCallbacks.clear()
+            toDrain.forEach { it() }
+            assertTrue("All 1 MiB must arrive after draining backpressure", allDelivered.await(5, TimeUnit.SECONDS))
+            assertEquals(expectedTotalBytes, deliveredBytes.get())
+
+            // Every emitted sequence must be strictly contiguous 1..N with zero gaps or inversions.
+            assertTrue(outputSeqs.isNotEmpty())
+            for (i in outputSeqs.indices) {
+                assertEquals("Sequence gap or inversion at index $i", (i + 1).toLong(), outputSeqs[i])
+            }
+        } finally {
+            manager.killAll("done")
             tempHelper.delete()
         }
     }

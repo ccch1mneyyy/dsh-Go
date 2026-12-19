@@ -30,6 +30,8 @@ internal interface RootFsOps {
         fun seek(offset: Long): Boolean
         fun read(buffer: ByteArray, offset: Int, length: Int): Int
         fun write(buffer: ByteArray, offset: Int, length: Int): Int
+        fun fchmod(mode: Int)
+        fun fchown(uid: Int, gid: Int)
         fun fsync()
     }
 
@@ -123,9 +125,12 @@ internal class RootFsService(private val ops: RootFsOps = AndroidOsRootFsOps) {
         if (offset < 0L) throw RootFsError("invalid", "Offset must be >= 0")
         if (encoding !in setOf("auto", "utf8", "base64")) throw RootFsError("invalid", "Unsupported encoding")
         val limit = maxBytes.coerceIn(1, MAX_CHUNK_BYTES)
-        if (isBlockedBlockPath(clean)) throw RootFsError("blockedDevice", "Block device access is not allowed")
+        val realPath = resolveRealPath(clean, followLeaf = true)
+        if (isBlockedBlockPath(clean) || isBlockedBlockPath(realPath)) {
+            throw RootFsError("blockedDevice", "Block device access is not allowed")
+        }
 
-        ops.openRead(clean).use { file ->
+        ops.openRead(realPath).use { file ->
             val st = file.fstat()
             when (st.type) {
                 "dir" -> throw RootFsError("isDirectory", "Path is a directory")
@@ -191,11 +196,15 @@ internal class RootFsService(private val ops: RootFsOps = AndroidOsRootFsOps) {
         val clean = requirePath(path)
         if (offset < 0L) throw RootFsError("invalid", "Offset must be >= 0")
         if (mode != null && mode !in 0..0xFFF) throw RootFsError("invalid", "Invalid file mode")
-        if (isBlockedBlockPath(clean)) throw RootFsError("blockedDevice", "Writing block devices is prohibited")
+        val noFollowReal = resolveRealPath(clean, followLeaf = false)
+        val followReal = resolveRealPath(clean, followLeaf = true)
+        if (isBlockedBlockPath(clean) || isBlockedBlockPath(noFollowReal) || isBlockedBlockPath(followReal)) {
+            throw RootFsError("blockedDevice", "Writing block devices is prohibited")
+        }
         val bytes = decodePayload(data, encoding)
         if (bytes.size > MAX_CHUNK_BYTES) throw RootFsError("payloadTooLarge", "Write exceeds 1 MiB chunk limit")
 
-        val existing = ops.lstat(clean)
+        val existing = ops.lstat(noFollowReal)
         if (existing != null) {
             when (existing.type) {
                 "block" -> throw RootFsError("blockedDevice", "Writing block devices is prohibited")
@@ -203,56 +212,70 @@ internal class RootFsService(private val ops: RootFsOps = AndroidOsRootFsOps) {
                 "fifo", "socket" -> throw RootFsError("unsupportedFileType", "Unsupported special file")
             }
         }
-        val targetStat = if (existing?.type == "symlink") ops.stat(clean) else existing
-        if (targetStat?.type == "block") throw RootFsError("blockedDevice", "Writing block devices is prohibited")
+        val targetStat = if (existing?.type == "symlink") ops.stat(followReal) else existing
+        if (targetStat != null) {
+            when (targetStat.type) {
+                "block" -> throw RootFsError("blockedDevice", "Writing block devices is prohibited")
+                "dir" -> throw RootFsError("isDirectory", "Cannot write to a directory")
+                "fifo", "socket" -> throw RootFsError("unsupportedFileType", "Unsupported special file")
+            }
+        }
 
-        val isVirtualKernelPath = isVirtualKernelPath(clean)
+        val isVirtualKernelPath = isVirtualKernelPath(followReal) || isVirtualKernelPath(noFollowReal)
         val useAtomic = atomic && !isVirtualKernelPath && truncate && offset == 0L && existing?.type != "symlink"
 
         if (useAtomic) {
-            val parent = parentOf(clean)
+            val parent = parentOf(noFollowReal)
             if (createParents && parent != null) mkdirRecursive(parent, 0x1ED) // 0755
             val preserveMode = mode ?: (existing?.mode?.and(0xFFF) ?: 0x1A4) // 0644
             val preserveUid = existing?.uid
             val preserveGid = existing?.gid
-            val preserveSelinux = if (existing != null) runCatching { ops.getSelinux(clean) }.getOrNull() else null
+            val preserveSelinux = if (existing != null) runCatching { ops.getSelinux(noFollowReal) }.getOrNull() else null
 
             val tmpName = ".dsh-root-write-${UUID.randomUUID()}.tmp"
             val tmpPath = if (parent == null || parent == "/") "/$tmpName" else "$parent/$tmpName"
             var renamed = false
             try {
+                // Apply mode and ownership directly on the open FD before closing to prevent symlink TOCTOU.
                 ops.openWrite(tmpPath, create = true, exclusive = true, truncate = false, mode = 0x180).use { out ->
                     writeAll(out, bytes)
+                    out.fchmod(preserveMode)
+                    if (preserveUid != null && preserveGid != null) {
+                        runCatching { out.fchown(preserveUid, preserveGid) }
+                    }
                     runCatching { out.fsync() }
                 }
-                ops.chmod(tmpPath, preserveMode)
-                if (preserveUid != null && preserveGid != null) {
-                    runCatching { ops.chown(tmpPath, preserveUid, preserveGid) }
-                }
-                if (!preserveSelinux.isNullOrEmpty()) {
+                if (!preserveSelinux.isNullOrEmpty() && ops.lstat(tmpPath)?.type == "file") {
                     runCatching { ops.setSelinux(tmpPath, preserveSelinux) }
                 }
-                ops.rename(tmpPath, clean)
+                ops.rename(tmpPath, noFollowReal)
                 renamed = true
             } finally {
                 if (!renamed) runCatching { ops.remove(tmpPath) }
             }
         } else {
+            val writeTarget = if (existing?.type == "symlink") followReal else noFollowReal
             if (createParents && !isVirtualKernelPath) {
-                parentOf(clean)?.let { mkdirRecursive(it, 0x1ED) }
+                parentOf(writeTarget)?.let { mkdirRecursive(it, 0x1ED) }
             }
             val openCreate = !isVirtualKernelPath
             val openTruncate = !isVirtualKernelPath && truncate && offset == 0L
             val openMode = mode ?: 0x1A4
-            ops.openWrite(clean, create = openCreate, exclusive = false, truncate = openTruncate, mode = openMode).use { out ->
+            ops.openWrite(writeTarget, create = openCreate, exclusive = false, truncate = openTruncate, mode = openMode).use { out ->
+                val openedStat = out.fstat()
+                when (openedStat.type) {
+                    "block" -> throw RootFsError("blockedDevice", "Writing block devices is prohibited")
+                    "dir" -> throw RootFsError("isDirectory", "Cannot write to a directory")
+                    "fifo", "socket" -> throw RootFsError("unsupportedFileType", "Unsupported special file")
+                }
                 if (offset > 0L && !out.seek(offset)) {
                     throw RootFsError("invalid", "File does not support seek offset")
                 }
                 writeAll(out, bytes)
+                if (mode != null && !isVirtualKernelPath) {
+                    out.fchmod(mode)
+                }
                 if (!isVirtualKernelPath) runCatching { out.fsync() }
-            }
-            if (mode != null && !isVirtualKernelPath) {
-                ops.chmod(clean, mode)
             }
         }
 
@@ -266,28 +289,35 @@ internal class RootFsService(private val ops: RootFsOps = AndroidOsRootFsOps) {
     fun mkdir(path: String, recursive: Boolean = false, mode: Int = 0x1ED): Map<String, Any?> {
         val clean = requirePath(path)
         if (mode !in 0..0xFFF) throw RootFsError("invalid", "Invalid mode")
-        if (isBlockedBlockPath(clean)) throw RootFsError("blockedDevice", "Blocked device path")
+        val realPath = resolveRealPath(clean, followLeaf = false)
+        if (isBlockedBlockPath(clean) || isBlockedBlockPath(realPath)) {
+            throw RootFsError("blockedDevice", "Blocked device path")
+        }
         if (recursive) {
-            mkdirRecursive(clean, mode)
+            mkdirRecursive(realPath, mode)
         } else {
-            ops.mkdir(clean, mode)
+            ops.mkdir(realPath, mode)
         }
         return linkedMapOf("path" to clean, "ok" to true)
     }
 
     fun delete(path: String, recursive: Boolean = false): Map<String, Any?> {
         val clean = requirePath(path)
-        if (isProtectedDeletePath(clean)) {
+        val realPath = resolveRealPath(clean, followLeaf = false)
+        if (isProtectedDeletePath(clean) || isProtectedDeletePath(realPath)) {
             throw RootFsError("protectedPath", "Refusing to delete protected mountpoint or root directory")
         }
-        if (isBlockedBlockPath(clean)) {
+        if (isBlockedBlockPath(clean) || isBlockedBlockPath(realPath)) {
             throw RootFsError("blockedDevice", "Refusing to delete block device")
         }
-        val st = ops.lstat(clean) ?: throw RootFsError("notFound", "Path not found")
+        val st = ops.lstat(realPath) ?: throw RootFsError("notFound", "Path not found")
+        if (st.type == "block") {
+            throw RootFsError("blockedDevice", "Refusing to delete block device")
+        }
         if (st.type == "dir" && recursive) {
-            deleteRecursive(clean)
+            deleteRecursive(realPath)
         } else {
-            ops.remove(clean)
+            ops.remove(realPath)
         }
         return linkedMapOf("path" to clean, "ok" to true)
     }
@@ -295,23 +325,87 @@ internal class RootFsService(private val ops: RootFsOps = AndroidOsRootFsOps) {
     fun rename(path: String, to: String): Map<String, Any?> {
         val src = requirePath(path)
         val dst = requirePath(to)
-        if (isProtectedDeletePath(src) || isProtectedDeletePath(dst)) {
+        val srcReal = resolveRealPath(src, followLeaf = false)
+        val dstReal = resolveRealPath(dst, followLeaf = false)
+        if (isProtectedDeletePath(src) || isProtectedDeletePath(dst) ||
+            isProtectedDeletePath(srcReal) || isProtectedDeletePath(dstReal)
+        ) {
             throw RootFsError("protectedPath", "Refusing to rename protected root directory")
         }
-        if (isBlockedBlockPath(src) || isBlockedBlockPath(dst)) {
+        if (isBlockedBlockPath(src) || isBlockedBlockPath(dst) ||
+            isBlockedBlockPath(srcReal) || isBlockedBlockPath(dstReal)
+        ) {
             throw RootFsError("blockedDevice", "Block device path is not allowed")
         }
-        ops.rename(src, dst)
+        if (ops.lstat(srcReal)?.type == "block" || ops.lstat(dstReal)?.type == "block") {
+            throw RootFsError("blockedDevice", "Block device path is not allowed")
+        }
+        ops.rename(srcReal, dstReal)
         return linkedMapOf("path" to dst, "from" to src, "to" to dst, "ok" to true)
     }
 
     fun chmod(path: String, mode: Int): Map<String, Any?> {
         val clean = requirePath(path)
-        if (clean == "/") throw RootFsError("protectedPath", "Refusing to chmod /")
-        if (isBlockedBlockPath(clean)) throw RootFsError("blockedDevice", "Block device path is not allowed")
         if (mode !in 0..0xFFF) throw RootFsError("invalid", "Invalid file mode")
-        ops.chmod(clean, mode)
+        // POSIX chmod follows symlinks, so resolve the full target before checking guards.
+        val targetReal = resolveRealPath(clean, followLeaf = true)
+        if (isProtectedDeletePath(clean) || isProtectedDeletePath(targetReal)) {
+            throw RootFsError("protectedPath", "Refusing to chmod protected root directory")
+        }
+        if (isBlockedBlockPath(clean) || isBlockedBlockPath(targetReal)) {
+            throw RootFsError("blockedDevice", "Block device path is not allowed")
+        }
+        val st = ops.stat(targetReal) ?: throw RootFsError("notFound", "Path not found")
+        if (st.type == "block") {
+            throw RootFsError("blockedDevice", "Block device path is not allowed")
+        }
+        ops.chmod(targetReal, mode)
         return linkedMapOf("path" to clean, "mode" to formatOctalMode(mode), "ok" to true)
+    }
+
+    /**
+     * Resolves intermediate symlinks (and the final leaf when [followLeaf] is true) via [ops.lstat]
+     * and [ops.readlink], stopping symlink traversal once a non-existent prefix is reached.
+     */
+    internal fun resolveRealPath(normalized: String, followLeaf: Boolean): String {
+        if (normalized == "/") return "/"
+        val pending = ArrayDeque(normalized.split('/').filter { it.isNotEmpty() })
+        val resolved = ArrayList<String>()
+        var links = 0
+        var missingPrefix = false
+        while (pending.isNotEmpty()) {
+            val seg = pending.removeFirst()
+            when (seg) {
+                "", "." -> continue
+                ".." -> {
+                    if (resolved.isNotEmpty()) resolved.removeAt(resolved.size - 1)
+                    continue
+                }
+            }
+            resolved += seg
+            if (missingPrefix) continue
+            val isLeaf = pending.isEmpty()
+            if (isLeaf && !followLeaf) continue
+            val current = "/" + resolved.joinToString("/")
+            val st = ops.lstat(current)
+            if (st == null) {
+                missingPrefix = true
+                continue
+            }
+            if (st.type == "symlink") {
+                if (++links > MAX_SYMLINK_DEPTH) {
+                    throw RootFsError("ioError", "Too many levels of symbolic links")
+                }
+                val target = ops.readlink(current) ?: continue
+                resolved.removeAt(resolved.size - 1)
+                if (target.startsWith('/')) resolved.clear()
+                val targetSegs = target.split('/').filter { it.isNotEmpty() }
+                for (i in targetSegs.size - 1 downTo 0) {
+                    pending.addFirst(targetSegs[i])
+                }
+            }
+        }
+        return if (resolved.isEmpty()) "/" else "/" + resolved.joinToString("/")
     }
 
     private fun mkdirRecursive(path: String, mode: Int) {
@@ -344,6 +438,7 @@ internal class RootFsService(private val ops: RootFsOps = AndroidOsRootFsOps) {
             for (name in ops.listNames(current)) {
                 val child = prefix + name
                 val st = ops.lstat(child) ?: continue
+                if (st.type == "block") throw RootFsError("blockedDevice", "Refusing to delete block device")
                 if (st.type == "dir") {
                     stack.addLast(child to false)
                 } else {
@@ -364,6 +459,7 @@ internal class RootFsService(private val ops: RootFsOps = AndroidOsRootFsOps) {
 
     companion object {
         const val MAX_PATH_LENGTH = 4096
+        const val MAX_SYMLINK_DEPTH = 40
         const val DEFAULT_LIST_LIMIT = 500
         const val MAX_LIST_LIMIT = 1000
         const val DEFAULT_READ_BYTES = 256 * 1024
@@ -520,13 +616,14 @@ internal object AndroidOsRootFsOps : RootFsOps {
     }
 
     override fun openRead(path: String): RootFsOps.OpenFile = try {
-        AndroidOpenFile(Os.open(path, OsConstants.O_RDONLY or OsConstants.O_CLOEXEC, 0))
+        // O_NONBLOCK prevents FIFOs (or symlinks to FIFOs) from hanging the single-threaded host.
+        AndroidOpenFile(Os.open(path, OsConstants.O_RDONLY or OsConstants.O_CLOEXEC or OsConstants.O_NONBLOCK, 0))
     } catch (e: ErrnoException) {
         throw mapErrno(e)
     }
 
     override fun openWrite(path: String, create: Boolean, exclusive: Boolean, truncate: Boolean, mode: Int): RootFsOps.OpenFile {
-        var flags = OsConstants.O_WRONLY or OsConstants.O_CLOEXEC
+        var flags = OsConstants.O_WRONLY or OsConstants.O_CLOEXEC or OsConstants.O_NONBLOCK
         if (create) flags = flags or OsConstants.O_CREAT
         if (exclusive) flags = flags or OsConstants.O_EXCL
         if (truncate) flags = flags or OsConstants.O_TRUNC
@@ -605,6 +702,22 @@ internal object AndroidOsRootFsOps : RootFsOps {
             throw mapErrno(e)
         }
 
+        override fun fchmod(mode: Int) {
+            try {
+                Os.fchmod(fd, mode)
+            } catch (e: ErrnoException) {
+                throw mapErrno(e)
+            }
+        }
+
+        override fun fchown(uid: Int, gid: Int) {
+            try {
+                Os.fchown(fd, uid, gid)
+            } catch (e: ErrnoException) {
+                throw mapErrno(e)
+            }
+        }
+
         override fun fsync() {
             try {
                 Os.fsync(fd)
@@ -656,6 +769,7 @@ internal object AndroidOsRootFsOps : RootFsOps {
         OsConstants.ENOTEMPTY -> RootFsError("notEmpty", "Directory is not empty")
         OsConstants.ENOSPC -> RootFsError("noSpace", "No space left on device")
         OsConstants.EROFS -> RootFsError("readOnlyFs", "Read-only file system")
+        OsConstants.ENXIO -> RootFsError("unsupportedFileType", "Unsupported special file")
         OsConstants.EINVAL -> RootFsError("invalid", "Invalid argument")
         else -> RootFsError("ioError", "I/O error (${e.errno})")
     }
