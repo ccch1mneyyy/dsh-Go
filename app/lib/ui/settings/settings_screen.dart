@@ -48,6 +48,7 @@ import '../onboarding/api_key_page.dart' show maskApiKey;
 import '../pets/pet_settings_page.dart';
 import '../phone/phone_control_screen.dart';
 import '../phone/system_actions_page.dart';
+import '../plugins/native/native_settings_items.dart';
 import '../plugins/plugins_screen.dart';
 import '../plugins/seats/plugin_settings_tiles.dart';
 import '../plugins/seats/seat_probe.dart';
@@ -200,6 +201,7 @@ class SettingsScreen extends ConsumerWidget {
               value: text(prefs),
               onTap: () => _push(context, const PersonalizationPage()),
             ),
+            ...nativeSettingsItems(context, ref, groups: const ['ai'], tint: SettingsHues.ai),
           ],
         ),
         SettingsSection(
@@ -224,6 +226,7 @@ class SettingsScreen extends ConsumerWidget {
                   ),
                   onTap: () => _push(context, const SystemActionsPage()),
                 ),
+            if (!desktop) ...nativeSettingsItems(context, ref, groups: const ['phone'], tint: SettingsHues.abilities),
             SettingsTile(
               icon: AppIcons.webSearch,
               tint: SettingsHues.abilities,
@@ -252,6 +255,12 @@ class SettingsScreen extends ConsumerWidget {
             ),
             // The plugins' own settings sections, when the host has any.
             ...pluginSettingsTiles(ref, tint: SettingsHues.abilities),
+            ...nativeSettingsItems(
+              context,
+              ref,
+              groups: desktop ? const ['plugins', 'phone'] : const ['plugins'],
+              tint: SettingsHues.abilities,
+            ),
           ],
         ),
         SettingsSection(
@@ -267,6 +276,7 @@ class SettingsScreen extends ConsumerWidget {
               onChanged: (v) => unawaited(notifier.setFoldCompletedTurns(v)),
             ),
             if (slim.shows(SlimFeature.pets)) const PetEntryTile(tint: SettingsHues.appearance),
+            ...nativeSettingsItems(context, ref, groups: const ['appearance'], tint: SettingsHues.appearance),
           ],
         ),
         SettingsSection(
@@ -344,6 +354,7 @@ class SettingsScreen extends ConsumerWidget {
               spot: SettingsIndex.entry(SettingsPageId.privacy),
               onTap: () => _push(context, const PrivacyPage()),
             ),
+            ...nativeSettingsItems(context, ref, groups: const ['general'], tint: SettingsHues.general),
           ],
         ),
         SettingsSection(
@@ -371,6 +382,7 @@ class SettingsScreen extends ConsumerWidget {
               value: Text(hostName),
               onTap: () => _push(context, const EngineSettingsHubPage()),
             ),
+            ...nativeSettingsItems(context, ref, groups: const ['host'], tint: SettingsHues.hosts),
           ],
         ),
         SettingsSection(
