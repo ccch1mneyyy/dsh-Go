@@ -527,11 +527,11 @@ export class NativeCore {
       if (regs.mcpServers.size === 0) continue;
       if (this.health.get(pkg)?.degraded) continue;
       const rec = s.plugins.get(pkg);
-      if (rec !== undefined && this.stateOf(rec) !== "ok") continue;
+      if (rec === undefined || this.stateOf(rec) !== "ok") continue;
       for (const [id, { def }] of regs.mcpServers) {
         if (def.entry.disabled || def.entry.fiber === undefined) continue;
         if (def.uid !== null && def.entry.fiber.uid !== def.uid) continue;
-        if (def.capability !== undefined && !rec?.parsed.capabilities?.includes(def.capability)) continue;
+        if (def.capability !== undefined && !rec.parsed.capabilities?.includes(def.capability)) continue;
         if (def.available !== undefined) {
           let ok = false;
           try { ok = def.available() !== false; } catch { ok = false; }

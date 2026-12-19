@@ -493,3 +493,28 @@ test('ctx.dshGo.mcpServer validates spec, enforces env/reserved/path/trusted rul
   callerB.disposeAll();
   assert.deepEqual(core.agentMcpServers(), []);
 });
+
+test('agentMcpServers refuses plugins with no valid ok manifest record or removed from loader', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-mcp-rec-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const pkgNoManifest = makePkg(root, 'mcp-no-manifest', undefined, { 'lib/server.mjs': '// server\n' });
+  const pkgInvalid = makePkg(root, 'mcp-invalid', { v: 99, contributes: {} }, { 'lib/server.mjs': '// server\n' });
+  const pkgValid = makePkg(root, 'mcp-valid', { v: 1, contributes: {} }, { 'lib/server.mjs': '// server\n' });
+
+  const host = fakeCoreHost([pkgNoManifest, pkgInvalid, pkgValid]);
+  const core = new NativeCore(host.ctx, LIMITS, 'test');
+  t.after(() => core.dispose());
+
+  const svcOf = (entry) => Object.assign(Object.create(core.service), { ctx: host.callerOf(entry) });
+  svcOf(host.entries[0]).mcpServer('m0', { name: 'no_manifest', args: ['./lib/server.mjs'] });
+  svcOf(host.entries[1]).mcpServer('m1', { name: 'invalid_manifest', args: ['./lib/server.mjs'] });
+  svcOf(host.entries[2]).mcpServer('m2', { name: 'valid_srv', args: ['./lib/server.mjs'] });
+
+  assert.deepEqual(core.agentMcpServers().map((s) => s.name), ['valid_srv']);
+
+  // Removing pkgValid from loader entries drops rec to undefined and immediately hides its MCP.
+  host.entries.splice(2, 1);
+  core.markDirty();
+  assert.deepEqual(core.agentMcpServers(), []);
+});
