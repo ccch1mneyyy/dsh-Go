@@ -11,6 +11,16 @@ internal class TreeRegistration<C : Any>(private val unregisterClient: (C) -> Un
         registerClient(value)
     }
 
+    /**
+     * Drops the pending client without an RPC after the manager definitively rejected the
+     * registration (e.g. IllegalStateException because another UiAutomation is registered).
+     * Nothing remote belongs to this client, so close() must succeed instead of retrying
+     * unregister forever. Only valid before any unregister attempt.
+     */
+    fun abandon() {
+        if (unregisterAttempts == 0L) client = null
+    }
+
     fun unregister() {
         val original = client ?: return
         unregisterAttempts++

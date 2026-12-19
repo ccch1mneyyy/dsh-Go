@@ -104,4 +104,22 @@ class TreeRegistrationTest {
         assertTrue(registration.close { })
         assertEquals(1, calls)
     }
+
+    @Test fun definitiveRegisterRejectionIsAbandonedSoCloseDoesNotRetryUnregister() {
+        val original = Any()
+        var unregisterCalls = 0
+        val registration = TreeRegistration<Any> { unregisterCalls++ }
+        try {
+            registration.register(original) {
+                // Mirrors TreeConnection.register seeing AccessibilityManagerService's
+                // "already registered!" IllegalStateException when another UiAutomation
+                // owns the single system slot.
+                registration.abandon()
+                throw IllegalStateException("already registered")
+            }
+            fail("register must expose its failure")
+        } catch (caught: IllegalStateException) { assertEquals("already registered", caught.message) }
+        assertTrue(registration.close { })
+        assertEquals(0, unregisterCalls)
+    }
 }

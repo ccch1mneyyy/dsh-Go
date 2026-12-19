@@ -84,8 +84,22 @@ internal class PrivilegedTreeAccess(private val context: Context) {
                 .invoke(null, context.applicationInfo.uid)
             val method = managerType.getMethod("registerUiTestAutomationService", IBinder::class.java, clientType,
                 AccessibilityServiceInfo::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-            registration.register(value) { original ->
-                method.invoke(manager, token, original, info, userId, UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+            try {
+                registration.register(value) { original ->
+                    method.invoke(manager, token, original, info, userId, UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+                }
+            } catch (e: java.lang.reflect.InvocationTargetException) {
+                val cause = e.cause
+                if (cause is IllegalStateException) {
+                    // A synchronous refusal from AccessibilityManagerService (for example
+                    // "UiAutomationService ... already registered!"): another client owns the
+                    // single UiAutomation slot, so this client was never adopted. Retaining it
+                    // would make every later close() retry an unregister that can only fail with
+                    // "not registered", locking TreeTransactions in treeCleanupPending forever.
+                    registration.abandon()
+                    android.util.Log.w("DshTree", "UiAutomation registration rejected", cause)
+                }
+                throw cause ?: e
             }
         }
 
