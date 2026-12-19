@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { NativeCore } from "../bridge/dsh-go-bridge/lib/native/core.js";
 import { LIMITS } from "../bridge/dsh-go-bridge/lib/native/limits.js";
-import { PluginStorage, safePkgDirName } from "../bridge/dsh-go-bridge/lib/native/storage.js";
+import { PluginStorage, decodePkgDirName, safePkgDirName } from "../bridge/dsh-go-bridge/lib/native/storage.js";
 
 function makeFakeHost(t, specs) {
   const root = mkdtempSync(join(tmpdir(), "dsh-v15-hooks-"));
@@ -63,6 +63,37 @@ test("PluginStorage: global + session CRUD, isolation, safe names, atomic writes
 
   assert.equal(safePkgDirName("@acme/tool"), "@acme__tool");
   assert.equal(safePkgDirName("con"), "_con");
+  // Bijective encoding prevents collisions between scoped/underscore and Windows trailing-dot names.
+  for (const pkg of ["@acme/tool", "con", "other-plugin", "@a/b__c", "@a__b/c", "foo", "foo.", "foo..", "a_b", "@s_1/p.1."]) {
+    assert.equal(decodePkgDirName(safePkgDirName(pkg)), pkg, pkg);
+  }
+  assert.notEqual(safePkgDirName("@a/b__c"), safePkgDirName("@a__b/c"));
+  assert.notEqual(safePkgDirName("foo."), safePkgDirName("foo"));
+
+  // Collision-prone pairs stay physically isolated under concurrent writes and gcUninstalled.
+  const isoRoot = mkdtempSync(join(tmpdir(), "dsh-v15-kv-iso-"));
+  t.after(() => rmSync(isoRoot, { recursive: true, force: true }));
+  const isoStore = new PluginStorage({ rootDir: isoRoot });
+  const pSlash = isoStore.forPlugin("@a/b__c");
+  const pUnder = isoStore.forPlugin("@a__b/c");
+  const pDot = isoStore.forPlugin("foo.");
+  const pPlain = isoStore.forPlugin("foo");
+  await Promise.all([
+    pSlash.set("who", "@a/b__c"),
+    pUnder.set("who", "@a__b/c"),
+    pDot.set("who", "foo."),
+    pPlain.set("who", "foo"),
+  ]);
+  assert.equal(await pSlash.get("who"), "@a/b__c");
+  assert.equal(await pUnder.get("who"), "@a__b/c");
+  assert.equal(await pDot.get("who"), "foo.");
+  assert.equal(await pPlain.get("who"), "foo");
+  const gcIso = await isoStore.gcUninstalled(new Set(["@a__b/c", "foo"]));
+  assert.equal(gcIso, 2);
+  assert.equal(await pSlash.get("who"), undefined);
+  assert.equal(await pDot.get("who"), undefined);
+  assert.equal(await pUnder.get("who"), "@a__b/c");
+  assert.equal(await pPlain.get("who"), "foo");
 
   const a = store.forPlugin("@acme/tool");
   const b = store.forPlugin("other-plugin");
@@ -237,4 +268,45 @@ test("onBeforeSend: fail-open 300ms timeout, slash-command rewrite block, and 5-
   assert.equal(confirm.modifiedText, "CONFIRM me [checked]");
   assert.equal(confirm.confirmPrompt, "Send redacted text?");
   assert.equal(confirm.byPkg, "good-guard");
+});
+
+test("onBeforeSend attributes synchronous CPU overrun to the offending plugin without blaming subsequent plugins", async (t) => {
+  const host = makeFakeHost(t, [
+    { name: "sync-hog", dshGo: { v: 1, capabilities: ["before-send"], contributes: {} } },
+    { name: "next-guard", dshGo: { v: 1, capabilities: ["before-send"], contributes: {} } },
+  ]);
+  const core = new NativeCore(host.ctx, { ...LIMITS, beforeSendTimeoutMs: 40 }, "0.5.0", { storageRoot: host.storageRoot });
+  t.after(() => core.dispose());
+
+  let nextCalls = 0;
+  core.service.onBeforeSend.call({ ctx: host.callerOf(host.entries[0]) }, () => {
+    const end = performance.now() + 70;
+    while (performance.now() < end) { /* intentional sync block exceeding budget */ }
+    return { allow: false, warning: "should be discarded" };
+  });
+  core.service.onBeforeSend.call({ ctx: host.callerOf(host.entries[1]) }, () => {
+    nextCalls++;
+    return { allow: true };
+  });
+
+  const res = await core.hooks.runBeforeSend({
+    plugins: ["sync-hog", "next-guard"],
+    scope: { sessionId: "s1", backend: "dsh" },
+    text: "hello",
+  });
+  assert.equal(res.allow, true);
+  assert.equal(res.warning, undefined);
+  assert.deepEqual(res.timedOut, ["sync-hog"]);
+  assert.equal(nextCalls, 0);
+
+  // 4 more overruns degrade sync-hog while leaving next-guard healthy.
+  for (let i = 0; i < 4; i++) {
+    await core.hooks.runBeforeSend({
+      plugins: ["sync-hog", "next-guard"],
+      scope: { sessionId: "s1", backend: "dsh" },
+      text: "hello",
+    });
+  }
+  assert.equal(core.stateOf(core.plugin("sync-hog")), "degraded");
+  assert.equal(core.stateOf(core.plugin("next-guard")), "ok");
 });

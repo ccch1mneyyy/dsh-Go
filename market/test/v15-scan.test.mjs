@@ -103,6 +103,54 @@ test('offline canvas scanning enforces budgets and detects HTML/JS eval and exte
     false,
   );
 
+  // HTML protocol-relative URL, inline event handler, javascript:/data: script, and sendBeacon/fetch are detected.
+  const protoRelHtml = scan(
+    new Map([['canvas/board/index.html', Buffer.from('<script src="//cdn.evil.example/a.js"></script>')]]),
+    pkg,
+  );
+  assert.ok(protoRelHtml.risk.flags.includes('network'));
+
+  const inlineEventHtml = scan(
+    new Map([['canvas/board/index.html', Buffer.from('<img src="x.png" onerror="alert(1)">')]]),
+    pkg,
+  );
+  assert.ok(inlineEventHtml.risk.flags.includes('obfuscated'));
+
+  const jsUriHtml = scan(
+    new Map([['canvas/board/index.html', Buffer.from('<a href="javascript:alert(1)">x</a>')]]),
+    pkg,
+  );
+  assert.ok(jsUriHtml.risk.flags.includes('obfuscated'));
+
+  const dataJsHtml = scan(
+    new Map([['canvas/board/index.html', Buffer.from('<script src="data:text/javascript,alert(1)"></script>')]]),
+    pkg,
+  );
+  assert.ok(dataJsHtml.risk.flags.includes('obfuscated'));
+
+  const beaconHtml = scan(
+    new Map([['canvas/board/index.html', Buffer.from('<script>navigator.sendBeacon("/x", "1")</script>')]]),
+    pkg,
+  );
+  assert.ok(beaconHtml.risk.flags.includes('network'));
+
+  const fetchHtml = scan(
+    new Map([['canvas/board/index.html', Buffer.from('<script>fetch("/leak")</script>')]]),
+    pkg,
+  );
+  assert.ok(fetchHtml.risk.flags.includes('network'));
+
+  // .wasm inside canvas raises native-code high-risk flag.
+  const wasmCanvas = scan(
+    new Map([
+      ['canvas/board/index.html', Buffer.from('<html></html>')],
+      ['canvas/board/mod.wasm', Buffer.from([0x00, 0x61, 0x73, 0x6d])],
+    ]),
+    pkg,
+  );
+  assert.equal(wasmCanvas.risk.level, 'high');
+  assert.ok(wasmCanvas.risk.flags.includes('native-code'));
+
   // Over file-count budget (> 50 files) fails manifest adaptation.
   const tooMany = new Map([['canvas/board/index.html', Buffer.from('<html></html>')]]);
   for (let i = 0; i < 51; i++) tooMany.set(`canvas/board/f${i}.js`, Buffer.from('export {};'));
@@ -135,13 +183,13 @@ test('pure theme pack and NA v1.5 slots adapt cleanly with distinct IDs and feat
     dshGo: {
       v: 1,
       wants: ['diff'],
-      capabilities: ['hooks', 'attach', 'prompt', 'open-params'],
+      capabilities: ['hooks', 'attach'],
       contributes: {
         'settings.items': [{ id: 's1', group: 'ai', kind: 'toggle', label: 'Auto', backends: ['*'] }],
         'composer.commands': [{ id: 'c1', name: 'check', label: 'Check', description: 'Run check' }],
         'composer.mentions': [{ id: 'm1', prefix: 'issue', label: 'Issues' }],
         'message.fences': [{ id: 'f1', languages: ['sql-plan'], label: 'SQL' }],
-        'diff.actions': [{ id: 'd1', label: 'Review' }],
+        'diff.actions': [{ id: 'd1', label: 'Review', requires: ['prompt', 'open-params'] }],
       },
     },
   });
@@ -160,4 +208,15 @@ test('pure theme pack and NA v1.5 slots adapt cleanly with distinct IDs and feat
     },
   });
   assert.equal(dupId.dshGo.adapted, false);
+
+  // Reserved "settings.items" contribution id fails adaptation.
+  const reservedId = scan(new Map(), {
+    dshGo: {
+      v: 1,
+      contributes: {
+        panels: [{ id: 'settings.items', title: 'Clash' }],
+      },
+    },
+  });
+  assert.equal(reservedId.dshGo.adapted, false);
 });

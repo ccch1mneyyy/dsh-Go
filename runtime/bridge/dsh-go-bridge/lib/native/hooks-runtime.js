@@ -212,11 +212,10 @@ export class HooksRuntime {
     const timedOut = [];
 
     for (const pkg of plugins) {
-      const remaining = Math.floor(deadline - performance.now());
-      if (remaining <= 0) {
-        timedOut.push(pkg);
-        continue;
-      }
+      const startedAt = performance.now();
+      const remaining = deadline - startedAt;
+      // Total budget already exhausted by an earlier hook: fail-open without blaming unrun plugins.
+      if (remaining <= 0) break;
       const rec = this.core.plugin(pkg);
       if (!rec || this.core.stateOf(rec) !== "ok") continue;
       if (!rec.parsed.capabilities?.includes("before-send")) continue;
@@ -240,7 +239,7 @@ export class HooksRuntime {
               attachments: attachments.map((a) => ({ ...a })),
               locale,
             }, { signal: controller.signal })),
-          remaining,
+          Math.max(1, Math.ceil(remaining)),
         );
       } catch (error) {
         controller.abort();
@@ -249,6 +248,17 @@ export class HooksRuntime {
           this.core.violation(pkg, error?.timeout ? "timeout" : "plugin-error", `onBeforeSend: ${errorText(error)}`);
         }
         continue;
+      }
+      // Synchronous blocking inside `call()` resolves before `withTimeout` arms its timer;
+      // measure real elapsed time so the blocking plugin itself is blamed and fails open.
+      const elapsed = performance.now() - startedAt;
+      if (elapsed > remaining) {
+        controller.abort();
+        timedOut.push(pkg);
+        if (stillCurrent()) {
+          this.core.violation(pkg, "timeout", `onBeforeSend: timed out (${Math.round(elapsed)}ms)`);
+        }
+        break;
       }
       if (!stillCurrent()) continue;
       if (res === undefined || res === null) {

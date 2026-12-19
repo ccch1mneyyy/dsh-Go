@@ -2,9 +2,9 @@
 // cached per package.json, then a per-request render (locale, versions, live registrations).
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import { featuresOf, parseCapabilities, RESOURCE_KINDS } from "./capabilities.js";
+import { manifestCapabilitiesOf, parseCapabilities, RESOURCE_KINDS } from "./capabilities.js";
 import { validate as validateEffect } from "./effects.js";
-import { ICON, ID, LIMITS, NEGOTIATED_PLACEMENTS, PLACEMENTS, PRESENTATIONS, PROTOCOL, SEMVER, SURFACES, WANTS } from "./limits.js";
+import { ICON, ID, LIMITS, NEGOTIATED_PLACEMENTS, PLACEMENTS, PRESENTATIONS, PROTOCOL, RESERVED_CONTRIBUTION_IDS, SEMVER, SURFACES, WANTS } from "./limits.js";
 import { dropRejectedRefsV15, parseV15Surface, renderV15Surfaces, V15_ACTION_SURFACES, V15_SURFACES, V15_VIEW_SURFACES } from "./surfaces-v15.js";
 import { parseThemes, renderThemes } from "./themes.js";
 import { chars, compareSemver, isPlainObject, parseBackends, parseText, resolveText, toJson, truncateChars, viewStats } from "./util.js";
@@ -118,15 +118,15 @@ export function parseManifest(pkgJson, pkgDir) {
   out.valid = true;
   if (out.v !== PROTOCOL) return out;   // rendered as unsupported; nothing else to read
 
-  const declaredCaps = Array.isArray(m.capabilities) ? featuresOf(m.capabilities) : [];
+  const declaredCaps = Array.isArray(m.capabilities) ? manifestCapabilitiesOf(m.capabilities) : [];
   // Panel and canvas ids first: strips, settings items and static effects may point at them.
   const panelIds = new Set();
   if (Array.isArray(m.contributes.panels)) {
-    for (const p of m.contributes.panels) if (isPlainObject(p) && typeof p.id === "string" && ID.test(p.id)) panelIds.add(p.id);
+    for (const p of m.contributes.panels) if (isPlainObject(p) && typeof p.id === "string" && ID.test(p.id) && !RESERVED_CONTRIBUTION_IDS.has(p.id)) panelIds.add(p.id);
   }
   const canvasIds = new Set();
   if (declaredCaps.includes("canvas") && Array.isArray(m.contributes.canvases)) {
-    for (const c of m.contributes.canvases) if (isPlainObject(c) && typeof c.id === "string" && ID.test(c.id)) canvasIds.add(c.id);
+    for (const c of m.contributes.canvases) if (isPlainObject(c) && typeof c.id === "string" && ID.test(c.id) && !RESERVED_CONTRIBUTION_IDS.has(c.id)) canvasIds.add(c.id);
   }
 
   for (const surface of Object.keys(m.contributes)) {
@@ -154,6 +154,10 @@ export function parseManifest(pkgJson, pkgDir) {
       for (const k of Object.keys(raw)) if (!ITEM_KEYS[surface].has(k)) issues.push(issue(at(k), "unknown-field", "warn", `unknown key ${k}`));
       if (typeof raw.id !== "string" || !ID.test(raw.id)) {
         issues.push(issue(at("id"), raw.id === undefined ? "missing-field" : "invalid-field", "error", "id must match ^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$"));
+        return;
+      }
+      if (RESERVED_CONTRIBUTION_IDS.has(raw.id)) {
+        issues.push(issue(at("id"), "invalid-field", "error", `id ${raw.id} is reserved`));
         return;
       }
       if (out.ids.has(raw.id)) { issues.push(issue(at("id"), "duplicate-id", "error", `id ${raw.id} is already used by ${out.ids.get(raw.id)}`)); return; }

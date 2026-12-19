@@ -207,6 +207,8 @@ export const LIFECYCLE_EVENTS = ["session.opened", "turn.completed", "agent.tool
 export const APP_LIFECYCLE_EVENTS = ["session.opened", "app.foreground"];
 export const RESERVED_COMMANDS = new Set(["new", "model", "export", "terminal", "features", "compact", "permission", "plan", "goal", "clear", "help"]);
 export const RESERVED_MENTION_PREFIXES = new Set(["file", "files", "session", "sessions", "agent", "subagent"]);
+/** Reserved for the host-level settings feed subscription id (`id: "settings.items"`). */
+export const RESERVED_CONTRIBUTION_IDS = new Set(["settings.items"]);
 export const RESERVED_FENCE_LANGUAGES = new Set([
   "dsh-ui", "dsh-ui-v2", "mermaid", "math", "latex", "tex", "katex", "diff", "patch",
   "json", "yaml", "yml", "toml", "xml", "html", "css", "js", "javascript", "ts", "typescript", "jsx", "tsx",

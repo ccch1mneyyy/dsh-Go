@@ -113,6 +113,10 @@ class NativeCanvasEntryCard extends ConsumerWidget {
     final pluginTitle = ref.watch(nativePluginTitleProvider(canvas.package));
     final pluginIcon = plugin?.icon;
     final icon = nativeIcon(canvas.icon) ?? AppIcons.browser;
+    final fallback = _fallbackPanelOf(plugin, canvas);
+    final subtitle = nativeCanvasWebViewSupported
+        ? l10n.plugslotsSurfaceCanvases
+        : (fallback != null ? fallback.title : l10n.plugslotsCanvasUnavailable);
     return PluginFrame(
       pluginName: pluginTitle,
       icon: pluginIcon,
@@ -120,7 +124,7 @@ class NativeCanvasEntryCard extends ConsumerWidget {
         key: ValueKey('native-canvas-entry|${canvas.package}|${canvas.id}'),
         icon: icon,
         title: canvas.title,
-        subtitle: nativeCanvasWebViewSupported ? l10n.plugslotsSurfaceCanvases : l10n.plugslotsCanvasUnavailable,
+        subtitle: subtitle,
         chevron: true,
         onTap: plugin == null
             ? null

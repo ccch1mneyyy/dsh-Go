@@ -324,6 +324,17 @@ test("attach single-use download + disconnect revocation, and prompt round-trip 
   assert.equal(p1.status, 200);
   const promptId = p1.json.effects[0].promptId;
   assert.equal(promptId.length, 32);
+  // Whitespace-only or control-only text fails required check after cleanBlock + trim (400 bad-request).
+  const blankPrompt = await f.req("/dsh-go/v1/invoke", {
+    method: "POST",
+    body: { v: 1, pkg: "helper", id: "ask", surface: "composer.actions", action: "submit", promptId, stream: ws.conn, userGesture: true, scope: { sessionId: "s1" }, value: { submitted: true, values: { tag: "   \t\n  " } } },
+  });
+  assert.equal(blankPrompt.status, 400);
+  const ctrlPrompt = await f.req("/dsh-go/v1/invoke", {
+    method: "POST",
+    body: { v: 1, pkg: "helper", id: "ask", surface: "composer.actions", action: "submit", promptId, stream: ws.conn, userGesture: true, scope: { sessionId: "s1" }, value: { submitted: true, values: { tag: "\x00\x01\x02" } } },
+  });
+  assert.equal(ctrlPrompt.status, 400);
   const p2 = await f.req("/dsh-go/v1/invoke", {
     method: "POST",
     body: { v: 1, pkg: "helper", id: "ask", surface: "composer.actions", action: "submit", promptId, stream: ws.conn, userGesture: true, scope: { sessionId: "s1" }, value: { submitted: true, values: { tag: "v1.5" } } },
@@ -376,7 +387,9 @@ test("canvas static route enforces auth guard, realpath jail, symlink escape, do
         "ui/index.html": "<!doctype html><script src=\"app.js\"></script>",
         "ui/app.js": "console.log('ok');",
         "ui/.env": "SECRET=1",
+        "ui/.hidden/secret.js": "console.log('hidden');",
         "ui/shell.sh": "echo no",
+        "ui/mod.wasm": Buffer.from([0x00, 0x61, 0x73, 0x6d]),
         "outside.js": "console.log('escaped');",
       },
     },
@@ -387,7 +400,7 @@ test("canvas static route enforces auth guard, realpath jail, symlink escape, do
   assert.equal((await f.req("/dsh-go/v1/canvas/viz/board/_manifest")).status, 401);
   f.setRejection(undefined);
 
-  // Valid _manifest and asset reads with strict headers
+  // Valid _manifest and asset reads with strict headers (.wasm excluded)
   const man = await f.req("/dsh-go/v1/canvas/viz/board/_manifest");
   assert.equal(man.status, 200);
   assert.equal(man.json.entry, "index.html");
@@ -401,12 +414,13 @@ test("canvas static route enforces auth guard, realpath jail, symlink escape, do
   assert.equal(js.buf.toString("utf8"), "console.log('ok');");
   assert.equal(js.headers.get("referrer-policy"), "no-referrer");
 
-  // Dotfile, disallowed extension, and traversal blocked
+  // Dotfile, disallowed extension (including .wasm), and traversal blocked
   assert.equal((await f.req("/dsh-go/v1/canvas/viz/board/.env")).status, 404);
   assert.equal((await f.req("/dsh-go/v1/canvas/viz/board/shell.sh")).status, 404);
+  assert.equal((await f.req("/dsh-go/v1/canvas/viz/board/mod.wasm")).status, 404);
   assert.equal((await f.req("/dsh-go/v1/canvas/viz/board/..%2Foutside.js")).status, 404);
 
-  // Symlink escaping root blocked (if OS permits symlink creation)
+  // Symlink escaping root and root-internal symlinks to hidden/non-whitelisted targets blocked
   const pkgDir = f.entries[0].dir;
   let symlinkCreated = false;
   try {
@@ -417,11 +431,82 @@ test("canvas static route enforces auth guard, realpath jail, symlink escape, do
     assert.equal((await f.req("/dsh-go/v1/canvas/viz/board/escape.js")).status, 404);
     assert.equal((await f.req("/dsh-go/v1/canvas/viz/board/_manifest")).status, 403);
     rmSync(join(pkgDir, "ui", "escape.js"));
+
+    // Root-internal symlink to dotfile (ui/leak.js -> ui/.env)
+    symlinkSync(join(pkgDir, "ui", ".env"), join(pkgDir, "ui", "leak.js"));
+    assert.equal((await f.req("/dsh-go/v1/canvas/viz/board/leak.js")).status, 404);
+    assert.equal((await f.req("/dsh-go/v1/canvas/viz/board/_manifest")).status, 403);
+    rmSync(join(pkgDir, "ui", "leak.js"));
+
+    // Root-internal symlink to non-whitelisted extension (ui/leak.json -> ui/shell.sh)
+    symlinkSync(join(pkgDir, "ui", "shell.sh"), join(pkgDir, "ui", "leak.json"));
+    assert.equal((await f.req("/dsh-go/v1/canvas/viz/board/leak.json")).status, 404);
+    assert.equal((await f.req("/dsh-go/v1/canvas/viz/board/_manifest")).status, 403);
+    rmSync(join(pkgDir, "ui", "leak.json"));
   }
+  // Directory symlink inside root (ui/pub -> ui/.hidden) blocked even via Windows junction
+  let dirLinkCreated = false;
+  try {
+    symlinkSync(join(pkgDir, "ui", ".hidden"), join(pkgDir, "ui", "pub"), process.platform === "win32" ? "junction" : "dir");
+    dirLinkCreated = true;
+  } catch {}
+  if (dirLinkCreated) {
+    assert.equal((await f.req("/dsh-go/v1/canvas/viz/board/pub/secret.js")).status, 404);
+    assert.equal((await f.req("/dsh-go/v1/canvas/viz/board/_manifest")).status, 403);
+    rmSync(join(pkgDir, "ui", "pub"), { recursive: true, force: true });
+  }
+
+  // Deep directory (>8 levels) -> 413 on _manifest and 404 on direct GET
+  const deepDir = join(pkgDir, "ui", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "d9");
+  mkdirSync(deepDir, { recursive: true });
+  writeFileSync(join(deepDir, "deep.js"), "1");
+  assert.equal((await f.req("/dsh-go/v1/canvas/viz/board/_manifest")).status, 413);
+  assert.equal((await f.req("/dsh-go/v1/canvas/viz/board/d1/d2/d3/d4/d5/d6/d7/d8/d9/deep.js")).status, 404);
+  rmSync(join(pkgDir, "ui", "d1"), { recursive: true, force: true });
+
+  // Too many non-whitelisted entries (>500) -> 413 even when whitelisted count <= 50
+  mkdirSync(join(pkgDir, "ui", "junk"), { recursive: true });
+  for (let i = 0; i < 505; i++) writeFileSync(join(pkgDir, "ui", "junk", `n${i}.txt`), "x");
+  assert.equal((await f.req("/dsh-go/v1/canvas/viz/board/_manifest")).status, 413);
+  rmSync(join(pkgDir, "ui", "junk"), { recursive: true, force: true });
 
   // Over-file-count budget (>50 files) -> 413
   for (let i = 0; i < 50; i++) writeFileSync(join(pkgDir, "ui", `f${i}.js`), "1");
   assert.equal((await f.req("/dsh-go/v1/canvas/viz/board/_manifest")).status, 413);
+});
+
+test("mentions/query enforces aggregated 16 KiB response byte cap across multiple sources", async (t) => {
+  const specs = Array.from({ length: 6 }, (_, i) => ({
+    name: `mention-p${i}`,
+    dshGo: {
+      v: 1,
+      contributes: {
+        "composer.mentions": [
+          { id: `m${i}a`, prefix: `p${i}a`, label: `P${i}A`, backends: ["*"] },
+          { id: `m${i}b`, prefix: `p${i}b`, label: `P${i}B`, backends: ["*"] },
+        ],
+      },
+    },
+  }));
+  const f = await startFixture(t, specs);
+  for (let i = 0; i < specs.length; i++) {
+    const svc = f.serviceOf(i);
+    for (const suffix of ["a", "b"]) {
+      svc.mention(`m${i}${suffix}`, () => Array.from({ length: 10 }, (_, j) => ({
+        label: `Item ${i}${suffix}-${j}`.padEnd(40, "x"),
+        detail: "d".repeat(60),
+        insertText: `@p${i}${suffix}:${j}:` + "z".repeat(230),
+      })));
+    }
+  }
+  const res = await f.req("/dsh-go/v1/mentions/query", {
+    method: "POST",
+    body: { v: 1, query: "x", scope: { sessionId: "s1", backend: "dsh" } },
+  });
+  assert.equal(res.status, 200);
+  assert.ok(res.json.items.length > 0);
+  assert.ok(res.json.items.length < 120, "aggregated response must truncate before all 120 items");
+  assert.ok(res.buf.length <= 16384, `expected <= 16384 bytes, got ${res.buf.length}`);
 });
 
 test("HTTP hooks/before-send, hooks/event and DELETE storage/<pkg> routes work end-to-end", async (t) => {

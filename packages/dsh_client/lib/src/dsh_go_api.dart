@@ -77,7 +77,7 @@ List<String> dshGoParseBackends(Object? value) {
       if (out.length >= 16) break;
     }
   }
-  return List.unmodifiable(out);
+  return out.isEmpty ? dshGoDefaultBackends : List.unmodifiable(out);
 }
 
 /// Whether [backends] allows rendering on [backend] (`'dsh'` or an external agent id).
@@ -591,6 +591,32 @@ class DshGoOption {
   int get hashCode => Object.hash(value, label);
 }
 
+/// One per-turn footnote feed declared on `turn.note`.
+class DshGoTurnNote {
+  const DshGoTurnNote({
+    required this.id,
+    this.ready = false,
+    this.backends = dshGoDefaultBackends,
+  });
+
+  static DshGoTurnNote? fromJson(Object? json) {
+    final map = asMap(json);
+    final id = asString(map?['id']);
+    if (map == null || id == null || id.isEmpty) return null;
+    return DshGoTurnNote(
+      id: id,
+      ready: asBool(map['ready']) ?? false,
+      backends: dshGoParseBackends(map['backends']),
+    );
+  }
+
+  final String id;
+  final bool ready;
+  final List<String> backends;
+
+  bool supportsBackend(String backend) => dshGoMatchesBackend(backends, backend);
+}
+
 /// A settings row contributed to `settings.items`.
 class DshGoSettingsItem {
   const DshGoSettingsItem({
@@ -604,6 +630,7 @@ class DshGoSettingsItem {
     this.panel,
     this.effects = const [],
     this.defaultValue,
+    this.live = false,
     this.ready = true,
     this.requires = const [],
     this.backends = dshGoDefaultBackends,
@@ -641,6 +668,7 @@ class DshGoSettingsItem {
       panel: panel,
       effects: _effects(map['effect']),
       defaultValue: map['defaultValue'],
+      live: asBool(map['live']) ?? false,
       ready: asBool(map['ready']) ?? true,
       requires: asStringList(map['requires']),
       backends: dshGoParseBackends(map['backends']),
@@ -657,6 +685,7 @@ class DshGoSettingsItem {
   final String? panel;
   final List<JsonMap> effects;
   final Object? defaultValue;
+  final bool live;
   final bool ready;
   final List<String> requires;
   final List<String> backends;
@@ -1101,6 +1130,7 @@ class DshGoPlugin {
     this.composerTools = const [],
     this.sessionActions = const [],
     this.turnNotes = const [],
+    this.turnNoteItems = const [],
     this.settingsItems = const [],
     this.chatHeaderActions = const [],
     this.emptyStateStarters = const [],
@@ -1134,6 +1164,7 @@ class DshGoPlugin {
       for (final item in asListOrEmpty(contributes[key])) ?parse(item),
     ];
     final state = asString(map['state']) ?? 'ok';
+    final turnNoteItems = list(DshGoSurfaces.turnNote, DshGoTurnNote.fromJson);
     return DshGoPlugin(
       pkg: pkg,
       version: asString(map['version']),
@@ -1149,9 +1180,10 @@ class DshGoPlugin {
       composerTools: list(DshGoSurfaces.composerTools, DshGoAction.fromJson),
       sessionActions: list(DshGoSurfaces.sessionActions, DshGoAction.fromJson),
       turnNotes: [
-        for (final item in asListOrEmpty(contributes[DshGoSurfaces.turnNote]))
-          if (asMap(item) case final note? when asBool(note['ready']) ?? false) ?asString(note['id']),
+        for (final note in turnNoteItems)
+          if (note.ready) note.id,
       ],
+      turnNoteItems: turnNoteItems,
       settingsItems: list(DshGoSurfaces.settingsItems, DshGoSettingsItem.fromJson),
       chatHeaderActions: list(DshGoSurfaces.chatHeaderActions, DshGoAction.fromJson),
       emptyStateStarters: list(DshGoSurfaces.emptyStateStarters, DshGoStarter.fromJson),
@@ -1194,6 +1226,7 @@ class DshGoPlugin {
   final List<DshGoAction> composerTools;
   final List<DshGoAction> sessionActions;
   final List<String> turnNotes;
+  final List<DshGoTurnNote> turnNoteItems;
 
   /// NA v1.5 contributions.
   final List<DshGoSettingsItem> settingsItems;
@@ -1720,7 +1753,7 @@ extension DshGoApi on DshClient {
             'plugins': bounded,
             'scope': scope.toJson(),
             'text': text,
-            if (attachments.isNotEmpty) 'attachments': [for (final a in attachments) a.toJson()],
+            if (attachments.isNotEmpty) 'attachments': [for (final a in attachments.take(16)) a.toJson()],
             'locale': ?locale,
           }, timeout: timeout)
           .timeout(timeout);
@@ -2375,11 +2408,11 @@ class DshGoPromptField {
   static DshGoPromptField? fromJson(Object? json) {
     final map = asMap(json);
     final name = asString(map?['name']);
-    final kind = asString(map?['kind']);
+    final kind = asString(map?['type']);
     final label = asString(map?['label']);
     if (map == null ||
         name == null ||
-        !RegExp(r'^[A-Za-z][A-Za-z0-9_-]{0,31}$').hasMatch(name) ||
+        !RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$').hasMatch(name) ||
         kind == null ||
         !dshGoPromptFieldKinds.contains(kind) ||
         label == null ||
@@ -2395,7 +2428,7 @@ class DshGoPromptField {
       label: label.trim(),
       placeholder: asString(map['placeholder']),
       required: asBool(map['required']) ?? false,
-      defaultValue: map['defaultValue'],
+      defaultValue: map['default'],
       maxLength: maxLength?.clamp(1, 500),
       min: map['min'] is num ? (map['min'] as num).toDouble() : null,
       max: map['max'] is num ? (map['max'] as num).toDouble() : null,

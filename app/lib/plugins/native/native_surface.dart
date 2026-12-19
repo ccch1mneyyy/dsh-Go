@@ -55,25 +55,37 @@ class NativeSurfaceKey {
   String toString() => 'NativeSurfaceKey($package/$id, $scope)';
 }
 
-/// The plugins' notes on one turn (`turn.note`), for its footnote; null without any. A
-/// conversation with no such plugin subscribes to nothing.
-final nativeTurnNoteProvider = Provider.autoDispose.family<NativeTurnNotes?, (String, int)>((ref, key) {
-  final (sessionId, turn) = key;
+/// The plugins' notes on one turn (`turn.note`) filtered for [backend] (`'dsh'`
+/// or an external agent backend id); null without any. A conversation with no
+/// matching plugin subscribes to nothing.
+final nativeTurnNoteForBackendProvider = Provider.autoDispose.family<NativeTurnNotes?, (String, int, String)>((
+  ref,
+  key,
+) {
+  final (sessionId, turn, backend) = key;
   final plugins = ref.watch(nativeContributionsProvider).plugins;
   final notes = <NativeTurnNote>[];
   var followed = 0;
   for (final p in plugins) {
     if (notes.length >= NativeLimits.turnNotesShown || followed >= NativeLimits.turnNoteFeeds) break;
-    if (p.turnNotes.isEmpty || !ref.watch(nativeSurfaceOnProvider((p.package, NativeSurface.turnNote)))) continue;
+    final feeds = p.turnNoteFeeds.isNotEmpty
+        ? p.turnNoteFeeds
+        : [for (final id in p.turnNotes) NativeTurnNoteFeed(package: p.package, id: id)];
+    final matching = [
+      for (final feed in feeds)
+        if (feed.supportsBackend(backend)) feed,
+    ];
+    if (matching.isEmpty || !ref.watch(nativeSurfaceOnProvider((p.package, NativeSurface.turnNote)))) continue;
     followed++;
-    for (final id in p.turnNotes) {
+    final scope = backend == 'dsh' ? DshGoScope(sessionId: sessionId) : DshGoScope(sessionId: sessionId, backend: backend);
+    for (final feed in matching) {
       final data = ref.watch(
         nativeSurfaceProvider(
           NativeSurfaceKey(
             package: p.package,
             surface: NativeSurface.turnNote,
-            id: id,
-            scope: DshGoScope(sessionId: sessionId),
+            id: feed.id,
+            scope: scope,
           ),
         ).select((s) => s.data),
       );
@@ -86,15 +98,24 @@ final nativeTurnNoteProvider = Provider.autoDispose.family<NativeTurnNotes?, (St
   return notes.isEmpty ? null : NativeTurnNotes(notes);
 });
 
+/// The plugins' notes on one turn (`turn.note`) for the default `'dsh'` backend.
+final nativeTurnNoteProvider = Provider.autoDispose.family<NativeTurnNotes?, (String, int)>((ref, key) {
+  final (sessionId, turn) = key;
+  return ref.watch(nativeTurnNoteForBackendProvider((sessionId, turn, 'dsh')));
+});
+
 /// One plugin's dynamic values for `settings.items` (one host-level
-/// subscription per plugin: `id: "settings.items", scope: {}`).
+/// subscription per plugin: `id: "settings.items", scope: {}`). Only subscribes
+/// when the plugin registered a live settings feed (`item.live == true`).
 final nativeSettingsValuesProvider = Provider.autoDispose.family<Map<String, Object?>, String>((ref, package) {
   final enabled = ref.watch(nativeSurfaceOnProvider((package, NativeSurface.settingsItems)));
   if (!enabled) return const {};
-  final hasItems = ref.watch(
-    nativeContributionsProvider.select((c) => c.plugin(package)?.settingsItems.isNotEmpty ?? false),
+  final hasLiveItems = ref.watch(
+    nativeContributionsProvider.select(
+      (c) => c.plugin(package)?.settingsItems.any((item) => item.live) ?? false,
+    ),
   );
-  if (!hasItems) return const {};
+  if (!hasLiveItems) return const {};
   final data = ref.watch(
     nativeSurfaceProvider(
       NativeSurfaceKey(
@@ -242,7 +263,8 @@ class NativeSurfaceController extends Notifier<NativeSurfaceState> {
           NativeSurface.overviewCards => plugin.overviewCards.any((card) => card.id == key.id),
           NativeSurface.composerDocks => plugin.composerDocks.any((dock) => dock.id == key.id),
           NativeSurface.turnNote => plugin.turnNotes.contains(key.id),
-          NativeSurface.settingsItems => plugin.settingsItems.isNotEmpty && key.id == DshGoSurfaces.settingsItems,
+          NativeSurface.settingsItems =>
+            plugin.settingsItems.any((item) => item.live) && key.id == DshGoSurfaces.settingsItems,
           NativeSurface.drawerSessionBadge => plugin.drawerSessionBadges.any((b) => b.id == key.id),
           NativeSurface.canvases => plugin.canvases.any((c) => c.id == key.id),
           _ => plugin.strips.any((strip) => strip.id == key.id),

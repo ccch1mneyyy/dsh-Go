@@ -417,7 +417,7 @@
           "type": "array",
           "uniqueItems": true,
           "items": {
-            "$ref": "manifest.schema.json#/$defs/capability"
+            "$ref": "manifest.schema.json#/$defs/feature"
           }
         },
         "backends": {
@@ -601,7 +601,7 @@
           "type": "array",
           "uniqueItems": true,
           "items": {
-            "$ref": "manifest.schema.json#/$defs/capability"
+            "$ref": "manifest.schema.json#/$defs/feature"
           }
         },
         "backends": {
@@ -649,7 +649,7 @@
           "type": "array",
           "uniqueItems": true,
           "items": {
-            "$ref": "manifest.schema.json#/$defs/capability"
+            "$ref": "manifest.schema.json#/$defs/feature"
           }
         },
         "backends": {
@@ -694,7 +694,7 @@
           "type": "array",
           "uniqueItems": true,
           "items": {
-            "$ref": "manifest.schema.json#/$defs/capability"
+            "$ref": "manifest.schema.json#/$defs/feature"
           }
         },
         "backends": {
@@ -719,7 +719,7 @@
           "type": "array",
           "uniqueItems": true,
           "items": {
-            "$ref": "manifest.schema.json#/$defs/capability"
+            "$ref": "manifest.schema.json#/$defs/feature"
           }
         },
         "backends": {
@@ -753,7 +753,7 @@
           "type": "array",
           "uniqueItems": true,
           "items": {
-            "$ref": "manifest.schema.json#/$defs/capability"
+            "$ref": "manifest.schema.json#/$defs/feature"
           }
         },
         "backends": {
@@ -805,7 +805,7 @@
           "type": "array",
           "uniqueItems": true,
           "items": {
-            "$ref": "manifest.schema.json#/$defs/capability"
+            "$ref": "manifest.schema.json#/$defs/feature"
           }
         },
         "backends": {
@@ -860,7 +860,7 @@
           "type": "array",
           "uniqueItems": true,
           "items": {
-            "$ref": "manifest.schema.json#/$defs/capability"
+            "$ref": "manifest.schema.json#/$defs/feature"
           }
         },
         "backends": {
@@ -898,7 +898,7 @@
           "type": "array",
           "uniqueItems": true,
           "items": {
-            "$ref": "manifest.schema.json#/$defs/capability"
+            "$ref": "manifest.schema.json#/$defs/feature"
           }
         },
         "backends": {
@@ -941,7 +941,7 @@
           "type": "array",
           "uniqueItems": true,
           "items": {
-            "$ref": "manifest.schema.json#/$defs/capability"
+            "$ref": "manifest.schema.json#/$defs/feature"
           }
         },
         "backends": {
@@ -983,7 +983,7 @@
           "type": "array",
           "uniqueItems": true,
           "items": {
-            "$ref": "manifest.schema.json#/$defs/capability"
+            "$ref": "manifest.schema.json#/$defs/feature"
           }
         },
         "backends": {
@@ -1106,7 +1106,7 @@
           "type": "array",
           "uniqueItems": true,
           "items": {
-            "$ref": "manifest.schema.json#/$defs/capability"
+            "$ref": "manifest.schema.json#/$defs/feature"
           }
         },
         "backends": {

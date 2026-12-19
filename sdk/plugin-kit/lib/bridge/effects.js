@@ -350,7 +350,18 @@ export function validate(e, opts) {
       if (e.params !== undefined) {
         const p = validateOpenParams(targetPage, e.params);
         if (p.error) return bad(p.error);
-        if (p.params !== undefined) return { effect: { type: "open", page: targetPage, params: p.params } };
+        if (p.params !== undefined) {
+          if (!opts.static && opts.capabilities !== undefined && !(opts.capabilities.features ?? []).includes("open-params")) {
+            if (targetPage === "session") {
+              return { issue: { code: "unknown-effect", message: "open-params is not supported by this app; dropped", violation: false } };
+            }
+            return {
+              effect: { type: "open", page: targetPage },
+              issue: { code: "unknown-effect", message: "open-params is not supported by this app; params dropped", violation: false },
+            };
+          }
+          return { effect: { type: "open", page: targetPage, params: p.params } };
+        }
       }
       return { effect: { type: "open", page: targetPage } };
     }

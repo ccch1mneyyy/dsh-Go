@@ -4,7 +4,7 @@ import { statSync } from "node:fs";
 import { validate as validateEffect } from "./effects.js";
 import {
   COMMAND_NAME, FENCE_LANGUAGE, FILE_EXTENSION, ICON, ID, LIMITS, MENTION_PREFIX,
-  NEGOTIATED_PLACEMENTS, PLACEMENTS, PRESENTATIONS, RESERVED_COMMANDS,
+  NEGOTIATED_PLACEMENTS, PLACEMENTS, PRESENTATIONS, RESERVED_COMMANDS, RESERVED_CONTRIBUTION_IDS,
   RESERVED_FENCE_LANGUAGES, RESERVED_MENTION_PREFIXES, SETTINGS_GROUPS, SETTINGS_KINDS,
 } from "./limits.js";
 import { chars, isPlainObject, parseBackends, parseText, resolveText, truncateChars } from "./util.js";
@@ -150,6 +150,10 @@ export function parseV15Surface(surface, list, ctx) {
     }
     if (typeof raw.id !== "string" || !ID.test(raw.id)) {
       push(at("id"), raw.id === undefined ? "missing-field" : "invalid-field", "error", "id must match ^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$");
+      return;
+    }
+    if (RESERVED_CONTRIBUTION_IDS.has(raw.id)) {
+      push(at("id"), "invalid-field", "error", `id ${raw.id} is reserved`);
       return;
     }
     if (out.ids.has(raw.id)) { push(at("id"), "duplicate-id", "error", `id ${raw.id} is already used by ${out.ids.get(raw.id)}`); return; }
@@ -553,8 +557,12 @@ export function renderV15Surfaces(parsed, caps, live, row, issues, ptr) {
 
   if (parsed.items.canvases !== undefined) {
     const canvasSupported = features.includes("canvas");
+    const readyPanels = new Set(row.contributes.panels.filter((p) => p.ready).map((p) => p.id));
     row.contributes.canvases = parsed.items.canvases.map((it) => {
       const reg = live.canvases?.get(it.id);
+      const fallbackReady = it.fallbackPanel !== undefined && readyPanels.has(it.fallbackPanel);
+      const otherRequiresOk = (it.requires ?? []).filter((x) => x !== "canvas").every((x) => features.includes(x));
+      const ready = (canvasSupported && supports(it)) || (fallbackReady && otherRequiresOk);
       return {
         id: it.id,
         title: text(it.title, LIMITS.textChars.canvasTitle, itemPtr("canvases", it, "title")),
@@ -563,7 +571,7 @@ export function renderV15Surfaces(parsed, caps, live, row, issues, ptr) {
         ...(it.presentation === undefined ? {} : { presentation: it.presentation }),
         ...(it.fallbackPanel === undefined ? {} : { fallbackPanel: it.fallbackPanel }),
         ...commonOpt(it),
-        ready: canvasSupported && supports(it),
+        ready,
         live: reg?.data === true,
       };
     });

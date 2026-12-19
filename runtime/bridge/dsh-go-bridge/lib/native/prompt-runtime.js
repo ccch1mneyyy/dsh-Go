@@ -115,17 +115,27 @@ export class PromptRuntime {
       const values = {};
       for (const field of entry.fields) {
         const raw = val.values[field.name];
+        if (field.type === "text") {
+          if (raw === undefined || raw === null) {
+            if (field.required) this.fail(400, "bad-request", `prompt field ${field.name} is required`);
+            continue;
+          }
+          if (typeof raw !== "string") this.fail(400, "bad-request", `prompt field ${field.name} must be a string`);
+          const text = cleanBlock(raw);
+          if (text.trim() === "") {
+            if (field.required) this.fail(400, "bad-request", `prompt field ${field.name} is required`);
+            continue;
+          }
+          const max = field.maxLength ?? LIMITS.promptTextMaxChars;
+          if (chars(text) > max) this.fail(400, "bad-request", `prompt field ${field.name} exceeds ${max} characters`);
+          values[field.name] = text;
+          continue;
+        }
         if (raw === undefined || raw === null || raw === "") {
           if (field.required) this.fail(400, "bad-request", `prompt field ${field.name} is required`);
           continue;
         }
-        if (field.type === "text") {
-          if (typeof raw !== "string") this.fail(400, "bad-request", `prompt field ${field.name} must be a string`);
-          const text = cleanBlock(raw);
-          const max = field.maxLength ?? LIMITS.promptTextMaxChars;
-          if (chars(text) > max) this.fail(400, "bad-request", `prompt field ${field.name} exceeds ${max} characters`);
-          values[field.name] = text;
-        } else if (field.type === "number") {
+        if (field.type === "number") {
           if (typeof raw !== "number" || !Number.isFinite(raw)) this.fail(400, "bad-request", `prompt field ${field.name} must be a finite number`);
           if (field.min !== undefined && raw < field.min) this.fail(400, "bad-request", `prompt field ${field.name} is below min`);
           if (field.max !== undefined && raw > field.max) this.fail(400, "bad-request", `prompt field ${field.name} is above max`);

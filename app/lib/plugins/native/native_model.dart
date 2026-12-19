@@ -428,6 +428,32 @@ class NativePanel {
       Object.hash(package, id, title, icon, live, micro, sheet, Object.hashAll(backends), Object.hashAllUnordered(placement));
 }
 
+/// One per-turn footnote feed declared on `turn.note` with backend filter.
+@immutable
+class NativeTurnNoteFeed {
+  const NativeTurnNoteFeed({
+    required this.package,
+    required this.id,
+    this.backends = dshGoDefaultBackends,
+  });
+
+  final String package;
+  final String id;
+  final List<String> backends;
+
+  bool supportsBackend(String backend) => dshGoMatchesBackend(backends, backend);
+
+  @override
+  bool operator ==(Object other) =>
+      other is NativeTurnNoteFeed &&
+      other.package == package &&
+      other.id == id &&
+      listEquals(other.backends, backends);
+
+  @override
+  int get hashCode => Object.hash(package, id, Object.hashAll(backends));
+}
+
 /// One settings row contributed by a plugin (`settings.items`).
 @immutable
 class NativeSettingsItem {
@@ -443,6 +469,7 @@ class NativeSettingsItem {
     this.panel,
     this.effects = const [],
     this.defaultValue,
+    this.live = false,
     this.backends = dshGoDefaultBackends,
   });
 
@@ -457,6 +484,7 @@ class NativeSettingsItem {
   final String? panel;
   final List<Map<String, Object?>> effects;
   final Object? defaultValue;
+  final bool live;
   final List<String> backends;
 
   bool supportsBackend(String backend) => dshGoMatchesBackend(backends, backend);
@@ -473,12 +501,25 @@ class NativeSettingsItem {
       other.icon == icon &&
       other.panel == panel &&
       other.defaultValue == defaultValue &&
+      other.live == live &&
       listEquals(other.options, options) &&
       listEquals(other.backends, backends);
 
   @override
-  int get hashCode =>
-      Object.hash(package, id, group, kind, label, subtitle, icon, panel, defaultValue, Object.hashAll(options));
+  int get hashCode => Object.hash(
+    package,
+    id,
+    group,
+    kind,
+    label,
+    subtitle,
+    icon,
+    panel,
+    defaultValue,
+    live,
+    Object.hashAll(options),
+    Object.hashAll(backends),
+  );
 }
 
 /// One starter suggestion on the empty chat screen (`emptyState.starters`).
@@ -837,6 +878,7 @@ class NativePlugin {
     this.composerTools = const [],
     this.sessionActions = const [],
     this.turnNotes = const [],
+    this.turnNoteFeeds = const [],
     this.settingsItems = const [],
     this.chatHeaderActions = const [],
     this.emptyStateStarters = const [],
@@ -885,6 +927,9 @@ class NativePlugin {
 
   /// Ids of its per-turn notes.
   final List<String> turnNotes;
+
+  /// Per-turn note feeds with backend filter metadata.
+  final List<NativeTurnNoteFeed> turnNoteFeeds;
 
   /// NA v1.5 contributions.
   final List<NativeSettingsItem> settingsItems;
@@ -972,6 +1017,7 @@ class NativePlugin {
       listEquals(other.composerTools, composerTools) &&
       listEquals(other.sessionActions, sessionActions) &&
       listEquals(other.turnNotes, turnNotes) &&
+      listEquals(other.turnNoteFeeds, turnNoteFeeds) &&
       listEquals(other.settingsItems, settingsItems) &&
       listEquals(other.chatHeaderActions, chatHeaderActions) &&
       listEquals(other.emptyStateStarters, emptyStateStarters) &&
@@ -1157,6 +1203,7 @@ NativePlugin _plugin(DshGoPlugin p, Set<String> features) {
           panel: item.panel,
           effects: item.effects,
           defaultValue: item.defaultValue,
+          live: item.live,
           backends: item.backends,
         ),
   ];
@@ -1295,7 +1342,11 @@ NativePlugin _plugin(DshGoPlugin p, Set<String> features) {
     if (p.capabilities.contains('canvas'))
       for (final c
           in p.canvases
-              .where((x) => x.ready && (x.requires.every(features.contains) || x.fallbackPanel != null))
+              .where(
+                (x) =>
+                    x.ready &&
+                    x.requires.every((f) => features.contains(f) || (f == 'canvas' && x.fallbackPanel != null)),
+              )
               .take(NativeLimits.canvasesPerPlugin))
         if (validPlacement(c.placement) case final placement when placement.isNotEmpty)
           NativeCanvas(
@@ -1316,7 +1367,15 @@ NativePlugin _plugin(DshGoPlugin p, Set<String> features) {
   final menu = actions(NativeSurface.messageActions, p.messageActions, NativeLimits.menuLabelMax);
   final tools = actions(NativeSurface.composerTools, p.composerTools, NativeLimits.toolLabelMax);
   final sessionActions = actions(NativeSurface.sessionActions, p.sessionActions, NativeLimits.menuLabelMax);
-  final turnNotes = p.turnNotes.take(1).toList();
+  final turnNoteFeeds = p.turnNoteItems.isNotEmpty
+      ? [
+          for (final n in p.turnNoteItems.where((x) => x.ready).take(1))
+            NativeTurnNoteFeed(package: p.pkg, id: n.id, backends: n.backends),
+        ]
+      : [
+          for (final id in p.turnNotes.take(1)) NativeTurnNoteFeed(package: p.pkg, id: id),
+        ];
+  final turnNotes = [for (final n in turnNoteFeeds) n.id];
   return NativePlugin(
     package: p.pkg,
     title: p.title,
@@ -1333,6 +1392,7 @@ NativePlugin _plugin(DshGoPlugin p, Set<String> features) {
     composerTools: List.unmodifiable(tools),
     sessionActions: List.unmodifiable(sessionActions),
     turnNotes: List.unmodifiable(turnNotes),
+    turnNoteFeeds: List.unmodifiable(turnNoteFeeds),
     settingsItems: List.unmodifiable(settingsItems),
     chatHeaderActions: List.unmodifiable(chatHeaderActions),
     emptyStateStarters: List.unmodifiable(emptyStateStarters),

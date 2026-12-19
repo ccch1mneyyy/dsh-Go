@@ -19,29 +19,53 @@ export class StorageError extends Error {
   }
 }
 
-/** Bijective directory encoding that avoids slashes, traversal and Windows reserved device names. */
+const PKG_DECODE_MAP = { "%25": "%", "%5f": "_", "%2e": "." };
+
+function encodePkgPart(part) {
+  return part.replace(/%/g, "%25").replace(/_/g, "%5f").replace(/\.+$/, (dots) => "%2e".repeat(dots.length));
+}
+
+function decodePkgPart(part) {
+  if (part === "" || part.includes("_") || part.includes("/") || part.includes("\\")) return undefined;
+  if (/%(?!(?:25|5f|2e))/.test(part)) return undefined;
+  return part.replace(/%(?:25|5f|2e)/g, (m) => PKG_DECODE_MAP[m]);
+}
+
+/**
+ * Strictly bijective directory encoding for valid PKG names.
+ * Escapes `%` and `_` before mapping scoped `/` to `__`, prefixes unscoped packages with `_`
+ * (avoiding Windows reserved device names), and percent-encodes trailing dots (preventing
+ * Windows NTFS trailing-dot aliasing such as `foo.` vs `foo`).
+ */
 export function safePkgDirName(pkg) {
   if (typeof pkg !== "string" || !PKG.test(pkg)) throw new StorageError("invalid-package", "invalid package name");
   if (pkg.startsWith("@")) {
-    const [scope, name] = pkg.split("/");
+    const slash = pkg.indexOf("/");
+    const scope = pkg.slice(0, slash).replace(/%/g, "%25").replace(/_/g, "%5f");
+    const name = encodePkgPart(pkg.slice(slash + 1));
     return `${scope}__${name}`;
   }
-  return `_${pkg}`;
+  return `_${encodePkgPart(pkg)}`;
 }
 
 export function decodePkgDirName(dirName) {
   if (typeof dirName !== "string" || dirName === "") return undefined;
+  let pkg;
   if (dirName.startsWith("@")) {
-    const idx = dirName.indexOf("__");
-    if (idx <= 1 || idx === dirName.length - 2) return undefined;
-    const pkg = `${dirName.slice(0, idx)}/${dirName.slice(idx + 2)}`;
-    return PKG.test(pkg) ? pkg : undefined;
+    const parts = dirName.split("__");
+    if (parts.length !== 2) return undefined;
+    const scope = decodePkgPart(parts[0]);
+    const name = decodePkgPart(parts[1]);
+    if (scope === undefined || name === undefined) return undefined;
+    pkg = `${scope}/${name}`;
+  } else if (dirName.startsWith("_")) {
+    const name = decodePkgPart(dirName.slice(1));
+    if (name === undefined || name.startsWith("@")) return undefined;
+    pkg = name;
+  } else {
+    return undefined;
   }
-  if (dirName.startsWith("_")) {
-    const pkg = dirName.slice(1);
-    return PKG.test(pkg) ? pkg : undefined;
-  }
-  return undefined;
+  return PKG.test(pkg) && safePkgDirName(pkg) === dirName ? pkg : undefined;
 }
 
 const sessionHash = (sessionId) => createHash("sha256").update(sessionId).digest("hex");
@@ -122,11 +146,12 @@ export class PluginStorage {
   }
 
   #serialized(pkg, fn) {
-    const prev = this.queues.get(pkg) ?? Promise.resolve();
+    const key = safePkgDirName(pkg);
+    const prev = this.queues.get(key) ?? Promise.resolve();
     const next = prev.then(fn, fn);
     const tail = next.then(() => {}, () => {});
-    this.queues.set(pkg, tail);
-    tail.finally(() => { if (this.queues.get(pkg) === tail) this.queues.delete(pkg); });
+    this.queues.set(key, tail);
+    tail.finally(() => { if (this.queues.get(key) === tail) this.queues.delete(key); });
     return next;
   }
 

@@ -277,4 +277,111 @@ test("effects v1.5: open params anti-injection, canvas fallback, attach and prom
   assert.equal(normalizeEffects(promptEff, { panels, capabilities: fullCaps, userGesture: true, promptResult: true }).violation, true);
   assert.equal(normalizeEffects([promptEff, promptEff], { panels, capabilities: fullCaps, userGesture: true }).violation, true);
   assert.equal(normalizeEffects(promptEff, { panels, capabilities: fullCaps, userGesture: false }).violation, true);
+
+  // open.params requires negotiated `open-params` feature: stripped on other pages, drops `session` whole (no violation).
+  const noOpenParamsCaps = { declared: ["canvas"], features: ["canvas"] };
+  const strippedTerm = normalizeEffects({ type: "open", page: "terminal", params: { cwd: "/repo" } }, { panels, capabilities: noOpenParamsCaps });
+  assert.equal(strippedTerm.violation, false);
+  assert.deepEqual(strippedTerm.effects, [{ type: "open", page: "terminal" }]);
+  assert.equal(strippedTerm.issues[0].code, "unknown-effect");
+
+  const droppedSession = normalizeEffects({ type: "open", page: "session", params: { sessionId: "s1" } }, { panels, capabilities: noOpenParamsCaps });
+  assert.equal(droppedSession.violation, false);
+  assert.deepEqual(droppedSession.effects, []);
+  assert.equal(droppedSession.issues[0].code, "unknown-effect");
+
+  const fallbackNoParams = normalizeEffects({ type: "open", page: "canvas:c1", params: { tab: "a" } }, {
+    panels, canvases, canvasFallbacks, capabilities: { declared: ["canvas"], features: [] },
+  });
+  assert.equal(fallbackNoParams.violation, false);
+  assert.deepEqual(fallbackNoParams.effects, [{ type: "open", page: "panel:p1" }]);
+  assert.equal(fallbackNoParams.issues[0].code, "unknown-effect");
+});
+
+test("canvas fallbackPanel readiness without WebView, app features in requires, and reserved settings.items id", (t) => {
+  const dir = makeTempPkg(t, {
+    "views/fb.json": JSON.stringify({ type: "text", text: "Fallback" }),
+    "ui/index.html": "<!doctype html><html></html>",
+  });
+
+  // 1. Canvas with ready fallbackPanel stays ready when app lacks `canvas` feature; without fallbackPanel it is unready.
+  const canvasPkg = {
+    name: "canvas-fb",
+    version: "1.0.0",
+    dshGo: {
+      v: 1,
+      capabilities: ["canvas"],
+      contributes: {
+        panels: [{ id: "fb", title: "Fallback", view: "views/fb.json" }],
+        canvases: [
+          { id: "with-fb", title: "With FB", root: "ui", entry: "index.html", fallbackPanel: "fb" },
+          { id: "no-fb", title: "No FB", root: "ui", entry: "index.html" },
+        ],
+      },
+    },
+  };
+  const noCanvasRow = checkManifest(canvasPkg, dir, { features: [] });
+  assert.equal(noCanvasRow.state, "ok");
+  assert.equal(noCanvasRow.plugin.contributes.canvases.find((c) => c.id === "with-fb").ready, true);
+  assert.equal(noCanvasRow.plugin.contributes.canvases.find((c) => c.id === "no-fb").ready, false);
+
+  // Canvas requiring an extra unmet feature stays unready even with fallbackPanel.
+  const extraReqPkg = {
+    name: "canvas-req",
+    version: "1.0.0",
+    dshGo: {
+      v: 1,
+      capabilities: ["canvas"],
+      contributes: {
+        panels: [{ id: "fb", title: "Fallback", view: "views/fb.json" }],
+        canvases: [{ id: "need-prompt", title: "Prompt", root: "ui", entry: "index.html", fallbackPanel: "fb", requires: ["canvas", "prompt"] }],
+      },
+    },
+  };
+  assert.equal(checkManifest(extraReqPkg, dir, { features: [] }).plugin.contributes.canvases[0].ready, false);
+  assert.equal(checkManifest(extraReqPkg, dir, { features: ["prompt"] }).plugin.contributes.canvases[0].ready, true);
+
+  // 2. App-negotiated features (`prompt`, `open-params`) work in `requires` without declaring `manifest.capabilities`.
+  const appFeatPkg = {
+    name: "app-feat-only",
+    version: "1.0.0",
+    dshGo: {
+      v: 1,
+      contributes: {
+        "composer.actions": [{ id: "ask", label: "Ask", requires: ["prompt", "open-params"] }],
+      },
+    },
+  };
+  const parsedAppFeat = parseManifest(appFeatPkg, dir);
+  assert.deepEqual(parsedAppFeat.issues, []);
+  assert.equal(parsedAppFeat.capabilities, undefined);
+  assert.deepEqual(parsedAppFeat.items["composer.actions"][0].requires, ["prompt", "open-params"]);
+  assert.equal(checkManifest(appFeatPkg, dir, { features: [] }).plugin.contributes["composer.actions"][0].ready, false);
+  assert.equal(checkManifest(appFeatPkg, dir, { features: ["prompt", "open-params"] }).plugin.contributes["composer.actions"][0].ready, true);
+
+  // Putting app-only feature in manifest.capabilities emits warning and excludes it from declared capabilities.
+  const warnCaps = parseManifest({ name: "warn-caps", version: "1.0.0", dshGo: { v: 1, capabilities: ["prompt", "attach"], contributes: {} } }, dir);
+  assert.deepEqual(warnCaps.capabilities, ["attach"]);
+  assert.ok(warnCaps.issues.some((i) => i.path === "/dshGo/capabilities/0" && i.severity === "warn"));
+
+  // 3. Reserved contribution id "settings.items" is rejected across surfaces.
+  const reserved = parseManifest({
+    name: "reserved-id",
+    version: "1.0.0",
+    dshGo: {
+      v: 1,
+      capabilities: ["canvas"],
+      contributes: {
+        panels: [{ id: "settings.items", title: "Clash" }],
+        "composer.actions": [{ id: "settings.items", label: "Clash" }],
+        "settings.items": [{ id: "settings.items", group: "general", kind: "action", label: "Clash" }],
+        canvases: [{ id: "settings.items", title: "Clash", root: "ui", entry: "index.html" }],
+      },
+    },
+  }, dir);
+  assert.equal(reserved.items.panels.length, 0);
+  assert.equal(reserved.items["composer.actions"].length, 0);
+  assert.equal(reserved.items["settings.items"].length, 0);
+  assert.equal(reserved.items.canvases.length, 0);
+  assert.equal(reserved.issues.filter((i) => i.code === "invalid-field" && i.message.includes("reserved")).length, 4);
 });

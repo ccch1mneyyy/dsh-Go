@@ -53,7 +53,7 @@ export const LEVELS = {
 const CANVAS_MAX_FILES = 50;
 const CANVAS_FILE_BYTES = 2 * 1024 * 1024;
 const CANVAS_TOTAL_BYTES = 4 * 1024 * 1024;
-const CANVAS_EXTS = /\.(?:html?|m?js|css|json|svg|png|jpe?g|webp|gif|woff2|wasm)$/i;
+const CANVAS_EXTS = /\.(?:html?|m?js|css|json|svg|png|jpe?g|webp|gif|woff2)$/i;
 const W3_NAMESPACE_URL = /^https?:\/\/www\.w3\.org\/(?:1999|2000)\//i;
 const RETRY_DELAYS = [400, 1200];
 const sleep = (ms) => (ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve());
@@ -238,11 +238,24 @@ export function scan(files, pkg) {
       add('native-code', path);
     if (/\.html?$/i.test(path)) {
       const html = bytes.toString('utf8');
-      if (/\beval\s*\(|\bnew\s+Function\s*\(/.test(html)) add('obfuscated', path);
+      if (
+        /\beval\s*\(|\bnew\s+Function\s*\(/i.test(html) ||
+        /<[^>]*[\s/]on[a-z]+\s*=/i.test(html) ||
+        /\bjavascript\s*:/i.test(html) ||
+        /\bdata\s*:\s*(?:text|application)\/(?:x-)?(?:java|ecma)script\b/i.test(html)
+      )
+        add('obfuscated', path);
       const urls = html.match(/(?:https?|wss?):\/\/[^\s"'<>)]+/gi) ?? [];
+      const protoRelative =
+        /(?:src|href|action|formaction|poster|data|srcset)\s*=\s*(?:["']\s*\/\/|\/\/)|content\s*=\s*["'][^"']*\burl\s*=\s*\/\/|\burl\s*\(\s*["']?\s*\/\/|@import\s+(?:url\s*\(\s*)?["']\s*\/\//i.test(
+          html,
+        );
       if (
         urls.some((u) => !W3_NAMESPACE_URL.test(u)) ||
-        /\b(?:fetch\s*\(|XMLHttpRequest|EventSource|WebSocket)\b/.test(html)
+        protoRelative ||
+        /(?:\b(?:fetch|sendBeacon)\s*\(|\b(?:XMLHttpRequest|EventSource|WebSocket|navigator\s*\.\s*sendBeacon)\b)/.test(
+          html,
+        )
       )
         add('network', path);
       continue;
@@ -254,7 +267,7 @@ export function scan(files, pkg) {
       add('shell', path);
     if (/\bonBeforeSend\s*\(/.test(source)) add('before-send', path);
     if (
-      /\bfetch\s*\(|\b(?:https?|wss?):\/\/|(?:from\s*|require\s*\()\s*['"](?:node:)?(?:https?|http2|net|tls|ws)['"]|\bWebSocket\b/.test(
+      /\b(?:fetch|sendBeacon)\s*\(|\bnavigator\s*\.\s*sendBeacon\b|\b(?:https?|wss?):\/\/|(?:from\s*|require\s*\()\s*['"](?:node:)?(?:https?|http2|net|tls|ws)['"]|\bWebSocket\b/.test(
         source,
       )
     )
@@ -284,7 +297,11 @@ export function scan(files, pkg) {
   const allItems = manifestOk
     ? CONTRIBUTION_SURFACES.flatMap((surface) => manifest.contributes[surface] ?? [])
     : [];
-  if (new Set(allItems.map((item) => item.id)).size !== allItems.length) manifestOk = false;
+  if (
+    new Set(allItems.map((item) => item.id)).size !== allItems.length ||
+    allItems.some((item) => item.id === 'settings.items')
+  )
+    manifestOk = false;
   if (manifestOk && declaredCanvases.length > 0) {
     if (!declaredCaps.includes('canvas')) manifestOk = false;
     for (const c of declaredCanvases) {

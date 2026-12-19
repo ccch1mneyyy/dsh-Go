@@ -511,7 +511,10 @@ export type ManifestId = string
 /** App icon name; unknown names render a generic plugin icon. */
 export type ManifestIconName = string
 
-export type ManifestCapability = "audio" | "voice" | "micro" | "overlay" | "files" | "host-root" | "canvas" | "hooks" | "before-send" | "attach" | "prompt" | "open-params"
+export type ManifestCapability = "audio" | "voice" | "micro" | "overlay" | "files" | "host-root" | "canvas" | "hooks" | "before-send" | "attach"
+
+/** App-negotiated feature names usable in `requires` and WS hello/welcome `features` (includes app-side features `prompt` and `open-params` that are not declared in `capabilities`). */
+export type ManifestFeature = "audio" | "voice" | "micro" | "overlay" | "files" | "host-root" | "canvas" | "hooks" | "before-send" | "attach" | "prompt" | "open-params"
 
 /** Optional backend filter (dsh, external, * or backend id); omitted means ["dsh"]. */
 export type ManifestBackends = string[]
@@ -534,7 +537,7 @@ export interface ManifestAction {
   label: ManifestText
   icon?: ManifestIconName
   effect?: ManifestStaticEffectValue
-  requires?: ManifestCapability[]
+  requires?: ManifestFeature[]
   backends?: ManifestBackends
 }
 
@@ -568,7 +571,7 @@ export interface ManifestTool {
   label: ManifestText
   icon?: ManifestIconName
   effect?: ManifestStaticEffectValue
-  requires?: ManifestCapability[]
+  requires?: ManifestFeature[]
   backends?: ManifestBackends
   /** Opens this plugin's panel. Write panel or effect, not both. */
   panel?: ManifestId
@@ -592,7 +595,7 @@ export interface ManifestSettingsItem {
   panel?: ManifestId
   effect?: ManifestStaticEffectValue
   defaultValue?: boolean | string
-  requires?: ManifestCapability[]
+  requires?: ManifestFeature[]
   backends?: ManifestBackends
 }
 
@@ -603,7 +606,7 @@ export interface ManifestHeaderAction {
   icon: ManifestIconName
   effect?: ManifestStaticEffectValue
   panel?: ManifestId
-  requires?: ManifestCapability[]
+  requires?: ManifestFeature[]
   backends?: ManifestBackends
 }
 
@@ -616,7 +619,7 @@ export interface ManifestStarter {
   icon?: ManifestIconName
   effect?: ManifestStaticEffectValue
   panel?: ManifestId
-  requires?: ManifestCapability[]
+  requires?: ManifestFeature[]
   backends?: ManifestBackends
 }
 
@@ -629,13 +632,13 @@ export interface ManifestQuickPanelEntry {
   icon?: ManifestIconName
   effect?: ManifestStaticEffectValue
   panel?: ManifestId
-  requires?: ManifestCapability[]
+  requires?: ManifestFeature[]
   backends?: ManifestBackends
 }
 
 export interface ManifestSessionBadge {
   id: ManifestId
-  requires?: ManifestCapability[]
+  requires?: ManifestFeature[]
   backends?: ManifestBackends
 }
 
@@ -646,7 +649,7 @@ export interface ManifestOverviewCard {
   icon?: ManifestIconName
   /** Static view JSON file (<= 16 KiB, <= 40 nodes, depth <= 6). */
   view?: ManifestRelativePath
-  requires?: ManifestCapability[]
+  requires?: ManifestFeature[]
   backends?: ManifestBackends
 }
 
@@ -658,7 +661,7 @@ export interface ManifestFileAction {
   extensions?: ManifestFileExtension[]
   effect?: ManifestStaticEffectValue
   panel?: ManifestId
-  requires?: ManifestCapability[]
+  requires?: ManifestFeature[]
   backends?: ManifestBackends
 }
 
@@ -674,7 +677,7 @@ export interface ManifestCommand {
   icon?: ManifestIconName
   effect?: ManifestStaticEffectValue
   panel?: ManifestId
-  requires?: ManifestCapability[]
+  requires?: ManifestFeature[]
   backends?: ManifestBackends
 }
 
@@ -684,7 +687,7 @@ export interface ManifestMention {
   /** <= 12 characters */
   label: ManifestText
   icon?: ManifestIconName
-  requires?: ManifestCapability[]
+  requires?: ManifestFeature[]
   backends?: ManifestBackends
 }
 
@@ -694,7 +697,7 @@ export interface ManifestFence {
   /** <= 16 characters */
   label: ManifestText
   icon?: ManifestIconName
-  requires?: ManifestCapability[]
+  requires?: ManifestFeature[]
   backends?: ManifestBackends
 }
 
@@ -707,7 +710,7 @@ export interface ManifestDock {
   view?: ManifestRelativePath
   collapsible?: boolean
   defaultCollapsed?: boolean
-  requires?: ManifestCapability[]
+  requires?: ManifestFeature[]
   backends?: ManifestBackends
 }
 
@@ -819,7 +822,7 @@ export interface ManifestCanvas {
   presentation?: "page" | "sheet"
   /** Own panel opened when the client does not support offline canvases. */
   fallbackPanel?: ManifestId
-  requires?: ManifestCapability[]
+  requires?: ManifestFeature[]
   backends?: ManifestBackends
 }
 
@@ -1299,7 +1302,7 @@ export interface ContributionsAction {
   /** Present: the app executes it locally and never invokes */
   effect?: InvokeStaticEffect[]
   ready: boolean
-  requires?: ManifestCapability[]
+  requires?: ManifestFeature[]
   backends?: ManifestBackends
 }
 
@@ -1342,7 +1345,7 @@ export interface ContributionsSettingsItem {
   panel?: ContributionsId
   effect?: InvokeStaticEffect[]
   defaultValue?: boolean | string
-  requires?: ManifestCapability[]
+  requires?: ManifestFeature[]
   backends?: ManifestBackends
   live: boolean
   ready: boolean
@@ -1354,7 +1357,7 @@ export interface ContributionsStarter {
   subtitle?: string
   icon?: ContributionsIconName
   effect?: InvokeStaticEffect[]
-  requires?: ManifestCapability[]
+  requires?: ManifestFeature[]
   backends?: ManifestBackends
   ready: boolean
 }
@@ -1365,14 +1368,14 @@ export interface ContributionsQuickPanelEntry {
   subtitle?: string
   icon?: ContributionsIconName
   effect?: InvokeStaticEffect[]
-  requires?: ManifestCapability[]
+  requires?: ManifestFeature[]
   backends?: ManifestBackends
   ready: boolean
 }
 
 export interface ContributionsSessionBadge {
   id: ContributionsId
-  requires?: ManifestCapability[]
+  requires?: ManifestFeature[]
   backends?: ManifestBackends
   ready: boolean
 }
@@ -1381,7 +1384,7 @@ export interface ContributionsOverviewCard {
   id: ContributionsId
   title: string
   icon?: ContributionsIconName
-  requires?: ManifestCapability[]
+  requires?: ManifestFeature[]
   backends?: ManifestBackends
   ready: boolean
   live: boolean
@@ -1393,7 +1396,7 @@ export interface ContributionsFileAction {
   icon?: ContributionsIconName
   extensions?: ManifestFileExtension[]
   effect?: InvokeStaticEffect[]
-  requires?: ManifestCapability[]
+  requires?: ManifestFeature[]
   backends?: ManifestBackends
   ready: boolean
 }
@@ -1406,7 +1409,7 @@ export interface ContributionsCommand {
   hint?: string
   icon?: ContributionsIconName
   effect?: InvokeStaticEffect[]
-  requires?: ManifestCapability[]
+  requires?: ManifestFeature[]
   backends?: ManifestBackends
   ready: boolean
 }
@@ -1416,7 +1419,7 @@ export interface ContributionsMention {
   prefix: string
   label: string
   icon?: ContributionsIconName
-  requires?: ManifestCapability[]
+  requires?: ManifestFeature[]
   backends?: ManifestBackends
   ready: boolean
 }
@@ -1426,7 +1429,7 @@ export interface ContributionsFence {
   languages: string[]
   label: string
   icon?: ContributionsIconName
-  requires?: ManifestCapability[]
+  requires?: ManifestFeature[]
   backends?: ManifestBackends
   ready: boolean
 }
@@ -1437,7 +1440,7 @@ export interface ContributionsDock {
   icon?: ContributionsIconName
   collapsible: boolean
   defaultCollapsed: boolean
-  requires?: ManifestCapability[]
+  requires?: ManifestFeature[]
   backends?: ManifestBackends
   ready: boolean
   live: boolean
@@ -1468,7 +1471,7 @@ export interface ContributionsCanvas {
   placement: Array<"session.tab" | "features" | "chat.panel" | "plugin">
   presentation?: "page" | "sheet"
   fallbackPanel?: ContributionsId
-  requires?: ManifestCapability[]
+  requires?: ManifestFeature[]
   backends?: ManifestBackends
   ready: boolean
   live: boolean
@@ -1716,7 +1719,7 @@ export type StreamUp = {
   v: number[]
   /** BCP 47; passed to data functions and part of the data source key */
   locale?: string
-  features?: ManifestCapability[]
+  features?: ManifestFeature[]
 } | {
   t: "sub"
   sub: StreamSub
@@ -1761,7 +1764,7 @@ export type StreamDown = {
   hb: number
   /** Id of this connection; send it as invoke.stream */
   conn?: string
-  features?: ManifestCapability[]
+  features?: ManifestFeature[]
 } | {
   t: "data"
   sub: StreamSub

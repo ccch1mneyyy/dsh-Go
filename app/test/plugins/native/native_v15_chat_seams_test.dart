@@ -624,6 +624,46 @@ void main() {
       expect(bridge.fenceCalls, hasLength(5));
       expect(find.text('Rendered:item-5'), findsOneWidget);
     });
+
+    testWidgets('degrades fences exceeding 16384 bytes directly to CodeBlock without invoking bridge', (tester) async {
+      final bridge = _V15ChatBridge(
+        _contribs([
+          _v15Plugin(
+            'chart-pkg',
+            title: 'ChartBox',
+            extra: {
+              'message.fences': [
+                {
+                  'id': 'chart',
+                  'languages': ['chartbox'],
+                  'label': 'Chart',
+                  'ready': true,
+                },
+              ],
+            },
+          ),
+        ]),
+      );
+      final oversized = 'x' * 16385;
+      await tester.pumpWidget(
+        testApp(
+          Scaffold(
+            body: SingleChildScrollView(
+              child: NativeMessageScope(
+                sessionId: 's1',
+                messageId: 'm-big',
+                backend: 'dsh',
+                child: MarkdownBody(text: '```chartbox\n$oversized\n```'),
+              ),
+            ),
+          ),
+          overrides: nativeOverrides(bridge),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(bridge.fenceCalls, isEmpty);
+      expect(find.byType(CodeBlock), findsOneWidget);
+    });
   });
 
   group('composer.docks', () {

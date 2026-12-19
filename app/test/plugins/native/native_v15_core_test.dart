@@ -225,7 +225,7 @@ void main() {
           'title': 'Need details',
           'promptId': 'prompt_id_1234567890',
           'fields': [
-            {'name': 'msg', 'kind': 'text', 'label': 'Message', 'required': true},
+            {'name': '0.msg', 'type': 'text', 'label': 'Message', 'required': true, 'default': 'hi'},
           ],
         },
         {
@@ -233,7 +233,7 @@ void main() {
           'action': 'bad',
           'title': 'Secret',
           'fields': [
-            {'name': 'pw', 'kind': 'password', 'label': 'PW'},
+            {'name': 'pw', 'type': 'password', 'label': 'PW'},
           ],
         },
       ], issues);
@@ -242,6 +242,7 @@ void main() {
       expect((effects[1] as OpenEffect).params['initialInput'], 'git status');
       expect((effects[2] as OpenEffect).page, 'session');
       expect((effects[3] as OpenEffect).canvas, 'board');
+      expect((effects[4] as PromptEffect).effect.fields.single.defaultValue, 'hi');
       expect(issues, hasLength(4));
     });
 
@@ -344,8 +345,8 @@ void main() {
                 'title': 'Create note',
                 'promptId': 'prompt_id_1234567890',
                 'fields': [
-                  {'name': 'title', 'kind': 'text', 'label': 'Title', 'required': true},
-                  {'name': 'pin', 'kind': 'toggle', 'label': 'Pin'},
+                  {'name': 'title', 'type': 'text', 'label': 'Title', 'required': true},
+                  {'name': 'pin', 'type': 'toggle', 'label': 'Pin', 'default': true},
                 ],
               },
             ],
@@ -359,7 +360,7 @@ void main() {
               'action': 'loop',
               'title': 'Again',
               'fields': [
-                {'name': 'x', 'kind': 'text', 'label': 'X'},
+                {'name': 'x', 'type': 'text', 'label': 'X'},
               ],
             },
           ],
@@ -411,7 +412,7 @@ void main() {
       expect(callback.action, 'create');
       expect(callback.promptId, 'prompt_id_1234567890');
       expect(callback.userGesture, isTrue);
-      expect(callback.value, {'submitted': true, 'values': {'title': 'Hello', 'pin': false}});
+      expect(callback.value, {'submitted': true, 'values': {'title': 'Hello', 'pin': true}});
       // No second prompt sheet opened.
       expect(find.text('Again'), findsNothing);
     });
@@ -523,6 +524,25 @@ void main() {
       await pumpFrames(tester);
       expect(opened?.id, 'board');
       expect(openedParams, {'tab': 'main'});
+
+      // When WebView is unavailable, openNativeCanvas falls back to `fallbackPanel` seamlessly.
+      debugNativeCanvasWebView = false;
+      opened = null;
+      bridge.views['p/fallback'] = const DshGoView(
+        pkg: 'p',
+        id: 'fallback',
+        title: 'Fallback',
+        view: {
+          'type': 'stack',
+          'children': [
+            {'type': 'text', 'text': 'Fallback Panel Body'},
+          ],
+        },
+      );
+      await tester.tap(find.text('OpenCanvas'));
+      await tester.pumpAndSettle();
+      expect(opened, isNull);
+      expect(find.text('Fallback Panel Body'), findsOneWidget);
     });
 
     testWidgets('NativePluginSection shows v1.5 surface switches, pin row, and before-send opt-in', (tester) async {
@@ -632,6 +652,50 @@ void main() {
 
       expect(container.read(nativeSessionBadgeProvider('s1'))?.text, 'PR #42');
       expect(container.read(nativeSessionBadgeProvider('s2')), isNull);
+    });
+
+    test('turn.note preserves backends and filters subscriptions per backend', () async {
+      final bridge = FakeBridge(
+        _v15Contributions([
+          _v15Plugin(
+            'note-plugin',
+            extraContributes: {
+              'turn.note': [
+                {'id': 'ext-note', 'ready': true, 'backends': ['external']},
+              ],
+            },
+          ),
+        ]),
+      );
+      final container = ProviderContainer(
+        overrides: [...nativeOverrides(bridge), nativeLocaleProvider.overrideWithValue('zh-CN')],
+      );
+      addTearDown(container.dispose);
+      final rawSub = container.listen(nativeRawContributionsProvider, (_, _) {});
+      addTearDown(rawSub.close);
+      await container.read(nativeRawContributionsProvider.future);
+
+      final dshSub = container.listen(nativeTurnNoteProvider(('s1', 0)), (_, _) {});
+      addTearDown(dshSub.close);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(bridge.sockets.expand((s) => s.sent).where((m) => m['t'] == 'sub' && m['id'] == 'ext-note'), isEmpty);
+
+      final extSub = container.listen(nativeTurnNoteForBackendProvider(('s1', 0, 'claude')), (_, _) {});
+      addTearDown(extSub.close);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      final subs = bridge.socket.sent.where((m) => m['t'] == 'sub' && m['id'] == 'ext-note').toList();
+      expect(subs, hasLength(1));
+      bridge.socket.push({
+        't': 'data',
+        'sub': subs.single['sub'],
+        'rev': 'r1',
+        'data': {
+          '0': {'text': '2.1s', 'tone': 'info'},
+        },
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(container.read(nativeTurnNoteForBackendProvider(('s1', 0, 'claude')))?.text, '2.1s');
+      expect(container.read(nativeTurnNoteProvider(('s1', 0))), isNull);
     });
   });
 }

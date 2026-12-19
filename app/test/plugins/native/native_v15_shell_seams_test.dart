@@ -94,6 +94,7 @@ void main() {
                   'kind': 'toggle',
                   'label': '自动同步',
                   'defaultValue': false,
+                  'live': true,
                   'ready': true,
                 },
                 {
@@ -102,6 +103,7 @@ void main() {
                   'kind': 'select',
                   'label': '配色策略',
                   'defaultValue': 'calm',
+                  'live': true,
                   'options': [
                     {'value': 'calm', 'label': '柔和'},
                     {'value': 'vivid', 'label': '鲜明'},
@@ -235,6 +237,7 @@ void main() {
                   'kind': 'toggle',
                   'label': '极速模式',
                   'defaultValue': false,
+                  'live': true,
                   'ready': true,
                 },
               ],
@@ -341,6 +344,49 @@ void main() {
       expect(find.byType(NativeMoreSettingsPage), findsOneWidget);
       expect(find.text('项B2'), findsOneWidget);
       expect(find.text('项B3'), findsOneWidget);
+    });
+
+    testWidgets('non-live settings items (live: false) never open a settings.items WS subscription', (tester) async {
+      final bridge = FakeBridge(
+        _v15Contributions([
+          _v15Plugin(
+            'static-toggle',
+            title: '静态开关',
+            contributes: {
+              'settings.items': [
+                {
+                  'id': 'flag',
+                  'group': 'general',
+                  'kind': 'toggle',
+                  'label': '静态模式',
+                  'defaultValue': true,
+                  'live': false,
+                  'ready': true,
+                },
+              ],
+            },
+          ),
+        ]),
+      );
+
+      await tester.pumpWidget(
+        goldenApp(
+          brightness: Brightness.light,
+          overrides: nativeOverrides(bridge),
+          home: Scaffold(
+            body: Consumer(
+              builder: (context, ref, _) => SettingsSection(
+                children: nativeSettingsItems(context, ref, groups: const ['general'], tint: SettingsHues.general),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+      final settingsSubs = bridge.sockets.expand((s) => s.sent).where((m) => m['t'] == 'sub' && m['id'] == 'settings.items');
+      expect(settingsSubs, isEmpty);
     });
   });
 

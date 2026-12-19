@@ -9,7 +9,7 @@ import type {
   ViewCompareComponent, ViewStepsComponent, ViewCalloutComponent, ViewOptionsComponent, ViewConfirmComponent,
   ViewListComponent, ViewKeyValueComponent, ViewProgressComponent, ViewTableComponent, ViewActionsComponent,
   ViewImageComponent, ViewNodeBase,
-  Manifest, ManifestAction, ManifestStrip, ManifestPanel, ManifestText,
+  Manifest, ManifestAction, ManifestFeature, ManifestStrip, ManifestPanel, ManifestText,
   InvokeEffect, InvokeStaticEffect, InvokeScope, InvokeRequest, InvokeInsert, InvokeCommand, InvokeOpen, InvokeLink,
   InvokeToast, InvokeCopy, InvokeRefresh, InvokePatch, InvokePickFile, InvokePickImage, InvokeHostRoot, InvokeFileSelection,
   InvokeAttach, InvokePrompt, InvokePromptField, InvokeMentionItem, InvokeAttachmentDescriptor, InvokeBeforeSendResponse,
@@ -51,13 +51,15 @@ export interface InvokeScopeWithContext extends Scope {
   diff?: string
 }
 
-/** What the app can draw (protocol §2.2). */
+/** Capabilities a plugin may declare in `dshGo.capabilities`. */
 export type Capability = NonNullable<Manifest['capabilities']>[number]
+/** Negotiated app features usable in `requires` and `Caps.features` (includes `prompt` and `open-params`). */
+export type Feature = ManifestFeature
 export interface MicroData { text?: string; progress?: number | null }
 /** signal follows the lease. After final terminal dispatch it is aborted, including in async continuations; record the event before awaiting and do not use it to extend ownership. */
 export interface CapabilityEvent { instance: string; event: 'audio.ended' | 'audio.stopped' | 'audio.error' | 'voice.speechStart' | 'voice.speechEnd' | 'voice.stopped' | 'voice.error' | 'overlay.closed'; reason?: string; seq: number; signal: AbortSignal }
 export interface Caps {
-  features?: Capability[]
+  features?: Feature[]
   protocol: number
   /** App version, "x.y.z". */
   app: string
@@ -364,7 +366,7 @@ export namespace effects {
 // ── checking handler results (lib/effect-check.js, the bridge's own code) ──
 
 /** The shorthand expanded and every effect checked, as the bridge does before answering the app. */
-export function checkEffects(result: unknown, options?: { panels?: Iterable<string>; canvases?: Iterable<string>; canvasFallbacks?: Map<string, string>; source?: string; deferred?: boolean; userGesture?: boolean; fileResult?: boolean; promptResult?: boolean; capabilities?: { declared: Capability[]; features: Capability[]; media?: string[]; overlays?: string[] } }): {
+export function checkEffects(result: unknown, options?: { panels?: Iterable<string>; canvases?: Iterable<string>; canvasFallbacks?: Map<string, string>; source?: string; deferred?: boolean; userGesture?: boolean; fileResult?: boolean; promptResult?: boolean; capabilities?: { declared: Capability[]; features: Feature[]; media?: string[]; overlays?: string[] } }): {
   effects: Effect[]
   issues: ContributionsIssue[]
   /** Counts toward the 5-in-a-row that degrades the plugin. */

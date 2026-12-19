@@ -1,7 +1,9 @@
 // Type-level tests for NA v1.5 surfaces, effects, hooks, storage, themes and canvases.
 import {
   effects,
+  type Capability,
   type DshGoService,
+  type Feature,
   type Manifest,
   type Surface,
   type InvokeEffect,
@@ -12,13 +14,18 @@ import { createTestHost } from '../../types/testing.js'
 const surface: Surface = 'composer.mentions'
 void surface
 
+const appFeature: Feature = 'prompt'
+// @ts-expect-error prompt is a negotiated app feature, not a manifest capability
+const notManifestCap: Capability = 'prompt'
+void appFeature; void notManifestCap
+
 const manifest: Manifest = {
   v: 1,
   wants: ['diff'],
-  capabilities: ['canvas', 'hooks', 'before-send', 'attach', 'prompt', 'open-params'],
+  capabilities: ['canvas', 'hooks', 'before-send', 'attach'],
   contributes: {
     'settings.items': [{ id: 'auto', group: 'ai', kind: 'toggle', label: 'Auto', backends: ['*'] }],
-    'chat.header.actions': [{ id: 'hdr', label: 'Run', icon: 'bolt' }],
+    'chat.header.actions': [{ id: 'hdr', label: 'Run', icon: 'bolt', requires: ['prompt', 'open-params'] }],
     'composer.commands': [{ id: 'cmd', name: 'check', label: 'Check', description: 'Run check' }],
     'composer.mentions': [{ id: 'm1', prefix: 'issue', label: 'Issues' }],
     'message.fences': [{ id: 'f1', languages: ['sql-plan'], label: 'SQL' }],

@@ -98,6 +98,8 @@ void main() {
 
     test('backends default to dsh and match external/wildcard/specific ids', () {
       expect(dshGoParseBackends(null), ['dsh']);
+      expect(dshGoParseBackends(const []), ['dsh']);
+      expect(dshGoParseBackends(const ['BAD SPACE']), ['dsh']);
       expect(dshGoMatchesBackend(const ['dsh'], 'dsh'), isTrue);
       expect(dshGoMatchesBackend(const ['dsh'], 'claude'), isFalse);
       expect(dshGoMatchesBackend(const ['external'], 'dsh'), isFalse);
@@ -120,8 +122,11 @@ void main() {
         'capabilities': ['canvas', 'hooks', 'before-send', 'attach', 'bogus'],
         'state': 'ok',
         'contributes': {
+          'turn.note': [
+            {'id': 'tn1', 'ready': true, 'backends': ['external']},
+          ],
           'settings.items': [
-            {'id': 's1', 'group': 'general', 'kind': 'toggle', 'label': 'Auto', 'defaultValue': true},
+            {'id': 's1', 'group': 'general', 'kind': 'toggle', 'label': 'Auto', 'defaultValue': true, 'live': true},
             {
               'id': 's2',
               'group': 'ai',
@@ -204,7 +209,12 @@ void main() {
 
       expect(plugin.capabilities, {'canvas', 'hooks', 'before-send', 'attach'});
       expect(plugin.wants, {'draft', 'diff'});
+      expect(plugin.turnNotes, ['tn1']);
+      expect(plugin.turnNoteItems.single.supportsBackend('claude'), isTrue);
+      expect(plugin.turnNoteItems.single.supportsBackend('dsh'), isFalse);
       expect(plugin.settingsItems.map((e) => e.id), ['s1', 's2']);
+      expect(plugin.settingsItems[0].live, isTrue);
+      expect(plugin.settingsItems[1].live, isFalse);
       expect(plugin.chatHeaderActions.single.supportsBackend('claude'), isTrue);
       expect(plugin.emptyStateStarters.single.title, 'Review PR');
       expect(plugin.quickPanelEntries.single.panel, 'p1');
@@ -256,21 +266,37 @@ void main() {
         'title': 'New issue',
         'promptId': 'prompt_id_1234567890',
         'fields': [
-          {'name': 'title', 'kind': 'text', 'label': 'Title', 'required': true},
-          {'name': 'urgent', 'kind': 'toggle', 'label': 'Urgent'},
+          {'name': '0.title', 'type': 'text', 'label': 'Title', 'required': true, 'default': 'Bug'},
+          {'name': 'v1.urgent', 'type': 'toggle', 'label': 'Urgent', 'default': true},
         ],
       })!;
       expect(prompt.fields, hasLength(2));
+      expect(prompt.fields[0].name, '0.title');
+      expect(prompt.fields[0].kind, 'text');
+      expect(prompt.fields[0].defaultValue, 'Bug');
+      expect(prompt.fields[1].name, 'v1.urgent');
+      expect(prompt.fields[1].defaultValue, isTrue);
       expect(prompt.promptId, 'prompt_id_1234567890');
 
-      // Rejects password fields, >3 fields, and duplicate names.
+      // Rejects legacy/wrong wire key `kind`, password fields, >3 fields, and duplicate names.
+      expect(
+        DshGoPromptEffect.fromJson({
+          'type': 'prompt',
+          'action': 'wrongKey',
+          'title': 'Wrong',
+          'fields': [
+            {'name': 'a', 'kind': 'text', 'label': 'A'},
+          ],
+        }),
+        isNull,
+      );
       expect(
         DshGoPromptEffect.fromJson({
           'type': 'prompt',
           'action': 'login',
           'title': 'Login',
           'fields': [
-            {'name': 'pw', 'kind': 'password', 'label': 'Password'},
+            {'name': 'pw', 'type': 'password', 'label': 'Password'},
           ],
         }),
         isNull,
@@ -281,8 +307,8 @@ void main() {
           'action': 'dup',
           'title': 'Dup',
           'fields': [
-            {'name': 'a', 'kind': 'text', 'label': 'A'},
-            {'name': 'a', 'kind': 'toggle', 'label': 'A2'},
+            {'name': 'a', 'type': 'text', 'label': 'A'},
+            {'name': 'a', 'type': 'toggle', 'label': 'A2'},
           ],
         }),
         isNull,
@@ -309,6 +335,7 @@ void main() {
       final client = await _connect(host);
       addTearDown(client.close);
 
+      Map<String, Object?>? lastBeforeSendBody;
       host.handler = (req) async {
         final path = req.uri.path;
         final res = req.response;
@@ -338,6 +365,7 @@ void main() {
           );
         } else if (path == dshGoBeforeSendPath) {
           final body = jsonDecode(await utf8.decoder.bind(req).join()) as Map<String, Object?>;
+          lastBeforeSendBody = body;
           if (body['text'] == 'slow') {
             await Future<void>.delayed(const Duration(milliseconds: 500));
           }
@@ -380,8 +408,13 @@ void main() {
       final fence = await client.renderDshGoFence(pkg: 'p', id: 'f1', language: 'chartspec', content: '{}');
       expect((fence.bytes, fence.nodes, fence.rev), (42, 2, 'r1'));
 
-      final blocked = await client.runDshGoBeforeSend(plugins: const ['p'], text: 'api_key=123');
+      final blocked = await client.runDshGoBeforeSend(
+        plugins: const ['p'],
+        text: 'api_key=123',
+        attachments: [for (var i = 0; i < 20; i++) DshGoAttachmentMeta(name: 'f$i.txt', bytes: i + 1)],
+      );
       expect((blocked.allow, blocked.warning, blocked.byPkg), (false, 'Contains secret', 'p'));
+      expect((lastBeforeSendBody?['attachments'] as List), hasLength(16));
 
       // Timeout fails open within client budget (<= 300ms).
       final timedOut = await client.runDshGoBeforeSend(

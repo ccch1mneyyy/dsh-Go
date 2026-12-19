@@ -196,6 +196,7 @@ class _NativeSettingsItemTileState extends ConsumerState<NativeSettingsItemTile>
   }
 
   NativeSurfaceKey? _liveSettingsTarget() {
+    if (!_item.live) return null;
     final key = NativeSurfaceKey(
       package: _item.package,
       surface: NativeSurface.settingsItems,
@@ -306,8 +307,8 @@ class _NativeSettingsItemTileState extends ConsumerState<NativeSettingsItemTile>
     final item = _item;
     final pluginTitle = ref.watch(nativePluginTitleProvider(item.package));
     final sourceLabel = context.l10n.plugslotsPluginSource(pluginTitle);
-    // Only subscribe to the host-level settings feed for rows that carry live values.
-    final needsValues = item.kind == 'toggle' || item.kind == 'select';
+    // Only subscribe to the host-level settings feed when the plugin registered one (`live == true`).
+    final needsValues = item.live && (item.kind == 'toggle' || item.kind == 'select');
     final raw = needsValues
         ? ref.watch(nativeSettingsValuesProvider(item.package).select((values) => values[item.id]))
         : null;

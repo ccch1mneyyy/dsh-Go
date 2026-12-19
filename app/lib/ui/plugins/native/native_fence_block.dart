@@ -7,7 +7,7 @@
 // - Closed responses are cached in a bounded LRU (64 entries) so scrolling
 //   never re-fetches or blocks frame rendering.
 // - Users can toggle between the plugin view and the raw [CodeBlock] at any
-//   time; offline, disabled, oversized (>32 KiB) or failed renders fall back
+//   time; offline, disabled, oversized (>16 KiB) or failed renders fall back
 //   seamlessly to [CodeBlock].
 
 import 'dart:async';
@@ -30,7 +30,7 @@ import '../view/plugin_view.dart';
 import 'native_message_scope.dart';
 import 'native_taps.dart';
 
-const _maxFenceContentBytes = 32768;
+const _maxFenceContentBytes = 16384;
 const _maxFenceCacheEntries = 64;
 
 final _fenceCache = <String, DshGoFenceResult>{};

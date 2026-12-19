@@ -624,9 +624,8 @@ export function createNativeRoutes(core, { beginUsage = () => () => {} } = {}) {
       }
     }
 
-    const items = [];
     const timedOut = [];
-    await Promise.all(sources.map(async ({ rec, item, reg }) => {
+    const perSource = await Promise.all(sources.map(async ({ rec, item, reg }) => {
       const origin = { uid: rec.uid, stamp: rec.stamp, token: reg.token };
       const controller = new AbortController();
       let raw;
@@ -641,15 +640,14 @@ export function createNativeRoutes(core, { beginUsage = () => () => {} } = {}) {
         if (isCurrent(rec.pkg, "mentions", item.id, origin)) {
           core.violation(rec.pkg, error?.timeout ? "timeout" : "plugin-error", `mention(${item.id}): ${errorText(error)}`);
         }
-        return;
+        return [];
       }
-      if (!isCurrent(rec.pkg, "mentions", item.id, origin)) return;
+      if (!isCurrent(rec.pkg, "mentions", item.id, origin)) return [];
       if (!Array.isArray(raw)) {
         core.violation(rec.pkg, "bad-data", `mention(${item.id}) did not return an array`);
-        return;
+        return [];
       }
       const list = [];
-      let bytes = 2;
       for (const entry of raw.slice(0, L.mentionItemsPerSource)) {
         if (!isPlainObject(entry) || typeof entry.label !== "string" || typeof entry.insertText !== "string") continue;
         const label = cleanLine(entry.label);
@@ -667,15 +665,25 @@ export function createNativeRoutes(core, { beginUsage = () => () => {} } = {}) {
           if (detail) clean.detail = chars(detail) > L.textChars.mentionDetail ? truncateChars(detail, L.textChars.mentionDetail) : detail;
         }
         if (typeof entry.icon === "string" && ICON.test(entry.icon)) clean.icon = entry.icon;
-        const sz = utf8Bytes(JSON.stringify(clean)) + 1;
-        if (bytes + sz > L.mentionResponseBytes) break;
-        bytes += sz;
         list.push(clean);
       }
       core.success(rec.pkg);
-      items.push(...list);
+      return list;
     }));
-    sendJson(res, 200, { v: PROTOCOL, items, ...(timedOut.length > 0 ? { timedOut: [...new Set(timedOut)] } : {}) });
+    const uniqueTimedOut = [...new Set(timedOut)];
+    const baseEnvelope = { v: PROTOCOL, items: [], ...(uniqueTimedOut.length > 0 ? { timedOut: uniqueTimedOut } : {}) };
+    let totalBytes = utf8Bytes(JSON.stringify(baseEnvelope));
+    const items = [];
+    // Cap the aggregated JSON response across all sources to `L.mentionResponseBytes`.
+    outer: for (const list of perSource) {
+      for (const clean of list) {
+        const sz = utf8Bytes(JSON.stringify(clean)) + (items.length > 0 ? 1 : 0);
+        if (totalBytes + sz > L.mentionResponseBytes) break outer;
+        totalBytes += sz;
+        items.push(clean);
+      }
+    }
+    sendJson(res, 200, { v: PROTOCOL, items, ...(uniqueTimedOut.length > 0 ? { timedOut: uniqueTimedOut } : {}) });
   }
 
   async function fenceRender(req, res) {
@@ -951,6 +959,7 @@ export function createNativeRoutes(core, { beginUsage = () => () => {} } = {}) {
     if (state !== "ok") return end("not-native");
 
     let feedKind;
+    // "settings.items" is reserved in manifest parsing (`RESERVED_CONTRIBUTION_IDS`), so no regular contribution id collides.
     if (msg.id === "settings.items") {
       if ((rec.parsed.items["settings.items"]?.length ?? 0) === 0 || scope.key !== "{}") return end("not-found");
       feedKind = "settings";

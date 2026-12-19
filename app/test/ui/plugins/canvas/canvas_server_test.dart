@@ -153,6 +153,10 @@ void main() {
       // Backslash traversal
       final backslash = await _rawHttp(server.port, 'GET /${server.token}/a%5c..%5csecret.txt HTTP/1.1');
       expect(backslash, startsWith('HTTP/1.1 403'));
+
+      // .wasm is disallowed (matches bridge/SDK/market whitelist and strict CSP without wasm-unsafe-eval)
+      expect(canvasAllowedMime.containsKey('.wasm'), isFalse);
+      expect(isSafeCanvasAssetPath('mod.wasm'), isFalse);
     });
 
     test('startFromBridge loads manifest and assets through NativeBridge and enforces budgets', () async {

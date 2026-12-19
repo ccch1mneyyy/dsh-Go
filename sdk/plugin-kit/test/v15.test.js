@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -19,7 +19,7 @@ test('NA v1.5 schemas validate all new surfaces, effects, limits and HTTP/WS rou
   ok({
     v: 1,
     wants: ['draft', 'clipboard', 'message', 'diff'],
-    capabilities: ['canvas', 'hooks', 'before-send', 'attach', 'prompt', 'open-params'],
+    capabilities: ['canvas', 'hooks', 'before-send', 'attach'],
     contributes: {
       panels: [{ id: 'fallback', title: 'Fallback' }],
       'settings.items': [
@@ -33,7 +33,7 @@ test('NA v1.5 schemas validate all new surfaces, effects, limits and HTTP/WS rou
       'drawer.sessionBadge': [{ id: 'dr.badge' }],
       'overview.cards': [{ id: 'ov.card', title: 'Summary' }],
       'files.actions': [{ id: 'file.fmt', label: 'Format', extensions: ['.dart', '.js'] }],
-      'diff.actions': [{ id: 'diff.rev', label: 'Review' }],
+      'diff.actions': [{ id: 'diff.rev', label: 'Review', requires: ['prompt', 'open-params'] }],
       'artifacts.actions': [{ id: 'art.exp', label: 'Export', extensions: ['.md'] }],
       'terminal.toolbar': [{ id: 'term.ls', label: 'LS', effect: { type: 'open', page: 'terminal', params: { cwd: '/repo', initialInput: 'ls -la' } } }],
       'composer.commands': [{ id: 'cmd.rev', name: 'review-pr', label: 'Review', description: 'Review diff', hint: '[branch]' }],
@@ -55,6 +55,9 @@ test('NA v1.5 schemas validate all new surfaces, effects, limits and HTTP/WS rou
 
   bad({ v: 1, contributes: { themes: [{ id: 'bad', label: 'Bad', light: { primary: '#80112233' } }] } }, 'manifest.schema.json')
   bad({ v: 1, contributes: { canvases: [{ id: 'bad', title: 'Bad', root: '../escape' }] } }, 'manifest.schema.json')
+  bad({ v: 1, capabilities: ['prompt'], contributes: {} }, 'manifest.schema.json')
+  bad({ v: 1, capabilities: ['open-params'], contributes: {} }, 'manifest.schema.json')
+  ok({ v: 1, contributes: { 'composer.actions': [{ id: 'a1', label: 'Ask', requires: ['prompt', 'open-params'] }] } }, 'manifest.schema.json')
 
   ok(LIMITS, 'contributions.schema.json', '/$defs/limits')
   ok({
@@ -113,15 +116,25 @@ test('effects builders, caps catalog and checkEffects enforce NA v1.5 rules', ()
   assert.equal(badTerm.violation, true)
   assert.equal(badTerm.effects.length, 0)
 
-  // openCanvas degrades to fallbackPanel when client lacks `canvas` feature.
+  // openCanvas degrades to fallbackPanel when client lacks `canvas` feature; params require `open-params`.
   const fallback = checkEffects(effects.openCanvas('board', { tab: 'main' }), {
+    panels: ['fb'],
+    canvases: ['board'],
+    canvasFallbacks: new Map([['board', 'fb']]),
+    capabilities: { declared: ['canvas'], features: ['open-params'] },
+  })
+  assert.equal(fallback.violation, false)
+  assert.deepEqual(fallback.effects, [{ type: 'open', page: 'panel:fb', params: { tab: 'main' } }])
+
+  const fallbackNoParams = checkEffects(effects.openCanvas('board', { tab: 'main' }), {
     panels: ['fb'],
     canvases: ['board'],
     canvasFallbacks: new Map([['board', 'fb']]),
     capabilities: { declared: ['canvas'], features: [] },
   })
-  assert.equal(fallback.violation, false)
-  assert.deepEqual(fallback.effects, [{ type: 'open', page: 'panel:fb', params: { tab: 'main' } }])
+  assert.equal(fallbackNoParams.violation, false)
+  assert.deepEqual(fallbackNoParams.effects, [{ type: 'open', page: 'panel:fb' }])
+  assert.equal(fallbackNoParams.issues[0].code, 'unknown-effect')
 
   // prompt requires userGesture, rejects nesting via promptResult: true, and caps at 1 per invoke.
   const p = effects.prompt({ action: 'save', title: 'Note', fields: [{ name: 'body', type: 'text', label: 'Body', required: true }] })
@@ -144,7 +157,7 @@ test('createTestHost runs NA v1.5 surfaces, hooks, storage, stageAttachment, men
       dshGo: {
         v: 1,
         wants: ['diff'],
-        capabilities: ['canvas', 'hooks', 'before-send', 'attach', 'prompt', 'open-params'],
+        capabilities: ['canvas', 'hooks', 'before-send', 'attach'],
         contributes: {
           'settings.items': [{ id: 's.toggle', group: 'ai', kind: 'toggle', label: 'Auto' }],
           'drawer.sessionBadge': [{ id: 'badge' }],
@@ -233,9 +246,25 @@ test('createTestHost runs NA v1.5 surfaces, hooks, storage, stageAttachment, men
     assert.equal(await sessStore.delete('draft'), true)
     assert.equal(await sessStore.get('draft'), undefined)
 
-    // checkPlugin validates canvas budgets
+    // checkPlugin validates canvas budgets and blocks root-internal symlinks to hidden/non-whitelisted targets
     const goodReport = await checkPlugin(dir)
     assert.equal(goodReport.manifest.issues.filter((i) => i.severity === 'error').length, 0)
+    writeFileSync(join(dir, 'canvas', 'board', '.env'), 'SECRET=1')
+    writeFileSync(join(dir, 'canvas', 'board', 'secret.sh'), 'echo no')
+    let symOk = false
+    try {
+      symlinkSync(join(dir, 'canvas', 'board', '.env'), join(dir, 'canvas', 'board', 'leak.js'))
+      symOk = true
+    } catch {}
+    if (symOk) {
+      const symDotReport = await checkPlugin(dir)
+      assert.ok(symDotReport.manifest.issues.some((i) => i.code === 'invalid-field' && i.path.includes('/canvases/0/root')))
+      rmSync(join(dir, 'canvas', 'board', 'leak.js'))
+      symlinkSync(join(dir, 'canvas', 'board', 'secret.sh'), join(dir, 'canvas', 'board', 'leak.json'))
+      const symExtReport = await checkPlugin(dir)
+      assert.ok(symExtReport.manifest.issues.some((i) => i.code === 'invalid-field' && i.path.includes('/canvases/0/root')))
+      rmSync(join(dir, 'canvas', 'board', 'leak.json'))
+    }
     for (let i = 0; i < 51; i++) writeFileSync(join(dir, 'canvas', 'board', `f${i}.js`), 'export {}')
     const overReport = await checkPlugin(dir)
     assert.ok(overReport.manifest.issues.some((i) => i.code === 'too-many' && i.path.includes('/canvases/0/root')))

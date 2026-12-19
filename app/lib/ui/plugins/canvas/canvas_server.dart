@@ -51,7 +51,6 @@ const Map<String, String> canvasAllowedMime = {
   '.webp': 'image/webp',
   '.gif': 'image/gif',
   '.woff2': 'font/woff2',
-  '.wasm': 'application/wasm',
 };
 
 /// One in-memory static file belonging to a running canvas instance.

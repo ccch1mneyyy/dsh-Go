@@ -10,7 +10,7 @@
 // Exit codes: 0 nothing that stops anything (notes allowed), 1 some items do not
 // apply, 2 the plugin's native part or the view does not apply at all, 3 cannot read.
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { delimiter, dirname, extname, join, relative, resolve, sep } from 'node:path'
+import { delimiter, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { ICON, LIMITS, SEMVER } from './bridge/limits.js'
 import { checkManifest as bridgeCheckManifest, insidePackage } from './bridge/manifest.js'
@@ -170,7 +170,20 @@ function iconIssues(pkgJson, w) {
  * language. `registrations`: what the host half registered (from --load); without
  * it every handler is assumed present, so only static problems show.
  */
-const CANVAS_EXTS = new Set(['.html', '.htm', '.js', '.mjs', '.css', '.json', '.svg', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.woff2', '.wasm'])
+const CANVAS_EXTS = new Set(['.html', '.htm', '.js', '.mjs', '.css', '.json', '.svg', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.woff2'])
+const MAX_CANVAS_SCAN_ENTRIES = 500
+const MAX_CANVAS_SCAN_DEPTH = 8
+
+function canvasTargetSegments(realRoot, targetReal) {
+  if (!targetReal.startsWith(realRoot + sep)) return undefined
+  const rel = relative(realRoot, targetReal)
+  if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) return undefined
+  const segs = rel.split(sep)
+  if (segs.some((s) => s === '' || s === '.' || s === '..' || s.startsWith('.') || s.includes('/') || s.includes('\\') || s.includes('\0'))) {
+    return undefined
+  }
+  return segs
+}
 
 /** Static file-count, byte-budget and symlink-containment checks for declared offline canvases. */
 function canvasBudgetIssues(pkgJson, dir) {
@@ -188,9 +201,15 @@ function canvasBudgetIssues(pkgJson, dir) {
     } catch { return }
     let count = 0
     let totalBytes = 0
+    let scannedEntries = 0
     const ptr = `/dshGo/contributes/canvases/${idx}/root`
-    const walk = (cur) => {
+    const walk = (cur, depth) => {
       for (const name of readdirSync(cur).sort()) {
+        scannedEntries++
+        if (scannedEntries > MAX_CANVAS_SCAN_ENTRIES) {
+          out.push({ path: ptr, code: 'too-many', severity: 'error', message: `canvas exceeds ${MAX_CANVAS_SCAN_ENTRIES} scanned entries` })
+          return false
+        }
         if (name.startsWith('.') || name.includes('\\') || name.includes('\0')) continue
         const full = join(cur, name)
         const lst = lstatSync(full)
@@ -209,10 +228,24 @@ function canvasBudgetIssues(pkgJson, dir) {
             out.push({ path: ptr, code: 'invalid-field', severity: 'error', message: `canvas directory symlinks are not allowed (${name})` })
             return false
           }
-          if (!walk(full)) return false
+          if (depth >= MAX_CANVAS_SCAN_DEPTH) {
+            out.push({ path: ptr, code: 'too-many', severity: 'error', message: `canvas directory depth exceeds ${MAX_CANVAS_SCAN_DEPTH}` })
+            return false
+          }
+          if (!walk(full, depth + 1)) return false
           continue
         }
-        if (!st.isFile() || !CANVAS_EXTS.has(extname(name).toLowerCase())) continue
+        if (!st.isFile()) continue
+        const realSegs = canvasTargetSegments(realRoot, targetReal)
+        if (lst.isSymbolicLink() && realSegs === undefined) {
+          out.push({ path: ptr, code: 'invalid-field', severity: 'error', message: `canvas link targets hidden or forbidden path (${name})` })
+          return false
+        }
+        if (!CANVAS_EXTS.has(extname(name).toLowerCase())) continue
+        if (realSegs === undefined || !CANVAS_EXTS.has(extname(realSegs[realSegs.length - 1]).toLowerCase())) {
+          out.push({ path: ptr, code: 'invalid-field', severity: 'error', message: `canvas link targets hidden or unsupported file (${name})` })
+          return false
+        }
         count++
         if (count > LIMITS.canvasMaxFiles) {
           out.push({ path: ptr, code: 'too-many', severity: 'error', message: `canvas exceeds ${LIMITS.canvasMaxFiles} static files` })
@@ -230,7 +263,7 @@ function canvasBudgetIssues(pkgJson, dir) {
       }
       return true
     }
-    walk(realRoot)
+    walk(realRoot, 0)
   })
   return out
 }

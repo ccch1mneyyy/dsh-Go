@@ -4,9 +4,12 @@
 // Enforces realpath containment inside declared canvas.root, blocks symlinks escaping root,
 // hidden dotfiles, non-whitelisted extensions, and enforces file-count / byte budgets.
 import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
-import { extname, join, sep } from "node:path";
+import { extname, isAbsolute, join, relative, sep } from "node:path";
 import { ID, LIMITS, PROTOCOL } from "./limits.js";
 import { insidePackage } from "./manifest.js";
+
+const MAX_SCAN_ENTRIES = 500;
+const MAX_SCAN_DEPTH = 8;
 
 export const CANVAS_MIME = Object.freeze({
   ".html": "text/html; charset=utf-8",
@@ -22,8 +25,18 @@ export const CANVAS_MIME = Object.freeze({
   ".webp": "image/webp",
   ".gif": "image/gif",
   ".woff2": "font/woff2",
-  ".wasm": "application/wasm",
 });
+
+function resolvedTargetSegments(realRoot, targetReal) {
+  if (!targetReal.startsWith(realRoot + sep)) return undefined;
+  const rel = relative(realRoot, targetReal);
+  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return undefined;
+  const segs = rel.split(sep);
+  if (segs.some((s) => s === "" || s === "." || s === ".." || s.startsWith(".") || s.includes("/") || s.includes("\\") || s.includes("\0"))) {
+    return undefined;
+  }
+  return segs;
+}
 
 const SECURITY_HEADERS = Object.freeze({
   "cache-control": "no-store",
@@ -51,10 +64,15 @@ export class CanvasRoute {
     }
     const files = [];
     let totalBytes = 0;
-    const walk = async (dir, relPrefix) => {
+    let scannedEntries = 0;
+    const walk = async (dir, relPrefix, depth) => {
       const entries = await readdir(dir);
       entries.sort();
       for (const name of entries) {
+        scannedEntries++;
+        if (scannedEntries > MAX_SCAN_ENTRIES) {
+          this.fail(413, "too-large", `canvas exceeds ${MAX_SCAN_ENTRIES} scanned entries`);
+        }
         if (name === "" || name.startsWith(".") || name.includes("\\") || name.includes("\0")) continue;
         const full = join(dir, name);
         const rel = relPrefix ? `${relPrefix}/${name}` : name;
@@ -71,12 +89,22 @@ export class CanvasRoute {
         const st = lst.isSymbolicLink() ? await stat(targetReal) : lst;
         if (st.isDirectory()) {
           if (lst.isSymbolicLink()) this.fail(403, "forbidden", "canvas directory symlinks are not allowed");
-          await walk(full, rel);
+          if (depth >= MAX_SCAN_DEPTH) {
+            this.fail(413, "too-large", `canvas directory depth exceeds ${MAX_SCAN_DEPTH}`);
+          }
+          await walk(full, rel, depth + 1);
           continue;
         }
         if (!st.isFile()) continue;
+        const realSegs = resolvedTargetSegments(realRoot, targetReal);
+        if (lst.isSymbolicLink() && realSegs === undefined) {
+          this.fail(403, "forbidden", "canvas symlink targets a hidden or inaccessible path");
+        }
         const mediaType = CANVAS_MIME[extname(name).toLowerCase()];
         if (mediaType === undefined) continue;
+        if (realSegs === undefined || CANVAS_MIME[extname(realSegs[realSegs.length - 1]).toLowerCase()] === undefined) {
+          this.fail(403, "forbidden", "canvas symlink targets a hidden or unsupported file");
+        }
         if (files.length >= L.canvasMaxFiles) {
           this.fail(413, "too-large", `canvas exceeds ${L.canvasMaxFiles} files`);
         }
@@ -90,7 +118,7 @@ export class CanvasRoute {
         files.push({ path: rel, bytes: st.size, mediaType });
       }
     };
-    await walk(realRoot, "");
+    await walk(realRoot, "", 0);
     return { realRoot, files, totalBytes };
   }
 
@@ -122,7 +150,8 @@ export class CanvasRoute {
       return;
     }
 
-    if (relSegs.some((s) => s === "" || s === "." || s === ".." || s.startsWith(".") || s.includes("/") || s.includes("\\") || s.includes("\0"))) {
+    if (relSegs.length - 1 > MAX_SCAN_DEPTH
+      || relSegs.some((s) => s === "" || s === "." || s === ".." || s.startsWith(".") || s.includes("/") || s.includes("\\") || s.includes("\0"))) {
       this.fail(404, "not-found", "no such canvas file");
     }
     const relPath = relSegs.join("/");
@@ -135,10 +164,24 @@ export class CanvasRoute {
     let realFile;
     let st;
     try {
-      const [realRoot, resolved] = await Promise.all([realpath(item.rootDir), realpath(candidate)]);
-      if (!resolved.startsWith(realRoot + sep)) this.fail(404, "not-found", "no such canvas file");
+      const realRoot = await realpath(item.rootDir);
+      // Reject directory symlinks along every intermediate segment before reading target.
+      let cur = realRoot;
+      for (let i = 0; i < relSegs.length - 1; i++) {
+        cur = join(cur, relSegs[i]);
+        const segStat = await lstat(cur);
+        if (segStat.isSymbolicLink() || !segStat.isDirectory()) this.fail(404, "not-found", "no such canvas file");
+      }
+      const finalPath = join(cur, relSegs[relSegs.length - 1]);
+      const finalLstat = await lstat(finalPath);
+      const resolved = await realpath(finalPath);
+      const realSegs = resolvedTargetSegments(realRoot, resolved);
+      if (realSegs === undefined) this.fail(404, "not-found", "no such canvas file");
+      if (CANVAS_MIME[extname(realSegs[realSegs.length - 1]).toLowerCase()] === undefined) {
+        this.fail(404, "not-found", "unsupported canvas file type");
+      }
       realFile = resolved;
-      st = await stat(realFile);
+      st = finalLstat.isSymbolicLink() ? await stat(realFile) : finalLstat;
       if (!st.isFile()) this.fail(404, "not-found", "no such canvas file");
     } catch (error) {
       if (error?.status) throw error;
