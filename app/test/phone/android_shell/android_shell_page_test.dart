@@ -84,8 +84,13 @@ List<Override> _root({required bool unlocked}) => [
   localRootStateProvider.overrideWith(() => _Gate(unlocked)),
 ];
 
-Map<String, Object?> _rootStatus({String backend = 'shizuku', bool available = true, String? reasonCode = 'disabled'}) => {
-  ...shellStatus(backend: backend, reasonCode: reasonCode),
+Map<String, Object?> _rootStatus({
+  bool enabled = false,
+  String backend = 'shizuku',
+  bool available = true,
+  String? reasonCode = 'disabled',
+}) => {
+  ...shellStatus(enabled: enabled, backend: backend, reasonCode: reasonCode),
   'rootUnlocked': available,
   'root': {'available': available, 'connected': false, 'starting': false},
 };
@@ -453,11 +458,26 @@ void main() {
       expect(find.byKey(const ValueKey('android-shell-root-locked')), findsNothing);
     });
 
+    testWidgets('turning off a leftover enabled Root switch falls back to Shizuku cleanly', (tester) async {
+      final native = await _pump(
+        tester,
+        native: ShellNative(
+          status: _rootStatus(enabled: true, backend: 'root', available: false, reasonCode: 'rootPluginRequired'),
+        ),
+      );
+      expect(_switch(tester).value, isTrue);
+      await _tap(tester, 'android-shell-enable');
+      expect(native.callsOf('configureAndroidShell').single.arguments, {'enabled': false, 'backend': 'shizuku'});
+      expect(_switch(tester).value, isFalse);
+      expect(find.byKey(const ValueKey('android-shell-root-locked')), findsNothing);
+    });
+
     test('root error codes are localized', () {
       final l10n = appL10n;
-      for (final code in ['rootPluginRequired', 'rootCancelled', 'rootStartFailed']) {
+      for (final code in ['rootPluginRequired', 'rootCancelled', 'rootStartFailed', 'rootTimeout']) {
         expect(androidShellErrorText(l10n, code), isNot(l10n.androidShellErrorUnknown));
       }
+      expect(androidShellErrorText(l10n, 'rootTimeout'), l10n.androidShellErrorTimeout);
     });
   });
 }

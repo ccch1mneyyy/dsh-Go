@@ -30,7 +30,7 @@ String androidShellErrorText(L10n l10n, String code) => switch (code) {
   'busy' => l10n.androidShellErrorBusy,
   'invalidArguments' => l10n.androidShellErrorInvalidArguments,
   'cancelled' => l10n.androidShellErrorCancelled,
-  'timeout' => l10n.androidShellErrorTimeout,
+  'timeout' || 'rootTimeout' => l10n.androidShellErrorTimeout,
   'confirmationDenied' => l10n.androidShellErrorConfirmationDenied,
   'cleanupFailed' => l10n.androidShellErrorCleanupFailed,
   'locked' => l10n.androidShellErrorLocked,
@@ -133,7 +133,13 @@ class _AndroidShellPageState extends ConsumerState<AndroidShellPage> {
         return const AndroidShellResult(false, errorCode: 'disabled');
       }
     }
-    return _channel.configure(enabled: enabled, backend: _status.backend);
+    // Turning off a Root selection left behind by a removed plugin falls back
+    // to Shizuku so the switch always shuts cleanly even while Root is locked.
+    final rootUnlocked = ref.read(localRootUnlockedProvider) && _status.root.available;
+    final backend = !enabled && _status.backend == AndroidShellBackend.root && !rootUnlocked
+        ? AndroidShellBackend.shizuku
+        : _status.backend;
+    return _channel.configure(enabled: enabled, backend: backend);
   });
 
   /// Root runs every command as UID 0: switching to it is confirmed each time.
