@@ -42,6 +42,7 @@ import '../common/smooth_size.dart';
 import '../common/ui_trace.dart';
 import '../features/feature_format.dart' show formatWhen;
 import '../pets/pet_perch.dart';
+import '../plugins/native/native_message_scope.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import '../update/update_sheet.dart' show checkForUpdates;
@@ -1297,28 +1298,33 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     // State; only replies that carry one pay for working out whether it can
     // still be answered.
     final s = ref.read(chatProvider(widget.sessionId));
-    return DshUiScope(
+    return NativeMessageScope(
       sessionId: widget.sessionId,
       messageId: item.id,
-      state: !item.text.contains('dsh-ui') && !item.text.contains('dsh-app') && !item.text.contains('{')
-          ? DshUiState.expired
-          : dshUiStateFor(
-              items: s.items,
-              messageId: item.id,
-              running: s.running,
-              pending: [for (final p in s.pending) p.text],
-            ),
-      onReply: chat.send,
-      onAskResend: chat.send,
-      child: showActions && _hasVersions && item.seq != null
-          ? Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                message,
-                _VersionNavigation(sessionId: widget.sessionId, seq: item.seq!, afterReply: true),
-              ],
-            )
-          : message,
+      backend: 'dsh',
+      child: DshUiScope(
+        sessionId: widget.sessionId,
+        messageId: item.id,
+        state: !item.text.contains('dsh-ui') && !item.text.contains('dsh-app') && !item.text.contains('{')
+            ? DshUiState.expired
+            : dshUiStateFor(
+                items: s.items,
+                messageId: item.id,
+                running: s.running,
+                pending: [for (final p in s.pending) p.text],
+              ),
+        onReply: chat.send,
+        onAskResend: chat.send,
+        child: showActions && _hasVersions && item.seq != null
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  message,
+                  _VersionNavigation(sessionId: widget.sessionId, seq: item.seq!, afterReply: true),
+                ],
+              )
+            : message,
+      ),
     );
   }
 
