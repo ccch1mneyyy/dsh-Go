@@ -66,7 +66,8 @@ import 'app_localizations_zh.dart';
 /// be consistent with the languages listed in the L10n.supportedLocales
 /// property.
 abstract class L10n {
-  L10n(String locale) : localeName = intl.Intl.canonicalizedLocale(locale.toString());
+  L10n(String locale)
+    : localeName = intl.Intl.canonicalizedLocale(locale.toString());
 
   final String localeName;
 
@@ -86,12 +87,13 @@ abstract class L10n {
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
   /// of delegates is preferred or required.
-  static const List<LocalizationsDelegate<dynamic>> localizationsDelegates = <LocalizationsDelegate<dynamic>>[
-    delegate,
-    GlobalMaterialLocalizations.delegate,
-    GlobalCupertinoLocalizations.delegate,
-    GlobalWidgetsLocalizations.delegate,
-  ];
+  static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
+      <LocalizationsDelegate<dynamic>>[
+        delegate,
+        GlobalMaterialLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+      ];
 
   /// A list of this localizations delegate's supported locales.
   static const List<Locale> supportedLocales = <Locale>[
@@ -2783,7 +2785,11 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'{title} {detail}，用时 {duration}'**
-  String activityTraceSpanSemantics(String title, String detail, String duration);
+  String activityTraceSpanSemantics(
+    String title,
+    String detail,
+    String duration,
+  );
 
   /// No description provided for @activityTraceGroupSemantics.
   ///
@@ -12809,7 +12815,13 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'{title}\n{objective}\n{status} · 第 {rounds}/{max} 轮'**
-  String chatCommandGoalSummary(String title, String objective, String status, int rounds, int max);
+  String chatCommandGoalSummary(
+    String title,
+    String objective,
+    String status,
+    int rounds,
+    int max,
+  );
 
   /// No description provided for @chatCommandFailed.
   ///
@@ -18032,7 +18044,11 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'查看了 {entries} 项，其中 {supported} 份是所选格式，找到 {matches} 份符合日期的稿件。'**
-  String companionFindCoverage(String entries, String supported, String matches);
+  String companionFindCoverage(
+    String entries,
+    String supported,
+    String matches,
+  );
 
   /// No description provided for @companionFindEnumerationComplete.
   ///
@@ -18446,7 +18462,12 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'修改这次对稿：{deadline}；{exit}；{queue}；{inputs}。两个原文件都别动。'**
-  String companionCompareAmendSource(String deadline, String exit, String queue, String inputs);
+  String companionCompareAmendSource(
+    String deadline,
+    String exit,
+    String queue,
+    String inputs,
+  );
 
   /// No description provided for @companionCompareChooseAgain.
   ///
@@ -24327,13 +24348,21 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'每月 {days} 日且{weekdays}{months}'**
-  String featuresCronMonthDaysAndWeekdays(String days, String weekdays, String months);
+  String featuresCronMonthDaysAndWeekdays(
+    String days,
+    String weekdays,
+    String months,
+  );
 
   /// No description provided for @featuresCronMonthDaysOrWeekdays.
   ///
   /// In zh, this message translates to:
   /// **'每月 {days} 日或{weekdays}{months}'**
-  String featuresCronMonthDaysOrWeekdays(String days, String weekdays, String months);
+  String featuresCronMonthDaysOrWeekdays(
+    String days,
+    String weekdays,
+    String months,
+  );
 
   /// No description provided for @featuresCronHourRange.
   ///
@@ -25551,7 +25580,12 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'更新 Agent 预设「{name}」（{id}）：在工作区写下这两个文件（内容原样），用 plugin_manager 先移除组合包 `{replacing}`，再用 install_bundle 安装 `{directory}` 目录。只做这些。\n\n'**
-  String featuresPresetUpdateRequest(String name, String id, String replacing, String directory);
+  String featuresPresetUpdateRequest(
+    String name,
+    String id,
+    String replacing,
+    String directory,
+  );
 
   /// No description provided for @featuresZoneThisPhone.
   ///
@@ -40419,7 +40453,10 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'需要 DSH {requiredVersion}，当前 {currentVersion}，未加载'**
-  String pluginsRequiresDshVersion(String requiredVersion, String currentVersion);
+  String pluginsRequiresDshVersion(
+    String requiredVersion,
+    String currentVersion,
+  );
 
   /// No description provided for @pluginsLoadFailure.
   ///
@@ -42639,7 +42676,12 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'{mode}：{before} 已校正为 {after}，对比度至少 {minimum}:1'**
-  String plugViewContrastAdjusted(String mode, String before, String after, String minimum);
+  String plugViewContrastAdjusted(
+    String mode,
+    String before,
+    String after,
+    String minimum,
+  );
 
   /// No description provided for @plugViewRichLimit.
   ///
@@ -45447,7 +45489,11 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'确认主机重装或更换后，可在主机设置中重置指纹。\n已记住：{saved}\n这次收到：{received}（{type}）'**
-  String remoteHostKeyMismatchDetail(String saved, String received, String type);
+  String remoteHostKeyMismatchDetail(
+    String saved,
+    String received,
+    String type,
+  );
 
   /// No description provided for @remoteForumCompactReplies.
   ///
@@ -46912,6 +46958,288 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'怎么连接自己的电脑或服务器？和用本机有什么不同？'**
   String get askAiQuestionRemote;
+
+  /// No description provided for @rootTerminalTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'Root 终端'**
+  String get rootTerminalTitle;
+
+  /// No description provided for @rootTerminalRevokedTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'Root 权限已收回'**
+  String get rootTerminalRevokedTitle;
+
+  /// No description provided for @rootTerminalRevokedBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'Root 插件已停用或卸载，或引擎进入了安全模式，所有 Root 进程都已结束。重新启用 Root 插件后再打开。'**
+  String get rootTerminalRevokedBody;
+
+  /// No description provided for @rootTerminalDenied.
+  ///
+  /// In zh, this message translates to:
+  /// **'Root 管理器拒绝了授权'**
+  String get rootTerminalDenied;
+
+  /// No description provided for @rootSettingsTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'Root 权限'**
+  String get rootSettingsTitle;
+
+  /// No description provided for @rootSettingsProviders.
+  ///
+  /// In zh, this message translates to:
+  /// **'解锁来源'**
+  String get rootSettingsProviders;
+
+  /// No description provided for @rootSettingsAuthorized.
+  ///
+  /// In zh, this message translates to:
+  /// **'Root 授权'**
+  String get rootSettingsAuthorized;
+
+  /// No description provided for @rootSettingsAuthorizedYes.
+  ///
+  /// In zh, this message translates to:
+  /// **'已授权'**
+  String get rootSettingsAuthorizedYes;
+
+  /// No description provided for @rootSettingsAuthorizedNo.
+  ///
+  /// In zh, this message translates to:
+  /// **'未授权'**
+  String get rootSettingsAuthorizedNo;
+
+  /// No description provided for @rootSettingsAuthorizedDone.
+  ///
+  /// In zh, this message translates to:
+  /// **'已获得 Root 授权'**
+  String get rootSettingsAuthorizedDone;
+
+  /// No description provided for @rootSettingsActivePty.
+  ///
+  /// In zh, this message translates to:
+  /// **'运行中的 Root 终端'**
+  String get rootSettingsActivePty;
+
+  /// No description provided for @rootSettingsPolicy.
+  ///
+  /// In zh, this message translates to:
+  /// **'插件请求的确认方式'**
+  String get rootSettingsPolicy;
+
+  /// No description provided for @rootPolicyAskEveryTime.
+  ///
+  /// In zh, this message translates to:
+  /// **'每次都确认'**
+  String get rootPolicyAskEveryTime;
+
+  /// No description provided for @rootPolicyAskForWrites.
+  ///
+  /// In zh, this message translates to:
+  /// **'只确认写入和命令'**
+  String get rootPolicyAskForWrites;
+
+  /// No description provided for @rootPolicyTimedSession.
+  ///
+  /// In zh, this message translates to:
+  /// **'15 分钟内免确认'**
+  String get rootPolicyTimedSession;
+
+  /// No description provided for @rootPolicyTimedSessionUntil.
+  ///
+  /// In zh, this message translates to:
+  /// **'免确认至 {time}，锁屏即结束'**
+  String rootPolicyTimedSessionUntil(String time);
+
+  /// No description provided for @rootSettingsBridge.
+  ///
+  /// In zh, this message translates to:
+  /// **'允许插件发起 Root 请求'**
+  String get rootSettingsBridge;
+
+  /// No description provided for @rootSettingsBridgeHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'关闭后插件发不出任何 Root 请求；打开时每个请求仍按上面的方式确认。'**
+  String get rootSettingsBridgeHint;
+
+  /// No description provided for @rootSettingsOpenTerminal.
+  ///
+  /// In zh, this message translates to:
+  /// **'打开 Root 终端'**
+  String get rootSettingsOpenTerminal;
+
+  /// No description provided for @rootSettingsRevokeAll.
+  ///
+  /// In zh, this message translates to:
+  /// **'断开全部 Root 进程'**
+  String get rootSettingsRevokeAll;
+
+  /// No description provided for @rootSettingsRevoked.
+  ///
+  /// In zh, this message translates to:
+  /// **'已断开全部 Root 进程'**
+  String get rootSettingsRevoked;
+
+  /// No description provided for @rootSettingsFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有完成（{code}）'**
+  String rootSettingsFailed(String code);
+
+  /// No description provided for @rootAuthorizeRiskTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'把 Root 权限交给 DSH Go？'**
+  String get rootAuthorizeRiskTitle;
+
+  /// No description provided for @rootAuthorizeRiskBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'Root 管理器会接着请求授权。授权后，已启用的 Root 插件能以 UID 0 读写系统文件、执行命令，每次仍按你设的方式确认。'**
+  String get rootAuthorizeRiskBody;
+
+  /// No description provided for @rootAuthorizeRiskAction.
+  ///
+  /// In zh, this message translates to:
+  /// **'允许 Root'**
+  String get rootAuthorizeRiskAction;
+
+  /// No description provided for @rootPolicyRiskTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'放宽 Root 请求的确认？'**
+  String get rootPolicyRiskTitle;
+
+  /// No description provided for @rootPolicyRiskBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'插件的部分 Root 操作将不再逐条询问你，误操作可能改坏系统或泄露数据。随时可以改回每次都确认。'**
+  String get rootPolicyRiskBody;
+
+  /// No description provided for @rootPolicyRiskAction.
+  ///
+  /// In zh, this message translates to:
+  /// **'放宽确认'**
+  String get rootPolicyRiskAction;
+
+  /// No description provided for @rootTerminalRiskTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'打开 Root 终端？'**
+  String get rootTerminalRiskTitle;
+
+  /// No description provided for @rootTerminalRiskBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'这是本机的 UID 0 终端，不在沙箱里。输入的每条命令都直接作用于系统，可能让手机无法启动。'**
+  String get rootTerminalRiskBody;
+
+  /// No description provided for @rootTerminalRiskAction.
+  ///
+  /// In zh, this message translates to:
+  /// **'打开 Root 终端'**
+  String get rootTerminalRiskAction;
+
+  /// No description provided for @androidShellRootRiskTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'让 AI Shell 用 Root 运行命令？'**
+  String get androidShellRootRiskTitle;
+
+  /// No description provided for @androidShellRootRiskBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'AI 发起的命令将以 UID 0 执行，能改动任何系统文件。每条命令仍需你确认，但确认前请看清内容。'**
+  String get androidShellRootRiskBody;
+
+  /// No description provided for @androidShellRootRiskAction.
+  ///
+  /// In zh, this message translates to:
+  /// **'使用 Root'**
+  String get androidShellRootRiskAction;
+
+  /// No description provided for @selfUpdateRootRiskTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'用 Root 静默安装更新？'**
+  String get selfUpdateRootRiskTitle;
+
+  /// No description provided for @selfUpdateRootRiskBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'将以 UID 0 直接安装这个已校验签名的更新，不再弹出系统安装确认。Root 管理器可能会先请求授权。'**
+  String get selfUpdateRootRiskBody;
+
+  /// No description provided for @selfUpdateRootRiskAction.
+  ///
+  /// In zh, this message translates to:
+  /// **'用 Root 安装'**
+  String get selfUpdateRootRiskAction;
+
+  /// No description provided for @androidShellRootBackend.
+  ///
+  /// In zh, this message translates to:
+  /// **'Root'**
+  String get androidShellRootBackend;
+
+  /// No description provided for @androidShellErrorRootPluginRequired.
+  ///
+  /// In zh, this message translates to:
+  /// **'Root 插件已停用或卸载。重新启用它，或切回 Shizuku / ADB。'**
+  String get androidShellErrorRootPluginRequired;
+
+  /// No description provided for @androidShellErrorRootCancelled.
+  ///
+  /// In zh, this message translates to:
+  /// **'Root 授权已取消'**
+  String get androidShellErrorRootCancelled;
+
+  /// No description provided for @androidShellErrorRootStartFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'Root 通道没有启动，看看 Root 管理器是否已授权'**
+  String get androidShellErrorRootStartFailed;
+
+  /// No description provided for @androidShellRootHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'Root 后端以 UID 0 运行命令，仍需逐条确认；只在 Root 插件启用时可用。'**
+  String get androidShellRootHint;
+
+  /// No description provided for @androidShellConnectRoot.
+  ///
+  /// In zh, this message translates to:
+  /// **'连接 Root 通道'**
+  String get androidShellConnectRoot;
+
+  /// No description provided for @androidShellRootAvailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'Root 插件已启用'**
+  String get androidShellRootAvailable;
+
+  /// No description provided for @selfUpdateRoot.
+  ///
+  /// In zh, this message translates to:
+  /// **'Root'**
+  String get selfUpdateRoot;
+
+  /// No description provided for @selfUpdateSecurityNoteRoot.
+  ///
+  /// In zh, this message translates to:
+  /// **'所有方式都受签名和系统安全策略限制，不保证跳过扫描。Root 路线由已启用的 Root 插件提供，失败也不会自动换路线。'**
+  String get selfUpdateSecurityNoteRoot;
+
+  /// No description provided for @selfUpdateRootHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'仅以 UID 0 安装校验通过的本应用更新，Root 管理器可能会请求授权。'**
+  String get selfUpdateRootHint;
 
   /// No description provided for @phoneRuntimeUpgradeBase.
   ///
@@ -54087,7 +54415,11 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'改用「{registry}」下载（第 {attempt}/{attempts} 个源）'**
-  String statePluginRegistryProgress(String registry, int attempt, int attempts);
+  String statePluginRegistryProgress(
+    String registry,
+    int attempt,
+    int attempts,
+  );
 
   /// No description provided for @stateProviderServiceUnavailable.
   ///
@@ -64911,7 +65243,13 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'{count} 个点，x 从 {xLow} 到 {xHigh}，y 从 {yLow} 到 {yHigh}'**
-  String viewChartPointsSemantics(int count, String xLow, String xHigh, String yLow, String yHigh);
+  String viewChartPointsSemantics(
+    int count,
+    String xLow,
+    String xHigh,
+    String yLow,
+    String yHigh,
+  );
 
   /// No description provided for @viewChartTrendSemantics.
   ///
@@ -64941,7 +65279,12 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'热力图 {rows}×{columns}，最高 {where}={value}'**
-  String viewChartSummaryHeat(int rows, int columns, String where, String value);
+  String viewChartSummaryHeat(
+    int rows,
+    int columns,
+    String where,
+    String value,
+  );
 
   /// No description provided for @viewChartUnknownKind.
   ///
@@ -65001,7 +65344,13 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'热力图最多 {maxRows} 行、{maxColumns} 列、共 {max} 格，只画前 {rows} 行、{columns} 列'**
-  String viewChartHeatLimit(int max, int maxRows, int maxColumns, int rows, int columns);
+  String viewChartHeatLimit(
+    int max,
+    int maxRows,
+    int maxColumns,
+    int rows,
+    int columns,
+  );
 
   /// No description provided for @viewChartFirstCells.
   ///
@@ -65181,7 +65530,14 @@ abstract class L10n {
   ///
   /// In zh, this message translates to:
   /// **'{label}：最小 {min}，下四分位 {q1}，中位数 {median}，上四分位 {q3}，最大 {max}'**
-  String viewChartBoxSemantics(String label, String min, String q1, String median, String q3, String max);
+  String viewChartBoxSemantics(
+    String label,
+    String min,
+    String q1,
+    String median,
+    String q3,
+    String max,
+  );
 
   /// No description provided for @viewChartMedianOf.
   ///
@@ -69083,7 +69439,14 @@ class _L10nDelegate extends LocalizationsDelegate<L10n> {
   }
 
   @override
-  bool isSupported(Locale locale) => <String>['en', 'es', 'ja', 'ko', 'ru', 'zh'].contains(locale.languageCode);
+  bool isSupported(Locale locale) => <String>[
+    'en',
+    'es',
+    'ja',
+    'ko',
+    'ru',
+    'zh',
+  ].contains(locale.languageCode);
 
   @override
   bool shouldReload(_L10nDelegate old) => false;
