@@ -850,5 +850,178 @@ void main() {
       expect(watch.added.single.members.single.agent, 'dsh');
       expect(watch.added.single.members.single.model, 'deepseek-official/deepseek-v4-pro');
     });
+
+    testWidgets('cancelling draft member edit preserves selected starters in NewRoomSheet', (tester) async {
+      usePhoneView(tester);
+      final s = _buildMultiRoom();
+
+      await tester.pumpWidget(
+        testApp(
+          overrides: [
+            activeHostProvider.overrideWith(() => _FixedHost(const HostRef.ssh('pc'))),
+            hiveSourcesProvider.overrideWith((ref) => [s.source]),
+            settingsProvider.overrideWith(_FixedSettings.new),
+            hiveClockProvider.overrideWithValue(() => hiveNow),
+            agentNewChatCwdProvider.overrideWithValue('/work/app'),
+            riskNoticeStoreProvider.overrideWithValue(_TestRiskStore()),
+          ],
+          const HivePage(),
+        ),
+      );
+      await pumpFrames(tester);
+
+      await tester.tap(find.byTooltip('拉一个群'));
+      await pumpFrames(tester);
+      await tester.enterText(find.byType(TextField).first, '保留开场选择');
+      await pumpFrames(tester);
+
+      // Select Codex as an extra starter while _drafts is still null (default negative IDs).
+      final firstSection = find.byKey(const ValueKey('new-room-first'));
+      final codexStarter = find.descendant(of: firstSection, matching: find.text('Codex'));
+      await tester.ensureVisible(codexStarter);
+      await tester.tap(codexStarter);
+      await pumpFrames(tester);
+
+      // Open Codex draft config sheet, then cancel/dismiss it without saving.
+      final codexRow = find.descendant(of: find.byKey(const ValueKey('new-room-modes')), matching: find.text('Codex'));
+      await tester.ensureVisible(codexRow);
+      await tester.tap(codexRow);
+      await pumpFrames(tester);
+      expect(find.byKey(const ValueKey('member-config-name')), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await pumpFrames(tester);
+      expect(find.byKey(const ValueKey('member-config-name')), findsNothing);
+
+      // Submit and verify BOTH Claude (default) and Codex (picked before cancel) remain starters.
+      final openBtn = find.widgetWithText(FilledButton, '开始');
+      await tester.ensureVisible(openBtn);
+      await tester.tap(openBtn);
+      await pumpFrames(tester);
+
+      expect(s.watch.opened, hasLength(1));
+      final members = s.watch.opened.single.members!;
+      final claude = members.firstWhere((m) => m.agent == 'claude');
+      final codex = members.firstWhere((m) => m.agent == 'codex');
+      expect(claude.first, isTrue);
+      expect(codex.first, isTrue);
+    });
+
+    testWidgets('offline/away seat config sheet shows roomMemberAway and hides room.source catalog/browse', (
+      tester,
+    ) async {
+      usePhoneView(tester);
+      SharedPreferences.setMockInitialValues({
+        'agent_defaults.local.codex': jsonEncode({
+          'learned': true,
+          'models': [
+            {'id': 'local-only-model', 'label': 'Local Only'},
+          ],
+        }),
+      });
+      final log = _multiInstanceLog();
+      final phoneView = HiveHostView(
+        id: 'phone',
+        name: '这台手机',
+        agents: const [(id: 'dsh', label: 'DSH')],
+        sessions: const [],
+        rooms: {'r1': log},
+        talk: const [],
+      );
+      final watch = _RecordingMultiWatch(phoneView);
+      final phone = HiveSource(host: HostRef.local, name: '这台手机', phone: true, view: phoneView, watch: watch);
+      final model = HiveModel.of([phone]);
+      final room = model.room('r1')!;
+      expect(model.who(room.cells['codex'])!.device, -1);
+
+      await tester.pumpWidget(
+        testApp(
+          overrides: [
+            activeHostProvider.overrideWith(() => _FixedHost(HostRef.local)),
+            hiveSourcesProvider.overrideWithValue([phone]),
+            settingsProvider.overrideWith(_FixedSettings.new),
+            hiveClockProvider.overrideWithValue(() => hiveNow),
+            riskNoticeStoreProvider.overrideWithValue(_TestRiskStore()),
+            modelCatalogProvider.overrideWith((ref) async => testCatalog),
+          ],
+          Scaffold(
+            body: RoomSide(room: room, model: model, now: hiveNow, onEnter: (_) {}, onSayTo: (_) {}),
+          ),
+        ),
+      );
+      await pumpFrames(tester);
+
+      await tester.tap(find.text('gpt-5.4 · 高'));
+      await pumpFrames(tester);
+
+      // Header shows roomMemberAway ('没连上'), NOT room.source.name ('这台手机').
+      final hostLabel = find.byKey(const ValueKey('member-config-host-label'));
+      expect(hostLabel, findsOneWidget);
+      expect(tester.widget<Text>(hostLabel).data, '没连上');
+      expect(find.text('这台手机'), findsNothing);
+      // Must NOT leak room.source's model catalog or local directory browse button.
+      expect(find.byKey(const ValueKey('member-config-model-grid')), findsNothing);
+      expect(find.byKey(const ValueKey('member-config-cwd-browse')), findsNothing);
+      expect(find.byKey(const ValueKey('member-config-model-input')), findsOneWidget);
+    });
+
+    testWidgets('room at 16-seat limit shows seat limit note instead of add member button', (tester) async {
+      usePhoneView(tester);
+      final log = RoomLog();
+      var clock = 0;
+      void put(Map<String, Object?> body) {
+        final id = '${++clock}.pc.$clock';
+        log.know(
+          RoomRecord.fromJson({
+            'id': id,
+            'at': [clock, 'pc'],
+            'time': hiveNow - 60_000 + clock * 1000,
+            ...body,
+          }, host: () => 'pc')!,
+        );
+      }
+
+      put({
+        'by': 'you',
+        'open': {'title': '满员群'},
+      });
+      for (var i = 1; i <= hiveMaxRoomSeats; i++) {
+        put({
+          'by': 'you',
+          'seat': {'id': 'codex-$i', 'agent': 'codex', 'node': 'pc', 'label': 'Codex', 'name': '成员$i'},
+        });
+      }
+      final view = HiveHostView(
+        id: 'pc',
+        name: '书房电脑',
+        agents: const [(id: 'codex', label: 'Codex')],
+        sessions: const [],
+        rooms: {'r-full': log},
+        talk: const [],
+      );
+      final watch = _RecordingMultiWatch(view);
+      final source = HiveSource(host: const HostRef.ssh('pc'), name: '书房电脑', phone: false, view: view, watch: watch);
+      final model = HiveModel.of([source]);
+      final room = model.room('r-full')!;
+
+      await tester.pumpWidget(
+        testApp(
+          overrides: [
+            activeHostProvider.overrideWith(() => _FixedHost(const HostRef.ssh('pc'))),
+            hiveSourcesProvider.overrideWithValue([source]),
+            settingsProvider.overrideWith(_FixedSettings.new),
+            hiveClockProvider.overrideWithValue(() => hiveNow),
+          ],
+          Scaffold(
+            body: RoomSide(room: room, model: model, now: hiveNow, onEnter: (_) {}, onSayTo: (_) {}),
+          ),
+        ),
+      );
+      await pumpFrames(tester);
+
+      expect(find.byKey(const ValueKey('room-side-add-member')), findsNothing);
+      expect(find.byKey(const ValueKey('room-side-seat-limit')), findsOneWidget);
+      expect(find.text('每个群最多 16 位成员'), findsOneWidget);
+    });
   });
 }

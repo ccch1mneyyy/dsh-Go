@@ -247,6 +247,8 @@ class _HiveMemberConfigSheetState extends ConsumerState<_HiveMemberConfigSheet> 
   bool get _isAdd => widget.mode == _SheetMode.liveAdd || widget.mode == _SheetMode.draftAdd;
   bool get _isLiveEdit => widget.mode == _SheetMode.liveEdit;
   bool get _isDraft => widget.mode == _SheetMode.draftAdd || widget.mode == _SheetMode.draftEdit;
+  bool get _seatOnline =>
+      !_isLiveEdit || ((widget.cell?.device ?? -1) >= 0 && (widget.cell!.device < (widget.model?.devices.length ?? 0)));
 
   @override
   void initState() {
@@ -363,6 +365,7 @@ class _HiveMemberConfigSheetState extends ConsumerState<_HiveMemberConfigSheet> 
   }
 
   List<_KnownModel> _knownModels(WidgetRef ref) {
+    if (!_seatOnline) return const [];
     final activeHost = ref.watch(activeHostProvider);
     final isDsh = _agentId == 'dsh' || _agentId == 'acp:dsh';
     if (isDsh && _device.host == activeHost) {
@@ -428,14 +431,16 @@ class _HiveMemberConfigSheetState extends ConsumerState<_HiveMemberConfigSheet> 
       final matched = knownModels.where((m) => m.id == selected).firstOrNull;
       if (matched != null && matched.efforts.isNotEmpty) return matched.efforts;
     }
-    if (_device.host == activeHost) {
-      final chat = ref.watch(agentChatProvider);
-      if (chat.started && chat.backendId == _agentId && chat.capabilities.efforts.isNotEmpty) {
-        return chat.capabilities.efforts;
+    if (_seatOnline) {
+      if (_device.host == activeHost) {
+        final chat = ref.watch(agentChatProvider);
+        if (chat.started && chat.backendId == _agentId && chat.capabilities.efforts.isNotEmpty) {
+          return chat.capabilities.efforts;
+        }
       }
+      final defaults = ref.watch(agentHostDefaultsProvider((host: _device.host, backend: _agentId)));
+      if (defaults.efforts.isNotEmpty) return defaults.efforts;
     }
-    final defaults = ref.watch(agentHostDefaultsProvider((host: _device.host, backend: _agentId)));
-    if (defaults.efforts.isNotEmpty) return defaults.efforts;
     return [
       AgentOption(id: 'low', label: effortLabel('low')),
       AgentOption(id: 'medium', label: effortLabel('medium')),
@@ -590,8 +595,8 @@ class _HiveMemberConfigSheetState extends ConsumerState<_HiveMemberConfigSheet> 
     final knownModels = _knownModels(ref);
     final effortOptions = _effortOptions(ref, knownModels);
     final modeOptions = hiveModeOptionsFor(l10n, _agentId);
-    final defaults = ref.watch(agentHostDefaultsProvider((host: _device.host, backend: _agentId)));
-    final sameAsActiveHost = _device.host == activeHost;
+    final defaults = _seatOnline ? ref.watch(agentHostDefaultsProvider((host: _device.host, backend: _agentId))) : null;
+    final sameAsActiveHost = _seatOnline && _device.host == activeHost;
     final workspaces = sameAsActiveHost ? ref.watch(workspacesProvider.select((s) => s.workspaces)) : const <Workspace>[];
 
     final effectiveMode = _mode != null && modeOptions.any((o) => o.id == _mode)
@@ -602,7 +607,7 @@ class _HiveMemberConfigSheetState extends ConsumerState<_HiveMemberConfigSheet> 
 
     final modelInCatalog = _model != null && knownModels.any((m) => m.id == _model);
     final showCustomModelField = knownModels.isEmpty || _customModelOpen || (_model != null && !modelInCatalog);
-    final hostDefaultModelLabel = defaults.model != null ? hiveShortModelLabel(defaults.model) : null;
+    final hostDefaultModelLabel = defaults?.model != null ? hiveShortModelLabel(defaults!.model) : null;
 
     final efforts = [
       ...effortOptions,
@@ -781,9 +786,11 @@ class _HiveMemberConfigSheetState extends ConsumerState<_HiveMemberConfigSheet> 
                                           overflow: TextOverflow.ellipsis,
                                           style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
                                         ),
-                                        if (_device.name.isNotEmpty)
+                                        if ((_seatOnline ? _device.name : l10n.roomMemberAway) case final hostLabel
+                                            when hostLabel.isNotEmpty)
                                           Text(
-                                            _device.name,
+                                            hostLabel,
+                                            key: const ValueKey('member-config-host-label'),
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             style: quiet,

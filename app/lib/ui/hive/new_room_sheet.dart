@@ -112,32 +112,29 @@ class _NewRoomSheetState extends ConsumerState<_NewRoomSheet> {
   }
 
   Future<void> _editMember(List<_DraftMember> current, List<HiveSource> devices, bool across, _DraftMember member) async {
-    final list = _materialize(current);
-    final idx = list.indexWhere((each) => each.id == member.id || (member.id < 0 && _sameBackend(each, member)));
-    if (idx < 0) return;
-    final target = list[idx];
     final result = await showDraftHiveMemberSheet(
       context,
       devices: devices,
       across: across,
       initial: HiveMemberDraft(
-        device: target.device,
-        agentId: target.agent.id,
-        agentLabel: hiveAgentName(target.agent.id, target.agent.label),
-        name: target.name,
-        model: target.model,
-        effort: target.effort,
-        cwd: target.cwd,
-        mode: _modeOf(target),
+        device: member.device,
+        agentId: member.agent.id,
+        agentLabel: hiveAgentName(member.agent.id, member.agent.label),
+        name: member.name,
+        model: member.model,
+        effort: member.effort,
+        cwd: member.cwd,
+        mode: _modeOf(member),
       ),
       defaultCwd: ref.read(agentNewChatCwdProvider),
-      canRemove: list.length > 1,
+      canRemove: current.length > 1,
     );
     if (result == null || !mounted) return;
     setState(() {
-      final updated = List.of(_drafts ?? list);
-      final pos = updated.indexWhere((each) => each.id == target.id);
+      final updated = _materialize(current);
+      final pos = updated.indexWhere((each) => each.id == member.id || (member.id < 0 && _sameBackend(each, member)));
       if (pos < 0) return;
+      final targetId = updated[pos].id;
       switch (result) {
         case HiveDraftMemberSaved(:final draft):
           updated[pos] = updated[pos].copyWith(
@@ -153,7 +150,7 @@ class _NewRoomSheetState extends ConsumerState<_NewRoomSheet> {
           );
         case HiveDraftMemberRemoved():
           updated.removeAt(pos);
-          _firstIds = {for (final id in _firstIds) if (id != target.id) id};
+          _firstIds = {for (final id in _firstIds) if (id != targetId) id};
       }
       _drafts = updated;
     });
@@ -548,19 +545,25 @@ class _NewRoomSheetState extends ConsumerState<_NewRoomSheet> {
                       ),
                     ),
                   ),
-                  trailing: devices.isNotEmpty && picked.length < hiveMaxRoomSeats
-                      ? TextButton.icon(
-                          key: const ValueKey('new-room-add-member'),
-                          style: TextButton.styleFrom(
-                            visualDensity: VisualDensity.compact,
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                            minimumSize: const Size(0, 28),
-                            textStyle: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w600),
-                          ),
-                          onPressed: () => unawaited(_addMemberViaSheet(picked, devices, across)),
-                          icon: const Icon(AppIcons.addMember, size: 14),
-                          label: Text(l10n.roomAddMember),
-                        )
+                  trailing: devices.isNotEmpty
+                      ? picked.length < hiveMaxRoomSeats
+                            ? TextButton.icon(
+                                key: const ValueKey('new-room-add-member'),
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                  minimumSize: const Size(0, 28),
+                                  textStyle: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w600),
+                                ),
+                                onPressed: () => unawaited(_addMemberViaSheet(picked, devices, across)),
+                                icon: const Icon(AppIcons.addMember, size: 14),
+                                label: Text(l10n.roomAddMember),
+                              )
+                            : Text(
+                                l10n.hiveRoomSeatLimitReached(hiveMaxRoomSeats),
+                                key: const ValueKey('new-room-seat-limit'),
+                                style: theme.textTheme.labelSmall?.copyWith(color: dsh.textTertiary),
+                              )
                       : null,
                 ),
               // Who starts on it, when there is somebody to leave out.

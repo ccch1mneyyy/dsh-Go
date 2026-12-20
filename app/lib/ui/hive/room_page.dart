@@ -505,6 +505,15 @@ class _RoomPageState extends ConsumerState<RoomPage> {
                             label: l10n.roomAddMember,
                             onTap: () => unawaited(showAddHiveMemberSheet(context, room: liveRoom, model: liveModel)),
                           ),
+                        )
+                      else if (liveRoom.source.watch != null && liveRoom.view.seats.length >= hiveMaxRoomSeats)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+                          child: Text(
+                            l10n.hiveRoomSeatLimitReached(hiveMaxRoomSeats),
+                            key: const ValueKey('room-members-seat-limit'),
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: DshColors.of(context).textTertiary),
+                          ),
                         ),
                       if (liveRoom.source.watch != null)
                         Padding(

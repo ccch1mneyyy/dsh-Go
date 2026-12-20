@@ -307,6 +307,15 @@ class RoomSide extends StatelessWidget {
                     onPressed: () => unawaited(showAddHiveMemberSheet(context, room: room, model: model)),
                     icon: const Icon(AppIcons.addMember, size: 15),
                     label: Text(l10n.roomAddMember),
+                  )
+                else if (watch != null && view.seats.length >= hiveMaxRoomSeats)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: Text(
+                      l10n.hiveRoomSeatLimitReached(hiveMaxRoomSeats),
+                      key: const ValueKey('room-side-seat-limit'),
+                      style: theme.textTheme.labelSmall?.copyWith(color: colors.textTertiary),
+                    ),
                   ),
               ],
             ),
