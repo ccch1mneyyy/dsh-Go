@@ -8,7 +8,7 @@ import 'dart:io';
 import 'package:clock/clock.dart' as clocks;
 import 'package:dsh_app/companion/companion_agent.dart';
 import 'package:dsh_app/companion/companion_agent_task_ui.dart';
-import 'package:dsh_app/companion/companion_hive_tools.dart' show companionHiveTools;
+import 'package:dsh_app/companion/companion_hive_tools.dart' show companionHiveBasicTools, companionHiveTools;
 import 'package:dsh_app/companion/companion_host_tasks.dart';
 import 'package:dsh_app/companion/companion_initiative.dart';
 import 'package:dsh_app/companion/companion_initiative_owner.dart';
@@ -391,6 +391,7 @@ class _FirstScreenVisit {
     Future<void> Function()? beforeHistory,
     int Function()? historyStatus,
     bool hive = false,
+    bool hiveAdmin = false,
     void Function(Set<String>)? offered,
   }) async {
     final writes = <Map<String, Object?>>[];
@@ -455,7 +456,7 @@ class _FirstScreenVisit {
         request.response.write(jsonEncode({
           'v': 1, 'supported': true, 'instanceId': 'first-screen-bridge', 'sessionId': session,
           'profileRevision': preparedSessions.contains(session) ? 1 : 0, 'profileAccepted': true,
-          'phoneMemory': true, 'phoneMemoryVersion': 3, if (hive) 'hive': true,
+          'phoneMemory': true, 'phoneMemoryVersion': 3, if (hive) 'hive': true, if (hiveAdmin) 'hiveAdmin': true,
           'memoryMode': preparedSessions.contains(session) ? 'phone' : 'query',
         }));
       } else if (contextSupported &&
@@ -13368,19 +13369,28 @@ void main() {
     }, _Loopback()),
   );
 
-  for (final hive in [true, false]) {
+  for (final (hive, hiveAdmin) in [(true, true), (true, false), (false, false)]) {
     test(
-      'a full turn takes her rooms in the hive to a Host that knows them (hive: $hive)',
+      'a full turn takes her rooms in the hive to a Host that knows them (hive: $hive, hiveAdmin: $hiveAdmin)',
       () => HttpOverrides.runWithHttpOverrides(() async {
         Set<String>? offered;
-        final fixture = await _FirstScreenVisit.open(hive: hive, offered: (names) => offered = names);
+        final fixture = await _FirstScreenVisit.open(
+          hive: hive,
+          hiveAdmin: hiveAdmin,
+          offered: (names) => offered = names,
+        );
         fixture.visit.attachment
           ..remember('pet', '摸了摸头')
           ..remember('hive', '群里有消息');
         // What happened is before what the person says, on the same clock.
         fixture.visit.clockAt = DateTime.now().millisecondsSinceEpoch + 1000;
         await fixture.visit.attachment.submit('他们做到哪了');
-        expect(offered!.intersection(companionHiveTools), hive ? companionHiveTools : isEmpty);
+        final expectedHive = !hive
+            ? isEmpty
+            : hiveAdmin
+            ? companionHiveTools
+            : companionHiveBasicTools;
+        expect(offered!.intersection(companionHiveTools), expectedHive);
         expect(offered, contains('reminder'));
         final events = fixture.preparations.single['events']! as List;
         expect(events.map((event) => (event as Map)['kind']), ['pet', if (hive) 'hive']);

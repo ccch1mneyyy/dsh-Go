@@ -59,15 +59,25 @@ void main() {
     expect(value.memoryEpoch, isNull);
     expect(value.phoneMemory, isFalse);
     expect(value.phoneMemoryVersion, 0);
+    expect(value.hive, isFalse);
+    expect(value.hiveAdmin, isFalse);
     expect(value.chatUsage, isFalse);
     expect(requests, ['GET']);
   });
-  test('phone selection and chat usage are explicit typed capabilities', () async {
-    handler = (req) =>
-        reply(req, 200, {...capability(), 'memoryMode': 'phone', 'phoneMemory': true, 'chatUsage': true});
+  test('phone selection, hive admin and chat usage are explicit typed capabilities', () async {
+    handler = (req) => reply(req, 200, {
+      ...capability(),
+      'memoryMode': 'phone',
+      'phoneMemory': true,
+      'hive': true,
+      'hiveAdmin': true,
+      'chatUsage': true,
+    });
     final value = (await client.companionPromptCapability(session))!;
     expect(value.phoneMemory, isTrue);
     expect(value.phoneMemoryVersion, 2);
+    expect(value.hive, isTrue);
+    expect(value.hiveAdmin, isTrue);
     expect(value.chatUsage, isTrue);
     expect(value.memoryMode, 'phone');
     handler = (req) => reply(req, 200, {...capability(), 'phoneMemory': true, 'phoneMemoryVersion': 3});
@@ -79,6 +89,8 @@ void main() {
       {'phoneMemory': null},
       {'phoneMemoryVersion': 3},
       {'phoneMemory': true, 'phoneMemoryVersion': '3'},
+      {'hiveAdmin': 'true'},
+      {'hiveAdmin': null},
       {'chatUsage': 'true'},
       {'chatUsage': null},
     ]) {

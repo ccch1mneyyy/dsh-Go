@@ -55,6 +55,16 @@ class CompanionAgentAttachment {
   String? get preparingSignalId => null;
   String get text => _visit.run?.text ?? '';
   bool get waitingForOwner => running && _visit.run!.waitingForOwner;
+  CompanionLiveTool? get liveTool => isAttached && running ? _visit.run?.effectiveLiveTool : null;
+  List<CompanionLightToolCall> get lightToolCalls =>
+      isAttached && _visit.run != null ? List<CompanionLightToolCall>.unmodifiable(_visit.run!.lightToolCalls) : const [];
+  Map<String, List<CompanionLightToolCall>> get lightToolCallsBySource =>
+      isAttached ? Map<String, List<CompanionLightToolCall>>.unmodifiable(_visit.lightToolCallsBySource) : const {};
+  CompanionHiveApprovalRequest? get pendingHiveApproval =>
+      isAttached && running ? _visit.run?.pendingHiveApproval : null;
+  void resolveHiveApproval(String id, CompanionHiveApprovalDecision decision) {
+    if (isAttached) _visit.agent.resolveHiveApproval(id, decision);
+  }
   String? get pendingText {
     final request = _visit.run?.request;
     return request != null && !request.saved && request.text.isNotEmpty ? request.text : null;
@@ -308,6 +318,7 @@ class _CompanionAgentVisit {
     subscriptions.add(ref.listen(companionNameProvider, (_, _) => notices?.invalidate()).close);
     // Her rooms in the hive are followed for as long as there is somebody to tell.
     subscriptions.add(ref.listen(companionHiveProvider, (_, _) {}).close);
+    subscriptions.add(ref.listen(companionHiveAutoApproveProvider, (_, _) {}).close);
     ref.read(companionHiveProvider.notifier).attend(agent);
     _schedulePeriodicWork();
   }
@@ -383,6 +394,14 @@ class _CompanionAgentVisit {
   CompanionResidentSignals? residentSignals;
   _VisitNotices? notices;
   _CompanionAgentRun? run;
+  final lightToolCallsBySource = <String, List<CompanionLightToolCall>>{};
+
+  void syncLightToolCalls(String sourceId, List<CompanionLightToolCall> calls) {
+    lightToolCallsBySource[sourceId] = List<CompanionLightToolCall>.unmodifiable(calls);
+    while (lightToolCallsBySource.length > 60) {
+      lightToolCallsBySource.remove(lightToolCallsBySource.keys.first);
+    }
+  }
   Timer? quietTimer;
   Timer? idleTimer;
   bool _reducedPower = false;
@@ -556,6 +575,7 @@ class _CompanionAgentVisit {
     retrySource = null;
     phoneAttempt = null;
     run = null;
+    lightToolCallsBySource.clear();
     events = const [];
     lastSpokenAt = null;
     lastClockAt = null;
@@ -1067,6 +1087,19 @@ class _CompanionAgentVisit {
             : device.phone
             ? localWorkspaceDir
             : null,
+        agentDefaults: (device, backend) {
+          final cached = ref.read(agentHostDefaultsProvider((host: device.host, backend: backend)));
+          return cached.loaded ? cached : readAgentChatDefaults(device.host, backend);
+        },
+        autoApprove: () => ref.read(companionHiveAutoApproveProvider),
+        requestApproval: (request) {
+          final activeRun = agent._run;
+          if (activeRun == null || activeRun.source['id'] != source['id'] || !current()) {
+            return Future.value(CompanionHiveApprovalDecision.deny);
+          }
+          return agent._requestHiveApproval(activeRun, request);
+        },
+        onEnableAutoApprove: () => ref.read(companionHiveAutoApproveProvider.notifier).set(true),
         isCurrent: current,
       );
       if (noticeReply?.draftOnly != true) await phoneTools.prepare();
@@ -1283,6 +1316,7 @@ class _CompanionAgentVisit {
     lastSpokenAt = null;
     lastClockAt = null;
     run = null;
+    lightToolCallsBySource.clear();
     // Retire the old native conversation at the same real session boundary.
     // This also fences queued resident output; task reminders are independent.
     residentUi?.controlChanged(own: false);
@@ -1341,6 +1375,7 @@ class _CompanionAgentVisit {
     lastSpokenAt = null;
     lastClockAt = null;
     run = null;
+    lightToolCallsBySource.clear();
     final foreground = ui;
     foreground.controlChanged(own: false);
     final background = residentUi;
@@ -2200,6 +2235,7 @@ class _CompanionAgentVisit {
     notices?.close();
     notices = null;
     closed = true;
+    lightToolCallsBySource.clear();
     finishPendingArrival(false);
     characterRetry?.cancel();
     stop(discard: true);

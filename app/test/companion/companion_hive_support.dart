@@ -32,16 +32,13 @@ const testPc = HostRef.ssh('pc');
 final testMorning = DateTime(2026, 12, 16, 10);
 
 class TestRoom {
-  TestRoom(this.id, this.title, List<String> agents, this.now) {
+  TestRoom(this.id, this.title, List<String> agents, this.now, {bool each = false}) {
     put({
       'by': 'you',
-      'open': {'title': title, 'cwd': '/work/app'},
+      'open': {'title': title, 'cwd': '/work/app', if (each) 'each': true},
     });
     for (final agent in agents) {
-      put({
-        'by': 'you',
-        'seat': {'id': agent, 'agent': agent, 'node': 'pc', 'label': agent},
-      });
+      addSeatRecord(id: agent, agent: agent, node: 'pc', label: agent);
     }
   }
 
@@ -65,11 +62,57 @@ class TestRoom {
     return id;
   }
 
+  String addSeatRecord({
+    required String id,
+    required String agent,
+    String node = 'pc',
+    String? label,
+    String? name,
+    String? cwd,
+    String? mode,
+    String? model,
+    String? effort,
+  }) => put({
+    'by': 'you',
+    'seat': {
+      'id': id,
+      'agent': agent,
+      'node': node,
+      'label': label ?? agent,
+      'name': ?name,
+      'cwd': ?cwd,
+      'mode': ?mode,
+      'model': ?model,
+      'effort': ?effort,
+    },
+  });
+
+  String rebindSeatRecord(String seatId, Map<String, Object?> patch) => put({
+    'by': 'you',
+    'seatRebind': {'seat': seatId, ...patch},
+  });
+
+  String removeSeatRecord(String seatId) => put({'by': 'you', 'seatRemove': seatId});
+
   String say(String by, String text, {List<String> to = const []}) => put({'by': by, 'say': text, 'to': to});
 
-  void add(String id, String title) => _rev[id] = put({
+  void add(
+    String id,
+    String title, {
+    String? details,
+    List<String> steps = const [],
+    List<String> needs = const [],
+    String? forSeat,
+  }) => _rev[id] = put({
     'by': 'claude',
-    'add': {'id': id, 'title': title},
+    'add': {
+      'id': id,
+      'title': title,
+      'details': ?details,
+      if (steps.isNotEmpty) 'steps': steps,
+      if (needs.isNotEmpty) 'needs': needs,
+      'for': ?forSeat,
+    },
   });
 
   void change(String by, String id, Map<String, Object?> change) =>
@@ -83,6 +126,9 @@ class TestRoom {
 
 class TestWatch implements HiveWatch {
   final asked = <List<Object?>>[];
+  final openCalls = <Map<String, Object?>>[];
+  final inviteCalls = <({String room, List<RoomMemberSpec> members})>[];
+  final configCalls = <Map<String, Object?>>[];
   Object? failure;
 
   Future<void> _take(List<Object?> call) async {
@@ -103,8 +149,104 @@ class TestWatch implements HiveWatch {
     List<String> first = const [],
   }) async {
     await _take(['open', text, members != null ? [for (final m in members) m.agent] : agents, title, cwd]);
+    openCalls.add({
+      'text': text,
+      'agents': agents,
+      'members': members,
+      'title': title,
+      'cwd': cwd,
+      'folders': folders,
+      'modes': modes,
+      'each': each,
+      'first': first,
+    });
     return 'r9';
   }
+
+  @override
+  Future<List<RoomSeat>> addSeat(String room, List<RoomMemberSpec> members) async {
+    await _take(['addSeat', room, members]);
+    inviteCalls.add((room: room, members: members));
+    return [
+      for (var i = 0; i < members.length; i++)
+        (
+          id: '${members[i].agent.split('@').first}-${i + 2}',
+          agent: members[i].agent.split('@').first,
+          node: members[i].agent.contains('@') ? members[i].agent.split('@').last : 'pc',
+          label: members[i].agent.split('@').first,
+          name: members[i].name ?? '',
+          cwd: members[i].cwd,
+          mode: members[i].mode,
+          model: members[i].model,
+          effort: members[i].effort,
+        ),
+    ];
+  }
+
+  @override
+  Future<void> removeSeat(String room, String seat) => _take(['removeSeat', room, seat]);
+
+  @override
+  Future<HiveSeatConfigResult> configureSeat(
+    String room,
+    String seat, {
+    String? name,
+    bool clearName = false,
+    String? model,
+    bool clearModel = false,
+    String? effort,
+    bool clearEffort = false,
+    String? cwd,
+    bool clearCwd = false,
+    String? mode,
+    bool clearMode = false,
+    String? agent,
+    String? session,
+    bool? reset,
+  }) async {
+    final call = <String, Object?>{
+      'room': room,
+      'seat': seat,
+      'name': name,
+      'clearName': clearName,
+      'model': model,
+      'clearModel': clearModel,
+      'effort': effort,
+      'clearEffort': clearEffort,
+      'cwd': cwd,
+      'clearCwd': clearCwd,
+      'mode': mode,
+      'clearMode': clearMode,
+      'agent': agent,
+      'session': session,
+      'reset': reset,
+    };
+    await _take(['configureSeat', room, seat, call]);
+    configCalls.add(call);
+    return (
+      seat: (
+        id: seat,
+        agent: agent ?? seat.split('-').first,
+        node: 'pc',
+        label: agent ?? seat.split('-').first,
+        name: clearName ? '' : (name ?? ''),
+        cwd: clearCwd ? null : cwd,
+        mode: clearMode ? null : mode,
+        model: clearModel ? null : model,
+        effort: clearEffort ? null : effort,
+      ),
+      reset: reset == true || clearCwd || cwd != null,
+    );
+  }
+
+  @override
+  Future<void> addTask(String room, String title, {String? to}) => _take(['addTask', room, title, to]);
+
+  @override
+  Future<void> assign(String room, String task, String to) => _take(['assign', room, task, to]);
+
+  @override
+  Future<void> deleteRoom(String room) => _take(['deleteRoom', room]);
 
   @override
   Future<void> say(String room, String text, {String? to, List<HiveAttachment> attachments = const []}) =>
@@ -121,8 +263,12 @@ class TestWatch implements HiveWatch {
 HiveSession testSession(
   String key, {
   String? room,
+  String? seat,
+  String cwd = '/work/app',
   bool busy = false,
   bool waiting = false,
+  HiveDoing? doing,
+  List<HiveAsk> asks = const [],
   String? mode,
   String? model,
   String? effort,
@@ -132,14 +278,14 @@ HiveSession testSession(
   agent: key.split('/').first,
   label: key,
   title: null,
-  cwd: '/work/app',
+  cwd: cwd,
   busy: busy,
   waiting: waiting,
   room: room,
-  seat: room == null ? null : key.split('/').first,
-  doing: null,
+  seat: seat ?? (room == null ? null : key.split('/').first),
+  doing: doing,
   still: null,
-  asks: const [],
+  asks: asks,
   mode: mode,
   model: model,
   effort: effort,
