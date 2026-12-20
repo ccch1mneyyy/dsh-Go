@@ -104,7 +104,7 @@ node sdk/plugin-kit/scripts/sync-skill.mjs --check
 python3 tooling/check_docs_hygiene.py
 ```
 
-**Linux 桌面端（x64）：** 在 Linux `x86_64` 主机上用 `tooling/build-desktop-linux.sh` 打便携版 `tar.gz`（自带经 SHA-256 校验的 Node.js `22.24.0` `linux-x64`、`dsh-go.desktop` 与 `install-linux.sh`），支持 `--out`、`--dry-run`、`--build-name`、`--build-number`、`--entry`（以及 `--flutter`）。Ubuntu 24.04 的构建与产物验收流程见 `.github/workflows/desktop-linux.yml`。
+**Linux 桌面端（x64）：** 在 Linux `x86_64` 主机上用 `tooling/build-desktop-linux.sh` 打单文件 `AppImage`（静态 FUSE3 Type 2 Runtime）与便携版 `tar.gz`（自带经 SHA-256 校验的 Node.js `22.24.0` `linux-x64`、非默认插件库、`AppRun`、`dsh-go.desktop` 与 `install-linux.sh`），支持 `--out`、`--format all|appimage|tar`、`--dry-run`、`--build-name`、`--build-number`、`--entry`（以及 `--flutter`）。Ubuntu 22.04（glibc 2.35 基线）构建与产物验收流程见 `.github/workflows/desktop-linux.yml`。
 
 ```bash
 tooling/build-desktop-linux.sh --dry-run

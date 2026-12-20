@@ -104,7 +104,7 @@ node sdk/plugin-kit/scripts/sync-skill.mjs --check
 python3 tooling/check_docs_hygiene.py
 ```
 
-**Linux desktop (x64):** on a Linux `x86_64` host, package the portable `.tar.gz` bundle with `tooling/build-desktop-linux.sh` (bundles SHA-256-verified Node.js `22.24.0` `linux-x64`, `dsh-go.desktop`, and `install-linux.sh`); options include `--out`, `--dry-run`, `--build-name`, `--build-number`, `--entry` (and `--flutter`). See `.github/workflows/desktop-linux.yml` for the Ubuntu 24.04 CI build and archive verification workflow.
+**Linux desktop (x64):** on a Linux `x86_64` host, package the single-file `AppImage` (static FUSE3 Type 2 runtime) and portable `.tar.gz` bundle with `tooling/build-desktop-linux.sh` (bundles SHA-256-verified Node.js `22.24.0` `linux-x64`, non-default desktop plugin libs, `AppRun`, `dsh-go.desktop`, and `install-linux.sh`); options include `--out`, `--format all|appimage|tar`, `--dry-run`, `--build-name`, `--build-number`, `--entry` (and `--flutter`). See `.github/workflows/desktop-linux.yml` for the Ubuntu 22.04 (glibc 2.35 baseline) CI build and verification workflow.
 
 ```bash
 tooling/build-desktop-linux.sh --dry-run
