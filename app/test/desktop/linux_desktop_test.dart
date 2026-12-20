@@ -102,16 +102,18 @@ void main() {
       final zhItems = (((menuCalls.single.arguments! as Map)['menu'] as Map)['items'] as List).cast<Map>();
       expect(
         zhItems.map((e) => e['label']).whereType<String>().where((s) => s.isNotEmpty).toList(),
-        ['打开', '配对手机', '检查更新', '退出'],
+        ['打开', '配对手机', '退出'],
       );
+      expect(zhItems.where((e) => e['key'] == 'check_update'), isEmpty);
 
       await DesktopChannels.handlers['dsh/notify']!('updateChannels', const {'locale': 'en'});
       expect(trayCalls.where((c) => c.method == 'setToolTip'), isEmpty);
       final updatedItems = (((trayCalls.last.arguments! as Map)['menu'] as Map)['items'] as List).cast<Map>();
       expect(
         updatedItems.map((e) => e['label']).whereType<String>().where((s) => s.isNotEmpty).toList(),
-        ['Open', 'Pair a phone', 'Check for updates', 'Quit'],
+        ['Open', 'Pair a phone', 'Quit'],
       );
+      expect(updatedItems.where((e) => e['key'] == 'check_update'), isEmpty);
 
       await DesktopWindow.instance.quit();
       expect(trayCalls.where((c) => c.method == 'destroy'), hasLength(1));
@@ -680,10 +682,21 @@ void main() {
       ),
     );
 
-    testWidgets('hides Step 2 auto-update toggle and Step 4 receipt entry when updates are not checkable', (
+    testWidgets('hides Step 2 auto-update toggle and Step 4 receipt entry before load or when not checkable', (
       tester,
     ) async {
       useDesktop(tester, const Size(1180, 760));
+      const unloadedState = AppUpdateState(
+        loaded: false,
+        installable: true,
+        autoCheck: true,
+        current: AppVersion(2, 1, 1),
+      );
+      await tester.pumpWidget(wrapStep(DesktopSetupPrefsStep(onBack: () {}, onNext: () {}), unloadedState));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('wizard-auto-update')), findsNothing);
+      expect(find.byType(Divider), findsOneWidget);
+
       const linuxUpdateState = AppUpdateState(
         loaded: true,
         installable: false,

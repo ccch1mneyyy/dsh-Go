@@ -68,7 +68,7 @@ class DesktopSetupPrefsStep extends ConsumerWidget {
     final theme = Theme.of(context);
     final hairline = DshSurfaces.of(context).card.hairline;
     final themeMode = ref.watch(settingsProvider.select((s) => s.themeMode));
-    final canCheckUpdates = ref.watch(appUpdateProvider.select((u) => u.checkable));
+    final canCheckUpdates = ref.watch(appUpdateProvider.select((u) => u.loaded && u.checkable));
     final autoUpdate = ref.watch(appUpdateProvider.select((u) => u.autoCheck));
 
     return Column(
@@ -774,7 +774,7 @@ class DesktopSetupReadyStep extends ConsumerWidget {
             .where((b) => (!hideAcpDsh || b.id != acpDshBackendId) && agentBackendStatus(l10n, b).$1 == StatusTone.ok)
             .length;
     final themeMode = ref.watch(settingsProvider.select((s) => s.themeMode));
-    final canCheckUpdates = ref.watch(appUpdateProvider.select((u) => u.checkable));
+    final canCheckUpdates = ref.watch(appUpdateProvider.select((u) => u.loaded && u.checkable));
     final autoUpdate = ref.watch(appUpdateProvider.select((u) => u.autoCheck));
 
     final themeLabel = switch (themeMode) {

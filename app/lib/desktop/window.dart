@@ -523,7 +523,7 @@ class DesktopWindow with WindowListener, TrayListener implements WindowControls 
       items: [
         MenuItem(key: 'open', label: l10n.desktopWindowTrayOpen),
         MenuItem(key: 'pair', label: l10n.desktopWindowTrayPair),
-        MenuItem(key: 'check_update', label: l10n.desktopWindowTrayCheckUpdate),
+        if (!_isLinux) MenuItem(key: 'check_update', label: l10n.desktopWindowTrayCheckUpdate),
         MenuItem.separator(),
         MenuItem(key: 'quit', label: l10n.desktopWindowTrayQuit),
       ],
