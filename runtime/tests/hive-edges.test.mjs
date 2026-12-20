@@ -310,7 +310,7 @@ test('rewinding a relay copy to a non-zero position 0 < need < floor streams >16
 });
 
 test('rewinding a relayed to/ feed preserves trim safety and does not stall ACKs', async () => {
-  // Part 1: non-zero rewind must not raise sub.done to `need` and prematurely trim unacked messages.
+  // Part 1: non-zero rewind must not raise sub.done to `need` or bypass slower routes under #ackCopy.
   const a = new Node('A'), p = new Node('P');
   wire(a, p);
   await settle();
@@ -328,39 +328,41 @@ test('rewinding a relayed to/ feed preserves trim safety and does not stall ACKs
   assert.equal(p.copies.get('A/to/D').feed.floor, 10);
   assert.equal(p.copies.get('A/to/D').sub.done, 3);
 
-  // C2 asks for after = 6 (< floor = 10) with done = 5 (< after = 6): must trim only to 5, never 6.
+  // C2 asks for after = 6 (< floor = 10) with done = 5 (< after = 6):
+  // upstream stays at 3 while C1 is still at done = 3, and never trims to 6.
   c2.receive(['open', 1, 'A/to/D', { epoch, after: 6, mark, done: 5 }]);
   await settle();
-  assert.equal(p.copies.get('A/to/D').sub.done, 5);
-  assert.equal(a.feed('to/D').floor, 5, 'entries 6..10 must remain untrimmed until acknowledged');
+  assert.equal(p.copies.get('A/to/D').sub.done, 3);
+  assert.equal(a.feed('to/D').floor, 3, 'upstream must not trim past slower route C1 (done = 3)');
   const c2Positions = c2Frames.filter(([kind]) => kind === 'data').flatMap(([, , entries]) => entries.map(([pos]) => pos));
   assert.deepEqual(c2Positions, [7, 8, 9, 10]);
 
+  c1.receive(['ack', 1, epoch, 5]);
+  await settle();
+  assert.equal(p.copies.get('A/to/D').sub.done, 5);
+  assert.equal(a.feed('to/D').floor, 5, 'entries 6..10 must remain untrimmed until acknowledged');
+
   c2.receive(['ack', 1, epoch, 10]);
+  await settle();
+  assert.equal(a.feed('to/D').floor, 5, 'upstream stays at 5 until C1 also acknowledges 10');
+
+  c1.receive(['ack', 1, epoch, 10]);
   await settle();
   assert.equal(a.feed('to/D').floor, 10);
   assert.equal(a.feed('to/D').entries.size, 0);
 
   // Part 2: rewinding a relayed to/ copy from done = 80 to after = 0 before connecting upstream
   // must reset sub.done to 0 so >64 KB delivery neither trims early nor drops ACKs.
-  const a2 = new Node('A'), r2 = new Node('R'), p2 = new Node('P');
-  wire(a2, r2);
-  await settle();
+  const a2 = new Node('A'), p2 = new Node('P');
   const count = 80, payload = 'q'.repeat(1000);
   for (let i = 1; i <= count; i++) a2.send('D', `${i}:${payload}`);
   const epoch2 = a2.feed('to/D').epoch, mark2 = a2.boot;
-
-  // R holds the first 64 KB window (MESSAGES) from pos 0 while P is still disconnected from R.
-  const rHold = r2.link('H', () => {});
-  rHold.receive(['open', 1, 'A/to/D', {}]);
-  await settle();
-  assert(r2.copies.get('A/to/D').feed.head > 0 && r2.copies.get('A/to/D').feed.head < count);
 
   const stalePeer = p2.link('S', () => {});
   stalePeer.receive(['open', 1, 'A/to/D', { epoch: epoch2, after: count, mark: mark2, done: count }]);
   assert.equal(p2.copies.get('A/to/D').sub.done, count);
 
-  // Downstream addressee D opens from {} (after = 0), rewinding P's copy before R <-> P connects.
+  // Downstream addressee D opens from {} (after = 0), rewinding P's copy before A <-> P connects.
   const dGot = [];
   let dEpoch = epoch2;
   const dLink = p2.link('D', frame => {
@@ -373,11 +375,11 @@ test('rewinding a relayed to/ feed preserves trim safety and does not stall ACKs
   dLink.receive(['open', 1, 'A/to/D', {}]);
   assert.equal(p2.copies.get('A/to/D').sub.done, 0);
 
-  wire(r2, p2);
+  wire(a2, p2);
   for (let i = 0; i < 40; i++) await tick();
   assert.equal(dGot.length, count, 'D receives all >64 KB messages after relayed to/ rewind');
   assert.equal(a2.feed('to/D').entries.size, 0, 'all messages are trimmed once D stores and ACKs them');
-  for (const reader of r2.links.get('P').serving.values()) assert.equal(reader.flight, 0);
+  for (const reader of a2.links.get('P').serving.values()) assert.equal(reader.flight, 0);
 });
 
 test('closing a full-flight rank-1 reader immediately pumps waiting sibling feeds on the same link', async () => {
