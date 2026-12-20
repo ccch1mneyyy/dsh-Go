@@ -240,7 +240,7 @@ void main() {
     });
 
     test('LocalHostPlace.resolveBundledNode prefers existing DSH_BUNDLED_NODE and falls back to bundle Node', () {
-      const staged = '/home/alice/.dsh-go/runtime/node-22.24.0';
+      const staged = '/home/alice/.dsh-go/runtime/node-22.24.0/node';
       const inMount = '/tmp/.mount_dsh_goXYZ/usr/bin/data/node/node';
       expect(
         LocalHostPlace.resolveBundledNode(

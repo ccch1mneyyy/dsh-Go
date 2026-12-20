@@ -249,12 +249,13 @@ jobs:
           set -euo pipefail
           printf 'NODE=%s\n' "${DSH_BUNDLED_NODE:-}"
           "$DSH_BUNDLED_NODE" --version
+          PATH="$(dirname "$DSH_BUNDLED_NODE")" node --version
           STUB
           chmod 0755 "$apprun_work/AppDir/usr/bin/dsh_go"
           smoke_out=$(HOME="$apprun_work/home" APPIMAGE="/tmp/dsh-go-test.AppImage" "$apprun_work/AppDir/AppRun")
           printf '%s\n' "$smoke_out"
-          printf '%s\n' "$smoke_out" | grep -qxF "NODE=$apprun_work/home/.dsh-go/runtime/node-${NODE_LINUX_VERSION}"
-          printf '%s\n' "$smoke_out" | grep -qxF "v${NODE_LINUX_VERSION}"
+          printf '%s\n' "$smoke_out" | grep -qxF "NODE=$apprun_work/home/.dsh-go/runtime/node-${NODE_LINUX_VERSION}/node"
+          test "$(printf '%s\n' "$smoke_out" | grep -cxF "v${NODE_LINUX_VERSION}")" -eq 2
 
           printf '%s: %s bytes\n' "$(basename "$appimage")" "$(wc -c < "$appimage")" >> "$GITHUB_STEP_SUMMARY"
           printf '%s: %s bytes\n' "$(basename "$archive")" "$(wc -c < "$archive")" >> "$GITHUB_STEP_SUMMARY"

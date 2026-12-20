@@ -30,7 +30,7 @@
 - Android：JDK 17，运行时 ABI 与 APK flavor 匹配。
 - 插件 SDK：Node.js 22.19 或更新版本。SDK 在 `sdk/plugin-kit/` 内使用，尚未发布到 npm。
 - 鸿蒙：OpenHarmony 公开 SDK（API 26）和 JDK 17 就能在 Linux 上编 ArkTS；Dart 产物由 Actions 在 macOS 上编。详见 [app/ohos/README.md](app/ohos/README.md)。
-- Linux 桌面端（x64）：Ubuntu/Debian 上安装 `clang`、`cmake`、`ninja-build`、`pkg-config`、`libgtk-3-dev`、`liblzma-dev`、`libayatana-appindicator3-dev`、`libsecret-1-dev`、`libpulse-dev`（其余发行版装对应开发包）。打包脚本会自动下载并校验 Node.js `22.24.0`（`linux-x64`）的 SHA-256，打包到 `data/node/node`。
+- Linux 桌面端（x64）：Ubuntu/Debian 上安装 `clang`、`cmake`、`ninja-build`、`pkg-config`、`libgtk-3-dev`、`liblzma-dev`、`libayatana-appindicator3-dev`、`libsecret-1-dev`、`libpulse-dev`、`patchelf`、`squashfs-tools`、`desktop-file-utils`（其余发行版装对应开发包）。打包脚本会自动下载并校验 Node.js `22.24.0`（`linux-x64`）与静态 AppImage Runtime 的 SHA-256。
 
 内置运行时使用 DSH `0.3.0-rc.2`，Android 的 Node.js 为 `24.22.3`。运行时构建和 CI 按 `runtime/build-runtime.sh` 的 `DSH_VERSION` 选择 lock；`runtime/locks/dsh-0.2.1-rc.4/` 和 `runtime/locks/dsh-0.2.2-rc.1/` 保留作旧主机兼容测试基线。
 
