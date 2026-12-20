@@ -51,6 +51,12 @@ typedef HiveSession = ({
   /// The session's effective permission mode, when the Host reports it.
   String? mode,
 
+  /// The session's active model id, when the Host reports it.
+  String? model,
+
+  /// The session's active reasoning effort level, when the Host reports it.
+  String? effort,
+
   /// True when bypass runs via Host-side synthetic auto-approval.
   bool syntheticBypass,
 });
@@ -66,6 +72,79 @@ typedef HiveAttachment = ({String name, String mediaType, Uint8List bytes});
 
 /// What a Host takes with one message, from its `here.files`; a Host without it takes no attachments.
 typedef HiveAttachmentLimits = ({int maxFiles, int maxFileBytes, int maxMessageBytes});
+
+/// Specification for one member when opening a room ([HiveWatch.openRoom])
+/// or adding seats to an existing room ([HiveWatch.addSeat]).
+class RoomMemberSpec {
+  const RoomMemberSpec({
+    required this.agent,
+    this.name,
+    this.cwd,
+    this.mode,
+    this.model,
+    this.effort,
+    this.first = false,
+    this.session,
+  });
+
+  /// Backend id on the target Host (e.g. `claude`, `codex`, `acp:agy`, or `<agent>@<host>`).
+  final String agent;
+
+  /// Optional display name override; omitted lets the Host pick a room-themed name.
+  final String? name;
+
+  /// Optional working directory override for this seat.
+  final String? cwd;
+
+  /// Optional initial permission mode override.
+  final String? mode;
+
+  /// Optional initial model override.
+  final String? model;
+
+  /// Optional initial reasoning effort override.
+  final String? effort;
+
+  /// When true in [HiveWatch.openRoom], this seat starts on the opening prompt immediately.
+  final bool first;
+
+  /// Optional existing session handle (`<agent>/<id>`) to bind to this seat.
+  final String? session;
+
+  JsonMap toJson() => {
+    'agent': agent,
+    if (name != null && name!.isNotEmpty) 'name': name,
+    if (cwd != null && cwd!.isNotEmpty) 'cwd': cwd,
+    if (mode != null && mode!.isNotEmpty) 'mode': mode,
+    if (model != null && model!.isNotEmpty) 'model': model,
+    if (effort != null && effort!.isNotEmpty) 'effort': effort,
+    if (first) 'first': true,
+    if (session != null && session!.isNotEmpty) 'session': session,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is RoomMemberSpec &&
+      other.agent == agent &&
+      other.name == name &&
+      other.cwd == cwd &&
+      other.mode == mode &&
+      other.model == model &&
+      other.effort == effort &&
+      other.first == first &&
+      other.session == session;
+
+  @override
+  int get hashCode => Object.hash(agent, name, cwd, mode, model, effort, first, session);
+
+  @override
+  String toString() =>
+      'RoomMemberSpec(agent: $agent, name: $name, cwd: $cwd, mode: $mode, model: $model, effort: $effort, first: $first, session: $session)';
+}
+
+/// Result of [HiveWatch.configureSeat]: the updated [seat] (when reported by the Host)
+/// and whether its underlying session was [reset].
+typedef HiveSeatConfigResult = ({RoomSeat? seat, bool reset});
 
 /// One Host's part of the hive, as it is known now.
 class HiveHostView {
@@ -441,6 +520,8 @@ class HiveWatch {
               },
               still: asInt(session['still']),
               mode: asString(session['mode']),
+              model: _nonEmptyString(session['model']),
+              effort: _nonEmptyString(session['effort']),
               syntheticBypass: session['syntheticBypass'] == true,
             ),
       ],
@@ -489,16 +570,17 @@ class HiveWatch {
         ),
       });
 
-  /// Opens a room for [agents] and tells them [text]; the id it got. With [each] all work
-  /// on the same, each on their own, and the first puts it together. Else those of [agents]
-  /// in [first] start on it at once, the first of them working out the parts; with none
-  /// named it is the first of [agents] alone.
+  /// Opens a room for [members] (or legacy [agents]) and tells them [text]; the id it got.
+  /// With [each] all work on the same, each on their own, and the first puts it together.
+  /// Else those marked [RoomMemberSpec.first] (or named in [first]) start on it at once, the
+  /// first of them working out the parts; with none named it is the first member alone.
   ///
-  /// An agent of another Host is `<agent>@<host>`, and works in that Host's one of [folders],
-  /// else in the folder there named like [cwd].
+  /// An agent of another Host is `<agent>@<host>`, and works in its per-member [RoomMemberSpec.cwd],
+  /// else that Host's one of [folders], else in the folder there named like [cwd].
   Future<String> openRoom({
     required String text,
-    required List<String> agents,
+    List<String> agents = const [],
+    List<RoomMemberSpec>? members,
     String? title,
     String? cwd,
     Map<String, String> folders = const {},
@@ -506,11 +588,12 @@ class HiveWatch {
     bool each = false,
     List<String> first = const [],
   }) async {
+    final hasMembers = members != null && members.isNotEmpty;
     final room = asString(
       asMap(
         await _channel.request('room-open', {
           'text': text,
-          'agents': agents,
+          if (hasMembers) 'members': [for (final member in members) member.toJson()] else 'agents': agents,
           'title': ?title,
           'cwd': ?cwd,
           if (folders.isNotEmpty) 'folders': folders,
@@ -522,6 +605,17 @@ class HiveWatch {
     )!;
     _followRoom(room);
     return room;
+  }
+
+  /// Adds one or more member seats to an existing [room] and returns the created seats.
+  Future<List<RoomSeat>> addSeat(String room, List<RoomMemberSpec> members) async {
+    final reply = asMap(
+      await _channel.request('room-seat-add', {
+        'room': room,
+        'members': [for (final member in members) member.toJson()],
+      }),
+    );
+    return [for (final raw in asListOrEmpty(reply?['seats'])) ?roomSeatFromJson(raw)];
   }
 
   /// Changes [seat]'s permission mode in [room] and applies it to its session.
@@ -536,21 +630,73 @@ class HiveWatch {
   Future<void> renameSeat(String room, String seat, String name) =>
       _channel.request('room-seat-rename', {'room': room, 'seat': seat, 'name': name});
 
+  /// Updates [seat]'s configuration in [room].
+  ///
+  /// Changing [name], [model], [effort], or [mode] applies in-place without resetting the active
+  /// session unless [reset] is true or [agent]/[session]/[cwd] changes. Pass `clear*` flags
+  /// (or an empty [name]) to clear an override back to the room/backend default; omitted fields
+  /// stay unchanged.
+  Future<HiveSeatConfigResult> configureSeat(
+    String room,
+    String seat, {
+    String? name,
+    bool clearName = false,
+    String? model,
+    bool clearModel = false,
+    String? effort,
+    bool clearEffort = false,
+    String? cwd,
+    bool clearCwd = false,
+    String? mode,
+    bool clearMode = false,
+    String? agent,
+    String? session,
+    bool? reset,
+  }) async {
+    final reply = asMap(
+      await _channel.request('room-seat-config', {
+        'room': room,
+        'seat': seat,
+        'agent': ?agent,
+        'session': ?session,
+        if (clearName) 'name': '' else 'name': ?name,
+        if (clearCwd || cwd == '') 'cwd': null else 'cwd': ?cwd,
+        if (clearMode || mode == '') 'mode': null else 'mode': ?mode,
+        if (clearModel || model == '') 'model': null else 'model': ?model,
+        if (clearEffort || effort == '') 'effort': null else 'effort': ?effort,
+        'reset': ?reset,
+      }),
+    );
+    return (seat: roomSeatFromJson(reply?['seat']), reset: reply?['reset'] == true);
+  }
+
   /// Rebinds [seat] in [room] to a fresh session, another [session] handle, or another [agent].
+  /// Use [configureSeat] to clear [cwd] or [mode] back to defaults.
   Future<void> rebindSeat(
     String room,
     String seat, {
     String? agent,
     String? session,
+    String? name,
+    bool clearName = false,
     String? cwd,
     String? mode,
+    String? model,
+    bool clearModel = false,
+    String? effort,
+    bool clearEffort = false,
+    bool? reset,
   }) => _channel.request('room-seat-rebind', {
     'room': room,
     'seat': seat,
     'agent': ?agent,
     'session': ?session,
+    if (clearName) 'name': '' else 'name': ?name,
     'cwd': ?cwd,
     'mode': ?mode,
+    if (clearModel || model == '') 'model': null else 'model': ?model,
+    if (clearEffort || effort == '') 'effort': null else 'effort': ?effort,
+    'reset': ?reset,
   });
 
   /// Speaks in a room: to everybody, or to the seat [to], with [attachments] if any. Only for a Host

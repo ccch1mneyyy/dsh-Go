@@ -58,6 +58,8 @@ class _Host {
     List<Map<String, Object?>>? asks,
     Map<String, Object?>? files,
     String? mode,
+    String? model,
+    String? effort,
     bool syntheticBypass = false,
   }) => node.append(
     'hive',
@@ -79,6 +81,8 @@ class _Host {
             'room': 'r1',
             'seat': 'codex',
             'mode': ?mode,
+            'model': ?model,
+            'effort': ?effort,
             if (syntheticBypass) 'syntheticBypass': true,
             if (asks != null) ...{'waiting': true, 'asks': asks},
           },
@@ -611,6 +615,315 @@ void main() {
           expect(async.pendingTimers, isEmpty);
         });
       });
+
+  test('HiveSession reads model and effort from here.sessions and normalizes empty strings', () async {
+    host.here(false, model: 'gpt-5', effort: 'high');
+    expect(await watch.start(), isTrue);
+    var view = await until((v) => v.sessions.isNotEmpty);
+    expect((view.sessions.single.model, view.sessions.single.effort), ('gpt-5', 'high'));
+
+    host.here(true, model: '', effort: '');
+    view = await until((v) => v.sessions.single.busy);
+    expect((view.sessions.single.model, view.sessions.single.effort), (null, null));
+
+    // Older Host omitting model/effort produces nulls.
+    host.here(false);
+    view = await until((v) => !v.sessions.single.busy);
+    expect((view.sessions.single.model, view.sessions.single.effort), (null, null));
+  });
+
+  test(
+    'RoomMemberSpec serializes cleanly and openRoom supports multi-instance members while keeping legacy agents compat',
+    () async {
+      const minimal = RoomMemberSpec(agent: 'claude');
+      expect(minimal.toJson(), {'agent': 'claude'});
+      expect(minimal, const RoomMemberSpec(agent: 'claude'));
+      expect(minimal.hashCode, const RoomMemberSpec(agent: 'claude').hashCode);
+
+      const emptyOptionals = RoomMemberSpec(
+        agent: 'claude',
+        name: '',
+        cwd: '',
+        mode: '',
+        model: '',
+        effort: '',
+        session: '',
+      );
+      expect(emptyOptionals.toJson(), {'agent': 'claude'});
+
+      const full = RoomMemberSpec(
+        agent: 'claude@pc',
+        name: 'Architect',
+        cwd: '/repo/a',
+        mode: 'plan',
+        model: 'claude-opus-4-6',
+        effort: 'high',
+        first: true,
+        session: 'claude/s1',
+      );
+      expect(full.toJson(), {
+        'agent': 'claude@pc',
+        'name': 'Architect',
+        'cwd': '/repo/a',
+        'mode': 'plan',
+        'model': 'claude-opus-4-6',
+        'effort': 'high',
+        'first': true,
+        'session': 'claude/s1',
+      });
+
+      host.here(false);
+      await watch.start();
+
+      host.replies['room-open'] = {'room': 'r-multi'};
+      final multiId = await watch.openRoom(
+        text: 'audit both',
+        title: 'Dual Claude',
+        cwd: '/repo',
+        members: const [
+          RoomMemberSpec(
+            agent: 'claude',
+            name: 'Alpha',
+            cwd: '/repo/a',
+            mode: 'plan',
+            model: 'claude-opus-4-6',
+            effort: 'high',
+            first: true,
+          ),
+          RoomMemberSpec(agent: 'claude', name: 'Beta', cwd: '/repo/b', model: 'claude-sonnet-4-6', effort: 'low'),
+        ],
+      );
+      expect(multiId, 'r-multi');
+      final multiReq = host.asked.last;
+      expect(multiReq['op'], 'room-open');
+      expect(multiReq.containsKey('agents'), isFalse);
+      expect(multiReq['members'], [
+        {
+          'agent': 'claude',
+          'name': 'Alpha',
+          'cwd': '/repo/a',
+          'mode': 'plan',
+          'model': 'claude-opus-4-6',
+          'effort': 'high',
+          'first': true,
+        },
+        {'agent': 'claude', 'name': 'Beta', 'cwd': '/repo/b', 'model': 'claude-sonnet-4-6', 'effort': 'low'},
+      ]);
+
+      host.replies['room-open'] = {'room': 'r-legacy'};
+      expect(await watch.openRoom(text: 'plain', agents: ['codex'], cwd: '/w'), 'r-legacy');
+      final legacyReq = host.asked.last;
+      expect(legacyReq['agents'], ['codex']);
+      expect(legacyReq.containsKey('members'), isFalse);
+    },
+  );
+
+  test('addSeat sends room-seat-add and parses created RoomSeat list', () async {
+    host.here(false);
+    await watch.start();
+
+    host.replies['room-seat-add'] = {
+      'seats': [
+        {
+          'id': 'claude-2',
+          'agent': 'claude',
+          'node': 'pc',
+          'label': 'Claude',
+          'name': 'Reviewer',
+          'cwd': '/repo/sub',
+          'mode': 'plan',
+          'model': 'claude-opus-4-6',
+          'effort': 'high',
+        },
+        {'id': 'codex', 'agent': 'codex', 'node': 'srv', 'label': 'Codex'},
+      ],
+    };
+
+    final added = await watch.addSeat('r1', const [
+      RoomMemberSpec(
+        agent: 'claude',
+        name: 'Reviewer',
+        cwd: '/repo/sub',
+        mode: 'plan',
+        model: 'claude-opus-4-6',
+        effort: 'high',
+      ),
+      RoomMemberSpec(agent: 'codex@srv', session: 'codex/9'),
+    ]);
+
+    expect(added, [
+      (
+        id: 'claude-2',
+        agent: 'claude',
+        node: 'pc',
+        label: 'Claude',
+        name: 'Reviewer',
+        cwd: '/repo/sub',
+        mode: 'plan',
+        model: 'claude-opus-4-6',
+        effort: 'high',
+      ),
+      (
+        id: 'codex',
+        agent: 'codex',
+        node: 'srv',
+        label: 'Codex',
+        name: '',
+        cwd: null,
+        mode: null,
+        model: null,
+        effort: null,
+      ),
+    ]);
+
+    final req = host.asked.last;
+    expect(req['op'], 'room-seat-add');
+    expect(req['room'], 'r1');
+    expect(req['members'], [
+      {
+        'agent': 'claude',
+        'name': 'Reviewer',
+        'cwd': '/repo/sub',
+        'mode': 'plan',
+        'model': 'claude-opus-4-6',
+        'effort': 'high',
+      },
+      {'agent': 'codex@srv', 'session': 'codex/9'},
+    ]);
+  });
+
+  test('configureSeat and extended rebindSeat distinguish omitted vs set vs explicit clear', () async {
+    host.here(false);
+    await watch.start();
+
+    // 1. In-place partial update: only model & effort sent.
+    host.replies['room-seat-config'] = {
+      'seat': {
+        'id': 'claude',
+        'agent': 'claude',
+        'node': 'pc',
+        'label': 'Claude',
+        'name': 'Clover',
+        'cwd': '/w',
+        'mode': 'acceptEdits',
+        'model': 'claude-opus-4-6',
+        'effort': 'high',
+      },
+      'reset': false,
+    };
+    final inPlace = await watch.configureSeat('r1', 'claude', model: 'claude-opus-4-6', effort: 'high');
+    expect(inPlace.reset, isFalse);
+    expect(inPlace.seat, (
+      id: 'claude',
+      agent: 'claude',
+      node: 'pc',
+      label: 'Claude',
+      name: 'Clover',
+      cwd: '/w',
+      mode: 'acceptEdits',
+      model: 'claude-opus-4-6',
+      effort: 'high',
+    ));
+    final partialReq = host.asked.last;
+    expect(partialReq['op'], 'room-seat-config');
+    expect(partialReq['model'], 'claude-opus-4-6');
+    expect(partialReq['effort'], 'high');
+    for (final omitted in ['name', 'cwd', 'mode', 'agent', 'session', 'reset']) {
+      expect(partialReq.containsKey(omitted), isFalse, reason: '$omitted should stay omitted when unchanged');
+    }
+
+    // 2. Explicit clears via clear* flags serialize null for model/effort/cwd/mode and '' for name.
+    host.replies['room-seat-config'] = {
+      'seat': {'id': 'claude', 'agent': 'claude', 'node': 'pc', 'label': 'Claude', 'name': ''},
+      'reset': true,
+    };
+    final cleared = await watch.configureSeat(
+      'r1',
+      'claude',
+      clearName: true,
+      clearModel: true,
+      clearEffort: true,
+      clearCwd: true,
+      clearMode: true,
+    );
+    expect(cleared.reset, isTrue);
+    expect(cleared.seat?.name, '');
+    expect(
+      (cleared.seat?.model, cleared.seat?.effort, cleared.seat?.cwd, cleared.seat?.mode),
+      (null, null, null, null),
+    );
+    final clearReq = host.asked.last;
+    expect(clearReq['name'], '');
+    for (final key in ['model', 'effort', 'cwd', 'mode']) {
+      expect(clearReq.containsKey(key), isTrue, reason: '$key must be explicitly present on wire to clear');
+      expect(clearReq[key], isNull);
+    }
+
+    // 3. Empty string values also normalize to explicit null for model/effort/cwd/mode and '' for name.
+    await watch.configureSeat('r1', 'claude', name: '', model: '', effort: '', cwd: '', mode: '');
+    final emptyClearReq = host.asked.last;
+    expect(emptyClearReq['name'], '');
+    for (final key in ['model', 'effort', 'cwd', 'mode']) {
+      expect(emptyClearReq.containsKey(key), isTrue);
+      expect(emptyClearReq[key], isNull);
+    }
+
+    // 4. Full reset config with agent/session/cwd/reset.
+    await watch.configureSeat(
+      'r1',
+      'claude',
+      name: 'New',
+      agent: 'codex',
+      session: 'codex/7',
+      cwd: '/alt',
+      mode: 'full-access',
+      model: 'gpt-5',
+      effort: 'max',
+      reset: true,
+    );
+    final resetReq = host.asked.last;
+    expect(
+      resetReq,
+      allOf([
+        containsPair('op', 'room-seat-config'),
+        containsPair('room', 'r1'),
+        containsPair('seat', 'claude'),
+        containsPair('name', 'New'),
+        containsPair('agent', 'codex'),
+        containsPair('session', 'codex/7'),
+        containsPair('cwd', '/alt'),
+        containsPair('mode', 'full-access'),
+        containsPair('model', 'gpt-5'),
+        containsPair('effort', 'max'),
+        containsPair('reset', true),
+      ]),
+    );
+
+    // 5. Backward-compatible rebindSeat: bare call omits optional keys; extended call passes model/effort/clear/reset.
+    await watch.rebindSeat('r1', 'codex');
+    final bareRebind = host.asked.last;
+    expect(bareRebind['op'], 'room-seat-rebind');
+    for (final omitted in ['agent', 'session', 'name', 'cwd', 'mode', 'model', 'effort', 'reset']) {
+      expect(bareRebind.containsKey(omitted), isFalse);
+    }
+
+    await watch.rebindSeat(
+      'r1',
+      'codex',
+      name: 'Helper',
+      model: 'gpt-5',
+      clearEffort: true,
+      mode: 'plan',
+      reset: false,
+    );
+    final extRebind = host.asked.last;
+    expect(extRebind['op'], 'room-seat-rebind');
+    expect(
+      (extRebind['name'], extRebind['model'], extRebind['mode'], extRebind['reset']),
+      ('Helper', 'gpt-5', 'plan', false),
+    );
+    expect(extRebind.containsKey('effort') && extRebind['effort'] == null, isTrue);
+  });
     }
 
     for (final code in [
