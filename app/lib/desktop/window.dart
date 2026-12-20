@@ -10,7 +10,7 @@
 // Nothing here runs off the desktop: [init] does nothing there.
 
 import 'dart:async';
-import 'dart:io' show File, PathNotFoundException, Platform, exit;
+import 'dart:io' show File, PathNotFoundException, Platform, Process, exit;
 
 import 'package:flutter/foundation.dart' show ValueListenable, visibleForTesting;
 import 'package:flutter/widgets.dart';
@@ -164,6 +164,9 @@ class DesktopWindow with WindowListener, TrayListener implements WindowControls 
 
   @visibleForTesting
   String? debugResolvedExecutable;
+
+  @visibleForTesting
+  Future<bool> Function()? debugLinuxTrayHostAvailable;
 
   /// The tray menu's 配对手机: the screens show the pairing page. The window is already in front.
   Stream<void> get onPairRequested => _pairRequests.stream;
@@ -461,6 +464,34 @@ class DesktopWindow with WindowListener, TrayListener implements WindowControls 
     return '$exeDir\\data\\flutter_assets\\desktop\\app_icon.ico';
   }
 
+  /// Probes whether an active freedesktop StatusNotifier tray host is running on Linux.
+  /// `tray_manager` 0.5.x reports success even when no panel displays AppIndicator icons
+  /// (e.g. stock GNOME Wayland without an AppIndicator extension), which would otherwise
+  /// hide the window with no tray to reopen it.
+  Future<bool> _linuxTrayHostAvailable() async {
+    final override = debugLinuxTrayHostAvailable;
+    if (override != null) return override();
+    try {
+      final result = await Process.run('gdbus', const [
+        'call',
+        '--session',
+        '--dest',
+        'org.kde.StatusNotifierWatcher',
+        '--object-path',
+        '/StatusNotifierWatcher',
+        '--method',
+        'org.freedesktop.DBus.Properties.Get',
+        'org.kde.StatusNotifierWatcher',
+        'IsStatusNotifierHostRegistered',
+      ]).timeout(const Duration(seconds: 2));
+      if (result.exitCode != 0) return false;
+      final out = result.stdout is String ? (result.stdout as String).toLowerCase() : '';
+      return out.contains('true');
+    } on Object {
+      return false;
+    }
+  }
+
   Future<void> _initTray() async {
     if (_useNativeWindowsTray) {
       try {
@@ -481,6 +512,11 @@ class DesktopWindow with WindowListener, TrayListener implements WindowControls 
         // Explorer can accept a later NIM_ADD even when trayInit failed.
         debugPrint('Tray unavailable: $e\n$s');
       }
+      return;
+    }
+
+    if (_isLinux && !await _linuxTrayHostAvailable()) {
+      debugPrint('Tray unavailable: no active StatusNotifier host detected');
       return;
     }
 
@@ -612,6 +648,7 @@ class DesktopWindow with WindowListener, TrayListener implements WindowControls 
     debugIsLinux = null;
     debugEnvironment = null;
     debugResolvedExecutable = null;
+    debugLinuxTrayHostAvailable = null;
     debugExit = exit;
     debugQuitGrace = const Duration(seconds: 2);
     debugBeforeQuitTimeout = const Duration(milliseconds: 2500);

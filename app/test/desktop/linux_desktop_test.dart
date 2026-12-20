@@ -55,6 +55,7 @@ void main() {
       DesktopWindow.instance.debugReset();
       DesktopWindow.instance.debugIsWindows = false;
       DesktopWindow.instance.debugIsLinux = true;
+      DesktopWindow.instance.debugLinuxTrayHostAvailable = () async => true;
       DesktopWindow.instance.debugQuitGrace = Duration.zero;
       trayCalls = [];
       wmCalls = [];
@@ -120,6 +121,19 @@ void main() {
       expect(wmCalls.map((c) => c.method), containsAll(['hide', 'setPreventClose', 'destroy']));
       expect(exitCodes, [0]);
       expect(DesktopWindow.instance.isTrayReady, isFalse);
+    });
+
+    test('leaves tray unready and quits on close when no Linux StatusNotifier host is active', () async {
+      DesktopWindow.instance.debugLinuxTrayHostAvailable = () async => false;
+      await DesktopWindow.instance.debugInitTray();
+      expect(DesktopWindow.instance.isTrayReady, isFalse);
+      expect(trayCalls, isEmpty);
+
+      // Closing must quit instead of hiding the window with no tray to reopen it.
+      DesktopWindow.instance.close();
+      await pumpEventQueue();
+      expect(wmCalls.map((c) => c.method), containsAllInOrder(['hide', 'setPreventClose', 'destroy']));
+      expect(exitCodes, [0]);
     });
   });
 
