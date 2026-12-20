@@ -450,17 +450,43 @@ class _CompanionToolCardState extends State<CompanionToolCard> {
               ),
             ],
           ),
-          if (candidates.isNotEmpty)
-            Wrap(
-              spacing: 5,
-              runSpacing: 4,
-              children: [
-                for (final candidate in candidates) _MemberPill(agent: candidate.agent, name: candidate.name),
-              ],
+          if (candidates.isNotEmpty) ...[
+            Builder(
+              builder: (_) {
+                final counts = <String, int>{};
+                for (final candidate in candidates) {
+                  counts[candidate.name] = (counts[candidate.name] ?? 0) + 1;
+                }
+                return Wrap(
+                  spacing: 5,
+                  runSpacing: 4,
+                  children: [
+                    for (final candidate in candidates)
+                      _MemberPill(
+                        agent: candidate.agent,
+                        name: (counts[candidate.name] ?? 0) > 1 && candidate.seat.isNotEmpty
+                            ? '${candidate.name} (${candidate.seat})'
+                            : candidate.name,
+                      ),
+                  ],
+                );
+              },
             ),
+          ],
         ],
       );
     }
+
+    if (entry.status == CompanionToolStatus.cancelled) {
+      return _ToneTag(
+        icon: AppIcons.stopped,
+        label: l10n.commonCancelled,
+        bg: dsh.codeWellBg,
+        fg: dsh.textTertiary,
+      );
+    }
+
+    final succeeded = entry.status == CompanionToolStatus.succeeded;
 
     // 2. Rich contextual rows per Hive / Companion tool.
     switch (entry.canonicalName) {
@@ -474,11 +500,12 @@ class _CompanionToolCardState extends State<CompanionToolCard> {
           runSpacing: 5,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            _ToneTag(
-              label: l10n.companionToolBadgeJoined,
-              bg: dsh.successContainer,
-              fg: dsh.onSuccessContainer,
-            ),
+            if (succeeded)
+              _ToneTag(
+                label: l10n.companionToolBadgeJoined,
+                bg: dsh.successContainer,
+                fg: dsh.onSuccessContainer,
+              ),
             for (final member in members) ...[
               _MemberPill(agent: member.agent, name: member.name),
               if (member.model case final model? when model.isNotEmpty)
@@ -502,11 +529,12 @@ class _CompanionToolCardState extends State<CompanionToolCard> {
           runSpacing: 4,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            _ToneTag(
-              label: l10n.companionToolBadgeRemoved,
-              bg: dsh.dangerContainer,
-              fg: dsh.onDangerContainer,
-            ),
+            if (succeeded)
+              _ToneTag(
+                label: l10n.companionToolBadgeRemoved,
+                bg: dsh.dangerContainer,
+                fg: dsh.onDangerContainer,
+              ),
             _MemberPill(agent: agent, name: name),
           ],
         );
@@ -618,11 +646,12 @@ class _CompanionToolCardState extends State<CompanionToolCard> {
           runSpacing: 4,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            _ToneTag(
-              label: isAssign ? l10n.companionToolBadgeTaskAssigned : l10n.companionToolBadgeTaskCreated,
-              bg: dsh.infoContainer,
-              fg: dsh.onInfoContainer,
-            ),
+            if (succeeded)
+              _ToneTag(
+                label: isAssign ? l10n.companionToolBadgeTaskAssigned : l10n.companionToolBadgeTaskCreated,
+                bg: dsh.infoContainer,
+                fg: dsh.onInfoContainer,
+              ),
             if (taskTitle != null)
               Text(
                 headlineOf(taskTitle),
@@ -1401,6 +1430,21 @@ class _ExpandedBody extends StatelessWidget {
                     ),
                   ),
                 )
+              else if (entry.status == CompanionToolStatus.cancelled)
+                _DetailSection(
+                  title: l10n.commonStatus,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: 6,
+                    children: [
+                      Icon(AppIcons.stopped, size: 14, color: dsh.textTertiary),
+                      Text(
+                        l10n.commonCancelled,
+                        style: theme.textTheme.bodySmall?.copyWith(color: dsh.textTertiary),
+                      ),
+                    ],
+                  ),
+                )
               else if (resultRows.isNotEmpty)
                 _DetailSection(
                   title: l10n.chatResult,
@@ -1702,16 +1746,20 @@ List<_MemberItem> _extractMemberItems(Object? raw) {
   return out;
 }
 
-List<({String agent, String name})> _extractCandidates(Map<String, Object?>? json) {
+List<({String agent, String name, String seat})> _extractCandidates(Map<String, Object?>? json) {
   final raw = json?['candidates'];
   if (raw is! List) return const [];
   return [
     for (final item in raw)
       if (item is Map)
-        (
-          agent: _str(item.map((k, v) => MapEntry('$k', v)), 'agent') ?? '',
-          name: _str(item.map((k, v) => MapEntry('$k', v)), 'name') ?? '',
-        ),
+        () {
+          final map = item.map((k, v) => MapEntry('$k', v));
+          return (
+            agent: _str(map, 'agent') ?? '',
+            name: _str(map, 'name') ?? '',
+            seat: _str(map, 'seat') ?? '',
+          );
+        }(),
   ].where((c) => c.name.isNotEmpty).toList();
 }
 

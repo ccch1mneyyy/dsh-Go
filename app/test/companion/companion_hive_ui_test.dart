@@ -1,8 +1,11 @@
 // Widget tests for upgraded CompanionHiveCard, multi-room CompanionHiveDock,
 // CompanionHiveBadgeButton, and CompanionHiveSheet (Command Center).
 
+import 'dart:async';
+
 import 'package:dsh_app/companion/companion_hive.dart';
 import 'package:dsh_app/l10n/gen/app_localizations.dart';
+import 'package:dsh_app/state/agent_backend_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hive_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
@@ -11,11 +14,13 @@ import 'package:dsh_app/ui/companion/companion_hive_card.dart';
 import 'package:dsh_app/ui/companion/companion_hive_helpers.dart';
 import 'package:dsh_app/ui/companion/companion_hive_sheet.dart';
 import 'package:dsh_app/ui/hive/hive_ask.dart';
+import 'package:dsh_app/ui/hive/hive_bits.dart' show HiveKey;
 import 'package:dsh_app/ui/hive/hive_page.dart' show HivePage, hiveClockProvider;
 import 'package:dsh_app/ui/theme/app_theme.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -112,6 +117,34 @@ class _FixedSettings extends SettingsController {
 class _FixedHost extends ActiveHostController {
   @override
   HostRef build() => testPc;
+}
+
+class _DelayedBackendChoice extends AgentBackendChoiceController {
+  _DelayedBackendChoice(this.gate);
+  final Completer<void> gate;
+  final selected = <String?>[];
+
+  @override
+  String? build() => null;
+
+  @override
+  Future<void> select(String? backendId) async {
+    selected.add(backendId);
+    await gate.future;
+    state = backendId;
+  }
+}
+
+class _RecordingAgentChat extends AgentChatController {
+  final resumed = <String>[];
+
+  @override
+  AgentChatView build() => AgentChatView(backendId: 'claude');
+
+  @override
+  Future<void> resume(AgentSessionSummary summary) async {
+    resumed.add(summary.id);
+  }
 }
 
 class _StaticCompanionHive extends CompanionHive {
@@ -292,6 +325,8 @@ void main() {
     Widget home, {
     required List<HiveSource> sources,
     List<CompanionHiveRoom> kept = const [],
+    bool disableAnimations = false,
+    List<Override> extraOverrides = const [],
   }) async {
     final hiveNotifier = _StaticCompanionHive(kept);
     await tester.pumpWidget(
@@ -303,12 +338,17 @@ void main() {
           companionHiveProvider.overrideWith(() => hiveNotifier),
           hiveSourcesProvider.overrideWithValue(sources),
           hiveClockProvider.overrideWithValue(() => hiveNow),
+          ...extraOverrides,
         ],
         child: MaterialApp(
           theme: buildDarkTheme(),
           localizationsDelegates: L10n.localizationsDelegates,
           supportedLocales: L10n.supportedLocales,
           locale: const Locale('zh'),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: disableAnimations),
+            child: child ?? const SizedBox.shrink(),
+          ),
           home: home,
         ),
       ),
@@ -744,6 +784,234 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
       expect(find.byType(HivePage), findsOneWidget);
+    });
+
+    testWidgets('CompanionHiveDock dismisses cleanly with allActiveRooms, supports disableAnimations, and keeps card state across extraCount changes', (
+      tester,
+    ) async {
+      final view = HiveHostView(
+        id: 'pc',
+        name: '书房电脑',
+        agents: const [(id: 'codex', label: 'Codex')],
+        sessions: const [],
+        rooms: {
+          'r1': _multiSeatRoomLog(title: '登录重构', seatCount: 2),
+          'r2': _multiSeatRoomLog(title: '支付对账', seatCount: 2),
+          'r3': _multiSeatRoomLog(title: '消息推送', seatCount: 2),
+        },
+        talk: const [],
+      );
+      final watch = _RecordingHiveWatch(view);
+      final sources = [HiveSource(host: testPc, name: '书房电脑', phone: false, watch: watch, view: view)];
+
+      CompanionHiveRoom mkKept(String id, String title) => CompanionHiveRoom(
+        id: id,
+        host: testPc,
+        device: '书房电脑',
+        title: title,
+        agents: const [(agent: 'codex', name: 'Codex')],
+        last: hiveNow,
+        watched: true,
+      );
+
+      final r1 = mkKept('r1', '登录重构');
+      final r2 = mkKept('r2', '支付对账');
+      final r3 = mkKept('r3', '消息推送');
+
+      var primary = ValueNotifier<String?>('r1');
+      var extras = ValueNotifier<List<CompanionHiveRoom>>([r1, r2]);
+      var dismissedCalls = 0;
+
+      await mount(
+        tester,
+        Scaffold(
+          body: ValueListenableBuilder<String?>(
+            valueListenable: primary,
+            builder: (_, currentPrimary, _) => ValueListenableBuilder<List<CompanionHiveRoom>>(
+              valueListenable: extras,
+              builder: (_, currentExtras, _) => CompanionHiveDock(
+                room: currentPrimary,
+                speaking: true,
+                allActiveRooms: currentExtras,
+                onDismissed: () {
+                  dismissedCalls++;
+                  // Realistic parent clears primary while allActiveRooms still retains r1.
+                  primary.value = null;
+                },
+                onOpenHub: () {},
+              ),
+            ),
+          ),
+        ),
+        sources: sources,
+        kept: [r1, r2, r3],
+        disableAnimations: true,
+      );
+
+      // 1. Adding an unrelated room changes extraCount without remounting CompanionHiveCard.
+      final cardElementBefore = tester.element(find.byType(CompanionHiveCard));
+      extras.value = [r1, r2, r3];
+      await tester.pump();
+      expect(tester.element(find.byType(CompanionHiveCard)), same(cardElementBefore));
+      expect(find.text('+2 个群'), findsOneWidget);
+
+      // 2. Switching dock dot under disableAnimations: true must not assert RenderAnimatedSize.
+      await tester.tap(find.byKey(const ValueKey('companion-hive-dock-dot-1')));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(find.text('支付对账'), findsOneWidget);
+
+      Future<void> swipeAway(String roomId) async {
+        await tester.drag(find.byKey(ValueKey('hive-$roomId')), const Offset(500, 0));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+        await tester.pump(const Duration(milliseconds: 350));
+        await tester.pump();
+      }
+
+      // 3. Swiping away secondary dot #1 (r2) removes only r2 without crashing or calling parent onDismissed;
+      // the next remaining card (r3) slides into slot 1.
+      await swipeAway('r2');
+      expect(tester.takeException(), isNull);
+      expect(dismissedCalls, 0);
+      expect(find.text('消息推送'), findsOneWidget);
+
+      // 4. Switch back to primary (r1) and swipe it away while allActiveRooms still holds r1:
+      // must call parent onDismissed once and never crash Dismissible.
+      await tester.tap(find.byKey(const ValueKey('companion-hive-dock-dot-0')));
+      await tester.pump();
+      expect(find.text('登录重构'), findsOneWidget);
+      await swipeAway('r1');
+      expect(tester.takeException(), isNull);
+      expect(dismissedCalls, 1);
+      expect(find.text('消息推送'), findsOneWidget);
+
+      // 5. Swiping away the final visible room (r3) collapses the dock cleanly and notifies parent.
+      await swipeAway('r3');
+      expect(tester.takeException(), isNull);
+      expect(dismissedCalls, 2);
+      expect(find.byType(CompanionHiveCard), findsNothing);
+    });
+
+    testWidgets('CompanionHiveCard hides decision options on read-only mesh-neighbour room (watch == null)', (
+      tester,
+    ) async {
+      final view = HiveHostView(
+        id: 'mesh-node',
+        name: '邻机',
+        agents: const [(id: 'codex', label: 'Codex')],
+        sessions: const [],
+        rooms: {'r1': _multiSeatRoomLog(title: '邻机协作', withQuestion: true)},
+        talk: const [],
+      );
+      await mount(
+        tester,
+        const Scaffold(body: CompanionHiveCard(room: 'r1')),
+        sources: [HiveSource(host: testPc, name: '邻机', phone: false, direct: false, watch: null, view: view)],
+      );
+
+      expect(find.text('邻机协作'), findsOneWidget);
+      // Decision buttons are hidden because watch is null on a read-only mesh neighbour.
+      expect(find.byType(HiveKey), findsNothing);
+    });
+
+    testWidgets('CompanionHiveBadgeButton ignores quiet 0-task and paused rooms', (tester) async {
+      RoomLog quietLog() {
+        final log = RoomLog();
+        log.know(
+          RoomRecord.fromJson({
+            'id': '1.pc.1',
+            'at': [1, 'pc'],
+            'time': hiveNow - 60000,
+            'by': 'you',
+            'open': {'title': '空房间'},
+          }, host: () => 'pc')!,
+        );
+        return log;
+      }
+
+      final view = HiveHostView(
+        id: 'pc',
+        name: '书房电脑',
+        agents: const [(id: 'codex', label: 'Codex')],
+        sessions: const [],
+        rooms: {
+          'quiet': quietLog(),
+          'paused': _multiSeatRoomLog(title: '已暂停任务', paused: true),
+        },
+        talk: const [],
+      );
+      final watch = _RecordingHiveWatch(view);
+      await mount(
+        tester,
+        Scaffold(body: CompanionHiveBadgeButton(onTap: () {})),
+        sources: [HiveSource(host: testPc, name: '书房电脑', phone: false, watch: watch, view: view)],
+      );
+
+      expect(find.byKey(const ValueKey('companion-hive-badge-count')), findsNothing);
+      expect(find.byKey(const ValueKey('companion-hive-badge-dot')), findsNothing);
+    });
+
+    testWidgets('CompanionHiveSheet onOpen waits for openHiveSession before removing sheet without disposed ref error', (
+      tester,
+    ) async {
+      final gate = Completer<void>();
+      final choice = _DelayedBackendChoice(gate);
+      final chat = _RecordingAgentChat();
+
+      final view = HiveHostView(
+        id: 'pc',
+        name: '书房电脑',
+        agents: const [(id: 'claude', label: 'Claude')],
+        sessions: [hiveSession('claude/sess-9', room: 'r1', seat: 'claude', waiting: true, asks: const [hiveSampleAsk])],
+        rooms: {'r1': _multiSeatRoomLog(title: '登录重构')},
+        talk: const [],
+      );
+      final watch = _RecordingHiveWatch(view);
+
+      tester.view.physicalSize = const Size(390 * 2, 844 * 2);
+      tester.view.devicePixelRatio = 2;
+      addTearDown(tester.view.reset);
+
+      await mount(
+        tester,
+        Scaffold(
+          body: Builder(
+            builder: (context) => Center(
+              child: FilledButton(
+                onPressed: () => showCompanionHiveSheet(context),
+                child: const Text('OpenForAsk'),
+              ),
+            ),
+          ),
+        ),
+        sources: [HiveSource(host: testPc, name: '书房电脑', phone: false, watch: watch, view: view)],
+        extraOverrides: [
+          agentBackendChoiceProvider.overrideWith(() => choice),
+          agentChatProvider.overrideWith(() => chat),
+        ],
+      );
+
+      await tester.tap(find.text('OpenForAsk'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(CompanionHiveSheet), findsOneWidget);
+
+      final openBtn = find.descendant(of: find.byType(HiveAskCard), matching: find.byType(IconButton)).first;
+      await tester.tap(openBtn);
+      await tester.pump();
+      // Sheet stays alive while choice.select() is still awaiting so ref is never disposed mid-flight.
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(CompanionHiveSheet), findsOneWidget);
+      expect(choice.selected, ['claude']);
+
+      gate.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(tester.takeException(), isNull);
+      expect(chat.resumed, ['sess-9']);
+      expect(find.byType(CompanionHiveSheet), findsNothing);
     });
   });
 }

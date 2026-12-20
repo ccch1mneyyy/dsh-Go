@@ -17,6 +17,7 @@ import '../chat/model_sheet.dart' show effortLabel;
 import '../common/edge_fade.dart';
 import '../common/expand_reveal.dart';
 import '../common/pressable.dart';
+import '../common/smooth_size.dart';
 import '../common/status_chip.dart' show StatusChip, StatusDot, StatusTone;
 import '../hive/hive_ask.dart';
 import '../hive/hive_bits.dart';
@@ -239,7 +240,7 @@ class CompanionHiveCard extends ConsumerWidget {
 
             // ── Inline task decision keys ──
             ExpandReveal(
-              open: options.isNotEmpty,
+              open: watch != null && question != null && options.isNotEmpty,
               child: Padding(
                 padding: const EdgeInsets.only(top: 9),
                 child: Wrap(
@@ -251,8 +252,11 @@ class CompanionHiveCard extends ConsumerWidget {
                         label: option,
                         on: true,
                         onTap: () {
+                          final activeWatch = watch;
+                          final activeQuestion = question;
+                          if (activeWatch == null || activeQuestion == null) return;
                           Feel.press();
-                          unawaited(hiveTry(context, () => live!.source.watch!.answer(room, question!.id, option)));
+                          unawaited(hiveTry(context, () => activeWatch.answer(room, activeQuestion.id, option)));
                         },
                       ),
                   ],
@@ -755,13 +759,23 @@ class CompanionHiveDock extends ConsumerStatefulWidget {
 
 class _CompanionHiveDockState extends ConsumerState<CompanionHiveDock> {
   int _selectedIndex = 0;
+  final Set<String> _dismissedIds = <String>{};
 
   @override
   void didUpdateWidget(CompanionHiveDock oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.room != oldWidget.room) {
       _selectedIndex = 0;
+      if (widget.room != null) {
+        _dismissedIds.remove(widget.room);
+      }
     }
+    final activeIds = <String>{
+      if (widget.room != null) widget.room!,
+      for (final extra in widget.allActiveRooms ?? const <CompanionHiveRoom>[])
+        if (!extra.finished) extra.id,
+    };
+    _dismissedIds.retainAll(activeIds);
   }
 
   @override
@@ -776,16 +790,16 @@ class _CompanionHiveDockState extends ConsumerState<CompanionHiveDock> {
     final primaryShown = id != null && (widget.speaking || (kept != null && !kept.finished)) ? id : null;
 
     final visibleIds = <String>[
-      ?primaryShown,
+      if (primaryShown != null && !_dismissedIds.contains(primaryShown)) primaryShown,
       for (final extra in widget.allActiveRooms ?? const <CompanionHiveRoom>[])
-        if (!extra.finished && extra.id != primaryShown) extra.id,
+        if (!extra.finished && extra.id != primaryShown && !_dismissedIds.contains(extra.id)) extra.id,
     ];
 
     final index = visibleIds.isEmpty ? 0 : _selectedIndex.clamp(0, visibleIds.length - 1);
     final shown = visibleIds.isEmpty ? null : visibleIds[index];
     final extraCount = visibleIds.length > 1 ? visibleIds.length - 1 : 0;
 
-    return AnimatedSize(
+    return SmoothSize(
       duration: AppMotion.of(context, AppMotion.emphasized),
       curve: AppMotion.glide,
       alignment: Alignment.bottomCenter,
@@ -798,7 +812,7 @@ class _CompanionHiveDockState extends ConsumerState<CompanionHiveDock> {
         child: shown == null
             ? const SizedBox(width: double.infinity)
             : Padding(
-                key: ValueKey('dock-$shown-$extraCount'),
+                key: ValueKey('dock-$shown'),
                 padding: const EdgeInsets.only(top: 8),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -807,7 +821,18 @@ class _CompanionHiveDockState extends ConsumerState<CompanionHiveDock> {
                   children: [
                     Dismissible(
                       key: ValueKey('hive-$shown'),
-                      onDismissed: (_) => widget.onDismissed(),
+                      onDismissed: (_) {
+                        final shouldNotifyParent = shown == primaryShown || visibleIds.length <= 1;
+                        setState(() {
+                          _dismissedIds.add(shown);
+                          if (_selectedIndex >= visibleIds.length - 1) {
+                            _selectedIndex = 0;
+                          }
+                        });
+                        if (shouldNotifyParent) {
+                          widget.onDismissed();
+                        }
+                      },
                       child: CompanionHiveCard(room: shown, solid: true, compact: true),
                     ),
                     if (extraCount > 0)

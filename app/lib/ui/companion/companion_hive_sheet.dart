@@ -64,7 +64,7 @@ class CompanionHiveBadgeButton extends ConsumerWidget {
 
     final activeRoomIds = <String>{
       for (final room in model.rooms)
-        if (!room.over ||
+        if ((!room.view.paused && room.view.tasks.isNotEmpty && !room.over) ||
             room.question != null ||
             model.heldUp(room).isNotEmpty ||
             room.cells.values.any((id) => model.cells[id]?.busy ?? false))
@@ -206,6 +206,7 @@ class CompanionHiveSheet extends ConsumerStatefulWidget {
 
 class _CompanionHiveSheetState extends ConsumerState<CompanionHiveSheet> {
   late bool _autoApprove = widget.autoApprove;
+  bool _openingSession = false;
 
   @override
   void didUpdateWidget(CompanionHiveSheet oldWidget) {
@@ -237,13 +238,24 @@ class _CompanionHiveSheetState extends ConsumerState<CompanionHiveSheet> {
     unawaited(navigator.push(HivePage.route()));
   }
 
-  void _openAskSession(HiveModel model, HiveAskView ask) {
+  Future<void> _openAskSession(HiveModel model, HiveAskView ask) async {
+    if (_openingSession) return;
     final cell = model.cells[ask.cell];
     if (cell == null) return;
+    if (cell.device < 0 || cell.device >= model.devices.length) return;
+    if (!model.devices[cell.device].direct) return;
     final navigator = Navigator.of(context);
+    final sheetRoute = ModalRoute.of(context);
     final from = context.l10n.companionHiveHubTitle;
-    navigator.pop();
-    unawaited(openHiveSession(ref, navigator, model, cell, from: from));
+    _openingSession = true;
+    try {
+      await openHiveSession(ref, navigator, model, cell, from: from);
+      if (sheetRoute != null && sheetRoute.isActive && navigator.mounted) {
+        navigator.removeRoute(sheetRoute);
+      }
+    } finally {
+      _openingSession = false;
+    }
   }
 
   void _askCompanionAbout(HiveRoom room) {
@@ -260,7 +272,6 @@ class _CompanionHiveSheetState extends ConsumerState<CompanionHiveSheet> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final dsh = DshColors.of(context);
-    final dark = theme.brightness == Brightness.dark;
 
     final model = ref.watch(hiveProvider);
     final keptRooms = ref.watch(companionHiveProvider.select((s) => s.rooms));
@@ -360,7 +371,7 @@ class _CompanionHiveSheetState extends ConsumerState<CompanionHiveSheet> {
                         onAnswer: (ask, {option, text}) => answerHiveAsk(model, ask, option: option, text: text),
                         onAllowForRoom: (ask) => allowHiveAskForRoom(model, ask),
                         onApproveAllOnce: (permissionAsks) => approveAllHiveAskViewsOnce(model, permissionAsks),
-                        onOpen: (ask) => _openAskSession(model, ask),
+                        onOpen: (ask) => unawaited(_openAskSession(model, ask)),
                       ),
 
                     // ── 3. Connected devices & online agent load strip + New Room CTA ──
@@ -493,7 +504,7 @@ class _CompanionHiveSheetState extends ConsumerState<CompanionHiveSheet> {
                             leading: Icon(
                               AppIcons.team,
                               size: 18,
-                              color: dark ? scheme.onSurfaceVariant : scheme.onSurfaceVariant,
+                              color: scheme.onSurfaceVariant,
                             ),
                             title: l10n.companionHiveHelpers,
                             value: helpersValue,
@@ -597,7 +608,7 @@ class _DeviceLoadTile extends StatelessWidget {
     final scheme = theme.colorScheme;
     final dsh = DshColors.of(context);
 
-    final connected = device.watch != null || device.view.agents.isNotEmpty;
+    final connected = device.watch != null;
     final onlineAgents = device.view.agents;
     final busyCount = model.cells.values.where((c) => !c.isYou && c.device == index && c.busy).length;
     final tone = !connected

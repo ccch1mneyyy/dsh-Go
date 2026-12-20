@@ -165,7 +165,7 @@ abstract final class ToolGlyphs {
       _ when canonical.startsWith('photos_') => appL10n.companionToolPhotos,
       'map_open' => appL10n.companionToolMapOpen,
       _ when name.startsWith('mcp__') => name.split('__').last,
-      _ => name,
+      _ => canonical,
     };
   }
 }

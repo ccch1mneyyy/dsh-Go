@@ -588,5 +588,93 @@ void main() {
       expect(find.text('4 秒'), findsOneWidget);
       expect(find.byType(ThinkingOrb), findsOneWidget);
     });
+
+    testWidgets('ToolGlyphs.labelFor strips companion_ prefix on unknown companion tools', (tester) async {
+      await tester.pumpWidget(_wrap(const SizedBox.shrink()));
+      expect(ToolGlyphs.labelFor('companion_revise'), 'revise');
+      expect(ToolGlyphs.labelFor('companion_notify_user'), 'notify_user');
+    });
+
+    testWidgets('cancelled and running hive_invite/hive_kick never show premature completion badges', (tester) async {
+      final cancelledInvite = CompanionToolEntry.fromLight(
+        id: 'cancel-inv',
+        name: 'hive_invite',
+        status: CompanionToolStatus.cancelled,
+        args: {
+          'room': 'r1',
+          'members': [
+            {'agent': 'codex', 'name': 'Codex审查'},
+          ],
+        },
+        resolvedRoomTitle: '登录重构',
+      );
+      final runningKick = CompanionToolEntry.fromLight(
+        id: 'run-kick',
+        name: 'hive_kick',
+        status: CompanionToolStatus.running,
+        args: {'room': 'r1', 'member': '旧审查员'},
+        resolvedRoomTitle: '登录重构',
+      );
+      final runningInvite = CompanionToolEntry.fromLight(
+        id: 'run-inv',
+        name: 'hive_invite',
+        status: CompanionToolStatus.running,
+        args: {
+          'room': 'r1',
+          'members': [
+            {'agent': 'codex', 'name': '新成员'},
+          ],
+        },
+        resolvedRoomTitle: '登录重构',
+      );
+
+      await tester.pumpWidget(
+        _wrap(
+          SingleChildScrollView(
+            child: Column(
+              spacing: 8,
+              children: [
+                CompanionToolCard(entry: cancelledInvite, initiallyExpanded: true),
+                CompanionToolCard(entry: runningKick),
+                CompanionToolCard(entry: runningInvite),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 350));
+
+      expect(find.text('+ 入群'), findsNothing);
+      expect(find.text('- 移出'), findsNothing);
+      // Cancelled card renders stopped icon and 已取消 in both collapsed subtitle & expanded status.
+      expect(find.text('已取消'), findsNWidgets(2));
+      expect(find.byIcon(AppIcons.stopped), findsAtLeastNWidgets(2));
+      // Running cards still preview target member pills without completion tags.
+      expect(find.text('旧审查员'), findsOneWidget);
+      expect(find.text('新成员'), findsOneWidget);
+    });
+
+    testWidgets('ambiguous_member disambiguates duplicate candidate names with seat ids', (tester) async {
+      final entry = CompanionToolEntry.fromLight(
+        id: 'ambig-dup',
+        name: 'hive_member_config',
+        status: CompanionToolStatus.failed,
+        args: {'room': 'r1', 'member': 'Codex', 'effort': 'high'},
+        resultJson: {
+          'error': '找到多位叫 Codex 的成员',
+          'code': 'ambiguous_member',
+          'candidates': [
+            {'seat': 'codex', 'agent': 'codex', 'name': 'Codex'},
+            {'seat': 'codex-2', 'agent': 'codex', 'name': 'Codex'},
+          ],
+        },
+      );
+
+      await tester.pumpWidget(_wrap(CompanionToolCard(entry: entry)));
+      await tester.pump();
+
+      expect(find.text('Codex (codex)'), findsOneWidget);
+      expect(find.text('Codex (codex-2)'), findsOneWidget);
+    });
   });
 }
