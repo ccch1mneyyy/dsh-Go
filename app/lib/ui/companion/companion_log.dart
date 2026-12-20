@@ -423,21 +423,26 @@ CompanionLogEntry? _entryOf(
       final view = ToolView.of(item);
       final subject = view.summary.trim();
       final canonical = ToolGlyphs.canonicalName(item.name);
-      String? rawRoomId;
+      String? resolvedRoomId;
+      String? liveTitle;
       if (canonical.startsWith('hive_')) {
         final fromResult = view.resultJson?['room'];
         final fromArgs = view.args?['room'];
         if (fromResult is String && fromResult.isNotEmpty) {
-          rawRoomId = fromResult;
+          resolvedRoomId = fromResult;
+          liveTitle = roomTitleFor?.call(fromResult);
         } else if (fromArgs is String && fromArgs.isNotEmpty) {
-          rawRoomId = fromArgs;
+          final matchedTitle = roomTitleFor?.call(fromArgs);
+          if (matchedTitle != null && matchedTitle.isNotEmpty) {
+            resolvedRoomId = fromArgs;
+            liveTitle = matchedTitle;
+          }
         }
       }
-      final liveTitle = rawRoomId == null ? null : roomTitleFor?.call(rawRoomId);
       final toolEntry = CompanionToolEntry.fromChatItem(
         item,
         span: span,
-        resolvedRoomId: rawRoomId,
+        resolvedRoomId: resolvedRoomId,
         resolvedRoomTitle: liveTitle != null && liveTitle.isNotEmpty ? liveTitle : null,
       );
       return CompanionLogEntry.did(

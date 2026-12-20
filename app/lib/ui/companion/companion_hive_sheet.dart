@@ -58,9 +58,15 @@ class CompanionHiveBadgeButton extends ConsumerWidget {
 
     final model = ref.watch(hiveProvider);
     final keptRooms = ref.watch(companionHiveProvider.select((s) => s.rooms));
-    final asksCount = hiveAsksOf(model).length;
+    final asks = hiveAsksOf(model);
+    final askedCells = {for (final ask in asks) ask.cell};
+    final heldUpCount = {
+      for (final room in model.rooms)
+        for (final cell in model.heldUp(room))
+          if (!askedCells.contains(cell.id)) cell.id,
+    }.length;
     final decisionCount = model.rooms.where((r) => r.question != null).length;
-    final attentionCount = asksCount + decisionCount;
+    final attentionCount = asks.length + heldUpCount + decisionCount;
 
     final activeRoomIds = <String>{
       for (final room in model.rooms)
@@ -250,7 +256,7 @@ class _CompanionHiveSheetState extends ConsumerState<CompanionHiveSheet> {
     _openingSession = true;
     try {
       await openHiveSession(ref, navigator, model, cell, from: from);
-      if (sheetRoute != null && sheetRoute.isActive && navigator.mounted) {
+      if (mounted && sheetRoute != null && sheetRoute.isActive && navigator.mounted) {
         navigator.removeRoute(sheetRoute);
       }
     } finally {

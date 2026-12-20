@@ -50,7 +50,7 @@
   "companionToolCatDevice": "端末操作 {count}件",
   "companionToolCatHost": "ホスト操作 {count}件",
   "companionToolFailedCount": "{count}件失敗",
-  "companionToolNeedsApproval": "承認待ち",
+  "companionToolNeedsApproval": "承認が必要",
   "companionToolFieldRoom": "ルーム",
   "companionToolFieldMember": "メンバー",
   "companionToolFieldMembers": "メンバー",

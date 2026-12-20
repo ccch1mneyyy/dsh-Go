@@ -214,8 +214,10 @@ class CompanionHive extends Notifier<CompanionHiveState> {
     );
   }
 
-  void _change(String id, CompanionHiveRoom Function(CompanionHiveRoom) change, {String? card}) =>
-      _set([for (final room in state.rooms) room.id == id ? change(room) : room], card: card);
+  void _change(String id, CompanionHiveRoom Function(CompanionHiveRoom) change, {String? card}) {
+    if (state.room(id) == null) return;
+    _set([for (final room in state.rooms) room.id == id ? change(room) : room], card: card);
+  }
 
   // ── following ──────────────────────────────────────────────────────────────
 
@@ -333,6 +335,8 @@ class CompanionHive extends Notifier<CompanionHiveState> {
   }
 
   void _know(String id, Iterable<String> keys, {String? card}) {
+    _lines.removeWhere((at, _) => at.$1 == id && keys.contains(at.$2));
+    if (state.room(id) == null) return;
     _change(
       id,
       (room) => room.copyWith(
@@ -344,7 +348,6 @@ class CompanionHive extends Notifier<CompanionHiveState> {
       ),
       card: card,
     );
-    _lines.removeWhere((at, _) => at.$1 == id && keys.contains(at.$2));
   }
 
   // ── telling ────────────────────────────────────────────────────────────────
@@ -374,11 +377,14 @@ class CompanionHive extends Notifier<CompanionHiveState> {
     _telling = true;
     final (room, news) = next;
     try {
-      final line = _lines[(room.id, news.key)] ??= await _word(room, news);
+      final cached = _lines[(room.id, news.key)];
+      final line = cached ?? await _word(room, news);
       if (!ref.mounted) return;
-      // While she looked for words the person may have acted on it, or begun to talk.
+      // While she looked for words the person may have acted on it, deleted it, or begun to talk.
       _refresh();
-      if (!(state.room(room.id)?.waiting.contains(news) ?? false) || !_mayTell) return;
+      if (!(state.room(room.id)?.waiting.contains(news) ?? false)) return;
+      if (cached == null) _lines[(room.id, news.key)] = line;
+      if (!_mayTell) return;
       final told = await _agent!.tell((
         // The same thing can come up again later (a member that waits a second time).
         id: '${room.id}/${news.key}/${_now.millisecondsSinceEpoch}',
@@ -392,6 +398,7 @@ class CompanionHive extends Notifier<CompanionHiveState> {
       ));
       if (!told || !ref.mounted) return;
       _spokeAt = _now;
+      if (state.room(room.id) == null) return;
       _know(room.id, [news.key], card: room.id);
     } finally {
       _telling = false;
@@ -515,7 +522,11 @@ class CompanionHive extends Notifier<CompanionHiveState> {
   /// Her reply tells how [room] is: that is no news any more.
   void shown(HiveRoom room, HiveModel model, {bool card = false}) {
     final news = companionHiveNews(room, model, _now.millisecondsSinceEpoch);
-    _know(room.id, [for (final each in news) each.key], card: card ? room.id : null);
+    if (state.room(room.id) != null) {
+      _know(room.id, [for (final each in news) each.key], card: card ? room.id : null);
+    } else if (card) {
+      _set(state.rooms, card: room.id);
+    }
   }
 
   /// Drops [id] after it has been deleted on its Host.

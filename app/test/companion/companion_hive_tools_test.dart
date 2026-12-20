@@ -548,6 +548,29 @@ void main() {
       expect(lastCall['clearEffort'], isTrue);
       expect(lastCall['clearCwd'], isTrue);
       expect(lastCall['clearMode'], isTrue);
+      // Clearing cwd already triggered reset, so no deferred model-clear note is emitted.
+      expect(cleared.containsKey('note'), isFalse);
+
+      // Clearing model on a live session without reset notes that the active session keeps its current model until reset.
+      final (deferred, deferredRes) = await invoke(tools, 'hive_member_config', {
+        'room': 'r1',
+        'member': '前端',
+        'model': null,
+      });
+      expect(deferredRes.isError, isFalse);
+      expect(deferred['reset'], isFalse);
+      expect(deferred['note'], allOf(contains('claude-sonnet-4-6'), contains('reset: true')));
+
+      // Clearing model with explicit reset: true emits no deferred note.
+      final (withReset, withResetRes) = await invoke(tools, 'hive_member_config', {
+        'room': 'r1',
+        'member': '前端',
+        'model': null,
+        'reset': true,
+      });
+      expect(withResetRes.isError, isFalse);
+      expect(withReset['reset'], isTrue);
+      expect(withReset.containsKey('note'), isFalse);
     });
 
     test('hive_task creates and assigns tasks with member disambiguation', () async {
@@ -1171,6 +1194,46 @@ void main() {
         expect(finished.status, CompanionLightToolStatus.failed);
         expect(finished.finishedAt, isNotNull);
       }
+
+      // Failed hive call with an unverified room title in args must NOT set resolvedRoomId.
+      final failedHive = companionFinishLightToolCall(
+        CompanionLightToolCall(
+          id: 'h-fail',
+          name: 'hive_say',
+          args: const {'room': '不存在的群', 'text': '喂'},
+          status: CompanionLightToolStatus.running,
+          startedAt: testMorning,
+        ),
+        const CompanionAgentToolResult(
+          content: '{"ok":false,"code":"no_such_room","message":"没有这个群。"}',
+          isError: true,
+        ),
+        finishedAt: testMorning.add(const Duration(milliseconds: 20)),
+      );
+      expect(failedHive.resolvedRoomId, isNull);
+
+      // CompanionLiveTool == and hashCode strictly agree regardless of map insertion order.
+      final liveA = CompanionLiveTool(
+        name: 'hive_member_config',
+        target: 'Codex',
+        args: const {'room': 'r1', 'member': 'Codex', 'effort': 'high'},
+        startedAt: testMorning,
+      );
+      final liveB = CompanionLiveTool(
+        name: 'hive_member_config',
+        target: 'Codex',
+        args: const {'effort': 'high', 'room': 'r1', 'member': 'Codex'},
+        startedAt: testMorning,
+      );
+      final liveDifferent = CompanionLiveTool(
+        name: 'hive_member_config',
+        target: 'Codex',
+        args: const {'room': 'r1', 'member': 'Codex', 'effort': 'low'},
+        startedAt: testMorning,
+      );
+      expect(liveA, equals(liveB));
+      expect(liveA.hashCode, equals(liveB.hashCode));
+      expect(liveA, isNot(equals(liveDifferent)));
 
       // End-to-end CompanionAgent Light Mode lifecycle: non-string code, thrown exception, and stop() mid-tool.
       final root = await Directory.systemTemp.createTemp('companion-light-tools-');

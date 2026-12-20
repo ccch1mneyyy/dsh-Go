@@ -10862,7 +10862,7 @@ class L10nJa extends L10n {
   }
 
   @override
-  String get companionToolNeedsApproval => '承認待ち';
+  String get companionToolNeedsApproval => '承認が必要';
 
   @override
   String get companionToolFieldRoom => 'ルーム';

@@ -405,9 +405,9 @@ class ToolView {
       case 'reminder':
         return oneLine(arg('title') ?? arg('text') ?? arg('message') ?? '');
       case 'map_open':
-        return oneLine(arg('query') ?? arg('place') ?? arg('name') ?? arg('destination') ?? '');
+        return oneLine(arg('address') ?? arg('query') ?? arg('place') ?? arg('name') ?? arg('destination') ?? '');
       case 'photo_view':
-        return oneLine(arg('query') ?? arg('label') ?? '');
+        return oneLine(arg('question') ?? arg('query') ?? arg('label') ?? '');
       case final other when other.startsWith('photos_'):
         return oneLine(arg('query') ?? arg('label') ?? '');
     }

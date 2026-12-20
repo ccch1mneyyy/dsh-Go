@@ -336,6 +336,7 @@ class _Host extends ActiveHostController {
 
 class TestWords implements CompanionMemoryTransport {
   String? reply;
+  Future<void> Function()? beforeReply;
   final systems = <String>[];
   final inputs = <String>[];
 
@@ -361,18 +362,21 @@ class TestWords implements CompanionMemoryTransport {
   }) async {
     systems.add(system);
     inputs.add(input);
+    if (beforeReply case final hook?) await hook();
     return CompanionAuxiliaryReply(text: reply!, terminal: 'complete', complete: true);
   }
 }
 
 class TestRoomUi implements CompanionAgentRoomUi, CompanionInitiativeRoom, CompanionTellingUi {
   final told = <CompanionTelling>[];
+  Future<void> Function()? beforeTell;
   bool free = true;
 
   @override
   bool get canTell => free;
   @override
   Future<bool> tell(CompanionTelling telling) async {
+    if (beforeTell case final hook?) await hook();
     told.add(telling);
     return true;
   }

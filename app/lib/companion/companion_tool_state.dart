@@ -93,7 +93,12 @@ class CompanionLiveTool {
       mapEquals(other.args, args);
 
   @override
-  int get hashCode => Object.hash(name, target, startedAt, args == null ? null : Object.hashAll(args!.keys));
+  int get hashCode => Object.hash(
+    name,
+    target,
+    startedAt,
+    args == null ? null : Object.hashAllUnordered(args!.entries.map((e) => (e.key, e.value))),
+  );
 }
 
 /// Structured tool execution record for Light Mode turns so Light Mode renders
@@ -183,10 +188,9 @@ CompanionLightToolCall companionFinishLightToolCall(
       : null;
   final canonical = companionCanonicalToolName(started.name);
   final resultRoom = decoded?['room'];
-  final argRoom = started.args['room'];
-  final resolvedRoomId = resultRoom is String && resultRoom.isNotEmpty
+  final resolvedRoomId = canonical.startsWith('hive_') && resultRoom is String && resultRoom.isNotEmpty
       ? resultRoom
-      : (canonical.startsWith('hive_') && argRoom is String && argRoom.isNotEmpty ? argRoom : null);
+      : null;
   final resultTitle = decoded?['title'];
   final argTitle = started.args['title'];
   final resolvedRoomTitle = resultTitle is String && resultTitle.isNotEmpty

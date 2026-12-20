@@ -949,7 +949,46 @@ void main() {
       );
 
       expect(find.byKey(const ValueKey('companion-hive-badge-count')), findsNothing);
-      expect(find.byKey(const ValueKey('companion-hive-badge-dot')), findsNothing);
+      expect(find.byKey(const ValueKey('companion-hive-badge-attention-dot')), findsNothing);
+    });
+
+    testWidgets('CompanionHiveBadgeButton lights attention dot for held-up member with empty asks without double-counting', (
+      tester,
+    ) async {
+      final heldOnlyView = HiveHostView(
+        id: 'pc',
+        name: '书房电脑',
+        agents: const [(id: 'claude', label: 'Claude')],
+        sessions: [hiveSession('claude/sess-held', room: 'r1', seat: 'claude', waiting: true, asks: const [])],
+        rooms: {'r1': _multiSeatRoomLog(title: '登录重构')},
+        talk: const [],
+      );
+      await mount(
+        tester,
+        Scaffold(body: CompanionHiveBadgeButton(onTap: () {})),
+        sources: [HiveSource(host: testPc, name: '书房电脑', phone: false, watch: _RecordingHiveWatch(heldOnlyView), view: heldOnlyView)],
+      );
+
+      expect(find.byKey(const ValueKey('companion-hive-badge-attention-dot')), findsOneWidget);
+      expect(find.bySemanticsLabel('蜂巢，1 项待处理'), findsOneWidget);
+
+      // Same held-up cell also carrying a structured ask counts once, not twice.
+      final withAskView = HiveHostView(
+        id: 'pc',
+        name: '书房电脑',
+        agents: const [(id: 'claude', label: 'Claude')],
+        sessions: [hiveSession('claude/sess-held', room: 'r1', seat: 'claude', waiting: true, asks: const [hiveSampleAsk])],
+        rooms: {'r1': _multiSeatRoomLog(title: '登录重构')},
+        talk: const [],
+      );
+      await mount(
+        tester,
+        Scaffold(body: CompanionHiveBadgeButton(onTap: () {})),
+        sources: [HiveSource(host: testPc, name: '书房电脑', phone: false, watch: _RecordingHiveWatch(withAskView), view: withAskView)],
+      );
+
+      expect(find.byKey(const ValueKey('companion-hive-badge-attention-dot')), findsOneWidget);
+      expect(find.bySemanticsLabel('蜂巢，1 项待处理'), findsOneWidget);
     });
 
     testWidgets('CompanionHiveSheet onOpen waits for openHiveSession before removing sheet without disposed ref error', (
@@ -1012,6 +1051,74 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(chat.resumed, ['sess-9']);
       expect(find.byType(CompanionHiveSheet), findsNothing);
+    });
+
+    testWidgets('CompanionHiveSheet dismissed while choice.select awaits does not touch disposed ref or resume', (
+      tester,
+    ) async {
+      final gate = Completer<void>();
+      final choice = _DelayedBackendChoice(gate);
+      final chat = _RecordingAgentChat();
+
+      final view = HiveHostView(
+        id: 'pc',
+        name: '书房电脑',
+        agents: const [(id: 'claude', label: 'Claude')],
+        sessions: [hiveSession('claude/sess-9', room: 'r1', seat: 'claude', waiting: true, asks: const [hiveSampleAsk])],
+        rooms: {'r1': _multiSeatRoomLog(title: '登录重构')},
+        talk: const [],
+      );
+      final watch = _RecordingHiveWatch(view);
+
+      tester.view.physicalSize = const Size(390 * 2, 844 * 2);
+      tester.view.devicePixelRatio = 2;
+      addTearDown(tester.view.reset);
+
+      late NavigatorState nav;
+      await mount(
+        tester,
+        Scaffold(
+          body: Builder(
+            builder: (context) {
+              nav = Navigator.of(context);
+              return Center(
+                child: FilledButton(
+                  onPressed: () => showCompanionHiveSheet(context),
+                  child: const Text('OpenForDismiss'),
+                ),
+              );
+            },
+          ),
+        ),
+        sources: [HiveSource(host: testPc, name: '书房电脑', phone: false, watch: watch, view: view)],
+        extraOverrides: [
+          agentBackendChoiceProvider.overrideWith(() => choice),
+          agentChatProvider.overrideWith(() => chat),
+        ],
+      );
+
+      await tester.tap(find.text('OpenForDismiss'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(CompanionHiveSheet), findsOneWidget);
+
+      final openBtn = find.descendant(of: find.byType(HiveAskCard), matching: find.byType(IconButton)).first;
+      await tester.tap(openBtn);
+      await tester.pump();
+      expect(choice.selected, ['claude']);
+
+      // Dismiss the sheet while choice.select() is still in flight so its WidgetRef is disposed.
+      nav.pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(CompanionHiveSheet), findsNothing);
+
+      gate.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(tester.takeException(), isNull);
+      expect(chat.resumed, isEmpty);
     });
   });
 }

@@ -67,7 +67,7 @@ class CompanionToolEntry {
     final error = (status == CompanionToolStatus.failed || status == CompanionToolStatus.denied)
         ? (_str(resultJson, 'message') ?? view.failureText)
         : null;
-    final roomId = resolvedRoomId ?? _resolveRoomId(canonical, args, resultJson);
+    final roomId = resolvedRoomId ?? _resolveRoomId(canonical, resultJson);
     final roomTitle = resolvedRoomTitle ?? _resolveRoomTitle(canonical, args, resultJson);
     return CompanionToolEntry(
       id: item.callId,
@@ -124,7 +124,7 @@ class CompanionToolEntry {
       resultJson: decoded,
       resultText: resultText,
       errorText: effectiveError,
-      resolvedRoomId: resolvedRoomId ?? _resolveRoomId(canonical, args, decoded),
+      resolvedRoomId: resolvedRoomId ?? _resolveRoomId(canonical, decoded),
       resolvedRoomTitle: resolvedRoomTitle ?? _resolveRoomTitle(canonical, args, decoded),
     );
   }
@@ -198,9 +198,9 @@ class CompanionToolEntry {
     }
   }
 
-  static String? _resolveRoomId(String canonical, Map<String, Object?> args, Map<String, Object?>? resultJson) {
+  static String? _resolveRoomId(String canonical, Map<String, Object?>? resultJson) {
     if (!canonical.startsWith('hive_')) return null;
-    return _str(resultJson, 'room') ?? _str(args, 'room');
+    return _str(resultJson, 'room');
   }
 
   static String? _resolveRoomTitle(String canonical, Map<String, Object?> args, Map<String, Object?>? resultJson) {
@@ -1385,6 +1385,7 @@ class _ExpandedBody extends StatelessWidget {
 
     final paramRows = _structuredParamRows(context, entry);
     final resultRows = _structuredResultRows(context, entry);
+    final fallbackResult = resultRows.isEmpty ? _fallbackResultText(entry) : null;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -1455,7 +1456,7 @@ class _ExpandedBody extends StatelessWidget {
                   l10n.chatToolRunning,
                   style: theme.textTheme.bodySmall?.copyWith(color: dsh.textTertiary),
                 )
-              else if (entry.resultText case final raw? when raw.trim().isNotEmpty && entry.resultJson == null)
+              else if (fallbackResult != null)
                 _DetailSection(
                   title: l10n.chatResult,
                   child: DecoratedBox(
@@ -1463,7 +1464,7 @@ class _ExpandedBody extends StatelessWidget {
                     child: Padding(
                       padding: const EdgeInsets.all(9),
                       child: Text(
-                        raw.trim(),
+                        fallbackResult,
                         maxLines: 6,
                         overflow: TextOverflow.ellipsis,
                         style: AppType.monoSmall(color: dsh.codeWellFg),
@@ -1637,7 +1638,13 @@ List<({String label, String value, bool mono})> _structuredParamRows(BuildContex
   if (args['reset'] == true) {
     add(l10n.companionToolFieldReset, l10n.companionToolBadgeResetSession);
   }
-  if (_str(args, 'job') ?? _str(args, 'text') ?? _str(args, 'content') ?? _str(args, 'query') case final text?) {
+  if (_str(args, 'job') ??
+          _str(args, 'text') ??
+          _str(args, 'content') ??
+          _str(args, 'question') ??
+          _str(args, 'address') ??
+          _str(args, 'query')
+      case final text?) {
     add(l10n.companionToolFieldMessage, text);
   }
 
@@ -1701,6 +1708,8 @@ List<({String label, String value, bool mono})> _structuredResultRows(BuildConte
         final members = _extractMemberItems(res['members']);
         if (members.isNotEmpty) add(l10n.companionToolFieldMembers, members.map((m) => m.name).join('、'));
       }
+    case 'hive_say':
+      add(l10n.companionToolFieldMember, _str(res, 'to'));
     case 'hive_answer':
       add(l10n.companionToolFieldTask, _str(res, 'taskTitle'));
     case 'hive_stop':
@@ -1708,7 +1717,9 @@ List<({String label, String value, bool mono})> _structuredResultRows(BuildConte
     case 'hive_delete':
       if (res['deleted'] == true) add(l10n.commonStatus, l10n.companionToolBadgeDeleted);
     default:
-      if (_str(res, 'message') case final msg?) add(l10n.chatResult, msg);
+      if (_str(res, 'message') ?? _str(res, 'description') ?? _str(res, 'summary') case final msg?) {
+        add(l10n.chatResult, msg);
+      }
   }
 
   final candidates = _extractCandidates(res);
@@ -1716,6 +1727,35 @@ List<({String label, String value, bool mono})> _structuredResultRows(BuildConte
     add(l10n.companionToolFieldCandidates, candidates.map((c) => c.name).join('、'));
   }
   return rows;
+}
+
+String? _fallbackResultText(CompanionToolEntry entry) {
+  final res = entry.resultJson;
+  if (res == null) {
+    final raw = entry.resultText?.trim();
+    return raw != null && raw.isNotEmpty ? raw : null;
+  }
+  Object? sanitize(Object? value, {bool topLevel = false}) {
+    if (value is Map) {
+      final out = <String, Object?>{};
+      for (final item in value.entries) {
+        final key = '${item.key}';
+        if (key == 'room') continue;
+        if (topLevel && key == 'ok') continue;
+        if (entry.isHiveTool && topLevel && const {'title', 'seat', 'toSeat', 'note'}.contains(key)) continue;
+        out[key] = sanitize(item.value);
+      }
+      return out;
+    }
+    if (value is List) {
+      return [for (final item in value) sanitize(item)];
+    }
+    return value;
+  }
+
+  final cleaned = sanitize(res, topLevel: true);
+  if (cleaned is Map && cleaned.isEmpty) return null;
+  return const JsonEncoder.withIndent('  ').convert(cleaned);
 }
 
 typedef _MemberItem = ({String agent, String name, String? model, String? effort, String? cwd, String? mode});

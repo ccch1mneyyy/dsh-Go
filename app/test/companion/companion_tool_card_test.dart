@@ -676,5 +676,87 @@ void main() {
       expect(find.text('Codex (codex)'), findsOneWidget);
       expect(find.text('Codex (codex-2)'), findsOneWidget);
     });
+
+    testWidgets('unverified room title in args does not enable room navigation on failed call', (tester) async {
+      final failedChat = CompanionToolEntry.fromChatItem(
+        _chatTool(
+          'fail-room-1',
+          'companion_hive_say',
+          {'room': '不存在的群', 'text': '喂'},
+          status: ToolStatus.failed,
+          result: {'ok': false, 'code': 'no_such_room', 'message': '没有这个群。'},
+        ),
+      );
+      final failedLight = CompanionToolEntry.fromLight(
+        id: 'fail-room-2',
+        name: 'hive_kick',
+        status: CompanionToolStatus.failed,
+        args: {'room': '未验证群名', 'member': 'Codex'},
+        resultJson: {'ok': false, 'code': 'no_such_room', 'message': '没有这个群。'},
+      );
+
+      expect(failedChat.resolvedRoomId, isNull);
+      expect(failedChat.canOpenRoom, isFalse);
+      expect(failedLight.resolvedRoomId, isNull);
+      expect(failedLight.canOpenRoom, isFalse);
+
+      await tester.pumpWidget(
+        _wrap(
+          Column(
+            spacing: 8,
+            children: [
+              CompanionToolCard(entry: failedChat, initiallyExpanded: true, onOpenRoom: (_) {}),
+              CompanionToolCard(entry: failedLight, initiallyExpanded: true, onOpenRoom: (_) {}),
+            ],
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.byKey(const ValueKey('companion-tool-open-room-fail-room-1')), findsNothing);
+      expect(find.byKey(const ValueKey('companion-tool-open-room-fail-room-2')), findsNothing);
+    });
+
+    testWidgets('expanded result renders photo_view description and safe sanitized JSON fallback without room UUIDs', (
+      tester,
+    ) async {
+      final photo = CompanionToolEntry.fromLight(
+        id: 'photo-1',
+        name: 'photo_view',
+        status: CompanionToolStatus.succeeded,
+        args: {'id': 'img-7', 'question': '拍的是什么？'},
+        resultJson: {'id': 'img-7', 'description': '一只橘猫趴在窗台晒太阳'},
+        resultText: '{"id":"img-7","description":"一只橘猫趴在窗台晒太阳"}',
+      );
+      final rawJsonFallback = CompanionToolEntry.fromLight(
+        id: 'photos-1',
+        name: 'photos_recent',
+        status: CompanionToolStatus.succeeded,
+        resultJson: {
+          'ok': true,
+          'room': 'secret-room-uuid-1234',
+          'count': 2,
+          'album': '旅行相册',
+        },
+        resultText: '{"ok":true,"room":"secret-room-uuid-1234","count":2,"album":"旅行相册"}',
+      );
+
+      await tester.pumpWidget(
+        _wrap(
+          Column(
+            spacing: 10,
+            children: [
+              CompanionToolCard(entry: photo, initiallyExpanded: true),
+              CompanionToolCard(entry: rawJsonFallback, initiallyExpanded: true),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('拍的是什么？'), findsOneWidget);
+      expect(find.text('一只橘猫趴在窗台晒太阳'), findsOneWidget);
+      expect(find.textContaining('旅行相册'), findsOneWidget);
+      expect(find.textContaining('secret-room-uuid-1234'), findsNothing);
+    });
   });
 }

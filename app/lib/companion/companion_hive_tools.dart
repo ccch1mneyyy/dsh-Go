@@ -302,7 +302,7 @@ class CompanionHiveTools {
       },
       'model': {
         'type': ['string', 'null'],
-        'description': '新模型 ID；传 ""/null/"default" 恢复默认',
+        'description': '新模型 ID；传 ""/null/"default" 清除覆盖（若该成员已有活跃会话，需同时传 reset: true 才会立即切回后端默认，否则下次新会话生效）',
       },
       'effort': {
         'type': ['string', 'null'],
@@ -1223,6 +1223,7 @@ class CompanionHiveTools {
       'cwd': ?(updated != null ? updated.cwd : (cwdPatch.present ? cwdPatch.value : seat.cwd)),
       'mode': ?(updated != null ? updated.mode : (modePatch.present ? modePatch.value : seat.mode)),
     };
+    final modelClearDeferred = modelPatch.clear && !result.reset && cell?.session != null;
     return _done({
       'ok': true,
       'room': room.id,
@@ -1234,6 +1235,10 @@ class CompanionHiveTools {
       'before': before,
       'changes': changes,
       'current': current,
+      if (modelClearDeferred)
+        'note': cell?.model != null
+            ? '已清除模型覆盖，下次新会话将使用默认模型；当前活跃会话仍保持 ${cell!.model}，如需立即切回默认请配合 reset: true 重开会话，或直接指定目标模型 ID。'
+            : '已清除模型覆盖，下次新会话将使用默认模型；如需当前活跃会话立即切回默认请配合 reset: true 重开会话，或直接指定目标模型 ID。',
     });
   }
 
