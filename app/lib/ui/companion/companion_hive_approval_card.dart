@@ -10,6 +10,7 @@ import '../../companion/companion_agent.dart'
     show CompanionHiveApprovalDecision, CompanionHiveApprovalReason, CompanionHiveApprovalRequest;
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../state/agent_settings_state.dart' show agentModeIsBypass;
 import '../common/pressable.dart';
 import '../common/tool_glyph.dart';
 import '../hive/hive_mode_badge.dart' show HiveModeBadge;
@@ -205,7 +206,13 @@ class _ApprovalBannerBody extends StatelessWidget {
                       if (memberLabel != null && memberLabel.isNotEmpty)
                         _MetaPill(icon: AppIcons.team, label: memberLabel),
                       if (modeLabel != null && modeLabel.isNotEmpty)
-                        HiveModeBadge(mode: modeLabel, compact: true),
+                        HiveModeBadge(
+                          mode: request.reason == CompanionHiveApprovalReason.elevateBypass &&
+                                  !agentModeIsBypass(modeLabel)
+                              ? 'bypassPermissions'
+                              : modeLabel,
+                          compact: true,
+                        ),
                     ],
                   ),
                 ),

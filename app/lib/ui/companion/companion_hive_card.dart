@@ -739,6 +739,7 @@ class CompanionHiveDock extends ConsumerStatefulWidget {
     required this.room,
     required this.speaking,
     required this.onDismissed,
+    this.onDismissRoom,
     this.allActiveRooms,
     this.onOpenHub,
   });
@@ -746,6 +747,10 @@ class CompanionHiveDock extends ConsumerStatefulWidget {
   final String? room;
   final bool speaking;
   final VoidCallback onDismissed;
+
+  /// Invoked with the exact dismissed room id on every swipe so the host page
+  /// can persist per-room dismissal across dock unmount/remount cycles.
+  final ValueChanged<String>? onDismissRoom;
 
   /// Optional list of active or attention-needing rooms so older rooms stay reachable.
   final List<CompanionHiveRoom>? allActiveRooms;
@@ -829,6 +834,7 @@ class _CompanionHiveDockState extends ConsumerState<CompanionHiveDock> {
                             _selectedIndex = 0;
                           }
                         });
+                        widget.onDismissRoom?.call(shown);
                         if (shouldNotifyParent) {
                           widget.onDismissed();
                         }

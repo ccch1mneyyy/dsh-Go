@@ -61,11 +61,15 @@ class _StaticHive extends CompanionHive {
   _StaticHive(this._initial, {this.initialCard});
   final List<CompanionHiveRoom> _initial;
   final ({String room, int at})? initialCard;
+  var _cardAt = 1;
 
   @override
   CompanionHiveState build() => CompanionHiveState(rooms: _initial, card: initialCard);
 
-  void showCard(String room) => state = CompanionHiveState(rooms: state.rooms, card: (room: room, at: 1));
+  void showCard(String room) => state = CompanionHiveState(rooms: state.rooms, card: (room: room, at: ++_cardAt));
+
+  void addRoom(CompanionHiveRoom room) =>
+      state = CompanionHiveState(rooms: [...state.rooms, room], card: state.card);
 }
 
 CompanionHiveRoom _keptRoom(String id, String title, {bool watched = true, bool finished = false}) =>
@@ -654,6 +658,47 @@ void main() {
       await tester.pump();
       expect(find.byKey(const ValueKey('companion-hive-approval-card')), findsNothing);
     });
+
+    testWidgets('elevateBypass renders bypass mode aliases as 全部放行 and never 询问', (tester) async {
+      for (final alias in const ['full_access', 'yolo', 'BYPASS_PERMISSIONS', 'dangerouslySkipPermissions']) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildDarkTheme(),
+            localizationsDelegates: L10n.localizationsDelegates,
+            supportedLocales: L10n.supportedLocales,
+            locale: const Locale('zh'),
+            home: Scaffold(
+              body: Align(
+                alignment: Alignment.bottomCenter,
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: CompanionHiveApprovalCard(
+                    request: CompanionHiveApprovalRequest(
+                      id: 'req-alias-$alias',
+                      toolName: 'hive_member_config',
+                      reason: CompanionHiveApprovalReason.elevateBypass,
+                      roomId: 'r1',
+                      roomTitle: '登录重构',
+                      memberName: 'Codex前端',
+                      targetMode: alias,
+                      summary: '将 Codex前端 权限提升为全部放行',
+                      args: {'room': 'r1', 'member': 'Codex前端', 'mode': alias},
+                      createdAt: DateTime.utc(2026, 12, 20, 12, 5),
+                    ),
+                    onDecide: (_, _) {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Both the reason badge AND HiveModeBadge show 全部放行; never grey 询问.
+        expect(find.text('全部放行'), findsNWidgets(2), reason: 'alias=$alias');
+        expect(find.text('询问'), findsNothing, reason: 'alias=$alias');
+      }
+    });
   });
 
   group('CompanionSpeech liveTool wiring', () {
@@ -1066,6 +1111,154 @@ void main() {
         // 4. Light Mode CompanionLog projects BOTH Light Mode tools into CompanionToolGroupCard!
         expect(find.byType(CompanionToolGroupCard), findsOneWidget);
         expect(find.text('蜂巢管理 2 项'), findsOneWidget);
+
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 20));
+      },
+    );
+
+    testWidgets(
+      'CompanionPage dock persists non-primary dismissal across log open/close, surfaces new active rooms, and updates open HiveSheet reactively',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final root = Directory.systemTemp.createTempSync('companion-hive-dock-reactive');
+        addTearDown(() {
+          try {
+            root.deleteSync(recursive: true);
+          } on FileSystemException {
+            // Windows SQLite handle may close on GC after test teardown.
+          }
+        });
+        for (final (path, text) in [
+          ('pack/runtime/live2dcubismcore.min.js', 'core'),
+          ('pack/character/index.json', '[]'),
+          ('pack/character/character.json', '{"name":"小鲸"}'),
+        ]) {
+          File('${root.path}/$path')
+            ..createSync(recursive: true)
+            ..writeAsStringSync(text);
+        }
+
+        final log1 = _sampleRoomLog('登录重构');
+        final log2 = _sampleRoomLog('发版检查', each: true);
+        final log3 = _sampleRoomLog('灰度监控');
+        final view = HiveHostView(
+          id: 'pc',
+          name: '书房电脑',
+          agents: const [(id: 'claude', label: 'Claude'), (id: 'codex', label: 'Codex')],
+          sessions: const [],
+          rooms: {'r1': log1, 'r2': log2, 'r3': log3},
+          talk: const [],
+        );
+        final watch = _FakeWatch(view);
+        final sources = [
+          HiveSource(host: HostRef.local, name: '这台手机', phone: true, view: HiveHostView.empty),
+          HiveSource(host: testPc, name: '书房电脑', phone: false, watch: watch, view: view),
+        ];
+        final hiveNotifier = _StaticHive(
+          [_keptRoom('r1', '登录重构'), _keptRoom('r2', '发版检查')],
+          initialCard: (room: 'r1', at: 1),
+        );
+
+        CompanionStageEvents? events;
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              activeConnectionProvider.overrideWithValue(const AsyncData<HostConnection?>(null)),
+              activeHostProvider.overrideWith(_FixedHost.new),
+              settingsProvider.overrideWith(_FixedSettings.new),
+              companionPhoneKeeperProvider.overrideWithValue((_) => FakePhoneKeeper()),
+              companionHiveProvider.overrideWith(() => hiveNotifier),
+              hiveSourcesProvider.overrideWithValue(sources),
+              hiveClockProvider.overrideWithValue(() => hiveNow),
+            ],
+            child: MaterialApp(
+              theme: buildDarkTheme(),
+              localizationsDelegates: L10n.localizationsDelegates,
+              supportedLocales: L10n.supportedLocales,
+              locale: const Locale('zh'),
+              home: CompanionPage(
+                storeOverride: CompanionPackStore(root),
+                stageBuilder: (_, e) {
+                  events = e;
+                  return const SizedBox.expand();
+                },
+              ),
+            ),
+          ),
+        );
+
+        Future<void> settle([int rounds = 10]) async {
+          for (var i = 0; i < rounds; i++) {
+            await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+            await tester.pump(const Duration(milliseconds: 100));
+          }
+        }
+
+        for (var i = 0; i < 40 && events == null; i++) {
+          await settle(4);
+        }
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        events!.onReady();
+        await settle();
+        hiveNotifier.showCard('r1');
+        await settle();
+
+        // 1. Switch to non-primary room r2 and swipe-dismiss it.
+        expect(find.text('登录重构'), findsOneWidget);
+        expect(find.byKey(const ValueKey('companion-hive-dock-dot-1')), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('companion-hive-dock-dot-1')));
+        await settle(5);
+        expect(find.text('发版检查'), findsOneWidget);
+
+        await tester.drag(find.byKey(const ValueKey('hive-r2')), const Offset(-420, 0));
+        await settle(10);
+        expect(find.text('发版检查'), findsNothing);
+        expect(find.text('登录重构'), findsOneWidget);
+        expect(find.byKey(const ValueKey('companion-hive-dock-dot-1')), findsNothing);
+
+        // 2. Open and close the log: CompanionHiveDock remounts, yet r2 stays dismissed!
+        await tester.tap(find.byIcon(AppIcons.history).first);
+        await settle(6);
+        expect(find.byType(CompanionLog), findsOneWidget);
+        await tester.tap(find.byIcon(AppIcons.keyDown));
+        await settle(5);
+        await tester.tap(find.byIcon(AppIcons.history).first);
+        await settle(6);
+        expect(find.byType(CompanionLog), findsNothing);
+        expect(find.text('登录重构'), findsOneWidget);
+        expect(find.text('发版检查'), findsNothing);
+        expect(find.byKey(const ValueKey('companion-hive-dock-dot-1')), findsNothing);
+
+        // 3. Swipe-dismiss remaining primary room r1, then add new active room r3 without a card push -> r3 appears!
+        await tester.drag(find.byKey(const ValueKey('hive-r1')), const Offset(-420, 0));
+        await settle(10);
+        expect(find.byType(CompanionHiveCard), findsNothing);
+
+        hiveNotifier.addRoom(_keptRoom('r3', '灰度监控'));
+        await settle(6);
+        expect(find.text('灰度监控'), findsOneWidget);
+        expect(find.text('发版检查'), findsNothing);
+        expect(find.text('登录重构'), findsNothing);
+
+        // 4. Open CompanionHiveSheet from top bar; external auto-approve provider change updates sheet immediately!
+        final container = ProviderScope.containerOf(tester.element(find.byType(CompanionPage)));
+        expect(container.read(companionHiveAutoApproveProvider), isFalse);
+        await tester.tap(find.byKey(const ValueKey('companion-hive-badge-button')));
+        await settle(6);
+        expect(find.byType(CompanionHiveSheet), findsOneWidget);
+        expect(find.text('移出成员、删群或开启全部放行前，会先请你确认'), findsOneWidget);
+
+        await tester.runAsync(() => container.read(companionHiveAutoApproveProvider.notifier).set(true));
+        await settle(5);
+        expect(find.text('已开启：伙伴执行增删成员、改权限和删群不再逐次确认'), findsOneWidget);
+
+        Navigator.of(tester.element(find.byType(CompanionHiveSheet))).pop();
+        await settle(6);
+        expect(find.byKey(const ValueKey('companion-hive-badge-auto-approve')), findsOneWidget);
 
         await tester.pumpWidget(const SizedBox());
         await tester.pump(const Duration(seconds: 20));

@@ -107,7 +107,7 @@ import 'companion_draft_inputs.dart';
 import 'companion_hive_approval_card.dart';
 import 'companion_hive_card.dart';
 import 'companion_hive_helpers.dart';
-import 'companion_hive_sheet.dart' show CompanionHiveBadgeButton, showCompanionHiveSheet;
+import 'companion_hive_sheet.dart' show CompanionHiveBadgeButton, CompanionHiveSheet;
 import 'companion_receipt_inputs.dart';
 import 'companion_log.dart';
 import 'companion_memory_page.dart';
@@ -889,7 +889,6 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   String? _hiveRoom;
   String? _hiveLine;
   final Set<String> _dismissedHiveRooms = <String>{};
-  bool _hiveDockDismissed = false;
   CompanionLiveTool? _lastLiveTool;
   String? _lastHiveApprovalId;
 
@@ -918,12 +917,17 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     final ctx = _themedContext;
     final hostContext = ctx != null && ctx.mounted ? ctx : context;
     unawaited(
-      showCompanionHiveSheet(
+      showAppSheet<void>(
         hostContext,
-        autoApprove: ref.read(companionHiveAutoApproveProvider),
-        onToggleAutoApprove: (enabled) =>
-            unawaited(ref.read(companionHiveAutoApproveProvider.notifier).set(enabled)),
-        onAskCompanion: _askAboutHiveRoom,
+        isScrollControlled: true,
+        builder: (_) => Consumer(
+          builder: (_, sheetRef, _) => CompanionHiveSheet(
+            autoApprove: sheetRef.watch(companionHiveAutoApproveProvider),
+            onToggleAutoApprove: (enabled) =>
+                unawaited(sheetRef.read(companionHiveAutoApproveProvider.notifier).set(enabled)),
+            onAskCompanion: _askAboutHiveRoom,
+          ),
+        ),
       ),
     );
   }
@@ -4590,10 +4594,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       companionHiveProvider.select((hive) => hive.card),
       (_, card) => setState(() {
         _hiveRoom = card?.room;
-        if (card != null) {
-          _dismissedHiveRooms.remove(card.room);
-          _hiveDockDismissed = false;
-        }
+        if (card != null) _dismissedHiveRooms.remove(card.room);
       }),
     );
     ref.listen(companionRenamedProvider, (_, name) {
@@ -4883,29 +4884,24 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
             },
           ),
     ];
-    final activeHiveRooms = _hiveDockDismissed
-        ? const <CompanionHiveRoom>[]
-        : [
-            for (final room in hiveRooms.reversed)
-              if (room.watched && !room.finished && room.waiting.isNotEmpty && !_dismissedHiveRooms.contains(room.id))
-                room,
-            for (final room in hiveRooms.reversed)
-              if (room.watched && !room.finished && room.waiting.isEmpty && !_dismissedHiveRooms.contains(room.id))
-                room,
-          ];
+    final activeHiveRooms = [
+      for (final room in hiveRooms.reversed)
+        if (room.watched && !room.finished && room.waiting.isNotEmpty && !_dismissedHiveRooms.contains(room.id))
+          room,
+      for (final room in hiveRooms.reversed)
+        if (room.watched && !room.finished && room.waiting.isEmpty && !_dismissedHiveRooms.contains(room.id))
+          room,
+    ];
     final hiveCard = CompanionHiveDock(
       room: _hiveRoom,
       speaking: _bubble != null,
       allActiveRooms: activeHiveRooms,
       onOpenHub: _openHiveHub,
-      onDismissed: () => setState(() {
-        if (_hiveRoom case final dismissed?) {
-          _dismissedHiveRooms.add(dismissed);
-          _hiveRoom = null;
-        } else {
-          _hiveDockDismissed = true;
-        }
+      onDismissRoom: (roomId) => setState(() {
+        _dismissedHiveRooms.add(roomId);
+        if (_hiveRoom == roomId) _hiveRoom = null;
       }),
+      onDismissed: () {},
     );
     final room = Stack(
       fit: StackFit.expand,
