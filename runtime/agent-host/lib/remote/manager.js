@@ -839,13 +839,17 @@ export class RemoteManager extends EventEmitter {
 
   // ── Sibling Hosts & Multi-Host Hive Connections ───────────────────────────
 
-  async #withClientToken(fn) {
+  async #withClientToken(fn, gen = this.#authGen) {
+    if (this.#closed || gen !== this.#authGen) return undefined;
     let token = await this.#getRoleAccessToken('client', false);
+    if (this.#closed || gen !== this.#authGen) return undefined;
     try {
       return await fn(token);
     } catch (err) {
       if (!(err instanceof RemoteApiError) || err.status === 403 || !err.isAuthFailure) throw err;
+      if (this.#closed || gen !== this.#authGen) return undefined;
       token = await this.#getRoleAccessToken('client', true);
+      if (this.#closed || gen !== this.#authGen) return undefined;
       return fn(token);
     }
   }
@@ -858,12 +862,12 @@ export class RemoteManager extends EventEmitter {
     }
     const gen = this.#authGen;
     const api = this.#api;
-    const listed = await this.#withClientToken(token => api.listDevices(token));
-    if (this.#closed || gen !== this.#authGen) return this.state();
+    const listed = await this.#withClientToken(token => api.listDevices(token), gen);
+    if (!Array.isArray(listed) || this.#closed || gen !== this.#authGen) return this.state();
     const others = listed.filter(item => item.deviceId !== this.#store.host.deviceId);
     const detailed = await Promise.all(others.map(async item => {
       try {
-        const desc = await this.#withClientToken(token => api.getDeviceDescriptor(token, item.deviceId));
+        const desc = await this.#withClientToken(token => api.getDeviceDescriptor(token, item.deviceId), gen);
         const key = desc.role === 'host' && IDENTITY_KEY_RE.test(desc.identityKey) ? desc.identityKey : null;
         return {
           id: item.deviceId,
