@@ -355,11 +355,17 @@ export class Rooms {
       rows.push({ room: roomId, seat: seat.id, handle: key, cwd });
       steps.push({ kind: 'bind', seatId: seat.id, key, cwd });
     };
-    const sit = (by, { agent, label, key, host = this.#self, cwd, mode, model, effort, name: requestedName, reservedNames }) => {
+    const sit = (by, { agent, label, key, host = this.#self, cwd, mode, model, effort, name: requestedName, reservedNames, uniqueId = false }) => {
       const base = agent.replace(/^acp:/, '').replace(/[^\w-]/g, '-');
-      let id = base;
       const used = new Set([...seats.keys(), ...log.all().map(record => record.seat?.id).filter(Boolean)]);
-      for (let n = 2; used.has(id) || id === YOU; n++) id = `${base}-${n}`;
+      let id;
+      if (uniqueId) {
+        // Post-open additions can happen concurrently on partitioned hosts; random suffixes prevent CRDT first-writer-wins drops.
+        do id = `${base}-${shortId()}`; while (used.has(id) || id === YOU);
+      } else {
+        id = base;
+        for (let n = 2; used.has(id) || id === YOU; n++) id = `${base}-${n}`;
+      }
       const named = map => new Set([...map.values()].map(seat => seat.name));
       const taken = new Set([...this.#rooms.values()].filter(each => !each.log.deleted).flatMap(each => [...named(each.seats)]));
       const hereNames = new Set([...named(seats), ...(reservedNames ?? [])]);
@@ -1774,6 +1780,7 @@ export class Rooms {
           model: item.model,
           effort: item.effort,
           reservedNames,
+          uniqueId: true,
         });
         addedSeats.push({ seat: created, customName: item.customName });
       }
@@ -2084,6 +2091,7 @@ export class Rooms {
           effort: item.effort,
           key: item.session,
           reservedNames,
+          uniqueId: true,
         });
       });
       for (let i = 0; i < created.length; i++) {

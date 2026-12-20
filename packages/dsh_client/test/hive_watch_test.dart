@@ -718,6 +718,143 @@ void main() {
     },
   );
 
+  test(
+    'openRoom downgrades lossless members to legacy wire fields for older Hosts and preserves members when non-lossless',
+    () async {
+      host.here(false);
+      await watch.start();
+
+      // 1) Plain 1-member room via `members` (e.g. from NewRoomSheet) -> legacy wire format, NO `members`.
+      await watch.openRoom(
+        text: 'hello',
+        cwd: '/w',
+        members: const [RoomMemberSpec(agent: 'codex', mode: 'auto', first: true)],
+      );
+      final plainReq = host.asked.last;
+      expect(plainReq['op'], 'room-open');
+      expect(plainReq.containsKey('members'), isFalse);
+      expect(plainReq['agents'], ['codex']);
+      expect(plainReq['cwd'], '/w');
+      expect(plainReq['modes'], {'codex': 'auto'});
+      expect(plainReq['first'], ['codex']);
+      expect(plainReq.containsKey('folders'), isFalse);
+
+      // 2) Cross-host unique members agreeing on per-host cwd -> legacy wire format with merged folders/modes/first.
+      await watch.openRoom(
+        text: 'cross',
+        cwd: '/repo',
+        folders: const {'pc2': '/pc2/repo'},
+        members: const [
+          RoomMemberSpec(agent: 'claude', cwd: '/repo', mode: 'acceptEdits', first: true),
+          RoomMemberSpec(agent: 'claude@pc2', cwd: '/pc2/repo', mode: 'plan'),
+          RoomMemberSpec(agent: 'codex@pc2', mode: 'auto'),
+        ],
+      );
+      final crossReq = host.asked.last;
+      expect(crossReq.containsKey('members'), isFalse);
+      expect(crossReq['agents'], ['claude', 'claude@pc2', 'codex@pc2']);
+      expect(crossReq['cwd'], '/repo');
+      expect(crossReq['folders'], {'pc2': '/pc2/repo'});
+      expect(crossReq['modes'], {'claude': 'acceptEdits', 'claude@pc2': 'plan', 'codex@pc2': 'auto'});
+      expect(crossReq['first'], ['claude']);
+
+      // 3) Single local member with cwd when room cwd is omitted -> lossless downgrade promotes cwd.
+      await watch.openRoom(
+        text: 'solo cwd',
+        members: const [RoomMemberSpec(agent: 'claude', cwd: '/solo')],
+      );
+      final soloReq = host.asked.last;
+      expect(soloReq.containsKey('members'), isFalse);
+      expect(soloReq['agents'], ['claude']);
+      expect(soloReq['cwd'], '/solo');
+
+      // 4) `each: true` omits `first` and downgrades cleanly when lossless.
+      await watch.openRoom(
+        text: 'each',
+        cwd: '/w',
+        each: true,
+        members: const [RoomMemberSpec(agent: 'claude', mode: 'plan', first: true)],
+      );
+      final eachReq = host.asked.last;
+      expect(eachReq.containsKey('members'), isFalse);
+      expect(eachReq['agents'], ['claude']);
+      expect(eachReq['modes'], {'claude': 'plan'});
+      expect(eachReq['each'], isTrue);
+      expect(eachReq.containsKey('first'), isFalse);
+
+      // 5) Non-lossless cases MUST emit `members` and MUST NOT emit legacy `agents` (so old Hosts reject cleanly instead of dropping config).
+      final nonLosslessCases = <String, Future<String> Function()>{
+        'duplicate agent': () => watch.openRoom(
+          text: 'dup',
+          cwd: '/w',
+          members: const [RoomMemberSpec(agent: 'claude'), RoomMemberSpec(agent: 'claude')],
+        ),
+        'custom name': () => watch.openRoom(
+          text: 'name',
+          cwd: '/w',
+          members: const [RoomMemberSpec(agent: 'claude', name: 'Lead')],
+        ),
+        'custom model': () => watch.openRoom(
+          text: 'model',
+          cwd: '/w',
+          members: const [RoomMemberSpec(agent: 'claude', model: 'claude-opus-4-6')],
+        ),
+        'custom effort': () => watch.openRoom(
+          text: 'effort',
+          cwd: '/w',
+          members: const [RoomMemberSpec(agent: 'claude', effort: 'high')],
+        ),
+        'bound session': () => watch.openRoom(
+          text: 'session',
+          cwd: '/w',
+          members: const [RoomMemberSpec(agent: 'claude', session: 'claude/s1')],
+        ),
+        'local cwd differs from room cwd': () => watch.openRoom(
+          text: 'local-override',
+          cwd: '/repo',
+          members: const [RoomMemberSpec(agent: 'claude', cwd: '/repo/sub')],
+        ),
+        'two local members with different cwds': () => watch.openRoom(
+          text: 'local-diff',
+          members: const [
+            RoomMemberSpec(agent: 'claude', cwd: '/repo/a'),
+            RoomMemberSpec(agent: 'codex', cwd: '/repo/b'),
+          ],
+        ),
+        'local member explicit cwd alongside omitted cwd when room cwd is null': () => watch.openRoom(
+          text: 'local-mixed',
+          members: const [
+            RoomMemberSpec(agent: 'claude', cwd: '/repo/a'),
+            RoomMemberSpec(agent: 'codex'),
+          ],
+        ),
+        'two remote members on same host with different cwds': () => watch.openRoom(
+          text: 'remote-diff',
+          cwd: '/repo',
+          members: const [
+            RoomMemberSpec(agent: 'claude@pc2', cwd: '/pc2/a'),
+            RoomMemberSpec(agent: 'codex@pc2', cwd: '/pc2/b'),
+          ],
+        ),
+        'remote member explicit cwd alongside omitted cwd on same host without folder': () => watch.openRoom(
+          text: 'remote-mixed',
+          cwd: '/repo',
+          members: const [
+            RoomMemberSpec(agent: 'claude@pc2', cwd: '/pc2/a'),
+            RoomMemberSpec(agent: 'codex@pc2'),
+          ],
+        ),
+      };
+
+      for (final MapEntry(key: label, value: invoke) in nonLosslessCases.entries) {
+        await invoke();
+        final req = host.asked.last;
+        expect(req.containsKey('members'), isTrue, reason: '$label must send members');
+        expect(req.containsKey('agents'), isFalse, reason: '$label must not send legacy agents fallback');
+      }
+    },
+  );
+
   test('addSeat sends room-seat-add and parses created RoomSeat list', () async {
     host.here(false);
     await watch.start();

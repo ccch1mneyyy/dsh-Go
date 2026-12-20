@@ -16,6 +16,7 @@ import { PEER_TOOLS as HOST_PEER_TOOLS } from '../agent-host/lib/agents/peer-too
 import { PEER_TOOLS as BRIDGE_PEER_TOOLS } from '../bridge/dsh-go-bridge/lib/agents/peer-tools.js';
 import { Node } from '../agent-host/lib/hive/node.js';
 import { RoomLog } from '../agent-host/lib/hive/room.js';
+import { fileClaudePrefs, fileCodexPrefs } from '../agent-host/lib/vendor/agent-backends/agent-backends.mjs';
 import { offered, stage } from './fixtures/room-stage.mjs';
 
 const ok = reply => { assert.equal(reply.ok, true, JSON.stringify(reply.error)); return reply.result; };
@@ -297,22 +298,24 @@ test('room-seat-add supports local + cross-host add, 16-seat cap, tombstoned id 
     ],
   }));
   assert.equal(added.seats.length, 2);
-  assert.equal(added.seats[0].id, 'a-2');
+  const helperId = added.seats[0].id;
+  const remoteBId = added.seats[1].id;
+  assert.match(helperId, /^a-[0-9a-z]{5}$/);
   assert.equal(added.seats[0].name, 'Helper');
   assert.equal(added.seats[0].model, 'fast-model');
   assert.equal(added.seats[0].effort, 'low');
   assert.equal(added.seats[0].cwd, '/work/sub');
-  assert.equal(added.seats[1].id, 'b');
+  assert.match(remoteBId, /^b-[0-9a-z]{5}$/);
   assert.equal(added.seats[1].node, hostB.rooms.self);
 
   // #index(room) caused Host B to discover and join the room automatically!
-  await until(() => hostB.room(id).seats().has('b'));
-  assert.equal(hostB.room(id).seats().get('b').model, 'deep-model');
-  assert.equal(hostB.room(id).seats().get('b').effort, 'high');
+  await until(() => hostB.room(id).seats().has(remoteBId));
+  assert.equal(hostB.room(id).seats().get(remoteBId).model, 'deep-model');
+  assert.equal(hostB.room(id).seats().get(remoteBId).effort, 'high');
 
   // Add a free task after adding seats: offer reaches the newly added seats.
-  await hostA.rooms.add({ room: id, title: 'for remote', to: 'b' });
-  await until(() => hostA.tasks(id).some(line => /for remote done b/.test(line)));
+  await hostA.rooms.add({ room: id, title: 'for remote', to: remoteBId });
+  await until(() => hostA.tasks(id).some(line => line.includes(`for remote done ${remoteBId}`)));
 
   // Enforce 16 active seats cap, and verify removing a seat allows adding another without reusing its tombstoned ID.
   const fill = Array.from({ length: 13 }, () => ({ agent: 'a' }));
@@ -325,11 +328,11 @@ test('room-seat-add supports local + cross-host add, 16-seat cap, tombstoned id 
   assert.equal(overflow.ok, false);
   assert.match(overflow.error.message, /at most 16/);
 
-  // Remove `a-2`, then add another `a`: succeeds, total is 16 again, and new ID is `a-16` (NOT tombstoned `a-2`).
-  await hostA.rooms.removeSeat({ room: id, seat: 'a-2' });
+  // Remove `helperId`, then add another `a`: succeeds, total is 16 again, and new ID does NOT reuse tombstoned `helperId`.
+  await hostA.rooms.removeSeat({ room: id, seat: helperId });
   const afterRemove = ok(await hostRun(cmdsA, { op: 'room-seat-add', room: id, members: [{ agent: 'a', name: 'Replacement' }] }));
-  assert.equal(afterRemove.seats[0].id, 'a-16');
-  assert.notEqual(afterRemove.seats[0].id, 'a-2');
+  assert.match(afterRemove.seats[0].id, /^a-[0-9a-z]{5}$/);
+  assert.notEqual(afterRemove.seats[0].id, helperId);
   assert.equal(hostA.room(id).seats().size, 16);
 });
 
@@ -365,10 +368,10 @@ test('per-seat since guard prevents a newly added 2nd seat on the same host from
   await hostA.rooms.renameSeat({ room: id, seat: 'a', name: 'First' });
   await hostA.rooms.renameSeat({ room: id, seat: 'a', name: 'Original' });
   const { seats: [second] } = await hostA.rooms.addSeat({ room: id, members: [{ agent: 'a', name: 'Latecomer' }] });
-  assert.equal(second.id, 'a-2');
+  assert.match(second.id, /^a-[0-9a-z]{5}$/);
 
   const oldMsg = hostB.room(id).all().find(r => r.say === 'older message from partition');
-  const seat2Rec = hostA.room(id).all().find(r => r.seat?.id === 'a-2');
+  const seat2Rec = hostA.room(id).all().find(r => r.seat?.id === second.id);
   assert.ok(oldMsg.at[0] < seat2Rec.at[0], `expected oldMsg clock (${oldMsg.at[0]}) < seat2 clock (${seat2Rec.at[0]})`);
 
   // Reconnect and wait for Host A to receive Host B's older message.
@@ -410,7 +413,7 @@ test('room-seat-add in unfinished each:true room creates its task and waits for 
 
   // Room is unfinished: add a 2nd local seat `b` with custom name.
   const { seats } = await s.rooms.addSeat({ room: id, members: [{ agent: 'b', name: 'Second Opinion' }] });
-  assert.equal(seats[0].id, 'b');
+  assert.match(seats[0].id, /^b-[0-9a-z]{5}$/);
 
   // Release `a/1`; both `a/1` and newly added `b` must complete and appear in synthesis!
   releaseFirst();
@@ -716,7 +719,7 @@ test('regular room member work(invite) supports multi-instance model/effort/cwd/
         ],
         add: [{ title: 'Audit auth', for: 'Auditor' }],
       });
-      assert.match(view, /Invited b ".*", a-2 "Auditor"\./);
+      assert.match(view, /Invited b-[0-9a-z]{5} ".*", a-[0-9a-z]{5} "Auditor"\./);
       return 'invited team';
     }
     const taskId = offered(text);
@@ -732,8 +735,13 @@ test('regular room member work(invite) supports multi-instance model/effort/cwd/
   await hostA.settle();
 
   const log = hostA.room(id);
-  assert.deepEqual([...log.seats().keys()], ['a', 'b', 'a-2']);
-  const auditor = log.seats().get('a-2');
+  const seatsList = [...log.seats().values()];
+  assert.equal(seatsList.length, 3);
+  assert.equal(seatsList[0].id, 'a');
+  const invitedB = seatsList[1];
+  const auditor = seatsList[2];
+  assert.match(invitedB.id, /^b-[0-9a-z]{5}$/);
+  assert.match(auditor.id, /^a-[0-9a-z]{5}$/);
   assert.equal(auditor.name, 'Auditor');
   assert.equal(auditor.model, 'claude-opus');
   assert.equal(auditor.effort, 'high');
@@ -741,10 +749,10 @@ test('regular room member work(invite) supports multi-instance model/effort/cwd/
   assert.equal(auditor.mode, undefined, 'invited seat must never get an elevated mode');
 
   // Verify CRDT seat records recorded `by: 'a'` (the calling member seat, NOT 'you').
-  const invitedRecords = log.all().filter(r => r.seat && (r.seat.id === 'b' || r.seat.id === 'a-2'));
+  const invitedRecords = log.all().filter(r => r.seat && (r.seat.id === invitedB.id || r.seat.id === auditor.id));
   assert.equal(invitedRecords.length, 2);
   assert.ok(invitedRecords.every(r => r.by === 'a'), 'seat record carries caller seat id in `by`');
-  assert.ok(hostA.tasks(id).includes('Audit auth done a-2 audit clean'), 'newly invited Auditor completed its task');
+  assert.ok(hostA.tasks(id).includes(`Audit auth done ${auditor.id} audit clean`), 'newly invited Auditor completed its task');
 
   // SECURITY BOUNDARY: regular member MUST NOT be allowed to set `mode` via work(invite).
   const callerKey = 'a/1';
@@ -1029,4 +1037,302 @@ test('configureSeat guards concurrent removal, syncs existing config to live reb
   const cfgAfterRemove = ok(await pendingCfg);
   assert.equal(cfgAfterRemove.seat.id, 'claude');
   assert.equal(cfgAfterRemove.seat.model, 'claude-gated');
+});
+
+test('cross-host concurrent addSeat and work(invite) avoid CRDT seat ID collisions and preserve distinct routing', async t => {
+  const mentionsSeen = [];
+  const makeHandler = hostTag => async ({ key, text, call }) => {
+    const taskId = offered(text);
+    if (taskId) {
+      await call('work', { take: taskId });
+      await call('work', { done: `${hostTag}:${key}` });
+      return 'PASS';
+    }
+    if (/ping /.test(text)) {
+      mentionsSeen.push({ hostTag, key, text });
+      return `ack:${hostTag}:${key}`;
+    }
+    return 'PASS';
+  };
+
+  // Both hosts expose backend `codex` so concurrent invites on either side target the exact same base ID.
+  const hostA = await stage(t, ['codex'], makeHandler('A'), undefined, 'host-a');
+  const hostB = await stage(t, ['codex'], makeHandler('B'), undefined, 'host-b');
+
+  const phone = new Node('phone');
+  let cutA = linkNodes(phone, hostA.node);
+  const cutB = linkNodes(phone, hostB.node);
+  t.after(() => { cutA(); cutB(); });
+  await until(() => hostA.rooms.others.agents().some(a => a.agent === 'codex'));
+  const remoteCodexB = hostA.rooms.others.agents().find(a => a.agent === 'codex').id;
+
+  // Initial room open stays clean sequential (`codex` on A, `codex-2` on B).
+  const id = await hostA.rooms.open({
+    cwd: '/work',
+    text: 'sync room',
+    members: [
+      { agent: 'codex', name: 'HostA-Root', first: true },
+      { agent: remoteCodexB, name: 'HostB-Root', first: true },
+    ],
+  });
+  await until(() => hostA.room(id).seats().size === 2 && hostB.room(id).seats().size === 2);
+  assert.deepEqual([...hostA.room(id).seats().keys()], ['codex', 'codex-2']);
+  await hostA.settle();
+  await hostB.settle();
+
+  // Partition Host A from Host B before concurrent dynamic additions.
+  cutA();
+
+  // 1) Concurrent addSeat on both partitioned hosts targeting backend `codex` + dedicated tasks for each.
+  const { seats: [addedA] } = await hostA.rooms.addSeat({ room: id, members: [{ agent: 'codex', name: 'East-Add' }] });
+  const { seats: [addedB] } = await hostB.rooms.addSeat({ room: id, members: [{ agent: 'codex', name: 'West-Add' }] });
+  assert.match(addedA.id, /^codex-[0-9a-z]{5}$/);
+  assert.match(addedB.id, /^codex-[0-9a-z]{5}$/);
+  assert.notEqual(addedA.id, addedB.id);
+  await hostA.rooms.add({ room: id, title: 'task for East-Add', to: addedA.id });
+  await hostB.rooms.add({ room: id, title: 'task for West-Add', to: addedB.id });
+
+  // 2) Concurrent work(invite) on both partitioned hosts targeting backend `codex` + dedicated tasks for each.
+  const keyA = [...hostA.sessions.keys()][0];
+  const keyB = [...hostB.sessions.keys()][0];
+  await hostA.rooms.work(keyA, {
+    room: id,
+    invite: [{ agent: 'codex', name: 'East-Invite' }],
+    add: [{ title: 'task for East-Invite', for: 'East-Invite' }],
+  });
+  await hostB.rooms.work(keyB, {
+    room: id,
+    invite: [{ agent: 'codex', name: 'West-Invite' }],
+    add: [{ title: 'task for West-Invite', for: 'West-Invite' }],
+  });
+  const invitedA = [...hostA.room(id).seats().values()].find(s => s.name === 'East-Invite');
+  const invitedB = [...hostB.room(id).seats().values()].find(s => s.name === 'West-Invite');
+  assert.ok(invitedA && invitedB);
+  assert.match(invitedA.id, /^codex-[0-9a-z]{5}$/);
+  assert.match(invitedB.id, /^codex-[0-9a-z]{5}$/);
+  assert.notEqual(invitedA.id, invitedB.id);
+
+  // Reconnect and wait for CRDT logs on both hosts to converge: ALL 6 seats must survive!
+  cutA = linkNodes(phone, hostA.node);
+  await until(() => hostA.room(id).seats().size === 6 && hostB.room(id).seats().size === 6);
+
+  const idsA = [...hostA.room(id).seats().keys()].sort();
+  const idsB = [...hostB.room(id).seats().keys()].sort();
+  assert.deepEqual(idsA, idsB);
+  for (const seat of [addedA, addedB, invitedA, invitedB]) {
+    assert.ok(hostA.room(id).seats().has(seat.id), `Host A retained ${seat.id}`);
+    assert.ok(hostB.room(id).seats().has(seat.id), `Host B retained ${seat.id}`);
+  }
+
+  // All 4 tasks complete on their respective distinct seats!
+  await until(() =>
+    hostA.tasks(id).some(line => line.includes(`task for East-Add done ${addedA.id}`))
+    && hostA.tasks(id).some(line => line.includes(`task for West-Add done ${addedB.id}`))
+    && hostA.tasks(id).some(line => line.includes(`task for East-Invite done ${invitedA.id}`))
+    && hostA.tasks(id).some(line => line.includes(`task for West-Invite done ${invitedB.id}`)),
+  );
+
+  // Generated IDs also work directly with `@mention` routing across hosts!
+  mentionsSeen.length = 0;
+  await hostA.rooms.say({ room: id, text: `@${addedA.id} @${addedB.id} ping both` });
+  await until(() =>
+    mentionsSeen.some(m => m.hostTag === 'A' && /ping both/.test(m.text))
+    && mentionsSeen.some(m => m.hostTag === 'B' && /ping both/.test(m.text)),
+  );
+});
+
+test('Hive Codex and Claude per-seat model/effort/mode do not pollute host shared prefs.json', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'room-members-prefs-'));
+  const codexDir = join(root, 'backends', 'codex');
+  const claudeDir = join(root, 'backends', 'claude');
+
+  // Seed real host shared prefs stores before opening any Hive seats.
+  const hostCodexPrefs = fileCodexPrefs(codexDir);
+  hostCodexPrefs.write({ model: 'gpt-5.4', effort: 'medium', mode: 'auto' });
+  const hostClaudePrefs = fileClaudePrefs(claudeDir);
+  hostClaudePrefs.write({ model: 'claude-sonnet-4-6', effort: 'medium', permissionMode: 'default' });
+
+  const sessions = [];
+  let seq = 0;
+  const makePrefsBackedSession = ({ backendId, sessionId, cwd, prefs, modeField }) => {
+    const initial = prefs.read();
+    const listeners = new Set();
+    let currentModel = initial.model ?? `${backendId}-fallback`;
+    let currentEffort = initial.effort ?? null;
+    let currentMode = initial[modeField] ?? 'default';
+    const emit = batch => { for (const listener of listeners) listener(batch); };
+    const session = {
+      ref: { backendId, sessionId },
+      cwd,
+      status: 'idle',
+      submitted: [],
+      get currentModel() { return currentModel; },
+      get currentEffort() { return currentEffort; },
+      get currentMode() { return currentMode; },
+      capabilities: {
+        native: {},
+        models: {
+          list: async () => [{ id: currentModel }],
+          current: () => ({ model: currentModel }),
+          set: async ({ model }) => {
+            currentModel = model;
+            prefs.write({ model });
+            emit([{ type: 'model.changed', model }]);
+            return { kind: 'switched' };
+          },
+        },
+        effort: {
+          levels: () => [{ id: 'low', label: 'Low' }, { id: 'medium', label: 'Medium' }, { id: 'high', label: 'High' }],
+          current: () => currentEffort ?? undefined,
+          set: async effort => {
+            currentEffort = effort ?? null;
+            prefs.write({ effort });
+            emit([{ type: 'effort.changed', effort: currentEffort }]);
+          },
+        },
+        modes: {
+          list: () => [{ id: 'default', label: 'Default' }, { id: 'auto', label: 'Auto' }, { id: 'read-only', label: 'Read Only' }, { id: 'full-access', label: 'Full Access' }, { id: 'bypassPermissions', label: 'Bypass' }],
+          current: () => currentMode,
+          set: async mode => {
+            currentMode = mode;
+            prefs.write({ [modeField]: mode, ...(backendId === 'codex' ? { plan: mode === 'plan' } : {}) });
+            emit([{ type: 'mode.changed', modeId: mode }]);
+          },
+        },
+      },
+      history: async () => [],
+      subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+      async submit(input) {
+        session.submitted.push(input.text);
+        const turn = session.submitted.length;
+        session.status = 'running';
+        emit([
+          { type: 'turn.start', turn },
+          { type: 'user.message', turn, id: input.clientMessageId, text: input.text },
+          { type: 'assistant.message', turn, anchor: `a-${turn}`, blocks: [{ type: 'text', text: 'ok' }] },
+          { type: 'turn.end', turn, reason: { kind: 'completed' } },
+        ]);
+        session.status = 'idle';
+        return { accepted: true };
+      },
+      async cancel() { return { outcome: 'confirmed' }; },
+      async dispose() { session.status = 'disposed'; },
+    };
+    sessions.push(session);
+    return session;
+  };
+
+  // Mirrors vendored agent-backends.mjs: codexBackend.open accepts `options.prefs`; claudeBackend.open always uses fileClaudePrefs(host.dataDir).
+  const fakeModule = {
+    fileCodexPrefs,
+    fileClaudePrefs,
+    codexBackend: {
+      id: 'codex',
+      descriptor: { label: 'Codex' },
+      detect: async () => ({ installed: true, auth: 'ok', version: '1.0.0' }),
+      async open(target, host, options = {}) {
+        const prefs = options.prefs ?? fileCodexPrefs(host.dataDir, host.debug);
+        const sessionId = target.kind === 'resume' ? target.sessionId : `c${++seq}`;
+        return makePrefsBackedSession({ backendId: 'codex', sessionId, cwd: target.cwd ?? host.cwd, prefs, modeField: 'mode' });
+      },
+    },
+    claudeBackend: {
+      id: 'claude',
+      descriptor: { label: 'Claude Code' },
+      detect: async () => ({ installed: true, auth: 'ok', version: '1.0.0' }),
+      async open(target, host) {
+        const prefs = fileClaudePrefs(host.dataDir, host.debug);
+        const sessionId = target.kind === 'resume' ? target.sessionId : `cl${++seq}`;
+        return makePrefsBackedSession({ backendId: 'claude', sessionId, cwd: target.cwd ?? host.cwd, prefs, modeField: 'permissionMode' });
+      },
+    },
+    ACP_PRESETS: [],
+    createAcpBackend: spec => ({
+      id: `acp:${spec.key}`,
+      descriptor: { label: spec.label },
+      detect: async () => ({ installed: false }),
+    }),
+    useClaudeSdkModule() {},
+    closeAllCodexHubs() {},
+  };
+
+  const hub = new HostHub({ dataRoot: root, maxLive: 8, load: async () => fakeModule, peers: [] });
+  t.after(async () => {
+    await hub.dispose().catch(() => {});
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+  await hub.list();
+  const ops = hostCommands(hub);
+
+  // 1) Open Codex seat A with non-default model/effort/mode, and leave Codex seat B with default config.
+  const { room: roomId } = ok(await hostRun(ops, {
+    op: 'room-open',
+    title: 'Prefs isolation',
+    cwd: '/work',
+    text: 'Start seat A',
+    members: [
+      { agent: 'codex', name: 'OverrideA', model: 'o4-mini', effort: 'low', mode: 'full-access', first: true },
+      { agent: 'codex', name: 'DefaultB', first: false },
+    ],
+  }));
+  await until(() => sessions.length === 1 && sessions[0].submitted.length >= 1);
+  const seatASess = sessions[0];
+  assert.equal(seatASess.currentModel, 'o4-mini');
+  assert.equal(seatASess.currentEffort, 'low');
+  assert.equal(seatASess.currentMode, 'full-access');
+  assert.deepEqual(hostCodexPrefs.read(), { model: 'gpt-5.4', effort: 'medium', mode: 'auto' }, 'opening Codex seat A must not mutate shared prefs.json');
+
+  // 2) Reconfigure Codex seat A in-place via room-seat-config: prefs.json STILL untouched.
+  ok(await hostRun(ops, {
+    op: 'room-seat-config',
+    room: roomId,
+    seat: 'codex',
+    model: 'o3-pro',
+    effort: 'high',
+    mode: 'read-only',
+  }));
+  assert.equal(seatASess.currentModel, 'o3-pro');
+  assert.equal(seatASess.currentEffort, 'high');
+  assert.equal(seatASess.currentMode, 'read-only');
+  assert.deepEqual(hostCodexPrefs.read(), { model: 'gpt-5.4', effort: 'medium', mode: 'auto' }, 'configuring Codex seat A must not mutate shared prefs.json');
+
+  // 3) Wake default Codex seat B: MUST inherit the original host defaults, NOT seat A's override!
+  ok(await hostRun(ops, { op: 'room-say', room: roomId, to: 'codex-2', text: 'wake default seat B' }));
+  await until(() => sessions.length === 2 && sessions[1].submitted.length >= 1);
+  const seatBSess = sessions[1];
+  assert.equal(seatBSess.currentModel, 'gpt-5.4', 'default Codex seat B must inherit original host default model');
+  assert.equal(seatBSess.currentEffort, 'medium', 'default Codex seat B must inherit original host default effort');
+  assert.equal(seatBSess.currentMode, 'auto', 'default Codex seat B must inherit original host default mode');
+
+  // 4) Pre-existing normal chat Codex session bound into a seat: Hive seat config still does not mutate host prefs,
+  //    while direct non-Hive chat `hub.setModel` DOES persist as expected.
+  const chatKey = await hub.start({ backendId: 'codex', target: { kind: 'create', cwd: '/work' } });
+  const chatSess = sessions.at(-1);
+  assert.equal(chatSess.currentModel, 'gpt-5.4');
+  ok(await hostRun(ops, { op: 'room-seat-config', room: roomId, seat: 'codex-2', session: chatKey, model: 'o4-mini', effort: 'low' }));
+  assert.equal(chatSess.currentModel, 'o4-mini');
+  assert.deepEqual(hostCodexPrefs.read(), { model: 'gpt-5.4', effort: 'medium', mode: 'auto' }, 'rebound chat session configured by Hive must not mutate shared prefs.json');
+
+  await hub.setModel(chatKey, 'gpt-5.4-pro');
+  assert.equal(hostCodexPrefs.read().model, 'gpt-5.4-pro', 'direct non-Hive chat setModel still persists user preference');
+
+  // 5) Claude Hive seats also preserve shared claude prefs.json (even without options.prefs support on claudeBackend.open).
+  const { room: claudeRoom } = ok(await hostRun(ops, {
+    op: 'room-open',
+    title: 'Claude prefs isolation',
+    cwd: '/work',
+    text: 'Start claude A',
+    members: [
+      { agent: 'claude', name: 'ClaudeOverride', model: 'claude-opus-4-6', effort: 'high', mode: 'bypassPermissions', first: true },
+      { agent: 'claude', name: 'ClaudeDefault', first: false },
+    ],
+  }));
+  await until(() => sessions.filter(s => s.ref.backendId === 'claude').length === 1 && sessions.at(-1).submitted.length >= 1);
+  assert.deepEqual(hostClaudePrefs.read(), { model: 'claude-sonnet-4-6', effort: 'medium', permissionMode: 'default' });
+  ok(await hostRun(ops, { op: 'room-say', room: claudeRoom, to: 'claude-2', text: 'wake default claude B' }));
+  await until(() => sessions.filter(s => s.ref.backendId === 'claude').length === 2 && sessions.at(-1).submitted.length >= 1);
+  const claudeDefault = sessions.filter(s => s.ref.backendId === 'claude')[1];
+  assert.equal(claudeDefault.currentModel, 'claude-sonnet-4-6');
+  assert.equal(claudeDefault.currentEffort, 'medium');
+  assert.equal(claudeDefault.currentMode, 'default');
 });

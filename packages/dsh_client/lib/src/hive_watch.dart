@@ -570,6 +570,88 @@ class HiveWatch {
         ),
       });
 
+  static String? _trimmedNonEmpty(String? value) {
+    final trimmed = value?.trim();
+    return trimmed == null || trimmed.isEmpty ? null : trimmed;
+  }
+
+  static String _agentHostOf(String agent) {
+    final at = agent.lastIndexOf('@');
+    return at >= 0 ? agent.substring(at + 1) : '';
+  }
+
+  /// Downgrades [members] to the legacy `room-open` fields when every setting is
+  /// representable without loss, so plain rooms keep working on older Hosts while
+  /// multi-instance or per-seat overrides still send `members`.
+  static ({
+    List<String> agents,
+    String? cwd,
+    Map<String, String> folders,
+    Map<String, String> modes,
+    List<String> first,
+  })? _legacyOpenPayload({
+    required List<RoomMemberSpec> members,
+    required String? cwd,
+    required Map<String, String> folders,
+    required Map<String, String> modes,
+    required List<String> first,
+    required bool each,
+  }) {
+    final seenAgents = <String>{};
+    final roomCwd = _trimmedNonEmpty(cwd);
+    final effectiveFolders = <String, String>{...folders};
+    final effectiveModes = <String, String>{...modes};
+    final effectiveFirst = <String>[];
+    final localCwds = <String?>{};
+    final remoteCwds = <String, Set<String?>>{};
+
+    for (final member in members) {
+      if (!seenAgents.add(member.agent)) return null;
+      if (_trimmedNonEmpty(member.name) != null ||
+          _trimmedNonEmpty(member.model) != null ||
+          _trimmedNonEmpty(member.effort) != null ||
+          _trimmedNonEmpty(member.session) != null) {
+        return null;
+      }
+      final host = _agentHostOf(member.agent);
+      final memberCwd = _trimmedNonEmpty(member.cwd);
+      if (host.isEmpty) {
+        localCwds.add(memberCwd);
+      } else {
+        (remoteCwds[host] ??= <String?>{}).add(memberCwd ?? _trimmedNonEmpty(folders[host]));
+      }
+      if (_trimmedNonEmpty(member.mode) case final mode?) effectiveModes[member.agent] = mode;
+      if (!each && (member.first || first.contains(member.agent))) effectiveFirst.add(member.agent);
+    }
+
+    for (final MapEntry(key: host, value: cwds) in remoteCwds.entries) {
+      if (cwds.length > 1) return null;
+      if (cwds.single case final agreed?) effectiveFolders[host] = agreed;
+    }
+
+    var effectiveCwd = cwd;
+    final nonNullLocalCwds = localCwds.nonNulls.toSet();
+    if (nonNullLocalCwds.length > 1) return null;
+    if (nonNullLocalCwds.length == 1) {
+      final onlyLocal = nonNullLocalCwds.single;
+      if (roomCwd != null) {
+        if (onlyLocal != roomCwd) return null;
+      } else {
+        // Setting room cwd from null would also affect local members without cwd or unfoldered remote hosts.
+        if (localCwds.contains(null) || remoteCwds.values.any((cwds) => cwds.contains(null))) return null;
+        effectiveCwd = onlyLocal;
+      }
+    }
+
+    return (
+      agents: [for (final member in members) member.agent],
+      cwd: effectiveCwd,
+      folders: effectiveFolders,
+      modes: effectiveModes,
+      first: effectiveFirst,
+    );
+  }
+
   /// Opens a room for [members] (or legacy [agents]) and tells them [text]; the id it got.
   /// With [each] all work on the same, each on their own, and the first puts it together.
   /// Else those marked [RoomMemberSpec.first] (or named in [first]) start on it at once, the
@@ -589,20 +671,31 @@ class HiveWatch {
     List<String> first = const [],
   }) async {
     final hasMembers = members != null && members.isNotEmpty;
-    final room = asString(
-      asMap(
-        await _channel.request('room-open', {
-          'text': text,
-          if (hasMembers) 'members': [for (final member in members) member.toJson()] else 'agents': agents,
-          'title': ?title,
-          'cwd': ?cwd,
-          if (folders.isNotEmpty) 'folders': folders,
-          if (modes.isNotEmpty) 'modes': modes,
-          if (each) 'each': true,
-          if (first.isNotEmpty) 'first': first,
-        }),
-      )?['room'],
-    )!;
+    final legacy = hasMembers
+        ? _legacyOpenPayload(members: members, cwd: cwd, folders: folders, modes: modes, first: first, each: each)
+        : null;
+    final payload = legacy != null
+        ? <String, Object?>{
+            'text': text,
+            'agents': legacy.agents,
+            'title': ?title,
+            'cwd': ?legacy.cwd,
+            if (legacy.folders.isNotEmpty) 'folders': legacy.folders,
+            if (legacy.modes.isNotEmpty) 'modes': legacy.modes,
+            if (each) 'each': true,
+            if (legacy.first.isNotEmpty) 'first': legacy.first,
+          }
+        : <String, Object?>{
+            'text': text,
+            if (hasMembers) 'members': [for (final member in members) member.toJson()] else 'agents': agents,
+            'title': ?title,
+            'cwd': ?cwd,
+            if (folders.isNotEmpty) 'folders': folders,
+            if (modes.isNotEmpty) 'modes': modes,
+            if (each) 'each': true,
+            if (first.isNotEmpty) 'first': first,
+          };
+    final room = asString(asMap(await _channel.request('room-open', payload))?['room'])!;
     _followRoom(room);
     return room;
   }
