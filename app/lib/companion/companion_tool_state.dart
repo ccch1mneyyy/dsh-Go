@@ -164,7 +164,7 @@ CompanionLightToolCall companionFinishLightToolCall(
   } on FormatException {
     // Non-JSON tool output stays in resultText.
   }
-  final code = decoded?['code'] as String?;
+  final code = decoded?['code'] is String ? decoded!['code']! as String : null;
   final isDenied =
       result.isError &&
       (code == 'user_denied' ||

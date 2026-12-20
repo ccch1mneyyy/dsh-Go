@@ -204,7 +204,10 @@ class CompanionAgent extends ChangeNotifier {
     final pending = run.pendingHiveApproval;
     final completer = run.hiveApprovalCompleter;
     if (pending == null || pending.id != id || completer == null || completer.isCompleted) return;
+    final callId = run.pendingHiveApprovalCallId;
+    if (callId != null && run.cancelledToolCalls.contains(callId)) return;
     run.pendingHiveApproval = null;
+    run.pendingHiveApprovalCallId = null;
     run.hiveApprovalCompleter = null;
     run.waitingForOwner = run.sessionWaitingForOwner;
     completer.complete(decision);
@@ -213,15 +216,20 @@ class CompanionAgent extends ChangeNotifier {
 
   Future<CompanionHiveApprovalDecision> _requestHiveApproval(
     _CompanionAgentRun run,
-    CompanionHiveApprovalRequest request,
-  ) async {
-    if (!_current(run)) return CompanionHiveApprovalDecision.deny;
+    CompanionHiveApprovalRequest request, {
+    String? callId,
+  }) async {
+    final effectiveCallId = callId ?? request.id;
+    if (!_current(run) || run.cancelledToolCalls.contains(effectiveCallId)) {
+      return CompanionHiveApprovalDecision.deny;
+    }
     final previous = run.hiveApprovalCompleter;
     if (previous != null && !previous.isCompleted) {
       previous.complete(CompanionHiveApprovalDecision.deny);
     }
     final completer = Completer<CompanionHiveApprovalDecision>();
     run.pendingHiveApproval = request;
+    run.pendingHiveApprovalCallId = effectiveCallId;
     run.hiveApprovalCompleter = completer;
     run.waitingForOwner = true;
     if (!_disposed && identical(_run, run)) notifyListeners();
@@ -230,8 +238,9 @@ class CompanionAgent extends ChangeNotifier {
     } finally {
       if (identical(run.hiveApprovalCompleter, completer)) {
         run.pendingHiveApproval = null;
+        run.pendingHiveApprovalCallId = null;
         run.hiveApprovalCompleter = null;
-        run.waitingForOwner = run.sessionWaitingForOwner;
+        run.waitingForOwner = run.running && run.sessionWaitingForOwner;
         if (!_disposed && identical(_run, run)) notifyListeners();
       }
     }
@@ -360,6 +369,7 @@ class CompanionAgent extends ChangeNotifier {
     } finally {
       run.running = false;
       run.phoneLiveTool = null;
+      run.phoneLiveToolCallId = null;
       run.hostLiveTool = null;
       _cancelPendingHiveApproval(run);
       if (!_disposed && identical(_run, run)) notifyListeners();
@@ -576,6 +586,12 @@ class CompanionAgent extends ChangeNotifier {
             args: frozenArgs,
             startedAt: startedAt,
           );
+          if (run.cancelledToolCalls.contains(call.id)) {
+            return const CompanionAgentToolResult(
+              content: '{"ok":false,"code":"turn_not_current","message":"这一轮已经结束，没有做。"}',
+              isError: true,
+            );
+          }
           final recordLight = run.isLightExecution;
           final lightIndex = recordLight ? run.lightToolCalls.length : -1;
           if (recordLight) {
@@ -591,6 +607,7 @@ class CompanionAgent extends ChangeNotifier {
             _visit?.syncLightToolCalls(run.source['id']! as String, run.lightToolCalls);
           }
           run.phoneLiveTool = live;
+          run.phoneLiveToolCallId = call.id;
           if (!_disposed && identical(_run, run)) notifyListeners();
           CompanionAgentToolResult? result;
           Object? thrown;
@@ -603,7 +620,10 @@ class CompanionAgent extends ChangeNotifier {
             thrown = error;
             rethrow;
           } finally {
-            if (identical(run.phoneLiveTool, live)) run.phoneLiveTool = null;
+            if (identical(run.phoneLiveTool, live)) {
+              run.phoneLiveTool = null;
+              run.phoneLiveToolCallId = null;
+            }
             if (recordLight && lightIndex >= 0 && lightIndex < run.lightToolCalls.length) {
               final current = run.lightToolCalls[lightIndex];
               if (current.status == CompanionLightToolStatus.running) {
@@ -1082,11 +1102,27 @@ class CompanionAgent extends ChangeNotifier {
   void _cancelPendingHiveApproval(_CompanionAgentRun run) {
     final completer = run.hiveApprovalCompleter;
     run.pendingHiveApproval = null;
+    run.pendingHiveApprovalCallId = null;
     run.hiveApprovalCompleter = null;
-    run.waitingForOwner = false;
+    run.waitingForOwner = run.running && run.sessionWaitingForOwner;
     if (completer != null && !completer.isCompleted) {
       completer.complete(CompanionHiveApprovalDecision.deny);
     }
+  }
+
+  void _cancelToolCall(_CompanionAgentRun run, String callId) {
+    run.cancelledToolCalls.add(callId);
+    var changed = false;
+    if (run.phoneLiveToolCallId == callId) {
+      run.phoneLiveTool = null;
+      run.phoneLiveToolCallId = null;
+      changed = true;
+    }
+    if (run.pendingHiveApprovalCallId == callId) {
+      _cancelPendingHiveApproval(run);
+      changed = true;
+    }
+    if (changed && !_disposed && identical(_run, run)) notifyListeners();
   }
 
   void stop({bool discard = false, bool cancelSession = true}) {
@@ -1100,6 +1136,7 @@ class CompanionAgent extends ChangeNotifier {
     run.running = false;
     run.discard = discard;
     run.phoneLiveTool = null;
+    run.phoneLiveToolCallId = null;
     run.hostLiveTool = null;
     _cancelPendingHiveApproval(run);
     var updatedLight = false;
@@ -1192,11 +1229,14 @@ class _CompanionAgentRun {
   bool get isLightExecution => !usesHostSession || phoneRoute;
   // Live tool execution observability (Full Mode and Light Mode).
   CompanionLiveTool? phoneLiveTool;
+  String? phoneLiveToolCallId;
   CompanionLiveTool? hostLiveTool;
   CompanionLiveTool? get effectiveLiveTool => phoneLiveTool ?? hostLiveTool;
   final lightToolCalls = <CompanionLightToolCall>[];
+  final cancelledToolCalls = <String>{};
   // Pending interactive approval for a high-privilege Hive admin tool.
   CompanionHiveApprovalRequest? pendingHiveApproval;
+  String? pendingHiveApprovalCallId;
   Completer<CompanionHiveApprovalDecision>? hiveApprovalCompleter;
   bool sessionWaitingForOwner = false;
   // Phone steps she started; once she acted, a failed model round is hers to retry.

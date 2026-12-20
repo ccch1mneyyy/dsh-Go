@@ -100,6 +100,7 @@ class CompanionHiveTools {
     required this.known,
     required this.folder,
     required this._isCurrent,
+    this._isCallCurrent,
     this.agentDefaults,
     bool Function()? autoApprove,
     this.requestApproval,
@@ -126,7 +127,8 @@ class CompanionHiveTools {
   final FutureOr<AgentChatDefaults?> Function(HiveSource device, String backend)? agentDefaults;
 
   /// Interactive 3-way approval handler (allowOnce / enableAutoApprove / deny).
-  final Future<CompanionHiveApprovalDecision> Function(CompanionHiveApprovalRequest request)? requestApproval;
+  /// Returning `null` falls through to the headless `needs_approval` response.
+  final Future<CompanionHiveApprovalDecision?> Function(CompanionHiveApprovalRequest request)? requestApproval;
 
   /// Simple 2-way approval handler (true = allowOnce, false = deny) when [requestApproval] is not set.
   final Future<bool> Function(CompanionHiveApprovalRequest request)? confirmApproval;
@@ -135,6 +137,7 @@ class CompanionHiveTools {
   final Future<void> Function()? onEnableAutoApprove;
 
   final bool Function() _isCurrent;
+  final bool Function(String callId)? _isCallCurrent;
   final String _source;
 
   /// The person said something, and this is the turn it began.
@@ -358,11 +361,13 @@ class CompanionHiveTools {
       (definition: definition, execute: execute),
   ];
 
+  bool _callActive(String callId) => _isCurrent() && (_isCallCurrent?.call(callId) ?? true);
+
   Future<CompanionAgentToolResult> execute(CompanionAgentToolCall call) async {
-    if (!_isCurrent()) return _failed('turn_not_current', '这一轮已经结束，没有做。');
+    if (!_callActive(call.id)) return _failed('turn_not_current', '这一轮已经结束，没有做。');
     try {
       final model = await hive.look(), input = call.input;
-      if (!_isCurrent()) return _failed('turn_not_current', '这一轮已经结束，没有做。');
+      if (!_callActive(call.id)) return _failed('turn_not_current', '这一轮已经结束，没有做。');
       if (call.name == 'hive_start') return await _open(call, model, input);
       final name = _text(input, 'room');
       if (call.name == 'hive_look' && name == null) return await _overview(model);
@@ -422,6 +427,7 @@ class CompanionHiveTools {
     String? memberName,
     String? targetMode,
   }) async {
+    if (!_callActive(call.id)) return _failed('turn_not_current', '这一轮已经结束，没有做。');
     if (_autoApprove()) return null;
     final reason = highImpactReason ?? (!_asked ? CompanionHiveApprovalReason.unsolicitedTurn : null);
     if (reason == null) return null;
@@ -446,7 +452,7 @@ class CompanionHiveTools {
           ? CompanionHiveApprovalDecision.allowOnce
           : CompanionHiveApprovalDecision.deny;
     }
-    if (!_isCurrent()) return _failed('turn_not_current', '这一轮已经结束，没有做。');
+    if (!_callActive(call.id)) return _failed('turn_not_current', '这一轮已经结束，没有做。');
     if (decision == null) {
       return CompanionAgentToolResult(
         content: jsonEncode({
@@ -470,6 +476,7 @@ class CompanionHiveTools {
         return null;
       case CompanionHiveApprovalDecision.enableAutoApprove:
         await onEnableAutoApprove?.call();
+        if (!_callActive(call.id)) return _failed('turn_not_current', '这一轮已经结束，没有做。');
         return null;
       case CompanionHiveApprovalDecision.deny:
         return CompanionAgentToolResult(
@@ -661,7 +668,7 @@ class CompanionHiveTools {
         'mode': ?effectiveMode,
         if (syntheticBypass) 'syntheticBypass': true,
         'busy': liveInRoom && cell.busy,
-        'waiting': liveInRoom ? cell.waiting : (cell?.waiting ?? false),
+        'waiting': liveInRoom && cell.waiting,
         if (doing != null)
           'doing': {
             'name': doing.name,
@@ -749,7 +756,7 @@ class CompanionHiveTools {
     final able = _connectedDevices(model);
     if (able.isEmpty) return _failed('no_agents', '现在没有连着能一起做事的 Agent。让对方先连上电脑，或在手机上装一个。');
     final wanted = _text(input, 'device');
-    final home = wanted == null ? able.last : able.where((each) => _isDevice(each, wanted)).firstOrNull;
+    final home = wanted == null ? able.last : _matchDevices(able, wanted).firstOrNull;
     if (home == null) {
       return _failed('no_such_device', '没有连着「$wanted」。现在连着：${able.map((each) => each.name).join('、')}。');
     }
@@ -782,7 +789,7 @@ class CompanionHiveTools {
     }
 
     final title = _text(input, 'title') ?? headlineOf(job);
-    final bypassMember = picked.where((m) => agentModeIsBypass(m.mode)).firstOrNull;
+    final bypassMember = picked.where((m) => _isBypassElevationMode(m.mode)).firstOrNull;
     final gate = await _authorize(
       call: call,
       highImpactReason: bypassMember != null ? CompanionHiveApprovalReason.elevateBypass : null,
@@ -805,7 +812,6 @@ class CompanionHiveTools {
       _ => const <String>[],
     };
     final useStructured =
-        parsed.structured ||
         picked.any(
           (m) => m.name != null || m.model != null || m.effort != null || m.cwd != null || m.mode != null || m.first,
         ) ||
@@ -857,8 +863,7 @@ class CompanionHiveTools {
     bool useStructured = false,
   }) async {
     final device = members.first.device, at = cwd ?? folder(device);
-    String agentAddress(_ParsedMember member) =>
-        identical(member.device, device) ? member.id : '${member.id}@${member.device.view.id}';
+    String agentAddress(_ParsedMember member) => _agentAddress(member.device, member.id, device);
 
     bool matchesFirst(_ParsedMember member) {
       if (member.first) return true;
@@ -871,7 +876,7 @@ class CompanionHiveTools {
 
     final folders = {
       for (final member in members)
-        if (!identical(member.device, device))
+        if (!_sameHost(member.device, device) && member.device.view.id.isNotEmpty)
           if (cwd ?? folder(member.device) case final path? when path.isNotEmpty) member.device.view.id: path,
     };
 
@@ -1006,8 +1011,16 @@ class CompanionHiveTools {
     if (able.isEmpty) return _failed('no_agents', '现在没有连着能加入群聊的 Agent。');
     final wantedDevice = _text(input, 'device');
     final home = wantedDevice != null
-        ? able.where((each) => _isDevice(each, wantedDevice)).firstOrNull
-        : able.where((each) => identical(each, room.source) || each.view.id == room.source.view.id).firstOrNull ??
+        ? _matchDevices(able, wantedDevice).firstOrNull
+        : able
+                  .where(
+                    (each) =>
+                        identical(each, room.source) ||
+                        (room.source.view.id.isNotEmpty
+                            ? each.view.id == room.source.view.id
+                            : each.host == room.source.host),
+                  )
+                  .firstOrNull ??
               able.last;
     if (home == null) {
       return _failed('no_such_device', '没有连着「$wantedDevice」。现在连着：${able.map((each) => each.name).join('、')}。');
@@ -1023,7 +1036,7 @@ class CompanionHiveTools {
       );
     }
 
-    final bypassMember = parsed.members.where((m) => agentModeIsBypass(m.mode)).firstOrNull;
+    final bypassMember = parsed.members.where((m) => _isBypassElevationMode(m.mode)).firstOrNull;
     final names = parsed.members.map(_displayNameOf).join('、');
     final gate = await _authorize(
       call: call,
@@ -1041,9 +1054,7 @@ class CompanionHiveTools {
     final specs = [
       for (final member in parsed.members)
         RoomMemberSpec(
-          agent: identical(member.device, room.source) || member.device.view.id == room.source.view.id
-              ? member.id
-              : '${member.id}@${member.device.view.id}',
+          agent: _agentAddress(member.device, member.id, room.source),
           name: member.name,
           cwd: member.cwd,
           mode: member.mode,
@@ -1148,7 +1159,7 @@ class CompanionHiveTools {
       return _failed('nothing_to_change', '请至少指定一项修改（name、model、effort、cwd、mode 或 reset）。');
     }
 
-    final elevatingBypass = modePatch.present && !modePatch.clear && agentModeIsBypass(modePatch.value);
+    final elevatingBypass = modePatch.present && !modePatch.clear && _isBypassElevationMode(modePatch.value);
     final beforeName = hiveSeatName(seat);
     final cell = model.who(room.cells[seat.id]);
     final before = <String, Object?>{
@@ -1404,7 +1415,7 @@ class CompanionHiveTools {
     final who = parts.first.trim();
     final where = explicitDevice ?? (parts.length > 1 ? parts.sublist(1).join('@').trim() : null);
     if (where != null && where.isNotEmpty) {
-      final matchingDevices = able.where((each) => _isDevice(each, where)).toList();
+      final matchingDevices = _matchDevices(able, where);
       if (matchingDevices.isEmpty) {
         return (
           member: null,
@@ -1430,10 +1441,44 @@ class CompanionHiveTools {
     return (member: member, error: null);
   }
 
+  static const _bypassModeAliases = {
+    'bypass',
+    'bypasspermissions',
+    'fullaccess',
+    'dangerfullaccess',
+    'dangerouslyskippermissions',
+    'skippermissions',
+    'yolo',
+    'autoapprove',
+    'unrestricted',
+  };
+
+  static bool _isBypassElevationMode(String? mode) {
+    if (mode == null) return false;
+    final trimmed = mode.trim();
+    if (trimmed.isEmpty) return false;
+    if (agentModeIsBypass(trimmed)) return true;
+    final normalized = trimmed.toLowerCase().replaceAll(RegExp(r'[\s_-]+'), '');
+    return _bypassModeAliases.contains(normalized);
+  }
+
+  static String _hostIdOf(HiveSource src) => src.direct ? src.view.id : (src.watch?.view.id ?? src.view.id);
+
+  static bool _sameHost(HiveSource memberDevice, HiveSource hostSource) {
+    final hostId = _hostIdOf(hostSource);
+    return hostId.isEmpty ? memberDevice.host == hostSource.host : memberDevice.view.id == hostId;
+  }
+
+  static String _agentAddress(HiveSource memberDevice, String agentId, HiveSource hostSource) {
+    if (_sameHost(memberDevice, hostSource) || memberDevice.view.id.isEmpty) return agentId;
+    return '$agentId@${memberDevice.view.id}';
+  }
+
   static bool _hasDuplicateAgents(List<_ParsedMember> members) {
-    final seen = <(String, String)>{};
+    final seen = <(Object, String)>{};
     for (final m in members) {
-      if (!seen.add((m.device.view.id, m.id))) return true;
+      final deviceKey = m.device.view.id.isNotEmpty ? m.device.view.id : m.device.host;
+      if (!seen.add((deviceKey, m.id))) return true;
     }
     return false;
   }
@@ -1522,12 +1567,22 @@ class CompanionHiveTools {
       .map((each) => '${each.name}上有 ${each.view.agents.map((agent) => hiveAgentName(agent.id, agent.label)).join('、')}。')
       .join();
 
-  static bool _isDevice(HiveSource device, String wanted) {
-    final name = device.name.toLowerCase(), asked = wanted.toLowerCase();
-    return name.contains(asked) ||
-        asked.contains(name) ||
-        device.view.id.toLowerCase() == asked ||
-        (device.mobile ? RegExp('手机|phone') : RegExp('电脑|computer|pc|mac')).hasMatch(asked);
+  static List<HiveSource> _matchDevices(List<HiveSource> able, String wanted) {
+    final asked = wanted.trim().toLowerCase();
+    final exact = [
+      for (final d in able)
+        if (d.name.toLowerCase() == asked || (d.view.id.isNotEmpty && d.view.id.toLowerCase() == asked)) d,
+    ];
+    if (exact.isNotEmpty) return exact;
+    final byName = [
+      for (final d in able)
+        if (d.name.toLowerCase().contains(asked) || asked.contains(d.name.toLowerCase())) d,
+    ];
+    if (byName.isNotEmpty) return byName;
+    return [
+      for (final d in able)
+        if ((d.mobile ? RegExp('手机|phone') : RegExp('电脑|computer|pc|mac')).hasMatch(asked)) d,
+    ];
   }
 
   /// People say 「Claude」 for `claude` and 「dsh」 for `acp:dsh`.

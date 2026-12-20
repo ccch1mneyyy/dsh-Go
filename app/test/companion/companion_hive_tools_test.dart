@@ -3,11 +3,17 @@
 // and Light Mode tool observability + interactive approval flow.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dsh_app/companion/companion_agent.dart';
 import 'package:dsh_app/companion/companion_hive.dart';
 import 'package:dsh_app/companion/companion_hive_tools.dart';
 import 'package:dsh_app/companion/companion_light.dart';
+import 'package:dsh_app/companion/companion_local.dart';
+import 'package:dsh_app/companion/companion_memory.dart';
+import 'package:dsh_app/companion/companion_session_tools.dart';
+import 'package:dsh_app/companion/companion_tool_state.dart';
 import 'package:dsh_app/state/agent_known_state.dart';
 import 'package:dsh_app/state/agent_settings_state.dart';
 import 'package:dsh_app/state/companion_agent_state.dart';
@@ -16,9 +22,49 @@ import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 import 'companion_hive_support.dart';
+
+class _FakeSessionToolsConnection extends DshConnection {
+  _FakeSessionToolsConnection() : super(Uri.parse('http://127.0.0.1:9'));
+
+  final postedResults = <Map<String, Object?>>[];
+  StreamController<Uint8List>? stream;
+  String? token;
+
+  @override
+  Future<DshHttpStreamResponse> postJsonStream(
+    String path,
+    Object? body, {
+    required DshHttpAbort abort,
+    Duration? headerTimeout,
+    Duration? idleTimeout = const Duration(seconds: 20),
+  }) async {
+    token = 'tok-1';
+    final controller = stream = StreamController<Uint8List>();
+    controller.add(Uint8List.fromList(utf8.encode('${jsonEncode({'type': 'ready', 'token': token})}\n')));
+    return DshHttpStreamResponse(200, 'application/x-ndjson', controller.stream, () async {
+      if (!controller.isClosed) await controller.close();
+    });
+  }
+
+  @override
+  Future<DshHttpResponse> postJson(String path, Object? body, {Duration? timeout}) async {
+    postedResults.add(Map<String, Object?>.from(body! as Map));
+    return DshHttpResponse(200, 'application/json', Uint8List.fromList(utf8.encode('{}')));
+  }
+
+  void sendFrame(Map<String, Object?> frame) {
+    stream!.add(Uint8List.fromList(utf8.encode('${jsonEncode(frame)}\n')));
+  }
+
+  Future<void> closeStream() async {
+    if (stream != null && !stream!.isClosed) await stream!.close();
+  }
+}
 
 http.Response _sseMessage({
   String? text,
@@ -172,10 +218,12 @@ void main() {
     TestCompanion her, {
     String role = 'user',
     bool Function()? autoApprove,
-    Future<CompanionHiveApprovalDecision> Function(CompanionHiveApprovalRequest)? requestApproval,
+    Future<CompanionHiveApprovalDecision?> Function(CompanionHiveApprovalRequest)? requestApproval,
     Future<bool> Function(CompanionHiveApprovalRequest)? confirmApproval,
     Future<void> Function()? onEnableAutoApprove,
     FutureOr<AgentChatDefaults?> Function(HiveSource, String)? agentDefaults,
+    bool Function()? isCurrent,
+    bool Function(String callId)? isCallCurrent,
   }) => CompanionHiveTools(
     hive: her.hive,
     source: {'id': 'line-1', 'role': role},
@@ -188,7 +236,8 @@ void main() {
     confirmApproval: confirmApproval,
     onEnableAutoApprove: onEnableAutoApprove,
     now: () => TestCompanion.now,
-    isCurrent: () => true,
+    isCurrent: isCurrent ?? () => true,
+    isCallCurrent: isCallCurrent,
   );
 
   Future<(Map<String, Object?>, CompanionAgentToolResult)> invoke(
@@ -845,6 +894,541 @@ void main() {
       expect(call.status, CompanionLightToolStatus.denied);
       expect(call.resultJson?['code'], 'user_denied');
       expect(call.error, isNotEmpty);
+    });
+  });
+
+  group('approval lifecycle, cancel revocation, bypass aliases, light tool errors & mesh routing regressions', () {
+    test('headless Always-On resident returns needs_approval without hanging when window is absent', () async {
+      final her = await TestCompanion.open(
+        attachWindow: false,
+        retainResident: true,
+        replies: [
+          _sseMessage(
+            toolUses: [
+              (id: 'tc-headless', name: 'hive_kick', input: {'room': 'r1', 'member': '后端'}),
+            ],
+          ),
+          _sseMessage(text: '需要你进界面确认一下。'),
+        ],
+      );
+      her.devices(devices());
+
+      await her.resident!.submit('把后端移出群').timeout(const Duration(seconds: 5));
+
+      final agent = her.container.read(companionAgentProvider);
+      expect(agent.pendingHiveApproval, isNull);
+      expect(pcWatch.asked, isEmpty);
+      expect(her.requests, hasLength(2));
+      expect(her.requests[1], contains('needs_approval'));
+      final call = agent.lightToolCalls.single;
+      expect(call.name, 'hive_kick');
+      expect(call.status, CompanionLightToolStatus.denied);
+      expect(call.resultJson?['code'], 'needs_approval');
+      expect(call.resultJson?['needs_approval'], isTrue);
+    });
+
+    test('detachWindow while resident stays alive cancels pendingHiveApproval instead of wedging turn', () async {
+      final her = await TestCompanion.open(
+        attachWindow: true,
+        retainResident: true,
+        replies: [
+          _sseMessage(
+            toolUses: [
+              (id: 'tc-detach', name: 'hive_delete', input: {'room': 'r1'}),
+            ],
+          ),
+          _sseMessage(text: '界面关闭，已取消删除。'),
+        ],
+      );
+      her.devices(devices());
+
+      final agent = her.container.read(companionAgentProvider);
+      var detached = false;
+      agent.addListener(() {
+        if (!detached && agent.pendingHiveApproval != null) {
+          detached = true;
+          scheduleMicrotask(() => her.attachment.detach());
+        }
+      });
+
+      await her.attachment.submit('把架构重构群删掉').timeout(const Duration(seconds: 5));
+
+      expect(detached, isTrue);
+      expect(agent.pendingHiveApproval, isNull);
+      expect(pcWatch.asked, isEmpty);
+      final call = agent.lightToolCalls.single;
+      expect(call.name, 'hive_delete');
+      expect(call.status, CompanionLightToolStatus.denied);
+      expect(call.resultJson?['code'], 'user_denied');
+    });
+
+    test('CompanionSessionTools cancel frame and stream close revoke pending approval and block late tap', () async {
+      final her = await TestCompanion.open();
+      her.devices(devices());
+
+      // Sub-case A: cancel frame arrives while waiting on user approval.
+      final connA = _FakeSessionToolsConnection();
+      final cancelledA = <String>{};
+      var autoApproveA = false;
+      Completer<CompanionHiveApprovalDecision?>? pendingA;
+      final approvalEnteredA = Completer<CompanionHiveApprovalRequest>();
+      final toolsA = buildTools(
+        her,
+        autoApprove: () => autoApproveA,
+        isCallCurrent: (callId) => !cancelledA.contains(callId),
+        requestApproval: (req) {
+          pendingA = Completer<CompanionHiveApprovalDecision?>();
+          approvalEnteredA.complete(req);
+          return pendingA!.future;
+        },
+        onEnableAutoApprove: () async => autoApproveA = true,
+      );
+      final sessionToolsA = await CompanionSessionTools.open(
+        DshClient(connA),
+        sessionId: 's1',
+        requestId: 'req-a',
+        tools: toolsA.bindings,
+        isCurrent: () => true,
+        onCancelCall: (callId) {
+          cancelledA.add(callId);
+          if (pendingA != null && !pendingA!.isCompleted) {
+            pendingA!.complete(CompanionHiveApprovalDecision.deny);
+          }
+        },
+      );
+      expect(sessionToolsA, isNotNull);
+      addTearDown(sessionToolsA!.close);
+
+      connA.sendFrame({
+        'type': 'call',
+        'callId': 'full-del-1',
+        'name': 'hive_delete',
+        'input': {'room': 'r1'},
+      });
+      final reqA = await approvalEnteredA.future.timeout(const Duration(seconds: 5));
+      expect(reqA.id, 'full-del-1');
+
+      connA.sendFrame({'type': 'cancel', 'callId': 'full-del-1'});
+      await until(() => cancelledA.contains('full-del-1'));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(pcWatch.asked, isEmpty);
+      expect(autoApproveA, isFalse);
+      expect(connA.postedResults, isEmpty);
+
+      // Sub-case B: stream closes abruptly while waiting on user approval.
+      final connB = _FakeSessionToolsConnection();
+      final cancelledB = <String>{};
+      var autoApproveB = false;
+      Completer<CompanionHiveApprovalDecision?>? pendingB;
+      final approvalEnteredB = Completer<CompanionHiveApprovalRequest>();
+      final toolsB = buildTools(
+        her,
+        autoApprove: () => autoApproveB,
+        isCallCurrent: (callId) => !cancelledB.contains(callId),
+        requestApproval: (req) {
+          pendingB = Completer<CompanionHiveApprovalDecision?>();
+          approvalEnteredB.complete(req);
+          return pendingB!.future;
+        },
+        onEnableAutoApprove: () async => autoApproveB = true,
+      );
+      final sessionToolsB = await CompanionSessionTools.open(
+        DshClient(connB),
+        sessionId: 's1',
+        requestId: 'req-b',
+        tools: toolsB.bindings,
+        isCurrent: () => true,
+        onCancelCall: (callId) {
+          cancelledB.add(callId);
+          if (pendingB != null && !pendingB!.isCompleted) {
+            pendingB!.complete(CompanionHiveApprovalDecision.deny);
+          }
+        },
+      );
+      expect(sessionToolsB, isNotNull);
+      addTearDown(sessionToolsB!.close);
+
+      connB.sendFrame({
+        'type': 'call',
+        'callId': 'full-kick-1',
+        'name': 'hive_kick',
+        'input': {'room': 'r1', 'member': '后端'},
+      });
+      await approvalEnteredB.future.timeout(const Duration(seconds: 5));
+      await connB.closeStream();
+      await until(() => cancelledB.contains('full-kick-1'));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(pcWatch.asked, isEmpty);
+      expect(autoApproveB, isFalse);
+      expect(connB.postedResults, isEmpty);
+
+      // Sub-case C: cancel arrives during await onEnableAutoApprove -> must not mutate Hive after await.
+      final cancelledC = <String>{};
+      final enableGate = Completer<void>();
+      final enableEntered = Completer<void>();
+      final toolsC = buildTools(
+        her,
+        autoApprove: () => false,
+        isCallCurrent: (callId) => !cancelledC.contains(callId),
+        requestApproval: (_) async => CompanionHiveApprovalDecision.enableAutoApprove,
+        onEnableAutoApprove: () {
+          enableEntered.complete();
+          return enableGate.future;
+        },
+      );
+      final futureC = invoke(toolsC, 'hive_delete', {'room': 'r1'}, id: 'call-race');
+      await enableEntered.future.timeout(const Duration(seconds: 5));
+      cancelledC.add('call-race');
+      enableGate.complete();
+      final (dataC, resC) = await futureC;
+      expect(resC.isError, isTrue);
+      expect(dataC['code'], 'turn_not_current');
+      expect(pcWatch.asked, isEmpty);
+    });
+
+    test('bypass mode case variants and aliases trigger elevate_bypass gate without false-matching normal modes', () async {
+      final her = await TestCompanion.open();
+      her.devices(devices());
+      final tools = buildTools(her, autoApprove: () => false);
+
+      const bypassVariants = [
+        'bypass',
+        'bypasspermissions',
+        'BYPASS_PERMISSIONS',
+        'bypass-permissions',
+        'full_access',
+        'fullAccess',
+        'danger_full_access',
+        'dangerFullAccess',
+        'dangerouslySkipPermissions',
+        'dangerously-skip-permissions',
+        'yolo',
+        'auto-approve',
+        'unrestricted',
+      ];
+      for (final mode in bypassVariants) {
+        final (startData, startRes) = await invoke(tools, 'hive_start', {
+          'job': '测试',
+          'members': [
+            {'agent': 'Claude', 'mode': mode},
+          ],
+        });
+        expect(startRes.isError, isTrue, reason: 'hive_start should gate mode=$mode');
+        expect(startData['code'], 'needs_approval', reason: 'hive_start mode=$mode');
+        expect(startData['reason'], 'elevate_bypass', reason: 'hive_start mode=$mode');
+
+        final (invData, invRes) = await invoke(tools, 'hive_invite', {
+          'room': 'r1',
+          'members': [
+            {'agent': 'Codex', 'mode': mode},
+          ],
+        });
+        expect(invRes.isError, isTrue, reason: 'hive_invite should gate mode=$mode');
+        expect(invData['code'], 'needs_approval', reason: 'hive_invite mode=$mode');
+        expect(invData['reason'], 'elevate_bypass', reason: 'hive_invite mode=$mode');
+
+        final (cfgData, cfgRes) = await invoke(tools, 'hive_member_config', {
+          'room': 'r1',
+          'member': '前端',
+          'mode': mode,
+        });
+        expect(cfgRes.isError, isTrue, reason: 'hive_member_config should gate mode=$mode');
+        expect(cfgData['code'], 'needs_approval', reason: 'hive_member_config mode=$mode');
+        expect(cfgData['reason'], 'elevate_bypass', reason: 'hive_member_config mode=$mode');
+      }
+      expect(pcWatch.asked, isEmpty);
+
+      // Normal non-bypass modes (including Codex/agy 'auto') execute directly when user asked.
+      for (final mode in const ['default', 'acceptEdits', 'accept-edits', 'plan', 'read-only', 'auto']) {
+        final (cfgData, cfgRes) = await invoke(tools, 'hive_member_config', {
+          'room': 'r1',
+          'member': '前端',
+          'mode': mode,
+        });
+        expect(cfgRes.isError, isFalse, reason: 'normal mode=$mode should not be gated');
+        expect(cfgData['ok'], isTrue);
+      }
+    });
+
+    test('companionFinishLightToolCall handles non-string code and Light Mode never strands running tools on error or stop', () async {
+      final started = CompanionLightToolCall(
+        id: 't1',
+        name: 'custom_tool',
+        args: const {},
+        status: CompanionLightToolStatus.running,
+        startedAt: testMorning,
+      );
+      for (final payload in const [
+        '{"code":404,"message":"not found"}',
+        '{"code":true}',
+        '{"code":["bad"]}',
+      ]) {
+        final finished = companionFinishLightToolCall(
+          started,
+          CompanionAgentToolResult(content: payload, isError: true),
+          finishedAt: testMorning.add(const Duration(milliseconds: 50)),
+        );
+        expect(finished.status, CompanionLightToolStatus.failed);
+        expect(finished.finishedAt, isNotNull);
+      }
+
+      // End-to-end CompanionAgent Light Mode lifecycle: non-string code, thrown exception, and stop() mid-tool.
+      final root = await Directory.systemTemp.createTemp('companion-light-tools-');
+      final memory = CompanionMemoryOwner(
+        CompanionMemoryStore(sqlite3.openInMemory(), nowMilliseconds: () => DateTime.now().millisecondsSinceEpoch),
+        CompanionLocal.at(root),
+        nowMilliseconds: () => DateTime.now().millisecondsSinceEpoch,
+      );
+      addTearDown(() async {
+        memory.dispose();
+        await root.delete(recursive: true);
+      });
+
+      var replyIdx = 0;
+      final replies = [
+        _sseMessage(
+          toolUses: [
+            (id: 'c-num', name: 'num_code', input: const {}),
+            (id: 'c-boom', name: 'boom', input: const {}),
+          ],
+        ),
+        _sseMessage(text: '收到错误了。'),
+      ];
+      final agent = CompanionAgent(
+        mind: () => const CompanionMind.deepseek(apiKey: 'test-key'),
+        client: () => MockClient((_) async => replies[replyIdx++]),
+      );
+      addTearDown(agent.dispose);
+      var notifications = 0;
+      agent.addListener(() => notifications++);
+
+      final source1 = memory.store.submitMessage(
+        id: 'u1',
+        sessionId: memory.store.lightSessionId,
+        text: '跑一下工具',
+        saidAtUtc: testMorning.millisecondsSinceEpoch,
+        offsetMinutes: 480,
+      );
+      await agent.say(
+        memory: memory,
+        source: source1,
+        system: 'test',
+        tools: [
+          (
+            definition: const CompanionAgentTool(name: 'num_code', description: 'num', inputSchema: {'type': 'object'}),
+            execute: (_) async => const CompanionAgentToolResult(content: '{"code":404,"message":"missing"}', isError: true),
+          ),
+          (
+            definition: const CompanionAgentTool(name: 'boom', description: 'boom', inputSchema: {'type': 'object'}),
+            execute: (_) async => throw StateError('tool exploded'),
+          ),
+        ],
+        isCurrent: () => true,
+      );
+      expect(notifications, greaterThan(0));
+      expect(agent.lightToolCalls, hasLength(2));
+      expect(agent.lightToolCalls[0].status, CompanionLightToolStatus.failed);
+      expect(agent.lightToolCalls[0].error, 'missing');
+      expect(agent.lightToolCalls[0].finishedAt, isNotNull);
+      expect(agent.lightToolCalls[1].status, CompanionLightToolStatus.failed);
+      expect(agent.lightToolCalls[1].error, contains('tool exploded'));
+      expect(agent.lightToolCalls[1].finishedAt, isNotNull);
+
+      // stop() mid-tool marks running call cancelled and keeps it cancelled after the tool resolves.
+      final hold = Completer<CompanionAgentToolResult>();
+      final entered = Completer<void>();
+      final stopReplies = [
+        _sseMessage(toolUses: [(id: 'c-hang', name: 'hang', input: const {})]),
+      ];
+      var stopIdx = 0;
+      final agent2 = CompanionAgent(
+        mind: () => const CompanionMind.deepseek(apiKey: 'test-key'),
+        client: () => MockClient((_) async => stopReplies[stopIdx++]),
+      );
+      addTearDown(agent2.dispose);
+      final source2 = memory.store.submitMessage(
+        id: 'u2',
+        sessionId: memory.store.lightSessionId,
+        text: '停掉工具',
+        saidAtUtc: testMorning.millisecondsSinceEpoch + 1000,
+        offsetMinutes: 480,
+      );
+      final runFuture = agent2.say(
+        memory: memory,
+        source: source2,
+        system: 'test',
+        tools: [
+          (
+            definition: const CompanionAgentTool(name: 'hang', description: 'hang', inputSchema: {'type': 'object'}),
+            execute: (_) {
+              entered.complete();
+              return hold.future;
+            },
+          ),
+        ],
+        isCurrent: () => true,
+      );
+      await entered.future.timeout(const Duration(seconds: 5));
+      expect(agent2.lightToolCalls.single.status, CompanionLightToolStatus.running);
+      agent2.stop();
+      expect(agent2.lightToolCalls.single.status, CompanionLightToolStatus.cancelled);
+      expect(agent2.lightToolCalls.single.finishedAt, isNotNull);
+      hold.complete(const CompanionAgentToolResult(content: '{"ok":true}'));
+      await runFuture.timeout(const Duration(seconds: 5));
+      expect(agent2.lightToolCalls.single.status, CompanionLightToolStatus.cancelled);
+    });
+
+    test('mesh-neighbour and empty-view.id routing, legacy members compat, and cross-room waiting isolation', () async {
+      final her = await TestCompanion.open();
+      final relayView = const HiveHostView(
+        id: 'relay-pc',
+        name: '主电脑',
+        agents: [(id: 'claude', label: 'claude'), (id: 'codex', label: 'codex')],
+        sessions: [],
+        rooms: {},
+        talk: [],
+      );
+      final relayWatch = TestWatch(view: relayView);
+      final meshRoom = TestRoom('r-nb', '邻机群', const ['claude'], () => TestCompanion.now);
+      final readOnlyNeighbourRoom = TestRoom('r-nb-ro', '只读邻机群', const ['claude'], () => TestCompanion.now);
+      final relaySource = testDevice(
+        const HostRef.ssh('relay-pc'),
+        '主电脑',
+        ['claude', 'codex'],
+        watch: relayWatch,
+        direct: true,
+        viewId: 'relay-pc',
+        rooms: [meshRoom],
+      );
+      final neighbourSource = testDevice(
+        const HostRef.computer('nb-mac'),
+        '邻机Mac',
+        ['claude'],
+        watch: relayWatch,
+        direct: false,
+        viewId: 'nb-mac',
+        rooms: [meshRoom, readOnlyNeighbourRoom],
+      );
+      her.devices([relaySource, neighbourSource]);
+
+      final meshTools = CompanionHiveTools(
+        hive: her.hive,
+        source: const {'id': 'line-mesh', 'role': 'user'},
+        helpers: null,
+        known: const [KnownAgent(id: 'claude', label: 'Claude Code'), KnownAgent(id: 'codex', label: 'Codex')],
+        folder: (d) => d.view.id == 'nb-mac' ? '/nb/work' : '/relay/work',
+        now: () => TestCompanion.now,
+        isCurrent: () => true,
+      );
+
+      // 1. Opening a room whose first member is a mesh neighbour must address neighbour as claude@nb-mac
+      //    and relay-parent member as bare codex (sameHost as watch.view.id == 'relay-pc').
+      final (_, openRes) = await invoke(meshTools, 'hive_start', {
+        'job': '跨邻机协作',
+        'title': '邻机协作',
+        'members': [
+          {'agent': 'Claude', 'device': '邻机Mac'},
+          {'agent': 'Codex', 'device': '主电脑'},
+        ],
+      });
+      expect(openRes.isError, isFalse, reason: openRes.content);
+      final openCall = relayWatch.openCalls.last;
+      expect(openCall['members'], isNull); // plain members without custom fields stays legacy-compatible!
+      expect(openCall['agents'], ['claude@nb-mac', 'codex']);
+      expect(openCall['folders'], {'nb-mac': '/nb/work'});
+
+      // 2. Inviting mesh neighbour and relay-parent members into a mirrored room routes @nb-mac vs bare codex.
+      final (_, invRes) = await invoke(meshTools, 'hive_invite', {
+        'room': 'r-nb',
+        'members': [
+          {'agent': 'Claude', 'device': '邻机Mac', 'name': '远端'},
+          {'agent': 'Codex', 'device': '主电脑', 'name': '主控'},
+        ],
+      });
+      expect(invRes.isError, isFalse, reason: invRes.content);
+      final invited = relayWatch.inviteCalls.last.members;
+      expect(invited.map((m) => m.agent), ['claude@nb-mac', 'codex']);
+
+      // A room seen only on a remote mesh neighbour stays read-only (device_away), never misrouted.
+      final (roData, roRes) = await invoke(meshTools, 'hive_invite', {
+        'room': 'r-nb-ro',
+        'agents': ['Claude'],
+      });
+      expect(roRes.isError, isTrue);
+      expect(roData['code'], 'device_away');
+
+      // 3. Empty view.id hosts do not collide with each other when selecting home device or computing @hostId.
+      final watchA = TestWatch();
+      final watchB = TestWatch();
+      final watchC = TestWatch();
+      final roomA = TestRoom('r-empty', '旧版主机群', const ['claude'], () => TestCompanion.now);
+      final hostA = testDevice(const HostRef.ssh('a'), '主机A', ['claude'], watch: watchA, viewId: '', rooms: [roomA]);
+      final hostB = testDevice(const HostRef.ssh('b'), '主机B', ['claude', 'codex'], watch: watchB, viewId: '');
+      final hostC = testDevice(const HostRef.ssh('c'), '主机C', ['codex'], watch: watchC, viewId: 'host-c');
+      her.devices([hostB, hostA, hostC]);
+
+      final emptyTools = buildTools(her);
+      final (_, invEmptyRes) = await invoke(emptyTools, 'hive_invite', {
+        'room': 'r-empty',
+        'members': [
+          {'agent': 'Claude'},
+          {'agent': 'Codex', 'device': '主机C'},
+        ],
+      });
+      expect(invEmptyRes.isError, isFalse);
+      expect(watchA.inviteCalls.last.members.map((m) => m.agent), ['claude', 'codex@host-c']);
+
+      // 4. Plain members: [{agent: 'Claude'}] downgrades to legacy agents path (members == null).
+      final (_, legacyRes) = await invoke(emptyTools, 'hive_start', {
+        'job': '简单任务',
+        'device': '主机A',
+        'members': [
+          {'agent': 'Claude'},
+        ],
+      });
+      expect(legacyRes.isError, isFalse);
+      expect(watchA.openCalls.last['members'], isNull);
+      expect(watchA.openCalls.last['agents'], ['claude']);
+
+      // 5. Cross-room waiting leak: claude is waiting with an ask in r2, NOT in r1 -> r1 detail shows waiting: false.
+      final room1 = TestRoom('r-iso-1', '一号群', const ['claude'], () => TestCompanion.now);
+      final room2 = TestRoom('r-iso-2', '二号群', const ['claude'], () => TestCompanion.now);
+      final isoWatch = TestWatch();
+      her.devices([
+        testDevice(
+          testPc,
+          '书房电脑',
+          ['claude'],
+          watch: isoWatch,
+          rooms: [room1, room2],
+          sessions: [
+            testSession(
+              'claude/other',
+              room: 'r-iso-2',
+              seat: 'claude',
+              busy: true,
+              waiting: true,
+              asks: const [
+                (
+                  id: 'ask-other',
+                  kind: 'permission',
+                  title: 'bash',
+                  text: 'echo hi',
+                  options: [(id: 'allow', label: 'Allow', kind: 'allow-once')],
+                  free: false,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ]);
+      final (detailData, detailRes) = await invoke(buildTools(her), 'hive_look', {'room': 'r-iso-1'});
+      expect(detailRes.isError, isFalse);
+      final member = (detailData['members']! as List).single as Map;
+      expect(member['busy'], isFalse);
+      expect(member['waiting'], isFalse);
+      expect(member.containsKey('heldUpAsk'), isFalse);
+      expect(detailData['asks'], isEmpty);
     });
   });
 }

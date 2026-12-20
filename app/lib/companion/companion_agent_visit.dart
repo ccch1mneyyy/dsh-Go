@@ -493,7 +493,11 @@ class _CompanionAgentVisit {
     finishPendingArrival(false);
     // This runs inside the Page's dispose: revoke without notifying. The
     // Visit's own close, or its changed() below, follows right after.
-    if (!replacing) memory?.invalidateRawErase(this, notify: false);
+    if (!replacing) {
+      memory?.invalidateRawErase(this, notify: false);
+      final activeRun = run ?? agent._run;
+      if (activeRun != null) agent._cancelPendingHiveApproval(activeRun);
+    }
     unawaited(companionMarkSeen(DateTime.now()));
     finishPresence();
     if (identical(enteredRoom, captured.ui.initiativeRoom)) {
@@ -1082,25 +1086,49 @@ class _CompanionAgentVisit {
         source: source,
         helpers: ref.read(companionHiveHelpersProvider),
         known: ref.read(knownAgentsProvider),
-        folder: (device) => device.host == ref.read(activeHostProvider)
-            ? ref.read(agentNewChatCwdProvider)
-            : device.phone
-            ? localWorkspaceDir
-            : null,
+        folder: (device) {
+          if (!ref.mounted) return device.phone ? localWorkspaceDir : null;
+          return device.host == ref.read(activeHostProvider)
+              ? ref.read(agentNewChatCwdProvider)
+              : device.phone
+              ? localWorkspaceDir
+              : null;
+        },
         agentDefaults: (device, backend) {
+          if (!ref.mounted) return readAgentChatDefaults(device.host, backend);
           final cached = ref.read(agentHostDefaultsProvider((host: device.host, backend: backend)));
           return cached.loaded ? cached : readAgentChatDefaults(device.host, backend);
         },
-        autoApprove: () => ref.read(companionHiveAutoApproveProvider),
+        autoApprove: () => ref.mounted && ref.read(companionHiveAutoApproveProvider),
         requestApproval: (request) {
+          if (!ref.mounted || !current()) return Future.value(CompanionHiveApprovalDecision.deny);
+          final attached = window;
+          if (attached == null || !attached.attached || !attached.ui.mounted) {
+            return Future.value(null);
+          }
           final activeRun = agent._run;
-          if (activeRun == null || activeRun.source['id'] != source['id'] || !current()) {
+          if (activeRun == null ||
+              !activeRun.running ||
+              activeRun.cancelled ||
+              activeRun.source['id'] != source['id'] ||
+              activeRun.cancelledToolCalls.contains(request.id)) {
             return Future.value(CompanionHiveApprovalDecision.deny);
           }
-          return agent._requestHiveApproval(activeRun, request);
+          return agent._requestHiveApproval(activeRun, request, callId: request.id);
         },
-        onEnableAutoApprove: () => ref.read(companionHiveAutoApproveProvider.notifier).set(true),
+        onEnableAutoApprove: () async {
+          if (!ref.mounted) return;
+          await ref.read(companionHiveAutoApproveProvider.notifier).set(true);
+        },
         isCurrent: current,
+        isCallCurrent: (callId) {
+          if (!current()) return false;
+          final activeRun = agent._run;
+          if (activeRun == null || !activeRun.running || activeRun.cancelled || activeRun.source['id'] != source['id']) {
+            return false;
+          }
+          return !activeRun.cancelledToolCalls.contains(callId);
+        },
       );
       if (noticeReply?.draftOnly != true) await phoneTools.prepare();
       if (!current()) return;

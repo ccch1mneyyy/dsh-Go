@@ -125,6 +125,10 @@ class TestRoom {
 }
 
 class TestWatch implements HiveWatch {
+  TestWatch({this.view = HiveHostView.empty});
+
+  @override
+  final HiveHostView view;
   final asked = <List<Object?>>[];
   final openCalls = <Map<String, Object?>>[];
   final inviteCalls = <({String room, List<RoomMemberSpec> members})>[];
@@ -297,15 +301,18 @@ HiveSource testDevice(
   String name,
   List<String> agents, {
   HiveWatch? watch,
+  bool direct = true,
+  String? viewId,
   List<TestRoom> rooms = const [],
   List<HiveSession> sessions = const [],
 }) => HiveSource(
   host: host,
   name: name,
   phone: host.isLocal,
+  direct: direct,
   watch: watch,
   view: HiveHostView(
-    id: host.id,
+    id: viewId ?? host.id,
     name: name,
     agents: [for (final id in agents) (id: id, label: id)],
     sessions: sessions,
@@ -416,16 +423,19 @@ class _NoTasks implements CompanionAgentTaskUi {
 
 /// Her, with a room of hers open and a hive behind her. [replies] are her light model's.
 class TestCompanion {
-  TestCompanion._(this.container, this.ui, this.words, this.requests, this._close);
+  TestCompanion._(this.container, this.ui, this.residentUi, this.words, this.requests, this._close);
 
   final ProviderContainer container;
   final TestRoomUi ui;
+  final TestRoomUi? residentUi;
   final TestWords words;
   final List<String> requests;
   final Future<void> Function() _close;
   static DateTime now = testMorning;
 
-  late final CompanionAgentAttachment attachment;
+  CompanionAgentAttachment? _attachment;
+  CompanionAgentAttachment get attachment => _attachment!;
+  CompanionAgentResident? resident;
   CompanionHive get hive => container.read(companionHiveProvider.notifier);
   CompanionHiveState get state => container.read(companionHiveProvider);
   void devices(List<HiveSource> sources) => container.read(_sources.notifier).set(sources);
@@ -439,14 +449,18 @@ class TestCompanion {
     await Future<void>.delayed(const Duration(milliseconds: 60));
   }
 
-  static Future<TestCompanion> open({List<http.Response> replies = const []}) async {
+  static Future<TestCompanion> open({
+    List<http.Response> replies = const [],
+    bool attachWindow = true,
+    bool retainResident = false,
+  }) async {
     final root = await Directory.systemTemp.createTemp('companion-hive-');
     final memory = CompanionMemoryOwner(
       CompanionMemoryStore(sqlite3.openInMemory(), nowMilliseconds: () => DateTime.now().millisecondsSinceEpoch),
       CompanionLocal.at(root),
       nowMilliseconds: () => DateTime.now().millisecondsSinceEpoch,
     );
-    final ui = TestRoomUi(), words = TestWords(), requests = <String>[];
+    final ui = TestRoomUi(), residentUi = retainResident ? TestRoomUi() : null, words = TestWords(), requests = <String>[];
     final container = ProviderContainer(
       overrides: [
         _overridden,
@@ -479,27 +493,39 @@ class TestCompanion {
     Future<void> close() async {
       if (closed) return;
       closed = true;
-      her.attachment.detach();
+      her._attachment?.detach();
+      her.resident?.close();
       keep.close();
       container.dispose();
       memory.dispose();
       await root.delete(recursive: true);
     }
 
-    her = TestCompanion._(container, ui, words, requests, close);
+    her = TestCompanion._(container, ui, residentUi, words, requests, close);
     addTearDown(close);
     await container.read(companionModeProvider.notifier).choose(CompanionMode.light);
     container.read(companionInitiativeEnabledProvider);
-    her.attachment = container
-        .read(companionAgentProvider)
-        .attach(
-          root: Future.value(root),
-          character: const CompanionCharacter(name: '小鲸'),
-          moves: const CompanionMoves(),
-          ui: ui,
-          mapHandoff: CompanionMapHandoff(container.read(companionMapsProvider)),
-        );
-    await her.attachment.openMemory();
+    final agent = container.read(companionAgentProvider);
+    if (retainResident) {
+      her.resident = agent.retainAlwaysOn(
+        root: Future.value(root),
+        character: const CompanionCharacter(name: '小鲸'),
+        moves: const CompanionMoves(),
+        sourceKey: null,
+        ui: residentUi!,
+        mapHandoff: CompanionMapHandoff(container.read(companionMapsProvider)),
+      );
+    }
+    if (attachWindow) {
+      her._attachment = agent.attach(
+        root: Future.value(root),
+        character: const CompanionCharacter(name: '小鲸'),
+        moves: const CompanionMoves(),
+        ui: ui,
+        mapHandoff: CompanionMapHandoff(container.read(companionMapsProvider)),
+      );
+      await her._attachment!.openMemory();
+    }
     return her;
   }
 
