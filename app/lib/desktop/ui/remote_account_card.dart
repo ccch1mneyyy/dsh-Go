@@ -49,6 +49,7 @@ class _RemoteAccountCardState extends ConsumerState<RemoteAccountCard> {
   String? _serverError;
   String? _actionError;
   String? _twoFaChallenge;
+  String? _twoFaServer;
   String? _twoFaMessage;
   final Set<String> _busyHosts = {};
 
@@ -68,15 +69,19 @@ class _RemoteAccountCardState extends ConsumerState<RemoteAccountCard> {
       if (widget.account.serverUrl.isNotEmpty) {
         _serverController.text = widget.account.serverUrl;
       }
-      _twoFaChallenge = null;
-      _twoFaMessage = null;
-      _twoFaController.clear();
+      if (_twoFaServer != null && widget.account.serverUrl != _twoFaServer) {
+        _twoFaChallenge = null;
+        _twoFaServer = null;
+        _twoFaMessage = null;
+        _twoFaController.clear();
+      }
     }
     if (!oldWidget.account.signedIn && widget.account.signedIn) {
       _passwordController.clear();
       _twoFaController.clear();
       _pairCodeController.clear();
       _twoFaChallenge = null;
+      _twoFaServer = null;
       _twoFaMessage = null;
       _actionError = null;
       _serverError = null;
@@ -165,6 +170,7 @@ class _RemoteAccountCardState extends ConsumerState<RemoteAccountCard> {
         _passwordController.clear();
         _twoFaController.clear();
         _twoFaChallenge = null;
+        _twoFaServer = null;
         _twoFaMessage = null;
       }
     });
@@ -189,6 +195,7 @@ class _RemoteAccountCardState extends ConsumerState<RemoteAccountCard> {
       _twoFaController.clear();
       setState(() {
         _twoFaChallenge = null;
+        _twoFaServer = null;
         _twoFaMessage = null;
       });
       await _loadProviders(serverUrl: canonical);
@@ -320,6 +327,7 @@ class _RemoteAccountCardState extends ConsumerState<RemoteAccountCard> {
           _passwordController.clear();
           setState(() {
             _twoFaChallenge = null;
+            _twoFaServer = null;
             _twoFaMessage = null;
             _expanded = false;
           });
@@ -328,6 +336,7 @@ class _RemoteAccountCardState extends ConsumerState<RemoteAccountCard> {
           _twoFaController.clear();
           setState(() {
             _twoFaChallenge = challengeToken;
+            _twoFaServer = canonical;
             _twoFaMessage = message;
           });
       }
@@ -356,6 +365,7 @@ class _RemoteAccountCardState extends ConsumerState<RemoteAccountCard> {
       _twoFaController.clear();
       setState(() {
         _twoFaChallenge = null;
+        _twoFaServer = null;
         _twoFaMessage = null;
         _expanded = false;
       });
@@ -848,6 +858,7 @@ class _RemoteAccountCardState extends ConsumerState<RemoteAccountCard> {
                     ? null
                     : () => setState(() {
                         _twoFaChallenge = null;
+                        _twoFaServer = null;
                         _twoFaMessage = null;
                         _twoFaController.clear();
                         _actionError = null;
