@@ -1348,7 +1348,7 @@ export class AgentHub {
       staged: new StagedImages(), inputImages: new Map(), cost: new SessionCost(), asks: new Asks(() => this.#peers?.asking()),
       instructionFiles: new Map(),
       queue: [], // ACP only: inputs waiting for the turn to end, oldest first ({input, staged, sent})
-      model: null, title: null,
+      model: null, effort: undefined, title: null,
       desiredMode: undefined, autoApprove: false, syntheticBypass: false, autoApprovedIds: new Set(), pendingPermissions: new Map(), modeEvents: 0,
       instanceId: randomUUID(), turnToken: 0, activeTurn: null, openTurns: new Map(), cancellation: undefined,
       tellsContext: false, contextReads: 0,
@@ -1714,7 +1714,22 @@ export class AgentHub {
   }
 
   async setModel(key, model) {
-    return this.#capability(key, 'models', 'cannot switch models').set({ model });
+    if (!this.#live.has(key) && key.startsWith('dsh/') && this.#peers?.describe(key)) {
+      const result = await this.#peers.setModel(key, model);
+      if (result !== undefined) return result;
+      throw new AgentError('unsupported', 'cannot switch models');
+    }
+    const live = this.#require(key);
+    const prevModel = live.model;
+    const result = await this.#capability(key, 'models', 'cannot switch models').set({ model });
+    if (this.#live.get(key) === live) {
+      if (live.model === prevModel) {
+        const current = live.session.capabilities.models?.current?.()?.model;
+        live.model = current && current !== prevModel ? current : model;
+      }
+      this.#peers?.asking();
+    }
+    return result;
   }
 
   async setMode(key, mode) {
@@ -1787,7 +1802,19 @@ export class AgentHub {
   }
 
   async setEffort(key, effort) {
-    return this.#capability(key, 'effort', 'has no effort levels').set(effort);
+    if (!this.#live.has(key) && key.startsWith('dsh/') && this.#peers?.describe(key)) {
+      const result = await this.#peers.setEffort(key, effort);
+      if (result !== undefined) return result;
+      throw new AgentError('unsupported', 'has no effort levels');
+    }
+    const live = this.#require(key);
+    const prevEffort = live.effort;
+    const result = await this.#capability(key, 'effort', 'has no effort levels').set(effort);
+    if (this.#live.get(key) === live) {
+      if (live.effort === prevEffort) live.effort = effort ?? null;
+      this.#peers?.asking();
+    }
+    return result;
   }
 
   async compact(key) {
@@ -2258,12 +2285,16 @@ export class AgentHub {
       return rows.filter(row => row.installed && row.auth !== 'missing').map(({ id, label }) => ({ id, label }));
     };
     const resting = ({ session, activeTurn, queue, cancellation }) => session.status === 'idle' && !activeTurn && queue.length === 0 && !cancellation;
-    const describe = ({ key, backendId, label, title, session, asks, desiredMode, syntheticBypass }) => {
+    const describe = ({ key, backendId, label, title, model, effort, session, asks, desiredMode, syntheticBypass }) => {
       const asked = asks.list();
       const mode = desiredMode ?? session.capabilities.modes?.current?.();
+      const currentModel = model ?? session.capabilities.models?.current?.()?.model;
+      const currentEffort = effort !== undefined ? effort : session.capabilities.effort?.current?.();
       return {
         key, agent: backendId, label, title, cwd: session.cwd, busy: session.status !== 'idle',
         ...(mode ? { mode } : {}),
+        ...(currentModel ? { model: currentModel } : {}),
+        ...(currentEffort ? { effort: currentEffort } : {}),
         ...(syntheticBypass ? { syntheticBypass: true } : {}),
         ...(session.status === 'requires-action' || asked.length > 0 ? { waiting: true } : {}),
         ...(asked.length > 0 ? { asks: asked } : {}),
@@ -2278,7 +2309,7 @@ export class AgentHub {
     return {
       owns: key => !key.startsWith('dsh/'),
       agents,
-      open: async (backendId, cwd, sessionId, { mode, requesterKey } = {}) => {
+      open: async (backendId, cwd, sessionId, { mode, model, effort, requesterKey } = {}) => {
         const key = await this.start({
           backendId,
           target: { kind: sessionId ? 'resume' : 'create', cwd: cwd ?? process.cwd(), ...(sessionId ? { sessionId } : {}) },
@@ -2289,7 +2320,19 @@ export class AgentHub {
         try {
           if (!sessionId) {
             const defaults = await this.#peerDefaults.of(backendId);
-            await this.#setUp(key, mode ? { model: defaults.model, effort: defaults.effort } : defaults);
+            const targetModel = model ?? defaults.model;
+            const targetEffort = effort ?? defaults.effort;
+            await this.#setUp(key, {
+              ...(targetModel ? { model: targetModel } : {}),
+              ...(!mode && defaults.mode ? { mode: defaults.mode } : {}),
+              ...(targetEffort ? { effort: targetEffort } : {}),
+            });
+          } else if (model || effort) {
+            const current = live(key) ? describe(live(key)) : undefined;
+            await this.#setUp(key, {
+              ...(model && current?.model !== model ? { model } : {}),
+              ...(effort && current?.effort !== effort ? { effort } : {}),
+            });
           }
           return key;
         } finally {
@@ -2315,6 +2358,8 @@ export class AgentHub {
       unclaim,
       waitingChanged: () => this.#notifySlot(),
       setMode: (key, mode) => this.setMode(key, mode),
+      setModel: (key, model) => this.setModel(key, model),
+      setEffort: (key, effort) => this.setEffort(key, effort),
       deliver: (key, clientMessageId, text, pictures = []) => {
         const images = this.#seen(live(key), pictures);
         return this.submit(key, { text, clientMessageId, ...(images.length > 0 ? { images } : {}) }, 'followup');
@@ -2386,7 +2431,18 @@ export class AgentHub {
 
   #updateMetadata(live, batch) {
     for (const event of batch) {
-      if ((event.type === 'session.ready' || event.type === 'model.changed') && event.model !== undefined) live.model = event.model;
+      if ((event.type === 'session.ready' || event.type === 'model.changed') && event.model !== undefined) {
+        const changed = live.model !== event.model;
+        live.model = event.model;
+        if (changed) this.#peers?.asking();
+      }
+      if (event.type === 'effort.changed') {
+        const nextEffort = event.effort !== undefined ? event.effort : event.level;
+        if (nextEffort !== undefined && live.effort !== nextEffort) {
+          live.effort = nextEffort;
+          this.#peers?.asking();
+        }
+      }
       if ((event.type === 'session.ready' || event.type === 'session.title') && event.title !== undefined) live.title = event.title;
     }
   }
