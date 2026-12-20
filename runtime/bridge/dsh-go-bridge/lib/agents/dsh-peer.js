@@ -36,9 +36,15 @@ export function mountDshPeer(ctx, { getPeers, wanted, skips = () => false, peerD
     return liveAgent(key);
   };
 
+  const defaultSelection = () => {
+    try { return ctx.get('agentDefaultModel')?.currentSelection?.(); }
+    catch { return undefined; }
+  };
+  const currentSelectionOf = agent => agent?.model?.current?.() ?? defaultSelection();
+
   const resolveProvider = async (agent, modelId) => {
     const llm = ctx.get('llm') ?? (agent?.loopCtx ?? agent?.ctx)?.get?.('llm');
-    const currentProvider = agent?.model?.current?.()?.provider;
+    const currentProvider = currentSelectionOf(agent)?.provider;
     const hasModel = async provider => {
       if (!provider || typeof llm?.listModels !== 'function') return false;
       try {
@@ -88,7 +94,7 @@ export function mountDshPeer(ctx, { getPeers, wanted, skips = () => false, peerD
       if (hasEffort) desiredEfforts.set(key, cleanEffort);
       return;
     }
-    const cur = target.model.current?.();
+    const cur = currentSelectionOf(target);
     let provider, modelId;
     if (cleanModel) {
       ({ provider, model: modelId } = await parseModel(target, cleanModel));
@@ -98,12 +104,13 @@ export function mountDshPeer(ctx, { getPeers, wanted, skips = () => false, peerD
     } else if (desiredModels.has(key)) {
       ({ provider, model: modelId } = await parseModel(target, desiredModels.get(key)));
     } else {
-      if (hasEffort) desiredEfforts.set(key, cleanEffort);
-      return;
+      throw new Error('no model is selected for this DSH session');
     }
+    // Re-read current selection after async model resolution so a concurrent setEffort is not overwritten.
+    const latest = target.model.current?.() ?? cur;
     const nextEffort = hasEffort
       ? (cleanEffort ?? undefined)
-      : (desiredEfforts.has(key) ? (desiredEfforts.get(key) ?? undefined) : cur?.reasoningEffort);
+      : (desiredEfforts.has(key) ? (desiredEfforts.get(key) ?? undefined) : latest?.reasoningEffort);
     await Promise.resolve(target.model.select({
       provider,
       model: modelId,
@@ -243,7 +250,7 @@ export function mountDshPeer(ctx, { getPeers, wanted, skips = () => false, peerD
       const targetEffort = effort ?? defaults.effort;
       if (targetModel || targetEffort) {
         const target = liveAgent(key) ?? resolvedAgent;
-        const cur = target?.model?.current?.();
+        const cur = currentSelectionOf(target);
         const curModel = formatSelectedModel(cur);
         const needModel = Boolean(targetModel && (!sessionId || (curModel !== targetModel && cur?.model !== targetModel)));
         const needEffort = Boolean(targetEffort && (!sessionId || cur?.reasoningEffort !== targetEffort));

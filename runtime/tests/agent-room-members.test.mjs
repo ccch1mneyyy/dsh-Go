@@ -466,7 +466,7 @@ test('room-seat-config applies name/model/effort/mode in-place (local + cross-ho
     ],
   }));
 
-  await until(() => fakeA.sessions.length === 1 && fakeB.sessions.length === 1);
+  await until(() => fakeA.sessions.length === 1 && fakeB.sessions.length === 1 && fakeA.sessions[0].submitted.length >= 1 && fakeB.sessions[0].submitted.length >= 1);
   const localSess = fakeA.sessions[0];
   const remoteSess = fakeB.sessions[0];
 
@@ -780,4 +780,253 @@ test('regular room member work(invite) supports multi-instance model/effort/cwd/
     hostA.rooms.work(auditorKey, { room: id, invite: Array.from({ length: remaining + 1 }, () => 'b') }),
     /at most 16/,
   );
+});
+
+test('cross-host seatRebind applies mode, model, effort sequentially so slow model switch cannot clobber effort', async t => {
+  const rootA = mkdtempSync(join(tmpdir(), 'room-members-seq-a-'));
+  const rootB = mkdtempSync(join(tmpdir(), 'room-members-seq-b-'));
+  const fakeA = makeRichModule();
+  const fakeB = makeRichModule();
+  fakeB.module.claudeBackend.detect = async () => ({ installed: false });
+
+  // Simulate Codex-like backend where setModel is slow and resets effort back to null.
+  let releaseModel;
+  const modelGate = new Promise(resolve => { releaseModel = resolve; });
+  t.after(() => releaseModel?.());
+  const origOpenB = fakeB.module.codexBackend.open;
+  fakeB.module.codexBackend.open = async target => {
+    const sess = await origOpenB(target);
+    const origSetModel = sess.capabilities.models.set;
+    const origSetEffort = sess.capabilities.effort.set;
+    let modelActive = false;
+    sess.capabilities.models.set = async args => {
+      if (args.model === 'o3-slow') {
+        modelActive = true;
+        await modelGate;
+        // Resets effort when model switches, matching backends that clamp effort on model change.
+        await origSetEffort(null);
+        modelActive = false;
+      }
+      return origSetModel(args);
+    };
+    sess.capabilities.effort.set = async effort => {
+      assert.equal(modelActive, false, 'setEffort must not run concurrently while setModel is still in flight');
+      return origSetEffort(effort);
+    };
+    return sess;
+  };
+
+  const hubA = new HostHub({ dataRoot: rootA, maxLive: 8, load: async () => fakeA.module, peers: [] });
+  const hubB = new HostHub({ dataRoot: rootB, maxLive: 8, load: async () => fakeB.module, peers: [] });
+  t.after(async () => {
+    await hubA.dispose().catch(() => {});
+    await hubB.dispose().catch(() => {});
+    rmSync(rootA, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    rmSync(rootB, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  await hubA.list();
+  await hubB.list();
+  const phone = new Node('phone');
+  const cutA = linkNodes(phone, hubA.node);
+  const cutB = linkNodes(phone, hubB.node);
+  t.after(() => { cutA(); cutB(); });
+  await until(() => hubA.rooms.others.agents().some(a => a.agent === 'codex'));
+  const remoteCodex = hubA.rooms.others.agents().find(a => a.agent === 'codex').id;
+
+  const opsA = hostCommands(hubA);
+  const { room: roomId } = ok(await hostRun(opsA, {
+    op: 'room-open',
+    title: 'Seq config',
+    cwd: '/work',
+    text: 'Go',
+    members: [
+      { agent: 'claude', first: true },
+      { agent: remoteCodex, first: true },
+    ],
+  }));
+  await until(() => fakeB.sessions.length === 1 && fakeB.sessions[0].submitted.length >= 1);
+  const remoteSess = fakeB.sessions[0];
+
+  ok(await hostRun(opsA, {
+    op: 'room-seat-config',
+    room: roomId,
+    seat: 'codex',
+    mode: 'bypassPermissions',
+    model: 'o3-slow',
+    effort: 'high',
+  }));
+  await sleep(50);
+  releaseModel();
+  await until(() => remoteSess.currentModel === 'o3-slow' && remoteSess.currentEffort === 'high' && remoteSess.currentMode === 'bypassPermissions');
+  const codexOps = fakeB.calls.filter(([k]) => k === `codex/${remoteSess.ref.sessionId}`).map(([, op, val]) => `${op}:${val}`);
+  assert.deepEqual(codexOps.slice(-4), ['mode:bypassPermissions', 'effort:null', 'model:o3-slow', 'effort:high']);
+});
+
+test('dsh-peer falls back to agentDefaultModel when current() is undefined and preserves concurrent setEffort during parseModel', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-peer-fallback-'));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+
+  const chains = new Map(), agents = new Map();
+  const selectCalls = [];
+  let createdSeq = 0;
+  let defaultSel = { provider: 'deepseek', model: 'deepseek-chat' };
+  let catalogGate;
+
+  const makeAgent = (id, cwd, initialSelection) => {
+    let selected = initialSelection ? { ...initialSelection } : undefined;
+    return {
+      status: 'idle',
+      ctx: { plugin() {} },
+      session: { id, header: { cwd, origin: 'user' }, snapshotEvents: () => [] },
+      model: {
+        current: () => selected,
+        select: next => {
+          selectCalls.push([id, next]);
+          selected = { ...next };
+        },
+      },
+    };
+  };
+
+  const ctx = {
+    logger: { warn() {} },
+    on(name, handler, first) {
+      const chain = chains.get(name) ?? chains.set(name, []).get(name);
+      chain[first ? 'unshift' : 'push'](handler);
+      return () => chain.splice(chain.indexOf(handler), 1);
+    },
+    get(name) {
+      if (name === 'agents') return { get: id => agents.get(id), list: () => [...agents.values()] };
+      if (name === 'agentDefaultModel') return { currentSelection: () => defaultSel };
+      if (name === 'llm') {
+        return {
+          listProviders: () => [{ id: 'deepseek' }, { id: 'openai' }],
+          listModels: async provider => {
+            if (catalogGate) await catalogGate;
+            return provider === 'deepseek' ? [{ id: 'deepseek-chat' }] : [{ id: 'gpt-5' }];
+          },
+        };
+      }
+      if (name === 'sessionController') {
+        return {
+          create: async ({ cwd }) => {
+            const id = `d${++createdSeq}`;
+            // Fresh live session starts with agent.model.current() === undefined.
+            agents.set(id, makeAgent(id, cwd, undefined));
+            return { sessionId: id };
+          },
+        };
+      }
+      return undefined;
+    },
+  };
+
+  const dsh = mountDshPeer(ctx, { getPeers: () => ({ asking() {}, knows: () => false }), wanted: () => false });
+  dsh.use({ asking() {}, knows: () => false });
+
+  // 1. Fresh live session with current() === undefined + effort-only open falls back to agentDefaultModel.
+  const k1 = await dsh.driver.open('dsh', '/work', undefined, { effort: 'high' });
+  assert.deepEqual(selectCalls.at(-1), ['d1', { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high' }]);
+  assert.equal(dsh.driver.describe(k1).model, 'deepseek/deepseek-chat');
+  assert.equal(dsh.driver.describe(k1).effort, 'high');
+
+  // 2. Bare model ID not in catalog when current() === undefined resolves provider from agentDefaultModel.
+  const k2 = await dsh.driver.open('dsh', '/work', undefined, { model: 'custom-unlisted' });
+  assert.deepEqual(selectCalls.at(-1), ['d2', { provider: 'deepseek', model: 'custom-unlisted' }]);
+  assert.equal(dsh.driver.describe(k2).model, 'deepseek/custom-unlisted');
+
+  // 3. When BOTH current() and agentDefaultModel are undefined, effort-only setEffort rejects and does NOT falsely advertise effort.
+  defaultSel = undefined;
+  const k3 = await dsh.driver.open('dsh', '/work');
+  await assert.rejects(dsh.driver.setEffort(k3, 'high'), /no model is selected/);
+  assert.equal(dsh.driver.describe(k3).effort, undefined);
+
+  // 4. Concurrent setEffort during async parseModel is preserved instead of overwritten by stale pre-await selection.
+  defaultSel = { provider: 'deepseek', model: 'deepseek-chat' };
+  const k4 = await dsh.driver.open('dsh', '/work', undefined, { model: 'deepseek/deepseek-chat' });
+  let releaseCatalog;
+  catalogGate = new Promise(resolve => { releaseCatalog = resolve; });
+  const switching = dsh.driver.setModel(k4, 'gpt-5');
+  await sleep(10);
+  await dsh.driver.setEffort(k4, 'high');
+  releaseCatalog();
+  catalogGate = undefined;
+  await switching;
+  assert.deepEqual(agents.get('d4').model.current(), { provider: 'openai', model: 'gpt-5', reasoningEffort: 'high' });
+  assert.equal(dsh.driver.describe(k4).model, 'openai/gpt-5');
+  assert.equal(dsh.driver.describe(k4).effort, 'high');
+});
+
+test('configureSeat guards concurrent removal, syncs existing config to live rebound session, rejects duplicate session, and avoids cold afresh', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'room-members-edge-'));
+  const fake = makeRichModule();
+  let modelGate, releaseModel;
+  const origOpen = fake.module.claudeBackend.open;
+  fake.module.claudeBackend.open = async target => {
+    const sess = await origOpen(target);
+    const origSetModel = sess.capabilities.models.set;
+    sess.capabilities.models.set = async args => {
+      if (args.model === 'claude-gated' && modelGate) await modelGate;
+      return origSetModel(args);
+    };
+    return sess;
+  };
+  const hub = new HostHub({ dataRoot: root, maxLive: 8, load: async () => fake.module, peers: [] });
+  t.after(async () => {
+    releaseModel?.();
+    await hub.dispose().catch(() => {});
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+  await hub.list();
+  const ops = hostCommands(hub);
+
+  const { room: roomId } = ok(await hostRun(ops, {
+    op: 'room-open',
+    title: 'Edge cases',
+    cwd: '/work',
+    text: 'Start only first seat',
+    members: [
+      { agent: 'claude', name: 'Active', mode: 'acceptEdits', model: 'claude-opus', effort: 'high', first: true },
+      { agent: 'claude', name: 'Cold', cwd: '/work/cold', first: false },
+    ],
+  }));
+  await until(() => fake.sessions.length === 1 && fake.sessions[0].submitted.length >= 1);
+  const activeKey = `claude/${fake.sessions[0].ref.sessionId}`;
+
+  // 1. Cold unwoken seat: editing `cwd` before first wake does NOT emit spurious `afresh: true`.
+  const coldCfg = ok(await hostRun(ops, { op: 'room-seat-config', room: roomId, seat: 'claude-2', cwd: '/work/cold-2' }));
+  assert.equal(coldCfg.reset, true);
+  assert.equal(coldCfg.seat.cwd, '/work/cold-2');
+  ok(await hostRun(ops, { op: 'room-say', room: roomId, to: 'claude-2', text: 'first wake' }));
+  await until(() => fake.sessions.length === 2 && fake.sessions[1].submitted.length >= 1);
+  assert.equal(fake.sessions[1].cwd, '/work/cold-2');
+  assert.equal(readRoomLog(hub, roomId).all().some(r => r.by === 'claude-2' && r.afresh === true), false, 'cold seat first wake must not emit afresh');
+
+  // 2. Duplicate session rejection: cannot rebind claude-2 to claude's active session handle.
+  const dup = await hostRun(ops, { op: 'room-seat-config', room: roomId, seat: 'claude-2', session: activeKey });
+  assert.equal(dup.ok, false);
+  assert.match(dup.error.message, /already bound/);
+
+  // 3. Rebinding `claude` to a separate already-live session WITHOUT repeating mode/model/effort syncs its existing CRDT overrides.
+  const spareKey = await hub.start({ backendId: 'claude', target: { kind: 'create', cwd: '/work' } });
+  const spareSess = fake.sessions.at(-1);
+  assert.equal(spareSess.currentModel, 'claude-default');
+  assert.equal(spareSess.currentEffort, null);
+  assert.equal(spareSess.currentMode, 'default');
+  const rebound = ok(await hostRun(ops, { op: 'room-seat-config', room: roomId, seat: 'claude', session: spareKey }));
+  assert.equal(rebound.reset, true);
+  assert.equal(spareSess.currentMode, 'acceptEdits', 'existing seat mode synced to newly bound live session');
+  assert.equal(spareSess.currentModel, 'claude-opus', 'existing seat model synced to newly bound live session');
+  assert.equal(spareSess.currentEffort, 'high', 'existing seat effort synced to newly bound live session');
+
+  // 4. Concurrent seat removal during configureSeat's live setModel does NOT throw TypeError.
+  modelGate = new Promise(resolve => { releaseModel = resolve; });
+  const pendingCfg = hostRun(ops, { op: 'room-seat-config', room: roomId, seat: 'claude', model: 'claude-gated' });
+  await sleep(20);
+  ok(await hostRun(ops, { op: 'room-seat-remove', room: roomId, seat: 'claude' }));
+  releaseModel();
+  const cfgAfterRemove = ok(await pendingCfg);
+  assert.equal(cfgAfterRemove.seat.id, 'claude');
+  assert.equal(cfgAfterRemove.seat.model, 'claude-gated');
 });

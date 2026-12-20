@@ -504,7 +504,7 @@ export class Rooms {
     // Keep room.seats in RoomLog.seats() deterministic before() order so all hosts agree on #leads/#finish.
     if (record.seat || record.seatMode || record.seatRebind || record.seatRemove) {
       const prevSeats = room.seats;
-      const prevMeta = new Map([...prevSeats].map(([id, seat]) => [id, { agent: seat.agent, node: seat.node, cwd: seat.cwd }]));
+      const prevMeta = new Map([...prevSeats].map(([id, seat]) => [id, { agent: seat.agent, node: seat.node, cwd: seat.cwd, hadBinding: Boolean(seat.key || seat.handle) }]));
       const ordered = new Map();
       for (const [id, spec] of room.log.seats()) {
         ordered.set(id, applySeatSpec(prevSeats.get(id), spec));
@@ -529,7 +529,12 @@ export class Rooms {
             opening: undefined,
             rebindSeq: (seat.rebindSeq ?? 0) + 1,
           });
-          if (seat.node === this.#self) seat.lost = true;
+          if (seat.node === this.#self) {
+            const hadHistory = Boolean(beforeMeta?.hadBinding)
+              || beforeMeta?.node !== seat.node
+              || room.log.all().some(entry => entry.by === seat.id && (entry.say || entry.add || entry.task));
+            if (hadHistory) seat.lost = true;
+          }
           room.told.delete(seat.id);
         }
       }
@@ -638,19 +643,31 @@ export class Rooms {
       this.look();
       this.#saveState();
       if (!reset && applyLive && seat?.node === this.#self && seat.key) {
-        if (applyMode && seat.mode !== prev?.mode) {
-          const nextMode = seat.mode ?? 'default';
-          void Promise.resolve(this.#peers.setMode(seat.key, nextMode))
-            .then(() => this.look(), error => this.#logger?.warn?.(`rooms: ${seat.id} did not take mode ${nextMode} (${error?.message ?? error})`));
-        }
-        if (seat.model !== prev?.model && seat.model) {
-          void Promise.resolve(this.#peers.setModel?.(seat.key, seat.model))
-            .then(() => this.look(), error => this.#logger?.warn?.(`rooms: ${seat.id} did not take model ${seat.model} (${error?.message ?? error})`));
-        }
-        if (seat.effort !== prev?.effort) {
-          const nextEffort = seat.effort ?? null;
-          void Promise.resolve(this.#peers.setEffort?.(seat.key, nextEffort))
-            .then(() => this.look(), error => this.#logger?.warn?.(`rooms: ${seat.id} did not take effort ${nextEffort ?? 'default'} (${error?.message ?? error})`));
+        const key = seat.key;
+        const modeChanged = applyMode && seat.mode !== prev?.mode;
+        const modelChanged = seat.model !== prev?.model && Boolean(seat.model);
+        const effortChanged = seat.effort !== prev?.effort;
+        if (modeChanged || modelChanged || effortChanged) {
+          const alive = () => !this.#disposed && !room.log.deleted && room.seats.get(id) === seat && seat.key === key;
+          // Apply sequentially (mode -> model -> effort) so a model switch cannot overwrite or clamp effort.
+          void (async () => {
+            let updated = false;
+            if (modeChanged && alive()) {
+              const nextMode = seat.mode ?? 'default';
+              await Promise.resolve(this.#peers.setMode(key, nextMode))
+                .then(() => { updated = true; }, error => this.#logger?.warn?.(`rooms: ${seat.id} did not take mode ${nextMode} (${error?.message ?? error})`));
+            }
+            if (modelChanged && alive() && seat.model) {
+              await Promise.resolve(this.#peers.setModel?.(key, seat.model))
+                .then(() => { updated = true; }, error => this.#logger?.warn?.(`rooms: ${seat.id} did not take model ${seat.model} (${error?.message ?? error})`));
+            }
+            if (effortChanged && alive()) {
+              const nextEffort = seat.effort ?? null;
+              await Promise.resolve(this.#peers.setEffort?.(key, nextEffort))
+                .then(() => { updated = true; }, error => this.#logger?.warn?.(`rooms: ${seat.id} did not take effort ${nextEffort ?? 'default'} (${error?.message ?? error})`));
+            }
+            if (updated && !this.#disposed) this.look();
+          })();
         }
       }
     }
@@ -2349,6 +2366,13 @@ export class Rooms {
       if (cleanSession && (!cleanSession.startsWith(`${nextAgent}/`) || !cleanSession.slice(nextAgent.length + 1).trim())) {
         throw new PeerError(`session ${cleanSession} does not belong to ${nextAgent}`);
       }
+      if (cleanSession) {
+        for (const other of current.seats.values()) {
+          if (other.id !== seat.id && other.node === this.#self && (other.key === cleanSession || other.handle === cleanSession)) {
+            throw new PeerError(`session ${cleanSession} is already bound in this room`);
+          }
+        }
+      }
       const nextCwd = hasCwd ? (rawNextCwd ? (nextNode === this.#self ? folderOf(rawNextCwd) : rawNextCwd) : null) : undefined;
       const nameChanged = hasName && nextName !== (seat.name ?? '');
       if (nameChanged && nextName) assertUniqueSeatName(nextName, current.seats, seat.id);
@@ -2359,7 +2383,7 @@ export class Rooms {
       const shouldReset = Boolean(reset === true || agentChanged || cwdChanged || cleanSession);
 
       if (!shouldReset && !nameChanged && !modeChanged && !modelChanged && !effortChanged) {
-        return { target: current, tx: this.#stage(current.id, current), result: { seatId: seat.id, reset: false, applyHere: false } };
+        return { target: current, tx: this.#stage(current.id, current), result: { seatId: seat.id, seat: seatView(seat), reset: false, applyHere: false } };
       }
 
       const hadLocalBinding = seat.node === this.#self && Boolean(seat.key || seat.handle);
@@ -2377,10 +2401,10 @@ export class Rooms {
           ...(shouldReset ? { reset: true } : {}),
         },
       }, { applyLive: !applyHere });
+      const nextSeat = tx.seats.get(seat.id);
       if (shouldReset) {
         if (cleanSession) {
-          const rebound = tx.seats.get(seat.id);
-          if (rebound) tx.bind(rebound, cleanSession);
+          if (nextSeat) tx.bind(nextSeat, cleanSession);
         } else if (hadLocalBinding) {
           tx.rows.push({ room: current.id, seat: seat.id, handle: null, cwd: null });
         }
@@ -2390,35 +2414,39 @@ export class Rooms {
         tx,
         result: {
           seatId: seat.id,
+          seat: seatView(nextSeat ?? seat),
           reset: shouldReset,
           applyHere: applyHere || Boolean(cleanSession),
-          modeChanged: modeChanged || Boolean(cleanSession && nextMode),
-          modelChanged: modelChanged || Boolean(cleanSession && nextModel),
-          effortChanged: effortChanged || Boolean(cleanSession && nextEffort),
+          modeChanged: modeChanged || Boolean(cleanSession && nextSeat?.mode),
+          modelChanged: modelChanged || Boolean(cleanSession && nextSeat?.model),
+          effortChanged: effortChanged || Boolean(cleanSession && nextSeat?.effort),
         },
       };
     });
 
     const liveSeat = room.seats.get(result.seatId);
     if (result.applyHere && liveSeat?.node === this.#self && liveSeat.key) {
+      const key = liveSeat.key;
+      const alive = () => !this.#disposed && !room.log.deleted && room.seats.get(result.seatId) === liveSeat && liveSeat.key === key;
       let updated = false;
-      if (result.modeChanged) {
+      if (result.modeChanged && alive()) {
         const targetMode = liveSeat.mode ?? 'default';
-        await Promise.resolve(this.#peers.setMode(liveSeat.key, targetMode))
+        await Promise.resolve(this.#peers.setMode(key, targetMode))
           .then(() => { updated = true; }, error => this.#logger?.warn?.(`rooms: ${liveSeat.id} did not take mode ${targetMode} (${error?.message ?? error})`));
       }
-      if (result.modelChanged && liveSeat.model) {
-        await Promise.resolve(this.#peers.setModel?.(liveSeat.key, liveSeat.model))
+      if (result.modelChanged && alive() && liveSeat.model) {
+        await Promise.resolve(this.#peers.setModel?.(key, liveSeat.model))
           .then(() => { updated = true; }, error => this.#logger?.warn?.(`rooms: ${liveSeat.id} did not take model ${liveSeat.model} (${error?.message ?? error})`));
       }
-      if (result.effortChanged) {
+      if (result.effortChanged && alive()) {
         const targetEffort = liveSeat.effort ?? null;
-        await Promise.resolve(this.#peers.setEffort?.(liveSeat.key, targetEffort))
+        await Promise.resolve(this.#peers.setEffort?.(key, targetEffort))
           .then(() => { updated = true; }, error => this.#logger?.warn?.(`rooms: ${liveSeat.id} did not take effort ${targetEffort ?? 'default'} (${error?.message ?? error})`));
       }
-      if (updated) this.look();
+      if (updated && !this.#disposed) this.look();
     }
-    return { seat: seatView(liveSeat), reset: result.reset };
+    const finalSeat = room.seats.get(result.seatId);
+    return { seat: finalSeat ? seatView(finalSeat) : result.seat, reset: result.reset };
   }
 
   /** Rebind a seat to a fresh session, another session handle, or another reachable agent. */
