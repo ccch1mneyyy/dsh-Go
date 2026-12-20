@@ -488,7 +488,6 @@ class RelayHostLink implements HostLink, NetworkInspectableHostLink {
     _delay.cancel();
     await _kickSub?.cancel();
     final client = _client;
-    final connecting = _connecting;
     _client = null;
     if (client != null) {
       if (backend is RelayMultiHostBackend) {
@@ -496,8 +495,6 @@ class RelayHostLink implements HostLink, NetworkInspectableHostLink {
       } else {
         await client.close().catchError((_) {});
       }
-    } else if (connecting && backend is RelayMultiHostBackend) {
-      await (backend as RelayMultiHostBackend).disconnectHost(hostId).catchError((_) {});
     }
     await _statuses.close();
     await _clients.close();
