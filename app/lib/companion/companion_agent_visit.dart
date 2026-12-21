@@ -2271,11 +2271,11 @@ class _CompanionAgentVisit {
     notices?.close();
     notices = null;
     closed = true;
-    lightToolCallsBySource.clear();
-    agent._clearLightThinkings();
     finishPendingArrival(false);
     characterRetry?.cancel();
     stop(discard: true);
+    lightToolCallsBySource.clear();
+    agent._clearLightThinkings();
     fullSession?.close();
     fullSession = null;
     idleTimer?.cancel();

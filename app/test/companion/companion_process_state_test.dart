@@ -733,6 +733,113 @@ void main() {
       expect(her.attachment.lightThinkings, isEmpty);
       expect(her.attachment.lightThinkingsBySource, isEmpty);
     });
+
+    test('detach/close and updateCharacter mid-stream leave no stale lightThinkingsBySource on re-attach', () async {
+      final root = await Directory.systemTemp.createTemp('companion-thinking-close-');
+      final memory = CompanionMemoryOwner(
+        CompanionMemoryStore(sqlite3.openInMemory(), nowMilliseconds: () => 1795309200000),
+        CompanionLocal.at(root),
+        nowMilliseconds: () => 1795309200000,
+      );
+      final streams = <StreamController<List<int>>>[];
+      final container = ProviderContainer(
+        overrides: [
+          activeHostProvider.overrideWith(_LocalHost.new),
+          activeConnectionProvider.overrideWithValue(const AsyncData(null)),
+          companionMemoryOwnerProvider(root.absolute.path).overrideWith((ref) => memory),
+          companionAgentProvider.overrideWith((ref) {
+            final agent = CompanionAgent(
+              ref: ref,
+              memoryTransport: () => CompanionLightMemoryTransport(mind: const CompanionMind.deepseek()),
+              host: () => null,
+              mind: () => const CompanionMind.deepseek(apiKey: 'test-key'),
+              client: () => MockClient.streaming((request, body) async {
+                await body.drain<void>();
+                final stream = StreamController<List<int>>();
+                streams.add(stream);
+                return http.StreamedResponse(stream.stream, 200);
+              }),
+            );
+            ref.onDispose(agent.dispose);
+            return agent;
+          }),
+        ],
+      );
+      final keep = container.listen(companionAgentProvider, (_, _) {});
+      final agent = container.read(companionAgentProvider);
+      await container.read(companionModeProvider.notifier).choose(CompanionMode.light);
+      addTearDown(() async {
+        for (final s in streams) {
+          if (!s.isClosed) await s.close();
+        }
+        keep.close();
+        container.dispose();
+        memory.dispose();
+        await root.delete(recursive: true);
+      });
+
+      // 1. Mid-stream detach/close must not re-insert closed visit's thinking into the next attach().
+      final attachment1 = agent.attach(
+        root: Future.value(root),
+        character: const CompanionCharacter(name: '小鲸'),
+        moves: const CompanionMoves(),
+        ui: TestRoomUi(),
+        mapHandoff: CompanionMapHandoff(container.read(companionMapsProvider)),
+      );
+      await attachment1.openMemory();
+      final turn1 = attachment1.submit('先想想别关闭');
+      await until(() => streams.length == 1);
+      streams[0].add(
+        _sseEvent({
+          'type': 'content_block_delta',
+          'index': 0,
+          'delta': {'type': 'thinking_delta', 'thinking': '旧窗口的流式思考'},
+        }),
+      );
+      await until(() => attachment1.liveThinking?.text == '旧窗口的流式思考');
+
+      attachment1.detach();
+      await streams[0].close();
+      await turn1.timeout(const Duration(seconds: 5));
+      expect(agent.liveThinking, isNull);
+      expect(agent.lightThinkingsBySource, isEmpty);
+
+      final attachment2 = agent.attach(
+        root: Future.value(root),
+        character: const CompanionCharacter(name: '小鲸'),
+        moves: const CompanionMoves(),
+        ui: TestRoomUi(),
+        mapHandoff: CompanionMapHandoff(container.read(companionMapsProvider)),
+      );
+      await attachment2.openMemory();
+      expect(attachment2.lightThinkingsBySource, isEmpty);
+      expect(attachment2.liveThinking, isNull);
+
+      // 2. Character switch mid-stream immediately clears liveThinking and lightThinkingsBySource.
+      final turn2 = attachment2.submit('切换角色前思考');
+      await until(() => streams.length == 2);
+      streams[1].add(
+        _sseEvent({
+          'type': 'content_block_delta',
+          'index': 0,
+          'delta': {'type': 'thinking_delta', 'thinking': '角色A的思考'},
+        }),
+      );
+      await until(() => attachment2.liveThinking?.text == '角色A的思考');
+
+      attachment2.updateCharacter(
+        const CompanionCharacter(name: '另一个伙伴'),
+        const CompanionMoves(),
+        sourceKey: 'role-b',
+      );
+      expect(attachment2.liveThinking, isNull);
+      expect(agent.liveThinking, isNull);
+      expect(attachment2.lightThinkingsBySource, isEmpty);
+      expect(agent.lightThinkingsBySource, isEmpty);
+      await streams[1].close();
+      await turn2.timeout(const Duration(seconds: 5));
+      attachment2.detach();
+    });
   });
 
   group('Full Mode liveThinking observability', () {
@@ -795,8 +902,9 @@ void main() {
       return (container: container, agent: agent, attachment: attachment, peer: peer);
     }
 
-    test('exposes liveThinking during streaming AssistantChatItem.reasoning with stable startedAt and clears on finish', () async {
+    test('exposes liveThinking during streaming reasoning with stable startedAt and clears on spoken text and finish', () async {
       final allowSecondChunk = Completer<void>();
+      final allowSpokenText = Completer<void>();
       final allowFinish = Completer<void>();
 
       final fixture = await openFull(
@@ -837,6 +945,7 @@ void main() {
             'time': 1795260000130,
             'chunk': {'type': 'reasoning-delta', 'index': 0, 'text': '定位问题所在。'},
           });
+          await allowSpokenText.future;
           peer.emitStreamFrame(sessionId, 'try-$turn-1', {
             'type': 'chunk',
             'index': 3,
@@ -887,7 +996,14 @@ void main() {
       allowSecondChunk.complete();
       await until(() => fixture.attachment.liveThinking?.text == '先检查日志，定位问题所在。');
       expect(fixture.attachment.liveThinking!.startedAt, equals(firstStartedAt));
-      expect(fixture.attachment.text, '我查到原因了。');
+      expect(fixture.attachment.text, isEmpty);
+
+      // Once spoken text begins streaming in the same step, liveThinking clears immediately before commit.
+      allowSpokenText.complete();
+      await until(() => fixture.attachment.text == '我查到原因了。');
+      expect(fixture.attachment.running, isTrue);
+      expect(fixture.attachment.liveThinking, isNull);
+      expect(fixture.agent.liveThinking, isNull);
 
       allowFinish.complete();
       await turn.timeout(const Duration(seconds: 5));
@@ -896,6 +1012,67 @@ void main() {
       expect(fixture.attachment.liveThinking, isNull);
       expect(fixture.agent.liveThinking, isNull);
       expect(fixture.attachment.text, '我查到原因了。');
+    });
+
+    test('Full Mode clears liveThinking immediately on streaming tool handoff within the same step', () async {
+      final allowToolStream = Completer<void>();
+      final allowFinish = Completer<void>();
+
+      final fixture = await openFull(
+        onPrompt: (peer, sessionId, text, requestId, turn) async {
+          peer.journal(sessionId, 'turn/start', {'turn': turn});
+          peer.journal(sessionId, 'user/message', {
+            'id': 'u-$turn',
+            'role': 'user',
+            'content': [
+              {'type': 'text', 'text': text},
+            ],
+            'source': {'kind': 'user', 'rpcId': requestId},
+          });
+          peer.journal(sessionId, 'step/start', {'turn': turn, 'step': 1});
+          peer.emitStreamFrame(sessionId, 'try-$turn-1', {
+            'type': 'start',
+            'turn': turn,
+            'step': 1,
+            'startedAfterSeq': peer.records[sessionId]!.length - 1,
+          });
+          peer.emitStreamFrame(sessionId, 'try-$turn-1', {
+            'type': 'chunk',
+            'index': 0,
+            'time': 1795260000123,
+            'chunk': {'type': 'reasoning-delta', 'index': 0, 'text': '准备调用工具查群状态'},
+          });
+          await allowToolStream.future;
+          peer.emitStreamFrame(sessionId, 'try-$turn-1', {
+            'type': 'chunk',
+            'index': 1,
+            'time': 1795260000130,
+            'chunk': {
+              'type': 'tool-call-delta',
+              'index': 1,
+              'id': 'call-h1',
+              'name': 'companion_hive_look',
+              'argumentsDelta': '{"room":"r1"}',
+            },
+          });
+          await allowFinish.future;
+          peer.journal(sessionId, 'turn/end', {
+            'turn': turn,
+            'reason': {'kind': 'completed'},
+          });
+        },
+      );
+
+      final turn = fixture.attachment.submit('查一下蜂巢');
+      await until(() => fixture.attachment.liveThinking?.text == '准备调用工具查群状态');
+
+      allowToolStream.complete();
+      await until(() => fixture.attachment.liveThinking == null);
+      expect(fixture.attachment.running, isTrue);
+      expect(fixture.agent.liveThinking, isNull);
+
+      allowFinish.complete();
+      await turn.timeout(const Duration(seconds: 5));
     });
 
     test('Full Mode clears liveThinking when streaming stops mid-turn and on stop()', () async {

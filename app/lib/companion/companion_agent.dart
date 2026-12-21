@@ -261,7 +261,9 @@ class CompanionAgent extends ChangeNotifier {
         updated = true;
       }
     }
-    if (updated) {
+    if (run.discard) {
+      if (_lightThinkingsBySource.remove(run.source['id']) != null) changed = true;
+    } else if (updated) {
       _recordLightThinkings(run.source['id']! as String, run.lightThinkings);
       changed = true;
     }

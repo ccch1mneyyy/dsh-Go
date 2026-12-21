@@ -421,6 +421,7 @@ class _CompanionFullSession {
       }
       final parts = <String>[];
       var ourInputIsLatest = true;
+      var sawTrailingTool = false;
       AssistantChatItem? activeReasoningItem;
       for (final item in state.items.reversed) {
         if (item is UserChatItem) {
@@ -429,15 +430,22 @@ class _CompanionFullSession {
           // A later person also spoke in this session. Their reply and
           // pending controls do not belong to this room input.
           ourInputIsLatest = false;
+          sawTrailingTool = false;
           parts.clear();
           activeReasoningItem = null;
+        } else if (item is ToolChatItem) {
+          if (ourInputIsLatest && activeReasoningItem == null) {
+            sawTrailingTool = true;
+          }
         } else if (item is AssistantChatItem &&
             item.rowKey?.startsWith('m${trace.turn}.') == true &&
             !previousSteps!.contains(item.rowKey)) {
           if (ourInputIsLatest &&
+              !sawTrailingTool &&
               activeReasoningItem == null &&
               item.streaming &&
-              item.reasoning.trim().isNotEmpty) {
+              item.reasoning.trim().isNotEmpty &&
+              item.text.trim().isEmpty) {
             activeReasoningItem = item;
           }
           if (item.text.isNotEmpty) {
@@ -498,7 +506,11 @@ class _CompanionFullSession {
       }
       CompanionLiveThinking? hostThinking;
       String? hostThinkingItemId;
-      if (ourInputIsLatest && trace.running && trace.endSeq == null && activeReasoningItem != null) {
+      if (ourInputIsLatest &&
+          trace.running &&
+          trace.endSeq == null &&
+          hostLive == null &&
+          activeReasoningItem != null) {
         final startedAt =
             run.hostLiveThinkingItemId == activeReasoningItem.id && run.hostLiveThinking != null
             ? run.hostLiveThinking!.startedAt
