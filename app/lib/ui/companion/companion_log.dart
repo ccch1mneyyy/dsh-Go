@@ -1179,7 +1179,7 @@ class _CompanionLogState extends State<CompanionLog> {
         }
       }
       child = Padding(
-        padding: EdgeInsets.only(top: row.first ? 0 : 10),
+        padding: EdgeInsets.only(top: row.first ? 0 : 12, bottom: 2),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

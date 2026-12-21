@@ -27,7 +27,6 @@ import 'package:dsh_app/state/hive_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/ui/chat/tool_view.dart';
-import 'package:dsh_app/ui/chat/widgets/stream_row.dart' show StreamThread;
 import 'package:dsh_app/ui/chat/widgets/thinking_pill.dart' show ThinkingTicker;
 import 'package:dsh_app/ui/common/typing_indicator.dart';
 import 'package:dsh_app/ui/companion/companion_chrome.dart';
@@ -571,13 +570,11 @@ void main() {
         // Combined thinking duration: 1.2s + 0.9s = 2.1s; 2 Hive tools -> '思考 2.1 秒 · 蜂巢管理 2 项'
         expect(find.text('思考 2.1 秒 · 蜂巢管理 2 项'), findsOneWidget);
 
-        // Expand unified process card -> shows combined thinking well + StreamThread with both embedded tool cards.
+        // Expand unified process row -> shows borderless thinking prose + CompanionProcessRail with both embedded tool rows.
         await tester.tap(find.text('思考 2.1 秒 · 蜂巢管理 2 项'));
         await pumpFrame();
         expect(find.byKey(const ValueKey('companion-process-thinking-well')), findsOneWidget);
-        expect(find.text('思考过程'), findsOneWidget);
-        expect(find.text('调用过程 · 2 步'), findsOneWidget);
-        expect(find.byType(StreamThread), findsOneWidget);
+        expect(find.byType(CompanionProcessRail), findsOneWidget);
         expect(find.byKey(const ValueKey('companion-process-tool-t1')), findsOneWidget);
         expect(find.byKey(const ValueKey('companion-process-tool-t2')), findsOneWidget);
         expect(find.byType(CompanionHiveCard), findsOneWidget);
@@ -826,13 +823,11 @@ void main() {
         expect(find.byType(CompanionProcessCard), findsOneWidget);
         expect(find.text('已经按你的要求调整好群成员啦。'), findsOneWidget);
 
-        // Expand unified CompanionProcessCard -> verifies Light Mode thinking AND both Hive tools are inside!
+        // Expand unified CompanionProcessCard -> verifies Light Mode thinking AND both Hive tools are inside the borderless rail!
         await tester.tap(find.byKey(const ValueKey('companion-process-header')));
         await settle(6);
         expect(find.byKey(const ValueKey('companion-process-thinking-well')), findsOneWidget);
-        expect(find.text('思考过程'), findsOneWidget);
-        expect(find.text('调用过程 · 2 步'), findsOneWidget);
-        expect(find.byType(StreamThread), findsOneWidget);
+        expect(find.byType(CompanionProcessRail), findsOneWidget);
         expect(find.byKey(const ValueKey('companion-process-tool-lt-inv')), findsOneWidget);
         expect(find.byKey(const ValueKey('companion-process-tool-lt-kick')), findsOneWidget);
 

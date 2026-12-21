@@ -8,10 +8,8 @@ import 'package:dsh_app/companion/companion_appearance.dart';
 import 'package:dsh_app/companion/companion_tool_state.dart' show CompanionLiveTool;
 import 'package:dsh_app/l10n/gen/app_localizations.dart';
 import 'package:dsh_app/ui/chat/render/markdown_body.dart';
-import 'package:dsh_app/ui/chat/widgets/stream_row.dart' show StreamThread;
 import 'package:dsh_app/ui/chat/widgets/thinking_pill.dart' show ThinkingTicker;
 import 'package:dsh_app/ui/common/think_glyph.dart';
-import 'package:dsh_app/ui/common/tool_glyph.dart';
 import 'package:dsh_app/ui/companion/companion_backdrop.dart';
 import 'package:dsh_app/ui/companion/companion_process_card.dart';
 import 'package:dsh_app/ui/companion/companion_tool_card.dart';
@@ -146,8 +144,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const ValueKey('companion-process-thinking-well')), findsOneWidget);
-      expect(find.text('思考过程'), findsOneWidget);
+      expect(find.byType(CompanionProcessRail), findsOneWidget);
       expect(find.byType(MarkdownBody), findsOneWidget);
+      expect(find.byType(GlassSurface), findsNothing);
       expect(find.byKey(const ValueKey('companion-process-tools-rail')), findsNothing);
 
       // Tap again to collapse cleanly.
@@ -171,23 +170,24 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.byType(ToolGlyph), findsOneWidget);
+      expect(find.byIcon(AppIcons.addMember), findsOneWidget);
       expect(find.text('邀请入群'), findsOneWidget);
       expect(find.text('登录重构'), findsOneWidget);
       expect(find.text('0.9 秒'), findsOneWidget);
+      // Zero outer GlassSurface box — pure borderless editorial layout.
+      expect(find.byType(GlassSurface), findsNothing);
 
-      // Expand unified card, then expand embedded tool sub-card and tap Open Room.
+      // Expand unified row, then expand embedded tool row and tap inline Open Room link.
       await tester.tap(find.byKey(const ValueKey('companion-process-header')));
       await tester.pumpAndSettle();
-      expect(find.byType(StreamThread), findsOneWidget);
+      expect(find.byType(CompanionProcessRail), findsOneWidget);
       expect(find.byKey(const ValueKey('companion-process-tool-t-invite')), findsOneWidget);
-      // Embedded tool card has NO redundant outer GlassSurface (only the outer process card uses GlassSurface).
-      expect(find.byType(GlassSurface), findsOneWidget);
+      expect(find.byType(GlassSurface), findsNothing);
 
       await tester.tap(find.byKey(const ValueKey('companion-tool-header-t-invite')));
       await tester.pumpAndSettle();
-      expect(find.text('参数'), findsOneWidget);
-      expect(find.text('结果'), findsOneWidget);
+      expect(find.text('成员'), findsOneWidget);
+      expect(find.text('Codex审查 · o3 · 高'), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('companion-tool-open-room-t-invite')));
       await tester.pump();
@@ -216,14 +216,28 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const ValueKey('companion-process-thinking-well')), findsOneWidget);
-      expect(find.text('思考过程'), findsOneWidget);
-      expect(find.text('调用过程 · 2 步'), findsOneWidget);
-      expect(find.byType(StreamThread), findsOneWidget);
+      expect(find.byType(CompanionProcessRail), findsOneWidget);
       expect(find.text('+ 入群'), findsOneWidget);
       expect(find.text('Codex审查'), findsOneWidget);
       expect(find.text('重开会话'), findsOneWidget);
-      // Still only 1 GlassSurface (outer capsule) because tool sub-cards use embedded: true!
-      expect(find.byType(GlassSurface), findsOneWidget);
+      // Borderless editorial layout: zero nested GlassSurface boxes.
+      expect(find.byType(GlassSurface), findsNothing);
+
+      // Strict 3-axis alignment check: header summary left == thinking prose left == tool row left;
+      // header chevron right == embedded tool chevron right.
+      final headerSummaryLeft = tester.getTopLeft(find.text('思考 2.4 秒 · 蜂巢管理 2 项')).dx;
+      final thinkingLeft = tester.getTopLeft(find.byKey(const ValueKey('companion-process-thinking-well'))).dx;
+      final toolLeft = tester.getTopLeft(find.byKey(const ValueKey('companion-process-tool-t-invite'))).dx;
+      expect(thinkingLeft, moreOrLessEquals(headerSummaryLeft, epsilon: 0.5));
+      expect(toolLeft, moreOrLessEquals(headerSummaryLeft, epsilon: 0.5));
+
+      final chevrons = find.byIcon(AppIcons.expand);
+      expect(chevrons, findsNWidgets(3));
+      final headerChevronRight = tester.getRect(chevrons.at(0)).right;
+      final tool1ChevronRight = tester.getRect(chevrons.at(1)).right;
+      final tool2ChevronRight = tester.getRect(chevrons.at(2)).right;
+      expect(tool1ChevronRight, moreOrLessEquals(headerChevronRight, epsilon: 0.5));
+      expect(tool2ChevronRight, moreOrLessEquals(headerChevronRight, epsilon: 0.5));
     });
 
     testWidgets('active streaming thinking displays ThinkingOrb + ThinkingTicker when collapsed and MarkdownBody when expanded', (
@@ -318,8 +332,9 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        expect(find.text('思考过程'), findsOneWidget);
-        expect(find.text('调用过程 · 2 步'), findsOneWidget);
+        expect(find.byKey(const ValueKey('companion-process-thinking-well')), findsOneWidget);
+        expect(find.byKey(const ValueKey('companion-process-tools-rail')), findsOneWidget);
+        expect(find.byType(GlassSurface), findsNothing);
       }
     });
   });
@@ -354,7 +369,7 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.byType(ToolGlyph), findsOneWidget);
+      expect(find.byIcon(AppIcons.configure), findsOneWidget);
       expect(find.text('调整成员配置 · Codex审查'), findsOneWidget);
       expect(find.byKey(const ValueKey('companion-live-process-elapsed')), findsNothing);
 

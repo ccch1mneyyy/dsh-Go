@@ -7,7 +7,6 @@ import 'dart:convert';
 import 'package:dsh_app/l10n/gen/app_localizations.dart';
 import 'package:dsh_app/themes/semantic_colors.dart';
 import 'package:dsh_app/ui/chat/tool_view.dart';
-import 'package:dsh_app/ui/chat/widgets/stream_row.dart' show StreamThread;
 import 'package:dsh_app/ui/chat/widgets/tool_row.dart' show ToolDetail;
 import 'package:dsh_app/ui/common/fluid_bits.dart' show DrawnCheck, QuietArc;
 import 'package:dsh_app/ui/common/tool_glyph.dart';
@@ -287,11 +286,13 @@ void main() {
       expect(openedRoom, 'r1');
       expect(find.byKey(const ValueKey('companion-tool-open-room-inv-1')), findsNothing);
 
-      // Tapping card header expands structured parameters & Open Room button.
+      // Tapping row header expands concise non-redundant key-value facts & inline Open Room link.
       await tester.tap(find.byKey(const ValueKey('companion-tool-header-inv-1')));
       await tester.pumpAndSettle();
-      expect(find.text('参数'), findsOneWidget);
-      expect(find.text('结果'), findsOneWidget);
+      expect(find.text('工作目录'), findsOneWidget);
+      expect(find.text('/work/backend'), findsOneWidget);
+      expect(find.text('权限'), findsOneWidget);
+      expect(find.text('成员'), findsNothing);
       expect(find.byKey(const ValueKey('companion-tool-open-room-inv-1')), findsOneWidget);
 
       openedRoom = null;
@@ -546,11 +547,11 @@ void main() {
       // While collapsed, active running item is shown inline below header.
       expect(find.byKey(const ValueKey('companion-tool-group-live-g4')), findsOneWidget);
 
-      // Expand into StreamThread rail with all 4 items.
+      // Expand into CompanionProcessRail with all 4 items.
       await tester.tap(find.byKey(const ValueKey('companion-tool-group-header')));
       await tester.pump(const Duration(milliseconds: 350));
 
-      expect(find.byType(StreamThread), findsOneWidget);
+      expect(find.byType(CompanionProcessRail), findsOneWidget);
       expect(find.byKey(const ValueKey('companion-tool-group-item-g1')), findsOneWidget);
       expect(find.byKey(const ValueKey('companion-tool-group-item-g2')), findsOneWidget);
       expect(find.byKey(const ValueKey('companion-tool-group-item-g3')), findsOneWidget);
