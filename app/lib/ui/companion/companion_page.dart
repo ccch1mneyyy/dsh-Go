@@ -295,7 +295,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   /// What is under the open log (her input, a question of her host's), as laid out.
   double _bottomHeight = _composerRoom;
   ({
-    (CompanionMemoryStore, int, int, String?, String, int, String?, int, int) key,
+    (CompanionMemoryStore, int, int, String?, String, int, String?, int, int, bool) key,
     List<CompanionLogEntry> entries,
   })?
   _savedLightLog;
@@ -3039,7 +3039,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     setState(() => _bottomHeight = height);
   }
 
-  List<CompanionLogEntry> get _visibleLightEntries {
+  List<CompanionLogEntry> _visibleLightEntries({required bool includeThinking}) {
     List<CompanionLogEntry> read(List<CompanionLine> lines, {bool legacy = false, String? speaking}) => [
       for (final entry in companionLogFromLight(lines, speaking: speaking))
         if (legacy && entry.speaker == CompanionLogSpeaker.her)
@@ -3070,8 +3070,13 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       final hive = ref.read(companionHiveProvider).rooms;
       final toolsBySource = _attachment.lightToolCallsBySource;
       final activeLightCalls = _attachment.lightToolCalls;
-      final thinkingsBySource = _attachment.lightThinkingsBySource;
-      final activeLightThinkings = _attachment.lightThinkings;
+      final thinkingsBySource = includeThinking
+          ? _attachment.lightThinkingsBySource
+          : const <String, List<CompanionLightThinking>>{};
+      final activeLightThinkings = includeThinking
+          ? _attachment.lightThinkings
+          : const <CompanionLightThinking>[];
+      final activeSourceId = _attachment.sourceId;
       CompanionLogEntry lightToolEntry(CompanionLightToolCall call) => CompanionLogEntry.fromLightTool(
         call,
         resolvedRoomTitle: call.resolvedRoomTitle ?? (call.resolvedRoomId == null ? null : _hiveRoomTitle(call.resolvedRoomId!)),
@@ -3114,40 +3119,42 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
         }
         final placedThinkingIds = <String>{};
         final placedToolIds = <String>{};
-        final entries = <CompanionLogEntry>[
-          for (final (index, row) in rows.indexed)
-            if ((row['session_id']! as String).startsWith('light:') &&
-                (row['character_id'] == null || row['character_id'] == role)) ...[
-              for (final entry in read([
-                row['role'] == 'user'
-                    ? CompanionLine.user(row['text']! as String)
-                    : CompanionLine.her(row['text']! as String),
-              ], legacy: row['character_id'] == null))
-                ?timed(entry, row),
-              ...lightProcessEntries(
-                thinkingsBySource[row['id']! as String] ?? const <CompanionLightThinking>[],
-                toolsBySource[row['id']! as String] ?? const <CompanionLightToolCall>[],
-                placedThinkingIds,
-                placedToolIds,
-              ),
-              for (final room in opened[index] ?? const <String>[]) CompanionLogEntry.room(room),
-            ],
-        ];
-        // Active or unsolicited thinking & tool calls whose source has no light user row stay visible before her reply.
-        entries.addAll(
-          lightProcessEntries(
-            [
-              for (final list in thinkingsBySource.values) ...list,
-              ...activeLightThinkings,
-            ],
-            [
-              for (final list in toolsBySource.values) ...list,
-              ...activeLightCalls,
-            ],
-            placedThinkingIds,
-            placedToolIds,
-          ),
-        );
+        // Only attach process entries for sources still present in memory_messages,
+        // so erased chat sources never reappear when showProcess is toggled on.
+        final entries = <CompanionLogEntry>[];
+        for (final (index, row) in rows.indexed) {
+          if (!(row['session_id']! as String).startsWith('light:') ||
+              (row['character_id'] != null && row['character_id'] != role)) {
+            continue;
+          }
+          final rowId = row['id']! as String;
+          for (final entry in read([
+            row['role'] == 'user'
+                ? CompanionLine.user(row['text']! as String)
+                : CompanionLine.her(row['text']! as String),
+          ], legacy: row['character_id'] == null)) {
+            final t = timed(entry, row);
+            if (t != null) entries.add(t);
+          }
+          final isActiveSource = activeSourceId != null && rowId == activeSourceId;
+          entries.addAll(
+            lightProcessEntries(
+              [
+                ...?thinkingsBySource[rowId],
+                if (isActiveSource) ...activeLightThinkings,
+              ],
+              [
+                ...?toolsBySource[rowId],
+                if (isActiveSource) ...activeLightCalls,
+              ],
+              placedThinkingIds,
+              placedToolIds,
+            ),
+          );
+          for (final room in opened[index] ?? const <String>[]) {
+            entries.add(CompanionLogEntry.room(room));
+          }
+        }
         return entries;
       }
 
@@ -3172,13 +3179,15 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
             Object.hash(call.id, call.status, call.finishedAt, call.resolvedRoomId, call.resolvedRoomTitle, call.error),
         ]),
       );
-      final thinkingSig = Object.hash(
-        Object.hashAll([
-          for (final entry in thinkingsBySource.entries)
-            Object.hash(entry.key, entry.value.length, Object.hashAll(entry.value)),
-        ]),
-        Object.hashAll(activeLightThinkings),
-      );
+      final thinkingSig = includeThinking
+          ? Object.hash(
+              Object.hashAll([
+                for (final entry in thinkingsBySource.entries)
+                  Object.hash(entry.key, entry.value.length, Object.hashAll(entry.value)),
+              ]),
+              Object.hashAll(activeLightThinkings),
+            )
+          : 0;
       final key = (
         store,
         archive['next_seq']! as int,
@@ -3189,6 +3198,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
         hive.lastOrNull?.id,
         toolSig,
         thinkingSig,
+        includeThinking,
       );
       final previous = _savedLightLog;
       if (previous != null && previous.key == key) return previous.entries;
@@ -3293,6 +3303,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
               turns: chat.turns,
               roomTitleFor: _hiveRoomTitle,
               olderToCome: chat.hasMoreHistory,
+              includeThinking: showProcess,
             ),
             name: name,
             onClose: _closeLog,
@@ -3350,7 +3361,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     ref.watch(companionHiveProvider.select((hive) => (hive.rooms.length, hive.rooms.lastOrNull?.id)));
     return CompanionLog(
       key: const ValueKey('log-phone'),
-      entries: _visibleLightEntries,
+      entries: _visibleLightEntries(includeThinking: showProcess),
       name: name,
       onClose: _closeLog,
       // The log of this phone, opened from her menu, is something over her room.
@@ -4147,7 +4158,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   /// for 记忆 and 交代的事, which the sections already have as pages.
   List<Widget> _panel(L10n l10n, void Function(VoidCallback action, {bool stage}) run, {required bool tiles}) {
     final light = _light;
-    late final hasLightEntries = _visibleLightEntries.isNotEmpty;
+    late final hasLightEntries =
+        _visibleLightEntries(includeThinking: ref.read(companionShowProcessProvider)).isNotEmpty;
     final credit = [
       if (_character.author case final author?) l10n.companionCreditAuthor(author),
       ?_character.license,

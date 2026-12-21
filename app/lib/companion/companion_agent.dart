@@ -222,6 +222,16 @@ class CompanionAgent extends ChangeNotifier {
 
   void _clearLightThinkings() => _lightThinkingsBySource.clear();
 
+  void _pruneLightThinkings(Set<String> existingSourceIds) {
+    _lightThinkingsBySource.removeWhere((sourceId, _) => !existingSourceIds.contains(sourceId));
+    final run = _run;
+    if (run != null && !existingSourceIds.contains(run.source['id'])) {
+      run.lightThinkings.clear();
+      run.activeLightThinkingIndex = null;
+      run.phoneLiveThinking = null;
+    }
+  }
+
   void _appendLightThinking(_CompanionAgentRun run, String requestId, String delta) {
     if (delta.isEmpty || !run.running || run.cancelled || !_current(run)) return;
     final activeIndex = run.activeLightThinkingIndex;
@@ -253,19 +263,25 @@ class CompanionAgent extends ChangeNotifier {
     var changed = run.phoneLiveThinking != null;
     run.phoneLiveThinking = null;
     run.activeLightThinkingIndex = null;
-    final at = finishedAt ?? DateTime.now();
-    var updated = false;
-    for (var i = 0; i < run.lightThinkings.length; i++) {
-      if (run.lightThinkings[i].streaming) {
-        run.lightThinkings[i] = run.lightThinkings[i].copyWith(streaming: false, finishedAt: at);
-        updated = true;
-      }
-    }
     if (run.discard) {
+      if (run.lightThinkings.isNotEmpty) {
+        run.lightThinkings.clear();
+        changed = true;
+      }
       if (_lightThinkingsBySource.remove(run.source['id']) != null) changed = true;
-    } else if (updated) {
-      _recordLightThinkings(run.source['id']! as String, run.lightThinkings);
-      changed = true;
+    } else {
+      final at = finishedAt ?? DateTime.now();
+      var updated = false;
+      for (var i = 0; i < run.lightThinkings.length; i++) {
+        if (run.lightThinkings[i].streaming) {
+          run.lightThinkings[i] = run.lightThinkings[i].copyWith(streaming: false, finishedAt: at);
+          updated = true;
+        }
+      }
+      if (updated) {
+        _recordLightThinkings(run.source['id']! as String, run.lightThinkings);
+        changed = true;
+      }
     }
     if (notify && changed && !_disposed && identical(_run, run)) notifyListeners();
   }
@@ -706,7 +722,7 @@ class CompanionAgent extends ChangeNotifier {
               run.phoneLiveTool = null;
               run.phoneLiveToolCallId = null;
             }
-            if (recordLight && lightIndex >= 0 && lightIndex < run.lightToolCalls.length) {
+            if (recordLight && !run.discard && lightIndex >= 0 && lightIndex < run.lightToolCalls.length) {
               final current = run.lightToolCalls[lightIndex];
               if (current.status == CompanionLightToolStatus.running) {
                 final finishedAt = DateTime.now();
@@ -1229,18 +1245,23 @@ class CompanionAgent extends ChangeNotifier {
     run.hostLiveThinking = null;
     run.hostLiveThinkingItemId = null;
     _cancelPendingHiveApproval(run);
-    var updatedLight = false;
-    final cancelledAt = DateTime.now();
-    for (var i = 0; i < run.lightToolCalls.length; i++) {
-      if (run.lightToolCalls[i].status == CompanionLightToolStatus.running) {
-        run.lightToolCalls[i] = run.lightToolCalls[i].copyWith(
-          status: CompanionLightToolStatus.cancelled,
-          finishedAt: cancelledAt,
-        );
-        updatedLight = true;
+    if (discard) {
+      run.lightToolCalls.clear();
+      _visit?.lightToolCallsBySource.remove(run.source['id']);
+    } else {
+      var updatedLight = false;
+      final cancelledAt = DateTime.now();
+      for (var i = 0; i < run.lightToolCalls.length; i++) {
+        if (run.lightToolCalls[i].status == CompanionLightToolStatus.running) {
+          run.lightToolCalls[i] = run.lightToolCalls[i].copyWith(
+            status: CompanionLightToolStatus.cancelled,
+            finishedAt: cancelledAt,
+          );
+          updatedLight = true;
+        }
       }
+      if (updatedLight) _visit?.syncLightToolCalls(run.source['id']! as String, run.lightToolCalls);
     }
-    if (updatedLight) _visit?.syncLightToolCalls(run.source['id']! as String, run.lightToolCalls);
     // A photo she is looking at for this turn is a request of its own.
     for (final abort in run.aborts.toList()) {
       abort();

@@ -330,6 +330,8 @@ String companionLogScreenWords(String text) {
 /// merge by speaking time; other host items keep journal order. [artifacts]
 /// are the files her turns left, each after its turn;
 /// [olderToCome] while earlier turns are still to be fetched.
+/// [includeThinking] controls whether [AssistantChatItem.reasoning] emits
+/// [CompanionLogEntry.thinking] entries (defaults to `true`).
 List<CompanionLogEntry> companionLogFromChat(
   List<ChatItem> items, {
   Map<String, String> emotions = const {},
@@ -340,6 +342,7 @@ List<CompanionLogEntry> companionLogFromChat(
   List<TurnTrace> turns = const [],
   String? Function(String roomId)? roomTitleFor,
   bool olderToCome = false,
+  bool includeThinking = true,
 }) {
   // Items don't change once made (an update is a new item), so what one reads
   // as is kept with it; her labels changing starts over.
@@ -431,7 +434,7 @@ List<CompanionLogEntry> companionLogFromChat(
     final List<CompanionLogEntry> kept;
     if (item is ToolChatItem) {
       kept = [?_entryOf(item, emotions, actions, span: spansByCallId[item.callId], roomTitleFor: roomTitleFor)];
-    } else if (item is AssistantChatItem && !item.screenLine && item.reasoning.trim().isNotEmpty) {
+    } else if (includeThinking && item is AssistantChatItem && !item.screenLine && item.reasoning.trim().isNotEmpty) {
       final modelSpan = modelSpanFor(item);
       final rawDuration = modelSpan?.duration;
       final thinkingDuration = rawDuration != null && !rawDuration.isNegative ? rawDuration : null;

@@ -16,6 +16,7 @@ import 'dart:io';
 import 'package:dsh_app/companion/companion_agent.dart';
 import 'package:dsh_app/companion/companion_hive.dart';
 import 'package:dsh_app/companion/companion_keeper.dart';
+import 'package:dsh_app/companion/companion_memory.dart';
 import 'package:dsh_app/companion/companion_memory_worker.dart' show CompanionLightMemoryTransport;
 import 'package:dsh_app/companion/companion_mind.dart';
 import 'package:dsh_app/companion/companion_pack.dart';
@@ -375,6 +376,38 @@ void main() {
       ]);
       expect(streamingFollowedByTool.first.speaker, CompanionLogSpeaker.thinking);
       expect(streamingFollowedByTool.first.streaming, isFalse);
+
+      // 3. includeThinking: false omits thinking entries while preserving spoken text and tools.
+      final withoutThinking = companionLogFromChat(
+        [
+          UserChatItem(seq: 1, time: t0, text: '帮我查一下蜂巢', images: const [], files: const []),
+          AssistantChatItem(id: 'a2', seq: 2, rowKey: 'm1.1', time: t0.add(const Duration(seconds: 2)), text: '', reasoning: '先看看在线设备和群聊'),
+          ToolChatItem(
+            callId: 'c1',
+            seq: 3,
+            name: 'companion_hive_look',
+            arguments: '{}',
+            status: ToolStatus.succeeded,
+            resultParts: [TextPart(jsonEncode({'ok': true, 'devices': [], 'rooms': [], 'totalRooms': 0}))],
+          ),
+          AssistantChatItem(
+            id: 'a5',
+            seq: 5,
+            rowKey: 'm1.2',
+            time: t0.add(const Duration(seconds: 5)),
+            text: '看好了，目前一切正常。',
+            reasoning: '汇总结果回复给主人',
+          ),
+        ],
+        turns: turns,
+        includeThinking: false,
+      );
+      expect(withoutThinking.map((e) => e.speaker), [
+        CompanionLogSpeaker.you,
+        CompanionLogSpeaker.narration,
+        CompanionLogSpeaker.her,
+      ]);
+      expect(withoutThinking.where((e) => e.speaker == CompanionLogSpeaker.thinking), isEmpty);
     });
   });
 
@@ -852,11 +885,184 @@ void main() {
         expect(container.read(companionShowProcessProvider), isFalse);
         expect(find.byType(CompanionProcessCard), findsNothing);
         expect(find.text('已经按你的要求调整好群成员啦。'), findsOneWidget);
+        expect(
+          tester.widget<CompanionLog>(find.byType(CompanionLog)).entries.where(
+            (e) => e.speaker == CompanionLogSpeaker.thinking,
+          ),
+          isEmpty,
+        );
 
         await tester.pumpWidget(const SizedBox());
         await tester.pump(const Duration(seconds: 20));
       },
     );
+
+    testWidgets('erased Light Mode chat sources do not reappear in process log when showProcess is enabled', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final root = _makeTempPackRoot('companion-process-erased-source');
+      final pcWatch = TestWatch();
+      final room = TestRoom('r1', '登录重构', const [], () => testMorning)
+        ..addSeatRecord(id: 'claude', agent: 'claude', label: 'Claude', name: '架构师');
+      final sources = [
+        testDevice(HostRef.local, '这台手机', const ['dsh']),
+        testDevice(testPc, '书房电脑', const ['claude'], watch: pcWatch, rooms: [room]),
+      ];
+
+      final replies = [
+        _sseReply(
+          thinking: '保留的内部推理',
+          toolUses: const [(id: 'lt-keep', name: 'hive_look', input: <String, Object?>{})],
+        ),
+        _sseReply(text: '这条普通记录会保留。'),
+        _sseReply(
+          thinking: '需要抹除的私密推理',
+          toolUses: const [(id: 'lt-erase', name: 'hive_look', input: <String, Object?>{})],
+        ),
+        _sseReply(text: '这条私密记录稍后会抹除。'),
+      ];
+      var reqCount = 0;
+
+      SharedPreferences.setMockInitialValues({
+        'companion_touch_hint_done': true,
+        'companion_home_hint_done': true,
+        'companion.show_process': true,
+        'companion_hive_rooms': jsonEncode([_keptRoom('r1', '登录重构').toJson()]),
+      });
+
+      CompanionStageEvents? events;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            companionModeProvider.overrideWith(_LightModeSetting.new),
+            activeHostProvider.overrideWith(_FixedHost.new),
+            settingsProvider.overrideWith(_FixedSettings.new),
+            activeConnectionProvider.overrideWithValue(
+              AsyncData(
+                HostConnection(client: DshClient(DshConnection(Uri.parse('http://127.0.0.1:9'))), isLocal: false),
+              ),
+            ),
+            companionPhoneKeeperProvider.overrideWithValue((_) => FakePhoneKeeper()),
+            hiveSourcesProvider.overrideWithValue(sources),
+            hiveClockProvider.overrideWithValue(() => hiveNow),
+            companionAgentProvider.overrideWith((ref) {
+              final agent = CompanionAgent(
+                ref: ref,
+                memoryTransport: () => CompanionLightMemoryTransport(mind: const CompanionMind.deepseek()),
+                host: () => null,
+                mind: () => const CompanionMind.deepseek(apiKey: 'test-key'),
+                client: () => MockClient((_) async {
+                  reqCount++;
+                  return reqCount > replies.length ? http.Response('', 503) : replies[reqCount - 1];
+                }),
+              );
+              ref.onDispose(agent.dispose);
+              return agent;
+            }),
+          ],
+          child: MaterialApp(
+            theme: buildDarkTheme(),
+            localizationsDelegates: L10n.localizationsDelegates,
+            supportedLocales: L10n.supportedLocales,
+            locale: const Locale('zh'),
+            home: CompanionPage(
+              storeOverride: CompanionPackStore(root),
+              stageBuilder: (_, e) {
+                events = e;
+                return const SizedBox.expand();
+              },
+            ),
+          ),
+        ),
+      );
+
+      Future<void> settle([int rounds = 8]) async {
+        for (var i = 0; i < rounds; i++) {
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+      }
+
+      for (var i = 0; i < 40 && events == null; i++) {
+        await settle(4);
+      }
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      events!.onReady();
+      await settle();
+
+      final container = ProviderScope.containerOf(tester.element(find.byType(CompanionPage)));
+      expect(container.read(companionShowProcessProvider), isTrue);
+
+      Future<void> sendAndWait(String text, String expectedReply) async {
+        await tester.enterText(find.byType(TextField), text);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+        await tester.tap(find.byKey(const ValueKey('send')));
+        for (var i = 0; i < 40; i++) {
+          await settle(2);
+          if (find.text(expectedReply).evaluate().isNotEmpty) break;
+        }
+        await settle(4);
+      }
+
+      await sendAndWait('保留这条对话', '这条普通记录会保留。');
+      await sendAndWait('抹除这条秘密', '这条私密记录稍后会抹除。');
+
+      // Open full-screen Light Mode log with showProcess == true -> both turns' thinking and tools are visible.
+      await tester.tap(find.byIcon(AppIcons.history).first);
+      await settle(6);
+      final beforeEntries = tester.widget<CompanionLog>(find.byType(CompanionLog)).entries;
+      expect(beforeEntries.any((e) => e.text == '保留的内部推理'), isTrue);
+      expect(beforeEntries.any((e) => e.toolEntry?.id == 'lt-keep'), isTrue);
+      expect(beforeEntries.any((e) => e.text == '需要抹除的私密推理'), isTrue);
+      expect(beforeEntries.any((e) => e.toolEntry?.id == 'lt-erase'), isTrue);
+
+      final memory = await container.read(companionMemoryOwnerProvider(root.absolute.path).future);
+      final agent = container.read(companionAgentProvider);
+      final userRows = memory.store.messages().where((row) => row['role'] == 'user').toList();
+      final keepRow = userRows.singleWhere((row) => row['text'] == '保留这条对话');
+      final eraseRow = userRows.singleWhere((row) => row['text'] == '抹除这条秘密');
+
+      // 1. Erase Turn 2 with memory.changed() -> pruned from agent/visit caches AND removed from CompanionLog.
+      memory.store.deleteMessage(id: eraseRow['id']! as String, expectedSourceRev: eraseRow['source_rev']! as int);
+      memory.changed();
+      await settle(6);
+
+      expect(agent.lightThinkingsBySource.containsKey(eraseRow['id']), isFalse);
+      expect(agent.lightThinkingsBySource.containsKey(keepRow['id']), isTrue);
+      expect(agent.lightThinkings, isEmpty);
+      expect(agent.lightToolCalls, isEmpty);
+
+      final afterFirstErase = tester.widget<CompanionLog>(find.byType(CompanionLog)).entries;
+      expect(afterFirstErase.any((e) => e.text == '需要抹除的私密推理'), isFalse);
+      expect(afterFirstErase.any((e) => e.toolEntry?.id == 'lt-erase'), isFalse);
+      expect(afterFirstErase.any((e) => e.text == '保留的内部推理'), isTrue);
+      expect(afterFirstErase.any((e) => e.toolEntry?.id == 'lt-keep'), isTrue);
+
+      // 2. Erase Turn 1 directly in SQLite without memory.changed(), then toggle showProcess OFF -> ON:
+      //    project() row-filtering still guarantees erased sources never reappear.
+      memory.store.deleteMessage(id: keepRow['id']! as String, expectedSourceRev: keepRow['source_rev']! as int);
+      await tester.tap(find.byKey(const ValueKey('companion-process-toggle-button')));
+      await settle(4);
+      expect(container.read(companionShowProcessProvider), isFalse);
+      await tester.tap(find.byKey(const ValueKey('companion-process-toggle-button')));
+      await settle(4);
+      expect(container.read(companionShowProcessProvider), isTrue);
+
+      final afterSecondErase = tester.widget<CompanionLog>(find.byType(CompanionLog)).entries;
+      expect(afterSecondErase.any((e) => e.text == '保留的内部推理'), isFalse);
+      expect(afterSecondErase.any((e) => e.toolEntry?.id == 'lt-keep'), isFalse);
+      expect(afterSecondErase.any((e) => e.text == '需要抹除的私密推理'), isFalse);
+      expect(afterSecondErase.any((e) => e.toolEntry?.id == 'lt-erase'), isFalse);
+      expect(find.byType(CompanionProcessCard), findsNothing);
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 20));
+    });
 
     testWidgets('sections=true "Her" tab renders SettingsSwitchTile and toggles companionShowProcessProvider', (
       tester,

@@ -688,6 +688,148 @@ void main() {
       expect(agent.lightThinkings.single.streaming, isFalse);
     });
 
+    test('stop(discard: true) clears run.lightThinkings and lightThinkingsBySource without leaking', () async {
+      final memory = _memory();
+      addTearDown(memory.dispose);
+      final stream = StreamController<List<int>>();
+      final started = Completer<void>();
+      final agent = CompanionAgent(
+        mind: () => const CompanionMind.deepseek(apiKey: 'synthetic'),
+        client: () => MockClient.streaming((request, body) async {
+          await body.drain<void>();
+          if (!started.isCompleted) started.complete();
+          return http.StreamedResponse(stream.stream, 200);
+        }),
+      );
+      addTearDown(agent.dispose);
+
+      final source = _source(memory, 'discard-u1', '丢弃这次思考');
+      final turn = agent.say(
+        memory: memory,
+        source: source,
+        system: 'test',
+        tools: const [],
+        isCurrent: () => true,
+      );
+      await started.future.timeout(const Duration(seconds: 5));
+
+      stream.add(
+        _sseEvent({
+          'type': 'content_block_delta',
+          'index': 0,
+          'delta': {'type': 'thinking_delta', 'thinking': '即将被丢弃的思考'},
+        }),
+      );
+      await until(() => agent.liveThinking?.text == '即将被丢弃的思考');
+      expect(agent.lightThinkings, hasLength(1));
+      expect(agent.lightThinkingsBySource['discard-u1'], hasLength(1));
+
+      agent.stop(discard: true);
+      expect(agent.running, isFalse);
+      expect(agent.liveThinking, isNull);
+      expect(agent.lightThinkings, isEmpty);
+      expect(agent.lightThinkingsBySource, isEmpty);
+
+      // Late frames arriving before transport teardown must not repopulate discarded thinking.
+      stream.add(
+        _sseEvent({
+          'type': 'content_block_delta',
+          'index': 0,
+          'delta': {'type': 'thinking_delta', 'thinking': '不应该泄漏的尾巴'},
+        }),
+      );
+      await stream.close();
+      await turn.timeout(const Duration(seconds: 5));
+
+      expect(agent.liveThinking, isNull);
+      expect(agent.lightThinkings, isEmpty);
+      expect(agent.lightThinkingsBySource, isEmpty);
+
+      // Also verify CompanionAgentAttachment.stop(discard: true) clears active thinking after text began streaming.
+      final root = await Directory.systemTemp.createTemp('companion-thinking-discard-');
+      final visitMemory = CompanionMemoryOwner(
+        CompanionMemoryStore(sqlite3.openInMemory(), nowMilliseconds: () => 1795309200000),
+        CompanionLocal.at(root),
+        nowMilliseconds: () => 1795309200000,
+      );
+      final attachStream = StreamController<List<int>>();
+      final attachStarted = Completer<void>();
+      final container = ProviderContainer(
+        overrides: [
+          activeHostProvider.overrideWith(_LocalHost.new),
+          activeConnectionProvider.overrideWithValue(const AsyncData(null)),
+          companionMemoryOwnerProvider(root.absolute.path).overrideWith((ref) => visitMemory),
+          companionAgentProvider.overrideWith((ref) {
+            final a = CompanionAgent(
+              ref: ref,
+              memoryTransport: () => CompanionLightMemoryTransport(mind: const CompanionMind.deepseek()),
+              host: () => null,
+              mind: () => const CompanionMind.deepseek(apiKey: 'test-key'),
+              client: () => MockClient.streaming((request, body) async {
+                await body.drain<void>();
+                if (!attachStarted.isCompleted) attachStarted.complete();
+                return http.StreamedResponse(attachStream.stream, 200);
+              }),
+            );
+            ref.onDispose(a.dispose);
+            return a;
+          }),
+        ],
+      );
+      final keep = container.listen(companionAgentProvider, (_, _) {});
+      final visitAgent = container.read(companionAgentProvider);
+      await container.read(companionModeProvider.notifier).choose(CompanionMode.light);
+      final attachment = visitAgent.attach(
+        root: Future.value(root),
+        character: const CompanionCharacter(name: '小鲸'),
+        moves: const CompanionMoves(),
+        ui: TestRoomUi(),
+        mapHandoff: CompanionMapHandoff(container.read(companionMapsProvider)),
+      );
+      addTearDown(() async {
+        if (!attachStream.isClosed) await attachStream.close();
+        attachment.detach();
+        keep.close();
+        container.dispose();
+        visitMemory.dispose();
+        await root.delete(recursive: true);
+      });
+
+      await attachment.openMemory();
+      final attachTurn = attachment.submit('附件层丢弃测试');
+      await attachStarted.future.timeout(const Duration(seconds: 5));
+
+      attachStream.add(
+        _sseEvent({
+          'type': 'content_block_delta',
+          'index': 0,
+          'delta': {'type': 'thinking_delta', 'thinking': '已经完成但整轮要丢弃的思考'},
+        }),
+      );
+      await until(() => attachment.liveThinking?.text == '已经完成但整轮要丢弃的思考');
+      attachStream.add(
+        _sseEvent({
+          'type': 'content_block_delta',
+          'index': 1,
+          'delta': {'type': 'text_delta', 'text': '说了一半'},
+        }),
+      );
+      await until(() => attachment.text == '说了一半');
+      expect(attachment.liveThinking, isNull);
+      expect(attachment.lightThinkings, hasLength(1));
+
+      attachment.stop(discard: true);
+      expect(attachment.lightThinkings, isEmpty);
+      expect(attachment.lightThinkingsBySource, isEmpty);
+      expect(visitAgent.lightThinkings, isEmpty);
+      expect(visitAgent.lightThinkingsBySource, isEmpty);
+
+      await attachStream.close();
+      await attachTurn.timeout(const Duration(seconds: 5));
+      expect(attachment.lightThinkings, isEmpty);
+      expect(attachment.lightThinkingsBySource, isEmpty);
+    });
+
     test('CompanionAgentAttachment exposes lightThinkingsBySource and clears on restart()', () async {
       final sseBody = utf8.encode(
         [

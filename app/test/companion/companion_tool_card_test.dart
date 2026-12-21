@@ -812,5 +812,80 @@ void main() {
       expect(find.byKey(const ValueKey('lazy-img-gen-1')), findsOneWidget);
       expect(built.toSet(), {'gen-1'});
     });
+
+    testWidgets(
+      'expanded recall keeps sanitized result fallback alongside query arg without duplicating represented results',
+      (tester) async {
+        final recall = CompanionToolEntry.fromLight(
+          id: 'recall-1',
+          name: 'recall',
+          status: CompanionToolStatus.succeeded,
+          args: const {'query': '周末想去哪里'},
+          resultJson: const {
+            'ok': true,
+            'room': 'secret-room-uuid-9999',
+            'selection': {
+              'items': [
+                {'id': 'card-1', 'text': '去西湖划船'},
+              ],
+            },
+            'control': {'topic': 'outing', 'state': 'quiet'},
+          },
+          resultText:
+              '{"ok":true,"room":"secret-room-uuid-9999","selection":{"items":[{"id":"card-1","text":"去西湖划船"}]},"control":{"topic":"outing","state":"quiet"}}',
+        );
+        final photo = CompanionToolEntry.fromLight(
+          id: 'photo-rep-1',
+          name: 'photo_view',
+          status: CompanionToolStatus.succeeded,
+          args: const {'id': 'img-7', 'question': '拍的是什么？'},
+          resultJson: const {'id': 'img-7', 'description': '一只橘猫趴在窗台晒太阳'},
+          resultText: '{"id":"img-7","description":"一只橘猫趴在窗台晒太阳"}',
+        );
+        final hiveKick = CompanionToolEntry.fromLight(
+          id: 'kick-rep-1',
+          name: 'hive_kick',
+          status: CompanionToolStatus.succeeded,
+          args: const {'room': 'r1', 'member': '旧助手'},
+          resultJson: const {
+            'ok': true,
+            'room': 'r1',
+            'title': '登录重构',
+            'removed': {'seat': 'codex-2', 'agent': 'codex', 'name': '旧助手'},
+          },
+          resultText:
+              '{"ok":true,"room":"r1","title":"登录重构","removed":{"seat":"codex-2","agent":"codex","name":"旧助手"}}',
+        );
+
+        await tester.pumpWidget(
+          _wrap(
+            Column(
+              spacing: 10,
+              children: [
+                CompanionToolCard(entry: recall, initiallyExpanded: true),
+                CompanionToolCard(entry: photo, initiallyExpanded: true),
+                CompanionToolCard(entry: hiveKick, initiallyExpanded: true),
+              ],
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // recall renders BOTH the query arg row (in addition to subtitle) AND the sanitized {selection, control} result fallback.
+        expect(find.text('周末想去哪里'), findsNWidgets(2));
+        expect(find.textContaining('去西湖划船'), findsOneWidget);
+        expect(find.textContaining('outing'), findsOneWidget);
+        expect(find.textContaining('secret-room-uuid-9999'), findsNothing);
+
+        // photo_view represents description in KV rows and does not duplicate raw JSON.
+        expect(find.text('拍的是什么？'), findsOneWidget);
+        expect(find.text('一只橘猫趴在窗台晒太阳'), findsOneWidget);
+        expect(find.textContaining('"description"'), findsNothing);
+        expect(find.textContaining('"img-7"'), findsNothing);
+
+        // Handled Hive results do not dump raw JSON alongside structured rows.
+        expect(find.textContaining('"removed"'), findsNothing);
+      },
+    );
   });
 }

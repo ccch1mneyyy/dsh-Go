@@ -1436,8 +1436,14 @@ class _ExpandedBody extends StatelessWidget {
             );
     }
 
-    final rows = _compactDetailRows(context, entry);
-    final fallbackResult = rows.isEmpty && !entry.isRunning && !entry.isFailed && !entry.isDenied && !entry.isNeedsApproval
+    final detail = _compactDetailRows(context, entry);
+    final rows = detail.rows;
+    final fallbackResult =
+        !detail.hasRepresentedResult &&
+            !entry.isRunning &&
+            !entry.isFailed &&
+            !entry.isDenied &&
+            !entry.isNeedsApproval
         ? _fallbackResultText(entry)
         : null;
     final linkColor = dark ? Color.lerp(scheme.primary, Colors.white, 0.22)! : scheme.primary;
@@ -1577,25 +1583,34 @@ class _KeyValueList extends StatelessWidget {
 }
 
 /// Builds a single concise, deduplicated list of key-value facts (no redundant
-/// separate `参数` + `结果` boxes repeating the same room/member names).
-List<({String label, String value, bool mono})> _compactDetailRows(BuildContext context, CompanionToolEntry entry) {
+/// separate `参数` + `结果` boxes repeating the same room/member names), and
+/// reports whether [entry]'s result payload was represented so callers still
+/// append a sanitized result fallback when only argument rows exist.
+({List<({String label, String value, bool mono})> rows, bool hasRepresentedResult}) _compactDetailRows(
+  BuildContext context,
+  CompanionToolEntry entry,
+) {
   final l10n = context.l10n;
   final rows = <({String label, String value, bool mono})>[];
   final seenLabels = <String>{};
-  void add(String label, String? value, {bool mono = false}) {
+  bool add(String label, String? value, {bool mono = false}) {
     final clean = value?.trim();
-    if (clean == null || clean.isEmpty) return;
+    if (clean == null || clean.isEmpty) return false;
     if (seenLabels.add(label)) {
       rows.add((label: label, value: clean, mono: mono));
+      return true;
     }
+    return false;
   }
 
   final args = entry.args;
   final res = entry.resultJson;
+  var hasRepresentedResult = false;
 
   // Prefer structured non-redundant fields per tool.
   switch (entry.canonicalName) {
     case 'hive_invite':
+      hasRepresentedResult = res != null;
       final members = _extractMemberItems(res?['added'] ?? args['members'] ?? args['agents']);
       if (members.isNotEmpty) {
         for (final m in members) {
@@ -1619,9 +1634,11 @@ List<({String label, String value, bool mono})> _compactDetailRows(BuildContext 
         }
       }
     case 'hive_kick':
+      hasRepresentedResult = res != null;
       final removed = _asMap(res?['removed']);
       add(l10n.companionToolFieldMember, _str(removed, 'name') ?? _str(args, 'member'));
     case 'hive_member_config':
+      hasRepresentedResult = res != null;
       final current = _asMap(res?['current']);
       add(l10n.companionToolFieldMember, _str(res, 'member') ?? _str(current, 'name') ?? _str(args, 'member'));
       final changes = _asMap(res?['changes']) ?? args;
@@ -1649,6 +1666,7 @@ List<({String label, String value, bool mono})> _compactDetailRows(BuildContext 
         add(l10n.companionToolFieldReset, l10n.companionToolBadgeResetSession);
       }
     case 'hive_start':
+      hasRepresentedResult = res != null;
       add(l10n.companionToolFieldDevice, _str(res, 'device') ?? _str(args, 'device'));
       if (_str(res, 'folder') ?? _str(args, 'folder') case final folder?) {
         add(l10n.companionToolFieldCwd, folder, mono: true);
@@ -1657,9 +1675,11 @@ List<({String label, String value, bool mono})> _compactDetailRows(BuildContext 
       if (members.isNotEmpty) add(l10n.companionToolFieldMembers, members.map((m) => m.name).join('、'));
       add(l10n.companionToolFieldMessage, _str(args, 'job'));
     case 'hive_task':
+      hasRepresentedResult = res != null;
       add(l10n.companionToolFieldTask, _str(res, 'taskTitle') ?? _str(args, 'title'));
       add(l10n.companionToolFieldMember, _str(res, 'to') ?? _str(args, 'to'));
     case 'hive_look':
+      hasRepresentedResult = res != null;
       if (res?['devices'] is List) {
         final names = [
           for (final d in res!['devices']! as List)
@@ -1680,14 +1700,18 @@ List<({String label, String value, bool mono})> _compactDetailRows(BuildContext 
         if (members.isNotEmpty) add(l10n.companionToolFieldMembers, members.map((m) => m.name).join('、'));
       }
     case 'hive_say':
+      hasRepresentedResult = res != null;
       add(l10n.companionToolFieldMember, _str(res, 'to') ?? _str(args, 'to'));
       add(l10n.companionToolFieldMessage, _str(args, 'text'));
     case 'hive_answer':
+      hasRepresentedResult = res != null;
       add(l10n.companionToolFieldTask, _str(res, 'taskTitle'));
       add(l10n.companionToolFieldMessage, _str(args, 'text'));
     case 'hive_stop':
+      hasRepresentedResult = res != null;
       if (res?['stopped'] == true) add(l10n.commonStatus, l10n.companionToolBadgeStopped);
     case 'hive_delete':
+      hasRepresentedResult = res != null;
       if (res?['deleted'] == true) add(l10n.commonStatus, l10n.companionToolBadgeDeleted);
     default:
       add(
@@ -1701,14 +1725,16 @@ List<({String label, String value, bool mono})> _compactDetailRows(BuildContext 
       );
       if (res != null) {
         if (_str(res, 'description') ?? _str(res, 'summary') ?? _str(res, 'message') case final msg?) {
-          add(l10n.chatResult, msg);
+          if (add(l10n.chatResult, msg)) hasRepresentedResult = true;
         }
       }
   }
 
   final candidates = _extractCandidates(res);
   if (candidates.isNotEmpty) {
-    add(l10n.companionToolFieldCandidates, candidates.map((c) => c.name).join('、'));
+    if (add(l10n.companionToolFieldCandidates, candidates.map((c) => c.name).join('、'))) {
+      hasRepresentedResult = true;
+    }
   }
 
   // Only show room title in expanded KV if it wasn't already shown in the header and no other rows exist.
@@ -1718,7 +1744,7 @@ List<({String label, String value, bool mono})> _compactDetailRows(BuildContext 
       add(l10n.companionToolFieldRoom, title);
     }
   }
-  return rows;
+  return (rows: rows, hasRepresentedResult: hasRepresentedResult);
 }
 
 String? _fallbackResultText(CompanionToolEntry entry) {

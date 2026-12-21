@@ -75,6 +75,7 @@ class CompanionAgentAttachment {
     return request != null && !request.saved && request.text.isNotEmpty ? request.text : null;
   }
 
+  String? get sourceId => isAttached ? _visit.run?.source['id'] as String? : null;
   String? get replyId => _visit.run?.replyId;
   int get phoneSteps => _visit.run?.phoneSteps ?? 0;
   Object? get error {
@@ -405,6 +406,19 @@ class _CompanionAgentVisit {
     lightToolCallsBySource[sourceId] = List<CompanionLightToolCall>.unmodifiable(calls);
     while (lightToolCallsBySource.length > 60) {
       lightToolCallsBySource.remove(lightToolCallsBySource.keys.first);
+    }
+  }
+
+  void _pruneLightProcessSources(CompanionMemoryStore store) {
+    final activeRun = run;
+    final hasActiveProcess =
+        activeRun != null && (activeRun.lightToolCalls.isNotEmpty || activeRun.lightThinkings.isNotEmpty);
+    if (lightToolCallsBySource.isEmpty && agent._lightThinkingsBySource.isEmpty && !hasActiveProcess) return;
+    final existing = {for (final row in store.messages()) row['id']! as String};
+    lightToolCallsBySource.removeWhere((sourceId, _) => !existing.contains(sourceId));
+    agent._pruneLightThinkings(existing);
+    if (activeRun != null && !existing.contains(activeRun.source['id'])) {
+      activeRun.lightToolCalls.clear();
     }
   }
   Timer? quietTimer;
@@ -749,6 +763,7 @@ class _CompanionAgentVisit {
         snapshot = null;
         vitalsQueue = Future.value();
       }
+      _pruneLightProcessSources(owner.store);
       // The real commit has already happened. Acknowledge it synchronously to
       // the window; delayed widget cleanup cannot replace a newer reply.
       final foreground = ui;
