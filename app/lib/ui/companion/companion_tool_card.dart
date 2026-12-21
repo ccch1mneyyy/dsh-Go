@@ -218,6 +218,7 @@ class CompanionToolCard extends StatefulWidget {
     this.onOpenRoom,
     this.initiallyExpanded = false,
     this.nested = false,
+    this.embedded = false,
   });
 
   final CompanionToolEntry entry;
@@ -226,6 +227,9 @@ class CompanionToolCard extends StatefulWidget {
 
   /// Slightly lighter visual weight when placed inside [CompanionToolGroupCard].
   final bool nested;
+
+  /// Borderless compact flat mode for clean nesting inside `CompanionProcessCard`.
+  final bool embedded;
 
   @override
   State<CompanionToolCard> createState() => _CompanionToolCardState();
@@ -244,34 +248,84 @@ class _CompanionToolCardState extends State<CompanionToolCard> {
     final scheme = theme.colorScheme;
     final dsh = DshColors.of(context);
     final dark = theme.brightness == Brightness.dark;
-    final base = companionCardGlass(context);
+    final raw = companionCardGlass(context);
+    final base = raw.copyWith(
+      blurSigma: 0,
+      fill: raw.fill.withValues(alpha: dark ? 0.56 : 0.74),
+      fallbackFill: raw.fallbackFill.withValues(alpha: dark ? 0.88 : 0.93),
+      hairline: dark ? Colors.white.withValues(alpha: 0.10) : scheme.onSurface.withValues(alpha: 0.075),
+      rim: dark ? Colors.white.withValues(alpha: 0.19) : Colors.white.withValues(alpha: 0.92),
+      shadows: widget.nested
+          ? const []
+          : [
+              BoxShadow(
+                color: (dark ? Colors.black : scheme.shadow).withValues(alpha: dark ? 0.22 : 0.07),
+                blurRadius: 18,
+                offset: const Offset(0, 5),
+              ),
+              BoxShadow(
+                color: (dark ? Colors.black : scheme.shadow).withValues(alpha: dark ? 0.12 : 0.03),
+                blurRadius: 4,
+                offset: const Offset(0, 1),
+              ),
+            ],
+    );
     final entry = widget.entry;
     if (entry.isDenied || entry.isNeedsApproval) {
       return base.copyWith(
-        fill: Color.alphaBlend(dsh.warning.withValues(alpha: dark ? 0.10 : 0.05), base.fill),
-        fallbackFill: Color.alphaBlend(dsh.warning.withValues(alpha: dark ? 0.12 : 0.05), base.fallbackFill),
-        hairline: dsh.warning.withValues(alpha: dark ? 0.42 : 0.32),
-        rim: dsh.warning.withValues(alpha: dark ? 0.24 : 0.18),
-        shadows: widget.nested ? const [] : base.shadows,
+        fill: Color.alphaBlend(dsh.warning.withValues(alpha: dark ? 0.09 : 0.045), base.fill),
+        fallbackFill: Color.alphaBlend(dsh.warning.withValues(alpha: dark ? 0.11 : 0.045), base.fallbackFill),
+        hairline: dsh.warning.withValues(alpha: dark ? 0.36 : 0.28),
+        rim: dsh.warning.withValues(alpha: dark ? 0.20 : 0.14),
       );
     }
     if (entry.isFailed) {
       return base.copyWith(
-        fill: Color.alphaBlend(dsh.danger.withValues(alpha: dark ? 0.12 : 0.06), base.fill),
-        fallbackFill: Color.alphaBlend(dsh.danger.withValues(alpha: dark ? 0.14 : 0.06), base.fallbackFill),
-        hairline: dsh.danger.withValues(alpha: dark ? 0.44 : 0.34),
-        rim: dsh.danger.withValues(alpha: dark ? 0.28 : 0.20),
-        shadows: widget.nested ? const [] : base.shadows,
+        fill: Color.alphaBlend(dsh.danger.withValues(alpha: dark ? 0.10 : 0.05), base.fill),
+        fallbackFill: Color.alphaBlend(dsh.danger.withValues(alpha: dark ? 0.12 : 0.05), base.fallbackFill),
+        hairline: dsh.danger.withValues(alpha: dark ? 0.38 : 0.28),
+        rim: dsh.danger.withValues(alpha: dark ? 0.22 : 0.16),
       );
     }
     if (entry.isRunning) {
       return base.copyWith(
-        hairline: scheme.primary.withValues(alpha: dark ? 0.42 : 0.28),
-        rim: scheme.primary.withValues(alpha: dark ? 0.28 : 0.18),
-        shadows: widget.nested ? const [] : base.shadows,
+        fill: Color.alphaBlend(scheme.primary.withValues(alpha: dark ? 0.07 : 0.04), base.fill),
+        hairline: scheme.primary.withValues(alpha: dark ? 0.36 : 0.24),
+        rim: scheme.primary.withValues(alpha: dark ? 0.24 : 0.16),
       );
     }
-    return widget.nested ? base.copyWith(shadows: const []) : base;
+    return base;
+  }
+
+  ShapeDecoration _embeddedDecoration(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final dsh = DshColors.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final entry = widget.entry;
+    final (Color fill, BorderSide side) = entry.isDenied || entry.isNeedsApproval
+        ? (
+            dsh.warning.withValues(alpha: dark ? 0.10 : 0.055),
+            BorderSide(color: dsh.warning.withValues(alpha: dark ? 0.26 : 0.18), width: 0.5),
+          )
+        : entry.isFailed
+        ? (
+            dsh.danger.withValues(alpha: dark ? 0.11 : 0.055),
+            BorderSide(color: dsh.danger.withValues(alpha: dark ? 0.28 : 0.20), width: 0.5),
+          )
+        : entry.isRunning
+        ? (
+            scheme.primary.withValues(alpha: dark ? 0.10 : 0.055),
+            BorderSide(color: scheme.primary.withValues(alpha: dark ? 0.24 : 0.16), width: 0.5),
+          )
+        : (scheme.onSurface.withValues(alpha: dark ? 0.042 : 0.030), BorderSide.none);
+    return ShapeDecoration(
+      color: fill,
+      shape: RoundedSuperellipseBorder(
+        borderRadius: const BorderRadius.all(Radius.circular(12)),
+        side: side,
+      ),
+    );
   }
 
   @override
@@ -281,94 +335,112 @@ class _CompanionToolCardState extends State<CompanionToolCard> {
     final scheme = theme.colorScheme;
     final dsh = DshColors.of(context);
     final entry = widget.entry;
+    final embedded = widget.embedded;
     final canTapRoom = entry.canOpenRoom && widget.onOpenRoom != null;
     final roomTitle = entry.resolvedRoomTitle;
     final showRoomPill = roomTitle != null && roomTitle.isNotEmpty;
     final subtitle = _buildContextRow(context, entry);
+    final glyphSize = embedded ? 20.0 : 22.0;
+    final radius = BorderRadius.all(Radius.circular(embedded || widget.nested ? 12 : 16));
+    final headerPadding = embedded
+        ? EdgeInsets.fromLTRB(10, 7.5, 9, subtitle == null ? 7.5 : 6.5)
+        : EdgeInsets.fromLTRB(12, widget.nested ? 8.5 : 10, 10, subtitle == null ? (widget.nested ? 8.5 : 10) : 8);
+
+    final body = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          button: true,
+          expanded: _expanded,
+          label: '${entry.verb}${showRoomPill ? ' $roomTitle' : ''}',
+          child: InkWell(
+            key: ValueKey('companion-tool-header-${entry.id}'),
+            onTap: _toggle,
+            borderRadius: radius,
+            child: Padding(
+              padding: headerPadding,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    spacing: 8,
+                    children: [
+                      ToolGlyph(name: entry.name, size: glyphSize),
+                      Expanded(
+                        child: Row(
+                          spacing: 6,
+                          children: [
+                            Flexible(
+                              child: TextShimmer(
+                                entry.verb,
+                                active: entry.isRunning,
+                                exclusive: true,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: (embedded ? theme.textTheme.labelMedium : theme.textTheme.labelLarge)?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                  color: scheme.onSurface,
+                                ),
+                              ),
+                            ),
+                            if (showRoomPill)
+                              _RoomPill(
+                                key: ValueKey('companion-tool-room-pill-${entry.id}'),
+                                title: roomTitle,
+                                onTap: canTapRoom ? () => widget.onOpenRoom!(entry.resolvedRoomId!) : null,
+                              ),
+                          ],
+                        ),
+                      ),
+                      _StatusTrail(entry: entry),
+                      if (entry.duration case final d?)
+                        Text(
+                          formatSpan(d),
+                          style: AppType.tabular(
+                            theme.textTheme.labelSmall!.copyWith(color: dsh.textTertiary),
+                          ),
+                        ),
+                      StreamChevron(open: _expanded),
+                    ],
+                  ),
+                  if (subtitle != null)
+                    Padding(padding: EdgeInsets.only(top: embedded ? 6 : 7, left: glyphSize + 8), child: subtitle),
+                ],
+              ),
+            ),
+          ),
+        ),
+        ExpandReveal(
+          open: _expanded,
+          duration: AppMotion.collapse,
+          curve: AppMotion.collapseCurve,
+          child: _ExpandedBody(
+            entry: entry,
+            embedded: embedded,
+            onOpenRoom: canTapRoom ? () => widget.onOpenRoom!(entry.resolvedRoomId!) : null,
+            openRoomLabel: l10n.companionToolOpenRoom,
+          ),
+        ),
+      ],
+    );
+
+    if (embedded) {
+      return DecoratedBox(
+        key: ValueKey('companion-tool-card-${entry.id}'),
+        decoration: _embeddedDecoration(context),
+        child: Material(type: MaterialType.transparency, child: body),
+      );
+    }
 
     return GlassSurface(
       key: ValueKey('companion-tool-card-${entry.id}'),
       tier: GlassTier.card,
       style: _cardStyle(context),
-      borderRadius: AppShape.radiusMd,
+      borderRadius: radius,
       blur: false,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Semantics(
-            button: true,
-            expanded: _expanded,
-            label: '${entry.verb}${showRoomPill ? ' $roomTitle' : ''}',
-            child: InkWell(
-              key: ValueKey('companion-tool-header-${entry.id}'),
-              onTap: _toggle,
-              borderRadius: AppShape.radiusMd,
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(12, widget.nested ? 9 : 10, 10, subtitle == null ? 10 : 8),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      spacing: 8,
-                      children: [
-                        ToolGlyph(name: entry.name, size: 22),
-                        Expanded(
-                          child: Row(
-                            spacing: 6,
-                            children: [
-                              Flexible(
-                                child: TextShimmer(
-                                  entry.verb,
-                                  active: entry.isRunning,
-                                  exclusive: true,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.labelLarge?.copyWith(
-                                    fontWeight: FontWeight.w600,
-                                    color: scheme.onSurface,
-                                  ),
-                                ),
-                              ),
-                              if (showRoomPill)
-                                _RoomPill(
-                                  key: ValueKey('companion-tool-room-pill-${entry.id}'),
-                                  title: roomTitle,
-                                  onTap: canTapRoom ? () => widget.onOpenRoom!(entry.resolvedRoomId!) : null,
-                                ),
-                            ],
-                          ),
-                        ),
-                        _StatusTrail(entry: entry),
-                        if (entry.duration case final d?)
-                          Text(
-                            formatSpan(d),
-                            style: AppType.tabular(
-                              theme.textTheme.labelSmall!.copyWith(color: dsh.textTertiary),
-                            ),
-                          ),
-                        StreamChevron(open: _expanded),
-                      ],
-                    ),
-                    if (subtitle != null) Padding(padding: const EdgeInsets.only(top: 7, left: 30), child: subtitle),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          ExpandReveal(
-            open: _expanded,
-            duration: AppMotion.collapse,
-            curve: AppMotion.collapseCurve,
-            child: _ExpandedBody(
-              entry: entry,
-              onOpenRoom: canTapRoom ? () => widget.onOpenRoom!(entry.resolvedRoomId!) : null,
-              openRoomLabel: l10n.companionToolOpenRoom,
-            ),
-          ),
-        ],
-      ),
+      child: Material(type: MaterialType.transparency, child: body),
     );
   }
 
@@ -881,24 +953,13 @@ class _CompanionToolGroupCardState extends State<CompanionToolGroupCard> {
     final dark = theme.brightness == Brightness.dark;
 
     var hiveCount = 0;
-    var memoryCount = 0;
-    var deviceCount = 0;
-    var hostCount = 0;
     var failedCount = 0;
     var completedCount = 0;
     var totalMs = 0;
     CompanionToolEntry? activeEntry;
 
     for (final entry in entries) {
-      if (entry.isHiveTool) {
-        hiveCount++;
-      } else if (entry.isMemoryTool) {
-        memoryCount++;
-      } else if (entry.isDeviceTool) {
-        deviceCount++;
-      } else {
-        hostCount++;
-      }
+      if (entry.isHiveTool) hiveCount++;
       if (entry.isFailed && !entry.isNeedsApproval) failedCount++;
       if (entry.isRunning) {
         activeEntry = entry;
@@ -909,18 +970,19 @@ class _CompanionToolGroupCardState extends State<CompanionToolGroupCard> {
     }
 
     final running = activeEntry != null;
-    final segments = <String>[
-      if (hiveCount > 0) l10n.companionToolCatHive(hiveCount),
-      if (memoryCount > 0) l10n.companionToolCatMemory(memoryCount),
-      if (deviceCount > 0) l10n.companionToolCatDevice(deviceCount),
-      if (hostCount > 0) l10n.companionToolCatHost(hostCount),
-    ];
-    final summaryTitle = segments.join(' · ');
-    final baseGlass = companionCardGlass(context);
+    final summaryTitle = companionToolCategorySummary(l10n, entries);
+    final rawGlass = companionCardGlass(context);
+    final baseGlass = rawGlass.copyWith(
+      blurSigma: 0,
+      fill: rawGlass.fill.withValues(alpha: dark ? 0.56 : 0.74),
+      fallbackFill: rawGlass.fallbackFill.withValues(alpha: dark ? 0.88 : 0.93),
+      hairline: dark ? Colors.white.withValues(alpha: 0.10) : scheme.onSurface.withValues(alpha: 0.075),
+      rim: dark ? Colors.white.withValues(alpha: 0.19) : Colors.white.withValues(alpha: 0.92),
+    );
     final groupStyle = failedCount > 0
-        ? baseGlass.copyWith(hairline: dsh.danger.withValues(alpha: dark ? 0.42 : 0.30))
+        ? baseGlass.copyWith(hairline: dsh.danger.withValues(alpha: dark ? 0.38 : 0.28))
         : running
-        ? baseGlass.copyWith(hairline: scheme.primary.withValues(alpha: dark ? 0.40 : 0.28))
+        ? baseGlass.copyWith(hairline: scheme.primary.withValues(alpha: dark ? 0.36 : 0.24))
         : baseGlass;
 
     final leadGlyph = running
@@ -931,7 +993,9 @@ class _CompanionToolGroupCardState extends State<CompanionToolGroupCard> {
                 )
               : SizedBox.square(
                   dimension: 22,
-                  child: Center(child: ThinkingOrb(state: _orbFor(activeEntry), size: OrbSize.px20, displaySize: 16)),
+                  child: Center(
+                    child: ThinkingOrb(state: companionToolOrbState(activeEntry), size: OrbSize.px20, displaySize: 16),
+                  ),
                 ))
         : failedCount > 0
         ? SizedBox.square(
@@ -950,107 +1014,110 @@ class _CompanionToolGroupCardState extends State<CompanionToolGroupCard> {
       key: const ValueKey('companion-tool-group-card'),
       tier: GlassTier.card,
       style: groupStyle,
-      borderRadius: AppShape.radiusMd,
+      borderRadius: const BorderRadius.all(Radius.circular(16)),
       blur: false,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Semantics(
-            button: true,
-            expanded: _expanded,
-            label: summaryTitle,
-            child: InkWell(
-              key: const ValueKey('companion-tool-group-header'),
-              onTap: _toggle,
-              borderRadius: AppShape.radiusMd,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
-                child: Row(
-                  spacing: 8,
-                  children: [
-                    leadGlyph,
-                    Expanded(
-                      child: TextShimmer(
-                        summaryTitle,
-                        active: running,
-                        exclusive: true,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                    if (failedCount > 0)
-                      _ToneTag(
-                        key: const ValueKey('companion-tool-group-failed'),
-                        label: l10n.companionToolFailedCount(failedCount),
-                        bg: dsh.dangerContainer,
-                        fg: dsh.onDangerContainer,
-                      ),
-                    if (running)
-                      Container(
-                        key: const ValueKey('companion-tool-group-progress'),
-                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                        decoration: ShapeDecoration(
-                          color: scheme.primary.withValues(alpha: dark ? 0.20 : 0.11),
-                          shape: const StadiumBorder(),
+      child: Material(
+        type: MaterialType.transparency,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Semantics(
+              button: true,
+              expanded: _expanded,
+              label: summaryTitle,
+              child: InkWell(
+                key: const ValueKey('companion-tool-group-header'),
+                onTap: _toggle,
+                borderRadius: const BorderRadius.all(Radius.circular(16)),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+                  child: Row(
+                    spacing: 8,
+                    children: [
+                      leadGlyph,
+                      Expanded(
+                        child: TextShimmer(
+                          summaryTitle,
+                          active: running,
+                          exclusive: true,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
                         ),
-                        child: Text(
-                          '${completedCount + 1}/${entries.length}',
-                          style: AppType.tabular(
-                            theme.textTheme.labelSmall!.copyWith(
-                              color: scheme.primary,
-                              fontWeight: FontWeight.w600,
+                      ),
+                      if (failedCount > 0)
+                        _ToneTag(
+                          key: const ValueKey('companion-tool-group-failed'),
+                          label: l10n.companionToolFailedCount(failedCount),
+                          bg: dsh.dangerContainer,
+                          fg: dsh.onDangerContainer,
+                        ),
+                      if (running)
+                        Container(
+                          key: const ValueKey('companion-tool-group-progress'),
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          decoration: ShapeDecoration(
+                            color: scheme.primary.withValues(alpha: dark ? 0.20 : 0.11),
+                            shape: const StadiumBorder(),
+                          ),
+                          child: Text(
+                            '${completedCount + 1}/${entries.length}',
+                            style: AppType.tabular(
+                              theme.textTheme.labelSmall!.copyWith(
+                                color: scheme.primary,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                           ),
+                        )
+                      else if (totalMs > 0)
+                        Text(
+                          formatSpan(Duration(milliseconds: totalMs)),
+                          style: AppType.tabular(theme.textTheme.labelSmall!.copyWith(color: dsh.textTertiary)),
                         ),
-                      )
-                    else if (totalMs > 0)
-                      Text(
-                        formatSpan(Duration(milliseconds: totalMs)),
-                        style: AppType.tabular(theme.textTheme.labelSmall!.copyWith(color: dsh.textTertiary)),
-                      ),
-                    StreamChevron(open: _expanded),
-                  ],
+                      StreamChevron(open: _expanded),
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
-          if (!_expanded && activeEntry != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-              child: CompanionToolCard(
-                key: ValueKey('companion-tool-group-live-${activeEntry.id}'),
-                entry: activeEntry,
-                onOpenRoom: widget.onOpenRoom,
-                nested: true,
+            if (!_expanded && activeEntry != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+                child: CompanionToolCard(
+                  key: ValueKey('companion-tool-group-live-${activeEntry.id}'),
+                  entry: activeEntry,
+                  onOpenRoom: widget.onOpenRoom,
+                  nested: true,
+                ),
               ),
-            ),
-          ExpandReveal(
-            open: _expanded,
-            duration: AppMotion.collapse,
-            curve: AppMotion.collapseCurve,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(10, 2, 10, 10),
-              child: StreamThread(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: 6,
-                  children: [
-                    for (final entry in entries)
-                      CompanionToolCard(
-                        key: ValueKey('companion-tool-group-item-${entry.id}'),
-                        entry: entry,
-                        onOpenRoom: widget.onOpenRoom,
-                        nested: true,
-                      ),
-                  ],
+            ExpandReveal(
+              open: _expanded,
+              duration: AppMotion.collapse,
+              curve: AppMotion.collapseCurve,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(10, 2, 10, 10),
+                child: StreamThread(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 6,
+                    children: [
+                      for (final entry in entries)
+                        CompanionToolCard(
+                          key: ValueKey('companion-tool-group-item-${entry.id}'),
+                          entry: entry,
+                          onOpenRoom: widget.onOpenRoom,
+                          nested: true,
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1170,7 +1237,7 @@ class _StatusTrail extends StatelessWidget {
     return switch (entry.status) {
       CompanionToolStatus.running => AppMotion.fluid(context)
           ? QuietArc(size: 14, color: scheme.primary)
-          : ThinkingOrb(state: _orbFor(entry), size: OrbSize.px20, displaySize: 16),
+          : ThinkingOrb(state: companionToolOrbState(entry), size: OrbSize.px20, displaySize: 16),
       CompanionToolStatus.succeeded => AppMotion.reduced(context)
           ? Icon(AppIcons.done, size: 14, color: dsh.success)
           : DrawnCheck(size: 14, color: dsh.success),
@@ -1181,7 +1248,50 @@ class _StatusTrail extends StatelessWidget {
   }
 }
 
-OrbState _orbFor(CompanionToolEntry entry) {
+/// Categorized summary across a batch of Companion tools (e.g. `蜂巢管理 2 项 · 记忆 1 项`).
+String companionToolCategorySummary(L10n l10n, List<CompanionToolEntry> entries) {
+  var hiveCount = 0;
+  var memoryCount = 0;
+  var deviceCount = 0;
+  var hostCount = 0;
+  for (final entry in entries) {
+    if (entry.isHiveTool) {
+      hiveCount++;
+    } else if (entry.isMemoryTool) {
+      memoryCount++;
+    } else if (entry.isDeviceTool) {
+      deviceCount++;
+    } else {
+      hostCount++;
+    }
+  }
+  return [
+    if (hiveCount > 0) l10n.companionToolCatHive(hiveCount),
+    if (memoryCount > 0) l10n.companionToolCatMemory(memoryCount),
+    if (deviceCount > 0) l10n.companionToolCatDevice(deviceCount),
+    if (hostCount > 0) l10n.companionToolCatHost(hostCount),
+  ].join(' · ');
+}
+
+/// Safe concise target label for a Companion tool entry without ever leaking raw room UUIDs.
+String? companionToolTargetLabel(CompanionToolEntry entry) {
+  if (entry.resolvedRoomTitle case final title? when title.isNotEmpty) return title;
+  final args = entry.args;
+  if (entry.isHiveTool) {
+    for (final key in const ['member', 'name', 'title', 'to', 'job', 'text']) {
+      if (_str(args, key) case final value?) return headlineOf(value);
+    }
+    return null;
+  }
+  if (entry.toolView case final view? when view.summary.isNotEmpty) return view.summary;
+  for (final key in const ['title', 'member', 'name', 'query', 'content', 'text', 'address', 'command', 'file_path', 'path']) {
+    if (_str(args, key) case final value?) return headlineOf(value);
+  }
+  return null;
+}
+
+/// Semantic [OrbState] animation preset matching a running [CompanionToolEntry].
+OrbState companionToolOrbState(CompanionToolEntry entry) {
   if (entry.toolView case final view?) {
     return switch (toolKindOf(view.item)) {
       ToolKind.command => OrbState.solving,
@@ -1361,11 +1471,17 @@ class _ToneTag extends StatelessWidget {
 }
 
 class _ExpandedBody extends StatelessWidget {
-  const _ExpandedBody({required this.entry, required this.onOpenRoom, required this.openRoomLabel});
+  const _ExpandedBody({
+    required this.entry,
+    required this.onOpenRoom,
+    required this.openRoomLabel,
+    this.embedded = false,
+  });
 
   final CompanionToolEntry entry;
   final VoidCallback? onOpenRoom;
   final String openRoomLabel;
+  final bool embedded;
 
   @override
   Widget build(BuildContext context) {
@@ -1378,7 +1494,7 @@ class _ExpandedBody extends StatelessWidget {
     // Host tools (bash / edit / read / grep / ...) reuse the full chat ToolDetail.
     if (entry.toolView != null && entry.isHostTool) {
       return Padding(
-        padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+        padding: EdgeInsets.fromLTRB(embedded ? 8 : 10, 0, embedded ? 8 : 10, embedded ? 8 : 10),
         child: ToolDetail(view: entry.toolView!),
       );
     }
@@ -1391,13 +1507,29 @@ class _ExpandedBody extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Divider(height: 1, thickness: 0.5, color: scheme.outlineVariant.withValues(alpha: 0.5)),
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          padding: EdgeInsets.symmetric(horizontal: embedded ? 10 : 12),
+          child: SizedBox(
+            height: 0.6,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [
+                    scheme.outlineVariant.withValues(alpha: 0),
+                    scheme.outlineVariant.withValues(alpha: dark ? 0.38 : 0.48),
+                    scheme.outlineVariant.withValues(alpha: 0),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        Padding(
+          padding: EdgeInsets.fromLTRB(embedded ? 10 : 12, embedded ? 8 : 10, embedded ? 10 : 12, embedded ? 9 : 10),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 10,
+            spacing: embedded ? 8 : 10,
             children: [
               if (paramRows.isNotEmpty)
                 _DetailSection(
@@ -1478,8 +1610,9 @@ class _ExpandedBody extends StatelessWidget {
                   child: FilledButton.tonal(
                     key: ValueKey('companion-tool-open-room-${entry.id}'),
                     style: FilledButton.styleFrom(
-                      minimumSize: const Size(0, 32),
+                      minimumSize: const Size(0, 30),
                       visualDensity: VisualDensity.compact,
+                      shape: const StadiumBorder(),
                       padding: const EdgeInsets.symmetric(horizontal: 12),
                       textStyle: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w600),
                     ),
