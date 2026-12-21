@@ -241,7 +241,7 @@ export function createDsh({ dataRoot, home = homedir(), env, cliEnv: sharedCliEn
       path: `/?token=${encodeURIComponent(token)}`,
       method: 'GET',
       agent: false,
-      timeout: 2000,
+      timeout: 20000,
     }, response => {
       const cookies = [].concat(response.headers['set-cookie'] ?? []);
       const ok = (response.statusCode === 303 || response.statusCode === 302)
