@@ -56,10 +56,15 @@ class CompanionAgentAttachment {
   String get text => _visit.run?.text ?? '';
   bool get waitingForOwner => running && _visit.run!.waitingForOwner;
   CompanionLiveTool? get liveTool => isAttached && running ? _visit.run?.effectiveLiveTool : null;
+  CompanionLiveThinking? get liveThinking => isAttached && running ? _visit.run?.effectiveLiveThinking : null;
   List<CompanionLightToolCall> get lightToolCalls =>
       isAttached && _visit.run != null ? List<CompanionLightToolCall>.unmodifiable(_visit.run!.lightToolCalls) : const [];
   Map<String, List<CompanionLightToolCall>> get lightToolCallsBySource =>
       isAttached ? Map<String, List<CompanionLightToolCall>>.unmodifiable(_visit.lightToolCallsBySource) : const {};
+  List<CompanionLightThinking> get lightThinkings =>
+      isAttached && _visit.run != null ? List<CompanionLightThinking>.unmodifiable(_visit.run!.lightThinkings) : const [];
+  Map<String, List<CompanionLightThinking>> get lightThinkingsBySource =>
+      isAttached ? _visit.agent.lightThinkingsBySource : const {};
   CompanionHiveApprovalRequest? get pendingHiveApproval =>
       isAttached && running ? _visit.run?.pendingHiveApproval : null;
   void resolveHiveApproval(String id, CompanionHiveApprovalDecision decision) {
@@ -580,6 +585,7 @@ class _CompanionAgentVisit {
     phoneAttempt = null;
     run = null;
     lightToolCallsBySource.clear();
+    agent._clearLightThinkings();
     events = const [];
     lastSpokenAt = null;
     lastClockAt = null;
@@ -1345,6 +1351,7 @@ class _CompanionAgentVisit {
     lastClockAt = null;
     run = null;
     lightToolCallsBySource.clear();
+    agent._clearLightThinkings();
     // Retire the old native conversation at the same real session boundary.
     // This also fences queued resident output; task reminders are independent.
     residentUi?.controlChanged(own: false);
@@ -1404,6 +1411,7 @@ class _CompanionAgentVisit {
     lastClockAt = null;
     run = null;
     lightToolCallsBySource.clear();
+    agent._clearLightThinkings();
     final foreground = ui;
     foreground.controlChanged(own: false);
     final background = residentUi;
@@ -2264,6 +2272,7 @@ class _CompanionAgentVisit {
     notices = null;
     closed = true;
     lightToolCallsBySource.clear();
+    agent._clearLightThinkings();
     finishPendingArrival(false);
     characterRetry?.cancel();
     stop(discard: true);
