@@ -1030,9 +1030,10 @@ class _CompanionLogState extends State<CompanionLog> {
     Widget child;
     if (row.steps case final steps?) {
       if (steps.every((step) => step.toolEntry != null)) {
-        final stepsById = <String, CompanionLogEntry>{
-          for (final step in steps) step.toolEntry!.id: step,
-        };
+        final stepsByEntry = Map<CompanionToolEntry, CompanionLogEntry>.identity();
+        for (final step in steps) {
+          stepsByEntry[step.toolEntry!] = step;
+        }
         child = Padding(
           padding: EdgeInsets.only(top: row.first ? 0 : 10),
           child: CompanionToolGroupCard(
@@ -1040,7 +1041,7 @@ class _CompanionLogState extends State<CompanionLog> {
             entries: [for (final step in steps) step.toolEntry!],
             onOpenRoom: _openRoom,
             expandedImagesBuilder: (entry) {
-              final step = stepsById[entry.id];
+              final step = stepsByEntry[entry];
               final tool = step?.tool;
               if (step == null || tool == null || !tool.hasImages) return null;
               return _scoped(widget.richScope, step, ToolImages(view: tool));

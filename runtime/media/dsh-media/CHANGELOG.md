@@ -9,7 +9,7 @@
 - 新增千问 Token Plan 图像/视频渠道（`qwen-image-3.0-pro`、`wan2.7-image-pro`、`wan3.0-video`、`happyhorse-1.1-t2v`/`i2v`/`r2v`、`happywan`），并支持模型级主机隔离与 `wan2.7-image-pro` 编辑尺寸约束。
 - 拓展原生图像生成渠道：智谱 BigModel（`glm-image`、`cogview-4-250304`、`cogview-3-flash`）、MiniMax H3-Image（`MiniMax-H3-Image`、`MiniMax-H3-Image-Highspeed`）、xAI Grok Imagine（`grok-imagine-image-2.0`、`grok-imagine-image`），并在火山方舟新增 `doubao-seedream-5-5-261028`、在 Gemini 新增 `gemini-3-pro-image-preview`。
 - `openai-compatible` 协议支持配置自定义模型 ID。
-- 放宽 DSH `peerDependencies` 区间至 `0.2.1-rc.4 || >=0.2.2-rc.1 <0.4.0-0`。
+- 放宽 DSH `peerDependencies` 区间至 `0.2.1-rc.4 || >=0.2.2-rc.1 <0.3.0-0 || >=0.3.0-alpha.1 <0.4.0-0`。
 
 ## 0.3.3 — 2026-12-13
 

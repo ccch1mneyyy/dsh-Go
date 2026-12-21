@@ -1507,7 +1507,7 @@ class _ExpandedBody extends StatelessWidget {
                     ),
                   ),
                 ),
-              if (expandedImages != null) expandedImages,
+              ?expandedImages,
               if (onOpenRoom != null)
                 Align(
                   alignment: AlignmentDirectional.centerEnd,
