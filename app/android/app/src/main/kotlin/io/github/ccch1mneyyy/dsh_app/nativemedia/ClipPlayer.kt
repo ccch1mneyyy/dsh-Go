@@ -41,19 +41,26 @@ class ClipPlayer(context: Context, private val listener: Listener) {
     var playing = false
         private set
 
-    /** Starts [file] (already checked by [ClipPath]); false when it could not even be opened. */
+    /**
+     * Starts [file] (already checked by [ClipPath]); false when it could not even be opened.
+     *
+     * Which stream it plays on is the device's mode, not the voice source: in a call
+     * (MODE_IN_COMMUNICATION) the sound follows the earpiece and the call volume the
+     * person sets with the keys; otherwise it stays on the media stream.
+     */
     fun play(file: File): Boolean {
         release()
         val gen = ++generation
+        val attrs = if (audio?.mode == AudioManager.MODE_IN_COMMUNICATION) CALL_ATTRIBUTES else ATTRIBUTES
         val p = MediaPlayer()
         player = p
         return try {
-            p.setAudioAttributes(ATTRIBUTES)
+            p.setAudioAttributes(attrs)
             p.setOnPreparedListener {
                 if (gen != generation) return@setOnPreparedListener
                 prepared = true
                 if (!startWhenPrepared) return@setOnPreparedListener
-                if (!requestFocus()) {
+                if (!requestFocus(attrs)) {
                     finish(gen) { listener.onStopped("focus") }
                     return@setOnPreparedListener
                 }
@@ -96,7 +103,7 @@ class ClipPlayer(context: Context, private val listener: Listener) {
             return true
         }
         if (playing) return true
-        if (!requestFocus()) return false
+        if (!requestFocus(ATTRIBUTES)) return false
         return runCatching { p.start() }.onSuccess {
             playing = true
             if (!startWhenPrepared) {
@@ -124,13 +131,13 @@ class ClipPlayer(context: Context, private val listener: Listener) {
         then()
     }
 
-    private fun requestFocus(): Boolean {
+    private fun requestFocus(attrs: AudioAttributes): Boolean {
         val am = audio ?: return true
         // A focus event can outlive abandon/re-request. Bind both the listener identity
         // and its generation to this clip, rather than rebinding an old event to a new one.
         val gen = generation
         val request = focus ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-            .setAudioAttributes(ATTRIBUTES)
+            .setAudioAttributes(attrs)
             .setOnAudioFocusChangeListener { change ->
                 if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
                     if (player != null) finish(gen) { listener.onStopped("interrupted") }
@@ -150,6 +157,12 @@ class ClipPlayer(context: Context, private val listener: Listener) {
     private companion object {
         val ATTRIBUTES: AudioAttributes = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+
+        /** A call's reply: communication stream, so the earpiece and the call volume apply. */
+        val CALL_ATTRIBUTES: AudioAttributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
     }
