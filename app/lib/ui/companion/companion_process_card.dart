@@ -15,7 +15,8 @@ import '../../l10n/l10n.dart';
 import '../chat/render/markdown_body.dart';
 import '../chat/run_info.dart' show formatSpan;
 import '../chat/widgets/live_clock.dart';
-import '../chat/widgets/thinking_pill.dart' show ThinkingTicker, thinkingPreview;
+import '../chat/widgets/thinking_pill.dart' show ThinkingTicker, thinkingPreview, thinkingTickerText;
+import '../common/edge_fade.dart';
 import '../common/expand_reveal.dart';
 import '../common/fluid_bits.dart' show QuietArc;
 import '../common/pressable.dart';
@@ -23,6 +24,7 @@ import '../common/smooth_size.dart';
 import '../common/text_shimmer.dart';
 import '../common/think_glyph.dart';
 import '../common/tool_glyph.dart';
+import '../fx/beam/border_beam.dart';
 import '../fx/orbs/thinking_orb.dart';
 import '../hive/hive_map.dart' show HiveTint;
 import '../theme/app_icons.dart';
@@ -655,8 +657,13 @@ class _ProcessLeadIcon extends StatelessWidget {
 
     Widget icon;
     if (active) {
-      final orbState = activeTool != null ? companionToolOrbState(activeTool!) : OrbState.breathing;
-      icon = ThinkingOrb(state: orbState, size: OrbSize.px20, displaySize: 15.5, ink: OrbInk.tint(accent));
+      final orbState = activeTool != null ? companionToolOrbState(activeTool!) : OrbState.weaving;
+      icon = _LuminousOrb(
+        state: orbState,
+        size: activeTool != null ? 15.5 : 16,
+        accent: accent,
+        haloRadius: 8,
+      );
     } else if (!hasTools) {
       icon = ThinkGlyph(size: 14.5, color: accent.withValues(alpha: 0.90));
     } else if (tools.length == 1) {
@@ -740,26 +747,96 @@ class _FailedInline extends StatelessWidget {
   }
 }
 
+class _LuminousOrb extends StatelessWidget {
+  const _LuminousOrb({
+    required this.state,
+    required this.size,
+    required this.accent,
+    this.haloRadius = 10,
+  });
+
+  final OrbState state;
+  final double size;
+  final Color accent;
+  final double haloRadius;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final inkColor = dark
+        ? Color.lerp(accent, Colors.white, 0.52)!
+        : Color.lerp(scheme.primary, scheme.onSurface, 0.30)!;
+    final auraSize = size + haloRadius * 1.3;
+
+    return SizedBox.square(
+      dimension: size,
+      child: Stack(
+        alignment: Alignment.center,
+        clipBehavior: Clip.none,
+        children: [
+          IgnorePointer(
+            child: OverflowBox(
+              maxWidth: auraSize,
+              maxHeight: auraSize,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: [
+                      accent.withValues(alpha: dark ? 0.34 : 0.22),
+                      accent.withValues(alpha: dark ? 0.10 : 0.06),
+                      accent.withValues(alpha: 0.0),
+                    ],
+                    stops: const [0.0, 0.52, 1.0],
+                  ),
+                ),
+                child: SizedBox.square(dimension: auraSize),
+              ),
+            ),
+          ),
+          ThinkingOrb(
+            state: state,
+            size: OrbSize.px20,
+            displaySize: size,
+            ink: OrbInk.tint(inkColor),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 GlassStyle _livePillStyle(BuildContext context) {
   final theme = Theme.of(context);
   final scheme = theme.colorScheme;
   final dark = theme.brightness == Brightness.dark;
   final base = companionCardGlass(context);
-  final tint = scheme.primary.withValues(alpha: dark ? 0.07 : 0.035);
+  final tint = scheme.primary.withValues(alpha: dark ? 0.08 : 0.04);
   return base.copyWith(
-    fill: Color.alphaBlend(tint, base.fill.withValues(alpha: dark ? 0.58 : 0.74)),
-    fallbackFill: Color.alphaBlend(tint, base.fallbackFill.withValues(alpha: dark ? 0.76 : 0.86)),
-    hairline: scheme.primary.withValues(alpha: dark ? 0.28 : 0.18),
-    rim: dark ? Colors.white.withValues(alpha: 0.18) : Colors.white.withValues(alpha: 0.90),
+    fill: Color.alphaBlend(tint, base.fill.withValues(alpha: dark ? 0.62 : 0.78)),
+    fallbackFill: Color.alphaBlend(tint, base.fallbackFill.withValues(alpha: dark ? 0.80 : 0.90)),
+    hairline: scheme.primary.withValues(alpha: dark ? 0.24 : 0.16),
+    rim: dark ? Colors.white.withValues(alpha: 0.20) : Colors.white.withValues(alpha: 0.92),
     shadows: [
       BoxShadow(
-        color: (dark ? Colors.black : scheme.shadow).withValues(alpha: dark ? 0.14 : 0.045),
-        blurRadius: 10,
-        offset: const Offset(0, 2),
+        color: (dark ? Colors.black : scheme.shadow).withValues(alpha: dark ? 0.22 : 0.06),
+        blurRadius: 14,
+        offset: const Offset(0, 3),
       ),
     ],
   );
 }
+
+BoxDecoration _liveSheenDecoration(Color accent, {required bool dark}) => BoxDecoration(
+  gradient: LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [accent.withValues(alpha: dark ? 0.10 : 0.06), Colors.transparent],
+    stops: const [0.0, 0.65],
+  ),
+);
 
 class _LiveToolStagePill extends StatelessWidget {
   const _LiveToolStagePill({
@@ -785,56 +862,77 @@ class _LiveToolStagePill extends StatelessWidget {
       final theme = Theme.of(context);
       final scheme = theme.colorScheme;
       final dsh = DshColors.of(context);
+      final dark = theme.brightness == Brightness.dark;
+      final accent = dark ? Color.lerp(scheme.primary, Colors.white, 0.24)! : scheme.primary;
       final (_, iconColor) = dsh.tool(ToolGlyphs.toneFor(tool.name));
       final showElapsed = currentElapsed != null && currentElapsed >= CompanionLiveProcessPill._showElapsedAfter;
 
-      final pill = GlassSurface(
-        key: const ValueKey('companion-live-process-pill'),
-        tier: GlassTier.pill,
-        style: _livePillStyle(context),
-        grouped: grouped,
-        stadium: true,
-        padding: const EdgeInsets.fromLTRB(10, 5, 11, 5),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          spacing: 6,
-          children: [
-            Icon(ToolGlyphs.iconFor(tool.name), size: 15, color: iconColor),
-            Flexible(
-              child: TextShimmer(
-                label,
-                active: true,
-                exclusive: true,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelMedium?.copyWith(
-                  fontWeight: FontWeight.w500,
-                  color: scheme.onSurface,
-                ),
+      final pill = BorderBeam(
+        size: BorderBeamSize.sm,
+        borderRadius: 999,
+        active: !AppMotion.reduced(context),
+        strength: dark ? 0.80 : 0.82,
+        glowSize: 0.88,
+        saturation: dark ? 1.38 : 1.75,
+        duration: 2.8,
+        child: GlassSurface(
+          key: const ValueKey('companion-live-process-pill'),
+          tier: GlassTier.pill,
+          style: _livePillStyle(context),
+          grouped: grouped,
+          stadium: true,
+          padding: EdgeInsets.zero,
+          child: DecoratedBox(
+            decoration: _liveSheenDecoration(accent, dark: dark),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(11, 7, 12, 7),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 6,
+                children: [
+                  Icon(ToolGlyphs.iconFor(tool.name), size: 15, color: iconColor),
+                  Flexible(
+                    child: TextShimmer(
+                      label,
+                      active: true,
+                      exclusive: true,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                        color: scheme.onSurface,
+                        height: 1.2,
+                      ),
+                    ),
+                  ),
+                  SmoothSize(
+                    duration: AppMotion.of(context, AppMotion.quick),
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: showElapsed
+                        ? Row(
+                            key: const ValueKey('companion-live-process-elapsed'),
+                            mainAxisSize: MainAxisSize.min,
+                            spacing: 5,
+                            children: [
+                              if (AppMotion.fluid(context))
+                                QuietArc(size: 11.5, color: accent)
+                              else
+                                _LuminousOrb(state: OrbState.working, size: 14, accent: accent, haloRadius: 7),
+                              Text(
+                                formatSpan(Duration(seconds: currentElapsed.inSeconds)),
+                                style: AppType.tabular(
+                                  theme.textTheme.labelSmall!.copyWith(color: dsh.textTertiary, fontSize: 11.5),
+                                ),
+                              ),
+                            ],
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+                ],
               ),
             ),
-            SmoothSize(
-              duration: AppMotion.of(context, AppMotion.quick),
-              alignment: AlignmentDirectional.centerEnd,
-              child: showElapsed
-                  ? Row(
-                      key: const ValueKey('companion-live-process-elapsed'),
-                      mainAxisSize: MainAxisSize.min,
-                      spacing: 5,
-                      children: [
-                        if (AppMotion.fluid(context))
-                          QuietArc(size: 11, color: scheme.primary)
-                        else
-                          ThinkingOrb(state: OrbState.working, size: OrbSize.px20, displaySize: 13),
-                        Text(
-                          formatSpan(Duration(seconds: currentElapsed.inSeconds)),
-                          style: AppType.tabular(theme.textTheme.labelSmall!.copyWith(color: dsh.textTertiary)),
-                        ),
-                      ],
-                    )
-                  : const SizedBox.shrink(),
-            ),
-          ],
+          ),
         ),
       );
 
@@ -862,6 +960,8 @@ class _LiveThinkingStagePill extends StatelessWidget {
   final bool grouped;
   final VoidCallback? onTap;
 
+  static const _radius = 18.0;
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
@@ -872,66 +972,87 @@ class _LiveThinkingStagePill extends StatelessWidget {
       final dsh = DshColors.of(context);
       final dark = theme.brightness == Brightness.dark;
       final accent = dark ? Color.lerp(scheme.primary, Colors.white, 0.24)! : scheme.primary;
+      final headerInk = Color.lerp(scheme.onSurface, accent, dark ? 0.26 : 0.16)!;
       final showElapsed = currentElapsed != null && currentElapsed >= CompanionLiveProcessPill._showElapsedAfter;
 
       final pill = LayoutBuilder(
         builder: (context, constraints) {
           final fallbackWidth = math.min(280.0, math.max(180.0, MediaQuery.sizeOf(context).width - 48));
-          final width = constraints.hasBoundedWidth ? math.min(constraints.maxWidth, 320.0) : fallbackWidth;
+          final width = constraints.hasBoundedWidth ? math.min(constraints.maxWidth, 300.0) : fallbackWidth;
 
           return SizedBox(
             width: width,
-            child: GlassSurface(
-              key: const ValueKey('companion-live-process-pill'),
-              tier: GlassTier.pill,
-              style: _livePillStyle(context),
-              grouped: grouped,
-              borderRadius: const BorderRadius.all(Radius.circular(14)),
-              padding: const EdgeInsets.fromLTRB(10, 6.5, 11, 6),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    spacing: 6,
-                    children: [
-                      ThinkingOrb(
-                        state: OrbState.breathing,
-                        size: OrbSize.px20,
-                        displaySize: 15,
-                        ink: OrbInk.tint(accent),
-                      ),
-                      Expanded(
-                        child: TextShimmer(
-                          l10n.companionProcessThinkingActive,
-                          active: true,
-                          exclusive: true,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            fontWeight: FontWeight.w500,
-                            color: scheme.onSurface,
+            child: BorderBeam(
+              size: BorderBeamSize.sm,
+              borderRadius: _radius,
+              active: !AppMotion.reduced(context),
+              strength: dark ? 0.88 : 0.90,
+              glowSize: 0.95,
+              saturation: dark ? 1.42 : 1.85,
+              duration: 3.2,
+              child: GlassSurface(
+                key: const ValueKey('companion-live-process-pill'),
+                tier: GlassTier.pill,
+                style: _livePillStyle(context),
+                grouped: grouped,
+                borderRadius: const BorderRadius.all(Radius.circular(_radius)),
+                padding: EdgeInsets.zero,
+                child: DecoratedBox(
+                  decoration: _liveSheenDecoration(accent, dark: dark),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 9, 13, 10),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            _LuminousOrb(state: OrbState.weaving, size: 18, accent: accent, haloRadius: 10),
+                            const SizedBox(width: 7),
+                            Expanded(
+                              child: TextShimmer(
+                                l10n.companionProcessThinkingActive,
+                                active: true,
+                                exclusive: true,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelMedium?.copyWith(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w500,
+                                  color: headerInk,
+                                  height: 1.25,
+                                ),
+                              ),
+                            ),
+                            SmoothSize(
+                              duration: AppMotion.of(context, AppMotion.quick),
+                              alignment: AlignmentDirectional.centerEnd,
+                              child: showElapsed
+                                  ? Padding(
+                                      padding: const EdgeInsets.only(left: 8),
+                                      child: Text(
+                                        formatSpan(Duration(seconds: currentElapsed.inSeconds)),
+                                        key: const ValueKey('companion-live-process-elapsed'),
+                                        style: AppType.tabular(
+                                          theme.textTheme.labelSmall!.copyWith(color: dsh.textTertiary, fontSize: 11.5),
+                                        ),
+                                      ),
+                                    )
+                                  : const SizedBox.shrink(),
+                            ),
+                          ],
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.only(top: 5, left: 25),
+                          child: _MistThinkingPreview(
+                            key: const ValueKey('companion-live-thinking-preview'),
+                            text: text,
                           ),
                         ),
-                      ),
-                      SmoothSize(
-                        duration: AppMotion.of(context, AppMotion.quick),
-                        alignment: AlignmentDirectional.centerEnd,
-                        child: showElapsed
-                            ? Text(
-                                formatSpan(Duration(seconds: currentElapsed.inSeconds)),
-                                key: const ValueKey('companion-live-process-elapsed'),
-                                style: AppType.tabular(theme.textTheme.labelSmall!.copyWith(color: dsh.textTertiary)),
-                              )
-                            : const SizedBox.shrink(),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4, left: 21),
-                    child: ThinkingTicker(text: text),
-                  ),
-                ],
+                ),
               ),
             ),
           );
@@ -945,5 +1066,85 @@ class _LiveThinkingStagePill extends StatelessWidget {
 
     if (elapsed != null || startedAt == null) return buildBody(elapsed);
     return LiveElapsed(since: startedAt, builder: (_, liveElapsed) => buildBody(liveElapsed));
+  }
+}
+
+/// Shrink-wrapped 1–2 line live thinking preview with top scroll-out fade and
+/// soft trailing mist dissolve (avoids the fixed 3-row bottom void on stage).
+class _MistThinkingPreview extends StatelessWidget {
+  const _MistThinkingPreview({super.key, required this.text});
+
+  final String text;
+
+  static const _maxRows = 2;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final style = theme.textTheme.bodySmall?.copyWith(
+      fontSize: 12.5,
+      height: 1.44,
+      color: scheme.onSurface.withValues(alpha: dark ? 0.74 : 0.72),
+    );
+    final scaler = MediaQuery.textScalerOf(context);
+    final lineHeight = scaler.scale(style?.fontSize ?? 12.5) * (style?.height ?? 1.44);
+    final shown = thinkingTickerText(text);
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final painter = TextPainter(
+          text: TextSpan(text: shown, style: style),
+          textDirection: Directionality.of(context),
+          textScaler: scaler,
+        )..layout(maxWidth: width);
+        final textHeight = painter.height;
+        painter.dispose();
+
+        final maxWindow = lineHeight * _maxRows;
+        final height = math.min(textHeight, maxWindow);
+        final shift = (textHeight - maxWindow).clamp(0.0, double.infinity);
+
+        final clipped = SizedBox(
+          width: width,
+          height: height,
+          child: EdgeFadeMask(
+            axis: Axis.vertical,
+            start: shift > 0 ? 1 : 0,
+            end: 0,
+            extent: lineHeight * 0.65,
+            child: ClipRect(
+              child: AnimatedContainer(
+                duration: AppMotion.of(context, AppMotion.quick),
+                curve: Curves.linear,
+                transform: Matrix4.translationValues(0, -shift, 0),
+                child: OverflowBox(
+                  alignment: AlignmentDirectional.topStart,
+                  minHeight: 0,
+                  maxHeight: double.infinity,
+                  child: SizedBox(
+                    width: width,
+                    child: Text(shown, style: style),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        return ShaderMask(
+          blendMode: BlendMode.dstIn,
+          shaderCallback: (rect) => const LinearGradient(
+            begin: Alignment.centerLeft,
+            end: Alignment.centerRight,
+            colors: [Colors.white, Colors.white, Color(0xB2FFFFFF)],
+            stops: [0.0, 0.82, 1.0],
+          ).createShader(rect),
+          child: clipped,
+        );
+      },
+    );
   }
 }

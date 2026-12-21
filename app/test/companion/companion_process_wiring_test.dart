@@ -27,7 +27,6 @@ import 'package:dsh_app/state/hive_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/ui/chat/tool_view.dart';
-import 'package:dsh_app/ui/chat/widgets/thinking_pill.dart' show ThinkingTicker;
 import 'package:dsh_app/ui/common/typing_indicator.dart';
 import 'package:dsh_app/ui/companion/companion_chrome.dart';
 import 'package:dsh_app/ui/companion/companion_hive_card.dart';
@@ -635,13 +634,13 @@ void main() {
         await tester.pump();
         expect(find.byType(TypingIndicator), findsOneWidget);
         expect(find.byType(CompanionLiveProcessPill), findsNothing);
-        expect(find.byType(ThinkingTicker), findsNothing);
+        expect(find.byKey(const ValueKey('companion-live-thinking-preview')), findsNothing);
 
         // 2. showProcess=true with liveThinking (no tool yet): renders live thinking pill, hides TypingIndicator.
         await tester.pumpWidget(buildSpeech(showProcess: true, thought: liveThinking));
         await tester.pump(const Duration(milliseconds: 260));
         expect(find.byType(CompanionLiveProcessPill), findsOneWidget);
-        expect(find.byType(ThinkingTicker), findsOneWidget);
+        expect(find.byKey(const ValueKey('companion-live-thinking-preview')), findsOneWidget);
         expect(find.byType(TypingIndicator), findsNothing);
 
         // 3. showProcess=true with liveTool: switches to live tool pill and fires onTapLiveTool.

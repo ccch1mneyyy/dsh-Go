@@ -13,7 +13,8 @@ import 'package:dsh_app/ui/common/think_glyph.dart';
 import 'package:dsh_app/ui/companion/companion_backdrop.dart';
 import 'package:dsh_app/ui/companion/companion_process_card.dart';
 import 'package:dsh_app/ui/companion/companion_tool_card.dart';
-import 'package:dsh_app/ui/fx/orbs/thinking_orb.dart' show OrbFrozenTime, ThinkingOrb;
+import 'package:dsh_app/ui/fx/beam/border_beam.dart';
+import 'package:dsh_app/ui/fx/orbs/thinking_orb.dart' show OrbFrozenTime, OrbState, ThinkingOrb;
 import 'package:dsh_app/ui/theme/accent.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_app/ui/theme/glass.dart';
@@ -254,6 +255,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
 
       expect(find.byType(ThinkingOrb), findsOneWidget);
+      expect(tester.widget<ThinkingOrb>(find.byType(ThinkingOrb)).state, OrbState.weaving);
       expect(find.text('正在思考…'), findsOneWidget);
       expect(find.byType(ThinkingTicker), findsOneWidget);
 
@@ -387,6 +389,8 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 220));
 
+      expect(find.byType(BorderBeam), findsOneWidget);
+      expect(tester.widget<BorderBeam>(find.byType(BorderBeam)).active, isTrue);
       expect(find.byKey(const ValueKey('companion-live-process-elapsed')), findsOneWidget);
       expect(find.text('4 秒'), findsOneWidget);
 
@@ -395,7 +399,7 @@ void main() {
       expect(tapped, isTrue);
     });
 
-    testWidgets('renders live thinking preview with ThinkingOrb, ThinkingTicker, and >=2s elapsed even in unbounded Row', (
+    testWidgets('renders live thinking preview with BorderBeam, weaving Orb, shrink-wrapped mist preview, and >=2s elapsed even in unbounded Row', (
       tester,
     ) async {
       await tester.pumpWidget(
@@ -414,10 +418,15 @@ void main() {
       await tester.pump(const Duration(milliseconds: 220));
 
       expect(tester.takeException(), isNull);
+      expect(find.byType(BorderBeam), findsOneWidget);
+      expect(tester.widget<BorderBeam>(find.byType(BorderBeam)).active, isTrue);
       expect(find.byType(ThinkingOrb), findsOneWidget);
+      expect(tester.widget<ThinkingOrb>(find.byType(ThinkingOrb)).state, OrbState.weaving);
       expect(find.text('正在思考…'), findsOneWidget);
-      expect(find.byType(ThinkingTicker), findsOneWidget);
+      expect(find.byKey(const ValueKey('companion-live-thinking-preview')), findsOneWidget);
       expect(find.text('3 秒'), findsOneWidget);
+      // Shrink-wrapped to content height (no empty 3-row void below 2 lines).
+      expect(tester.getSize(find.byKey(const ValueKey('companion-live-process-pill'))).height, lessThan(88));
     });
 
     testWidgets('transitions between thinking, tool, and empty cleanly under reduced motion', (tester) async {
@@ -437,7 +446,8 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(find.byType(ThinkingTicker), findsOneWidget);
+      expect(find.byKey(const ValueKey('companion-live-thinking-preview')), findsOneWidget);
+      expect(tester.widget<BorderBeam>(find.byType(BorderBeam)).active, isFalse);
 
       await tester.pumpWidget(
         _wrap(
@@ -451,7 +461,8 @@ void main() {
       );
       await tester.pump();
       expect(find.text('查看蜂巢 · 登录重构'), findsOneWidget);
-      expect(find.byType(ThinkingTicker), findsNothing);
+      expect(find.byKey(const ValueKey('companion-live-thinking-preview')), findsNothing);
+      expect(tester.widget<BorderBeam>(find.byType(BorderBeam)).active, isFalse);
 
       await tester.pumpWidget(_wrap(const CompanionLiveProcessPill(), disableAnimations: true));
       await tester.pump();
