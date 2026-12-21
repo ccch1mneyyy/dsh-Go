@@ -698,13 +698,21 @@ void main() {
     List<CompanionLogEntry> entries, {
     CompanionLogLayout layout = CompanionLogLayout.half,
     VoidCallback? onExpand,
+    bool showProcess = false,
   }) => MaterialApp(
     theme: buildDarkTheme(),
     localizationsDelegates: L10n.localizationsDelegates,
     supportedLocales: L10n.supportedLocales,
     locale: const Locale('zh'),
     home: Scaffold(
-      body: CompanionLog(entries: entries, name: '小鲸', onClose: () {}, layout: layout, onExpand: onExpand),
+      body: CompanionLog(
+        entries: entries,
+        name: '小鲸',
+        onClose: () {},
+        layout: layout,
+        onExpand: onExpand,
+        showProcess: showProcess,
+      ),
     ),
   );
 
@@ -752,7 +760,7 @@ void main() {
         CompanionLogEntry.did('查了  天气'),
         CompanionLogEntry.did('查了  人流'),
         CompanionLogEntry.her('西湖边人少一点。'),
-      ], onExpand: () => expanded++),
+      ], onExpand: () => expanded++, showProcess: true),
     );
     await tester.pumpAndSettle();
     expect(find.text('查了  人流'), findsOneWidget);

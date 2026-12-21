@@ -295,7 +295,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   /// What is under the open log (her input, a question of her host's), as laid out.
   double _bottomHeight = _composerRoom;
   ({
-    (CompanionMemoryStore, int, int, String?, String, int, String?, int) key,
+    (CompanionMemoryStore, int, int, String?, String, int, String?, int, int) key,
     List<CompanionLogEntry> entries,
   })?
   _savedLightLog;
@@ -890,6 +890,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   String? _hiveLine;
   final Set<String> _dismissedHiveRooms = <String>{};
   CompanionLiveTool? _lastLiveTool;
+  CompanionLiveThinking? _lastLiveThinking;
   String? _lastHiveApprovalId;
 
   bool _watchHiveReachable() {
@@ -2479,6 +2480,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     _running = false;
     _needsAttention = false;
     _lastLiveTool = null;
+    _lastLiveThinking = null;
     _lastHiveApprovalId = null;
     _baselineSet = false;
     _replyStream = null;
@@ -2574,10 +2576,11 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     // The Host joins its tool steps into one growing reply; behind it the
     // panel catches up when the turn ends.
     final liveTool = _attachment.liveTool;
+    final liveThinking = _attachment.liveThinking;
     final approvalId = _attachment.pendingHiveApproval?.id;
     final subtitleOnly = _tab == _CompanionTab.her &&
         running && _running && attention == _needsAttention &&
-        liveTool == _lastLiveTool && approvalId == _lastHiveApprovalId &&
+        liveTool == _lastLiveTool && liveThinking == _lastLiveThinking && approvalId == _lastHiveApprovalId &&
         _bubble != null && _bubbleReplyId == user &&
         (identical(text, _attachment.pendingText) || _agent.hasSessionReply) &&
         text.length > (_lastReply?.text.length ?? 0) &&
@@ -2654,6 +2657,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
         _running = running;
         _needsAttention = attention;
         _lastLiveTool = liveTool;
+        _lastLiveThinking = liveThinking;
         _lastHiveApprovalId = approvalId;
       });
     }
@@ -3066,10 +3070,36 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       final hive = ref.read(companionHiveProvider).rooms;
       final toolsBySource = _attachment.lightToolCallsBySource;
       final activeLightCalls = _attachment.lightToolCalls;
+      final thinkingsBySource = _attachment.lightThinkingsBySource;
+      final activeLightThinkings = _attachment.lightThinkings;
       CompanionLogEntry lightToolEntry(CompanionLightToolCall call) => CompanionLogEntry.fromLightTool(
         call,
         resolvedRoomTitle: call.resolvedRoomTitle ?? (call.resolvedRoomId == null ? null : _hiveRoomTitle(call.resolvedRoomId!)),
       );
+      List<CompanionLogEntry> lightProcessEntries(
+        Iterable<CompanionLightThinking> thinkings,
+        Iterable<CompanionLightToolCall> calls,
+        Set<String> placedThinkingIds,
+        Set<String> placedToolIds,
+      ) {
+        final merged = <({DateTime at, int kindOrder, int seq, CompanionLogEntry entry})>[];
+        var seq = 0;
+        for (final item in thinkings) {
+          if (item.text.trim().isEmpty || !placedThinkingIds.add(item.id)) continue;
+          merged.add((at: item.startedAt, kindOrder: 0, seq: seq++, entry: CompanionLogEntry.fromLightThinking(item)));
+        }
+        for (final call in calls) {
+          if (!placedToolIds.add(call.id)) continue;
+          merged.add((at: call.startedAt, kindOrder: 1, seq: seq++, entry: lightToolEntry(call)));
+        }
+        merged.sort((a, b) {
+          final time = a.at.compareTo(b.at);
+          if (time != 0) return time;
+          final kind = a.kindOrder.compareTo(b.kindOrder);
+          return kind != 0 ? kind : a.seq.compareTo(b.seq);
+        });
+        return [for (final item in merged) item.entry];
+      }
 
       List<CompanionLogEntry> project() {
         final rows = store.messages();
@@ -3082,6 +3112,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
           );
           if (at >= 0) (opened[at] ??= []).add(id);
         }
+        final placedThinkingIds = <String>{};
         final placedToolIds = <String>{};
         final entries = <CompanionLogEntry>[
           for (final (index, row) in rows.indexed)
@@ -3093,21 +3124,30 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
                     : CompanionLine.her(row['text']! as String),
               ], legacy: row['character_id'] == null))
                 ?timed(entry, row),
-              if (toolsBySource[row['id']! as String] case final calls?)
-                for (final call in calls)
-                  if (placedToolIds.add(call.id)) lightToolEntry(call),
+              ...lightProcessEntries(
+                thinkingsBySource[row['id']! as String] ?? const <CompanionLightThinking>[],
+                toolsBySource[row['id']! as String] ?? const <CompanionLightToolCall>[],
+                placedThinkingIds,
+                placedToolIds,
+              ),
               for (final room in opened[index] ?? const <String>[]) CompanionLogEntry.room(room),
             ],
         ];
-        // Active or unsolicited tool calls whose source has no light user row stay visible before her reply.
-        for (final calls in toolsBySource.values) {
-          for (final call in calls) {
-            if (placedToolIds.add(call.id)) entries.add(lightToolEntry(call));
-          }
-        }
-        for (final call in activeLightCalls) {
-          if (placedToolIds.add(call.id)) entries.add(lightToolEntry(call));
-        }
+        // Active or unsolicited thinking & tool calls whose source has no light user row stay visible before her reply.
+        entries.addAll(
+          lightProcessEntries(
+            [
+              for (final list in thinkingsBySource.values) ...list,
+              ...activeLightThinkings,
+            ],
+            [
+              for (final list in toolsBySource.values) ...list,
+              ...activeLightCalls,
+            ],
+            placedThinkingIds,
+            placedToolIds,
+          ),
+        );
         return entries;
       }
 
@@ -3132,6 +3172,13 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
             Object.hash(call.id, call.status, call.finishedAt, call.resolvedRoomId, call.resolvedRoomTitle, call.error),
         ]),
       );
+      final thinkingSig = Object.hash(
+        Object.hashAll([
+          for (final entry in thinkingsBySource.entries)
+            Object.hash(entry.key, entry.value.length, Object.hashAll(entry.value)),
+        ]),
+        Object.hashAll(activeLightThinkings),
+      );
       final key = (
         store,
         archive['next_seq']! as int,
@@ -3141,6 +3188,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
         hive.length,
         hive.lastOrNull?.id,
         toolSig,
+        thinkingSig,
       );
       final previous = _savedLightLog;
       if (previous != null && previous.key == key) return previous.entries;
@@ -3216,6 +3264,11 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     final layout = _logFull ? CompanionLogLayout.full : CompanionLogLayout.half;
     final hiveReachable = _watchHiveReachable();
     final hiveAutoApprove = ref.watch(companionHiveAutoApproveProvider);
+    final showProcess = ref.watch(companionShowProcessProvider);
+    void toggleShowProcess() {
+      _acted();
+      unawaited(ref.read(companionShowProcessProvider.notifier).toggle());
+    }
     if (!_phoneLog && !_light && id != null) {
       final chat = ref.watch(chatProvider(id));
       final controller = ref.read(chatProvider(id).notifier);
@@ -3245,6 +3298,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
             onClose: _closeLog,
             onLeave: _leaveRoom,
             onShrink: _shrinkLog,
+            showProcess: showProcess,
+            onToggleShowProcess: toggleShowProcess,
             onOpenChat: _openFullChat,
             onOpenHive: hiveReachable ? _openHiveHub : null,
             hiveAutoApprove: hiveAutoApprove,
@@ -3301,6 +3356,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       // The log of this phone, opened from her menu, is something over her room.
       onLeave: _phoneLog ? null : _leaveRoom,
       onShrink: _phoneLog ? null : _shrinkLog,
+      showProcess: showProcess,
+      onToggleShowProcess: toggleShowProcess,
       onOpenChat: id == null ? null : _openFullChat,
       onOpenHive: hiveReachable ? _openHiveHub : null,
       hiveAutoApprove: hiveAutoApprove,
@@ -4403,6 +4460,17 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
               ),
               onTap: () => run(_chooseModel),
             ),
+          Consumer(
+            builder: (context, ref, _) => SettingsSwitchTile(
+              key: const ValueKey('companion-show-process-switch'),
+              icon: AppIcons.trajectory,
+              tint: 1,
+              title: l10n.companionProcessShowTitle,
+              subtitle: l10n.companionProcessShowHint,
+              value: ref.watch(companionShowProcessProvider),
+              onChanged: (value) => unawaited(ref.read(companionShowProcessProvider.notifier).set(value)),
+            ),
+          ),
           SettingsTile(
             icon: AppIcons.search,
             tint: 1,
@@ -4734,7 +4802,9 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     final hiveReachable = _watchHiveReachable();
     final hiveAutoApprove = ref.watch(companionHiveAutoApproveProvider);
     final hiveRooms = ref.watch(companionHiveProvider.select((s) => s.rooms));
-    final liveTool = _attachment.liveTool;
+    final showProcess = ref.watch(companionShowProcessProvider);
+    final liveTool = showProcess ? _attachment.liveTool : null;
+    final liveThinking = showProcess ? _attachment.liveThinking : null;
     final pendingHiveApproval = _attachment.pendingHiveApproval;
     final topBar = Row(
       children: [
@@ -5014,8 +5084,12 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
                             text: words,
                             textKey: _bubbleTextKey,
                             activity: _activity,
+                            showProcess: showProcess,
                             liveTool: liveTool,
-                            onTapLiveTool: liveTool == null ? null : () => _openLog(full: true),
+                            liveThinking: liveThinking,
+                            onTapLiveTool: (liveTool == null && liveThinking == null)
+                                ? null
+                                : () => _openLog(full: true),
                             onFrame: _queueReplyPresentation,
                             error: _bubbleIsError,
                             thinking: _sending || (_running && words == null),
