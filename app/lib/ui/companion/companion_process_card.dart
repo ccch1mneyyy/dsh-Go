@@ -43,6 +43,7 @@ class CompanionProcessCard extends StatefulWidget {
     this.thinkingDuration,
     this.tools = const [],
     this.onOpenRoom,
+    this.expandedImagesBuilder,
     this.initiallyExpanded = false,
   });
 
@@ -51,6 +52,10 @@ class CompanionProcessCard extends StatefulWidget {
   final Duration? thinkingDuration;
   final List<CompanionToolEntry> tools;
   final ValueChanged<String>? onOpenRoom;
+
+  /// Optional lazy builder for tool-output image previews, forwarded to each
+  /// embedded [CompanionToolCard] so collapsed process folds never leak images.
+  final Widget? Function(CompanionToolEntry entry)? expandedImagesBuilder;
   final bool initiallyExpanded;
 
   @override
@@ -269,6 +274,9 @@ class _CompanionProcessCardState extends State<CompanionProcessCard> {
                                 key: ValueKey('companion-process-tool-${entry.id}'),
                                 entry: entry,
                                 onOpenRoom: widget.onOpenRoom,
+                                expandedImagesBuilder: widget.expandedImagesBuilder == null
+                                    ? null
+                                    : (_) => widget.expandedImagesBuilder!(entry),
                                 embedded: true,
                               ),
                           ],

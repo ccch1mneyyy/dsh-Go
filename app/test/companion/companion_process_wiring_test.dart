@@ -577,14 +577,30 @@ void main() {
         expect(find.byKey(const ValueKey('companion-process-tool-t1')), findsOneWidget);
         expect(find.byKey(const ValueKey('companion-process-tool-t2')), findsOneWidget);
         expect(find.byType(CompanionHiveCard), findsOneWidget);
+        // Collapsed image-bearing tool stays inside its fold until expanded (#3613 / #4148).
+        expect(find.byKey(const ValueKey('image-output-preserved')), findsNothing);
+
+        final shotProcessCard = find.byKey(const ValueKey('companion-log-process-c-shot'));
+        await tester.ensureVisible(shotProcessCard);
+        await tester.tap(
+          find.descendant(of: shotProcessCard, matching: find.byKey(const ValueKey('companion-process-header'))),
+        );
+        await pumpFrame();
+        expect(find.byKey(const ValueKey('image-output-preserved')), findsNothing);
+
+        final shotToolHeader = find.byKey(const ValueKey('companion-tool-header-c-shot'));
+        await tester.ensureVisible(shotToolHeader);
+        await tester.tap(shotToolHeader);
+        await pumpFrame();
         expect(find.byKey(const ValueKey('image-output-preserved')), findsOneWidget);
 
-        // 3. Tap toggle OFF again -> process cards vanish, chat & HiveCard stay intact.
+        // 3. Tap toggle OFF again -> process cards vanish, chat, HiveCard & direct image output stay intact.
         await tester.tap(toggleFinder);
         await pumpFrame();
         expect(container.read(companionShowProcessProvider), isFalse);
         expect(find.byType(CompanionProcessCard), findsNothing);
         expect(find.byType(CompanionHiveCard), findsOneWidget);
+        expect(find.byKey(const ValueKey('image-output-preserved')), findsOneWidget);
       },
     );
   });

@@ -1165,6 +1165,7 @@ class _CompanionLogState extends State<CompanionLog> {
       var thinkingDurationMs = 0;
       var hasThinkingDuration = false;
       final tools = <CompanionToolEntry>[];
+      final stepsByEntry = Map<CompanionToolEntry, CompanionLogEntry>.identity();
       for (final step in processSteps) {
         if (step.speaker == CompanionLogSpeaker.thinking) {
           final trimmed = step.text.trim();
@@ -1176,28 +1177,24 @@ class _CompanionLogState extends State<CompanionLog> {
           }
         } else if (step.toolEntry case final tool?) {
           tools.add(tool);
+          stepsByEntry[tool] = step;
         }
       }
       child = Padding(
         padding: EdgeInsets.only(top: row.first ? 0 : 12, bottom: 2),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            CompanionProcessCard(
-              key: ValueKey('companion-log-process-${_processKeyOf(processSteps.first)}'),
-              thinkingText: thinkingParts.isEmpty ? null : thinkingParts.join('\n\n'),
-              thinkingStreaming: thinkingStreaming,
-              thinkingDuration: hasThinkingDuration ? Duration(milliseconds: thinkingDurationMs) : null,
-              tools: tools,
-              onOpenRoom: _openRoom,
-            ),
-            for (final step in processSteps)
-              if (step.tool case final tool?)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: _scoped(widget.richScope, step, ToolImages(view: tool)),
-                ),
-          ],
+        child: CompanionProcessCard(
+          key: ValueKey('companion-log-process-${_processKeyOf(processSteps.first)}'),
+          thinkingText: thinkingParts.isEmpty ? null : thinkingParts.join('\n\n'),
+          thinkingStreaming: thinkingStreaming,
+          thinkingDuration: hasThinkingDuration ? Duration(milliseconds: thinkingDurationMs) : null,
+          tools: tools,
+          onOpenRoom: _openRoom,
+          expandedImagesBuilder: (entry) {
+            final step = stepsByEntry[entry];
+            final tool = step?.tool;
+            if (step == null || tool == null || !tool.hasImages) return null;
+            return _scoped(widget.richScope, step, ToolImages(view: tool));
+          },
         ),
       );
     } else if (row.steps case final steps?) {
@@ -2026,8 +2023,7 @@ class _Stamp extends StatelessWidget {
   }
 }
 
-/// A run of what she did, one line until opened. Images any of it brought
-/// back stay in sight either way.
+/// A run of what she did, one line until opened.
 class _Steps extends StatelessWidget {
   const _Steps({required this.steps, required this.first, required this.open, required this.onToggle, this.richScope});
 
@@ -2098,17 +2094,11 @@ class _Steps extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  for (final step in steps) _Narration(entry: step, first: false, images: false),
+                  for (final step in steps) _Narration(entry: step, first: false, images: true, richScope: richScope),
                 ],
               ),
             ),
           ),
-          for (final step in steps)
-            if (step.tool case final tool?)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: _scoped(richScope, step, ToolImages(view: tool)),
-              ),
         ],
       ),
     );
@@ -2197,7 +2187,7 @@ class _LogLine extends StatelessWidget {
         return const SizedBox.shrink();
       case CompanionLogSpeaker.narration:
         if (!showProcess) {
-          if (entry.tool case final tool?) {
+          if (entry.tool case final tool? when tool.hasImages) {
             return Padding(
               padding: EdgeInsets.only(top: first ? 0 : 8),
               child: _scoped(richScope, entry, ToolImages(view: tool)),

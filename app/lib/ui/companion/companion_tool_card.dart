@@ -280,6 +280,7 @@ class CompanionToolCard extends StatefulWidget {
     super.key,
     required this.entry,
     this.onOpenRoom,
+    this.expandedImagesBuilder,
     this.initiallyExpanded = false,
     this.nested = false,
     this.embedded = false,
@@ -287,6 +288,10 @@ class CompanionToolCard extends StatefulWidget {
 
   final CompanionToolEntry entry;
   final ValueChanged<String>? onOpenRoom;
+
+  /// Optional lazy builder for tool-output image previews, invoked only when
+  /// the expanded body is built so collapsed tool folds never leak images.
+  final Widget? Function(BuildContext context)? expandedImagesBuilder;
   final bool initiallyExpanded;
 
   /// Placed inside [CompanionToolGroupCard]'s vertical rail.
@@ -331,6 +336,7 @@ class _CompanionToolCardState extends State<CompanionToolCard> {
       inRail: inRail,
       onOpenRoom: canTapRoom ? () => widget.onOpenRoom!(entry.resolvedRoomId!) : null,
       openRoomLabel: l10n.companionToolOpenRoom,
+      expandedImagesBuilder: widget.expandedImagesBuilder,
     );
 
     return Material(
@@ -813,11 +819,13 @@ class CompanionToolGroupCard extends StatefulWidget {
     super.key,
     required this.entries,
     this.onOpenRoom,
+    this.expandedImagesBuilder,
     this.initiallyExpanded = false,
   });
 
   final List<CompanionToolEntry> entries;
   final ValueChanged<String>? onOpenRoom;
+  final Widget? Function(CompanionToolEntry entry)? expandedImagesBuilder;
   final bool initiallyExpanded;
 
   @override
@@ -840,6 +848,9 @@ class _CompanionToolGroupCardState extends State<CompanionToolGroupCard> {
       return CompanionToolCard(
         entry: entries.single,
         onOpenRoom: widget.onOpenRoom,
+        expandedImagesBuilder: widget.expandedImagesBuilder == null
+            ? null
+            : (_) => widget.expandedImagesBuilder!(entries.single),
         initiallyExpanded: widget.initiallyExpanded,
       );
     }
@@ -885,6 +896,7 @@ class _CompanionToolGroupCardState extends State<CompanionToolGroupCard> {
       ),
     );
 
+    final liveEntry = !_expanded ? activeEntry : null;
     return Material(
       key: const ValueKey('companion-tool-group-card'),
       type: MaterialType.transparency,
@@ -972,14 +984,17 @@ class _CompanionToolGroupCardState extends State<CompanionToolGroupCard> {
               ),
             ),
           ),
-          if (!_expanded && activeEntry != null)
+          if (liveEntry != null)
             CompanionProcessRail(
               child: Padding(
                 padding: const EdgeInsets.only(top: 2, bottom: 2),
                 child: CompanionToolCard(
-                  key: ValueKey('companion-tool-group-live-${activeEntry.id}'),
-                  entry: activeEntry,
+                  key: ValueKey('companion-tool-group-live-${liveEntry.id}'),
+                  entry: liveEntry,
                   onOpenRoom: widget.onOpenRoom,
+                  expandedImagesBuilder: widget.expandedImagesBuilder == null
+                      ? null
+                      : (_) => widget.expandedImagesBuilder!(liveEntry),
                   nested: true,
                 ),
               ),
@@ -1003,6 +1018,9 @@ class _CompanionToolGroupCardState extends State<CompanionToolGroupCard> {
                         key: ValueKey('companion-tool-group-item-${entry.id}'),
                         entry: entry,
                         onOpenRoom: widget.onOpenRoom,
+                        expandedImagesBuilder: widget.expandedImagesBuilder == null
+                            ? null
+                            : (_) => widget.expandedImagesBuilder!(entry),
                         nested: true,
                       ),
                   ],
@@ -1385,12 +1403,14 @@ class _ExpandedBody extends StatelessWidget {
     required this.onOpenRoom,
     required this.openRoomLabel,
     this.inRail = false,
+    this.expandedImagesBuilder,
   });
 
   final CompanionToolEntry entry;
   final VoidCallback? onOpenRoom;
   final String openRoomLabel;
   final bool inRail;
+  final Widget? Function(BuildContext context)? expandedImagesBuilder;
 
   @override
   Widget build(BuildContext context) {
@@ -1399,10 +1419,21 @@ class _ExpandedBody extends StatelessWidget {
     final scheme = theme.colorScheme;
     final dsh = DshColors.of(context);
     final dark = theme.brightness == Brightness.dark;
+    final expandedImages = expandedImagesBuilder?.call(context);
 
     // Host tools (bash / edit / read / grep / ...) reuse the full chat ToolDetail.
     if (entry.toolView != null && entry.isHostTool) {
-      return ToolDetail(view: entry.toolView!);
+      return expandedImages == null
+          ? ToolDetail(view: entry.toolView!)
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 8,
+              children: [
+                ToolDetail(view: entry.toolView!, showImages: false),
+                expandedImages,
+              ],
+            );
     }
 
     final rows = _compactDetailRows(context, entry);
@@ -1445,6 +1476,7 @@ class _ExpandedBody extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: AppType.monoSmall(color: dsh.textTertiary),
           ),
+        ?expandedImages,
         if (onOpenRoom != null)
           Padding(
             padding: const EdgeInsets.only(top: 2),

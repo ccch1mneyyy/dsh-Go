@@ -759,5 +759,58 @@ void main() {
       expect(find.textContaining('旅行相册'), findsOneWidget);
       expect(find.textContaining('secret-room-uuid-1234'), findsNothing);
     });
+
+    testWidgets('CompanionToolCard & CompanionToolGroupCard invoke expandedImagesBuilder lazily on expand', (
+      tester,
+    ) async {
+      final img1 = CompanionToolEntry.fromChatItem(
+        const ToolChatItem(
+          callId: 'gen-1',
+          name: 'generate_image',
+          arguments: '{"prompt":"starlight"}',
+          status: ToolStatus.succeeded,
+          resultParts: [ImagePart(ImageAttachment(attachmentId: 'a1', mediaType: 'image/png', bytes: 10, name: '1.png'))],
+        ),
+      );
+      final img2 = CompanionToolEntry.fromChatItem(
+        const ToolChatItem(
+          callId: 'gen-2',
+          name: 'generate_image',
+          arguments: '{"prompt":"aurora"}',
+          status: ToolStatus.running,
+        ),
+      );
+      final built = <String>[];
+
+      await tester.pumpWidget(
+        _wrap(
+          CompanionToolGroupCard(
+            entries: [img1, img2],
+            expandedImagesBuilder: (entry) {
+              built.add(entry.id);
+              return SizedBox(key: ValueKey('lazy-img-${entry.id}'), height: 24);
+            },
+          ),
+        ),
+      );
+      await tester.pump();
+      // Collapsed group + collapsed live row must not build preview images prematurely.
+      expect(built, isEmpty);
+      expect(find.byKey(const ValueKey('lazy-img-gen-1')), findsNothing);
+      expect(find.byKey(const ValueKey('lazy-img-gen-2')), findsNothing);
+
+      // Expanding the group reveals collapsed child rows without invoking expandedImagesBuilder yet.
+      await tester.tap(find.byKey(const ValueKey('companion-tool-group-header')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(built, isEmpty);
+
+      // Expanding gen-1 invokes expandedImagesBuilder only for gen-1.
+      await tester.tap(find.byKey(const ValueKey('companion-tool-header-gen-1')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.byKey(const ValueKey('lazy-img-gen-1')), findsOneWidget);
+      expect(built.toSet(), {'gen-1'});
+    });
   });
 }
