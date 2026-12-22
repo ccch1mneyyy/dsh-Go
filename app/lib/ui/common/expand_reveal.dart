@@ -2,6 +2,24 @@ import 'package:flutter/widgets.dart';
 
 import '../theme/motion.dart';
 
+/// 带外投影的内容收展时的裁剪。沿内容的方框硬切会把投影也切成方的,圆角外面
+/// 露出一块灰底;这里左右和上方放开,下方随 [shown](0–1)放出投影,到 1 时
+/// 和不裁剪一样,换成不裁剪也不跳。
+class RevealClipper extends CustomClipper<Rect> {
+  const RevealClipper(this.shown);
+
+  final double shown;
+
+  /// 投影最远伸到哪里。
+  static const reach = 40.0;
+
+  @override
+  Rect getClip(Size size) => Rect.fromLTRB(-reach, -reach, size.width + reach, size.height + reach * shown);
+
+  @override
+  bool shouldReclip(RevealClipper old) => old.shown != shown;
+}
+
 /// 展开 / 收起:**高度从上往下长 + 内容淡入**,收起时内容先淡出、高度再收。
 ///
 /// 和 `AnimatedSize` + 条件子树的区别:收起的整个过程里内容一直在,高度
@@ -26,7 +44,7 @@ class ExpandReveal extends StatefulWidget {
   /// 高度的缓动;要和别处同时动的东西(比如输入条上的胶囊)同步时换掉。
   final Curve curve;
 
-  /// 带外投影的控件可在完全展开后解除裁剪,收展期间始终裁剪。
+  /// 带外投影的控件设为 false:收展期间按 [RevealClipper] 裁,完全展开后不裁。
   final bool clipWhenOpen;
 
   @override
@@ -99,6 +117,7 @@ class _ExpandRevealState extends State<ExpandReveal> with SingleTickerProviderSt
         return AnimatedBuilder(
           animation: _size,
           builder: (context, child) => ClipRect(
+            clipper: RevealClipper(_size.value),
             clipBehavior: _size.isCompleted ? Clip.none : Clip.hardEdge,
             child: Align(alignment: AlignmentDirectional.topStart, heightFactor: _size.value, child: child),
           ),
