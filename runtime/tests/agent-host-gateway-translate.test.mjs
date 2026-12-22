@@ -525,3 +525,36 @@ test('Anthropic SSE encoder preserves complete JSON when 3 parallel tools finish
   assert.deepEqual(byName, { t0: { k: 0 }, t1: { partial: 1 }, t2: { k: 2 } });
   assert.equal(events.find(e => e.type === 'message_delta').delta.stop_reason, 'tool_use');
 });
+
+test('OpenAI Chat -> Gemini preserves cached prompt tokens in non-stream and SSE responses', () => {
+  const chatResp = {
+    id: 'chatcmpl-cache',
+    model: 'gpt-4o',
+    choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+    usage: {
+      prompt_tokens: 4200,
+      completion_tokens: 100,
+      total_tokens: 4300,
+      prompt_tokens_details: { cached_tokens: 3000 },
+      completion_tokens_details: { reasoning_tokens: 0 },
+    },
+  };
+  const gemResp = translateResponse('openai', 'gemini', chatResp, { model: 'gemini-2.5-pro' });
+  assert.equal(gemResp.usageMetadata.promptTokenCount, 4200);
+  assert.equal(gemResp.usageMetadata.candidatesTokenCount, 100);
+  assert.equal(gemResp.usageMetadata.cachedContentTokenCount, 3000);
+
+  const chatSse = [
+    `data: ${JSON.stringify({ id: 'c1', model: 'gpt-4o', choices: [{ index: 0, delta: { role: 'assistant', content: 'ok' }, finish_reason: null }] })}\n\n`,
+    `data: ${JSON.stringify({ id: 'c1', model: 'gpt-4o', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`,
+    `data: ${JSON.stringify({ id: 'c1', model: 'gpt-4o', choices: [], usage: chatResp.usage })}\n\n`,
+    'data: [DONE]\n\n',
+  ].join('');
+  const frames = runFragmentedStream('openai', 'gemini', chatSse, { model: 'gemini-2.5-pro' }, 5);
+  const chunks = frames.filter((f) => f.data && f.data !== '[DONE]').map((f) => JSON.parse(f.data));
+  const finalChunk = chunks.find((c) => c.usageMetadata);
+  assert.ok(finalChunk);
+  assert.equal(finalChunk.usageMetadata.promptTokenCount, 4200);
+  assert.equal(finalChunk.usageMetadata.candidatesTokenCount, 100);
+  assert.equal(finalChunk.usageMetadata.cachedContentTokenCount, 3000);
+});
