@@ -688,14 +688,16 @@ class RenderDockStack extends RenderBox
           needsCompositing,
           offset,
           // Sideways the glass's shadow may spill; downwards nothing passes the front card. Once
-          // the whole face is out the shadow under it follows, or it would end in a grey edge.
+          // the whole face is out, however tall, and only the gap under it is left, the shadow
+          // follows, or it would end in a grey edge.
           Rect.fromLTRB(
             -size.width,
             o.dy - size.height,
             size.width * 2,
             o.dy +
                 clip * data.scale +
-                RevealClipper.reach * ((clip - DockMetrics.height) / DockMetrics.gap).clamp(0.0, 1.0),
+                RevealClipper.reach *
+                    ((clip - child.size.height + DockMetrics.gap) / DockMetrics.gap).clamp(0.0, 1.0),
           ),
           place,
           oldLayer: data.clipHandle.layer,

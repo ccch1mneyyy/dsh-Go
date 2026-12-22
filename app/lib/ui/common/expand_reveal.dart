@@ -3,8 +3,12 @@ import 'package:flutter/widgets.dart';
 import '../theme/motion.dart';
 
 /// 带外投影的内容收展时的裁剪。沿内容的方框硬切会把投影也切成方的,圆角外面
-/// 露出一块灰底;这里左右和上方放开,下方随 [shown](0–1)放出投影,到 1 时
-/// 和不裁剪一样,换成不裁剪也不跳。
+/// 露出一块灰底;这里左右和上方放开,下方随 [shown](0–1)放开,到 1 时和不裁剪
+/// 一样,换成不裁剪也不跳。
+///
+/// 下方放开的一段连内容本身也会露出来,是有意的:内容正在淡出,整个滑到下面那件
+/// 东西(输入条、下一行)背后,而不是被平着切掉半截。所以用它的内容,下面要有
+/// 后画的东西盖着,或者留有空白。
 class RevealClipper extends CustomClipper<Rect> {
   const RevealClipper(this.shown);
 
