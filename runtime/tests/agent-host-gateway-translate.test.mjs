@@ -31,6 +31,47 @@ function runFragmentedStream(fromProtocol, toProtocol, rawSse, opts = {}, chunkS
   return parseSseFrames(out.join(''));
 }
 
+test('Gemini functionResponse inside a model content survives OpenAI Chat translation', () => {
+  for (const role of ['user', 'model']) {
+    const { body } = translateRequest('gemini', 'openai', {
+      contents: [
+        { role: 'user', parts: [{ text: 'Read marker.txt once.' }] },
+        { role: 'model', parts: [{ functionCall: { id: 'c1', name: 'read_file', args: { Path: 'marker.txt' } } }] },
+        { role, parts: [{ functionResponse: { id: 'c1', name: 'read_file', response: { output: 'MARKER_OK' } } }] },
+      ],
+    }, { model: 'gemini-4-hydrogen', stream: true });
+
+    assert.deepEqual(body.messages.map(m => m.role), ['user', 'assistant', 'tool']);
+    assert.equal(body.messages[2].tool_call_id, 'c1');
+    assert.equal(body.messages[2].content, '{"output":"MARKER_OK"}');
+  }
+});
+
+test('Gemini mixed model content keeps calls and splits functionResponse into a tool message', () => {
+  const { body } = translateRequest('gemini', 'openai', {
+    contents: [
+      { role: 'user', parts: [{ text: 'Read two files.' }] },
+      {
+        role: 'model',
+        parts: [
+          { text: 'Checking both files.' },
+          { functionCall: { id: 'c1', name: 'read_file', args: { Path: 'a.txt' } } },
+          { functionCall: { id: 'c2', name: 'read_file', args: { Path: 'b.txt' } } },
+          { functionResponse: { id: 'c2', name: 'read_file', response: { error: 'missing' } } },
+          { functionResponse: { id: 'c1', name: 'read_file', response: { result: 'A' } } },
+        ],
+      },
+    ],
+  }, { model: 'gemini-4-hydrogen', stream: true });
+
+  assert.deepEqual(body.messages.map(m => m.role), ['user', 'assistant', 'tool', 'tool']);
+  assert.deepEqual(body.messages[1].tool_calls.map(c => c.id), ['c1', 'c2']);
+  assert.equal(body.messages[2].tool_call_id, 'c2');
+  assert.equal(body.messages[2].content, '[Error] missing');
+  assert.equal(body.messages[3].tool_call_id, 'c1');
+  assert.equal(body.messages[3].content, 'A');
+});
+
 test('Responses -> OpenAI Chat / Anthropic / Gemini request mapping covers tools, images, reasoning, and stripping', () => {
   const responsesReq = {
     model: 'gpt-5.4',

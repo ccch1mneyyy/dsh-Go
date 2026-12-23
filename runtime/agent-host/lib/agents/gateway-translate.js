@@ -628,7 +628,12 @@ function decodeGeminiRequest(body, opts = {}) {
         parts.push({ type: 'tool_result', id, name, content: text, isError });
       }
     }
-    pushMessage(messages, role, parts);
+    if (content.role === 'model' && parts.some(p => p.type === 'tool_result')) {
+      pushMessage(messages, 'assistant', parts.filter(p => p.type !== 'tool_result'));
+      pushMessage(messages, 'user', parts.filter(p => p.type === 'tool_result'));
+    } else {
+      pushMessage(messages, role, parts);
+    }
   }
 
   const tools = [];
