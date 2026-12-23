@@ -1442,6 +1442,7 @@ export function createUpstreamStreamDecoder(protocol, opts = {}) {
 
   if (protocol === 'openai') {
     const openTools = new Map(); // tcIndex -> { id, name }
+    let usageId;
     return {
       push(frame) {
         const events = [];
@@ -1456,15 +1457,20 @@ export function createUpstreamStreamDecoder(protocol, opts = {}) {
           return events;
         }
         ensureStart(events, chunk.id, chunk.model);
-        if (isObj(chunk.usage)) {
+        // Match DSH's Chat adapter: anonymous usage starts a new snapshot,
+        // while an anonymous text or finish chunk leaves the counters alone.
+        if (isObj(chunk.usage) || (chunk.id && chunk.id !== usageId)) {
+          const u = chunk.usage ?? {};
           events.push({
             type: 'usage',
-            inputTokens: chunk.usage.prompt_tokens,
-            outputTokens: chunk.usage.completion_tokens,
-            cachedTokens: chatCacheRead(chunk.usage),
-            cacheWriteTokens: chunk.usage.prompt_tokens_details?.cache_write_tokens,
-            reasoningTokens: chunk.usage.completion_tokens_details?.reasoning_tokens ?? 0,
+            reset: !chunk.id || chunk.id !== usageId,
+            inputTokens: u.prompt_tokens,
+            outputTokens: u.completion_tokens,
+            cachedTokens: chatCacheRead(u),
+            cacheWriteTokens: u.prompt_tokens_details?.cache_write_tokens,
+            reasoningTokens: u.completion_tokens_details?.reasoning_tokens,
           });
+          usageId = chunk.id;
         }
         const choice = chunk.choices?.[0];
         if (choice) {
@@ -1692,6 +1698,7 @@ export function createUpstreamStreamDecoder(protocol, opts = {}) {
 
   if (protocol === 'gemini') {
     let toolSeq = 0;
+    let usageId;
     return {
       push(frame) {
         const events = [];
@@ -1705,6 +1712,10 @@ export function createUpstreamStreamDecoder(protocol, opts = {}) {
           return events;
         }
         ensureStart(events, chunk.responseId, chunk.modelVersion || opts.model);
+        if (chunk.responseId != null) {
+          if (usageId != null && usageId !== chunk.responseId) events.push({ type: 'usage', reset: true });
+          usageId = chunk.responseId;
+        }
         if (isObj(chunk.usageMetadata)) {
           const u = chunk.usageMetadata;
           events.push({
@@ -1757,13 +1768,15 @@ export function createUpstreamStreamDecoder(protocol, opts = {}) {
 
 export function createDownstreamStreamEncoder(protocol, opts = {}) {
   const model = opts.model || '';
-  const usage = { inputTokens: 0, outputTokens: 0, reasoningTokens: 0 };
+  const emptyUsage = () => ({ inputTokens: 0, outputTokens: 0, reasoningTokens: 0 });
+  let usage = emptyUsage();
   const mergeUsage = ev => {
+    if (ev.reset) usage = emptyUsage();
     if (ev.inputTokens != null) usage.inputTokens = ev.inputTokens;
     if (ev.outputTokens != null) usage.outputTokens = ev.outputTokens;
     if (ev.cachedTokens != null) usage.cachedTokens = ev.cachedTokens;
     if (ev.cacheWriteTokens != null) usage.cacheWriteTokens = ev.cacheWriteTokens;
-    if (ev.reasoningTokens !== undefined) usage.reasoningTokens = ev.reasoningTokens;
+    if (ev.reasoningTokens != null) usage.reasoningTokens = ev.reasoningTokens;
   };
 
   if (protocol === 'responses') {

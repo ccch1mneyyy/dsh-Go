@@ -305,14 +305,34 @@ test('OpenAI Chat cached input survives JSON and late SSE usage without double c
 test('a sparse Chat usage tail keeps earlier cache reads unless a later count explicitly replaces them', () => {
   for (const cached of [undefined, 0, 10]) {
     const wire = [
-      { choices: [], usage: { prompt_tokens: 100, prompt_cache_hit_tokens: 70 } },
+      { id: 'a', choices: [], usage: { prompt_tokens: 100, prompt_cache_hit_tokens: 70 } },
       { choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] },
-      { choices: [], usage: { completion_tokens: 3, prompt_tokens_details: { cached_tokens: cached } } },
+      { id: 'a', choices: [], usage: { completion_tokens: 3, prompt_tokens_details: { cached_tokens: cached } } },
     ].map(frame => `data: ${JSON.stringify(frame)}\n\n`).join('') + 'data: [DONE]\n\n';
     const final = JSON.parse(runFragmentedStream('openai', 'responses', wire).at(-1).data);
     assert.equal(final.response.usage.input_tokens_details.cached_tokens, cached ?? 70);
     assert.equal(final.response.usage.total_tokens, 103);
   }
+});
+
+test('cache counts never carry over to a new Chat or Gemini response', () => {
+  const frames = (...chunks) => chunks.map(c => `data: ${JSON.stringify(c)}\n\n`).join('');
+  const first = { id: 'a', choices: [], usage: { prompt_tokens: 100,
+    prompt_tokens_details: { cached_tokens: 70, cache_write_tokens: 5 } } };
+  for (const id of ['b', undefined]) {
+    const tail = { id, choices: [], usage: { prompt_tokens: 15, completion_tokens: 4 } };
+    const wire = frames(first, tail) + 'data: [DONE]\n\n';
+    const usage = JSON.parse(runFragmentedStream('openai', 'responses', wire).at(-1).data).response.usage;
+    assert.equal(usage.total_tokens, 19);
+    assert.deepEqual(usage.input_tokens_details, {});
+  }
+  const gemini = frames(
+    { responseId: 'a', usageMetadata: { promptTokenCount: 100, cachedContentTokenCount: 70 } },
+    { responseId: 'b', usageMetadata: { promptTokenCount: 15, candidatesTokenCount: 4 } },
+  );
+  const usage = JSON.parse(runFragmentedStream('gemini', 'responses', gemini).at(-1).data).response.usage;
+  assert.equal(usage.total_tokens, 19);
+  assert.deepEqual(usage.input_tokens_details, {});
 });
 
 test('OpenAI Chat SSE -> Responses SSE emits exact Codex event sequence, monotonic sequence_number, and delayed usage', () => {
