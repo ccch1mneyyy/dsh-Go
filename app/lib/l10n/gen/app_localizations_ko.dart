@@ -21550,6 +21550,28 @@ class L10nKo extends L10n {
   String get phoneIosNeedsSetup => '러너가 준비되지 않았어요. 로컬 엔진과 개발자 환경 설정을 확인해 주세요.';
 
   @override
+  String get phoneChrootEngine => 'chroot 실행 (루트 필요)';
+
+  @override
+  String get phoneChrootHint =>
+      '기본적으로 꺼져 있으며 다음 실행부터 적용되고 「직접 실행」「tawcroot」와 택일입니다.\n\n휴대폰이 루팅되어 있어야 하며(Magisk / KernelSU / APatch) 안내가 나올 때 이 앱에 root 권한을 부여해야 합니다. 실패하면 호환 실행으로 자동 전환되며 데이터는 그대로 유지됩니다.';
+
+  @override
+  String get phoneChrootUnavailable => '이 기기에서는 chroot 실행을 사용할 수 없습니다 (root 권한과 시스템 unshare / mount / chroot 도구가 필요).';
+
+  @override
+  String get phoneChrootFailedHint => 'chroot 시작에 실패해 호환 실행으로 전환되었습니다. 엔진을 중지한 뒤 다시 켜서 시도할 수 있습니다.';
+
+  @override
+  String get phoneLaunchChroot => 'chroot 실행';
+
+  @override
+  String get phoneChrootLaunchFailed => 'chroot 시작 실패';
+
+  @override
+  String get phoneChrootUnsupported => '이번 시작 옵션은 chroot에서 아직 지원하지 않아 우선 호환 실행을 사용해요';
+
+  @override
   String get phoneTaskResultReady => '작업 완료 · 결과 보기';
 
   @override

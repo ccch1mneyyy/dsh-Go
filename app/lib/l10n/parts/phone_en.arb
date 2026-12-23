@@ -721,5 +721,12 @@
   "phoneIosServiceHint": "Starts on demand after approval and stops when done, clearing the system “Automation Running” banner.",
   "phoneIosSetupHint": "Keep LocalDevVPN connected. On first use, allow control for 30 minutes.",
   "phoneIosReturnHint": "Return to this conversation when the task finishes, then stop the phone-control service.",
-  "phoneIosNeedsSetup": "Runner not ready. Verify the local engine and developer setup."
+  "phoneIosNeedsSetup": "Runner not ready. Verify the local engine and developer setup.",
+  "phoneChrootEngine": "chroot launch (root required)",
+  "phoneChrootHint": "Off by default; applies on next start, and is mutually exclusive with Direct launch and tawcroot.\n\nRequires a rooted phone (Magisk / KernelSU / APatch) and granting root access when prompted. If it fails, compatible launch is used automatically and your data stays safe.",
+  "phoneChrootUnavailable": "This device cannot use chroot launch (needs root access and the system unshare / mount / chroot tools)",
+  "phoneChrootFailedHint": "chroot failed to start, so compatible launch is in use. Stop the engine and re-enable to try again.",
+  "phoneLaunchChroot": "chroot launch",
+  "phoneChrootLaunchFailed": "chroot failed to start",
+  "phoneChrootUnsupported": "This start’s settings aren’t supported by chroot yet, compatible launch for now"
 }

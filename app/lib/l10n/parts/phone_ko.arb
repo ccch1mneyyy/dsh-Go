@@ -583,5 +583,12 @@
   "phoneIosServiceHint": "허용 후 필요할 때만 시작되며 작업이 끝나면 자동으로 중지되어 시스템의 'Automation Running' 배너도 사라져요.",
   "phoneIosSetupHint": "LocalDevVPN 연결을 유지하세요. 처음 사용할 때 30분 동안 제어를 허용해 주세요.",
   "phoneIosReturnHint": "작업이 끝나면 현재 대화로 돌아오고 휴대폰 제어 서비스를 중지해요.",
-  "phoneIosNeedsSetup": "러너가 준비되지 않았어요. 로컬 엔진과 개발자 환경 설정을 확인해 주세요."
+  "phoneIosNeedsSetup": "러너가 준비되지 않았어요. 로컬 엔진과 개발자 환경 설정을 확인해 주세요.",
+  "phoneChrootEngine": "chroot 실행 (루트 필요)",
+  "phoneChrootHint": "기본적으로 꺼져 있으며 다음 실행부터 적용되고 「직접 실행」「tawcroot」와 택일입니다.\n\n휴대폰이 루팅되어 있어야 하며(Magisk / KernelSU / APatch) 안내가 나올 때 이 앱에 root 권한을 부여해야 합니다. 실패하면 호환 실행으로 자동 전환되며 데이터는 그대로 유지됩니다.",
+  "phoneChrootUnavailable": "이 기기에서는 chroot 실행을 사용할 수 없습니다 (root 권한과 시스템 unshare / mount / chroot 도구가 필요).",
+  "phoneChrootFailedHint": "chroot 시작에 실패해 호환 실행으로 전환되었습니다. 엔진을 중지한 뒤 다시 켜서 시도할 수 있습니다.",
+  "phoneLaunchChroot": "chroot 실행",
+  "phoneChrootLaunchFailed": "chroot 시작 실패",
+  "phoneChrootUnsupported": "이번 시작 옵션은 chroot에서 아직 지원하지 않아 우선 호환 실행을 사용해요"
 }

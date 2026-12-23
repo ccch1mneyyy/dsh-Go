@@ -36,6 +36,10 @@ class _Bridge extends RuntimeBridge {
   final tawcChanges = <bool>[];
   @override
   Future<void> setTawcEngine(bool enabled) async => tawcChanges.add(enabled);
+
+  final chrootChanges = <bool>[];
+  @override
+  Future<void> setChrootEngine(bool enabled) async => chrootChanges.add(enabled);
 }
 
 void main() {
@@ -284,7 +288,10 @@ void main() {
   });
 
   SettingsSwitchTile tawcTile(WidgetTester tester) =>
-      tester.widget<SettingsSwitchTile>(find.byType(SettingsSwitchTile).last);
+      tester.widget<SettingsSwitchTile>(find.byType(SettingsSwitchTile).at(1));
+
+  SettingsSwitchTile chrootTile(WidgetTester tester) =>
+      tester.widget<SettingsSwitchTile>(find.byType(SettingsSwitchTile).at(2));
 
   testWidgets('tawcroot switch is off by default and turns on through the bridge', (tester) async {
     final bridge = _Bridge();
@@ -292,7 +299,7 @@ void main() {
     final l10n = lookupL10n(AppLocale.zhCN);
     expect(tawcTile(tester).value, isFalse);
     expect(tawcTile(tester).subtitle, l10n.phoneTawcHint);
-    await tester.tap(find.byType(Switch).last);
+    await tester.tap(find.byType(Switch).at(1));
     await tester.pumpAndSettle();
     expect(bridge.tawcChanges, [true]);
     expect(bridge.changes, isEmpty);
@@ -314,6 +321,51 @@ void main() {
     await tester.pumpAndSettle();
     expect(tawcTile(tester).subtitle, l10n.phoneTawcFailedHint);
     expect(tawcTile(tester).onChanged, isNotNull);
+  });
+
+  testWidgets('chroot switch is off by default and turns on through the bridge', (tester) async {
+    final bridge = _Bridge();
+    await show(tester, _Runtime(const RuntimeStatus(phase: RuntimePhase.installed, chrootEngineAvailable: true)), bridge);
+    final l10n = lookupL10n(AppLocale.zhCN);
+    expect(chrootTile(tester).value, isFalse);
+    expect(chrootTile(tester).subtitle, l10n.phoneChrootHint);
+    await tester.tap(find.byType(Switch).at(2));
+    await tester.pumpAndSettle();
+    expect(bridge.chrootChanges, [true]);
+    expect(bridge.changes, isEmpty);
+    expect(bridge.tawcChanges, isEmpty);
+  });
+
+  testWidgets('chroot switch explains an unsupported device and a failed start', (tester) async {
+    final l10n = lookupL10n(AppLocale.zhCN);
+    final runtime = _Runtime(const RuntimeStatus(phase: RuntimePhase.installed));
+    await show(tester, runtime, _Bridge());
+    expect(chrootTile(tester).subtitle, l10n.phoneChrootUnavailable);
+    expect(chrootTile(tester).onChanged, isNull);
+    runtime.update(
+      const RuntimeStatus(
+        phase: RuntimePhase.installed,
+        chrootEngineAvailable: true,
+        directEngineFallbackReason: 'chrootFailed',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(chrootTile(tester).subtitle, l10n.phoneChrootFailedHint);
+    expect(chrootTile(tester).onChanged, isNotNull);
+  });
+
+  test('status defaults leave chroot off until native reports it', () {
+    final old = RuntimeStatus.fromMap({'phase': 'installed'});
+    expect(old.chrootEngineEnabled, isFalse);
+    expect(old.chrootEngineAvailable, isFalse);
+    expect(old.chrootEngineActive, isFalse);
+    final chroot = RuntimeStatus.fromMap({
+      'phase': 'running',
+      'chrootEngineEnabled': true,
+      'chrootEngineAvailable': true,
+      'chrootEngineActive': true,
+    });
+    expect(chroot.chrootEngineEnabled && chroot.chrootEngineAvailable && chroot.chrootEngineActive, isTrue);
   });
 
   for (final locale in AppLocale.supported) {

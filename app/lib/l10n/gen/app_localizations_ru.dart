@@ -23280,6 +23280,31 @@ class L10nRu extends L10n {
   String get phoneIosNeedsSetup => 'Исполнитель не готов — проверьте локальный движок и настройки среды разработчика.';
 
   @override
+  String get phoneChrootEngine => 'Запуск через chroot (нужен root)';
+
+  @override
+  String get phoneChrootHint =>
+      'По умолчанию выключено; применяется при следующем запуске и взаимоисключающе с прямым запуском и tawcroot.\n\nТребуется телефон с root (Magisk / KernelSU / APatch) и выдача приложению root-доступа по запросу. При сбое автоматически используется совместимый запуск, данные не пострадают.';
+
+  @override
+  String get phoneChrootUnavailable =>
+      'На этом устройстве запуск через chroot недоступен (нужен root и системные unshare / mount / chroot).';
+
+  @override
+  String get phoneChrootFailedHint =>
+      'Запуск через chroot не удался, используется совместимый запуск. Остановите движок и включите снова, чтобы повторить попытку.';
+
+  @override
+  String get phoneLaunchChroot => 'Запуск через chroot';
+
+  @override
+  String get phoneChrootLaunchFailed => 'chroot не удалось запустить';
+
+  @override
+  String get phoneChrootUnsupported =>
+      'Эти параметры запуска пока не поддерживаются в chroot — используем совместимый запуск';
+
+  @override
   String get phoneTaskResultReady => 'Задача выполнена · Посмотреть результат';
 
   @override

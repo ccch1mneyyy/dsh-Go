@@ -22437,6 +22437,31 @@ class L10nEn extends L10n {
   String get phoneIosNeedsSetup => 'Runner not ready. Verify the local engine and developer setup.';
 
   @override
+  String get phoneChrootEngine => 'chroot launch (root required)';
+
+  @override
+  String get phoneChrootHint =>
+      'Off by default; applies on next start, and is mutually exclusive with Direct launch and tawcroot.\n\nRequires a rooted phone (Magisk / KernelSU / APatch) and granting root access when prompted. If it fails, compatible launch is used automatically and your data stays safe.';
+
+  @override
+  String get phoneChrootUnavailable =>
+      'This device cannot use chroot launch (needs root access and the system unshare / mount / chroot tools)';
+
+  @override
+  String get phoneChrootFailedHint =>
+      'chroot failed to start, so compatible launch is in use. Stop the engine and re-enable to try again.';
+
+  @override
+  String get phoneLaunchChroot => 'chroot launch';
+
+  @override
+  String get phoneChrootLaunchFailed => 'chroot failed to start';
+
+  @override
+  String get phoneChrootUnsupported =>
+      'This start’s settings aren’t supported by chroot yet, compatible launch for now';
+
+  @override
   String get phoneTaskResultReady => 'Task complete · View result';
 
   @override

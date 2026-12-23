@@ -22716,6 +22716,31 @@ class L10nEs extends L10n {
       'El ejecutor no está listo; revisa el motor local y la configuración de desarrollador.';
 
   @override
+  String get phoneChrootEngine => 'Inicio con chroot (requiere root)';
+
+  @override
+  String get phoneChrootHint =>
+      'Desactivado por defecto; se aplica en el próximo inicio y es excluyente con el inicio directo y tawcroot.\n\nRequiere un teléfono con root (Magisk / KernelSU / APatch) y conceder acceso root a la app cuando se solicite. Si falla, se usa el inicio compatible automáticamente y tus datos no se ven afectados.';
+
+  @override
+  String get phoneChrootUnavailable =>
+      'Este dispositivo no admite el inicio con chroot (hace falta acceso root y las herramientas del sistema unshare / mount / chroot).';
+
+  @override
+  String get phoneChrootFailedHint =>
+      'El inicio con chroot falló y se usa el inicio compatible. Detén el motor y vuelve a activarlo para intentarlo de nuevo.';
+
+  @override
+  String get phoneLaunchChroot => 'Inicio con chroot';
+
+  @override
+  String get phoneChrootLaunchFailed => 'chroot no pudo iniciarse';
+
+  @override
+  String get phoneChrootUnsupported =>
+      'Esta configuración de inicio aún no es compatible con chroot; por ahora se usa el inicio compatible';
+
+  @override
   String get phoneTaskResultReady => 'Tarea completada · Ver resultado';
 
   @override

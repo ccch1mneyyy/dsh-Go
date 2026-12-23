@@ -21450,6 +21450,28 @@ class L10nZh extends L10n {
   String get phoneIosNeedsSetup => '运行器未就绪，请检查本机引擎和开发者环境配置。';
 
   @override
+  String get phoneChrootEngine => 'chroot 启动（需 Root）';
+
+  @override
+  String get phoneChrootHint =>
+      '默认关闭，下次启动生效，与「直接启动」「tawcroot」三选一。\n\n需要手机已 Root（Magisk / KernelSU / APatch），并按系统提示授予本应用 root 权限。失败会自动回退兼容启动，数据不受影响。';
+
+  @override
+  String get phoneChrootUnavailable => '当前设备无法使用 chroot 启动（需要授权 root，且系统自带 unshare / mount / chroot）';
+
+  @override
+  String get phoneChrootFailedHint => 'chroot 启动失败，已切回兼容启动。停掉引擎后可重新开启再试。';
+
+  @override
+  String get phoneLaunchChroot => 'chroot 启动';
+
+  @override
+  String get phoneChrootLaunchFailed => 'chroot 未启动成功';
+
+  @override
+  String get phoneChrootUnsupported => '这次的启动参数 chroot 还不支持，暂用兼容启动';
+
+  @override
   String get phoneTaskResultReady => '任务完成 · 查看结果';
 
   @override

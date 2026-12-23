@@ -583,5 +583,12 @@
   "phoneIosServiceHint": "Se inicia bajo demanda tras tu autorización y se detiene al terminar, eliminando el aviso del sistema \"Automation Running\".",
   "phoneIosSetupHint": "Mantén conectado LocalDevVPN; la primera vez permite el control durante 30 minutos.",
   "phoneIosReturnHint": "Vuelve a esta conversación al finalizar la tarea y detén el servicio de Control del teléfono.",
-  "phoneIosNeedsSetup": "El ejecutor no está listo; revisa el motor local y la configuración de desarrollador."
+  "phoneIosNeedsSetup": "El ejecutor no está listo; revisa el motor local y la configuración de desarrollador.",
+  "phoneChrootEngine": "Inicio con chroot (requiere root)",
+  "phoneChrootHint": "Desactivado por defecto; se aplica en el próximo inicio y es excluyente con el inicio directo y tawcroot.\n\nRequiere un teléfono con root (Magisk / KernelSU / APatch) y conceder acceso root a la app cuando se solicite. Si falla, se usa el inicio compatible automáticamente y tus datos no se ven afectados.",
+  "phoneChrootUnavailable": "Este dispositivo no admite el inicio con chroot (hace falta acceso root y las herramientas del sistema unshare / mount / chroot).",
+  "phoneChrootFailedHint": "El inicio con chroot falló y se usa el inicio compatible. Detén el motor y vuelve a activarlo para intentarlo de nuevo.",
+  "phoneLaunchChroot": "Inicio con chroot",
+  "phoneChrootLaunchFailed": "chroot no pudo iniciarse",
+  "phoneChrootUnsupported": "Esta configuración de inicio aún no es compatible con chroot; por ahora se usa el inicio compatible"
 }

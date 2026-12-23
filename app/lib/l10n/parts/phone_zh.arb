@@ -957,5 +957,12 @@
   "phoneIosServiceHint": "授权后按需启动；任务结束自动停服，系统的「Automation Running」提示随之消失。",
   "phoneIosSetupHint": "保持 LocalDevVPN 已连接，首次使用时允许 30 分钟操控。",
   "phoneIosReturnHint": "任务完成后回到当前对话，并停止手机操控服务。",
-  "phoneIosNeedsSetup": "运行器未就绪，请检查本机引擎和开发者环境配置。"
+  "phoneIosNeedsSetup": "运行器未就绪，请检查本机引擎和开发者环境配置。",
+  "phoneChrootEngine": "chroot 启动（需 Root）",
+  "phoneChrootHint": "默认关闭，下次启动生效，与「直接启动」「tawcroot」三选一。\n\n需要手机已 Root（Magisk / KernelSU / APatch），并按系统提示授予本应用 root 权限。失败会自动回退兼容启动，数据不受影响。",
+  "phoneChrootUnavailable": "当前设备无法使用 chroot 启动（需要授权 root，且系统自带 unshare / mount / chroot）",
+  "phoneChrootFailedHint": "chroot 启动失败，已切回兼容启动。停掉引擎后可重新开启再试。",
+  "phoneLaunchChroot": "chroot 启动",
+  "phoneChrootLaunchFailed": "chroot 未启动成功",
+  "phoneChrootUnsupported": "这次的启动参数 chroot 还不支持，暂用兼容启动"
 }

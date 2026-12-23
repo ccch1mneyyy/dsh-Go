@@ -21514,6 +21514,28 @@ class L10nJa extends L10n {
   String get phoneIosNeedsSetup => 'ランナーの準備ができていません。ローカルエンジンと開発者環境の設定を確認してください。';
 
   @override
+  String get phoneChrootEngine => 'chroot 起動（要 root）';
+
+  @override
+  String get phoneChrootHint =>
+      '既定ではオフ。次回起動から有効で、「直接起動」「tawcroot」と排他です。\n\n端末の root 化（Magisk / KernelSU / APatch）と、確認されたときの root 許可が必要です。失敗時は互換起動に自動で戻り、データは影響を受けません。';
+
+  @override
+  String get phoneChrootUnavailable => 'この端末では chroot 起動を使えません（root 許可と、システムの unshare / mount / chroot が必要です）';
+
+  @override
+  String get phoneChrootFailedHint => 'chroot の起動に失敗したため互換起動に切り替えました。エンジンを停止してから再度オンにして試せます。';
+
+  @override
+  String get phoneLaunchChroot => 'chroot 起動';
+
+  @override
+  String get phoneChrootLaunchFailed => 'chroot の起動に失敗しました';
+
+  @override
+  String get phoneChrootUnsupported => '今回の起動設定は chroot 未対応のため、一時的に互換起動を使用します';
+
+  @override
   String get phoneTaskResultReady => 'タスク完了 · 結果を見る';
 
   @override
