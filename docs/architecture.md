@@ -202,7 +202,7 @@ DeepSeek 对话导入由 `packages/dsh_client/lib/src/deepseek_import_api.dart` 
 
 OpenAI 官方登录（`openai-siwc`）由 `app/assets/engine/auth/siwc/provider.mjs` 直接调用 Responses。会话与授权共同决定 `prompt_cache_key` 和 `session-id`。历史中的指令和新增工具按原位置发送，移除或改写工具时由 DSH 重建声明。回归见 `app/tool/engine_auth/siwc-provider.test.mjs`。
 
-外部 Agent 的本地网关只在 OpenAI Chat 与 Responses 之间传递缓存亲和标识。协议转换时按渠道派生标识，兼容端点通过请求头接收，官方端点同时接收 `prompt_cache_key`。网关统计的输入总量包含缓存读取和写入，转换 Anthropic 用量时单独拆分。回归见 `runtime/tests/agent-host-gateway-server.test.mjs` 与 `runtime/tests/agent-host-gateway-translate.test.mjs`。
+外部 Agent 的本地网关在 OpenAI Chat 和 Responses 的同协议转发及互转中传递缓存亲和标识。渠道未预设会话头时，网关将标识写入 `session-id` 和 `x-session-id`。同协议转发保留原请求体，可直接用作请求头的原有 `prompt_cache_key` 会复用。仅提供会话头或跨协议转换时按渠道派生标识，互转到官方端点时还会填入 `prompt_cache_key`。网关统计的输入总量包含缓存读取和写入，转换 Anthropic 用量时单独拆分，未报告的缓存数保持缺失。回归见 `runtime/tests/agent-host-gateway-server.test.mjs` 与 `runtime/tests/agent-host-gateway-translate.test.mjs`。
 
 ## 3. 按功能找文件 & 改法速查矩阵
 

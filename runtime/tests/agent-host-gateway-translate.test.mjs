@@ -463,6 +463,30 @@ test('Anthropic SSE -> Gemini SSE & OpenAI Chat SSE preserve thinking, text, too
   assert.equal(chatChunks.at(-1).usage.prompt_tokens_details.cached_tokens, 5);
 });
 
+test('Chat and Anthropic preserve absent, zero and positive cache counts in JSON and SSE', () => {
+  for (const n of [undefined, 0, 10]) {
+    const details = n == null ? {} : { cached_tokens: n, cache_write_tokens: n };
+    const usage = { prompt_tokens: 100, completion_tokens: 5, prompt_tokens_details: details };
+    const claude = { input_tokens: 100 - 2 * (n ?? 0), output_tokens: 5,
+      ...(n == null ? {} : { cache_read_input_tokens: n, cache_creation_input_tokens: n }) };
+    const chat = { choices: [{ message: { content: 'ok' } }], usage };
+    assert.deepEqual(translateResponse('openai', 'anthropic', chat).usage, claude);
+    assert.deepEqual(translateResponse('anthropic', 'openai', { usage: claude }).usage.prompt_tokens_details, details);
+    const frames = (...events) => events.map(e => `data: ${JSON.stringify(e)}\n\n`).join('');
+    const toClaude = runFragmentedStream('openai', 'anthropic',
+      frames({ choices: [{ delta: { content: 'ok' } }] }, { choices: [], usage }) + 'data: [DONE]\n\n');
+    assert.deepEqual(JSON.parse(toClaude.find(e => e.event === 'message_delta').data).usage, claude);
+    const toChat = runFragmentedStream('anthropic', 'openai', frames(
+      { type: 'message_start', message: { usage: claude } },
+      { type: 'message_delta', usage: { output_tokens: 5, cache_creation_input_tokens: null } },
+      { type: 'message_stop' },
+    ));
+    const final = JSON.parse(toChat.at(-2).data).usage;
+    assert.equal(final.prompt_tokens, 100);
+    assert.deepEqual(final.prompt_tokens_details, details);
+  }
+});
+
 test('Responses and Anthropic count cache reads and writes once in both JSON and SSE', () => {
   const anthropic = { input_tokens: 10, cache_read_input_tokens: 80, cache_creation_input_tokens: 10, output_tokens: 5 };
   const responses = { input_tokens: 100, output_tokens: 5, total_tokens: 105,

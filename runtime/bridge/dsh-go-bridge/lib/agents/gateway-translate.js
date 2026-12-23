@@ -1074,22 +1074,26 @@ function chatCacheRead(usage) {
 // Anthropic excludes both cache buckets from input_tokens. The gateway and
 // OpenAI/Gemini count them inside the total prompt size.
 function anthropicInput(usage) {
-  const cachedTokens = usage.cache_read_input_tokens ?? 0;
-  const cacheWriteTokens = usage.cache_creation_input_tokens ?? 0;
-  return { inputTokens: (usage.input_tokens ?? 0) + cachedTokens + cacheWriteTokens, cachedTokens, cacheWriteTokens };
+  const raw = usage.input_tokens ?? 0;
+  const cachedTokens = usage.cache_read_input_tokens;
+  const cacheWriteTokens = usage.cache_creation_input_tokens;
+  return { inputTokens: raw + (cachedTokens ?? 0) + (cacheWriteTokens ?? 0), cachedTokens, cacheWriteTokens };
 }
 
 function anthropicCounts(usage) {
-  const written = usage.cacheWriteTokens ?? 0;
+  const { inputTokens, cachedTokens, cacheWriteTokens } = usage;
   return {
-    input_tokens: Math.max(0, usage.inputTokens - usage.cachedTokens - written),
-    cache_read_input_tokens: usage.cachedTokens,
-    cache_creation_input_tokens: written,
+    input_tokens: Math.max(0, inputTokens - (cachedTokens ?? 0) - (cacheWriteTokens ?? 0)),
+    ...(cachedTokens != null ? { cache_read_input_tokens: cachedTokens } : {}),
+    ...(cacheWriteTokens != null ? { cache_creation_input_tokens: cacheWriteTokens } : {}),
   };
 }
 
-function responsesInputDetails(usage) {
-  return { cached_tokens: usage.cachedTokens, ...(usage.cacheWriteTokens ? { cache_write_tokens: usage.cacheWriteTokens } : {}) };
+function openaiInputDetails({ cachedTokens, cacheWriteTokens }) {
+  return {
+    ...(cachedTokens != null ? { cached_tokens: cachedTokens } : {}),
+    ...(cacheWriteTokens != null ? { cache_write_tokens: cacheWriteTokens } : {}),
+  };
 }
 
 function decodeResponse(protocol, body, opts = {}) {
@@ -1102,7 +1106,7 @@ function decodeResponse(protocol, body, opts = {}) {
     text: '',
     toolCalls: [],
     finishReason: 'stop',
-    usage: { inputTokens: 0, outputTokens: 0, cachedTokens: 0, reasoningTokens: 0 },
+    usage: { inputTokens: 0, outputTokens: 0, reasoningTokens: 0 },
   };
 
   if (protocol === 'openai') {
@@ -1122,7 +1126,8 @@ function decodeResponse(protocol, body, opts = {}) {
     if (isObj(body.usage)) {
       out.usage.inputTokens = body.usage.prompt_tokens ?? 0;
       out.usage.outputTokens = body.usage.completion_tokens ?? 0;
-      out.usage.cachedTokens = chatCacheRead(body.usage) ?? 0;
+      out.usage.cachedTokens = chatCacheRead(body.usage);
+      out.usage.cacheWriteTokens = body.usage.prompt_tokens_details?.cache_write_tokens;
       out.usage.reasoningTokens = body.usage.completion_tokens_details?.reasoning_tokens ?? 0;
     }
     return out;
@@ -1174,8 +1179,8 @@ function decodeResponse(protocol, body, opts = {}) {
     if (isObj(body.usage)) {
       out.usage.inputTokens = body.usage.input_tokens ?? 0;
       out.usage.outputTokens = body.usage.output_tokens ?? 0;
-      out.usage.cachedTokens = body.usage.input_tokens_details?.cached_tokens ?? 0;
-      out.usage.cacheWriteTokens = body.usage.input_tokens_details?.cache_write_tokens ?? 0;
+      out.usage.cachedTokens = body.usage.input_tokens_details?.cached_tokens;
+      out.usage.cacheWriteTokens = body.usage.input_tokens_details?.cache_write_tokens;
       out.usage.reasoningTokens = body.usage.output_tokens_details?.reasoning_tokens ?? 0;
     }
     return out;
@@ -1211,7 +1216,7 @@ function decodeResponse(protocol, body, opts = {}) {
     if (isObj(u)) {
       out.usage.inputTokens = u.promptTokenCount ?? 0;
       out.usage.outputTokens = u.candidatesTokenCount ?? Math.max(0, (u.totalTokenCount ?? 0) - (u.promptTokenCount ?? 0));
-      out.usage.cachedTokens = u.cachedContentTokenCount ?? 0;
+      out.usage.cachedTokens = u.cachedContentTokenCount;
       out.usage.reasoningTokens = u.thoughtsTokenCount ?? 0;
     }
     return out;
@@ -1248,7 +1253,7 @@ function encodeResponse(protocol, resp, opts = {}) {
         prompt_tokens: u.inputTokens,
         completion_tokens: u.outputTokens,
         total_tokens: u.inputTokens + u.outputTokens,
-        prompt_tokens_details: { cached_tokens: u.cachedTokens },
+        prompt_tokens_details: openaiInputDetails(u),
         completion_tokens_details: { reasoning_tokens: u.reasoningTokens },
       },
     };
@@ -1325,7 +1330,7 @@ function encodeResponse(protocol, resp, opts = {}) {
         input_tokens: u.inputTokens,
         output_tokens: u.outputTokens,
         total_tokens: u.inputTokens + u.outputTokens,
-        input_tokens_details: responsesInputDetails(u),
+        input_tokens_details: openaiInputDetails(u),
         output_tokens_details: { reasoning_tokens: u.reasoningTokens },
       },
     };
@@ -1350,7 +1355,7 @@ function encodeResponse(protocol, resp, opts = {}) {
       candidates: [{ index: 0, content: { role: 'model', parts }, finishReason }],
       usageMetadata: {
         promptTokenCount: u.inputTokens,
-        cachedContentTokenCount: u.cachedTokens,
+        ...(u.cachedTokens != null ? { cachedContentTokenCount: u.cachedTokens } : {}),
         candidatesTokenCount: u.outputTokens,
         totalTokenCount: u.inputTokens + u.outputTokens,
         ...(u.reasoningTokens ? { thoughtsTokenCount: u.reasoningTokens } : {}),
@@ -1457,6 +1462,7 @@ export function createUpstreamStreamDecoder(protocol, opts = {}) {
             inputTokens: chunk.usage.prompt_tokens,
             outputTokens: chunk.usage.completion_tokens,
             cachedTokens: chatCacheRead(chunk.usage),
+            cacheWriteTokens: chunk.usage.prompt_tokens_details?.cache_write_tokens,
             reasoningTokens: chunk.usage.completion_tokens_details?.reasoning_tokens ?? 0,
           });
         }
@@ -1515,7 +1521,7 @@ export function createUpstreamStreamDecoder(protocol, opts = {}) {
 
   if (protocol === 'anthropic') {
     const blocks = new Map(); // blockIndex -> { type, id }
-    let counts;
+    let counts = {};
     return {
       push(frame) {
         const events = [];
@@ -1532,7 +1538,7 @@ export function createUpstreamStreamDecoder(protocol, opts = {}) {
         }
         if (type === 'message_start') {
           const msg = ev.message ?? {};
-          counts = msg.usage ?? {};
+          counts = { ...msg.usage };
           ensureStart(events, msg.id, msg.model, anthropicInput(counts));
           return events;
         }
@@ -1577,7 +1583,9 @@ export function createUpstreamStreamDecoder(protocol, opts = {}) {
           blocks.delete(idx);
         } else if (type === 'message_delta') {
           if (isObj(ev.usage)) {
-            counts = { ...counts, ...ev.usage };
+            for (const key of ['input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens']) {
+              if (ev.usage[key] != null) counts[key] = ev.usage[key];
+            }
             events.push({
               type: 'usage',
               ...anthropicInput(counts),
@@ -1749,12 +1757,12 @@ export function createUpstreamStreamDecoder(protocol, opts = {}) {
 
 export function createDownstreamStreamEncoder(protocol, opts = {}) {
   const model = opts.model || '';
-  const usage = { inputTokens: 0, outputTokens: 0, cachedTokens: 0, reasoningTokens: 0 };
+  const usage = { inputTokens: 0, outputTokens: 0, reasoningTokens: 0 };
   const mergeUsage = ev => {
-    if (ev.inputTokens !== undefined) usage.inputTokens = ev.inputTokens;
-    if (ev.outputTokens !== undefined) usage.outputTokens = ev.outputTokens;
-    if (ev.cachedTokens !== undefined) usage.cachedTokens = ev.cachedTokens;
-    if (ev.cacheWriteTokens !== undefined) usage.cacheWriteTokens = ev.cacheWriteTokens;
+    if (ev.inputTokens != null) usage.inputTokens = ev.inputTokens;
+    if (ev.outputTokens != null) usage.outputTokens = ev.outputTokens;
+    if (ev.cachedTokens != null) usage.cachedTokens = ev.cachedTokens;
+    if (ev.cacheWriteTokens != null) usage.cacheWriteTokens = ev.cacheWriteTokens;
     if (ev.reasoningTokens !== undefined) usage.reasoningTokens = ev.reasoningTokens;
   };
 
@@ -1908,7 +1916,7 @@ export function createDownstreamStreamEncoder(protocol, opts = {}) {
                 input_tokens: usage.inputTokens,
                 output_tokens: usage.outputTokens,
                 total_tokens: usage.inputTokens + usage.outputTokens,
-                input_tokens_details: responsesInputDetails(usage),
+                input_tokens_details: openaiInputDetails(usage),
                 output_tokens_details: { reasoning_tokens: usage.reasoningTokens },
               },
             },
@@ -2145,7 +2153,7 @@ export function createDownstreamStreamEncoder(protocol, opts = {}) {
               prompt_tokens: usage.inputTokens,
               completion_tokens: usage.outputTokens,
               total_tokens: usage.inputTokens + usage.outputTokens,
-              prompt_tokens_details: { cached_tokens: usage.cachedTokens },
+              prompt_tokens_details: openaiInputDetails(usage),
               completion_tokens_details: { reasoning_tokens: usage.reasoningTokens },
             },
           }));
