@@ -846,7 +846,10 @@ class DsBotFileText {
   final bool? whole;
 }
 
-enum DsBotItemKind { user, bot, event, answer, divider, unknown }
+enum DsBotItemKind { user, bot, event, answer, divider, recordedView, pendingView, unknown }
+
+/// A historical Deep View is data, not a pending [DsBotViewCard] that can be answered.
+typedef DsBotRecordedView = ({String? callId, String title, JsonMap view});
 
 /// One entry of a chat or a group chat, ready to draw.
 class DsBotItem {
@@ -866,13 +869,20 @@ class DsBotItem {
     this.duration,
     this.live = false,
     this.whole,
+    this.recordedView,
   });
 
   factory DsBotItem.fromJson(Object? json) {
     final map = asMapOrEmpty(json);
     final whole = asMap(map['whole']);
+    final wireKind = asString(map['kind']);
+    final blueprint = asMap(map['view']);
+    final recorded = blueprint != null && (wireKind == 'closed' || (wireKind == 'view' && map['pending'] != true));
     return DsBotItem(
-      kind: switch (asString(map['kind'])) {
+      recordedView: recorded ? (callId: asString(map['callId']), title: asString(map['title']) ?? '', view: blueprint) : null,
+      kind: switch (wireKind) {
+        'view' || 'closed' when recorded => DsBotItemKind.recordedView,
+        'view' when map['pending'] == true => DsBotItemKind.pendingView,
         'user' => DsBotItemKind.user,
         'bot' => DsBotItemKind.bot,
         'event' => DsBotItemKind.event,
@@ -898,6 +908,7 @@ class DsBotItem {
   }
 
   final DsBotItemKind kind;
+  final DsBotRecordedView? recordedView;
 
   /// Stable within a group chat (`<seq>` or `<callId>:<index>`); a Bot's own
   /// chat has none.
@@ -925,8 +936,18 @@ class DsBotItem {
   final DsBotLongText? whole;
 
   /// Same entry (dedupe of a page and the feed).
-  bool sameAs(DsBotItem other) =>
-      id != null && other.id != null ? id == other.id : kind == other.kind && time == other.time && text == other.text;
+  bool sameAs(DsBotItem other) {
+    if (kind == DsBotItemKind.recordedView || other.kind == DsBotItemKind.recordedView) {
+      if (kind != other.kind) return false;
+      if (id != null && other.id != null) return id == other.id;
+      // Short provider call ids can be reused; time alone collides across siblings.
+      if (recordedView?.callId case final call? when other.recordedView?.callId != null) {
+        return call == other.recordedView!.callId && time == other.time;
+      }
+      return identical(this, other); // without an identity, never discard a distinct recording
+    }
+    return id != null && other.id != null ? id == other.id : kind == other.kind && time == other.time && text == other.text;
+  }
 }
 
 /// A page of a Bot's own chat, newest page first, oldest first within it.
