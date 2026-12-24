@@ -288,6 +288,14 @@
         }
       }
     },
+    "dsh-api-gateway-hive-requests.diff": {
+      "0.3.0-rc.2": {
+        "node_modules/@deepseek-ai/dsh-api-gateway/lib/index.js": {
+          "after": "d07a26a4e7f56cd6f892e2261972873686b17ba857c4d253c8190145b381c780",
+          "before": "5057a4c103afd0dc2fc81a956224134ce31131975cd3acc6c6511a9491e3cd2d"
+        }
+      }
+    },
     "dsh-api-gateway.diff": {
       "0.3.0-rc.2": {
         "node_modules/@deepseek-ai/dsh-api-gateway/lib/index.js": {
@@ -1750,6 +1758,7 @@
       "companion/dsh-agent-loop.diff",
       "companion/dsh-user-approval.diff",
       "companion/dsh-api-gateway.diff",
+      "dsh-api-gateway-hive-requests.diff",
       "companion/dsh-api-session-controller.diff",
       "companion/dsh-storage-domain.diff",
       "companion/dsh-storage-json.diff",
@@ -1871,6 +1880,7 @@
       "companion/dsh-agent-loop.diff",
       "companion/dsh-user-approval.diff",
       "companion/dsh-api-gateway.diff",
+      "dsh-api-gateway-hive-requests.diff",
       "companion/dsh-api-session-controller.diff",
       "companion/dsh-storage-domain.diff",
       "companion/dsh-storage-json.diff",

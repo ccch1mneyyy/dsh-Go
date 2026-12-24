@@ -1,0 +1,13 @@
+# A competing native answer withdraws exactly its gateway deliveries.
+--- a/node_modules/@deepseek-ai/dsh-api-gateway/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-api-gateway/lib/index.js
+@@ -1167,0 +1168,6 @@
++	/** A host-side answerer can withdraw only the deliveries of this exact waterfall. */
++	bindDshGoRequest(request, signal) {
++		const lifetimes = this.dshGoRequestLifetimes ??= new WeakMap();
++		lifetimes.set(request, signal);
++		return () => { if (lifetimes.get(request) === signal) lifetimes.delete(request); };
++	}
+@@ -1188,0 +1195,2 @@
++			const delivery = this.dshGoRequestLifetimes?.get(source.request);
++			if (delivery !== void 0) signals.add(delivery);
