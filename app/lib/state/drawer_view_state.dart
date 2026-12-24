@@ -572,6 +572,75 @@ final _externalUnindexedProvider = Provider<Set<String>>((ref) {
   return <String>{};
 });
 
+/// One live inventory for both the drawer and the workspace count badges.
+/// Explicit membership wins over path inference. A matching path alone is
+/// not evidence that an ordinary, unregistered session belongs to a scope.
+class _WorkspaceRows {
+  _WorkspaceRows(this.all, this.workspaces, this.external);
+  final List<SessionSummary> all;
+  final List<Workspace> workspaces;
+  final Set<String> external;
+  late final _byWorkspace = _index();
+
+  Map<String, List<SessionSummary>> _index() {
+    final members = <String, Set<String>>{};
+    final paths = <String, Set<String>>{};
+    for (final w in workspaces) {
+      for (final id in w.sessionIds) {
+        (members[id] ??= {}).add(w.workspaceId);
+      }
+      if (_normalizeWorkspacePath(w.path) case final path?) (paths[path] ??= {}).add(w.workspaceId);
+    }
+    final rows = <String, List<SessionSummary>>{};
+    for (final row in all) {
+      final owners =
+          members[row.sessionId] ??
+          (external.contains(row.sessionId) ? paths[_normalizeWorkspacePath(row.cwd ?? '')] : null);
+      if (owners == null) continue;
+      for (final id in owners) {
+        (rows[id] ??= []).add(row);
+      }
+    }
+    return rows;
+  }
+
+  List<SessionSummary> within(String? workspaceId) => workspaceId == null ? all : _byWorkspace[workspaceId] ?? const [];
+}
+
+final _workspaceRowsProvider = Provider<_WorkspaceRows>((ref) {
+  final identity = ref.watch(readListIdentityProvider);
+  final client = ref.watch(readListLiveConnectionProvider)?.client;
+  final cache = ref.watch(readListCacheProvider);
+  final source = ref.watch(sessionsProvider).value;
+  final registry = ref.watch(workspacesProvider);
+  final workspaces = cache.current(registry, identity, client) ? registry : const WorkspacesState();
+  final archived = workspaces.ready ? workspaces.archivedSessionIds.toSet() : const <String>{};
+  final visible = source != null && cache.current(source, identity, client) ? source : const <SessionSummary>[];
+  final external = ref.watch(_externalUnindexedProvider);
+  for (final row in visible) {
+    if (isExternalColdSession(row)) external.add(row.sessionId);
+  }
+  return _WorkspaceRows(
+    archived.isEmpty ? visible : visible.where((s) => !archived.contains(s.sessionId)).toList(),
+    workspaces.workspaces,
+    external,
+  );
+});
+
+/// Count conversation families within each scope, not their backing sessions.
+/// The same family can count once in each of two workspaces, but only once in
+/// All. The Bot launcher, status filters and user folders are not conversations.
+final workspaceDrawerCountsProvider = Provider<({int all, Map<String, int> byWorkspace})>((ref) {
+  final rows = ref.watch(_workspaceRowsProvider);
+  final versions = ref.watch(drawerReplyVersionsProvider);
+  int count(List<SessionSummary> entries) =>
+      versions == null ? entries.length : {for (final s in entries) versions.drawerGroupId(s.sessionId)}.length;
+  return (
+    all: count(rows.all),
+    byWorkspace: {for (final w in rows.workspaces) w.workspaceId: count(rows.within(w.workspaceId))},
+  );
+});
+
 /// Null until the list (and a selected workspace's members) have arrived.
 final drawerScopeProvider = Provider<DrawerScope?>((ref) {
   final sessions = ref.watch(sessionsProvider);
@@ -620,26 +689,7 @@ final drawerScopeProvider = Provider<DrawerScope?>((ref) {
   }
   // A workspace is selected but its members haven't arrived: wait rather
   // than flash every conversation.
-  final externalUnindexed = ref.watch(_externalUnindexedProvider);
-  for (final s in all) {
-    if (isExternalColdSession(s)) externalUnindexed.add(s.sessionId);
-  }
-  final members = workspace?.sessionIds.toSet();
-  final claimed = workspace == null
-      ? const <String>{}
-      : {for (final w in registry.workspaces) ...w.sessionIds};
-  final archived = registryCurrent && registry.ready ? registry.archivedSessionIds.toSet() : const <String>{};
-  final inScope = [
-    for (final s in all)
-      if (!archived.contains(s.sessionId) &&
-          (members == null ||
-              members.contains(s.sessionId) ||
-              (!claimed.contains(s.sessionId) &&
-                  externalUnindexed.contains(s.sessionId) &&
-                  s.cwd != null &&
-                  sameWorkspacePath(s.cwd!, workspace!.path))))
-        s,
-  ];
+  final inScope = ref.watch(_workspaceRowsProvider).within(workspace?.workspaceId);
   final botOwned = ref.watch(dsBotOwnedSessionsProvider);
   final result = DrawerScope(
     sessions: [

@@ -8,6 +8,7 @@ import 'dart:ui' show Tristate;
 
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
+import 'package:dsh_app/state/reply_versions_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/workspaces_state.dart';
 import 'package:dsh_app/ui/common/breadcrumb_row.dart';
@@ -148,6 +149,46 @@ void main() {
       await _settle(tester);
       expect(_titles(tester), hasLength(6));
       expect(container.read(workspacePrefsProvider).selected, isNull);
+    });
+
+    testWidgets('switcher counts scoped reply groups instead of their backing sessions', (tester) async {
+      final host = sampleWorkspaceHost();
+      final container = await _pump(
+        tester,
+        HomeShell(chatBuilder: (_) => const SizedBox.expand(), initiallyOpen: true),
+        _live(host),
+      );
+      final owner = container.read(activeHostProvider);
+      final versions = container.read(replyVersionsProvider.notifier);
+      for (final child in ['s2', 's3']) {
+        await versions.recordFork(
+          owner,
+          parentSessionId: 's1',
+          parentPromptSeq: 1,
+          childSessionId: child,
+          childPromptSeq: 1,
+        );
+      }
+      await versions.select(owner, 's3'); // This version belongs to a different workspace.
+      await _settle(tester);
+      expect(_titles(tester), hasLength(4));
+      await _openSwitcher(tester);
+      String? countOf(String title) => tester
+          .widget<ListPageRow>(
+            find.descendant(of: find.byType(WorkspaceSheet), matching: find.widgetWithText(ListPageRow, title)),
+          )
+          .meta;
+      expect(countOf('全部对话'), '4');
+      expect(countOf('dsh-app'), '3');
+      expect(countOf('博客'), '1'); // Scope before folding, not after.
+      expect(countOf('notes'), isNull);
+      await tester.tap(find.text('dsh-app').last);
+      await _settle(tester);
+      expect(_titles(tester), hasLength(3));
+      await _openSwitcher(tester);
+      await tester.tap(find.text('博客'));
+      await _settle(tester);
+      expect(_titles(tester), hasLength(1));
     });
 
     testWidgets('switcher searches locally by title, both paths and group without reordering', (tester) async {

@@ -117,6 +117,10 @@ void main() {
       final beforeOpen = c.read(drawerScopeProvider)!;
       expect(beforeOpen.sessions.map((s) => s.sessionId), ['ext-desktop-1', 'known-1']);
 
+      final countsBefore = c.read(workspaceDrawerCountsProvider);
+      expect(countsBefore.all, 5); // The registered archive is not a visible conversation.
+      expect(countsBefore.byWorkspace, {'w-a': 2, 'w-b': 2}); // Explicit membership wins over cwd.
+
       // Opening ext-desktop-1 in DSH Go activates it in `dsh web` (agentAvailable=true, sequenced projections)
       // while the stale workspace/follow snapshot still lacks ext-desktop-1. It must remain visible.
       host.carrier.handlers['session/list'] = (_) => {
@@ -153,6 +157,7 @@ void main() {
 
       final afterOpen = c.read(drawerScopeProvider)!;
       expect(afterOpen.sessions.map((s) => s.sessionId), ['ext-desktop-1', 'known-1']);
+      expect(c.read(workspaceDrawerCountsProvider).byWorkspace, {'w-a': 2, 'w-b': 0});
     });
   });
 }
