@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../l10n/l10n.dart';
+import '../../media/gallery_picker.dart';
 import '../../forum/discourse_client.dart';
 import '../../forum/forum_models.dart';
 import '../../forum/forum_share.dart';
@@ -84,7 +85,7 @@ typedef ForumPickedImage = ({List<int> bytes, String name});
 
 final forumImagePickerProvider = Provider<Future<ForumPickedImage?> Function()>((ref) {
   return () async {
-    final file = await ImagePicker().pickImage(
+    final file = await galleryImagePicker().pickImage(
       source: ImageSource.gallery,
       maxWidth: 2048,
       maxHeight: 2048,
