@@ -38,13 +38,13 @@ class AgentBackendSection extends ConsumerWidget {
     final choice = ref.watch(agentBackendChoiceProvider);
     final backends = snapshot.value?.backends ?? const <AgentBackendInfo>[];
     final hasNativeDsh = ref.watch(activeHostHasNativeDshProvider);
-    final acpDshInstalled = backends.any((b) => b.id == acpDshBackendId && b.installed);
-    final showNativeDsh = hasNativeDsh || !acpDshInstalled;
+    final dshRoute = DshEngineRoute.resolve(hasNativeDsh, backends.where((b) => b.installed).map((b) => b.id));
+    final showNativeDsh = dshRoute == DshEngineRoute.native;
     // Native adapters and agy always show (they explain how to get them);
     // other ACP agents only once installed, the rest fold under 「更多」.
     final shown = [
       for (final b in backends)
-        if ((!showNativeDsh || b.id != acpDshBackendId) && (!b.acp || b.id == 'acp:agy' || b.installed || b.id == choice))
+        if (dshRoute.shows(b.id) && (!b.acp || b.id == 'acp:agy' || b.installed || b.id == choice))
           b,
     ];
     final installs = ref.watch(agentInstallsProvider);

@@ -51,6 +51,7 @@ class AgentEngineBar extends ConsumerWidget {
       known: agents,
       dshLabel: l10n.agentBackendDsh,
       hasNativeDsh: hasNativeDsh,
+      selectedBackend: choice,
     );
     if (options.isEmpty) return const SizedBox.shrink();
     // What each is doing, asked only while the drawer is on screen.

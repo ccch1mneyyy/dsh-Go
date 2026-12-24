@@ -11,10 +11,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'dsh_engine_route.dart';
 import 'hosts_state.dart';
 
-/// The ACP wrapper id that agent-host exposes for DSH when running without a bridge.
-const acpDshBackendId = 'acp:dsh';
+export 'dsh_engine_route.dart';
 
 /// Whether the active host offers native DSH web (local/SSH/relay, or a computer
 /// whose active connection includes DSH). Falls back to true while disconnected.
@@ -58,32 +58,31 @@ List<KnownAgent> knownAgentsFromBackends(Iterable<AgentBackendInfo> backends) =>
 
 /// Builds the deduplicated switcher list: one DSH entry plus each non-DSH known agent.
 ///
-/// When native DSH web is present (`hasNativeDsh`), `acp:dsh` is omitted so DSH never
-/// appears twice. When native DSH is unavailable on a computer and `acp:dsh` is
-/// installed, the single DSH entry targets `acp:dsh` directly.
+/// Native DSH wins when offered; on an agents-only host use the installed
+/// ACP bridge, then Remote's raw DSH backend. Never merge sign-in states.
 List<AgentEngineOption> resolveAgentEngineOptions({
   required List<KnownAgent> known,
   required String dshLabel,
   required bool hasNativeDsh,
+  String? selectedBackend,
 }) {
   if (known.isEmpty) return const [];
-  KnownAgent? acpDsh;
-  final others = <KnownAgent>[];
-  for (final agent in known) {
-    if (agent.id == acpDshBackendId) {
-      acpDsh ??= agent;
-    } else {
-      others.add(agent);
-    }
+  final route = DshEngineRoute.resolve(hasNativeDsh, known.map((a) => a.id));
+  final dsh = known.where((a) => a.id == route.backendId).firstOrNull;
+  final others = known.where((a) => !DshEngineRoute.isAlias(a.id));
+  // Keep the native-only switcher hidden; a remote-only route must be selectable.
+  // An older client could have selected a raw DSH ID. Offer the canonical
+  // button so the person can return without silently moving their session.
+  if (others.isEmpty && dsh == null && (selectedBackend == null || !DshEngineRoute.isAlias(selectedBackend))) {
+    return const [];
   }
-  if (others.isEmpty && (hasNativeDsh || acpDsh == null)) return const [];
   return [
-    if (!hasNativeDsh && acpDsh != null)
+    if (dsh != null)
       AgentEngineOption(
-        backendId: acpDsh.id,
-        iconId: acpDsh.id,
+        backendId: dsh.id,
+        iconId: dsh.id,
         label: dshLabel,
-        signInMissing: acpDsh.signInMissing,
+        signInMissing: dsh.signInMissing,
       )
     else
       AgentEngineOption(backendId: null, iconId: 'dsh', label: dshLabel),

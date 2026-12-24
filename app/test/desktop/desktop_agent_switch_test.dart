@@ -37,6 +37,7 @@ import '../shell/adaptive/support.dart';
 import 'support.dart';
 
 const _allInstalledWithAcpDsh = [
+  AgentBackendInfo(id: 'dsh', label: 'DSH', acp: false, installed: true, auth: 'ok'),
   AgentBackendInfo(id: 'acp:dsh', label: 'DSH', acp: true, installed: true, auth: 'ok', version: '0.3.0-rc.1'),
   AgentBackendInfo(id: 'claude', label: 'Claude Code', acp: false, installed: true, auth: 'ok', version: '2.1.346'),
   AgentBackendInfo(id: 'codex', label: 'Codex', acp: false, installed: true, auth: 'ok', version: '0.177.4'),
@@ -44,6 +45,7 @@ const _allInstalledWithAcpDsh = [
 ];
 
 const _knownWithAcpDsh = [
+  KnownAgent(id: 'dsh', label: 'DSH'),
   KnownAgent(id: 'acp:dsh', label: 'DSH'),
   KnownAgent(id: 'claude', label: 'Claude Code'),
   KnownAgent(id: 'codex', label: 'Codex'),
