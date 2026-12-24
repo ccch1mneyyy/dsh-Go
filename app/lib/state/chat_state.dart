@@ -643,6 +643,8 @@ class ChatController extends Notifier<ChatState> {
       _autoApprove = false;
       _autoAnswered = const {};
     }
+    // Local command failures belong to that interaction, not a rebuilt chat.
+    _commands.beginInteraction();
     // Async continuations from the previous build no longer own these marks.
     _modelChange = null;
     _conversationContinuation = null;
@@ -1198,6 +1200,8 @@ class ChatController extends Notifier<ChatState> {
     final client = _client;
     final trimmed = line.trim();
     if (client == null || !trimmed.startsWith('/')) return false;
+    final interaction = _commands.beginInteraction();
+    state = state.copyWith(clearError: true, commands: _commandList());
     final compaction = _compaction;
     if (trimmed == '/compact' && compaction != null) {
       final session = compaction.carrier.session;
@@ -1206,7 +1210,6 @@ class ChatController extends Notifier<ChatState> {
         return false;
       }
       if (compaction.supported) {
-        state = state.copyWith(clearError: true);
         return compaction.run(start: true);
       }
     }
@@ -1217,20 +1220,22 @@ class ChatController extends Notifier<ChatState> {
     // DSH logs command/run before executing, with its own commandId. The
     // execute response only returns that id after completion, so an optimistic
     // local row cannot be safely paired with a concurrent durable event.
-    state = state.copyWith(clearError: true);
     try {
       final result = await client.executeCommand(sessionId, trimmed);
       if (!owner.mounted) return false;
       final id = result.commandId;
       if (id == null) {
         // Invalid syntax or an unknown name: DSH logs nothing.
-        _commands[localId] = CommandNotice(
-          id: localId,
-          name: name,
-          args: args,
-          done: true,
-          success: false,
-          text: result.text ?? appL10n.stateCommandMissing,
+        _commands.failInteraction(
+          interaction,
+          CommandNotice(
+            id: localId,
+            name: name,
+            args: args,
+            done: true,
+            success: false,
+            text: result.text ?? appL10n.stateCommandMissing,
+          ),
         );
       } else {
         final durable = _commands[id];
@@ -1248,13 +1253,16 @@ class ChatController extends Notifier<ChatState> {
       return result.success;
     } catch (e) {
       if (!owner.mounted) return false;
-      _commands[localId] = CommandNotice(
-        id: localId,
-        name: name,
-        args: args,
-        done: true,
-        success: false,
-        text: chatErrorText(e, action: appL10n.stateCommandFailed),
+      _commands.failInteraction(
+        interaction,
+        CommandNotice(
+          id: localId,
+          name: name,
+          args: args,
+          done: true,
+          success: false,
+          text: chatErrorText(e, action: appL10n.stateCommandFailed),
+        ),
       );
       state = state.copyWith(commands: _commandList());
       return false;
@@ -1495,7 +1503,9 @@ class ChatController extends Notifier<ChatState> {
     _delivering.add(requestId);
     // A retried request can already be in the log; the Host will not echo it twice.
     if (retrying) _dropEchoed(_transcript.events);
+    _commands.beginInteraction();
     state = state.copyWith(
+      commands: _commandList(),
       pending: _placePending(),
       // A lost stream keeps saying so.
       clearError: !state.streamLost,
@@ -2598,12 +2608,30 @@ class ChatController extends Notifier<ChatState> {
 }
 
 /// Slash commands of one session by id: folds the log-only `command/run` /
-/// `command/done` pairs and holds local failures without a durable id. The
+/// `command/done` pairs. A failure without a host id is a transient result. The
 /// sorted [view] is rebuilt only after a change (the chat list compares its
 /// inputs by identity).
 class CommandLog {
   final _byId = <String, CommandNotice>{};
   List<CommandNotice>? _view;
+  Object _interaction = Object();
+  CommandNotice? _failure;
+
+  // An unlogged failure is not an event in the conversation's history.
+  Object beginInteraction() {
+    _interaction = Object();
+    if (_failure != null) {
+      _failure = null;
+      _view = null;
+    }
+    return _interaction;
+  }
+
+  void failInteraction(Object interaction, CommandNotice notice) {
+    if (!identical(_interaction, interaction)) return;
+    _failure = notice;
+    _view = null;
+  }
 
   CommandNotice? operator [](String id) => _byId[id];
 
@@ -2654,7 +2682,7 @@ class CommandLog {
   /// Durable commands in seq order, then local ones in insertion order.
   List<CommandNotice> get view {
     if (_view case final view?) return view;
-    if (_byId.isEmpty) return _view = const [];
+    if (_byId.isEmpty && _failure == null) return _view = const [];
     final durable = [
       for (final c in _byId.values)
         if (c.seq != null) c,
@@ -2663,6 +2691,7 @@ class CommandLog {
       ...durable,
       for (final c in _byId.values)
         if (c.seq == null) c,
+      ?_failure,
     ]);
   }
 }

@@ -201,6 +201,29 @@ void main() {
     );
   }
 
+  test(
+    'an ordinary new prompt retires an unlogged command failure, but preserves genuine history',
+    () => scenario((p) async {
+      p.a.outcome = _Outcome.rpcError;
+      expect(await p.chat.runCommand('/compact'), isFalse);
+      expect(p.state.commands.where((c) => c.seq == null), hasLength(1));
+      p.a.host.handlers['session/prompt'] = (_) => {'ok': true, 'value': {'accepted': true}};
+      expect(await p.chat.send('Continue'), isTrue);
+      expect(p.state.commands.map((c) => c.text), ['A-visible']);
+    }),
+  );
+
+  test(
+    'selecting the other Host retires a previously displayed unlogged command failure',
+    () => scenario((p) async {
+      p.a.outcome = _Outcome.rpcError;
+      expect(await p.chat.runCommand('/compact'), isFalse);
+      expect(p.state.commands.where((c) => c.seq == null), hasLength(1));
+      await p.select(p.b);
+      expect(p.state.commands.map((c) => c.text), ['B-visible']);
+    }),
+  );
+
   for (final outcome in [_Outcome.success, _Outcome.rpcError]) {
     test(
       'disconnect retires the $outcome command completion',

@@ -114,6 +114,36 @@ void main() {
     expect(commands().single.seq, 1);
   });
 
+  testWidgets('a local command failure lives only until another user interaction, not forever at the bottom', (tester) async {
+    setUpChat();
+    await tester.pump(Duration.zero);
+    emit('command/run', 'durable');
+    emit('command/done', 'durable', kind: 'error');
+    await tester.pump(const Duration(milliseconds: 60));
+    final failed = chat().runCommand('/compact');
+    client.calls.single.completeError(StateError('connection interrupted'));
+    expect(await failed, isFalse);
+    expect(commands().map((c) => c.id), ['durable', 'local-0']);
+
+    final retry = chat().runCommand('/compact');
+    expect(commands().map((c) => c.id), ['durable']);
+    client.calls.last.complete(const CommandResult('new-command', true, 'Finished'));
+    expect(await retry, isTrue);
+    expect(commands().map((c) => c.id), ['durable', 'new-command']);
+  });
+
+  testWidgets('an interrupted older command cannot put a local error back after the next command', (tester) async {
+    setUpChat();
+    await tester.pump(Duration.zero);
+    final old = chat().runCommand('/compact');
+    final newCommand = chat().runCommand('/compact');
+    client.calls.last.complete(const CommandResult('finished', true, 'Finished'));
+    expect(await newCommand, isTrue);
+    client.calls.first.complete(const CommandResult(null, false, 'Old command error'));
+    expect(await old, isFalse);
+    expect(commands().map((c) => c.id), ['finished']);
+  });
+
   testWidgets('admission failures without host ids still have an inline result', (tester) async {
     setUpChat();
     // Lets the chat settle what it follows (its panels) before the test drives it.
