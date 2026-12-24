@@ -1358,6 +1358,14 @@ sealed class SessionLogEvent extends DshEvent {
     final type = asString(map['type']) ?? '';
     final rawData = map['data'];
     final data = asMapOrEmpty(rawData);
+    // CREMATOR can rebuild the model surface by appending copies of original
+    // human/assistant messages and tool calls/results. Its Web view suppresses
+    // these rows, not the originals. Keep the raw event and seq, but do not
+    // promote it to a new interaction in the native conversation or trace.
+    if (const {'user/message', 'assistant/message', 'tool/call', 'tool/result'}.contains(type) &&
+        (data['crematorCopy'] == true || asMap(data['source'])?['crematorCopy'] == true)) {
+      return UnknownEvent(seq, time, type, data, rawData: rawData);
+    }
     int turn() => asInt(data['turn']) ?? 0;
     int step() => asInt(data['step']) ?? 0;
     switch (type) {
