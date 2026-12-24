@@ -6,23 +6,47 @@ import 'dart:io';
 
 import 'package:dsh_tavern/dsh_tavern.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart' show operatingSystemProvider;
+import '../../state/attachment_files_ohos.dart';
+import '../../state/attachments.dart' show maxAttachments, maxFileBytes, maxMessageBytes, nativeAttachmentProblem;
 import '../../tavern/tavern_provider.dart';
 import '../common/app_dialog.dart';
 import '../common/brief_notice.dart';
 
 /// Picks one or more files; an empty list when nothing was picked.
-final tavernChatPickerProvider = Provider<Future<List<TavernChatFile>> Function()>(
-  (ref) =>
-      () async => [
-        for (final file in await FilePicker.pickFiles())
-          TavernChatFile(fileName: file.name, bytes: await file.readAsBytes()),
-      ],
+final tavernChatPickerProvider = Provider<Future<List<TavernChatFile>> Function()>((ref) {
+  if (!kIsWeb && ref.watch(operatingSystemProvider) == 'ohos') return _pickOhosTavernDocuments;
+  return () async => [
+    for (final file in await FilePicker.pickFiles())
+      TavernChatFile(fileName: file.name, bytes: await file.readAsBytes()),
+  ];
+});
+
+// OH document providers grant a URI, not a filesystem path. The native picker
+// owns the grant and its private copies until this callback finishes. PNG
+// character cards are documents: preserve their embedded metadata verbatim.
+Future<List<TavernChatFile>> _pickOhosTavernDocuments() => const OhosAttachmentFiles().consume(
+  limit: maxAttachments,
+  maxFileBytes: maxFileBytes,
+  maxTotalBytes: maxMessageBytes,
+  maxImageBytes: 0, // No inline-image transformation; the ordinary document limits still apply.
+  allowEmpty: true,
+  use: (entries) async {
+    final files = <TavernChatFile>[];
+    for (final entry in entries) {
+      final path = entry.path;
+      if (path == null) throw FormatException(nativeAttachmentProblem(entry));
+      files.add(TavernChatFile(fileName: entry.name, bytes: await File(path).readAsBytes()));
+    }
+    return files;
+  },
 );
 
 /// Reports failures from the picker or from reading its selected files.

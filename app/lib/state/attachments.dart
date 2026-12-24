@@ -488,7 +488,7 @@ class OhosAttachmentPicker extends DeviceAttachmentPicker {
             break;
           }
           if (entry.problem != null) {
-            problem ??= _nativeAttachmentProblem(entry);
+            problem ??= nativeAttachmentProblem(entry);
             continue;
           }
           final selected = await _readAttachmentFiles(
@@ -529,7 +529,7 @@ class OhosAttachmentPicker extends DeviceAttachmentPicker {
   );
 }
 
-String _nativeAttachmentProblem(OhosAttachmentFile file) => switch (file.problem) {
+String nativeAttachmentProblem(OhosAttachmentFile file) => switch (file.problem) {
   'file_too_large' => appL10n.stateAttachmentFileLimit(file.name),
   'image_too_large' => appL10n.stateAttachmentImageLimit(file.name),
   'total_too_large' => appL10n.stateAttachmentTotalLimit,
