@@ -40,7 +40,17 @@ class WorkshopAvatar extends StatelessWidget {
 
 final _previewBytes = FutureProvider.autoDispose.family<Uint8List?, WorkshopPreview>((ref, image) async {
   final client = await ref.watch(workshopClientProvider.future);
-  return client.previews.load(image);
+  try {
+    return await client.previews.load(image);
+  } on Object {
+    // A 304 reuses descriptor objects. Only retry failed images on refresh.
+    if (ref.mounted) {
+      ref.listen(workshopCatalogProvider.select((state) => state.snapshot), (_, next) {
+        if (next != null && !next.stale) ref.invalidateSelf();
+      });
+    }
+    rethrow;
+  }
 }, retry: (_, _) => null);
 
 WorkshopPreview? _currentPreview(WidgetRef ref, WorkshopEntry entry) {

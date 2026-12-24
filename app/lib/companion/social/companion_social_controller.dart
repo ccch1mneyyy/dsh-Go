@@ -621,7 +621,15 @@ class RealCompanionSocialController extends CompanionSocialController {
     // No invite or pairing is possible before the first signed card. Keep
     // polling after a handoff or withdrawal, including for legacy neighbors.
     final canReceive = _db.lastPublishedAtMs != null || state.neighbors.isNotEmpty || state.pendingPairs.isNotEmpty;
-    final frames = canReceive ? await _client.fetchMail(_self) : const <SocialMailFrame>[];
+    final List<SocialMailFrame> frames;
+    try {
+      frames = canReceive ? await _client.fetchMail(_self) : const <SocialMailFrame>[];
+    } on SocialClientException catch (e) {
+      // A read throttle must not hold up already queued deliveries. Do not
+      // advance dialogue deadlines without receiving the inbox first.
+      if (e.failure == SocialFailure.rateLimited) await _drainOutbox();
+      rethrow;
+    }
     final ack = <String>[];
     for (final item in frames) {
       _checkLive();

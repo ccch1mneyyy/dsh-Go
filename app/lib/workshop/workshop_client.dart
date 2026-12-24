@@ -58,7 +58,8 @@ class WorkshopClient {
     : origin = workshopOrigin(origin), http = http ?? IoWorkshopHttp(origin), _clock = clock ?? DateTime.now;
   final Uri origin;
   final File cacheFile;
-  late final previews = WorkshopPreviewCache(origin, http, cacheFile.parent);
+  late final previews = WorkshopPreviewCache(origin, http, cacheFile.parent,
+      () => _state.origin == origin ? _state.copy?.catalog : null);
   /// No request or credential is involved. Entry parsing already checked the
   /// exact path; the same normalized origin is used for package downloads.
   Uri? publicPreviewUri(WorkshopEntry entry) => entry.preview == null ? null : origin.resolve(entry.preview!.path);

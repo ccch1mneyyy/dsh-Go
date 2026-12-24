@@ -113,6 +113,23 @@ void main() {
     root.deleteSync(recursive: true);
   });
 
+  test('a read throttle leaves the send quota available to queued deliveries', () async {
+    client.close();
+    client = MockClient((request) async {
+      requests.add(request);
+      if (request.method == 'GET') {
+        return http.Response('{"error":"rate_limited"}', 429, headers: {'retry-after': '60'});
+      }
+      return http.Response('', 204);
+    });
+    final container = open(oldKeys);
+    addTearDown(container.dispose);
+    final controller = container.read(companionSocialProvider.notifier);
+    await expectLater(controller.sync(), throwsA(isA<SocialClientException>()));
+    await expectLater(controller.sync(), throwsA(isA<SocialClientException>()));
+    expect(requests.map((request) => request.method), ['GET', 'POST']);
+  });
+
   test('pausing an established mailbox leaves its outbox and journal intact', () async {
     final paused = open(oldKeys, paused: true);
     try {

@@ -107,7 +107,9 @@ void _expectPreserved(_IdentityStore source, String saved) {
 
 void main() {
   test('official mailbox is paused without disabling a separately deployed relay', () {
-    final official = ProviderContainer();
+    final official = ProviderContainer(overrides: [
+      whaleIslandOriginProvider.overrideWithValue(Uri.parse(defaultWhaleIslandOrigin)),
+    ]);
     addTearDown(official.dispose);
     final custom = ProviderContainer(overrides: [whaleIslandOriginProvider.overrideWithValue(Uri.https('example.org'))]);
     addTearDown(custom.dispose);

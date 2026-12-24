@@ -10,13 +10,17 @@ import 'workshop_models.dart';
 /// A file is never an authorization. Only descriptors from the current
 /// freshly validated catalog can be displayed, including after a 304.
 class WorkshopPreviewCache {
-  WorkshopPreviewCache(this.origin, this.http, Directory root)
+  WorkshopPreviewCache(this.origin, this.http, Directory root, this.current)
     : directory = Directory('${root.path}/previews/${sha256.convert(utf8.encode(origin.toString()))}');
 
   final Uri origin;
   final WorkshopHttp http;
   final Directory directory;
   final _pending = <String, Future<Uint8List>>{};
+  final WorkshopCatalog? Function() current;
+  bool _available(WorkshopPreview image) =>
+      _current.contains(image.path) &&
+      (current()?.entries.any((row) => row.preview?.path == image.path && row.preview?.size == image.size) ?? false);
   final _current = <String>{};
   final _files = <String>{};
 
@@ -45,10 +49,14 @@ class WorkshopPreviewCache {
   }
 
   Future<Uint8List?> load(WorkshopPreview image) async {
-    if (!_current.contains(image.path)) return null;
-    final bytes = await _pending.putIfAbsent(image.path, () =>
-        _read(image).whenComplete(() { _pending.remove(image.path); }));
-    return _current.contains(image.path) ? bytes : null;
+    if (!_available(image)) return null;
+    final bytes = await _pending.putIfAbsent(
+      image.path,
+      () => _read(image).whenComplete(() {
+        _pending.remove(image.path);
+      }),
+    );
+    return _available(image) ? bytes : null;
   }
 
   Future<Uint8List> _read(WorkshopPreview image) async {
@@ -75,11 +83,11 @@ class WorkshopPreviewCache {
     }
     final bytes = buffer.takeBytes();
     if (!valid(bytes)) workshopInvalid('workshop_preview_invalid');
-    if (_files.contains(name)) {
+    if (_files.contains(name) && _available(image)) {
       try {
         await directory.create(recursive: true);
         await file.writeAsBytes(bytes);
-        if (!_files.contains(name)) await file.delete();
+        if (!_files.contains(name) || !_available(image)) await file.delete();
       } on FileSystemException {
         // Still display verified bytes when the disk is full.
       }

@@ -98,6 +98,8 @@ void main() {
     published = false;
     await next.catalog();
     expect(await next.previews.load(image), isNull);
+    expect(await client.previews.load(image), isNull);
+    expect(calls, 2);
     await next.previews.prune();
     expect(await file.exists(), isFalse);
   });

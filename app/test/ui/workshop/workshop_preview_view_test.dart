@@ -6,7 +6,6 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dsh_app/state/workshop_catalog_state.dart';
-
 import 'package:dsh_app/state/workshop_dependencies.dart';
 import 'package:dsh_app/ui/plugins/plugin_widgets.dart' show PluginAvatar;
 import 'package:dsh_app/ui/theme/theme.dart';
@@ -26,6 +25,17 @@ class _Catalog extends WorkshopCatalogController {
   final WorkshopEntry entry;
   final bool stale;
   @override
+  Future<void> refresh() async {
+    state = state.copyWith(
+      snapshot: WorkshopCatalogSnapshot(
+        catalog: state.snapshot!.catalog,
+        fetchedAt: DateTime.utc(2026, 11, 12),
+        stale: false,
+      ),
+    );
+  }
+
+  @override
   WorkshopCatalogState build() => WorkshopCatalogState(
     origin: workshopTestOrigin,
     snapshot: WorkshopCatalogSnapshot(
@@ -39,8 +49,8 @@ class _Catalog extends WorkshopCatalogController {
 // Widget tests use in-memory content. The client suite exercises disk, URL,
 // digest, coalescing and revalidation with the real preview cache.
 class _Pictures extends WorkshopPreviewCache {
-  _Pictures(WorkshopClient client, this.fail) : super(client.origin, client.http, client.cacheFile.parent);
-  final bool fail;
+  _Pictures(WorkshopClient client, this.fail) : super(client.origin, client.http, client.cacheFile.parent, () => null);
+  bool fail;
   final requests = <String>[];
   final bytes = workshopPng();
 
@@ -132,6 +142,18 @@ void main() {
 
     expect(find.byType(PluginAvatar), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a 304 refresh retries a failed preview without closing the grid', (tester) async {
+    final cache = await _pump(tester, WorkshopEntryAvatar(workshopSamplePreviewEntry()), fail: true);
+    expect(cache.requests, hasLength(1));
+    cache.fail = false;
+    final container = ProviderScope.containerOf(tester.element(find.byType(WorkshopEntryAvatar)), listen: false);
+    await container.read(workshopCatalogProvider.notifier).refresh();
+    await tester.pump();
+    await tester.pump();
+    expect(cache.requests, hasLength(2));
+    expect(tester.widget<Image>(find.byType(Image)).image, isA<MemoryImage>());
   });
 
   testWidgets('a stale catalog cannot display a cached preview', (tester) async {
