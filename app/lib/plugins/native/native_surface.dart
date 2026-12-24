@@ -286,6 +286,17 @@ class NativeSurfaceController extends Notifier<NativeSurfaceState> {
       _data = null;
       return const NativeSurfaceState(loading: false, failure: 'not-found');
     }
+    // During a reload a feed can end with not-found and be registered again
+    // before the next catalog GET. Even a 304 then confirms a new read of
+    // the same declarations; the old subscription or failed view is gone.
+    ref.listen(nativeRawContributionsProvider, (_, next) {
+      if (!next.isLoading &&
+          !next.hasError &&
+          next.value != null &&
+          (state.failure == 'not-found' || state.failure == 'no-handler')) {
+        ref.invalidateSelf();
+      }
+    });
     final stream = ref.watch(nativeStreamProvider);
     if (_readsView) {
       unawaited(Future.microtask(_read));
@@ -321,6 +332,7 @@ class NativeSurfaceController extends Notifier<NativeSurfaceState> {
     try {
       final view = await client.view(key.package, key.id, scope: key.scope, caps: ref.read(nativeCapsProvider));
       if (!ref.mounted || read != _reads) return;
+      _diagnostics.surfaceAvailable(key.package, key.pointer);
       _diagnostics.view(key.package, view.bytes);
       _diagnostics.report(key.package, '', [for (final i in view.issues) NativeIssue.fromBridge(i)]);
       _rev = view.rev;
@@ -359,6 +371,7 @@ class NativeSurfaceController extends Notifier<NativeSurfaceState> {
     if (!ref.mounted) return;
     switch (event) {
       case DshGoData(:final data, :final rev):
+        _diagnostics.surfaceAvailable(key.package, key.pointer);
         _rev = rev;
         _data = data;
         _set(

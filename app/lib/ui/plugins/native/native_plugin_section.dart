@@ -79,6 +79,7 @@ class NativePluginPanels extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(nativeCatalogObservationProvider);
     final panelsOn = ref.watch(nativeSurfaceOnProvider((package, NativeSurface.panel)));
     final canvasesOn = ref.watch(nativeSurfaceOnProvider((package, NativeSurface.canvases)));
     final panels = panelsOn

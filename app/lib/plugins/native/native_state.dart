@@ -238,8 +238,8 @@ final nativeBridgeProvider = Provider<NativeBridge?>((ref) {
   return ClientNativeBridge(conn.client);
 });
 
-/// The last answer per client, for `If-None-Match`.
-final _lastRead = Expando<DshGoContributions>('dshGoContributions');
+/// The last answer and the capabilities it was rendered for are one snapshot.
+final _lastRead = Expando<({DshGoCaps caps, DshGoContributions value})>('dshGoContributions');
 
 /// Raw contributions of the active host; null without a bridge that serves
 /// them. Read once connected, again when the installed list changes (a plugin
@@ -253,24 +253,17 @@ final nativeRawContributionsProvider = FutureProvider<DshGoContributions?>((ref)
   final caps = ref.watch(nativeCapsProvider);
   final lifecycle = AppLifecycleListener(onResume: ref.invalidateSelf);
   ref.onDispose(lifecycle.dispose);
-  final previous = _lastRead[client];
+  final cached = _lastRead[client];
+  final previous = cached != null && cached.caps == caps ? cached.value : null;
   try {
-    final read = await client.contributions(
-      caps,
-      // A different language or app asks afresh.
-      previous: previous != null && _lastCaps[client] == caps ? previous : null,
-    );
-    if (read != null) {
-      _lastRead[client] = read;
-      _lastCaps[client] = caps;
-    }
+    final read = await client.contributions(caps, previous: previous);
+    // Superseded requests may finish; only the current read can publish a validator.
+    if (read != null && ref.mounted) _lastRead[client] = (caps: caps, value: read);
     return read;
   } on DshException {
     return previous;
   }
 });
-
-final _lastCaps = Expando<DshGoCaps>('dshGoCaps');
 
 /// Reads the active host's contributions again (a 304 when nothing
 /// changed): after a reply ends, since the agent may have installed or
@@ -360,6 +353,13 @@ final nativeStreamProvider = Provider<DshGoStream?>((ref) {
     unawaited(stream.close());
   });
   return stream;
+});
+
+/// While a plugin detail or panel is being viewed it must hear registrations,
+/// even if its first catalog had no live surface to open the shared socket.
+final nativeCatalogObservationProvider = Provider.autoDispose<void>((ref) {
+  final stream = ref.watch(nativeStreamProvider);
+  if (stream != null) ref.onDispose(stream.followCatalog());
 });
 
 /// Emits a read-only app lifecycle event (`session.opened` / `app.foreground`)
@@ -986,6 +986,24 @@ class NativeDiagnosticsController extends Notifier<Map<String, NativeDiagnostics
       ];
       return d.copyWith(issues: kept.take(NativeDiagnostics.maxIssues).toList(growable: false));
     });
+  }
+
+  /// Registration failures describe current availability, not a permanent
+  /// manifest defect. Clear just this surface after a successful read/feed.
+  void surfaceAvailable(String package, String pointer) {
+    final current = of(package);
+    bool resolved(NativeIssue issue) =>
+        issue.pointer == pointer && (issue.code == 'not-found' || issue.code == 'no-handler');
+    if (!current.issues.any(resolved)) return;
+    _update(
+      package,
+      (d) => d.copyWith(
+        issues: [
+          for (final issue in d.issues)
+            if (!resolved(issue)) issue,
+        ],
+      ),
+    );
   }
 
   void view(String package, int bytes) => _update(package, (d) => d.copyWith(lastViewBytes: bytes));
