@@ -82,6 +82,8 @@ void main() {
     final image = (await client.catalog()).catalog.entries.single.preview!;
     final both = await Future.wait([client.previews.load(image), client.previews.load(image)]);
     expect(both, [bytes, bytes]);
+    expect(http.requests.last.url, workshopTestOrigin.resolve(image.path));
+    expect(http.requests.last.headers, isEmpty);
     expect(calls, 1);
     final next = WorkshopClient(origin: client.origin, http: http, cacheFile: client.cacheFile);
     await next.cachedCatalog();
