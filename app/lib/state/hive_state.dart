@@ -655,6 +655,8 @@ class HiveEvent {
   const HiveEvent({
     required this.id,
     required this.time,
+    int? timelineTime,
+    this.roomOrder = -1,
     required this.kind,
     required this.from,
     required this.text,
@@ -664,10 +666,15 @@ class HiveEvent {
     this.about,
     this.room,
     this.task,
-  });
+  }) : timelineTime = timelineTime ?? time;
 
   final String id;
   final int time;
+
+  /// Cross-room presentation key, nondecreasing along each room's records.
+  /// Not a claim that the author's wall clock was accurate.
+  final int timelineTime;
+  final int roomOrder;
   final HiveEventKind kind;
 
   /// Cells.
@@ -732,7 +739,7 @@ class HiveRoom {
   /// Every task is done and a closing review has been asked for all of them.
   bool get finished => view.allFinished;
 
-  int get last => view.records.lastOrNull?.time ?? 0;
+  int get last => view.lastTimelineTime;
   int get done => view.tasks.values.where((task) => task.state == RoomTaskState.done).length;
 
   /// The first decision that waits for the person.
@@ -772,7 +779,7 @@ class HiveModel {
   /// The one last spoken in first.
   final List<HiveRoom> rooms;
 
-  /// Oldest first.
+  /// Approximate chronological merge, preserving each room's canonical order.
   final List<HiveEvent> events;
 
   int get agents => cells.length - 1;
@@ -992,12 +999,25 @@ class HiveModel {
         (event) =>
             !cells.containsKey(event.from) && !seatCells.containsKey(event.from) && !away.containsKey(event.from),
       )
-      ..sort((a, b) => a.time - b.time);
+      // Room clocks are independent: comparing by wall time across rooms
+      // but by rank within one room creates comparison cycles. Each room
+      // has a nondecreasing timeline key; the rank resolves its ties.
+      ..sort((a, b) {
+        final time = a.timelineTime.compareTo(b.timelineTime);
+        if (time != 0) return time;
+        final room = (a.room ?? '').compareTo(b.room ?? '');
+        if (room != 0) return room;
+        final order = a.roomOrder.compareTo(b.roomOrder);
+        if (order != 0) return order;
+        final id = a.id.compareTo(b.id);
+        return id != 0 ? id : a.kind.index.compareTo(b.kind.index);
+      });
     return HiveModel(devices: sources, cells: cells, rooms: rooms, events: events, seatCells: seatCells, away: away);
   }
 
   static Iterable<HiveEvent> _eventsOf(String room, RoomView view, Map<String, String> cells) sync* {
     for (final record in view.records) {
+      final moment = view.timeline[record.id]!;
       final from = cells[record.by];
       if (from == null) continue;
       HiveEvent event(
@@ -1009,6 +1029,8 @@ class HiveModel {
       }) => HiveEvent(
         id: record.id,
         time: record.time,
+        timelineTime: moment.time,
+        roomOrder: moment.order,
         kind: kind,
         from: from,
         to: to.isNotEmpty || kind != HiveEventKind.say
@@ -1039,7 +1061,17 @@ class HiveModel {
       if (change == null || task == null) continue;
       final who = cells[change['who'] ?? task.who] ?? from;
       HiveEvent at(String cell, HiveEventKind kind, String text) =>
-          HiveEvent(id: record.id, time: record.time, kind: kind, from: cell, text: text, room: room, task: task);
+          HiveEvent(
+            id: record.id,
+            time: record.time,
+            timelineTime: moment.time,
+            roomOrder: moment.order,
+            kind: kind,
+            from: cell,
+            text: text,
+            room: room,
+            task: task,
+          );
       switch (change['state']) {
         // Everybody was given the same, and what came of it are their own words.
         case 'doing' when view.each:
@@ -1048,6 +1080,8 @@ class HiveModel {
           yield HiveEvent(
             id: record.id,
             time: record.time,
+            timelineTime: moment.time,
+            roomOrder: moment.order,
             kind: HiveEventKind.say,
             from: from,
             to: const [HiveCell.you],

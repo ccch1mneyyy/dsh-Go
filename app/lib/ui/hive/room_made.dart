@@ -197,7 +197,9 @@ class _RoomMadeListState extends State<RoomMadeList> {
 
   @override
   Widget build(BuildContext context) {
-    final room = widget.room, tasks = room.view.tasks.values.toList()..sort((a, b) => b.time.compareTo(a.time));
+    final room = widget.room;
+    final tasks = room.view.tasks.values.toList()
+      ..sort((a, b) => room.view.orderOf(b.rev).compareTo(room.view.orderOf(a.rev)));
     final made = [
       for (final task in tasks)
         for (final each in task.made) (task, each),

@@ -483,7 +483,7 @@ class HiveWatch {
     List<HiveHostView> neighbours = const [],
     Set<String> deletedRooms = const {},
   }) {
-    int last(RoomLog log) => log.all.lastOrNull?.time ?? 0;
+    int last(RoomLog log) => log.view().lastTimelineTime;
     final deleted = {
       ...deletedRooms,
       for (final entry in rooms.entries)

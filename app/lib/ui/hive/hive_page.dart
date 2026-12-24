@@ -236,7 +236,7 @@ class _HivePageState extends ConsumerState<HivePage> {
                 curve: const Interval(0.35, 1, curve: Curves.easeOut),
                 builder: (context, here, child) => Opacity(opacity: here, child: child),
                 child: HiveTimeline(
-                  times: [for (final event in live.events) event.time],
+                  times: [for (final event in live.events) event.timelineTime],
                   now: _now,
                   head: _head,
                   span: _span,
