@@ -3,12 +3,14 @@
 // taking the page over.
 
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
 import '../../state/market_stats.dart';
+import '../../state/workshop_catalog_state.dart';
 import '../../state/workshop_dependencies.dart';
 import '../../state/workshop_install_state.dart';
 import '../../whale_island/whale_island_dna.dart' show formatWhaleIslandSerial;
@@ -36,31 +38,32 @@ class WorkshopAvatar extends StatelessWidget {
   );
 }
 
-/// Where [entry]'s public picture is, or null when it has none (or the
-/// workshop is not ready to say). The address is the data layer's: the same
-/// origin the package itself is fetched from, never one a page puts together.
-Uri? workshopPreviewUri(WidgetRef ref, WorkshopEntry entry) {
+final _previewBytes = FutureProvider.autoDispose.family<Uint8List?, WorkshopPreview>((ref, image) async {
+  final client = await ref.watch(workshopClientProvider.future);
+  return client.previews.load(image);
+}, retry: (_, _) => null);
+
+WorkshopPreview? _currentPreview(WidgetRef ref, WorkshopEntry entry) {
   if (entry.preview == null) return null;
-  return switch (ref.watch(workshopClientProvider)) {
-    AsyncData(:final value) => value.publicPreviewUri(entry),
-    _ => null,
-  };
+  final snapshot = ref.watch(workshopCatalogProvider.select((state) => state.snapshot));
+  if (snapshot == null || snapshot.stale) return null;
+  return snapshot.catalog.entries.where((row) => row.preview?.path == entry.preview!.path).firstOrNull?.preview;
 }
 
 /// The picture itself. Pixel pets are drawn with hard edges; a companion's
 /// cover is smoothed. While it loads, and if it cannot be had, [fallback]
 /// stays: a missing picture says nothing about the package.
-class WorkshopPreviewImage extends StatelessWidget {
+class WorkshopPreviewImage extends ConsumerWidget {
   const WorkshopPreviewImage({
     super.key,
-    required this.uri,
+    required this.preview,
     required this.kind,
     required this.fallback,
     this.fit = BoxFit.contain,
     this.cacheExtent,
   });
 
-  final Uri uri;
+  final WorkshopPreview preview;
   final String kind;
   final Widget fallback;
   final BoxFit fit;
@@ -70,14 +73,16 @@ class WorkshopPreviewImage extends StatelessWidget {
   final int? cacheExtent;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final bytes = ref.watch(_previewBytes(preview)).value;
+    if (bytes == null) return fallback;
     final pixel = kind == 'pet';
-    return Image.network(
-      uri.toString(),
+    return Image.memory(
+      bytes,
       fit: fit,
       filterQuality: pixel ? FilterQuality.none : FilterQuality.medium,
       cacheWidth: pixel ? null : cacheExtent,
-      gaplessPlayback: true,
+      gaplessPlayback: false,
       excludeFromSemantics: true,
       frameBuilder: (context, child, frame, synchronous) => frame == null && !synchronous ? fallback : child,
       errorBuilder: (context, error, stack) => fallback,
@@ -96,8 +101,8 @@ class WorkshopEntryAvatar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final letter = WorkshopAvatar(entry.metadata, size: size);
-    final uri = workshopPreviewUri(ref, entry);
-    if (uri == null) return letter;
+    final preview = _currentPreview(ref, entry);
+    if (preview == null) return letter;
     final scheme = Theme.of(context).colorScheme;
     return SizedBox.square(
       dimension: size,
@@ -109,7 +114,7 @@ class WorkshopEntryAvatar extends ConsumerWidget {
         child: ClipPath(
           clipper: ShapeBorderClipper(shape: Squircle.border(size * 0.25)),
           child: WorkshopPreviewImage(
-            uri: uri,
+            preview: preview,
             kind: entry.metadata.kind,
             fallback: letter,
             fit: entry.metadata.kind == 'pet' ? BoxFit.contain : BoxFit.cover,
@@ -131,8 +136,8 @@ class WorkshopPreviewPanel extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final uri = workshopPreviewUri(ref, entry);
-    if (uri == null) return const SizedBox.shrink();
+    final preview = _currentPreview(ref, entry);
+    if (preview == null) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.only(top: 16),
@@ -147,7 +152,7 @@ class WorkshopPreviewPanel extends ConsumerWidget {
           child: Padding(
             padding: const EdgeInsets.all(12),
             child: WorkshopPreviewImage(
-              uri: uri,
+              preview: preview,
               kind: entry.metadata.kind,
               // Not an empty frame: the same square the list shows, larger.
               fallback: Center(child: WorkshopAvatar(entry.metadata, size: 72)),
@@ -386,18 +391,18 @@ class WorkshopGridCard extends ConsumerWidget {
       workshopInstallProvider.select((s) => s.busy && s.entry?.metadata.identity == meta.identity),
     );
 
-    final previewUri = workshopPreviewUri(ref, item.entry);
+    final preview = _currentPreview(ref, item.entry);
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final fallback = Center(child: WorkshopAvatar(meta, size: 52));
 
     Widget previewChild;
-    if (previewUri == null) {
+    if (preview == null) {
       previewChild = fallback;
     } else if (meta.kind == 'pet') {
       previewChild = Padding(
         padding: const EdgeInsets.all(14),
         child: WorkshopPreviewImage(
-          uri: previewUri,
+          preview: preview,
           kind: meta.kind,
           fit: BoxFit.contain,
           fallback: fallback,
@@ -405,7 +410,7 @@ class WorkshopGridCard extends ConsumerWidget {
       );
     } else {
       previewChild = WorkshopPreviewImage(
-        uri: previewUri,
+        preview: preview,
         kind: meta.kind,
         fit: BoxFit.cover,
         fallback: fallback,
