@@ -155,6 +155,10 @@ void main() {
       {'type': 'subagent.start', 'agentId': 'live'},
       {'type': 'subagent.start', 'agentId': 'done'},
       {'type': 'subagent.end', 'agentId': 'done'},
+      for (final name in ['ok', 'bad']) ...[
+        {'type': 'subagent.start', 'agentId': name, 'parentCallId': 'call-$name'},
+        {'type': 'tool.result', 'callId': 'call-$name', 'isError': name == 'bad'},
+      ],
     ];
     for (var i = 1; i <= 400; i++) {
       host.say(i);
@@ -178,8 +182,10 @@ void main() {
     final again = await channel.attach(key);
     expect(again.window, isNull);
     expect(again.events.first['agentId'], 'live');
-    expect(again.events, hasLength(20002));
-    expect(again.events.skip(1).map((e) => e['text']), List.generate(20001, (i) => 372 + i));
+    expect(again.events, hasLength(20006));
+    expect(again.events[2], {'type': 'subagent.end', 'agentId': 'ok', 'status': 'completed'});
+    expect(again.events[4], {'type': 'subagent.end', 'agentId': 'bad', 'status': 'failed'});
+    expect(again.events.skip(5).map((e) => e['text']), List.generate(20001, (i) => 372 + i));
   });
 
   test('attaching brings the log, then what follows, each once', () async {

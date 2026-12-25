@@ -119,15 +119,31 @@ class _SessionFeed {
   JsonMap? _state;
 
   final _lanes = <String, List<JsonMap>>{};
+  final _laneResults = <String, String>{};
 
   void _rememberLane(JsonMap event) {
     final id = asString(event['agentId']);
-    if (event['type'] == 'session.reset') _lanes.clear();
+    if (event['type'] == 'session.reset') {
+      _lanes.clear();
+      _laneResults.clear();
+    }
+    if (event['type'] == 'tool.result') {
+      final call = asString(event['callId']);
+      if (call == null) return;
+      for (final lane in _lanes.entries) {
+        if ((lane.value.first['parentCallId'] ?? lane.key) == call) {
+          _laneResults[lane.key] ??= event['isError'] == true ? 'failed' : 'completed';
+        }
+      }
+      return;
+    }
     if (id == null) return;
     switch (event['type']) {
       case 'subagent.start':
         final parent = asString(event['parentCallId']);
         final prior = parent == null || parent == id ? null : _lanes.remove(parent);
+        if (prior != null) _laneResults.remove(parent);
+        _laneResults.remove(id);
         final lane = _lanes[id] ??= prior ?? [];
         if (lane.isEmpty) {
           lane.add(event);
@@ -148,6 +164,7 @@ class _SessionFeed {
         });
       case 'subagent.end':
         _lanes.remove(id);
+        _laneResults.remove(id);
     }
   }
 
@@ -205,6 +222,7 @@ class _SessionFeed {
       _state = null;
       if (_told == null) _resetPending = true;
       _lanes.clear();
+      _laneResults.clear();
       _prefix.clear();
       _window = null;
     }
@@ -255,7 +273,15 @@ class _SessionFeed {
     });
     return AgentAttachment.fromJson({
       ...view, ...?_state, 'window': _window,
-      'events': [..._lanes.values.expand((lane) => lane), ..._prefix, ..._eventsAfter(0)],
+      'events': [
+        for (final lane in _lanes.entries) ...[
+          ...lane.value,
+          if (_laneResults[lane.key] case final status?)
+            {'type': 'subagent.end', 'agentId': lane.key, 'status': status},
+        ],
+        ..._prefix,
+        ..._eventsAfter(0),
+      ],
     });
   }
 
