@@ -14,6 +14,17 @@ class CompanionTalkTest {
     private fun place(pet: ScreenRect, side: Side, keyboardTop: Int?) =
         TalkPlace.of(pet, side, area, keyboardTop, gap, margin, 840, 1260, 910)
 
+    @Test fun oldRowsStayCompactUntilTheUserPullsEvenWhileTheAnchorAnimates() {
+        val first = TalkHistory(firstCurrent = 5)
+        assertEquals(listOf(true, true, true, true, true, false, false), (0..6).map(first::hides))
+        val later = first.copy(firstCurrent = 6)
+        assertTrue(later.hides(5))
+        val opened = later.copy(revealed = true)
+        assertTrue((0..7).none(opened::hides))
+        assertTrue((0..9).none(opened.copy(firstCurrent = 8)::hides))
+        assertTrue((0..1).none(TalkHistory()::hides))
+    }
+
     @Test fun itStandsBesideHerLevelWithHerFeet() {
         val pet = ScreenRect(930, 1500, 1253, 2180)
         val right = place(pet, Side.RIGHT, null)
