@@ -13,9 +13,11 @@ import 'dart:convert';
 import 'package:dsh_app/desktop/dsh_presence.dart';
 import 'package:dsh_app/desktop/this_computer.dart';
 import 'package:dsh_app/desktop/ui/first_run.dart';
+import 'package:dsh_app/desktop/ui/desktop_sidebar.dart' show DesktopAgentSwitcher;
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/state/agent_backend_state.dart';
 import 'package:dsh_app/state/agent_host_state.dart';
+import 'package:dsh_app/state/agent_known_state.dart';
 import 'package:dsh_app/state/agent_live_state.dart';
 import 'package:dsh_app/state/attachments.dart' show DraftAttachment;
 import 'package:dsh_app/state/connection_state.dart';
@@ -27,6 +29,8 @@ import 'package:dsh_app/state/settings_state.dart' show settingsProvider;
 import 'package:dsh_app/ui/chat/agent_chat_screen.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
 import 'package:dsh_app/ui/remote/agent_scan_widgets.dart';
+import 'package:dsh_app/ui/remote/agent_custom_page.dart';
+import 'package:dsh_app/ui/remote/agent_engine_bar.dart';
 import 'package:dsh_app/ui/remote/agent_settings_page.dart';
 import 'package:dsh_app/ui/remote/agent_sign_in_page.dart' show AgentRowSpinner;
 import 'package:dsh_app/ui/remote/agents_page.dart';
@@ -97,6 +101,12 @@ class _FixedActiveHost extends ActiveHostController {
   HostRef build() => _testHost;
 }
 
+class _SwitchableActiveHost extends ActiveHostController {
+  @override
+  HostRef build() => _testHost;
+  void switchTo(HostRef host) => state = host;
+}
+
 class _UnsupportedAgentHost extends AgentHostController {
   _UnsupportedAgentHost(super.host);
 
@@ -141,6 +151,735 @@ void main() {
   });
 
   group('AgentBackendsScanController', () {
+    test(
+      'previously ready agents survive provisional fast scans and transport failure, not confirmed removal',
+      () async {
+        final codexGate = Completer<RpcResult>();
+        final claudeGate = Completer<RpcResult>();
+        var fastCalls = 0;
+        final carrier = _FakeScanCarrier((endpoint, args) async {
+          final only = args['only'] as List<Object?>?;
+          if (only == null) {
+            fastCalls++;
+            if (fastCalls == 1) {
+              return const RpcOk({
+                'backends': [
+                  {
+                    'id': 'codex',
+                    'label': 'Codex',
+                    'kind': 'native',
+                    'installed': true,
+                    'status': 'ready',
+                    'auth': 'ok',
+                  },
+                  {
+                    'id': 'claude',
+                    'label': 'Claude Code',
+                    'kind': 'native',
+                    'installed': true,
+                    'status': 'ready',
+                    'auth': 'ok',
+                  },
+                ],
+                'live': <Object?>[],
+              });
+            }
+            if (fastCalls == 2) {
+              return const RpcOk({
+                'backends': [
+                  {
+                    'id': 'codex',
+                    'label': 'Codex',
+                    'kind': 'native',
+                    'installed': false,
+                    'status': 'checking',
+                    'cliFound': true,
+                  },
+                  {
+                    'id': 'claude',
+                    'label': 'Claude Code',
+                    'kind': 'native',
+                    'installed': false,
+                    'status': 'checking',
+                    'cliFound': true,
+                  },
+                ],
+                'live': <Object?>[],
+              });
+            }
+            return const RpcOk({
+              'backends': [
+                {
+                  'id': 'codex',
+                  'label': 'Codex',
+                  'kind': 'native',
+                  'installed': false,
+                  'status': 'not-installed',
+                  'cliFound': false,
+                },
+                {
+                  'id': 'claude',
+                  'label': 'Claude Code',
+                  'kind': 'native',
+                  'installed': false,
+                  'status': 'broken',
+                  'cliFound': true,
+                },
+              ],
+              'live': <Object?>[],
+            });
+          }
+          if (only.isEmpty) return const RpcOk({'backends': <Object?>[], 'live': <Object?>[]});
+          return only.single == 'codex' ? codexGate.future : claudeGate.future;
+        });
+        final container = ProviderContainer(overrides: _baseOverrides(carrier));
+        addTearDown(container.dispose);
+        final sub = container.listen(agentBackendsProvider, (_, _) {});
+        addTearDown(sub.close);
+        final ids = () => container.read(knownAgentsProvider).map((a) => a.id).toList();
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        expect(ids(), ['codex', 'claude']);
+        final refresh = container.read(agentBackendsScanProvider.notifier).rescan(force: true);
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        final mid = container.read(agentBackendsScanProvider);
+        expect(mid.probingIds, {'codex', 'claude'});
+        // Complete actual gates before asserting in case this is the old code.
+        final held = ids();
+        codexGate.complete(const RpcError(DshRemoteException('agent-backends/timeout', 'temporary probe timeout')));
+        claudeGate.complete(
+          const RpcOk({
+            'backends': [
+              {
+                'id': 'claude',
+                'label': 'Claude Code',
+                'kind': 'native',
+                'installed': true,
+                'status': 'ready',
+                'auth': 'missing',
+              },
+            ],
+            'live': <Object?>[],
+          }),
+        );
+        await refresh;
+        expect(held, ['codex', 'claude'], reason: 'checking means unknown, not confirmed missing');
+        expect(ids(), ['codex', 'claude'], reason: 'an unsuccessful transport probe is not an uninstall');
+        expect(container.read(knownAgentsProvider).last.signInMissing, isTrue);
+        await container.read(agentBackendsScanProvider.notifier).rescan(force: true);
+        expect(ids(), isEmpty, reason: 'real not-installed/broken observations remove old agents');
+      },
+    );
+
+    test('confirmed known agents cannot be replaced by older asynchronous stored state', () async {
+      SharedPreferences.setMockInitialValues({
+        'agent_known.${_testHost.kind.name}.${_testHost.id}': '[{"id":"old","label":"Old"}]',
+      });
+      final container = ProviderContainer(overrides: [activeHostProvider.overrideWith(_FixedActiveHost.new)]);
+      addTearDown(container.dispose);
+      container.read(knownAgentsProvider);
+      container.read(knownAgentsProvider.notifier).keep(const [
+        AgentBackendInfo(id: 'codex', label: 'Codex', acp: false, installed: true, status: 'ready'),
+      ]);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(container.read(knownAgentsProvider).map((a) => a.id), ['codex']);
+    });
+
+    testWidgets('desktop and mobile engine selectors stay mounted during an actual fast-to-slow refresh', (
+      tester,
+    ) async {
+      var fastCalls = 0;
+      final finish = Completer<RpcResult>();
+      final carrier = _FakeScanCarrier((endpoint, args) async {
+        final only = args['only'] as List<Object?>?;
+        if (only == null) {
+          fastCalls++;
+          if (fastCalls == 1)
+            return const RpcOk({
+              'backends': [
+                {
+                  'id': 'claude',
+                  'label': 'Claude Code',
+                  'kind': 'native',
+                  'installed': true,
+                  'status': 'ready',
+                  'auth': 'ok',
+                },
+              ],
+              'live': <Object?>[],
+            });
+          return const RpcOk({
+            'backends': [
+              {
+                'id': 'claude',
+                'label': 'Claude Code',
+                'kind': 'native',
+                'installed': false,
+                'status': 'checking',
+                'cliFound': true,
+              },
+            ],
+            'live': <Object?>[],
+          });
+        }
+        if (only.isEmpty) return const RpcOk({'backends': <Object?>[], 'live': <Object?>[]});
+        return finish.future;
+      });
+      final container = ProviderContainer(
+        overrides: [..._baseOverrides(carrier), agentLiveProvider.overrideWith((ref) async => const [])],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: testTheme(Brightness.light),
+            locale: AppLocale.zhCN,
+            supportedLocales: AppLocale.supported,
+            localizationsDelegates: const [L10n.delegate, ...GlobalMaterialLocalizations.delegates],
+            home: Scaffold(
+              body: Column(
+                children: [
+                  DesktopAgentSwitcher(onChatShown: () {}),
+                  AgentEngineBar(onLeave: () {}),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(
+        find.descendant(of: find.byType(DesktopAgentSwitcher), matching: find.text('Claude Code')),
+        findsOneWidget,
+      );
+      expect(find.descendant(of: find.byType(AgentEngineBar), matching: find.text('Claude Code')), findsOneWidget);
+      final refresh = container.read(agentBackendsScanProvider.notifier).maybeRefresh(cooldown: Duration.zero);
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(container.read(agentBackendsScanProvider).probingIds, {'claude'});
+      final desktopVisible = find
+          .descendant(of: find.byType(DesktopAgentSwitcher), matching: find.text('Claude Code'))
+          .evaluate()
+          .isNotEmpty;
+      final mobileVisible = find
+          .descendant(of: find.byType(AgentEngineBar), matching: find.text('Claude Code'))
+          .evaluate()
+          .isNotEmpty;
+      finish.complete(
+        const RpcOk({
+          'backends': [
+            {
+              'id': 'claude',
+              'label': 'Claude Code',
+              'kind': 'native',
+              'installed': true,
+              'status': 'ready',
+              'auth': 'ok',
+            },
+          ],
+          'live': <Object?>[],
+        }),
+      );
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      await refresh;
+      expect(desktopVisible, isTrue);
+      expect(mobileVisible, isTrue);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }, variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS, TargetPlatform.windows}));
+
+    testWidgets('a confirmed empty record beats an older installed SWR snapshot in both selectors', (tester) async {
+      const cached = AgentBackendsSnapshot(
+        backends: [AgentBackendInfo(id: 'claude', label: 'Claude Code', acp: false, installed: true, status: 'ready')],
+        live: [],
+      );
+      SharedPreferences.setMockInitialValues({
+        'agent_known.${_testHost.kind.name}.${_testHost.id}': '[]',
+        AgentBackendsScanController.swrPrefsKey(_testHost): jsonEncode(cached.toSummaryJson()),
+      });
+      final gate = Completer<RpcResult>();
+      final carrier = _FakeScanCarrier((_, __) => gate.future);
+      final container = ProviderContainer(
+        overrides: [..._baseOverrides(carrier), agentLiveProvider.overrideWith((ref) async => const [])],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: testTheme(Brightness.light),
+            locale: AppLocale.zhCN,
+            supportedLocales: AppLocale.supported,
+            localizationsDelegates: const [L10n.delegate, ...GlobalMaterialLocalizations.delegates],
+            home: Scaffold(
+              body: Column(
+                children: [
+                  DesktopAgentSwitcher(onChatShown: () {}),
+                  AgentEngineBar(onLeave: () {}),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(container.read(agentBackendsScanProvider).fromCache, isTrue);
+      final visible = find.text('Claude Code').evaluate().length;
+      final known = container.read(knownAgentsProvider);
+      gate.complete(const RpcOk({'backends': <Object?>[], 'live': <Object?>[]}));
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(visible, 0, reason: 'stale summary is not a new positive observation');
+      expect(known, isEmpty);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }, variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS, TargetPlatform.windows}));
+
+    test(
+      'late old-host probe cannot alter the new host, and revisiting retains only its own confirmed agents',
+      () async {
+        const secondHost = HostRef.ssh('other-host');
+        final oldProbe = Completer<RpcResult>();
+        final revisit = Completer<RpcResult>();
+        var callsA = 0;
+        final carrierA = _FakeScanCarrier((_, args) async {
+          if (args['only'] != null) return oldProbe.future;
+          callsA++;
+          if (callsA == 1)
+            return const RpcOk({
+              'backends': [
+                {'id': 'codex', 'label': 'Codex', 'kind': 'native', 'installed': true, 'status': 'ready'},
+              ],
+              'live': <Object?>[],
+            });
+          if (callsA == 2)
+            return const RpcOk({
+              'backends': [
+                {
+                  'id': 'codex',
+                  'label': 'Codex',
+                  'kind': 'native',
+                  'installed': false,
+                  'status': 'checking',
+                  'cliFound': true,
+                },
+              ],
+              'live': <Object?>[],
+            });
+          return revisit.future;
+        });
+        final carrierB = _FakeScanCarrier(
+          (_, __) async => const RpcOk({
+            'backends': [
+              {'id': 'claude', 'label': 'Claude Code', 'kind': 'native', 'installed': true, 'status': 'ready'},
+            ],
+            'live': <Object?>[],
+          }),
+        );
+        final a = _fakeConnection(carrierA), b = _fakeConnection(carrierB);
+        final container = ProviderContainer(
+          overrides: [
+            activeHostProvider.overrideWith(_SwitchableActiveHost.new),
+            activeConnectionProvider.overrideWith(
+              (ref) => AsyncValue.data(ref.watch(activeHostProvider) == _testHost ? a : b),
+            ),
+            modelChannelsProvider.overrideWith((ref) async => null),
+          ],
+        );
+        addTearDown(container.dispose);
+        final sub = container.listen(agentBackendsProvider, (_, __) {});
+        addTearDown(sub.close);
+        final knownSub = container.listen(knownAgentsProvider, (_, __) {});
+        addTearDown(knownSub.close);
+        final host = container.read(activeHostProvider.notifier) as _SwitchableActiveHost;
+        final ids = () => container.read(knownAgentsProvider).map((item) => item.id).toList();
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        expect(ids(), ['codex']);
+        final oldRun = container.read(agentBackendsScanProvider.notifier).rescan(force: true);
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        expect(container.read(agentBackendsScanProvider).probingIds, {'codex'});
+        host.switchTo(secondHost);
+        container.read(agentBackendsProvider);
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        expect(ids(), ['claude']);
+        oldProbe.complete(
+          const RpcOk({
+            'backends': [
+              {'id': 'codex', 'label': 'Should not appear', 'kind': 'native', 'installed': true, 'status': 'ready'},
+            ],
+            'live': <Object?>[],
+          }),
+        );
+        await oldRun;
+        expect(ids(), ['claude']);
+        host.switchTo(_testHost);
+        container.read(agentBackendsProvider);
+        final immediate = ids();
+        revisit.complete(
+          const RpcOk({
+            'backends': [
+              {'id': 'codex', 'label': 'Codex', 'kind': 'native', 'installed': true, 'status': 'ready'},
+            ],
+            'live': <Object?>[],
+          }),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        expect(immediate, ['codex'], reason: 'revisiting uses only this host’s last confirmation');
+        expect(ids(), ['codex']);
+      },
+    );
+
+    test('one manual backend observation without full scan cannot erase other confirmed rows', () async {
+      SharedPreferences.setMockInitialValues({
+        'agent_known.${_testHost.kind.name}.${_testHost.id}':
+            '[{"id":"codex","label":"Codex"},{"id":"claude","label":"Claude Code"}]',
+      });
+      final carrier = _FakeScanCarrier((_, __) async => const RpcOk({'backends': <Object?>[], 'live': <Object?>[]}));
+      final container = ProviderContainer(overrides: _baseOverrides(carrier));
+      addTearDown(container.dispose);
+      container.read(knownAgentsProvider);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      final scan = container.read(agentBackendsScanProvider.notifier);
+      scan.applyBackendUpdate(
+        const AgentBackendInfo(id: 'codex', label: 'Codex', acp: false, installed: false, status: 'broken'),
+      );
+      expect(container.read(knownAgentsProvider).map((item) => item.id), ['claude']);
+      scan.applyBackendUpdate(
+        const AgentBackendInfo(id: 'acp:custom', label: 'Custom', acp: true, installed: true, status: 'ready'),
+      );
+      expect(container.read(knownAgentsProvider).map((item) => item.id), ['claude', 'acp:custom']);
+    });
+
+    test('explicit Host unsupported clears previous capability, unlike connection failures', () async {
+      var supported = true;
+      final carrier = _FakeScanCarrier((_, __) async {
+        if (!supported) return const RpcError(DshRemoteException('agent-backends/unsupported', 'not supported'));
+        return const RpcOk({
+          'backends': [
+            {'id': 'codex', 'label': 'Codex', 'kind': 'native', 'installed': true, 'status': 'ready'},
+          ],
+          'live': <Object?>[],
+        });
+      });
+      final container = ProviderContainer(overrides: _baseOverrides(carrier));
+      addTearDown(container.dispose);
+      final sub = container.listen(agentBackendsProvider, (_, __) {});
+      addTearDown(sub.close);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(container.read(knownAgentsProvider).map((item) => item.id), ['codex']);
+      supported = false;
+      await container.read(agentBackendsScanProvider.notifier).rescan(force: true);
+      expect(container.read(agentBackendsProvider).value, isNull);
+      expect(container.read(knownAgentsProvider), isEmpty);
+    });
+
+    testWidgets(
+      'custom add completion belongs to the Host that opened the real add sheet',
+      (tester) async {
+        const secondHost = HostRef.ssh('other-custom-host');
+        tester.view.physicalSize = const Size(420, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final addGate = Completer<RpcResult>();
+        final carrierA = _FakeScanCarrier((_, args) async {
+          if (args['op'] == 'custom-agents')
+            return const RpcOk({'agents': <Object?>[]});
+          if (args['op'] == 'custom-agent-add') return addGate.future;
+          return const RpcOk({
+            'backends': [
+              {
+                'id': 'codex',
+                'label': 'Codex',
+                'kind': 'native',
+                'installed': true,
+                'status': 'ready',
+              },
+            ],
+            'live': <Object?>[],
+          });
+        });
+        final carrierB = _FakeScanCarrier((_, args) async {
+          if (args['op'] == 'custom-agents')
+            return const RpcOk({'agents': <Object?>[]});
+          return const RpcOk({
+            'backends': [
+              {
+                'id': 'claude',
+                'label': 'Claude Code',
+                'kind': 'native',
+                'installed': true,
+                'status': 'ready',
+              },
+            ],
+            'live': <Object?>[],
+          });
+        });
+        final a = _fakeConnection(carrierA), b = _fakeConnection(carrierB);
+        final container = ProviderContainer(
+          overrides: [
+            activeHostProvider.overrideWith(_SwitchableActiveHost.new),
+            activeConnectionProvider.overrideWith(
+              (ref) => AsyncValue.data(
+                ref.watch(activeHostProvider) == _testHost ? a : b,
+              ),
+            ),
+            modelChannelsProvider.overrideWith((ref) async => null),
+          ],
+        );
+        addTearDown(container.dispose);
+        final scanSub = container.listen(agentBackendsProvider, (_, _) {});
+        addTearDown(scanSub.close);
+        final seenOnB = <List<String>>[];
+        final knownSub = container.listen(knownAgentsProvider, (_, next) {
+          if (container.read(activeHostProvider) == secondHost)
+            seenOnB.add(next.map((item) => item.id).toList());
+        });
+        addTearDown(knownSub.close);
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: testTheme(Brightness.light),
+              locale: AppLocale.zhCN,
+              supportedLocales: AppLocale.supported,
+              localizationsDelegates: const [
+                L10n.delegate,
+                ...GlobalMaterialLocalizations.delegates,
+              ],
+              home: const AgentCustomAgentsPage(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('添加 Agent'));
+        await tester.pumpAndSettle();
+        final fields = find.byType(TextField);
+        await tester.enterText(fields.at(0), 'Old-host ACP');
+        await tester.enterText(fields.at(1), '/tmp/fake-acp --stdio');
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(FilledButton, '添加'));
+        for (var i = 0; i < 8; i++) {
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        expect(
+          carrierA.calls.where((call) => call.$2['op'] == 'custom-agent-add'),
+          hasLength(1),
+        );
+        final host = container.read(
+          activeHostProvider.notifier,
+        ) as _SwitchableActiveHost;
+        host.switchTo(secondHost);
+        for (var i = 0; i < 10; i++) {
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        expect(container.read(knownAgentsProvider).map((item) => item.id), [
+          'claude',
+        ]);
+        addGate.complete(
+          const RpcOk({
+            'id': 'acp:custom-old-host',
+            'label': 'Old-host ACP',
+            'command': '/tmp/fake-acp',
+            'args': ['--stdio'],
+          }),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          carrierB.calls.where((call) => call.$2['op'] == 'custom-agent-add'),
+          isEmpty,
+        );
+        expect(
+          seenOnB.expand((items) => items),
+          isNot(contains('acp:custom-old-host')),
+        );
+        expect(container.read(knownAgentsProvider).map((item) => item.id), [
+          'claude',
+        ]);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+
+    test('a manual row update supersedes the already-running slow probe for that same row', () async {
+      final probe = Completer<RpcResult>();
+      final carrier = _FakeScanCarrier((_, args) async {
+        if (args['only'] != null) return probe.future;
+        return const RpcOk({
+          'backends': [
+            {
+              'id': 'codex',
+              'label': 'Codex',
+              'kind': 'native',
+              'installed': false,
+              'status': 'checking',
+              'cliFound': true,
+            },
+            {
+              'id': 'claude',
+              'label': 'Claude Code',
+              'kind': 'native',
+              'installed': true,
+              'status': 'ready',
+            },
+          ],
+          'live': <Object?>[],
+        });
+      });
+      final container = ProviderContainer(overrides: _baseOverrides(carrier));
+      addTearDown(container.dispose);
+      final sub = container.listen(agentBackendsProvider, (_, _) {});
+      addTearDown(sub.close);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      final scan = container.read(agentBackendsScanProvider.notifier);
+      final pending = scan.rescan(force: false);
+      expect(container.read(agentBackendsScanProvider).probingIds, {'codex'});
+      scan.applyBackendUpdate(
+        const AgentBackendInfo(
+          id: 'codex',
+          label: 'New Codex path',
+          acp: false,
+          installed: true,
+          status: 'ready',
+        ),
+      );
+      probe.complete(
+        const RpcOk({
+          'backends': [
+            {
+              'id': 'codex',
+              'label': 'Codex',
+              'kind': 'native',
+              'installed': false,
+              'status': 'not-installed',
+            },
+          ],
+          'live': <Object?>[],
+        }),
+      );
+      await pending;
+      expect(container.read(knownAgentsProvider).map((item) => item.label), [
+        'New Codex path',
+        'Claude Code',
+      ]);
+      expect(
+        container
+            .read(agentBackendsScanProvider)
+            .snapshot!
+            .backends
+            .first
+            .isReady,
+        isTrue,
+      );
+    });
+
+    test('a delayed path change persists to its origin Host but cannot register a row on the new Host', () async {
+      const secondHost = HostRef.ssh('other-path-host');
+      final change = Completer<RpcResult>();
+      final carrierA = _FakeScanCarrier((_, args) async {
+        if (args['op'] == 'backend-path-set') return change.future;
+        return const RpcOk({
+          'backends': [
+            {
+              'id': 'codex',
+              'label': 'Codex',
+              'kind': 'native',
+              'installed': true,
+              'status': 'ready',
+            },
+          ],
+          'live': <Object?>[],
+        });
+      });
+      final carrierB = _FakeScanCarrier(
+        (_, _) async => const RpcOk({
+          'backends': [
+            {
+              'id': 'claude',
+              'label': 'Claude Code',
+              'kind': 'native',
+              'installed': true,
+              'status': 'ready',
+            },
+          ],
+          'live': <Object?>[],
+        }),
+      );
+      final a = _fakeConnection(carrierA), b = _fakeConnection(carrierB);
+      final container = ProviderContainer(
+        overrides: [
+          activeHostProvider.overrideWith(_SwitchableActiveHost.new),
+          activeConnectionProvider.overrideWith(
+            (ref) => AsyncValue.data(
+              ref.watch(activeHostProvider) == _testHost ? a : b,
+            ),
+          ),
+          modelChannelsProvider.overrideWith((ref) async => null),
+        ],
+      );
+      addTearDown(container.dispose);
+      final sub = container.listen(agentBackendsProvider, (_, _) {});
+      addTearDown(sub.close);
+      final seenOnB = <String>[];
+      final knownSub = container.listen(knownAgentsProvider, (_, next) {
+        if (container.read(activeHostProvider) == secondHost)
+          seenOnB.addAll(next.map((item) => item.id));
+      });
+      addTearDown(knownSub.close);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      final pending = container
+          .read(agentBackendsScanProvider.notifier)
+          .setBackendPath('codex', '/tmp/fake-codex');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      final host =
+          container.read(activeHostProvider.notifier) as _SwitchableActiveHost;
+      host.switchTo(secondHost);
+      container.read(agentBackendsProvider);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(container.read(knownAgentsProvider).map((item) => item.id), [
+        'claude',
+      ]);
+      change.complete(
+        const RpcOk({
+          'backend': 'codex',
+          'overridePath': '/tmp/fake-codex',
+          'item': {
+            'id': 'codex',
+            'label': 'New Codex path',
+            'kind': 'native',
+            'installed': true,
+            'status': 'ready',
+          },
+        }),
+      );
+      expect(await pending, isNull);
+      final prefs = await SharedPreferences.getInstance();
+      expect(
+        prefs.getString(
+          AgentBackendsScanController.manualPathsPrefsKey(_testHost),
+        ),
+        contains('/tmp/fake-codex'),
+      );
+      expect(
+        prefs.getString(
+          AgentBackendsScanController.manualPathsPrefsKey(secondHost),
+        ),
+        isNull,
+      );
+      expect(seenOnB, isNot(contains('codex')));
+      expect(container.read(knownAgentsProvider).map((item) => item.id), [
+        'claude',
+      ]);
+    });
+
     test('SWR hydrates cached snapshot immediately while refreshing in background', () async {
       final cached = AgentBackendsSnapshot(
         backends: const [

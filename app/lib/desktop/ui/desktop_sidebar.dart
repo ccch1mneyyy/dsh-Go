@@ -421,9 +421,16 @@ class DesktopAgentSwitcher extends ConsumerWidget {
     final l10n = context.l10n;
     // Trigger cached agent detection promptly on desktop startup so the switcher
     // populates without requiring a visit to AgentsPage first.
-    final backends = ref.watch(agentBackendsProvider.select((s) => s.value?.backends));
+    // Do not surface an AsyncValue's previous Host data while the new
+    // request is still loading or failed (including the route chip below).
+    final backends = ref.watch(
+      agentBackendsProvider.select((s) => s.isLoading || s.hasError ? null : s.asData?.value?.backends),
+    );
     final known = ref.watch(knownAgentsProvider);
-    final effectiveKnown = known.isNotEmpty
+    // A stale SWR summary is not another observation. Preserve the actual
+    // live cold-start fallback.
+    final fromCache = ref.watch(agentBackendsScanProvider.select((scan) => scan.fromCache));
+    final effectiveKnown = known.isNotEmpty || fromCache
         ? known
         : knownAgentsFromBackends(backends ?? const <AgentBackendInfo>[]);
     final hasNativeDsh = ref.watch(activeHostHasNativeDshProvider);

@@ -167,19 +167,31 @@ class AgentBackendsScanController extends Notifier<AgentBackendsScanState> {
   HostConnection? _connection;
   late HostRef _host;
   var _generation = 0;
+  var _scopeGeneration = 0;
   var _activated = false;
   var _inFlight = false;
   var _inFlightForced = false;
   DateTime? _lastAttemptAt;
   Future<void>? _activeRun;
+  Future<void> _swrWrites = Future.value();
 
   bool get isActivated => _activated;
+
+  bool _isScopeCurrent(int scope, HostConnection? connection) =>
+      ref.mounted &&
+      scope == _scopeGeneration &&
+      ref.read(activeHostProvider) == _host &&
+      identical(ref.read(agentBackendsConnectionProvider), connection);
+
+  bool _isCurrent(int generation) =>
+      generation == _generation && _isScopeCurrent(_scopeGeneration, _connection);
 
   @override
   AgentBackendsScanState build() {
     _connection = ref.watch(agentBackendsConnectionProvider);
     _host = ref.watch(activeHostProvider);
     _generation++;
+    _scopeGeneration++;
     _activated = false;
     _inFlight = false;
     _inFlightForced = false;
@@ -209,7 +221,7 @@ class AgentBackendsScanController extends Notifier<AgentBackendsScanState> {
     final gen = _generation;
     unawaited(
       Future.microtask(() async {
-        if (!ref.mounted || gen != _generation) return;
+        if (!_isCurrent(gen)) return;
         await _runScan(force: false, allowSwr: true);
       }),
     );
@@ -318,23 +330,30 @@ class AgentBackendsScanController extends Notifier<AgentBackendsScanState> {
       fromCache: false,
       clearError: true,
     );
-    _rememberSnapshot(updated, persist: !state.isRescanning);
+    ref.read(knownAgentsProvider.notifier).keepOne(item, order: updated.backends.map((b) => b.id));
+    if (!state.isRescanning) _persistSnapshot(updated);
   }
 
-  /// Records a custom ACP agent added on the active Host immediately so it
-  /// becomes selectable even when automatic detection previously failed.
-  void recordCustomAgent(AgentCustomAgent agent) {
-    applyBackendUpdate(
-      AgentBackendInfo(
-        id: agent.id,
-        label: agent.label,
-        acp: true,
-        installed: true,
-        status: 'ready',
-        executablePath: agent.command,
-        source: 'override',
-      ),
-    );
+  /// Capture the owner before opening an async custom-agent add flow. A
+  /// completion on a retired connection must not register a row on another
+  /// Host, including an A → B → A switch.
+  bool Function(AgentCustomAgent) customAgentRecorder(HostConnection connection) {
+    final scope = _scopeGeneration;
+    return (agent) {
+      if (!_isScopeCurrent(scope, connection)) return false;
+      applyBackendUpdate(
+        AgentBackendInfo(
+          id: agent.id,
+          label: agent.label,
+          acp: true,
+          installed: true,
+          status: 'ready',
+          executablePath: agent.command,
+          source: 'override',
+        ),
+      );
+      return true;
+    };
   }
 
   /// Sets or clears a built-in backend's custom CLI path override on the Host
@@ -344,12 +363,13 @@ class AgentBackendsScanController extends Notifier<AgentBackendsScanState> {
     final connection = _connection;
     if (connection == null || !connection.client.canReachAgentBackends) return '';
     final host = _host;
+    final scope = _scopeGeneration;
     final trimmed = path?.trim();
     final normalized = (trimmed == null || trimmed.isEmpty) ? null : trimmed;
     try {
       final result = await connection.client.setAgentBackendPath(backendId, normalized);
       await _persistManualPath(host, backendId, normalized);
-      if (!ref.mounted) return null;
+      if (!_isScopeCurrent(scope, connection)) return null;
       final wasEmpty = state.snapshot == null;
       if (result.item case final item?) {
         applyBackendUpdate(item);
@@ -371,9 +391,10 @@ class AgentBackendsScanController extends Notifier<AgentBackendsScanState> {
   Future<String?> setScanWsl(bool enabled) async {
     final connection = _connection;
     if (connection == null || !connection.client.canReachAgentBackends) return '';
+    final scope = _scopeGeneration;
     try {
       await connection.client.setAgentHostScanWsl(enabled);
-      if (!ref.mounted) return null;
+      if (!_isScopeCurrent(scope, connection)) return null;
       final current = state.snapshot;
       if (current?.wsl case final wsl?) {
         final nextWsl = AgentWslSnapshot(
@@ -407,9 +428,14 @@ class AgentBackendsScanController extends Notifier<AgentBackendsScanState> {
     _lastAttemptAt = ref.read(agentScanClockProvider)();
 
     try {
+      // Let the remembered capabilities settle before an uncertain fast scan
+      // or an older detail cache can be interpreted for this Host.
+      final known = ref.read(knownAgentsProvider.notifier);
+      await known.ready;
+      if (!_isCurrent(gen)) return;
       if (allowSwr && state.snapshot == null) {
         await _hydrateSwr(host, gen);
-        if (!ref.mounted || gen != _generation) return;
+        if (!_isCurrent(gen)) return;
       }
 
       state = state.copyWith(
@@ -419,13 +445,12 @@ class AgentBackendsScanController extends Notifier<AgentBackendsScanState> {
       );
 
       final phase1 = await _fetchPhase1(connection, force: force);
-      if (!ref.mounted || gen != _generation) return;
+      if (!_isCurrent(gen)) return;
       if (phase1 == null) {
-        if (state.snapshot == null) {
-          state = const AgentBackendsScanState(supported: false);
-        } else {
-          state = state.copyWith(loading: false, rescanning: false, probingIds: const <String>{});
-        }
+        // The Host explicitly answered unsupported (not a lost connection).
+        known.keep(const []);
+        state = const AgentBackendsScanState(supported: false);
+        _persistSnapshot(const AgentBackendsSnapshot(backends: [], live: []));
         return;
       }
 
@@ -447,7 +472,8 @@ class AgentBackendsScanController extends Notifier<AgentBackendsScanState> {
         fromCache: false,
         lastCompletedAt: hasPhase2 ? state.lastCompletedAt : now,
       );
-      _rememberSnapshot(phase1, persist: !hasPhase2);
+      known.keep(phase1.backends);
+      if (!hasPhase2) _persistSnapshot(phase1);
 
       if (!hasPhase2) return;
 
@@ -457,7 +483,7 @@ class AgentBackendsScanController extends Notifier<AgentBackendsScanState> {
       var cursor = 0;
       Future<void> worker() async {
         while (true) {
-          if (!ref.mounted || gen != _generation) return;
+          if (!_isCurrent(gen)) return;
           if (cursor >= toProbe.length) return;
           final id = toProbe[cursor++];
           await _probeOne(connection, id: id, force: force, generation: gen);
@@ -470,7 +496,7 @@ class AgentBackendsScanController extends Notifier<AgentBackendsScanState> {
         if (shouldProbeWsl) _probeWsl(connection, force: force, generation: gen),
       ]);
 
-      if (!ref.mounted || gen != _generation) return;
+      if (!_isCurrent(gen)) return;
       final completedAt = ref.read(agentScanClockProvider)();
       state = state.copyWith(
         loading: false,
@@ -479,10 +505,10 @@ class AgentBackendsScanController extends Notifier<AgentBackendsScanState> {
         lastCompletedAt: completedAt,
       );
       if (state.snapshot case final finalSnap?) {
-        _rememberSnapshot(finalSnap, persist: true);
+        _persistSnapshot(finalSnap);
       }
     } catch (error, stackTrace) {
-      if (!ref.mounted || gen != _generation) return;
+      if (!_isCurrent(gen)) return;
       // Preserve any existing snapshot so transient refresh failures don't
       // wipe the screen; only surface async error when nothing is on screen.
       state = state.copyWith(
@@ -512,14 +538,15 @@ class AgentBackendsScanController extends Notifier<AgentBackendsScanState> {
           final parsed = AgentBackendsSnapshot.fromJson(jsonDecode(raw));
           if (parsed.backends.isNotEmpty) {
             cached = _stripCheckingFromCache(parsed);
-            mem[memKey] = cached;
           }
         }
       } catch (_) {
         // Corrupted or unavailable prefs: proceed cleanly with live fetch.
       }
     }
-    if (!ref.mounted || generation != _generation || cached == null || state.snapshot != null) return;
+    if (!_isCurrent(generation) || cached == null || state.snapshot != null) return;
+    // A late read must not overwrite this Host's newer memory entry.
+    mem[memKey] = cached;
     state = state.copyWith(
       snapshot: cached,
       supported: true,
@@ -528,7 +555,7 @@ class AgentBackendsScanController extends Notifier<AgentBackendsScanState> {
       fromCache: true,
       clearError: true,
     );
-    ref.read(knownAgentsProvider.notifier).keep(cached.backends);
+    ref.read(knownAgentsProvider.notifier).seedCached(cached.backends);
   }
 
   /// Phase 1: tries `mode: 'fast'`; gracefully degrades to a normal full call
@@ -556,6 +583,7 @@ class AgentBackendsScanController extends Notifier<AgentBackendsScanState> {
     required bool force,
     required int generation,
   }) async {
+    if (!state.probingIds.contains(id)) return;
     try {
       final response = await connection.client.agentBackends(
         lang: _scanLang,
@@ -563,7 +591,7 @@ class AgentBackendsScanController extends Notifier<AgentBackendsScanState> {
         only: [id],
         wsl: false,
       );
-      if (!ref.mounted || generation != _generation) return;
+      if (!_isCurrent(generation) || !state.probingIds.contains(id)) return;
       final current = state.snapshot;
       if (current == null) return;
       final rawItem = response.backends.where((b) => b.id == id).firstOrNull;
@@ -586,9 +614,11 @@ class AgentBackendsScanController extends Notifier<AgentBackendsScanState> {
         fromCache: false,
         clearError: true,
       );
-      ref.read(knownAgentsProvider.notifier).keep(updated.backends);
+      if (item != null) {
+        ref.read(knownAgentsProvider.notifier).keepOne(item, order: updated.backends.map((b) => b.id));
+      }
     } catch (error) {
-      if (!ref.mounted || generation != _generation) return;
+      if (!_isCurrent(generation) || !state.probingIds.contains(id)) return;
       final current = state.snapshot;
       if (current == null) return;
       final detail = error is DshException ? error.message : '$error';
@@ -617,7 +647,7 @@ class AgentBackendsScanController extends Notifier<AgentBackendsScanState> {
         only: const [],
         wsl: true,
       );
-      if (!ref.mounted || generation != _generation) return;
+      if (!_isCurrent(generation)) return;
       final current = state.snapshot;
       if (current == null || response.wsl == null) return;
       var updated = _applyWslSnapshot(current, response.wsl!);
@@ -625,7 +655,6 @@ class AgentBackendsScanController extends Notifier<AgentBackendsScanState> {
         updated = updated.copyWith(live: response.live);
       }
       state = state.copyWith(snapshot: updated, fromCache: false);
-      ref.read(knownAgentsProvider.notifier).keep(updated.backends);
     } catch (_) {
       // Non-fatal: keep Phase 1 WSL snapshot without failing native CLI cards.
     }
@@ -702,14 +731,13 @@ class AgentBackendsScanController extends Notifier<AgentBackendsScanState> {
     wslMatches: matches,
   );
 
-  void _rememberSnapshot(AgentBackendsSnapshot snapshot, {required bool persist}) {
+  // Persist discovery details separately from the confirmed capability list.
+  void _persistSnapshot(AgentBackendsSnapshot snapshot) {
     if (!ref.mounted) return;
-    ref.read(knownAgentsProvider.notifier).keep(snapshot.backends);
-    if (!persist) return;
     final clean = _stripCheckingFromCache(snapshot);
     ref.read(_agentBackendsMemoryCacheProvider)[_memoryKey(_host)] = clean;
     final key = swrPrefsKey(_host);
-    unawaited(_persistSwr(key, clean));
+    _swrWrites = _swrWrites.then((_) => _persistSwr(key, clean));
   }
 
   Future<void> _persistSwr(String key, AgentBackendsSnapshot snapshot) async {

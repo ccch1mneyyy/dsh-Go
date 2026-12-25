@@ -105,14 +105,14 @@ class _AgentCustomAgentsPageState extends ConsumerState<AgentCustomAgentsPage> {
   Future<void> _add() async {
     final connection = ref.read(agentBackendsConnectionProvider);
     if (connection == null) return;
+    final record = ref.read(agentBackendsScanProvider.notifier).customAgentRecorder(connection);
     final added = await showAppSheet<AgentCustomAgent>(
       context,
       dismissal: SheetDismissal.button,
       isScrollControlled: true,
       builder: (_) => _AddAgentSheet(connection: connection),
     );
-    if (added != null && mounted) {
-      ref.read(agentBackendsScanProvider.notifier).recordCustomAgent(added);
+    if (added != null && mounted && record(added)) {
       _changed();
     }
   }
