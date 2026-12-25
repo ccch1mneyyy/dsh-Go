@@ -287,9 +287,24 @@ bool _isSubsequence(String needle, String haystack) {
   return i == needle.length;
 }
 
-/// Last catalog per host: the new-chat palette never borrows another host's
-/// plugin commands.
-final Map<HostRef, List<SlashCommand>> _lastHostCommands = {};
+/// `commands/list` is scoped to an agent. Only a chat without an agent yet
+/// uses the last successful catalog as a preview. Never lend that preview to a
+/// known session when its read fails: presets and commands may differ.
+class _HostCommandCatalog {
+  final _bySession = <String, List<SlashCommand>>{};
+
+  List<SlashCommand> get preview => _bySession.values.lastOrNull ?? const [];
+  List<SlashCommand> of(String id) => _bySession[id] ?? const [];
+
+  void record(String id, List<SlashCommand> commands) {
+    _bySession.remove(id);
+    _bySession[id] = commands;
+    // Keep recent chats, not an unbounded catalog for every session visited.
+    if (_bySession.length > 32) _bySession.remove(_bySession.keys.first);
+  }
+}
+
+final _hostCatalog = Provider.family<_HostCommandCatalog, HostRef>((ref, host) => _HostCommandCatalog());
 
 /// `commands/list` for [sessionId] (null = new chat: the last known list).
 ///
@@ -300,7 +315,8 @@ final hostCommandsProvider = FutureProvider.autoDispose.family<List<SlashCommand
   final conn = ref.watch(activeConnectionProvider).value;
   final host = ref.watch(activeHostProvider);
   if (conn == null) return const [];
-  if (sessionId == null) return _lastHostCommands[host] ?? const [];
+  final catalog = ref.watch(_hostCatalog(host));
+  if (sessionId == null) return catalog.preview;
   final sub = conn.client.hostEvents.listen((event) {
     if (event is HostReadyEvent ||
         (event is UnknownHostEvent && (event.event == 'commands/change' || event.event == 'agent-preset/selected'))) {
@@ -312,10 +328,10 @@ final hostCommandsProvider = FutureProvider.autoDispose.family<List<SlashCommand
     final value = await conn.client.rpc.call('commands/list', {'agentId': sessionId});
     final commands = parseCommandList(value);
     // A retired request must not replace the catalog used by new chats.
-    if (ref.mounted) _lastHostCommands[host] = commands;
+    if (ref.mounted) catalog.record(sessionId, commands);
     return commands;
   } catch (_) {
-    return _lastHostCommands[host] ?? const [];
+    return catalog.of(sessionId);
   }
 });
 

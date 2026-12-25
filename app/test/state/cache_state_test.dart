@@ -341,6 +341,82 @@ void main() {
     expect((await container.read(newChat.future)).single.name, 'replacement');
   });
 
+  test('a command catalog refresh failure cannot replace this session with another preset', () async {
+    switchTo(a, 'session-scoped-catalog');
+    var fail = false;
+    a.fake.handlers['commands/list'] = (args) {
+      if (args['agentId'] == 'long-chat') {
+        if (fail) throw DshRemoteException('TIMEOUT', 'test read timeout');
+        return [
+          {'name': 'compact', 'definitionId': '@deepseek-ai/dsh-command-compact'},
+        ];
+      }
+      return [
+        {'name': 'other-preset'},
+      ];
+    };
+    final current = hostCommandsProvider('long-chat');
+    container.listen(current, (_, _) {});
+    await container.read(current.future);
+    final other = hostCommandsProvider('another-chat');
+    final otherListener = container.listen(other, (_, _) {});
+    await container.read(other.future);
+    otherListener.close();
+    await _tick();
+    fail = true;
+    a.hosts.add(const UnknownHostEvent('commands/change', {}));
+    await _tick();
+    final commands = mergeSlashCommands(await container.read(current.future));
+    expect(resolveSlashCommand(commands, 'compact')?.name, 'compact');
+    expect(filterSlashCommands(commands, 'com').map((c) => c.name), contains('compact'));
+    expect(resolveSlashCommand(commands, 'other-preset'), isNull);
+  });
+
+  test('a session without a successful read never borrows another session’s command capability', () async {
+    switchTo(a, 'new-session-catalog');
+    a.fake.handlers['commands/list'] = (args) {
+      if (args['agentId'] != 'known') throw DshRemoteException('TIMEOUT', 'test read timeout');
+      return [
+        {'name': 'compact'},
+      ];
+    };
+    final known = hostCommandsProvider('known');
+    container.listen(known, (_, _) {});
+    expect((await container.read(known.future)).single.name, 'compact');
+    final unknown = hostCommandsProvider('unknown');
+    container.listen(unknown, (_, _) {});
+    expect(await container.read(unknown.future), isEmpty);
+  });
+
+  test('a successful empty list retires the current session’s former capability', () async {
+    switchTo(a, 'capability-removed');
+    var reads = 0;
+    a.fake.handlers['commands/list'] = (args) {
+      if (args['agentId'] == 'other') {
+        return [
+          {'name': 'compact'},
+        ];
+      }
+      return switch (++reads) {
+        1 => [
+          {'name': 'compact'},
+        ],
+        2 => [],
+        _ => throw DshRemoteException('TIMEOUT', 'test read timeout'),
+      };
+    };
+    final current = hostCommandsProvider('current');
+    container.listen(current, (_, _) {});
+    expect((await container.read(current.future)).single.name, 'compact');
+    container.invalidate(current);
+    expect(await container.read(current.future), isEmpty);
+    final other = hostCommandsProvider('other');
+    container.listen(other, (_, _) {});
+    await container.read(other.future);
+    container.invalidate(current);
+    expect(await container.read(current.future), isEmpty);
+  });
+
   test('slash cache stays with its host and is empty while disconnected', () async {
     a.fake.handlers['commands/list'] = (_) => [
       {'name': 'foo', 'description': 'only A'},
