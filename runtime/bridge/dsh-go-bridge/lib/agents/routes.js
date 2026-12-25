@@ -129,11 +129,11 @@ export function serve(connection, hub) {
   let link;
   const push = message => { if (!closed) connection.send(JSON.stringify(message)); };
   const cancelled = () => new AgentError('attachment-cancelled', 'the attachment was cancelled or replaced');
-  const attach = async key => {
+  const attach = async (key, window) => {
     const pending = {};
     attaching.set(key, pending);
     try {
-      const prepared = await hub.prepareAttachment(key);
+      const prepared = await hub.prepareAttachment(key, window);
       if (closed || attaching.get(key) !== pending) throw cancelled();
       // This attachment's own listener holds events until the reply carrying
       // the log so far has gone out (see the message handler).

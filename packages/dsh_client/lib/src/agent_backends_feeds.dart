@@ -54,7 +54,7 @@ class _AgentFeeds {
     var session = _sessions.remove(key);
     if (session?.feed != feed) {
       session?.leave();
-      session = _SessionFeed(node, key, feed, _push);
+      session = _SessionFeed(node, key, feed, _push, asMap(view['window']));
     }
     _sessions[key] = session!;
     for (final old in _sessions.values.where((s) => !s.followed).take(math.max(0, _sessions.length - _keep)).toList()) {
@@ -78,14 +78,35 @@ class _AgentFeeds {
   }
 }
 
+class _SessionCopy extends Feed {
+  _SessionCopy(this.onTrim) : super(epoch: '', maxEntries: 20001);
+  final void Function(JsonMap) onTrim;
+
+  @override
+  void trim(int pos) {
+    for (final entry in entries.values) {
+      if (entry.pos > pos) break;
+      if (asMap(entry.body) case final event?) onTrim(event);
+    }
+    super.trim(pos);
+  }
+}
+
 class _SessionFeed {
-  _SessionFeed(this._node, this.key, this.feed, this._push);
+  _SessionFeed(this._node, this.key, this.feed, this._push, this._window) {
+    final cursor = AgentHistoryWindow.parse(_window);
+    if (cursor != null) _copy.restart(cursor.epoch, cursor.before - 1);
+  }
+
+  // Only the oldest loaded page contributes a seed on reattach.
+  final _prefix = <JsonMap>[];
+  JsonMap? _window;
 
   final HiveNode _node;
   final String key;
   final String feed;
   final void Function(AgentChannelPush push) _push;
-  final _copy = Feed(epoch: '', maxEntries: 20001); // Host MAX_LOG + 1 host.state slot
+  late final _copy = _SessionCopy(_evicted);
   FeedSubscription? _sub;
   Completer<void>? _ready;
 
@@ -97,7 +118,76 @@ class _SessionFeed {
   bool _resetPending = false;
   JsonMap? _state;
 
+  final _lanes = <String, List<JsonMap>>{};
+  final _laneResults = <String, String>{};
+
+  void _rememberLane(JsonMap event) {
+    final id = asString(event['agentId']);
+    if (event['type'] == 'session.reset') {
+      _lanes.clear();
+      _laneResults.clear();
+    }
+    if (event['type'] == 'tool.result') {
+      final call = asString(event['callId']);
+      if (call == null) return;
+      for (final lane in _lanes.entries) {
+        if ((lane.value.first['parentCallId'] ?? lane.key) == call) {
+          _laneResults[lane.key] ??= event['isError'] == true ? 'failed' : 'completed';
+        }
+      }
+      return;
+    }
+    if (id == null) return;
+    switch (event['type']) {
+      case 'subagent.start':
+        final parent = asString(event['parentCallId']);
+        final prior = parent == null || parent == id ? null : _lanes.remove(parent);
+        if (prior != null) _laneResults.remove(parent);
+        _laneResults.remove(id);
+        final lane = _lanes[id] ??= prior ?? [];
+        if (lane.isEmpty) {
+          lane.add(event);
+        } else {
+          lane.first = {...event, 'parentCallId': event['parentCallId'] ?? lane.first['parentCallId']};
+          if (lane.length > 1) lane.last = {...lane.last, 'agentId': id};
+        }
+      case 'subagent.progress':
+        final lane = _lanes[id];
+        if (lane == null) return;
+        final previous = lane.length > 1 ? lane.removeLast() : const <String, Object?>{};
+        lane.add({
+          ...previous,
+          ...event,
+          'summary': event['summary'] ?? previous['summary'],
+          'lastTool': event['lastTool'] ?? previous['lastTool'],
+          'usage': {...asMapOrEmpty(previous['usage']), ...asMapOrEmpty(event['usage'])},
+        });
+      case 'subagent.end':
+        _lanes.remove(id);
+        _laneResults.remove(id);
+    }
+  }
+
+  void _evicted(JsonMap event) {
+    // Fold the disconnected history once, before the first evicted suffix event.
+    for (final seed in asListOrEmpty(_window?['seed'])) {
+      _rememberLane(asMapOrEmpty(seed));
+    }
+    for (final item in _prefix) {
+      _rememberLane(item);
+    }
+    _prefix.clear();
+    _window = null;
+    _rememberLane(event);
+  }
+
   bool get followed => _sub != null;
+
+  void prepend(AgentHistoryWindow cursor, JsonMap? next, List<JsonMap> events) {
+    if (_copy.epoch != cursor.epoch || _window?['before'] != cursor.before) return;
+    _prefix.insertAll(0, events);
+    _window = next;
+  }
 
   /// Completes once everything up to the Host's answer is here.
   Future<void> follow() {
@@ -131,6 +221,10 @@ class _SessionFeed {
       _copy.restart(change.epoch, change.floor ?? 0);
       _state = null;
       if (_told == null) _resetPending = true;
+      _lanes.clear();
+      _laneResults.clear();
+      _prefix.clear();
+      _window = null;
     }
     _copy.accept(entries);
     _aim ??= change.head;
@@ -177,7 +271,18 @@ class _SessionFeed {
       _told = at;
       _tell(reset: reset);
     });
-    return AgentAttachment.fromJson({...view, ...?_state, 'events': _eventsAfter(0)});
+    return AgentAttachment.fromJson({
+      ...view, ...?_state, 'window': _window,
+      'events': [
+        for (final lane in _lanes.entries) ...[
+          ...lane.value,
+          if (_laneResults[lane.key] case final status?)
+            {'type': 'subagent.end', 'agentId': lane.key, 'status': status},
+        ],
+        ..._prefix,
+        ..._eventsAfter(0),
+      ],
+    });
   }
 
   void _tell({bool reset = false}) {

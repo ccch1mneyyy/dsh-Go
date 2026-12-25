@@ -152,6 +152,7 @@ class FakeRemoteServer {
   final Map<String, Set<FakePeer>> _clientPeers = {};
   final Map<String, FakeLink> links = {};
   final List<String> requests = [];
+  int deviceResponseBytes = 0;
 
   /// One-shot response gates for real HTTP cancellation tests.
   Future<void> Function()? beforeQrPollResponse;
@@ -264,7 +265,9 @@ class FakeRemoteServer {
       responses.add((method: request.method, path: path, status: status));
       response.statusCode = status;
       response.headers.contentType = ContentType.json;
-      response.write(jsonEncode(body));
+      final payload = jsonEncode(body);
+      if (path.startsWith('/api/v1/devices')) deviceResponseBytes += utf8.encode(payload).length;
+      response.write(payload);
       await response.close();
     }
 

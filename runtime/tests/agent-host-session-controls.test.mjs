@@ -36,6 +36,86 @@ function fixture(t, Hub, commands, run) {
 }
 
 for (const [name, Hub, commands, run] of [['host', HostHub, hostCommands, hostRun], ['bridge', BridgeHub, bridgeCommands, bridgeRun]]) {
+  test(`${name}: negotiated agent window pages retained turns without splitting live work`, async t => {
+    const f = fixture(t, Hub, commands, run), key = await f.open('codex', 'window');
+    const session = f.sessions.get(key);
+    session.emit([{ type: 'session.title', title: 'keep' }]);
+    for (let turn = 1; turn <= 100; turn++) session.emit([
+      { type: 'turn.start', turn }, { type: 'user.message', id: `u${turn}`, text: '问题'.repeat(50) },
+      { type: 'assistant.message', blocks: [{ type: 'text', text: '回答'.repeat(100) }] }, { type: 'turn.end', turn },
+    ]);
+    session.emit([
+      { type: 'turn.start', turn: 101 }, { type: 'tool.call', callId: 't' },
+      { type: 'tool.output', callId: 't', text: 'progress' },
+      { type: 'permission.request', request: { requestId: 'r', callId: 't' } },
+      { type: 'assistant.delta', attemptId: 'a', text: 'draft' },
+    ]);
+    const legacy = ok(await f.call({ op: 'attach', key }));
+    const view = ok(await f.call({ op: 'attach', key, feed: true, window: 30 }));
+    assert.equal(view.activeTurn.turn, 101);
+    assert.equal(view.window.seed[0].title, 'keep');
+    const feed = f.hub.node.feeds.get(`s/${key}`);
+    const tail = feed.after(view.window.before - 1);
+    let events = tail.map(([, e]) => e).filter(e => !e.type.startsWith('host.'));
+    assert.equal(events[0].turn, 72);
+    const snapshot = ok(await f.call({ op: 'attach', key, window: 30 }));
+    assert.deepEqual(snapshot.events, events);
+    assert.deepEqual(snapshot.window, view.window);
+    assert.deepEqual(events.slice(-4).map(e => e.type), ['tool.call', 'tool.output', 'permission.request', 'assistant.delta']);
+    const bytes = obj => Buffer.byteLength(JSON.stringify(obj));
+    t.diagnostic(`UTF-8 legacy=${bytes(legacy)} window(view+feed)=${bytes(view) + bytes(tail)}`);
+    assert.ok(bytes(view) + bytes(tail) < bytes(legacy) / 3);
+    session.emit([{ type: 'notice', text: 'after' }]);
+    let cursor = view.window;
+    while (cursor) {
+      const page = ok(await f.call({ op: 'agent-history', key, epoch: cursor.epoch, before: cursor.before }));
+      events = [...page.events, ...events];
+      cursor = page.window;
+    }
+    assert.deepEqual(events, legacy.events);
+    assert.equal((await f.call({ op: 'agent-history', key, epoch: 'old', before: 30 })).ok, false);
+  });
+
+  test(`${name}: window preserves promotion progress but drops completed re-keyed lanes`, async t => {
+    const f = fixture(t, Hub, commands, run), key = await f.open('codex', 'lanes');
+    const active = [
+      { type: 'subagent.start', agentId: 'live', parentCallId: 'tool' },
+      { type: 'subagent.progress', agentId: 'live', lastTool: 'read', summary: 'working', usage: { total: 12 } },
+      { type: 'subagent.start', agentId: 'live', parentCallId: 'tool', background: true },
+    ];
+    f.sessions.get(key).emit([
+      { type: 'subagent.start', agentId: 'call', parentCallId: 'call' },
+      { type: 'subagent.start', agentId: 'task', parentCallId: 'call' },
+      { type: 'subagent.end', agentId: 'task' },
+      ...active,
+      ...Array.from({ length: 31 }, (_, i) => ({ type: 'user.message', id: `u${i}`, text: 'same' })),
+    ]);
+    const { window } = ok(await f.call({ op: 'attach', key, feed: true, window: 30 }));
+    assert.deepEqual(window.seed.filter(e => e.type.startsWith('subagent.')).map(({ seq, ...event }) => event), active);
+  });
+
+  test(`${name}: unnumbered messages page by position with pending state from before the cut`, async t => {
+    const f = fixture(t, Hub, commands, run), key = await f.open('codex', 'messages');
+    f.sessions.get(key).emit([
+      { type: 'tool.call', callId: 't' },
+      { type: 'permission.request', request: { requestId: 'p', callId: 't' } },
+      { type: 'subagent.start', agentId: 'a', parentCallId: 't' },
+      { type: 'subagent.progress', agentId: 'a', summary: 'running' },
+      { type: 'subagent.start', agentId: 'b' },
+      { type: 'subagent.start', agentId: 'done' },
+      { type: 'subagent.end', agentId: 'done' },
+      ...Array.from({ length: 31 }, (_, i) => ({ type: 'user.message', id: `u${i}`, text: 'same' })),
+    ]);
+    const snapshot = ok(await f.call({ op: 'open', backend: 'codex', window: 30, target: { kind: 'resume', sessionId: 'messages' } }));
+    assert.equal(snapshot.events.length, 30);
+    assert.equal(snapshot.events[0].id, 'u1');
+    assert.deepEqual(snapshot.window.seed.map(e => e.type), ['tool.call', 'permission.request', 'subagent.start', 'subagent.progress', 'subagent.start']);
+    assert.deepEqual(snapshot.window.seed.slice(2).map(e => e.agentId), ['a', 'a', 'b']);
+    const page = ok(await f.call({ op: 'agent-history', key, ...snapshot.window }));
+    assert.equal(page.events.at(-1).id, 'u0');
+    assert.equal(page.window, undefined);
+  });
+
   test(`${name}: live status reports instance start, activity and attached observer count`, async t => {
     t.mock.timers.enable({ apis: ['Date'], now: 1000 });
     const f = fixture(t, Hub, commands, run);

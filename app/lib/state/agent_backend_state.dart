@@ -496,6 +496,8 @@ class AgentChatController extends Notifier<AgentChatView> {
   /// The log [_transcript] was made of, and the conversation it is of (as
   /// [AgentLiveSession.key]; null: a new chat).
   List<AgentEvent> _events = [];
+  AgentHistoryWindow? _history;
+  AgentHistoryWindow? _reading;
   String? _key;
 
   /// [_events] has grown since the cache took it; its length when the deltas
@@ -571,6 +573,7 @@ class AgentChatController extends Notifier<AgentChatView> {
     _cancelFlush();
     _transcript.reset(const []);
     _events = [];
+    _history = null;
     _key = null;
     _unsaved = false;
     _settledAt = 0;
@@ -865,9 +868,45 @@ class AgentChatController extends Notifier<AgentChatView> {
     unawaited(channel.detach(session.key).catchError((_) {}));
   }
 
+  Future<void> loadOlder() async {
+    final cursor = _history, key = state.session?.key;
+    if (cursor == null || key == null || _reading == cursor || !state.connected || state.opening) return;
+    _reading = cursor;
+    try {
+      final page = await _channel!.historyBefore(key, cursor);
+      if (!ref.mounted || cursor != _history || key != state.session?.key) return;
+      _history = page.window;
+      // Deltas may have settled while the page was in flight. Drop only the
+      // surviving synthetic prefix, not a fixed number of current events.
+      final seed = Set<AgentEvent>.identity()..addAll(cursor.seed);
+      _events = [...page.events, ..._events.where((event) => !seed.contains(event))];
+      final status = _transcript.status, mode = _transcript.mode, model = _transcript.model, effort = _transcript.effort;
+      final bypass = _transcript.syntheticBypass;
+      _transcript.reset(_events);
+      _transcript
+        ..status = status
+        ..mode = mode
+        ..model = model
+        ..effort = effort
+        ..syntheticBypass = bypass;
+      _commandsRevision = _transcript.commandsRevision;
+      _unsaved = true;
+      state = _view(stopping: state.stopping, error: state.error, retryable: state.retryable);
+      _save();
+    } catch (error) {
+      if (ref.mounted && cursor == _history && key == state.session?.key) {
+        if (error is DshRemoteException && error.code.endsWith('stale-window')) _history = null;
+        _toasts.add(_describe(error));
+      }
+    } finally {
+      if (_reading == cursor) _reading = null;
+    }
+  }
+
   void _adopt(AgentAttachment attachment) {
     final session = attachment.session;
     _turn = session.turn;
+    _history = attachment.window;
     // The log already on screen (kept from last time) changes nothing there,
     // and is in the cache as it is.
     if (_touched || _key != session.key || !_sameLog(_events, attachment.events)) {
@@ -1063,6 +1102,7 @@ class AgentChatController extends Notifier<AgentChatView> {
         final wasRunning = _transcript.running;
         _turn = turn;
         if (reset) {
+          _history = null;
           _transcript.reset(events);
           _touched = false;
           _reconcileRunning(events);

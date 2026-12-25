@@ -167,6 +167,16 @@ abstract class RelayBackend {
   Future<DshClient> connectHost(RelayHost host, {RelayStateCallback? onState});
 }
 
+/// Optional targeted lookup; older backends still refresh the directory.
+abstract interface class RelayHostResolver {
+  Future<RelayHost?> resolveHost(String hostId);
+}
+
+Future<RelayHost?> resolveRelayHost(RelayBackend backend, String hostId) async {
+  if (backend case final RelayHostResolver resolver) return resolver.resolveHost(hostId);
+  return (await backend.listHosts(refresh: true)).where((host) => host.id == hostId).firstOrNull;
+}
+
 /// Optional real network observations, without expanding the account/backend contract.
 abstract interface class RelayNetworkBackend {
   RemoteNetworkStatus? networkOf(DshClient client);

@@ -120,6 +120,47 @@ void main() {
   Future<HiveHostView> until(bool Function(HiveHostView) test) async =>
       test(watch.view) ? watch.view : await watch.changes.firstWhere(test).timeout(const Duration(seconds: 5));
 
+  test('room snapshot resumes after the cut; older pages replace markers without losing live messages', () async {
+    host.here(true, asks: [{'id': 'pending', 'kind': 'permission'}]);
+    host.node.append('hive', {'room': 'r1', 'window': 1});
+    host.record('r1', 1, {'by': 'you', 'say': 'omitted'});
+    final feed = host.node.feed('t/r1');
+    Map<String, Object?> row(int n, String by) => {'id': '$n.pc.$n', 'at': [n, 'pc'], 'time': n, 'by': by};
+    final asked = row(1, 'you');
+    final reply = row(2, 'codex')..['to'] = ['you'];
+    host.replies['room-window'] = {
+      'state': [
+        {...asked, 'speechOnly': true},
+        {...reply, 'speechOnly': true},
+      ],
+      'messages': [{...row(3, 'codex'), 'say': 'tail'}],
+      'position': {'epoch': feed.epoch, 'after': feed.head},
+      'before': '3.pc.3',
+    };
+    host.record('r1', 4, {'by': 'codex', 'say': 'live'});
+    await watch.start();
+    final view = await until((view) => view.rooms['r1']?.all.lastOrNull?.say == 'live');
+    final log = view.rooms['r1']!;
+    expect(view.sessions.single.asks.single.id, 'pending');
+    expect(log.view().settled, isTrue);
+    expect(log.all.map((r) => r.say).nonNulls, ['tail', 'live']);
+    final copy = RoomLog()..know(RoomRecord.fromJson({...asked, 'say': 'opening'})!);
+    expect(RoomLog.merged([log, copy]).all.first.say, 'opening');
+    host.replies['room-window'] = {
+      'messages': [
+        {...asked, 'say': 'opening'},
+        {...reply, 'say': 'answer'},
+      ],
+    };
+    final firstPage = watch.loadEarlier('r1');
+    expect(watch.loadEarlier('r1'), same(firstPage));
+    await firstPage;
+    expect(host.asked.map((r) => r['before']), [null, '3.pc.3']);
+    expect(log.all.map((r) => r.say), ['opening', 'answer', 'tail', 'live']);
+    expect(log.view().settled, isTrue);
+    expect(watch.hasEarlier('r1'), isFalse);
+  });
+
   test('who is here, what they say and their rooms, as it happens and after a restart', () async {
     host
       ..here(false)
@@ -425,7 +466,7 @@ void main() {
       host.here(false);
       final phoneBridge = HiveNode('phone-bridge-1');
       publishPhone(phoneBridge, busy: false);
-      phoneBridge.append('hive', {'room': 'r-cross', 'title': 'cross'}, {'k': 'r/r-cross', 'x': 'r/r-cross'});
+      phoneBridge.append('hive', {'room': 'r-cross', 'title': 'cross', 'window': 1}, {'k': 'r/r-cross', 'x': 'r/r-cross'});
       phoneBridge.append('t/r-cross', {
         'id': '1.phone-1.1',
         'at': [1, 'phone-1'],
@@ -456,6 +497,7 @@ void main() {
             v.neighbours.single.talk.length == 1,
       );
       final phone = view.neighbours.single;
+      expect(host.asked.where((r) => r['op'] == 'room-window'), isEmpty);
       expect((phone.id, phone.name, phone.isPhone), ('phone-1', 'Pixel', true));
       expect(phone.agents.single, (id: 'dsh', label: 'DSH'));
       expect((phone.sessions.single.busy, phone.sessions.single.room), (false, 'r-cross'));

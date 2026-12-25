@@ -217,6 +217,8 @@ class HiveWatch {
   final _changes = StreamController<HiveHostView>.broadcast();
   final _feeds = <String, FeedSubscription>{};
   final _rooms = <String, RoomLog>{};
+  final _before = <String, String?>{};
+  final _loading = <RoomLog, Future<void>>{};
   final _deletedRooms = <String>{};
   final _neighbours = <String, _NeighbourWatch>{};
   List<HiveTalk> _talk = [];
@@ -284,6 +286,8 @@ class HiveWatch {
       neighbour.close();
     }
     _neighbours.clear();
+    _rooms.clear();
+    _before.clear();
     _deletedRooms.clear();
     _talk = [];
     _host = host;
@@ -301,7 +305,7 @@ class HiveWatch {
             if (body['deleted'] == true) {
               _dropRoom(room);
             } else if (!_deletedRooms.contains(room)) {
-              _followRoom(room);
+              _followRoom(room, window: body['window'] == 1);
             }
           }
         }
@@ -418,27 +422,76 @@ class HiveWatch {
     _deletedRooms.add(id);
     _feeds.remove('t/$id')?.close();
     _rooms.remove(id);
+    _before.remove(id);
   }
 
-  void _follow(String name, void Function(List<FeedEntry>, FeedChange) take, {required void Function() onGone}) {
+  void _follow(
+    String name,
+    void Function(List<FeedEntry>, FeedChange) take, {
+    required void Function() onGone,
+    FeedPosition from = const FeedPosition(),
+  }) {
     _feeds[name] = _channel._feeds.node.subscribe('$_host/$name', (entries, change) {
       take(entries, change);
       _tell();
-    }, onGone: onGone);
+    }, from: from, onGone: onGone);
   }
 
-  void _followRoom(String id) {
-    if (_feeds.containsKey('t/$id') || _deletedRooms.contains(id)) return;
-    final log = _rooms.putIfAbsent(id, RoomLog.new);
-    _follow('t/$id', (entries, _) {
-      // A record is known by its id: reading the feed again brings nothing twice.
-      for (final entry in entries) {
-        if (RoomRecord.fromJson(entry.body, host: () => asString(_here['id'])) case final record?) {
-          log.know(record);
-          if (record.deleted) _dropRoom(id);
+  void _followRoom(String id, {bool window = false}) {
+    if (_rooms.containsKey(id) || _deletedRooms.contains(id)) return;
+    final log = _rooms[id] = RoomLog();
+    unawaited(_startRoom(id, log, window));
+  }
+
+  void _mergeRecords(RoomLog log, Iterable<Object?> rows) {
+    for (final row in rows) {
+      if (RoomRecord.fromJson(row, host: () => asString(_here['id'])) case final record?) log.know(record);
+    }
+  }
+
+  Future<void> _startRoom(String id, RoomLog log, bool window) async {
+    var from = const FeedPosition();
+    if (window) {
+      try {
+        final page = asMapOrEmpty(await _channel.request('room-window', {'room': id}));
+        if (_closed || _rooms[id] != log) return;
+        from = FeedPosition.fromJson(page['position']);
+        if (from.epoch != null) {
+          _mergeRecords(log, asListOrEmpty(page['state']));
+          _takePage(id, log, page);
         }
+      } on DshException {
+        // A mixed-version carrier or an oversized baseline can still serve the legacy feed.
+        if (_closed || _rooms[id] != log) return;
       }
-    }, onGone: () {});
+    }
+    _follow('t/$id', (entries, _) {
+      _mergeRecords(log, entries.map((entry) => entry.body));
+      if (log.view().deleted) _dropRoom(id);
+    }, from: from, onGone: () {});
+  }
+
+  void _takePage(String id, RoomLog log, JsonMap page) {
+    _mergeRecords(log, asListOrEmpty(page['messages']));
+    _before[id] = asString(page['before']);
+    _tell();
+  }
+
+  bool hasEarlier(String id) => _before[id] != null;
+
+  Future<void> loadEarlier(String id) {
+    final before = _before[id], log = _rooms[id];
+    if (_closed || before == null || log == null) return Future.value();
+    return _loading[log] ??= _fetchEarlier(id, log, before);
+  }
+
+  Future<void> _fetchEarlier(String id, RoomLog log, String before) async {
+    try {
+      final page = asMapOrEmpty(await _channel.request('room-window', {'room': id, 'before': before}));
+      if (!_closed && _rooms[id] == log) _takePage(id, log, page);
+    } finally {
+      unawaited(_loading.remove(log));
+    }
   }
 
   static HiveAsk? _askOf(Object? json) {

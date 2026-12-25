@@ -13,6 +13,45 @@ import { mountAgentHost } from '../bridge/dsh-go-bridge/lib/agents/remote.js';
 import { createSessionDeletion } from '../bridge/dsh-go-bridge/lib/session-deletion.js';
 import { idOf, offered, stage, tick } from './fixtures/room-stage.mjs';
 
+test('room window: baseline and tail, exclusive pages and a live feed cut', async t => {
+  const s = await stage(t, ['a'], async () => 'PASS');
+  const room = await s.rooms.open({ agents: ['a'], cwd: '/work', text: 'begin' });
+  await s.settle();
+  await s.rooms.add({ room, title: 'keep task' });
+  await s.settle();
+  const say = i => s.rooms.say({ room, text: `${i}: ${'x'.repeat(1000)}` });
+  for (let i = 0; i < 510; i++) await say(i);
+  await s.settle();
+  const commands = createAgentCommands({ rooms: s.rooms });
+  const load = before => runAgentCommand(commands, { op: 'room-window', room, before });
+  const cold = await load();
+  assert.equal(cold.ok, true);
+  const { state, messages, position, before } = cold.result;
+  assert.equal(messages.length, 30);
+  assert.ok(state.some(r => r.seat) && state.some(r => r.add?.title === 'keep task'));
+  const feed = s.node.feed(`t/${room}`);
+  assert.equal(feed.agrees(position), true);
+  const bytes = o => Buffer.byteLength(JSON.stringify(o));
+  const legacy = bytes(feed.after(0));
+  assert.ok(bytes(cold) < legacy / 5);
+  await say(510);
+  const live = feed.after(position.after);
+  assert.ok(live.some(([, r]) => r.say?.startsWith('510:')));
+  const older = await load(before);
+  assert.equal(older.result.state, undefined);
+  assert.equal(older.result.messages.length, 30);
+  t.diagnostic(`legacy=${legacy} cold=${bytes(cold)} before=${bytes(older)} after=${bytes(live)} bytes`);
+  const all = [...messages];
+  for (let page = older.result; ; page = (await load(page.before)).result) {
+    all.unshift(...page.messages);
+    if (!page.before) break;
+  }
+  assert.equal(all[0].say, 'begin');
+  assert.deepEqual(all.slice(-510).map(r => parseInt(r.say)), Array.from({ length: 510 }, (_, i) => i));
+  assert.equal((await load('unknown')).ok, false);
+  await s.settle();
+});
+
 async function until(check, timeout = 3000) {
   const deadline = Date.now() + timeout;
   while (!check()) {
