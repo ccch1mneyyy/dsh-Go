@@ -5097,6 +5097,7 @@
   "whaleIslandClaimUnauthorized": "Сессия GitHub истекла. Подключите GitHub заново, чтобы синхронизировать номер острова.",
   "whaleIslandStageLoading": "Зажигаем тёплую лампу на 3D-острове…",
   "whaleIslandStageUnavailable": "Не удалось загрузить 3D-сцену Острова Китов. Попробуйте снова.",
+  "whaleIslandStagePlatformUnavailable": "На этой платформе нет встроенного WebView для 3D-сцены Острова Китов. Вместо неё показано статическое изображение темы.",
   "whaleIslandZeroScopeNote": "Без прав на запись · Проверка только публичной звезды",
   "whaleIslandUnlockCelebration": "С возвращением, хранитель Острова Китов №{serialNo}",
   "whaleIslandStatsScarcity": "Уже заселились звездочётов: {claimed} · Следующий №{nextSerial}",

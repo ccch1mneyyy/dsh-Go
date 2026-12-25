@@ -488,6 +488,7 @@
   "whaleIslandClaimUnauthorized": "GitHub 登录态已失效，请重新连接后同步鲸屿编号。",
   "whaleIslandStageLoading": "正在点亮 3D 鲸屿暖灯…",
   "whaleIslandStageUnavailable": "3D 鲸屿引擎暂时无法加载，可稍后重试。",
+  "whaleIslandStagePlatformUnavailable": "当前平台缺少内嵌 WebView，暂不支持 3D 鲸屿。这里展示的是主题示意图。",
   "whaleIslandZeroScopeNote": "零仓库写权限 · 仅核验公开点星状态",
   "whaleIslandUnlockCelebration": "欢迎回家，第 {serialNo} 号鲸屿的主人",
   "@whaleIslandUnlockCelebration": {

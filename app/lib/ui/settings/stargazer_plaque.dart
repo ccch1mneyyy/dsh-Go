@@ -19,6 +19,7 @@ import '../../l10n/l10n.dart';
 import '../../state/easter_egg_state.dart';
 import '../../state/stargazer_verify_state.dart';
 import '../../state/workshop_account_state.dart';
+import '../../whale_island/whale_island_assets.dart';
 import '../../whale_island/whale_island_client.dart'
     show WhaleIslandClaimError, formatWhaleIslandSerialDigits, whaleIslandTotalClaimedProvider;
 import '../../whale_island/whale_island_dna.dart';
@@ -34,9 +35,6 @@ import 'voxel_badge.dart';
 /// Identity hue for the Whale Island row. 2 (藕荷) is the one tint no group on
 /// the Settings Hub uses, so the row reads as its own thing without shouting.
 const whaleIslandHue = 2;
-
-/// Bundled pre-rendered 3D WebP cover asset for [theme] (zero WebGL overhead).
-String whaleIslandCoverAsset(WhaleIslandTheme theme) => 'assets/whale_island/covers/${theme.wireId}.webp';
 
 String formatStargazerDate(int utcMs) {
   final dt = DateTime.fromMillisecondsSinceEpoch(utcMs, isUtc: true).toLocal();

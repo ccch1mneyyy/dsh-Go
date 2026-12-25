@@ -18295,6 +18295,10 @@ class L10nRu extends L10n {
   String get whaleIslandStageUnavailable => 'Не удалось загрузить 3D-сцену Острова Китов. Попробуйте снова.';
 
   @override
+  String get whaleIslandStagePlatformUnavailable =>
+      'На этой платформе нет встроенного WebView для 3D-сцены Острова Китов. Вместо неё показано статическое изображение темы.';
+
+  @override
   String get whaleIslandZeroScopeNote => 'Без прав на запись · Проверка только публичной звезды';
 
   @override

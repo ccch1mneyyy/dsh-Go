@@ -16788,6 +16788,10 @@ class L10nJa extends L10n {
   String get whaleIslandStageUnavailable => '現在 3D クジラ島を読み込めません。しばらくしてからお試しください。';
 
   @override
+  String get whaleIslandStagePlatformUnavailable =>
+      'このプラットフォームには 3D クジラ島用の組み込み WebView がありません。代わりにテーマの静止プレビューを表示しています。';
+
+  @override
   String get whaleIslandZeroScopeNote => '書き込み権限なし · 公開 Star 状態のみ確認';
 
   @override

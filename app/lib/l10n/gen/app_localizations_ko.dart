@@ -16818,6 +16818,9 @@ class L10nKo extends L10n {
   String get whaleIslandStageUnavailable => '지금은 3D 고래섬 엔진을 불러올 수 없어요. 잠시 후 다시 시도해 주세요.';
 
   @override
+  String get whaleIslandStagePlatformUnavailable => '이 플랫폼은 3D 고래섬에 필요한 내장 WebView가 없습니다. 대신 테마의 정적 미리보기를 보여 줍니다.';
+
+  @override
   String get whaleIslandZeroScopeNote => '저장소 쓰기 권한 없음 · 공개 Star 상태만 확인';
 
   @override

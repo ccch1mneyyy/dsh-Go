@@ -24,6 +24,7 @@ import '../../l10n/l10n.dart';
 import '../../state/easter_egg_state.dart';
 import '../../state/stargazer_verify_state.dart';
 import '../../state/workshop_account_state.dart';
+import '../../whale_island/whale_island_assets.dart';
 import '../../whale_island/whale_island_client.dart';
 import '../../whale_island/whale_island_dna.dart';
 import '../../whale_island/whale_island_preview_cache.dart';
@@ -746,6 +747,9 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
     final dna = _ownDna(egg, account);
     final activeMood = _selectedMood ?? dna.defaultMood;
     final stageBuilder = widget.stageBuilder ?? ref.watch(whaleIslandStageBuilderProvider);
+    // The native plugin is the capability, not the OS name. Avoid starting a
+    // loopback server or offering a retry on a platform with no implementation.
+    final interactive = stageBuilder != null || WebViewPlatform.instance != null;
 
     final events = WhaleIslandStageEvents(
       onReady: _onStageReady,
@@ -762,7 +766,9 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
       },
     );
 
-    final stageWidget = _stageError != null
+    final stageWidget = !interactive
+        ? _StaticStageView(theme: dna.theme, message: l10n.whaleIslandStagePlatformUnavailable)
+        : _stageError != null
         ? _StageFallbackView(
             message: l10n.whaleIslandStageUnavailable,
             retryLabel: l10n.commonRetry,
@@ -797,6 +803,185 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
       _ => dna.summaryTags(english: english).skip(1).join(' · '),
     };
 
+    // The interactive canvas overlays chrome; static content instead participates
+    // in ordinary layout, so large text or a small window cannot cover its explanation.
+    final topChrome = SafeArea(
+      bottom: false,
+      child: BackdropGroup(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 10, 14, 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      title,
+                      key: const ValueKey('whale-island-stage-title'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style:
+                          (english
+                                  ? whaleIslandItalic(size: 25, color: Colors.white, height: 1.15)
+                                  : whaleIslandSerif(
+                                      size: 21,
+                                      color: Colors.white,
+                                      weight: FontWeight.w600,
+                                      spacing: 2.4,
+                                      height: 1.25,
+                                    ))
+                              .copyWith(shadows: _stageTextShadows),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      caption,
+                      key: numbered
+                          ? const ValueKey('stargazer-certificate-plate')
+                          : const ValueKey('whale-island-dna-tags'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppType.tabular(
+                        (theme.textTheme.labelSmall ?? const TextStyle(fontSize: 11)).copyWith(
+                          color: Colors.white.withValues(alpha: 0.74),
+                          letterSpacing: 0.3,
+                          shadows: _stageTextShadows,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              if (guest == null) ...[
+                _StageRoundButton(
+                  buttonKey: const ValueKey('whale-island-poster-button'),
+                  style: chromeStyle,
+                  tooltip: l10n.whaleIslandPosterTitle,
+                  semanticLabel: l10n.whaleIslandPosterBtn,
+                  icon: AppIcons.shareImage,
+                  busy: _capturingPoster,
+                  onTap: _capturingPoster ? null : () => unawaited(_openPosterSheet()),
+                ),
+                const SizedBox(width: 8),
+              ],
+              _StageRoundButton(
+                buttonKey: const ValueKey('whale-island-stage-close'),
+                style: chromeStyle,
+                tooltip: l10n.commonClose,
+                semanticLabel: l10n.commonClose,
+                icon: AppIcons.close,
+                onTap: () => unawaited(_closeSheet()),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    final bottomChrome = SafeArea(
+      top: false,
+      child: BackdropGroup(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_celebrationSerialNo != null) ...[
+                _StageCard(
+                  key: const ValueKey('whale-island-unlock-banner'),
+                  style: chromeStyle,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(AppIcons.favoriteActive, size: 14, color: Color(0xFFF2C94C)),
+                      const SizedBox(width: 7),
+                      Flexible(
+                        child: Text(
+                          l10n.whaleIslandUnlockCelebration(_celebrationSerialNo!),
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.bodySmall?.copyWith(color: Colors.white, height: 1.35),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ],
+              if (!lit) ...[
+                _StageCard(
+                  style: chromeStyle,
+                  child: _UnlitClaimSection(
+                    verify: verify,
+                    signedInLogin: signedInLogin,
+                    awaitingReturn: _awaitingGitHubStarReturn,
+                    claimedCount: claimedCount,
+                    onOneTapStar: () => unawaited(_openGitHubToStar()),
+                    onVerifyNow: signedInLogin != null
+                        ? () => unawaited(_verifyAndClaim())
+                        : () => unawaited(_connectAndVerify()),
+                  ),
+                ),
+                if (interactive) const SizedBox(height: 10),
+              ] else if (guest == null && stargazer?.serialNo == null) ...[
+                _StageCard(
+                  style: chromeStyle,
+                  child: _PendingSyncSection(verify: verify, onSync: () => unawaited(_syncClaimNumber())),
+                ),
+                if (interactive) const SizedBox(height: 10),
+              ],
+              if (interactive)
+                GlassSurface(
+                  tier: GlassTier.chrome,
+                  grouped: true,
+                  borderRadius: BorderRadius.circular(23),
+                  style: chromeStyle,
+                  padding: const EdgeInsets.all(5),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: _StageSegmentBar<WhaleIslandCameraPreset>(
+                          selected: _selectedCamera,
+                          onSelected: _selectCamera,
+                          keyOf: (preset) => ValueKey('whale-island-cam-${preset.wireId}'),
+                          items: [
+                            (WhaleIslandCameraPreset.overview, l10n.whaleIslandCamOverview),
+                            (WhaleIslandCameraPreset.whale, l10n.whaleIslandCamWhale),
+                            (WhaleIslandCameraPreset.plaque, l10n.whaleIslandCamPlaque),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        width: 0.75,
+                        height: 16,
+                        margin: const EdgeInsets.symmetric(horizontal: 6),
+                        color: Colors.white.withValues(alpha: 0.16),
+                      ),
+                      SizedBox(
+                        width: 120,
+                        child: _StageSegmentBar<WhaleIslandMood>(
+                          selected: activeMood,
+                          onSelected: _selectMood,
+                          keyOf: (mood) => ValueKey('whale-island-mood-${mood.wireId}'),
+                          glyph: (mood, color) =>
+                              CustomPaint(size: const Size.square(18), painter: _MoodGlyphPainter(mood, color)),
+                          items: [
+                            (WhaleIslandMood.night, l10n.whaleIslandMoodNight),
+                            (WhaleIslandMood.sunset, l10n.whaleIslandMoodSunset),
+                            (WhaleIslandMood.morning, l10n.whaleIslandMoodMorning),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+
     return Scaffold(
       key: const ValueKey('whale-island-stage-sheet'),
       backgroundColor: const Color(0xFF0B1020),
@@ -808,222 +993,47 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
           Positioned.fill(
             child: DecoratedBox(decoration: BoxDecoration(gradient: _stageBackdrop(dna.theme))),
           ),
-          Positioned.fill(child: stageWidget),
-          // Scrims: the chrome has to stay legible over a bright morning room without
-          // sitting on panels of its own.
-          const Positioned(top: 0, left: 0, right: 0, height: 190, child: _StageScrim(top: true)),
-          const Positioned(bottom: 0, left: 0, right: 0, height: 260, child: _StageScrim(top: false)),
-          if (_stageError == null && !_loadingFadedOut)
-            IgnorePointer(
-              child: AnimatedOpacity(
-                opacity: _stageReady ? 0 : 1,
-                duration: AppMotion.of(context, AppMotion.slow),
-                curve: AppMotion.std,
-                // Taken out of the tree once faded: its progress line animates forever,
-                // and an invisible ticker should not keep the stage awake. With motion
-                // reduced the fade lasts zero and this fires inside the build phase, so
-                // the removal waits for the end of the frame either way.
-                onEnd: () {
-                  if (!_stageReady) return;
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (mounted && _stageReady) setState(() => _loadingFadedOut = true);
-                  });
-                },
-                child: _StageLoadingView(
-                  theme: dna.theme,
-                  title: title,
-                  english: english,
-                  label: l10n.whaleIslandStageLoading,
-                ),
-              ),
-            ),
-          // Title line, and the only two round chrome buttons.
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: SafeArea(
-              bottom: false,
-              child: BackdropGroup(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 10, 14, 6),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              title,
-                              key: const ValueKey('whale-island-stage-title'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style:
-                                  (english
-                                          ? whaleIslandItalic(size: 25, color: Colors.white, height: 1.15)
-                                          : whaleIslandSerif(
-                                              size: 21,
-                                              color: Colors.white,
-                                              weight: FontWeight.w600,
-                                              spacing: 2.4,
-                                              height: 1.25,
-                                            ))
-                                      .copyWith(shadows: _stageTextShadows),
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
-                              caption,
-                              key: numbered
-                                  ? const ValueKey('stargazer-certificate-plate')
-                                  : const ValueKey('whale-island-dna-tags'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: AppType.tabular(
-                                (theme.textTheme.labelSmall ?? const TextStyle(fontSize: 11)).copyWith(
-                                  color: Colors.white.withValues(alpha: 0.74),
-                                  letterSpacing: 0.3,
-                                  shadows: _stageTextShadows,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      if (guest == null) ...[
-                        _StageRoundButton(
-                          buttonKey: const ValueKey('whale-island-poster-button'),
-                          style: chromeStyle,
-                          tooltip: l10n.whaleIslandPosterTitle,
-                          semanticLabel: l10n.whaleIslandPosterBtn,
-                          icon: AppIcons.shareImage,
-                          busy: _capturingPoster,
-                          onTap: _capturingPoster ? null : () => unawaited(_openPosterSheet()),
-                        ),
-                        const SizedBox(width: 8),
-                      ],
-                      _StageRoundButton(
-                        buttonKey: const ValueKey('whale-island-stage-close'),
-                        style: chromeStyle,
-                        tooltip: l10n.commonClose,
-                        semanticLabel: l10n.commonClose,
-                        icon: AppIcons.close,
-                        onTap: () => unawaited(_closeSheet()),
-                      ),
-                    ],
+          if (interactive) ...[
+            Positioned.fill(child: stageWidget),
+            // Scrims: the chrome has to stay legible over a bright morning room without
+            // sitting on panels of its own.
+            const Positioned(top: 0, left: 0, right: 0, height: 190, child: _StageScrim(top: true)),
+            const Positioned(bottom: 0, left: 0, right: 0, height: 260, child: _StageScrim(top: false)),
+            if (_stageError == null && !_loadingFadedOut)
+              IgnorePointer(
+                child: AnimatedOpacity(
+                  opacity: _stageReady ? 0 : 1,
+                  duration: AppMotion.of(context, AppMotion.slow),
+                  curve: AppMotion.std,
+                  // Taken out of the tree once faded: its progress line animates forever,
+                  // and an invisible ticker should not keep the stage awake. With motion
+                  // reduced the fade lasts zero and this fires inside the build phase, so
+                  // the removal waits for the end of the frame either way.
+                  onEnd: () {
+                    if (!_stageReady) return;
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted && _stageReady) setState(() => _loadingFadedOut = true);
+                    });
+                  },
+                  child: _StageLoadingView(
+                    theme: dna.theme,
+                    title: title,
+                    english: english,
+                    label: l10n.whaleIslandStageLoading,
                   ),
                 ),
               ),
-            ),
-          ),
-          // Bottom: one segmented dock, plus a claim card only while unclaimed.
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: SafeArea(
-              top: false,
-              child: BackdropGroup(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (_celebrationSerialNo != null) ...[
-                        _StageCard(
-                          key: const ValueKey('whale-island-unlock-banner'),
-                          style: chromeStyle,
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              const Icon(AppIcons.favoriteActive, size: 14, color: Color(0xFFF2C94C)),
-                              const SizedBox(width: 7),
-                              Flexible(
-                                child: Text(
-                                  l10n.whaleIslandUnlockCelebration(_celebrationSerialNo!),
-                                  textAlign: TextAlign.center,
-                                  style: theme.textTheme.bodySmall?.copyWith(color: Colors.white, height: 1.35),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                      ],
-                      if (!lit) ...[
-                        _StageCard(
-                          style: chromeStyle,
-                          child: _UnlitClaimSection(
-                            verify: verify,
-                            signedInLogin: signedInLogin,
-                            awaitingReturn: _awaitingGitHubStarReturn,
-                            claimedCount: claimedCount,
-                            onOneTapStar: () => unawaited(_openGitHubToStar()),
-                            onVerifyNow: signedInLogin != null
-                                ? () => unawaited(_verifyAndClaim())
-                                : () => unawaited(_connectAndVerify()),
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                      ] else if (guest == null && stargazer?.serialNo == null) ...[
-                        _StageCard(
-                          style: chromeStyle,
-                          child: _PendingSyncSection(verify: verify, onSync: () => unawaited(_syncClaimNumber())),
-                        ),
-                        const SizedBox(height: 10),
-                      ],
-                      GlassSurface(
-                        tier: GlassTier.chrome,
-                        grouped: true,
-                        borderRadius: BorderRadius.circular(23),
-                        style: chromeStyle,
-                        padding: const EdgeInsets.all(5),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: _StageSegmentBar<WhaleIslandCameraPreset>(
-                                selected: _selectedCamera,
-                                onSelected: _selectCamera,
-                                keyOf: (preset) => ValueKey('whale-island-cam-${preset.wireId}'),
-                                items: [
-                                  (WhaleIslandCameraPreset.overview, l10n.whaleIslandCamOverview),
-                                  (WhaleIslandCameraPreset.whale, l10n.whaleIslandCamWhale),
-                                  (WhaleIslandCameraPreset.plaque, l10n.whaleIslandCamPlaque),
-                                ],
-                              ),
-                            ),
-                            Container(
-                              width: 0.75,
-                              height: 16,
-                              margin: const EdgeInsets.symmetric(horizontal: 6),
-                              color: Colors.white.withValues(alpha: 0.16),
-                            ),
-                            SizedBox(
-                              width: 120,
-                              child: _StageSegmentBar<WhaleIslandMood>(
-                                selected: activeMood,
-                                onSelected: _selectMood,
-                                keyOf: (mood) => ValueKey('whale-island-mood-${mood.wireId}'),
-                                glyph: (mood, color) =>
-                                    CustomPaint(size: const Size.square(18), painter: _MoodGlyphPainter(mood, color)),
-                                items: [
-                                  (WhaleIslandMood.night, l10n.whaleIslandMoodNight),
-                                  (WhaleIslandMood.sunset, l10n.whaleIslandMoodSunset),
-                                  (WhaleIslandMood.morning, l10n.whaleIslandMoodMorning),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
+            Positioned(top: 0, left: 0, right: 0, child: topChrome),
+            Positioned(left: 0, right: 0, bottom: 0, child: bottomChrome),
+          ] else
+            Positioned.fill(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [topChrome, stageWidget, bottomChrome],
                 ),
               ),
             ),
-          ),
         ],
       ),
     );
@@ -1524,6 +1534,39 @@ class _PendingSyncSection extends StatelessWidget {
       ],
     );
   }
+}
+
+/// A local, representative theme image, not a live rendering of the user's DNA.
+class _StaticStageView extends StatelessWidget {
+  const _StaticStageView({required this.theme, required this.message});
+
+  final WhaleIslandTheme theme;
+  final String message;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.all(24),
+    child: Column(
+      key: const ValueKey('whale-island-static-preview'),
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          message,
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: const Color(0xFFF1F5F9)),
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: (MediaQuery.sizeOf(context).height * 0.40).clamp(128.0, 400.0).toDouble(),
+          child: Image.asset(
+            whaleIslandCoverAsset(theme),
+            fit: BoxFit.contain,
+            errorBuilder: (_, _, _) => const SizedBox.shrink(),
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 class _StageFallbackView extends StatelessWidget {

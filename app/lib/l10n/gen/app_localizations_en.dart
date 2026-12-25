@@ -17539,6 +17539,10 @@ class L10nEn extends L10n {
   String get whaleIslandStageUnavailable => 'Couldn\'t load the 3D Whale Island scene right now. Please try again.';
 
   @override
+  String get whaleIslandStagePlatformUnavailable =>
+      'This platform has no embedded WebView for the 3D Whale Island scene. A static theme preview is shown instead.';
+
+  @override
   String get whaleIslandZeroScopeNote => 'Zero write scope · Checks public star status only';
 
   @override

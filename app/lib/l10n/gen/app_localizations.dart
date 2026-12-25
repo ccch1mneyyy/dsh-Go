@@ -30707,6 +30707,12 @@ abstract class L10n {
   /// **'3D 鲸屿引擎暂时无法加载，可稍后重试。'**
   String get whaleIslandStageUnavailable;
 
+  /// No description provided for @whaleIslandStagePlatformUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前平台缺少内嵌 WebView，暂不支持 3D 鲸屿。这里展示的是主题示意图。'**
+  String get whaleIslandStagePlatformUnavailable;
+
   /// No description provided for @whaleIslandZeroScopeNote.
   ///
   /// In zh, this message translates to:

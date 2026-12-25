@@ -17742,6 +17742,10 @@ class L10nEs extends L10n {
       'El motor 3D de la Isla de la Ballena no pudo cargarse ahora. Inténtalo más tarde.';
 
   @override
+  String get whaleIslandStagePlatformUnavailable =>
+      'Esta plataforma no dispone de un WebView integrado para la escena 3D de la Isla de la Ballena. Se muestra una vista previa estática del tema.';
+
+  @override
   String get whaleIslandZeroScopeNote => 'Sin permisos de escritura · Solo verifica Star pública';
 
   @override
