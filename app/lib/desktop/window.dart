@@ -279,10 +279,11 @@ class DesktopWindow with WindowListener, TrayListener, WidgetsBindingObserver im
     isMaximized.value = !startMinimized && maximized;
     if (_isMacOS) await _showMenuBar(appL10n);
     await _initTray();
-    if (startMinimized && !_trayReady) {
+    final showFallback = startMinimized && !_trayReady;
+    if (showFallback) {
       await bringForward();
     }
-    return !startMinimized || !_trayReady;
+    return !startMinimized || showFallback;
   }
 
   Future<void> setCloseToTray(bool value) async {

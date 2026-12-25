@@ -49,6 +49,13 @@ class LaunchScreenSection extends ConsumerStatefulWidget {
 class _LaunchScreenSectionState extends ConsumerState<LaunchScreenSection> {
   bool _busy = false;
 
+  Future<void> _use(bool custom) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final failed = context.l10n.chatImageSaveFailed;
+    final saved = await ref.read(customLaunchProvider.notifier).use(custom);
+    if (!saved && mounted) messenger?.showBriefNotice(failed);
+  }
+
   Future<void> _choose() async {
     if (_busy) return;
     final l10n = context.l10n;
@@ -89,11 +96,11 @@ class _LaunchScreenSectionState extends ConsumerState<LaunchScreenSection> {
         LaunchScreenPicker(
           custom: custom,
           busy: _busy,
-          onDefault: () => unawaited(notifier.use(false)),
+          onDefault: () => unawaited(_use(false)),
           onCustom: custom == null
               ? () => unawaited(_choose())
               : !custom.on
-              ? () => unawaited(notifier.use(true))
+              ? () => unawaited(_use(true))
               : custom.fit == LaunchFit.fill
               ? () => unawaited(showLaunchEditor(context, custom))
               : () {},

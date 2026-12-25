@@ -2,6 +2,7 @@
 // whether it is the one in use.
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../launch/custom_launch.dart';
 import '../launch/launch_import.dart';
@@ -23,9 +24,11 @@ class CustomLaunchController extends AsyncNotifier<CustomLaunch?> {
   _Choice<LaunchBackdrop>? _backdrop;
   _Choice<bool>? _sound;
   Future<void> _pendingSave = Future.value();
+  CustomLaunch? _confirmed;
+  int _saveSerial = 0;
 
   @override
-  Future<CustomLaunch?> build() => CustomLaunch.load();
+  Future<CustomLaunch?> build() async => _confirmed = await CustomLaunch.load();
 
   /// The system picker; the pick becomes the launch screen in use. Null when it did, else why not
   /// ([LaunchImportProblem.cancelled] included).
@@ -55,11 +58,14 @@ class CustomLaunchController extends AsyncNotifier<CustomLaunch?> {
   }
 
   /// The custom one in use (true) or the default (false); the file stays either way.
-  Future<void> use(bool custom) async {
-    _mode = (revision: ++_revision, value: custom);
+  Future<bool> use(bool custom) async {
+    final previous = _mode;
+    final intent = _mode = (revision: ++_revision, value: custom);
     final current = state.value;
-    if (current == null || current.on == custom) return;
-    await _store(current.copyWith(on: custom));
+    if (current == null || current.on == custom) return true;
+    final saved = await _store(current.copyWith(on: custom), restoreModeOnFailure: true);
+    if (!saved && _mode == intent) _mode = previous;
+    return saved;
   }
 
   Future<void> setFit(LaunchFit fit) async {
@@ -100,9 +106,28 @@ class CustomLaunchController extends AsyncNotifier<CustomLaunch?> {
     );
   }
 
-  Future<bool> _store(CustomLaunch custom) {
+  Future<bool> _store(CustomLaunch custom, {bool restoreModeOnFailure = false}) {
     // Path encoding may finish out of order. Queue before notifying listeners, which can select again.
-    final save = _pendingSave.then((_) => CustomLaunch.save(custom));
+    final serial = ++_saveSerial;
+    final save = _pendingSave.then((_) async {
+      var saved = false;
+      try {
+        saved = await CustomLaunch.save(custom);
+      } catch (_) {}
+      if (saved) {
+        _confirmed = custom;
+      } else if (restoreModeOnFailure) {
+        // SharedPreferences optimistically updates its cache even when the
+        // platform write is refused. Refresh the plugin cache before the
+        // next queued save and restore the last confirmed choice if this is
+        // still the newest edit, leaving a failed toggle retryable.
+        try {
+          await (await SharedPreferences.getInstance()).reload();
+        } catch (_) {}
+        if (ref.mounted && serial == _saveSerial) state = AsyncData(_confirmed);
+      }
+      return saved;
+    });
     _pendingSave = save.then<void>((_) {}, onError: (Object _) {});
     state = AsyncData(custom);
     return save;

@@ -82,6 +82,30 @@ void main() {
     }
   });
 
+  test('tray recovers during a minimized startup fallback that already shows the window', () async {
+    window
+      ..debugIsWindows = true
+      ..debugIsMacOS = false
+      ..debugIsLinux = false;
+    messenger.setMockMethodCallHandler(native, (call) async {
+      if (call.method == 'trayInit') throw PlatformException(code: 'tray-unavailable');
+      return call.method == 'getAutoStart' ? true : null;
+    });
+    messenger.setMockMethodCallHandler(wm, (call) async {
+      events.add(call.method);
+      if (call.method == 'show') {
+        await messenger.handlePlatformMessage(
+          native.name,
+          native.codec.encodeMethodCall(const MethodCall('onTrayAction', 'restored')),
+          (_) {},
+        );
+      }
+      return call.method.startsWith('is') ? false : null;
+    });
+    expect(await window.init(startMinimized: true), isTrue);
+    expect(events, containsAllInOrder(['setBounds', 'show', 'focus']));
+  });
+
   for (final (name, isMac, openedAtLogin, minimized, hasTray, foreground) in [
     ('regular foreground', false, false, false, true, true),
     ('explicit minimized', false, false, true, true, false),
