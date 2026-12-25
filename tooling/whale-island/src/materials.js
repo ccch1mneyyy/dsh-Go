@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { roundedRectPath } from './canvas_paths.js';
 import {
   THEME_PRESETS,
   WHALE_PALETTE_PRESETS,
@@ -1520,7 +1521,7 @@ export function createChatScreen({ serialNo = 42, handle = 'stargazer', daysToge
       ctx.fillStyle = isUser ? '#264373' : '#182a47';
       const x = isUser ? 58 : 18;
       ctx.beginPath();
-      ctx.roundRect(x, y, 308, 52, 12);
+      roundedRectPath(ctx, x, y, 308, 52, 12);
       ctx.fill();
       ctx.fillStyle = isUser ? '#e8f1ff' : '#c9e0ff';
       ctx.font = '500 19px "Microsoft YaHei", sans-serif';
@@ -1816,7 +1817,7 @@ export function createWindowGoboMaterial(windowStyle = 'arched_french') {
       const a = 0.14 + (layers - i) * 0.11;
       ctx.fillStyle = `rgba(255,255,255,${a.toFixed(3)})`;
       ctx.beginPath();
-      ctx.roundRect(x - pad, y - pad, w + pad * 2, h + pad * 2, 10 + pad * 0.6);
+      roundedRectPath(ctx, x - pad, y - pad, w + pad * 2, h + pad * 2, 10 + pad * 0.6);
       ctx.fill();
     }
   }
