@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:dsh_app/state/computers_state.dart';
+import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/hive_room_cache.dart';
 import 'package:dsh_app/state/hive_state.dart';
 import 'package:dsh_client/dsh_client.dart';
@@ -15,6 +17,29 @@ class _Selected extends HiveWatch {
 }
 
 void main() {
+  test('only confirmed Relay identities or matching paired keys may cache', () {
+    const user = RelayUser(id: 'account', displayName: 'user');
+    const paired = PairedComputer(id: 'pc', name: 'same', key: 'known');
+    const other = PairedComputer(id: 'other', name: 'same', key: 'different');
+    const host = RelayHost(id: 'h', name: 'same', online: true, identityKey: 'known');
+    const account = RelayAccountState(user: user, hosts: [host]);
+    expect(confirmedHiveKey(account, host), 'known');
+    expect(confirmedHiveKey(account, host, paired: paired), 'known');
+    expect(confirmedHiveKey(account, host, paired: other), isNull);
+    expect(confirmedHiveKey(const RelayAccountState(hosts: [host]), host), isNull);
+    expect(confirmedHiveKey(const RelayAccountState(user: user), host), isNull);
+    expect(confirmedHiveKey(const RelayAccountState(user: user, hosts: [host], hostsFailed: true), host), isNull);
+    const changed = RelayHost(id: 'h', name: 'same', online: true, identityKey: 'known', trust: RelayTrust.keyChanged);
+    expect(
+      confirmedHiveKey(
+        const RelayAccountState(user: user, hosts: [changed]),
+        changed,
+        paired: paired,
+      ),
+      isNull,
+    );
+  });
+
   test('a later cache instance waits for earlier writes and merges incomplete checkpoints', () async {
     final root = await Directory.systemTemp.createTemp();
     addTearDown(() => root.delete(recursive: true));
@@ -42,8 +67,14 @@ void main() {
     sources.last = HiveSource(host: pc.host, name: pc.name, phone: false, view: pc.view, watch: watch);
     final holder = _Selected('none');
     addTearDown(holder.dispose);
-    final copy = HiveHostView(id: 'copy', name: 'copy', agents: const [], sessions: const [],
-      rooms: {chosen: pc.view.rooms[chosen]!}, talk: const []);
+    final copy = HiveHostView(
+      id: 'copy',
+      name: 'copy',
+      agents: const [],
+      sessions: const [],
+      rooms: {chosen: pc.view.rooms[chosen]!},
+      talk: const [],
+    );
     sources.add(HiveSource(host: pc.host, name: pc.name, phone: false, view: pc.view, watch: watch));
     sources[1] = HiveSource(host: pc.host, name: 'copy', phone: false, view: copy, watch: holder);
     final after = HiveModel.of(sources);

@@ -8,27 +8,65 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'account_state.dart';
+import 'computers_state.dart';
+import 'connection_state.dart';
+import 'hosts_state.dart';
+import 'unified_hosts.dart';
 import 'read_list_identity.dart';
 
-final hiveRoomCacheProvider = Provider<HiveRoomCache?>((ref) => null);
+final hiveRoomCacheProvider = Provider.autoDispose.family<HiveRoomCache?, DshClient>((ref, client) => null);
 final activeHiveWatchesProvider = Provider((ref) => <HiveWatch>{});
 
-final _scopeProvider = Provider<ReadListIdentity?>((ref) {
-  final account = ref.watch(accountProvider);
-  if (!ref.read(accountProvider.notifier).readListIdentityKnown) return null;
-  final id = switch (account.phase) {
-    AccountPhase.signedIn => account.profile?.id,
-    AccountPhase.signedOut || AccountPhase.unsupported => '',
-    _ => null,
-  };
-  if (id == null) return null;
-  return ReadListIdentity.of(['hive', account.phase.name, id]);
-});
+String? confirmedHiveKey(RelayAccountState account, RelayHost host, {PairedComputer? paired}) {
+  if (!account.signedIn ||
+      account.loggingIn ||
+      account.hostsFailed ||
+      account.user!.id.isEmpty ||
+      account.hostById(host.id) != host ||
+      host.identityKey?.isNotEmpty != true ||
+      host.trust == RelayTrust.keyChanged) {
+    return null;
+  }
+  if (paired != null ? paired.key != host.identityKey : host.trust != RelayTrust.pinned) return null;
+  return host.identityKey;
+}
 
-final diskHiveRoomCache = hiveRoomCacheProvider.overrideWith((ref) {
-  final scope = ref.watch(_scopeProvider);
-  if (scope == null) return null;
-  return DiskHiveRoomCache(scope.digest, getApplicationCacheDirectory);
+final diskHiveRoomCache = hiveRoomCacheProvider.overrideWith((ref, client) {
+  final account = ref.watch(accountProvider);
+  final controller = ref.read(accountProvider.notifier);
+  if (!controller.readListIdentityKnown) return null;
+  final id = account.profile?.id ?? '';
+  final scope = ['hive-v2', account.phase.name, id];
+  if (!controller.readListIdentityFor(client)) {
+    final relay = ref.watch(relayAccountProvider);
+    if (relay.isLoading || relay.hasError || relay.value == null) return null;
+    final state = relay.value!;
+    bool owns(HostRef host) {
+      final provider = remoteConnectionProvider(host);
+      if (!ref.exists(provider)) return false;
+      final current = ref.watch(provider);
+      return !current.isLoading && !current.hasError && identical(current.value?.client, client);
+    }
+
+    String? key;
+    for (final host in state.hosts) {
+      if (owns(HostRef.relay(host.id, name: host.name))) {
+        key = confirmedHiveKey(state, host);
+        break;
+      }
+    }
+    if (key == null) {
+      for (final paired in ref.watch(computersProvider).computers) {
+        if (!owns(HostRef.computer(paired.id))) continue;
+        final host = matchingRelayHost(paired, state.hosts);
+        if (host != null) key = confirmedHiveKey(state, host, paired: paired);
+        break;
+      }
+    }
+    if (key == null) return null;
+    scope.addAll([state.server, state.user!.provider ?? '', state.user!.id, key]);
+  }
+  return DiskHiveRoomCache(ReadListIdentity.of(scope).digest, getApplicationCacheDirectory);
 });
 
 /// The node is minted at Host startup. A different process must start at zero.

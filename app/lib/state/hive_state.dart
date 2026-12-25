@@ -40,7 +40,7 @@ final _passed = RegExp(r'^[^/]+/(hive$|talk$|t/|to/)');
 final hiveWatchProvider = Provider.autoDispose.family<HiveWatch, DshClient>((ref, client) {
   final watch = HiveWatch(
     client.openAgentChannel(node: ref.watch(_hiveNodeProvider)),
-    cache: ref.watch(hiveRoomCacheProvider),
+    cache: ref.watch(hiveRoomCacheProvider(client)),
   );
   final watches = ref.read(activeHiveWatchesProvider)..add(watch);
   ref.onDispose(() {
