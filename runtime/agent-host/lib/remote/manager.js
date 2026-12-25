@@ -77,6 +77,7 @@ export class RemoteManager extends EventEmitter {
   #refreshPromises = new Map(); // role ('host'|'client') -> Promise<string>
   #hosts = [];
   #roomRevoked = new WeakSet();
+  #roomKeys = new WeakMap();
   #authGen = 0;
   #oauthSeq = 0;
   #oauthPending = null; // AbortController while startOAuthQr is in-flight
@@ -896,8 +897,11 @@ export class RemoteManager extends EventEmitter {
     for (const tunnel of this.#peerPool.roomCandidates()) {
       const id = tunnel.hostId;
       const host = detailed.find(h => h.id === id);
-      if (!host || denied.has(id) || (host.identityKey && tunnel.hostIdentityKey && host.identityKey !== tunnel.hostIdentityKey)) {
+      const expected = tunnel.hostIdentityKey ?? this.#store.pins[id]?.identityKey ?? this.#roomKeys.get(tunnel);
+      if (!host || denied.has(id) || (host.identityKey && expected && host.identityKey !== expected)) {
         this.#roomRevoked.add(tunnel);
+      } else if (host.identityKey && !tunnel.hostIdentityKey) {
+        this.#roomKeys.set(tunnel, host.identityKey);
       }
     }
     this.#changedSoon();
@@ -956,6 +960,7 @@ export class RemoteManager extends EventEmitter {
       if (seen.has(node)) { targets.delete(node); continue; }
       seen.add(node);
       if (!node || tunnel.roomNode !== node || this.#roomRevoked.has(tunnel) || !tunnel.hostIdentityKey
+        || (this.#roomKeys.has(tunnel) && this.#roomKeys.get(tunnel) !== tunnel.hostIdentityKey)
         || pins[id]?.identityKey !== tunnel.hostIdentityKey) continue;
       targets.set(node, tunnel);
     }
