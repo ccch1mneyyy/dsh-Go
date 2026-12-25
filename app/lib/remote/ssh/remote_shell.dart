@@ -36,6 +36,13 @@ abstract interface class RemotePlatformShell implements RemoteShell {
 /// A URL query value ends at a query separator, fragment or whitespace.
 String redactRemoteTokens(String text) => text.replaceAll(RegExp(r'token=[^\s&#]+', caseSensitive: false), 'token=•••');
 
+/// The launcher refused a managed-state namespace change before the body.
+const managedHomeConflict =
+    'DSHAPP managed-home-conflict: login profile changed HOME; existing managed state must be reconciled before reconnecting.';
+
+bool isManagedHomeConflict(RemoteExecResult result) =>
+    result.exitCode == 65 && const LineSplitter().convert(result.stderr).contains(managedHomeConflict);
+
 /// Single-quotes [value] for POSIX sh.
 String shQuote(String value) => "'${value.replaceAll("'", r"'\''")}'";
 
@@ -44,6 +51,20 @@ String shQuote(String value) => "'${value.replaceAll("'", r"'\''")}'";
 String _accountWord(String value) {
   final escaped = value.replaceAllMapped(RegExp(r"['\\]"), (match) => "'\\${match[0]}'");
   return "'$escaped'";
+}
+
+// The SSH account shell may be csh/tcsh, where a literal newline in a
+// quoted word terminates the command. Pass only single-line POSIX printf
+// escapes; the first sh decodes the original bytes without consuming stdin.
+// Other printable characters remain literal to keep long exec commands small.
+String _wireWord(String value) {
+  final encoded = value.runes.map((rune) {
+    if (rune < 32 || rune == 39 || rune == 92 || rune == 33 || rune == 127) {
+      return r'\0' + rune.toRadixString(8).padLeft(3, '0');
+    }
+    return String.fromCharCode(rune);
+  }).join();
+  return "'$encoded'";
 }
 
 /// Load startup files with their owner's shell; interpret only our script
@@ -55,15 +76,37 @@ String loginShell(String script) {
     if [ -f "$SHELL" ] && [ -x "$SHELL" ]; then
       DSHAPP_POSIX_SH=$(command -v sh) || exit 127
       case "$DSHAPP_POSIX_SH" in /*) ;; *) DSHAPP_POSIX_SH="$PWD/$DSHAPP_POSIX_SH";; esac
-      export DSHAPP_POSIX_SH
+      DSHAPP_ACCOUNT_HOME=${HOME-}
+      export DSHAPP_POSIX_SH DSHAPP_ACCOUNT_HOME
       exec "$SHELL" -lc '"$DSHAPP_POSIX_SH" -c '"$1"
     fi ;;
 esac
+unset DSHAPP_ACCOUNT_HOME
 exec sh -c "exec sh -lc $1"''';
   // One shell word, already quoted for either login path. The fallback
   // runs the original login sh with the original body, not a child of it.
-  final scriptWord = _accountWord(script);
-  return 'sh -c ${_accountWord(launch)} sh ${_accountWord(scriptWord)}';
+  const verifyHome =
+      r'''
+if [ -n "${DSHAPP_ACCOUNT_HOME-}" ] && [ "${HOME-}" != "$DSHAPP_ACCOUNT_HOME" ]; then
+  oldPhysical=$(cd -P "$DSHAPP_ACCOUNT_HOME" 2>/dev/null && pwd -P)
+  newPhysical=$(cd -P "${HOME-}" 2>/dev/null && pwd -P)
+  if [ -z "$oldPhysical" ] || [ "$oldPhysical" != "$newPhysical" ]; then
+    for managed in "$DSHAPP_ACCOUNT_HOME/.dsh-app-remote" "$DSHAPP_ACCOUNT_HOME/.dsh-go/host" "$DSHAPP_ACCOUNT_HOME/.dsh-go/agents"; do
+      if [ -e "$managed" ] || [ -L "$managed" ]; then
+        printf '%s\n' '''
+      "'$managedHomeConflict'"
+      r''' >&2
+        exit 65
+      fi
+    done
+  fi
+fi
+unset DSHAPP_ACCOUNT_HOME
+''';
+  final scriptWord = _accountWord('$verifyHome\n$script');
+  // Append a sentinel so command substitution preserves trailing newlines.
+  const decode = r'a=$(printf "%b" "$1"; printf .); b=$(printf "%b" "$2"; printf .); exec sh -c "${a%.}" sh "${b%.}"';
+  return "sh -c '$decode' sh ${_wireWord(launch)} ${_wireWord(scriptWord)}";
 }
 
 /// Runs scripts with the local `/bin/sh` (tests, and a "remote" that is this

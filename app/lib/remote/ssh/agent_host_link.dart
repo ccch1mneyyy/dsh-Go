@@ -149,6 +149,9 @@ OUT=\$(cd "\$H" && "\$NODE" "\$H/host/versions/$hash/bin/dsh-go-agents.js" unins
     final result = transport is RemoteBootstrapShell
         ? await (transport as RemoteBootstrapShell).runBootstrap(full, timeout: timeout)
         : await transport.run(full, timeout: timeout);
+    if (isManagedHomeConflict(result)) {
+      throw const AgentHostException(AgentHostFailure.failed, managedHomeConflict);
+    }
     if (!result.stdout.contains('DSHAPP ready')) {
       throw AgentHostException(AgentHostFailure.noShell, result.stderr.trim());
     }

@@ -478,6 +478,7 @@ void main() {
     'bash': '/bin/bash',
     'zsh': '/bin/zsh',
     'fish': Platform.environment['DSH_TEST_FISH'] ?? '/usr/bin/fish',
+    'tcsh': Platform.environment['DSH_TEST_TCSH'] ?? '/usr/bin/tcsh',
   };
   for (final shell in accountShells.entries) {
     test(
@@ -500,7 +501,7 @@ void main() {
           File('${nativeHome.path}/.dsh-go/agents/host.json').writeAsStringSync('{}');
           const useHome = r'export HOME="$HOME/login home"';
           final profile = File('${home.path}/.profile');
-          if (shell.key == 'sh') {
+          if (shell.key == 'sh' || shell.key == 'tcsh') {
             profile.writeAsStringSync(useHome);
           } else {
             profile.writeAsStringSync('${'\n' * 29}value=HOME\n${r'export HOME="${!value}/login home"'}\n');
@@ -576,6 +577,60 @@ void main() {
         },
       );
     }
+  }
+
+  for (final action in ['probe', 'start', 'stop', 'find']) {
+    test('managed state is not mistaken for absence when native login changes HOME ($action)', () async {
+      final home = Directory.systemTemp.createTempSync('dsh-login-home-conflict-');
+      final h = _Harness();
+      final link = AgentHostLink(() async => h.transport);
+      try {
+        final old = Directory('${home.path}/.dsh-app-remote')..createSync();
+        final marker = File('${old.path}/web.pid')..writeAsStringSync('synthetic-old');
+        final next = Directory('${home.path}/new home')..createSync();
+        File(
+          '${home.path}/.bash_profile',
+        ).writeAsStringSync("printf 'synthetic-profile-token=fixture-only\\n' >&2\nexport HOME=${shQuote(next.path)}");
+        final bootstrap = RemoteDshBootstrap(
+          h.transport,
+          launchCommand:
+              "printf '%s\\n' ${shQuote('dsh web: http://127.0.0.1:43123/?token=synthetic-only')} "
+              r'> "$D/web.log"; :',
+          startTimeout: const Duration(seconds: 3),
+        );
+        final outcome = _Outcome<Object?>(switch (action) {
+          'probe' => bootstrap.probe(),
+          'start' => bootstrap.start(),
+          'stop' => bootstrap.stop().then((_) => null),
+          _ => link.find(),
+        });
+        await pumpEventQueue();
+        final ran = await Process.run(
+          '/bin/bash',
+          ['-c', h.execution.command],
+          environment: _loginEnvironment(home, '/bin/bash'),
+          includeParentEnvironment: false,
+        );
+        h.execution.channel.text(ran.stdout as String);
+        h.execution.channel.text(ran.stderr as String, stderr: true);
+        h.execution.channel.finish(ran.exitCode);
+        await pumpEventQueue();
+        expect(ran.exitCode, 65);
+        expect(ran.stderr, contains(managedHomeConflict));
+        expect(ran.stderr, contains('fixture-only'));
+        expect(ran.stdout, isNot(contains('DSHAPP ready')));
+        expect(outcome.settled, isTrue);
+        expect(outcome.error, action == 'find' ? isA<AgentHostException>() : isA<HostLinkError>());
+        expect(outcome.error.toString(), isNot(contains('fixture-only')));
+        expect(outcome.error.toString(), contains(managedHomeConflict));
+        expect(marker.readAsStringSync(), 'synthetic-old');
+        expect(next.listSync(), isEmpty);
+      } finally {
+        await link.close();
+        await h.dispose();
+        home.deleteSync(recursive: true);
+      }
+    });
   }
 
   testWidgets('ordinary run keeps waiting for EOF and retains exact output', (tester) async {
