@@ -115,6 +115,9 @@ class _RoomPageState extends ConsumerState<RoomPage> {
       );
     }
     final view = room.view, watch = room.source.watch, wide = size.width >= HivePage.wideMin;
+    if (ModalRoute.isCurrentOf(context) == true && TickerMode.valuesOf(context).enabled) {
+      watch?.selectRoom(room.id, from: room.source.view);
+    }
     void enter(HiveCell cell) => _enter(model, room, cell);
 
     final talk = Column(
