@@ -32,6 +32,8 @@ Future<void> _until(bool Function() reached) async {
   expect(reached(), isTrue, reason: 'expected observable event did not arrive');
 }
 
+class _RealSdkHttp extends HttpOverrides {}
+
 class _Settings extends SpeechVoiceSettingsController {
   @override
   CompanionVoiceSettings build() => _custom;
@@ -154,6 +156,58 @@ void main() {
     await _until(() => player.played.length == 2);
     expect(player.played, ['a', 'b']);
     player.done('b');
+  });
+
+  test('a linked transport ArgumentError is a safe preview result rather than an escaping exception', () async {
+    final (speaker, player) = await _rig((r) async {
+      if (r.method == 'GET') throw ArgumentError('synthetic private link detail');
+      return http.Response(jsonEncode({'link': 'https://clip.invalid/fixture'}), 200);
+    }, settings: _custom.copyWith(customField: 'link'));
+    expect(await speaker.preview(_custom.copyWith(customField: 'link'), 'preview'), 'invalid custom voice response');
+    expect(player.played, isEmpty);
+  });
+
+  test('an empty-host audio link cannot strand subsequent queued lines', () async {
+    Object? sdkFailure;
+    final asked = <String>[];
+    final (speaker, player) = await _rig((r) async {
+      if (r.method == 'GET' && r.url.host.isEmpty) {
+        // The SDK itself rejects this malformed URI before doing any network I/O.
+        final sdk = _RealSdkHttp().createHttpClient(null);
+        try {
+          await sdk.getUrl(r.url);
+        } catch (error) {
+          sdkFailure = error;
+          rethrow;
+        } finally {
+          sdk.close(force: true);
+        }
+      }
+      final text = _text(r);
+      asked.add(text);
+      return http.Response(jsonEncode({'link': text == 'bad' ? 'https:///fixture' : 'SUQzAA=='}), 200);
+    }, settings: _custom.copyWith(customField: 'link'));
+    speaker
+      ..speak('bad', 'bad')
+      ..speak('next', 'good');
+    await _until(() => player.played.contains('next'));
+    expect(player.spoken, ['bad']);
+    expect(player.played, ['next']);
+    expect(sdkFailure, isA<ArgumentError>());
+    expect(asked, ['bad', 'good']);
+  });
+
+  test('unexpected linked response failure remains local to one line', () async {
+    final (speaker, player) = await _rig((r) async {
+      if (r.method == 'GET') throw StateError('synthetic private link detail');
+      return http.Response(jsonEncode({'link': _text(r) == 'bad' ? 'https://clip.invalid/fixture' : 'SUQzAA=='}), 200);
+    }, settings: _custom.copyWith(customField: 'link'));
+    speaker
+      ..speak('bad', 'bad')
+      ..speak('next', 'good');
+    await _until(() => player.played.contains('next'));
+    expect(player.spoken, ['bad']);
+    expect(player.played, ['next']);
   });
 
   test('ownership includes the linked GET, not just the first response', () async {

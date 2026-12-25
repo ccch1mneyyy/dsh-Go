@@ -681,6 +681,15 @@ Future<Uint8List> _fromJson(Uint8List body, String path, http.Client client, Dur
       return audio.bodyBytes;
     } on TimeoutException {
       throw const CompanionVoiceError('timeout');
+    } on CompanionVoiceError {
+      rethrow;
+    } on ArgumentError {
+      throw const CompanionVoiceError('invalid custom voice response');
+    } on FormatException {
+      throw const CompanionVoiceError('invalid custom voice response');
+    } on Object {
+      // Transport messages may include the provider's signed audio link.
+      throw const CompanionVoiceError('custom voice download failed');
     }
   }
   final data = node.contains(',') && node.startsWith('data:') ? node.substring(node.indexOf(',') + 1) : node;
