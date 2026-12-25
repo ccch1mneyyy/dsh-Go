@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:dsh_app/companion/companion_light.dart' show CompanionHostError, CompanionHostFailure;
 import 'package:dsh_app/companion/companion_memory_worker.dart'
-    show CompanionAuxiliaryError, CompanionAuxiliaryReply, CompanionMemoryTransport;
+    show CompanionAuxiliaryError, CompanionAuxiliaryProblem, CompanionAuxiliaryReply, CompanionMemoryTransport;
 import 'package:dsh_app/companion/companion_pack.dart' show companionBundledCharacterKey;
 import 'package:dsh_app/companion/companion_state.dart';
 import 'package:dsh_app/companion/social/social_models.dart';
@@ -338,7 +338,7 @@ void main() {
             'reported': {'inputTokens': 17, 'outputTokens': 9},
           },
         ], terminal: terminal),
-        error: CompanionAuxiliaryError(configuration: false, notSent: false, terminal: terminal),
+        error: CompanionAuxiliaryError(problem: CompanionAuxiliaryProblem.other, notSent: false, terminal: terminal),
       );
       await expectLater(
         _porch(
@@ -371,6 +371,7 @@ void main() {
     (429, 'rate-limited', SocialFailure.rateLimited),
     (503, null, SocialFailure.offline),
     (403, 'companion/auxiliary-forbidden', SocialFailure.offline),
+    (404, 'companion/auxiliary-model-unavailable', SocialFailure.noModel),
     (409, 'companion/auxiliary-busy', SocialFailure.rateLimited),
   ]) {
     test('discovery $status/${code ?? 'plain'} reports $failure without a model POST or usage', () async {

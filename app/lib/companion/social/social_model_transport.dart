@@ -8,7 +8,7 @@ import '../../l10n/l10n.dart';
 import '../../state/companion_agent_state.dart' show companionSocialRouteProvider;
 import '../../usage/usage_stats.dart';
 import '../companion_light.dart' show CompanionHostError, CompanionHostFailure, CompanionUsage;
-import '../companion_memory_worker.dart' show CompanionAuxiliaryError, CompanionMemoryTransport;
+import '../companion_memory_worker.dart' show CompanionAuxiliaryError, CompanionAuxiliaryProblem, CompanionMemoryTransport;
 import 'social_generation.dart';
 import 'social_types.dart' show SocialException, SocialFailure, VisitCancelled;
 
@@ -25,9 +25,11 @@ SocialModel socialModel(Ref ref) {
     try {
       transport = await ref.read(companionSocialRouteProvider)();
     } on CompanionHostError catch (error) {
-      throw SocialException(
-        error.hostFailure == CompanionHostFailure.busy ? SocialFailure.rateLimited : SocialFailure.offline,
-      );
+      throw SocialException(switch (error.hostFailure) {
+        CompanionHostFailure.busy => SocialFailure.rateLimited,
+        CompanionHostFailure.modelUnavailable => SocialFailure.noModel,
+        _ => SocialFailure.offline,
+      });
     } on DshClosedException {
       throw const SocialException(SocialFailure.offline);
     }
@@ -75,8 +77,11 @@ SocialModel socialModel(Ref ref) {
       if (const {'companion/auxiliary-busy', 'RATE_LIMIT'}.contains(error.code) || status == 429 || rejection != null) {
         throw const SocialException(SocialFailure.rateLimited);
       }
-      if (status == 413 || error.code == 'request-limit') throw const SocialReplyUnavailable();
-      throw SocialException(error.configuration ? SocialFailure.noModel : SocialFailure.offline);
+      throw switch (error.problem) {
+        CompanionAuxiliaryProblem.route => const SocialException(SocialFailure.noModel),
+        CompanionAuxiliaryProblem.request => const SocialReplyUnavailable(),
+        CompanionAuxiliaryProblem.other => const SocialException(SocialFailure.offline),
+      };
     } finally {
       final usage = pendingUsage;
       if (usage != null && !definitelyNotSent && ref.mounted) {

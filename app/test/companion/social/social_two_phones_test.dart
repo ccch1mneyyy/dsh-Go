@@ -7,6 +7,8 @@ import 'package:crypto/crypto.dart';
 import 'package:dsh_app/companion/companion_float.dart' show companionPackNameProvider;
 import 'package:dsh_app/companion/companion_local.dart';
 import 'package:dsh_app/companion/companion_memory.dart';
+import 'package:dsh_app/companion/companion_memory_worker.dart' show CompanionLightMemoryTransport;
+import 'package:dsh_app/companion/companion_mind.dart' show CompanionMind;
 import 'package:dsh_app/companion/companion_roster.dart';
 import 'package:dsh_app/companion/companion_state.dart' show companionNameProvider, companionPersonaProvider;
 import 'package:dsh_app/companion/social/companion_social_controller.dart';
@@ -24,6 +26,7 @@ import 'package:dsh_app/companion/social/social_store.dart';
 import 'package:dsh_app/companion/social/social_visit.dart';
 import 'package:dsh_app/companion/social/social_visit_memory.dart';
 import 'package:dsh_app/remote/secret_store.dart';
+import 'package:dsh_app/state/companion_agent_state.dart' show companionSocialRouteProvider;
 import 'package:dsh_app/state/easter_egg_state.dart';
 import 'package:dsh_app/state/slim_mode_state.dart';
 import 'package:dsh_app/state/workshop_account_state.dart';
@@ -2135,6 +2138,46 @@ void main() {
     expect(store.pendingVisits(), isEmpty);
     expect(hostRunner.calls, isEmpty);
   });
+
+  for (final afterOpening in [false, true]) {
+    test('a configured model rejecting one line keeps the same outing (after opening: $afterOpening)', () async {
+      var calls = 0;
+      final route = CompanionLightMemoryTransport(
+        mind: const CompanionMind.deepseek(apiKey: 'fixture-key'),
+        client: () => MockClient((_) async {
+          calls++;
+          return http.Response('Unsupported request parameter.', 422);
+        }),
+      );
+      final porch = ProviderContainer(overrides: [companionSocialRouteProvider.overrideWithValue(() async => route)]);
+      addTearDown(porch.dispose);
+      if (afterOpening) {
+        await enableDialogues();
+        await openDialogue();
+        await syncReply(host, guest);
+      }
+      guest.visitModel = porch.read(visitRunnerProvider);
+      guest.restart();
+      await guest.actions.sync();
+      if (!afterOpening) {
+        await pair();
+        await guest.actions.sendVisit(host.id, gift: VisitGift.tea);
+      }
+      await guest.until((s) => s.visitFailure != null);
+      expect(guest.state.visitFailure, SocialFailure.visitFailed);
+      expect(guest.state.hasRetryableVisits, isTrue);
+      final trip = guest.state.outing!;
+      expect(trip.neighbor.card.fishId, host.id);
+      final acceptedText = afterOpening ? _dialogueLines.take(2).map((line) => line.text) : const <String>[];
+      expect(trip.transcript.map((line) => line.text), acceptedText);
+      await guest.actions.sync();
+      expect(calls, 1);
+      await guest.actions.retryVisit(visitId: trip.visitId!);
+      await guest.until((s) => s.hasRetryableVisits && calls == 2);
+      expect(guest.state.outing!.visitId, trip.visitId);
+      expect(guest.state.outing!.transcript.map((line) => line.text), acceptedText);
+    });
+  }
 
   for (final role in VisitSpeaker.values) {
     test('asynchronous ${role.name} missing model waits for an explicit retry', () async {

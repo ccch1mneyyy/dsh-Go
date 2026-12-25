@@ -496,14 +496,33 @@ MemoryRow _pendingFollowup(CompanionMemoryStore store) {
 }
 
 void main() {
-  for (final (status, body, draft, failure) in [
-    (429, 'Slow down.', true, SocialFailure.rateLimited),
-    (429, {'message': 'Slow down.'}, true, SocialFailure.rateLimited),
-    (413, 'Request is too large.', false, SocialFailure.visitFailed),
-    (401, 'Unauthorized.', false, SocialFailure.noModel),
-    (503, 'Unavailable.', false, SocialFailure.offline),
+  Map<String, Object?> rejection(String code) => {'error': {'code': code}};
+  for (final (status, body, action, failure) in [
+    (429, 'Slow down.', 'card', SocialFailure.rateLimited),
+    (429, {'message': 'Slow down.'}, 'card', SocialFailure.rateLimited),
+    (413, 'Request is too large.', 'visit', SocialFailure.visitFailed),
+    (401, 'Unauthorized.', 'visit', SocialFailure.noModel),
+    (503, 'Unavailable.', 'visit', SocialFailure.offline),
+    (400, 'Invalid request parameters.', 'line', SocialFailure.visitFailed),
+    (422, 'Cannot process this request.', 'line', SocialFailure.visitFailed),
+    (403, 'Access denied.', 'line', SocialFailure.visitFailed),
+    (404, 'Not found.', 'line', SocialFailure.visitFailed),
+    (422, 'Cannot process this request.', 'card', SocialFailure.draftFailed),
+    (400, rejection('UNKNOWN_MODEL'), 'line', SocialFailure.noModel),
+    (400, rejection('UNSUPPORTED_REASONING_EFFORT'), 'line', SocialFailure.visitFailed),
+    (404, rejection('companion/auxiliary-request-unknown'), 'line', SocialFailure.visitFailed),
+    (403, rejection('companion/auxiliary-forbidden'), 'line', SocialFailure.visitFailed),
+    (404, rejection('companion/auxiliary-session-unavailable'), 'line', SocialFailure.visitFailed),
+    (400, rejection('CLIENT_UPGRADE_REQUIRED'), 'card', SocialFailure.draftFailed),
+    (403, rejection('ACCOUNT_QUOTA'), 'line', SocialFailure.visitFailed),
+    (403, rejection('QUOTA'), 'line', SocialFailure.visitFailed),
+    (429, rejection('QUOTA'), 'line', SocialFailure.rateLimited),
+    (403, rejection('SIWC_SIGN_IN_REQUIRED'), 'line', SocialFailure.noModel),
+    (404, rejection('companion/auxiliary-unavailable'), 'line', SocialFailure.visitFailed),
+    (400, rejection('COMPANION_AUXILIARY_UNAVAILABLE'), 'line', SocialFailure.visitFailed),
+    (404, rejection('companion/auxiliary-model-unavailable'), 'line', SocialFailure.noModel),
   ]) {
-    test('social ${draft ? "card" : "visit"} keeps Host HTTP $status (${body is String ? "text" : "JSON"})', () async {
+    test('social $action keeps Host HTTP $status ($body)', () async {
       final host = await _Host.start(generic: true);
       addTearDown(host.close);
       host.wireReply = {'status': status, 'body': body};
@@ -519,12 +538,18 @@ void main() {
       addTearDown(phone.dispose);
       const guest = SocialCard(fishId: 'g', fishName: 'Sprig', ownerAlias: 'Fern');
       const neighbor = SocialCard(fishId: 'h', fishName: 'Reed', ownerAlias: 'May');
-      await expectLater(
-        draft
-            ? phone.read(socialCardDrafterProvider).draft(base: guest, persona: '', variant: 0)
-            : phone.read(visitRunnerProvider).run(guest: guest, host: neighbor, gift: VisitGift.tea),
-        throwsA(isA<SocialException>().having((error) => error.failure, 'failure', failure)),
-      );
+      await expectLater(switch (action) {
+        'card' => phone.read(socialCardDrafterProvider).draft(base: guest, persona: '', variant: 0),
+        'line' => (phone.read(visitRunnerProvider) as AsyncVisitRunner).reply(
+          guest: guest,
+          host: neighbor,
+          selfRole: VisitSpeaker.guest,
+          persona: '',
+          prefix: const [VisitLine(VisitSpeaker.guest, 'Hello!'), VisitLine(VisitSpeaker.host, 'Welcome!')],
+          gift: VisitGift.none,
+        ),
+        _ => phone.read(visitRunnerProvider).run(guest: guest, host: neighbor, gift: VisitGift.tea),
+      }, throwsA(isA<SocialException>().having((error) => error.failure, 'failure', failure)));
       expect(host.posts, hasLength(1));
       expect(host.posts.single['kind'], 'followup');
       expect(usage.receipts, hasLength(1));
@@ -855,7 +880,7 @@ void main() {
       throwsA(
         isA<CompanionAuxiliaryError>()
             .having((e) => e.code, 'code', 'companion/auxiliary-busy')
-            .having((e) => e.configuration, 'configuration', false)
+            .having((e) => e.problem, 'problem', CompanionAuxiliaryProblem.other)
             .having((e) => e.notSent, 'notSent', true)
             .having((e) => e.terminal, 'terminal', 'preflight_error'),
       ),
@@ -884,7 +909,7 @@ void main() {
       throwsA(
         isA<CompanionAuxiliaryError>()
             .having((e) => e.code, 'code', 'INVALID_CREDENTIAL')
-            .having((e) => e.configuration, 'configuration', true)
+            .having((e) => e.problem, 'problem', CompanionAuxiliaryProblem.route)
             .having((e) => e.notSent, 'notSent', true),
       ),
     );
@@ -907,7 +932,7 @@ void main() {
       probe.call(transport),
       throwsA(
         isA<CompanionAuxiliaryError>()
-            .having((e) => e.configuration, 'configuration', true)
+            .having((e) => e.problem, 'problem', CompanionAuxiliaryProblem.route)
             .having((e) => e.notSent, 'notSent', false),
       ),
     );

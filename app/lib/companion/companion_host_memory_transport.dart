@@ -97,7 +97,7 @@ class CompanionHostMemoryTransport implements CompanionAgentModelTransport {
       if (!current) throw const DshClosedException('Companion Host route changed');
       if (!result.complete) {
         throw CompanionAuxiliaryError(
-          configuration: _configuration(result.errorCode, result.httpStatus),
+          problem: _hostProblem(result.errorCode, result.httpStatus),
           notSent: result.dispatched == false,
           terminal: result.terminal,
           code: result.errorCode,
@@ -109,7 +109,7 @@ class CompanionHostMemoryTransport implements CompanionAgentModelTransport {
       return CompanionAuxiliaryReply(text: result.text, terminal: result.terminal, complete: result.complete);
     } on CompanionAuxiliaryFailure catch (error) {
       throw CompanionAuxiliaryError(
-        configuration: _configuration(error.code, error.httpStatus),
+        problem: _hostProblem(error.code, error.httpStatus),
         notSent: error.notSent,
         terminal: error.terminal,
         code: error.code,
@@ -121,24 +121,18 @@ class CompanionHostMemoryTransport implements CompanionAgentModelTransport {
   }
 }
 
-bool _configuration(String? code, int? status) =>
-    const {400, 401, 403, 404, 413, 422}.contains(status) ||
-    const {
-      'route-unavailable',
-      'invalid-request',
-      'request-limit',
-      'companion/auxiliary-forbidden',
-      'companion/auxiliary-unavailable',
-      'companion/auxiliary-model-unavailable',
-      'companion/auxiliary-session-unavailable',
-      'INVALID_CREDENTIAL',
-      'MISSING_CREDENTIAL',
-      'AUTH',
-      'UNKNOWN_MODEL',
-      'NO_ADAPTER',
-      'MODEL_UNSUPPORTED',
-      'CLIENT_UPGRADE_REQUIRED',
-      'UNSUPPORTED_REASONING_EFFORT',
-      'INVALID_REQUEST',
-      'COMPANION_AUXILIARY_UNAVAILABLE',
-    }.contains(code);
+CompanionAuxiliaryProblem _hostProblem(String? code, int? status) {
+  // Discovery and a started round must agree which Host failures are about the selected model.
+  final host = companionHostFailure(code);
+  if (host == CompanionHostFailure.modelUnavailable) return CompanionAuxiliaryProblem.route;
+  if (host == CompanionHostFailure.unavailable) return CompanionAuxiliaryProblem.request;
+  return switch (code) {
+    'invalid-request' || 'request-limit' || 'UNSUPPORTED_REASONING_EFFORT' || 'QUOTA' || 'ACCOUNT_QUOTA' ||
+    'INVALID_REQUEST' => CompanionAuxiliaryProblem.request,
+    'INVALID_CREDENTIAL' || 'MISSING_CREDENTIAL' || 'SIWC_SIGN_IN_REQUIRED' || 'AUTH' || 'NO_ADAPTER' ||
+    'MODEL_UNSUPPORTED' => CompanionAuxiliaryProblem.route,
+    // An unqualified 403/404 can describe the request (a missing receipt, for
+    // example). Don't diagnose a missing model without a more specific reason.
+    _ => CompanionAuxiliaryProblem.fromStatus(status),
+  };
+}
