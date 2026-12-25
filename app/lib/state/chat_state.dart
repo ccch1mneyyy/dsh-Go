@@ -24,6 +24,7 @@ import 'session_detail_state.dart';
 import 'talk_days_state.dart';
 
 part 'chat_compaction.dart';
+part 'chat_receipt_watch.dart';
 
 /// How a message sent while a turn is running reaches the agent.
 enum SendMode {
@@ -543,6 +544,36 @@ class ChatController extends Notifier<ChatState> {
   /// fresh baseline did not.
   final _delivering = <String>{};
 
+  _ChatReceiptWatch? _receiptWatch;
+
+  void _retireEchoChecks() {
+    _receiptWatch?.pause();
+    _receiptWatch = null;
+  }
+
+  // A queue placement or claim confirms acceptance, not completion. The
+  // logical feed can fall silent after either one.
+  bool _unsettledReceipt(PendingPrompt p) => !p.failed && !_withdrawn.contains(p.requestId);
+  bool _needsEcho(String id) => _pending.any((p) => p.requestId == id && _unsettledReceipt(p));
+
+  final _userWrites = <Object>{};
+
+  Future<T> _holdUserWrite<T>(Future<T> Function() action) async {
+    final lease = Object();
+    _userWrites.add(lease);
+    try {
+      return await action();
+    } finally {
+      _userWrites.remove(lease);
+    }
+  }
+
+  void _expectEcho(_ChatOperation op, String id, {int after = -1}) {
+    // Without a live mux identity a later HTTP result has no verifiable owner.
+    if (op.generation == null || !_currentOperation(op) || !_needsEcho(id)) return;
+    (_receiptWatch ??= _ChatReceiptWatch(this, _ChatOperation(op.ref, op.client, op.syncScope))).add(id, after: after);
+  }
+
   /// Our prompts taken out of the inbox to be sent again ([_takeOut]): their
   /// bubbles stay, as 「发送中」, until they are back.
   final _moving = <String, _ChatOperation>{};
@@ -681,6 +712,7 @@ class ChatController extends Notifier<ChatState> {
       // Invalidation runs before a lazy rebuild replaces the still-mounted Ref.
       _modelChange = null;
       _listenOwner = Object();
+      _retireEchoChecks();
       _finishUsageTurn(UsageOutcome.unknown);
       _followEpoch?.retire();
       if (!_syncReady.isCompleted) _syncReady.complete(false);
@@ -714,6 +746,13 @@ class ChatController extends Notifier<ChatState> {
       );
     });
     _conversationContinuation = ref.read(continuation);
+    ref.listen(appForegroundProvider, (_, foreground) {
+      if (foreground) {
+        _receiptWatch?.schedule();
+      } else {
+        _receiptWatch?.pause();
+      }
+    });
     _sameClock = ref.read(activeConnectionProvider).value!.isLocal;
     if (_sameClock) {
       _quiet = false;
@@ -809,6 +848,8 @@ class ChatController extends Notifier<ChatState> {
 
   void _markSyncing({SessionFollowEpoch? epoch, bool building = false}) {
     _finishUsageTurn(UsageOutcome.unknown);
+    _retireEchoChecks();
+    _userWrites.clear();
     _followEpoch?.retire();
     _followEpoch = epoch;
     _syncScope = Object();
@@ -853,14 +894,16 @@ class ChatController extends Notifier<ChatState> {
 
   /// Reopens the actual follow, even when the mux itself never disconnected.
   /// Deduplicated and bounded; only an applied fresh snapshot is success.
-  Future<bool> resync() {
+  Future<bool> resync() => _resync();
+
+  Future<bool> _resync({_EchoReceipt? receipt}) {
     if (_resyncFuture case final existing?) return existing;
     final client = _client;
     if (client == null) return Future.value(false);
     final owner = ref;
     final attempt = _resyncOwner = Object();
     state = state.copyWith(resyncing: true);
-    _listen(client, ref.read(runPulseProvider(sessionId)));
+    _listen(client, ref.read(runPulseProvider(sessionId)), receipt: receipt);
     final listener = _listenOwner;
     if (client.mux.state != DshConnectionState.connected) client.mux.reconnect();
     final ready = _syncReady.future;
@@ -899,7 +942,7 @@ class ChatController extends Notifier<ChatState> {
     }
   }
 
-  void _listen(DshClient client, RunPulse pulse, {bool building = false}) {
+  void _listen(DshClient client, RunPulse pulse, {bool building = false, _EchoReceipt? receipt}) {
     final owner = ref;
     final listener = _listenOwner = Object();
     _watchEnded = false;
@@ -1014,11 +1057,29 @@ class ChatController extends Notifier<ChatState> {
               _snapshotGeneration = client.mux.generation;
               _followSnapshot = event;
               _synchronized = true;
-              // One publication: no ready state containing the old inbox.
-              _publish(freshSnapshot: true);
+              // A proof for one ID says nothing about another concurrent
+              // write. Reconcile positives atomically; do not fail unproved
+              // siblings merely because they have not been journalled yet.
+              final cut = identical(receipt?.generation, _snapshotGeneration) ? receipt : null;
+              receipt = null;
+              // The new baseline wins inside its own window. External
+              // receipts may fill only the older, deliberately omitted
+              // prefix, never a conflicting or rewound fresh snapshot.
+              if (cut != null && event.cursor >= cut.through && event.hasMore && event.events.isNotEmpty) {
+                final first = event.events.first.seq;
+                _dropEchoed(cut.echoes.where((e) => e.seq < first));
+              }
+              _publish(freshSnapshot: true, keepUnconfirmed: cut?.checking ?? const {});
+              if (cut != null) {
+                final live = _ChatOperation(owner, client, _syncScope);
+                for (final id in cut.checking) {
+                  _expectEcho(live, id, after: cut.through);
+                }
+              }
               if (!_syncReady.isCompleted) _syncReady.complete(true);
               _activateInteraction();
             } else if (changed) {
+              if (event is SessionLogEvent) _receiptWatch?.observed();
               _schedule();
             }
           },
@@ -1287,7 +1348,7 @@ class ChatController extends Notifier<ChatState> {
     });
   }
 
-  void _publish({bool freshSnapshot = false}) {
+  void _publish({bool freshSnapshot = false, Set<String> keepUnconfirmed = const {}}) {
     _dirty = false;
     _moving.removeWhere((_, operation) => !_currentOperation(operation));
     final items = _transcript.items;
@@ -1319,6 +1380,7 @@ class ChatController extends Notifier<ChatState> {
       _pending = List.unmodifiable([
         for (final prompt in _pending)
           if (!prompt.failed &&
+              !keepUnconfirmed.contains(prompt.requestId) &&
               !_isMoving(prompt.requestId) &&
               !inbox.contains(prompt.requestId) &&
               !_claimedAt.containsKey(prompt.requestId))
@@ -1327,6 +1389,7 @@ class ChatController extends Notifier<ChatState> {
             prompt,
       ]);
     }
+    _receiptWatch?.prune();
     final pending = _placePending();
     state = ChatState(
       items: items,
@@ -1839,7 +1902,7 @@ class ChatController extends Notifier<ChatState> {
       for (final a in attachments)
         if (a.isImage) PromptImage.fromBytes(a.bytes, mediaType: a.mediaType!, name: a.name),
     ];
-    Future<void> prompt(List<PromptImage> images, ({List<String> receipts, List<String> paths}) files) {
+    Future<void> prompt(List<PromptImage> images, ({List<String> receipts, List<String> paths}) files) async {
       _requireCurrent(operation);
       if (deliveryAllowed != null && !deliveryAllowed()) {
         throw const DshClosedException('Prepared phone route source changed');
@@ -1848,7 +1911,7 @@ class ChatController extends Notifier<ChatState> {
       final content = paths.isEmpty
           ? text
           : [if (text.isNotEmpty) text, '${appL10n.stateWorkspaceFilesHint}\n$paths'].join('\n\n');
-      return client.prompt(
+      await client.prompt(
         sessionId,
         content,
         images: images,
@@ -1858,6 +1921,7 @@ class ChatController extends Notifier<ChatState> {
         // No clientTimeZone: DSH needs an IANA name, which Dart can't provide; the
         // local process already runs with TZ set from the device (RuntimeController).
       );
+      _expectEcho(operation, requestId);
     }
 
     try {
@@ -2087,13 +2151,15 @@ class ChatController extends Notifier<ChatState> {
     final client = _client;
     if (client == null || !_canControl || !state.running || state.stopping) return const [];
     final operation = _ChatOperation(ref, client, _syncScope);
-    if (!await _stop(operation, failure: appL10n.stateChatStopFailed) || !_currentOperation(operation)) {
-      return const [];
-    }
-    final last = _waiting().lastOrNull;
-    if (last == null || !last.resendable || !await _takeOut(operation, last)) return const [];
-    if (!_currentOperation(operation)) return _retireTaken([last]);
-    return _putBack(operation, [last]);
+    return _holdUserWrite(() async {
+      if (!await _stop(operation, failure: appL10n.stateChatStopFailed) || !_currentOperation(operation)) {
+        return const [];
+      }
+      final last = _waiting().lastOrNull;
+      if (last == null || !last.resendable || !await _takeOut(operation, last)) return const [];
+      if (!_currentOperation(operation)) return _retireTaken([last]);
+      return _putBack(operation, [last]);
+    });
   }
 
   /// 「立即发送」: stops the running turn so [prompt] goes right away, in its
@@ -2250,22 +2316,24 @@ class ChatController extends Notifier<ChatState> {
     final client = _client;
     if (prompt.isAutomatic || id == null || client == null || !_canControl) return false;
     final operation = _ChatOperation(ref, client, _syncScope);
-    try {
-      await client.updateQueue(sessionId, id, steer: true);
-      return _currentOperation(operation);
-    } on DshRemoteException catch (e) {
-      if (!_currentOperation(operation)) return false;
-      _showError(
-        e.code == 'session/steer-unavailable'
-            ? (text: appL10n.stateChatTurnEnded, detail: null)
-            : chatError(e, action: appL10n.stateChatSteerFailed),
-      );
-      return false;
-    } catch (e) {
-      if (!_currentOperation(operation)) return false;
-      _showError(chatError(e, action: appL10n.stateChatSteerFailed));
-      return false;
-    }
+    return _holdUserWrite(() async {
+      try {
+        await client.updateQueue(sessionId, id, steer: true);
+        return _currentOperation(operation);
+      } on DshRemoteException catch (e) {
+        if (!_currentOperation(operation)) return false;
+        _showError(
+          e.code == 'session/steer-unavailable'
+              ? (text: appL10n.stateChatTurnEnded, detail: null)
+              : chatError(e, action: appL10n.stateChatSteerFailed),
+        );
+        return false;
+      } catch (e) {
+        if (!_currentOperation(operation)) return false;
+        _showError(chatError(e, action: appL10n.stateChatSteerFailed));
+        return false;
+      }
+    });
   }
 
   /// Takes a prompt back out of the inbox before the agent reads it; the
@@ -2275,25 +2343,27 @@ class ChatController extends Notifier<ChatState> {
     final client = _client;
     if (prompt.isAutomatic || id == null || client == null || !_canControl) return false;
     final operation = _ChatOperation(ref, client, _syncScope);
-    try {
-      await client.updateQueue(sessionId, id, remove: true);
-    } on DshRemoteException catch (e) {
+    return _holdUserWrite(() async {
+      try {
+        await client.updateQueue(sessionId, id, remove: true);
+      } on DshRemoteException catch (e) {
+        if (!_currentOperation(operation)) return false;
+        _showError(
+          e.code == 'session/queue-item-not-found'
+              ? (text: appL10n.stateChatUndoTooLate, detail: null)
+              : chatError(e, action: appL10n.stateChatUndoFailed),
+        );
+        return false;
+      } catch (e) {
+        if (!_currentOperation(operation)) return false;
+        _showError(chatError(e, action: appL10n.stateChatUndoFailed));
+        return false;
+      }
       if (!_currentOperation(operation)) return false;
-      _showError(
-        e.code == 'session/queue-item-not-found'
-            ? (text: appL10n.stateChatUndoTooLate, detail: null)
-            : chatError(e, action: appL10n.stateChatUndoFailed),
-      );
-      return false;
-    } catch (e) {
-      if (!_currentOperation(operation)) return false;
-      _showError(chatError(e, action: appL10n.stateChatUndoFailed));
-      return false;
-    }
-    if (!_currentOperation(operation)) return false;
-    _pending = List.unmodifiable(_pending.where((p) => p.requestId != prompt.requestId));
-    _publish();
-    return true;
+      _pending = List.unmodifiable(_pending.where((p) => p.requestId != prompt.requestId));
+      _publish();
+      return true;
+    });
   }
 
   Future<void> respond(ApprovalRequest request, ApprovalDecision decision) async {
@@ -2586,14 +2656,16 @@ class ChatController extends Notifier<ChatState> {
     if (client == null) return null;
     final owner = operation ?? _ChatOperation(ref, client, _syncScope);
     if (!_currentOperation(owner)) return null;
-    try {
-      final outcome = await client.forkAt(sessionId, cut, sourceTitle: state.title, bumpTitle: bumpTitle);
-      return _currentOperation(owner) ? outcome : null;
-    } catch (e) {
-      if (!_currentOperation(owner)) return null;
-      _showError(chatError(e, action: action ?? appL10n.stateChatBranchFailed));
-    }
-    return null;
+    return _holdUserWrite(() async {
+      try {
+        final outcome = await client.forkAt(sessionId, cut, sourceTitle: state.title, bumpTitle: bumpTitle);
+        return _currentOperation(owner) ? outcome : null;
+      } catch (e) {
+        if (!_currentOperation(owner)) return null;
+        _showError(chatError(e, action: action ?? appL10n.stateChatBranchFailed));
+      }
+      return null;
+    });
   }
 }
 
