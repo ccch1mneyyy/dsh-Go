@@ -28382,8 +28382,14 @@ abstract class L10n {
   /// No description provided for @roomPaused.
   ///
   /// In zh, this message translates to:
-  /// **'都停下了，说句话就接着做'**
+  /// **'已停止，不会自动重试'**
   String get roomPaused;
+
+  /// No description provided for @roomStopHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'未开始或被中断的回复不会自动补发。请先查看已有结果，需要时再发新消息。'**
+  String get roomStopHint;
 
   /// No description provided for @roomAddTask.
   ///

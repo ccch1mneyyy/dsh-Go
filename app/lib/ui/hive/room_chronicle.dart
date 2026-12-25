@@ -34,8 +34,9 @@ import 'room_live.dart' show roomSpan;
 /// Where [room] stands: what waits for the person, what is held up, and what got done, the
 /// latest first. A line each, a mark in front that says which of the three it is.
 class RoomDigest extends StatefulWidget {
-  const RoomDigest._({required this.yours, required this.held, required this.done});
+  const RoomDigest._({required this.paused, required this.yours, required this.held, required this.done});
 
+  final bool paused;
   final List<String> yours;
   final List<String> held;
   final List<RoomTask> done;
@@ -47,7 +48,6 @@ class RoomDigest extends StatefulWidget {
     final done = view.tasks.values.where((task) => task.state == RoomTaskState.done).toList()
       ..sort((a, b) => b.time.compareTo(a.time));
     final held = <String>[
-      if (view.paused) l10n.roomPaused,
       for (final task in view.tasks.values)
         if (task.state == RoomTaskState.doing)
           if (model.cells[room.cells[task.who]]?.still case final since?)
@@ -75,8 +75,8 @@ class RoomDigest extends StatefulWidget {
       for (final cell in model.heldUp(room))
         if (cell.asks.isEmpty) l10n.roomHeldUp(cell.name),
     ];
-    if (done.isEmpty && held.isEmpty && yours.isEmpty) return null;
-    return RoomDigest._(yours: yours, held: held, done: done);
+    if (!view.paused && done.isEmpty && held.isEmpty && yours.isEmpty) return null;
+    return RoomDigest._(paused: view.paused, yours: yours, held: held, done: done);
   }
 
   @override
@@ -99,6 +99,7 @@ class _RoomDigestState extends State<RoomDigest> {
         spacing: 7,
         children: [
           for (final line in widget.yours) _Line(line, mark: tint.accent, ink: tint.accent, says: l10n.roomDigestYours),
+          if (widget.paused) _Line(l10n.roomStopHint, mark: colors.warning, says: l10n.roomDigestStuck, maxLines: null),
           for (final line in widget.held) _Line(line, mark: colors.warning, says: l10n.roomDigestStuck),
           // What it came to after its name.
           for (final task in _all ? done : done.take(_few)) _Line(headlineOf(task.result ?? ''), lead: task.title),
@@ -127,7 +128,7 @@ class _RoomDigestState extends State<RoomDigest> {
 
 /// A line of the digest: ticked off when it is [lead] that got done, else a dot in [mark].
 class _Line extends StatelessWidget {
-  const _Line(this.text, {this.lead, this.mark, this.ink, this.says});
+  const _Line(this.text, {this.lead, this.mark, this.ink, this.says, this.maxLines = 2});
 
   final String text;
 
@@ -138,6 +139,7 @@ class _Line extends StatelessWidget {
 
   /// What [mark] says to whoever does not see it.
   final String? says;
+  final int? maxLines;
 
   @override
   Widget build(BuildContext context) {
@@ -170,8 +172,8 @@ class _Line extends StatelessWidget {
               ],
             ),
             semanticsLabel: says == null ? null : '$says：$text',
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
+            maxLines: maxLines,
+            overflow: maxLines == null ? TextOverflow.clip : TextOverflow.ellipsis,
             style: theme.textTheme.bodySmall?.copyWith(color: ink ?? scheme.onSurface, height: 1.5),
           ),
         ),

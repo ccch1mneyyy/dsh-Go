@@ -15466,7 +15466,10 @@ class L10nJa extends L10n {
   }
 
   @override
-  String get roomPaused => '全員停止中です。メッセージを送ると再開します';
+  String get roomPaused => '停止中。自動再試行はありません';
+
+  @override
+  String get roomStopHint => 'まだ始まっていない返信や中断した返信は、自動では再試行されません。まず結果を確認し、必要なら新しいメッセージを送ってください。';
 
   @override
   String get roomAddTask => 'タスクを追加';
