@@ -988,19 +988,22 @@ void main() {
         final preview = room.preview(source, 'sample');
         room.speak('old', 'old');
         final live = other.preview(source, 'live');
-        await until(() => clients.length == 3);
+        // The room's queued line has no client yet; the other speaker remains independent.
+        await until(() => clients.containsKey('sample') && clients.containsKey('live'));
+        expect(clients.containsKey('old'), isFalse);
         if (dispose) {
           room.dispose();
         } else {
           room.stop();
           room.speak('new', 'new');
         }
-        final closesAtStop = [clients['sample']!.closes, clients['old']!.closes, clients['live']!.closes];
+        final closesAtStop = [clients['sample']!.closes, clients['live']!.closes];
         metadata.complete();
         expect(await preview, 'cancelled');
         expect(await live, isNull);
         if (!dispose) await until(() => calls.any((c) => c.method == 'play' && (c.arguments as Map)['id'] == 'new'));
-        expect(closesAtStop, [1, 1, 0]);
+        expect(closesAtStop, [1, 0]);
+        expect(requested, isNot(contains('speech/old')));
         expect(requested.where((path) => path.startsWith('clip/')), unorderedEquals(['clip/live', if (!dispose) 'clip/new']));
         expect(clients.values.map((c) => c.closes), everyElement(1));
         expect(calls.where((c) => c.method == 'play' && (c.arguments as Map)['id'] == 'old'), isEmpty);
