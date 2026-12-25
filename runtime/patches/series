@@ -9,6 +9,7 @@ dsh-agent-preset.diff
 dsh-host-webserver.diff
 dsh-client-hmr.diff
 dsh-client-modules.diff
+dsh-browser-wire-clone.diff
 schemastery.diff
 dsh-session-title.diff
 dsh-tool-str-replace-editor.diff

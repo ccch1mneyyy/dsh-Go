@@ -496,6 +496,22 @@
         }
       }
     },
+    "dsh-browser-wire-clone.diff": {
+      "0.3.0-rc.2": {
+        "node_modules/@deepseek-ai/dsh-client-modules/lib/client.js": {
+          "after": "d63f25ff7a3f4abca655f77033cb206f18760c545f7a30d2dca2a81a6186b50e",
+          "before": "46f3da56298203cdb0841bbd61f08a94b67642a17a05a86718fba7ec50fe1172"
+        },
+        "node_modules/@deepseek-ai/dsh-client-ui-settings/lib/client.js": {
+          "after": "425bd78a38625ceea504511e1cfe9e822d12bd4d61de02376701a4f45e7c64f8",
+          "before": "ebf76f56c79225a3bf484345305ee042f89ed13edd73cc76f8b16766628a17e6"
+        },
+        "node_modules/@deepseek-ai/dsh-client-ui-settings-models/lib/client.js": {
+          "after": "33d9bc17883bea517eeb0fa3c0b5c4da03e9a9638a31f9bcd8cd24da1e21f5f8",
+          "before": "2ce084454c66530ad564bade4c693019b9d42c0e9d54fe8f0941a22189518644"
+        }
+      }
+    },
     "dsh-client-modules.diff": {
       "0.3.0-rc.2": {
         "node_modules/@deepseek-ai/dsh-client-modules/lib/index.js": {
@@ -1646,6 +1662,7 @@
       "dsh-host-webserver.diff",
       "dsh-client-hmr.diff",
       "dsh-client-modules.diff",
+      "dsh-browser-wire-clone.diff",
       "schemastery.diff",
       "dsh-session-title.diff",
       "dsh-tool-str-replace-editor.diff",
@@ -1767,6 +1784,7 @@
       "dsh-host-webserver.diff",
       "dsh-client-hmr.diff",
       "dsh-client-modules.diff",
+      "dsh-browser-wire-clone.diff",
       "schemastery.diff",
       "dsh-session-title.diff",
       "dsh-tool-str-replace-editor.diff",
