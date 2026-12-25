@@ -35,6 +35,7 @@ dsh-go-agents desktop-hive status
 - 重新打开官方 Desktop，拉群时选 **DSH Desktop** 即可创建成员。要让一段已有对话使用蜂巢工具，执行 `dsh-go-agents desktop-hive join <会话ID>`。此操作允许蜂巢成员读取加入后的消息，加入前的上下文仍可能影响模型回答。未邀请的私人会话不注册这些工具。
 - 执行 `dsh-go-agents desktop-hive off` 并重启官方 Desktop 即可停用。开关只增删 `$DSH_HOME/profiles/desktop/cordis.patch.yml` 中属于 DSH Go 的条目。默认 `DSH_HOME` 为 `~/.dsh`。自定义主机目录时，命令带上启动主机时相同的 `--data <目录>`。
 - `on` 把插件和依赖复制到主机数据目录的 `dsh/desktop-plugin/`，主机切换版本后仍可加载。更新插件时再次执行 `on` 并重启 Desktop。`status` 显示配置是否启用，实际在线状态见蜂巢成员列表。
+- **降级前必须先停用。** 旧版 agent-host 可能无法识别 Desktop 重新排版或带缩进的 YAML 条目，尤其可能误报 `status: off` 而实际未删除配置。请在降级前，用当前支持 YAML 语义管理的版本及同一个 `--data` 目录执行 `dsh-go-agents desktop-hive off`，确认成功并重启 Desktop，再降级。若已误降级，请先恢复支持该配置格式的新版执行上述停用流程；不要删除整份配置，也不要把旧版的 `status: off` 当成已停用。独立插件文件保存在主机数据目录中，不代表配置仍启用。
 
 ### 已有插件与上下文
 
