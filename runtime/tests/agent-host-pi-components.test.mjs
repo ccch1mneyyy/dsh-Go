@@ -170,3 +170,76 @@ for (const [label, loginUrl] of [['host',hostLoginUrl],['bridge',bridgeLoginUrl]
     assert.equal(invalidLogin.installed('acp:pi'),false,'broken explicit command cannot be masked by ordinary pi');
   }finally{rmSync(root,{recursive:true,force:true});}
 });
+
+// Exact review counterexamples, all synthetic: no package install or real login.
+for (const [label, hubUrl] of [['host', hostUrl], ['bridge', bridgeUrl]]) test(`${label}: a fresh Pi channel honors relative PATH entries`, async () => {
+  const root = mkdtempSync(join(tmpdir(), 'pi-relative-path-'));
+  try {
+    const bin = join(root, 'bin'); mkdirSync(bin);
+    for (const name of ['pi', 'pi-acp']) writeFileSync(join(bin, process.platform === 'win32' ? name + '.cmd' : name), '', { mode: 0o755 });
+    const script = `
+      const {AgentHub}=await import(${JSON.stringify(hubUrl)});
+      const assert=(await import('node:assert/strict')).default;
+      const hub=new AgentHub({dataRoot:${JSON.stringify(join(root,'data'))}});
+      try {
+        const pi=(await hub.channels()).targets.find(row=>row.backend==='acp:pi');
+        assert.equal(pi.installed,true,'a relative PATH is relative to the host process cwd');
+      } finally {await hub.dispose()}
+    `;
+    await run(process.execPath, ['--input-type=module','-e',script], {
+      cwd:root, timeout:30_000,
+      env:{...Object.fromEntries(Object.entries(process.env).filter(([k])=>!['PATH','HOME','USERPROFILE','APPDATA','LOCALAPPDATA','PI_ACP_PI_COMMAND'].includes(k.toUpperCase()))), PATH:'bin', HOME:root, USERPROFILE:root, APPDATA:join(root,'roaming'), LOCALAPPDATA:join(root,'local'), DSH_HOME:join(root,'dsh'), DSH_GO_NO_HOST_ENV_PROBE:'1'},
+    });
+  } finally {rmSync(root,{recursive:true,force:true});}
+});
+
+for (const [label, loginUrl] of [['host',hostLoginUrl],['bridge',bridgeLoginUrl]]) test(`${label}: extensionless Windows adapter override cannot be the selected Pi CLI`, async () => {
+  const root=mkdtempSync(join(tmpdir(),'pi-win-override-'));
+  try {
+    const base=join(root,'agent-adapter'), adapter=base+'.cmd', adapterEntry=join(root,'adapter.js');
+    const cli=join(root,'pi.cmd'), cliEntry=join(root,'pi.js');
+    for (const [file,entry] of [[adapter,adapterEntry],[cli,cliEntry]]) {
+      writeFileSync(entry,''); writeFileSync(file,'@node "'+entry+'" %*\r\n');
+    }
+    const script=`
+      const {AgentLogin}=await import(${JSON.stringify(loginUrl)});
+      const assert=(await import('node:assert/strict')).default;
+      Object.defineProperty(process,'platform',{value:'win32'});
+      const adapter=${JSON.stringify(adapter)}, base=${JSON.stringify(base)}, adapterEntry=${JSON.stringify(adapterEntry)};
+      const cli=${JSON.stringify(cli)}, cliEntry=${JSON.stringify(cliEntry)};
+      let selected=adapter;
+      const login=new AgentLogin({resolveOverride:()=>base,resolveEnv:()=>({PATH:${JSON.stringify(root)},PI_ACP_PI_COMMAND:selected}),discoverExecutables:()=>((command,options)=>{
+        const f=options.executableOverride?adapter:command;
+        return f===adapter?[{executablePath:adapter,shimTarget:adapterEntry,offPath:false}]:f===cli?[{executablePath:cli,shimTarget:cliEntry,offPath:false}]:[];
+      })});
+      try {assert.equal(login.installed('acp:pi'),false,'alias of explicit adapter is not the base CLI');selected=cli;assert.equal(login.installed('acp:pi'),true,'separate CLI remains available');} finally {await login.dispose()}
+    `;
+    await run(process.execPath,['--input-type=module','-e',script],{timeout:10_000});
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+test('Windows disk detection rejects a base CLI matching any explicit extensionless adapter launcher',()=>{
+  const base='C:\\fixture\\adapter', exe=base+'.exe', cmd=base+'.cmd';
+  const result=locatePiComponents({discoverExecutables:(command,opts)=> opts.executableOverride?[{executablePath:exe,offPath:false}]:command===cmd?[{executablePath:cmd,offPath:false}]:[]}, {env:{PI_ACP_PI_COMMAND:cmd},platform:'win32',cwd:'C:\\fixture',executableOverride:base});
+  assert.equal(piCommandsFound(result),false);
+  assert.equal(result.adapterConflict,true);
+});
+
+for (const [label, loginUrl] of [['host',hostLoginUrl],['bridge',bridgeLoginUrl]]) test(`${label}: configured executable wrapper can reach a non-executable Pi JavaScript SDK entry`, {skip:process.platform==='win32'}, async () => {
+  const {AgentLogin}=await import(loginUrl);
+  const root=mkdtempSync(join(tmpdir(),'pi-sdk-wrapper-'));
+  try {
+    const bin=join(root,'bin'), pkg=join(root,'package');mkdirSync(bin);mkdirSync(join(pkg,'dist'),{recursive:true});
+    const entry=join(pkg,'dist','cli.js'), wrapper=join(bin,'configured-pi');
+    writeFileSync(join(pkg,'package.json'),JSON.stringify({name:'@earendil-works/pi-coding-agent',type:'module',main:'./dist/index.js'}));
+    writeFileSync(entry,'',{mode:0o644});
+    writeFileSync(join(pkg,'dist','index.js'),`export const ModelRuntime={async create(){return {getProviders:()=>[{id:'fixture',name:'Fixture',auth:{apiKey:{name:'Fixture',login(){}}}}],getProviderAuthStatus:()=>({configured:false})}}};`);
+    writeFileSync(wrapper,'#!/bin/sh\nexec '+JSON.stringify(process.execPath)+' '+JSON.stringify(entry)+' "$@"\n',{mode:0o755});
+    const login=new AgentLogin({resolveEnv:()=>({PATH:bin,PI_ACP_PI_COMMAND:wrapper}),discoverExecutables:()=>((command)=>command===wrapper?[{executablePath:wrapper,shimTarget:entry,offPath:false}]:[])});
+    try {
+      assert.equal(login.installed('acp:pi'),true);
+      const status=await login.auth('acp:pi','status');
+      assert.equal(status.auth,'missing'); assert.deepEqual(status.providers.map(p=>p.id),['fixture'],'actual SDK loads, not just wrapper existence');
+    }finally{await login.dispose();}
+  }finally{rmSync(root,{recursive:true,force:true});}
+});

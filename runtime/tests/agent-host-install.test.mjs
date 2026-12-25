@@ -108,7 +108,7 @@ async function fixture(body, options = {}) {
     const { stdout } = await run(process.execPath, ['--input-type=module', '-e', script], {
       timeout: 20_000,
       env: {
-        ...Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'PATH')),
+        ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !['PATH', 'PI_ACP_PI_COMMAND'].includes(key.toUpperCase()))),
         PATH: bin, FIXTURE_ROOT: root,
         SKIP_PACKAGE: options.skipPackage ?? '', SKIP_COMMAND: options.skipCommand ?? '',
         STUBBORN: options.stubborn ? '1' : '', OLD_DETECT: options.oldDetect ? '1' : '',

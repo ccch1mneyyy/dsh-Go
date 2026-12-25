@@ -94,13 +94,16 @@ function fixture(t, { sdk = true } = {}) {
   if (sdk) writeFileSync(join(pkg, 'dist', 'index.js'), FAKE_SDK);
   if (process.platform === 'win32') writeFileSync(join(bin, 'pi.cmd'), '@exit /b 95\r\n');
   else symlinkSync(join(pkg, 'dist', 'bundle', 'cli.js'), join(bin, 'pi'));
-  const saved = { PATH: process.env.PATH, PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR, KEYONLY_API_KEY: process.env.KEYONLY_API_KEY };
+  const piCommandKeys = Object.keys(process.env).filter(name => name.toUpperCase() === 'PI_ACP_PI_COMMAND');
+  const saved = { PATH: process.env.PATH, PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR, KEYONLY_API_KEY: process.env.KEYONLY_API_KEY, ...Object.fromEntries(piCommandKeys.map(name => [name, process.env[name]])) };
+  for (const name of piCommandKeys) delete process.env[name];
   Object.assign(process.env, { PATH: bin, PI_CODING_AGENT_DIR: agentDir });
   delete process.env.KEYONLY_API_KEY;
   const events = new EventEmitter();
   const login = new AgentLogin({ onComplete: id => events.emit('complete', id) });
   t.after(async () => {
     await login.dispose();
+    for (const name of Object.keys(process.env).filter(key => key.toUpperCase() === 'PI_ACP_PI_COMMAND')) delete process.env[name];
     for (const [name, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
@@ -269,5 +272,30 @@ test('pi is signed in on the host, not in its session', async () => {
   } finally {
     await hub.dispose();
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('an existing Pi login keeps status, submit and cancellation under its own id after CLI selection changes', async t => {
+  const { auth, root } = fixture(t);
+  const saved=process.env.PI_ACP_PI_COMMAND;
+  try {
+    let job=await auth('login',{provider:'keyonly'});
+    assert.equal(job.state,'waiting');
+    process.env.PI_ACP_PI_COMMAND=join(root,'missing-after-start');
+    assert.equal((await auth('status',{loginId:job.loginId})).loginId,job.loginId);
+    assert.equal((await auth('status')).loginId,job.loginId);
+    await assert.rejects(auth('cancel',{loginId:'other-fixture-id'}),{code:'auth-flow-not-found'});
+    const done=await auth('submit',{loginId:job.loginId,code:'dsh-test-key-good'});
+    assert.equal(done.state,'done');
+    await assert.rejects(auth('status'),{code:'not-installed'},'a new lookup must not mask the bad configuration');
+    delete process.env.PI_ACP_PI_COMMAND;
+    job=await auth('login',{provider:'acme'});
+    assert.equal(job.state,'waiting');
+    process.env.PI_ACP_PI_COMMAND=join(root,'missing-after-start');
+    const cancelled=await auth('cancel',{loginId:job.loginId});
+    assert.equal(cancelled.state,'cancelled');
+  }finally{
+    if(saved===undefined)delete process.env.PI_ACP_PI_COMMAND;else process.env.PI_ACP_PI_COMMAND=saved;
   }
 });

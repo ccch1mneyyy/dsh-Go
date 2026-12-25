@@ -34,7 +34,7 @@ function isPiCommandCandidate(command, item, platform) {
   return ext ? ['.cmd', '.bat', '.exe', '.com'].includes(ext) && actual === ext : ['.exe', '.com'].includes(actual);
 }
 
-export function locatePiCli(module, { env = process.env, cwd, platform = process.platform } = {}) {
+export function locatePiCli(module, { env = process.env, cwd = process.cwd(), platform = process.platform } = {}) {
   const { command, configured } = piCliCommand(env, platform);
   const options = { env, cwd, platform };
   // The adapter passes the command verbatim, not a shell command line. Allow
@@ -52,22 +52,34 @@ export function locatePiCli(module, { env = process.env, cwd, platform = process
   return { command, configured, cli, foundCli, cliProblem };
 }
 
-function sameLauncher(a, b, platform) {
-  const path = platform === 'win32' ? win32 : posix;
-  const keys = item => [item?.executablePath, item?.realPath, item?.shimTarget].filter(Boolean).map(file => {
-    const key = path.normalize(file);
-    return platform === 'win32' ? key.toLowerCase() : key;
-  });
-  const first = new Set(keys(a));
-  return keys(b).some(key => first.has(key));
+/** An extensionless Windows adapter override may resolve to a launcher sibling.
+ * Treat those names as one ambiguous adapter identity, not independent CLIs. */
+export function piAdapterFiles(override, platform = process.platform) {
+  if (!override) return [];
+  if (platform !== 'win32' || /\.(?:exe|cmd|bat|com|ps1|[cm]?js|tsx?|jsx)$/i.test(override)) return [override];
+  return [override, ...['.exe', '.cmd', '.bat', '.com', '.ps1'].map(ext => override + ext)];
 }
 
-export function locatePiComponents(module, { env, cwd, executableOverride, adapterCommand = 'pi-acp', platform = process.platform } = {}) {
+export function piLauncherKey(file, { platform = process.platform, cwd = process.cwd() } = {}) {
+  if (!file) return undefined;
+  const path = platform === 'win32' ? win32 : posix;
+  const key = path.isAbsolute(file) ? path.normalize(file) : path.resolve(cwd, file);
+  return platform === 'win32' ? key.toLowerCase() : key;
+}
+
+export const piLauncherFiles = item => [item?.executablePath, item?.realPath, item?.shimTarget].filter(Boolean);
+
+function sameLauncher(a, b, executableOverride, options) {
+  const keys = new Set([...piLauncherFiles(b), ...piAdapterFiles(executableOverride, options.platform)].map(file => piLauncherKey(file, options)));
+  return piLauncherFiles(a).some(file => keys.has(piLauncherKey(file, options)));
+}
+
+export function locatePiComponents(module, { env, cwd = process.cwd(), executableOverride, adapterCommand = 'pi-acp', platform = process.platform } = {}) {
   const base = locatePiCli(module, { env, cwd, platform });
   const adapter = candidates(module, adapterCommand, { env, cwd, platform, executableOverride }).find(item =>
     Boolean(executableOverride) || platform !== 'win32' || !item.isScript);
   const missingOverride = executableOverride && !adapter ? executableOverride : undefined;
-  const adapterConflict = Boolean(base.cli && adapter && sameLauncher(base.cli, adapter, platform));
+  const adapterConflict = Boolean(base.cli && adapter && sameLauncher(base.cli, adapter, executableOverride, { platform, cwd }));
   return { ...base, adapter, missingOverride, adapterConflict };
 }
 

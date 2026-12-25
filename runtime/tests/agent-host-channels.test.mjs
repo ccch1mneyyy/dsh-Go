@@ -59,8 +59,10 @@ function fixture(t) {
   else symlinkSync(join(pkg, 'dist', 'bundle', 'cli.js'), join(bin, 'pi'));
   // The mocked ACP backend still needs its separate discoverable launcher.
   writeFileSync(join(bin, process.platform === 'win32' ? 'pi-acp.cmd' : 'pi-acp'), '', { mode: 0o755 });
-  const names = ['PATH', 'HOME', 'USERPROFILE', 'DSH_HOME', 'PI_CODING_AGENT_DIR'];
+  const piCommandKeys = Object.keys(process.env).filter(name => name.toUpperCase() === 'PI_ACP_PI_COMMAND');
+  const names = ['PATH', 'HOME', 'USERPROFILE', 'DSH_HOME', 'PI_CODING_AGENT_DIR', ...piCommandKeys];
   const saved = Object.fromEntries(names.map(name => [name, process.env[name]]));
+  for (const name of piCommandKeys) delete process.env[name];
   Object.assign(process.env, { PATH: bin, HOME: join(root, 'home'), USERPROFILE: join(root, 'home'), DSH_HOME: join(root, 'dsh'), PI_CODING_AGENT_DIR: agentDir });
   const backend = id => ({ id, descriptor: { label: id }, async detect() { return { installed: true, auth: 'missing' }; } });
   const dataRoot = join(root, 'agents');
@@ -71,6 +73,7 @@ function fixture(t) {
   const commands = createAgentCommands(hub);
   t.after(async () => {
     await hub.dispose();
+    for (const name of Object.keys(process.env).filter(key => key.toUpperCase() === 'PI_ACP_PI_COMMAND')) delete process.env[name];
     for (const [name, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;

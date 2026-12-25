@@ -16,7 +16,7 @@ import { bundledClaude } from './claude-sdk.js';
 import { injectNodeDir, pathKeyOf, splitPathEnv } from './cli-env.js';
 import { AgentError } from './errors.js';
 import { cleanAgentDiagnostic } from './diagnostics.js';
-import { locatePiCli } from './pi-components.js';
+import { locatePiComponents, piAdapterFiles, piLauncherFiles, piLauncherKey } from './pi-components.js';
 
 const DEVICE_URL = 'https://auth.openai.com/codex/device';
 const LOGIN_TIMEOUT_MS = 15 * 60_000; // how long Codex 0.177.4's device code lives
@@ -182,21 +182,40 @@ function commandOf(backend, bundledClaude, options = {}) {
     // An ACP executable override names the adapter, whatever its basename.
     // Never run that adapter (or another shim of it) as the login CLI.
     const adapter = options.overridePath;
-    const adapterEntry = adapter ? launchableFromFile(adapter)?.at(-1) : undefined;
-    const key = file => {
-      if (!file) return undefined;
-      let value;
-      try { value = realpathSync(file); } catch { value = normalize(file); }
-      return process.platform === 'win32' ? value.toLowerCase() : value;
+    const module = { locateExecutable: options.locateExecutable, discoverExecutables: options.discoverExecutables };
+    const base = locatePiComponents(module, { env: options.env, executableOverride: adapter });
+    const keys = file => {
+      if (!file) return [];
+      let resolved;
+      try { resolved = realpathSync(file); } catch { /* Not a file yet. */ }
+      return [piLauncherKey(file), piLauncherKey(resolved)].filter(Boolean);
     };
-    const adapterKeys = new Set([key(adapter), key(adapterEntry)].filter(Boolean));
-    const accept = (file, argv) => !adapterKeys.has(key(file)) && !adapterKeys.has(key(argv.at(-1)));
-    const base = locatePiCli({ locateExecutable: options.locateExecutable, discoverExecutables: options.discoverExecutables }, { env: options.env });
+    const adapterFiles = [...piAdapterFiles(adapter), ...piLauncherFiles(base.adapter)];
+    const adapterKeys = new Set(adapterFiles.flatMap(file => [...keys(file), ...keys(launchableFromFile(file)?.at(-1))]));
+    const accept = (file, argv) => [...keys(file), ...keys(argv.at(-1))].every(key => !adapterKeys.has(key));
+    if (base.adapterConflict) throw new AgentError('not-installed', 'the configured ACP adapter is not a separate Pi CLI');
     // Sign in to the same explicitly selected CLI as pi-acp, not another pi
-    // silently picked from PATH. Without a setting, prefer the runnable CLI.
+    // silently picked from PATH. Establish that the selected launcher runs;
+    // an interpreted JavaScript shim target needs read, not execute, access.
     if (base.cli) {
-      const resolved = launchableFromFile(base.cli.shimTarget ?? base.cli.executablePath, piShim);
-      if (resolved && accept(base.cli.executablePath, resolved)) return resolved;
+      const path = base.cli.executablePath;
+      const target = base.cli.shimTarget;
+      let resolved = target && launchableFromFile(target, piShim);
+      if (!resolved) {
+        const wrapper = launchableFromFile(path, piShim);
+        if (wrapper && target && /\.[cm]?js$/i.test(target)) {
+          try {
+            if (statSync(target).isFile()) {
+              accessSync(target, constants.R_OK);
+              // pi-auth loads the SDK from the actual package entry, not the
+              // executable wrapper's directory (which may lack package.json).
+              resolved = [process.execPath, realpathSync(target)];
+            }
+          } catch { /* The wrapper itself is still the valid candidate. */ }
+        }
+        resolved ??= wrapper;
+      }
+      if (resolved && accept(path, resolved)) return resolved;
       if (resolved) throw new AgentError('not-installed', 'the configured ACP adapter is not a separate Pi CLI');
     }
     if (base.configured) throw new AgentError('not-installed', base.cliProblem ?? 'configured Pi CLI cannot be used for login');
@@ -545,14 +564,18 @@ export class AgentLogin {
 
   /** pi's sign-in: every view carries its providers; a login also its current step. */
   async #pi(action, loginId, code, provider, type) {
-    const entry = commandOf('acp:pi', undefined, this.#options('acp:pi')).at(-1);
     if (loginId !== undefined || action === 'submit' || action === 'cancel') {
       const job = this.#jobs.get('acp:pi');
       if (job === undefined || job.id !== loginId) throw new AgentError('auth-flow-not-found', 'this login is no longer current');
       if (action === 'submit') await this.#piAnswer(job, code);
       if (action === 'cancel' && job.state === 'waiting') await this.#piCancel(job);
-      return piView(this.#piList ??= await this.#piListing(entry), job);
+      return piView(this.#piList ?? { auth: 'unknown', providers: [] }, job);
     }
+    const current = this.#jobs.get('acp:pi');
+    // Ownership is the existing job id; a later configuration refresh must
+    // not prevent the caller from finding or controlling that running helper.
+    if (action === 'status' && unfinished(current)) return piView(this.#piList ?? { auth: 'unknown', providers: [] }, current);
+    const entry = commandOf('acp:pi', undefined, this.#options('acp:pi')).at(-1);
     if (action === 'status') {
       this.#piList = await this.#piListing(entry);
       // A reopened panel finds the login still running.
