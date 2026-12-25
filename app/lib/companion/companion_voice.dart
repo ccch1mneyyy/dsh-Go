@@ -187,7 +187,7 @@ class _VoiceDownload extends http.BaseClient {
 }
 
 /// Her lines, in whichever voice is chosen, in order. External sentences are
-/// fetched as soon as they are queued, so the next is ready while one plays; a
+/// prefetched while another plays (serially for custom HTTP endpoints); a
 /// sentence that can't be fetched or played is read in the phone's own voice
 /// when it has one. Events carry the loudness of fetched WAV audio for her mouth.
 class CompanionSpeaker {
@@ -231,6 +231,8 @@ class CompanionSpeaker {
   void Function(CompanionVoiceEvent)? _fallbackReceipt;
   bool _pumping = false;
   final _queue = Queue<_Line>();
+  // Only user-defined HTTP endpoints: one whole exchange at a time for this speaker.
+  Future<void>? _customTail;
   final _downloads = <_VoiceDownload>{};
   final _ends = <String, Completer<void>>{};
   final _loudness = <String, List<double>>{};
@@ -295,6 +297,7 @@ class CompanionSpeaker {
   /// Silence now: nothing queued plays, nothing on its way is waited for.
   void stop() {
     _generation++;
+    _customTail = null;
     // A retired native admission can answer after the next generation has started.
     _phoneLines = Future.value();
     _queue.clear();
@@ -364,6 +367,28 @@ class CompanionSpeaker {
   }
 
   Future<CompanionVoiceAudio> _download(CompanionVoiceSettings settings, String text) async {
+    if (settings.source != CompanionVoiceSource.custom) return _downloadNow(settings, text);
+    final generation = _generation;
+    final previous = _customTail;
+    final turn = Completer<void>();
+    _customTail = turn.future;
+    try {
+      if (previous != null) await previous;
+      if (generation != _generation) throw const CompanionVoiceError('cancelled');
+      // Includes any second GET for an audio URL, but never waits for playback.
+      return await _downloadNow(settings, text);
+    } on FormatException {
+      // A malformed URL in the provider's second response is a failed line.
+      throw const CompanionVoiceError('invalid custom voice response');
+    } on IOException {
+      throw const CompanionVoiceError('custom voice download failed');
+    } finally {
+      if (identical(_customTail, turn.future)) _customTail = null;
+      turn.complete(); // Failure releases the next sentence too.
+    }
+  }
+
+  Future<CompanionVoiceAudio> _downloadNow(CompanionVoiceSettings settings, String text) async {
     if (settings.source == CompanionVoiceSource.deepseek) {
       try {
         return await fetchDeepSeekCompanionVoice(settings, text, _deepseek, stopped: _stops.stream);
