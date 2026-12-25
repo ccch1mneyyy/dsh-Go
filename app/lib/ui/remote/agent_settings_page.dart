@@ -53,6 +53,7 @@ import 'agent_custom_page.dart';
 import 'agent_inventory_pages.dart';
 import 'agent_providers_page.dart' show agentSignsInPerService;
 import 'agent_scan_widgets.dart';
+import 'agent_command_actions.dart';
 import 'agent_sign_in_page.dart';
 import 'channels/channel_bits.dart' show agentRouteLabel;
 import 'model_channels_page.dart';
@@ -279,11 +280,7 @@ class _AgentSettingsPageState extends ConsumerState<AgentSettingsPage> {
                 )
               else if (isStale) ...[
                 FeatureNote(backend.diagnostic ?? l10n.agentSettingsUpdateHint),
-                if (backend.hint case final hint? when hint.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                    child: AgentCommandBox(command: hint),
-                  ),
+                AgentManualInstallHelp(backend: backend),
               ] else if (backend.isNeedsComponent && canInstall)
                 ListPageCard(
                   children: [
@@ -316,11 +313,7 @@ class _AgentSettingsPageState extends ConsumerState<AgentSettingsPage> {
                 )
               else if (!showBrokenCard && !backend.isChecking) ...[
                 FeatureNote(l10n.agentBackendHowToInstall(backend.label)),
-                if (backend.hint case final hint? when hint.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                    child: AgentCommandBox(command: hint),
-                  ),
+                AgentManualInstallHelp(backend: backend),
               ],
               if (!showBrokenCard && !backend.isChecking && !isStale) FeatureNote(l10n.agentsAfterInstall),
               gap,
