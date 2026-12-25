@@ -11,6 +11,7 @@ import 'package:dartssh2/src/message/msg_channel.dart';
 // ignore: implementation_imports
 import 'package:dartssh2/src/ssh_channel.dart';
 import 'package:dsh_app/remote/link_status.dart';
+import 'package:dsh_app/remote/ssh/agent_host_link.dart';
 import 'package:dsh_app/remote/ssh/remote_bootstrap.dart';
 import 'package:dsh_app/remote/ssh/remote_shell.dart';
 import 'package:dsh_app/remote/ssh/ssh_transport.dart';
@@ -209,6 +210,16 @@ Future<void> _using(
     await tester.pump();
   }
 }
+
+// An isolated SSH account, not the developer machine's shell startup files.
+Map<String, String> _loginEnvironment(Directory home, String shell) => {
+  'HOME': home.path,
+  'SHELL': shell,
+  'ZDOTDIR': home.path,
+  'XDG_CONFIG_HOME': '${home.path}/.config',
+  'PATH': Platform.environment['PATH'] ?? '/usr/bin:/bin',
+  'LC_ALL': 'C',
+};
 
 const _url = 'DSHAPP url http://127.0.0.1:43123/?token=synthetic-full-token\n';
 
@@ -433,12 +444,16 @@ void main() {
             startTimeout: const Duration(seconds: 5),
           );
           final result = _Outcome(bootstrap.start());
-          // Let POSIX sh itself remove the outer login-shell quoting. Running
-          // the resulting script directly avoids reading this machine's profile.
-          final unquoted = await Process.run('/bin/sh', ['-c', 'set -- ${h.execution.command}; printf %s "\$3"']);
-          expect(unquoted.exitCode, 0);
+          // Exercise the complete wire command, with the login profile's own
+          // EXIT trap outside the app's stdout/stderr completion frames.
           final outerTrap = shQuote(r'_outer_status=$?; printf "OUTER_EXIT %s\n" "$_outer_status"');
-          final ran = await Process.run('/bin/sh', ['-c', 'trap $outerTrap 0\n${unquoted.stdout}']);
+          File('${home.path}/.profile').writeAsStringSync('trap $outerTrap 0\n');
+          final ran = await Process.run(
+            '/bin/sh',
+            ['-c', h.execution.command],
+            environment: _loginEnvironment(home, '/bin/sh'),
+            includeParentEnvironment: false,
+          );
           expect(ran.exitCode, exitCode);
           expect(ran.stdout, contains(h.execution.frame(status: exitCode)));
           expect(ran.stdout, endsWith('OUTER_EXIT $exitCode\n'));
@@ -465,6 +480,55 @@ void main() {
     'fish': Platform.environment['DSH_TEST_FISH'] ?? '/usr/bin/fish',
   };
   for (final shell in accountShells.entries) {
+    test(
+      'AgentHostLink.find reads the ${shell.key} login environment and parses the remote state',
+      skip: !File(shell.value).existsSync() ? 'needs ${shell.value}' : false,
+      () async {
+        final home = Directory.systemTemp.createTempSync('dsh-account-profile-');
+        final h = _Harness();
+        final link = AgentHostLink(() async => h.transport);
+        try {
+          // Only the correct login profile selects the home with the installation.
+          // A bash substitution in .profile reproduces the original dash error
+          // before the host can print its ready marker.
+          final nativeHome = Directory('${home.path}/login home')..createSync();
+          for (final subdir in ['host', 'agents']) {
+            Directory('${nativeHome.path}/.dsh-go/$subdir').createSync(recursive: true);
+          }
+          File('${nativeHome.path}/.dsh-go/host/state.json')
+              .writeAsStringSync('{"current":{"id":"login-env","hash":"fixture"}}');
+          File('${nativeHome.path}/.dsh-go/agents/host.json').writeAsStringSync('{}');
+          const useHome = r'export HOME="$HOME/login home"';
+          final profile = File('${home.path}/.profile');
+          if (shell.key == 'sh') {
+            profile.writeAsStringSync(useHome);
+          } else {
+            profile.writeAsStringSync('${'\n' * 29}value=HOME\n${r'export HOME="${!value}/login home"'}\n');
+            File('${home.path}/.bash_profile').writeAsStringSync(r'. "$HOME/.profile"');
+            File('${home.path}/.zprofile').writeAsStringSync(useHome);
+            final fish = File('${home.path}/.config/fish/config.fish')..createSync(recursive: true);
+            fish.writeAsStringSync(r'if status is-login; set -gx HOME "$HOME/login home"; end');
+          }
+          final found = link.find();
+          await pumpEventQueue();
+          final ran = await Process.run(
+            shell.value,
+            ['-c', h.execution.command],
+            environment: _loginEnvironment(home, shell.value),
+            includeParentEnvironment: false,
+          );
+          h.execution.channel.text(ran.stdout as String);
+          h.execution.channel.text(ran.stderr as String, stderr: true);
+          h.execution.channel.finish(ran.exitCode);
+          expect((await found).installed?.id, 'login-env');
+          expect(ran.exitCode, 0, reason: '${ran.stderr}');
+        } finally {
+          await link.close();
+          await h.dispose();
+          home.deleteSync(recursive: true);
+        }
+      },
+    );
     for (final exitCode in [0, 70]) {
       test(
         'the complete bootstrap command preserves exit $exitCode through ${shell.key}',
@@ -487,11 +551,12 @@ void main() {
             final result = _Outcome(bootstrap.start());
             // SSH passes the complete command to the account's shell first.
             // Do not remove its outer quoting before executing it here.
-            final ran = await Process.run(shell.value, [
-              if (shell.key == 'fish') '--no-config',
-              '-c',
-              h.execution.command,
-            ]);
+            final ran = await Process.run(
+              shell.value,
+              [if (shell.key == 'fish') '--no-config', '-c', h.execution.command],
+              environment: _loginEnvironment(home, shell.value),
+              includeParentEnvironment: false,
+            );
             expect(ran.exitCode, exitCode, reason: '${ran.stderr}');
             expect(ran.stdout, endsWith(h.execution.frame(status: exitCode)));
             expect(ran.stderr, endsWith(h.execution.frame(stderr: true, status: exitCode)));
@@ -582,7 +647,7 @@ void main() {
     });
   });
 
-  testWidgets('Linux, macOS and Cygwin servers keep sh -lc with nothing on stdin', (tester) async {
+  testWidgets('Linux, macOS and Cygwin servers keep the POSIX launcher with nothing on stdin', (tester) async {
     await _using(tester, banner: 'SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.5', (h) async {
       final result = _Outcome<RemoteExecResult>(h.transport.run('echo hi'));
       await tester.pump();

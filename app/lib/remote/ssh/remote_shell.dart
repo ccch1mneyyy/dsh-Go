@@ -16,9 +16,8 @@ class RemoteExecResult {
 /// Something that can run a POSIX `sh` script on the remote: the SSH
 /// session in production, a local `sh` in tests.
 abstract class RemoteShell {
-  /// Runs [script] with `sh -lc` (login shell, so `~/.profile` PATH tweaks
-  /// apply whatever the account's own shell is), or a login Git Bash on a
-  /// Windows host.
+  /// Runs POSIX [script] with the account's login environment, or in a
+  /// login Git Bash on a Windows host.
   Future<RemoteExecResult> run(String script, {Duration timeout = const Duration(seconds: 30)});
 }
 
@@ -40,13 +39,31 @@ String redactRemoteTokens(String text) => text.replaceAll(RegExp(r'token=[^\s&#]
 /// Single-quotes [value] for POSIX sh.
 String shQuote(String value) => "'${value.replaceAll("'", r"'\''")}'";
 
-/// `sh -lc '<script>'`: works under bash, zsh, fish and busybox accounts alike.
+// SSH first passes the command to the account's own shell. Unlike POSIX
+// shells, fish interprets backslash-backslash and backslash-quote in single quotes.
+String _accountWord(String value) {
+  final escaped = value.replaceAllMapped(RegExp(r"['\\]"), (match) => "'\\${match[0]}'");
+  return "'$escaped'";
+}
+
+/// Load startup files with their owner's shell; interpret only our script
+/// with sh. In particular a bash login profile is not necessarily dash code.
+/// Keep stdin available for uploads, and leave profile exit handlers intact.
 String loginShell(String script) {
-  // Unlike POSIX sh, fish interprets \\ and \' inside single quotes. Keep
-  // both backslashes and quotes outside quoted spans so the account shell
-  // passes the same script to sh, including its nested trap quoting.
-  final escaped = script.replaceAllMapped(RegExp(r"['\\]"), (match) => "'\\${match[0]}'");
-  return "sh -lc '$escaped'";
+  const launch = r'''case "${SHELL-}" in
+  /*/bash|/*/zsh|/*/fish|/*/ksh)
+    if [ -f "$SHELL" ] && [ -x "$SHELL" ]; then
+      DSHAPP_POSIX_SH=$(command -v sh) || exit 127
+      case "$DSHAPP_POSIX_SH" in /*) ;; *) DSHAPP_POSIX_SH="$PWD/$DSHAPP_POSIX_SH";; esac
+      export DSHAPP_POSIX_SH
+      exec "$SHELL" -lc '"$DSHAPP_POSIX_SH" -c '"$1"
+    fi ;;
+esac
+exec sh -c "exec sh -lc $1"''';
+  // One shell word, already quoted for either login path. The fallback
+  // runs the original login sh with the original body, not a child of it.
+  final scriptWord = _accountWord(script);
+  return 'sh -c ${_accountWord(launch)} sh ${_accountWord(scriptWord)}';
 }
 
 /// Runs scripts with the local `/bin/sh` (tests, and a "remote" that is this

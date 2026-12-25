@@ -6,7 +6,7 @@ import 'dart:typed_data';
 /// rebuilt Windows command line: a newline ends the command and backslashes
 /// are lost on the way (#3682), so no shell script survives as an argument.
 /// Cygwin and MSYS2 sshd report plain OpenSSH and run commands with a POSIX
-/// shell, so they keep the `sh -lc` path.
+/// shell, so they keep the POSIX launch path.
 bool isWindowsSshServer(String? banner) =>
     banner != null && banner.contains(RegExp('OpenSSH_for_Windows', caseSensitive: false));
 
