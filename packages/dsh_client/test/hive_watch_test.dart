@@ -461,7 +461,7 @@ void main() {
       expect((phone.sessions.single.busy, phone.sessions.single.room), (false, 'r-cross'));
       expect(phone.talk.single.text, 'from phone');
       expect(phone.remoteRoomNode, isNull);
-      await expectLater(watch.sayRemote(phoneBridge.id, 'r-cross', 'blocked'), throwsStateError);
+      await expectLater(watch.sayRemote(phoneBridge.id, 'r-cross', 'blocked'), throwsA(isA<DshRemoteException>()));
       host.replies['remote-room-targets'] = {'nodes': [phoneBridge.id]};
       await watch.refreshRemoteRoomTargets();
       await until((v) => v.neighbours.single.remoteRoomNode == phoneBridge.id);
@@ -472,7 +472,7 @@ void main() {
       host.replies['remote-room-targets'] = {'nodes': []};
       await watch.refreshRemoteRoomTargets();
       await until((v) => v.neighbours.single.remoteRoomNode == null);
-      await expectLater(watch.sayRemote(phoneBridge.id, 'r-cross', 'blocked'), throwsStateError);
+      await expectLater(watch.sayRemote(phoneBridge.id, 'r-cross', 'blocked'), throwsA(isA<DshRemoteException>()));
 
       for (var i = 1; i <= 502; i++) {
         phoneBridge.append('talk', {'time': i, 'from': 'dsh/1', 'to': 'codex/1'});

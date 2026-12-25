@@ -859,10 +859,10 @@ export class RemoteManager extends EventEmitter {
     }
     const gen = this.#authGen;
     const api = this.#api;
-    const connected = this.#peerPool.connectedHostIds.map(id => this.#peerPool.get(id));
     const listed = await this.#withClientToken(token => api.listDevices(token));
     if (this.#closed || gen !== this.#authGen) return this.state();
     const others = listed.filter(item => item.deviceId !== this.#store.host.deviceId);
+    const denied = new Set();
     const detailed = await Promise.all(others.map(async item => {
       try {
         const desc = await this.#withClientToken(token => api.getDeviceDescriptor(token, item.deviceId));
@@ -876,7 +876,9 @@ export class RemoteManager extends EventEmitter {
           fingerprint: key ? formatFingerprint(identityFingerprint(key)) : null,
           harnessVersion: desc.harnessVersion ?? item.harnessVersion ?? null,
         };
-      } catch {
+      } catch (error) {
+        if (error instanceof RemoteApiError && ([403, 404].includes(error.status)
+          || ['DEVICE_NOT_FOUND', 'DEVICE_REVOKED', 'MEMBERSHIP_REQUIRED'].includes(error.code))) denied.add(item.deviceId);
         return {
           id: item.deviceId,
           name: item.name,
@@ -891,9 +893,10 @@ export class RemoteManager extends EventEmitter {
     if (this.#closed || gen !== this.#authGen) return this.state();
     this.#hosts = detailed;
     // A refresh can observe a removal/key change before an existing tunnel goes down.
-    for (const tunnel of connected) {
+    for (const id of this.#peerPool.connectedHostIds) {
+      const tunnel = this.#peerPool.get(id);
       const host = detailed.find(h => h.id === tunnel.hostId);
-      if (!host || (host.identityKey && host.identityKey !== tunnel.hostIdentityKey)) this.#roomRevoked.add(tunnel);
+      if (!host || denied.has(id) || (host.identityKey && host.identityKey !== tunnel.hostIdentityKey)) this.#roomRevoked.add(tunnel);
     }
     this.#changedSoon();
     return this.state();

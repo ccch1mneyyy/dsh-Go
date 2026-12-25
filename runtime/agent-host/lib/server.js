@@ -8,6 +8,7 @@ import { createDsh } from './dsh.js';
 import { createWebHive } from './web-hive.js';
 import { Gateway } from './gateway/gateway.js';
 import { RemoteManager } from './remote/manager.js';
+import { RemoteApiError } from './remote/server-api.js';
 import { claimHost, claimLocalOwner, DEFAULT_DATA_ROOT, lastHost } from './instance.js';
 import { readAutostart, setAutostart } from './service/autostart.js';
 import { readInstalled, RUNNER } from './service/install.js';
@@ -27,14 +28,19 @@ const COOKIE = 'dsh-go-agents-auth';
 function roomCommands(remote) {
   return {
     'remote-room-targets': () => remote.roomTargets(),
-    'remote-room-say'(message) {
+    async 'remote-room-say'(message) {
       const { node, room, text, to } = message;
       if (message.op !== 'remote-room-say' || Object.keys(message).some(k => !['op', 'id', 'node', 'room', 'text', 'to'].includes(k))
         || !agentString(node, 64)?.trim() || !agentString(room, 64)?.trim()
         || !agentString(text, 100_000)?.trim() || (to !== undefined && !agentString(to, 128)?.trim())) {
         throw new AgentError('bad-request', 'Expected node, room, text and optional to.');
       }
-      return remote.sayRoom({ node, room, text, to });
+      try {
+        return await remote.sayRoom({ node, room, text, to });
+      } catch (failure) {
+        if (failure instanceof RemoteApiError) throw new AgentError(failure.code, failure.message);
+        throw failure;
+      }
     },
   };
 }
@@ -119,6 +125,8 @@ export async function startAgentHost({ host = '127.0.0.1', port = 0, dataRoot = 
       send(res, 200, { name: 'dsh-go-agent-host', version: VERSION });
       return;
     }
+    // The root identifies the instance, but desktop discovery must not cache a missing proof.
+    if (!remote) return error(res, 503, 'starting', 'agent host is starting');
     if (url.pathname === SERVICE_PATH) return service(req, res, url);
     if (url.pathname === GATEWAY_PATH) return gateway.handle(req, res, url, { send, readJson, error });
     if (url.pathname === REMOTE_ACCOUNT_PATH) return remote.handle(req, res, url, { send, readJson: r => readJson(r, 16384), error });
@@ -208,9 +216,10 @@ export async function startAgentHost({ host = '127.0.0.1', port = 0, dataRoot = 
     if (!authenticated(req)) return reject('401 Unauthorized');
     if (req.headers.origin !== undefined && req.headers.origin !== `http://${req.headers.host}`) return reject('403 Forbidden');
     if (url.pathname !== AGENTS_CHANNEL_PATH) return reject('404 Not Found');
+    if (!remote) return reject('503 Service Unavailable');
     const loopback = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(socket.remoteAddress);
     const proof = req.headers.cookie?.match(/(?:^|;\s*)dsh_local_owner=([^;]+)/)?.[1];
-    const owner = remote && loopback && matches(proof, Buffer.from(localOwner));
+    const owner = loopback && matches(proof, Buffer.from(localOwner));
     routes.upgrade(req, socket, head, undefined, owner ? roomCommands(remote) : undefined);
   });
 

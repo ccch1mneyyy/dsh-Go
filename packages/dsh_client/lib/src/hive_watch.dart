@@ -836,7 +836,7 @@ class HiveWatch {
         neighbour == null ||
         neighbour.gone ||
         !neighbour.rooms.containsKey(room)) {
-      throw StateError('Remote room is no longer connected');
+      throw const DshRemoteException('HOST_OFFLINE', 'Remote room is no longer connected');
     }
     await _channel.request('remote-room-say', {'node': node, 'room': room, 'text': text, 'to': ?to});
   }

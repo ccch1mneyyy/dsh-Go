@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -482,6 +482,12 @@ function createMockRemoteServer({
     if (req.method === 'GET' && devMatch) {
       const target = devices.get(decodeURIComponent(devMatch[1]));
       if (!target || target.revoked || target.account !== caller.account) return sendErr(res, 404, 'DEVICE_NOT_FOUND');
+      if (target.descriptorFailure) {
+        const failure = target.descriptorFailure;
+        delete target.descriptorFailure;
+        const [status, code] = await failure();
+        return sendErr(res, status, code);
+      }
       return sendJson(res, 200, {
         ...target.descriptor,
         membershipId: `account:${target.account}`,
@@ -971,6 +977,29 @@ async function apiPost(hostUrl, token, path, body) {
   });
   return { status: res.status, body: await res.json() };
 }
+
+test('desktop ping waits for companion proof publication', TIMEOUT, async t => {
+  const dataRoot = mkdtempSync(join(testHome, 'startup-'));
+  const proof = join(dataRoot, 'local-owner.json');
+  const lock = `${proof}.lock`;
+  writeFileSync(proof, '{}');
+  mkdirSync(lock);
+  const starting = startAgentHost({ dataRoot });
+  t.after(async () => (await starting).close());
+  const file = join(dataRoot, 'host.json');
+  const ping = async () => {
+    const { url, token } = JSON.parse(readFileSync(file, 'utf8'));
+    return (await apiGet(url, token, '/dsh-go/v1/agent-host?ping=1')).status;
+  };
+  try {
+    await until(() => existsSync(file));
+    assert.equal(await ping(), 503);
+  } finally {
+    rmdirSync(lock);
+  }
+  await starting;
+  assert.equal(await ping(), 200);
+});
 
 async function apiGet(hostUrl, token, path) {
   const res = await fetch(new URL(path, hostUrl), {
@@ -1525,12 +1554,27 @@ test('multi-host concurrent Hive across Remote tunnels (A -> B & C simultaneousl
   assert.deepEqual(afterDiscB.connectedHostIds, [c.hostDeviceId]);
   assert.equal(afterDiscB.connectedHostId, c.hostDeviceId);
   assert.deepEqual((await request(targets)).result.nodes, [c.host.hub.node.id]);
-  assert.equal((await request(say, message)).ok, false);
+  assert.equal((await request(say, message)).error.code, 'HOST_OFFLINE');
   assert.equal(sent.length, 1);
   const replacement = a.host.hub.node.link(c.host.hub.node.id, () => {});
   assert.deepEqual((await request(targets)).result.nodes, []);
   replacement.down();
+  const device = mock.state.devices.get(b.hostDeviceId);
+  const started = Promise.withResolvers(), resume = Promise.withResolvers();
+  device.descriptorFailure = () => { started.resolve(); return resume.promise; };
+  const refreshing = a.host.remote.refreshHosts();
+  await started.promise;
+  try {
+    await a.host.remote.connectHost(b.hostDeviceId);
+    assert.deepEqual((await request(targets)).result.nodes, [message.node]);
+  } finally {
+    resume.resolve([404, 'DEVICE_NOT_FOUND']);
+    await refreshing;
+  }
+  assert.deepEqual((await request(targets)).result.nodes, []);
   await a.host.remote.connectHost(b.hostDeviceId);
+  device.descriptorFailure = () => [503, 'UNAVAILABLE'];
+  await a.host.remote.refreshHosts();
   assert.deepEqual((await request(targets)).result.nodes, [message.node]);
   const descriptor = mock.state.devices.get(b.hostDeviceId).descriptor;
   const previousKey = descriptor.identityKey;
