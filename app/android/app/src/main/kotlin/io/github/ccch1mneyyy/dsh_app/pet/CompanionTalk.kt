@@ -581,13 +581,28 @@ internal class TalkView(
         override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
             val older = action == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD ||
                 action == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.id
-            val opened = older && pullDown()
-            return super.performAccessibilityAction(action, arguments) || opened
+            if (older) {
+                val canMove = canScrollVertically(-1)
+                if (canMove) followEnd = false
+                if (pullDown()) {
+                    // The platform's smooth page-scroll target is measured
+                    // against the compact viewport. While we expand, it can
+                    // become the new bottom. Apply that page step now; size
+                    // changes then keep the same bottom-relative position.
+                    if (canMove) scrollBy(0, -(height - paddingTop - paddingBottom).coerceAtLeast(1))
+                    return true
+                }
+            }
+            return super.performAccessibilityAction(action, arguments)
         }
 
         override fun onGenericMotionEvent(event: MotionEvent): Boolean {
-            val opened = event.actionMasked == MotionEvent.ACTION_SCROLL &&
-                event.getAxisValue(MotionEvent.AXIS_VSCROLL) > 0f && pullDown()
+            val older = event.actionMasked == MotionEvent.ACTION_SCROLL &&
+                event.getAxisValue(MotionEvent.AXIS_VSCROLL) > 0f
+            // Wheel and accessibility are user scrolls even without a touch drag.
+            // Keep the requested older offset as the expanded viewport grows.
+            if (older && canScrollVertically(-1)) followEnd = false
+            val opened = older && pullDown()
             return super.onGenericMotionEvent(event) || opened
         }
 
