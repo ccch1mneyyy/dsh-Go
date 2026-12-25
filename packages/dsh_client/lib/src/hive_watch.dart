@@ -218,7 +218,7 @@ class HiveWatch {
   final _feeds = <String, FeedSubscription>{};
   final _rooms = <String, RoomLog>{};
   final _before = <String, String?>{};
-  final _loading = <RoomLog>{};
+  final _loading = <RoomLog, Future<void>>{};
   final _deletedRooms = <String>{};
   final _neighbours = <String, _NeighbourWatch>{};
   List<HiveTalk> _talk = [];
@@ -479,14 +479,18 @@ class HiveWatch {
 
   bool hasEarlier(String id) => _before[id] != null;
 
-  Future<void> loadEarlier(String id) async {
+  Future<void> loadEarlier(String id) {
     final before = _before[id], log = _rooms[id];
-    if (_closed || before == null || log == null || !_loading.add(log)) return;
+    if (_closed || before == null || log == null) return Future.value();
+    return _loading[log] ??= _fetchEarlier(id, log, before);
+  }
+
+  Future<void> _fetchEarlier(String id, RoomLog log, String before) async {
     try {
       final page = asMapOrEmpty(await _channel.request('room-window', {'room': id, 'before': before}));
       if (!_closed && _rooms[id] == log) _takePage(id, log, page);
     } finally {
-      _loading.remove(log);
+      unawaited(_loading.remove(log));
     }
   }
 

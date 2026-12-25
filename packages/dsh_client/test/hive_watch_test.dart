@@ -152,7 +152,9 @@ void main() {
         {...reply, 'say': 'answer'},
       ],
     };
-    await Future.wait([watch.loadEarlier('r1'), watch.loadEarlier('r1')]);
+    final firstPage = watch.loadEarlier('r1');
+    expect(watch.loadEarlier('r1'), same(firstPage));
+    await firstPage;
     expect(host.asked.map((r) => r['before']), [null, '3.pc.3']);
     expect(log.all.map((r) => r.say), ['opening', 'answer', 'tail', 'live']);
     expect(log.view().settled, isTrue);

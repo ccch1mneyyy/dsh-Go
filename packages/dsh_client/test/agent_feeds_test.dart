@@ -48,7 +48,9 @@ class _Socket extends StreamView<dynamic> implements WebSocket {
       case 'agent-history':
         expect(request['epoch'], host.node.feed('s/$key').epoch);
         expect(request['before'], 371);
-        answer({'events': host.events.sublist(340, 370), 'window': {'epoch': request['epoch'], 'before': 341}});
+        answer({'events': host.events.sublist(340, 370), 'window': {'epoch': request['epoch'], 'before': 341,
+          'seed': host.seed,
+        }});
       case 'permission':
         answer(host.already == null ? {} : {'already': host.already});
       case 'detach':
@@ -83,6 +85,7 @@ class _Host {
   final events = <Object?>[];
   var bytes = 0;
   String? already;
+  List<Object?> seed = const [];
   Map<String, Object?>? attachFields;
   late _Socket socket;
 
@@ -148,7 +151,11 @@ void main() {
   });
 
   test('local trimming drops the disconnected history prefix and cursor', () async {
-    final host = _Host();
+    final host = _Host()..seed = [
+      {'type': 'subagent.start', 'agentId': 'live'},
+      {'type': 'subagent.start', 'agentId': 'done'},
+      {'type': 'subagent.end', 'agentId': 'done'},
+    ];
     for (var i = 1; i <= 400; i++) {
       host.say(i);
     }
@@ -170,7 +177,9 @@ void main() {
     await caughtUp;
     final again = await channel.attach(key);
     expect(again.window, isNull);
-    expect(texts(again.events), List.generate(20001, (i) => 372 + i));
+    expect(again.events.first['agentId'], 'live');
+    expect(again.events, hasLength(20002));
+    expect(again.events.skip(1).map((e) => e['text']), List.generate(20001, (i) => 372 + i));
   });
 
   test('attaching brings the log, then what follows, each once', () async {
